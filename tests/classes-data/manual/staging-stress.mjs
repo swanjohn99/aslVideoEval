@@ -82,7 +82,7 @@ async function clearExisting(){
   const blocked=[];
   for(let i=0;i<await fixtures().count();i++){
     const card=fixtures().nth(i),title=await classTitle(card);
-    const remove=classHeader(card).getByRole('button',{name:'Delete class',exact:true,includeHidden:true});
+    const remove=classHeader(card).locator('details.browser-actions button').filter({hasText:exactText('Delete class')});
     if(!await remove.isEnabled())blocked.push(title);
   }
   if(blocked.length)throw Error('Cannot clear existing test classes: '+blocked.join(', '));
@@ -154,7 +154,7 @@ async function openDay(dialog,side,date){
     if(text===displayMonth(date)){
       // A day may include a parent-boundary marker or a blocked-date explanation.
       const label=displayDay(date);
-      return panel.locator('.schedule-calendar-day').and(panel.locator('button[aria-label='+JSON.stringify(label)+'], button[aria-label^='+JSON.stringify(label+',')+']'));
+      return panel.getByRole('button',{name:new RegExp(exactText(label).source.slice(0,-1)+'(?:,|$)')});
     }
     const current=new Date(Date.parse('1 '+text+' UTC')).toISOString().slice(0,7);
     const nav=panel.getByRole('button',{name:current<target?'Next month':'Previous month',exact:true});
@@ -230,7 +230,9 @@ async function verifyScheduleControls(title,start,end){
 }
 async function publishClass(title){
   const card=row(title);
-  await waitWrite('POST',()=>classHeader(card).getByRole('button',{name:'Publish All',exact:true}).click());
+  const menu=classHeader(card).locator('details.browser-actions');
+  await menu.locator('summary').click();
+  await waitWrite('POST',()=>menu.getByRole('button',{name:'Publish All',exact:true}).click());
   await selectAll();
   await classHeader(row(title)).locator('summary[data-publication-state=published]').waitFor();
   await waitClean();
@@ -265,7 +267,7 @@ async function verify(){
       assert.equal(await unitHeader(unit).locator('summary[data-publication-state]').getAttribute('data-publication-state'),published?'published':'draft');
       if(inactive){
         assert.equal(await classHeader(card).locator('.accordion-name-button').isDisabled(),true,'Ended class is read-only');
-        assert.equal(await classHeader(card).getByRole('button',{name:'Delete class',exact:true,includeHidden:true}).isEnabled(),true,'Ended test class can still be deleted');
+        assert.equal(await classHeader(card).locator('details.browser-actions button').filter({hasText:exactText('Delete class')}).isEnabled(),true,'Ended test class can still be deleted');
       }
     }
   }
