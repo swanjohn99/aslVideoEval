@@ -1,3 +1,5 @@
+import {formatScheduleDay} from './schedule-dates.js';
+import {nextScheduleBoundary} from '../shared/classes-data/scheduling.js';
 // Presentation only; server-side visibility is enforced before these records arrive.
 const compareCreated = (a,b) => (Number(a.created_at)||0)-(Number(b.created_at)||0) || String(a.id).localeCompare(String(b.id));
 export function isStudioInstruction(item,{isAssignment=false}={}){
@@ -79,11 +81,10 @@ export function studioResponseButtonLabel(item,options={}){
   const start=studioParticipationStart(item,options);
   if(start!==null)return 'Starts on '+participationDate(item,start,false);
   const end=studioParticipationEnd(item,options);
-  return end!==null?'Ended on '+participationDate(item,end,false):'+ Add response';
+  return end!==null?'Ended on '+formatScheduleDay(end,item.schedule_timezone||'UTC',item.cutoff_is_scheduled??(item.close_origin!=='manual_close')):'+ Add response';
 }
 export function studioParticipationNextChange(item,{isTeacher=false,now=Date.now()}={}){
   const start=studioParticipationStart(item,{isTeacher,now});
   const cutoff=assignmentCutoff(item,{isTeacher});
-  const dates=[start,cutoff].filter(value=>value!==null&&value>now);
-  return dates.length?Math.min(...dates):null;
+  return nextScheduleBoundary([start,cutoff],now);
 }
