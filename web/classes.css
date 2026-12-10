@@ -114,3 +114,21 @@ body.cloud-classes-mode.classes-preview .accordion-toggle:focus-visible{outline:
 .classes-tag-rename-form input{flex:1 1 auto;min-width:0}
 
 
+
+/* Inheritance is presentation-only: fit the label to the date range, not the grid column. */
+body.cloud-classes-mode.classes-preview{
+  --classes-inherited-date-text:#538666;
+}
+body.cloud-classes-mode.classes-preview .classes-outline-date{
+  display:inline-flex;flex-direction:column;align-items:stretch;gap:1px;
+  width:max-content;max-width:100%;min-width:0;line-height:1.25;text-decoration:none;
+}
+.classes-outline-date-range{white-space:normal;text-decoration:underline dotted;text-underline-offset:3px;overflow-wrap:anywhere}
+.classes-outline-inheritance,.classes-calendar-inheritance{
+  display:block;color:var(--classes-inherited-date-text,#538666);font-size:10px;font-weight:500;line-height:1.2;
+  white-space:normal;text-decoration:none;
+}
+.classes-outline-inheritance[data-align=start]{text-align:left}
+.classes-outline-inheritance[data-align=center]{text-align:center}
+.classes-outline-inheritance[data-align=end]{text-align:right}
+.classes-calendar-inheritance{text-align:center;margin-top:2px}
