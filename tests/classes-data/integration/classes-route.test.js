@@ -117,7 +117,7 @@ function baseClass(id='c1',overrides={}){
   };
 }
 
-test('Classes requires authentication, embeds signed-in identity in shell, and returns 404 on production or old workspace routes',async()=>{
+test('Classes requires authentication, embeds signed-in identity, and rejects foreign origins and old workspace routes',async()=>{
   assert.equal((await call('/status',{},env,null)).status,401);
   assert.equal((await call('/status',{},env,{...defaultTeacher,onboarding_pending:1})).status,403);
   const r=await call('/status');
@@ -128,6 +128,16 @@ test('Classes requires authentication, embeds signed-in identity in shell, and r
   for(const path of ['/bootstrap','/teacher/workspace','/teacher/workspace/revisions','/teacher/manifest'])
     assert.equal((await call(path)).status,404);
   assert.equal((await call('/status',{},{...env,APP_ORIGIN:'https://production.example'})).status,404);
+
+  const production='https://lms.visiblyed.com';
+  const prodEnv={...env,APP_ORIGIN:production};
+  const prodRequest=new Request(production+prefix+'/status');
+  assert.equal((await handleClasses(prodRequest,prodEnv,defaultTeacher,prefix+'/status')).status,200);
+  assert.equal((await handleClasses(prodRequest,prodEnv,null,prefix+'/status')).status,401);
+  assert.equal((await handleClasses(prodRequest,env,defaultTeacher,prefix+'/status')).status,404);
+  assert.equal((await handleClasses(prodRequest,{...prodEnv,CLASSES_DATA_ENABLED:'0'},defaultTeacher,prefix+'/status')).status,503);
+  assert.equal((await handleClasses(new Request(origin+prefix+'/status'),prodEnv,defaultTeacher,prefix+'/status')).status,404);
+  assert.equal((await handleClasses(new Request(production+prefix+'/teacher/classes/c1',{method:'POST',headers:{Origin:origin}}),prodEnv,defaultTeacher,prefix+'/teacher/classes/c1')).status,403);
 
   const redirect=await worker.fetch(new Request(origin+'/classes2?view=participating'),env);
   assert.equal(redirect.status,302);
@@ -142,6 +152,8 @@ test('Classes requires authentication, embeds signed-in identity in shell, and r
   assert.equal(onboardingPage.status,302);
   assert.equal(onboardingPage.headers.get('Location'),origin+'/welcome');
 
+  const prodPage=await classesPage(new Request(production+'/classes'),{...prodEnv,ASSETS:assets},async()=>defaultTeacher);
+  assert.equal(prodPage.status,200);
   const page=await classesPage(new Request(origin+'/classes'),{...env,ASSETS:assets},async()=>defaultTeacher);
   assert.equal(page.status,200);
   const html=await page.text();
