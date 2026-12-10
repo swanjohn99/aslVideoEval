@@ -35,6 +35,10 @@ These instructions apply only to this repository and its subdirectories.
 - If checks fail or the work is incomplete, continue fixing it before committing. If a commit or push remains blocked by permissions, authentication, remote rejection, or missing configuration, preserve the work and clearly report the blocker; never claim a push succeeded without verifying it.
 - In the final response, briefly report the completed change, validation, commit hash, and push outcome.
 
+## Separate tests from deployment
+
+- Run automated test suites in standalone CI workflows or locally, not in staging or production deployment workflows. Deployment must not depend on those test jobs. Preserve build failures, target validation, migration checks, release verification, and environment safety gates.
+
 ## Staging availability and disposable resources
 
 - Normal staging deployments must finish in `preview` with `writes_available=1`. Use `lifecycle_mode=preview` and verify the final remote state; a successful deployment alone does not establish availability.
