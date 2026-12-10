@@ -1,4 +1,4 @@
-import {DEFAULT_CLASS_WEEKS, DEFAULT_UNIT_WEEKS, inclusiveEndDate, wholeScheduleWeeks, scheduleDate, scheduleTimestamp} from './schedule-dates.js';
+import {DEFAULT_CLASS_WEEKS, DEFAULT_UNIT_WEEKS, inclusiveEndDate, wholeScheduleWeeks, scheduleDate, scheduleTimestamp, calendarStartWithinEnd} from './schedule-dates.js';
 import {lifecycleDate} from './schedule-summary.js';
 
 export const durationPresets = kind => kind==='class'?[13,14,15,16]:[1,2,3,4];
@@ -55,7 +55,7 @@ export function createWeekDuration({kind,start,end,timezone,deadlineTime='00:00'
   startInput.addEventListener('input',()=>{if(!creating&&mode.value==='weeks'&&endInput.value){if(!explicitDuration&&endInput.value===initial.endDate){const option=node('option','Keep existing schedule');option.value='stored';if(!Array.from(mode.options).some(o=>o.value==='stored'))mode.append(option);mode.value='stored';}else mode.value='custom';}change();});
   refresh();
   return {group,mode,duration,endInput,initial,refresh,raw:date,effective,
-    valid(){if(locked)return true;try{if(mode.value==='weeks'&&(!startInput.value||!duration.checkValidity()))return false;if(mode.value==='custom'&&!endInput.value)return false;const value=effective(),begin=scheduleTimestamp(startInput.value,getTimezone());return (value==null||Number.isFinite(value))&&(value==null||begin==null||value>=begin);}catch{return false;}},
+    valid(){if(locked)return true;try{if(mode.value==='weeks'&&(!startInput.value||!duration.checkValidity()))return false;if(mode.value==='custom'&&!endInput.value)return false;const value=effective(),begin=scheduleTimestamp(startInput.value,getTimezone());return (value==null||Number.isFinite(value))&&calendarStartWithinEnd(begin,value,getTimezone());}catch{return false;}},
     changedEnd(){
       if(mode.value==='stored')return {};
       if(mode.value==='none')return initial.mode==='none'?{}:{end:null};
@@ -74,7 +74,7 @@ export function createPeriodForm({kind,start=null,end=null,timezone='UTC',deadli
   let zone=timezone,deadline=deadlineTime;
   const period=createWeekDuration({kind,start,end,timezone,deadlineTime,manual,creating,startInput:input,getTimezone:()=>zone,getDeadline:()=>deadline,onChange});
   group.append(period.group);
-  const begin={input,raw:()=>input.value||null,effective:()=>scheduleTimestamp(input.value,zone),valid:()=>{try{const a=scheduleTimestamp(input.value,zone);return (a==null||parentStart==null||a>=parentStart)&&(a==null||parentEnd==null||a<=parentEnd);}catch{return false;}}};
+  const begin={input,raw:()=>input.value||null,effective:()=>scheduleTimestamp(input.value,zone),valid:()=>{try{const a=scheduleTimestamp(input.value,zone);return (a==null||parentStart==null||a>=parentStart)&&calendarStartWithinEnd(a,parentEnd,zone);}catch{return false;}}};
   const finish={raw:period.raw,effective:period.effective,valid:()=>{try{const b=period.effective(),a=begin.effective();return period.valid()&&(b==null||a==null||b>=a)&&(b==null||parentEnd==null||b<=parentEnd);}catch{return false;}}};
   input.addEventListener('input',onChange);
   return {group,begin,finish,period,refresh:period.refresh,setSettings(z,t){zone=z;deadline=t;period.refresh();},setDisabled(value){input.disabled=value;period.setDisabled(value);}};
@@ -136,7 +136,7 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
       try{
         const a=startInput.value,b=endInput.value;
         const begin=a===initial.startDate?start:scheduleTimestamp(a,getTimezone()),finish=!explicitEnd?end:scheduleTimestamp(b,getTimezone(),true,getDeadline());
-        return finish==null||begin==null||finish>=begin;
+        return calendarStartWithinEnd(begin,finish,getTimezone());
       }catch{return false;}
     },
     changedEnd(){
