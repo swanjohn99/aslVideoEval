@@ -149,6 +149,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               grace_days:Number.isSafeInteger(item.grace_days)?item.grace_days:0,
               closes_at:closesAt,
               close_origin:item.close_origin??null,
+              cutoff_is_scheduled:item.close_origin==='scheduled'||item.closes_at==null||closesAt!==item.closes_at,
               released:itemPubState==='published',
               visible:true,
               scheduled,
