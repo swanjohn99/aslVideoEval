@@ -31,6 +31,9 @@ const m0135=await readFile(new URL('../../../migrations-personal/0135_teacher_sy
 
 const m0136=await readFile(new URL('../../../migrations-personal/0136_d1_read_efficiency_followup.sql',import.meta.url),'utf8');
 
+const m0140=await readFile(new URL('../../../migrations-personal/0140_student_visible_feedback_revision.sql',import.meta.url),'utf8');
+const m0141=await readFile(new URL('../../../migrations-personal/0141_selective_inactive_sync_triggers.sql',import.meta.url),'utf8');
+
 function setupSqliteEnv(t){
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
@@ -79,6 +82,8 @@ function setupSqliteEnv(t){
   db.exec(m0136);
   db.exec(m0138);
   db.exec(m0139);
+  db.exec(m0140);
+  db.exec(m0141);
   const queries=[];
   const makeStmt=(sql,params=[])=>({
     bind:(...next)=>makeStmt(sql,next),
@@ -404,13 +409,22 @@ test('0136: student response index, revision triggers and unchanged request skip
   queries.length=0;
   assert.deepEqual(await response('/student/responses/revisions?known_revision=1'),{sync_revision:1,unchanged:true});
   assert.ok(!queries.some(q=>q.includes('FROM assignment_response_blobs')));
-  db.prepare("UPDATE assignment_response_blobs SET teacher_revision=1 WHERE assignment_id='a1' AND student_id='s1'").run();
-  const updated=await response('/student/responses/revisions?known_revision=1');
-  assert.equal(updated.sync_revision,2);
+  db.prepare("UPDATE assignment_response_blobs SET teacher_revision=1,updated_at=200 WHERE assignment_id='a1' AND student_id='s1'").run();
+  queries.length=0;
+  assert.deepEqual(await response('/student/responses/revisions?known_revision=1'),{sync_revision:1,unchanged:true});
+  assert.ok(!queries.some(q=>q.includes('FROM assignment_response_blobs')));
+  db.prepare("UPDATE assignment_response_blobs SET locked=1 WHERE assignment_id='a1' AND student_id='s1'").run();
+  const locked=await response('/student/responses/revisions?known_revision=1');
+  assert.equal(locked.sync_revision,2);
+  assert.equal(locked.responses[0].locked,true);
+  db.prepare("UPDATE assignment_response_blobs SET published_feedback_revision=1,published_at=200 WHERE assignment_id='a1' AND student_id='s1'").run();
+  const updated=await response('/student/responses/revisions?known_revision=2');
+  assert.equal(updated.sync_revision,3);
+  assert.equal(updated.responses[0].published_feedback_revision,1);
   assert.equal(updated.responses[0].teacher_revision,1);
   db.prepare("DELETE FROM assignment_response_blobs WHERE assignment_id='a1' AND student_id='s1'").run();
-  const removed=await response('/student/responses/revisions?known_revision=2');
-  assert.equal(removed.sync_revision,3);
+  const removed=await response('/student/responses/revisions?known_revision=3');
+  assert.equal(removed.sync_revision,4);
   assert.deepEqual(removed.responses,[]);
 });
 
@@ -571,4 +585,41 @@ test('student passive permission refreshes propagate the reason to shared class 
   assert.match(app,/refreshResponsePermissions\(\{reason:'visibility'\}\)/);
   assert.match(app,/await refreshCloudWorkspace\(\{reason\}\)/);
   assert.match(app,/lastPolicyAssignment===id&&Date\.now\(\)-lastPolicyRefreshAt<FOCUS_SYNC_COOLDOWN_MS/);
+});
+
+test('selective sync triggers preserve asset visibility and skip no-op archived activity updates',async t=>{
+  const {db}=setupSqliteEnv(t);
+  const owner='sync-owner';
+  const revision=()=>db.prepare('SELECT assets_revision FROM teacher_sync_revisions WHERE teacher_id=?').get(owner)?.assets_revision||0;
+  db.prepare("INSERT INTO assets(id,owner_id) VALUES('sync-asset',?)").run(owner);
+  assert.equal(revision(),1);
+  db.exec("UPDATE assets SET filename=filename WHERE id='sync-asset'");
+  assert.equal(revision(),1);
+  db.exec("UPDATE assets SET filename='changed.mp4' WHERE id='sync-asset'");
+  assert.equal(revision(),2);
+  db.prepare("INSERT INTO media_workflows(id,owner_id,status) VALUES('sync-w',?,'ready')").run(owner);
+  db.exec("UPDATE media_workflows SET status='uploading' WHERE id='sync-w'");
+  assert.equal(revision(),2);
+  db.exec("UPDATE media_workflows SET asset_id='sync-asset' WHERE id='sync-w'");
+  assert.equal(revision(),3);
+  db.exec("UPDATE media_workflows SET status='ready' WHERE id='sync-w'");
+  assert.equal(revision(),3);
+  db.exec("UPDATE media_workflows SET status='committed' WHERE id='sync-w'");
+  assert.equal(revision(),4);
+  db.exec("UPDATE media_workflows SET asset_id=NULL WHERE id='sync-w'");
+  assert.equal(revision(),4);
+  db.exec("UPDATE assets SET owner_id='new-owner' WHERE id='sync-asset'");
+  assert.equal(revision(),5);
+  assert.equal(db.prepare("SELECT assets_revision FROM teacher_sync_revisions WHERE teacher_id='new-owner'").get().assets_revision,1);
+  db.prepare("INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,last_save_id,teacher_data,student_data,marked_for_deletion,updated_at) VALUES('sync-archive',?,0,1,1,'first',X'01',X'01',0,100)").run(owner);
+  const archived=()=>db.prepare('SELECT inactive_classes_revision FROM teacher_sync_revisions WHERE teacher_id=?').get(owner).inactive_classes_revision;
+  db.exec("INSERT INTO class_assignment_activity(class_id,activity_json,updated_at) VALUES('sync-archive','{}',100)");
+  const base=archived();
+  db.exec("UPDATE class_assignment_activity SET updated_at=200 WHERE class_id='sync-archive'");
+  db.exec("UPDATE class_blobs SET member_count=member_count WHERE class_id='sync-archive'");
+  assert.equal(archived(),base);
+  db.exec("UPDATE class_assignment_activity SET activity_json='{\"a\":[1,1]}' WHERE class_id='sync-archive'");
+  assert.equal(archived(),base+1);
+  db.exec("UPDATE class_blobs SET member_count=member_count+1 WHERE class_id='sync-archive'");
+  assert.equal(archived(),base+2);
 });
