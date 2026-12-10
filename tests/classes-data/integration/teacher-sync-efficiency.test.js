@@ -477,7 +477,11 @@ test('0139: class assets invalidate independently of content and unrelated teach
   assert.notEqual(ownChanged[0],unlinked[0]);
   assert.deepEqual(ownChanged[1],unlinked[1]);
   db.prepare("DELETE FROM class_blob_memberships WHERE id='m'").run();
-  assert.deepEqual((await key())[1],[]);
+  const unenrolled=await key();
+  assert.deepEqual(unenrolled[1],[]);
+  const emptySnapshot=await read('/student/assets?asset_revisions=1');
+  assert.deepEqual([emptySnapshot.own_assets_revision,emptySnapshot.class_asset_revisions],unenrolled);
+  assert.deepEqual(emptySnapshot.assets.map(a=>a.id),['mine']);
 });
 
 test('student response sync acknowledges only successful downloads and preserves queued work on unchanged checks',async()=>{

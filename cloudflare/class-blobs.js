@@ -506,6 +506,8 @@ function formatAssetRow(row){
 export async function loadEnrolledStudentAssets(database,userId,{includeAssetRevisions=false}={}){
   if(!validId(userId))throw new TypeError('Invalid user ID');
   const db=primary(database);
+  // Explicit json() at the scalar subquery boundary preserves the nested array
+  // even when SQLite drops the JSON subtype during query evaluation.
   const {results}=await db.prepare(`
     SELECT v.id AS id,v.kind,v.filename,v.mime,v.size,v.metadata_json,v.archive_expires_at
       ${includeAssetRevisions?',NULL AS revision_snapshot':''}
@@ -530,11 +532,11 @@ export async function loadEnrolledStudentAssets(database,userId,{includeAssetRev
       SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,
         json_object(
           'own_assets_revision',COALESCE((SELECT own_assets_revision FROM teacher_sync_revisions WHERE teacher_id=?),0),
-          'class_asset_revisions',(
+          'class_asset_revisions',json((
             SELECT json_group_array(json_array(b.class_id,b.assets_revision))
             FROM class_blob_memberships m JOIN class_blobs b ON b.class_id=m.class_id
             WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
-          )
+          ))
         )`:''}
     ORDER BY id
   `).bind(userId,userId,...(includeAssetRevisions?[userId,userId]:[])).all();
