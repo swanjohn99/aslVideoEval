@@ -298,7 +298,8 @@ body.cloud-feedback-pauses .teacher-overlay {display:none!important}
 .video-list-panel.studio-tabbed{display:flex;flex-direction:column;overflow:hidden;min-height:0}
 .studio-tabbed .studio-content-tabs{display:flex;gap:4px;flex-wrap:wrap;flex:none;margin:8px 0}
 .studio-content-tabs button{flex:1 1 auto;min-width:0;padding:6px 5px;font-size:.75rem;overflow-wrap:anywhere}
-.studio-content-tabs button[aria-selected="true"]{border:2px solid var(--mint);font-weight:700}
+.studio-content-tabs button[aria-selected="true"]{border:2px solid var(--mint);background:var(--mint);color:var(--mint-ink);font-weight:700}
+.studio-content-tabs button[aria-selected="true"]:hover:not(:disabled){background:var(--ui-primary-hover);border-color:var(--ui-primary-hover);color:var(--mint-ink)}
 .studio-content-tabs button:focus-visible{outline:2px solid var(--warm);outline-offset:2px}
 .studio-tabbed .studio-content-panel{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
 .studio-tabbed .video-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
