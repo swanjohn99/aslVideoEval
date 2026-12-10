@@ -29,6 +29,7 @@ const m0133=await readFile(new URL('../../../migrations-personal/0133_class_assi
 const m0134=await readFile(new URL('../../../migrations-personal/0134_media_workflows_asset_index.sql',import.meta.url),'utf8');
 const m0138=await readFile(new URL('../../../migrations-personal/0138_atomic_class_asset_sets.sql',import.meta.url),'utf8');
 const m0139=await readFile(new URL('../../../migrations-personal/0139_student_class_asset_revisions.sql',import.meta.url),'utf8');
+const m0142=await readFile(new URL('../../../migrations-personal/0142_repair_asset_revision_upserts.sql',import.meta.url),'utf8');
 const m0135=await readFile(new URL('../../../migrations-personal/0135_teacher_sync_efficiency.sql',import.meta.url),'utf8');
 
 function sqliteEnv(t){
@@ -71,6 +72,7 @@ function sqliteEnv(t){
   db.exec(m0135);
   db.exec(m0138);
   db.exec(m0139);
+  db.exec(m0142);
   const queries=[];
   const makeStatement=(sql,params=[])=>({
     bind:(...next)=>makeStatement(sql,next),
