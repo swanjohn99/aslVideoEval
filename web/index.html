@@ -16,7 +16,7 @@
   <link rel="stylesheet" href="./classes-workspace.css">
   <link rel="stylesheet" href="./student-workspace.css">
   <script type="module" src="/release-guard.js"></script>
-  <link rel="stylesheet" href="./teacher-studio-navigation.css?v=20261209-html-first">
+  <link rel="stylesheet" href="./teacher-studio-navigation.css?v=20261210-static-toolbar">
 </head>
 <body class="sofa">
   <header class="topbar">
@@ -38,17 +38,21 @@
   <main class="workspace">
     <section id="studio-startup" aria-label="Opening Studio" hidden>
       <div class="studio-startup-main"><p id="studio-startup-message" role="status">Opening Studio…</p><a id="studio-startup-retry" href="" hidden>Retry</a></div>
-      <aside class="studio-startup-side" aria-hidden="true"><div class="studio-startup-tabs">Lessons · Assignments</div><div class="studio-startup-placeholder"></div><div class="studio-startup-placeholder"></div><div class="studio-startup-placeholder"></div></aside>
+      <aside class="studio-startup-side" aria-hidden="true"><div class="studio-startup-tabs">Refresh · Lesson · Assignment · Left · Right</div><div class="studio-startup-placeholder"></div><div class="studio-startup-placeholder"></div><div class="studio-startup-placeholder"></div></aside>
     </section>
     <div id="studio-panel-divider" role="separator" aria-label="Resize discussion panel" aria-orientation="vertical" aria-controls="video-list-panel unit-discussion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="35" tabindex="0" title="Drag to resize; double-click to reset"></div>
     <section id="teacher-empty-classes" class="teacher-empty-classes" hidden aria-label="Getting started with classes"><p></p></section>
     <section id="submission-view" class="submission-view" hidden aria-label="Submit evaluated videos"><div class="submission-view-heading"><div><span class="eyebrow">ASSIGNMENT SUBMISSIONS</span><h1>Submission</h1><p id="submission-view-breadcrumb" class="muted"></p></div><div class="submission-view-actions"><button id="submission-review" class="quiet">Back to review</button><button id="submit-all" class="primary">Submit all</button></div></div><p id="submission-view-note" class="muted">Evaluated videos saved in this assignment’s Chrome cache are ready to submit.</p><div id="submission-view-list" class="submission-view-list"></div></section>
     <aside id="video-list-panel" class="video-list-panel" aria-label="Video details">
-      <div id="student-studio-panel-controls" class="student-studio-panel-controls" hidden>
-        <button id="student-studio-refresh" type="button" class="quiet small">Refresh</button>
+      <div id="studio-panel-toolbar" class="studio-panel-toolbar" role="group" aria-label="Studio controls" hidden>
+        <button id="studio-panel-refresh" type="button" class="quiet small">Refresh</button>
+        <div id="studio-content-tabs" class="studio-content-tabs" role="tablist" aria-label="Studio content" hidden>
+          <button id="studio-lessons-tab" type="button" role="tab" aria-controls="studio-lessons-panel" aria-selected="false" tabindex="-1">Lesson</button>
+          <button id="studio-assignments-tab" type="button" role="tab" aria-controls="video-list" aria-selected="true">Assignment</button>
+        </div>
         <div class="unit-panel-side-toggle" role="group" aria-label="Content panel position">
-          <button type="button" data-studio-panel-side="left" aria-pressed="false">Left</button>
-          <button type="button" data-studio-panel-side="right" aria-pressed="true">Right</button>
+          <button type="button" data-studio-panel-side="left" aria-pressed="false" title="Move panel to the left on wide screens">Left</button>
+          <button type="button" data-studio-panel-side="right" aria-pressed="true" title="Move panel to the right on wide screens">Right</button>
         </div>
       </div>
       <div id="teacher-expanded-content" hidden></div>
@@ -58,10 +62,6 @@
           <button id="assignment-inbox-upload" class="primary small" type="button">Upload student vids</button>
           <input id="assignment-inbox-files" type="file" accept="video/*" multiple hidden>
         </div>
-      </div>
-      <div id="studio-content-tabs" class="studio-content-tabs" role="tablist" aria-label="Studio content" hidden>
-        <button id="studio-lessons-tab" type="button" role="tab" aria-controls="studio-lessons-panel" aria-selected="false" tabindex="-1">Lessons</button>
-        <button id="studio-assignments-tab" type="button" role="tab" aria-controls="video-list" aria-selected="true">Assignments</button>
       </div>
       <div id="video-list" class="video-list"></div>
       <div id="studio-lessons-panel" class="studio-content-panel" role="tabpanel" aria-labelledby="studio-lessons-tab" hidden><div id="lesson-list" class="video-list"></div></div>

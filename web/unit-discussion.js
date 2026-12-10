@@ -1538,11 +1538,13 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   });
 
   $('[data-fixed-add-instruction]').onclick = () => openComposer({standalone:true,instruction:true});
-  $('[data-refresh]').onclick = () => {
+  function refreshDiscussion() {
+    if(destroyed)return;
     void loadComments({force:true});
     const pending = selected && readPending(selected);
     if (pending) void postPending(selected, pending);
-  };
+  }
+  $('[data-refresh]').onclick = refreshDiscussion;
 
   $('[data-capture]').onclick = () => {
     const entryDraft = draft();
@@ -1961,6 +1963,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   });
   void choose(entry);
   return {
+    refresh:refreshDiscussion,
     hasPendingWork(){return posting||Boolean(composerOpen&&hasUnsavedComposerDraft(draft()));},
     updateEntryComments(next){
       if(destroyed||next?.id!==selected?.id||next?.class_id!==selected?.class_id)return false;
