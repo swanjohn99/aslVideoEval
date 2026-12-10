@@ -7,6 +7,13 @@ import {createActiveAppSession} from '../active-app-session.js';
 import {renderWorkspace,applyCommand,organizerData,searchWorkspace} from './render-model.js';
 import {RELEASE_ID} from '../release-id.js';
 
+// Use a fresh Worker instant for time-stamped online actions. Offline edits
+// retain an estimated action instant; an online failure is not silently ignored.
+export async function lifecycleActionTime(command,{online,now,readServerTime}){
+  const timed=command.type==='replace'||command.type==='lifecycle'&&['publish','publish_all','close'].includes(command.operation);
+  if(!timed||!online()||!readServerTime)return now();
+  try{return await readServerTime();}catch(error){if(!online())return now();throw error;}
+}
 export function createClassesAdapter({
   namespace,
   store,
@@ -20,8 +27,17 @@ export function createClassesAdapter({
   onChange=()=>{},
   onError=()=>{},
   online=()=>globalThis.navigator?.onLine!==false,
-  now=()=>Date.now()
+  now:deviceNow=()=>Date.now()
 }){
+  let clockSample=null;
+  const monotonic=()=>globalThis.performance?.now?.()??deviceNow();
+  const now=()=>clockSample?Math.round(clockSample.server+Math.max(0,monotonic()-clockSample.local)):deviceNow();
+  const readServerTime=typeof transport?.readServerTime==='function'?async()=>{
+    const server=await transport.readServerTime();
+    if(!Number.isSafeInteger(server)||server<=0)throw Error('Invalid server time.');
+    clockSample={server,local:monotonic()};
+    return server;
+  }:null;
   const classStore=store||createClassStore(namespace,{
     ...(globalThis.indexedDB?{}:{storage:createMemoryClassStorage()})
   });
@@ -43,7 +59,7 @@ export function createClassesAdapter({
     namespace,
     classStore,
     transport,
-    prepareSave,
+    prepareSave:prepareSave?record=>prepareSave(record,now()):undefined,
     releaseId:activeReleaseId,
     online,
     onUpdate:()=>{
@@ -412,6 +428,8 @@ export function createClassesAdapter({
     requireEdit();
     if(!hydrated)throw workspaceError('INVALID_STATE','Workspace is not loaded.');
 
+    const actionTime=await lifecycleActionTime(command,{online,now,readServerTime});
+    requireEdit();
     const {active,inactive}=visibleClasses(false);
     const isClassCreate=command.type==='create'&&command.kind==='class';
     const isClassCopy=command.type==='copy';
@@ -442,7 +460,7 @@ export function createClassesAdapter({
 
     const existingIds=new Set(Object.keys(records));
     const currentWorkspace={schema_version:1,teacher_id:String(namespace.accountId),revision:0,classes:active};
-    const {workspace:nextWorkspace}=applyCommand(currentWorkspace,command,{now,inactiveClasses:inactive,lockedIds:classLockedIds});
+    const {workspace:nextWorkspace}=applyCommand(currentWorkspace,command,{now:()=>actionTime,inactiveClasses:inactive,lockedIds:classLockedIds});
 
     let affectedClass=null;
     if(isClassCreate||isClassCopy){
