@@ -13,7 +13,7 @@ import {
   studentOrganizerData
 } from '../../../web/classes-data/student-preferences-store.js';
 import {projectStudentStudioData} from '../../../web/classes-data/student-studio-projection.js';
-import {studentStudioUrl,studentItemStatusBadge} from '../../../web/classes-data/student-classes-view.js';
+import {studentStudioUrl,studentItemStatusBadge,studentClassesNextBoundary} from '../../../web/classes-data/student-classes-view.js';
 import {projectStudentClass} from '../../../shared/classes-data/class-projection.js';
 
 const ORIGIN='https://clipresponse-staging.michelle-boruah.workers.dev';
@@ -446,4 +446,13 @@ test('server lesson comments & projection enforce inherited lesson closures and 
     studentStudioUrl({course:futProj,unit:futProj.units[0],item:futLesson}),
     '/studio?view=participating&class=class-future&unit=u-fut&unit_lesson=l-fut&from=classes'
   );
+});
+
+test('student status ignores stale flags and schedules local refresh at due and cutoff',()=>{
+  const item={is_assignment:true,scheduled:true,closed:true,release_at:100,ends_at:200,closes_at:300};
+  const course={status:'future',starts_at:50,ends_at:250,units:[{assignments:[item]}]};
+  for(const [now,label] of [[99,'Upcoming'],[100,'Open'],[200,'Late'],[300,'Closed']])assert.equal(studentItemStatusBadge(item,course,now).label,label);
+  assert.equal(studentClassesNextBoundary([course],100),200);
+  assert.equal(studentClassesNextBoundary([course],200),250);
+  assert.equal(studentClassesNextBoundary([course],300),null);
 });
