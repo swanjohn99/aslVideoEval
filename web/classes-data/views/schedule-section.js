@@ -35,8 +35,8 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline}
     const grace=el('input','classes-compact-num');grace.type='number';grace.min='0';grace.step='1';grace.required=true;grace.value=String(item.grace_days??0);grace.setAttribute('aria-label','Grace period (calendar days)');
     const graceField=el('label','classes-grace-inline');graceField.append(el('span','','Grace period'),grace,el('span','classes-unit','days'));
     const academicVal=el('strong','classes-stat-value'),cutoffVal=el('strong','classes-stat-value'),manual=el('p','form-note classes-deadline-manual');
-    const academicStat=el('div','classes-deadline-stat');academicStat.append(el('span','classes-stat-label','Academic due'),academicVal);
-    const cutoffStat=el('div','classes-deadline-stat');cutoffStat.append(el('span','classes-stat-label','Submission closes'),cutoffVal);
+    const academicStat=el('div','classes-deadline-stat');academicStat.append(el('span','classes-stat-label','Due date'),academicVal);
+    const cutoffStat=el('div','classes-deadline-stat');cutoffStat.append(el('span','classes-stat-label','Final submission date'),cutoffVal);
     const summary=el('div','classes-deadline-preview');summary.setAttribute('aria-live','polite');summary.append(academicStat,cutoffStat,manual);
     const row=el('div','classes-deadline-row');row.append(graceField,summary);
     extension.append(head,row);
@@ -48,7 +48,7 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline}
     updateDeadline=()=>{
       try{
         const days=daysValue(),end=period.changedEnd();
-        const due='end' in end?scheduleTimestamp(end.end,zone,true,deadline):item.due_at??null;
+        const due='end' in end?scheduleTimestamp(end.end,zone,true,deadline):item.ends_at??null;
         const preview=assignmentDeadlinePreview(item,{due,grace:days,changed:'end' in end||days!==(item.grace_days??0),timezone:zone});
         academicVal.textContent=due==null?'No due date':lifecycleDate(due,zone);
         cutoffVal.textContent=preview.actual==null?'No cutoff':lifecycleDate(preview.actual,zone);

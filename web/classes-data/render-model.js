@@ -128,8 +128,8 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
       if(entity.type==='assignment'){
         const parent=workspace.classes.find(c=>c.units?.some(u=>u.items?.some(i=>i.id===entity.id)));
         if(Object.hasOwn(fields,'closes_at'))entity.close_origin='scheduled';
-        else if(entity.close_origin!=='manual_close'&&(Object.hasOwn(fields,'due_at')||Object.hasOwn(fields,'grace_days'))){
-          entity.closes_at=entity.due_at==null?null:shiftCalendarDays(entity.due_at,entity.grace_days,parent?.timezone||'UTC');
+        else if(entity.close_origin!=='manual_close'&&(Object.hasOwn(fields,'ends_at')||Object.hasOwn(fields,'grace_days'))){
+          entity.closes_at=entity.ends_at==null?null:shiftCalendarDays(entity.ends_at,entity.grace_days,parent?.timezone||'UTC');
           entity.close_origin='scheduled';
         }
       }
@@ -169,8 +169,8 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
       if(Object.hasOwn(fields,'starts_at'))replacement.start_origin='scheduled';
       if(Object.hasOwn(fields,'ends_at'))replacement.end_origin='scheduled';
       if(Object.hasOwn(fields,'closes_at'))replacement.close_origin='scheduled';
-      else if(replacement.due_at!=null){
-        replacement.closes_at=shiftCalendarDays(replacement.due_at,replacement.grace_days??0,hit.course?.timezone||'UTC');
+      else if(replacement.ends_at!=null){
+        replacement.closes_at=shiftCalendarDays(replacement.ends_at,replacement.grace_days??0,hit.course?.timezone||'UTC');
         replacement.close_origin='scheduled';
       }
       validateInstructionalContent(replacement);
@@ -196,7 +196,7 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
         entity.units.push({...record,items:[]});
       }else{
         if(hit?.kind!=='unit')fail('INVALID_EDIT','Item requires a unit.');
-        const item={description:null,asset_id:null,...record,type:kind,...(kind==='assignment'?{group_id:id,version:1,predecessor_id:null,submission_student_ids:[],due_at:record.due_at??null,grace_days:record.grace_days??0,closes_at:record.closes_at??null,close_origin:record.close_origin??null}: {})};
+        const item={description:null,asset_id:null,...record,type:kind,...(kind==='assignment'?{group_id:id,version:1,predecessor_id:null,submission_student_ids:[],grace_days:record.grace_days??0,closes_at:record.closes_at??null,close_origin:record.close_origin??null}: {})};
         if(kind==='assignment'&&!Object.hasOwn(item,'assessment')&&!hasLegacyAssessment(item))item.assessment=defaultAssessment();
         validateInstructionalContent(item);entity.items.push(item);
       }

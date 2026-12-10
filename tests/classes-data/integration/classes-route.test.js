@@ -336,7 +336,7 @@ test('per-class routes persist teacher_data and sanitized student_data, isolate 
   const quizItem={
     id:'a1',type:'assignment',title:'Quiz 1',publication_state:'published',
     starts_at:1000,ends_at:null,description:'Watch and answer',asset_id:'vid-1',
-    group_id:'a1',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,
+    group_id:'a1',version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,
     submission_student_ids:['student-1','student-2'],
     assessment:{
       type:'quiz',written_response_enabled:false,
@@ -701,7 +701,7 @@ test('teacher activity endpoint returns zero-BLOB started/submitted counts and s
     const item={
       id,type:'assignment',title:'Assign '+id,publication_state:'published',
       starts_at:1000,ends_at:null,description:'Original instructions',asset_id:'vid-1',
-      group_id:id,version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,
+      group_id:id,version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,
       submission_student_ids:['student-1','student-2'],
       comments:[{id:'c-pre-1',body:'Pre-lock study note',status:'published',created_at:1000}],
       assessment:{type:'submission',response_mode:'choice',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null},

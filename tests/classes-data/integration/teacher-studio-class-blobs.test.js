@@ -27,8 +27,8 @@ async function makeCourse(id,title,{publicationState='published',startsAt=1000,e
 test('projectTeacherStudioData projects published classes from teacher_data, hides drafts, and preserves quiz answer keys',async()=>{
   const a1={
     id:'a1',type:'assignment',title:'Intro Video',publication_state:'published',
-    starts_at:1000,ends_at:null,description:'Record your greeting',asset_id:'vid-1',
-    group_id:'g1',version:1,predecessor_id:null,due_at:5000,grace_days:1,closes_at:6000,close_origin:null,
+    starts_at:1000,ends_at:5000,description:'Record your greeting',asset_id:'vid-1',
+    group_id:'g1',version:1,predecessor_id:null,grace_days:1,closes_at:6000,close_origin:null,
     submission_student_ids:['s1','s2'],
     assessment:{type:'submission',response_mode:'both',continuous_recording:true,timed_recording:false,time_limit_seconds:null,max_attempts:2}
   };
@@ -36,8 +36,8 @@ test('projectTeacherStudioData projects published classes from teacher_data, hid
 
   const a2={
     id:'a2',type:'assignment',title:'Intro Video (v2)',publication_state:'published',
-    starts_at:9000,ends_at:null,description:'Updated instructions',asset_id:'vid-1',
-    group_id:'g1',version:2,predecessor_id:'a1',due_at:12000,grace_days:0,closes_at:12000,close_origin:null,
+    starts_at:9000,ends_at:12000,description:'Updated instructions',asset_id:'vid-1',
+    group_id:'g1',version:2,predecessor_id:'a1',grace_days:0,closes_at:12000,close_origin:null,
     submission_student_ids:['s2'],
     assessment:{type:'submission',response_mode:'video',continuous_recording:false,timed_recording:true,time_limit_seconds:90,max_attempts:1}
   };
@@ -46,7 +46,7 @@ test('projectTeacherStudioData projects published classes from teacher_data, hid
   const q1={
     id:'q1',type:'assignment',title:'Fingerspelling Quiz',publication_state:'published',
     starts_at:1000,ends_at:null,description:null,asset_id:'vid-quiz',
-    group_id:'q1',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:2000,close_origin:null,
+    group_id:'q1',version:1,predecessor_id:null,grace_days:0,closes_at:2000,close_origin:null,
     submission_student_ids:['s1'],
     assessment:{
       type:'quiz',written_response_enabled:true,
@@ -58,7 +58,7 @@ test('projectTeacherStudioData projects published classes from teacher_data, hid
   const draftAssignment={
     id:'draft-a',type:'assignment',title:'Draft Assignment',publication_state:'draft',
     starts_at:null,ends_at:null,description:'Not published',asset_id:null,
-    group_id:'draft-a',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,
+    group_id:'draft-a',version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,
     submission_student_ids:[],
     assessment:{type:'submission',response_mode:'video',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}
   };
@@ -146,7 +146,7 @@ test('createTeacherStudioStore syncs teacher_data incrementally, updates member_
   const q1={
     id:'q1',type:'assignment',title:'Quiz 1',publication_state:'published',
     starts_at:1000,ends_at:null,description:null,asset_id:'vid-quiz',
-    group_id:'q1',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,
+    group_id:'q1',version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,
     submission_student_ids:[],
     assessment:{
       type:'quiz',written_response_enabled:false,
@@ -468,7 +468,7 @@ test('pre-lock assignment study comments are stored on the assignment itself, sa
   const a1={
     id:'a-study',type:'assignment',title:'Sign Demo',publication_state:'published',
     starts_at:1000,ends_at:null,description:'Follow the example',asset_id:'vid-main',
-    group_id:'a-study',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,
+    group_id:'a-study',version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,
     submission_student_ids:[],
     assessment:{type:'submission',response_mode:'video',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}
   };
@@ -618,7 +618,7 @@ test('Teacher Studio projects student_started from activityByClass and switches 
   const quizItem={
     id:'pub-quiz',type:'assignment',title:'Published Quiz',publication_state:'published',
     starts_at:1000,ends_at:null,description:'Quiz prompt',asset_id:null,
-    group_id:'pub-quiz',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,
+    group_id:'pub-quiz',version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,
     submission_student_ids:[],
     assessment:{type:'submission',response_mode:'choice',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}
   };

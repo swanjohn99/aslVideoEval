@@ -150,7 +150,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               publication_state:itemPubState,
               starts_at:finite(item.starts_at),
               release_at:effectiveStart??0,
-              due_at:finite(item.due_at),
+              ends_at:finite(item.ends_at),
               grace_days:Number.isSafeInteger(item.grace_days)?item.grace_days:0,
               closes_at:closesAt,
               close_origin:item.close_origin??null,

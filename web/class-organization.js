@@ -41,7 +41,7 @@ export function sortBrowserItems(items,selection,level='classes'){
   const {key,direction}=normalizeSort(selection);
   if(key==='default')return [...items];
   const sign=direction==='asc'?1:-1;
-  const date=item=>level==='content'&&item.kind==='assignment'?item.due_at:item.ends_at;
+  const date=item=>item.ends_at;
   const status=item=>item.student_organization?(item.student_organization.active?0:({future:1,past:2}[item.status]??3)):({draft:0,published:1}[item.publication_state]??2);
   return items.map((item,index)=>({item,index})).sort((a,b)=>{
     let cmp=0;

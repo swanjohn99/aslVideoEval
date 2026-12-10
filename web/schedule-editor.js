@@ -19,7 +19,7 @@ export function createScheduleEditor({item, timezone, deadlineTime=item.submissi
   const getTimezone=()=>fields.get('timezone')?.value||timezone;
   const getDeadline=()=>fields.get('deadline_time')?.value||deadlineTime;
   if(item.kind==='assignment'){
-    period=createSliderPeriod({kind:item.kind,start:item.starts_at,end:item.due_at,timezone,deadlineTime,startInput:start,getTimezone,getDeadline,onChange:()=>updatePreview(),endLabel:'Due date'});
+    period=createSliderPeriod({kind:item.kind,start:item.starts_at,end:item.ends_at,timezone,deadlineTime,startInput:start,getTimezone,getDeadline,onChange:()=>updatePreview(),endLabel:'Due date'});
     element.append(period.group);
     field('grace_days','Grace period (calendar days)',item.grace_days??0,'number');
     element.append(node('p','Submission closes at the stored cutoff. Changing due date or grace explicitly replaces the cutoff; unrelated edits do not.'));
@@ -43,8 +43,7 @@ export function createScheduleEditor({item, timezone, deadlineTime=item.submissi
     const patch={};
     for(const [key,input] of fields)if(input.value!==original.get(key)||!currentItem.submission_settings_configured&&['timezone','deadline_time'].includes(key))patch[key]=key==='grace_days'?Number(input.value):input.value||null;
     const periodPatch=period?.changedEnd()||{};
-    if(item.kind==='assignment'&&Object.hasOwn(periodPatch,'end'))patch.due=periodPatch.end;
-    else Object.assign(patch,periodPatch);
+    Object.assign(patch,periodPatch);
     return patch;
   }
   function updatePreview(){
@@ -55,10 +54,10 @@ export function createScheduleEditor({item, timezone, deadlineTime=item.submissi
       const delta=item.starts_at!=null&&next!=null?calendarDayDelta(item.starts_at,next,timezone):0;
       if(delta)preview.append(node('p','Parent start moves '+delta+' calendar days. Scheduled descendants move with their existing durations; manual ends stay fixed.'));
       if(item.kind==='assignment'){
-        const dueChanged=Object.hasOwn(patch,'due'),graceChanged=Object.hasOwn(patch,'grace_days');
-        const due=dueChanged?scheduleTimestamp(patch.due,zone,true,deadline):shiftCalendarDays(item.due_at,delta,timezone);
+        const dueChanged=Object.hasOwn(patch,'end'),graceChanged=Object.hasOwn(patch,'grace_days');
+        const due=dueChanged?scheduleTimestamp(patch.end,zone,true,deadline):shiftCalendarDays(item.ends_at,delta,timezone);
         const grace=Number(fields.get('grace_days').value);
-        const stored=item.closes_at??item.ends_at??null, manual=item.end_origin==='manual_close';
+        const stored=item.closes_at??null, manual=item.close_origin==='manual_close';
         const proposed=dueChanged||graceChanged?shiftCalendarDays(due,grace,zone):manual?stored:shiftCalendarDays(stored,delta,timezone);
         preview.append(node('p','Academic due: '+lifecycleDate(due,zone,'No due date')+' · Grace: '+grace+' calendar days.'));
         preview.append(node('p','Submission closes (stored'+(manual?' manual cutoff':'')+'): '+lifecycleDate(stored,timezone,'No cutoff')));

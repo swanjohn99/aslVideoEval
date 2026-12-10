@@ -65,7 +65,6 @@ classDiagram
         description
     }
     class Assignment {
-        due_at
         grace_days
         closes_at
         assessment
@@ -282,7 +281,7 @@ The edit dialog is composed in [views/node-editor.js](../web/classes-data/views/
 
 PR #250 changed publication to initialize an unset start timestamp only. PR #251 consolidated the date-range display and schedule field selection across class, unit, lesson and assignment. Publishing preserves a previously configured start, including a future date; Draft does not erase it. The underlying timestamp retains its time of day.
 
-All four node types use the common lifecycle controls in Classes. `classesScheduleFields()` selects the same fields for the compact row and edit dialog, and `classesScheduleRange()` displays their calendar dates in the class timezone. Branch and leaf rows share `browserScheduleCell()`; expanded branches keep their date range visible. Classes, units and lessons display start to end; assignments display start to due date, not their submission cutoff. Date-only formatting does not change the stored timestamp. Assignment grace and manual cutoff are separate from the academic due date.
+All four node types use the common lifecycle controls in Classes. `classesScheduleFields()` selects the same fields for the compact row and edit dialog, and `classesScheduleRange()` displays their calendar dates in the class timezone. Branch and leaf rows share `browserScheduleCell()`; expanded branches keep their date range visible. Classes, units and lessons display start to end; assignments display start to due date, not their submission cutoff. Date-only formatting does not change the stored timestamp. All four node types use `starts_at` and `ends_at` in the class document and student projection. For an assignment, `ends_at` is displayed as **Due date**; it is the same scheduled end field used by other nodes. `grace_days` and `closes_at` remain separate, representing the grace period and actual final submission cutoff. Existing class documents and local drafts with the old `due_at` field are normalized when read; subsequent saves contain only the common field. The previous due date is preserved, not replaced by the final submission cutoff.
 
 Publication controls visibility through all ancestors. The effective start for participation is constrained by ancestor starts. An assignment can remain independently available for eligible submission after class end, subject to its actual cutoff and protected-work rules. Follow the canonical business rules for the distinction between viewing and participating.
 

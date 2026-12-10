@@ -1,7 +1,17 @@
 // Browser-only durable per-class store. No network or application startup side effects.
 // Each class is stored under its own key in IndexedDB objectStore 'classes',
 // so editing or syncing one class never rewrites other classes.
+import {normalizeLegacyAssignmentDates} from '../../shared/classes-data/model.js';
+
 const copy=value=>structuredClone(value);
+function normalizeClassRecord(record){
+  if(record){
+    normalizeLegacyAssignmentDates(record.working);
+    normalizeLegacyAssignmentDates(record.saved);
+    normalizeLegacyAssignmentDates(record.course);
+  }
+  return record;
+}
 
 export function workspaceError(code,message){
   return Object.assign(new Error(message),{code});
@@ -163,7 +173,11 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
   let closed=false;
   const check=()=>{if(closed)throw workspaceError('CLOSED','Workspace closed.');};
 
-  const hydrate=async()=>{check();const data=await storage.readAll();check();return copy(data);};
+  const hydrate=async()=>{
+    check();const data=copy(await storage.readAll());check();
+    for(const record of Object.values(data.classes||{}))normalizeClassRecord(record);
+    return data;
+  };
 
   const mutateClass=async(classId,fn,serial)=>{
     check();
@@ -171,8 +185,9 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       check();
       if(serial!==undefined&&((current?.serial??0)!==serial))
         throw workspaceError('LOCAL_CHANGED','Local class changed.');
-      const next=fn(current);
+      const next=fn(normalizeClassRecord(current));
       if(next===null)return null;
+      normalizeClassRecord(next);
       next.serial=(current?.serial??0)+1;
       return next;
     });
@@ -272,7 +287,7 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
     freezeClassSave:async(classId,prepare,{releaseId=null}={})=>{
       check();
       const all=await storage.readAll();
-      const cur=all.classes[classId];
+      const cur=normalizeClassRecord(all.classes[classId]);
       if(!cur||cur.outbox||!cur.dirty)return cur?copy(cur):null;
       const request=await prepare(copy(cur));
       const validSavePayload=request?.action==='save'&&

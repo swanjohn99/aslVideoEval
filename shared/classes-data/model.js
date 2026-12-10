@@ -2,6 +2,20 @@ import {PROTOCOL_VERSION,fail,keys,object,id,integer,string,bool,oneOf,array,uni
 
 import {legacyAssessmentFields,validateInstructionalContent} from './instructional-content.js';
 
+// Convert existing class documents at their read boundary. The old academic due
+// date was authoritative; never substitute the final submission cutoff.
+export function normalizeLegacyAssignmentDates(course){
+  for(const unit of Array.isArray(course?.units)?course.units:[]){
+    for(const item of Array.isArray(unit?.items)?unit.items:[]){
+      if(item?.type==='assignment'&&own(item,'due_at')){
+        item.ends_at=item.due_at;
+        delete item.due_at;
+      }
+    }
+  }
+  return course;
+}
+
 export function newEntityId(){return globalThis.crypto.randomUUID();}
 const state=v=>oneOf(v,['draft','published'],'publication state');
 const timestamp=v=>nullable(v,x=>integer(x,'UTC milliseconds'));
@@ -9,7 +23,7 @@ const required=['id','title','publication_state','starts_at','ends_at'];
 const originFields=['start_origin','end_origin'];
 const classFields=[...required,'revision','timezone','deadline_time','tags','favorite'];
 const itemFields=[...required,'type','description','asset_id'];
-const assignmentFields=['group_id','version','predecessor_id','due_at','grace_days','closes_at','close_origin','submission_student_ids','definition_revision'];
+const assignmentFields=['group_id','version','predecessor_id','grace_days','closes_at','close_origin','submission_student_ids','definition_revision'];
 const libraryLinkFields=['library_id','reuse_mode','source'];
 const additionalAssignmentFields=['assignment_metadata','assessment','comments',...libraryLinkFields,...legacyAssessmentFields];
 function dateOrder(start,end,record){
@@ -55,11 +69,11 @@ function itemHeader(v,parent){
   canonicalJson(v.description);nullable(v.asset_id,id);validateInstructionalContent(v);
   if(v.type==='assignment'){
     id(v.group_id);integer(v.version,'version',1);nullable(v.predecessor_id,id);
-    timestamp(v.due_at);integer(v.grace_days,'grace days');timestamp(v.closes_at);
+    integer(v.grace_days,'grace days');timestamp(v.closes_at);
     nullable(v.close_origin,string);uniqueIds(v.submission_student_ids);digest(v.definition_revision);
     if(v.closes_at!==null&&v.starts_at!==null&&v.closes_at<=v.starts_at&&v.close_origin!=='manual_close')
       fail('Assignment closes before start','INVALID_SCHEDULE',{entity_ids:[v.id]});
-    if(v.due_at!==null&&v.closes_at!==null&&v.closes_at<v.due_at&&v.close_origin!=='manual_close')
+    if(v.ends_at!==null&&v.closes_at!==null&&v.closes_at<v.ends_at&&v.close_origin!=='manual_close')
       fail('Assignment cutoff before due date','INVALID_SCHEDULE',{entity_ids:[v.id]});
     for(const field of additionalAssignmentFields)if(own(v,field))canonicalJson(v[field]);
   }
