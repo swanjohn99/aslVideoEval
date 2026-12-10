@@ -122,12 +122,12 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
     duration.setAttribute('aria-valuetext',readout.textContent);
     endInput.min=a||'';endInput.disabled=locked||!a;duration.disabled=locked||!a;
     clearStart.disabled=locked||!a;clearEnd.disabled=locked||!b;startInput.disabled=locked;
-    note.textContent=!a?'Select a start date to set the duration.':b&&fixedEnd&&!explicitEnd?'Stored cutoff: '+lifecycleDate(end,timezone)+'. Edit the end date to replace it.':'Drag to set whole weeks, or fine-tune the date above. An empty '+endLabel.toLowerCase()+' has no deadline.';
+    note.textContent=!a?'Select a start date to set the duration.':kind==='class'?'Changing the start date keeps the end date unchanged. Choose an end date or adjust the duration slider to change it.':b&&fixedEnd&&!explicitEnd?'Stored cutoff: '+lifecycleDate(end,timezone)+'. Edit the end date to replace it.':'Drag to set whole weeks, or fine-tune the date above. An empty '+endLabel.toLowerCase()+' has no deadline.';
   }
   function notify(){refresh();onChange();}
   function changeStart(){
     const next=startInput.value,days=inclusiveDays(lastStart,endInput.value);
-    if(next&&lastStart&&next!==lastStart&&days>0&&(!fixedEnd||explicitEnd))endInput.value=offsetDate(next,days-1);
+    if(kind!=='class'&&next&&lastStart&&next!==lastStart&&days>0&&(!fixedEnd||explicitEnd))endInput.value=offsetDate(next,days-1);
     // Remember the last selected start while it is temporarily cleared, so
     // restoring or replacing it preserves the visible duration.
     if(next)lastStart=next;notify();
@@ -153,11 +153,9 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
     },
     changedEnd(){
       const value=endInput.value||null,original=initial.endDate||null;
-      if(!explicitEnd){
-        // Class ends do not move on a start-only server update; unit and
-        // assignment dates shift on the server, preserving exact timestamps.
-        return kind==='class'&&value!==original?{end:value}:{};
-      }
+      // Changing a class start alone must never write its end date.
+      // Preserve the stored timestamp unless the teacher edits the end explicitly.
+      if(!explicitEnd)return {};
       if(value===original&&startInput.value===initial.startDate)return {};
       if(value===original&&!value)return {};
       return {end:value};
