@@ -172,3 +172,10 @@ test('teacher and student Studio share one permanent toolbar with ordered contro
   assert.doesNotMatch(css,/\.workspace\.teacher-content-expanded #studio-content-tabs\s*,/);
   assert.match(css,/#unit-comments-panel :is\(\[data-refresh\],\[data-panel-side-toggle\]\)\{display:none!important\}/);
 });
+
+test('scheduled midnight end label uses inclusive day but manual closure shows actual day',()=>{
+  const cutoff=Date.UTC(2027,0,11,5),item={is_assignment:true,closes_at:cutoff,schedule_timezone:'America/New_York',close_origin:'scheduled'};
+  const label=day=>new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(Date.UTC(2027,0,day,12)));
+  assert.equal(studioResponseButtonLabel(item,{now:cutoff}),'Ended on '+label(10));
+  assert.equal(studioResponseButtonLabel({...item,close_origin:'manual_close'},{now:cutoff}),'Ended on '+label(11));
+});

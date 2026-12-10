@@ -62,3 +62,21 @@ test('grace is local calendar days across DST; timezone changes preserve future 
   rebaseFutureSchedules(c,'America/New_York','America/Chicago',0);
   assert.equal(c.starts_at,before+3600000);assert.equal(c.ends_at,after+3600000);
 });
+
+test('hierarchy rejects next-day start at exclusive midnight; equal start/end dates remain valid',()=>{
+  for(const zone of ['UTC','America/New_York','Asia/Kolkata','Pacific/Kiritimati']){
+    const start=scheduleTimestamp('2027-01-10',zone),end=scheduleTimestamp('2027-01-10',zone,true);
+    const c={id:'c',timezone:zone,starts_at:start,ends_at:end,units:[{id:'u',starts_at:start,ends_at:end,items:[{id:'a',type:'assignment',starts_at:start,ends_at:end,grace_days:0}]}]};
+    validateScheduleHierarchy(c);
+    c.units[0].items[0].starts_at=end;
+    assert.throws(()=>validateScheduleHierarchy(c),{code:'INVALID_SCHEDULE'});
+    c.units[0].items[0].starts_at=null;c.units[0].starts_at=end;
+    assert.throws(()=>validateScheduleHierarchy(c),{code:'INVALID_SCHEDULE'});
+  }
+});
+test('midnight grace preserves the calendar end date across skipped midnight',()=>{
+  const zone='America/Santiago';
+  const due=scheduleTimestamp('2027-09-04',zone,true,'00:00');
+  assert.equal(scheduledFinalSubmission(due,1,zone),scheduleTimestamp('2027-09-05',zone,true,'00:00'));
+  assert.equal(scheduledFinalSubmission(due,0,zone),due);
+});

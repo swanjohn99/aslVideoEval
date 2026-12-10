@@ -66,6 +66,20 @@ export function scheduleTimestamp(value,timezone='UTC',end=false,deadlineTime='0
   if(later&&later.local-target<86400000)return later.instant;
   throw new RangeError('This date is not available in the class timezone.');
 }
+// A scheduled end at the first instant of the next local day belongs to the
+// preceding calendar day, even when a DST transition skipped midnight.
+export function isEndOfCalendarDay(timestamp,timezone='UTC'){
+  return timestamp!=null&&scheduleDate(timestamp,timezone,true)!==scheduleDate(timestamp,timezone);
+}
+export function shiftScheduledEndDays(timestamp,days,timezone='UTC'){
+  if(timestamp==null||days===0)return timestamp;
+  if(isEndOfCalendarDay(timestamp,timezone))return scheduleTimestamp(calendarDateOffset(scheduleDate(timestamp,timezone,true),days),timezone,true,'00:00');
+  return shiftCalendarDays(timestamp,days,timezone);
+}
+export function formatScheduleDay(timestamp,timezone='UTC',end=false,locale=undefined){
+  const day=scheduleDate(timestamp,timezone,end);
+  return day?new Intl.DateTimeFormat(locale,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(day+'T12:00:00Z')):'';
+}
 export function displayScheduleDate(timestamp,timezone='UTC',end=false,shortYear=false){
   const date=scheduleDate(timestamp,timezone,end);if(!date)return '';
   const [y,m,d]=date.split('-');return m+'/'+d+'/'+(shortYear?y.slice(-2):y);

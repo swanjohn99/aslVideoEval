@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createClassStore,createMemoryClassStorage} from '../../../web/classes-data/workspace-store.js';
-import {createClassesAdapter} from '../../../web/classes-data/classes-adapter.js';
+import {createClassesAdapter,lifecycleActionTime} from '../../../web/classes-data/classes-adapter.js';
 import {encodeClass,decodeClass} from '../../../web/classes-data/workspace-compression-worker.js';
 import {isInactiveClass} from '../../../shared/classes-data/class-projection.js';
 
@@ -413,3 +413,17 @@ test('inactive classes remain read-only for edits and child deletions but can be
   adapter.close();
 });
 
+
+test('lifecycle action clock uses the server online and an estimate offline',async()=>{
+  let online=true,calls=0;
+  const deps={online:()=>online,now:()=>123,readServerTime:async()=>{calls++;return 456;}};
+  for(const operation of ['publish','publish_all','close'])assert.equal(await lifecycleActionTime({type:'lifecycle',operation},deps),456);
+  assert.equal(await lifecycleActionTime({type:'replace'},deps),456);
+  assert.equal(await lifecycleActionTime({type:'patch'},deps),123);
+  assert.equal(calls,4);
+  online=false;
+  assert.equal(await lifecycleActionTime({type:'lifecycle',operation:'publish'},deps),123);
+  assert.equal(calls,4);
+  online=true;
+  await assert.rejects(()=>lifecycleActionTime({type:'lifecycle',operation:'close'},{...deps,readServerTime:async()=>{throw Error('unavailable');}}),/unavailable/);
+});

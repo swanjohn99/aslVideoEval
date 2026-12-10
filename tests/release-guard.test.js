@@ -152,7 +152,9 @@ test('Worker /api/release returns release_id and X-ClipResponse-Release without 
   assert.equal(getRes.status, 200);
   assert.equal(getRes.headers.get(RELEASE_HEADER), 'release-v2');
   assert.equal(getRes.headers.get('Cache-Control'), 'no-store, max-age=0');
-  assert.deepEqual(await getRes.json(), {release_id: 'release-v2'});
+  const release=await getRes.json();
+  assert.equal(release.release_id,'release-v2');
+  assert.ok(Number.isSafeInteger(release.server_now)&&Math.abs(Date.now()-release.server_now)<10000);
 
   const headRes = await worker.fetch(new Request('https://app.clipresponse.test/api/release', {method: 'HEAD'}), env);
   assert.equal(headRes.status, 200);

@@ -1,5 +1,5 @@
 import {fail} from './contracts.js';
-import {shiftCalendarDays,rebaseCalendarTimezone,scheduleDate,scheduleTimestamp,calendarStartWithinEnd} from './schedule-dates.js';
+import {shiftScheduledEndDays,rebaseCalendarTimezone,scheduleDate,scheduleTimestamp,calendarStartWithinEnd} from './schedule-dates.js';
 
 const children=node=>Array.isArray(node?.units)?node.units:Array.isArray(node?.items)?node.items:[];
 const finite=value=>Number.isSafeInteger(value)&&Math.abs(value)<=8.64e15?value:null;
@@ -16,19 +16,21 @@ export function effectiveSchedule(...nodes){
 }
 
 export function validateScheduleHierarchy(course){
+  const zone=course.timezone||'UTC';
+  const within=(start,end)=>calendarStartWithinEnd(start,end,zone);
   function visit(node,parent,parentNode){
     const start=finite(node?.starts_at),end=ownEnd(node);
     const bad=message=>fail((node?.title||node?.id||'Item')+': '+message,'INVALID_SCHEDULE',{entity_ids:[node?.id,parentNode?.id].filter(Boolean)});
     if(node?.starts_at!=null&&start===null||rawEnd(node)!=null&&end===null)bad('Choose valid schedule dates.');
-    if(start!=null&&end!=null&&end<start)bad('End date cannot precede start date.');
+    if(!within(start,end))bad('End date cannot precede start date.');
     if(parent){
-      if(start!=null&&parent.start!=null&&start<parent.start||end!=null&&parent.start!=null&&end<parent.start)
+      if(start!=null&&parent.start!=null&&start<parent.start||!within(parent.start,end))
         bad('Scheduled dates cannot precede the parent start date.');
-      if(start!=null&&parent.end!=null&&start>parent.end||end!=null&&parent.end!=null&&end>parent.end)
+      if(!within(start,parent.end)||end!=null&&parent.end!=null&&end>parent.end)
         bad('Scheduled dates cannot exceed the parent end date.');
     }
     const effective={start:start??parent?.start??null,end:end??parent?.end??null};
-    if(effective.start!=null&&effective.end!=null&&effective.end<effective.start)bad('Inherited end precedes start.');
+    if(!within(effective.start,effective.end))bad('Inherited end precedes start.');
     if(node?.type==='assignment'){
       if(!Number.isSafeInteger(node.grace_days??0)||(node.grace_days??0)<0)bad('Grace period must be nonnegative whole days.');
       try{scheduledFinalSubmission(effective.end,node.grace_days??0,course.timezone||'UTC');}
@@ -43,7 +45,7 @@ export function validateScheduleHierarchy(course){
 export function scheduledFinalSubmission(due,grace=0,timezone='UTC'){
   if(due==null)return null;
   if(!Number.isSafeInteger(grace)||grace<0)throw new RangeError('Choose a nonnegative whole-day grace period.');
-  const cutoff=grace===0?due:shiftCalendarDays(due,grace,timezone);
+  const cutoff=grace===0?due:shiftScheduledEndDays(due,grace,timezone);
   if(finite(cutoff)==null)throw new RangeError('Final submission date is outside the supported calendar range.');
   return cutoff;
 }
@@ -60,6 +62,18 @@ export function participationWindow(course,unit,item){
   return {start,end,cutoff};
 }
 
+// Derive time-sensitive states from instants rather than cached booleans.
+export function scheduleStatus({start=null,due=null,cutoff=null},now=Date.now()){
+  if(start!=null&&now<start)return 'upcoming';
+  if(cutoff!=null&&now>=cutoff)return 'closed';
+  if(due!=null&&now>=due)return 'late';
+  return 'open';
+}
+export function nextScheduleBoundary(values,now=Date.now()){
+  let next=null;
+  for(const value of values)if(Number.isFinite(value)&&value>now&&(next==null||value<next))next=value;
+  return next;
+}
 export function refreshAssignmentCutoffs(course,previousCourse){
   const previous=new Map();
   for(const unit of previousCourse?.units||[])for(const item of unit.items||[]){

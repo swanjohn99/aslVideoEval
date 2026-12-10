@@ -24,13 +24,13 @@ function inWorker(message,transfer=[]){
   });
 }
 
-export async function prepareClassSave(record){
+export async function prepareClassSave(record,now=Date.now()) {
   const base_revision=record.revision;
   const save_id=crypto.randomUUID();
   if(record.marked_for_deletion){
     return {class_id:record.class_id,base_revision,save_id,action:'delete'};
   }
-  const {teacher_bytes,student_bytes,active,student_asset_ids,student_asset_signature}=await inWorker({operation:'encodeClass',course:record.working,now:Date.now()});
+  const {teacher_bytes,student_bytes,active,student_asset_ids,student_asset_signature}=await inWorker({operation:'encodeClass',course:record.working,now});
   return {class_id:record.class_id,base_revision,save_id,action:'save',active,teacher_bytes,student_bytes,student_asset_ids:student_asset_ids||[],student_asset_signature};
 }
 
@@ -38,6 +38,13 @@ const validRevision=value=>Number.isSafeInteger(value)&&value>=0;
 
 export function createPreviewTransport(){
   return {
+    async readServerTime(){
+      const r=await fetch('/api/release',{cache:'no-store',credentials:'same-origin'});
+      if(!r.ok)throw Error('Could not verify server time. Try again or work offline.');
+      const {server_now}=await r.json();
+      if(!Number.isSafeInteger(server_now)||server_now<=0)throw Error('Server time unavailable. Refresh to update ClipResponse.');
+      return server_now;
+    },
     async readRevisions({active}={}){
       const suffix=active===1?'?active=1':active===0?'?active=0':'';
       const data=await request('/teacher/classes/revisions'+suffix);

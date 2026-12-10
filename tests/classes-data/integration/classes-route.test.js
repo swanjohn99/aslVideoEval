@@ -1106,3 +1106,17 @@ test('authoritative class saves reject out-of-parent scheduled dates without rel
   await assert.rejects(()=>saveTeacherClass(d1,'teacher',course.id,{base_revision:0,save_id:'invalid-schedule',active:1,teacher_data:new Uint8Array(gzipSync(JSON.stringify(course)))}),error=>error.code==='INVALID_SCHEDULE');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM class_blobs WHERE class_id=?').get(course.id).n,0);
 });
+
+// The browser's active header is a hint, not an authoritative clock.
+test('Worker calculates active class state from its own time despite client clock skew',async t=>{
+  const {d1,db}=sqliteEnv(t);
+  const start=Date.UTC(2027,0,1,12),end=Date.UTC(2027,0,10,17);
+  for(const [id,clientActive,serverNow,expected] of [
+    ['clock-behind',1,end+1,0],['clock-ahead',0,end-1,1]
+  ]){
+    const course=baseClass(id,{publication_state:'published',starts_at:start,ends_at:end});
+    const result=await saveTeacherClass(d1,'teacher',id,{base_revision:0,save_id:'save-'+id,active:clientActive,teacher_data:new Uint8Array(gzipSync(JSON.stringify(course)))},serverNow);
+    assert.equal(result.active,expected);
+    assert.equal(db.prepare('SELECT active FROM class_blobs WHERE class_id=?').get(id).active,expected);
+  }
+});
