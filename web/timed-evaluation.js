@@ -24,6 +24,7 @@ async function supportedRecorder(student) {
 }
 
 export async function startTimedEvaluation({assignment, storage, onClaim, onSubmit, onCancel = () => {}, onError = () => {}}) {
+  if(assignment?.class_blobs)throw new Error('Timed evaluation requires the Classes attempt service. Any local recording is retained.');
   let stream, recorder, teacherUrl, deadline = 0, ticker = 0, stopTimer = 0, active = false;
   const dialog = document.createElement('dialog'); dialog.className = 'timed-evaluation-dialog';
   const cleanup = () => {
@@ -62,20 +63,6 @@ export async function startTimedEvaluation({assignment, storage, onClaim, onSubm
       yes.disabled = no.disabled = true;
       const status = dialog.querySelector('.timed-status'); status.textContent = 'Securing your evaluation attempt…';
       try {
-        if (assignment.class_blobs && storage.studentResponseStore) {
-          if (globalThis.navigator?.onLine === false) {
-            throw new Error('Timed evaluations require an internet connection to start.');
-          }
-          const version = String(assignment.definition_revision || assignment.content_revision_id || assignment.version || 'v1');
-          const started = await storage.studentResponseStore.markStarted({
-            assignment_id: assignment.id,
-            class_id: assignment.class_id,
-            assignment_version: version
-          });
-          if (!started) {
-            throw new Error('Could not confirm your online start with the server. Check your connection and try again.');
-          }
-        }
         teacher.muted = true; await teacher.play(); teacher.pause(); teacher.currentTime = 0; teacher.muted = false;
         const result = await storage.request(`/api/assignments/${encodeURIComponent(assignment.id)}/evaluation-attempts`, {
           method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({request_id:requestId})});
