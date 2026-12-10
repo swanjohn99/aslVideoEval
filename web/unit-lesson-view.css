@@ -441,7 +441,15 @@
 .unit-discussion .unit-focused-text.is-instruction{
   background:var(--instruction-surface);border-inline-start:3px solid var(--instruction-accent);
 }
-.unit-discussion .unit-focused-text>[data-focused-text-heading][hidden]{display:none}
+.unit-stage-author{
+  flex:0 1 auto;min-width:0;max-width:35%;margin-inline-start:auto;
+  color:var(--muted);font-size:.78rem;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;text-align:end;
+}
+.unit-stage-author[hidden]{display:none!important}
+.unit-discussion .unit-quick-bar:has(button:disabled){cursor:not-allowed}
+.unit-discussion .unit-quick-bar:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.unit-discussion .unit-quick-bar button:disabled{pointer-events:none}
 .unit-discussion .unit-instructions-actions{
   background:var(--instruction-group-surface);border-radius:6px;padding:2px 6px;
 }

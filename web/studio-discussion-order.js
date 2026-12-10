@@ -35,3 +35,28 @@ export function orderDiscussionThreads(comments){
   for(const c of ordered){const root=rootId(c);if(root!==c.id){if(!children.has(root))children.set(root,[]);children.get(root).push(c);}}
   return ordered.filter(c=>rootId(c)===c.id).flatMap(c=>[c,...(children.get(c.id)||[])]);
 }
+
+export function studioStageAuthor(item,hasSelection=true){
+  if(!hasSelection)return '';
+  return !item||item.is_prompt||item.is_teacher?'Teacher':item.author_name||'Student';
+}
+
+// These are the effective dates already projected from class, unit and item.
+// The server still enforces all participation restrictions.
+export function studioParticipationStart(item,{isTeacher=false,now=Date.now()}={}){
+  if(isTeacher||!item)return null;
+  const raw=item.effective_starts_at??item.release_at??item.starts_at;
+  const start=Number(raw);
+  return raw!=null&&Number.isFinite(start)&&start>now?start:null;
+}
+export function studioParticipationMessage(item,options){
+  const start=studioParticipationStart(item,options);
+  if(start===null)return '';
+  let date;
+  try{
+    date=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:item.schedule_timezone||'UTC'}).format(start);
+  }catch{
+    date=new Date(start).toLocaleString();
+  }
+  return 'Class participation starts on '+date+' ('+(item.schedule_timezone||'UTC')+').';
+}

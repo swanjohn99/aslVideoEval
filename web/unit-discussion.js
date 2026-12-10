@@ -6,7 +6,7 @@ import {CloudflareStorage} from './cloudflare-storage.js';
 import {recordStudentSubmission, openVideoPopup} from './student-recorder.js';
 import {renderVideoTextContent} from './teaching-description.js';
 
-import {isStudioInstruction, showStudioCommentAuthor, partitionStudioDiscussion, orderDiscussionThreads} from './studio-discussion-order.js';
+import {isStudioInstruction, showStudioCommentAuthor, studioStageAuthor, studioParticipationStart, studioParticipationMessage, partitionStudioDiscussion, orderDiscussionThreads} from './studio-discussion-order.js';
 import {groupStudentReviews,reviewCounts} from './student-thread-review.js';
 import {nextUnansweredQuestion, clampQuizSeek, extractVideoQuestionCheckpoints} from './quiz-core.js';
 import {RELEASE_ID} from './release-id.js';
@@ -178,6 +178,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   let blobState = null, replyTarget = null, focusedComment = null;
   const reviewsSaving=new Set();
   let composerOpen = false;
+  let participationTimer = null;
   let activeCheckpoint = null, checkpointSubmitting = false;
   let videoWarningDismissed = false;
   const instructionCollapseKey = item => `clipresponse:instructions-collapsed:${userId || ''}:${commentVideoId(item)}`;
@@ -250,8 +251,42 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   const composerHasVideo = () => !draft()?.standalone && hasStageVideo();
 
+  const participationBlocked = (item=selected) => studioParticipationStart(item,{isTeacher})!==null;
+
+  function syncParticipationControls() {
+    const message=studioParticipationMessage(selected,{isTeacher});
+    const blocked=Boolean(message);
+    const quickBar=$('[data-quick-bar]');
+    const openBtn=$('[data-open-composer]');
+    const stageBtn=$('[data-feedback]');
+    openBtn.disabled=stageBtn.disabled=blocked;
+    for(const node of [quickBar,openBtn,stageBtn])node.title=message;
+    if(blocked){
+      quickBar.tabIndex=0;
+      quickBar.setAttribute('aria-label',openBtn.textContent+'. '+message);
+      openBtn.setAttribute('aria-description',message);
+      stageBtn.setAttribute('aria-description',message);
+    }else{
+      quickBar.removeAttribute('tabindex');
+      quickBar.removeAttribute('aria-label');
+      openBtn.removeAttribute('aria-description');
+      stageBtn.removeAttribute('aria-description');
+    }
+  }
+
+  function scheduleParticipationRefresh(){
+    clearTimeout(participationTimer);
+    const start=studioParticipationStart(selected,{isTeacher});
+    if(start!==null)participationTimer=setTimeout(()=>{
+      if(destroyed)return;
+      syncParticipationControls();
+      renderComments();
+      scheduleParticipationRefresh();
+    },Math.min(2147483647,Math.max(1,start-Date.now())));
+  }
+
   function openComposer({focus = true, standalone = false, instruction = false, parentId = null, preserveReply = false} = {}) {
-    if (!commentVideoId(selected)) return;
+    if (!commentVideoId(selected) || participationBlocked()) return;
     if (!preserveReply) replyTarget = null;
     setComposerContext(standalone);
     const entryDraft = draft();
@@ -337,7 +372,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   window.addEventListener('still-local-cache-cleared', onLocalCacheCleared);
 
   function currentCheckpoints() {
-    if (isTeacher || !hasStageVideo()) return {questions: [], answeredIds: new Set(), answersByQuestionId: new Map()};
+    if (isTeacher || participationBlocked() || !hasStageVideo()) return {questions: [], answeredIds: new Set(), answersByQuestionId: new Map()};
     return extractVideoQuestionCheckpoints(comments, {
       parentCommentId: focusedComment && !focusedComment.is_prompt ? focusedComment.id : null,
       studentId: userId
@@ -383,7 +418,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   }
 
   async function submitCheckpointAnswer() {
-    if (!activeCheckpoint || checkpointSubmitting || !selected || !isBlobLesson(selected)) return;
+    if (!activeCheckpoint || checkpointSubmitting || !selected || !isBlobLesson(selected) || participationBlocked()) return;
     const checkpoint = activeCheckpoint;
     let answerText = '';
     if (checkpoint.choices.length) {
@@ -482,8 +517,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     $('[data-captured]').textContent = draft()?.captured ? 'Timestamp captured' : '';
     const attached = draft()?.file;
     const emptyDraft = !draft()?.body.trim() && !attached;
-    $('[data-submit]').disabled = posting || emptyDraft;
-    $('[data-save-draft]').disabled = posting || emptyDraft || !isBlobLesson(selected);
+    $('[data-submit]').disabled = posting || emptyDraft || participationBlocked();
+    $('[data-save-draft]').disabled = posting || emptyDraft || !isBlobLesson(selected) || participationBlocked();
     $('[data-save-draft]').hidden = !isBlobLesson(selected);
     const showQuestionComposer = Boolean(isTeacher && isBlobLesson(selected) && composerHasVideo() && !replyTarget && !(focusedComment && !focusedComment.is_teacher));
     $('[data-question-box]').hidden = !showQuestionComposer;
@@ -525,6 +560,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     if (recordBtn) recordBtn.textContent = labels.recordButton;
     const uploadBtn = $('[data-upload-feedback]');
     if (uploadBtn) uploadBtn.textContent = labels.uploadButton;
+    syncParticipationControls();
   }
 
   function buildPromptComment(item, state) {
@@ -806,16 +842,23 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     });
   }
 
+  function syncStageAuthor(){
+    const author=$('[data-stage-author]');
+    author.textContent=studioStageAuthor(focusedComment,Boolean(selected));
+    author.hidden=!author.textContent;
+    author.title=author.textContent;
+  }
+
   async function focusCommentOnStage(item) {
     if (composerOpen && draft()?.standalone) closeComposer();
     focusedComment = item && !item.is_prompt ? item : null;
+    syncStageAuthor();
     clearMediaPlayer(player);
     player.pause();
     player.removeAttribute('src');
     player.load();
 
     const focusedTextSection = $('[data-focused-text]');
-    const focusedTextHeading = $('[data-focused-text-heading]');
     const focusedTextBody = $('[data-focused-text-body]');
     const hasVideo = hasStageVideo();
     const videoNodes = ['.unit-player', '.unit-timeline', '.unit-controls', '.unit-markers'].map($);
@@ -842,9 +885,6 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       } else {
         focusedTextSection.hidden = false;
         const instruction = isStudioInstruction(focusedComment, {isAssignment: Boolean(selected?.is_assignment)});
-        const showAuthor = showCommentAuthor(focusedComment);
-        focusedTextHeading.hidden = !showAuthor;
-        focusedTextHeading.textContent = showAuthor ? `Comment by ${focusedComment.author_name}` : '';
         focusedTextSection.classList.toggle('is-instruction', instruction);
         focusedTextBody.textContent = focusedComment.body || '';
       }
@@ -903,6 +943,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     }
   }
   function renderComments() {
+    syncStageAuthor();
     const list = $('[data-comments]');
     const quickBar = $('[data-quick-bar]');
     quickBar.remove();
@@ -1058,8 +1099,11 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         replyBtn.type = 'button';
         replyBtn.className = 'unit-text-button';
         replyBtn.textContent = 'Reply';
+        replyBtn.disabled = participationBlocked();
+        replyBtn.title = studioParticipationMessage(selected,{isTeacher});
         replyBtn.onclick = event => {
           event.stopPropagation();
+          if(participationBlocked())return;
           replyTarget = isTeacher && !item.is_teacher
             ? {student_id: item.author_id, comment_id: item.id, author_name: item.author_name}
             : null;
@@ -1321,6 +1365,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     player.removeAttribute('src');
     player.load();
     selected = next;
+    syncStageAuthor();
+    scheduleParticipationRefresh();
     comments = [];
     blobState=null;
     updateHeaderMeta(next);
@@ -1602,7 +1648,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   };
 
   async function postPending(target, record) {
-    if (!target || !record || posting) return;
+    if (!target || !record || posting || participationBlocked(target)) return;
     const key = draftKey(target), session = storage.mediaSession;
     posting = true; updateTimeline();
     say(record.jobId ? 'Synchronizing video comment… You may continue to another item.' : (record.status === 'draft' ? 'Saving draft…' : 'Posting comment…'));
@@ -1846,7 +1892,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   }
   function submitComposer(statusValue = 'published') {
     const target=selected,entryDraft=draft();
-    if(!target||!commentVideoId(target)||posting)return;
+    if(!target||!commentVideoId(target)||posting||participationBlocked(target))return;
     const existing=readPending(target);
     if(existing){void postPending(target,existing);return;}
     if(!entryDraft?.body.trim()&&!entryDraft?.file)return;
@@ -1922,7 +1968,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       // changes must retain the existing full-refresh behavior.
       const shape=item=>JSON.stringify([item.title,item.publication_state,item.asset_id||item.video_asset_id||null,
         item.description_rich||item.description||[],item.starts_at,item.ends_at,item.locked,item.student_started,
-        item.comments_private,item.response_policy,item.quiz_question_count]);
+        item.comments_private,item.response_policy,item.quiz_question_count,item.effective_starts_at,item.release_at,item.schedule_timezone]);
       if(shape(next)!==shape(selected))return false;
       selected={...selected,comments:next.comments||[]};
       if(blobState){comments=mergeBlobComments(blobState);renderComments();}
@@ -1932,6 +1978,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     destroy() {
       persistComposerDraft();
       destroyed = true;
+      clearTimeout(participationTimer);
       unsubscribeMedia?.();
       unsubscribeComments?.();
       if(!storage.getCommentController&&!posting)commentController?.close();
