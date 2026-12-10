@@ -32,7 +32,7 @@ function fixture(classes,{tabbed=true,emptyContext=null}={}){
     allLmsClasses:()=>env.lmsClassTree.classes,searchableBreadcrumb:control=>control,
     displayStudioClasses:()=>env.lmsClassTree.classes,studentWorkspaceEnabled:()=>false,
     renderStudentWorkspaceActions(){},
-    updateTeacherUploadVisibility(){},cacheCurrentTeacherAssignment(){},
+    cacheCurrentTeacherAssignment(){},
     feedbackHandoff:{cancel(){}},render(){},historyReplace:url=>{env.url=url;},
     studioReleaseFilter,
     fetch:async()=>({ok:true,json:async()=>env.dashboard}),
@@ -157,4 +157,15 @@ test('Studio leaves content publication and scheduling administration in Classes
   assert.doesNotMatch(styles,/teacher-content-lifecycle|studio-publication-/);
   assert.ok(source.includes('storage?.lifecycle?.renderControls('));
   assert.ok(source.includes('syncWrittenReviewPanel();'));
+});
+
+test('Studio removes teacher batch student uploads without removing student upload controls',()=>{
+  const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
+  for(const marker of ['assignment-inbox','assignment_inbox','updateTeacherUploadVisibility','currentBreadcrumbUploadAssignment','selectedTeacherUploadAssignmentId']){
+    assert.ok(!source.includes(marker),marker);
+    assert.ok(!html.includes(marker),marker);
+  }
+  assert.match(html,/id="student-upload"/);
+  assert.ok(source.includes("bindClick('student-upload'"));
+  assert.ok(source.includes("bindClick('student-record'"));
 });
