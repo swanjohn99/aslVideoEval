@@ -63,7 +63,8 @@ test('new lesson and assignment use common JSON content fields; only assignments
     const entity={id:'new:'+kind,title:'New '+kind};
     workspace=applyCommand(workspace,{type:'create',kind,target_id:unit.id,entity}).workspace;
     const item=findEntity(workspace,entity.id);
-    assert.equal(item.description,null);assert.equal(item.asset_id,null);assert.equal(item.publication_state,'draft');
+    assert.equal(Object.hasOwn(item,'description'),false);assert.equal(Object.hasOwn(item,'asset_id'),false);
+    assert.deepEqual(item.comments,[]);assert.equal(item.publication_state,'draft');
     assert.equal(Object.hasOwn(item,'assessment'),kind==='assignment');
   }
   const description={type:'doc',content:[{type:'paragraph',content:[{type:'text',text:'Practice',marks:[{type:'bold'}]}]},{type:'image',attrs:{asset_id:'image:one'}},{type:'attachment',attrs:{asset_id:'attachment:one'}}]};
@@ -118,4 +119,16 @@ test('workspace validation rejects obsolete archive catalog fields',async()=>{
   await validateWorkspace(workspace);
   await assert.rejects(validateWorkspace({...workspace,archive_catalog:[]}));
   await assert.rejects(validateWorkspace({...workspace,archive_catalog_revision:0}));
+});
+
+
+test('comment-native items omit unused legacy prompt fields without invalidating null-default definition hashes',async()=>{
+  const {workspace,assignment}=await createExamples();
+  const oldShape={...assignment,description:null,asset_id:null};
+  assert.equal(await definitionRevision(oldShape),assignment.definition_revision);
+  await validateWorkspace(workspace);
+  assignment.comments.push({id:'instruction',comment_kind:'text',body:'Read',status:'published'});
+  assert.notEqual(await definitionRevision(assignment),oldShape.definition_revision);
+  assignment.definition_revision=await definitionRevision(assignment);
+  await validateWorkspace(workspace);
 });
