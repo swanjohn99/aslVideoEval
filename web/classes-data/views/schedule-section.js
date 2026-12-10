@@ -19,21 +19,28 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline}
   const root=section('schedule','Schedule'),start=el('input');
   start.type='date';start.value=scheduleDate(schedule.start,zone);
   let updateDeadline=()=>{},calendar=null;
-  const getConstraints=()=>scheduleConstraints({kind,item,course,timezone:currentZone(),originalTimezone:zone});
+  let cachedZone,cachedConstraints;
+  const now=Date.now();
+  const getConstraints=()=>{
+    const nextZone=currentZone();
+    if(!cachedConstraints||nextZone!==cachedZone){cachedZone=nextZone;cachedConstraints=scheduleConstraints({kind,item,course,timezone:nextZone,originalTimezone:zone,now});}
+    return cachedConstraints;
+  };
   function getValue(side,date){
     const original=side==='start'?schedule.start:schedule.end;
     const originalDate=scheduleDate(original,zone,side==='end');
     const value=date===undefined?(side==='start'?start.value:period.endInput.value):date;
     if(!value)return getConstraints().inherited(side);
     if(value===originalDate){
-      return original!=null&&original>Date.now()&&zone!==currentZone()&&!(side==='end'&&kind!=='assignment'&&item.end_origin==='manual_close')?rebaseCalendarTimezone(original,zone,currentZone()):original;
+      return original!=null&&original>now&&zone!==currentZone()&&!(side==='end'&&kind!=='assignment'&&item.end_origin==='manual_close')?rebaseCalendarTimezone(original,zone,currentZone()):original;
     }
     return scheduleTimestamp(value,currentZone(),side==='end',currentDeadline());
   }
   const durationStart=()=>start.value||scheduleDate(getConstraints().inherited('start'),currentZone());
-  const period=createSliderPeriod({...schedule,kind,startInput:start,manual:item.end_origin==='manual_close',getTimezone:currentZone,getDeadline:currentDeadline,preventive:true,getDurationStart:durationStart,acceptEnd:value=>getConstraints().allowed(getValue('end',value),'end',getValue('start')),onChange:()=>{calendar?.refresh();updateDeadline();}});
+  const durationEnd=()=>scheduleDate(getConstraints().inherited('end'),currentZone(),true);
+  const period=createSliderPeriod({...schedule,kind,startInput:start,manual:item.end_origin==='manual_close',getTimezone:currentZone,getDeadline:currentDeadline,preventive:true,getDurationStart:durationStart,getDurationEnd:durationEnd,acceptEnd:value=>getConstraints().allowed(getValue('end',value),'end',getValue('start')),onChange:()=>{calendar?.refresh();updateDeadline();}});
   root.append(period.group);
-  calendar=mountScheduleCalendar({period,start,root,getConstraints,getTimezone:currentZone,getDeadline:currentDeadline,getValue});
+  calendar=mountScheduleCalendar({period,start,getConstraints,getTimezone:currentZone,getValue,onChange:()=>root.dispatchEvent(new Event('schedule-validity-change',{bubbles:true}))});
   calendar.refresh();
   function changedPatch(){
     if(!calendar.valid())throw Error('Resolve the conflicting schedule dates shown in the Schedule section before saving.');
@@ -42,7 +49,7 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline}
     const end=period.changedEnd();if('end' in end)patch[schedule.endKey]=scheduleTimestamp(end.end,currentZone(),true,currentDeadline());
     return patch;
   }
-  const result={element:root,changedPatch,refresh(){period.refresh();calendar.refresh();updateDeadline();}};
+  const result={element:root,changedPatch,valid:()=>calendar.valid(),refresh(){period.refresh();calendar.refresh();updateDeadline();}};
   if(kind==='assignment'){
     const extension=section('assignment-deadline','');
     const head=el('div','classes-deadline-head'),deadlineNote=el('p','form-note classes-deadline-clock','Class time: '+deadline+' · '+zone);

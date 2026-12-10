@@ -27,7 +27,7 @@ export function scheduleConstraints({kind,item,course,timezone=course?.timezone|
     if(!manual&&value>now&&timezone!==originalTimezone)value=rebaseCalendarTimezone(value,originalTimezone,timezone);
     return {value,side,label:kindLabel(k)+' '+(side==='start'?'start date':k==='assignment'?'due date':'end date'),name:name(n),kind:k,id:n.id};
   }
-  const parents=ancestors.flatMap(([k,n])=>[boundary(k,n,'start'),boundary(k,n,'end')]).filter(Boolean);
+  const parents=[...ancestors].reverse().flatMap(([k,n])=>[boundary(k,n,'start'),boundary(k,n,'end')]).filter(Boolean);
   const children=descendants.flatMap(([k,n])=>[boundary(k,n,'start'),boundary(k,n,'end')]).filter(Boolean);
   const strongest=(list,mode)=>list.reduce((best,b)=>!best||(mode==='max'?b.value>best.value:b.value<best.value)?b:best,null);
   const parentStart=strongest(parents.filter(b=>b.side==='start'),'max');
@@ -58,7 +58,7 @@ const describe=(b,zone)=>b.label+(b.name?' · '+b.name:'')+' · '+lifecycleDate(
 
 // Calendar buttons own interaction; the original inputs retain the existing
 // edit/patch contract but are hidden, so invalid dates cannot be typed in.
-export function mountScheduleCalendar({period,start,root,getConstraints,getTimezone,getDeadline,getValue,onChange=()=>{}}){
+export function mountScheduleCalendar({period,start,getConstraints,getTimezone,getValue,onChange=()=>{}}){
   const inputs={start,end:period.endInput},clear={start:period.clearStart,end:period.clearEnd};
   const buttons={},panel=el('div','schedule-calendar'),summary=el('div','schedule-calendar-context');
   const status=el('p','schedule-calendar-warning');status.setAttribute('role','status');
@@ -84,7 +84,7 @@ export function mountScheduleCalendar({period,start,root,getConstraints,getTimez
     if(bounds.lower)lines.push('Earliest: '+describe(bounds.lower,zone));
     if(bounds.upper)lines.push('Latest: '+describe(bounds.upper,zone));
     const child=side==='start'?getConstraints().childStart:getConstraints().childEnd;
-    if(child&&(bounds.lower===child||bounds.upper===child))lines.push('To move beyond this limit, change '+child.name+' first.');
+    if(child&&[bounds.lower,bounds.upper].some(b=>b?.id===child.id&&b?.value===child.value&&b?.side===child.side))lines.push('To move beyond this limit, change '+child.name+' first.');
     return lines.join(' • ');
   }
   function calendarMonthHasChoices(m,side,constraints){
@@ -123,7 +123,7 @@ export function mountScheduleCalendar({period,start,root,getConstraints,getTimez
       if(marks.length){b.classList.add('schedule-calendar-boundary');b.append(el('span','schedule-calendar-dot','•'));}
       b.onclick=()=>choose(d);grid.append(b);
     }
-    panel.append(grid);
+    panel.append(grid,el('p','schedule-calendar-legend','Crossed-out dates cannot be selected.'));
     for(const b of constraints.markers)panel.append(el('p','schedule-calendar-legend','• '+b.label+': '+formatDate(boundaryDate(b,zone))));
     panel.append(el('p','schedule-calendar-legend',reason(side,bounds)||'Choose a date. Crossed-out dates are unavailable.'));
     const done=el('button','schedule-calendar-done','Close calendar');done.type='button';done.onclick=close;panel.append(done);
@@ -141,8 +141,9 @@ export function mountScheduleCalendar({period,start,root,getConstraints,getTimez
     }
     const lines=[];
     for(const b of constraints.markers)lines.push(b.label+': '+formatDate(boundaryDate(b,zone)));
-    if(constraints.childStart)lines.push('Start no later than '+lifecycleDate(constraints.childStart.value,zone)+' ('+constraints.childStart.name+').');
-    if(constraints.childEnd)lines.push('End no earlier than '+lifecycleDate(constraints.childEnd.value,zone)+' ('+constraints.childEnd.name+').');
+    if(constraints.childStart)lines.push('Start no later than '+lifecycleDate(constraints.childStart.value,zone)+' ('+constraints.childStart.name+'). Change that item first to move the start later.');
+    if(constraints.childEnd)lines.push('End no earlier than '+lifecycleDate(constraints.childEnd.value,zone)+' ('+constraints.childEnd.name+'). Change that item first to move the end earlier.');
+    for(const side of ['start','end'])if(inputs[side].value&&clear[side].disabled&&!start.disabled)lines.push('Clearing the '+(side==='end'?period.endInput.parentElement.textContent.trim().toLowerCase(): 'start date')+' would create a scheduling conflict.');
     summary.textContent=lines.join(' • ');
     summary.hidden=!lines.length;
     const a=getValue('start'),b=getValue('end'),valid=constraints.allowed(a,'start',b)&&constraints.allowed(b,'end',a);
@@ -152,7 +153,7 @@ export function mountScheduleCalendar({period,start,root,getConstraints,getTimez
     // valid. The Clear button is the deliberate way to remove a stored end.
     const baseline=scheduleDate(a,zone),range=period.duration;
     if(baseline){
-      const maxWeeks=Math.max(1,Number(range.max)||1,Math.ceil((Date.parse(inputs.end.value||baseline)-Date.parse(baseline))/604800000)+1);
+      const maxWeeks=period.maximumWeeks();
       const bounds=constraints.limits('end',a),weekFor=bound=>Math.round((Date.parse(boundaryDate(bound,zone))-Date.parse(baseline))/86400000)+1;
       let min=bounds.lower?Math.max(1,Math.floor(weekFor(bounds.lower)/7)):1;
       let max=bounds.upper?Math.min(maxWeeks,Math.ceil(weekFor(bounds.upper)/7)):maxWeeks;
@@ -160,8 +161,11 @@ export function mountScheduleCalendar({period,start,root,getConstraints,getTimez
       while(min<=max&&!allowedWeek(min))min++;
       while(max>=min&&!allowedWeek(max))max--;
       range.disabled=start.disabled||min>max;
-      if(min<=max){range.min=String(min);range.max=String(max);range.value=String(Math.max(min,Math.min(max,Number(range.value)||min)));}
-    }else range.disabled=true;
+      if(min<=max){
+        range.min=String(min);range.max=String(max);range.value=String(Math.max(min,Math.min(max,Number(range.value)||min)));
+        period.setWeekMarks(min,max);
+      }else period.setWeekMarks(0,0);
+    }else {range.disabled=true;period.setWeekMarks(0,0);}
     if(active){renderCalendar(constraints);if(focus)(panel.querySelector('[aria-pressed="true"]:not(:disabled)')||panel.querySelector('.schedule-calendar-day:not(:disabled)')||panel.querySelector('.schedule-calendar-done'))?.focus();}
     onChange(valid);
     return valid;
