@@ -3,6 +3,13 @@ import {writeReleaseManifest} from './lifecycle-release.mjs';
 import {buildClassesOffline} from './classes-offline-build.mjs';
 await mkdir('dist', {recursive: true});
 await cp('web', 'dist', {recursive: true});
+// The cloud entry starts with the current layout; standalone review is unchanged.
+const studioHtmlPath = 'dist/index.html';
+const studioHtml = await readFile(studioHtmlPath, 'utf8');
+await writeFile(studioHtmlPath, studioHtml
+  .replace('<html lang="en">', '<html lang="en" data-studio-startup>')
+  .replace('<main class="workspace">', '<main class="workspace teacher-right-navigation teacher-content-compact" data-studio-panel-side="right">')
+  .replace('id="studio-startup" aria-label="Opening Studio" hidden', 'id="studio-startup" aria-label="Opening Studio"'));
 await cp('shared/classes-data', 'dist/shared/classes-data', {recursive: true});
 // Bundle local-only Slide Recorder in the same Worker assets.
 await cp('slide-recorder/dist', 'dist/slide-recorder', {recursive: true});

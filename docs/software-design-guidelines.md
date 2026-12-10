@@ -75,3 +75,18 @@ or tables only when a concrete requirement or measured limitation justifies
 them. Reuse existing data and mechanisms before introducing new abstractions.
 Simplicity must preserve authorization, atomic writes, conflict detection, and
 protection against data loss.
+
+
+## HTML-first UI architecture
+
+- Prefer static HTML for predictable panels, controls, loading and empty states.
+  Use native `template` elements for repeated components; bind user data safely.
+- Use CSS for layout, responsive behavior and visual states. The initial HTML
+  must match the current application's layout, not expose obsolete controls.
+- Mount persistent components once where practical. Prefer delegated handlers
+  and update only changed DOM elements; preserve focus, scroll and active media.
+- Assemble modular HTML fragments at build time rather than fetching at runtime.
+  Do not introduce a rendering framework without a concrete need.
+- Keep browser-first processing, offline behavior and server-side authorization.
+  Do not reuse live controllers across contexts until asynchronous ownership
+  and pending work are safely scoped.
