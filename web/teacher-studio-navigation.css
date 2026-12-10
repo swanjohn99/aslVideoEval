@@ -33,9 +33,7 @@
 .workspace.teacher-right-navigation #written-review-panel{grid-column:1;grid-row:1/-1}
 .workspace.teacher-right-navigation #video-list,
 .workspace.teacher-right-navigation #lesson-list{gap:5px}
-.workspace.teacher-content-expanded #video-list-panel{padding:8px 10px}
 .workspace.teacher-content-expanded #video-list-panel>.video-list-heading,
-.workspace.teacher-content-expanded #studio-content-tabs,
 .workspace.teacher-content-expanded #video-list,
 .workspace.teacher-content-expanded #studio-lessons-panel{display:none!important}
 .workspace.teacher-content-compact:not(.teacher-content-expanded) #unit-discussion>.unit-comments{display:none!important}
@@ -138,9 +136,29 @@
 
 /* Student Studio uses the same compact navigation and workspace divider.
    Timed/quiz screens retain the main-stage controls and response workflow. */
-.student-studio-panel-controls{display:flex;align-items:center;justify-content:space-between;gap:6px;flex:none}
-.student-studio-panel-controls[hidden],
-.workspace.student-compact-navigation.teacher-content-expanded.unit-discussion-active #student-studio-panel-controls{display:none!important}
+/* One static, non-scrolling toolbar above both the list and expanded item.
+   Isolated draft/library screens retain their discussion-only controls. */
+.studio-panel-toolbar{display:flex;align-items:center;gap:4px;flex:0 0 auto;min-width:0;margin:0 0 8px}
+.studio-panel-toolbar[hidden]{display:none!important}
+.studio-panel-toolbar #studio-content-tabs{display:flex;flex:1 1 auto;flex-wrap:nowrap;min-width:0;margin:0;gap:3px}
+.studio-panel-toolbar #studio-content-tabs button,
+.studio-panel-toolbar #studio-panel-refresh,
+.studio-panel-toolbar .unit-panel-side-toggle button{
+  min-width:0;min-height:30px;padding:3px 4px;font-size:.75rem;line-height:1.2;white-space:nowrap;overflow-wrap:normal;
+}
+.studio-panel-toolbar #studio-content-tabs button{flex:1 0 auto}
+.studio-panel-toolbar #studio-content-tabs button[aria-selected="true"]{border-width:1px}
+.studio-panel-toolbar .unit-panel-side-toggle{display:inline-flex;gap:1px;padding:1px}
+.studio-panel-toolbar #studio-panel-refresh{flex:none}
+.workspace.teacher-right-navigation:not(.teacher-isolated-draft):not(.teacher-library-discussion)
+  #unit-comments-panel :is([data-refresh],[data-panel-side-toggle]){display:none!important}
+.workspace.teacher-right-navigation:not(.teacher-isolated-draft):not(.teacher-library-discussion)
+  #unit-comments-panel .unit-comments-head-top{justify-content:flex-start}
+@media(max-width:800px){
+  .workspace.teacher-right-navigation.teacher-content-expanded #video-list-panel{
+    position:sticky;top:0;z-index:3;
+  }
+}
 .workspace.student-compact-navigation.teacher-content-compact:not(.teacher-content-expanded) #feedback-panel{display:none!important}
 
 /* Cloud startup scaffold; keep real panels measurable but not visible until ready. */

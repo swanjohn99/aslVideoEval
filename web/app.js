@@ -337,7 +337,10 @@ function initStudioTabs() {
 function updateStudioTabs(lessonCount,assignmentCount) {
   for(const [kind,count] of [['lessons',lessonCount],['assignments',assignmentCount]]){
     const tab=$('studio-'+kind+'-tab'), active=studioKind===kind;
-    tab.textContent=(kind==='lessons'?'Lessons':'Assignments')+' ('+count+')';
+    const label=kind==='lessons'?'Lesson':'Assignment';
+    tab.textContent=label;
+    tab.title=`${count} ${count===1?label.toLowerCase():label.toLowerCase()+'s'}`;
+    tab.setAttribute('aria-label',`${label} (${count})`);
     tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;
     $(kind==='assignments'?'video-list':'studio-lessons-panel').hidden=!active;
   }
@@ -1078,7 +1081,7 @@ function syncTeacherContentPanel() {
   const workspace = document.querySelector('.workspace');
   const teacher = cloudStorage && (isLmsTeacher || isLmsStudent) && !submissionMode;
   workspace.classList.toggle('student-compact-navigation',teacher&&isLmsStudent);
-  $('student-studio-panel-controls').hidden=!(teacher&&isLmsStudent);
+  $('studio-panel-toolbar').hidden=!teacher;
   const compact = teacherCompactNavigation();
   const item = compact ? teacherActiveContent() : null;
   const expanded = Boolean(item && teacherContentExpanded);
@@ -5390,7 +5393,15 @@ async function switchStudioView(next) {
   }
 }
 bindClick('classes-link', () => location.assign(isLmsStudent?'/classes?view=participating':'/classes'));
-bindClick('student-studio-refresh', () => void refreshCloudWorkspace());
+bindClick('studio-panel-refresh', async () => {
+  const button=$('studio-panel-refresh');
+  if(button.disabled || studioTransition)return;
+  button.disabled=true;
+  try {
+    await refreshCloudWorkspace();
+    if(!studioTransition && !$('unit-discussion').hidden)unitDiscussion?.refresh?.();
+  } finally {button.disabled=false;}
+});
 bindClick('submission-mode', () => setSubmissionMode(!submissionMode));
 bindClick('submission-review', () => setSubmissionMode(false));
 bindClick('ready-review', () => {if (!canExport(submission())) {notify('Add a correction clip or written note before marking the review ready.', true); return;} remember(); submission().status = 'Ready'; dirty(); renderPlayer(); notify('Review marked ready. Publish it when the student should see the feedback.');});
@@ -5822,7 +5833,7 @@ $('pad-labels').addEventListener('change', event => {state.session.pad_labels = 
 $('countdown-setting').addEventListener('change', event => {state.session.countdown = Number(event.target.value); dirty();});
 bindClick('reset-pad', () => {state.session.gamepad = {}; state.session.shortcuts = {}; bindCapture = null; dirty(); renderBindings();});
 document.addEventListener('keydown', event => {
-  if (event.defaultPrevented || busy || !state || studioTransition || event.target.closest('.teacher-overlay, .account-menu, .studio-content-tabs')) return;
+  if (event.defaultPrevented || busy || !state || studioTransition || event.target.closest('.teacher-overlay, .account-menu, .studio-panel-toolbar')) return;
   const typing = event.target.closest('input, textarea, select, [contenteditable=true]');
   if (typing && event.target.id !== 'seek' && !(event.target.id === 'student-preview' && event.key.startsWith('Arrow'))) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {event.preventDefault(); if (!evaluatedFolderSelected()) undo(); return;}
