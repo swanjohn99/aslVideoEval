@@ -28,7 +28,7 @@ export const isClassesHost=(req,env)=>{
   if(typeof env.APP_ORIGIN!=='string'||!env.APP_ORIGIN)return false;
   try{
     const configured=new URL(env.APP_ORIGIN);
-    return configured.protocol==='https:'&&configured.origin===env.APP_ORIGIN&&new URL(req.url).origin===configured.origin;
+    return configured.protocol==='https:'&&(configured.origin===env.APP_ORIGIN||configured.origin+'/'===env.APP_ORIGIN)&&new URL(req.url).origin===configured.origin;
   }catch{return false;}
 };
 
