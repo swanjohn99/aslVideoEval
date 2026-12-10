@@ -40,9 +40,14 @@ classDiagram
     Assignment *-- Assessment : exactly one variant
     Assessment <|-- Quiz
     Assessment <|-- Submission
-    Lesson *-- FormattedText
-    Lesson --> MediaReference : optional instructional video
-    FormattedText --> MediaReference : embedded assets
+    Lesson *-- Comment : instructional material
+    Lesson ..> Discussion : independent thread
+    Discussion *-- Comment
+    Comment <|-- TextComment
+    Comment <|-- VideoComment
+    VideoComment --> MediaReference : video asset
+    VideoComment *-- Comment : optional timed annotations
+    Comment <|-- QuestionComment
     class TreeNode {
         id
         title
@@ -61,8 +66,7 @@ classDiagram
         items
     }
     class Lesson {
-        asset_id
-        description
+        comments
     }
     class Assignment {
         grace_days
@@ -72,7 +76,6 @@ classDiagram
         definition_revision
     }
     class Quiz {
-        questions
         written_response_enabled
     }
     class Submission {
@@ -84,7 +87,7 @@ classDiagram
     }
 ```
 
-The class diagram is a conceptual model, not a claim that JavaScript subclasses exist. The implementation uses shared fields, validators, functions and components. Both lesson and assignment are instructional-content nodes. Class membership is authoritative server state, not an editable class-roster field in the teacher JSON.
+The class diagram is the agreed target conceptual model (December 10, 2026), not a claim that JavaScript subclasses exist or that the legacy prompt and quiz structures have already been migrated. The implementation uses shared fields, validators, functions and components. Both lesson and assignment are instructional-content nodes. Class membership is authoritative server state, not an editable class-roster field in the teacher JSON.
 
 ### Common capabilities
 
@@ -95,14 +98,16 @@ The class diagram is a conceptual model, not a claim that JavaScript subclasses 
 | Expand/collapse and ordered children | Yes | Yes | No | No |
 | Publish All | Yes | Yes | No | No |
 | Instructional video and formatted text | No | No | Yes | Yes |
-| Assessment and participation rules | No | No | No | Yes |
+| Common comment and timed annotation model | No | No | Yes | Yes |
+| Public discussion | No | No | Optional | No |
+| Quiz checkpoints, recording restrictions and version protection | No | No | No | Yes |
 | Due date, grace, submission cutoff | No | No | No | Yes |
 
 A shared node component and shared lifecycle engine are the target. Today, the common schedule renderer and editor are shared across all four types, but branch/leaf rendering and parts of lifecycle handling remain separate.
 
 ## 3. JSON-native domain model
 
-The persisted workspace is a logical tree, not a table per logical entity. Stable IDs are independent of storage location. Arrays preserve authored order. The browser validates the full contract, including class revision, IDs, types, schedules, assignment versions and allowed fields.
+The persisted workspace is a logical tree, not a table per logical entity. The example below illustrates the existing legacy schema, not the target instructional model; see the following section for the replacement. Stable IDs are independent of storage location. Arrays preserve authored order. The browser validates the full contract, including class revision, IDs, types, schedules, assignment versions and allowed fields.
 
 ```json
 {
@@ -171,11 +176,34 @@ The persisted workspace is a logical tree, not a table per logical entity. Stabl
 
 This example uses synthetic asset IDs. Real asset access is independently authorized. Dates are UTC epoch milliseconds or null, not date-only strings. Optional origin fields identify publication, scheduled times and manual closures.
 
-### Lesson content is reusable
+### Common instructional content and comments (target)
 
-A lesson adds an optional instructional video reference (`asset_id`) and formatted text (`description`) to the common node fields. An assignment uses these same fields and the same content editor, rather than maintaining a parallel lesson-like implementation. A description is a structured document with text nodes, marks, lists, headings, and embedded asset references. It is stored inline in the workspace JSON, not in a separate rich-text document simply because it is formatted text.
+Lessons and assignments use the same JSON-native comment contract, editors, player, timeline, media workflow and projection. The node contains an ordered instructional `comments[]` collection; the separate discussion collections reuse the same logical schema. Text comments carry rich-text bodies and embedded media references. Video comments carry an `asset_id` and can have zero or more timed comments (text, video, and, only for authorized assignment instruction videos, quiz questions). For example, a logical video comment in a lesson:
 
-Media references are stable asset IDs, not signed URLs or raw binary data. Images, videos and attachments may be referenced by document nodes. The actual media belongs to media storage (R2 in the intended production integration); the browser cache stores downloaded files. Never place large binary files or base64 media in the workspace solely to make a reference work. Do not trust arbitrary HTML, URLs, or unvalidated asset references. Existing legacy description shapes are preserved rather than silently converted.
+```json
+{
+  "id": "comment:video",
+  "comment_kind": "video",
+  "asset_id": "video:one",
+  "status": "published",
+  "timed_comments": [
+    {
+      "id": "comment:note",
+      "comment_kind": "text",
+      "timestamp": 12.5,
+      "body": "Practice these signs."
+    }
+  ]
+}
+```
+
+This is a conceptual JSON view, not a new wire contract. A flat list with stable parent IDs or separate single-writer BLOBs may represent the same logical relationship. Timed comments attach to the video **comment instance**, not globally to its asset ID, and preserve the author and permission boundary. A timed video reply can itself be annotated. Keep instructional material (including timed questions) in the version-protected definition; keep independent discussion, submissions and feedback in their existing writer-specific collections. Do not embed another user's mutable feedback in a teacher or student instruction/response BLOB merely to realize nesting.
+
+Resolve common visibility and capabilities once and reuse them across teacher/student Studio, Library, projection and validation. A published item with published ancestors is visible even with no instructional content, before its start and after its end. Isolated draft/Library views are explicit exceptions to the ordinary published dataset. Assignment-only capabilities (quiz, submission restrictions, grace and version locking) are enforced by shared domain validation and server authorization, not just hidden UI controls. Lesson discussion may be public or private; assignment discussion is always private.
+
+Media references are stable asset IDs, not signed URLs or raw binary data. Actual media belongs in R2 and downloaded media in the browser cache. Never store large binary files or base64 media in the class JSON merely to reference them. Preserve existing rich-text attachments and enforce ownership/access across nested comments. Upload tracking belongs to the media workflow/local upload queue, not the item.
+
+**Migration boundary:** the existing item-level `description`, `asset_id`, derived `description_rich` / `instructions` / primary-video aliases, legacy `pending_job_id`, and synthetic `__prompt__` presentation are compatibility structures, not target model fields. Migrate actual text and video prompts losslessly to real instruction comments before removing these paths. Preserve old assignment versions, accepted submissions, original hashes, linked Library semantics, timestamp units, offline drafts, and media authorization. Do not regenerate locked definition hashes or remove old migration history as an incidental cleanup. Quiz and timed recording consumers must resolve the appropriate video comment rather than a standalone primary asset. The migration is not implemented by this documentation change.
 
 ### Assignment is a specialization of lesson
 
@@ -201,7 +229,7 @@ Submission assessment example (the value of `assignment.assessment`):
 - Written-only responses cannot have video recording restrictions.
 - Timed recording requires a positive integer time limit. Otherwise the limit is null. Null maximum attempts represents no configured limit.
 
-Quiz assessment example (an alternative value of the same field):
+Legacy quiz assessment example (an alternative value of the same field in the current implementation):
 
 ```json
 {
@@ -226,9 +254,9 @@ Quiz assessment example (an alternative value of the same field):
 }
 ```
 
-Question IDs are unique, timestamps nonnegative and ordered, answer choices distinct, and the optional correct choice is a zero-based index. The published quiz must have a video reference and at least one question. Draft quizzes may be incomplete. The teacher's answer key must not be included in a future student projection; the former Classes projection is removed. Timestamp bounds against actual video duration and live quiz execution require the media/student integration.
+Question IDs are unique, timestamps nonnegative and ordered, answer choices distinct, and the optional correct choice is a zero-based index. A published quiz must have an instructional video reference and at least one question (unlike an ordinary published lesson or submission assignment, which can be empty). Draft quizzes may be incomplete. The teacher's answer key must not be included in a future student projection; the former Classes projection is removed. Timestamp bounds against actual video duration and live quiz execution require the media/student integration.
 
-The common instructional description may still contain general explanatory instructions for either assessment type. Here “submission instructions” means the structured response policy, not ordinary lesson text. Do not allow a new assessment to coexist with legacy quiz/response fields or fields from the other variant. Existing legacy assessment definitions keep their original fields and hashes until deliberately migrated.
+In the target, general explanatory instructions for either assessment type are rich-text instruction comments. Quiz settings remain assessment configuration; question content belongs to timestamped question comments on the appropriate instructional video, not a second authoritative questions array. Preserve existing assessment question IDs, answers, version locks and checkpoint behavior during migration. Here “submission instructions” means the structured response policy, not ordinary lesson text. Do not allow a new assessment to coexist with legacy quiz/response fields or fields from the other variant. Existing legacy assessment definitions keep their original fields and hashes until deliberately migrated.
 
 See [instructional-content.js](../shared/classes-data/instructional-content.js) and [model.js](../shared/classes-data/model.js) for exact validation.
 
