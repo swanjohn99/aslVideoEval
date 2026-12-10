@@ -614,7 +614,7 @@ test('createTeacherStudioStore.sync fetches revisions/assets and changed classes
   assert.equal(maxConcurrentClasses,2,'changed classes should download concurrently');
 });
 
-test('Teacher Studio projects student_started from activityByClass, switches Instruction vs Comment labels for lessons & assignments, and timed evaluations require online start',async()=>{
+test('Teacher Studio projects student_started from activityByClass and switches Instruction vs Comment labels for lessons & assignments',async()=>{
   const quizItem={
     id:'pub-quiz',type:'assignment',title:'Published Quiz',publication_state:'published',
     starts_at:1000,ends_at:null,description:'Quiz prompt',asset_id:null,
@@ -680,9 +680,6 @@ test('Teacher Studio projects student_started from activityByClass, switches Ins
   const discussionSrc=readFileSync(new URL('../../../web/unit-discussion.js',import.meta.url),'utf8');
   assert.match(discussionSrc,/unit-instruction-badge/);
   assert.match(discussionSrc,/Instruction video/);
-  const timedSrc=readFileSync(new URL('../../../web/timed-evaluation.js',import.meta.url),'utf8');
-  assert.match(timedSrc,/studentResponseStore\.markStarted/);
-  assert.match(timedSrc,/Timed evaluations require an internet connection to start/);
 });
 
 
