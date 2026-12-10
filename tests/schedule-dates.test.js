@@ -179,17 +179,42 @@ test('date-first sliders, independent clear buttons, and optional ends for every
     }
   }finally{globalThis.document=old;}
 });
-test('slider editor preserves stored manual ends and shifts regular schedules',()=>{
+test('slider editor preserves class ends and stored manual ends, and shifts regular unit and assignment previews',()=>{
   const old=globalThis.document;globalThis.document=mockDocument();
   try{
     for(const kind of ['class','unit','assignment']){
       const item={...assignment,kind,ends_at:assignment.due_at,end_origin:'schedule'};
       const e=createScheduleEditor({item,timezone:'UTC'}),f=sliderFields(e.element);
-      f.start.value='2027-03-09';f.start.listeners.input();assert.equal(f.end.value,'2027-03-22');
-      assert.deepEqual(e.changedPatch(),kind==='class'?{start:'2027-03-09',end:'2027-03-22'}:{start:'2027-03-09'});
-      f.clearStart.onclick();f.start.value='2027-03-10';f.start.listeners.input();assert.equal(f.end.value,'2027-03-23');
+      f.start.value='2027-03-09';f.start.listeners.input();assert.equal(f.end.value,kind==='class'?'2027-03-21':'2027-03-22');
+      assert.deepEqual(e.changedPatch(),{start:'2027-03-09'});
+      f.clearStart.onclick();f.start.value='2027-03-10';f.start.listeners.input();assert.equal(f.end.value,kind==='class'?'2027-03-21':'2027-03-23');
     }
     const manual=createScheduleEditor({item:{...assignment,kind:'unit',ends_at:assignment.closes_at},timezone:'UTC'}),f=sliderFields(manual.element);
     f.start.value='2027-03-09';f.start.listeners.input();assert.equal(f.end.value,'2027-03-18');assert.deepEqual(manual.changedPatch(),{start:'2027-03-09'});
+  }finally{globalThis.document=old;}
+});
+
+
+test('class start and end edits remain independent in either order',()=>{
+  const old=globalThis.document;globalThis.document=mockDocument();
+  try{
+    for(const publication_state of ['draft','published']){
+      const item={...assignment,kind:'class',publication_state,ends_at:assignment.due_at,end_origin:'schedule'};
+      const e=createScheduleEditor({item,timezone:'UTC'}),f=sliderFields(e.element);
+      f.start.value='2027-03-01';f.start.listeners.input();
+      assert.equal(f.end.value,'2027-03-21');assert.equal(f.slider.value,'3');
+      assert.deepEqual(e.changedPatch(),{start:'2027-03-01'});assert.equal(e.validate(),true);
+      f.end.value='2027-04-01';f.end.listeners.input();
+      f.start.value='2027-02-22';f.start.listeners.input();
+      assert.equal(f.end.value,'2027-04-01');
+      assert.deepEqual(e.changedPatch(),{start:'2027-02-22',end:'2027-04-01'});
+      f.start.value='2027-04-02';f.start.listeners.input();
+      assert.equal(f.end.value,'2027-04-01');assert.equal(e.validate(),false);
+      f.slider.value='2';f.slider.listeners.input();
+      assert.equal(f.end.value,'2027-04-15');assert.equal(e.validate(),true);
+      f.start.value='2027-04-03';f.start.listeners.input();
+      assert.equal(f.end.value,'2027-04-15');
+      assert.deepEqual(e.changedPatch(),{start:'2027-04-03',end:'2027-04-15'});
+    }
   }finally{globalThis.document=old;}
 });
