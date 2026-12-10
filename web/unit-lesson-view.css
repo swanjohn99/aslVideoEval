@@ -406,7 +406,6 @@
 .unit-student-review-heading span{flex:none;color:var(--muted);font-size:.68rem}
 .unit-student-review.is-reviewed .unit-student-review-heading span{color:var(--mint,#54a982)}
 .unit-student-review>.unit-comment{margin:0;min-width:0}
-.unit-student-review>.unit-comment>header>strong:first-child{display:none}
 /* Semantic colors are blended with the active theme surface, including light mode. */
 .unit-discussion{
   --instruction-accent:#d6a454;
