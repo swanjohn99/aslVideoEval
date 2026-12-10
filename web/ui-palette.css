@@ -1,0 +1,38 @@
+/* Shared fixed light UI design tokens. No runtime theme selection or persistence.
+   Keep presentation roles here; layout and media behavior belong to components.
+   Media tokens remain independent of the application palette. */
+:root {
+  --ui-bg: #f4f7fb;
+  --ui-panel: #ffffff;
+  --ui-soft: #e9f1f8;
+  --ui-line: #9aafc0;
+  --ui-text: #17324d;
+  --ui-muted: #52677b;
+  --ui-mint: #075b9d;
+  --ui-mint-ink: #ffffff;
+  --ui-warm: #075b9d;
+  --ui-danger: #b42318;
+  --ui-hover-surface: #dbeaf6;
+  --ui-hover-border: #647e95;
+  --ui-primary-hover: #034678;
+  --ui-selected-surface: #dbeaf6;
+  --ui-selected-border: #075b9d;
+  --ui-warning-surface: #fff3d6;
+  --ui-warning-text: #765015;
+  --ui-warning-border: #b77920;
+  --ui-success-surface: #e4f3e9;
+  --ui-success-text: #166534;
+  --ui-success-border: #36865a;
+  --ui-instruction-accent: #b77920;
+  --ui-discussion-accent: #407eaa;
+  --ui-media-surface: #0b1110;
+  --ui-media-border: #35413d;
+  --ui-media-text: #f0f0e8;
+  --ui-media-muted: #b9c8c0;
+  --ui-media-accent: #c4dbc5;
+  --ui-media-timestamp: #f3d5a7;
+  --ui-media-placeholder: #22302a;
+  --ui-media-overlay: #111b17;
+  --ui-media-scrim: rgba(11,17,16,.88);
+  --ui-backdrop: rgba(16,32,48,.65);
+}
