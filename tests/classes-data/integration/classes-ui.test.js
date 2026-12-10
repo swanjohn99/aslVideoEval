@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {classesScheduleFields,classesScheduleRange} from '../../../web/schedule-summary.js';
+import {classesScheduleFields,classesScheduleRange,classesOutlineSchedule} from '../../../web/schedule-summary.js';
 import {browserScheduleCell} from '../../../web/class-browser.js';
 import {scheduleDate} from '../../../web/schedule-dates.js';
 import {sortBrowserItems} from '../../../web/class-organization.js';
@@ -98,7 +98,7 @@ test('Classes outer schedule labels use the published start immediately, includi
   assert.match(browser,/preserveScheduleLabels\?lifecycle\?\.querySelector\('\.schedule-date-button'\)/);
   assert.match(browser,/browserScheduleCell\(date\)/);
   assert.match(browser,/browserScheduleCell\(preserveScheduleLabels&&!student\?period:null\)/);
-  assert.equal([...entry.matchAll(/classesScheduleRange\(/g)].length,1,'one schedule formatter call for every node');
+  assert.equal([...entry.matchAll(/classesOutlineSchedule\(/g)].length,1,'one schedule formatter call for every node');
   const scheduleView=readFileSync(new URL('../../../web/classes-data/views/schedule-section.js',import.meta.url),'utf8');
   assert.match(scheduleView,/schedule=classesScheduleFields\(kind,item,course\)/);
   const css=readFileSync(new URL('../../../web/classes.css',import.meta.url),'utf8');
@@ -384,4 +384,27 @@ test('assignment scheduled end uses ends_at and changes the final submission cut
   const editedClosed=applyCommand(closedWorkspace,{type:'patch',target_id:'a',fields:{ends_at:newEnd}}).workspace.classes[0].units[0].items[0];
   assert.equal(editedClosed.ends_at,newEnd);
   assert.equal(editedClosed.closes_at,closed.closes_at);
+});
+
+test('compact Classes outline shows effective dates and identifies each inherited boundary independently',()=>{
+  const start=Date.UTC(2026,11,1,6),end=Date.UTC(2026,11,31,5),middle=Date.UTC(2026,11,15,22);
+  const course={starts_at:start,ends_at:end,timezone:'America/New_York'};
+  const unit={starts_at:null,ends_at:null};
+  const assignment={type:'assignment',starts_at:null,ends_at:null,grace_days:3,closes_at:end+3*86400000};
+  const before=JSON.stringify({course,unit,assignment});
+  const u=classesOutlineSchedule('unit',unit,course);
+  assert.equal(u.label,'12/01/26 – 12/30/26');
+  assert.equal(u.alignment,'center');
+  assert.equal(u.inheritance,'Same as class');
+  const a=classesOutlineSchedule('assignment',assignment,course,unit);
+  assert.equal(a.label,u.label);
+  assert.equal(a.inheritance,'Same as unit');
+  assert.equal(a.alignment,'center');
+  assert.equal(classesOutlineSchedule('assignment',{...assignment,ends_at:middle},course,unit).alignment,'start');
+  assert.equal(classesOutlineSchedule('assignment',{...assignment,starts_at:middle},course,unit).alignment,'end');
+  assert.equal(classesOutlineSchedule('assignment',{...assignment,starts_at:start,ends_at:end},course,unit).alignment,null);
+  assert.equal(classesOutlineSchedule('assignment',assignment,{timezone:'UTC'},unit).label,'Set dates');
+  assert.equal(classesOutlineSchedule('assignment',assignment,{...course,ends_at:null},unit).label,'12/01/26 – No due date');
+  assert.equal(classesOutlineSchedule('assignment',assignment,course,{...unit,ends_at:middle}).label,'12/01/26 – 12/15/26');
+  assert.equal(JSON.stringify({course,unit,assignment}),before,'rendering must never materialize inherited dates');
 });
