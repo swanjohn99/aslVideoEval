@@ -9,6 +9,7 @@ import {sortBrowserItems} from '../class-organization.js';
 import {browserSortHeader,contentKindIcon,renderBrowserRows,jumpToClassYear,studentOutlineCells} from '../class-browser.js';
 import {searchTeachingClasses,branchExpanded,setBranchExpanded} from '../cloud-portal-order.js';
 import {classesScheduleRange} from '../schedule-summary.js';
+import {scheduleStatus,nextScheduleBoundary} from '../../shared/classes-data/scheduling.js';
 import {openStudioTab} from '../studio-tab.js';
 
 const $=id=>document.getElementById(id);
@@ -29,17 +30,22 @@ export function studentStudioUrl({course,unit=null,item=null}={}){
 }
 
 export function studentItemStatusBadge(item,course,now=Date.now()){
-  if(course?.status==='future')return {label:'Upcoming',tone:'neutral'};
-  if(item.kind==='assignment'||item.is_assignment){
-    if(item.scheduled||(item.release_at!=null&&item.release_at>now))return {label:'Upcoming',tone:'neutral'};
-    if(item.closed||(item.closes_at!=null&&now>=item.closes_at))return {label:'Closed',tone:'muted'};
-    if(item.ends_at!=null&&now>=item.ends_at)return {label:'Late',tone:'neutral'};
-    return {label:'Open',tone:'open'};
+  const assignment=item.kind==='assignment'||item.is_assignment;
+  const start=Math.max(course?.starts_at??-Infinity,item.effective_starts_at??item.release_at??item.starts_at??-Infinity);
+  const status=scheduleStatus({start,due:assignment?item.ends_at:null,cutoff:assignment?item.closes_at:item.ends_at},now);
+  return {label:{upcoming:'Upcoming',closed:'Closed',late:'Late',open:'Open'}[status],tone:{upcoming:'neutral',closed:'muted',late:'neutral',open:'open'}[status]};
+}
+
+export function studentClassesNextBoundary(courses,now=Date.now()){
+  const dates=[];
+  for(const course of courses||[]){
+    dates.push(course.starts_at,course.ends_at);
+    for(const unit of course.units||[]){
+      dates.push(unit.starts_at,unit.ends_at);
+      for(const item of [...(unit.lessons||[]),...(unit.assignments||[])])dates.push(item.starts_at,item.release_at,item.ends_at,item.closes_at);
+    }
   }
-  const start=item.effective_starts_at??item.starts_at??0;
-  if(start>now)return {label:'Upcoming',tone:'neutral'};
-  if(item.ends_at!=null&&now>=item.ends_at)return {label:'Closed',tone:'muted'};
-  return {label:'Open',tone:'open'};
+  return nextScheduleBoundary(dates,now);
 }
 
 export async function startStudentClasses({
@@ -94,6 +100,7 @@ export async function startStudentClasses({
 
   const openClasses=new Set(),openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
   let projectedCourses=[],prefState=null,uiSelection=null,organizerReady=false,busy=false,loadChain=Promise.resolve();
+  let latestClassSnapshot=null,boundaryTimer=null,disposed=false;
 
   const classStore=studioStore||createStudentStudioStore({accountId,origin:location.origin});
   const prefsStore=preferencesStore||createStudentPreferencesStore({
@@ -507,8 +514,14 @@ export async function startStudentClasses({
   }
 
   function applyClasses(snapshot){
-    const projected=projectStudentStudioData(snapshot?.courses||[],snapshot?.assets||[]);
+    if(disposed)return;
+    latestClassSnapshot=snapshot;
+    clearTimeout(boundaryTimer);
+    const now=Date.now();
+    const projected=projectStudentStudioData(snapshot?.courses||[],snapshot?.assets||[],now);
     projectedCourses=projected.classes_participating||[];
+    const next=studentClassesNextBoundary(projectedCourses,now);
+    if(next!==null)boundaryTimer=setTimeout(()=>applyClasses(latestClassSnapshot),Math.min(2147483647,Math.max(1,next-now)));
     if(dashboard)dashboard.hidden=false;
     renderOfflineReadiness();
     refreshOrganizer();
@@ -564,6 +577,8 @@ export async function startStudentClasses({
     else void classStore.hydrate().then(applyClasses).catch(error=>onError(error.message));
   };
   const onPageHide=()=>{
+    if(disposed)return;
+    disposed=true;clearTimeout(boundaryTimer);
     void prefsStore.flush();
     organizer.dispose();
     unsubscribeClasses?.();
