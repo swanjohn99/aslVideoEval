@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {isStudioInstruction,showStudioCommentAuthor,partitionStudioDiscussion,orderDiscussionThreads} from '../web/studio-discussion-order.js';
+import {isStudioInstruction,showStudioCommentAuthor,studioStageAuthor,studioParticipationStart,studioParticipationMessage,partitionStudioDiscussion,orderDiscussionThreads} from '../web/studio-discussion-order.js';
 test('teacher instruction group precedes chronological public discussion, not all teacher comments',()=>{
   const items=[{id:'student',created_at:30},{id:'teacher-comment',is_teacher:true,created_at:20},
     {id:'instruction',is_teacher:true,instruction:true,created_at:40},{id:'prompt',is_prompt:true,is_teacher:true,created_at:99},
@@ -76,7 +76,7 @@ test('instruction classification is shared by the card and the selected text sta
   }
   const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
   const css=readFileSync(new URL('../web/unit-lesson-view.css',import.meta.url),'utf8');
-  assert.match(src,/focusedTextHeading\.hidden = !showAuthor/);
+  assert.match(src,/author\.textContent=studioStageAuthor\(focusedComment,Boolean\(selected\)\)/);
   assert.match(src,/const instruction = instructionIds\.has\(item\.id\)/);
   assert.match(src,/if \(showCommentAuthor\(item, grouped\)\) \{\s*const author/);
   assert.match(src,/if \(heading\.childElementCount\) article\.append\(heading\)/);
@@ -101,6 +101,31 @@ test('private student responses omit redundant names without hiding public or te
   assert.equal(showStudioCommentAuthor(other,{isTeacher:true}),true);
   assert.equal(showStudioCommentAuthor({...teacher,instruction:true},{viewerId:'s1'}),false);
   const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
-  assert.match(src,/const showAuthor = showCommentAuthor\(focusedComment\)/);
+  assert.match(src,/data-stage-author hidden/);
   assert.match(src,/name\.textContent=group\.student_name/);
+});
+
+test('stage corner uses a role for teachers and a name for students for text and video',()=>{
+  assert.equal(studioStageAuthor(null),'Teacher');
+  assert.equal(studioStageAuthor({is_teacher:true,author_name:'Teacher Name'}),'Teacher');
+  assert.equal(studioStageAuthor({author_name:'Alex',asset_id:'video'}),'Alex');
+  assert.equal(studioStageAuthor({author_name:'Alex'}),'Alex');
+  assert.equal(studioStageAuthor(null,false),'');
+});
+test('future participation tooltip uses effective start rather than leaf start',()=>{
+  const now=Date.UTC(2027,0,1),start=Date.UTC(2027,0,15,17);
+  const lesson={starts_at:now,effective_starts_at:start,schedule_timezone:'America/New_York'};
+  const assignment={starts_at:now,release_at:start,schedule_timezone:'America/New_York'};
+  for(const item of [lesson,assignment]){
+    assert.equal(studioParticipationStart(item,{now}),start);
+    assert.match(studioParticipationMessage(item,{now}),/^Class participation starts on .*America\/New_York/);
+    assert.equal(studioParticipationStart(item,{now:start}),null);
+    assert.equal(studioParticipationMessage(item,{now,isTeacher:true}),'');
+  }
+  assert.equal(studioParticipationStart({starts_at:null},{now}),null);
+  const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
+  assert.match(src,/openBtn\.disabled=stageBtn\.disabled=blocked/);
+  assert.match(src,/quickBar\.tabIndex=0/);
+  assert.match(src,/if \(!commentVideoId\(selected\) \|\| participationBlocked\(\)\) return/);
+  assert.match(src,/clearTimeout\(participationTimer\)/);
 });
