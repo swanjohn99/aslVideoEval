@@ -90,15 +90,15 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
   const initial=periodDefaults({kind,start,end,timezone,deadlineTime,manual});
   const group=node('div'),pair=node('div'),startField=node('label','Start date'),endField=node('label',endLabel+' (optional)');
   const endInput=node('input'),clearStart=node('button','Clear ×'),clearEnd=node('button','Clear ×');
-  const header=node('div'),durationLabel=node('label','Duration'),readout=node('strong'),duration=node('input'),ticks=node('datalist'),marks=node('div'),note=node('p');
-  group.className='schedule-slider-editor';pair.className='schedule-slider-dates';header.className='schedule-slider-header';marks.className='schedule-slider-marks';note.className='form-note';
+  const header=node('div'),durationLabel=node('label','Duration'),readout=node('strong'),duration=node('input'),ticks=node('datalist'),marks=node('div');
+  group.className='schedule-slider-editor';pair.className='schedule-slider-dates';header.className='schedule-slider-header';marks.className='schedule-slider-marks';
   for(const b of [clearStart,clearEnd]){b.type='button';b.className='schedule-clear-date';}
   clearStart.setAttribute('aria-label','Clear start date');clearEnd.setAttribute('aria-label','Clear '+endLabel.toLowerCase());
   endInput.type='date';endInput.value=initial.endDate;startField.append(startInput);endField.append(endInput);
   const startBox=node('div'),endBox=node('div');startBox.append(startField,clearStart);endBox.append(endField,clearEnd);pair.append(startBox,endBox);
   const id='schedule-duration-'+(++sliderSequence);duration.id=id;ticks.id=id+'-ticks';durationLabel.setAttribute('for',id);duration.setAttribute('list',ticks.id);
   duration.type='range';duration.min='0';duration.step='1';duration.className='schedule-duration-slider';readout.setAttribute('aria-live','polite');header.append(durationLabel,readout);
-  marks.setAttribute('aria-hidden','true');group.append(pair,header,duration,ticks,marks,note);
+  marks.setAttribute('aria-hidden','true');group.append(pair,header,duration,ticks,marks);
   let locked=false,explicitEnd=false,rangeMax=0;
   const typicalMax=kind==='class'?20:8,labels=kind==='class'?[4,8,16,20]:[1,2,4,8];
   function refresh(){
@@ -115,7 +115,6 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
     duration.setAttribute('aria-valuetext',readout.textContent);
     endInput.min=preventive?'':a||'';endInput.disabled=locked;duration.disabled=locked||!a;
     clearStart.disabled=locked||!startInput.value;clearEnd.disabled=locked||!endInput.value;startInput.disabled=locked;
-    note.textContent='Changing a date never moves another stored date. Clear a date to inherit its parent boundary (if any). Adjust duration to change the end date deliberately.';
   }
   function notify(){refresh();onChange();}
   function changeStart(){notify();}
