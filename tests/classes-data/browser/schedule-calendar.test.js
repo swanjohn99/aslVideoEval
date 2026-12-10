@@ -65,3 +65,27 @@ test('blocked date tooltips describe only the violated boundary and never includ
   const root=scheduleConstraints({kind:'class',item:course,course});
   assert.match(reason(root,t(12),'start',t(29)),/^Blocked because one of the units starts on /);
 });
+
+test('same local start date is selectable even when the parent was published later that day',()=>{
+  const zone='America/New_York', day='2027-03-14';
+  const published=scheduleTimestamp(day,zone,true,'14:30');
+  const normal=scheduleTimestamp(day,zone);
+  const end=scheduleTimestamp('2027-03-20',zone,true,'17:00');
+  const a={id:'a',type:'assignment',starts_at:null,ends_at:end};
+  const l={id:'l',type:'lesson',starts_at:null,ends_at:end};
+  const u={id:'u',starts_at:null,ends_at:end,items:[a,l]};
+  const c={id:'c',timezone:zone,starts_at:published,ends_at:end,units:[u]};
+  assert.ok(normal<published);
+  for(const [kind,item] of [['unit',u],['assignment',a],['lesson',l]]){
+    const constraints=scheduleConstraints({kind,item,course:c});
+    assert.equal(constraints.startForDate(day),published);
+    assert.equal(constraints.allowed(constraints.startForDate(day),'start',end),true);
+    assert.equal(constraints.allowed(constraints.startForDate('2027-03-13'),'start',end),false);
+    assert.equal(constraints.startForDate('2027-03-15'),scheduleTimestamp('2027-03-15',zone));
+    assert.equal(constraints.startForDate(''),null);
+  }
+  u.starts_at=published+3600000;
+  const child=scheduleConstraints({kind:'assignment',item:a,course:c});
+  assert.equal(child.startForDate(day),u.starts_at);
+  assert.equal(child.allowed(child.startForDate(day),'start',end),true);
+});
