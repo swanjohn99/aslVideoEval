@@ -39,7 +39,7 @@ function createD1(){
     CREATE TABLE rich_text_attachments(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL);
     CREATE TABLE media_workflows(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,asset_id TEXT,status TEXT NOT NULL);
   `);
-  for(const file of ['0135_teacher_sync_efficiency.sql','0138_atomic_class_asset_sets.sql','0139_student_class_asset_revisions.sql']){
+  for(const file of ['0135_teacher_sync_efficiency.sql','0138_atomic_class_asset_sets.sql','0139_student_class_asset_revisions.sql','0142_repair_asset_revision_upserts.sql']){
     sqlite.exec(readFileSync(new URL('../../../migrations-personal/'+file,import.meta.url),'utf8'));
   }
   const wrap=statement=>({

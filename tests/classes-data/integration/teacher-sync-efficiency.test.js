@@ -33,6 +33,7 @@ const m0136=await readFile(new URL('../../../migrations-personal/0136_d1_read_ef
 
 const m0140=await readFile(new URL('../../../migrations-personal/0140_student_visible_feedback_revision.sql',import.meta.url),'utf8');
 const m0141=await readFile(new URL('../../../migrations-personal/0141_selective_inactive_sync_triggers.sql',import.meta.url),'utf8');
+const m0142=await readFile(new URL('../../../migrations-personal/0142_repair_asset_revision_upserts.sql',import.meta.url),'utf8');
 
 function setupSqliteEnv(t){
   const db=new DatabaseSync(':memory:');
@@ -84,6 +85,7 @@ function setupSqliteEnv(t){
   db.exec(m0139);
   db.exec(m0140);
   db.exec(m0141);
+  db.exec(m0142);
   const queries=[];
   const makeStmt=(sql,params=[])=>({
     bind:(...next)=>makeStmt(sql,next),
@@ -622,4 +624,40 @@ test('selective sync triggers preserve asset visibility and skip no-op archived 
   assert.equal(archived(),base+1);
   db.exec("UPDATE class_blobs SET member_count=member_count+1 WHERE class_id='sync-archive'");
   assert.equal(archived(),base+2);
+});
+
+test('0142 repairs all asset revision upserts without resetting existing counters', t=>{
+  const {db}=setupSqliteEnv(t);
+  const revisions=owner=>{
+    const row=db.prepare('SELECT assets_revision,own_assets_revision,inactive_classes_revision FROM teacher_sync_revisions WHERE teacher_id=?').get(owner);
+    return row ? [row.assets_revision,row.own_assets_revision,row.inactive_classes_revision] : null;
+  };
+  db.exec("INSERT INTO teacher_sync_revisions(teacher_id,assets_revision,own_assets_revision,inactive_classes_revision) VALUES('old-owner',7,4,3)");
+  // Reapply the repair as an upgrade, preserving existing counter values.
+  db.exec(m0142);
+  assert.deepEqual(revisions('old-owner'),[7,4,3]);
+  db.exec("INSERT INTO assets(id,owner_id) VALUES('v','old-owner')");
+  assert.deepEqual(revisions('old-owner'),[8,5,3]);
+  db.exec("UPDATE assets SET filename=filename WHERE id='v'");
+  assert.deepEqual(revisions('old-owner'),[8,5,3]);
+  db.exec("UPDATE assets SET filename='changed.mp4' WHERE id='v'");
+  assert.deepEqual(revisions('old-owner'),[9,6,3]);
+  db.exec("INSERT INTO media_workflows(id,owner_id,asset_id,status) VALUES('w','old-owner','v','ready')");
+  assert.deepEqual(revisions('old-owner'),[10,7,3]);
+  db.exec("INSERT INTO media_workflows(id,owner_id,asset_id,status) VALUES('w2','old-owner','v','ready')");
+  assert.deepEqual(revisions('old-owner'),[10,7,3]);
+  db.exec("DELETE FROM media_workflows WHERE id='w2'");
+  assert.deepEqual(revisions('old-owner'),[10,7,3]);
+  db.exec("DELETE FROM media_workflows WHERE id='w'");
+  assert.deepEqual(revisions('old-owner'),[11,8,3]);
+  db.exec("INSERT INTO media_workflows(id,owner_id,asset_id,status) VALUES('w','old-owner','v','committed')");
+  db.exec("UPDATE media_workflows SET status='ready' WHERE id='w'");
+  assert.deepEqual(revisions('old-owner'),[12,9,3]);
+  db.exec("UPDATE media_workflows SET status='committed' WHERE id='w'");
+  assert.deepEqual(revisions('old-owner'),[13,10,3]);
+  db.exec("UPDATE assets SET owner_id='new-owner' WHERE id='v'");
+  assert.deepEqual(revisions('old-owner'),[14,11,3]);
+  assert.deepEqual(revisions('new-owner'),[1,1,0]);
+  db.exec("DELETE FROM assets WHERE id='v'");
+  assert.deepEqual(revisions('new-owner'),[2,2,0]);
 });
