@@ -192,7 +192,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   }) && (isLibraryEntry(item) ? Boolean(onSaveLibraryComments) : Boolean(storage.teacherClassStore?.saveItemContent));
   const blobCommentsPath = item => `/api/classes-data/lessons/${encodeURIComponent(item.id)}/comments?class_id=${encodeURIComponent(item.class_id)}${item?.is_assignment ? '&private=1' : ''}`;
 
-  root.innerHTML = `<div class="unit-watch review-stage"><header class="stage-heading unit-stage-heading"><div class="unit-title-group"><span class="unit-header-meta" data-eyebrow>LESSON</span><div class="unit-title-row" data-title-row><h1 data-title></h1></div></div><span class="unit-stage-author" data-stage-author hidden></span><div class="unit-actions stage-actions" data-actions></div></header><div class="unit-assignment-notice" data-assignment-notice role="note" hidden></div><section class="unit-lesson-description student-rich-description" data-description hidden><h2 data-description-heading>Lesson description</h2><div data-description-body></div></section><section class="unit-lesson-description unit-focused-text" data-focused-text hidden><div data-focused-text-body></div></section><div class="unit-player video-shell"><video playsinline preload="metadata" aria-label="Lesson video"></video><div class="unit-video-warning" data-video-warning role="alert" hidden><div class="unit-video-warning-card"><span class="eyebrow">ASSIGNMENT RESTRICTIONS</span><ul class="unit-video-warning-list" data-video-warning-list></ul><button type="button" class="primary" data-video-warning-play>▶ Play video</button></div></div><div class="unit-empty" hidden>Choose a lesson from the list.</div></div><section class="unit-quiz-checkpoint" data-quiz-checkpoint hidden><header><span class="unit-teacher-badge">Quiz checkpoint</span><strong data-checkpoint-time></strong></header><p data-checkpoint-prompt></p><div class="unit-checkpoint-choices" data-checkpoint-choices></div><textarea rows="2" data-checkpoint-text placeholder="Type your answer…" hidden></textarea><div class="unit-checkpoint-actions"><button type="button" class="primary small" data-checkpoint-submit>Submit answer</button></div></section><div class="unit-timeline"><span data-current>00:00</span><input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline"><span data-duration>00:00</span></div><div class="unit-controls transport"><div class="playback-main"><button class="icon-button" type="button" data-back aria-label="Seek backward 0.1 seconds">‹</button><button class="play-button" type="button" data-play aria-label="Play video">▶</button><button class="icon-button" type="button" data-forward aria-label="Seek forward 0.1 seconds">›</button><span data-speed></span><button class="quiet small" type="button" data-fullscreen>Full screen</button><button class="primary small" type="button" data-feedback aria-controls="unit-stage-composer">Add comment</button></div></div><div class="unit-markers" data-markers></div><form data-form id="unit-stage-composer" class="unit-stage-composer" hidden><div class="unit-composer-header"><div class="unit-composer-title-wrap"><label for="unit-comment-body" data-composer-heading>Add a comment</label><div class="unit-reply-banner" data-reply-banner hidden><span data-reply-label></span><button type="button" class="unit-text-button" data-cancel-reply>Cancel reply</button></div></div><button type="button" class="quiet small" data-close-composer>Close</button></div><div class="unit-composer-timestamp" data-composer-timestamp hidden><button type="button" class="quiet small" data-capture>Capture ${time(0)}</button><span class="unit-captured" data-captured></span></div><textarea id="unit-comment-body" rows="7" maxlength="2000" placeholder="Share what you noticed…"></textarea><div class="unit-question-box" data-question-box hidden><label class="unit-question-toggle-label"><input type="checkbox" data-question-toggle> Add as timestamped quiz checkpoint</label><div class="unit-question-fields" data-question-fields hidden><label>Choices (one per line; leave blank for open-ended)<textarea rows="3" data-question-choices placeholder="Option A&#10;Option B"></textarea></label><label>Correct choice<select data-question-correct></select></label></div></div><div class="unit-composer-footer"><div class="unit-video-compose"><button type="button" class="quiet small" data-record-feedback>Record video</button><button type="button" class="quiet small" data-upload-feedback>Upload video</button><input type="file" accept="video/*" data-comment-file hidden><span class="unit-video-selected" data-video-selected></span><button type="button" class="quiet small" data-preview-feedback hidden>Preview</button><button type="button" class="quiet small" data-remove-feedback hidden>Remove</button></div><div class="unit-compose-row"><button type="button" class="quiet small" data-save-draft>Save draft</button><button class="primary small" type="submit" data-submit>Publish</button></div></div></form></div><aside class="unit-comments feedback-panel" id="unit-comments-panel"><header class="unit-comments-header"><div class="unit-comments-head-top"><h2 data-discussion-heading>Discussion</h2><button type="button" class="quiet small unit-refresh-btn" data-refresh aria-label="Refresh discussion" title="Refresh discussion">↻ Refresh</button><div class="unit-panel-side-toggle" data-panel-side-toggle role="group" aria-label="Discussion panel position" hidden><button type="button" data-studio-panel-side="left" aria-pressed="false" title="Move discussion to the left">Left</button><button type="button" data-studio-panel-side="right" aria-pressed="true" title="Move discussion to the right">Right</button></div><div class="unit-instructions-actions" data-assignment-instructions-heading hidden><h2><button type="button" class="unit-instructions-toggle" data-instructions-toggle aria-expanded="false" aria-controls="unit-assignment-instructions"><span data-instructions-chevron aria-hidden="true">▸</span> <span data-instructions-label>Teacher instructions</span></button></h2><button type="button" class="quiet small unit-add-instruction unit-fixed-add-instruction" data-fixed-add-instruction aria-controls="unit-stage-composer" hidden>+ Add instruction</button></div></div></header><p class="unit-status" role="status" aria-live="polite"></p><div class="unit-quick-bar" data-quick-bar><button type="button" class="primary small" data-open-composer aria-expanded="false" aria-controls="unit-stage-composer">+ Add comment</button></div><div class="unit-comment-list" data-comments></div><div class="unit-reply-overlay" data-reply-overlay hidden><header class="unit-reply-overlay-header"><strong data-overlay-title>Video reply</strong><button type="button" class="quiet small" data-close-overlay>Close</button></header><div class="unit-reply-overlay-body"><video playsinline controls preload="metadata" data-overlay-video></video></div></div></aside>`;
+  const cloneTemplate = id => root.ownerDocument.getElementById(id).content.cloneNode(true);
+  root.replaceChildren(cloneTemplate('studio-discussion-template'));
 
   // Keep async upload completion bound to this mount, even after navigation.
   const children = [...root.children];
@@ -1036,14 +1037,14 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       list.append(empty);
     }
     for (const item of visible) {
-      const article = document.createElement('article');
+      const article = cloneTemplate('studio-comment-card-template').firstElementChild;
       const isSelected = (item.is_prompt && !focusedComment) || (focusedComment && focusedComment.id === item.id);
       const instruction = instructionIds.has(item.id);
       article.className = `unit-comment${isSelected ? ' selected' : ''}${item.status === 'draft' ? ' is-draft' : ''}${item.is_prompt ? ' is-prompt' : ''}${instruction ? ' is-instruction' : ' is-discussion-comment'}`;
       if (item.timestamp != null && !focusedComment && selected?.asset_id) article.dataset.timestamp = item.timestamp;
 
       if (!grouped && item.parent_comment_id && discussion.some(c => c.id === item.parent_comment_id)) article.classList.add('unit-discussion-reply');
-      const heading = document.createElement('header');
+      const heading = article.querySelector('header');
       if (showCommentAuthor(item, grouped)) {
         const author = document.createElement('strong');
         author.textContent = item.author_name;
@@ -1077,22 +1078,20 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         heading.append(jump);
       }
 
-      const body = document.createElement('p');
+      const body = article.querySelector('p');
       body.textContent = item.body;
 
-      const footer = document.createElement('footer');
+      const footer = article.querySelector('footer');
+      const actionsWrap = footer.querySelector('.unit-comment-actions');
       if (item.created_at) {
         const date = document.createElement('time');
         date.dateTime = new Date(item.created_at).toISOString();
         date.title = new Date(item.created_at).toLocaleString();
         date.textContent = formatShortDate(item.created_at);
-        footer.append(date);
+        footer.prepend(date);
       } else {
-        footer.append(document.createElement('span'));
+        footer.prepend(document.createElement('span'));
       }
-
-      const actionsWrap = document.createElement('span');
-      actionsWrap.className = 'unit-comment-actions';
 
       if (isBlobLesson(selected) && !item.is_prompt && item.status !== 'draft' &&
           !isDraftIsolated && !isLibraryEntry(selected)) {
@@ -1152,9 +1151,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         };
         actionsWrap.append(remove);
       }
-      footer.append(actionsWrap);
-
-      if (heading.childElementCount) article.append(heading);
+      if (!heading.childElementCount) heading.remove();
       if (item.asset_id) {
         const videoTile = createVideoThumbnailTile({
           assetId: item.asset_id,
@@ -1169,10 +1166,9 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
             void focusCommentOnStage(item.is_prompt ? null : item);
           }
         });
-        article.append(videoTile);
+        article.insertBefore(videoTile, body);
       }
-      if (String(item.body || '').trim() && !(item.asset_id && String(item.body || '').trim() === 'Video comment')) article.append(body);
-      article.append(footer);
+      if (!String(item.body || '').trim() || (item.asset_id && String(item.body || '').trim() === 'Video comment')) body.remove();
 
       // Clicking any comment card brings its text or video into the middle panel.
       article.tabIndex = 0;
@@ -1291,15 +1287,16 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
           if(reviewed&&!list.querySelector('.unit-reviewed-divider')){
             const divider=document.createElement('h3');divider.className='unit-reviewed-divider';divider.textContent=`Reviewed · ${counts.reviewed}`;list.append(divider);
           }
-          section=document.createElement('section');section.className='unit-student-review'+(reviewed?' is-reviewed':'');
-          const header=document.createElement('header');header.className='unit-student-review-heading';
-          const name=document.createElement('strong');name.textContent=group.student_name;
-          const state=document.createElement('span');state.textContent=reviewed?'Reviewed':'Pending review';header.append(name,state);
-          const footer=document.createElement('button');footer.type='button';footer.className='quiet small unit-review-done';
+          section=cloneTemplate('studio-review-group-template').firstElementChild;
+          section.classList.toggle('is-reviewed',reviewed);
+          const header=section.querySelector('header');
+          header.querySelector('strong').textContent=group.student_name;
+          header.querySelector('span').textContent=reviewed?'Reviewed':'Pending review';
+          const footer=section.querySelector('.unit-review-done');
           footer.textContent=reviewsSaving.has(group.student_id)?'Saving…':reviewed?'Reopen review':'✓ Review done';
           footer.disabled=reviewsSaving.has(group.student_id)||!Number.isSafeInteger(group.student_revision);
           footer.onclick=()=>void toggleStudentReview(group);
-          section.append(header,footer);list.append(section);
+          list.append(section);
           groupBodies.set(item.author_id,section);groupFooters.set(item.author_id,footer);
         }
         section.insertBefore(article,groupFooters.get(item.author_id));

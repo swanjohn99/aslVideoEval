@@ -30,12 +30,13 @@ test('malformed cyclic links do not hide comments',()=>{
 test('assignment discussion uses a fixed accessible instructions header and a separate submissions heading',()=>{
   const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
   const css=readFileSync(new URL('../web/unit-lesson-view.css',import.meta.url),'utf8');
-  assert.match(src,/<header class="unit-comments-header">.*?data-refresh[^>]*>↻ Refresh<\/button>.*?data-panel-side-toggle.*?data-instructions-toggle aria-expanded="false" aria-controls="unit-assignment-instructions".*?<\/header>/);
+  const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8').replace(/>\s+</g,'><');
+  assert.match(html,/<header class="unit-comments-header">.*?data-refresh[^>]*>↻ Refresh<\/button>.*?data-panel-side-toggle.*?data-instructions-toggle aria-expanded="false" aria-controls="unit-assignment-instructions".*?<\/header>/);
   assert.match(src,/\$\('\[data-discussion-heading\]'\)\.hidden = assignmentDiscussion/);
   assert.match(src,/submissionsHeading\.textContent = isTeacher \? 'Student Submissions' : 'Your responses'/);
   assert.match(src,/list\.insertBefore\(submissionsHeading, quickBar\)/);
   assert.match(src,/instructionGroup\.hidden = !open/);
-  assert.match(src,/<div class="unit-instructions-actions" data-assignment-instructions-heading hidden><h2>.*?<\/h2><button[^>]*data-fixed-add-instruction[^>]*>\+ Add instruction<\/button><\/div><\/div><\/header>/);
+  assert.match(html,/<div class="unit-instructions-actions" data-assignment-instructions-heading hidden><h2>.*?<\/h2><button[^>]*data-fixed-add-instruction[^>]*>\+ Add instruction<\/button><\/div><\/div><\/header>/);
   assert.match(css,/\.assignment-instructions-header \.unit-instructions-actions\{[^}]*display:flex;[^}]*flex-wrap:wrap;[^}]*align-items:center;[^}]*max-width:100%/);
   assert.match(css,/\.unit-instructions-actions\[hidden\]\{display:none!important\}/);
   assert.match(css,/\.unit-fixed-add-instruction\[hidden\]\{display:none!important\}/);
@@ -49,9 +50,10 @@ test('assignment discussion uses a fixed accessible instructions header and a se
 
 test('teacher discussion exposes a working position selector beside Refresh',()=>{
   const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
-  assert.match(src,/data-refresh[^>]*>↻ Refresh<\/button><div[^>]*data-panel-side-toggle[^>]*role="group"/);
-  assert.match(src,/data-studio-panel-side="left" aria-pressed="false"/);
-  assert.match(src,/data-studio-panel-side="right" aria-pressed="true"/);
+  const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8').replace(/>\s+</g,'><');
+  assert.match(html,/data-refresh[^>]*>↻ Refresh<\/button><div[^>]*data-panel-side-toggle[^>]*role="group"/);
+  assert.match(html,/data-studio-panel-side="left" aria-pressed="false"/);
+  assert.match(html,/data-studio-panel-side="right" aria-pressed="true"/);
   assert.match(src,/syncStudioPositionButtons\(root, root\.closest\('\.workspace'\)\?\.dataset\.studioPanelSide \|\| 'right'\)/);
 });
 
@@ -79,7 +81,7 @@ test('instruction classification is shared by the card and the selected text sta
   assert.match(src,/author\.textContent=studioStageAuthor\(focusedComment,Boolean\(selected\)\)/);
   assert.match(src,/const instruction = instructionIds\.has\(item\.id\)/);
   assert.match(src,/if \(showCommentAuthor\(item, grouped\)\) \{\s*const author/);
-  assert.match(src,/if \(heading\.childElementCount\) article\.append\(heading\)/);
+  assert.match(src,/if \(!heading\.childElementCount\) heading\.remove\(\)/);
   assert.doesNotMatch(src,/unit-instruction-badge/);
   assert.match(css,/\.unit-comment\.is-instruction\{[^}]*--instruction-surface/);
   assert.match(css,/\.unit-comment\.is-discussion-comment\{[^}]*--discussion-surface/);
@@ -101,8 +103,9 @@ test('private student responses omit redundant names without hiding public or te
   assert.equal(showStudioCommentAuthor(other,{isTeacher:true}),true);
   assert.equal(showStudioCommentAuthor({...teacher,instruction:true},{viewerId:'s1'}),false);
   const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
-  assert.match(src,/data-stage-author hidden/);
-  assert.match(src,/name\.textContent=group\.student_name/);
+  const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
+  assert.match(html,/data-stage-author hidden/);
+  assert.match(src,/\.textContent\s*=\s*group\.student_name/);
 });
 
 test('stage corner uses a role for teachers and a name for students for text and video',()=>{
