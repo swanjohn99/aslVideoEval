@@ -45,3 +45,11 @@ test('ordinary and singleton replacement assignments do not repeat their titles 
   assert.match(html,/class="teacher-content-deadline" hidden/);
   assert.match(app,/compact&&!multiVersionGroups.has\(groupId\)/);
 });
+
+test('Studio midnight due label uses inclusive date and tooltip preserves actual cutoff',()=>{
+  const due=Date.UTC(2027,0,11,5),item={ends_at:due,closes_at:due,grace_days:0,schedule_timezone:'America/New_York',closed:true};
+  const d=studioAssignmentDeadline(item,'UTC',due-1);
+  assert.match(d.label,/Due Jan 10, 2027 \(end of day\)/);
+  assert.match(d.tooltip,/Exact scheduled cutoff: Jan 11, 2027, 12:00 AM EST/);
+  assert.equal(d.closed,false);
+});
