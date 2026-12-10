@@ -507,7 +507,7 @@ export async function loadEnrolledStudentAssets(database,userId,{includeAssetRev
   if(!validId(userId))throw new TypeError('Invalid user ID');
   const db=primary(database);
   const {results}=await db.prepare(`
-    SELECT v.id,v.kind,v.filename,v.mime,v.size,v.metadata_json,v.archive_expires_at
+    SELECT v.id AS id,v.kind,v.filename,v.mime,v.size,v.metadata_json,v.archive_expires_at
       ${includeAssetRevisions?',NULL AS revision_snapshot':''}
     FROM (
       SELECT v.id
