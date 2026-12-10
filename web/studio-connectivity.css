@@ -1,9 +1,9 @@
 /* Connectivity still controls the header tint, without a separate text indicator. */
-.topbar.studio-offline{background:#56361f;border-bottom-color:#b67b45;transition:background .2s,border-color .2s}
+.topbar.studio-offline{background:var(--ui-warning-surface);border-bottom-color:var(--ui-warning-border);transition:background .2s,border-color .2s}
 /* The sole student indicator means the eligible videos really are ready offline. */
-.studio-offline-ready{flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;color:#82dca2;font-size:.66rem;font-weight:600}
-.studio-offline-ready::before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:#79d99a}
+.studio-offline-ready{flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;color:var(--ui-success-text);font-size:.66rem;font-weight:600}
+.studio-offline-ready::before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--ui-success-border)}
 /* Flip the same label to orange immediately on connectivity loss. */
-.topbar.studio-offline .studio-offline-ready{color:#ffc98a}
-.topbar.studio-offline .studio-offline-ready::before{background:#ffb86a}
+.topbar.studio-offline .studio-offline-ready{color:var(--ui-warning-text)}
+.topbar.studio-offline .studio-offline-ready::before{background:var(--ui-warning-border)}
 .studio-offline-ready[hidden]{display:none!important}
