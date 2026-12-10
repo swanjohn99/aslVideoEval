@@ -33,10 +33,11 @@ function projectStudentItem(item){
     title:item.title,
     publication_state:'published',
     starts_at:item.starts_at??null,
-    ends_at:item.ends_at??null,
-    description:item.description??null,
-    asset_id:item.asset_id??null
+    ends_at:item.ends_at??null
   };
+  // Preserve old prompts when present; don't create them on comment-native items.
+  if(own(item,'description'))base.description=item.description;
+  if(own(item,'asset_id'))base.asset_id=item.asset_id;
   if(own(item,'comments')&&Array.isArray(item.comments)){
     base.comments=projectStudentStudyComments(item.comments);
   }
