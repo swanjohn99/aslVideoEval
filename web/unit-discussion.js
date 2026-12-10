@@ -6,7 +6,7 @@ import {CloudflareStorage} from './cloudflare-storage.js';
 import {recordStudentSubmission, openVideoPopup} from './student-recorder.js';
 import {renderVideoTextContent} from './teaching-description.js';
 
-import {isStudioInstruction, partitionStudioDiscussion, orderDiscussionThreads} from './studio-discussion-order.js';
+import {isStudioInstruction, showStudioCommentAuthor, partitionStudioDiscussion, orderDiscussionThreads} from './studio-discussion-order.js';
 import {groupStudentReviews,reviewCounts} from './student-thread-review.js';
 import {nextUnansweredQuestion, clampQuizSeek, extractVideoQuestionCheckpoints} from './quiz-core.js';
 import {RELEASE_ID} from './release-id.js';
@@ -797,6 +797,14 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     }
   }
 
+  function showCommentAuthor(item, grouped=false) {
+    return showStudioCommentAuthor(item, {
+      isAssignment: Boolean(selected?.is_assignment),
+      commentsPrivate: Boolean(selected?.comments_private || blobState?.comments_private),
+      isTeacher, grouped, viewerId: userId
+    });
+  }
+
   async function focusCommentOnStage(item) {
     if (composerOpen && draft()?.standalone) closeComposer();
     focusedComment = item && !item.is_prompt ? item : null;
@@ -833,8 +841,9 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       } else {
         focusedTextSection.hidden = false;
         const instruction = isStudioInstruction(focusedComment, {isAssignment: Boolean(selected?.is_assignment)});
-        focusedTextHeading.hidden = instruction;
-        focusedTextHeading.textContent = instruction ? '' : `Comment by ${focusedComment.author_name}`;
+        const showAuthor = showCommentAuthor(focusedComment);
+        focusedTextHeading.hidden = !showAuthor;
+        focusedTextHeading.textContent = showAuthor ? `Comment by ${focusedComment.author_name}` : '';
         focusedTextSection.classList.toggle('is-instruction', instruction);
         focusedTextBody.textContent = focusedComment.body || '';
       }
@@ -994,16 +1003,16 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
       if (!grouped && item.parent_comment_id && discussion.some(c => c.id === item.parent_comment_id)) article.classList.add('unit-discussion-reply');
       const heading = document.createElement('header');
-      if (!instruction) {
+      if (showCommentAuthor(item, grouped)) {
         const author = document.createElement('strong');
         author.textContent = item.author_name;
         heading.append(author);
-        if (item.is_teacher) {
-          const badge = document.createElement('span');
-          badge.className = 'unit-teacher-badge';
-          badge.textContent = 'Teacher';
-          heading.append(badge);
-        }
+      }
+      if (!instruction && item.is_teacher) {
+        const badge = document.createElement('span');
+        badge.className = 'unit-teacher-badge';
+        badge.textContent = 'Teacher';
+        heading.append(badge);
       }
       if (item.comment_kind === 'question') {
         const qBadge = document.createElement('span');

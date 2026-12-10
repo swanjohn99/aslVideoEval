@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {isStudioInstruction,partitionStudioDiscussion,orderDiscussionThreads} from '../web/studio-discussion-order.js';
+import {isStudioInstruction,showStudioCommentAuthor,partitionStudioDiscussion,orderDiscussionThreads} from '../web/studio-discussion-order.js';
 test('teacher instruction group precedes chronological public discussion, not all teacher comments',()=>{
   const items=[{id:'student',created_at:30},{id:'teacher-comment',is_teacher:true,created_at:20},
     {id:'instruction',is_teacher:true,instruction:true,created_at:40},{id:'prompt',is_prompt:true,is_teacher:true,created_at:99},
@@ -76,11 +76,31 @@ test('instruction classification is shared by the card and the selected text sta
   }
   const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
   const css=readFileSync(new URL('../web/unit-lesson-view.css',import.meta.url),'utf8');
-  assert.match(src,/focusedTextHeading\.hidden = instruction/);
+  assert.match(src,/focusedTextHeading\.hidden = !showAuthor/);
   assert.match(src,/const instruction = instructionIds\.has\(item\.id\)/);
-  assert.match(src,/if \(!instruction\) \{\s*const author/);
+  assert.match(src,/if \(showCommentAuthor\(item, grouped\)\) \{\s*const author/);
   assert.match(src,/if \(heading\.childElementCount\) article\.append\(heading\)/);
   assert.doesNotMatch(src,/unit-instruction-badge/);
   assert.match(css,/\.unit-comment\.is-instruction\{[^}]*--instruction-surface/);
   assert.match(css,/\.unit-comment\.is-discussion-comment\{[^}]*--discussion-surface/);
+});
+
+test('private student responses omit redundant names without hiding public or teacher identities',()=>{
+  const own={author_id:'s1',is_teacher:false};
+  const other={author_id:'s2',is_teacher:false};
+  const teacher={author_id:'t1',is_teacher:true,instruction:false};
+  for(const privacy of [{isAssignment:true},{commentsPrivate:true}]){
+    const student={...privacy,viewerId:'s1'};
+    assert.equal(showStudioCommentAuthor(own,student),false);
+    assert.equal(showStudioCommentAuthor(other,student),true);
+    assert.equal(showStudioCommentAuthor(teacher,student),true);
+    assert.equal(showStudioCommentAuthor(own,{...privacy,isTeacher:true,grouped:true}),false);
+    assert.equal(showStudioCommentAuthor(own,{...privacy,isTeacher:true}),true);
+  }
+  assert.equal(showStudioCommentAuthor(own,{viewerId:'s1'}),true);
+  assert.equal(showStudioCommentAuthor(other,{isTeacher:true}),true);
+  assert.equal(showStudioCommentAuthor({...teacher,instruction:true},{viewerId:'s1'}),false);
+  const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
+  assert.match(src,/const showAuthor = showCommentAuthor\(focusedComment\)/);
+  assert.match(src,/name\.textContent=group\.student_name/);
 });

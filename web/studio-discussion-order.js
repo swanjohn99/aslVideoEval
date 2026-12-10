@@ -5,6 +5,13 @@ export function isStudioInstruction(item,{isAssignment=false}={}){
   return Boolean(item && (item.is_prompt || (item.is_teacher && (item.is_study_material ||
     item.instruction===true || (isAssignment && item.instruction!==false && !item.parent_comment_id)))));
 }
+// Private student views already identify the viewer; teacher review groups identify their student once.
+export function showStudioCommentAuthor(item,{isAssignment=false,commentsPrivate=false,isTeacher=false,grouped=false,viewerId}={}){
+  if (!item || isStudioInstruction(item,{isAssignment})) return false;
+  if (item.is_teacher) return true;
+  if (isTeacher && grouped) return false;
+  return !(!isTeacher && (isAssignment || commentsPrivate) && viewerId != null && item.author_id === viewerId);
+}
 export function partitionStudioDiscussion(comments,{isAssignment=false}={}){
   const instructions=[],discussion=[];
   for(const item of comments||[]){
