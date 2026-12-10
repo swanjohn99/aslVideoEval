@@ -156,3 +156,19 @@ test('student assignment response button uses the effective start and actual cut
   assert.match(src,/studioParticipationNextChange\(selected,\{isTeacher\}\)/);
   assert.match(src,/item\.starts_at,item\.ends_at,item\.closes_at/);
 });
+
+
+test('teacher and student Studio share one permanent toolbar with ordered controls',()=>{
+  const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8').replace(/>\s+</g,'><');
+  const app=readFileSync(new URL('../web/app.js',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../web/teacher-studio-navigation.css',import.meta.url),'utf8');
+  const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
+  assert.match(html, /id="video-list-panel"[^>]*><div id="studio-panel-toolbar"[^>]*><button id="studio-panel-refresh"[^>]*>Refresh<\/button><div id="studio-content-tabs"[^>]*><button id="studio-lessons-tab"[^>]*>Lesson<\/button><button id="studio-assignments-tab"[^>]*>Assignment<\/button><\/div><div[^>]*><button[^>]*data-studio-panel-side="left"[^>]*>Left<\/button><button[^>]*data-studio-panel-side="right"[^>]*>Right<\/button>/);
+  assert.match(app, /\$\('studio-panel-toolbar'\)\.hidden=!teacher/);
+  assert.match(app, /bindClick\('studio-panel-refresh',[\s\S]*?await refreshCloudWorkspace\(\);[\s\S]*?unitDiscussion\?\.refresh\?\.\(\)/);
+  assert.match(src,/refresh:refreshDiscussion/);
+  assert.match(css,/\.studio-panel-toolbar\{[^}]*flex:0 0 auto/);
+  assert.match(css,/\.studio-panel-toolbar #studio-content-tabs\{[^}]*flex-wrap:nowrap/);
+  assert.doesNotMatch(css,/\.workspace\.teacher-content-expanded #studio-content-tabs\s*,/);
+  assert.match(css,/#unit-comments-panel :is\(\[data-refresh\],\[data-panel-side-toggle\]\)\{display:none!important\}/);
+});

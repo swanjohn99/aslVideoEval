@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {scheduleConstraints} from '../../../web/schedule-calendar.js';
+import {scheduleTimestamp} from '../../../web/schedule-dates.js';
+const t=d=>scheduleTimestamp('2027-01-'+String(d).padStart(2,'0'),'UTC');
+const assignment={id:'a',type:'assignment',title:'Final project',starts_at:t(13),ends_at:t(22),grace_days:30,closes_at:t(29)};
+const unit={id:'u',title:'Unit 1',starts_at:t(11),ends_at:t(24),items:[assignment]};
+const course={id:'c',title:'Class',timezone:'UTC',starts_at:t(1),ends_at:t(29),units:[unit]};
+test('child dates obey both effective parent boundaries and own opposite boundary',()=>{
+  const c=scheduleConstraints({kind:'assignment',item:assignment,course});
+  assert.equal(c.allowed(t(10),'start',t(22)),false);
+  assert.equal(c.allowed(t(11),'start',t(22)),true);
+  assert.equal(c.allowed(t(23),'start',t(22)),false);
+  assert.equal(c.allowed(t(24),'end',t(13)),true);
+  assert.equal(c.allowed(t(25),'end',t(13)),false);
+  assert.equal(c.allowed(t(13),'end',t(13)),true);
+  assert.equal(c.parentStart.label,'Unit start date');
+});
+test('descendant academic dates limit parent edits without grace or cutoff',()=>{
+  const c=scheduleConstraints({kind:'unit',item:unit,course});
+  assert.equal(c.allowed(t(14),'start',t(24)),false);
+  assert.equal(c.allowed(t(13),'start',t(24)),true);
+  assert.equal(c.allowed(t(21),'end',t(11)),false);
+  assert.equal(c.allowed(t(22),'end',t(11)),true);
+  assert.equal(c.childEnd.name,'Final project');
+  assert.equal(c.childEnd.value,t(22));
+});
+test('inheritance resolves recursively and descendant opposite boundary constrains a parent',()=>{
+  const a={...assignment,starts_at:null,ends_at:t(8)};
+  const u={...unit,starts_at:null,ends_at:null,items:[a]};
+  const c={...course,units:[u]};
+  const child=scheduleConstraints({kind:'assignment',item:a,course:c});
+  assert.equal(child.inherited('start'),t(1));
+  assert.equal(child.inherited('end'),t(29));
+  const parent=scheduleConstraints({kind:'class',item:c,course:c});
+  assert.equal(parent.allowed(t(9),'start',t(29)),false);
+  assert.equal(parent.allowed(t(8),'start',t(29)),true);
+  assert.equal(parent.allowed(t(7),'end',t(1)),false);
+});
+test('unbounded sides do not invent restrictions and replacement versions are included',()=>{
+  const a={...assignment,starts_at:null,ends_at:null,replacement_children:[{id:'v2',type:'assignment',title:'Version 2',starts_at:t(15),ends_at:t(23)}]};
+  const u={...unit,starts_at:null,ends_at:null,items:[a]};
+  const c={...course,starts_at:null,ends_at:null,units:[u]};
+  const child=scheduleConstraints({kind:'assignment',item:a,course:c});
+  assert.equal(child.inherited('start'),null);
+  assert.equal(child.inherited('end'),null);
+  const parent=scheduleConstraints({kind:'unit',item:u,course:c});
+  assert.equal(parent.allowed(t(14),'end',null),false);
+  assert.equal(parent.childEnd.name,'Version 2');
+});

@@ -1,4 +1,4 @@
-import {DEFAULT_CLASS_WEEKS, DEFAULT_UNIT_WEEKS, inclusiveEndDate, wholeScheduleWeeks, scheduleDate, scheduleTimestamp, calendarDayDelta, shiftCalendarDays} from './schedule-dates.js';
+import {DEFAULT_CLASS_WEEKS, DEFAULT_UNIT_WEEKS, inclusiveEndDate, wholeScheduleWeeks, scheduleDate, scheduleTimestamp} from './schedule-dates.js';
 import {lifecycleDate} from './schedule-summary.js';
 
 export const durationPresets = kind => kind==='class'?[13,14,15,16]:[1,2,3,4];
@@ -12,8 +12,7 @@ export function periodDefaults({kind, start, end, timezone, deadlineTime, manual
 }
 
 // The stored mode never normalizes an exact timestamp into a calendar cutoff.
-// An explicit switch to weeks replaces the end; moving a scheduled start keeps
-// the whole-week duration, while a manual closure remains fixed.
+// An explicit duration selection replaces the end; editing a start preserves it.
 export function createWeekDuration({kind,start,end,timezone,deadlineTime='00:00',manual=false,creating=false,startInput,getTimezone=()=>timezone,getDeadline=()=>deadlineTime,onChange=()=>{},endLabel='End date',noEndLabel='No end / ongoing'}) {
   const initial=periodDefaults({kind,start,end,timezone,deadlineTime,manual,creating});
   const group=node('div'), mode=node('select'), duration=node('input'), label=node('label','Duration (weeks)'), modeLabel=node('label','Date options'), preview=node('p');
@@ -32,9 +31,7 @@ export function createWeekDuration({kind,start,end,timezone,deadlineTime='00:00'
   const date=()=>mode.value==='weeks'?inclusiveEndDate(startInput.value,Number(duration.value)):mode.value==='none'?null:mode.value==='custom'?(endInput.value||null):initial.endDate;
   function effective(){
     if(mode.value==='stored'){
-      if(manual||!startInput.value||!initial.startDate)return end;
-      const delta=calendarDayDelta(start,scheduleTimestamp(startInput.value,timezone),timezone);
-      return shiftCalendarDays(end,delta,timezone);
+      return end;
     }
     return scheduleTimestamp(date(),getTimezone(),true,getDeadline());
   }
@@ -55,15 +52,15 @@ export function createWeekDuration({kind,start,end,timezone,deadlineTime='00:00'
   mode.addEventListener('change',()=>{explicitDuration=true;change();});duration.addEventListener('input',()=>{explicitDuration=true;change();});
   presets.addEventListener('change',()=>{if(presets.value==='custom'){duration.focus();duration.select?.();return;}explicitDuration=true;duration.value=presets.value;change();});
   endInput.addEventListener('input',()=>{mode.value=endInput.value?'custom':'none';change();});
-  startInput.addEventListener('input',change);
+  startInput.addEventListener('input',()=>{if(!creating&&mode.value==='weeks'&&endInput.value){if(!explicitDuration&&endInput.value===initial.endDate){const option=node('option','Keep existing schedule');option.value='stored';if(!Array.from(mode.options).some(o=>o.value==='stored'))mode.append(option);mode.value='stored';}else mode.value='custom';}change();});
   refresh();
   return {group,mode,duration,endInput,initial,refresh,raw:date,effective,
-    valid(){if(locked)return true;try{if(mode.value==='weeks'&&(!startInput.value||!duration.checkValidity()))return false;if(mode.value==='custom'&&!endInput.value)return false;const value=effective(),begin=scheduleTimestamp(startInput.value,getTimezone());return (value==null||Number.isFinite(value))&&(value==null||begin==null||value>begin);}catch{return false;}},
+    valid(){if(locked)return true;try{if(mode.value==='weeks'&&(!startInput.value||!duration.checkValidity()))return false;if(mode.value==='custom'&&!endInput.value)return false;const value=effective(),begin=scheduleTimestamp(startInput.value,getTimezone());return (value==null||Number.isFinite(value))&&(value==null||begin==null||value>=begin);}catch{return false;}},
     changedEnd(){
       if(mode.value==='stored')return {};
       if(mode.value==='none')return initial.mode==='none'?{}:{end:null};
-      if(initial.mode==='weeks'&&mode.value==='weeks'&&Number(duration.value)===initial.weeks&&(startInput.value===initial.startDate||kind==='assignment'&&!explicitDuration))return {};
-      if(kind==='assignment'&&mode.value==='custom'&&endInput.value===initial.endDate&&startInput.value===initial.startDate)return {};
+      if(initial.mode==='weeks'&&mode.value==='weeks'&&Number(duration.value)===initial.weeks&&!explicitDuration)return {};
+      if(mode.value==='custom'&&endInput.value===initial.endDate)return {};
       return {end:date()};
     },
     setDisabled(value){locked=value;mode.disabled=value;refresh();}
@@ -77,8 +74,8 @@ export function createPeriodForm({kind,start=null,end=null,timezone='UTC',deadli
   let zone=timezone,deadline=deadlineTime;
   const period=createWeekDuration({kind,start,end,timezone,deadlineTime,manual,creating,startInput:input,getTimezone:()=>zone,getDeadline:()=>deadline,onChange});
   group.append(period.group);
-  const begin={input,raw:()=>input.value||null,effective:()=>scheduleTimestamp(input.value,zone),valid:()=>{try{const a=scheduleTimestamp(input.value,zone);return (a==null||parentStart==null||a>=parentStart)&&(a==null||parentEnd==null||a<parentEnd);}catch{return false;}}};
-  const finish={raw:period.raw,effective:period.effective,valid:()=>{try{const b=period.effective(),a=begin.effective();return period.valid()&&(b==null||a==null||b>a)&&(b==null||parentEnd==null||b<=parentEnd);}catch{return false;}}};
+  const begin={input,raw:()=>input.value||null,effective:()=>scheduleTimestamp(input.value,zone),valid:()=>{try{const a=scheduleTimestamp(input.value,zone);return (a==null||parentStart==null||a>=parentStart)&&(a==null||parentEnd==null||a<=parentEnd);}catch{return false;}}};
+  const finish={raw:period.raw,effective:period.effective,valid:()=>{try{const b=period.effective(),a=begin.effective();return period.valid()&&(b==null||a==null||b>=a)&&(b==null||parentEnd==null||b<=parentEnd);}catch{return false;}}};
   input.addEventListener('input',onChange);
   return {group,begin,finish,period,refresh:period.refresh,setSettings(z,t){zone=z;deadline=t;period.refresh();},setDisabled(value){input.disabled=value;period.setDisabled(value);}};
 }
@@ -89,7 +86,7 @@ const inclusiveDays=(a,b)=>a&&b?Math.round((Date.parse(b+'T00:00:00Z')-Date.pars
 
 // Shared date-first edit presentation; creation callers retain their existing
 // default and inherited-date contract.
-export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00',manual=false,startInput,getTimezone=()=>timezone,getDeadline=()=>deadlineTime,onChange=()=>{},endLabel='End date'}){
+export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00',manual=false,startInput,getTimezone=()=>timezone,getDeadline=()=>deadlineTime,onChange=()=>{},endLabel='End date',preventive=false,getDurationStart=null,getDurationEnd=null,acceptEnd=null}){
   const initial=periodDefaults({kind,start,end,timezone,deadlineTime,manual});
   const group=node('div'),pair=node('div'),startField=node('label','Start date'),endField=node('label',endLabel+' (optional)');
   const endInput=node('input'),clearStart=node('button','Clear ×'),clearEnd=node('button','Clear ×');
@@ -105,7 +102,7 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
   let locked=false,explicitEnd=false,rangeMax=0;
   const typicalMax=kind==='class'?20:8,labels=kind==='class'?[4,8,16,20]:[1,2,4,8];
   function refresh(){
-    const a=startInput.value,b=endInput.value,days=inclusiveDays(a,b),max=Math.max(typicalMax,Math.ceil(days/7)||0);
+    const a=(preventive?getDurationStart?.():null)||startInput.value,b=endInput.value||(preventive?getDurationEnd?.():'')||'',days=inclusiveDays(a,b),max=Math.max(typicalMax,Math.ceil(days/7)||0);
     if(max!==rangeMax){
       rangeMax=max;duration.max=String(max);
       const tickValues=max<=104?Array.from({length:max+1},(_,i)=>i):[0,...labels,max];
@@ -116,9 +113,9 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
     const w=Math.floor(days/7),d=days%7;
     readout.textContent=days>0?[w?w+' week'+(w===1?'':'s'):'',d?d+' day'+(d===1?'':'s'):''].filter(Boolean).join(', '):!a?(b?'Select a start date':'Not scheduled'):!b?(kind==='assignment'?'No due date':'Ongoing'):'Invalid date range';
     duration.setAttribute('aria-valuetext',readout.textContent);
-    endInput.min=a||'';endInput.disabled=locked;duration.disabled=locked||!a;
-    clearStart.disabled=locked||!a;clearEnd.disabled=locked||!b;startInput.disabled=locked;
-    note.textContent='Blank dates inherit the parent boundary when one exists. Changing the start does not change the '+endLabel.toLowerCase()+'. Adjust the duration or date deliberately to change it.';
+    endInput.min=preventive?'':a||'';endInput.disabled=locked;duration.disabled=locked||!a;
+    clearStart.disabled=locked||!startInput.value;clearEnd.disabled=locked||!endInput.value;startInput.disabled=locked;
+    note.textContent='Changing a date never moves another stored date. Clear a date to inherit its parent boundary (if any). Adjust duration to change the end date deliberately.';
   }
   function notify(){refresh();onChange();}
   function changeStart(){notify();}
@@ -127,11 +124,16 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
   clearEnd.onclick=()=>editEnd('');
   startInput.addEventListener('input',changeStart);
   endInput.addEventListener('input',()=>editEnd(endInput.value));
-  duration.addEventListener('input',()=>{if(startInput.value)editEnd(Number(duration.value)===0?'':inclusiveEndDate(startInput.value,Number(duration.value)));});
+  duration.addEventListener('input',()=>{const a=(preventive?getDurationStart?.():null)||startInput.value;if(a){const value=Number(duration.value)===0?'':inclusiveEndDate(a,Number(duration.value));if(!acceptEnd||acceptEnd(value))editEnd(value);else notify();}});
   refresh();
-  return {group,duration,endInput,clearStart,clearEnd,initial,refresh,
+  function setWeekMarks(min,max){
+    const values=max===0?[]:[...new Set([min,...labels.filter(x=>x>min&&x<max),max])];
+    ticks.replaceChildren(...values.map(value=>{const option=node('option');option.value=String(value);return option;}));
+    marks.replaceChildren(...values.map(value=>{const mark=node('span',value+'w');mark.style.left=(max===min?50:(value-min)/(max-min)*100)+'%';return mark;}));
+  }
+  return {group,duration,endInput,clearStart,clearEnd,initial,refresh,maximumWeeks:()=>rangeMax,setWeekMarks,
     valid(){
-      if(locked)return true;
+      if(locked||preventive)return true;
       try{
         const a=startInput.value,b=endInput.value;
         const begin=a===initial.startDate?start:scheduleTimestamp(a,getTimezone()),finish=!explicitEnd?end:scheduleTimestamp(b,getTimezone(),true,getDeadline());
@@ -143,8 +145,7 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
       // Changing a class start alone must never write its end date.
       // Preserve the stored timestamp unless the teacher edits the end explicitly.
       if(!explicitEnd)return {};
-      if(value===original&&startInput.value===initial.startDate)return {};
-      if(value===original&&!value)return {};
+      if(value===original)return {};
       return {end:value};
     },
     setDisabled(value){locked=value;refresh();}

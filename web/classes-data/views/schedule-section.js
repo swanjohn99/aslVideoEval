@@ -1,8 +1,9 @@
 import {createSliderPeriod} from '../../schedule-period-fields.js';
-import {effectiveSchedule,scheduledFinalSubmission} from '../../../shared/classes-data/scheduling.js';
-import {scheduleDate,scheduleTimestamp} from '../../schedule-dates.js';
+import {scheduleDate,scheduleTimestamp,rebaseCalendarTimezone} from '../../schedule-dates.js';
 import {classesScheduleFields,lifecycleDate} from '../../schedule-summary.js';
 import {el,field,section} from './controls.js';
+import {mountScheduleCalendar} from '../../schedule-calendar.js';
+import {scheduleConstraints,scheduledFinalSubmission} from '../../../shared/classes-data/scheduling.js';
 
 // Use the stored exact timestamp until the teacher explicitly changes the due
 // date. Keep an existing manual cutoff authoritative, as in the save planner.
@@ -19,17 +20,38 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline,
   const currentZone=getTimezone||(()=>zone),currentDeadline=getDeadline||(()=>deadline);
   const root=section('schedule','Schedule'),start=el('input');
   start.type='date';start.value=scheduleDate(schedule.start,zone);
-  let updateDeadline=()=>{};
-  const period=createSliderPeriod({...schedule,kind,startInput:start,manual:item.end_origin==='manual_close',getTimezone:currentZone,getDeadline:currentDeadline,onChange:()=>updateDeadline()});
+  let updateDeadline=()=>{},calendar=null;
+  let cachedZone,cachedConstraints;
+  const now=Date.now();
+  const getConstraints=()=>{
+    const nextZone=currentZone();
+    if(!cachedConstraints||nextZone!==cachedZone){cachedZone=nextZone;cachedConstraints=scheduleConstraints({kind,item,course,unit,timezone:nextZone,originalTimezone:zone,now});}
+    return cachedConstraints;
+  };
+  function getValue(side,date){
+    const original=side==='start'?schedule.start:schedule.end;
+    const originalDate=scheduleDate(original,zone,side==='end');
+    const value=date===undefined?(side==='start'?start.value:period.endInput.value):date;
+    if(!value)return getConstraints().inherited(side);
+    if(value===originalDate){
+      return original!=null&&original>now&&zone!==currentZone()&&!(side==='end'&&kind!=='assignment'&&item.end_origin==='manual_close')?rebaseCalendarTimezone(original,zone,currentZone()):original;
+    }
+    return scheduleTimestamp(value,currentZone(),side==='end',currentDeadline());
+  }
+  const durationStart=()=>start.value||scheduleDate(getConstraints().inherited('start'),currentZone());
+  const durationEnd=()=>scheduleDate(getConstraints().inherited('end'),currentZone(),true);
+  const period=createSliderPeriod({...schedule,kind,startInput:start,manual:item.end_origin==='manual_close',getTimezone:currentZone,getDeadline:currentDeadline,preventive:true,getDurationStart:durationStart,getDurationEnd:durationEnd,acceptEnd:value=>getConstraints().allowed(getValue('end',value),'end',getValue('start')),onChange:()=>{calendar?.refresh();updateDeadline();}});
   root.append(period.group);
+  calendar=mountScheduleCalendar({period,start,getConstraints,getTimezone:currentZone,getValue,onChange:()=>root.dispatchEvent(new Event('schedule-validity-change',{bubbles:true}))});
+  calendar.refresh();
   function changedPatch(){
-    if(!period.valid())throw Error('Choose a valid schedule.');
+    if(!calendar.valid())throw Error('Resolve the conflicting schedule dates shown in the Schedule section before saving.');
     const patch={};
     if(start.value!==scheduleDate(item.starts_at,zone))patch.starts_at=scheduleTimestamp(start.value,currentZone());
     const end=period.changedEnd();if('end' in end)patch[schedule.endKey]=scheduleTimestamp(end.end,currentZone(),true,currentDeadline());
     return patch;
   }
-  const result={element:root,changedPatch};
+  const result={element:root,changedPatch,valid:()=>calendar.valid(),refresh(){period.refresh();calendar.refresh();updateDeadline();}};
   if(kind==='assignment'){
     const extension=section('assignment-deadline','');
     const head=el('div','classes-deadline-head'),deadlineNote=el('p','form-note classes-deadline-clock','Class time: '+deadline+' · '+zone);
@@ -49,23 +71,17 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline,
     }
     updateDeadline=()=>{
       try{
-        const days=daysValue(),end=period.changedEnd();
-        const explicit='end' in end?scheduleTimestamp(end.end,currentZone(),true,currentDeadline()):item.ends_at??null;
-        const due=explicit??effectiveSchedule(course,unit).end;
-        const preview=assignmentDeadlinePreview(item,{due,grace:days,changed:'end' in end||days!==(item.grace_days??0)||item.ends_at==null,timezone:currentZone()});
-        academicVal.textContent=due==null?'No due date':lifecycleDate(due,zone)+(explicit==null?' (inherited)':'');
-        cutoffVal.textContent=preview.actual==null?'No cutoff':lifecycleDate(preview.actual,zone);
+        const days=daysValue(),due=getValue('end');
+        const preview=assignmentDeadlinePreview(item,{due,grace:days,changed:Object.hasOwn(period.changedEnd(),'end')||days!==(item.grace_days??0)||item.ends_at==null,timezone:currentZone()});
+        academicVal.textContent=due==null?'No due date':lifecycleDate(due,currentZone())+(!period.endInput.value?' (inherited)':'');
+        cutoffVal.textContent=preview.scheduled==null?'No final submission date':lifecycleDate(preview.scheduled,currentZone());
         manual.hidden=!preview.manual;
-        manual.textContent=preview.manual?'Existing manual cutoff is preserved. Academic due and grace are separate.':'';
+        manual.textContent=preview.manual?'Manual submission closure: '+lifecycleDate(item.closes_at,zone,'No cutoff')+'. This is separate from the scheduled final submission date.':'';
       }catch{academicVal.textContent='Invalid due date or grace period';cutoffVal.textContent='';manual.hidden=true;}
     };
-    grace.addEventListener('input',updateDeadline);updateDeadline();
-    result.assignmentDeadline={element:extension,changedPatch(){
-      const days=daysValue();
-      const patch=changedPatch();
-      const due=(Object.hasOwn(patch,'ends_at')?patch.ends_at:item.ends_at)??effectiveSchedule(course,unit).end;
-      scheduledFinalSubmission(due,days,currentZone());
-      return days===(item.grace_days??0)?{}:{grace_days:days};
+    grace.addEventListener('input',()=>{updateDeadline();root.dispatchEvent(new Event('schedule-validity-change',{bubbles:true}));});updateDeadline();
+    result.assignmentDeadline={element:extension,valid(){try{scheduledFinalSubmission(getValue('end'),daysValue(),currentZone());return true;}catch{return false;}},changedPatch(){
+      const days=daysValue();scheduledFinalSubmission(getValue('end'),days,currentZone());return days===(item.grace_days??0)?{}:{grace_days:days};
     }};
   }
   return result;
