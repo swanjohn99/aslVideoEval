@@ -23,7 +23,9 @@ const timestamp=v=>nullable(v,x=>integer(x,'UTC milliseconds'));
 const required=['id','title','publication_state','starts_at','ends_at'];
 const originFields=['start_origin','end_origin'];
 const classFields=[...required,'revision','timezone','deadline_time','tags','favorite'];
-const itemFields=[...required,'type','description','asset_id'];
+const itemFields=[...required,'type'];
+// Optional compatibility fields for legacy prompts; new items use comments.
+const legacyPromptFields=['description','asset_id'];
 const assignmentFields=['group_id','version','predecessor_id','grace_days','closes_at','close_origin','submission_student_ids','definition_revision'];
 const libraryLinkFields=['library_id','reuse_mode','source'];
 const additionalAssignmentFields=['assignment_metadata','assessment','comments',...libraryLinkFields,...legacyAssessmentFields];
@@ -45,7 +47,7 @@ const lessonOptionalFields=[...originFields,'comments_private','comments',...lib
 function itemHeader(v,parent){
   object(v);oneOf(v.type,['lesson','assignment'],'item type');
   keys(v,v.type==='assignment'?[...itemFields,...assignmentFields]:itemFields,
-    v.type==='assignment'?[...originFields,...additionalAssignmentFields]:lessonOptionalFields,'item');
+    v.type==='assignment'?[...originFields,...additionalAssignmentFields,...legacyPromptFields]:[...lessonOptionalFields,...legacyPromptFields],'item');
   core(v);
   if(v.type==='lesson'&&own(v,'comments_private'))bool(v.comments_private,'comments_private');
   if(own(v,'comments'))array(v.comments,c=>{object(c,'study comment');canonicalJson(c);});
@@ -54,7 +56,9 @@ function itemHeader(v,parent){
   if(own(v,'source'))canonicalJson(v.source);
   // Teacher descriptions may contain rich text and private metadata; the view
   // provider independently allowlists public nodes/attachments.
-  canonicalJson(v.description);nullable(v.asset_id,id);validateInstructionalContent(v);
+  if(own(v,'description'))canonicalJson(v.description);
+  if(own(v,'asset_id'))nullable(v.asset_id,id);
+  validateInstructionalContent(v);
   if(v.type==='assignment'){
     id(v.group_id);integer(v.version,'version',1);nullable(v.predecessor_id,id);
     integer(v.grace_days,'grace days');timestamp(v.closes_at);
@@ -67,7 +71,9 @@ function itemHeader(v,parent){
 // publication and schedule. Opaque supported response/quiz metadata is retained.
 function protectedAssignmentBody(item){
   object(item);
-  const body={type:item.type,description:item.description,asset_id:item.asset_id};
+  // Retain the historical null-default hash for legacy definitions (including
+  // locked versions), while allowing new documents to omit unused prompt fields.
+  const body={type:item.type,description:item.description??null,asset_id:item.asset_id??null};
   for(const field of additionalAssignmentFields)if(own(item,field))body[field]=item[field];
   return body;
 }
