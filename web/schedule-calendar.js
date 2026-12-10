@@ -19,7 +19,7 @@ export function blockedDateReason(value,side,other,constraints,zone){
 
 // Calendar buttons own interaction; the original inputs retain the existing
 // edit/patch contract but are hidden, so invalid dates cannot be typed in.
-export function mountScheduleCalendar({period,start,getConstraints,getTimezone,getValue,onChange=()=>{}}){
+export function mountScheduleCalendar({period,start,getConstraints,getTimezone,getValue,parentLabel=null,onChange=()=>{}}){
   const inputs={start,end:period.endInput},clear={start:period.clearStart,end:period.clearEnd};
   const buttons={},panel=el('div','schedule-calendar');
   const status=el('p','schedule-calendar-warning');status.setAttribute('role','status');
@@ -93,7 +93,11 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
     const constraints=getConstraints(),zone=getTimezone();
     for(const side of ['start','end']){
       const date=inputs[side].value,inherited=constraints.inherited(side),b=buttons[side];
-      b.textContent=date?formatDate(date):inherited!=null?'Inherits '+formatDate(scheduleDate(inherited,zone,side==='end')):'Not set';
+      b.textContent=date?formatDate(date):inherited!=null?formatDate(scheduleDate(inherited,zone,side==='end')):'Not set';
+      if(!date&&inherited!=null&&parentLabel){
+        b.append(el('span','classes-calendar-inheritance','Same as '+parentLabel));
+        b.title='Automatically follows the parent '+parentLabel+' '+(side==='start'?'start date':'end date')+'.';
+      }else b.removeAttribute('title');
       b.setAttribute('aria-expanded',String(active===side));
       b.disabled=start.disabled;
       clear[side].disabled=start.disabled||!date||!constraints.allowed(inherited,side,other(side));

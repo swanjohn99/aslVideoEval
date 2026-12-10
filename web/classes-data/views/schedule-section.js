@@ -42,7 +42,7 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline,
   const durationEnd=()=>scheduleDate(getConstraints().inherited('end'),currentZone(),true);
   const period=createSliderPeriod({...schedule,kind,startInput:start,manual:item.end_origin==='manual_close',getTimezone:currentZone,getDeadline:currentDeadline,preventive:true,getDurationStart:durationStart,getDurationEnd:durationEnd,acceptEnd:value=>getConstraints().allowed(getValue('end',value),'end',getValue('start')),onChange:()=>{calendar?.refresh();updateDeadline();}});
   root.append(period.group);
-  calendar=mountScheduleCalendar({period,start,getConstraints,getTimezone:currentZone,getValue,onChange:()=>root.dispatchEvent(new Event('schedule-validity-change',{bubbles:true}))});
+  calendar=mountScheduleCalendar({period,start,getConstraints,getTimezone:currentZone,getValue,parentLabel:kind==='class'?null:kind==='unit'?'class':'unit',onChange:()=>root.dispatchEvent(new Event('schedule-validity-change',{bubbles:true}))});
   calendar.refresh();
   function changedPatch(){
     if(!calendar.valid())throw Error('Resolve conflicting schedule dates before saving.');
@@ -73,7 +73,7 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline,
       try{
         const days=daysValue(),due=getValue('end');
         const preview=assignmentDeadlinePreview(item,{due,grace:days,changed:Object.hasOwn(period.changedEnd(),'end')||days!==(item.grace_days??0)||item.ends_at==null,timezone:currentZone()});
-        academicVal.textContent=due==null?'No due date':lifecycleDate(due,currentZone())+(!period.endInput.value?' (inherited)':'');
+        academicVal.textContent=due==null?'No due date':lifecycleDate(due,currentZone())+(!period.endInput.value?' (Same as unit)':'');
         cutoffVal.textContent=preview.scheduled==null?'No final submission date':lifecycleDate(preview.scheduled,currentZone());
         manual.hidden=!preview.manual;
         manual.textContent=preview.manual?'Manual submission closure: '+lifecycleDate(item.closes_at,zone,'No cutoff')+'. This is separate from the scheduled final submission date.':'';

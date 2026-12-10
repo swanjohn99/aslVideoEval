@@ -1,5 +1,5 @@
 import {scheduleDate} from './schedule-dates.js';
-import {scheduledFinalSubmission} from '../shared/classes-data/scheduling.js';
+import {effectiveSchedule,scheduledFinalSubmission} from '../shared/classes-data/scheduling.js';
 
 export function lifecycleDate(value, timezone = 'UTC', empty = 'Infinity') {
   return value == null ? empty : new Intl.DateTimeFormat(undefined, {
@@ -29,4 +29,27 @@ export function classesScheduleRange(kind,item,timezone='UTC',locale=undefined){
   const format=value=>new Intl.DateTimeFormat(locale,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(value+'T12:00:00Z'));
   if(!start&&!end)return 'Set dates';
   return (start?format(start):'No start date')+' to '+(end?format(end)+(kind==='assignment'?' (due)':''):kind==='assignment'?'No due date':'No end date');
+}
+
+/** Compact teacher outline: resolve effective dates without changing stored overrides. */
+export function classesOutlineSchedule(kind,item,course,unit,locale=undefined){
+  const fields=classesScheduleFields(kind,item,course);
+  const parents=kind==='class'?[]:kind==='unit'?[course]:[course,unit];
+  const {start,end}=effectiveSchedule(...parents.filter(Boolean),item);
+  const startInherited=parents.length>0&&fields.start==null&&start!=null;
+  const endInherited=parents.length>0&&fields.end==null&&end!=null;
+  const parent=kind==='unit'?'class':'unit';
+  const alignment=startInherited&&endInherited?'center':startInherited?'start':endInherited?'end':null;
+  const format=(value,isEnd=false)=>{
+    const day=scheduleDate(value,fields.timezone,isEnd);
+    if(!day)return '';
+    const [y,m,d]=day.split('-');
+    return m+'/'+d+'/'+y.slice(-2);
+  };
+  const startText=format(start)||'No start date',endText=format(end,true)||(kind==='assignment'?'No due date':'No end date');
+  const label=start==null&&end==null?'Set dates':startText+' – '+endText;
+  const detail=classesScheduleRange(kind,{...item,starts_at:start,ends_at:end},fields.timezone,locale);
+  const inheritance=alignment?'Same as '+parent:'';
+  const explanation=alignment?(alignment==='center'?'Start and '+fields.endLabel.toLowerCase():alignment==='start'?'Start date':fields.endLabel)+' automatically '+(alignment==='center'?'follow':'follows')+' the parent '+parent+'.':'';
+  return {label,detail,inheritance,alignment,explanation};
 }

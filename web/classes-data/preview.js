@@ -6,7 +6,7 @@ import {createClassOrganizer} from '../class-organizer-ui.js';
 import {sortBrowserItems} from '../class-organization.js';
 import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,jumpToClassYear,decorateTeacherContentRow} from '../class-browser.js';
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
-import {classesScheduleRange} from '../schedule-summary.js';
+import {classesOutlineSchedule} from '../schedule-summary.js';
 import {openNodeEditor,studioEditUrl,isLinkedLibraryItem} from './views/node-editor.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 import {mountAccountMenu,signOutAccount} from '../account-menu.js';
@@ -170,11 +170,18 @@ function confirmUnpublishIfLocked(kind,item,course){
 function hasProtectedAssignmentChanges(patch){
   return Boolean(patch&&(Object.hasOwn(patch,'assessment')||Object.hasOwn(patch,'description')||Object.hasOwn(patch,'asset_id')||Object.hasOwn(patch,'comments')));
 }
-function lifecycle(kind,item,course,enabled){
+function lifecycle(kind,item,course,enabled,unit=null){
   const host=el('div','content-lifecycle-controls schedule-controls compact-lifecycle'),primary=el('div','lifecycle-primary-actions');
-  const dateLabel=classesScheduleRange(kind,item,course.timezone);
-  const date=button(dateLabel,()=>editDialog({kind,item,course}),'schedule-date-button browser-text-target',!enabled);
-  date.setAttribute('aria-label','Edit schedule for '+item.title+', currently '+dateLabel);
+  const schedule=classesOutlineSchedule(kind,item,course,unit);
+  const date=button('',()=>editDialog({kind,item,course,unit}),'schedule-date-button browser-text-target classes-outline-date',!enabled);
+  date.append(el('span','classes-outline-date-range',schedule.label));
+  if(schedule.inheritance){
+    const label=el('span','classes-outline-inheritance',schedule.inheritance);
+    label.dataset.align=schedule.alignment;
+    date.append(label);
+  }
+  date.title=[schedule.detail,schedule.explanation].filter(Boolean).join('\n');
+  date.setAttribute('aria-label','Edit schedule for '+item.title+', currently '+schedule.detail+(schedule.explanation?'. '+schedule.explanation:''));
   const status=menu(item.publication_state==='published'?'Published ▾':'Draft ▾',[
     ['Publish',()=>command({type:'lifecycle',target_id:item.id,operation:'publish'}),!enabled||item.publication_state==='published'],
     ['Draft',()=>{if(!confirmUnpublishIfLocked(kind,item,course))return;return command({type:'lifecycle',target_id:item.id,operation:'draft'});},!enabled||item.publication_state==='draft']
@@ -300,7 +307,7 @@ function contentRow(item,unit,course,enabled,match){
       : 'No students have started this assignment yet.';
     name.append(pill);
   }
-  row.append(name,lifecycle(item.kind,item,course,enabled));marked(row,match?.items.has(item.id));
+  row.append(name,lifecycle(item.kind,item,course,enabled,unit));marked(row,match?.items.has(item.id));
   // The shared decorator moves the real status and date controls, not clones.
   decorateTeacherContentRow(row,item,name,open);
   const actions=row.querySelector('.hierarchy-row-actions');
