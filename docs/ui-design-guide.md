@@ -31,3 +31,9 @@ Use this guide when proposing, reviewing, or implementing UI changes across Clip
 
 6. **Visual-first feedback (Deaf-friendly)**
    - Never rely on sound or audio cues alone for timers, recording status, confirmations, or errors. Every state change and alert must be clearly visible on screen.
+
+## Shared appearance tokens
+
+- Studio and the Classes account portal share the fixed light palette in `web/ui-palette.css`. Reuse semantic CSS custom properties for application surfaces, text, controls, focus, and status indicators instead of embedding page-specific colors.
+- Keep media surfaces and overlay foregrounds independently dark and readable; do not apply the app background to video pixels. Preserve warm instruction and cool discussion accents.
+- Keep layout and component behavior in their existing modules. Theme selection, account preferences, system detection and persistence are deliberately out of scope.
