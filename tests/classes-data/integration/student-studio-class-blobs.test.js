@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {startTimedEvaluation} from '../../../web/timed-evaluation.js';
 import {createMemoryClassStorage} from '../../../web/classes-data/workspace-store.js';
 import {createStudentStudioStore} from '../../../web/classes-data/student-studio-store.js';
 import {projectStudentStudioData} from '../../../web/classes-data/student-studio-projection.js';
@@ -259,4 +261,20 @@ test('student asset sync stores actual snapshot revisions and clears revoked sco
   assert.deepEqual((await store.sync()).assets,[{id:'video'}]);
   assert.equal(calls,3);
   store.close();
+});
+
+test('Student Studio isolates BLOB assignments from legacy startup and retains timed recordings',async()=>{
+  const lifecycle=await readFile(new URL('../../../web/lifecycle-client.js',import.meta.url),'utf8');
+  const app=await readFile(new URL('../../../web/app.js',import.meta.url),'utf8');
+  assert.match(lifecycle,/const legacyAssignments=data\.state\.assignments\.filter\(a=>!a\.class_blobs\)/);
+  assert.match(lifecycle,/for\(const assignment of legacyAssignments\)/);
+  assert.match(lifecycle,/if\(!legacyAssignments\.some\(a=>a\.id===assignmentId\)\)continue/);
+  assert.match(lifecycle,/if\(isBlobAssignment\(assignmentId\)\)throw/);
+  assert.match(app,/if \(!attempt&&!context\.assignment\.class_blobs/);
+  assert.match(app,/if\(lmsAssignmentContext\(id\)\?\.assignment\?\.class_blobs\)\{\s*await refreshCloudWorkspace/);
+  // Must fail before camera/DOM or network access until a server-enforced
+  // BLOB attempt protocol exists; never consume an attempt or erase a draft.
+  await assert.rejects(startTimedEvaluation({assignment:{class_blobs:true},storage:{
+    request(){throw new Error('Unexpected request');}
+  }}),/Classes attempt service/);
 });
