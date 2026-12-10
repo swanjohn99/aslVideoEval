@@ -9,8 +9,7 @@ const monthOffset=(m,n)=>{const date=new Date(m+'-01T12:00:00Z');date.setUTCMont
 const boundaryDate=(b,zone)=>scheduleDate(b.value,zone,b.side==='end');
 // Only describe the actual violated boundary, not every possible limit or item title.
 export function blockedDateReason(value,side,other,constraints,zone){
-  const {lower,upper}=constraints.limits(side,other);
-  const blocked=[lower&&value<lower.value?lower:null,upper&&value>upper.value?upper:null].filter(Boolean);
+  const blocked=constraints.violations(value,side,other);
   if(!blocked.length)return 'Blocked because this date is unavailable.';
   return 'Blocked because '+blocked.map(b=>{
     const subject=b.kind==='self'?'this item':b===constraints.parentStart||b===constraints.parentEnd?'the parent '+b.kind:'one of the '+b.kind+'s';
