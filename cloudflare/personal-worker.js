@@ -99,7 +99,7 @@ async function handleRequest(request, env) {
   const url = new URL(request.url);
   if (url.pathname === '/api/release') {
     if (!['GET', 'HEAD'].includes(request.method)) return json({error: 'Method not allowed.'}, 405, {Allow: 'GET, HEAD'});
-    const body = request.method === 'HEAD' ? null : JSON.stringify({release_id: env.LIFECYCLE_RELEASE_ID || null});
+    const body = request.method === 'HEAD' ? null : JSON.stringify({release_id: env.LIFECYCLE_RELEASE_ID || null,server_now:Date.now()});
     const headers = {'Cache-Control': 'no-store, max-age=0', 'Content-Type': 'application/json; charset=utf-8'};
     if (env.LIFECYCLE_RELEASE_ID) headers[RELEASE_HEADER] = env.LIFECYCLE_RELEASE_ID;
     return new Response(body, {status: 200, headers});
