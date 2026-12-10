@@ -125,7 +125,12 @@ async function teacherState(env, userId) {
 
 async function visibleAsset(env, user, id) {
   const direct = await first(env, `SELECT v.* FROM assets v
-    WHERE v.id=? AND v.archive_deleted_at IS NULL AND (
+    WHERE v.id=? AND v.archive_deleted_at IS NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM media_workflows mw
+        WHERE mw.asset_id=v.id AND mw.status<>'committed'
+      )
+      AND (
       v.owner_id=?
       OR EXISTS(SELECT 1 FROM teaching_library_entries t JOIN authored_revisions r ON r.id=t.current_revision_id WHERE t.owner_id=? AND r.video_asset_id=v.id)
       OR EXISTS(
@@ -640,8 +645,7 @@ export async function serveMedia(req, env, user) {
   const id = decodeURIComponent(new URL(req.url).pathname.slice('/media/'.length));
   if (isAttachmentId(id)) return serveRichTextAttachment(req, env, user, id);
   const asset = await visibleAsset(env, user, id);
-  const uncommitted = await first(env, "SELECT 1 FROM media_workflows WHERE asset_id=? AND status<>'committed'", id);
-  if (uncommitted || !asset) throw new HttpError('This video is unavailable to this account.', 403);
+  if (!asset) throw new HttpError('This video is unavailable to this account.', 403);
   if (!['GET', 'HEAD'].includes(req.method)) throw new HttpError('Unsupported media action.', 405);
   let range;
   if (req.method === 'GET' && req.headers.has('Range')) {
@@ -681,8 +685,7 @@ export async function serveThumbnail(req, env, user, path) {
   if (!/^[a-zA-Z0-9:_-]{1,128}$/.test(id)) throw new HttpError('Invalid thumbnail asset.', 400);
   if (!['GET', 'HEAD', 'PUT'].includes(req.method)) throw new HttpError('Unsupported thumbnail action.', 405);
   const asset = await visibleAsset(env, user, id);
-  const uncommitted = await first(env, "SELECT 1 FROM media_workflows WHERE asset_id=? AND status<>'committed'", id);
-  if (!asset || uncommitted) throw new HttpError('This video is unavailable to this account.', 403);
+  if (!asset) throw new HttpError('This video is unavailable to this account.', 403);
   const key = thumbnailKey(id, size);
   if (req.method === 'PUT') {
     if (asset.owner_id !== user.id) throw new HttpError('Only the video owner may upload thumbnails.', 403);
@@ -744,8 +747,7 @@ export async function handleLms(req, env, user, path) {
     const raw = path.slice(cachedMediaPrefix.length);
     const id = decodeURIComponent(raw.endsWith('/permission') ? raw.slice(0, -'/permission'.length) : raw);
     const asset = await visibleAsset(env, user, id);
-    const uncommitted = await first(env, "SELECT 1 FROM media_workflows WHERE asset_id=? AND status<>'committed'", id);
-    if (!asset || uncommitted) throw new HttpError('This video is unavailable to this account.', 403);
+    if (!asset) throw new HttpError('This video is unavailable to this account.', 403);
     const version = new URL(req.url).searchParams.get('version') || asset.id;
     let grant = null;
     try { grant = await issueOfflineMediaGrant(env.DB, {accountId: String(user.id), assetId: asset.id, version}); }
