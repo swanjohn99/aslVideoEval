@@ -5,6 +5,7 @@
 // See docs/student-response-and-lesson-comment-blobs.md.
 import {readBounded} from '../shared/classes-data/workspace-binary-limits.js';
 import {isPublished} from '../shared/classes-data/model.js';
+import {participationWindow} from '../shared/classes-data/scheduling.js';
 
 const MAX_COMPRESSED_BLOB_BYTES=512*1024;
 const MAX_JSON_BLOB_BYTES=2*1024*1024;
@@ -101,11 +102,11 @@ function validateAssignmentParticipation(course,studentId,assignmentId,assignmen
   if(!eligible){
     throw err('NOT_ELIGIBLE','You are not eligible to submit this assignment.',403);
   }
-  const start=Math.max(course.starts_at??0,matchedUnit.starts_at??0,matchedItem.starts_at??0);
-  if(now<start){
+  const {start,cutoff}=participationWindow(course,matchedUnit,matchedItem);
+  if(start!=null&&now<start){
     throw err('PARTICIPATION_NOT_OPEN','This assignment is not open for participation yet.',403);
   }
-  if(matchedItem.closes_at!==null&&matchedItem.closes_at!==undefined&&now>=matchedItem.closes_at){
+  if(cutoff!=null&&now>=cutoff){
     throw err('PARTICIPATION_CLOSED','This assignment is closed for new submissions.',403);
   }
   if(matchedItem.definition_revision&&assignmentVersion!==matchedItem.definition_revision){
@@ -805,7 +806,7 @@ export async function loadLessonComments(database,userId,lessonId,classId,{force
 
 async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,now=Date.now()){
   const row=await db.prepare(`
-    SELECT b.student_data,b.teacher_revision AS class_revision
+    SELECT b.teacher_data,b.teacher_revision AS class_revision
     FROM class_blob_memberships m
     JOIN class_blobs b ON b.class_id=m.class_id
     WHERE m.class_id=? AND m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
@@ -814,14 +815,13 @@ async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,n
     throw err('FORBIDDEN','You are not enrolled in this published class.',403);
   }
   let course=null;
-  try{course=await gunzipJson(row.student_data,null,MAX_CLASS_JSON_BYTES);}catch{
+  try{course=await gunzipJson(row.teacher_data,null,MAX_CLASS_JSON_BYTES);}catch{
     throw err('FORBIDDEN','Published class data is unavailable.',403);
   }
   if(!course||typeof course!=='object')throw err('FORBIDDEN','Published class data is unavailable.',403);
   if(course.publication_state!=='published'){
     throw err('FORBIDDEN','This class is not published.',403);
   }
-  const courseStart=course.starts_at??0;
   let matchedUnit=null,matchedItem=null;
   for(const unit of Array.isArray(course.units)?course.units:[]){
     for(const item of Array.isArray(unit?.items)?unit.items:[]){
@@ -833,19 +833,13 @@ async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,n
     if(!isPublished(course,matchedUnit,matchedItem)){
       throw err('FORBIDDEN','This published item is unavailable.',403);
     }
-    const effectiveStart=Math.max(courseStart,matchedUnit.starts_at??0,matchedItem.starts_at??0);
-    if(now<effectiveStart){
+    if(matchedItem.type==='assignment'&&Array.isArray(matchedItem.submission_student_ids)&&matchedItem.submission_student_ids.length&&!matchedItem.submission_student_ids.includes(studentId))
+      throw err('NOT_ELIGIBLE','You are not eligible to submit this assignment.',403);
+    const {start:effectiveStart,cutoff}=participationWindow(course,matchedUnit,matchedItem);
+    if(effectiveStart!=null&&now<effectiveStart){
       throw err('PARTICIPATION_NOT_OPEN','Participation is not open yet.',403);
     }
-    // Ending a class does not cut off lessons or assignments whose own window is still open
-    // (including items with no end/due date set for unlimited time).
-    if(matchedItem.type==='assignment'){
-      if(matchedItem.closes_at!==null&&matchedItem.closes_at!==undefined&&now>=matchedItem.closes_at){
-        throw err('PARTICIPATION_CLOSED','This assignment is closed for participation.',403);
-      }
-    }else if(matchedItem.ends_at!==null&&matchedItem.ends_at!==undefined&&now>=matchedItem.ends_at){
-      throw err('PARTICIPATION_CLOSED','This lesson is closed for participation.',403);
-    }
+    if(cutoff!=null&&now>=cutoff)throw err('PARTICIPATION_CLOSED','This item is closed for participation.',403);
   }else{
     throw err('FORBIDDEN','This published item is unavailable.',403);
   }

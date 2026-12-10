@@ -33,6 +33,7 @@ export function studentItemStatusBadge(item,course,now=Date.now()){
   if(item.kind==='assignment'||item.is_assignment){
     if(item.scheduled||(item.release_at!=null&&item.release_at>now))return {label:'Upcoming',tone:'neutral'};
     if(item.closed||(item.closes_at!=null&&now>=item.closes_at))return {label:'Closed',tone:'muted'};
+    if(item.ends_at!=null&&now>=item.ends_at)return {label:'Late',tone:'neutral'};
     return {label:'Open',tone:'open'};
   }
   const start=item.effective_starts_at??item.starts_at??0;

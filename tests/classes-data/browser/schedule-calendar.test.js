@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {scheduleConstraints} from '../../../web/schedule-calendar.js';
 import {scheduleTimestamp} from '../../../web/schedule-dates.js';
 const t=d=>scheduleTimestamp('2027-01-'+String(d).padStart(2,'0'),'UTC');
-const assignment={id:'a',type:'assignment',title:'Final project',starts_at:t(13),due_at:t(22),ends_at:null,grace_days:30,closes_at:t(29)};
+const assignment={id:'a',type:'assignment',title:'Final project',starts_at:t(13),ends_at:t(22),grace_days:30,closes_at:t(29)};
 const unit={id:'u',title:'Unit 1',starts_at:t(11),ends_at:t(24),items:[assignment]};
 const course={id:'c',title:'Class',timezone:'UTC',starts_at:t(1),ends_at:t(29),units:[unit]};
 test('child dates obey both effective parent boundaries and own opposite boundary',()=>{
@@ -26,7 +26,7 @@ test('descendant academic dates limit parent edits without grace or cutoff',()=>
   assert.equal(c.childEnd.value,t(22));
 });
 test('inheritance resolves recursively and descendant opposite boundary constrains a parent',()=>{
-  const a={...assignment,starts_at:null,due_at:t(8)};
+  const a={...assignment,starts_at:null,ends_at:t(8)};
   const u={...unit,starts_at:null,ends_at:null,items:[a]};
   const c={...course,units:[u]};
   const child=scheduleConstraints({kind:'assignment',item:a,course:c});
@@ -38,7 +38,7 @@ test('inheritance resolves recursively and descendant opposite boundary constrai
   assert.equal(parent.allowed(t(7),'end',t(1)),false);
 });
 test('unbounded sides do not invent restrictions and replacement versions are included',()=>{
-  const a={...assignment,starts_at:null,due_at:null,replacement_children:[{id:'v2',type:'assignment',title:'Version 2',starts_at:t(15),due_at:t(23)}]};
+  const a={...assignment,starts_at:null,ends_at:null,replacement_children:[{id:'v2',type:'assignment',title:'Version 2',starts_at:t(15),ends_at:t(23)}]};
   const u={...unit,starts_at:null,ends_at:null,items:[a]};
   const c={...course,starts_at:null,ends_at:null,units:[u]};
   const child=scheduleConstraints({kind:'assignment',item:a,course:c});

@@ -1,53 +1,7 @@
-import {scheduleDate,scheduleTimestamp,inclusiveEndDate,rebaseCalendarTimezone} from './schedule-dates.js';
+import {scheduleDate,inclusiveEndDate} from './schedule-dates.js';
 import {lifecycleDate} from './schedule-summary.js';
-
-const items=u=>u?.content_items??u?.items??[...(u?.lessons||[]),...(u?.assignments||[])];
-const type=(n,fallback)=>n?.type||n?.kind||fallback;
-const name=n=>n?.title||n?.name||'Untitled';
-const kindLabel=k=>k[0].toUpperCase()+k.slice(1);
-const endOf=(n,k)=>k==='assignment'&&Object.hasOwn(n,'due_at')?n.due_at:n.ends_at;
-const leaves=u=>{
-  const result=[],seen=new Set();
-  function visit(n){if(!n||seen.has(n.id||n))return;seen.add(n.id||n);result.push(n);for(const child of n.replacement_children||[])visit(child);}
-  for(const n of items(u))visit(n);
-  return result;
-};
-
-// The academic boundaries constrain the graph; grace periods and manual
-// assignment submission closures never restrict a parent schedule.
-export function scheduleConstraints({kind,item,course,timezone=course?.timezone||'UTC',originalTimezone=timezone,now=Date.now()}){
-  const unit=kind==='unit'?item:kind==='class'?null:(course?.units||[]).find(u=>leaves(u).some(n=>n.id===item.id));
-  const ancestors=kind==='class'?[]:kind==='unit'?[['class',course]]:[['class',course],['unit',unit]];
-  const descendants=kind==='class'?(item.units||[]).flatMap(u=>[['unit',u],...leaves(u).map(n=>[type(n,'lesson'),n])]):kind==='unit'?leaves(item).map(n=>[type(n,'lesson'),n]):[];
-  function boundary(k,n,side){
-    if(!n)return null;
-    let value=side==='start'?n.starts_at:endOf(n,k);
-    if(value==null)return null;
-    const manual=side==='end'&&n.end_origin==='manual_close'&&k!=='assignment';
-    if(!manual&&value>now&&timezone!==originalTimezone)value=rebaseCalendarTimezone(value,originalTimezone,timezone);
-    return {value,side,label:kindLabel(k)+' '+(side==='start'?'start date':k==='assignment'?'due date':'end date'),name:name(n),kind:k,id:n.id};
-  }
-  const parents=[...ancestors].reverse().flatMap(([k,n])=>[boundary(k,n,'start'),boundary(k,n,'end')]).filter(Boolean);
-  const children=descendants.flatMap(([k,n])=>[boundary(k,n,'start'),boundary(k,n,'end')]).filter(Boolean);
-  const strongest=(list,mode)=>list.reduce((best,b)=>!best||(mode==='max'?b.value>best.value:b.value<best.value)?b:best,null);
-  const parentStart=strongest(parents.filter(b=>b.side==='start'),'max');
-  const parentEnd=strongest(parents.filter(b=>b.side==='end'),'min');
-  const childStart=strongest(children,'min'),childEnd=strongest(children,'max');
-  const markers=[parentStart,parentEnd].filter(Boolean);
-  function limits(side,other){
-    const own=other==null?null:{value:other,side:side==='start'?'end':'start',label:side==='start'?(kind==='assignment'?'Assignment due date':'End date'):'Start date',name:'',kind:'self'};
-    const lower=strongest([parentStart,side==='end'?childEnd:null,side==='end'?own:null].filter(Boolean),'max');
-    const upper=strongest([parentEnd,side==='start'?childStart:null,side==='start'?own:null].filter(Boolean),'min');
-    return {lower,upper,markers};
-  }
-  function allowed(value,side,other){
-    if(value==null)return true; // unbounded side (after resolving inheritance)
-    const {lower,upper}=limits(side,other);
-    return (!lower||value>=lower.value)&&(!upper||value<=upper.value);
-  }
-  return {parentStart,parentEnd,childStart,childEnd,limits,allowed,markers,
-    inherited:side=>(side==='start'?parentStart:parentEnd)?.value??null};
-}
+// The calendar renders shared business-rule constraints; no independent date policy.
+export {scheduleConstraints} from '../shared/classes-data/scheduling.js';
 
 const el=(tag,cls='',text='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n;};
 const formatDate=d=>new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(d+'T12:00:00Z'));

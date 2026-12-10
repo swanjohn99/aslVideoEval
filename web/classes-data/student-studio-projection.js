@@ -2,6 +2,8 @@
 // into the Student Studio class tree, lessons, and assignments shapes.
 // No DOM, Worker, or network I/O.
 
+import {effectiveSchedule,participationWindow} from '../../shared/classes-data/scheduling.js';
+
 const finite=value=>value===null||value===undefined||value===''?null:
   Number.isFinite(Number(value))?Number(value):null;
 
@@ -10,11 +12,6 @@ function classCategory(course,now){
   if(start!==null&&now<start)return 'future';
   if(end!==null&&now>=end)return 'past';
   return 'current';
-}
-
-function maxTimestamp(...values){
-  const present=values.map(finite).filter(v=>v!==null);
-  return present.length?Math.max(...present):null;
 }
 
 function normalizeRichDescription(description){
@@ -81,8 +78,8 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
     const units=(Array.isArray(course.units)?course.units:[])
       .filter(u=>u&&(allowDrafts||u.publication_state==='published'))
       .map((unit,unitIndex)=>{
-        const unitStart=maxTimestamp(courseStart,unit.starts_at);
-        const unitStatus=classCategory({starts_at:unitStart,ends_at:courseEnd},now);
+        const {start:unitStart,end:unitEnd}=effectiveSchedule(course,unit);
+        const unitStatus=classCategory({starts_at:unitStart,ends_at:unitEnd},now);
         const rawItems=(Array.isArray(unit.items)?unit.items:[])
           .filter(item=>item&&(allowDrafts||item.publication_state==='published'));
 
@@ -96,8 +93,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
           const linkedLibrary=linkMode==='link'||(linkMode!=='copy'&&Boolean(item.library_id));
           const studyComments=Array.isArray(item.comments)?item.comments.map(c=>({...c})):[];
           if(item.type==='lesson'){
-            const effectiveStart=maxTimestamp(unitStart,item.starts_at);
-            const endsAt=finite(item.ends_at);
+            const {start:effectiveStart,cutoff:endsAt}=participationWindow(course,unit,item);
             const scheduled=effectiveStart!==null&&now<effectiveStart;
             const closed=endsAt!==null&&now>=endsAt;
             const lesson={
@@ -110,7 +106,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               title:item.title,
               position:itemIndex,
               publication_state:itemPubState,
-              starts_at:finite(item.starts_at),
+              starts_at:effectiveStart,
               ends_at:endsAt,
               effective_starts_at:effectiveStart,
               scheduled,
@@ -128,8 +124,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
             unitLessons.push(lesson);
             ordered.push({kind:'lesson',...lesson,creation_order:itemIndex});
           }else if(item.type==='assignment'){
-            const effectiveStart=maxTimestamp(unitStart,item.starts_at);
-            const closesAt=finite(item.closes_at);
+            const {start:effectiveStart,end:dueAt,cutoff:closesAt}=participationWindow(course,unit,item);
             const scheduled=effectiveStart!==null&&now<effectiveStart;
             const closed=closesAt!==null&&now>=closesAt;
             const assessmentFields=projectAssessmentFields(item.assessment);
@@ -148,9 +143,9 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               title:item.title,
               position:itemIndex,
               publication_state:itemPubState,
-              starts_at:finite(item.starts_at),
+              starts_at:effectiveStart,
               release_at:effectiveStart??0,
-              due_at:finite(item.due_at),
+              ends_at:dueAt,
               grace_days:Number.isSafeInteger(item.grace_days)?item.grace_days:0,
               closes_at:closesAt,
               close_origin:item.close_origin??null,
@@ -219,8 +214,8 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
           title:unit.title,
           position:unitIndex,
           publication_state:unit.publication_state==='draft'?'draft':'published',
-          starts_at:finite(unit.starts_at),
-          ends_at:finite(unit.ends_at),
+          starts_at:unitStart,
+          ends_at:unitEnd,
           effective_starts_at:unitStart,
           status:unitStatus,
           lessons,

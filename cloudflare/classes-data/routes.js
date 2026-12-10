@@ -417,6 +417,7 @@ export async function handleClasses(req,env,user,path){
     if(e.code==='ASSIGNMENT_LOCKED'){
       return reply({error:{code:e.code,message:e.message,locked_assignment_ids:e.locked_assignment_ids||[]}},409);
     }
+    if(e.code==='INVALID_SCHEDULE')return reply({error:{code:e.code,message:e.message,entity_ids:e.details?.entity_ids||[]}},422);
     if(e.status===400||e.status===413)return error('INVALID_DOCUMENT',e.message,e.status);
     console.error('Classes class request failed',e);
     return error('RETRYABLE','Class request failed.',503);

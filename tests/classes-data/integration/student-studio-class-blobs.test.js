@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {gzipSync,gunzipSync} from 'node:zlib';
 import {startTimedEvaluation} from '../../../web/timed-evaluation.js';
 import {createMemoryClassStorage} from '../../../web/classes-data/workspace-store.js';
 import {createStudentStudioStore} from '../../../web/classes-data/student-studio-store.js';
 import {projectStudentStudioData} from '../../../web/classes-data/student-studio-projection.js';
-import {encodeClass,decodeStudentClass} from '../../../web/classes-data/workspace-compression-worker.js';
+import {encodeClass,decodeClass,decodeStudentClass} from '../../../web/classes-data/workspace-compression-worker.js';
 import {definitionRevision} from '../../../shared/classes-data/model.js';
 
 async function makePublishedCourse(id,title,{startsAt=1000,endsAt=null,units=[]}={}){
@@ -27,8 +28,8 @@ async function makePublishedCourse(id,title,{startsAt=1000,endsAt=null,units=[]}
 test('projectStudentStudioData projects published classes, lessons, assignments, quizzes, schedules, and replacements',async()=>{
   const a1={
     id:'a1',type:'assignment',title:'Intro Video',publication_state:'published',
-    starts_at:1000,ends_at:null,description:'Record your greeting',asset_id:'vid-1',
-    group_id:'g1',version:1,predecessor_id:null,due_at:5000,grace_days:1,closes_at:6000,close_origin:null,
+    starts_at:1000,ends_at:5000,description:'Record your greeting',asset_id:'vid-1',
+    group_id:'g1',version:1,predecessor_id:null,grace_days:1,closes_at:6000,close_origin:null,
     submission_student_ids:['s1'],
     assessment:{type:'submission',response_mode:'both',continuous_recording:true,timed_recording:false,time_limit_seconds:null,max_attempts:2}
   };
@@ -36,8 +37,8 @@ test('projectStudentStudioData projects published classes, lessons, assignments,
 
   const a2={
     id:'a2',type:'assignment',title:'Intro Video (v2)',publication_state:'published',
-    starts_at:9000,ends_at:null,description:'Updated instructions',asset_id:'vid-1',
-    group_id:'g1',version:2,predecessor_id:'a1',due_at:12000,grace_days:0,closes_at:12000,close_origin:null,
+    starts_at:9000,ends_at:12000,description:'Updated instructions',asset_id:'vid-1',
+    group_id:'g1',version:2,predecessor_id:'a1',grace_days:0,closes_at:12000,close_origin:null,
     submission_student_ids:['s1'],
     assessment:{type:'submission',response_mode:'video',continuous_recording:false,timed_recording:true,time_limit_seconds:90,max_attempts:1}
   };
@@ -46,7 +47,7 @@ test('projectStudentStudioData projects published classes, lessons, assignments,
   const q1={
     id:'q1',type:'assignment',title:'Fingerspelling Quiz',publication_state:'published',
     starts_at:1000,ends_at:null,description:null,asset_id:'vid-quiz',
-    group_id:'q1',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:2000,close_origin:null,
+    group_id:'q1',version:1,predecessor_id:null,grace_days:0,closes_at:2000,close_origin:null,
     submission_student_ids:['s1'],
     assessment:{
       type:'quiz',written_response_enabled:true,
@@ -74,6 +75,29 @@ test('projectStudentStudioData projects published classes, lessons, assignments,
   assert.equal(renamed.student_asset_signature,student_asset_signature);
   assert.deepEqual(student_asset_ids,['vid-1','vid-lesson','vid-quiz']);
   const studentCourse=await decodeStudentClass(student_bytes);
+  // Legacy teacher and student documents retain the academic due date and the independent cutoff.
+  const legacyTeacher=structuredClone(course);
+  const legacyStudent=structuredClone(studentCourse);
+  for(const legacy of [legacyTeacher,legacyStudent]){
+    const old=legacy.units[0].items.find(item=>item.id==='a1');
+    old.due_at=old.ends_at;old.ends_at=null;
+  }
+  const migratedTeacher=await decodeClass(gzipSync(JSON.stringify(legacyTeacher)));
+  const migratedStudent=await decodeStudentClass(gzipSync(JSON.stringify(legacyStudent)));
+  for(const migrated of [migratedTeacher,migratedStudent]){
+    const item=migrated.units[0].items.find(item=>item.id==='a1');
+    assert.equal(item.ends_at,5000);
+    assert.equal(item.closes_at,6000);
+    assert.equal(Object.hasOwn(item,'due_at'),false);
+    assert.equal(item.definition_revision,a1.definition_revision);
+  }
+  const reencoded=await encodeClass(migratedTeacher,3000);
+  for(const bytes of [reencoded.teacher_bytes,reencoded.student_bytes]){
+    const item=JSON.parse(gunzipSync(bytes)).units[0].items.find(item=>item.id==='a1');
+    assert.equal(item.ends_at,5000);
+    assert.equal(item.closes_at,6000);
+    assert.equal(Object.hasOwn(item,'due_at'),false);
+  }
 
   const projected=projectStudentStudioData(
     [studentCourse],
@@ -99,6 +123,8 @@ test('projectStudentStudioData projects published classes, lessons, assignments,
   const pa1=u.assignments.find(a=>a.id==='a1');
   assert.equal(pa1.video_filename,'prompt.mp4');
   assert.equal(pa1.can_submit,true);
+  assert.equal(pa1.ends_at,5000);
+  assert.equal(pa1.closes_at,6000);
   assert.equal(pa1.scheduled,false);
   assert.equal(pa1.closed,false);
   assert.equal(pa1.video_response_required,true);

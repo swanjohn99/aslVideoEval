@@ -9,7 +9,7 @@ export function createScheduleEditor({item, timezone, deadlineTime=item.submissi
   let disabled=false, period=null;
   function field(key,text,value,type='date',attach=true){
     const label=node('label',text),input=node('input');input.type=type;input.value=value;
-    if(type==='number'){input.min='0';input.max='3650';input.step='1';input.required=true;}
+    if(type==='number'){input.min='0';input.step='1';input.required=true;}
     if(attach){label.append(input);element.append(label);}fields.set(key,input);original.set(key,input.value);return input;
   }
   const preview=node('div');preview.setAttribute('role','status');
@@ -19,10 +19,10 @@ export function createScheduleEditor({item, timezone, deadlineTime=item.submissi
   const getTimezone=()=>fields.get('timezone')?.value||timezone;
   const getDeadline=()=>fields.get('deadline_time')?.value||deadlineTime;
   if(item.kind==='assignment'){
-    period=createSliderPeriod({kind:item.kind,start:item.starts_at,end:item.due_at,timezone,deadlineTime,startInput:start,getTimezone,getDeadline,onChange:()=>updatePreview(),endLabel:'Due date'});
+    period=createSliderPeriod({kind:item.kind,start:item.starts_at,end:item.ends_at,timezone,deadlineTime,startInput:start,getTimezone,getDeadline,onChange:()=>updatePreview(),endLabel:'Due date'});
     element.append(period.group);
     field('grace_days','Grace period (calendar days)',item.grace_days??0,'number');
-    element.append(node('p','Submission closes at the stored cutoff. Changing due date or grace explicitly replaces the cutoff; unrelated edits do not.'));
+    element.append(node('p','Final submission date is due date plus grace. A deliberate manual closure stays fixed.'));
   }else if(['class','unit'].includes(item.kind)){
     period=createSliderPeriod({kind:item.kind,start:item.starts_at,end:item.ends_at,timezone,deadlineTime,manual:item.end_origin==='manual_close',startInput:start,getTimezone,getDeadline,onChange:()=>updatePreview()});
     element.append(period.group);
@@ -43,8 +43,7 @@ export function createScheduleEditor({item, timezone, deadlineTime=item.submissi
     const patch={};
     for(const [key,input] of fields)if(input.value!==original.get(key)||!currentItem.submission_settings_configured&&['timezone','deadline_time'].includes(key))patch[key]=key==='grace_days'?Number(input.value):input.value||null;
     const periodPatch=period?.changedEnd()||{};
-    if(item.kind==='assignment'&&Object.hasOwn(periodPatch,'end'))patch.due=periodPatch.end;
-    else Object.assign(patch,periodPatch);
+    Object.assign(patch,periodPatch);
     return patch;
   }
   function updatePreview(){
@@ -53,18 +52,17 @@ export function createScheduleEditor({item, timezone, deadlineTime=item.submissi
       const zone=normalizeScheduleTimezone(getTimezone()), deadline=normalizeDeadlineTime(getDeadline());
       const patch=changedPatch(), next=scheduleTimestamp(start.value,timezone);
       const delta=item.starts_at!=null&&next!=null?calendarDayDelta(item.starts_at,next,timezone):0;
-      if(delta)preview.append(node('p','Parent start moves '+delta+' calendar days. Scheduled descendants move with their existing durations; manual ends stay fixed.'));
+      if(delta)preview.append(node('p','Start date changes by '+delta+' calendar days. End and descendant dates stay unchanged.'));
       if(item.kind==='assignment'){
-        const dueChanged=Object.hasOwn(patch,'due'),graceChanged=Object.hasOwn(patch,'grace_days');
-        const due=dueChanged?scheduleTimestamp(patch.due,zone,true,deadline):shiftCalendarDays(item.due_at,delta,timezone);
+        const dueChanged=Object.hasOwn(patch,'end'),graceChanged=Object.hasOwn(patch,'grace_days');
+        const due=dueChanged?scheduleTimestamp(patch.end,zone,true,deadline):item.ends_at;
         const grace=Number(fields.get('grace_days').value);
-        const stored=item.closes_at??item.ends_at??null, manual=item.end_origin==='manual_close';
-        const proposed=dueChanged||graceChanged?shiftCalendarDays(due,grace,zone):manual?stored:shiftCalendarDays(stored,delta,timezone);
+        const stored=item.closes_at??null, manual=item.close_origin==='manual_close';
+        const proposed=manual?stored:dueChanged||graceChanged?shiftCalendarDays(due,grace,zone):stored;
         preview.append(node('p','Academic due: '+lifecycleDate(due,zone,'No due date')+' · Grace: '+grace+' calendar days.'));
         preview.append(node('p','Submission closes (stored'+(manual?' manual cutoff':'')+'): '+lifecycleDate(stored,timezone,'No cutoff')));
-        if(proposed!==stored||dueChanged||graceChanged)preview.append(node('p','Proposed submission closes: '+lifecycleDate(proposed,zone,'No cutoff')+(manual&&(dueChanged||graceChanged)?' (replaces manual cutoff)':'')+'.'));
+        if(proposed!==stored||dueChanged||graceChanged)preview.append(node('p','Proposed submission closes: '+lifecycleDate(proposed,zone,'No cutoff')+(manual?' (manual cutoff preserved)':'')+'.'));
       }
-      if(delta)for(const child of descendants)preview.append(node('p',(child.title||child.name||child.id)+': start '+lifecycleDate(shiftCalendarDays(child.starts_at,delta,timezone),timezone,'Inherited')+' · '+(child.end_origin==='manual_close'?'manual end stays '+lifecycleDate(child.ends_at,timezone):'proposed end '+lifecycleDate(shiftCalendarDays(child.ends_at,delta,timezone),timezone))));
     }catch(error){preview.append(node('p',error.message));}
   }
   for(const [key,input] of fields)if(key!=='start'||!period)input.addEventListener('input',updatePreview);

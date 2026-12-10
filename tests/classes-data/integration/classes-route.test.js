@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {DatabaseSync} from 'node:sqlite';
+import {gzipSync} from 'node:zlib';
 import {classesPage,handleClasses} from '../../../cloudflare/classes-data/routes.js';
 import worker from '../../../cloudflare/personal-worker.js';
 import {classInvitationRoute} from '../../../cloudflare/class-invitations.js';
-import {loadStudentClassRevisions} from '../../../cloudflare/class-blobs.js';
+import {loadStudentClassRevisions,saveTeacherClass} from '../../../cloudflare/class-blobs.js';
 import {encodeClass,decodeClass} from '../../../web/classes-data/workspace-compression-worker.js';
 import {canonicalClassAssetIds,classAssetSetDigest} from '../../../shared/classes-data/asset-set.js';
 import {definitionRevision} from '../../../shared/classes-data/model.js';
@@ -336,7 +337,7 @@ test('per-class routes persist teacher_data and sanitized student_data, isolate 
   const quizItem={
     id:'a1',type:'assignment',title:'Quiz 1',publication_state:'published',
     starts_at:1000,ends_at:null,description:'Watch and answer',asset_id:'vid-1',
-    group_id:'a1',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,
+    group_id:'a1',version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,
     submission_student_ids:['student-1','student-2'],
     assessment:{
       type:'quiz',written_response_enabled:false,
@@ -701,7 +702,7 @@ test('teacher activity endpoint returns zero-BLOB started/submitted counts and s
     const item={
       id,type:'assignment',title:'Assign '+id,publication_state:'published',
       starts_at:1000,ends_at:null,description:'Original instructions',asset_id:'vid-1',
-      group_id:id,version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,
+      group_id:id,version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,
       submission_student_ids:['student-1','student-2'],
       comments:[{id:'c-pre-1',body:'Pre-lock study note',status:'published',created_at:1000}],
       assessment:{type:'submission',response_mode:'choice',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null},
@@ -1096,4 +1097,12 @@ test('browser asset digest is checked before D1 and unsigned legacy saves still 
   assert.equal((await call('/teacher/classes/signature',legacy,context)).status,200);
   assert.deepEqual(db.prepare("SELECT asset_id FROM class_blob_assets WHERE class_id='signature' ORDER BY asset_id").all().map(row=>row.asset_id),['a','b']);
   assert.equal(db.prepare("SELECT asset_set_pending_ids FROM class_blobs WHERE class_id='signature'").get().asset_set_pending_ids,null);
+});
+
+
+test('authoritative class saves reject out-of-parent scheduled dates without relying on browser validation',async t=>{
+  const {d1,db}=sqliteEnv(t);
+  const course=baseClass('schedule-invalid',{starts_at:1000,ends_at:5000,units:[{id:'unit',title:'Unit',starts_at:null,ends_at:null,items:[{id:'assignment',type:'assignment',title:'Too late',starts_at:2000,ends_at:6000,grace_days:0}]}]});
+  await assert.rejects(()=>saveTeacherClass(d1,'teacher',course.id,{base_revision:0,save_id:'invalid-schedule',active:1,teacher_data:new Uint8Array(gzipSync(JSON.stringify(course)))}),error=>error.code==='INVALID_SCHEDULE');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM class_blobs WHERE class_id=?').get(course.id).n,0);
 });

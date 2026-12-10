@@ -1,6 +1,6 @@
 import {searchTeachingClasses} from '../cloud-portal-order.js';
 import {organizerSelection} from '../class-organization.js';
-import {shiftCalendarDays} from '../schedule-dates.js';
+import {validateScheduleHierarchy,refreshAssignmentCutoffs,rebaseFutureSchedules,initializePublishedStart,participationWindow} from '../../shared/classes-data/scheduling.js';
 import {defaultAssessment,hasLegacyAssessment,validateInstructionalContent} from '../../shared/classes-data/instructional-content.js';
 import {workspaceError} from './workspace-store.js';
 
@@ -117,21 +117,19 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
   }
   if(hit&&command.type!=='copy'&&!(command.type==='delete'&&hit.kind==='class')&&isInactiveClass(hit.course,now()))fail('READ_ONLY','Past classes are read-only.');
   const entity=hit?.entity;
+  const previousCourse=hit?.course?copy(hit.course):null;
   const need=()=>{if(!entity)fail('INVALID_EDIT','A target is required.');};
   const isLocked=id=>lockedIds instanceof Set?lockedIds.has(id):Array.isArray(lockedIds)?lockedIds.includes(id):false;
   switch(command.type){
     case 'patch':{
       need();const fields=command.fields||{};
+      const oldZone=entity.timezone;
+      if(hit.kind==='class'&&Object.hasOwn(fields,'timezone'))rebaseFutureSchedules(entity,oldZone,fields.timezone,now());
       patch(entity,fields);
       if(Object.hasOwn(fields,'starts_at'))entity.start_origin='scheduled';
       if(Object.hasOwn(fields,'ends_at'))entity.end_origin='scheduled';
       if(entity.type==='assignment'){
-        const parent=workspace.classes.find(c=>c.units?.some(u=>u.items?.some(i=>i.id===entity.id)));
-        if(Object.hasOwn(fields,'closes_at'))entity.close_origin='scheduled';
-        else if(entity.close_origin!=='manual_close'&&(Object.hasOwn(fields,'due_at')||Object.hasOwn(fields,'grace_days'))){
-          entity.closes_at=entity.due_at==null?null:shiftCalendarDays(entity.due_at,entity.grace_days,parent?.timezone||'UTC');
-          entity.close_origin='scheduled';
-        }
+        if(Object.hasOwn(fields,'closes_at'))entity.close_origin='manual_close';
       }
       if(entity.type==='lesson'||entity.type==='assignment')validateInstructionalContent(entity);
       break;
@@ -143,7 +141,7 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
       const priorRoster=Array.isArray(entity.submission_student_ids)?copy(entity.submission_student_ids):[];
       const submittedSet=new Set(Array.isArray(command.submitted_student_ids)?command.submitted_student_ids:[]);
       // Close the previous version to new submissions.
-      entity.closes_at=Math.min(entity.closes_at??instant,instant);
+      entity.closes_at=Math.min(participationWindow(hit.course,hit.parent,entity).cutoff??instant,instant);
       entity.close_origin='manual_close';
       if(submittedSet.size){
         entity.submission_student_ids=priorRoster.filter(id=>submittedSet.has(id));
@@ -168,11 +166,7 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
       patch(replacement,fields);
       if(Object.hasOwn(fields,'starts_at'))replacement.start_origin='scheduled';
       if(Object.hasOwn(fields,'ends_at'))replacement.end_origin='scheduled';
-      if(Object.hasOwn(fields,'closes_at'))replacement.close_origin='scheduled';
-      else if(replacement.due_at!=null){
-        replacement.closes_at=shiftCalendarDays(replacement.due_at,replacement.grace_days??0,hit.course?.timezone||'UTC');
-        replacement.close_origin='scheduled';
-      }
+      if(Object.hasOwn(fields,'closes_at'))replacement.close_origin='manual_close';
       validateInstructionalContent(replacement);
       hit.records.splice(hit.index+1,0,replacement);
       break;
@@ -196,7 +190,7 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
         entity.units.push({...record,items:[]});
       }else{
         if(hit?.kind!=='unit')fail('INVALID_EDIT','Item requires a unit.');
-        const item={description:null,asset_id:null,...record,type:kind,...(kind==='assignment'?{group_id:id,version:1,predecessor_id:null,submission_student_ids:[],due_at:record.due_at??null,grace_days:record.grace_days??0,closes_at:record.closes_at??null,close_origin:record.close_origin??null}: {})};
+        const item={description:null,asset_id:null,...record,type:kind,...(kind==='assignment'?{group_id:id,version:1,predecessor_id:null,submission_student_ids:[],grace_days:record.grace_days??0,closes_at:record.closes_at??null,close_origin:record.close_origin??null}: {})};
         if(kind==='assignment'&&!Object.hasOwn(item,'assessment')&&!hasLegacyAssessment(item))item.assessment=defaultAssessment();
         validateInstructionalContent(item);entity.items.push(item);
       }
@@ -235,12 +229,12 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
     }
     case 'lifecycle':{
       need();const operation=command.operation;
-      if(!['draft','publish','publish_all','close'].includes(operation))fail('INVALID_EDIT','Unsupported lifecycle operation.');
+      if(!['draft','publish','publish_all','close','reopen'].includes(operation))fail('INVALID_EDIT','Unsupported lifecycle operation.');
       if(operation==='draft')entity.publication_state='draft';
       if(operation==='publish'||operation==='publish_all'){
         const instant=now();
         const initialize=record=>{
-          if(record.starts_at==null){record.starts_at=instant;record.start_origin='publish';}
+          initializePublishedStart(hit.course,record,instant);
           if(operation==='publish_all')for(const child of [...arrays(record.units),...arrays(record.items)])initialize(child);
         };
         initialize(entity);
@@ -248,9 +242,14 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
         const check=record=>{if(record.type==='assignment')validateInstructionalContent({...record,publication_state:'published'});if(operation==='publish_all')for(const child of [...arrays(record.units),...arrays(record.items)])check(child);};
         check(entity);
       }
+      if(operation==='reopen'){
+        if(entity.type!=='assignment'||entity.close_origin!=='manual_close')fail('INVALID_EDIT','Only a manually closed assignment can be reopened.');
+        entity.close_origin='scheduled';
+        entity.closes_at=null;
+      }
       if(operation==='close'){
         const instant=now();
-        if(entity.type==='assignment'){entity.closes_at=Math.min(entity.closes_at??instant,instant);entity.close_origin='manual_close';}
+        if(entity.type==='assignment'){entity.closes_at=Math.min(participationWindow(hit.course,hit.parent,entity).cutoff??instant,instant);entity.close_origin='manual_close';}
         else{entity.ends_at=Math.min(entity.ends_at??instant,instant);entity.end_origin='manual_close';}
       }
       break;
@@ -262,6 +261,12 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
       const map=new Map(records.map(r=>[r.id,r]));records.splice(0,records.length,...command.ids.map(id=>map.get(id)));break;
     }
     default:fail('UNSUPPORTED_COMMAND','No experimental mapping for '+command.type);
+  }
+  const changedCourse=hit?.course&&workspace.classes.find(c=>c.id===hit.course.id);
+  const createdCourses=workspace.classes.filter(c=>!input.classes.some(old=>old.id===c.id));
+  for(const course of [...(changedCourse?[changedCourse]:[]),...createdCourses]){
+    validateScheduleHierarchy(course);
+    refreshAssignmentCutoffs(course,course===changedCourse?previousCourse:null);
   }
   return {workspace};
 }

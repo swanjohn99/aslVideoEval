@@ -57,7 +57,7 @@ test('Classes retains the rename pencil on expanded rows and restores controls a
 test('Classes outer schedule labels use the published start immediately, including expanded branches',()=>{
   const timezone='America/New_York',now=Date.UTC(2026,11,5,2,11,42,123);
   const common={publication_state:'draft',starts_at:null,ends_at:null};
-  const workspace={classes:[{...common,id:'c',title:'Class',timezone,units:[{...common,id:'u',title:'Unit',items:[{...common,id:'l',type:'lesson',title:'Lesson'},{...common,id:'a',type:'assignment',title:'Assignment',due_at:null}]}]}]};
+  const workspace={classes:[{...common,id:'c',title:'Class',timezone,units:[{...common,id:'u',title:'Unit',items:[{...common,id:'l',type:'lesson',title:'Lesson'},{...common,id:'a',type:'assignment',title:'Assignment'}]}]}]};
   for(const [kind,id] of [['class','c'],['unit','u'],['lesson','l'],['assignment','a']]){
     const next=applyCommand(workspace,{type:'lifecycle',target_id:id,operation:'publish'},{now:()=>now}).workspace;
     const c=renderWorkspace(next).classes_teaching[0],u=c.units[0];
@@ -68,7 +68,8 @@ test('Classes outer schedule labels use the published start immediately, includi
     assert.equal(fields.start,now);
     assert.equal(fields.timezone,timezone);
     assert.equal(scheduleDate(fields.start,fields.timezone),'2026-12-04');
-    assert.equal(fields.endKey,kind==='assignment'?'due_at':'ends_at');
+    assert.equal(fields.endKey,'ends_at');
+    assert.equal(fields.endLabel,kind==='assignment'?'Due date':'End date');
     assert.equal(classesScheduleRange(kind,{...row,starts_at:null},timezone,'en-US'),'Set dates');
     const dated=applyCommand(workspace,{type:'patch',target_id:id,fields:{starts_at:now+86400000}}).workspace;
     const published=applyCommand(dated,{type:'lifecycle',target_id:id,operation:'publish'},{now:()=>now}).workspace;
@@ -91,7 +92,7 @@ test('Classes outer schedule labels use the published start immediately, includi
   }
   const end=Date.UTC(2026,11,12,5);
   assert.equal(classesScheduleRange('unit',{starts_at:now,ends_at:end},timezone,'en-US'),'Dec 4, 2026 to Dec 11, 2026');
-  assert.equal(classesScheduleRange('assignment',{starts_at:now,due_at:end,closes_at:end+86400000},timezone,'en-US'),'Dec 4, 2026 to Dec 11, 2026 (due)');
+  assert.equal(classesScheduleRange('assignment',{starts_at:now,ends_at:end,closes_at:end+86400000},timezone,'en-US'),'Dec 4, 2026 to Dec 11, 2026 (due)');
   assert.match(entry,/renderBrowserRows\([^\n]+preserveScheduleLabels:true/);
   const browser=readFileSync(new URL('../../../web/class-browser.js',import.meta.url),'utf8');
   assert.match(browser,/preserveScheduleLabels\?lifecycle\?\.querySelector\('\.schedule-date-button'\)/);
@@ -148,7 +149,7 @@ test('Classes renders a single top-level sort header and applies that sort to ex
       {id:'c2',title:'Zulu Class',publication_state:'published',ends_at:Date.UTC(2026,11,20),units:[
         {id:'u2',title:'Unit B',publication_state:'published',ends_at:Date.UTC(2026,11,15),items:[
           {id:'l1',type:'lesson',title:'Lesson B',publication_state:'published',ends_at:Date.UTC(2026,11,12)},
-          {id:'a1',type:'assignment',title:'Assignment A',publication_state:'draft',due_at:Date.UTC(2026,11,10)},
+          {id:'a1',type:'assignment',title:'Assignment A',publication_state:'draft',ends_at:Date.UTC(2026,11,10)},
           {id:'l2',type:'lesson',title:'Lesson C',publication_state:'draft',ends_at:null},
         ]},
         {id:'u1',title:'Unit A',publication_state:'draft',ends_at:Date.UTC(2026,11,5),items:[]},
@@ -158,7 +159,7 @@ test('Classes renders a single top-level sort header and applies that sort to ex
   });
   const classes=rendered.classes_teaching,units=classes[0].units,items=units[0].content_items;
 
-  // Date ascending: classes/units/lessons use ends_at, assignments use due_at, undated last.
+  // Date ascending: all node types use ends_at, undated last.
   const dateAsc={key:'date',direction:'asc'};
   assert.deepEqual(sortBrowserItems(classes,dateAsc,'classes').map(x=>x.id),['c1','c2']);
   assert.deepEqual(sortBrowserItems(units,dateAsc,'units').map(x=>x.id),['u1','u2']);
@@ -286,8 +287,8 @@ test('Classes lock-safe delete preserves locked assignments and ancestors, repla
         {
           id:'u1',title:'Unit 1',publication_state:'published',starts_at:now-10_000,ends_at:null,
           items:[
-            {id:'a-locked',type:'assignment',title:'Locked Assign',publication_state:'published',starts_at:now-10_000,ends_at:null,description:'Original',asset_id:null,group_id:'a-locked',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,submission_student_ids:['s1','s2','s3'],assessment:{type:'submission',response_mode:'choice',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}},
-            {id:'a-open',type:'assignment',title:'Unlocked Assign',publication_state:'published',starts_at:now-10_000,ends_at:null,description:'Open',asset_id:null,group_id:'a-open',version:1,predecessor_id:null,due_at:null,grace_days:0,closes_at:null,close_origin:null,submission_student_ids:[],assessment:{type:'submission',response_mode:'choice',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}},
+            {id:'a-locked',type:'assignment',title:'Locked Assign',publication_state:'published',starts_at:now-10_000,ends_at:null,description:'Original',asset_id:null,group_id:'a-locked',version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,submission_student_ids:['s1','s2','s3'],assessment:{type:'submission',response_mode:'choice',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}},
+            {id:'a-open',type:'assignment',title:'Unlocked Assign',publication_state:'published',starts_at:now-10_000,ends_at:null,description:'Open',asset_id:null,group_id:'a-open',version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,submission_student_ids:[],assessment:{type:'submission',response_mode:'choice',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}},
             {id:'l1',type:'lesson',title:'Lesson 1',publication_state:'published',starts_at:now-10_000,ends_at:null,description:'Read',asset_id:null}
           ]
         },
@@ -364,4 +365,23 @@ test('Student Classes uses explicit outline cells instead of teacher formatting'
   assert.match(css,/classes-student-outline>\.hierarchy-row-actions\{grid-column:4;grid-row:1/);
   assert.match(css,/@container\(max-width:760px\)\{\s*body\.cloud-classes-mode\.classes-student-mode/);
   assert.match(css,/classes-student-outline>\.hierarchy-row-actions\{grid-column:1\/-1;grid-row:3/);
+});
+
+
+test('assignment scheduled end uses ends_at and changes the final submission cutoff without changing the due date label',()=>{
+  const starts_at=Date.UTC(2027,0,1),ends_at=Date.UTC(2027,0,10,17),grace_days=2;
+  const assignment={id:'a',type:'assignment',title:'Response',publication_state:'draft',starts_at,ends_at,description:null,asset_id:null,grace_days,closes_at:ends_at+2*86400000,close_origin:'scheduled',assessment:{type:'submission',response_mode:'choice',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}};
+  const workspace={classes:[{id:'c',title:'Class',publication_state:'draft',timezone:'UTC',units:[{id:'u',title:'Unit',items:[assignment]}]}]};
+  const newEnd=ends_at+86400000;
+  const edited=applyCommand(workspace,{type:'patch',target_id:'a',fields:{ends_at:newEnd}}).workspace.classes[0].units[0].items[0];
+  assert.equal(edited.ends_at,newEnd);
+  assert.equal(edited.closes_at,newEnd+grace_days*86400000);
+  assert.equal(classesScheduleFields('assignment',edited,workspace.classes[0]).endLabel,'Due date');
+  assert.equal(classesScheduleFields('assignment',edited,workspace.classes[0]).endKey,'ends_at');
+  assert.equal(assignment.ends_at,ends_at);
+  const closed={...assignment,close_origin:'manual_close',closes_at:starts_at+86400000};
+  const closedWorkspace={classes:[{...workspace.classes[0],units:[{id:'u',title:'Unit',items:[closed]}]}]};
+  const editedClosed=applyCommand(closedWorkspace,{type:'patch',target_id:'a',fields:{ends_at:newEnd}}).workspace.classes[0].units[0].items[0];
+  assert.equal(editedClosed.ends_at,newEnd);
+  assert.equal(editedClosed.closes_at,closed.closes_at);
 });

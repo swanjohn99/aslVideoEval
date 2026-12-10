@@ -49,7 +49,6 @@ function projectStudentItem(item){
     base.group_id=item.group_id;
     base.version=item.version;
     base.predecessor_id=item.predecessor_id??null;
-    base.due_at=item.due_at??null;
     base.grace_days=item.grace_days??0;
     base.closes_at=item.closes_at??null;
     base.close_origin=item.close_origin??null;

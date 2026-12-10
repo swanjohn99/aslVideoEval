@@ -27,10 +27,10 @@ export function studioEditUrl({kind,item,unit,course}){
 
 // Composition is deliberately ordered from the base node to its specialization.
 // Dependency injection is limited to the view factories for DOM-free tests.
-export function composeNodeSections({kind,item,course,renameOnly=false,classOptions},factories={}){
+export function composeNodeSections({kind,item,course,unit,renameOnly=false,classOptions},factories={}){
   if(!item||renameOnly)return [];
   const classSettings=kind==='class'?(factories.classSettings||createClassSettingsSection)(item,classOptions):null;
-  const schedule=(factories.schedule||createScheduleSection)(kind,item,course,classSettings||{});
+  const schedule=(factories.schedule||createScheduleSection)(kind,item,course,kind==='class'?(classSettings||{}):{unit});
   const sections=[schedule];
   if(classSettings){sections.push(classSettings);classSettings.element?.addEventListener?.('input',()=>schedule.refresh?.());classSettings.element?.addEventListener?.('change',()=>schedule.refresh?.());}
   if(kind==='assignment'){
@@ -39,14 +39,14 @@ export function composeNodeSections({kind,item,course,renameOnly=false,classOpti
   }
   return sections;
 }
-export function openNodeEditor({kind,item,course,renameOnly=false,focus='details',classOptions,lockedActivity=null,canEdit,onDone,onEditInStudio}){
+export function openNodeEditor({kind,item,course,unit,renameOnly=false,focus='details',classOptions,lockedActivity=null,canEdit,onDone,onEditInStudio}){
   const dialog=el('dialog','class-settings-dialog classes-node-editor'),form=el('form'),body=el('div','class-settings-body'),footer=el('footer','class-settings-footer'),msg=el('p','form-note');
   const headingText=(renameOnly?'Rename ':item?'Edit ':'Create ')+kind;
   dialog.setAttribute('aria-label',headingText);msg.setAttribute('role','alert');
   const title=el('input');title.required=true;title.maxLength=200;title.value=item?.title||'';
   const details=section('details',item&&!renameOnly?'Details':'');
   details.append(field(kind[0].toUpperCase()+kind.slice(1)+' name',title));
-  const sections=composeNodeSections({kind,item,course,renameOnly,classOptions});
+  const sections=composeNodeSections({kind,item,course,unit,renameOnly,classOptions});
   if(kind==='assignment'&&item&&!renameOnly&&Number(lockedActivity?.students_started||0)>0){
     const started=Number(lockedActivity.students_started);
     const submitted=Number(lockedActivity.students_submitted||0);
