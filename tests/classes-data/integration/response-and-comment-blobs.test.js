@@ -567,6 +567,8 @@ test('unified comment blobs: universal draft/publish visibility, timestamped tea
     }
   });
   assert.equal(trSave.status,200);
+  const otherStudent=await (await call('/lessons/assign-1/comments?class_id=c1',{user:studentB})).json();
+  assert.equal(otherStudent.locked,false);
 
   // Student A reads assignment thread (?private=1):
   // - sees only published teacher comment (with correct_choice stripped)
@@ -575,11 +577,13 @@ test('unified comment blobs: universal draft/publish visibility, timestamped tea
   // - does NOT see Student B's thread
   const saView=await (await call('/lessons/assign-1/comments?class_id=c1&private=1',{user:studentA})).json();
   assert.equal(saView.comments_private,true);
+  assert.equal(saView.locked,true);
   const withoutFlag=await (await call('/lessons/assign-1/comments?class_id=c1',{user:studentA})).json();
   assert.equal(withoutFlag.comments_private,true);
   assert.deepEqual(withoutFlag.student_threads.map(x=>x.student_id),['student-a']);
   const assignmentMeta=await (await call('/lessons/assign-1/comments/revisions?class_id=c1',{user:studentA})).json();
   assert.equal(assignmentMeta.comments_private,true);
+  assert.equal(assignmentMeta.locked,true);
   assert.deepEqual(assignmentMeta.student_revisions.map(x=>x.student_id),['student-a']);
   assert.deepEqual(saView.teacher_comments.map(c=>c.id),['tq-1']);
   assert.equal('correct_choice' in saView.teacher_comments[0].question,false);
@@ -600,7 +604,7 @@ test('unified comment blobs: universal draft/publish visibility, timestamped tea
   assert.deepEqual(tSaThread.comments.map(c=>c.id),['sa-vid-1']);
   assert.deepEqual(tSaThread.teacher_replies.map(r=>r.id),['tr-pub','tr-draft']);
 
-  // Student A turns their published video comment back to Draft -> hidden from teacher on next refresh!
+  // Student A cannot turn a submission back to Draft after feedback is saved.
   const unpubRes=await call('/lessons/assign-1/student-comments',{
     method:'POST',
     user:studentA,
@@ -614,9 +618,10 @@ test('unified comment blobs: universal draft/publish visibility, timestamped tea
       ]
     }
   });
-  assert.equal(unpubRes.status,200);
+  assert.equal(unpubRes.status,409);
+  assert.equal((await unpubRes.json()).error.code,'SUBMISSION_LOCKED');
   const tViewAfter=await (await call('/lessons/assign-1/comments?class_id=c1&private=1',{user:teacher})).json();
-  assert.deepEqual(tViewAfter.student_threads.find(x=>x.student_id==='student-a').comments,[]);
+  assert.deepEqual(tViewAfter.student_threads.find(x=>x.student_id==='student-a').comments.map(c=>c.id),['sa-vid-1']);
 });
 
 test('markAssignmentStarted and saveStudentResponse enforce publication, eligibility, participation window, and definition version',async t=>{
@@ -800,10 +805,10 @@ test('draft feedback does not invalidate a locked student response; publication 
   const list=async revision=>(await (await call('/student/responses/revisions?known_revision='+revision,{user:studentA})).json());
   const initial=await list(-1);
   assert.equal(initial.sync_revision,1);
-  await save(0,'draft-unlocked',{teacher_feedback:{written:'private'},lock:false});
-  assert.deepEqual(await list(1),{sync_revision:1,unchanged:true});
-  await save(1,'lock',{teacher_feedback:{written:'private edit'}});
+  await save(0,'first-draft',{teacher_feedback:{written:'private'},lock:false});
   assert.equal((await list(1)).sync_revision,2);
+  await save(1,'already-locked',{teacher_feedback:{written:'private edit'}});
+  assert.deepEqual(await list(2),{sync_revision:2,unchanged:true});
   await save(2,'draft-locked',{teacher_feedback:{written:'private edit 2'}});
   queries.length=0;
   assert.deepEqual(await list(2),{sync_revision:2,unchanged:true});
