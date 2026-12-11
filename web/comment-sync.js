@@ -1,3 +1,4 @@
+import {commentAttachments} from '../shared/classes-data/comment-rich-text.js';
 // Durable comment publication: immutable destination, stable IDs, no DOM.
 export function committedAsset(job){
   const r=job.outcome||{};
@@ -9,6 +10,12 @@ export async function publishTeacherVideoComment({job,request,teacherStore}){
   const assetId=committedAsset(job);
   if(!assetId)throw Error('Committed video receipt has no asset ID');
   if(!target?.id||!target.class_id||!record?.commentId)throw Object.assign(Error('Missing comment destination'),{code:'INVALID_REQUEST'});
+  // Queued video publication can outlive the Studio mount; check attached files before
+  // publishing the document, including class study-material saves.
+  for(const node of commentAttachments(record.rich_text)){
+    const result=await request('/api/media/cache-permission/'+segment(node.id)+'?version='+segment(node.id));
+    if(!result.allowed||!result.download_available)throw Object.assign(Error('Attachment upload pending'),{status:409,code:'ATTACHMENT_NOT_READY'});
+  }
   const path='/api/classes-data/lessons/'+segment(target.id);
   const latest=isDraftIsolated?{teacher_comments:[],student_threads:[],teacher_revision:0}:
     await request(path+'/comments?class_id='+segment(target.class_id)+(target.is_assignment?'&private=1':''));
