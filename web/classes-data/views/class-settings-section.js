@@ -10,6 +10,10 @@ export function createClassSettingsSection(item,options={}){
   zone.value=item.timezone;
   pair.append(field('Submission at',deadline),field('Timezone',zone));root.append(pair);
   root.append(el('p','form-note','The class timezone and deadline apply to students regardless of their location. Existing dates are reconciled by the workspace when saved.'));
+  const videoComments=el('input');videoComments.type='checkbox';videoComments.checked=item.allow_video_comments!==false;
+  const textComments=el('input');textComments.type='checkbox';textComments.checked=item.allow_text_comments!==false;
+  const commentOption=(input,title)=>{const label=el('label','class-settings-comment-option');label.style.cssText='display:flex;align-items:center;gap:8px';input.style.width='auto';label.append(input,el('span','',title));return label;};
+  root.append(el('h3','','Student comments'),commentOption(videoComments,'Allow video comments'),commentOption(textComments,'Allow text comments'),el('p','form-note','Applies to discussion comments, not assignment submissions or teacher feedback.'));
   const retention=el('select');retention.disabled=true;
   const unavailable=el('option','','Not connected in Classes');retention.append(unavailable);
   const rosterHeading=el('h3','','Student access');rosterHeading.tabIndex=-1;
@@ -72,6 +76,8 @@ export function createClassSettingsSection(item,options={}){
       new Intl.DateTimeFormat('en-US',{timeZone:zone.value});
       if(zone.value!==item.timezone)patch.timezone=zone.value;
       if(deadline.value!==item.deadline_time)patch.deadline_time=deadline.value;
+      if(videoComments.checked!==(item.allow_video_comments!==false))patch.allow_video_comments=videoComments.checked;
+      if(textComments.checked!==(item.allow_text_comments!==false))patch.allow_text_comments=textComments.checked;
       return patch;
     }
   };
