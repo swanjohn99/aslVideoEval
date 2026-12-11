@@ -777,7 +777,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   // The original feedback panel writes through the existing teacher-owned reply
   // endpoint. Student Studio continues to read ordinary timestamped replies.
-  const canEvaluateVideo=()=>Boolean(isTeacher&&blobState&&isBlobLesson(selected)&&focusedComment?.asset_id&&!focusedComment.is_teacher&&!focusedComment.is_prompt);
+  const canEvaluateVideo=()=>Boolean(teacherEvaluation&&isTeacher&&blobState&&isBlobLesson(selected)&&focusedComment?.asset_id&&!focusedComment.is_teacher&&!focusedComment.is_prompt);
   const timedReplies=target=>(target?.teacher_replies||[]).filter(r=>r.timestamp!=null&&!r.rich_text);
   function evaluationEntries(target){
     return timedReplies(target).map(r=>({
