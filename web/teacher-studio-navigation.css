@@ -183,3 +183,15 @@ html[data-studio-startup] #studio-startup{position:absolute;inset:0;z-index:10;d
   html[data-studio-startup] #studio-startup .studio-startup-main{grid-column:1;grid-row:1}
   html[data-studio-startup] #studio-startup .studio-startup-side{grid-column:1;grid-row:2;border:0;border-top:1px solid var(--line)}
 }
+
+/* Feedback replaces the whole Studio side column, including navigation outside
+   the discussion DOM. Derive this from the actual visible panel, not the role. */
+.workspace.teacher-right-navigation:has(>#unit-discussion:not([hidden]) #studio-evaluation-panel:not([hidden]),>#feedback-panel:not([hidden])) #video-list-panel{display:none!important}
+.workspace.teacher-right-navigation:has(>#unit-discussion:not([hidden]) #studio-evaluation-panel:not([hidden])) #unit-discussion>.unit-comments,
+.workspace.teacher-right-navigation:has(>#feedback-panel:not([hidden]))>#feedback-panel{display:flex!important;grid-row:1/-1}
+@media(max-width:800px){
+  body .workspace.teacher-right-navigation:has(>#unit-discussion:not([hidden]) #studio-evaluation-panel:not([hidden]),>#feedback-panel:not([hidden])),
+  body.sofa .workspace.teacher-right-navigation:has(>#unit-discussion:not([hidden]) #studio-evaluation-panel:not([hidden]),>#feedback-panel:not([hidden])){grid-template-rows:auto auto}
+  .workspace.teacher-right-navigation:has(>#unit-discussion:not([hidden]) #studio-evaluation-panel:not([hidden])) #unit-discussion>.unit-comments,
+  .workspace.teacher-right-navigation:has(>#feedback-panel:not([hidden]))>#feedback-panel{grid-row:2}
+}
