@@ -45,7 +45,7 @@ One row per participating `(assignment_id, student_id)`:
 - `student_revision INTEGER NOT NULL DEFAULT 0` — increments on every accepted student submit/checkpoint update
 - `teacher_revision INTEGER NOT NULL DEFAULT 0` — increments on every teacher feedback save/publish
 - `published_at INTEGER` — set when teacher feedback is published
-- `locked INTEGER NOT NULL DEFAULT 0 CHECK (locked IN (0, 1))` — set once teacher starts evaluating or assignment closes/freezes
+- `locked INTEGER NOT NULL DEFAULT 0 CHECK (locked IN (0, 1))` — set on the first successful teacher feedback save (including a draft); independent of deadlines
 - `submitted_data BLOB` — gzip-compressed JSON of the student's accepted work (`NULL` while only started)
 - `teacher_feedback_data BLOB` — gzip-compressed JSON of teacher draft feedback and private notes (never returned to students)
 - `published_feedback_data BLOB` — gzip-compressed JSON of sanitized student-visible feedback (written on publish)
@@ -198,6 +198,8 @@ Item visibility is independent of whether any comments or assets exist. Lesson a
 - **Right panel (`web/unit-discussion.js`, `web/studio-discussion-order.js`, `web/unit-lesson-view.css`):**
   - Teacher instructions (prompt, stored instructional material and explicitly authored instructions) occupy the first, locally collapsible group in every assignment and lesson. Both teacher and student Studio show a permanent first-row toolbar (Refresh, Lesson, Assignment, Left, Right), outside the scrolling content list, including when an item is expanded. The side controls set the wide-screen panel position; narrow screens retain the stacked layout. Isolated draft/library views keep their dedicated discussion controls. Assignments pin the collapsible “Teacher instructions” label and a teacher-only Add instruction button beside the label when the panel is wide enough, wrapping beneath it when needed (visible only when instructions are expanded), above the scrollable content; “Student Submissions” separates instructions from the submission groups. Lessons use “Comments” without a privacy badge. Teacher assignment/private lesson discussions group student responses with deliberate review completion; public lessons show chronological independent comments and one-level replies. No author filter or sorting selector. Add instruction, Add comment and Reply are distinct composer actions; the instruction flag is preserved in the existing JSON comment blobs when content cannot be saved to the locked class definition.
   - Playing a timestamped teacher video reply opens an overlay player (`[data-reply-overlay]`) over the right panel with a Close button to return to the comments thread.
+
+Assignment student comment threads use the same permanent `assignment_response_blobs.locked` flag. A nonempty teacher reply save (including timestamped feedback or draft replies) commits the lock atomically with the reply. Opening or canceling the composer does not lock anything. Students cannot modify any submission for that assignment after the lock; ordinary lesson comments are unaffected. The comment revision manifest exposes the student's lock without requiring a feedback BLOB read.
 
 ### Synchronization invalidation contract
 

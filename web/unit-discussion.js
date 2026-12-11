@@ -287,16 +287,19 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   const isInstructionVideo = () => !focusedComment || Boolean(focusedComment.is_teacher && focusedComment.is_study_material);
   const canAuthorQuizCheckpoint = () => Boolean(isTeacher && selected?.is_assignment && isBlobLesson(selected) && usesStudyComments(selected, blobState) && composerHasVideo() && isInstructionVideo() && !replyTarget);
 
-  const participationBlocked = (item=selected) => studioParticipationStart(item,{isTeacher})!==null || studioParticipationEnd(item,{isTeacher})!==null;
+  const evaluationLocked = (item=selected) => !isTeacher && Boolean(item?.is_assignment && item.id===selected?.id && blobState?.locked);
+  const evaluationLockMessage = 'Your teacher has started working on your submission.';
+  const participationMessage = item => evaluationLocked(item)?evaluationLockMessage:studioParticipationMessage(item,{isTeacher});
+  const participationBlocked = (item=selected) => evaluationLocked(item) || studioParticipationStart(item,{isTeacher})!==null || studioParticipationEnd(item,{isTeacher})!==null;
 
   function syncParticipationControls() {
     const options={isTeacher,now:Date.now()};
-    const message=studioParticipationMessage(selected,options);
+    const message=evaluationLocked()?evaluationLockMessage:studioParticipationMessage(selected,options);
     const blocked=Boolean(message);
     const quickBar=$('[data-quick-bar]');
     const openBtn=$('[data-open-composer]');
     const stageBtn=$('[data-feedback]');
-    openBtn.textContent=studioResponseButtonLabel(selected,options);
+    openBtn.textContent=evaluationLocked()?'🔒 Add response':studioResponseButtonLabel(selected,options);
     openBtn.disabled=stageBtn.disabled=blocked;
     for(const node of [quickBar,openBtn,stageBtn])node.title=message;
     if(blocked){
@@ -683,8 +686,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
           author_id: thread.student_id,
           author_name: thread.student_name || 'Student',
           is_teacher: false,
-          can_delete: !isTeacher && thread.student_id === userId,
-          can_toggle_status: !isTeacher && thread.student_id === userId,
+          can_delete: !isTeacher && thread.student_id === userId && !evaluationLocked(),
+          can_toggle_status: !isTeacher && thread.student_id === userId && !evaluationLocked(),
           teacher_replies: (repliesByTarget.get(c.id) || []).sort((a, b) => (a.created_at || 0) - (b.created_at || 0))
         });
       }
@@ -1284,7 +1287,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         replyBtn.className = 'unit-text-button';
         replyBtn.textContent = 'Reply';
         replyBtn.disabled = participationBlocked();
-        replyBtn.title = studioParticipationMessage(selected,{isTeacher});
+        replyBtn.title = participationMessage(selected);
         replyBtn.onclick = event => {
           event.stopPropagation();
           if(participationBlocked())return;
@@ -1520,8 +1523,9 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
           focusedComment = findCurrentComment(focusedComment);
         }
         renderComments();
+        updateTimeline();
         say('');
-        if(!posting)void retryQueuedEdits();
+        if(!posting&&!evaluationLocked())void retryQueuedEdits();
         return;
       }
       const result = await request(commentPath(selected));

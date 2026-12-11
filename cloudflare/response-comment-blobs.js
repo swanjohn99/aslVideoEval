@@ -548,7 +548,7 @@ export async function saveTeacherFeedback(
     ?await gzipJson(published_feedback!==null?published_feedback:teacher_feedback)
     :existing.published_feedback_data;
   const nextPublishedAt=publish?(existing.published_at??now):existing.published_at;
-  const nextLocked=lock||publish?1:existing.locked;
+  const nextLocked=lock||publish||teacher_feedback!==null?1:existing.locked;
 
   // Draft writes do not touch the published snapshot at all. On publication,
   // use the teacher's next monotonic version as a student-visible token only
@@ -726,6 +726,13 @@ export async function authorizeLessonReader(db,userId,classId,lessonId){
   throw err('FORBIDDEN','You do not have access to this lesson.',403);
 }
 
+async function assignmentReviewLocked(db,assignmentId,studentId){
+  return Boolean(await db.prepare('SELECT 1 FROM assignment_response_blobs WHERE assignment_id=? AND student_id=? AND locked=1').bind(assignmentId,studentId).first());
+}
+
+const reviewLockedError=()=>err('SUBMISSION_LOCKED','Your teacher has started working on your submission. Your local draft is preserved.',409);
+const commentReviewGuard='NOT EXISTS (SELECT 1 FROM assignment_response_blobs WHERE assignment_id=? AND student_id=? AND locked=1)';
+
 export async function loadLessonCommentRevisions(database,userId,lessonId,classId,{forcePrivate=false}={}){
   if(!validId(userId)||!validId(lessonId)||!validId(classId)){
     throw err('INVALID_REQUEST','Invalid lesson comment revision query.',400);
@@ -756,6 +763,7 @@ export async function loadLessonCommentRevisions(database,userId,lessonId,classI
     lesson_id:lessonId,
     class_id:classId,
     comments_private:commentsPrivate,
+    locked:!isTeacher&&assignment?await assignmentReviewLocked(db,lessonId,userId):false,
     teacher_revision:teacherMeta?.revision??0,
     student_revisions:studentRows.map(r=>({
       student_id:r.student_id,
@@ -824,6 +832,7 @@ export async function loadLessonComments(database,userId,lessonId,classId,{force
     lesson_id:lessonId,
     class_id:classId,
     comments_private:commentsPrivate,
+    locked:!isTeacher&&assignment?await assignmentReviewLocked(db,lessonId,userId):false,
     teacher_id:teacherId,
     teacher_name:teacherId?(userNames.get(teacherId)||'Teacher'):'Teacher',
     teacher_revision:teacherRow?.revision??0,
@@ -897,6 +906,7 @@ export async function saveStudentLessonComments(
   if(existing&&existing.last_student_request_id===client_request_id){
     return {lesson_id:lessonId,student_id:studentId,student_revision:existing.student_revision,replayed:true};
   }
+  if(await assignmentReviewLocked(db,lessonId,studentId))throw reviewLockedError();
   const currentRev=existing?.student_revision??0;
   if(expected_student_revision!==currentRev){
     throw err('REVISION_CONFLICT','Your comments were updated on another device. Refresh and retry.',409,{
@@ -913,21 +923,27 @@ export async function saveStudentLessonComments(
         lesson_id,student_id,class_id,student_revision,teacher_revision,
         last_student_request_id,student_comments_data,teacher_replies_data,updated_at,published_comment_count,published_comment_signature,student_attachment_ids
       ) SELECT ?,?,?,1,0,?,?,NULL,?,?,?,?
-      WHERE ${studentWriteGuard}
+      WHERE ${studentWriteGuard} AND ${commentReviewGuard}
       ON CONFLICT(lesson_id,student_id) DO NOTHING
     `).bind(lessonId,studentId,class_id,client_request_id,compressed,now,published.count,published.signature,attachmentIds,
-      class_id,studentId,classRevision).run();
-    if(!result?.meta?.changes)throw participationConflict();
+      class_id,studentId,classRevision,lessonId,studentId).run();
+    if(!result?.meta?.changes){
+      if(await assignmentReviewLocked(db,lessonId,studentId))throw reviewLockedError();
+      throw participationConflict();
+    }
   }else{
     const result=await db.prepare(`
       UPDATE lesson_student_comment_blobs
       SET student_comments_data=?,student_revision=?,last_student_request_id=?,updated_at=?,
         reviewed_at=CASE WHEN published_comment_signature=? THEN reviewed_at ELSE NULL END,
         published_comment_count=?,published_comment_signature=?,student_attachment_ids=?
-      WHERE lesson_id=? AND student_id=? AND class_id=? AND student_revision=? AND ${studentWriteGuard}
+      WHERE lesson_id=? AND student_id=? AND class_id=? AND student_revision=? AND ${studentWriteGuard} AND ${commentReviewGuard}
     `).bind(compressed,nextRevision,client_request_id,now,published.signature,published.count,published.signature,attachmentIds,lessonId,studentId,class_id,currentRev,
-      class_id,studentId,classRevision).run();
-    if(!result?.meta?.changes)throw err('REVISION_CONFLICT','Comments changed concurrently.',409);
+      class_id,studentId,classRevision,lessonId,studentId).run();
+    if(!result?.meta?.changes){
+      if(await assignmentReviewLocked(db,lessonId,studentId))throw reviewLockedError();
+      throw err('REVISION_CONFLICT','Comments changed concurrently.',409);
+    }
   }
   return {lesson_id:lessonId,student_id:studentId,student_revision:nextRevision,comments:validated,replayed:false};
 }
@@ -994,15 +1010,18 @@ export async function saveTeacherLessonReplies(
     throw err('INVALID_REQUEST','Invalid teacher reply save request.',400);
   }
   const db=primary(database);
-  if(!await isClassTeacher(db,teacherId,class_id)){
+  const owned=await db.prepare('SELECT teacher_data FROM class_blobs WHERE class_id=? AND teacher_id=? AND marked_for_deletion=0').bind(class_id,teacherId).first();
+  if(!owned){
     throw err('FORBIDDEN','Only the class teacher can attach replies to student comments.',403);
   }
+  const course=await gunzipJson(owned.teacher_data,null,MAX_CLASS_JSON_BYTES);
+  const assignment=(course?.units||[]).flatMap(unit=>unit.items||[]).find(item=>item.id===lessonId&&item.type==='assignment');
   const validated=validateCommentArray(replies,{requireTarget:true});
   const attachmentIds=await validateCommentAttachments(db,teacherId,validated);
 
   const existing=await db.prepare(
-    'SELECT teacher_revision,last_teacher_request_id FROM lesson_student_comment_blobs WHERE lesson_id=? AND student_id=?'
-  ).bind(lessonId,studentId).first();
+    'SELECT teacher_revision,last_teacher_request_id FROM lesson_student_comment_blobs WHERE lesson_id=? AND student_id=? AND class_id=?'
+  ).bind(lessonId,studentId,class_id).first();
   if(!existing)throw err('NOT_FOUND','Student comment thread not found.',404);
   if(existing.last_teacher_request_id===client_request_id){
     return {lesson_id:lessonId,student_id:studentId,teacher_revision:existing.teacher_revision,replayed:true};
@@ -1014,11 +1033,22 @@ export async function saveTeacherLessonReplies(
   }
   const compressed=await gzipJson(validated);
   const nextRevision=existing.teacher_revision+1;
-  const result=await db.prepare(`
+  const save=db.prepare(`
     UPDATE lesson_student_comment_blobs
     SET teacher_replies_data=?,teacher_revision=?,last_teacher_request_id=?,updated_at=?,reply_attachment_ids=?
-    WHERE lesson_id=? AND student_id=? AND teacher_revision=?
-  `).bind(compressed,nextRevision,client_request_id,now,attachmentIds,lessonId,studentId,existing.teacher_revision).run();
+    WHERE lesson_id=? AND student_id=? AND class_id=? AND teacher_revision=?
+  `).bind(compressed,nextRevision,client_request_id,now,attachmentIds,lessonId,studentId,class_id,existing.teacher_revision);
+  // A nonempty assignment reply save and its permanent lock commit together.
+  // The request/revision predicate prevents a failed optimistic save from locking.
+  const result=assignment&&validated.length
+    ?(await db.batch([save,db.prepare(`
+      INSERT INTO assignment_response_blobs(assignment_id,student_id,class_id,assignment_version,started_at,locked,updated_at)
+      SELECT lesson_id,student_id,class_id,?,updated_at,1,? FROM lesson_student_comment_blobs
+      WHERE lesson_id=? AND student_id=? AND class_id=? AND teacher_revision=? AND last_teacher_request_id=?
+      ON CONFLICT(assignment_id,student_id) DO UPDATE SET locked=1,updated_at=excluded.updated_at
+      WHERE assignment_response_blobs.class_id=excluded.class_id AND assignment_response_blobs.locked=0
+    `).bind(String(assignment.definition_revision||assignment.version||'v1'),now,lessonId,studentId,class_id,nextRevision,client_request_id)]))[0]
+    :await save.run();
   if(!result?.meta?.changes)throw err('REVISION_CONFLICT','Teacher replies changed concurrently.',409);
 
   return {lesson_id:lessonId,student_id:studentId,teacher_revision:nextRevision,replies:validated,replayed:false};

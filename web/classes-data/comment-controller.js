@@ -95,7 +95,7 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
         state={...cached,teacher_revision:partial.teacher_revision,
           ...(teacherChanged?{teacher_comments:partial.teacher_comments,teacher_id:partial.teacher_id,teacher_name:partial.teacher_name}:{})};
       }
-      state={...state,student_threads:meta.student_revisions.map(t=>{
+      state={...state,locked:Boolean(meta.locked),student_threads:meta.student_revisions.map(t=>{
         const record=old.get(t.student_id);
         return {...record,...(isTeacher?{reviewed_at:t.reviewed_at??null}:{})};
       })};
