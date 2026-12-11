@@ -143,6 +143,7 @@ export function collectStudentAssetIds(studentCourse){
         if(typeof c.asset_id==='string'&&c.asset_id.trim())ids.add(c.asset_id.trim());
         if(c.description!=null)collectDescriptionAssetIds(c.description,ids);
         if(c.body!=null)collectDescriptionAssetIds(c.body,ids);
+        if(c.rich_text!=null)collectDescriptionAssetIds(c.rich_text,ids);
       }
     }
   }

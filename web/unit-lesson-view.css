@@ -463,3 +463,19 @@
 .unit-comment-list>.unit-quick-bar{margin:0}
 .unit-review-done{justify-self:end;font-size:.72rem;padding:3px 8px;min-height:29px}
 .unit-reviewed-divider{font-size:.72rem;font-weight:600;color:var(--muted);border-top:1px solid var(--line);margin:8px 2px 2px;padding-top:6px}
+
+/* Full comment text is edited in the center; discussion tiles never load its assets. */
+.studio-comment-preview {min-width:0;overflow-wrap:anywhere}
+.studio-preview-text {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;white-space:normal}
+.studio-preview-assets {display:flex;gap:10px;flex-wrap:wrap;font-size:.78rem;opacity:.8;margin-top:3px}
+.studio-rich-comment-editor {min-width:0;display:grid;gap:6px}
+.studio-rich-comment-toolbar {display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+.studio-rich-comment-input {min-height:100px;padding:10px;border:1px solid currentColor;border-radius:6px;overflow-wrap:anywhere;white-space:pre-wrap}
+.studio-rich-comment-input:empty:before {content:attr(data-placeholder);opacity:.55;pointer-events:none}
+.studio-rich-comment-input[contenteditable=false] {opacity:.75}
+.studio-comment-attachment {display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:100%;margin:6px 0}
+.studio-comment-attachment button {max-width:100%;overflow-wrap:anywhere;white-space:normal;text-align:left}
+.studio-comment-image {display:block;max-width:100%;width:auto;height:auto;max-height:75vh;object-fit:contain;flex-basis:auto}
+.studio-comment-edit {display:block;margin:0 0 8px auto}
+.studio-rich-comment-input img {user-select:none}
+#unit-comment-body[hidden] {display:none!important}

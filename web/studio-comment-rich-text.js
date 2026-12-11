@@ -1,0 +1,173 @@
+import {normalizeCommentRichText,commentPlainText,commentPreview,commentAttachments,attachmentMime} from '../shared/classes-data/comment-rich-text.js';
+import {attachmentSize} from './rich-text-attachment.js';
+export {commentPreview};
+export function renderCommentPreview(container,item){
+  const text=document.createElement('span');text.className='studio-preview-text';text.textContent=commentPreview(item);container.replaceChildren(text);
+  const counts={image:0,pdf:0,audio:0};
+  for(const node of commentAttachments(item?.rich_text||item?.description)){
+    const mime=attachmentMime(node.name);
+    if(mime.startsWith('image/'))counts.image++;
+    else if(mime.startsWith('audio/'))counts.audio++;
+    else counts.pdf++;
+  }
+  const assets=document.createElement('span');assets.className='studio-preview-assets';
+  for(const [kind,icon,label] of [['image','▧','Picture'],['pdf','▤','PDF'],['audio','♫','Audio']]){
+    if(!counts[kind])continue;
+    const chip=document.createElement('span');chip.textContent=icon+' '+counts[kind];chip.title=counts[kind]+' '+label;chip.setAttribute('aria-label',chip.title);assets.append(chip);
+  }
+  if(assets.childElementCount)container.append(assets);
+}
+function attachmentElement(node,{storage,editing=false,onError=()=>{},onChange=()=>{}}={}){
+  const chip=document.createElement('span');chip.className='studio-comment-attachment';chip.contentEditable='false';chip.dataset.commentAttachment=JSON.stringify(node);
+  const mime=attachmentMime(node.name);
+  const download=document.createElement('button');download.type='button';download.className='quiet small';
+  download.textContent='↓ '+node.name+' · '+attachmentSize(node.size);download.disabled=!storage;
+  async function blob(){
+    if(!storage)throw Error('File storage unavailable.');
+    const account=storage.user?.id, data=await storage.attachmentBlob(node);
+    if(account!==storage.user?.id)throw Error('Account changed.');
+    return data;
+  }
+  download.onclick=async event=>{
+    event.preventDefault();event.stopPropagation();download.disabled=true;
+    try{
+      const url=URL.createObjectURL(await blob()),link=document.createElement('a');link.href=url;link.download=node.name;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+    }catch(error){onError(error.message);}finally{download.disabled=false;}
+  };
+  if(mime.startsWith('image/')&&storage){
+    const img=document.createElement('img');img.className='studio-comment-image';img.alt=node.name;img.loading='lazy';chip.append(img);
+    // Only the full viewer/editor asks for image bytes. Never resolve a file in a side preview.
+    void blob().then(data=>{
+      if(!chip.isConnected)return;
+      const url=URL.createObjectURL(new Blob([data],{type:mime}));
+      img.onload=img.onerror=()=>URL.revokeObjectURL(url);img.src=url;
+    }).catch(error=>{img.hidden=true;download.title=error.message;});
+  }
+  chip.append(download);
+  if(editing){
+    const remove=document.createElement('button');remove.type='button';remove.className='quiet small';remove.textContent='×';remove.setAttribute('aria-label','Remove '+node.name);
+    remove.onclick=event=>{event.preventDefault();event.stopPropagation();if(chip.closest('[contenteditable=true]')){chip.remove();onChange();}};
+    chip.append(remove);
+  }
+  return chip;
+}
+
+const elements={P:'p',DIV:'p',STRONG:'strong',B:'strong',EM:'em',I:'em',U:'u',UL:'ul',OL:'ol',LI:'li',BR:'br',A:'a'};
+function nodesFromDom(parent){
+  return [...parent.childNodes].flatMap(node=>{
+    if(node.nodeType===3)return [{type:'text',text:node.textContent||''}];
+    if(node.nodeType!==1)return [];
+    if(node.dataset.commentAttachment)return [JSON.parse(node.dataset.commentAttachment)];
+    const type=elements[node.tagName];
+    if(type==='br')return [{type}];
+    const children=nodesFromDom(node);
+    if(!type)return children;
+    return [{type,children,...(type==='a'?{href:node.getAttribute('href')}: {})}];
+  });
+}
+function appendNodes(parent,nodes,options){
+  for(const node of nodes){
+    if(node.type==='text'){parent.append(document.createTextNode(node.text));continue;}
+    if(node.type==='attachment'){parent.append(attachmentElement(node,options));continue;}
+    const el=document.createElement(node.type);
+    if(node.type==='a'){el.href=node.href;el.target='_blank';el.rel='noopener noreferrer';}
+    if(node.children)appendNodes(el,node.children,options);
+    parent.append(el);
+  }
+}
+export function renderCommentRichText(container,item,options={}){
+  container.replaceChildren();
+  try{
+    if(Array.isArray(item?.rich_text)){
+      appendNodes(container,normalizeCommentRichText(item.rich_text),options);return;
+    }
+  }catch{}
+  container.textContent=String(item?.body||'');
+}
+export function createCommentEditor({onChange=()=>{},onError=()=>{},storage,canAttach=()=>true}={}){
+  const element=document.createElement('div');element.className='studio-rich-comment-editor';
+  const toolbar=document.createElement('div');toolbar.className='studio-rich-comment-toolbar';
+  const editor=document.createElement('div');editor.className='studio-rich-comment-input';
+  editor.contentEditable='true';editor.setAttribute('role','textbox');editor.setAttribute('aria-multiline','true');editor.setAttribute('aria-label','Formatted comment');
+  let valid=true, pending=0, epoch=0;
+  let disabled=false;
+  function read(){
+    const rich_text=normalizeCommentRichText(nodesFromDom(editor));
+    const body=commentPlainText(rich_text).trim();if(body.length>5000)throw Error('Comment exceeds 5000 characters.');
+    return {body,rich_text};
+  }
+  function changed(){
+    try{const value=read();valid=true;onChange(value);}catch(error){valid=false;onError(error.message);}
+  }
+  for(const [label,title,command] of [['B','Bold','bold'],['I','Italic','italic'],['U','Underline','underline'],['• List','Bulleted list','insertUnorderedList'],['1. List','Numbered list','insertOrderedList'],['Link','Insert link','createLink']]){
+    const button=document.createElement('button');button.type='button';button.className='quiet small';button.textContent=label;button.title=title;button.setAttribute('aria-label',title);
+    button.onmousedown=e=>e.preventDefault();
+    button.onclick=()=>{
+      if(editor.contentEditable!=='true')return;
+      let value=null;
+      if(command==='createLink'){
+        const input=window.prompt('Link URL');if(!input)return;
+        try{const url=new URL(input);if(!['https:','http:','mailto:'].includes(url.protocol))throw Error();value=url.href;}catch{onError('Enter a valid link.');return;}
+      }
+      editor.focus();document.execCommand('styleWithCSS',false,false);document.execCommand(command,false,value);changed();
+    };
+    toolbar.append(button);
+  }
+  const captureRange=()=>{const selection=window.getSelection();const range=selection?.rangeCount?selection.getRangeAt(0):null;return range&&editor.contains(range.commonAncestorContainer)?range.cloneRange():null;};
+  const options={storage,editing:true,onChange:changed,onError};
+  async function insertFiles(files,range=captureRange(),atEpoch=epoch){
+    if(!storage||disabled||!canAttach()){onError('Attachments are not available here.');return;}
+    pending++;
+    try{
+      for(const file of files){
+        if(atEpoch!==epoch||disabled||!canAttach())break;
+        const mime=attachmentMime(file.name);
+        if(!mime){onError('Choose a picture, PDF or audio file (not video).');continue;}
+        if(mime.startsWith('image/')&&file.size>10*1024*1024){onError('Pictures must be smaller than 10 MB.');continue;}
+        if(mime.startsWith('image/')){
+          // Decode before persisting; SVG, HTML, renamed videos and corrupt pictures are rejected.
+          try{const bitmap=await createImageBitmap(file);bitmap.close();}catch{onError('Choose a valid raster picture.');continue;}
+        }else if(file.type.startsWith('video/')){onError('Videos must use the video controls.');continue;}
+        try{
+          const node=await storage.saveAttachment(file);
+          if(atEpoch!==epoch||disabled||!canAttach())break;
+          const chip=attachmentElement(node,options);
+          if(range&&editor.contains(range.commonAncestorContainer)){range.collapse(false);range.insertNode(chip);range.setStartAfter(chip);range.collapse(true);}
+          else editor.append(chip);
+          changed();
+        }catch(error){onError(error.message);}
+      }
+    }finally{pending--;if(atEpoch===epoch)changed();}
+  }
+  if(storage){
+    const fileInput=document.createElement('input');fileInput.type='file';fileInput.multiple=true;fileInput.hidden=true;
+    fileInput.accept='.jpg,.jpeg,.png,.webp,.gif,.pdf,.mp3,.wav,.m4a,.ogg,.oga';
+    const attach=document.createElement('button');attach.type='button';attach.className='quiet small';attach.textContent='Attach';attach.title='Insert picture, audio or PDF';
+    let range=null,atEpoch=0;
+    attach.onmousedown=e=>e.preventDefault();attach.onclick=()=>{if(!disabled&&canAttach()){range=captureRange();atEpoch=epoch;fileInput.click();}};
+    fileInput.onchange=()=>{const files=[...fileInput.files];fileInput.value='';void insertFiles(files,range,atEpoch);};
+    toolbar.append(attach,fileInput);
+  }
+  editor.addEventListener('input',changed);
+  editor.addEventListener('paste',event=>{event.preventDefault();if(disabled)return;const files=[...event.clipboardData?.files||[]];if(files.length){void insertFiles(files);return;}document.execCommand('insertText',false,event.clipboardData?.getData('text/plain')||'');changed();});
+  editor.addEventListener('dragover',event=>{if([...event.dataTransfer?.types||[]].includes('Files'))event.preventDefault();});
+  editor.addEventListener('drop',event=>{event.preventDefault();if(!disabled)void insertFiles([...event.dataTransfer?.files||[]]);});
+  element.append(toolbar,editor);
+  return {element,editor,read,isValid:()=>valid&&!pending,hasPending:()=>pending>0,set(item){epoch++;renderCommentRichText(editor,item,options);valid=true;},setDisabled(value){disabled=value;editor.contentEditable=String(!disabled);for(const b of toolbar.children)b.disabled=disabled;}};
+}
+
+// Do not commit a document pointing at a newly staged file before R2 confirms it.
+export async function ensureCommentAttachmentsReady(storage,nodes){
+  const attachments=commentAttachments(nodes);if(!attachments.length)return;
+  const session=storage.mediaSession,owner=storage.user?.id;
+  if(!session||!owner)throw Error('Sign in to synchronize attachments.');
+  await session.ready;
+  for(const node of attachments){
+    if(owner!==storage.user?.id||session!==storage.mediaSession)throw Error('Account changed.');
+    const record=await session.store?.getMedia(node.id,owner);
+    if(record?.kind==='attachment-upload'&&record.status!=='synced'){
+      storage.attachmentUploads?.wake();
+      throw Error('Attachments are still uploading. The local draft is preserved; retry Save when the upload completes.');
+    }
+  }
+}

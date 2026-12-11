@@ -26,6 +26,9 @@ export function collectStudentPrefetchAssets({
       add(comment.asset_id,tier);
       addAttachments(comment.description,tier);
       if(Array.isArray(comment.body))addAttachments(comment.body,tier);
+      for(const node of collectAttachmentNodes(comment.rich_text)){
+        if(/\.(?:jpg|jpeg|png|webp|gif)$/i.test(node.name)){registerAttachment(node);known.add(node.id);add(node.id,tier);}
+      }
     }
   }
   for (const submission of submissions) {
