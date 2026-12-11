@@ -597,7 +597,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     $('[data-remove-feedback]').hidden = !attached;
     syncComposerLabels();
     for (const selector of ['[data-record-feedback]', '[data-upload-feedback]', '[data-preview-feedback]', '[data-remove-feedback]']) {
-      $(selector).disabled = posting || !!(selected && readPending(selected)) || participationBlocked();
+      $(selector).disabled = posting || !!(selected && readPending(selected)) || participationBlocked() || Boolean(draft()?.instruction&&instructionsLocked());
     }
     for (const node of root.querySelectorAll('[data-timestamp]')) {
       node.classList.toggle('active', Math.abs(Number(node.dataset.timestamp) - player.currentTime) < 2);
@@ -1552,7 +1552,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         comments = mergeBlobComments(result);
         if (focusedComment) {
           focusedComment = findCurrentComment(focusedComment);
-          if(focusedComment&&lockedInstruction(focusedComment)&&!focusedTextSection.hidden)showFocusedCommentText(focusedTextBody,focusedComment);
+          if(focusedComment&&lockedInstruction(focusedComment)&&!$('[data-focused-text]').hidden)showFocusedCommentText($('[data-focused-text-body]'),focusedComment);
         }
         renderComments();
         updateTimeline();
