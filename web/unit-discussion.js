@@ -375,8 +375,10 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     $('[data-open-composer]').setAttribute('aria-expanded', 'false');
   }
 
+  const evaluationReadNote=document.createElement('p');evaluationReadNote.hidden=true;overlay?.append(evaluationReadNote);
   function closeReplyOverlay() {
     if (!overlay) return;
+    evaluationReadNote.hidden=true;overlayVideo.hidden=false;
     clearMediaPlayer(overlayVideo);
     overlayVideo.pause();
     overlayVideo.removeAttribute('src');
@@ -386,6 +388,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   function openReplyOverlay({assetId, title}) {
     if (!overlay || !assetId) return;
+    evaluationReadNote.hidden=true;overlayVideo.hidden=false;
     overlayTitle.textContent = title || 'Video reply';
     overlay.hidden = false;
     clearMediaPlayer(overlayVideo);
@@ -1030,7 +1033,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         }
       }
     }
-    if(isTeacher&&canEvaluateVideo())for(const entry of evaluationEntries(focusedComment))
+    for(const entry of evaluationEntries(focusedComment))
       items.push({timestamp:entry.start,author_name:'Teacher feedback',body:entry.note||'Video feedback',evaluationId:entry.id});
     for (const item of items) {
       const marker = document.createElement('button');
@@ -1041,7 +1044,18 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       marker.setAttribute('aria-label', marker.title);
       marker.dataset.timestamp = item.timestamp;
       marker.style.left = `${Math.min(100, (item.timestamp / duration) * 100)}%`;
-      marker.onclick = () => {seek(item.timestamp);if(item.evaluationId&&canEvaluateVideo())openTeacherEvaluation(false,item.evaluationId);};
+      marker.onclick = () => {
+        seek(item.timestamp);
+        if(!item.evaluationId)return;
+        if(canEvaluateVideo()){openTeacherEvaluation(false,item.evaluationId);return;}
+        const entry=evaluationEntries(focusedComment).find(e=>e.id===item.evaluationId);
+        if(!entry)return;
+        player.pause();closeReplyOverlay();
+        const clip=entry.clips?.[0];
+        if(clip)openReplyOverlay({assetId:clip.asset_id,title:'Teacher feedback'});
+        else{overlay.hidden=false;overlayTitle.textContent='Teacher feedback';overlayVideo.hidden=true;}
+        evaluationReadNote.textContent=entry.note||'';evaluationReadNote.hidden=!entry.note;
+      };
       markers.append(marker);
     }
   }
@@ -1810,6 +1824,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   $('[data-feedback]').onclick = event => {
     if(event.currentTarget.disabled)return;
     if(canEvaluateVideo()){openTeacherEvaluation(true);return;}
+    if(isTeacher&&hasStageVideo()&&focusedComment){say('Timed teacher feedback is unavailable for this video.',true);return;}
     openComposer({focus: true, instruction: isTeacher && isInstructionVideo() && usesStudyComments(selected, blobState)});
   };
   player.ondblclick = () => $('[data-fullscreen]').click();
