@@ -4,7 +4,7 @@ import {readBounded} from '../shared/classes-data/workspace-binary-limits.js';
 import {canonicalClassAssetIds,isCanonicalClassAssetIds,classAssetSetDigest} from '../shared/classes-data/asset-set.js';
 import {protectedAssignmentSnapshot} from '../shared/classes-data/model.js';
 import {canonicalJson} from '../shared/classes-data/contracts.js';
-import {validateScheduleHierarchy} from '../shared/classes-data/scheduling.js';
+import {validateScheduleHierarchy,effectiveSchedule} from '../shared/classes-data/scheduling.js';
 import {isInactiveClass} from '../shared/classes-data/class-projection.js';
 
 const MAX_CLASS_BLOB_BYTES=1_800_000;
@@ -21,6 +21,20 @@ async function gunzipClassJson(blob){
   const bytes=blob instanceof Uint8Array?blob:new Uint8Array(blob);
   const raw=await readBounded(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),MAX_CLASS_JSON_BYTES);
   return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
+}
+
+// Compare retained lessons only: Classes may still reschedule or remove items.
+function assertEndedLessonContentUnchanged(previous,next,now){
+  const oldLessons=new Map();
+  for(const unit of previous.units||[])for(const item of unit.items||[]){
+    if(item.type==='lesson'&&effectiveSchedule(previous,unit,item).end!=null&&now>=effectiveSchedule(previous,unit,item).end)oldLessons.set(item.id,item);
+  }
+  for(const unit of next.units||[])for(const item of unit.items||[]){
+    const old=oldLessons.get(item.id),end=effectiveSchedule(next,unit,item).end;
+    if(old&&item.type==='lesson'&&end!=null&&now>=end&&canonicalJson([old.comments||[],old.description??null,old.asset_id??null])!==canonicalJson([item.comments||[],item.description??null,item.asset_id??null])){
+      throw Object.assign(new Error('This lesson has ended and its content is read-only.'),{code:'READ_ONLY',status:409});
+    }
+  }
 }
 
 function indexAssignments(course){
@@ -281,15 +295,13 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
 
   // One consistent read of the class head and pre-aggregated activity.
   // SQLite compares compressed bytes (including NULL transitions) without
-  // returning the old student BLOB. Do not return the old teacher document
-  // for a retry/conflict or an unpublished class with no assignment activity.
+  // returning the old student BLOB. The old teacher document is needed only
+  // for a matching revision, to protect assignment and ended lesson content.
   const existing=await db.prepare(`
     SELECT b.teacher_revision,b.student_revision,b.active,b.last_save_id,
       b.student_data IS NOT NULL AS was_published,
       CASE WHEN b.teacher_revision=? THEN b.student_data IS NOT ? ELSE 0 END AS student_changed,
-      CASE WHEN b.teacher_revision=? AND
-        (b.student_data IS NOT NULL OR COALESCE(a.activity_json,'{}')<>'{}')
-        THEN b.teacher_data END AS teacher_data,
+      CASE WHEN b.teacher_revision=? THEN b.teacher_data END AS teacher_data,
       a.activity_json
     FROM class_blobs b
     LEFT JOIN class_assignment_activity a ON a.class_id=b.class_id
@@ -306,14 +318,15 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   // published (students could start concurrently) or already has started assignments.
   const startedIds=startedAssignmentIds(existing.activity_json);
   let changedOrDeletedIds=[], instructionDeletions={};
+  if(!existing.teacher_data)throw changed();
+  let existingCourse;
+  try{
+    existingCourse=await gunzipClassJson(existing.teacher_data);
+  }catch{
+    throw Object.assign(new Error('Invalid gzip teacher class document'),{code:'INVALID_DOCUMENT',status:400});
+  }
+  assertEndedLessonContentUnchanged(existingCourse,incomingCourse,now);
   if(existing.was_published||startedIds.size>0){
-    if(!existing.teacher_data)throw changed();
-    let existingCourse;
-    try{
-      existingCourse=await gunzipClassJson(existing.teacher_data);
-    }catch{
-      throw Object.assign(new Error('Invalid gzip teacher class document'),{code:'INVALID_DOCUMENT',status:400});
-    }
     ({changedIds:changedOrDeletedIds,instructionDeletions}=findChangedOrDeletedAssignments(existingCourse,incomingCourse));
     const alreadyLocked=changedOrDeletedIds.filter(id=>startedIds.has(id));
     if(alreadyLocked.length){
