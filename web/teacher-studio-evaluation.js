@@ -3,9 +3,28 @@ import {clearMediaPlayer,requestMediaPlayerPlay} from './media-session.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
 import {recordStudentSubmission} from './student-recorder.js';
 
+// Shared by editable and read-only Teacher Studio evaluation timelines.
+export function renderEvaluationMarkers(list,entries,{selectedId=null,unsavedIds=new Set(),onSelect}={}){
+  const focused=list.ownerDocument.activeElement?.dataset?.feedbackId;
+  list.replaceChildren();
+  for(const entry of [...entries].sort((a,b)=>a.start-b.start)){
+    const marker=list.ownerDocument.createElement('button');marker.type='button';
+    marker.dataset.feedbackId=String(entry.id);
+    const label=clock(entry.start)+(entry.end>entry.start?'–'+clock(entry.end):'');
+    const state=unsavedIds.has(entry.id)?'Unsaved':entry.status==='draft'?'Draft':'';
+    marker.textContent=label+(state?' · '+state:'');
+    marker.title=label+(state?' · '+state:'')+(entry.note?' · '+entry.note:'');
+    marker.setAttribute('aria-pressed',String(selectedId===entry.id));
+    marker.onclick=()=>onSelect?.(entry);
+    list.append(marker);
+  }
+  list.hidden=!entries.length;
+  if(focused)[...list.children].find(button=>button.dataset.feedbackId===focused)?.focus({preventScroll:true});
+}
+
 // Reuse the original Evaluation panel markup without mounting its retired
 // single-submission app.js event handlers or duplicate document IDs.
-export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary,saveLibrary}){
+export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary,saveLibrary,getShortcuts=()=>DEFAULT_KEYS}){
   const source=root.ownerDocument.getElementById('feedback-panel');
   if(!source)return null;
   const panel=source.cloneNode(true);
@@ -14,10 +33,11 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   for(const label of panel.querySelectorAll('label[for]'))label.htmlFor='studio-evaluation-'+label.htmlFor;
   panel.id='studio-evaluation-panel';panel.className='unit-reply-overlay feedback-panel';
   panel.setAttribute('aria-label','Evaluation');
-  panel.style.overflowY='auto';panel.hidden=true;
+  panel.hidden=true;
   root.querySelector('.unit-comments').append(panel);
   const $=id=>fields.get(id), preview=$('feedback-clip-video');
-  $('feedback-resize-handle').hidden=true;$('close-feedback').hidden=false;
+  $('feedback-resize-handle').remove();$('close-feedback').hidden=false;
+  $('feedback-start').closest('.feedback-timestamp').classList.add('studio-evaluation-time');
   for(const id of ['feedback-text-editor','feedback-clip-edit-controls','feedback-clip-preview'])$(id).hidden=false;
   $('private-note').closest('details').hidden=false;
   for(const id of ['feedback-start','feedback-note','private-note'])$(id).readOnly=false;
@@ -25,12 +45,11 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   $('attached-clips').replaceChildren();$('feedback-note-display').hidden=true;$('published-feedback-text').hidden=true;
   const status=root.ownerDocument.createElement('p');status.setAttribute('role','status');panel.append(status);
   const report=(message,error=false)=>{status.textContent=message;status.classList.toggle('error',error);notify(message,error);};
-  const list=root.ownerDocument.createElement('div');list.className='timeline-markers';
-  const add=root.ownerDocument.createElement('button');add.type='button';add.textContent='+ Add feedback';
+  const list=root.querySelector('[data-evaluation-markers]');
   const publish=root.ownerDocument.createElement('button');publish.type='button';publish.className='primary small';publish.textContent='Publish';
   $('done-feedback').after(publish);
   const file=root.ownerDocument.createElement('input');file.type='file';file.accept='video/*,.mov,.mkv,.avi';file.hidden=true;
-  panel.prepend(add,list,file);
+  panel.prepend(file);
   let context=null,item=null,busy=false,original='',destroyed=false;
   const pending=new Map();
   let lastTime=player.currentTime||0, pausedAt=null;
@@ -50,15 +69,33 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   function select(entry,automatic=false){
     item=structuredClone(entry);original=snapshot();render(automatic);
   }
-  function render(automatic=false){
-    list.replaceChildren();
-    for(const entry of entries()){
-      const button=root.ownerDocument.createElement('button');button.type='button';
-      button.textContent=clock(entry.start)+(entry.status==='draft'?' · Draft':'')+(pending.has(entry.id)?' · Unsaved':'');
-      button.setAttribute('aria-pressed',String(item?.id===entry.id));
-      button.onclick=()=>{if(busy||!context?.canEdit())return;stage();handoff.cancel();player.pause();const next=pending.get(entry.id)||entry;player.currentTime=next.start;select(next);};
-      list.append(button);
+  function syncPausedMarker(){
+    const active=player.paused&&pausedAt&&context?.entries.some(e=>e.id===pausedAt&&Math.abs(e.start-player.currentTime)<.15);
+    for(const marker of list.children){
+      const paused=Boolean(active&&marker.dataset.feedbackId===String(pausedAt));
+      marker.classList.toggle('is-playback-feedback',paused);
+      if(paused)marker.setAttribute('aria-current','true');else marker.removeAttribute('aria-current');
     }
+  }
+  function selectMarker(entry){
+    if(busy||!context?.canEdit())return;
+    stage();pausedAt=null;handoff.cancel();player.pause();
+    const next=pending.get(entry.id)||entry;
+    player.currentTime=next.start;panel.hidden=false;select(next);
+  }
+  function renderTimeline(){
+    if(!context?.canEdit())return;
+    const all=entries(),unsaved=new Set(pending.keys());
+    if(item&&changed()){
+      const index=all.findIndex(e=>e.id===item.id);
+      if(index>=0){all[index]=item;unsaved.add(item.id);}
+      else if(hasContent(item)){all.push(item);unsaved.add(item.id);}
+    }
+    renderEvaluationMarkers(list,all,{selectedId:item?.id,unsavedIds:unsaved,onSelect:selectMarker});
+    syncPausedMarker();
+  }
+  function render(automatic=false){
+    renderTimeline();
     $('no-feedback').hidden=Boolean(item);$('feedback-editor').hidden=!item;
     if(!item){clearMediaPlayer(preview);preview.pause();preview.removeAttribute('src');preview.load();preview.dataset.evaluationAsset='';return;}
     $('feedback-start').value=Number(item.start).toFixed(2);$('feedback-note').value=item.note||'';$('private-note').value=item.private_note||'';
@@ -75,6 +112,11 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
       remove.onclick=()=>{handoff.cancel();item.clips=[];render();};
       actions.append(remove);card.append(title,actions);attached.append(card);
     }
+    const subtitle=item.clip_subtitle||clip?.subtitle;
+    if(subtitle&&subtitle!==item.note){
+      const note=root.ownerDocument.createElement('p');note.className='muted';
+      note.textContent='Clip subtitle: '+subtitle;attached.append(note);
+    }
     const asset=clip?.asset_id;
     if(preview.dataset.evaluationAsset!==(asset||'')){
       clearMediaPlayer(preview);preview.pause();preview.removeAttribute('src');preview.load();
@@ -86,7 +128,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   function hasPendingWork(){return busy||changed()||pending.size>0;}
   function create(){
     if(busy||!context?.canEdit())return;
-    stage();handoff.cancel();player.pause();
+    stage();pausedAt=null;handoff.cancel();player.pause();panel.hidden=false;
     const at=Math.max(0,Math.min(Number.isFinite(player.duration)?player.duration:Infinity,player.currentTime||0));
     select({...makeFeedback(at),status:'draft'});
     requestAnimationFrame(()=>$('feedback-note').focus());
@@ -94,10 +136,11 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   function hide(){
     handoff.cancel();panel.hidden=true;item=null;original='';
     clearMediaPlayer(preview);preview.pause();preview.removeAttribute('src');preview.load();preview.dataset.evaluationAsset='';
+    renderTimeline();
   }
   function close(force=false){
     if(!force&&(busy||((changed()||pending.size)&&!confirm('Discard unsaved feedback?'))))return false;
-    hide();context=null;pending.clear();pausedAt=null;lastTime=0;return true;
+    hide();context=null;pending.clear();pausedAt=null;lastTime=0;list.replaceChildren();list.hidden=true;return true;
   }
   async function resume(){
     hide();lastTime=player.currentTime;
@@ -105,8 +148,8 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   }
   async function run(action){
     if(busy||!context?.canEdit()||!item)return;
-    busy=true;panel.inert=true;
-    try{await action();}catch(e){report(e.message,true);}finally{busy=false;panel.inert=false;}
+    busy=true;panel.inert=true;list.inert=true;
+    try{await action();}catch(e){report(e.message,true);}finally{busy=false;panel.inert=false;list.inert=false;}
   }
   async function persist(status,remove=false){
     if(!remove&&!hasContent(item))throw Error('Add text or a video before publishing feedback.');
@@ -141,10 +184,10 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     // Explicit Done saves only this entry; other local edits remain available.
     if(!destroyed&&context?.canEdit())await resume();
   }
-  add.onclick=create;$('close-feedback').onclick=()=>{if(!busy){stage();hide();}};
-  $('feedback-start').onchange=()=>{const value=Number($('feedback-start').value);if(Number.isFinite(value)&&value>=0&&(!Number.isFinite(player.duration)||value<=player.duration)){item.start=item.end=value;}else{report('Choose a timestamp within the video.',true);$('feedback-start').value=Number(item.start).toFixed(2);}};
-  $('feedback-note').oninput=()=>{item.note=$('feedback-note').value;};
-  $('private-note').oninput=()=>{item.private_note=$('private-note').value;};
+  $('close-feedback').onclick=()=>{if(!busy){stage();pausedAt=null;hide();}};
+  $('feedback-start').onchange=()=>{const value=Number($('feedback-start').value);if(Number.isFinite(value)&&value>=0&&(!Number.isFinite(player.duration)||value<=player.duration)){item.start=item.end=value;renderTimeline();}else{report('Choose a timestamp within the video.',true);$('feedback-start').value=Number(item.start).toFixed(2);}};
+  $('feedback-note').oninput=()=>{item.note=$('feedback-note').value;renderTimeline();};
+  $('private-note').oninput=()=>{item.private_note=$('private-note').value;renderTimeline();};
   $('done-feedback').onclick=()=>void run(done);
   publish.onclick=()=>void run(()=>persist('published'));
   $('remove-feedback').onclick=()=>{if(confirm('Remove this feedback item? Library clips stay available.'))void run(async()=>{if(context.entries.some(e=>e.id===item.id))await persist(item.status,true);else{pending.delete(item.id);item=null;original='';render();}});};
@@ -176,22 +219,24 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   }
   function onSeeking(){
     if(pausedAt&&Math.abs((context?.entries.find(e=>e.id===pausedAt)?.start??-1)-player.currentTime)<.15)return;
-    pausedAt=null;lastTime=player.currentTime;handoff.cancel();
+    pausedAt=null;lastTime=player.currentTime;handoff.cancel();syncPausedMarker();
   }
   player.addEventListener('timeupdate',onTimeUpdate);
   player.addEventListener('seeking',onSeeking);
+  player.addEventListener('play',syncPausedMarker);
+  player.addEventListener('pause',syncPausedMarker);
   function shortcut(event){
     if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||event.repeat||busy||!context?.canEdit()||
       event.target.closest('input,textarea,select,[contenteditable],dialog')||root.ownerDocument.querySelector('dialog[open]'))return;
-    const key=event.key.toLowerCase();
-    if(key===DEFAULT_KEYS.feedback){event.preventDefault();panel.hidden=false;create();}
-    else if(!panel.hidden&&item&&key===DEFAULT_KEYS.record){event.preventDefault();$('editor-record').click();}
-    else if(!panel.hidden&&item&&key===DEFAULT_KEYS.library){event.preventDefault();$('editor-library').click();}
-    else if(key===DEFAULT_KEYS.previous||key===DEFAULT_KEYS.next){
+    const key=event.key.toLowerCase(),keys={...DEFAULT_KEYS,...getShortcuts()};
+    if(key===keys.feedback){event.preventDefault();panel.hidden=false;create();}
+    else if(!panel.hidden&&item&&key===keys.record){event.preventDefault();$('editor-record').click();}
+    else if(!panel.hidden&&item&&key===keys.library){event.preventDefault();$('editor-library').click();}
+    else if(key===keys.previous||key===keys.next){
       stage();const all=entries();if(!all.length)return;event.preventDefault();
-      const index=all.findIndex(e=>e.id===item?.id),direction=key===DEFAULT_KEYS.previous?-1:1;
+      const index=all.findIndex(e=>e.id===item?.id),direction=key===keys.previous?-1:1;
       const entry=all[index<0?(direction<0?all.length-1:0):(index+direction+all.length)%all.length];
-      handoff.cancel();player.pause();player.currentTime=entry.start;panel.hidden=false;select(entry);
+      selectMarker(entry);
     }
   }
   root.ownerDocument.addEventListener('keydown',shortcut,true);
@@ -199,14 +244,14 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     open(next,{createNew=false,entryId=null,show=true}={}){
       if(destroyed||busy)return false;
       if(context?.key!==next.key){if(!close())return false;context=next;lastTime=player.currentTime||0;}
-      if(!show)return true;
+      if(!show){renderTimeline();return true;}
       stage();panel.hidden=false;status.textContent='';
       if(createNew){create();}
       else if(entries().length){const all=entries();select(all.find(e=>e.id===entryId)||all[0]);}
       else{item=null;original='';render();}
       return true;
     },
-    close,hasPendingWork,
-    destroy(){destroyed=true;close(true);player.removeEventListener('timeupdate',onTimeUpdate);player.removeEventListener('seeking',onSeeking);root.ownerDocument.removeEventListener('keydown',shortcut,true);panel.remove();}
+    close,hasPendingWork,renderTimeline,
+    destroy(){destroyed=true;close(true);player.removeEventListener('timeupdate',onTimeUpdate);player.removeEventListener('seeking',onSeeking);player.removeEventListener('play',syncPausedMarker);player.removeEventListener('pause',syncPausedMarker);root.ownerDocument.removeEventListener('keydown',shortcut,true);panel.remove();}
   };
 }
