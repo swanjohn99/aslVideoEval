@@ -1,3 +1,4 @@
+import {normalizeCommentRichText,commentPlainText} from '../shared/classes-data/comment-rich-text.js';
 // Strictly single-writer per-participant compressed blob persistence in D1:
 // - assignment_response_blobs (submitted_data | teacher_feedback_data | published_feedback_data)
 // - lesson_teacher_comment_blobs (teacher_comments_data + comments_private)
@@ -598,7 +599,12 @@ function validateCommentArray(items,{requireTarget=false}={}){
     if(!item||typeof item!=='object'||!validId(item.id)){
       throw err('INVALID_REQUEST','Each comment requires a valid id.',400);
     }
-    const body=typeof item.body==='string'?item.body.trim():'';
+    let rich_text;
+    if(item.rich_text!==undefined){
+      try{rich_text=normalizeCommentRichText(item.rich_text);}
+      catch(e){throw err('INVALID_REQUEST',e.message,400);}
+    }
+    const body=rich_text?commentPlainText(rich_text).trim():typeof item.body==='string'?item.body.trim():'';
     const asset_id=item.asset_id?String(item.asset_id):null;
     if(asset_id&&!validId(asset_id))throw err('INVALID_REQUEST','Invalid comment asset_id.',400);
     const comment_kind=item.comment_kind==='question'||item.comment_kind==='video'||item.comment_kind==='text'
@@ -622,6 +628,7 @@ function validateCommentArray(items,{requireTarget=false}={}){
         target_comment_id:item.target_comment_id,
         timestamp,
         body,
+        ...(rich_text?{rich_text}:{}),
         asset_id,
         status,
         created_at
@@ -635,6 +642,7 @@ function validateCommentArray(items,{requireTarget=false}={}){
       comment_kind,
       ...(question?{question}:{}),
       body,
+      ...(rich_text?{rich_text}:{}),
       asset_id,
       status,
       created_at
