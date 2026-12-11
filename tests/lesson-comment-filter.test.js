@@ -127,9 +127,9 @@ test('future participation tooltip uses effective start rather than leaf start',
   }
   assert.equal(studioParticipationStart({starts_at:null},{now}),null);
   const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
-  assert.match(src,/openBtn\.disabled=stageBtn\.disabled=blocked/);
+  assert.match(src,/openBtn\.disabled=Boolean\(quickMessage\);stageBtn\.disabled=Boolean\(stageMessage\)/);
   assert.match(src,/quickBar\.tabIndex=0/);
-  assert.match(src,/if \(!commentVideoId\(selected\) \|\| participationBlocked\(\)\) return/);
+  assert.match(src,/if \(!commentVideoId\(selected\) \|\| participationBlocked\(\) \|\| noComments/);
   assert.match(src,/clearTimeout\(participationTimer\)/);
 });
 
@@ -152,7 +152,7 @@ test('student assignment response button uses the effective start and actual cut
   assert.equal(studioParticipationEnd(assignment,{now:end,isTeacher:true}),null);
   assert.equal(studioResponseButtonLabel({...assignment,is_assignment:false},{now:end}),'+ Add comment');
   const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
-  assert.match(src,/openBtn\.textContent=studioResponseButtonLabel\(selected,options\)/);
+  assert.match(src,/openBtn\.textContent=.*studioResponseButtonLabel\(selected,options\)/);
   assert.match(src,/studioParticipationNextChange\(selected,\{isTeacher\}\)/);
   assert.match(src,/item\.starts_at,item\.ends_at,item\.closes_at/);
 });
@@ -192,4 +192,19 @@ test('selected Lesson and Assignment tabs use a high-contrast filled state',()=>
   assert.ok(hover);
   assert.match(hover,/background:var\(--ui-primary-hover\)/);
   assert.match(hover,/color:var\(--mint-ink\)/);
+});
+
+
+test('lesson end locks both roles without locking teacher assignment feedback',()=>{
+  const end=Date.UTC(2027,0,3),lesson={is_assignment:false,ends_at:end};
+  for(const isTeacher of [true,false]){
+    assert.equal(studioParticipationEnd(lesson,{isTeacher,now:end-1}),null);
+    assert.equal(studioParticipationNextChange(lesson,{isTeacher,now:end-1}),end);
+    assert.equal(studioParticipationEnd(lesson,{isTeacher,now:end}),end);
+    assert.match(studioParticipationMessage(lesson,{isTeacher,now:end}),/read-only/);
+    assert.equal(studioParticipationEnd({...lesson,ends_at:null},{isTeacher,now:end}),null);
+    assert.equal(studioParticipationEnd({...lesson,ends_at:end+1},{isTeacher,now:end}),null);
+  }
+  assert.equal(studioParticipationEnd({...lesson,is_library_entry:true},{isTeacher:true,now:end}),null);
+  assert.equal(studioParticipationEnd({...lesson,is_assignment:true,closes_at:end},{isTeacher:true,now:end}),null);
 });

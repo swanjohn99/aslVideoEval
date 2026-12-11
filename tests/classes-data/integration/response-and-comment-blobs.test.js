@@ -917,3 +917,24 @@ test('student comment saves fail closed on corrupt class data',async t=>{
   assert.equal((await call('/lessons/l1/student-comments',{method:'POST',body})).status,403);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM lesson_student_comment_blobs').get().n,0);
 });
+
+
+test('lesson end blocks both roles but does not block teacher assignment comments',async t=>{
+  const end=Date.now()-1000;
+  const classBytes=await gzipJsonBytes({
+    id:'c1',publication_state:'published',starts_at:1000,ends_at:null,timezone:'UTC',
+    units:[{id:'u1',publication_state:'published',starts_at:1000,ends_at:end,items:[
+      {id:'l1',type:'lesson',publication_state:'published',starts_at:1000,ends_at:null},
+      {id:'assign-1',type:'assignment',publication_state:'published',starts_at:1000,ends_at:null}
+    ]}]
+  });
+  const {call}=setupEnv(t,{classBytes});
+  const post=(path,user,body)=>call(path,{method:'POST',user,body:{class_id:'c1',client_request_id:path,...body}});
+  const comments=[{id:'comment-1',body:'Comment',asset_id:null,created_at:2000}];
+  assert.equal((await post('/lessons/l1/teacher-comments',teacher,{expected_revision:0,comments})).status,403);
+  assert.equal((await post('/lessons/l1/student-comments',studentA,{expected_student_revision:0,comments})).status,403);
+  assert.equal((await post('/lessons/l1/student-comments/student-a/replies',teacher,{expected_teacher_revision:0,replies:[]})).status,403);
+  assert.equal((await post('/lessons/assign-1/teacher-comments',teacher,{expected_revision:0,comments})).status,200);
+  assert.equal((await call('/lessons/l1/comments?class_id=c1',{user:teacher})).status,200);
+  assert.equal((await call('/lessons/l1/comments?class_id=c1',{user:studentA})).status,200);
+});

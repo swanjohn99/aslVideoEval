@@ -8,6 +8,7 @@ import {createClassBlobController} from './class-blob-controller.js';
 import {readTeacherRevisionScope} from './teacher-revision-sync.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 import {definitionRevision} from '../../shared/classes-data/model.js';
+import {participationWindow} from '../../shared/classes-data/scheduling.js';
 import {RELEASE_ID} from '../release-id.js';
 
 const API_PREFIX='/api/classes-data';
@@ -463,6 +464,10 @@ export function createTeacherStudioStore({
         for(const unit of updatedCourse.units||[]){
           for(const item of unit.items||[]){
             if(item.id!==itemId)continue;
+            const {cutoff}=participationWindow(updatedCourse,unit,item);
+            if(item.type!=='assignment'&&cutoff!=null&&now>=cutoff){
+              throw workspaceError('READ_ONLY','This lesson has ended and is read-only.');
+            }
             const linkMode=item.source?.mode||item.reuse_mode||null;
             const isLinkedLibrary=linkMode==='link'||(linkMode!=='copy'&&Boolean(item.library_id));
             if(isLinkedLibrary&&(patch.description!==undefined||patch.asset_id!==undefined||patch.comments!==undefined||patch.appendComment!==undefined)){

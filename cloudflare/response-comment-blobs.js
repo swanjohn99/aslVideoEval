@@ -992,6 +992,20 @@ export async function saveStudentLessonComments(
   return {lesson_id:lessonId,student_id:studentId,student_revision:nextRevision,comments:validated,replayed:false};
 }
 
+// Teacher discussion writes use the same effective lesson cutoff as student writes.
+function assertTeacherLessonOpen(course,lessonId,now){
+  for(const unit of course?.units||[]){
+    const item=(unit.items||[]).find(item=>item.id===lessonId);
+    if(!item)continue;
+    if(item.type!=='assignment'){
+      const {cutoff}=participationWindow(course,unit,item);
+      if(cutoff!=null&&now>=cutoff)throw err('PARTICIPATION_CLOSED','This lesson has ended and is read-only.',403);
+    }
+    return;
+  }
+  throw err('NOT_FOUND','Lesson or assignment not found in this class.',404);
+}
+
 export async function saveTeacherLessonComments(
   database,
   teacherId,
@@ -1004,9 +1018,9 @@ export async function saveTeacherLessonComments(
     throw err('INVALID_REQUEST','Invalid teacher comment save request.',400);
   }
   const db=primary(database);
-  if(!await isClassTeacher(db,teacherId,class_id)){
-    throw err('FORBIDDEN','Only the class teacher can post class-wide lesson comments.',403);
-  }
+  const owned=await db.prepare('SELECT teacher_data FROM class_blobs WHERE class_id=? AND teacher_id=? AND marked_for_deletion=0').bind(class_id,teacherId).first();
+  if(!owned)throw err('FORBIDDEN','Only the class teacher can post class-wide lesson comments.',403);
+  assertTeacherLessonOpen(await gunzipJson(owned.teacher_data,null,MAX_CLASS_JSON_BYTES),lessonId,now);
   const validated=validateCommentArray(comments,{requireTarget:false});
   const attachmentIds=await validateCommentAttachments(db,teacherId,validated);
 
@@ -1059,6 +1073,7 @@ export async function saveTeacherLessonReplies(
     throw err('FORBIDDEN','Only the class teacher can attach replies to student comments.',403);
   }
   const course=await gunzipJson(owned.teacher_data,null,MAX_CLASS_JSON_BYTES);
+  assertTeacherLessonOpen(course,lessonId,now);
   const assignment=(course?.units||[]).flatMap(unit=>unit.items||[]).find(item=>item.id===lessonId&&item.type==='assignment');
   const validated=validateCommentArray(replies,{requireTarget:true});
   const attachmentIds=await validateCommentAttachments(db,teacherId,validated);
