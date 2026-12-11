@@ -1048,7 +1048,9 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     $('.unit-timeline').classList.toggle('teacher-evaluation-timeline',evaluationMode);
     range.step=evaluationMode?'0.01':'0.1';
     if(editable)teacherEvaluation.renderTimeline();
-    else if(evaluationMode)renderEvaluationMarkers(evaluationMarkers,feedback,{onSelect:entry=>{
+    else if(evaluationMode)renderEvaluationMarkers(evaluationMarkers,feedback,{
+      selectedId:evaluationMarkers.querySelector('[aria-pressed="true"]')?.dataset.feedbackId,
+      onSelect:entry=>{
       seek(entry.start);showEvaluation(entry);
       for(const marker of evaluationMarkers.children)marker.setAttribute('aria-pressed',String(marker.dataset.feedbackId===String(entry.id)));
     }});
