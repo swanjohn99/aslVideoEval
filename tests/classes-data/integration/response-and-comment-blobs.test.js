@@ -21,6 +21,7 @@ const m0131=await readFile(new URL('../../../migrations-personal/0131_assignment
 const m0133=await readFile(new URL('../../../migrations-personal/0133_class_assignment_activity.sql',import.meta.url),'utf8');
 
 const m0136=await readFile(new URL('../../../migrations-personal/0136_d1_read_efficiency_followup.sql',import.meta.url),'utf8');
+const m0141=await readFile(new URL('../../../migrations-personal/0141_studio_comment_attachments.sql',import.meta.url),'utf8');
 const m0140=await readFile(new URL('../../../migrations-personal/0140_student_visible_feedback_revision.sql',import.meta.url),'utf8');
 
 async function gzipJsonBytes(value){
@@ -68,6 +69,7 @@ function setupEnv(t,{classBytes=defaultPublishedClassBytes,beforeRun=null}={}){
   db.exec('CREATE TABLE assets(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL)');
   db.exec(m0136);
   db.exec(m0140);
+  db.exec(m0141);
   db.exec(`
     CREATE TABLE users (
       id TEXT PRIMARY KEY,
@@ -916,4 +918,30 @@ test('student comment saves fail closed on corrupt class data',async t=>{
   const body={class_id:'c1',expected_student_revision:0,client_request_id:'invalid',comments:[{id:'c',body:'Comment'}]};
   assert.equal((await call('/lessons/l1/student-comments',{method:'POST',body})).status,403);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM lesson_student_comment_blobs').get().n,0);
+});
+
+test('teacher evaluations are independent of ordinary replies and lock only on a saved assignment evaluation',async t=>{
+  const {call,db}=setupEnv(t);
+  const write=(path,body,user=teacher)=>call(path,{method:'POST',body:{class_id:'c1',...body},user});
+  const video={id:'video-1',body:'Video response',asset_id:'student-video',status:'published'};
+  assert.equal((await write('/lessons/a1/student-comments',{expected_student_revision:0,client_request_id:'ev-student',comments:[video]},studentA)).status,200);
+  const base='/lessons/a1/student-comments/student-a';
+  const entry={id:'ev1',start:3,end:3,note:'Watch again',private_note:'private',clips:[],status:'draft'};
+  assert.equal((await write(base+'/evaluations',{expected_teacher_revision:0,client_request_id:'ev-empty',evaluation:{target_comment_id:video.id,feedback:[]}})).status,200);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM assignment_response_blobs WHERE locked=1").get().n,0);
+  assert.equal((await write(base+'/evaluations',{expected_teacher_revision:1,client_request_id:'ev-save',evaluation:{target_comment_id:video.id,feedback:[entry]}})).status,200);
+  let student=await (await call('/lessons/a1/comments?class_id=c1',{user:studentA})).json();
+  assert.equal(student.locked,true);
+  assert.deepEqual(student.student_threads[0].teacher_replies,[]);
+  assert.deepEqual(student.student_threads[0].teacher_evaluations,[]);
+  assert.equal((await write(base+'/evaluations',{expected_teacher_revision:2,client_request_id:'ev-publish',evaluation:{target_comment_id:video.id,feedback:[{...entry,status:'published'}]}})).status,200);
+  assert.equal((await write(base+'/replies',{expected_teacher_revision:3,client_request_id:'ev-reply',replies:[{id:'ordinary',target_comment_id:video.id,body:'Ordinary reply'}]})).status,200);
+  student=await (await call('/lessons/a1/comments?class_id=c1',{user:studentA})).json();
+  const thread=student.student_threads[0];
+  assert.deepEqual(thread.teacher_replies.map(r=>r.id),['ordinary']);
+  assert.equal(thread.teacher_evaluations[0].feedback[0].note,'Watch again');
+  assert.equal('private_note' in thread.teacher_evaluations[0].feedback[0],false);
+  const teacherView=await (await call('/lessons/a1/comments?class_id=c1',{user:teacher})).json();
+  assert.equal(teacherView.student_threads[0].teacher_evaluations[0].feedback[0].private_note,'private');
+  assert.equal((await write('/lessons/a1/student-comments',{expected_student_revision:1,client_request_id:'ev-after-lock',comments:[]},studentA)).status,409);
 });
