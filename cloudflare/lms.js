@@ -1,3 +1,4 @@
+import {canReadCommentVideo} from './response-comment-blobs.js';
 import {sharedContentRoute} from './shared-content.js';
 import {isAttachmentId} from '../web/rich-text-attachment.js';
 import {uploadRichTextAttachment,attachmentPermission,serveRichTextAttachment} from './rich-text-attachments.js';
@@ -146,7 +147,14 @@ async function visibleAsset(env, user, id) {
         WHERE ba.asset_id=v.id AND b.teacher_id=? AND b.marked_for_deletion=0
       )
     )`, id, user.id, user.id, user.id, user.id);
-  return direct || null;
+  if (direct) return direct;
+  // Discussion videos are not class-wide assets. Apply the same asset lifecycle
+  // guards before checking the published comment and its actual audience.
+  const candidate = await first(env, `SELECT a.* FROM assets a
+    WHERE a.id=? AND a.archive_deleted_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM media_workflows mw
+        WHERE mw.asset_id=a.id AND mw.status<>'committed')`, id);
+  return candidate && await canReadCommentVideo(env.DB,user.id,candidate) ? candidate : null;
 }
 
 async function deleteLibraryEntry(env, user, id, body) {

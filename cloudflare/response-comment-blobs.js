@@ -726,6 +726,50 @@ export async function authorizeLessonReader(db,userId,classId,lessonId){
   throw err('FORBIDDEN','You do not have access to this lesson.',403);
 }
 
+// The normal asset index contains class/library media, not discussion videos.
+// On an index miss, inspect only threads authored by the asset owner in classes
+// the viewer can read. Existing compressed comments need no migration or re-save.
+export async function canReadCommentVideo(database,userId,asset){
+  const db=primary(database);
+  const candidates=(await db.prepare(`
+    SELECT s.class_id,s.lesson_id,s.student_id,b.teacher_id,
+           COALESCE(t.comments_private,0) AS comments_private,
+           'student' AS scope,s.student_comments_data AS data
+    FROM lesson_student_comment_blobs s
+    JOIN class_blobs b ON b.class_id=s.class_id AND b.marked_for_deletion=0
+    LEFT JOIN class_blob_memberships m ON m.class_id=b.class_id AND m.user_id=?
+    LEFT JOIN lesson_teacher_comment_blobs t ON t.class_id=s.class_id AND t.lesson_id=s.lesson_id
+    WHERE s.student_id=? AND s.student_comments_data IS NOT NULL
+      AND (b.teacher_id=? OR (m.user_id IS NOT NULL AND b.student_data IS NOT NULL))
+    UNION ALL
+    SELECT t.class_id,t.lesson_id,NULL,b.teacher_id,t.comments_private,
+           'teacher',t.teacher_comments_data
+    FROM lesson_teacher_comment_blobs t
+    JOIN class_blobs b ON b.class_id=t.class_id AND b.teacher_id=t.teacher_id AND b.marked_for_deletion=0
+    JOIN class_blob_memberships m ON m.class_id=b.class_id AND m.user_id=?
+    WHERE b.teacher_id=? AND b.student_data IS NOT NULL AND t.teacher_comments_data IS NOT NULL
+    UNION ALL
+    SELECT s.class_id,s.lesson_id,s.student_id,b.teacher_id,
+           COALESCE(t.comments_private,0),'reply',s.teacher_replies_data
+    FROM lesson_student_comment_blobs s
+    JOIN class_blobs b ON b.class_id=s.class_id AND b.marked_for_deletion=0
+    JOIN class_blob_memberships m ON m.class_id=b.class_id AND m.user_id=?
+    LEFT JOIN lesson_teacher_comment_blobs t ON t.class_id=s.class_id AND t.lesson_id=s.lesson_id
+    WHERE b.teacher_id=? AND b.student_data IS NOT NULL AND s.teacher_replies_data IS NOT NULL
+  `).bind(userId,asset.owner_id,userId,userId,asset.owner_id,userId,asset.owner_id).all()).results||[];
+  for(const row of candidates){
+    const comments=filterVisibleComments(await gunzipJson(row.data,[]),{isAuthor:false});
+    if(!comments.some(comment=>comment.asset_id===asset.id))continue;
+    if(row.teacher_id===userId)return true;
+    try{
+      const access=await authorizeLessonReader(db,userId,row.class_id,row.lesson_id);
+      const privateThread=access.assignment||access.commentsPrivate||Boolean(row.comments_private);
+      if(row.scope==='teacher'||!privateThread||row.student_id===userId)return true;
+    }catch(error){if(error?.status!==403)throw error;}
+  }
+  return false;
+}
+
 async function assignmentReviewLocked(db,assignmentId,studentId){
   return Boolean(await db.prepare('SELECT 1 FROM assignment_response_blobs WHERE assignment_id=? AND student_id=? AND locked=1').bind(assignmentId,studentId).first());
 }

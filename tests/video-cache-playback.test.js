@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
+import {gzipSync} from 'node:zlib';
 import {CloudflareStorage} from '../web/cloudflare-storage.js';
 import {handleLms, HttpError, serveMedia, serveThumbnail} from '../cloudflare/lms.js';
 import {createPlaybackManager} from '../web/playback-manager.js';
@@ -160,6 +161,11 @@ test('video, thumbnail and cache permission share one indexed asset authorizatio
     CREATE TABLE class_blob_memberships(class_id TEXT, user_id TEXT);
     CREATE TABLE class_blobs(class_id TEXT, teacher_id TEXT, student_data BLOB, marked_for_deletion INTEGER);
     CREATE TABLE media_workflows(asset_id TEXT, status TEXT);
+    CREATE TABLE lesson_teacher_comment_blobs(class_id TEXT, lesson_id TEXT, teacher_id TEXT,
+      comments_private INTEGER, teacher_comments_data BLOB);
+    CREATE TABLE lesson_student_comment_blobs(class_id TEXT, lesson_id TEXT, student_id TEXT,
+      student_comments_data BLOB, teacher_replies_data BLOB);
+    CREATE TABLE assignment_response_blobs(assignment_id TEXT, student_id TEXT, locked INTEGER);
     CREATE TABLE offline_media_signing_keys(id INTEGER PRIMARY KEY, private_jwk TEXT, public_jwk TEXT);
     INSERT INTO assets VALUES ('clip','owner',NULL,'video-key','video/mp4','clip.mp4');
     INSERT INTO authored_revisions VALUES ('revision','clip');
@@ -178,6 +184,7 @@ test('video, thumbnail and cache permission share one indexed asset authorizatio
         return {
           bind(...values) {args = values; return this;},
           async first() {return db.prepare(sql).get(...args) || null;},
+          async all() {return {results:db.prepare(sql).all(...args)};},
           async run() {return {meta:{changes:Number(db.prepare(sql).run(...args).changes)}};}
         };
       }
@@ -200,7 +207,7 @@ test('video, thumbnail and cache permission share one indexed asset authorizatio
     const path='/api/media/cached/'+id+'/permission';
     return handleLms(new Request('https://studio.test'+path+'?version=v1'),env,user,path);
   };
-  const check = async (id, allowed, assetId = 'clip') => {
+  const check = async (id, allowed, assetId = 'clip', direct = allowed) => {
     for (const endpoint of [video,thumbnail,permission]) {
       statements.length=0; storageCalls.length=0;
       if (allowed) {
@@ -223,8 +230,8 @@ test('video, thumbnail and cache permission share one indexed asset authorizatio
       const auth=statements.filter(sql=>sql.includes('SELECT v.* FROM assets'));
       assert.equal(auth.length,1);
       assert.match(auth[0],/NOT EXISTS\s*\(\s*SELECT 1 FROM media_workflows/);
-      assert.equal(statements.filter(sql=>sql.includes('FROM media_workflows')).length,1);
-      if (!allowed || endpoint!==permission) assert.equal(statements.length,1);
+      assert.equal(statements.filter(sql=>sql.includes('FROM media_workflows')).length,direct?1:2);
+      if (direct && endpoint!==permission) assert.equal(statements.length,1);
     }
   };
   for (const id of ['owner','librarian','teacher','student']) await check(id,true);
@@ -249,6 +256,60 @@ test('video, thumbnail and cache permission share one indexed asset authorizatio
   await check('teacher',false);
   db.exec("UPDATE class_blobs SET marked_for_deletion=0; DELETE FROM class_blob_memberships");
   await check('student',false);
+  // Existing comment BLOBs, not class-wide asset references, grant playback.
+  const gzip = value => gzipSync(JSON.stringify(value));
+  const published = {publication_state:'published',starts_at:1000,ends_at:null};
+  const classData = gzip({id:'class',...published,units:[{id:'unit',...published,items:[
+    {id:'assignment',type:'assignment',...published},
+    {id:'lesson',type:'lesson',...published}
+  ]}]});
+  db.prepare("UPDATE class_blobs SET student_data=?").run(classData);
+  db.exec("INSERT INTO class_blob_memberships VALUES ('class','student'),('class','peer')");
+  for(const [asset,owner] of [['submission','student'],['draft','student'],['unreferenced','student'],
+    ['other-owned','peer'],['reply','teacher'],['instruction','teacher'],['public-video','student']]){
+    db.prepare("INSERT INTO assets VALUES (?,?,NULL,'video-key','video/mp4','clip.mp4')").run(asset,owner);
+  }
+  const studentComments = gzip([
+    {asset_id:'submission',status:'published'},
+    {asset_id:'draft',status:'draft'},
+    {asset_id:'other-owned',status:'published'}
+  ]);
+  db.prepare("INSERT INTO lesson_student_comment_blobs VALUES ('class','assignment','student',?,?)")
+    .run(studentComments,gzip([{asset_id:'reply',status:'published'}]));
+  db.prepare("INSERT INTO lesson_teacher_comment_blobs VALUES ('class','assignment','teacher',0,?)")
+    .run(gzip([{asset_id:'instruction',status:'published'}]));
+  db.prepare("INSERT INTO lesson_student_comment_blobs VALUES ('class','lesson','student',?,NULL)")
+    .run(gzip([{asset_id:'public-video',status:'published'}]));
+  db.exec("INSERT INTO assignment_response_blobs VALUES ('assignment','student',0)");
+  await check('teacher',true,'submission',false);
+  db.exec("UPDATE assignment_response_blobs SET locked=1");
+  await check('teacher',true,'submission',false);
+  await check('student',true,'submission');
+  await check('peer',false,'submission');
+  await check('stranger',false,'submission');
+  await check('teacher',false,'draft');
+  await check('teacher',false,'unreferenced');
+  await check('teacher',false,'other-owned');
+  await check('student',true,'reply',false);
+  await check('peer',false,'reply');
+  await check('peer',true,'instruction',false);
+  await check('peer',true,'public-video',false);
+  db.exec("INSERT INTO lesson_teacher_comment_blobs VALUES ('class','lesson','teacher',1,NULL)");
+  await check('peer',false,'public-video');
+  db.exec("INSERT INTO media_workflows VALUES ('submission','uploading')");
+  await check('teacher',false,'submission');
+  db.exec("DELETE FROM media_workflows WHERE asset_id='submission'");
+  db.exec("UPDATE assets SET archive_deleted_at=1 WHERE id='submission'");
+  await check('teacher',false,'submission');
+  db.exec("UPDATE assets SET archive_deleted_at=NULL WHERE id='submission'");
+  db.exec("UPDATE class_blobs SET marked_for_deletion=1");
+  await check('teacher',false,'submission');
+  db.exec("UPDATE class_blobs SET marked_for_deletion=0; DELETE FROM class_blob_memberships WHERE user_id='student'");
+  await check('student',false,'reply');
+  await check('teacher',true,'submission',false); // teacher retains submitted work
+  db.prepare("UPDATE lesson_student_comment_blobs SET student_comments_data=? WHERE lesson_id='assignment'")
+    .run(gzip([]));
+  await check('teacher',false,'submission');
   const thumbPath='/api/thumbnails/clip/small';
   const put = id => serveThumbnail(new Request('https://studio.test'+thumbPath,{
     method:'PUT',headers:{'Content-Type':'image/jpeg'},body:new Uint8Array([255,216,255,217])
