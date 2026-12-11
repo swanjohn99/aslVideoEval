@@ -1,0 +1,50 @@
+{
+  "forbidden": [
+    {
+      "name": "no-circular",
+      "severity": "warn",
+      "from": {},
+      "to": {
+        "circular": true
+      }
+    },
+    {
+      "name": "shared-does-not-import-runtime",
+      "severity": "warn",
+      "from": {
+        "path": "^shared/"
+      },
+      "to": {
+        "path": "^(web|cloudflare)/"
+      }
+    },
+    {
+      "name": "browser-does-not-import-worker",
+      "severity": "warn",
+      "from": {
+        "path": "^web/"
+      },
+      "to": {
+        "path": "^cloudflare/"
+      }
+    },
+    {
+      "name": "worker-does-not-import-browser",
+      "severity": "warn",
+      "from": {
+        "path": "^cloudflare/"
+      },
+      "to": {
+        "path": "^web/"
+      }
+    }
+  ],
+  "options": {
+    "exclude": {
+      "path": "(^|/)(node_modules|vendor|dist|build|coverage)(/|$)"
+    },
+    "doNotFollow": {
+      "path": "(^|/)node_modules(/|$)"
+    }
+  }
+}
