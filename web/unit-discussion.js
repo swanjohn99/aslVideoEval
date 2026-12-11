@@ -1,6 +1,5 @@
 import {createCommentController} from './classes-data/comment-controller.js';
 import {mountTeacherEvaluation} from './teacher-studio-evaluation.js';
-import {makeFeedback} from './core.js';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {bindStudioVideoAspect,syncStudioPositionButtons} from './studio-layout.js?v=20261208-studio-layout';
 import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
@@ -619,7 +618,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     });
     const stageBtn = $('[data-feedback]');
     const stageLocked=!isTeacher&&(evaluationLocked()||studioParticipationEnd(selected)!==null);
-    if (stageBtn) stageBtn.textContent = canEvaluateVideo()? 'Add feedback' : (stageLocked?'🔒 ':'')+labels.stageButton;
+    if (stageBtn) stageBtn.textContent = canEvaluateVideo()? (isInstructionTarget(focusedComment)?'Add timed instruction':'Add feedback') : (stageLocked?'🔒 ':'')+labels.stageButton;
     const heading = $('[data-composer-heading]');
     if (heading) heading.textContent = labels.heading;
     const bodyInput = $('#unit-comment-body');
@@ -775,32 +774,40 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     });
   }
 
-  // The original feedback panel writes through the existing teacher-owned reply
-  // endpoint. Student Studio continues to read ordinary timestamped replies.
-  const canEvaluateVideo=()=>Boolean(teacherEvaluation&&isTeacher&&blobState&&isBlobLesson(selected)&&focusedComment?.asset_id&&!focusedComment.is_teacher&&!focusedComment.is_prompt);
-  const timedReplies=target=>(target?.teacher_replies||[]).filter(r=>r.timestamp!=null&&!r.rich_text);
+  // Evaluation is not a comment. Each video has its own original feedback array.
+  const isInstructionTarget=target=>Boolean(target?.is_teacher&&target.is_study_material&&!target.is_prompt);
+  const canEvaluateVideo=()=>Boolean(teacherEvaluation&&isTeacher&&blobState&&isBlobLesson(selected)&&focusedComment?.asset_id&&!focusedComment.is_prompt&&
+    (!focusedComment.is_teacher||(isInstructionTarget(focusedComment)&&!lockedInstruction(focusedComment)&&
+    (isLibraryEntry(selected)||storage.teacherClassStore?.saveItemContent))));
   function evaluationEntries(target){
-    return timedReplies(target).map(r=>({
-      ...(r.evaluation||makeFeedback(r.timestamp,r.timestamp)),id:r.id,start:r.timestamp,
-      end:Math.max(r.timestamp,r.evaluation?.end??r.timestamp),note:r.body==='Video comment'?'':r.body,
-      status:r.status,clips:r.asset_id?[{...(r.evaluation?.clips?.[0]||{id:r.id,title:'Teacher response'}),asset_id:r.asset_id}]:[]
-    })).sort((a,b)=>a.start-b.start);
+    if(isInstructionTarget(target))return target.feedback||[];
+    if(!target||target.is_teacher)return [];
+    const thread=blobState?.student_threads?.find(t=>t.student_id===target.author_id);
+    return thread?.teacher_evaluations?.find(e=>e.target_comment_id===target.id)?.feedback||[];
   }
   function openTeacherEvaluation(createNew=false,entryId=null){
-    if(!canEvaluateVideo()||!teacherEvaluation)return false;
+    if(!canEvaluateVideo())return false;
     const target=focusedComment,itemId=selected.id;
+    let entries=evaluationEntries(target);
     let thread=blobState.student_threads.find(t=>t.student_id===target.author_id);
-    if(!thread)return false;
     return teacherEvaluation.open({
-      entries:evaluationEntries(target),
+      entries,
       async save(entry,remove){
-        if(destroyed||selected?.id!==itemId||focusedComment?.id!==target.id)throw Error('The selected video changed.');
-        const replies=thread.teacher_replies||[],previous=replies.find(r=>r.id===entry.id);
-        const next=replies.filter(r=>r.id!==entry.id);
-        if(!remove)next.push({id:entry.id,target_comment_id:target.id,timestamp:entry.start,
-          body:entry.note||'',asset_id:entry.clips[0]?.asset_id||null,status:entry.status,
-          created_at:previous?.created_at||Date.now(),evaluation:entry});
-        await saveUpdatedTeacherReplies(target.author_id,thread,next);
+        if(destroyed||selected?.id!==itemId||focusedComment?.id!==target.id||!canEvaluateVideo())throw Error('The selected video changed or is locked.');
+        const next=entries.filter(e=>e.id!==entry.id);
+        if(!remove)next.push(entry);
+        if(isInstructionTarget(target)){
+          const current=isLibraryEntry(selected)?blobState.teacher_comments||[]:selected.comments||[];
+          if(!current.some(c=>c.id===target.id))throw Error('Instruction video not found.');
+          await saveUpdatedStudyComments(current.map(c=>c.id===target.id?{...c,feedback:next}:c));
+        }else{
+          if(!thread)throw Error('Student thread not found.');
+          await request(`/api/classes-data/lessons/${encodeURIComponent(itemId)}/student-comments/${encodeURIComponent(target.author_id)}/evaluations`,{
+            method:'POST',body:JSON.stringify({class_id:selected.class_id,expected_teacher_revision:thread.teacher_revision,
+              client_request_id:crypto.randomUUID(),evaluation:{target_comment_id:target.id,feedback:next}})
+          });
+        }
+        entries=next;
         await loadComments({local:true});
         thread=blobState?.student_threads?.find(t=>t.student_id===target.author_id)||thread;
       }
@@ -1009,7 +1016,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const items = [];
     if (focusedComment && !focusedComment.is_prompt) {
       for (const reply of focusedComment.teacher_replies || []) {
-        if (reply.timestamp != null) items.push({timestamp: reply.timestamp, author_name: blobState?.teacher_name || 'Teacher', body: reply.body || 'Video reply', evaluationId: !reply.rich_text ? reply.id : null});
+        if (reply.timestamp != null) items.push({timestamp: reply.timestamp, author_name: blobState?.teacher_name || 'Teacher', body: reply.body || 'Video reply'});
       }
       for (const child of comments) {
         if (child.parent_comment_id === focusedComment.id && child.timestamp != null) {
@@ -1023,11 +1030,13 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         }
       }
     }
+    if(isTeacher&&canEvaluateVideo())for(const entry of evaluationEntries(focusedComment))
+      items.push({timestamp:entry.start,author_name:'Teacher feedback',body:entry.note||'Video feedback',evaluationId:entry.id});
     for (const item of items) {
       const marker = document.createElement('button');
       marker.type = 'button';
       marker.className = 'unit-marker';
-      marker.textContent = '●';
+      marker.textContent = item.evaluationId?'◆':'●';
       marker.title = `${time(item.timestamp)} · ${item.author_name}: ${item.body}`;
       marker.setAttribute('aria-label', marker.title);
       marker.dataset.timestamp = item.timestamp;
