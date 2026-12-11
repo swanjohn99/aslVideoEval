@@ -2,6 +2,7 @@ import {PROTOCOL_VERSION,fail,keys,object,id,integer,string,bool,oneOf,array,uni
 
 import {legacyAssessmentFields,validateInstructionalContent} from './instructional-content.js';
 import {validateScheduleHierarchy,participationWindow} from './scheduling.js';
+import {validateVideoFeedback} from './video-feedback.js';
 
 // Convert existing class documents at their read boundary. The old academic due
 // date was authoritative; never substitute the final submission cutoff.
@@ -51,7 +52,13 @@ function itemHeader(v,parent){
     v.type==='assignment'?[...originFields,...additionalAssignmentFields,...legacyPromptFields]:[...lessonOptionalFields,...legacyPromptFields],'item');
   core(v);
   if(v.type==='lesson'&&own(v,'comments_private'))bool(v.comments_private,'comments_private');
-  if(own(v,'comments'))array(v.comments,c=>{object(c,'study comment');canonicalJson(c);});
+  if(own(v,'comments'))array(v.comments,c=>{
+    object(c,'study comment');canonicalJson(c);
+    if(own(c,'feedback')){
+      id(c.asset_id,'feedback target video');
+      validateVideoFeedback(c.feedback);
+    }
+  });
   if(own(v,'library_id'))nullable(v.library_id,id);
   if(own(v,'reuse_mode'))nullable(v.reuse_mode,x=>oneOf(x,['link','copy'],'reuse_mode'));
   if(own(v,'source'))canonicalJson(v.source);

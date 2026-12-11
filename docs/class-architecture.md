@@ -178,6 +178,9 @@ This example uses synthetic asset IDs. Real asset access is independently author
 
 ### Common instructional content and comments (target)
 
+Evaluation restoration (incremental): retain the original `makeFeedback()` entry shape (`id`, `start`, `end`, notes and `clips[]`) as optional `feedback[]` on each instructional video comment. Class validation and student projection support this field, excluding draft entries and private notes from student data and indexing published response clips for playback. Existing timestamped comments remain compatible. Later steps connect the old Evaluation panel, preserve the field through Library normalization and retention, and store student-video evaluation in teacher-owned data keyed by comment ID. Deliberate feedback saves must reuse the existing assignment/student evaluation lock; viewing, opening the editor and passage of time do not set it. Quiz integration is deferred.
+
+
 Lessons and assignments use the same JSON-native comment contract, editors, player, timeline, media workflow and projection. The node contains an ordered instructional `comments[]` collection; the separate discussion collections reuse the same logical schema. Text comments carry rich-text bodies and embedded media references. Video comments carry an `asset_id` and can have zero or more timed comments (text, video, and, only for authorized assignment instruction videos, quiz questions). For example, a logical video comment in a lesson:
 
 ```json
