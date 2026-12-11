@@ -24,18 +24,32 @@ jobs:
         run: |
           npm exec --yes --package=dependency-cruiser@17 -- depcruise --version
           npm exec --yes --package=dependency-cruiser@17 -- depcruise --config .dependency-cruiser.json --output-type json --output-to "$RUNNER_TEMP/code-quality/dependencies.json" web cloudflare shared
-          npm exec --yes --package=dependency-cruiser@17 -- depcruise-fmt --output-type err-long "$RUNNER_TEMP/code-quality/dependencies.json" | tee "$RUNNER_TEMP/code-quality/architecture.txt"
       - name: jscpd duplication report
         if: ${{ !cancelled() }}
         run: |
           mkdir -p "$RUNNER_TEMP/code-quality"
           npm exec --yes --package=jscpd@4 -- jscpd --version
-          npm exec --yes --package=jscpd@4 -- jscpd web cloudflare shared slide-recorder/src scripts extension --min-lines 6 --min-tokens 50 --ignore "**/node_modules/**,**/vendor/**,**/dist/**,**/build/**,**/coverage/**,**/*.min.js,**/*.map" --reporters console,json,html --output "$RUNNER_TEMP/code-quality/duplication"
-      - name: Upload reports
-        if: always()
+          npm exec --yes --package=jscpd@4 -- jscpd web cloudflare shared slide-recorder/src scripts extension --min-lines 6 --min-tokens 50 --ignore "**/node_modules/**,**/vendor/**,**/dist/**,**/build/**,**/coverage/**,**/*.min.js,**/*.map" --reporters console,json --output "$RUNNER_TEMP/code-quality/duplication"
+      - name: Generate combined HTML report
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/code-quality"
+          node scripts/code-quality-report.mjs "$RUNNER_TEMP/code-quality"
+      - name: Upload single HTML report
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: code-quality-reports
-          path: ${{ runner.temp }}/code-quality/
+          name: code-quality-report
+          path: ${{ runner.temp }}/code-quality/code-quality-report.html
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload raw audit data
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: code-quality-raw-data
+          path: |
+            ${{ runner.temp }}/code-quality/dependencies.json
+            ${{ runner.temp }}/code-quality/duplication/jscpd-report.json
           if-no-files-found: warn
           retention-days: 14
