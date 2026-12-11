@@ -31,6 +31,11 @@ const changes = result => result.meta.changes;
 const liveAssetReferences = alias => `
   EXISTS(SELECT 1 FROM class_blob_assets ba WHERE ba.asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM teaching_library_entries t JOIN authored_revisions r ON r.id=t.current_revision_id WHERE r.video_asset_id=${alias}.id) OR
+  EXISTS(SELECT 1 FROM teaching_library_entries t JOIN authored_revisions r ON r.id=t.current_revision_id,
+    json_each(r.assignment_settings_json,'$.comments') c
+    WHERE json_extract(c.value,'$.asset_id')=${alias}.id OR EXISTS(
+      SELECT 1 FROM json_each(c.value,'$.feedback') f,json_each(f.value,'$.clips') clip
+      WHERE json_extract(clip.value,'$.asset_id')=${alias}.id)) OR
   EXISTS(SELECT 1 FROM workspace_states w, json_each(CASE WHEN json_valid(w.library_json) THEN w.library_json ELSE '[]' END) j
     WHERE json_extract(j.value,'$.asset_id')=${alias}.id)`;
 
