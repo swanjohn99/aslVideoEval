@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {navigateTeacherFeedbackTimestamp} from '../web/teacher-feedback-timestamp.js';
+import {renderEvaluationMarkers} from '../web/teacher-studio-evaluation.js';
 
 const review = () => ({id:'submission-1',feedback:[
   {id:'f1',start:3,note:'first'},{id:'f2',start:8,note:'second'}]});
@@ -70,4 +71,40 @@ test('restored Studio editor retains explicit save and production playback integ
   assert.match(editor,/pending\.set\(item\.id,structuredClone\(item\)\)/);
   assert.match(discussion,/canEdit:\(\)=>!destroyed/);
   assert.match(discussion,/if\(canEvaluateVideo\(\)\)openTeacherEvaluation\(false,null,Boolean\(evaluationEntries\(focusedComment\)\.length\)\)/);
+});
+
+test('Teacher evaluation buttons sort chronologically, show ranges and local state, and select the correct entry',()=>{
+  const doc={activeElement:null,createElement:()=>({
+    dataset:{},attributes:{},setAttribute(key,value){this.attributes[key]=value;},
+    focus(){doc.activeElement=this;}
+  })};
+  const row={ownerDocument:doc,children:[],replaceChildren(){this.children=[];},append(marker){this.children.push(marker);}};
+  const selected=[];
+  const feedback=[{id:'late',start:72,end:75,status:'published'},{id:'early',start:4,status:'draft'},{id:'middle',start:12,status:'draft'}];
+  const options={selectedId:'middle',unsavedIds:new Set(['early']),onSelect:entry=>selected.push(entry.id)};
+  renderEvaluationMarkers(row,feedback,options);
+  assert.deepEqual(row.children.map(x=>x.textContent),['00:04 · Unsaved','00:12 · Draft','01:12–01:15']);
+  assert.deepEqual(row.children.map(x=>x.attributes['aria-pressed']),['false','true','false']);
+  assert.ok(row.children.every(x=>x.type==='button'));
+  row.children[1].focus();row.children[1].onclick();
+  assert.deepEqual(selected,['middle']);
+  renderEvaluationMarkers(row,feedback,options);
+  assert.equal(doc.activeElement,row.children[1]);
+  renderEvaluationMarkers(row,[],options);
+  assert.equal(row.hidden,true);assert.equal(row.children.length,0);
+});
+
+test('evaluation row lives inside the seeker before playback controls, separate from student dots',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../web/unit-lesson-view.css',import.meta.url),'utf8');
+  const editor=readFileSync(new URL('../web/teacher-studio-evaluation.js',import.meta.url),'utf8');
+  const discussion=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
+  assert.match(html,/<div class="unit-timeline">[\s\S]*?<input type="range"[^>]*>[\s\S]*?<div class="timeline-markers" data-evaluation-markers[^>]*><\/div>\s*<\/div>\s*<div class="unit-controls transport">/);
+  assert.match(discussion,/if\(!isTeacher\)for\(const entry of feedback\)/);
+  assert.match(discussion,/range\.step=evaluationMode\?'0\.01':'0\.1'/);
+  assert.match(editor,/const list=root\.querySelector\('\[data-evaluation-markers\]'\)/);
+  assert.doesNotMatch(editor,/panel\.prepend\(add,list/);
+  assert.match(editor,/marker\.setAttribute\('aria-current','true'\)/);
+  assert.match(css,/\[data-evaluation-markers\] button\.is-playback-feedback\[aria-current="true"\]/);
 });
