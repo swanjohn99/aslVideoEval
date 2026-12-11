@@ -5865,6 +5865,8 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && showingCorrection) {event.preventDefault(); hideCorrection(); return;}
   if (event.key === ' ' && event.target.closest('button')) return;
   const keys = {...DEFAULT_KEYS, ...state.session.shortcuts}, key = event.key.toLowerCase();
+  // The shared Studio component owns these shortcuts; never fall back to legacy authoring in read-only mode.
+  if(unitDiscussion&&[keys.feedback,keys.record,keys.library,keys.previous,keys.next].includes(key))return;
   if (isLmsStudent) {
     const playback = {' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1)};
     if (playback[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) playback[key]();}
