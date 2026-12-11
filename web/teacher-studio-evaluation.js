@@ -70,7 +70,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     try{await action();}catch(e){report(e.message,true);}finally{busy=false;panel.inert=false;}
   }
   async function persist(status,remove=false){
-    if(!remove&&(!item.note?.trim()&&!item.clips.length))throw Error('Add text or a video before saving feedback.');
+    if(!remove&&(!item.note?.trim()&&!item.private_note?.trim()&&!item.clips.length))throw Error('Add text or a video before saving feedback.');
     const current=context;
     const entry={...item,status};
     const entries=current.entries.filter(e=>e.id!==entry.id);
