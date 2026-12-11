@@ -483,7 +483,7 @@
 /* Production-style evaluation transport, scoped to Teacher Studio. Ordinary
    comment markers and the Student Studio seeker retain their existing layout. */
 .unit-discussion .unit-timeline.teacher-evaluation-timeline{
-  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
   grid-template-rows:auto auto auto;gap:4px 8px;
 }
 .teacher-evaluation-timeline>[data-current]{grid-column:1;grid-row:1}
@@ -506,7 +506,12 @@
 .unit-discussion [data-evaluation-markers] button:focus-visible{
   outline:2px solid var(--mint);outline-offset:2px;
 }
-#studio-evaluation-panel:not([hidden]){overflow:auto;min-width:0}
+#studio-evaluation-panel[hidden]{display:none!important}
+#studio-evaluation-panel:not([hidden]){
+  display:flex;flex-direction:column;flex:1 1 auto;min-height:0;min-width:0;
+  overflow:auto;border:0;padding:0;
+}
+.unit-comments:has(>#studio-evaluation-panel:not([hidden]))>:not(#studio-evaluation-panel){display:none!important}
 #studio-evaluation-close-feedback{align-self:flex-end;flex-shrink:0}
 #studio-evaluation-panel .studio-evaluation-time{
   position:static;max-width:100%;color:var(--text);text-shadow:none;
@@ -515,7 +520,3 @@
 #studio-evaluation-panel .studio-evaluation-time label{margin:0}
 #studio-evaluation-panel .row{flex-wrap:wrap}
 #studio-evaluation-panel textarea{width:100%}
-@media(max-width:800px){
-  #studio-evaluation-panel:not([hidden]){position:relative;inset:auto}
-  .unit-comments:has(>#studio-evaluation-panel:not([hidden]))>:not(#studio-evaluation-panel){display:none}
-}
