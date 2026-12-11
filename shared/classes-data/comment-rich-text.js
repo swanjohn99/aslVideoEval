@@ -1,7 +1,7 @@
 import {validAttachmentNode} from '../../web/rich-text-attachment.js';
 // Structured rich comment text. Plain body remains the compatibility/search projection.
 const formats = {jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',pdf:'application/pdf',mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4',ogg:'audio/ogg',oga:'audio/ogg'};
-export const attachmentMime=name=>formats[String(name||'').split('.').pop().toLowerCase()]||null;
+export const attachmentMime=name=>{const ext=String(name||'').split('.').pop().toLowerCase();return Object.hasOwn(formats,ext)?formats[ext]:null;};
 export const isCommentAttachment=node=>validAttachmentNode(node)&&attachmentMime(node.name)!==null;
 export function commentAttachments(nodes){
   const result=new Map();
@@ -45,7 +45,9 @@ export function commentPlainText(nodes,{includeFiles=true}={}) {
     commentPlainText(n.children,{includeFiles})+(['p','li','ul','ol'].includes(n.type)?'\n':'')).join('');
 }
 export function commentPreview(item,max=180) {
-  const plain=(Array.isArray(item?.rich_text)?commentPlainText(item.rich_text,{includeFiles:false}):String(item?.body||'')).replace(/\s+/g,' ').trim();
+  let value=String(item?.body||'');
+  try{if(Array.isArray(item?.rich_text))value=commentPlainText(normalizeCommentRichText(item.rich_text),{includeFiles:false});}catch{}
+  const plain=value.replace(/\s+/g,' ').trim();
   return plain.length>max?plain.slice(0,max-1)+'…':plain;
 }
 
