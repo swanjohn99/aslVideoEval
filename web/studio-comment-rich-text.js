@@ -109,7 +109,7 @@ export function createCommentEditor({onChange=()=>{},onError=()=>{},storage,canA
         const input=window.prompt('Link URL');if(!input)return;
         try{const url=new URL(input);if(!['https:','http:','mailto:'].includes(url.protocol))throw Error();value=url.href;}catch{onError('Enter a valid link.');return;}
       }
-      editor.focus();document.execCommand(command,false,value);changed();
+      editor.focus();document.execCommand('styleWithCSS',false,false);document.execCommand(command,false,value);changed();
     };
     toolbar.append(button);
   }
