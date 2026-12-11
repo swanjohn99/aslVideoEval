@@ -769,7 +769,7 @@ test('teacher activity endpoint returns zero-BLOB started/submitted counts and s
   assert.match(queries[0],/LEFT JOIN class_assignment_activity/);
 
   const mutatedPreLock=structuredClone(published);
-  mutatedPreLock.units[0].items[0].comments=[];
+  mutatedPreLock.units[0].items[0].comments[0].body='Edited locked instruction';
   mutatedPreLock.units[0].items[0].definition_revision=await definitionRevision(mutatedPreLock.units[0].items[0]);
   res=await call('/teacher/classes/c1',await buildSaveRequest(mutatedPreLock,{baseRevision:1,saveId:'s-prelock'}),context);
   assert.equal(res.status,409);
@@ -846,6 +846,16 @@ test('teacher activity endpoint returns zero-BLOB started/submitted counts and s
   assert.deepEqual(raceBody.error.locked_assignment_ids,['a2']);
   // Revision remains 2 (update was atomically blocked!)
   assert.equal(db.prepare('SELECT teacher_revision FROM class_blobs WHERE class_id=?').get('c1').teacher_revision,2);
+
+  const removeInstruction=structuredClone(allowedEdit);
+  const item=removeInstruction.units[0].items[0];
+  item.comments=[];
+  item.definition_revision=await definitionRevision(item);
+  res=await call('/teacher/classes/c1',await buildSaveRequest(removeInstruction,{baseRevision:2,saveId:'s-delete-instruction'}),context);
+  assert.equal(res.status,200);
+  const responses=db.prepare('SELECT assignment_version,submitted_at FROM assignment_response_blobs WHERE assignment_id=? ORDER BY student_id').all('a1');
+  assert.deepEqual(responses.map(r=>r.assignment_version),[item.definition_revision,item.definition_revision]);
+  assert.deepEqual(responses.map(r=>r.submitted_at),[null,2200]);
 });
 
 test('class_assignment_activity pre-aggregates counts via triggers/backfill, serves revisions inline, and avoids scanning assignment_response_blobs',async t=>{
