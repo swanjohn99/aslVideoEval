@@ -112,7 +112,7 @@ test('shared-content persists unified assessment options and teacher thread/quiz
         comment_kind:'question',
         status:'published',
         question:{prompt:'What sign is this?',choices:['Hello','Goodbye'],correct_choice:0}
-      }
+      },{id:'instruction-video',body:'Instruction',asset_id:'asset-1',feedback:[{id:'f1',start:2,end:2,note:'Practice',private_note:'private',clips:[]}]}
     ]
   },'lesson');
   assert.ok(preparedLesson.revision);
@@ -165,7 +165,8 @@ test('shared-content persists unified assessment options and teacher thread/quiz
     {id:'lib-a1',library_type:'assignment',current_revision_id:preparedAssignment.revision,tags_json:'[]',favorite:0}
   ]);
 
-  assert.equal(resolved[0].comments.length,1);
+  assert.equal(resolved[0].comments.length,2);
+  assert.equal(resolved[0].comments[1].feedback[0].private_note,'private');
   assert.equal(resolved[0].comments[0].timestamp,12.5);
   assert.equal(resolved[0].comments[0].comment_kind,'question');
   assert.equal(resolved[0].comments[0].question.correct_choice,0);

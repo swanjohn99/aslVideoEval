@@ -131,7 +131,7 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
         if(next.teacher_revision!==body.expected_revision||!Array.isArray(ack.comments)||ack.comments_private!==next.comments_private)return null;
         next.teacher_comments=ack.comments;next.teacher_revision=ack.revision;return next;
       }
-      const match=/^student-comments\/([^/]+)\/(replies|review)$/.exec(target.suffix);
+      const match=/^student-comments\/([^/]+)\/(replies|review|evaluations)$/.exec(target.suffix);
       const studentId=match?decodeURIComponent(match[1]):String(accountId);
       let thread=next.student_threads.find(t=>t.student_id===studentId);
       if(target.suffix==='student-comments'){
@@ -141,6 +141,9 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
       }else if(match?.[2]==='replies'){
         if(!thread||thread.teacher_revision!==body.expected_teacher_revision||!Array.isArray(ack.replies))return null;
         thread.teacher_replies=ack.replies;thread.teacher_revision=ack.teacher_revision;
+      }else if(match?.[2]==='evaluations'){
+        if(!thread||thread.teacher_revision!==body.expected_teacher_revision||!Array.isArray(ack.teacher_evaluations))return null;
+        thread.teacher_evaluations=ack.teacher_evaluations;thread.teacher_revision=ack.teacher_revision;
       }else if(match?.[2]==='review'){
         if(!thread||thread.student_revision!==body.expected_student_revision)return null;
         thread.reviewed_at=ack.reviewed_at;
@@ -152,7 +155,7 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
     const target=targetOf(path);
     if(!target)return request(path,options);
     if(target.suffix==='comments'&&(!options.method||options.method==='GET'))return load(path);
-    if(options.method!=='POST'||!(/^(teacher-comments|student-comments|student-comments\/[^/]+\/(replies|review))$/.test(target.suffix)))return request(path,options);
+    if(options.method!=='POST'||!(/^(teacher-comments|student-comments|student-comments\/[^/]+\/(replies|review|evaluations))$/.test(target.suffix)))return request(path,options);
     const body=JSON.parse(options.body),key=keyOf(target.lesson,body.class_id);
     return serialized(key,async()=>{
       let ack;
