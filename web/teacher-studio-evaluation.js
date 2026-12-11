@@ -5,7 +5,9 @@ import {recordStudentSubmission} from './student-recorder.js';
 // Reuse the original Evaluation panel markup without mounting its retired
 // single-submission app.js event handlers or duplicate document IDs.
 export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary,saveLibrary}){
-  const panel=root.ownerDocument.getElementById('feedback-panel').cloneNode(true);
+  const source=root.ownerDocument.getElementById('feedback-panel');
+  if(!source)return null;
+  const panel=source.cloneNode(true);
   const fields=new Map([...panel.querySelectorAll('[id]')].map(node=>[node.id,node]));
   for(const [id,node] of fields)node.id='studio-evaluation-'+id;
   for(const label of panel.querySelectorAll('label[for]'))label.htmlFor='studio-evaluation-'+label.htmlFor;
@@ -14,6 +16,13 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   root.querySelector('.unit-comments').append(panel);
   const $=id=>fields.get(id), preview=$('feedback-clip-video');
   $('feedback-resize-handle').hidden=true;$('close-feedback').hidden=false;
+  for(const id of ['feedback-text-editor','feedback-clip-edit-controls','feedback-clip-preview'])$(id).hidden=false;
+  $('private-note').closest('details').hidden=false;
+  for(const id of ['feedback-start','feedback-note','private-note'])$(id).readOnly=false;
+  for(const id of ['editor-record','editor-upload','remove-feedback','done-feedback'])$(id).disabled=false;
+  $('attached-clips').replaceChildren();$('feedback-note-display').hidden=true;$('published-feedback-text').hidden=true;
+  const status=document.createElement('p');status.setAttribute('role','status');panel.append(status);
+  const report=(message,error=false)=>{status.textContent=message;status.classList.toggle('error',error);notify(message,error);};
   const list=document.createElement('div');list.className='timeline-markers';
   const add=document.createElement('button');add.type='button';add.textContent='+ Add feedback';
   const publish=document.createElement('button');publish.type='button';publish.className='primary small';publish.textContent='Publish';
@@ -36,15 +45,16 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
       list.append(button);
     }
     $('no-feedback').hidden=Boolean(item);$('feedback-editor').hidden=!item;
-    if(!item)return;
+    if(!item){clearMediaPlayer(preview);preview.pause();preview.removeAttribute('src');preview.load();preview.dataset.evaluationAsset='';return;}
     $('feedback-start').value=item.start;$('feedback-note').value=item.note||'';$('private-note').value=item.private_note||'';
-    $('done-feedback').hidden=false;$('remove-feedback').hidden=!context.entries.some(entry=>entry.id===item.id);
+    $('done-feedback').hidden=false;$('done-feedback').textContent=item.status==='published'?'Save':'Done';$('remove-feedback').hidden=!context.entries.some(entry=>entry.id===item.id);
+    publish.hidden=item.status==='published';
     $('editor-library').disabled=!chooseLibrary;$('feedback-save-library').hidden=!saveLibrary||!item.clips[0]?.asset_id;
     const asset=item.clips[0]?.asset_id;
     if(preview.dataset.evaluationAsset!==(asset||'')){
       clearMediaPlayer(preview);preview.pause();preview.removeAttribute('src');preview.load();
       preview.dataset.evaluationAsset=asset||'';
-      if(asset)void storage.bindPlayer(preview,asset,{userInitiated:true,onError:e=>notify(e.message,true)});
+      if(asset)void storage.bindPlayer(preview,asset,{userInitiated:true,onError:e=>report(e.message,true)});
     }
     preview.hidden=!asset;$('feedback-clip-empty').hidden=!!asset;
   }
@@ -57,7 +67,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   async function run(action){
     if(busy||!context||!item)return;
     busy=true;panel.inert=true;
-    try{await action();}catch(e){notify(e.message,true);}finally{busy=false;panel.inert=false;}
+    try{await action();}catch(e){report(e.message,true);}finally{busy=false;panel.inert=false;}
   }
   async function persist(status,remove=false){
     if(!remove&&(!item.note?.trim()&&!item.clips.length))throw Error('Add text or a video before saving feedback.');
@@ -69,7 +79,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     if(destroyed||context!==current)return;
     current.entries=entries.sort((a,b)=>a.start-b.start);
     if(remove){item=null;original='';render();}else select(entry);
-    notify(remove?'Feedback removed.':status==='draft'?'Feedback saved as draft.':'Feedback published.');
+    report(remove?'Feedback removed.':status==='draft'?'Feedback saved as draft.':'Feedback published.');
   }
   async function attach(file){
     const current=context,target=item?.id;
@@ -85,7 +95,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   $('feedback-start').onchange=()=>{const value=Number($('feedback-start').value);if(Number.isFinite(value)&&value>=0){item.start=item.end=value;}else $('feedback-start').value=item.start;};
   $('feedback-note').oninput=()=>{item.note=$('feedback-note').value;};
   $('private-note').oninput=()=>{item.private_note=$('private-note').value;};
-  $('done-feedback').onclick=()=>void run(()=>persist('draft'));
+  $('done-feedback').onclick=()=>void run(()=>persist(item.status==='published'?'published':'draft'));
   publish.onclick=()=>void run(()=>persist('published'));
   $('remove-feedback').onclick=()=>{if(confirm('Remove this feedback?'))void run(()=>persist(item.status,true));};
   $('editor-upload').onclick=()=>file.click();
@@ -105,7 +115,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   return {
     open(next,{createNew=false,entryId=null}={}){
       if(destroyed||busy||!discard())return false;
-      context=next;panel.hidden=false;
+      context=next;panel.hidden=false;status.textContent='';
       if(createNew){item=null;create();}
       else if(next.entries.length){select(next.entries.find(e=>e.id===entryId)||next.entries[0]);}
       else{item=null;original='';render();}
