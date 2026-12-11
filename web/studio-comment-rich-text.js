@@ -2,7 +2,7 @@ import {normalizeCommentRichText,commentPlainText,commentPreview,commentAttachme
 import {attachmentSize} from './rich-text-attachment.js';
 export {commentPreview};
 export function renderCommentPreview(container,item){
-  container.replaceChildren(document.createTextNode(commentPreview(item)));
+  const text=document.createElement('span');text.className='studio-preview-text';text.textContent=commentPreview(item);container.replaceChildren(text);
   const counts={image:0,pdf:0,audio:0};
   for(const node of commentAttachments(item?.rich_text||item?.description)){
     const mime=attachmentMime(node.name);
@@ -154,4 +154,20 @@ export function createCommentEditor({onChange=()=>{},onError=()=>{},storage,canA
   editor.addEventListener('drop',event=>{event.preventDefault();if(!disabled)void insertFiles([...event.dataTransfer?.files||[]]);});
   element.append(toolbar,editor);
   return {element,editor,read,isValid:()=>valid&&!pending,hasPending:()=>pending>0,set(item){epoch++;renderCommentRichText(editor,item,options);valid=true;},setDisabled(value){disabled=value;editor.contentEditable=String(!disabled);for(const b of toolbar.children)b.disabled=disabled;}};
+}
+
+// Do not commit a document pointing at a newly staged file before R2 confirms it.
+export async function ensureCommentAttachmentsReady(storage,nodes){
+  const attachments=commentAttachments(nodes);if(!attachments.length)return;
+  const session=storage.mediaSession,owner=storage.user?.id;
+  if(!session||!owner)throw Error('Sign in to synchronize attachments.');
+  await session.ready;
+  for(const node of attachments){
+    if(owner!==storage.user?.id||session!==storage.mediaSession)throw Error('Account changed.');
+    const record=await session.store?.getMedia(node.id,owner);
+    if(record?.kind==='attachment-upload'&&record.status!=='synced'){
+      storage.attachmentUploads?.wake();
+      throw Error('Attachments are still uploading. The local draft is preserved; retry Save when the upload completes.');
+    }
+  }
 }
