@@ -1,5 +1,6 @@
-import {makeFeedback,clock,uid} from './core.js';
-import {clearMediaPlayer} from './media-session.js';
+import {makeFeedback,clock,uid,DEFAULT_KEYS} from './core.js';
+import {clearMediaPlayer,requestMediaPlayerPlay} from './media-session.js';
+import {createFeedbackHandoff} from './feedback-handoff.js';
 import {recordStudentSubmission} from './student-recorder.js';
 
 // Reuse the original Evaluation panel markup without mounting its retired
@@ -11,7 +12,8 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   const fields=new Map([...panel.querySelectorAll('[id]')].map(node=>[node.id,node]));
   for(const [id,node] of fields)node.id='studio-evaluation-'+id;
   for(const label of panel.querySelectorAll('label[for]'))label.htmlFor='studio-evaluation-'+label.htmlFor;
-  panel.id='studio-evaluation-panel';panel.className='unit-reply-overlay';
+  panel.id='studio-evaluation-panel';panel.className='unit-reply-overlay feedback-panel';
+  panel.setAttribute('aria-label','Evaluation');
   panel.style.overflowY='auto';panel.hidden=true;
   root.querySelector('.unit-comments').append(panel);
   const $=id=>fields.get(id), preview=$('feedback-clip-video');
@@ -27,42 +29,77 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   const add=document.createElement('button');add.type='button';add.textContent='+ Add feedback';
   const publish=document.createElement('button');publish.type='button';publish.className='primary small';publish.textContent='Publish';
   $('done-feedback').after(publish);
-  const file=document.createElement('input');file.type='file';file.accept='video/*';file.hidden=true;
+  const file=document.createElement('input');file.type='file';file.accept='video/*,.mov,.mkv,.avi';file.hidden=true;
   panel.prepend(add,list,file);
   let context=null,item=null,busy=false,original='',destroyed=false;
+  const pending=new Map();
+  let lastTime=player.currentTime||0, pausedAt=null;
+  const handoff=createFeedbackHandoff({main:player,feedback:preview,
+    resolveSource:id=>storage.cachedPlaybackUrl(id),
+    onReady:()=>{preview.hidden=false;$('feedback-clip-empty').hidden=true;},
+    onError:message=>report(message,true)});
   const snapshot=()=>JSON.stringify(item);
   const changed=()=>Boolean(item&&snapshot()!==original);
-  function select(entry){
-    item=structuredClone(entry);original=snapshot();render();
+  const hasContent=entry=>Boolean(entry&&(entry.note?.trim()||entry.private_note?.trim()||entry.clips?.length));
+  const entries=()=>[...(context?.entries||[]).filter(e=>!pending.has(e.id)),...pending.values()].sort((a,b)=>a.start-b.start);
+  function stage(){
+    if(changed()&&hasContent(item))pending.set(item.id,structuredClone(item));
   }
-  function render(){
+  function select(entry,automatic=false){
+    item=structuredClone(entry);original=snapshot();render(automatic);
+  }
+  function render(automatic=false){
     list.replaceChildren();
-    for(const entry of context?.entries||[]){
+    for(const entry of entries()){
       const button=document.createElement('button');button.type='button';
-      button.textContent=clock(entry.start)+(entry.status==='draft'?' · Draft':'');
+      button.textContent=clock(entry.start)+(entry.status==='draft'?' · Draft':'')+(pending.has(entry.id)?' · Unsaved':'');
       button.setAttribute('aria-pressed',String(item?.id===entry.id));
-      button.onclick=()=>{if(busy||!discard())return;player.pause();player.currentTime=entry.start;select(entry);};
+      button.onclick=()=>{if(busy)return;stage();handoff.cancel();player.pause();player.currentTime=entry.start;select(entry);};
       list.append(button);
     }
     $('no-feedback').hidden=Boolean(item);$('feedback-editor').hidden=!item;
     if(!item){clearMediaPlayer(preview);preview.pause();preview.removeAttribute('src');preview.load();preview.dataset.evaluationAsset='';return;}
-    $('feedback-start').value=item.start;$('feedback-note').value=item.note||'';$('private-note').value=item.private_note||'';
-    $('done-feedback').hidden=false;$('done-feedback').textContent=item.status==='published'?'Save':'Done';$('remove-feedback').hidden=!context.entries.some(entry=>entry.id===item.id);
+    $('feedback-start').value=Number(item.start).toFixed(2);$('feedback-note').value=item.note||'';$('private-note').value=item.private_note||'';
+    $('done-feedback').hidden=false;$('done-feedback').textContent='Done';$('remove-feedback').hidden=false;
     publish.hidden=item.status==='published';
     $('editor-library').disabled=!chooseLibrary;$('feedback-save-library').hidden=!saveLibrary||!item.clips[0]?.asset_id;
-    const asset=item.clips[0]?.asset_id;
+    const clip=item.clips[0];
+    const attached=$('attached-clips');attached.replaceChildren();
+    if(clip){
+      const card=document.createElement('div');card.className='attached-clip';
+      const title=document.createElement('div');title.className='attached-clip-title';title.textContent=clip.title||'Signed correction';
+      const actions=document.createElement('div');actions.className='row';
+      const remove=document.createElement('button');remove.type='button';remove.textContent='Remove clip';
+      remove.onclick=()=>{handoff.cancel();item.clips=[];render();};
+      actions.append(remove);card.append(title,actions);attached.append(card);
+    }
+    const asset=clip?.asset_id;
     if(preview.dataset.evaluationAsset!==(asset||'')){
       clearMediaPlayer(preview);preview.pause();preview.removeAttribute('src');preview.load();
       preview.dataset.evaluationAsset=asset||'';
-      if(asset)void storage.bindPlayer(preview,asset,{userInitiated:true,onError:e=>report(e.message,true)});
+      if(asset&&!automatic)void storage.bindPlayer(preview,asset,{userInitiated:true,onError:e=>report(e.message,true)});
     }
     preview.hidden=!asset;$('feedback-clip-empty').hidden=!!asset;
   }
-  function discard(){return !changed()||confirm('Discard unsaved feedback?');}
-  function create(){if(busy||!discard())return;player.pause();select({...makeFeedback(player.currentTime||0),status:'draft'});}
+  function hasPendingWork(){return busy||changed()||pending.size>0;}
+  function create(){
+    if(busy||!context?.canEdit())return;
+    stage();handoff.cancel();player.pause();
+    const at=Math.max(0,Math.min(Number.isFinite(player.duration)?player.duration:Infinity,player.currentTime||0));
+    select({...makeFeedback(at),status:'draft'});
+    requestAnimationFrame(()=>$('feedback-note').focus());
+  }
+  function hide(){
+    handoff.cancel();panel.hidden=true;item=null;original='';
+    clearMediaPlayer(preview);preview.pause();preview.removeAttribute('src');preview.load();preview.dataset.evaluationAsset='';
+  }
   function close(force=false){
-    if(!force&&(busy||!discard()))return false;
-    panel.hidden=true;context=null;item=null;clearMediaPlayer(preview);preview.pause();preview.removeAttribute('src');preview.load();preview.dataset.evaluationAsset='';return true;
+    if(!force&&(busy||((changed()||pending.size)&&!confirm('Discard unsaved feedback?'))))return false;
+    hide();context=null;pending.clear();pausedAt=null;lastTime=0;return true;
+  }
+  async function resume(){
+    hide();lastTime=player.currentTime;
+    try{await (requestMediaPlayerPlay(player)||player.play());}catch(error){report(error.message,true);}
   }
   async function run(action){
     if(busy||!context||!item)return;
@@ -70,13 +107,14 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     try{await action();}catch(e){report(e.message,true);}finally{busy=false;panel.inert=false;}
   }
   async function persist(status,remove=false){
-    if(!remove&&(!item.note?.trim()&&!item.private_note?.trim()&&!item.clips.length))throw Error('Add text or a video before saving feedback.');
+    if(!remove&&!hasContent(item))throw Error('Add text or a video before publishing feedback.');
     const current=context;
     const entry={...item,status};
     const entries=current.entries.filter(e=>e.id!==entry.id);
     if(!remove)entries.push(entry);
     await current.save(entry,remove);
     if(destroyed||context!==current)return;
+    pending.delete(entry.id);
     current.entries=entries.sort((a,b)=>a.start-b.start);
     if(remove){item=null;original='';render();}else select(entry);
     report(remove?'Feedback removed.':status==='draft'?'Feedback saved as draft.':'Feedback published.');
@@ -91,16 +129,26 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     if(destroyed||context!==current||item?.id!==target)throw Error('Feedback selection changed.');
     item.clips=[{id:uid(),asset_id:asset,title:file.name||'Teacher response',library_id:null}];render();
   }
-  add.onclick=create;$('close-feedback').onclick=()=>close();
-  $('feedback-start').onchange=()=>{const value=Number($('feedback-start').value);if(Number.isFinite(value)&&value>=0){item.start=item.end=value;}else $('feedback-start').value=item.start;};
+  async function done(){
+    if(!context?.canEdit())throw Error('The selected video changed or is locked.');
+    if(!hasContent(item)&&!context.entries.some(e=>e.id===item.id)){
+      pending.delete(item.id);item=null;original='';
+    }else if(hasContent(item)){
+      if(changed()||pending.has(item.id)||!context.entries.some(e=>e.id===item.id))await persist(item.status==='published'?'published':'draft');
+    }else throw Error('Remove this feedback item to delete its content.');
+    // Explicit Done saves only this entry; other local edits remain available.
+    await resume();
+  }
+  add.onclick=create;$('close-feedback').onclick=()=>{if(!busy){stage();hide();}};
+  $('feedback-start').onchange=()=>{const value=Number($('feedback-start').value);if(Number.isFinite(value)&&value>=0&&(!Number.isFinite(player.duration)||value<=player.duration)){item.start=item.end=value;}else{report('Choose a timestamp within the video.',true);$('feedback-start').value=Number(item.start).toFixed(2);}};
   $('feedback-note').oninput=()=>{item.note=$('feedback-note').value;};
   $('private-note').oninput=()=>{item.private_note=$('private-note').value;};
-  $('done-feedback').onclick=()=>void run(()=>persist(item.status==='published'?'published':'draft'));
+  $('done-feedback').onclick=()=>void run(done);
   publish.onclick=()=>void run(()=>persist('published'));
-  $('remove-feedback').onclick=()=>{if(confirm('Remove this feedback?'))void run(()=>persist(item.status,true));};
+  $('remove-feedback').onclick=()=>{if(confirm('Remove this feedback item? Library clips stay available.'))void run(async()=>{if(context.entries.some(e=>e.id===item.id))await persist(item.status,true);else{pending.delete(item.id);item=null;original='';render();}});};
   $('editor-upload').onclick=()=>file.click();
   file.onchange=()=>{const chosen=file.files[0];file.value='';if(chosen)void run(()=>attach(chosen));};
-  $('editor-record').onclick=()=>{void run(()=>recordStudentSubmission({title:'Record teacher feedback',defaultNoAudio:true,submitLabel:'Save',onSubmit:attach}));};
+  $('editor-record').onclick=()=>{void run(()=>recordStudentSubmission({submitLabel:'Save',onSubmit:attach}));};
   $('editor-library').onclick=()=>{
     const current=context,target=item?.id;
     chooseLibrary?.(entry=>{
@@ -112,16 +160,51 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     });
   };
   $('feedback-save-library').onclick=()=>saveLibrary?.(item.clips[0],item.note||'');
+  function onTimeUpdate(){
+    const now=player.currentTime||0;
+    if(!context?.canEdit()||busy||player.paused||changed()||pending.size){lastTime=now;return;}
+    const hit=context.entries.filter(e=>e.status==='published').sort((a,b)=>a.start-b.start)
+      .find(e=>e.id!==pausedAt&&e.start>lastTime+.0001&&e.start<=now+.06);
+    if(!hit){lastTime=now;return;}
+    player.pause();pausedAt=hit.id;lastTime=hit.start;player.currentTime=hit.start;
+    panel.hidden=false;select(hit,true);
+    const current=context,asset=hit.clips?.[0]?.asset_id;
+    if(asset){clearMediaPlayer(preview);void handoff.start(asset,()=>context===current&&item?.id===hit.id&&player.paused&&Math.abs(player.currentTime-hit.start)<.15);}
+    else handoff.cancel();
+  }
+  function onSeeking(){
+    if(pausedAt&&Math.abs((context?.entries.find(e=>e.id===pausedAt)?.start??-1)-player.currentTime)<.15)return;
+    pausedAt=null;lastTime=player.currentTime;handoff.cancel();
+  }
+  player.addEventListener('timeupdate',onTimeUpdate);
+  player.addEventListener('seeking',onSeeking);
+  function shortcut(event){
+    if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||event.repeat||busy||!context?.canEdit()||
+      event.target.closest('input,textarea,select,[contenteditable],dialog')||root.ownerDocument.querySelector('dialog[open]'))return;
+    const key=event.key.toLowerCase();
+    if(key===DEFAULT_KEYS.feedback){event.preventDefault();panel.hidden=false;create();}
+    else if(!panel.hidden&&item&&key===DEFAULT_KEYS.record){event.preventDefault();$('editor-record').click();}
+    else if(!panel.hidden&&item&&key===DEFAULT_KEYS.library){event.preventDefault();$('editor-library').click();}
+    else if(key===DEFAULT_KEYS.previous||key===DEFAULT_KEYS.next){
+      const all=entries();if(!all.length)return;event.preventDefault();stage();
+      const index=all.findIndex(e=>e.id===item?.id),direction=key===DEFAULT_KEYS.previous?-1:1;
+      const entry=all[index<0?(direction<0?all.length-1:0):(index+direction+all.length)%all.length];
+      handoff.cancel();player.pause();player.currentTime=entry.start;panel.hidden=false;select(entry);
+    }
+  }
+  root.ownerDocument.addEventListener('keydown',shortcut,true);
   return {
-    open(next,{createNew=false,entryId=null}={}){
-      if(destroyed||busy||!discard())return false;
-      context=next;panel.hidden=false;status.textContent='';
-      if(createNew){item=null;create();}
-      else if(next.entries.length){select(next.entries.find(e=>e.id===entryId)||next.entries[0]);}
+    open(next,{createNew=false,entryId=null,show=true}={}){
+      if(destroyed||busy)return false;
+      if(context?.key!==next.key){if(!close())return false;context=next;lastTime=player.currentTime||0;}
+      if(!show)return true;
+      stage();panel.hidden=false;status.textContent='';
+      if(createNew){create();}
+      else if(entries().length){const all=entries();select(all.find(e=>e.id===entryId)||all[0]);}
       else{item=null;original='';render();}
       return true;
     },
-    close,hasPendingWork:()=>busy||changed(),
-    destroy(){destroyed=true;close(true);panel.remove();}
+    close,hasPendingWork,
+    destroy(){destroyed=true;close(true);player.removeEventListener('timeupdate',onTimeUpdate);player.removeEventListener('seeking',onSeeking);root.ownerDocument.removeEventListener('keydown',shortcut,true);panel.remove();}
   };
 }
