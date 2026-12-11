@@ -2104,8 +2104,11 @@ $('feedback-clip-video').addEventListener('play', () => {
     if (error?.status === 410 || error?.message === 'Video no longer available.') expireFeedbackClip(id);
   });
 });
+// A deliberate close is local to the currently viewed published submission.
+let dismissedPublishedFeedbackId = null;
 function clearPublishedFeedbackUi() {
   if (!cloudStorage || (!isLmsStudent && !isLmsTeacher)) return;
+  dismissedPublishedFeedbackId = null;
   resetStudentFeedbackPanel({
     panel: $('feedback-panel'),
     workspace: document.querySelector('.workspace'),
@@ -2573,11 +2576,13 @@ function render() {
   renderStudentAssignmentLanding();
   const publishedHasFeedback = publishedPlayback(view.submission) && hasPublishedStudentFeedback(view.submission);
   if (cloudStorage && (isLmsStudent || publishedPlayback(view.submission)) && !publishedHasFeedback) clearPublishedFeedbackUi();
+  if (dismissedPublishedFeedbackId !== view.submission?.id) dismissedPublishedFeedbackId = null;
   const permanentFeedback = !!(cloudStorage && view.submission &&
-    ((isLmsTeacher && teacherFeedbackOpen && view.feedback) || publishedHasFeedback));
+    ((isLmsTeacher && teacherFeedbackOpen && view.feedback) ||
+     (publishedHasFeedback && dismissedPublishedFeedbackId !== view.submission.id)));
   $('feedback-panel').hidden = !permanentFeedback;
   workspace.classList.toggle('with-feedback', permanentFeedback);
-  $('close-feedback').hidden = publishedPlayback(view.submission);
+  $('close-feedback').hidden = false;
   renderProgress(view); renderPlayer(view); renderSections(view); renderEditor(view); updateHint(); syncEvaluatedControls(view.submission);
   if (cloudStorage) {
     const locked = reviewLocked(view.submission);
@@ -3030,14 +3035,17 @@ async function renderSubmissionView() {
 function showFeedback() {
   if (cloudStorage && isLmsStudent && !submission()?.published) return;
   if (cloudStorage && isLmsTeacher && !publishedPlayback()) teacherFeedbackOpen = true;
+  dismissedPublishedFeedbackId = null;
+  $('close-feedback').hidden = false;
   $('feedback-panel').hidden = false;
   document.querySelector('.workspace').classList.add('with-feedback');
   renderEditor();
   requestAnimationFrame(fitSofa);
 }
 function hideFeedback() {
-  // Both roles retain the published read-only panel during playback and seeks.
-  if (publishedPlayback() && !unitDiscussionContext) return;
+  if (publishedPlayback() && hasPublishedStudentFeedback(submission())) {
+    dismissedPublishedFeedbackId = submission().id;
+  }
   if (cloudStorage && isLmsTeacher && teacherFeedbackOpen) {
     void requestTeacherAction({kind: 'close'});
     return;

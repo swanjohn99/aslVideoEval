@@ -223,3 +223,38 @@ test('Locked teacher uses same read-only view; eligible teacher can still edit',
   assert.equal(controller.hasPendingWork(),true);
   controller.destroy();
 });
+
+for(const allowAuthoring of [true,false]){
+  test('Shared feedback close restores hidden panel state and preserves playback position: '+(allowAuthoring?'teacher':'student'),()=>{
+    const {controller,context,fields,panel,list,player,writes}=evaluationFixture(allowAuthoring);
+    controller.open(context,{show:false});
+    list.children[0].click();
+    assert.equal(panel.hidden,false);
+    assert.equal(fields['close-feedback'].hidden,false);
+    fields['close-feedback'].click();
+    assert.equal(panel.hidden,true);
+    assert.equal(player.currentTime,3);
+    controller.open(context,{show:false});
+    assert.equal(panel.hidden,true);
+    list.children[1].click();
+    assert.equal(panel.hidden,false);
+    assert.equal(player.currentTime,8);
+    assert.deepEqual(writes,[]);
+    controller.destroy();
+  });
+}
+
+test('Studio feedback occupies the complete navigation column for both shared and published review panels',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const nav=readFileSync(new URL('../web/teacher-studio-navigation.css',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../web/unit-lesson-view.css',import.meta.url),'utf8');
+  const app=readFileSync(new URL('../web/app.js',import.meta.url),'utf8');
+  assert.ok(nav.includes(':has(>#unit-discussion:not([hidden]) #studio-evaluation-panel:not([hidden]),>#feedback-panel:not([hidden])) #video-list-panel{display:none!important}'));
+  assert.ok(nav.includes('>#feedback-panel{display:flex!important;grid-row:1/-1}'));
+  assert.ok(nav.includes('>#feedback-panel{grid-row:2}'));
+  assert.ok(css.includes('#studio-evaluation-close-feedback:not([hidden]){display:inline-flex'));
+  assert.ok(app.includes("$('close-feedback').hidden = false;"));
+  assert.ok(app.includes('publishedHasFeedback && dismissedPublishedFeedbackId !== view.submission.id'));
+  assert.ok(app.includes('dismissedPublishedFeedbackId = submission().id;'));
+  assert.ok(!app.includes('if (publishedPlayback() && !unitDiscussionContext) return;'));
+});
