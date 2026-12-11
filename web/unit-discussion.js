@@ -296,6 +296,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   const instructionsLocked = (item=selected,state=blobState) => isTeacher && !isLibraryEntry(item) && hasStudentSubmissionLock(item,state?.student_threads||[]);
   const lockedInstruction = item => instructionsLocked() && !item?.replyStudentId && isStudioInstruction(item,{isAssignment:true});
   const participationMessage = item => evaluationLocked(item)?evaluationLockMessage:studioParticipationMessage(item,{isTeacher});
+  const lessonTimeLocked = (item=selected) => Boolean(item&&!item.is_assignment&&studioParticipationEnd(item,{isTeacher})!==null);
   const participationBlocked = (item=selected) => evaluationLocked(item) || studioParticipationStart(item,{isTeacher})!==null || studioParticipationEnd(item,{isTeacher})!==null;
 
   const commentOptions=(item=selected,isSubmission=false)=>studioCommentOptions(item,{isTeacher,isSubmission});
@@ -314,7 +315,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const quickBar=$('[data-quick-bar]');
     const openBtn=$('[data-open-composer]');
     const stageBtn=$('[data-feedback]');
-    openBtn.textContent=evaluationLocked()?'🔒 Add response':studioResponseButtonLabel(selected,options);
+    openBtn.textContent=evaluationLocked()?'🔒 Add response':(lessonTimeLocked()?'🔒 Add comment':studioResponseButtonLabel(selected,options));
     const quickMessage=message||(noComments(commentOptions(selected,true))?disabledCommentMessage:'');
     const stageMessage=message||(noComments(commentOptions())?disabledCommentMessage:'');
     openBtn.disabled=Boolean(quickMessage);stageBtn.disabled=Boolean(stageMessage);
@@ -338,6 +339,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       if(destroyed)return;
       updateTimeline();
       renderComments();
+      if(lessonTimeLocked()&&focusedComment&&!$('[data-focused-text]').hidden)showFocusedCommentText($('[data-focused-text-body]'),focusedComment);
       scheduleParticipationRefresh();
     },Math.min(2147483647,Math.max(1,next-Date.now())));
   }
@@ -718,6 +720,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   }
 
   async function saveUpdatedStudyComments(nextComments) {
+    if(lessonTimeLocked())throw Error(participationMessage(selected));
     if (isLibraryEntry(selected) && onSaveLibraryComments) {
       const updated = await onSaveLibraryComments(nextComments);
       selected = {...selected, ...(updated?.item || updated || {}), comments: nextComments};
@@ -730,6 +733,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   }
 
   async function saveUpdatedTeacherComments(nextComments) {
+    if(lessonTimeLocked())throw Error(participationMessage(selected));
     if (isLibraryEntry(selected) && onSaveLibraryComments) {
       const updated = await onSaveLibraryComments(nextComments);
       selected = {...selected, ...(updated?.item || updated || {}), comments: nextComments};
@@ -747,6 +751,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   }
 
   async function saveUpdatedStudentComments(ownThread, nextComments) {
+    if(lessonTimeLocked())throw Error(participationMessage(selected));
     await request(`/api/classes-data/lessons/${encodeURIComponent(selected.id)}/student-comments`, {
       method: 'POST',
       body: JSON.stringify({
@@ -759,6 +764,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   }
 
   async function saveUpdatedTeacherReplies(studentId, thread, nextReplies) {
+    if(lessonTimeLocked())throw Error(participationMessage(selected));
     await request(`/api/classes-data/lessons/${encodeURIComponent(selected.id)}/student-comments/${encodeURIComponent(studentId)}/replies`, {
       method: 'POST',
       body: JSON.stringify({
@@ -913,7 +919,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   }
 
   async function deleteBlobComment(item) {
-    if (!selected || !blobState) return;
+    if (!selected || !blobState || lessonTimeLocked()) return;
     if(lockedInstruction(item)&&!window.confirm('Students have already started this assignment. Delete this instruction for everyone?'))return;
     if (item.is_teacher && isTeacher) {
       if (item.is_study_material) {
@@ -929,7 +935,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   }
 
   async function toggleBlobCommentStatus(item) {
-    if (!selected || !blobState || lockedInstruction(item)) return;
+    if (!selected || !blobState || lockedInstruction(item) || lessonTimeLocked()) return;
     const nextStatus = item.status === 'draft' ? 'published' : 'draft';
     if(!isTeacher&&(participationBlocked()||(nextStatus==='published'&&!storedCommentAllowed(item))))return;
     if (item.is_teacher && isTeacher) {
@@ -949,14 +955,14 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   }
 
   async function deleteBlobTeacherReply(studentId, replyId) {
-    if (!selected || !blobState || !isTeacher) return;
+    if (!selected || !blobState || !isTeacher || lessonTimeLocked()) return;
     const thread = (blobState.student_threads || []).find(t => t.student_id === studentId);
     if (!thread) return;
     await saveUpdatedTeacherReplies(studentId, thread, (thread.teacher_replies || []).filter(r => r.id !== replyId));
   }
 
   async function toggleBlobTeacherReplyStatus(studentId, reply) {
-    if (!selected || !blobState || !isTeacher) return;
+    if (!selected || !blobState || !isTeacher || lessonTimeLocked()) return;
     const thread = (blobState.student_threads || []).find(t => t.student_id === studentId);
     if (!thread) return;
     const nextStatus = reply.status === 'draft' ? 'published' : 'draft';
@@ -1187,6 +1193,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       const add = document.createElement('button');
       add.type = 'button'; add.className = 'quiet small unit-add-instruction';
       add.textContent = '+ Add instruction';
+      add.disabled = lessonTimeLocked();
+      add.title = add.disabled?participationMessage(selected):'';
       add.onclick = () => openComposer({standalone:true,instruction:true});
       return add;
     };
@@ -1229,7 +1237,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       };
       const summary = document.createElement('summary');
       summary.className = 'unit-instruction-summary';
-      summary.textContent = 'Teacher instructions · ' + instructions.length;
+      summary.textContent = (lessonTimeLocked()?'🔒 ':'')+'Teacher instructions · ' + instructions.length;
+      summary.title = lessonTimeLocked()?participationMessage(selected):'';
       details.append(summary, instructionBody);
       if (canAddInstruction) details.append(addInstruction());
       instructionGroup.append(details);
@@ -1343,6 +1352,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         toggleBtn.type = 'button';
         toggleBtn.className = 'unit-text-button';
         toggleBtn.textContent = item.status === 'draft' ? 'Publish' : 'To draft';
+        if(lessonTimeLocked()){toggleBtn.disabled=true;toggleBtn.title=participationMessage(selected);}
         if(!isTeacher&&item.status==='draft'&&!storedCommentAllowed(item)){toggleBtn.disabled=true;toggleBtn.title='This comment format has been disabled by the teacher.';}
         toggleBtn.onclick = async event => {
           event.stopPropagation();
@@ -1359,6 +1369,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         remove.type = 'button';
         remove.className = 'unit-text-button';
         remove.textContent = 'Delete';
+        if(lessonTimeLocked()){remove.disabled=true;remove.title=participationMessage(selected);}
         remove.onclick = async event => {
           event.stopPropagation();
           try {
@@ -1481,6 +1492,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
             toggleReply.type = 'button';
             toggleReply.className = 'unit-text-button';
             toggleReply.textContent = reply.status === 'draft' ? 'Publish' : 'To draft';
+            if(lessonTimeLocked()){toggleReply.disabled=true;toggleReply.title=participationMessage(selected);}
             toggleReply.onclick = async event => {
               event.stopPropagation();
               try { await toggleBlobTeacherReplyStatus(item.author_id, reply); await loadComments({local:true}); }
@@ -1490,6 +1502,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
             delReply.type = 'button';
             delReply.className = 'unit-text-button';
             delReply.textContent = 'Delete';
+            if(lessonTimeLocked()){delReply.disabled=true;delReply.title=participationMessage(selected);}
             delReply.onclick = async event => {
               event.stopPropagation();
               try { await deleteBlobTeacherReply(item.author_id, reply.id); await loadComments({local:true}); }
@@ -1552,7 +1565,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         comments = mergeBlobComments(result);
         if (focusedComment) {
           focusedComment = findCurrentComment(focusedComment);
-          if(focusedComment&&lockedInstruction(focusedComment)&&!$('[data-focused-text]').hidden)showFocusedCommentText($('[data-focused-text-body]'),focusedComment);
+          if(focusedComment&&(lockedInstruction(focusedComment)||lessonTimeLocked())&&!$('[data-focused-text]').hidden)showFocusedCommentText($('[data-focused-text-body]'),focusedComment);
         }
         renderComments();
         updateTimeline();
@@ -1808,7 +1821,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const entryDraft = commentDrafts.get(id);
     if (!entryDraft) throw new Error('The comment draft is no longer available.');
     const target = selected && draftKey(selected) === id ? selected : null;
-    if(!isTeacher&&target&&(!composerOptions().video||participationBlocked()))throw Error('Video comments are unavailable.');
+    if(target&&(participationBlocked(target)||(!isTeacher&&!composerOptions().video)))throw Error('Video comments are unavailable.');
     if(target&&entryDraft.instruction&&instructionsLocked(target))throw Error(instructionLockMessage);
     if(autoPublish && isTeacher && target && isBlobLesson(target) && !isLibraryEntry(target) && storage.mediaSession?.commentQueueAvailable){
       if(!composerEditor.isValid())throw Error('Finish inserting files or correct the formatting first.');
@@ -1909,6 +1922,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         if (storage.user?.id !== userId) throw new Error('The active account changed.');
         await ensureCommentAttachmentsReady(storage,record.rich_text);
         if (storage.user?.id !== userId) throw new Error('The active account changed.');
+        if (lessonTimeLocked(target)) throw new Error(participationMessage(target));
         if (isBlobLesson(target)) {
           const latest = isLibraryEntry(target)
             ? {teacher_comments: selected?.comments || [], teacher_revision: 0, student_threads: []}
