@@ -741,6 +741,11 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     try{return JSON.parse(localStorage.getItem(editDraftKey(item))||'null');}catch{return null;}
   }
   const fingerprint=item=>JSON.stringify([item?.body||'',item?.rich_text||null]);
+  let editingKey=null;
+  function projectedComment(item){
+    const local=canEditComment(item)?getEditDraft(item):null;
+    return local?.queued&&local.original===fingerprint(item)?{...item,...local.value}:item;
+  }
   function findCurrentComment(item){
     if(item.replyStudentId){
       const parent=comments.find(c=>c.author_id===item.replyStudentId&&c.teacher_replies?.some(r=>r.id===item.id));
@@ -772,14 +777,19 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     }
   }
   function showFocusedCommentText(container,item){
-    renderCommentRichText(container,item,{storage,onError:message=>say(message,true)});
+    editingKey=null;
+    const projected=projectedComment(item);
+    renderCommentRichText(container,projected,{storage,onError:message=>say(message,true)});
+    if(projected!==item){const pending=document.createElement('small');pending.textContent='Saved locally · awaiting sync';container.append(pending);}
     if(!canEditComment(item))return;
     const edit=document.createElement('button');edit.type='button';edit.className='quiet small studio-comment-edit';
     edit.textContent='Edit';edit.onclick=()=>openCommentEdit(item);container.prepend(edit);
   }
   function openCommentEdit(item){
     if(!canEditComment(item))return;
+    if(posting)return;
     const targetId=selected.id, key=editDraftKey(item);
+    editingKey=key;
     const container=$('[data-focused-text-body]');
     $('[data-focused-text]').hidden=false;
     container.replaceChildren();
@@ -794,29 +804,60 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const cancel=document.createElement('button'),save=document.createElement('button');
     cancel.type=save.type='button';cancel.className='quiet small';save.className='primary small';
     cancel.textContent='Cancel';save.textContent='Save changes';
-    cancel.onclick=()=>{try{localStorage.removeItem(key);}catch{}showFocusedCommentText(container,item);};
+    cancel.onclick=()=>{try{localStorage.removeItem(key);}catch{}showFocusedCommentText(container,item);renderComments();};
     save.onclick=async()=>{
       if(posting||selected?.id!==targetId||focusedComment?.id!==item.id)return;
       let value;try{if(!editor.isValid())throw Error('Finish inserting files or correct the formatting first.');value=editor.read();if(!value.body&&!item.asset_id)throw Error('Enter some text.');}
       catch(error){say(error.message,true);return;}
-      try{localStorage.setItem(key,JSON.stringify({original,value}));}
+      const record={original,value,queued:true};
+      try{localStorage.setItem(key,JSON.stringify(record));}
       catch(error){say('Could not save the edit locally: '+error.message,true);return;}
-      save.disabled=cancel.disabled=true;editor.setDisabled(true);
-      posting=true;updateTimeline();
-      try{
-        await ensureCommentAttachmentsReady(storage,value.rich_text);
-        if(selected?.id!==targetId||destroyed)throw Error('The active item changed. Reopen the local edit to save it.');
-        await saveEditedComment(item,value);
-        try{localStorage.removeItem(key);}catch{}
-        if(destroyed||selected?.id!==targetId)return;
-        await loadComments({local:true});
-        const current=findCurrentComment(item);
-        if(focusedComment?.id===item.id&&current){focusedComment=current;showFocusedCommentText(container,current);renderComments();}
-        say('Changes saved.');
-      }catch(error){if(!destroyed&&selected?.id===targetId)say('Edit kept locally. Reopen or retry Save: '+error.message,true);}
-      finally{posting=false;if(!destroyed){save.disabled=cancel.disabled=false;editor.setDisabled(false);updateTimeline();}}
+      editingKey=null;
+      showFocusedCommentText(container,item);renderComments();
+      say('Edit saved locally.');
+      await synchronizeEditedComment(item,record,key);
+
     };
     actions.append(cancel,save);container.append(editor.element,actions);editor.editor.focus();
+  }
+  async function synchronizeEditedComment(item,record,key){
+    if(posting||destroyed||!selected||!canEditComment(item)||editingKey===key)return;
+    const targetId=selected.id, classId=selected.class_id;
+    if(record.original!==fingerprint(item)){
+      if(fingerprint(record.value)===fingerprint(item)){try{localStorage.removeItem(key);}catch{}}
+      else say('A saved local edit conflicts with a newer comment. Reopen the edit to review it.',true);
+      return;
+    }
+    posting=true;updateTimeline();
+    try{
+      if(navigator.onLine===false)throw Error('Offline');
+      await ensureCommentAttachmentsReady(storage,record.value.rich_text);
+      if(selected?.id!==targetId||selected?.class_id!==classId||destroyed||storage.user?.id!==userId)
+        throw Error('The active item changed.');
+      await saveEditedComment(item,record.value);
+      try{localStorage.removeItem(key);}catch{}
+      if(destroyed||selected?.id!==targetId||selected?.class_id!==classId)return;
+      await loadComments({local:true});
+      const current=findCurrentComment(item);
+      if(focusedComment?.id===item.id&&current&&!editingKey){focusedComment=current;showFocusedCommentText($('[data-focused-text-body]'),current);}
+      renderComments();say('Changes saved.');
+    }catch(error){
+      if(!destroyed&&selected?.id===targetId){
+        if(error.status===409)await loadComments({force:true});
+        say('Edit saved locally. Waiting to synchronize: '+error.message,true);
+      }
+    }finally{posting=false;if(!destroyed)updateTimeline();}
+  }
+  async function retryQueuedEdits({attachmentsOnly=false}={}){
+    if(posting||destroyed||navigator.onLine===false||!blobState)return;
+    const target=selected?.id;
+    for(const item of comments.flatMap(c=>[c,...(c.teacher_replies||[]).map(r=>({...r,is_teacher:true,replyStudentId:c.author_id}))])){
+      if(destroyed||selected?.id!==target||posting)return;
+      if(!canEditComment(item))continue;
+      const record=getEditDraft(item);
+      if(record?.queued&&(!attachmentsOnly||commentAttachments(record.value?.rich_text).length))
+        await synchronizeEditedComment(item,record,editDraftKey(item));
+    }
   }
   function addCommentEditAction(container,item){
     if(!canEditComment(item))return;
@@ -972,6 +1013,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   async function focusCommentOnStage(item) {
     if (composerOpen && draft()?.standalone) closeComposer();
+    editingKey=null;
     focusedComment = item && !item.is_prompt ? item : null;
     syncStageAuthor();
     clearMediaPlayer(player);
@@ -1201,7 +1243,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       }
 
       const body = article.querySelector('p');
-      renderCommentPreview(body,item);
+      renderCommentPreview(body,projectedComment(item));
       body.classList.add('studio-comment-preview');
 
       const footer = article.querySelector('footer');
@@ -1363,7 +1405,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
           }
           if (String(reply.body || '').trim() && !(reply.asset_id && String(reply.body || '').trim() === 'Video comment')) {
             const rBody = document.createElement('p');
-            renderCommentPreview(rBody,reply);
+            renderCommentPreview(rBody,projectedComment({...reply,is_teacher:true,replyStudentId:item.author_id}));
             rBody.classList.add('studio-comment-preview');
             replyEl.append(rBody);
           }
@@ -1460,6 +1502,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         }
         renderComments();
         say('');
+        if(!posting)void retryQueuedEdits();
         return;
       }
       const result = await request(commentPath(selected));
@@ -1490,6 +1533,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     closeReplyOverlay();
     closeComposer();
     focusedComment = null;
+    editingKey=null;
     replyTarget = null;
     videoWarningDismissed = false;
     clearMediaPlayer(player);
@@ -2050,7 +2094,14 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     void postPending(target, record);
   }
 
-  const retryPending = () => { if(selected)void loadComments({force:true}); const pending = selected && readPending(selected); if (pending) void postPending(selected, pending); };
+  const retryPending = () => { if(selected)void loadComments({force:true}); const pending = selected && readPending(selected); if (pending) void postPending(selected, pending); else void retryQueuedEdits(); };
+  const retryAttachments=()=>{
+    if(posting||destroyed||!selected||navigator.onLine===false)return;
+    const pending=readPending(selected);
+    if(pending&&commentAttachments(pending.rich_text).length)void postPending(selected,pending);
+    else void retryQueuedEdits({attachmentsOnly:true});
+  };
+  window.addEventListener('still-media-cache-changed',retryAttachments);
   const onBeforeUnload = event => {
     persistComposerDraft();
     if (hasUnsavedComposerDraft(draft())) {
@@ -2110,7 +2161,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   void choose(entry);
   return {
     refresh:refreshDiscussion,
-    hasPendingWork(){return posting||Boolean(composerOpen&&hasUnsavedComposerDraft(draft()));},
+    hasPendingWork(){return posting||Boolean(editingKey)||Boolean(composerOpen&&hasUnsavedComposerDraft(draft()));},
     updateEntryComments(next){
       if(destroyed||next?.id!==selected?.id||next?.class_id!==selected?.class_id)return false;
       // Preserve the editor only for comment-only changes. Other class
@@ -2135,6 +2186,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       closeReplyOverlay();
       clearMediaPlayer(player);
       window.removeEventListener('online', retryPending);
+      window.removeEventListener('still-media-cache-changed',retryAttachments);
       window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener('still-local-cache-cleared', onLocalCacheCleared);
       ++requestId;
