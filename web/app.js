@@ -2789,6 +2789,7 @@ function renderLibraryDiscussion() {
     entries: [],
     backHref,
     backLabel: 'Back to Library',
+    chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary,
     onSaveLibraryComments: nextComments => saveLibraryEntryContent({comments: nextComments})
   });
 }
@@ -2834,6 +2835,7 @@ function renderDraftDiscussion() {
     userId: lmsUser?.id,
     storage,
     onItemUpdated: syncEditedDraftItem,
+    chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary,
     fromClasses,
     isDraftIsolated: true,
     onExitDraftMode: exitStudioDraftMode
