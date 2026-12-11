@@ -2,6 +2,7 @@
 // No browser or Worker I/O.
 import {publicAssessment} from './instructional-content.js';
 import {own} from './contracts.js';
+import {publicVideoFeedback} from './video-feedback.js';
 
 const arrays=v=>Array.isArray(v)?v:[];
 
@@ -20,6 +21,7 @@ function projectStudentStudyComments(comments){
       void correct_choice;void correct_answer;
       next.question=pubQuestion;
     }
+    if(own(c,'feedback'))next.feedback=publicVideoFeedback(c.feedback);
     visible.push(next);
   }
   return visible;
@@ -144,6 +146,8 @@ export function collectStudentAssetIds(studentCourse){
         if(c.description!=null)collectDescriptionAssetIds(c.description,ids);
         if(c.body!=null)collectDescriptionAssetIds(c.body,ids);
         if(c.rich_text!=null)collectDescriptionAssetIds(c.rich_text,ids);
+        for(const entry of publicVideoFeedback(c.feedback))
+          for(const clip of entry.clips)ids.add(clip.asset_id);
       }
     }
   }
