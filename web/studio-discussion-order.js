@@ -43,6 +43,15 @@ export function studioStageAuthor(item,hasSelection=true){
   return !item||item.is_prompt||item.is_teacher?'Teacher':item.author_name||'Student';
 }
 
+// Class comment preferences are presentation policy, not assignment response permissions.
+export function studioCommentOptions(item,{isTeacher=false,isSubmission=false}={}){
+  const exempt=isTeacher||Boolean(item?.is_assignment&&isSubmission);
+  return {video:exempt||item?.allow_video_comments!==false,text:exempt||item?.allow_text_comments!==false};
+}
+export function studioCommentFormatAllowed(options,{video=false,text=false}={}){
+  return (options.video||!video)&&(options.text||!text)&&(options.video||options.text);
+}
+
 // These are the effective dates already projected from class, unit and item.
 // The server still enforces all participation restrictions.
 export function studioParticipationStart(item,{isTeacher=false,now=Date.now()}={}){

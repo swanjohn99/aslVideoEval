@@ -15,6 +15,8 @@ import {
 import {projectStudentStudioData} from '../../../web/classes-data/student-studio-projection.js';
 import {studentStudioUrl,studentItemStatusBadge,studentClassesNextBoundary} from '../../../web/classes-data/student-classes-view.js';
 import {projectStudentClass} from '../../../shared/classes-data/class-projection.js';
+import {validateSingleClass} from '../../../shared/classes-data/model.js';
+import {studioCommentOptions,studioCommentFormatAllowed} from '../../../web/studio-discussion-order.js';
 
 const ORIGIN='https://clipresponse-staging.michelle-boruah.workers.dev';
 
@@ -455,4 +457,24 @@ test('student status ignores stale flags and schedules local refresh at due and 
   assert.equal(studentClassesNextBoundary([course],100),200);
   assert.equal(studentClassesNextBoundary([course],200),250);
   assert.equal(studentClassesNextBoundary([course],300),null);
+});
+
+test('optional class comment formats survive projection and exempt required assignment responses',async()=>{
+  const base={id:'class-comment-policy',title:'ASL',publication_state:'published',starts_at:null,ends_at:null,revision:0,timezone:'UTC',deadline_time:'17:00',tags:[],favorite:false,units:[]};
+  assert.deepEqual(studioCommentOptions(projectStudentClass(base)),{video:true,text:true});
+  for(const video of [false,true])for(const text of [false,true]){
+    const course=await validateSingleClass({...base,allow_video_comments:video,allow_text_comments:text});
+    const student=projectStudentClass(course);
+    assert.equal(student.allow_video_comments,video);assert.equal(student.allow_text_comments,text);
+    const options=studioCommentOptions(student);
+    assert.deepEqual(options,{video,text});
+    assert.equal(studioCommentFormatAllowed(options,{video:true}),video);
+    assert.equal(studioCommentFormatAllowed(options,{text:true}),text);
+    assert.equal(studioCommentFormatAllowed(options,{video:true,text:true}),video&&text);
+    assert.deepEqual(studioCommentOptions(student,{isTeacher:true}),{video:true,text:true});
+    assert.deepEqual(studioCommentOptions({...student,is_assignment:true},{isSubmission:true}),{video:true,text:true});
+    assert.deepEqual(studioCommentOptions({...student,is_assignment:true}),options);
+    assert.deepEqual(studioCommentOptions(student,{isSubmission:true}),options);
+  }
+  await assert.rejects(validateSingleClass({...base,allow_text_comments:'false'}));
 });

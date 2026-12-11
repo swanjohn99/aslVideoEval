@@ -91,6 +91,7 @@ export function projectStudentClass(course){
     deadline_time:course.deadline_time,
     units:arrays(course.units).map(projectStudentUnit).filter(Boolean)
   };
+  for(const key of ['allow_video_comments','allow_text_comments'])if(own(course,key))result[key]=course[key];
   if(own(course,'start_origin'))result.start_origin=course.start_origin;
   if(own(course,'end_origin'))result.end_origin=course.end_origin;
   return result;
