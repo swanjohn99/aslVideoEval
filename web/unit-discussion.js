@@ -5,11 +5,12 @@ import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {recordStudentSubmission, openVideoPopup} from './student-recorder.js';
 import {renderVideoTextContent} from './teaching-description.js';
-import {createCommentEditor,renderCommentRichText,commentPreview} from './studio-comment-rich-text.js';
+import {createCommentEditor,renderCommentRichText,renderCommentPreview,ensureCommentAttachmentsReady} from './studio-comment-rich-text.js';
 
 import {isStudioInstruction, showStudioCommentAuthor, studioStageAuthor, studioParticipationStart, studioParticipationEnd, studioParticipationMessage, studioResponseButtonLabel, studioParticipationNextChange, partitionStudioDiscussion, orderDiscussionThreads} from './studio-discussion-order.js';
 import {groupStudentReviews,reviewCounts} from './student-thread-review.js';
 import {nextUnansweredQuestion, clampQuizSeek, extractVideoQuestionCheckpoints} from './quiz-core.js';
+import {commentAttachments} from '../shared/classes-data/comment-rich-text.js';
 import {RELEASE_ID} from './release-id.js';
 import {saveComposerDraft, loadComposerDraft, clearComposerDraft, hasUnsavedComposerDraft} from './studio-draft-state.js';
 import {summarizeAssignmentNotice} from '../shared/classes-data/instructional-content.js';
@@ -238,6 +239,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   const legacyBody = $('#unit-comment-body');
   const composerEditor = createCommentEditor({
+    storage,canAttach:()=>isBlobLesson(selected)&&!$('[data-question-toggle]').checked,
     onError: message=>say(message,true),
     onChange: value=>{
       const entryDraft=draft();if(!entryDraft)return;
@@ -678,8 +680,9 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       selected = {...selected, ...(updated?.item || updated || {}), comments: nextComments};
       return;
     }
-    const saved = await storage.teacherClassStore.saveItemContent(selected.class_id, selected.id, {comments: nextComments});
-    selected = {...selected, comments: saved?.item?.comments || nextComments};
+    const target=selected;
+    const saved = await storage.teacherClassStore.saveItemContent(target.class_id, target.id, {comments: nextComments});
+    if(selected?.id===target.id&&selected?.class_id===target.class_id)selected = {...selected, comments: saved?.item?.comments || nextComments};
     onItemUpdated?.(saved);
   }
 
@@ -769,7 +772,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     }
   }
   function showFocusedCommentText(container,item){
-    renderCommentRichText(container,item);
+    renderCommentRichText(container,item,{storage,onError:message=>say(message,true)});
     if(!canEditComment(item))return;
     const edit=document.createElement('button');edit.type='button';edit.className='quiet small studio-comment-edit';
     edit.textContent='Edit';edit.onclick=()=>openCommentEdit(item);container.prepend(edit);
@@ -782,7 +785,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     container.replaceChildren();
     const original=fingerprint(item),local=getEditDraft(item);
     if(local&&local.original!==original)say('This comment changed since the local edit. Review the current version before saving.',true);
-    const editor=createCommentEditor({onError:message=>say(message,true),onChange:value=>{
+    const editor=createCommentEditor({storage,onError:message=>say(message,true),onChange:value=>{
       try{localStorage.setItem(key,JSON.stringify({original,value}));}
       catch{say('Unable to preserve this edit locally.',true);}
     }});
@@ -794,13 +797,15 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     cancel.onclick=()=>{try{localStorage.removeItem(key);}catch{}showFocusedCommentText(container,item);};
     save.onclick=async()=>{
       if(posting||selected?.id!==targetId||focusedComment?.id!==item.id)return;
-      let value;try{value=editor.read();if(!value.body&&!item.asset_id)throw Error('Enter some text.');}
+      let value;try{if(!editor.isValid())throw Error('Finish inserting files or correct the formatting first.');value=editor.read();if(!value.body&&!item.asset_id)throw Error('Enter some text.');}
       catch(error){say(error.message,true);return;}
       try{localStorage.setItem(key,JSON.stringify({original,value}));}
       catch(error){say('Could not save the edit locally: '+error.message,true);return;}
       save.disabled=cancel.disabled=true;editor.setDisabled(true);
       posting=true;updateTimeline();
       try{
+        await ensureCommentAttachmentsReady(storage,value.rich_text);
+        if(selected?.id!==targetId||destroyed)throw Error('The active item changed. Reopen the local edit to save it.');
         await saveEditedComment(item,value);
         try{localStorage.removeItem(key);}catch{}
         if(destroyed||selected?.id!==targetId)return;
@@ -991,7 +996,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       $('.unit-empty').hidden = true;
       if (hasVideo) {
         focusedTextSection.hidden = !String(focusedComment.body||'').trim() || focusedComment.body==='Video comment';
-        if(!focusedTextSection.hidden)showFocusedCommentText(focusedTextBody,focusedComment);
+        if(!focusedTextSection.hidden){focusedTextSection.classList.toggle('is-instruction',isStudioInstruction(focusedComment,{isAssignment:Boolean(selected?.is_assignment)}));showFocusedCommentText(focusedTextBody,focusedComment);}
         const targetCommentId = focusedComment.id;
         void storage.bindPlayer(player, focusedComment.asset_id, {
           userInitiated: true,
@@ -1196,7 +1201,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       }
 
       const body = article.querySelector('p');
-      body.textContent = commentPreview(item);
+      renderCommentPreview(body,item);
       body.classList.add('studio-comment-preview');
 
       const footer = article.querySelector('footer');
@@ -1358,7 +1363,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
           }
           if (String(reply.body || '').trim() && !(reply.asset_id && String(reply.body || '').trim() === 'Video comment')) {
             const rBody = document.createElement('p');
-            rBody.textContent = commentPreview(reply);
+            renderCommentPreview(rBody,reply);
             rBody.classList.add('studio-comment-preview');
             replyEl.append(rBody);
           }
@@ -1705,6 +1710,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     if (!entryDraft) throw new Error('The comment draft is no longer available.');
     const target = selected && draftKey(selected) === id ? selected : null;
     if(autoPublish && isTeacher && target && isBlobLesson(target) && !isLibraryEntry(target) && storage.mediaSession?.commentQueueAvailable){
+      if(!composerEditor.isValid())throw Error('Finish inserting files or correct the formatting first.');
+      if($('[data-question-toggle]').checked&&commentAttachments(entryDraft.rich_text).length)throw Error('Remove attachments before creating a quiz checkpoint.');
       const record=buildCommentRecord(target,entryDraft,'published',true);
       const destination={id:target.id,class_id:target.class_id,is_assignment:!!target.is_assignment,
         publication_state:target.publication_state,locked:!!target.locked,student_started:!!target.student_started};
@@ -1797,6 +1804,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
           assetId = synced.asset_id || synced.asset?.id || synced.receipt?.asset_id;
           if (!assetId) throw Object.assign(new Error('The saved video has no server asset.'), {uploadFailed: true});
         }
+        if (storage.user?.id !== userId) throw new Error('The active account changed.');
+        await ensureCommentAttachmentsReady(storage,record.rich_text);
         if (storage.user?.id !== userId) throw new Error('The active account changed.');
         if (isBlobLesson(target)) {
           const latest = isLibraryEntry(target)
@@ -2034,6 +2043,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const existing=readPending(target);
     if(existing){void postPending(target,existing);return;}
     if(!composerEditor.isValid()||(!entryDraft?.body.trim()&&!entryDraft?.file))return;
+    if($('[data-question-toggle]').checked&&commentAttachments(entryDraft.rich_text).length){say('Remove attachments before creating a quiz checkpoint.',true);return;}
     const record=buildCommentRecord(target,entryDraft,statusValue);
     try { persistPending(target, record); }
     catch (error) { say('Could not save the comment locally: ' + error.message, true); return; }
