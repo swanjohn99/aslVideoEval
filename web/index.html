@@ -86,9 +86,9 @@
         <label class="sr-only" for="seek">Playback position</label><input id="seek" type="range" min="0" max="1" step="0.01" value="0"><div id="timeline-markers" class="timeline-markers" aria-label="Feedback sections"></div>
         <div class="playback-row"><!-- Mark range controls temporarily disabled; retained for restoration.
         <div class="mark-buttons"><button id="mark-in" class="quiet">Mark start <kbd>I</kbd></button><button id="mark-out" class="quiet">Mark end <kbd>O</kbd></button></div>
-        --><div class="playback-main"><button id="back" class="icon-button" aria-label="Seek back 0.1 seconds">‹</button><button id="play" class="play-button" aria-label="Play video">▶</button><button id="forward" class="icon-button" aria-label="Seek forward 0.1 seconds">›</button><span id="speed"></span><button id="fullscreen" class="quiet">Full screen</button><button id="export" class="primary" data-teacher-only aria-keyshortcuts="E" title="Export feedback (E)">Export feedback <kbd>E</kbd></button><button id="add-feedback" class="primary" aria-keyshortcuts="M" title="Add feedback (M)" hidden>Add feedback <kbd>M</kbd></button></div></div>
+        --><div class="playback-main"><button id="back" class="icon-button" aria-label="Seek back 0.1 seconds">‹</button><button id="play" class="play-button" aria-label="Play video">▶</button><button id="forward" class="icon-button" aria-label="Seek forward 0.1 seconds">›</button><span id="speed"></span><button id="fullscreen" class="quiet">Full screen</button><button id="download-current-video" class="quiet" type="button" title="Save the locally loaded video" hidden disabled>Download</button><button id="export" class="primary" data-teacher-only aria-keyshortcuts="E" title="Export feedback (E)">Export feedback <kbd>E</kbd></button><button id="add-feedback" class="primary" aria-keyshortcuts="M" title="Add feedback (M)" hidden>Add feedback <kbd>M</kbd></button></div></div>
       </div>
-      <div class="submission-media-actions"><span id="video-transfer-actions" class="video-transfer-actions"><button id="download-current-video" class="quiet" type="button" hidden>Download</button><button id="download-older-video" class="quiet" type="button" hidden>Get older video</button><button id="student-record" class="quiet" type="button" hidden>Record</button><button id="student-upload" class="quiet" type="button" hidden>Upload</button><span id="record-upload-closed" class="record-upload-closed" role="status" title="The teacher has started reviewing this submission. Record and upload are closed." hidden>Record/upload closed</span></span></div>
+      <div class="submission-media-actions"><span id="video-transfer-actions" class="video-transfer-actions"><button id="download-older-video" class="quiet" type="button" hidden>Get older video</button><button id="student-record" class="quiet" type="button" hidden>Record</button><button id="student-upload" class="quiet" type="button" hidden>Upload</button><span id="record-upload-closed" class="record-upload-closed" role="status" title="The teacher has started reviewing this submission. Record and upload are closed." hidden>Record/upload closed</span></span></div>
     </section>
     <section id="studio-empty-content" class="studio-empty-content" role="status" hidden></section>
     <section id="unit-discussion" class="unit-discussion" aria-label="Unit video discussion" hidden></section>
@@ -193,6 +193,7 @@
     <span data-speed>
     </span>
     <button class="quiet small" type="button" data-fullscreen>Full screen</button>
+    <button class="quiet small" type="button" data-download-video title="Save the locally loaded video" hidden disabled>Download</button>
     <button class="primary small" type="button" data-feedback aria-controls="unit-stage-composer">Add comment</button>
     </div>
     </div>
