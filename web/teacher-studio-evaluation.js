@@ -31,7 +31,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   const fields=new Map([...panel.querySelectorAll('[id]')].map(node=>[node.id,node]));
   for(const [id,node] of fields)node.id='studio-evaluation-'+id;
   for(const label of panel.querySelectorAll('label[for]'))label.htmlFor='studio-evaluation-'+label.htmlFor;
-  panel.id='studio-evaluation-panel';panel.className='unit-reply-overlay feedback-panel';
+  panel.id='studio-evaluation-panel';panel.className='studio-evaluation-panel feedback-panel';
   panel.setAttribute('aria-label','Evaluation');
   panel.hidden=true;
   root.querySelector('.unit-comments').append(panel);
@@ -70,7 +70,8 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     item=structuredClone(entry);original=snapshot();render(automatic);
   }
   function syncPausedMarker(){
-    const active=player.paused&&pausedAt&&context?.entries.some(e=>e.id===pausedAt&&Math.abs(e.start-player.currentTime)<.15);
+    if(!context?.canEdit())return;
+    const active=player.paused&&pausedAt&&context?.entries.some(e=>e.id===pausedAt&&Math.abs(e.start-player.currentTime)<.015);
     for(const marker of list.children){
       const paused=Boolean(active&&marker.dataset.feedbackId===String(pausedAt));
       marker.classList.toggle('is-playback-feedback',paused);
@@ -134,7 +135,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     requestAnimationFrame(()=>$('feedback-note').focus());
   }
   function hide(){
-    handoff.cancel();panel.hidden=true;item=null;original='';
+    handoff.cancel();pausedAt=null;panel.hidden=true;item=null;original='';
     clearMediaPlayer(preview);preview.pause();preview.removeAttribute('src');preview.load();preview.dataset.evaluationAsset='';
     renderTimeline();
   }
@@ -207,7 +208,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   $('feedback-save-library').onclick=()=>saveLibrary?.(item.clips[0],item.note||'');
   function onTimeUpdate(){
     const now=player.currentTime||0;
-    if(!context?.canEdit()||busy||player.paused||changed()||pending.size){lastTime=now;return;}
+    if(!context?.canEdit()||busy||player.paused||player.seeking||changed()||pending.size){lastTime=now;return;}
     const hit=context.entries.filter(e=>e.status==='published'||!e.status).sort((a,b)=>a.start-b.start)
       .find(e=>e.id!==pausedAt&&e.start>lastTime+.0001&&e.start<=now+.06);
     if(!hit){lastTime=now;return;}
@@ -218,7 +219,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     else handoff.cancel();
   }
   function onSeeking(){
-    if(pausedAt&&Math.abs((context?.entries.find(e=>e.id===pausedAt)?.start??-1)-player.currentTime)<.15)return;
+    if(pausedAt&&Math.abs((context?.entries.find(e=>e.id===pausedAt)?.start??-1)-player.currentTime)<.015)return;
     pausedAt=null;lastTime=player.currentTime;handoff.cancel();syncPausedMarker();
   }
   player.addEventListener('timeupdate',onTimeUpdate);
