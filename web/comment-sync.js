@@ -40,6 +40,7 @@ export async function publishTeacherVideoComment({job,request,teacherStore}){
   const comment={...common,parent_comment_id:record.parentCommentId||null,
     comment_kind:record.commentKind||'video',...(record.question?{question:record.question}:{})};
   const locked=target.locked||target.student_started||(latest.student_threads||[]).some(t=>t.comments?.length);
+  if(target.is_assignment&&locked&&record.instruction)throw Object.assign(Error('Students have already started working on this assignment. Instructions are locked.'),{code:'ASSIGNMENT_LOCKED',status:409});
   const study=target.is_assignment?!locked:(isDraftIsolated||target.publication_state==='draft');
   if(study && record.instruction !== false){
     const saved=await teacherStore.saveItemContent(target.class_id,target.id,{appendComment:comment});
@@ -54,6 +55,6 @@ export async function publishTeacherVideoComment({job,request,teacherStore}){
   return {};
 }
 export function commentRetryable(error){
-  return !['NOT_FOUND','READ_ONLY','INVALID_REQUEST','WORKSPACE_CHANGED','SAVE_REJECTED','FORBIDDEN'].includes(error?.code)&&
+  return !['NOT_FOUND','READ_ONLY','INVALID_REQUEST','WORKSPACE_CHANGED','SAVE_REJECTED','FORBIDDEN','ASSIGNMENT_LOCKED'].includes(error?.code)&&
     (!error?.status||[408,409,425,429].includes(error.status)||error.status>=500);
 }
