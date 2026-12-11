@@ -720,7 +720,7 @@ export async function authorizeLessonReader(db,userId,classId,lessonId){
     const course=await gunzipJson(row.student_data,null,MAX_CLASS_JSON_BYTES);
     for(const unit of course?.units||[]){
       const item=(unit.items||[]).find(item=>item.id===lessonId);
-      if(item&&isPublished(course,unit,item))return {isTeacher:false,assignment:item.type==='assignment',teacherId:row.teacher_id};
+      if(item&&isPublished(course,unit,item))return {isTeacher:false,assignment:item.type==='assignment',commentsPrivate:Boolean(item.comments_private),teacherId:row.teacher_id};
     }
   }
   throw err('FORBIDDEN','You do not have access to this lesson.',403);
