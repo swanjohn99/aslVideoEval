@@ -5,6 +5,7 @@ import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {recordStudentSubmission, openVideoPopup} from './student-recorder.js';
 import {renderVideoTextContent} from './teaching-description.js';
+import {mountLocalVideoDownload} from './video-actions.js';
 import {createCommentEditor,renderCommentRichText,renderCommentPreview,ensureCommentAttachmentsReady} from './studio-comment-rich-text.js';
 
 import {isStudioInstruction, showStudioCommentAuthor, studioStageAuthor, studioParticipationStart, studioParticipationEnd, studioParticipationMessage, studioResponseButtonLabel, studioParticipationNextChange, partitionStudioDiscussion, orderDiscussionThreads} from './studio-discussion-order.js';
@@ -210,6 +211,23 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   const commentPath = item => `/api/feedback/videos/${encodeURIComponent(commentVideoId(item))}/comments`;
   const activeStageAssetId = () => focusedComment ? (focusedComment.asset_id || null) : (selected?.asset_id || null);
   const hasStageVideo = () => Boolean(activeStageAssetId());
+  const stageDownload = mountLocalVideoDownload($('[data-download-video]'), {
+    players: [player],
+    getTarget: () => {
+      const assetId = activeStageAssetId();
+      if (destroyed || root.hidden || storage.user?.id !== userId ||
+          !assetId || player.dataset.mediaAssetId !== String(assetId)) return null;
+      // Keep student quiz/checkpoint playback restrictions intact.
+      if (!isTeacher && selected?.is_assignment) {
+        if (Number(selected.quiz_question_count || 0) > 0 || selected.extra_time_seconds != null) return null;
+        const {questions, answeredIds} = currentCheckpoints();
+        if (nextUnansweredQuestion(questions, answeredIds)) return null;
+      }
+      const asset = storage.records.get(assetId);
+      return {player, assetId, filename: asset?.filename || asset?.original || asset?.name || assetId};
+    },
+    notify: (message, error) => say(message, error)
+  });
   const draftKey = item => String(userId || '') + ':' + commentVideoId(item);
   const draft = () => {
     if (!selected) return null;
@@ -1107,6 +1125,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     }
   }
   function renderComments() {
+    stageDownload.sync();
     syncStageAuthor();
     const list = $('[data-comments]');
     const quickBar = $('[data-quick-bar]');
@@ -2182,6 +2201,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       unsubscribeMedia?.();
       unsubscribeComments?.();
       if(!storage.getCommentController&&!posting)commentController?.close();
+      stageDownload.destroy();
       unbindStudioAspect?.();
       closeReplyOverlay();
       clearMediaPlayer(player);
