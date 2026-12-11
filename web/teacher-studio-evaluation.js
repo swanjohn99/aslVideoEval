@@ -23,13 +23,13 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   for(const id of ['feedback-start','feedback-note','private-note'])$(id).readOnly=false;
   for(const id of ['editor-record','editor-upload','remove-feedback','done-feedback'])$(id).disabled=false;
   $('attached-clips').replaceChildren();$('feedback-note-display').hidden=true;$('published-feedback-text').hidden=true;
-  const status=document.createElement('p');status.setAttribute('role','status');panel.append(status);
+  const status=root.ownerDocument.createElement('p');status.setAttribute('role','status');panel.append(status);
   const report=(message,error=false)=>{status.textContent=message;status.classList.toggle('error',error);notify(message,error);};
-  const list=document.createElement('div');list.className='timeline-markers';
-  const add=document.createElement('button');add.type='button';add.textContent='+ Add feedback';
-  const publish=document.createElement('button');publish.type='button';publish.className='primary small';publish.textContent='Publish';
+  const list=root.ownerDocument.createElement('div');list.className='timeline-markers';
+  const add=root.ownerDocument.createElement('button');add.type='button';add.textContent='+ Add feedback';
+  const publish=root.ownerDocument.createElement('button');publish.type='button';publish.className='primary small';publish.textContent='Publish';
   $('done-feedback').after(publish);
-  const file=document.createElement('input');file.type='file';file.accept='video/*,.mov,.mkv,.avi';file.hidden=true;
+  const file=root.ownerDocument.createElement('input');file.type='file';file.accept='video/*,.mov,.mkv,.avi';file.hidden=true;
   panel.prepend(add,list,file);
   let context=null,item=null,busy=false,original='',destroyed=false;
   const pending=new Map();
@@ -53,7 +53,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   function render(automatic=false){
     list.replaceChildren();
     for(const entry of entries()){
-      const button=document.createElement('button');button.type='button';
+      const button=root.ownerDocument.createElement('button');button.type='button';
       button.textContent=clock(entry.start)+(entry.status==='draft'?' · Draft':'')+(pending.has(entry.id)?' · Unsaved':'');
       button.setAttribute('aria-pressed',String(item?.id===entry.id));
       button.onclick=()=>{if(busy||!context?.canEdit())return;stage();handoff.cancel();player.pause();const next=pending.get(entry.id)||entry;player.currentTime=next.start;select(next);};
@@ -68,10 +68,10 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     const clip=item.clips[0];
     const attached=$('attached-clips');attached.replaceChildren();
     if(clip){
-      const card=document.createElement('div');card.className='attached-clip';
-      const title=document.createElement('div');title.className='attached-clip-title';title.textContent=clip.title||'Signed correction';
-      const actions=document.createElement('div');actions.className='row';
-      const remove=document.createElement('button');remove.type='button';remove.textContent='Remove clip';
+      const card=root.ownerDocument.createElement('div');card.className='attached-clip';
+      const title=root.ownerDocument.createElement('div');title.className='attached-clip-title';title.textContent=clip.title||'Signed correction';
+      const actions=root.ownerDocument.createElement('div');actions.className='row';
+      const remove=root.ownerDocument.createElement('button');remove.type='button';remove.textContent='Remove clip';
       remove.onclick=()=>{handoff.cancel();item.clips=[];render();};
       actions.append(remove);card.append(title,actions);attached.append(card);
     }
@@ -171,7 +171,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     player.pause();pausedAt=hit.id;lastTime=hit.start;player.currentTime=hit.start;
     panel.hidden=false;select(hit,true);
     const current=context,asset=hit.clips?.[0]?.asset_id;
-    if(asset){clearMediaPlayer(preview);void handoff.start(asset,()=>context===current&&item?.id===hit.id&&player.paused&&Math.abs(player.currentTime-hit.start)<.15);}
+    if(asset){clearMediaPlayer(preview);void handoff.start(asset,()=>context===current&&current.canEdit()&&item?.id===hit.id&&player.paused&&Math.abs(player.currentTime-hit.start)<.15);}
     else handoff.cancel();
   }
   function onSeeking(){
