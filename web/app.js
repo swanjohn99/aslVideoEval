@@ -30,7 +30,7 @@ import {startTimedEvaluation} from './timed-evaluation.js';
 import {createTimedPlayback, separateTimedManifest} from './timed-playback.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
 import {hasPublishedStudentFeedback, isPublishedReviewViewer, resetStudentFeedbackPanel} from './student-feedback-panel.js';
-import {mountUnitDiscussion} from './unit-discussion.js?v=20261210-timed-comment-lock';
+import {mountUnitDiscussion} from './unit-discussion.js?v=20261211-evaluation-ui';
 import {mountStudioLayout} from './studio-layout.js?v=20261208-studio-layout';
 import {placeContentPanel, renderVideoTextContent} from './teaching-description.js';
 import {mountStudentQuiz} from './quiz-student.js';
@@ -784,6 +784,7 @@ function applyShortcutLabels() {
   node.title = `Browse for video (${letter}) · use source files directly; audio is permanently removed when preparing MP4/MOV files`;
   node.setAttribute('aria-keyshortcuts', letter);
   labelExportButtons();
+  unitDiscussion?.refreshShortcutLabels?.();
 }
 function updateHint() {
   if (isLmsStudent) {
@@ -2633,7 +2634,7 @@ function renderUnitDiscussion() {
   unitDiscussion=mountUnitDiscussion(root,{
     entry:selectedUnitLesson,isTeacher:!!isLmsTeacher,userId:lmsUser?.id,storage,
     onItemUpdated:syncEditedStudioItem,onReviewCounts:teacherReviewCountsChanged,fromClasses,
-    chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary
+    chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary,getFeedbackShortcuts:()=>state?.session?.shortcuts
   });
 }
 function renderAssignmentDiscussion(context) {
@@ -2657,7 +2658,7 @@ function renderAssignmentDiscussion(context) {
     storage,
     onItemUpdated: syncEditedStudioItem,
     onReviewCounts: teacherReviewCountsChanged,
-    chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary,
+    chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary,getFeedbackShortcuts:()=>state?.session?.shortcuts,
     fromClasses
   });
 }
@@ -2789,7 +2790,7 @@ function renderLibraryDiscussion() {
     entries: [],
     backHref,
     backLabel: 'Back to Library',
-    chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary,
+    chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary,getFeedbackShortcuts:()=>state?.session?.shortcuts,
     onSaveLibraryComments: nextComments => saveLibraryEntryContent({comments: nextComments})
   });
 }
@@ -2835,7 +2836,7 @@ function renderDraftDiscussion() {
     userId: lmsUser?.id,
     storage,
     onItemUpdated: syncEditedDraftItem,
-    chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary,
+    chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary,getFeedbackShortcuts:()=>state?.session?.shortcuts,
     fromClasses,
     isDraftIsolated: true,
     onExitDraftMode: exitStudioDraftMode
