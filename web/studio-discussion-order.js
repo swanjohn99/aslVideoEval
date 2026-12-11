@@ -38,6 +38,18 @@ export function orderDiscussionThreads(comments){
   return ordered.filter(c=>rootId(c)===c.id).flatMap(c=>[c,...(children.get(c.id)||[])]);
 }
 
+// A timed comment targets its parent video, or the legacy item-level prompt.
+export function studentTimedCommentVideo(item,comments,selected){
+  if(!item.parent_comment_id)return selected?.asset_id?null:undefined;
+  const parent=comments.find(c=>c.id===item.parent_comment_id);
+  if(parent)return parent.asset_id?(parent.is_prompt?null:parent):undefined;
+  for(const comment of comments){
+    const reply=comment.teacher_replies?.find(r=>r.id===item.parent_comment_id&&r.asset_id);
+    if(reply)return {...reply,is_teacher:true,author_name:'Teacher',replyStudentId:comment.author_id};
+  }
+  return undefined;
+}
+
 export function studioStageAuthor(item,hasSelection=true){
   if(!hasSelection)return '';
   return !item||item.is_prompt||item.is_teacher?'Teacher':item.author_name||'Student';

@@ -9,7 +9,7 @@ import {renderVideoTextContent} from './teaching-description.js';
 import {mountLocalVideoDownload} from './video-actions.js';
 import {createCommentEditor,renderCommentRichText,renderCommentPreview,ensureCommentAttachmentsReady} from './studio-comment-rich-text.js';
 
-import {isStudioInstruction, showStudioCommentAuthor, studioStageAuthor, studioParticipationStart, studioParticipationEnd, studioParticipationMessage, studioResponseButtonLabel, studioParticipationNextChange, studioCommentOptions, studioCommentFormatAllowed, partitionStudioDiscussion, orderDiscussionThreads} from './studio-discussion-order.js';
+import {isStudioInstruction, showStudioCommentAuthor, studioStageAuthor, studioParticipationStart, studioParticipationEnd, studioParticipationMessage, studioResponseButtonLabel, studioParticipationNextChange, studioCommentOptions, studioCommentFormatAllowed, partitionStudioDiscussion, orderDiscussionThreads, studentTimedCommentVideo} from './studio-discussion-order.js';
 import {groupStudentReviews,reviewCounts} from './student-thread-review.js';
 import {nextUnansweredQuestion, clampQuizSeek, extractVideoQuestionCheckpoints} from './quiz-core.js';
 import {commentAttachments} from '../shared/classes-data/comment-rich-text.js';
@@ -212,6 +212,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   const commentPath = item => `/api/feedback/videos/${encodeURIComponent(commentVideoId(item))}/comments`;
   const activeStageAssetId = () => focusedComment ? (focusedComment.asset_id || null) : (selected?.asset_id || null);
   const hasStageVideo = () => Boolean(activeStageAssetId());
+  let pendingStudentSeek = null;
   const stageDownload = mountLocalVideoDownload($('[data-download-video]'), {
     players: [player],
     getTarget: () => {
@@ -1122,11 +1123,12 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     author.title=author.textContent;
   }
 
-  async function focusCommentOnStage(item) {
+  async function focusCommentOnStage(item, studentTimestamp = null) {
     if(teacherEvaluation&&!teacherEvaluation.close())return;
     if (composerOpen && draft()?.standalone) closeComposer();
     editingKey=null;
     focusedComment = item && !item.is_prompt ? item : null;
+    pendingStudentSeek = studentTimestamp;
     syncStageAuthor();
     clearMediaPlayer(player);
     player.pause();
@@ -1180,7 +1182,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       if (selected?.asset_id) {
         const requestedId = selected.id;
         void storage.bindPlayer(player, selected.asset_id, {
-          automatic: true,
+          automatic: true, userInitiated: studentTimestamp !== null,
           onError: error => say(error.message, true)
         }).then(() => {
           if (selected?.id === requestedId && !focusedComment) player.playbackRate = playbackSpeed;
@@ -1194,6 +1196,18 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     renderComments();
     updateTimeline();
     if(canEvaluateVideo()&&evaluationEntries(focusedComment).length)openTeacherEvaluation();
+  }
+
+  function jumpToStudentComment(item) {
+    const target = studentTimedCommentVideo(item, comments, selected);
+    if (target === undefined) { say('The video for this timestamp is no longer available.', true); return; }
+    const assetId = target?.asset_id || selected?.asset_id;
+    if ((focusedComment?.id || null) === (target?.id || null) &&
+        player.readyState >= 1 && player.dataset.mediaAssetId === String(assetId)) {
+      seek(Number(item.timestamp));
+    } else {
+      void focusCommentOnStage(target, Number(item.timestamp));
+    }
   }
 
   function groupedReviewMode(){
@@ -1350,13 +1364,13 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         draftBadge.textContent = 'Draft';
         heading.append(draftBadge);
       }
-      if (item.timestamp != null && hasStageVideo()) {
+      if (item.timestamp != null && (!item.is_teacher || hasStageVideo())) {
         const jump = document.createElement('button');
         jump.type = 'button';
         jump.className = 'unit-comment-time';
         jump.textContent = time(item.timestamp);
         jump.setAttribute('aria-label', `Jump to ${time(item.timestamp)}`);
-        jump.onclick = event => {event.stopPropagation(); seek(item.timestamp);};
+        jump.onclick = event => {event.stopPropagation(); if (item.is_teacher) seek(item.timestamp); else jumpToStudentComment(item);};
         heading.append(jump);
       }
 
@@ -1655,6 +1669,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     closeReplyOverlay();
     closeComposer();
     focusedComment = null;
+    pendingStudentSeek = null;
     editingKey=null;
     replyTarget = null;
     videoWarningDismissed = false;
@@ -1795,7 +1810,14 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   }
 
   player.addEventListener('timeupdate', updateTimeline);
-  player.addEventListener('loadedmetadata', () => { renderStageMarkers(); updateTimeline(); });
+  player.addEventListener('loadedmetadata', () => {
+    if (pendingStudentSeek !== null && player.dataset.mediaAssetId === String(activeStageAssetId())) {
+      const timestamp = pendingStudentSeek;
+      pendingStudentSeek = null;
+      seek(timestamp);
+    }
+    renderStageMarkers(); updateTimeline();
+  });
   player.addEventListener('durationchange', () => { renderStageMarkers(); updateTimeline(); });
   player.addEventListener('play', () => {
     if (!videoWarningDismissed) {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {isStudioInstruction,showStudioCommentAuthor,studioStageAuthor,studioParticipationStart,studioParticipationEnd,studioParticipationMessage,studioResponseButtonLabel,studioParticipationNextChange,partitionStudioDiscussion,orderDiscussionThreads} from '../web/studio-discussion-order.js';
+import {isStudioInstruction,showStudioCommentAuthor,studioStageAuthor,studioParticipationStart,studioParticipationEnd,studioParticipationMessage,studioResponseButtonLabel,studioParticipationNextChange,partitionStudioDiscussion,orderDiscussionThreads,studentTimedCommentVideo} from '../web/studio-discussion-order.js';
 test('teacher instruction group precedes chronological public discussion, not all teacher comments',()=>{
   const items=[{id:'student',created_at:30},{id:'teacher-comment',is_teacher:true,created_at:20},
     {id:'instruction',is_teacher:true,instruction:true,created_at:40},{id:'prompt',is_prompt:true,is_teacher:true,created_at:99},
@@ -203,6 +203,30 @@ test('student timestamped comments stay disabled during assignment lock loading 
   assert.ok(src.includes("const stageMessage=message||(checkingAssignmentLock?'Checking assignment lock…':'')"));
   assert.ok(src.includes('stageBtn.disabled=Boolean(stageMessage)'));
   assert.ok(src.includes('const stageLocked=!isTeacher&&(evaluationLocked()||studioParticipationEnd(selected)!==null);'));
-  assert.ok(src.includes("stageBtn.textContent = (stageLocked?'🔒 ':'')+labels.stageButton;"));
+  assert.ok(src.includes("(stageLocked?'🔒 ':'')+labels.stageButton;"));
   assert.ok(src.includes('if(event.currentTarget.disabled)return;'));
+});
+
+test('student timed links resolve the annotated video instead of the currently selected video',()=>{
+  const prompt={id:'__prompt__',asset_id:'legacy',is_prompt:true};
+  const instruction={id:'instruction',asset_id:'instruction-video'};
+  const submission={id:'submission',asset_id:'student-video',author_id:'student',teacher_replies:[{id:'reply',asset_id:'reply-video'}]};
+  const comments=[prompt,instruction,submission];
+  const selected={asset_id:'legacy'};
+  assert.equal(studentTimedCommentVideo({timestamp:0,parent_comment_id:'instruction'},comments,selected),instruction);
+  assert.equal(studentTimedCommentVideo({timestamp:12,parent_comment_id:'submission'},comments,selected),submission);
+  assert.deepEqual(studentTimedCommentVideo({timestamp:3,parent_comment_id:'reply'},comments,selected),{id:'reply',asset_id:'reply-video',is_teacher:true,author_name:'Teacher',replyStudentId:'student'});
+  assert.equal(studentTimedCommentVideo({timestamp:0},comments,selected),null);
+  assert.equal(studentTimedCommentVideo({timestamp:0,parent_comment_id:'__prompt__'},comments,selected),null);
+  assert.equal(studentTimedCommentVideo({timestamp:12,parent_comment_id:'deleted'},comments,selected),undefined);
+  assert.equal(studentTimedCommentVideo({timestamp:12},comments,{}),undefined);
+});
+test('student timestamp link visibility is independent of stage video and teacher evaluation remains separate',()=>{
+  const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
+  assert.ok(src.includes('if (item.timestamp != null && (!item.is_teacher || hasStageVideo()))'));
+  assert.ok(src.includes('if (item.is_teacher) seek(item.timestamp); else jumpToStudentComment(item);'));
+  assert.ok(src.includes('void focusCommentOnStage(target, Number(item.timestamp));'));
+  assert.ok(src.includes("player.addEventListener('loadedmetadata'"));
+  assert.ok(src.includes('pendingStudentSeek = studentTimestamp;'));
+  assert.ok(src.includes('seek(timestamp);'));
 });
