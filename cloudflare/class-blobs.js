@@ -27,7 +27,8 @@ async function gunzipClassJson(blob){
 function assertEndedLessonContentUnchanged(previous,next,now){
   const oldLessons=new Map();
   for(const unit of previous.units||[])for(const item of unit.items||[]){
-    if(item.type==='lesson'&&effectiveSchedule(previous,unit,item).end!=null&&now>=effectiveSchedule(previous,unit,item).end)oldLessons.set(item.id,item);
+    const {end}=effectiveSchedule(previous,unit,item);
+    if(item.type==='lesson'&&end!=null&&now>=end)oldLessons.set(item.id,item);
   }
   for(const unit of next.units||[])for(const item of unit.items||[]){
     const old=oldLessons.get(item.id),end=effectiveSchedule(next,unit,item).end;
@@ -261,7 +262,7 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   async function validateIncoming(){
     let studentCourse;
     try{
-      incomingCourse=await gunzipClassJson(teacher_data);
+      incomingCourse??=await gunzipClassJson(teacher_data);
       if(student_data)studentCourse=await gunzipClassJson(student_data);
     }catch{throw Object.assign(new Error('Invalid gzip class document'),{code:'INVALID_DOCUMENT',status:400});}
     if(!incomingCourse||incomingCourse.id!==classId||!Array.isArray(incomingCourse.units))throw Object.assign(new Error('Invalid class identity or schedule'),{code:'INVALID_DOCUMENT',status:400});
@@ -293,6 +294,14 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     return receipt;
   }
 
+  // Read old draft content only if an incoming lesson is already ended.
+  // Defer invalid-document errors until after the existing replay/revision checks.
+  try{incomingCourse=await gunzipClassJson(teacher_data);}catch{}
+  const hasEndedLesson=Array.isArray(incomingCourse?.units)&&incomingCourse.units.some(unit=>Array.isArray(unit?.items)&&unit.items.some(item=>{
+    const {end}=effectiveSchedule(incomingCourse,unit,item);
+    return item?.type==='lesson'&&end!=null&&now>=end;
+  }));
+
   // One consistent read of the class head and pre-aggregated activity.
   // SQLite compares compressed bytes (including NULL transitions) without
   // returning the old student BLOB. The old teacher document is needed only
@@ -301,12 +310,14 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     SELECT b.teacher_revision,b.student_revision,b.active,b.last_save_id,
       b.student_data IS NOT NULL AS was_published,
       CASE WHEN b.teacher_revision=? THEN b.student_data IS NOT ? ELSE 0 END AS student_changed,
-      CASE WHEN b.teacher_revision=? THEN b.teacher_data END AS teacher_data,
+      CASE WHEN b.teacher_revision=? AND
+        (b.student_data IS NOT NULL OR COALESCE(a.activity_json,'{}')<>'{}' OR ?=1)
+        THEN b.teacher_data END AS teacher_data,
       a.activity_json
     FROM class_blobs b
     LEFT JOIN class_assignment_activity a ON a.class_id=b.class_id
     WHERE b.class_id=? AND b.teacher_id=? AND b.marked_for_deletion=0
-  `).bind(base_revision,student_data,base_revision,classId,teacherId).first();
+  `).bind(base_revision,student_data,base_revision,hasEndedLesson?1:0,classId,teacherId).first();
   if(!existing)throw changed();
   if(existing.teacher_revision===revision&&existing.last_save_id===save_id){
     return {class_id:classId,revision:existing.teacher_revision,student_revision:existing.student_revision,active:existing.active,save_id};
@@ -318,19 +329,21 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   // published (students could start concurrently) or already has started assignments.
   const startedIds=startedAssignmentIds(existing.activity_json);
   let changedOrDeletedIds=[], instructionDeletions={};
-  if(!existing.teacher_data)throw changed();
-  let existingCourse;
-  try{
-    existingCourse=await gunzipClassJson(existing.teacher_data);
-  }catch{
-    throw Object.assign(new Error('Invalid gzip teacher class document'),{code:'INVALID_DOCUMENT',status:400});
-  }
-  assertEndedLessonContentUnchanged(existingCourse,incomingCourse,now);
-  if(existing.was_published||startedIds.size>0){
-    ({changedIds:changedOrDeletedIds,instructionDeletions}=findChangedOrDeletedAssignments(existingCourse,incomingCourse));
-    const alreadyLocked=changedOrDeletedIds.filter(id=>startedIds.has(id));
-    if(alreadyLocked.length){
-      throw assignmentLocked(alreadyLocked);
+  if(existing.was_published||startedIds.size>0||hasEndedLesson){
+    if(!existing.teacher_data)throw changed();
+    let existingCourse;
+    try{
+      existingCourse=await gunzipClassJson(existing.teacher_data);
+    }catch{
+      throw Object.assign(new Error('Invalid gzip teacher class document'),{code:'INVALID_DOCUMENT',status:400});
+    }
+    if(hasEndedLesson)assertEndedLessonContentUnchanged(existingCourse,incomingCourse,now);
+    if(existing.was_published||startedIds.size>0){
+      ({changedIds:changedOrDeletedIds,instructionDeletions}=findChangedOrDeletedAssignments(existingCourse,incomingCourse));
+      const alreadyLocked=changedOrDeletedIds.filter(id=>startedIds.has(id));
+      if(alreadyLocked.length){
+        throw assignmentLocked(alreadyLocked);
+      }
     }
   }
 
