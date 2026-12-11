@@ -13,7 +13,7 @@ This is the authoritative feature specification for teacher-authored timestamped
 
 Both Studio views use the same evaluation component, markup, styles, timeline rendering, selection state and playback handoff. The component has an explicit read-only mode (`readOnly` or an equivalent capability parameter): students always use read-only mode, and teachers use editable mode only when authorized to modify the selected video. A teacher whose instructional content is locked also uses read-only mode. Do not maintain a separate Student Studio feedback viewer or copy the editor into a second implementation. Prefer extending the existing evaluation module and reuse its read-only presentation in the shared discussion path. The ordinary comment composer and navigation may remain role-specific.
 
-The following is the intended shared evaluation UI. The existing teacher timeline restoration is the starting point; student read-only integration is a new requirement, not a claim of deployed parity.
+The following is the intended shared evaluation UI. The shared implementation extends the teacher timeline to student read-only viewing; authenticated browser parity verification remains required.
 
 ### Main video and feedback timeline
 
@@ -58,7 +58,7 @@ Production code reference: [renderSections and selection state](https://github.c
 
 Current integration: `web/teacher-studio-evaluation.js`, `web/unit-discussion.js`, `web/feedback-handoff.js`, `web/index.html` and existing Studio CSS/layout modules. Reuse the original timeline button rendering pattern and existing `.timeline-markers` CSS, scoped to evaluation mode.
 
-PR #337 restored editor and playback behavior on the newer JSON model; PR #341 restored the teacher timeline and panel UI. The next implementation must remove the role-based split for evaluation rendering and playback: route published student-visible feedback through the same component in read-only mode, rather than through the ordinary diamond-marker/reply-overlay path. Keep ordinary comment markers unchanged. Shared read-only parity remains pending.
+PR #337 restored editor and playback behavior on the newer JSON model; PR #341 restored the teacher timeline and panel UI. The shared Studio integration removes the role-based split for evaluation rendering and playback: published student-visible feedback uses the same component in read-only mode, rather than the ordinary diamond-marker/reply-overlay path. Ordinary comment markers remain unchanged. Authenticated browser parity verification remains pending.
 
 Manual acceptance checks on the same video with several published feedback timestamps in Teacher Studio and Student Studio:
 
