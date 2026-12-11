@@ -43,7 +43,9 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   const hasContent=entry=>Boolean(entry&&(entry.note?.trim()||entry.private_note?.trim()||entry.clips?.length));
   const entries=()=>[...(context?.entries||[]).filter(e=>!pending.has(e.id)),...pending.values()].sort((a,b)=>a.start-b.start);
   function stage(){
-    if(changed()&&hasContent(item))pending.set(item.id,structuredClone(item));
+    if(!changed())return;
+    if(hasContent(item)||context.entries.some(e=>e.id===item.id))pending.set(item.id,structuredClone(item));
+    else pending.delete(item.id);
   }
   function select(entry,automatic=false){
     item=structuredClone(entry);original=snapshot();render(automatic);
@@ -54,7 +56,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
       const button=document.createElement('button');button.type='button';
       button.textContent=clock(entry.start)+(entry.status==='draft'?' · Draft':'')+(pending.has(entry.id)?' · Unsaved':'');
       button.setAttribute('aria-pressed',String(item?.id===entry.id));
-      button.onclick=()=>{if(busy)return;stage();handoff.cancel();player.pause();player.currentTime=entry.start;select(entry);};
+      button.onclick=()=>{if(busy||!context?.canEdit())return;stage();handoff.cancel();player.pause();const next=pending.get(entry.id)||entry;player.currentTime=next.start;select(next);};
       list.append(button);
     }
     $('no-feedback').hidden=Boolean(item);$('feedback-editor').hidden=!item;
@@ -102,7 +104,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     try{await (requestMediaPlayerPlay(player)||player.play());}catch(error){report(error.message,true);}
   }
   async function run(action){
-    if(busy||!context||!item)return;
+    if(busy||!context?.canEdit()||!item)return;
     busy=true;panel.inert=true;
     try{await action();}catch(e){report(e.message,true);}finally{busy=false;panel.inert=false;}
   }
@@ -137,7 +139,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
       if(changed()||pending.has(item.id)||!context.entries.some(e=>e.id===item.id))await persist(item.status==='published'?'published':'draft');
     }else throw Error('Remove this feedback item to delete its content.');
     // Explicit Done saves only this entry; other local edits remain available.
-    await resume();
+    if(!destroyed&&context?.canEdit())await resume();
   }
   add.onclick=create;$('close-feedback').onclick=()=>{if(!busy){stage();hide();}};
   $('feedback-start').onchange=()=>{const value=Number($('feedback-start').value);if(Number.isFinite(value)&&value>=0&&(!Number.isFinite(player.duration)||value<=player.duration)){item.start=item.end=value;}else{report('Choose a timestamp within the video.',true);$('feedback-start').value=Number(item.start).toFixed(2);}};
@@ -152,7 +154,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   $('editor-library').onclick=()=>{
     const current=context,target=item?.id;
     chooseLibrary?.(entry=>{
-      if(destroyed||context!==current||item?.id!==target)return;
+      if(destroyed||context!==current||!current?.canEdit()||item?.id!==target)return;
       const asset=entry.asset_id;
       if(asset)item.clips=[{id:uid(),asset_id:asset,title:entry.title||'Teacher response',library_id:entry.id||null}];
       if(entry.note)item.note=entry.note;
@@ -163,7 +165,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   function onTimeUpdate(){
     const now=player.currentTime||0;
     if(!context?.canEdit()||busy||player.paused||changed()||pending.size){lastTime=now;return;}
-    const hit=context.entries.filter(e=>e.status==='published').sort((a,b)=>a.start-b.start)
+    const hit=context.entries.filter(e=>e.status==='published'||!e.status).sort((a,b)=>a.start-b.start)
       .find(e=>e.id!==pausedAt&&e.start>lastTime+.0001&&e.start<=now+.06);
     if(!hit){lastTime=now;return;}
     player.pause();pausedAt=hit.id;lastTime=hit.start;player.currentTime=hit.start;
@@ -186,7 +188,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     else if(!panel.hidden&&item&&key===DEFAULT_KEYS.record){event.preventDefault();$('editor-record').click();}
     else if(!panel.hidden&&item&&key===DEFAULT_KEYS.library){event.preventDefault();$('editor-library').click();}
     else if(key===DEFAULT_KEYS.previous||key===DEFAULT_KEYS.next){
-      const all=entries();if(!all.length)return;event.preventDefault();stage();
+      stage();const all=entries();if(!all.length)return;event.preventDefault();
       const index=all.findIndex(e=>e.id===item?.id),direction=key===DEFAULT_KEYS.previous?-1:1;
       const entry=all[index<0?(direction<0?all.length-1:0):(index+direction+all.length)%all.length];
       handoff.cancel();player.pause();player.currentTime=entry.start;panel.hidden=false;select(entry);
