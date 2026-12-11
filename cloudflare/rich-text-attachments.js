@@ -1,5 +1,6 @@
 import {ATTACHMENT_MAX_BYTES,isAttachmentId} from '../web/rich-text-attachment.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
+import {authorizeLessonReader} from './response-comment-blobs.js';
 
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
 const error=(message,status)=>json({error:message},status);
@@ -11,7 +12,7 @@ const run=(env,sql,...values)=>env.DB.prepare(sql).bind(...values).run();
 // A copied/guessed ID from a different account grants no access.
 export async function authorizedAttachment(env,user,id){
   if(!isAttachmentId(id))return null;
-  return await first(env,`SELECT f.* FROM rich_text_attachments f
+  const existing=await first(env,`SELECT f.* FROM rich_text_attachments f
     WHERE f.id=? AND f.ready=1 AND (
       f.owner_id=? OR EXISTS(
         SELECT 1 FROM class_blob_assets ba
@@ -21,6 +22,31 @@ export async function authorizedAttachment(env,user,id){
           AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
       )
     )`,id,user.id,user.id);
+  if(existing)return existing;
+  // Comment scopes are indexed by the same atomic write that changes the BLOB.
+  // Recheck actual class membership, ownership, publication and privacy at read time.
+  const db=env.DB.withSession?.('first-primary')??env.DB;
+  const candidates=(await db.prepare(`
+    SELECT f.*,r.class_id,r.lesson_id,r.scope,r.student_id,b.teacher_id,
+           COALESCE(t.comments_private,0) AS comments_private
+    FROM lesson_comment_attachment_refs r
+    JOIN rich_text_attachments f ON f.id=r.asset_id AND f.ready=1
+    JOIN class_blobs b ON b.class_id=r.class_id AND b.marked_for_deletion=0
+    LEFT JOIN class_blob_memberships m ON m.class_id=r.class_id AND m.user_id=?
+    LEFT JOIN lesson_teacher_comment_blobs t ON t.class_id=r.class_id AND t.lesson_id=r.lesson_id
+    WHERE r.asset_id=? AND (b.teacher_id=? OR (m.user_id IS NOT NULL AND b.student_data IS NOT NULL))
+      AND ((r.scope='student' AND f.owner_id=r.student_id)
+        OR (r.scope IN ('teacher','reply') AND f.owner_id=b.teacher_id))
+  `).bind(user.id,id,user.id).all()).results||[];
+  for(const row of candidates){
+    if(row.teacher_id===user.id)return row;
+    try{
+      const access=await authorizeLessonReader(db,user.id,row.class_id,row.lesson_id);
+      const privateThread=access.assignment||access.commentsPrivate||Boolean(row.comments_private);
+      if(row.scope==='teacher'||!privateThread||row.student_id===user.id)return row;
+    }catch(error){if(error?.status!==403)throw error;}
+  }
+  return null;
 }
 
 export async function uploadRichTextAttachment(req,env,user,id){
