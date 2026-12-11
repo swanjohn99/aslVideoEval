@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {studioAssignmentDeadline,studioMultiVersionGroups} from '../web/studio-assignment-deadline.js';
 import {readFileSync} from 'node:fs';
+import {loadedLocalVideoSource, localVideoFilename, mountLocalVideoDownload} from '../web/video-actions.js';
 const source = path => readFileSync(new URL('../'+path,import.meta.url),'utf8');
 const html=source('web/index.html'), app=source('web/app.js'), discussion=source('web/unit-discussion.js');
 const build=source('scripts/build-cloudflare.mjs'), css=source('web/teacher-studio-navigation.css');
@@ -52,4 +53,76 @@ test('Studio midnight due label uses inclusive date and tooltip preserves actual
   assert.match(d.label,/Due Jan 10, 2027 \(end of day\)/);
   assert.match(d.tooltip,/Exact scheduled cutoff: Jan 11, 2027, 12:00 AM EST/);
   assert.equal(d.closed,false);
+});
+
+
+test('Studio local downloads are independent playback buttons and use the loaded source',()=>{
+  const actions=source('web/video-actions.js');
+  assert.match(html,/id="fullscreen"[^>]*>Full screen<\/button><button id="download-current-video"/);
+  assert.match(html,/data-fullscreen>Full screen<\/button>\s*<button[^>]*data-download-video/);
+  assert.match(discussion,/mountLocalVideoDownload\(\$\('\[data-download-video\]'\)/);
+  assert.match(app,/mountLocalVideoDownload\(\$\('download-current-video'\)/);
+  assert.match(actions,/source\?\.startsWith\('blob:'\)/);
+  assert.match(actions,/fetch\(target\.source\)/);
+  assert.doesNotMatch(actions,/storage\.videoBlob|authorizeMedia|\/api\//);
+});
+
+test('local source requires a connected, ready player with matching Blob src',()=>{
+  const player={isConnected:true,hidden:false,readyState:1,currentSrc:'blob:cached',getAttribute:()=> 'blob:cached'};
+  assert.equal(loadedLocalVideoSource(player),'blob:cached');
+  assert.equal(loadedLocalVideoSource({...player,readyState:0}),null);
+  assert.equal(loadedLocalVideoSource({...player,hidden:true}),null);
+  assert.equal(loadedLocalVideoSource({...player,error:{}}),null);
+  assert.equal(loadedLocalVideoSource({...player,currentSrc:'blob:old'}),null);
+  assert.equal(loadedLocalVideoSource({...player,currentSrc:'/media/asset',getAttribute:()=>'/media/asset'}),null);
+  assert.equal(localVideoFilename('response.mp4','video/webm'),'response.webm');
+  assert.equal(localVideoFilename('response','video/quicktime'),'response.mov');
+});
+
+test('local download uses original bytes and refuses stale or remote sources',async()=>{
+  const original={observer:globalThis.MutationObserver,fetch:globalThis.fetch,document:globalThis.document,setTimeout:globalThis.setTimeout};
+  const first=new Blob(['first-original'],{type:'video/webm'});
+  const second=new Blob(['second-original'],{type:'video/mp4'});
+  const firstUrl=URL.createObjectURL(first),secondUrl=URL.createObjectURL(second);
+  let src=firstUrl,assetId='first',click,reads=[],saved=[],notices=[],hold=false,release;
+  const player={isConnected:true,hidden:false,readyState:1,get currentSrc(){return src;},getAttribute:()=>src,
+    addEventListener(){},removeEventListener(){}};
+  const button={isConnected:true,addEventListener(name,handler){click=handler;},removeEventListener(){}};
+  let mounted;
+  try {
+    globalThis.MutationObserver=class{observe(){}disconnect(){}};
+    globalThis.fetch=async url=>{
+      reads.push(url);
+      if(hold)await new Promise(resolve=>{release=resolve;});
+      return original.fetch(url);
+    };
+    globalThis.document={body:{append(){}},createElement:()=>({click(){saved.push({url:this.href,name:this.download});},remove(){}})};
+    globalThis.setTimeout=()=>0;
+    mounted=mountLocalVideoDownload(button,{players:[player],getTarget:()=>({player,assetId,filename:assetId}),notify:(...args)=>notices.push(args)});
+    assert.equal(button.hidden,false);
+    await click({stopPropagation(){}});
+    assert.deepEqual(reads,[firstUrl]);
+    assert.equal(saved[0].name,'first.webm');
+    assert.equal(await (await original.fetch(saved[0].url)).text(),'first-original');
+    hold=true;
+    const pending=click({stopPropagation(){}});
+    assert.equal(button.disabled,true);
+    src=secondUrl;assetId='second';mounted.sync();release();await pending;
+    assert.equal(saved.length,1);
+    assert.equal(notices.at(-1)[1],true);
+    hold=false;
+    src='/media/second';mounted.sync();
+    assert.equal(button.hidden,true);
+    await click({stopPropagation(){}});
+    assert.deepEqual(reads,[firstUrl,firstUrl]);
+    src=secondUrl;mounted.sync();
+    await click({stopPropagation(){}});
+    assert.equal(saved[1].name,'second.mp4');
+    assert.equal(await (await original.fetch(saved[1].url)).text(),'second-original');
+  } finally {
+    mounted?.destroy();
+    for(const url of [firstUrl,secondUrl,...saved.map(file=>file.url)])URL.revokeObjectURL(url);
+    globalThis.MutationObserver=original.observer;globalThis.fetch=original.fetch;
+    globalThis.document=original.document;globalThis.setTimeout=original.setTimeout;
+  }
 });
