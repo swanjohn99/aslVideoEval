@@ -1809,6 +1809,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     if (!entryDraft) throw new Error('The comment draft is no longer available.');
     const target = selected && draftKey(selected) === id ? selected : null;
     if(!isTeacher&&target&&(!composerOptions().video||participationBlocked()))throw Error('Video comments are unavailable.');
+    if(target&&entryDraft.instruction&&instructionsLocked(target))throw Error(instructionLockMessage);
     if(autoPublish && isTeacher && target && isBlobLesson(target) && !isLibraryEntry(target) && storage.mediaSession?.commentQueueAvailable){
       if(!composerEditor.isValid())throw Error('Finish inserting files or correct the formatting first.');
       if($('[data-question-toggle]').checked&&commentAttachments(entryDraft.rich_text).length)throw Error('Remove attachments before creating a quiz checkpoint.');
