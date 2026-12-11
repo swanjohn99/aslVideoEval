@@ -1310,7 +1310,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         footer.prepend(document.createElement('span'));
       }
 
-      if (isBlobLesson(selected) && !item.is_prompt && item.status !== 'draft' &&
+      if (isBlobLesson(selected) && !instruction && !item.is_prompt && item.status !== 'draft' &&
           !isDraftIsolated && !isLibraryEntry(selected)) {
         const replyBtn = document.createElement('button');
         replyBtn.type = 'button';
