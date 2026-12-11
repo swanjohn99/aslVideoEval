@@ -22,7 +22,7 @@ import {renderVideo} from './video-renderer.js';
 import {mode} from './runtime-config.js';
 import {BrowserStorage} from './browser-storage.js';
 import {CloudflareStorage} from './cloudflare-storage.js?v=20261122-local-library';
-import {downloadVideo, videoDownloadButton} from './video-actions.js';
+import {downloadVideo, videoDownloadButton, mountLocalVideoDownload} from './video-actions.js';
 import {DEFAULT_CLOSED_TOOLTIP} from './uploader-player-actions.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {scheduleContinuityInspection} from './upload-continuity.js';
@@ -139,13 +139,6 @@ const dialogs = [...document.querySelectorAll('dialog')];
 let showingCorrection = false;
 let state, revision = 0, assets = new Map(), capabilities = {}, history = [];
 let lmsClassTree = null, lmsDashboard = null, lmsClassId = null, lmsRequestedAssignment = null, lmsUser = null, isLmsTeacher = false, isLmsStudent = location.pathname === '/student';
-// Do not infer ownership from visibility: teachers also watch students' media.
-function uploadedByCurrentViewer(assetId) {
-  if (!assetId) return false;
-  if (browserStorage) return true; // Local-only clips belong to this workspace.
-  const asset = assets.get(assetId);
-  return !!(lmsUser?.id && asset?.owner_id && String(asset.owner_id) === String(lmsUser.id));
-}
 let allParticipating = false, promotedParticipatingAssignment = null;
 let resetTeacherSidebarScroll = false;
 // Keep the selected assignment's D1 review check separate from submission intent.
@@ -377,6 +370,7 @@ function showTeacherQuizSheet(assignment) {
 }
 let studentAssignmentDetailsOpen = false;
 let selectedAsset = null, markedIn = null, markedOut = null, looping = false;
+let authorizedReviewSource = null, syncReviewDownload = () => {};
 let editCount = 0, savedCount = 0, saveTimer, saving = null, pendingLibrarySaves = Promise.resolve(), busy = false;
 let lastServerWorkspace = null;
 window.addEventListener('still-review-cloud-saved',event=>{
@@ -1908,10 +1902,8 @@ function syncStudentUploadControls() {
 function syncVideoDownloadControl(item) {
   const button = $('download-current-video');
   const enabled = !!item?.asset_id && !item.cleaned_at;
-  // Keep the wired download in the separate media actions for its uploader.
-  // A teacher reviewing someone else's submission is not the uploader.
-  const uploader = (isLmsStudent || isLmsTeacher) && uploadedByCurrentViewer(item?.asset_id);
-  button.hidden = !enabled || (cloudStorage && !uploader);
+  if (cloudStorage) { syncReviewDownload(); return; }
+  button.hidden = !enabled;
   button.disabled = !enabled;
 }
 function renderPlayer(view = buildSubmissionView()) {
@@ -1983,6 +1975,7 @@ function renderPlayer(view = buildSubmissionView()) {
     clearMediaPlayer(video);
     hideCorrection(); video.pause(); markedIn = markedOut = null; looping = false;
     selectedAsset = item?.asset_id || null;
+    authorizedReviewSource = null;
     $('expired-stage').hidden = true;
     $('download-older-video').hidden = true;
     if (selectedAsset && !item.cleaned_at) {
@@ -1992,7 +1985,13 @@ function renderPlayer(view = buildSubmissionView()) {
       // Recheck membership/permissions; R2 expiration does not invalidate locally cached bytes.
       if (cloudStorage && source && !String(selectedAsset).startsWith('local:') && navigator.onLine !== false) {
         const assetId = selectedAsset;
-        void storage.authorizeMedia(assetId).catch(error => reportMediaUnavailable(error,assetId));
+        // Reuse this existing playback permission check; Download adds no request.
+        void storage.authorizeMedia(assetId).then(permission => {
+          if (selectedAsset === assetId && video.getAttribute('src') === source && permission?.allowed !== false) {
+            authorizedReviewSource = {assetId, source};
+            syncReviewDownload();
+          }
+        }).catch(error => reportMediaUnavailable(error,assetId));
       }
       video.load();
       if (!source && cloudStorage && !asset?.evaluated_version) {
@@ -3198,6 +3197,7 @@ function stepVideo(delta) {
   seek(target);
 }
 function updateTransport() {
+  syncReviewDownload();
   const player = showingCorrection ? correctionVideo : video;
   const timeline = studentPreviewOn() && previewPlayback ? previewTimeline() : null;
   const current = timeline ? previewPlayback.time : player.currentTime || 0;
@@ -5512,14 +5512,43 @@ attachPlaybackSpeedControls($('clip-video'));
 // Mark range buttons temporarily disabled.
 // bindClick('mark-in', () => mark('in')); bindClick('mark-out', () => mark('out'));
 bindClick('add-feedback', addFeedback); // Kept for non-Cloudflare/local review; hidden in cloud Studio.
-bindClick('download-current-video', async () => {
-  const button = $('download-current-video');
-  const item = buildSubmissionView().submission;
-  if (!item?.asset_id || button.disabled) return;
-  button.disabled = true;
-  try {await downloadVideo(videoDownloadOptions(item));}
-  finally {button.disabled = false;}
-});
+if (cloudStorage) {
+  const reviewDownload = mountLocalVideoDownload($('download-current-video'), {
+    players:[video, correctionVideo],
+    getTarget: () => {
+      if (!state || $('review-stage').hidden || $('review-stage').classList.contains('student-assignment-active') ||
+          studentPreviewOn()) return null;
+      const item = submission();
+      if (!item?.asset_id || item.cleaned_at || selectedAsset !== item.asset_id) return null;
+      const player = showingCorrection ? correctionVideo : video;
+      const assetId = showingCorrection ? item.correction?.asset_id : item.asset_id;
+      if (!assetId) return null;
+      const bound = player.dataset.mediaAssetId === String(assetId);
+      const local = String(assetId).startsWith('local:');
+      const source = player.getAttribute('src');
+      const checked = !showingCorrection && authorizedReviewSource?.assetId === assetId &&
+        authorizedReviewSource.source === source;
+      // A correction's existing cached URL was already resolved by playback.
+      const cachedCorrection = showingCorrection && correctionVideo.dataset.asset === assetId &&
+        source && storage.mediaUrl(assetId) === source;
+      if (!bound && !local && !checked && !cachedCorrection) return null;
+      const asset = assets.get(assetId);
+      return {player, assetId, filename:asset?.filename || asset?.original || asset?.name || assetId};
+    },
+    notify
+  });
+  syncReviewDownload = reviewDownload.sync;
+} else {
+  // Keep the standalone editor's historical export behavior unchanged.
+  bindClick('download-current-video', async () => {
+    const button = $('download-current-video');
+    const item = buildSubmissionView().submission;
+    if (!item?.asset_id || button.disabled) return;
+    button.disabled = true;
+    try {await downloadVideo(videoDownloadOptions(item));}
+    finally {button.disabled = false;}
+  });
+}
 bindClick('student-record', () => {
   syncStudentUploadControls();
   if (!$('student-record').disabled) recordStudentAssignmentVideo();
