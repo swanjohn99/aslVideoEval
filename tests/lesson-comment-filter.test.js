@@ -202,7 +202,7 @@ test('student timestamped comments stay disabled during assignment lock loading 
   assert.ok(src.includes('const checkingAssignmentLock=!isTeacher&&selected?.is_assignment&&isBlobLesson(selected)&&!blobState;'));
   assert.ok(src.includes("const stageMessage=message||(checkingAssignmentLock?'Checking assignment lock…':'')"));
   assert.ok(src.includes('stageBtn.disabled=Boolean(stageMessage)'));
-  assert.ok(src.includes('const stageLocked=!isTeacher&&(evaluationLocked()||studioParticipationEnd(selected)!==null);'));
+  assert.ok(src.includes('const stageLocked=!isTeacher&&(evaluationLocked()||studioParticipationEnd(selected)!==null||instructionFeedbackLocked());'));
   assert.ok(src.includes("(stageLocked?'🔒 ':'')+labels.stageButton;"));
   assert.ok(src.includes('if(event.currentTarget.disabled)return;'));
 });
@@ -229,4 +229,22 @@ test('student timestamp link visibility is independent of stage video and teache
   assert.ok(src.includes("player.addEventListener('loadedmetadata'"));
   assert.ok(src.includes('pendingStudentSeek = studentTimestamp;'));
   assert.ok(src.includes('seek(timestamp);'));
+});
+
+
+test('student timed instruction comments are blocked per video with a feedback array',()=>{
+  const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
+  const expression=src.match(/const instructionFeedbackLocked=(.*);/)[1];
+  const selected={comments:[{id:'timed',asset_id:'v',feedback:[{}]},{id:'empty',asset_id:'v2',feedback:[]},{id:'plain',asset_id:'v3'},{id:'text',feedback:[]}]};
+  const lock=(isTeacher,id)=>Function('isTeacher','selected','focusedComment','return ('+expression+')()')(isTeacher,selected,{id});
+  assert.equal(lock(false,'timed'),true);
+  assert.equal(lock(false,'empty'),true);
+  assert.equal(lock(false,'plain'),false);
+  assert.equal(lock(false,'text'),false);
+  assert.equal(lock(false,'other'),false);
+  assert.equal(lock(true,'timed'),false);
+  assert.ok(src.includes("instructionFeedbackLocked()?instructionFeedbackMessage:''"));
+  assert.ok(src.includes('if(!standalone&&instructionFeedbackLocked(selected,parentId||focusedComment?.id))return;'));
+  assert.ok(src.includes('record.timestamp!=null&&record.parentCommentId&&instructionFeedbackLocked(target,record.parentCommentId)'));
+  assert.ok(src.includes('||composerTimedLocked())return;'));
 });
