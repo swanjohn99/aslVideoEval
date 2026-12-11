@@ -47,10 +47,11 @@ test('explicit independent teacher comment does not modify an unlocked assignmen
   assert.match(calls[1][0],/teacher-comments$/);
   assert.equal(JSON.parse(calls[1][1].body).comments[0].instruction,false);
 });
-test('post-lock instruction stays in discussion blob and keeps instructional identity',async()=>{
+test('queued instruction cannot publish after the assignment locks',async()=>{
   const calls=[];
-  await publishTeacherVideoComment({job:job({locked:true},{instruction:true}),request:async(path,options)=>{
+  await assert.rejects(publishTeacherVideoComment({job:job({locked:true},{instruction:true}),request:async(path,options)=>{
     calls.push([path,options]);return {teacher_comments:[],teacher_revision:2};
-  }});
-  assert.equal(JSON.parse(calls[1][1].body).comments[0].instruction,true);
+  }}),{code:'ASSIGNMENT_LOCKED'});
+  assert.equal(calls.length,1);
+  assert.equal(commentRetryable({code:'ASSIGNMENT_LOCKED',status:409}),false);
 });
