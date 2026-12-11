@@ -13,7 +13,7 @@ export async function publishTeacherVideoComment({job,request,teacherStore}){
   const latest=isDraftIsolated?{teacher_comments:[],student_threads:[],teacher_revision:0}:
     await request(path+'/comments?class_id='+segment(target.class_id)+(target.is_assignment?'&private=1':''));
   const common={id:record.commentId,timestamp:record.timestamp??null,
-    body:String(record.body||'').trim()||'Video comment',asset_id:assetId,
+    body:String(record.body||'').trim()||'Video comment',...(Array.isArray(record.rich_text)?{rich_text:record.rich_text}:{}),asset_id:assetId,
     status:record.status==='draft'?'draft':'published',created_at:record.createdAt};
   const post=(suffix,body)=>request(path+suffix,{method:'POST',body:JSON.stringify({
     class_id:target.class_id,client_request_id:record.requestId||record.commentId,...body
