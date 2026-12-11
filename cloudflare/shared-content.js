@@ -1,3 +1,4 @@
+import {validateVideoFeedback,publicVideoFeedback} from '../shared/classes-data/video-feedback.js';
 import {validateLibraryDescription} from './library-description.js';
 import {defaultAssessment,validateAssessment} from '../shared/classes-data/instructional-content.js';
 
@@ -47,7 +48,12 @@ function normalizeLibraryComments(raw){
       question={prompt:String(q.prompt||body||'Question').trim().slice(0,2000),choices,correct_choice};
     }
     if(!body.trim()&&!asset_id&&!question)fail('Comment requires text, video, or a question.');
+    if(item.feedback!==undefined){
+      if(!asset_id)fail('Feedback requires a video.');
+      try{validateVideoFeedback(item.feedback);}catch(e){fail(e.message);}
+    }
     return {
+      ...(item.feedback!==undefined?{feedback:item.feedback}:{}),
       id:commentId,body,asset_id,parent_comment_id,timestamp,comment_kind,status,
       ...(question?{question}:{}),
       author_id:typeof item.author_id==='string'?item.author_id.slice(0,128):null,
@@ -61,9 +67,10 @@ function normalizeLibraryComments(raw){
 function sanitizeCommentsForStudent(comments,student){
   if(!student)return comments;
   return comments.filter(c=>c.status!=='draft').map(c=>{
-    if(!c.question)return c;
-    const {correct_choice,...rest}=c.question;
-    return {...c,question:rest};
+    const next={...c};
+    if(c.feedback!==undefined)next.feedback=publicVideoFeedback(c.feedback);
+    if(c.question){const {correct_choice,correct_answer,...rest}=c.question;next.question=rest;}
+    return next;
   });
 }
 
