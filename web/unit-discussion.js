@@ -780,11 +780,11 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   // Evaluation is not a comment. Each video has its own original feedback array.
   const isInstructionTarget=target=>Boolean(target?.is_teacher&&target.is_study_material&&!target.is_prompt);
   const canEvaluateVideo=()=>Boolean(teacherEvaluation&&isTeacher&&blobState&&isBlobLesson(selected)&&focusedComment?.asset_id&&!focusedComment.is_prompt&&
-    (!focusedComment.is_teacher||(isInstructionTarget(focusedComment)&&!lockedInstruction(focusedComment)&&
-    (isLibraryEntry(selected)||storage.teacherClassStore?.saveItemContent))));
+    (!focusedComment.is_teacher||(!focusedComment.replyStudentId&&!lockedInstruction(focusedComment)&&
+    (!isInstructionTarget(focusedComment)||isLibraryEntry(selected)||storage.teacherClassStore?.saveItemContent))));
   function evaluationEntries(target){
-    if(isInstructionTarget(target))return target.feedback||[];
-    if(!target||target.is_teacher)return [];
+    if(!target)return [];
+    if(target.is_teacher)return target.feedback||[];
     const thread=blobState?.student_threads?.find(t=>t.student_id===target.author_id);
     return thread?.teacher_evaluations?.find(e=>e.target_comment_id===target.id)?.feedback||[];
   }
@@ -803,6 +803,10 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
           const current=isLibraryEntry(selected)?blobState.teacher_comments||[]:selected.comments||[];
           if(!current.some(c=>c.id===target.id))throw Error('Instruction video not found.');
           await saveUpdatedStudyComments(current.map(c=>c.id===target.id?{...c,feedback:next}:c));
+        }else if(target.is_teacher){
+          const current=blobState.teacher_comments||[];
+          if(!current.some(c=>c.id===target.id))throw Error('Teacher video not found.');
+          await saveUpdatedTeacherComments(current.map(c=>c.id===target.id?{...c,feedback:next}:c));
         }else{
           if(!thread)throw Error('Student thread not found.');
           await request(`/api/classes-data/lessons/${encodeURIComponent(itemId)}/student-comments/${encodeURIComponent(target.author_id)}/evaluations`,{
