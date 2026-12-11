@@ -57,3 +57,17 @@ test('switching timestamps never duplicates a locally staged feedback section', 
   assert.equal(dirty,0);
   assert.equal(active.feedback.length,3);
 });
+
+test('restored Studio editor retains explicit save and production playback integration', async () => {
+  const {readFileSync}=await import('node:fs');
+  const editor=readFileSync(new URL('../web/teacher-studio-evaluation.js',import.meta.url),'utf8');
+  const discussion=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
+  assert.match(editor,/createFeedbackHandoff\(\{/);
+  assert.match(editor,/await resume\(\)/);
+  assert.match(editor,/!hasContent\(item\)&&!context\.entries\.some/);
+  assert.match(editor,/remove\.textContent='Remove clip'/);
+  assert.match(editor,/value<=player\.duration/);
+  assert.match(editor,/pending\.set\(item\.id,structuredClone\(item\)\)/);
+  assert.match(discussion,/canEdit:\(\)=>!destroyed/);
+  assert.match(discussion,/if\(canEvaluateVideo\(\)\)openTeacherEvaluation\(false,null,Boolean\(evaluationEntries\(focusedComment\)\.length\)\)/);
+});

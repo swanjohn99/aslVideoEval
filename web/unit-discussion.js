@@ -789,12 +789,14 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const thread=blobState?.student_threads?.find(t=>t.student_id===target.author_id);
     return thread?.teacher_evaluations?.find(e=>e.target_comment_id===target.id)?.feedback||[];
   }
-  function openTeacherEvaluation(createNew=false,entryId=null){
+  function openTeacherEvaluation(createNew=false,entryId=null,show=true){
     if(!canEvaluateVideo())return false;
     const target=focusedComment,itemId=selected.id;
     let entries=evaluationEntries(target);
     let thread=blobState.student_threads.find(t=>t.student_id===target.author_id);
     return teacherEvaluation.open({
+      key:JSON.stringify([selected.class_id,itemId,target.id]),
+      canEdit:()=>!destroyed&&selected?.id===itemId&&focusedComment?.id===target.id&&canEvaluateVideo(),
       entries,
       async save(entry,remove){
         if(destroyed||selected?.id!==itemId||focusedComment?.id!==target.id||!canEvaluateVideo())throw Error('The selected video changed or is locked.');
@@ -819,7 +821,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         await loadComments({local:true});
         thread=blobState?.student_threads?.find(t=>t.student_id===target.author_id)||thread;
       }
-    },{createNew,entryId});
+    },{createNew,entryId,show});
   }
 
   // Editing text reuses the same revision-checked writes as deletion/status changes.
@@ -1195,7 +1197,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     renderStageMarkers();
     renderComments();
     updateTimeline();
-    if(canEvaluateVideo()&&evaluationEntries(focusedComment).length)openTeacherEvaluation();
+    if(canEvaluateVideo())openTeacherEvaluation(false,null,Boolean(evaluationEntries(focusedComment).length));
   }
 
   function jumpToStudentComment(item) {
@@ -2258,7 +2260,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   window.addEventListener('still-media-cache-changed',retryAttachments);
   const onBeforeUnload = event => {
     persistComposerDraft();
-    if (hasUnsavedComposerDraft(draft())) {
+    if (hasUnsavedComposerDraft(draft())||teacherEvaluation?.hasPendingWork()) {
       event.preventDefault();
       event.returnValue = '';
     }
