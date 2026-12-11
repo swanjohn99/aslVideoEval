@@ -203,7 +203,7 @@ test('student timestamped comments stay disabled during assignment lock loading 
   assert.ok(src.includes("const stageMessage=message||(checkingAssignmentLock?'Checking assignment lock…':'')"));
   assert.ok(src.includes('stageBtn.disabled=Boolean(stageMessage)'));
   assert.ok(src.includes('const stageLocked=!isTeacher&&(evaluationLocked()||studioParticipationEnd(selected)!==null);'));
-  assert.ok(src.includes("stageBtn.textContent = (stageLocked?'🔒 ':'')+labels.stageButton;"));
+  assert.ok(src.includes("(stageLocked?'🔒 ':'')+labels.stageButton;"));
   assert.ok(src.includes('if(event.currentTarget.disabled)return;'));
 });
 

@@ -1,4 +1,5 @@
 import {createCommentController} from './classes-data/comment-controller.js';
+import {mountTeacherEvaluation} from './teacher-studio-evaluation.js';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {bindStudioVideoAspect,syncStudioPositionButtons} from './studio-layout.js?v=20261208-studio-layout';
 import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
@@ -166,7 +167,7 @@ export function composerModeLabels({isStudyMaterial = false, hasVideo = false} =
   };
 }
 
-export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, onItemUpdated, onSaveLibraryComments = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null, onReviewCounts = null}) {
+export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, onItemUpdated, onSaveLibraryComments = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null, onReviewCounts = null, chooseFeedbackLibrary = null, saveFeedbackLibrary = null}) {
   if (userId && storage.user?.id !== userId) storage.setUser({id: userId});
   const accountRequest=async(path,options)=>{
     if(storage.user?.id!==userId)throw Object.assign(Error('The active account changed.'),{status:401});
@@ -255,6 +256,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   };
   const persistPending = (item, record) => localStorage.setItem(pendingKey(item), JSON.stringify({...record, ...(RELEASE_ID ? {release_id: RELEASE_ID} : {})}));
   const say = (text, error = false) => {status.textContent = text; status.classList.toggle('error', error);};
+  const teacherEvaluation=isTeacher?mountTeacherEvaluation(root,{player,storage,notify:say,chooseLibrary:chooseFeedbackLibrary,saveLibrary:saveFeedbackLibrary}):null;
 
   const legacyBody = $('#unit-comment-body');
   const composerEditor = createCommentEditor({
@@ -374,8 +376,10 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     $('[data-open-composer]').setAttribute('aria-expanded', 'false');
   }
 
+  const evaluationReadNote=document.createElement('p');evaluationReadNote.hidden=true;overlay?.append(evaluationReadNote);
   function closeReplyOverlay() {
     if (!overlay) return;
+    evaluationReadNote.hidden=true;overlayVideo.hidden=false;
     clearMediaPlayer(overlayVideo);
     overlayVideo.pause();
     overlayVideo.removeAttribute('src');
@@ -385,6 +389,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   function openReplyOverlay({assetId, title}) {
     if (!overlay || !assetId) return;
+    evaluationReadNote.hidden=true;overlayVideo.hidden=false;
     overlayTitle.textContent = title || 'Video reply';
     overlay.hidden = false;
     clearMediaPlayer(overlayVideo);
@@ -617,7 +622,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     });
     const stageBtn = $('[data-feedback]');
     const stageLocked=!isTeacher&&(evaluationLocked()||studioParticipationEnd(selected)!==null);
-    if (stageBtn) stageBtn.textContent = (stageLocked?'🔒 ':'')+labels.stageButton;
+    if (stageBtn) stageBtn.textContent = canEvaluateVideo()? (isInstructionTarget(focusedComment)?'Add timed instruction':'Add feedback') : (stageLocked?'🔒 ':'')+labels.stageButton;
     const heading = $('[data-composer-heading]');
     if (heading) heading.textContent = labels.heading;
     const bodyInput = $('#unit-comment-body');
@@ -771,6 +776,50 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         replies: nextReplies
       })
     });
+  }
+
+  // Evaluation is not a comment. Each video has its own original feedback array.
+  const isInstructionTarget=target=>Boolean(target?.is_teacher&&target.is_study_material&&!target.is_prompt);
+  const canEvaluateVideo=()=>Boolean(teacherEvaluation&&isTeacher&&blobState&&isBlobLesson(selected)&&focusedComment?.asset_id&&!focusedComment.is_prompt&&
+    (!focusedComment.is_teacher||(!focusedComment.replyStudentId&&!lockedInstruction(focusedComment)&&
+    (!isInstructionTarget(focusedComment)||isLibraryEntry(selected)||storage.teacherClassStore?.saveItemContent))));
+  function evaluationEntries(target){
+    if(!target)return [];
+    if(target.is_teacher)return target.feedback||[];
+    const thread=blobState?.student_threads?.find(t=>t.student_id===target.author_id);
+    return thread?.teacher_evaluations?.find(e=>e.target_comment_id===target.id)?.feedback||[];
+  }
+  function openTeacherEvaluation(createNew=false,entryId=null){
+    if(!canEvaluateVideo())return false;
+    const target=focusedComment,itemId=selected.id;
+    let entries=evaluationEntries(target);
+    let thread=blobState.student_threads.find(t=>t.student_id===target.author_id);
+    return teacherEvaluation.open({
+      entries,
+      async save(entry,remove){
+        if(destroyed||selected?.id!==itemId||focusedComment?.id!==target.id||!canEvaluateVideo())throw Error('The selected video changed or is locked.');
+        const next=entries.filter(e=>e.id!==entry.id);
+        if(!remove)next.push(entry);
+        if(isInstructionTarget(target)){
+          const current=isLibraryEntry(selected)?blobState.teacher_comments||[]:selected.comments||[];
+          if(!current.some(c=>c.id===target.id))throw Error('Instruction video not found.');
+          await saveUpdatedStudyComments(current.map(c=>c.id===target.id?{...c,feedback:next}:c));
+        }else if(target.is_teacher){
+          const current=blobState.teacher_comments||[];
+          if(!current.some(c=>c.id===target.id))throw Error('Teacher video not found.');
+          await saveUpdatedTeacherComments(current.map(c=>c.id===target.id?{...c,feedback:next}:c));
+        }else{
+          if(!thread)throw Error('Student thread not found.');
+          await request(`/api/classes-data/lessons/${encodeURIComponent(itemId)}/student-comments/${encodeURIComponent(target.author_id)}/evaluations`,{
+            method:'POST',body:JSON.stringify({class_id:selected.class_id,expected_teacher_revision:thread.teacher_revision,
+              client_request_id:crypto.randomUUID(),evaluation:{target_comment_id:target.id,feedback:next}})
+          });
+        }
+        entries=next;
+        await loadComments({local:true});
+        thread=blobState?.student_threads?.find(t=>t.student_id===target.author_id)||thread;
+      }
+    },{createNew,entryId});
   }
 
   // Editing text reuses the same revision-checked writes as deletion/status changes.
@@ -989,16 +1038,29 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         }
       }
     }
+    for(const entry of evaluationEntries(focusedComment))
+      items.push({timestamp:entry.start,author_name:'Teacher feedback',body:entry.note||'Video feedback',evaluationId:entry.id});
     for (const item of items) {
       const marker = document.createElement('button');
       marker.type = 'button';
       marker.className = 'unit-marker';
-      marker.textContent = '●';
+      marker.textContent = item.evaluationId?'◆':'●';
       marker.title = `${time(item.timestamp)} · ${item.author_name}: ${item.body}`;
       marker.setAttribute('aria-label', marker.title);
       marker.dataset.timestamp = item.timestamp;
       marker.style.left = `${Math.min(100, (item.timestamp / duration) * 100)}%`;
-      marker.onclick = () => seek(item.timestamp);
+      marker.onclick = () => {
+        seek(item.timestamp);
+        if(!item.evaluationId)return;
+        if(canEvaluateVideo()){openTeacherEvaluation(false,item.evaluationId);return;}
+        const entry=evaluationEntries(focusedComment).find(e=>e.id===item.evaluationId);
+        if(!entry)return;
+        player.pause();closeReplyOverlay();
+        const clip=entry.clips?.[0];
+        if(clip)openReplyOverlay({assetId:clip.asset_id,title:'Teacher feedback'});
+        else{overlay.hidden=false;overlayTitle.textContent='Teacher feedback';overlayVideo.hidden=true;}
+        evaluationReadNote.textContent=entry.note||'';evaluationReadNote.hidden=!entry.note;
+      };
       markers.append(marker);
     }
   }
@@ -1062,6 +1124,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   }
 
   async function focusCommentOnStage(item, studentTimestamp = null) {
+    if(teacherEvaluation&&!teacherEvaluation.close())return;
     if (composerOpen && draft()?.standalone) closeComposer();
     editingKey=null;
     focusedComment = item && !item.is_prompt ? item : null;
@@ -1132,6 +1195,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     renderStageMarkers();
     renderComments();
     updateTimeline();
+    if(canEvaluateVideo()&&evaluationEntries(focusedComment).length)openTeacherEvaluation();
   }
 
   function jumpToStudentComment(item) {
@@ -1599,6 +1663,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   async function choose(next) {
     if (initialized && selected?.id === next?.id) return;
+    if(teacherEvaluation&&!teacherEvaluation.close())return;
     initialized = true;
     ++requestId;
     closeReplyOverlay();
@@ -1784,6 +1849,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   $('[data-forward]').onclick = () => seek((player.currentTime || 0) + 0.1);
   $('[data-feedback]').onclick = event => {
     if(event.currentTarget.disabled)return;
+    if(canEvaluateVideo()){openTeacherEvaluation(true);return;}
+    if(isTeacher&&hasStageVideo()&&focusedComment){say('Timed teacher feedback is unavailable for this video.',true);return;}
     openComposer({focus: true, instruction: isTeacher && isInstructionVideo() && usesStudyComments(selected, blobState)});
   };
   player.ondblclick = () => $('[data-fullscreen]').click();
@@ -2248,7 +2315,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   void choose(entry);
   return {
     refresh:refreshDiscussion,
-    hasPendingWork(){return posting||Boolean(editingKey)||Boolean(composerOpen&&hasUnsavedComposerDraft(draft()));},
+    hasPendingWork(){return posting||Boolean(teacherEvaluation?.hasPendingWork())||Boolean(editingKey)||Boolean(composerOpen&&hasUnsavedComposerDraft(draft()));},
     updateEntryComments(next){
       if(destroyed||next?.id!==selected?.id||next?.class_id!==selected?.class_id)return false;
       // Preserve the editor only for comment-only changes. Other class
@@ -2269,6 +2336,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       unsubscribeMedia?.();
       unsubscribeComments?.();
       if(!storage.getCommentController&&!posting)commentController?.close();
+      teacherEvaluation?.destroy();
       stageDownload.destroy();
       unbindStudioAspect?.();
       closeReplyOverlay();

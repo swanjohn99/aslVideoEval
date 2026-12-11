@@ -147,6 +147,8 @@ Item visibility is independent of whether any comments or assets exist. Lesson a
    - `teacher_revision INTEGER NOT NULL DEFAULT 0`
    - `student_comments_data BLOB` — gzip-compressed JSON array of that student's comments (text responses, video responses, redo videos, self-annotations, and locked quiz checkpoint answers)
    - `teacher_replies_data BLOB` — gzip-compressed JSON array of teacher replies attached to specific `target_comment_id`s in `student_comments_data` (with optional `timestamp` and `asset_id` for timed video/text feedback)
+   - Teacher timed evaluations are independent of ordinary replies. The existing teacher-owned compressed document accepts legacy reply arrays or `{replies: [], evaluations: [{target_comment_id, feedback: []}]}`. The `/evaluations` save route changes only the target video's original Evaluation entries, with the same teacher revision guard and atomic assignment lock. No evaluation is written to student-owned data or rendered as a regular reply. Only the target student receives published, sanitized evaluation entries. Instructional video feedback lives directly in the video comment's `feedback[]` and travels with class and Library content.
+
    - `updated_at INTEGER NOT NULL`
    - `PRIMARY KEY (lesson_id, student_id)`
    - Index on `(lesson_id)` for public/teacher fetches and `(class_id, student_id)` for student sync.
