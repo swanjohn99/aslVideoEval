@@ -316,7 +316,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const stageBtn=$('[data-feedback]');
     openBtn.textContent=evaluationLocked()?'🔒 Add response':studioResponseButtonLabel(selected,options);
     const quickMessage=message||(noComments(commentOptions(selected,true))?disabledCommentMessage:'');
-    const stageMessage=message||(noComments(commentOptions())?disabledCommentMessage:'');
+    const checkingAssignmentLock=!isTeacher&&selected?.is_assignment&&isBlobLesson(selected)&&!blobState;
+    const stageMessage=message||(checkingAssignmentLock?'Checking assignment lock…':'')||(noComments(commentOptions())?disabledCommentMessage:'');
     openBtn.disabled=Boolean(quickMessage);stageBtn.disabled=Boolean(stageMessage);
     quickBar.title=openBtn.title=quickMessage;stageBtn.title=stageMessage;
     if(quickMessage){
@@ -614,7 +615,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       hasVideo: composerHasVideo()
     });
     const stageBtn = $('[data-feedback]');
-    if (stageBtn) stageBtn.textContent = labels.stageButton;
+    const stageLocked=!isTeacher&&(evaluationLocked()||studioParticipationEnd(selected)!==null);
+    if (stageBtn) stageBtn.textContent = (stageLocked?'🔒 ':'')+labels.stageButton;
     const heading = $('[data-composer-heading]');
     if (heading) heading.textContent = labels.heading;
     const bodyInput = $('#unit-comment-body');
@@ -1758,7 +1760,10 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   };
   $('[data-back]').onclick = () => seek((player.currentTime || 0) - 0.1);
   $('[data-forward]').onclick = () => seek((player.currentTime || 0) + 0.1);
-  $('[data-feedback]').onclick = () => openComposer({focus: true, instruction: isTeacher && isInstructionVideo() && usesStudyComments(selected, blobState)});
+  $('[data-feedback]').onclick = event => {
+    if(event.currentTarget.disabled)return;
+    openComposer({focus: true, instruction: isTeacher && isInstructionVideo() && usesStudyComments(selected, blobState)});
+  };
   player.ondblclick = () => $('[data-fullscreen]').click();
   range.oninput = () => seek(Number(range.value));
   attachPlaybackSpeedControls(player, {

@@ -193,3 +193,16 @@ test('selected Lesson and Assignment tabs use a high-contrast filled state',()=>
   assert.match(hover,/background:var\(--ui-primary-hover\)/);
   assert.match(hover,/color:var\(--mint-ink\)/);
 });
+
+
+test('student timestamped comments stay disabled during assignment lock loading and after participation locks',()=>{
+  const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
+  const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
+  assert.match(html,/data-feedback aria-controls="unit-stage-composer" disabled/);
+  assert.ok(src.includes('const checkingAssignmentLock=!isTeacher&&selected?.is_assignment&&isBlobLesson(selected)&&!blobState;'));
+  assert.ok(src.includes("const stageMessage=message||(checkingAssignmentLock?'Checking assignment lock…':'')"));
+  assert.ok(src.includes('stageBtn.disabled=Boolean(stageMessage)'));
+  assert.ok(src.includes('const stageLocked=!isTeacher&&(evaluationLocked()||studioParticipationEnd(selected)!==null);'));
+  assert.ok(src.includes("stageBtn.textContent = (stageLocked?'🔒 ':'')+labels.stageButton;"));
+  assert.ok(src.includes('if(event.currentTarget.disabled)return;'));
+});
