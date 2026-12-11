@@ -36,19 +36,28 @@ export function createFeedbackHandoff({main, feedback, resolveSource, onReady = 
     }
   }
 
-  main.addEventListener('play', cancel);
-  feedback.addEventListener('play', () => main.pause());
-  feedback.addEventListener('pause', () => {
+  const onPlay=()=>main.pause();
+  const onPause=()=>{
     // A user-initiated pause does not automatically restart the main video.
     if (!feedback.ended) automatic = null;
-  });
-  feedback.addEventListener('ended', () => {
+  };
+  const onEnded=()=>{
     const resume = automatic?.request === generation && automatic.isCurrent();
     automatic = null;
     if (resume && main.paused) {
       main.play().catch(error => onError('Video could not resume: ' + error.message));
     }
-  });
-
-  return {start, cancel};
+  };
+  main.addEventListener('play',cancel);
+  feedback.addEventListener('play',onPlay);
+  feedback.addEventListener('pause',onPause);
+  feedback.addEventListener('ended',onEnded);
+  function destroy(){
+    cancel();
+    main.removeEventListener('play',cancel);
+    feedback.removeEventListener('play',onPlay);
+    feedback.removeEventListener('pause',onPause);
+    feedback.removeEventListener('ended',onEnded);
+  }
+  return {start, cancel, destroy};
 }

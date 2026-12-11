@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {navigateTeacherFeedbackTimestamp} from '../web/teacher-feedback-timestamp.js';
-import {renderEvaluationMarkers} from '../web/teacher-studio-evaluation.js';
+import {renderEvaluationMarkers,mountTeacherEvaluation} from '../web/teacher-studio-evaluation.js';
 
 const review = () => ({id:'submission-1',feedback:[
   {id:'f1',start:3,note:'first'},{id:'f2',start:8,note:'second'}]});
@@ -69,8 +69,8 @@ test('restored Studio editor retains explicit save and production playback integ
   assert.match(editor,/remove\.textContent='Remove clip'/);
   assert.match(editor,/value<=player\.duration/);
   assert.match(editor,/pending\.set\(item\.id,structuredClone\(item\)\)/);
-  assert.match(discussion,/canEdit:\(\)=>!destroyed/);
-  assert.match(discussion,/if\(canEvaluateVideo\(\)\)openTeacherEvaluation\(false,null,Boolean\(evaluationEntries\(focusedComment\)\.length\)\)/);
+  assert.match(discussion,/canEdit:\(\)=>currentTarget\(\)&&canEvaluateVideo\(\)/);
+  assert.match(discussion,/if\(canViewEvaluation\(\)\)openTeacherEvaluation\(false,null,Boolean\(evaluationEntries\(focusedComment\)\.length\)\)/);
 });
 
 test('Teacher evaluation buttons sort chronologically, show ranges and local state, and select the correct entry',()=>{
@@ -101,10 +101,125 @@ test('evaluation row lives inside the seeker before playback controls, separate 
   const editor=readFileSync(new URL('../web/teacher-studio-evaluation.js',import.meta.url),'utf8');
   const discussion=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
   assert.match(html,/<div class="unit-timeline">[\s\S]*?<input type="range"[^>]*>[\s\S]*?<div class="timeline-markers" data-evaluation-markers[^>]*><\/div>\s*<\/div>\s*<div class="unit-controls transport">/);
-  assert.match(discussion,/if\(!isTeacher\)for\(const entry of feedback\)/);
+  assert.doesNotMatch(discussion,/evaluationId|showEvaluation\(entry\)/);
+  assert.match(discussion,/if\(evaluationMode\)openTeacherEvaluation\(false,null,false\)/);
   assert.match(discussion,/range\.step=evaluationMode\?'0\.01':'0\.1'/);
   assert.match(editor,/const list=root\.querySelector\('\[data-evaluation-markers\]'\)/);
   assert.doesNotMatch(editor,/panel\.prepend\(add,list/);
   assert.match(editor,/marker\.setAttribute\('aria-current','true'\)/);
   assert.match(css,/\[data-evaluation-markers\] button\.is-playback-feedback\[aria-current="true"\]/);
+});
+
+function evaluationFixture(allowAuthoring){
+  const doc={activeElement:null};
+  class Node {
+    constructor(id=''){this.id=id;this.ownerDocument=doc;this.children=[];this.dataset={};this.hidden=false;
+      this.attributes={};this.listeners=new Map();this.classList={add(){},toggle(){}};this.paused=true;this.currentTime=0;this.duration=100;}
+    append(...nodes){for(const node of nodes){node.parentElement=this;this.children.push(node);}}
+    prepend(node){node.parentElement=this;this.children.unshift(node);}
+    after(node){this.parentElement.append(node);}
+    remove(){if(this.parentElement)this.parentElement.children=this.parentElement.children.filter(n=>n!==this);this.parentElement=null;}
+    replaceChildren(...nodes){this.children=[];this.append(...nodes);}
+    closest(){return this.parentElement;}
+    setAttribute(key,value){this.attributes[key]=value;}
+    removeAttribute(key){delete this.attributes[key];if(key==='src')this.src='';}
+    getAttribute(key){return key==='src'?this.src||null:this.attributes[key];}
+    focus(){doc.activeElement=this;}
+    click(){this.onclick?.();}
+    addEventListener(key,fn){if(!this.listeners.has(key))this.listeners.set(key,new Set());this.listeners.get(key).add(fn);}
+    removeEventListener(key,fn){this.listeners.get(key)?.delete(fn);}
+    emit(key,event={}){for(const fn of this.listeners.get(key)||[])fn(event);}
+    pause(){if(!this.paused){this.paused=true;this.emit('pause');}}
+    async play(){this.paused=false;this.ended=false;this.emit('play');}
+    load(){}
+  }
+  const panel=new Node(),list=new Node(),side=new Node(),player=new Node();
+  const ids='feedback-resize-handle close-feedback feedback-text-editor feedback-clip-edit-controls feedback-clip-preview private-note feedback-start feedback-note editor-record editor-upload remove-feedback done-feedback attached-clips feedback-note-display published-feedback-text published-feedback-note feedback-clip-video no-feedback feedback-editor feedback-save-library editor-library feedback-clip-empty'.split(' ');
+  const fields=Object.fromEntries(ids.map(id=>[id,new Node(id)]));
+  panel.append(...Object.values(fields));
+  for(const [parent,children] of [[new Node(),['private-note']],[new Node(),['feedback-start']],[new Node(),['done-feedback','remove-feedback','feedback-save-library']]]){
+    panel.append(parent);for(const id of children){fields[id].remove();parent.append(fields[id]);}
+  }
+  panel.querySelectorAll=selector=>selector==='[id]'?Object.values(fields):[];
+  const events=new Node();
+  Object.assign(doc,{getElementById:()=>({cloneNode:()=>panel}),createElement:()=>new Node(),querySelector:()=>null,
+    addEventListener:events.addEventListener.bind(events),removeEventListener:events.removeEventListener.bind(events)});
+  const root={ownerDocument:doc,querySelector:selector=>selector==='.unit-comments'?side:list};
+  const writes=[],notices=[];
+  const controller=mountTeacherEvaluation(root,{player,allowAuthoring,notify:message=>notices.push(message),
+    storage:{cachedPlaybackUrl:async id=>'blob:'+id,bindPlayer:async(node,id)=>{node.src='blob:'+id;}},
+    chooseLibrary:()=>writes.push('library'),saveLibrary:()=>writes.push('saveLibrary')});
+  const context={key:'video',canView:()=>true,canEdit:()=>true,seek:at=>{player.currentTime=at;return true;},
+    entries:[{id:'first',start:3,end:3,note:'First',status:'published',clips:[]},
+      {id:'second',start:8,end:8,note:'Second',status:'published',clips:[{asset_id:'clip'}]}],
+    save:async(entry,remove,previous)=>{writes.push(entry);return [...previous.filter(e=>e.id!==entry.id),...(remove?[]:[entry])];}};
+  function key(key){let prevented=false;events.emit('keydown',{key,target:{closest:()=>null},preventDefault:()=>{prevented=true;}});return prevented;}
+  return {controller,context,fields,panel,list,player,writes,key,notices,events};
+}
+
+test('Student evaluation shares marker selection and playback without registering authoring actions',async()=>{
+  const {controller,context,fields,panel,list,player,writes,key,events}=evaluationFixture(false);
+  assert.equal(controller.open(context,{show:false}),true);
+  assert.equal(controller.open(context,{createNew:true}),false);
+  assert.equal(list.children.length,2);
+  list.children[0].click();
+  assert.equal(player.currentTime,3);
+  assert.equal(panel.hidden,false);
+  assert.equal(fields['published-feedback-note'].value,'First');
+  assert.equal(fields['feedback-start'].readOnly,true);
+  assert.equal(fields['private-note'].parentElement.parentElement,null);
+  assert.equal(fields['done-feedback'].parentElement.parentElement,null);
+  assert.equal(fields['editor-record'].onclick,undefined);
+  assert.equal(fields['feedback-note'].oninput,undefined);
+  for(const shortcut of ['m','r','f'])assert.equal(key(shortcut),false);
+  assert.equal(key('n'),true);
+  assert.equal(player.currentTime,8);
+  assert.deepEqual(writes,[]);
+  assert.equal(controller.hasPendingWork(),false);
+  controller.close();
+  player.currentTime=0;
+  controller.open(context,{show:false});
+  player.emit('seeking');await player.play();
+  player.currentTime=3.1;player.emit('timeupdate');
+  assert.equal(player.paused,true);
+  assert.equal(list.children[0].attributes['aria-current'],'true');
+  await player.play();player.currentTime=8.1;player.emit('timeupdate');
+  await Promise.resolve();await Promise.resolve();
+  const preview=fields['feedback-clip-video'];
+  assert.equal(preview.paused,false);
+  assert.equal(player.paused,true);
+  preview.ended=true;preview.pause();preview.emit('ended');
+  assert.equal(player.paused,false);
+  assert.deepEqual(writes,[]);
+  controller.destroy();
+  assert.equal(player.listeners.get('play').size,0);
+  assert.equal(events.listeners.get('keydown').size,0);
+});
+
+test('Read-only refresh updates the selected feedback instead of retaining stale data',()=>{
+  const {controller,context,fields,list}=evaluationFixture(false);
+  controller.open(context,{show:true});
+  controller.open({...context,entries:[{...context.entries[0],note:'Updated'}]},{show:false});
+  assert.equal(list.children.length,1);
+  assert.equal(fields['published-feedback-note'].value,'Updated');
+  controller.destroy();
+});
+
+test('Locked teacher uses same read-only view; eligible teacher can still edit',()=>{
+  const {controller,context,fields,list,writes}=evaluationFixture(true);
+  let editable=false;
+  context.canEdit=()=>editable;
+  controller.open(context,{show:true});
+  assert.equal(fields['done-feedback'].hidden,true);
+  assert.equal(fields['feedback-start'].readOnly,true);
+  assert.equal(controller.open(context,{createNew:true}),false);
+  assert.deepEqual(writes,[]);
+  editable=true;
+  controller.open(context,{show:false});
+  list.children[0].click();
+  assert.equal(fields['done-feedback'].hidden,false);
+  assert.equal(fields['feedback-start'].readOnly,false);
+  fields['feedback-note'].value='Edited';fields['feedback-note'].oninput();
+  assert.equal(controller.hasPendingWork(),true);
+  controller.destroy();
 });
