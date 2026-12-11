@@ -3,6 +3,7 @@
 import {readBounded} from '../shared/classes-data/workspace-binary-limits.js';
 import {canonicalClassAssetIds,isCanonicalClassAssetIds,classAssetSetDigest} from '../shared/classes-data/asset-set.js';
 import {protectedAssignmentSnapshot} from '../shared/classes-data/model.js';
+import {canonicalJson} from '../shared/classes-data/contracts.js';
 import {validateScheduleHierarchy} from '../shared/classes-data/scheduling.js';
 import {isInactiveClass} from '../shared/classes-data/class-projection.js';
 
@@ -42,7 +43,7 @@ function indexAssignments(course){
 function findChangedOrDeletedAssignments(existingCourse,incomingCourse){
   const existingMap=indexAssignments(existingCourse);
   const incomingMap=indexAssignments(incomingCourse);
-  const changedIds=[], instructionDeletions={};
+  const changedIds=[], instructionDeletions=Object.create(null);
   for(const [assignmentId,oldInfo] of existingMap.entries()){
     const newInfo=incomingMap.get(assignmentId);
     if(!newInfo||newInfo.unit_id!==oldInfo.unit_id||newInfo.snapshot!==oldInfo.snapshot){
@@ -52,7 +53,7 @@ function findChangedOrDeletedAssignments(existingCourse,incomingCourse){
         if(Array.isArray(before.comments)&&Array.isArray(after.comments)&&after.comments.length<before.comments.length){
           const retained=new Set(after.comments.map(c=>c.id));
           before.comments=before.comments.filter(c=>retained.has(c.id));
-          if(JSON.stringify(before)===newInfo.snapshot){
+          if(canonicalJson(before)===newInfo.snapshot){
             instructionDeletions[assignmentId]=newInfo.definition_revision;
             continue;
           }
