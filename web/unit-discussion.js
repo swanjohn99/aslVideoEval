@@ -809,7 +809,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       focusedComment?.id===target.id&&focusedComment?.asset_id===target.asset_id;
     const context={
       key:JSON.stringify([classId,itemId,target.id,target.asset_id]),
-      canView:()=>currentTarget()&&canViewEvaluation(),
+      canView:()=>currentTarget()&&Boolean(blobState)&&hasStageVideo(),
       canEdit:()=>currentTarget()&&canEvaluateVideo(),
       entries:evaluationEntries(target),
       seek(timestamp){
@@ -1655,7 +1655,6 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
           if(focusedComment&&lockedInstruction(focusedComment)&&!$('[data-focused-text]').hidden)showFocusedCommentText($('[data-focused-text-body]'),focusedComment);
         }
         renderComments();
-        syncComposerLabels();
         updateTimeline();
         say('');
         if(!posting&&!evaluationLocked())void retryQueuedEdits();
@@ -2347,7 +2346,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         item.comments_private,item.allow_video_comments,item.allow_text_comments,item.response_policy,item.quiz_question_count,item.effective_starts_at,item.release_at,item.schedule_timezone]);
       if(shape(next)!==shape(selected))return false;
       selected={...selected,comments:next.comments||[]};
-      if(blobState){comments=mergeBlobComments(blobState);if(focusedComment)focusedComment=findCurrentComment(focusedComment);renderComments();syncComposerLabels();}
+      if(blobState){comments=mergeBlobComments(blobState);if(focusedComment)focusedComment=findCurrentComment(focusedComment);renderComments();}
       return true;
     },
     player,
