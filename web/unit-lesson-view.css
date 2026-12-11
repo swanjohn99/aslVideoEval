@@ -512,7 +512,7 @@
   overflow:auto;border:0;padding:0;
 }
 .unit-comments:has(>#studio-evaluation-panel:not([hidden]))>:not(#studio-evaluation-panel){display:none!important}
-#studio-evaluation-close-feedback{align-self:flex-end;flex-shrink:0}
+#studio-evaluation-close-feedback:not([hidden]){display:inline-flex;align-items:center;justify-content:center;align-self:flex-end;flex-shrink:0;min-width:32px;min-height:32px}
 #studio-evaluation-panel .studio-evaluation-time{
   position:static;max-width:100%;color:var(--text);text-shadow:none;
   pointer-events:auto;display:flex;align-items:center;gap:8px;
