@@ -1,3 +1,4 @@
+import {validateVideoFeedback} from '../shared/classes-data/video-feedback.js';
 import {normalizeCommentRichText,commentPlainText,commentAttachments,publishedCommentAttachmentIds} from '../shared/classes-data/comment-rich-text.js';
 // Strictly single-writer per-participant compressed blob persistence in D1:
 // - assignment_response_blobs (submitted_data | teacher_feedback_data | published_feedback_data)
@@ -623,7 +624,18 @@ function validateCommentArray(items,{requireTarget=false}={}){
     if(parent_comment_id&&!validId(parent_comment_id))throw err('INVALID_REQUEST','Invalid parent_comment_id.',400);
     if(requireTarget){
       if(!validId(item.target_comment_id))throw err('INVALID_REQUEST','Teacher replies require target_comment_id.',400);
+      let evaluation;
+      if(item.evaluation!==undefined){
+        try{
+          validateVideoFeedback([item.evaluation]);
+          if(timestamp===null||item.evaluation.id!==item.id)throw Error('Invalid evaluation target');
+          const clip=item.evaluation.clips[0];
+          if((clip?.asset_id||null)!==asset_id)throw Error('Feedback clip mismatch');
+          evaluation={...item.evaluation,start:timestamp,end:Math.max(timestamp,item.evaluation.end),note:body,status};
+        }catch(e){throw err('INVALID_REQUEST',e.message,400);}
+      }
       return {
+        ...(evaluation?{evaluation}:{}),
         id:item.id,
         target_comment_id:item.target_comment_id,
         timestamp,
@@ -675,6 +687,7 @@ function filterVisibleComments(items,{isAuthor,stripQuizKeys=false}={}){
     .filter(item=>isAuthor||(item?.status??'published')!=='draft')
     .map(item=>{
       const normalized={...item,status:item?.status==='draft'?'draft':'published'};
+      if(!isAuthor)delete normalized.evaluation;
       if(stripQuizKeys&&normalized.question){
         normalized.question=sanitizeQuestionForStudent(normalized.question);
       }
