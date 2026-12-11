@@ -50,7 +50,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   $('done-feedback').after(publish);
   const file=root.ownerDocument.createElement('input');file.type='file';file.accept='video/*,.mov,.mkv,.avi';file.hidden=true;
   panel.prepend(file);
-  let context=null,item=null,busy=false,original='',destroyed=false;
+  let context=null,item=null,busy=false,original='',destroyed=false,renderedEditable=null;
   const pending=new Map();
   let lastTime=player.currentTime||0, pausedAt=null;
   const handoff=createFeedbackHandoff({main:player,feedback:preview,
@@ -100,7 +100,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   }
   function render(automatic=false){
     renderTimeline();
-    const editable=canEdit();
+    const editable=canEdit();renderedEditable=editable;
     $('feedback-start').readOnly=!editable;
     $('feedback-clip-edit-controls').hidden=!editable;
     $('feedback-text-editor').hidden=!editable;
@@ -130,7 +130,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
       note.textContent='Clip subtitle: '+subtitle;attached.append(note);
     }
     const asset=clip?.asset_id;
-    if(preview.dataset.evaluationAsset!==(asset||'')){
+    if(preview.dataset.evaluationAsset!==(asset||'')||(!automatic&&asset&&!preview.getAttribute('src'))){
       clearMediaPlayer(preview);preview.pause();preview.removeAttribute('src');preview.load();
       preview.dataset.evaluationAsset=asset||'';
       if(asset&&!automatic)void storage.bindPlayer(preview,asset,{userInitiated:true,onError:e=>report(e.message,true)});
@@ -202,7 +202,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   $('private-note').oninput=()=>{if(!canEdit()||!item)return;item.private_note=$('private-note').value;renderTimeline();};
   $('done-feedback').onclick=()=>void run(done);
   publish.onclick=()=>void run(()=>persist('published'));
-  $('remove-feedback').onclick=()=>{if(confirm('Remove this feedback item? Library clips stay available.'))void run(async()=>{if(context.entries.some(e=>e.id===item.id))await persist(item.status,true);else{pending.delete(item.id);item=null;original='';render();}});};
+  $('remove-feedback').onclick=()=>{if(canEdit()&&confirm('Remove this feedback item? Library clips stay available.'))void run(async()=>{if(context.entries.some(e=>e.id===item.id))await persist(item.status,true);else{pending.delete(item.id);item=null;original='';render();}});};
   $('editor-upload').onclick=()=>{if(canEdit())file.click();};
   file.onchange=()=>{const chosen=file.files[0];file.value='';if(chosen)void run(()=>attach(chosen));};
   $('editor-record').onclick=()=>{void run(()=>recordStudentSubmission({submitLabel:'Save',onSubmit:attach}));};
@@ -264,7 +264,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   }
   return {
     open(next,{createNew=false,entryId=null,show=true}={}){
-      if(destroyed||busy)return false;
+      if(destroyed||busy||(createNew&&(!allowAuthoring||!next.canEdit())))return false;
       if(context?.key!==next.key){if(!close())return false;context=next;lastTime=player.currentTime||0;}
       else if(!canEdit()||(!changed()&&!pending.size)){
         if(!canEdit()&&pending.size){pending.clear();report('Editing is no longer available.',true);}
@@ -273,7 +273,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
           const latest=context.entries.find(e=>e.id===item.id);
           if(!latest)hide();
           else if(JSON.stringify(latest)!==snapshot()){handoff.cancel();select(latest);}
-          else if(!canEdit())render();
+          else if(renderedEditable!==canEdit())render();
         }
       }
       if(!show){renderTimeline();return true;}
