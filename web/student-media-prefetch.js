@@ -24,6 +24,10 @@ export function collectStudentPrefetchAssets({
     for(const comment of Array.isArray(comments)?comments:[]){
       if(!comment||comment.status==='draft')continue;
       add(comment.asset_id,tier);
+      for(const entry of comment.feedback||[]){
+        if(entry.status==='draft')continue;
+        for(const clip of entry.clips||[])add(clip.asset_id,tier);
+      }
       addAttachments(comment.description,tier);
       if(Array.isArray(comment.body))addAttachments(comment.body,tier);
       for(const node of collectAttachmentNodes(comment.rich_text)){
