@@ -113,3 +113,9 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 - Mutating requests sent from a stale browser release are rejected by the server so outdated browser code cannot write to a newer deployment.
 - When browser HTML/JavaScript code changes, pending outbound payloads that have not been saved to the server are discarded and reprocessed with the new code before sending, while preserving the user's underlying local work.
 - Offline workspaces continue operating locally while offline and check for release updates upon reconnecting.
+
+## Shared media retention and reuse
+
+- Identical files may share one underlying stored copy. When an authorized user reuses identical media, avoid redundant file transfer where possible. Each usage remains independently owned, authorized and governed by its own retention rules. Sharing storage must never grant access to another user's private content or disclose its existence.
+- Removing a class, Library item, comment, response, feedback clip or other media usage, or allowing its retention period to expire, removes only that usage's protection. Never permanently remove the underlying file while any valid retained usage still needs it, including Library material, protected historical work and accepted or unfinished protected uploads. A file becomes eligible for physical deletion only when no such usage remains. If protection cannot be determined reliably, retain the file.
+- Continued physical availability for another usage does not restore access to an expired, deleted or unauthorized usage. Preserve independent feedback, annotations, quiz data, filenames and other logical metadata even when file bytes are shared. Existing class retention periods, Library exemptions and local-cache permissions are unchanged.
