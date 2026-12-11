@@ -127,9 +127,9 @@ test('future participation tooltip uses effective start rather than leaf start',
   }
   assert.equal(studioParticipationStart({starts_at:null},{now}),null);
   const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
-  assert.match(src,/openBtn\.disabled=stageBtn\.disabled=blocked/);
+  assert.match(src,/openBtn\.disabled=Boolean\(quickMessage\);stageBtn\.disabled=Boolean\(stageMessage\)/);
   assert.match(src,/quickBar\.tabIndex=0/);
-  assert.match(src,/if \(!commentVideoId\(selected\) \|\| participationBlocked\(\)\) return/);
+  assert.match(src,/if \(!commentVideoId\(selected\) \|\| participationBlocked\(\) \|\| noComments/);
   assert.match(src,/clearTimeout\(participationTimer\)/);
 });
 
@@ -152,7 +152,7 @@ test('student assignment response button uses the effective start and actual cut
   assert.equal(studioParticipationEnd(assignment,{now:end,isTeacher:true}),null);
   assert.equal(studioResponseButtonLabel({...assignment,is_assignment:false},{now:end}),'+ Add comment');
   const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
-  assert.match(src,/openBtn\.textContent=studioResponseButtonLabel\(selected,options\)/);
+  assert.match(src,/openBtn\.textContent=.*studioResponseButtonLabel\(selected,options\)/);
   assert.match(src,/studioParticipationNextChange\(selected,\{isTeacher\}\)/);
   assert.match(src,/item\.starts_at,item\.ends_at,item\.closes_at/);
 });
