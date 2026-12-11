@@ -2615,6 +2615,16 @@ function syncEditedStudioItem(saved) {
   renderProgress();
   renderTeacherClassPath();
 }
+function chooseStudioFeedbackLibrary(onChoose){
+  openSharedResponseLibrary({select:true,onChoose:entry=>{
+    if(entry.job_id||String(entry.asset_id||'').startsWith('local:')){notify('Wait for the Library response to finish synchronizing.',true);return;}
+    onChoose({...entry,note:flattenLessonText(entry.description).trim()});
+  }});
+}
+function saveStudioFeedbackLibrary(clip,note){
+  openSharedResponseLibrary({initial:{title:clip.title||'',asset_id:clip.asset_id,
+    description:note?[{type:'p',children:[{type:'text',text:note}]}]:[]}});
+}
 function renderUnitDiscussion() {
   if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
   const root = $('unit-discussion');
@@ -2622,7 +2632,8 @@ function renderUnitDiscussion() {
   pendingStudioFromClasses = false;
   unitDiscussion=mountUnitDiscussion(root,{
     entry:selectedUnitLesson,isTeacher:!!isLmsTeacher,userId:lmsUser?.id,storage,
-    onItemUpdated:syncEditedStudioItem,onReviewCounts:teacherReviewCountsChanged,fromClasses
+    onItemUpdated:syncEditedStudioItem,onReviewCounts:teacherReviewCountsChanged,fromClasses,
+    chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary
   });
 }
 function renderAssignmentDiscussion(context) {
@@ -2646,6 +2657,7 @@ function renderAssignmentDiscussion(context) {
     storage,
     onItemUpdated: syncEditedStudioItem,
     onReviewCounts: teacherReviewCountsChanged,
+    chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary,
     fromClasses
   });
 }
@@ -3797,14 +3809,15 @@ async function importLibraryFolder(files) {
   else await work('Importing library folder…', importFiles);
 }
 
-let sharedResponseLibrary=null,sharedResponseAccount=null,responseLibraryReturnUrl=null;
+let sharedResponseLibrary=null,sharedResponseAccount=null,responseLibraryReturnUrl=null,responseLibraryChooseOverride=null;
 function leaveResponseLibraryRoute(){
   if(!responseLibraryReturnUrl)return;
   const url=responseLibraryReturnUrl;responseLibraryReturnUrl=null;
   history.replaceState(null,'',url);
 }
-function openSharedResponseLibrary({select=false,initial=null}={}) {
+function openSharedResponseLibrary({select=false,initial=null,onChoose=null}={}) {
   if(!state||!cloudStorage||!isLmsTeacher)return;
+  responseLibraryChooseOverride=onChoose;
   const dialog=$('shared-response-library-dialog');
   if(!sharedResponseLibrary) {
     const responseRequest=createResponseLibraryRequest({
@@ -3841,6 +3854,7 @@ function openSharedResponseLibrary({select=false,initial=null}={}) {
       },
       onClose:()=>{leaveResponseLibraryRoute();closeDialog(dialog);},
       onChoose:entry=>{
+        if(responseLibraryChooseOverride){const choose=responseLibraryChooseOverride;responseLibraryChooseOverride=null;choose(entry);return;}
         if(reviewLocked()||!feedback()||!submission())return;
         const text=flattenLessonText(entry.description).trim();
         const assetId=entry.asset_id||entry.local_id;
