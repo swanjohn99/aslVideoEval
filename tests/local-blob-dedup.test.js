@@ -96,3 +96,20 @@ test('authorized caller can attach a second logical ID without writing bytes; cr
   assert.equal(await a.evictDisposableMedia({ids:['original']}),0);
   assert.equal(await a.evictDisposableMedia({ids:['copy']}),size);
 });
+
+test('locked recovery takes use the same physical store, survive reload and replace atomically',async()=>{
+  const db=new FakeIndexedDB(),a=make(db),b=make(db,'b');
+  const first=await a.replaceRecoveryRecording('assignment',bytes(),{filename:'first.mp4'});
+  await a.fingerprintMedia(first.id);
+  assert.equal(await (await make(db).readRecoveryRecording('assignment')).blob.text(),'same');
+  assert.equal(await b.readRecoveryRecording('assignment'),null);
+  db.failNextWrite=true;
+  await assert.rejects(a.replaceRecoveryRecording('assignment',new Blob(['second'])));
+  assert.equal(await (await a.readRecoveryRecording('assignment')).blob.text(),'same');
+  await a.replaceRecoveryRecording('assignment',new Blob(['second']),{filename:'second.mp4'});
+  assert.equal((await physical(a)).length,1);
+  assert.equal((await a.readRecoveryRecording('assignment')).metadata.filename,'second.mp4');
+  assert.equal(await a.clearRecoveryRecording('assignment'),true);
+  assert.equal(await a.readRecoveryRecording('assignment'),null);
+  assert.equal((await physical(a)).length,0);
+});
