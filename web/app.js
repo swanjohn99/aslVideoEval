@@ -3,6 +3,7 @@ import {mountWrittenResponse,mountWrittenReviews} from './written-response.js';
 import {createStudioNavigation, captureListPosition, restoreListPosition} from './studio-navigation.js';
 import {getAccountStatus} from './submission-settings.js';
 import {mountAccountMenu} from './account-menu.js';
+import {mountBackgroundActivity} from './background-activity-ui.js';
 import {displayScheduleDate} from './schedule-dates.js';
 import {studioAssignmentDeadline,studioMultiVersionGroups} from './studio-assignment-deadline.js';
 import {searchableBreadcrumb} from './searchable-breadcrumb.js';
@@ -56,7 +57,9 @@ const publishingReviews = new Set();
 const cloudReviewWrites = new Set();
 
 const $ = id => document.getElementById(id);
-const accountMenu = mountAccountMenu($('account-menu-host'), {onSignOut: signOut, onSwitchMode: switchStudioView});
+const accountMenu = mountAccountMenu($('account-menu-host'), {onSignOut: signOut, onSwitchMode: switchStudioView,
+  actions:[{label:'Settings',onClick:openLocalVideoSettings,visible:user=>cloudStorage&&!!user?.id}]});
+let disposeActivity=()=>{};
 const sidebarToggle = $('sidebar-toggle');
 const sidebarWorkspace = document.querySelector('.workspace');
 const sidebarStorageKey = 'clipresponse-sidebar-visible';
@@ -5048,7 +5051,9 @@ async function loadLmsContext() {
 
     if (cloudStorage) {
       if (!lmsUser) {location.assign('/login'); throw new Error('Sign in to open the studio.');}
+      disposeActivity();
       storage.setUser(lmsUser);
+      disposeActivity=mountBackgroundActivity($('background-activity'),{session:storage.mediaSession,connectivity:studioConnectivity});
       const params = new URLSearchParams(location.search);
       const preferredView = lmsUser.studio_view === 'participating' ? 'participating' : 'teaching';
       const explicitView = ['teaching', 'participating'].includes(params.get('view')) ? params.get('view') : null;
@@ -5250,7 +5255,6 @@ async function boot() {
     await loadLmsContext();
     if (isLmsStudent) applyVideoMode('student');
     $('classes-link').hidden = browserStorage || !(isLmsTeacher||isLmsStudent);
-    if (cloudStorage && (isLmsTeacher || isLmsStudent)) $('local-storage-settings').hidden = false;
     if (!browserStorage && isLmsTeacher && !cloudStorage) for (const id of ['ready-review', 'publish-review']) $(id).hidden = false;
     if (cloudStorage && isLmsTeacher) {
       $('ready-review').hidden = true;
@@ -5652,13 +5656,13 @@ async function updateLocalVideoUsage() {
       ' unfinished uploads protected. Completed videos can be cleared even after their R2 copies expire.';
   } catch(error) {target.textContent='Storage details are temporarily unavailable: '+error.message;}
 }
-bindClick('local-storage-settings', () => {
+function openLocalVideoSettings() {
   if (!cloudStorage || !storage.user?.id) return;
   $('local-video-retention').value=String(storage.getLocalVideoRetention() ?? 'forever');
   $('local-video-no-auto').checked=storage.getNoAutoDownload();
   openDialog('local-storage-dialog','local-video-retention');
   void updateLocalVideoUsage();
-});
+}
 $('local-video-no-auto').addEventListener('change', event => {
   if (!cloudStorage || !storage.user?.id) return;
   try {
