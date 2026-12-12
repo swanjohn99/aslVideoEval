@@ -76,6 +76,9 @@ export interface BrowserMediaStore {
     attemptMetadata?: Record<string, unknown> | null; recordingSource?: string | null;
     submitIntent?: { accepted?: boolean; [key: string]: unknown } | null;
   }): Promise<{ media: LocalMedia; job?: MediaJob }>;
+  replaceRecoveryRecording(assignmentId:string,blob:Blob,metadata?:Record<string,unknown>,owner?:string):Promise<LocalMedia>;
+  readRecoveryRecording(assignmentId:string,owner?:string):Promise<{blob:Blob;metadata:Record<string,unknown>}|null>;
+  clearRecoveryRecording(assignmentId:string,owner?:string):Promise<boolean>;
   markAttachmentSynced(id:string,owner?:string):Promise<LocalMedia>;
   acceptMedia(options: {mediaId:string;destination:Record<string,unknown>;target:Record<string,unknown>;
     mutation:Record<string,unknown>;owner?:string}):Promise<{mediaId:string;jobId:string;localRevision:number}>;
