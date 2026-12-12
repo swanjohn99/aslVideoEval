@@ -113,11 +113,13 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
               item.size);
             return historical ? localStore.readBlob(historical.id, owner) : null;
           },
-          saveLocal({assetId, version, accountId: owner, blob}) {
+          async saveLocal({assetId, version, accountId: owner, blob}) {
             const source=storage?.records?.get(assetId);
-            return localStore.saveLocal({id:versionedId(assetId, version), owner,
+            const id=versionedId(assetId,version);
+            await localStore.saveLocal({id, owner,
               blob, kind:'download', disposable:true,
               metadata:{assetId,sourceKey:version,availableAt:source?.created_at ?? null}});
+            return localStore.fingerprintMedia(id,owner);
           }
         };
         const offlineGrants = createOfflineMediaGrantStore();
