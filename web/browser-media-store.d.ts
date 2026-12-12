@@ -96,6 +96,7 @@ export interface BrowserMediaStore {
   getAssetAlias(assetId:string,owner?:string):Promise<unknown>;
   readBlob(id: string, owner?: string): Promise<Blob | null>;
   fingerprintMedia(id: string, owner?: string, options?: {partHashes?: string[]; lease?: UploadLease}): Promise<LocalMedia>;
+  attachCachedFingerprint(options: {id:string; owner?:string; digestAlg:'sha256-chunks-10m-v1'; digest:string; size:number; mime?:string; metadata?:Record<string,unknown>}): Promise<LocalMedia|null>;
   promoteFingerprint(id: string, fingerprint: {digestAlg: 'sha256-chunks-10m-v1'; digest: string; size: number}, owner?: string, lease?: UploadLease): Promise<LocalMedia>;
   getMedia(id: string, owner?: string): Promise<LocalMedia | undefined>;
   getJob(id: string, owner?: string): Promise<MediaJob | undefined>;
