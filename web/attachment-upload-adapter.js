@@ -32,6 +32,7 @@ export function createAttachmentUploadAdapter(storage){
         try{
           await s.trackUpload(async()=>{
             if(!active(s,o))throw new Error('Account changed.');
+            await s.store.fingerprintMedia(node.id,o);
             const blob=await s.store.readBlob(node.id,o);
             if(!blob || !active(s,o) || signal.aborted)throw new Error('Local attachment unavailable or account changed.');
             const response=await fetch('/api/rich-text-attachments/'+encodeURIComponent(node.id),{
