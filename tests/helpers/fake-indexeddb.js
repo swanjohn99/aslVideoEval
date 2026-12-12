@@ -7,11 +7,14 @@ export class FakeIndexedDB {
       let db = this.databases.get(name);
       const first = !db;
       if (!db) {
-        const maps = new Map();
+        const maps = new Map(), indexes = new Map();
         db = {
           objectStoreNames: { contains: name => maps.has(name) },
-          createObjectStore: name => { maps.set(name, new Map()); },
-          transaction: (stores, mode) => transaction(this, maps, Array.isArray(stores) ? stores : [stores], mode),
+          createObjectStore: name => {
+            maps.set(name, new Map());indexes.set(name,new Map());
+            return {createIndex:(index,path)=>indexes.get(name).set(index,path)};
+          },
+          transaction: (stores, mode) => transaction(this, maps, indexes, Array.isArray(stores) ? stores : [stores], mode),
           close: () => {},
           version: 0,
         };
@@ -25,7 +28,8 @@ export class FakeIndexedDB {
     return request;
   }
 }
-function transaction(factory, maps, names, mode) {
+const encodeKey = key => Array.isArray(key) ? 'array:'+JSON.stringify(key) : 'scalar:'+JSON.stringify(key);
+function transaction(factory, maps, indexes, names, mode) {
   const state = new Map(names.map(name => [name, new Map(maps.get(name) || [])]));
   const tx = { error: null, pending: 0, aborted: false, complete: false };
   const finish = () => setTimeout(() => {
@@ -63,18 +67,23 @@ function transaction(factory, maps, names, mode) {
       return req;
     };
     return {
-      get: key => operation(() => structuredClone(data.get(key))),
+      get: key => operation(() => structuredClone(data.get(encodeKey(key)))),
+      index: nameOfIndex => {
+        const path=indexes.get(name)?.get(nameOfIndex);
+        if(!path)throw new Error('Unknown index: '+nameOfIndex);
+        return {count:key=>operation(()=>[...data.values()].filter(item=>encodeKey(item[path])===encodeKey(key)).length)};
+      },
       getAll: () => operation(() => [...data.values()].map(item => structuredClone(item))),
       add: item => operation(() => {
         if (factory.failNextWrite) { factory.failNextWrite = false; throw new Error('QuotaExceededError'); }
-        if (data.has(item.key)) throw new Error('ConstraintError');
-        data.set(item.key, structuredClone(item)); return item.key;
+        if (data.has(encodeKey(item.key))) throw new Error('ConstraintError');
+        data.set(encodeKey(item.key), structuredClone(item)); return item.key;
       }),
       put: item => operation(() => {
         if (factory.failNextWrite) { factory.failNextWrite = false; throw new Error('QuotaExceededError'); }
-        data.set(item.key, structuredClone(item)); return item.key;
+        data.set(encodeKey(item.key), structuredClone(item)); return item.key;
       }),
-      delete: key => operation(() => data.delete(key)),
+      delete: key => operation(() => data.delete(encodeKey(key))),
     };
   };
   finish();
