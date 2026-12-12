@@ -957,7 +957,9 @@ export async function handleLms(req, env, user, path) {
   if (path === '/api/playback-error' && req.method === 'POST') return json({ok: true});
 
   if(path==='/api/media/preflight' && req.method==='POST'){
-    try {return json(await preflightMedia(env,user,(await req.json()).intents));}
+    try {const body=await req.json();
+      if(String(body.accountId||'')!==String(user.id))workflowFail('FORBIDDEN','Account changed.',403);
+      return json(await preflightMedia(env,user,body.intents));}
     catch(error){return workflowException(error);}
   }
   if (path.startsWith('/api/media/workflows') || path.startsWith('/api/uploads/by-request/')) {
