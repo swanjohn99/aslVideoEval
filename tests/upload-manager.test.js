@@ -639,3 +639,28 @@ test('v2 rejects reusing a workflow request ID with different immutable intent',
     /IDEMPOTENCY_KEY_REUSED/);
   scheduler.stop();
 });
+
+test('queue batches eligible registered videos and completes hits without uploading bytes',async()=>{
+  const {store,transport}=setup();
+  const batches=[],registrations=new Map();
+  transport.beginMediaWorkflow=async args=>{
+    const wf={workflow_id:'wf-'+args.clientRequestId,workflow_generation:1};
+    registrations.set(args.clientRequestId,wf);return wf;
+  };
+  transport.preflightMedia=async ({accountId,intents})=>{
+    assert.equal(accountId,'alice');batches.push(intents);
+    return {results:intents.map(i=>({status:'committed',workflow_id:i.workflowId,
+      generation:1,asset_id:'asset-'+i.workflowId}))};
+  };
+  transport.uploadPart=async()=>assert.fail('Preflight hit must not transfer bytes');
+  transport.reserveDeferredUpload=async()=>assert.fail('Preflight hit must not reserve R2 multipart');
+  const manager=createUploadManager({store,transport,accountId:'alice',protocolVersion:2,autoStart:false});
+  try{
+    await manager.enqueue(job('a'));await manager.enqueue(job('b'));await manager.pumpQueue();
+    assert.equal(batches.length,1);assert.equal(batches[0].length,2);
+    assert.equal(batches[0][0].digest,batches[0][1].digest);
+    assert.equal((await store.getJob('a')).status,'synced');
+    assert.equal((await store.getJob('b')).status,'synced');
+    assert.equal((await store.getJob('a')).manifest,null);
+  }finally{await manager.stop();}
+});
