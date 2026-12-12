@@ -53,10 +53,14 @@ function publishedFeedback(value){
   if(Array.isArray(value.feedback))out.feedback=publicVideoFeedback(value.feedback);
   return Object.keys(out).length?out:null;
 }
-export function projectClassArchive({course,ownerId,includeInstructions=false,responses=[],threads=[],createdAt=Date.now(),revision}){
+export function projectClassArchive({course,ownerId,includeInstructions=false,responses=[],threads=[],teacherComments=[],createdAt=Date.now(),revision}){
   if(!published(course)||!validId(ownerId)||!validId(course.id))throw Error('Published class and authenticated account are required.');
   const allowed=includeInstructions===true&&course.allow_content_export===true;
   const byItem=new Map();
+  const broadcasts=new Map();
+  if(allowed)for(const row of list(teacherComments)){
+    if(row?.class_id===course.id&&validId(row.lesson_id))broadcasts.set(row.lesson_id,list(row.comments));
+  }
   const projected={...node(course),timezone:text(course.timezone)||'UTC',deadline_time:text(course.deadline_time)||'23:59',
     allow_content_export:allowed,units:list(course.units).filter(published).map(unit=>({...node(unit),items:list(unit.items).filter(i=>published(i)&&['lesson','assignment'].includes(i.type)).map(item=>{
       const out={...node(item),type:item.type,comments_private:true};
@@ -73,8 +77,16 @@ export function projectClassArchive({course,ownerId,includeInstructions=false,re
       if(allowed&&!linked){
         if(validId(item.asset_id))out.asset_id=item.asset_id;
         if(own(item,'description'))out.description=legacyDescription(item.description);
-        out.comments=comments(item.comments);
       }else if(allowed&&linked)out.instruction_unavailable=true;
+      if(allowed){
+        // Match live Studio precedence: visible embedded instructions first,
+        // then class-native teacher broadcasts (including linked-item discussions).
+        const seen=new Set();
+        out.comments=comments([...(linked?[]:list(item.comments)),...list(broadcasts.get(item.id))]).filter(c=>{
+          if(seen.has(c.id))return false;
+          seen.add(c.id);return true;
+        });
+      }
       return out;
     })}))};
   const safeResponses=list(responses).filter(r=>r?.student_id===ownerId&&r.class_id===course.id&&byItem.get(r.assignment_id)?.type==='assignment'&&r.submitted_at!=null).map(r=>({
