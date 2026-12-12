@@ -76,7 +76,7 @@ test('committed recording authorizes through the actual Worker route and reuses 
         return {
           bind(...values) {args = values; return this;},
           async first() {
-            if (sql.includes('SELECT v.* FROM assets')) {
+            if (sql.includes('SELECT v.*,o.object_key')) {
               assetQueries++;
               assert.match(sql, /NOT EXISTS\s*\(\s*SELECT 1 FROM media_workflows/);
               assert.equal(args[0], assetId);
@@ -154,7 +154,9 @@ test('video, thumbnail and cache permission share one indexed asset authorizatio
   t.after(() => db.close());
   db.exec(`
     CREATE TABLE assets(id TEXT PRIMARY KEY, owner_id TEXT, archive_deleted_at INTEGER,
-      object_key TEXT, mime TEXT, filename TEXT);
+      media_object_id TEXT, mime TEXT, filename TEXT, size INTEGER, retention_deleted_at INTEGER);
+    CREATE TABLE media_objects(id TEXT PRIMARY KEY,object_key TEXT,digest_alg TEXT,digest TEXT,state TEXT);
+    INSERT INTO media_objects VALUES('physical','video-key','sha256-chunks-10m-v1','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','ready');
     CREATE TABLE teaching_library_entries(owner_id TEXT, current_revision_id TEXT);
     CREATE TABLE authored_revisions(id TEXT, video_asset_id TEXT, assignment_settings_json TEXT DEFAULT '{}');
     CREATE TABLE media_references(asset_id TEXT, source_id TEXT, source_type TEXT);
@@ -167,7 +169,7 @@ test('video, thumbnail and cache permission share one indexed asset authorizatio
       student_comments_data BLOB, teacher_replies_data BLOB);
     CREATE TABLE assignment_response_blobs(assignment_id TEXT, student_id TEXT, locked INTEGER);
     CREATE TABLE offline_media_signing_keys(id INTEGER PRIMARY KEY, private_jwk TEXT, public_jwk TEXT);
-    INSERT INTO assets VALUES ('clip','owner',NULL,'video-key','video/mp4','clip.mp4');
+    INSERT INTO assets VALUES ('clip','owner',NULL,'physical','video/mp4','clip.mp4',5,NULL);
     INSERT INTO authored_revisions(id,video_asset_id) VALUES ('revision','clip');
     INSERT INTO teaching_library_entries VALUES ('librarian','revision');
     INSERT INTO media_references VALUES ('clip','class','class');
@@ -220,6 +222,9 @@ test('video, thumbnail and cache permission share one indexed asset authorizatio
         if (endpoint===permission) {
           const result=await response.json();
           assert.equal(result.allowed,true);
+          assert.equal(result.digestAlg,'sha256-chunks-10m-v1');
+          assert.equal(result.digest,'a'.repeat(64));
+          assert.equal(result.size,5);
           assert.equal(result.grant.accountId,id);
           assert.equal(result.grant.version,'v1');
         }
@@ -227,7 +232,7 @@ test('video, thumbnail and cache permission share one indexed asset authorizatio
         await assert.rejects(endpoint({id},assetId),{status:403});
         assert.equal(storageCalls.length,0,'denied access must not touch R2');
       }
-      const auth=statements.filter(sql=>sql.includes('SELECT v.* FROM assets'));
+      const auth=statements.filter(sql=>sql.includes('SELECT v.*,o.object_key'));
       assert.equal(auth.length,1);
       assert.match(auth[0],/NOT EXISTS\s*\(\s*SELECT 1 FROM media_workflows/);
       assert.equal(statements.filter(sql=>sql.includes('FROM media_workflows')).length,direct?1:2);
@@ -267,7 +272,7 @@ test('video, thumbnail and cache permission share one indexed asset authorizatio
   db.exec("INSERT INTO class_blob_memberships VALUES ('class','student'),('class','peer')");
   for(const [asset,owner] of [['submission','student'],['draft','student'],['unreferenced','student'],
     ['other-owned','peer'],['reply','teacher'],['instruction','teacher'],['public-video','student']]){
-    db.prepare("INSERT INTO assets VALUES (?,?,NULL,'video-key','video/mp4','clip.mp4')").run(asset,owner);
+    db.prepare("INSERT INTO assets VALUES (?,?,NULL,'physical','video/mp4','clip.mp4',5,NULL)").run(asset,owner);
   }
   const studentComments = gzip([
     {asset_id:'submission',status:'published'},

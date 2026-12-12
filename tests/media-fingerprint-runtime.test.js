@@ -24,7 +24,7 @@ for(const totalBytes of [1,CHUNK_BYTES,CHUNK_BYTES+1,4*CHUNK_BYTES]){
   expected.push({partHashes,digest:await computeContentFingerprint({totalBytes,partHashes})});
 }
 test('same bytes hash identically in Cloudflare workerd and Node',async t=>{
-  const mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:source+'\n'+run+'\nexport default {async fetch(){return Response.json(await fingerprints());}}',compatibilityDate:'2026-11-05',cf:false}));
+  const mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:source.replace(/^export\s+/gm,'')+'\n'+run+'\nexport default {async fetch(){return Response.json(await fingerprints());}}',compatibilityDate:'2026-11-05',cf:false}));
   t.after(()=>mf.dispose());
   const response=await mf.dispatchFetch('https://fingerprint.test');
   assert.equal(response.status,200);

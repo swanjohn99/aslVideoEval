@@ -5,13 +5,17 @@ import {isAttachmentId} from '../web/rich-text-attachment.js';
 import {uploadRichTextAttachment,attachmentPermission,serveRichTextAttachment} from './rich-text-attachments.js';
 import {replacementDestination,replacementNotAllowed} from './media-replacement-locks.js';
 import {handleLifecycleRoute} from './lifecycle-routes.js';
-import {validateContentManifest,lifecycleSha256} from '../web/lifecycle-contracts.js';
+import {validateContentManifest} from '../web/lifecycle-contracts.js';
+import {CHUNK_BYTES,hashChunk} from '../shared/media-fingerprint.js';
+import {completeVerifiedMultipart,fingerprintVerifiedParts} from './media-verification.js';
+import {canonicalResolutionStatements} from './media-canonical-resolution.js';
+import {processTemporaryMediaDeletions} from './media-temporary-cleanup.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 import {lifecycleLog,lifecycleErrorCode} from './lifecycle-observability.js';
 
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
-const PART_SIZE = 10 * 1024 ** 2;
+const PART_SIZE = CHUNK_BYTES;
 const THUMBNAIL_SIZES = new Set(['small', 'large']);
 const MAX_THUMBNAIL = 512 * 1024;
 const WORKFLOW_TTL = 30 * DAY;
@@ -28,17 +32,6 @@ const statement = (env, sql, ...args) => env.DB.prepare(sql).bind(...args);
 const first = (env, sql, ...args) => statement(env, sql, ...args).first();
 const run = (env, sql, ...args) => statement(env, sql, ...args).run();
 const changes = result => result.meta.changes;
-
-const liveAssetReferences = alias => `
-  EXISTS(SELECT 1 FROM media_references ba WHERE ba.source_type='class' AND ba.asset_id=${alias}.id) OR
-  EXISTS(SELECT 1 FROM teaching_library_entries t JOIN authored_revisions r ON r.id=t.current_revision_id WHERE r.video_asset_id=${alias}.id) OR
-  EXISTS(SELECT 1 FROM teaching_library_entries t JOIN authored_revisions r ON r.id=t.current_revision_id,
-    json_each(r.assignment_settings_json,'$.comments') c
-    WHERE json_extract(c.value,'$.asset_id')=${alias}.id OR EXISTS(
-      SELECT 1 FROM json_each(c.value,'$.feedback') f,json_each(f.value,'$.clips') clip
-      WHERE json_extract(clip.value,'$.asset_id')=${alias}.id)) OR
-  EXISTS(SELECT 1 FROM workspace_states w, json_each(CASE WHEN json_valid(w.library_json) THEN w.library_json ELSE '[]' END) j
-    WHERE json_extract(j.value,'$.asset_id')=${alias}.id)`;
 
 export class HttpError extends Error {
   constructor(message, status = 400, code = null) {
@@ -131,8 +124,9 @@ async function teacherState(env, userId) {
 }
 
 async function visibleAsset(env, user, id) {
-  const direct = await first(env, `SELECT v.* FROM assets v
-    WHERE v.id=? AND v.archive_deleted_at IS NULL
+  const direct = await first(env, `SELECT v.*,o.object_key,o.digest_alg AS digestAlg,o.digest FROM assets v
+    JOIN media_objects o ON o.id=v.media_object_id AND o.state='ready'
+    WHERE v.id=? AND v.archive_deleted_at IS NULL AND v.retention_deleted_at IS NULL
       AND NOT EXISTS (
         SELECT 1 FROM media_workflows mw
         WHERE mw.asset_id=v.id AND mw.status<>'committed'
@@ -156,8 +150,9 @@ async function visibleAsset(env, user, id) {
   if (direct) return direct;
   // Discussion videos are not class-wide assets. Apply the same asset lifecycle
   // guards before checking the published comment and its actual audience.
-  const candidate = await first(env, `SELECT a.* FROM assets a
-    WHERE a.id=? AND a.archive_deleted_at IS NULL
+  const candidate = await first(env, `SELECT a.*,o.object_key,o.digest_alg AS digestAlg,o.digest FROM assets a
+    JOIN media_objects o ON o.id=a.media_object_id AND o.state='ready'
+    WHERE a.id=? AND a.archive_deleted_at IS NULL AND a.retention_deleted_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM media_workflows mw
         WHERE mw.asset_id=a.id AND mw.status<>'committed')`, id);
   return candidate && await canReadCommentVideo(env.DB,user.id,candidate) ? candidate : null;
@@ -179,11 +174,7 @@ async function deleteLibraryEntry(env, user, id, body) {
   const refs=await mediaReferenceSet(nextLibrary);
   const result = await env.DB.batch([
     statement(env, 'UPDATE workspace_states SET library_json=?,revision=?,write_token=?,asset_set_signature=?,asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END WHERE user_id=? AND revision=?',
-      JSON.stringify(nextLibrary), revision, token,...referenceUpdateParams(refs), user.id, current.revision),
-    statement(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at)
-      SELECT object_key,? FROM assets WHERE id=? AND owner_id=?
-      AND EXISTS(SELECT 1 FROM workspace_states WHERE user_id=? AND write_token=?)`,
-      Date.now(), asset?.id || null, user.id, user.id, token)
+      JSON.stringify(nextLibrary), revision, token,...referenceUpdateParams(refs), user.id, current.revision)
   ]);
   if (!changes(result[0])) throw new HttpError('This Library changed in another window. Reload before deleting.', 409);
   return json({ok: true, revision});
@@ -209,6 +200,9 @@ async function validateWorkflowIntent(env, user, body, requestId) {
 export async function beginMediaWorkflow(env, user, body) {
   if (!body || typeof body !== 'object' || Array.isArray(body))
     workflowFail('BAD_REQUEST', 'A JSON media intent is required.', 400);
+  if (body.protocol_version !== 2) workflowFail('CLIENT_UPDATE_REQUIRED','A verified media manifest is required.',426);
+  const manifest = validateContentManifest(body.manifest, {maxSize: MAX_VIDEO});
+  if (manifest.total_size !== body.size) workflowFail('CONTENT_MISMATCH', 'Manifest size differs from video.', 422);
   const requestId = text(body.client_request_id, 100);
   const requestJson = canonicalJson(body);
   if (new TextEncoder().encode(requestJson).length > 32000)
@@ -220,8 +214,6 @@ export async function beginMediaWorkflow(env, user, body) {
     return {row: prior, created: false};
   }
   const intent = await validateWorkflowIntent(env, user, body, requestId);
-  const manifest = body.protocol_version === 2 ? validateContentManifest(body.manifest, {maxSize: MAX_VIDEO}) : null;
-  if (manifest && manifest.total_size !== body.size) workflowFail('CONTENT_MISMATCH', 'Manifest size differs from video.', 422);
   const id = uid(), now = Date.now();
   await env.DB.batch([
     statement(env, `INSERT OR IGNORE INTO media_workflows
@@ -229,7 +221,7 @@ export async function beginMediaWorkflow(env, user, body) {
        status,generation,expected_asset_id,expires_at,created_at,updated_at,protocol_version,content_manifest_json)
       VALUES(?,?,?,?,?,?,?,?,'reserved',0,?,?,?,?,?,?)`,
       id, user.id, requestId, body.kind, intent.assignmentId, intent.destinationKey,
-      requestJson, requestJson, intent.expectedAssetId, now + WORKFLOW_TTL, now, now, manifest ? 2 : 1, manifest ? JSON.stringify(manifest) : null),
+      requestJson, requestJson, intent.expectedAssetId, now + WORKFLOW_TTL, now, now, 2, JSON.stringify(manifest)),
     statement(env, `INSERT INTO media_destination_heads(destination_key,generation,latest_workflow_id,updated_at)
       SELECT destination_key,1,id,? FROM media_workflows WHERE id=? AND generation=0
       ON CONFLICT(destination_key) DO UPDATE SET generation=generation+1,
@@ -276,7 +268,7 @@ async function assertUploadSessionCurrent(env, workflow, uploadId, head = undefi
 export async function findUploadByClientRequest(env, user, requestId) {
   const row = await first(env, 'SELECT * FROM media_workflows WHERE owner_id=? AND client_request_id=?', user.id, text(requestId, 100));
   if (!row) workflowFail('WORKFLOW_NOT_FOUND', 'This media workflow is unavailable.', 404);
-  const verifiedParts = row.status === 'uploading' && row.current_upload_id && row.protocol_version === 2
+  const verifiedParts = row.status === 'uploading' && row.current_upload_id
     ? await rows(statement(env, `SELECT p.part_number,p.part_number AS number,p.size,p.etag,p.verified_sha256 AS sha256
       FROM upload_parts p JOIN media_workflows w ON w.current_upload_id=p.upload_id
       JOIN uploads u ON u.id=p.upload_id JOIN media_workflow_sessions s ON s.upload_id=u.id AND s.workflow_id=w.id
@@ -309,8 +301,8 @@ async function startUpload(env, user, body) {
   const name = filename(body.filename);
   const mime = kind === 'evaluated' ? 'video/mp4' : String(body.mime || 'video/mp4').split(';')[0];
   if (!/^video\/[a-zA-Z0-9.+-]+$/.test(mime)) throw new HttpError('A video file is required.');
-  const objectKey = `${kind}/${user.id}/${assetId}/${name}`;
-  const multipart = await env.VIDEOS.createMultipartUpload(objectKey, {httpMetadata: {contentType: mime}});
+  const objectKey = `objects/${uid()}`;
+  const multipart = await env.VIDEOS.createMultipartUpload(objectKey, {customMetadata: {uploadId:id}});
   await run(env, `INSERT INTO uploads
     (id,owner_id,kind,assignment_id,submission_id,source_asset_id,expected_version,render_key,asset_id,object_key,multipart_id,
      filename,mime,size,metadata_json,state,created_at,recording_source)
@@ -422,19 +414,17 @@ async function getUploadContext(env, user, id) {
 }
 
 async function persistUploadPart(env, {uploadId, workflowId, number, etag, size, digest}) {
-  const authority = workflowId
-    ? `EXISTS(SELECT 1 FROM media_workflows w JOIN media_workflow_sessions s ON s.workflow_id=w.id AND s.upload_id=uploads.id
+  const authority = `EXISTS(SELECT 1 FROM media_workflows w JOIN media_workflow_sessions s ON s.workflow_id=w.id AND s.upload_id=uploads.id
         WHERE w.id=? AND w.current_upload_id=uploads.id AND w.status='uploading' AND s.expires_at>?
         AND EXISTS(SELECT 1 FROM media_destination_heads h WHERE h.destination_key=w.destination_key
-          AND h.latest_workflow_id=w.id AND h.generation=w.generation))`
-    : '1=1';
-  const authorityArgs = workflowId ? [workflowId, Date.now()] : [];
+          AND h.latest_workflow_id=w.id AND h.generation=w.generation))`;
+  const authorityArgs = [workflowId, Date.now()];
   const stored = await run(env, `INSERT INTO upload_parts(upload_id,part_number,etag,size,verified_sha256,verified_at)
-    SELECT id,?,?,?,?,? FROM uploads WHERE id=? AND state='pending' AND (${authority})
+    SELECT id,?,?,?,?,? FROM uploads WHERE id=? AND state='pending' AND finalization_snapshot IS NULL AND (${authority})
     ON CONFLICT(upload_id,part_number) DO UPDATE SET etag=excluded.etag,size=excluded.size,
       verified_sha256=excluded.verified_sha256,verified_at=excluded.verified_at
-    WHERE EXISTS(SELECT 1 FROM uploads WHERE id=upload_parts.upload_id AND state='pending' AND (${authority}))`,
-    number, etag, size, digest, digest ? Date.now() : null, uploadId, ...authorityArgs, ...authorityArgs);
+    WHERE EXISTS(SELECT 1 FROM uploads WHERE id=upload_parts.upload_id AND state='pending' AND finalization_snapshot IS NULL AND (${authority}))`,
+    number, etag, size, digest, Date.now(), uploadId, ...authorityArgs, ...authorityArgs);
   if (changes(stored)) return {accepted: true, meta: stored.meta};
   const equivalent = digest && await first(env, `SELECT 1 FROM upload_parts
     WHERE upload_id=? AND part_number=? AND etag=? AND size=? AND verified_sha256=? AND verified_at IS NOT NULL`,
@@ -442,23 +432,48 @@ async function persistUploadPart(env, {uploadId, workflowId, number, etag, size,
   return {accepted: Boolean(equivalent), meta: stored.meta};
 }
 
-async function completeUploadBytes(env, upload, parts) {
-  const count = Math.ceil(upload.size / PART_SIZE);
-  if (parts.length !== count || parts.reduce((sum, p) => sum + p.size, 0) !== upload.size)
-    throw new HttpError('Some video parts are missing. Retry the upload.', 409);
-  if (upload.state === 'pending') {
-    const multipart = env.VIDEOS.resumeMultipartUpload(upload.object_key, upload.multipart_id);
-    await multipart.complete(parts.map(p => ({partNumber: p.part_number, etag: p.etag})));
-    await env.DB.batch([
-      statement(env, `INSERT OR IGNORE INTO assets
-        (id,owner_id,kind,object_key,filename,mime,size,metadata_json,created_at)
-        VALUES(?,?,?,?,?,?,?,?,?)`,
-        upload.asset_id, upload.owner_id, upload.kind, upload.object_key, upload.filename, upload.mime,
-        upload.size, upload.metadata_json || '{}', Date.now()),
-      statement(env, "UPDATE uploads SET state='complete' WHERE id=? AND state='pending'", upload.id)
-    ]);
+// Freeze the exact verified part snapshot before completing R2. A concurrent
+// part acknowledgement may not change it; a later retry uses the same ETags.
+async function completeUploadBytes(env, upload, workflow, manifest, parts) {
+  let snapshot = upload.finalization_snapshot;
+  const authority = {
+    sql: "EXISTS(SELECT 1 FROM uploads u JOIN media_workflow_sessions s ON s.upload_id=u.id JOIN media_workflows w ON w.id=s.workflow_id JOIN media_destination_heads h ON h.destination_key=w.destination_key WHERE u.id=? AND u.owner_id=? AND u.state='pending' AND w.id=? AND w.owner_id=u.owner_id AND w.current_upload_id=u.id AND w.status='uploading' AND w.generation=? AND h.latest_workflow_id=w.id AND h.generation=w.generation AND s.expires_at>? AND w.expires_at>?)",
+    args: [upload.id,upload.owner_id,workflow.id,workflow.generation,Date.now(),Date.now()]
+  };
+  if (!snapshot) {
+    // Invalid, incomplete or unverified manifests never reach R2 complete.
+    try { await fingerprintVerifiedParts(upload.size,parts,manifest); }
+    catch { workflowFail('CONTENT_MISMATCH','Verified parts do not match the frozen manifest.',422); }
+    const candidate=JSON.stringify(parts);
+    await run(env,"UPDATE uploads SET finalization_snapshot=? WHERE id=? AND finalization_snapshot IS NULL AND "+authority.sql+
+      " AND (SELECT count(*) FROM upload_parts WHERE upload_id=?)=? AND NOT EXISTS(SELECT 1 FROM json_each(?) j WHERE NOT EXISTS(SELECT 1 FROM upload_parts p WHERE p.upload_id=? AND p.part_number=json_extract(j.value,'$.part_number') AND p.etag=json_extract(j.value,'$.etag') AND p.size=json_extract(j.value,'$.size') AND p.verified_sha256=json_extract(j.value,'$.verified_sha256') AND p.verified_at=json_extract(j.value,'$.verified_at')))",
+      candidate,upload.id,...authority.args,upload.id,parts.length,candidate,upload.id);
+    snapshot=(await first(env,'SELECT finalization_snapshot FROM uploads WHERE id=? AND owner_id=?',upload.id,upload.owner_id))?.finalization_snapshot;
+    if (!snapshot) workflowFail('WORKFLOW_BUSY','Upload part acknowledgements changed. Retry completion.');
   }
-  return {asset_id: upload.asset_id};
+  const frozen=JSON.parse(snapshot);
+  const fingerprint=await completeVerifiedMultipart(env.VIDEOS,upload,frozen,manifest);
+  const now=Date.now();
+  const fence={sql:authority.sql+" AND EXISTS(SELECT 1 FROM uploads WHERE id=? AND finalization_snapshot=?)",
+    args:[upload.id,upload.owner_id,workflow.id,workflow.generation,now,now,upload.id,snapshot]};
+  const generation={...fingerprint,id:upload.id,key:upload.object_key,now};
+  const ready="EXISTS(SELECT 1 FROM media_workflows WHERE id=? AND current_upload_id=? AND asset_id=? AND status IN ('ready','committed'))";
+  await env.DB.batch(canonicalResolutionStatements(env.DB,generation,{
+    authority:fence,
+    attach:({stmt,canonical,guard})=>[stmt(
+      "INSERT INTO assets(id,owner_id,kind,media_object_id,filename,mime,size,metadata_json,created_at) SELECT ?,?,?,("+canonical.sql+"),?,?,?,?,? WHERE "+guard.sql+" AND EXISTS("+canonical.sql+")",
+      upload.asset_id,upload.owner_id,upload.kind,...canonical.args,upload.filename,upload.mime,upload.size,upload.metadata_json||'{}',now,...guard.args,...canonical.args)],
+    attached:canonical=>({sql:"EXISTS(SELECT 1 FROM assets WHERE id=? AND owner_id=? AND media_object_id=("+canonical.sql+"))",args:[upload.asset_id,upload.owner_id,...canonical.args]}),
+    finish:({stmt,guard})=>[
+      stmt("UPDATE media_workflows SET status='ready',asset_id=?,updated_at=? WHERE id=? AND "+guard.sql,upload.asset_id,now,workflow.id,...guard.args),
+      stmt("UPDATE uploads SET state='complete',finalization_snapshot=NULL WHERE id=? AND state='pending' AND "+ready,upload.id,workflow.id,upload.id,upload.asset_id),
+      stmt("DELETE FROM upload_parts WHERE upload_id=? AND "+ready,upload.id,workflow.id,upload.id,upload.asset_id)
+    ]
+  }));
+  const current=await first(env,'SELECT status,asset_id,current_upload_id FROM media_workflows WHERE id=? AND owner_id=?',workflow.id,upload.owner_id);
+  if (!current || !['ready','committed'].includes(current.status) || current.asset_id!==upload.asset_id || current.current_upload_id!==upload.id)
+    workflowFail('STALE_DESTINATION','The verified upload no longer owns this destination.');
+  return {asset_id:upload.asset_id};
 }
 
 export async function commitMediaWorkflow(env, user, workflowId) {
@@ -515,8 +530,7 @@ export async function discardMediaWorkflow(env, user, id) {
       await run(env, "UPDATE uploads SET state='aborted' WHERE id=? AND state='pending'", upload.id);
       if (env.VIDEOS) await env.VIDEOS.resumeMultipartUpload(upload.object_key, upload.multipart_id).abort().catch(() => {});
     }
-    if (upload?.state === 'complete')
-      await run(env, 'INSERT OR IGNORE INTO object_deletions(object_key,created_at) VALUES(?,?)', upload.object_key, now);
+
   }
   return {workflow_id: id, status: 'discarded'};
 }
@@ -582,7 +596,8 @@ async function uploadRoute(req, env, user, path) {
   }
   const multipart = env.VIDEOS.resumeMultipartUpload(upload.object_key, upload.multipart_id);
   if (puttingPart) {
-    if (deferred) {
+    if (!deferred) throw new HttpError('A verified workflow is required.',426);
+    {
       try {
         if (!workflow) workflowFail('WORKFLOW_NOT_FOUND', 'This media workflow is unavailable.', 404);
         if (workflow.current_upload_id !== upload.id || deferred.expires_at <= Date.now())
@@ -591,25 +606,23 @@ async function uploadRoute(req, env, user, path) {
         if (workflow.status !== 'uploading') workflowFail('WORKFLOW_NOT_READY', 'This upload is not accepting bytes.');
       } catch (error) { return workflowException(error); }
     }
-    if (upload.state !== 'pending') throw new HttpError('The upload is already complete.', 409);
+    if (upload.state !== 'pending' || upload.finalization_snapshot) throw new HttpError('The upload is completing or already complete.', 409);
     const number = Number(match[3]), count = Math.ceil(upload.size / PART_SIZE);
     if (!Number.isInteger(number) || number < 1 || number > count) throw new HttpError('Invalid upload part.');
     const expected = number === count ? upload.size - (count - 1) * PART_SIZE : PART_SIZE;
     if (Number(req.headers.get('Content-Length')) !== expected) throw new HttpError('The upload part has an incorrect size.');
     const bytes = await req.arrayBuffer();
     if (bytes.byteLength !== expected) throw new HttpError('The upload was interrupted. Retry this part.');
-    const digest = workflow?.protocol_version === 2 ? await lifecycleSha256(new Uint8Array(bytes)) : null;
-    if (digest) {
-      const manifest = validateContentManifest(parse(workflow.content_manifest_json));
-      if (manifest.sha256_parts[number - 1] !== digest)
-        return json({error: {code: 'CONTENT_MISMATCH', message: 'Upload bytes differ from the frozen manifest.'}}, 422);
-    }
+    const digest = await hashChunk(bytes);
+    const manifest = validateContentManifest(parse(workflow.content_manifest_json));
+    if (manifest.sha256_parts[number - 1] !== digest)
+      return json({error: {code: 'CONTENT_MISMATCH', message: 'Upload bytes differ from the frozen manifest.'}}, 422);
     if (upload.kind === 'evaluated' && number === 1 && new TextDecoder().decode(bytes.slice(4, 8)) !== 'ftyp')
       throw new HttpError('Publish requires an exported MP4.');
     const part = await multipart.uploadPart(number, bytes);
-    const stored = await persistUploadPart(env, {uploadId: upload.id, workflowId: workflow?.id || null, number, etag: part.etag, size: expected, digest});
+    const stored = await persistUploadPart(env, {uploadId: upload.id, workflowId: workflow.id, number, etag: part.etag, size: expected, digest});
     if (!stored.accepted) return json({error: {code: 'UPLOAD_EXPIRED', message: 'Upload session changed.'}}, 409);
-    return json({...part, number, size: expected, ...(digest ? {sha256: digest} : {})});
+    return json({...part, number, size: expected, sha256: digest});
   }
   if (completing) {
     if (!deferred) throw new HttpError('A manifested workflow is required.', 426);
@@ -622,27 +635,9 @@ async function uploadRoute(req, env, user, path) {
       if (deferred.expires_at <= Date.now())
         workflowFail('UPLOAD_EXPIRED', 'This upload session expired. Reserve another session.');
       if (workflow.status !== 'uploading') workflowFail('WORKFLOW_NOT_READY', 'Upload all video bytes before committing.');
-      const verified = await rows(statement(env, 'SELECT part_number,etag,size,verified_sha256 FROM upload_parts WHERE upload_id=? ORDER BY part_number', upload.id));
-      if (workflow.protocol_version === 2) {
-        const manifest = validateContentManifest(parse(workflow.content_manifest_json));
-        if (verified.length !== manifest.sha256_parts.length || verified.some((p, i) => p.part_number !== i + 1 ||
-          p.verified_sha256 !== manifest.sha256_parts[i] || p.size !== Math.min(PART_SIZE, upload.size - i * PART_SIZE)))
-          workflowFail('CONTENT_MISMATCH', 'Verified parts do not match the frozen manifest.', 422);
-      }
-      // Complete exactly the snapshot whose hashes and sizes were checked above.
-      const completed = await completeUploadBytes(env, upload, verified);
-      const updated = await run(env, `UPDATE media_workflows SET status='ready',asset_id=?,updated_at=?
-        WHERE id=? AND status='uploading' AND current_upload_id=?
-        AND EXISTS(SELECT 1 FROM media_destination_heads h WHERE h.destination_key=media_workflows.destination_key
-          AND h.latest_workflow_id=media_workflows.id AND h.generation=media_workflows.generation)`,
-        completed.asset_id, Date.now(), workflow.id, upload.id);
-      if (!changes(updated)) {
-        const concurrent = await getMediaWorkflow(env, user, workflow.id);
-        await assertUploadSessionCurrent(env, concurrent, upload.id);
-        if (['ready', 'committed'].includes(concurrent.status) && concurrent.asset_id === completed.asset_id)
-          return json({workflow_id: workflow.id, upload_id: upload.id, bytes_complete: true, asset_id: completed.asset_id});
-        workflowFail('STALE_DESTINATION', 'A newer media workflow owns this destination. Start a new workflow.');
-      }
+      const manifest=validateContentManifest(parse(workflow.content_manifest_json));
+      const verified=upload.finalization_snapshot ? [] : await rows(statement(env,'SELECT part_number,etag,size,verified_sha256,verified_at FROM upload_parts WHERE upload_id=? ORDER BY part_number',upload.id));
+      const completed=await completeUploadBytes(env,upload,workflow,manifest,verified);
       return json({workflow_id: workflow.id, upload_id: upload.id, bytes_complete: true, asset_id: completed.asset_id}, 201);
     } catch (error) { return workflowException(error); }
   }
@@ -728,18 +723,6 @@ export async function serveThumbnail(req, env, user, path) {
   return new Response(req.method === 'HEAD' ? null : object.body, {headers});
 }
 
-async function processQueuedObjectDeletions(env, limit = 100) {
-  const queued = await rows(statement(env, 'SELECT object_key FROM object_deletions ORDER BY created_at LIMIT ?', limit));
-  for (const row of queued) {
-    const referenced = await first(env, `SELECT 1 FROM assets v WHERE v.object_key=? AND (${liveAssetReferences('v')})`, row.object_key);
-    if (!referenced) {
-      await env.VIDEOS.delete(row.object_key);
-      await run(env, 'DELETE FROM assets WHERE object_key=?', row.object_key);
-    }
-    await run(env, 'DELETE FROM object_deletions WHERE object_key=?', row.object_key);
-  }
-}
-
 export async function handleLms(req, env, user, path) {
   const lifecycle = await handleLifecycleRoute(req, env, user, path);
   if (lifecycle) return lifecycle;
@@ -768,7 +751,7 @@ export async function handleLms(req, env, user, path) {
     let grant = null;
     try { grant = await issueOfflineMediaGrant(env.DB, {accountId: String(user.id), assetId: asset.id, version}); }
     catch (error) { console.error('Offline media grant unavailable:', error); }
-    return json({allowed: true, asset_id: asset.id, download_available: !!await env.VIDEOS?.head(asset.object_key), ...(grant ? {grant} : {})});
+    return json({allowed: true, asset_id: asset.id, download_available: !!await env.VIDEOS?.head(asset.object_key), digestAlg:asset.digestAlg,digest:asset.digest,size:asset.size, ...(grant ? {grant} : {})});
   }
 
   if (path === '/api/media/replacement-lock' && req.method === 'GET') {
@@ -893,26 +876,34 @@ export async function scheduledCleanup(env) {
         await run(env, "UPDATE uploads SET state='aborted' WHERE id=? AND state='pending'", upload.id);
         if (env.VIDEOS) await env.VIDEOS.resumeMultipartUpload(upload.object_key, upload.multipart_id).abort().catch(() => {});
       }
-      if (upload?.state === 'complete')
-        await run(env, 'INSERT OR IGNORE INTO object_deletions(object_key,created_at) VALUES(?,?)', upload.object_key, now);
+
     } catch (error) { lifecycleLog('lifecycle.workflow.expiry_failed', {workflow_id: entry.id, code: lifecycleErrorCode(error)}); }
   }
   if (!env.VIDEOS) return;
-  await processQueuedObjectDeletions(env, 100);
-  const stale = await rows(statement(env, `SELECT * FROM uploads u WHERE u.state IN ('pending','complete','aborted')
+  await processTemporaryMediaDeletions(env);
+  // Keep logical records and committed receipts. Until PR 4 only abort
+  // unfinished multipart uploads; never delete a canonical physical key.
+  const stale = await rows(statement(env, `SELECT * FROM uploads u WHERE u.state IN ('pending','aborted')
     AND u.created_at<? AND NOT EXISTS(SELECT 1 FROM media_workflow_sessions s
       JOIN media_workflows w ON w.id=s.workflow_id WHERE s.upload_id=u.id
-      AND w.status IN ('reserved','uploading','ready') AND w.expires_at>?) LIMIT 100`, now - DAY, now));
+      AND w.current_upload_id=u.id AND w.status IN ('reserved','uploading','ready') AND w.expires_at>?) LIMIT 100`,now-DAY,now));
   for (const upload of stale) {
     try {
-      const used = await first(env, `SELECT 1 FROM assets v WHERE v.id=? AND (${liveAssetReferences('v')})`, upload.asset_id);
-      if (!used) {
-        if (upload.state === 'pending') await env.VIDEOS.resumeMultipartUpload(upload.object_key, upload.multipart_id).abort().catch(() => {});
-        await env.VIDEOS.delete(upload.object_key);
-        await run(env, 'DELETE FROM assets WHERE id=?', upload.asset_id);
-      }
-      await run(env, 'DELETE FROM upload_parts WHERE upload_id=?', upload.id);
-      await run(env, 'DELETE FROM uploads WHERE id=?', upload.id);
-    } catch (error) { lifecycleLog('lifecycle.upload.cleanup_failed', {code: lifecycleErrorCode(error)}); }
+      await run(env,"UPDATE uploads SET state='aborted' WHERE id=? AND state='pending'",upload.id);
+      const current=await first(env,'SELECT state FROM uploads WHERE id=?',upload.id);
+      if (current?.state!=='aborted') continue;
+      await env.VIDEOS.resumeMultipartUpload(upload.object_key,upload.multipart_id).abort().catch(()=>{});
+      // An aborted session cannot be promoted. Queue the unique generation
+      // even if R2 complete succeeded immediately before the workflow expired.
+      // Canonical keys are excluded in the same D1 batch that retires the session.
+      await env.DB.batch([
+        statement(env,`INSERT INTO media_temporary_deletions(object_key,created_at)
+          SELECT u.object_key,? FROM uploads u WHERE u.id=? AND u.state='aborted'
+          AND u.object_key LIKE 'objects/%' AND NOT EXISTS(SELECT 1 FROM media_objects o WHERE o.object_key=u.object_key)
+          ON CONFLICT(object_key) DO NOTHING`,now,upload.id),
+        statement(env,"DELETE FROM upload_parts WHERE upload_id=? AND EXISTS(SELECT 1 FROM uploads WHERE id=? AND state='aborted')",upload.id,upload.id),
+        statement(env,"DELETE FROM uploads WHERE id=? AND state='aborted'",upload.id)
+      ]);
+    } catch (error) { lifecycleLog('lifecycle.upload.cleanup_failed',{code:lifecycleErrorCode(error)}); }
   }
 }

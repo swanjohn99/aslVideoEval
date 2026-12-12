@@ -1,6 +1,8 @@
 import {ATTACHMENT_MAX_BYTES,isAttachmentId} from '../web/rich-text-attachment.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 import {authorizeLessonReader} from './response-comment-blobs.js';
+import {readVerifiedAttachment} from './media-verification.js';
+import {canonicalResolutionStatements} from './media-canonical-resolution.js';
 
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
 const error=(message,status)=>json({error:message},status);
@@ -12,7 +14,8 @@ const run=(env,sql,...values)=>env.DB.prepare(sql).bind(...values).run();
 // A copied/guessed ID from a different account grants no access.
 export async function authorizedAttachment(env,user,id){
   if(!isAttachmentId(id))return null;
-  const existing=await first(env,`SELECT f.* FROM rich_text_attachments f
+  const existing=await first(env,`SELECT f.*,o.object_key,o.digest_alg AS digestAlg,o.digest FROM rich_text_attachments f
+    JOIN media_objects o ON o.id=f.media_object_id AND o.state='ready'
     WHERE f.id=? AND f.ready=1 AND (
       f.owner_id=? OR EXISTS(
         SELECT 1 FROM media_references ba
@@ -27,10 +30,11 @@ export async function authorizedAttachment(env,user,id){
   // Recheck actual class membership, ownership, publication and privacy at read time.
   const db=env.DB.withSession?.('first-primary')??env.DB;
   const candidates=(await db.prepare(`
-    SELECT f.*,r.class_id,r.lesson_id,r.scope,r.student_id,b.teacher_id,
+    SELECT f.*,o.object_key,o.digest_alg AS digestAlg,o.digest,r.class_id,r.lesson_id,r.scope,r.student_id,b.teacher_id,
            COALESCE(t.comments_private,0) AS comments_private
     FROM lesson_comment_attachment_refs r
     JOIN rich_text_attachments f ON f.id=r.asset_id AND f.ready=1
+    JOIN media_objects o ON o.id=f.media_object_id AND o.state='ready'
     JOIN class_blobs b ON b.class_id=r.class_id AND b.marked_for_deletion=0
     LEFT JOIN class_blob_memberships m ON m.class_id=r.class_id AND m.user_id=?
     LEFT JOIN lesson_teacher_comment_blobs t ON t.class_id=r.class_id AND t.lesson_id=r.lesson_id
@@ -62,32 +66,44 @@ export async function uploadRichTextAttachment(req,env,user,id){
   if(!Number.isSafeInteger(size)||size<1||size>ATTACHMENT_MAX_BYTES)return error('Attachment must be between 1 byte and 50 MB.',413);
   const suppliedLength=req.headers.get('Content-Length');
   if(suppliedLength!==null&&Number(suppliedLength)!==size)return error('Attachment length does not match.',400);
-  const key='attachments/'+user.id+'/'+id.slice('attachment:'.length);
-  await run(env,'INSERT OR IGNORE INTO rich_text_attachments(id,owner_id,object_key,filename,size,created_at,ready) VALUES(?,?,?,?,?,?,0)',id,user.id,key,name,size,Date.now());
-  const row=await first(env,'SELECT * FROM rich_text_attachments WHERE id=? AND owner_id=?',id,user.id);
-  if(!row||row.filename!==name||row.size!==size)return error('Attachment identity is already reserved.',409);
-  if(row.ready&&await env.VIDEOS.head(row.object_key))return json({id,ready:true});
-  // Bound actual bytes independently of the caller's declared size. Store the
-  // original file without interpreting it as HTML, image, audio or video.
-  const reader=req.body?.getReader();
-  if(!reader)return error('Attachment body is missing.',400);
-  let bytes=0;const chunks=[];
-  while(true){
-    const {done,value}=await reader.read();if(done)break;
-    bytes+=value.byteLength;
-    if(bytes>size){await reader.cancel();return error('Attachment length does not match.',400);}
-    chunks.push(value);
-  }
-  if(bytes!==size)return error('Attachment length does not match.',400);
-  // Conditional create makes the ID immutable, including concurrent retries.
-  await env.VIDEOS.put(key,new Blob(chunks),{
+  let verified;
+  try {verified=await readVerifiedAttachment(req.body,size,ATTACHMENT_MAX_BYTES);}
+  catch(e){if(e instanceof TypeError)return error('Attachment length does not match.',400);throw e;}
+  const {blob,digest,digestAlg}=verified;
+  // Reserve identity only after all bytes have been hashed. Same-ID retries
+  // must match the original verified content, filename and account exactly.
+  const proposedKey='objects/'+crypto.randomUUID(),now=Date.now();
+  await run(env,'INSERT INTO attachment_upload_generations(id,owner_id,filename,size,digest,object_key,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING',id,user.id,name,size,digest,proposedKey,now);
+  const reserved=await first(env,'SELECT * FROM attachment_upload_generations WHERE id=? AND owner_id=?',id,user.id);
+  if(!reserved||reserved.filename!==name||reserved.size!==size||reserved.digest!==digest)
+    return error('Attachment identity is already reserved.',409);
+  const completed=()=>first(env,"SELECT f.id FROM rich_text_attachments f JOIN media_objects o ON o.id=f.media_object_id AND o.state='ready' WHERE f.id=? AND f.owner_id=? AND f.ready=1 AND o.digest_alg=? AND o.digest=? AND o.size=?",id,user.id,digestAlg,digest,size);
+  if(reserved.completed_at!==null)
+    return await completed()?json({id,ready:true}):error('Attachment no longer available.',404);
+  const key=reserved.object_key;
+  // Immutable conditional PUT permits retry after R2 success / D1 failure.
+  let object=await env.VIDEOS.put(key,blob,{
     onlyIf:new Headers({'If-None-Match':'*'}),
-    httpMetadata:{contentType:'application/octet-stream'}
+    customMetadata:{attachmentId:id,digest}
   });
-  const object=await env.VIDEOS.head(key);
-  if(!object||object.size!==size)return error('Attachment could not be verified.',503);
-  await run(env,'UPDATE rich_text_attachments SET ready=1 WHERE id=? AND owner_id=?',id,user.id);
-  return json({id,ready:true});
+  if(!object)object=await env.VIDEOS.head(key);
+  if(!object||object.key!==key||object.size!==size||
+    object.customMetadata?.attachmentId!==id||object.customMetadata?.digest!==digest)
+    return error('Attachment could not be verified.',503);
+  const authority={
+    sql:"EXISTS(SELECT 1 FROM attachment_upload_generations WHERE id=? AND owner_id=? AND object_key=? AND digest=? AND size=? AND completed_at IS NULL)",
+    args:[id,user.id,key,digest,size]
+  };
+  const generation={id:key.slice('objects/'.length),key,digestAlg,digest,size,now:Date.now()};
+  await env.DB.batch(canonicalResolutionStatements(env.DB,generation,{
+    authority,
+    attach:({stmt,canonical,guard})=>[stmt(
+      "INSERT INTO rich_text_attachments(id,owner_id,media_object_id,filename,size,created_at,ready) SELECT ?,?,("+canonical.sql+"),?,?,?,1 WHERE "+guard.sql+" AND EXISTS("+canonical.sql+")",
+      id,user.id,...canonical.args,name,size,now,...guard.args,...canonical.args)],
+    attached:canonical=>({sql:"EXISTS(SELECT 1 FROM rich_text_attachments WHERE id=? AND owner_id=? AND ready=1 AND media_object_id=("+canonical.sql+"))",args:[id,user.id,...canonical.args]}),
+    finish:({stmt,guard})=>[stmt("UPDATE attachment_upload_generations SET completed_at=? WHERE id=? AND "+guard.sql,Date.now(),id,...guard.args)]
+  }));
+  return await completed()?json({id,ready:true}):error('Attachment could not be finalized.',503);
 }
 async function unavailable(env,id){
   const row=await first(env,'SELECT ready FROM rich_text_attachments WHERE id=?',id);
@@ -103,7 +119,7 @@ export async function attachmentPermission(req,env,user,id){
   let grant=null;
   if(version===id)try{grant=await issueOfflineMediaGrant(env.DB,{accountId:String(user.id),assetId:id,version:id});}
   catch(e){console.error('Attachment offline grant unavailable:',e);}
-  return json({allowed:true,asset_id:id,download_available:!!await env.VIDEOS?.head(row.object_key),...(grant?{grant}:{})});
+  return json({allowed:true,asset_id:id,download_available:!!await env.VIDEOS?.head(row.object_key),digestAlg:row.digestAlg,digest:row.digest,size:row.size,...(grant?{grant}:{})});
 }
 export async function serveRichTextAttachment(req,env,user,id){
   if(!['GET','HEAD'].includes(req.method))return error('Unsupported attachment action.',405);

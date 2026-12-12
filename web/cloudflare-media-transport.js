@@ -100,7 +100,7 @@ export function createCloudflareMediaTransport({
 
   const beginMediaWorkflow = ({ clientRequestId, signal, protocolVersion, ...body }) => request(workflowsPath, {
     method: 'POST', json: intent({ ...body,
-      ...(protocolVersion === 2 ? {protocol_version:2} : {}),clientRequestId }), clientRequestId, signal,
+      protocol_version:2,clientRequestId }), clientRequestId, signal,
   });
   const getMediaWorkflow = ({ workflowId, signal }) => request(workflowUrl(workflowId), { signal });
   const commitMediaWorkflow = ({ workflowId, clientRequestId, signal, ...body }) =>
@@ -111,10 +111,10 @@ export function createCloudflareMediaTransport({
 
   // PR1: POST /api/uploads with a stable client_request_id begins (or replays)
   // the workflow and reserves its R2 upload session in one idempotent request.
-  const reserveDeferredUpload = ({ clientRequestId, workflowId, signal, ...body }) =>
+  const reserveDeferredUpload = ({ clientRequestId, workflowId, signal, protocolVersion, ...body }) =>
     workflowId
       ? request(workflowUrl(workflowId) + '/uploads', { method: 'POST', clientRequestId, signal })
-      : request(uploadsPath, { method: 'POST', json: intent({ ...body, clientRequestId }),
+      : request(uploadsPath, { method: 'POST', json: intent({ ...body, protocol_version:2, clientRequestId }),
         clientRequestId, signal });
   // A known workflow can also reserve a fresh multipart session after expiry.
   const initializeMultipartUpload = reserveDeferredUpload;
