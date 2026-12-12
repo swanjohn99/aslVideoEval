@@ -677,61 +677,11 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     return bytes;
   }
 
-  async function importLegacyPending({ owner, cacheStorage = globalThis.caches, origin = globalThis.location?.origin || 'https://local.invalid' } = {}) {
-    const account = ownerOf(owner);
-    if (!cacheStorage) return 0;
-    const name = 'still-cloud-pending-v1-' + account;
-    if (!(await cacheStorage.keys()).includes(name)) return 0;
-    const cache = await cacheStorage.open(name);
-    let imported = 0;
-    for (const request of await cache.keys()) {
-      const url = new URL(request.url, origin);
-      if (!url.pathname.startsWith('/pending-submissions/')) continue;
-      const assignmentId = decodeURIComponent(url.pathname.slice('/pending-submissions/'.length));
-      const clientRequestId = 'legacy-pending:' + assignmentId;
-      const id = 'pending:' + assignmentId;
-      const existing = await getJob(clientRequestId, account);
-      if (!existing) {
-        const response = await cache.match(request);
-        if (!response) continue;
-        const blob = await response.blob();
-        const filename = decodeURIComponent(response.headers.get('X-Filename') || 'submission.mp4');
-        const recordingSource = response.headers.get('X-Recording-Source') || 'uploaded';
-        const attemptId = response.headers.get('X-Attempt-Id') ||
-          response.headers.get('X-Evaluation-Attempt-Id') || null;
-        const timedPlaybackManifest = response.headers.get('X-Timed-Playback-Manifest');
-        let playbackManifest = null;
-        if (timedPlaybackManifest) {
-          try { playbackManifest = JSON.parse(decodeURIComponent(timedPlaybackManifest)); }
-          catch { throw new Error('Legacy timed playback manifest is invalid; retaining the original cache entry.'); }
-        }
-        const submitIntentHeader = response.headers.get('X-Local-Submit-Intent');
-        let submitIntent = null;
-        if (submitIntentHeader) {
-          try { submitIntent = JSON.parse(decodeURIComponent(submitIntentHeader)); }
-          catch { throw new Error('Legacy submit intent is invalid; retaining the original cache entry.'); }
-        }
-        const job = { id: clientRequestId, clientRequestId,
-          destination: { kind: 'submission', assignment_id: assignmentId, filename,
-            recording_source: recordingSource, evaluation_attempt_id: attemptId || undefined },
-          filename, recordingSource, attemptMetadata: { attemptId, timedPlaybackManifest: playbackManifest },
-          submitIntent, stage: 'local_persisted', status: 'queued',
-          attempts: 0, nextPart: 1, createdAt: now() };
-        try { await saveLocal({ id, blob, owner: account, kind: 'submission', job,
-          recordingSource, attemptMetadata: job.attemptMetadata, submitIntent }); imported++; }
-        catch (error) { if (!(await getJob(clientRequestId, account))) throw error; }
-      }
-      // Delete only after a committed replacement exists, never before.
-      if ((await getJob(clientRequestId, account)) && (await readBlob(id, account))) await cache.delete(request);
-    }
-    return imported;
-  }
-
   return { open, saveLocal, markAttachmentSynced, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
     requestDone, requestSubmit, requestPublish, acknowledgeAction,clearResetFinalIntent,
     stageFinalIntent, readFinalIntent, markFinalAcknowledged, pinOrdinaryPayload, markOrdinaryRejected, getAssetAlias,
     readBlob, fingerprintMedia, promoteFingerprint, getMedia, getJob, listJobs, listMedia, listAssetAliases, addPin, removePin,
     updateJob, completeJob, acknowledgePart, discardJob, acquireQueueLease, claimQueueLease,
     renewQueueLease, releaseQueueLease,
-    importLegacyPending, evictDisposableMedia, close: async () => (await open()).close() };
+    evictDisposableMedia, close: async () => (await open()).close() };
 }
