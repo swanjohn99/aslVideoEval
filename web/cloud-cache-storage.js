@@ -20,6 +20,8 @@ export class CloudCacheStorage {
       if(!await store.getMedia(id,owner))
         await store.saveLocal({id,blob,owner,kind:'download',disposable:true,metadata:{assetId:id,sourceKey}});
       await store.fingerprintMedia(id,owner);
+      blob=await store.readBlob(id,owner);
+      if(!blob)throw new Error('Cached media is unavailable.');
     }else blob=retained;
     if(session!==this.mediaSession||owner!==this.user?.id)throw new Error('Account changed.');
     const prior = this.mediaUrls.get(id);
