@@ -15,7 +15,7 @@ serves the stored attachment bytes as application/octet-stream with Content-Disp
 attachment, only to the owner or a currently authorized member of a class
 where the attachment appears in released assignment or lesson content.
 
-The initial transport accepts nonempty files up to 50 MiB. It uses a bounded
+The initial transport accepts nonempty files up to 50 MiB (pictures up to 10 MiB). It uses a bounded
 single-request upload, not video multipart workflows. Physical deletion of
 orphaned R2 attachment objects is intentionally deferred until reference-aware
 cleanup is implemented; removing a node never deletes other copies. Portable
@@ -65,7 +65,7 @@ They run in standalone CI, never in the deployment workflow.
 
 ## PR 2 integration
 
-Studio uses the consolidated comment editor. Classes and Libraries retain their teaching-description host and node contract; both use CloudflareStorage.saveAttachment and the single worker-backed attachment adapter. New pictures are attachment references, never new inline base64 JPEGs; existing inline JPEGs stay readable. The adapter checks account/session and caller cancellation before staging optimized bytes. All picture/file selection, paste and drop paths share the same pending guard within each host. No image decode or encoding in editors. Image rendering uses the existing authorized Blob retrieval and does not fetch from a side preview. No change to server enforcement, retry classification, or authorization. A pending preparation before attachment staging is not yet a durable editor job; the original must be selected again if the tab is closed during preparation. Durable target-bound preparation recovery and terminal Activity Center actions remain follow-up work, not silently resumed without a target.
+Studio uses the consolidated comment editor. Classes and Libraries retain their teaching-description host and node contract; both use CloudflareStorage.saveAttachment and the single worker-backed attachment adapter. New pictures are attachment references, never new inline base64 JPEGs; existing inline JPEGs stay readable. The adapter checks account/session and caller cancellation before staging optimized bytes. All picture/file selection, paste and drop paths share the same pending guard within each host. No image decode or encoding in editors. Image rendering uses the existing authorized Blob retrieval and does not fetch from a side preview. PR 2 alone does not change server enforcement, retry classification, or authorization. A pending preparation before attachment staging is not yet a durable editor job; the original must be selected again if the tab is closed during preparation. PR 3 adds terminal Activity Center reporting. Durable target-bound preparation recovery remains deferred; never silently resume without a target.
 
 ## PR 3: authoritative validation and terminal recovery
 

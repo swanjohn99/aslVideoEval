@@ -150,7 +150,7 @@ export async function canonicalAttachmentFailure(env,item,objectKey){
   if(named)return named;
   const prefixObject=await env.VIDEOS.get(objectKey,{range:{offset:0,length:Math.min(32,item.size)}});
   if(!prefixObject)throw Error('Canonical attachment bytes unavailable.');
-  const prefix=new Uint8Array(await prefixObject.arrayBuffer());
+  const prefix=new Uint8Array(await new Response(prefixObject.body).arrayBuffer());
   let pngBlob;
   const read=async(offset,length)=>{
     if(offset+length<=prefix.length)return prefix.slice(offset,offset+length);
@@ -158,7 +158,7 @@ export async function canonicalAttachmentFailure(env,item,objectKey){
       if(item.size>IMAGE_MAX_BYTES)throw Error('Unexpected attachment inspection range.');
       const object=await env.VIDEOS.get(objectKey);
       if(!object||object.size!==item.size)throw Error('Canonical attachment bytes unavailable.');
-      pngBlob=new Blob([await object.arrayBuffer()]);
+      pngBlob=await new Response(object.body).blob();
     }
     return blobPictureReader(pngBlob)(offset,length);
   };

@@ -641,8 +641,6 @@ export async function preflightMedia(env,user,items){
         const policy=attachmentNameFailure(item.filename,item.size)||
           (candidate?await canonicalAttachmentFailure(env,item,candidate.object_key):null);
         if(policy){results.push({status:'error',code:policy.code,message:policy.message,httpStatus:policy.status});continue;}
-        // No verified candidate: require bytes rather than trusting client metadata.
-        if(!candidate){results.push(uploadRequired());continue;}
       }
       results.push(item.type==='video'?await reuseVideo(env,user,item,candidate?.id):await reuseAttachment(env,user,item,candidate?.id));
     }catch(error){

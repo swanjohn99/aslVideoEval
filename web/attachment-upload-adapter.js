@@ -21,7 +21,7 @@ export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttac
   const active=(s,o)=>session===s&&owner===o&&storage.mediaSession===s&&String(storage.user?.id||'')===o;
   const changed=()=>globalThis.window?.dispatchEvent(new Event('still-media-cache-changed'));
   // A reporter must never affect acceptance or scheduling, even if injected.
-  const emit=async(o,event)=>{try{await report(o,event);}catch{}};
+  const emit=async(o,event)=>{try{return await report(o,event)!==false;}catch{return false;}};
   const activity=(o,node,status,message)=>emit(o,{id:'attachment-upload:'+node.id,title:'Attachment: '+node.name,status,message});
   function stop(){
     clearTimeout(timer);timer=null;controller?.abort();
@@ -40,15 +40,23 @@ export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttac
     const s=session,o=owner,signal=controller.signal;
     const current=()=>active(s,o)&&!signal.aborted;
     clearTimeout(timer);timer=null;
+    async function reportTerminal(node,failure){
+      if(!current())return;
+      const guidance=failure.code==='LOCAL_ATTACHMENT_MISSING'?' Select the original file again.':
+        failure.status===426?' Reload the application before replacing this attachment.':
+        ' Replace this attachment with a new copy. Your local file is kept.';
+      if(await activity(o,node,'error',failure.message+guidance))
+        await s.store.markAttachmentFailed(node.id,o,{...failure,reported:true});
+    }
     async function fail(node,error){
       if(!current())return;
       const kind=attachmentFailureKind(error);
       if(kind==='cancelled')return;
       if(kind==='terminal'){
-        const failure={code:error.code||'ATTACHMENT_REJECTED',message:String(error.message||'Attachment rejected.')};
+        const failure={code:error.code||'ATTACHMENT_REJECTED',message:String(error.message||'Attachment rejected.'),status:error.status||null};
         const record=await s.store.markAttachmentFailed(node.id,o,failure);
         if(current()&&record.kind==='attachment-upload')
-          await activity(o,node,'error',failure.message+' Replace this attachment with a new copy. Your local file is kept.');
+          await reportTerminal(node,failure);
       }else if(kind==='authentication'){
         authPaused.add(node.id);
         await activity(o,node,'warning','Sign in again to resume this upload. Your file is saved locally.');
@@ -60,9 +68,15 @@ export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttac
     const work=(async()=>{
       await s.ready;
       if(!current()||!s.store)return;
-      const records=(await s.store.listMedia(o)).filter(record=>record.kind==='attachment-upload'&&
-        record.status!=='synced'&&!record.metadata?.attachmentFailure&&!authPaused.has(record.id)&&
-        validAttachmentNode(record.metadata?.attachment));
+      const pending=(await s.store.listMedia(o)).filter(record=>record.kind==='attachment-upload'&&
+        record.status!=='synced'&&validAttachmentNode(record.metadata?.attachment));
+      // Recover an interrupted report after reload without resurrecting a
+      // successfully reported (and possibly dismissed) terminal event.
+      for(const record of pending){
+        const failure=record.metadata?.attachmentFailure;
+        if(failure&&!failure.reported&&current())await reportTerminal(record.metadata.attachment,failure);
+      }
+      const records=pending.filter(record=>!record.metadata?.attachmentFailure&&!authPaused.has(record.id));
       if(globalThis.navigator?.onLine===false){
         for(const record of records)if(current())await activity(o,record.metadata.attachment,'waiting','Waiting for internet connection. Your file is saved locally.');
         return;

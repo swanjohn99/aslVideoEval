@@ -57,7 +57,8 @@ export async function inspectAttachmentPicture(size,read,{scanLargePng=false}={}
     // Valid APNG has acTL before the first IDAT. Skip ancillary chunk payloads
     // without allocating them. Invalid/truncated headers cannot pass as PNG.
     let offset=8;
-    while(offset+12<=size){
+    let headers=0;
+    while(offset+12<=size&&headers++<4096){
       const h=await read(offset,8);
       if(h.length!==8)throw Error('Attachment bytes unavailable.');
       const length=new DataView(h.buffer,h.byteOffset,8).getUint32(0);

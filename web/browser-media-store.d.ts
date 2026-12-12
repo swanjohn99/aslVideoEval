@@ -80,7 +80,7 @@ export interface BrowserMediaStore {
   readRecoveryRecording(assignmentId:string,owner?:string):Promise<{blob:Blob;metadata:Record<string,unknown>}|null>;
   clearRecoveryRecording(assignmentId:string,owner?:string):Promise<boolean>;
   markAttachmentSynced(id:string,owner?:string):Promise<LocalMedia>;
-  markAttachmentFailed(id:string,owner:string,failure:{code:string,message:string}):Promise<LocalMedia>;
+  markAttachmentFailed(id:string,owner:string,failure:{code:string,message:string,status?:number|null,reported?:boolean}):Promise<LocalMedia>;
   acceptMedia(options: {mediaId:string;destination:Record<string,unknown>;target:Record<string,unknown>;
     mutation:Record<string,unknown>;owner?:string}):Promise<{mediaId:string;jobId:string;localRevision:number}>;
   saveDraft(identity:Record<string,unknown>,value:unknown):Promise<unknown>;

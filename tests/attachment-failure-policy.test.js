@@ -24,7 +24,7 @@ test('direct PUT and canonical candidate both reject forbidden bytes before pers
   const id='attachment:'+crypto.randomUUID();
   const req=new Request('https://example.com/api/attachments/upload/'+id,{method:'PUT',headers:{
     'X-Attachment-Owner':'a','X-Attachment-Name':'renamed.bin','X-Attachment-Size':String(gif.size)},body:gif});
-  const env={VIDEOS:{get:async()=>gif},DB:{prepare(){throw Error('Must not persist rejected bytes');}}};
+  const env={VIDEOS:{get:async()=>({body:gif.stream(),size:gif.size})},DB:{prepare(){throw Error('Must not persist rejected bytes');}}};
   const response=await uploadRichTextAttachment(req,env,{id:'a'},id);
   assert.equal(response.status,415);
   assert.equal((await canonicalAttachmentFailure(env,{filename:'renamed.bin',size:gif.size},'objects/test')).code,'IMAGE_UNSUPPORTED');
