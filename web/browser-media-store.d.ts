@@ -54,7 +54,10 @@ export interface LocalMedia {
   id: string;
   key: string;
   owner: string;
-  blob: Blob;
+  blobKey: [string, string, string];
+  digestAlg?: 'sha256-chunks-10m-v1';
+  digest?: string;
+  mime: string;
   size: number;
   kind: string;
   pins: string[];
@@ -92,6 +95,7 @@ export interface BrowserMediaStore {
   acknowledgeAction(action:string,target:Record<string,unknown>,requestId:string,receipt:unknown):Promise<unknown>;
   getAssetAlias(assetId:string,owner?:string):Promise<unknown>;
   readBlob(id: string, owner?: string): Promise<Blob | null>;
+  promoteFingerprint(id: string, fingerprint: {digestAlg: 'sha256-chunks-10m-v1'; digest: string; size: number}, owner?: string, lease?: UploadLease): Promise<LocalMedia>;
   getMedia(id: string, owner?: string): Promise<LocalMedia | undefined>;
   getJob(id: string, owner?: string): Promise<MediaJob | undefined>;
   listJobs(owner?: string): Promise<MediaJob[]>;
