@@ -2,6 +2,7 @@
 import {LIFECYCLE_MEDIA_PART_SIZE,validateContentManifest} from './lifecycle-contracts.js';
 import {studioConnectivity} from './studio-connectivity.js';
 import {RELEASE_ID} from './release-id.js';
+import {CHUNK_BYTES,hashChunk} from '../shared/media-fingerprint.js';
 // "media_committed" is not a student's final Submit; submitIntent has its own lifecycle.
 const randomId = () => globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);
 const errorMessage = error => error instanceof Error ? error.message : String(error);
@@ -41,8 +42,7 @@ const committed = response => response?.committed === true || response?.media_co
 const field = (object, snake, camel) => object?.[snake] ?? object?.[camel];
 const validMetadata = value => ['duration', 'width', 'height'].every(key =>
   Number.isFinite(value?.[key]) && value[key] > 0 && value[key] <= (key === 'duration' ? 86400 : 16384));
-const sha256 = async blob => [...new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))]
-  .map(byte => byte.toString(16).padStart(2, '0')).join('');
+const sha256 = async blob => hashChunk(await blob.arrayBuffer());
 const retryable = error => {
   if (['ASSIGNMENT_REPLACED','SUBMISSION_LOCKED','CLIENT_UPDATE_REQUIRED','SUBMISSION_FINALIZED','IDEMPOTENCY_KEY_REUSED',
     'REVIEW_CONFLICT','PUBLICATION_PENDING','SOURCE_CHANGED',
@@ -150,6 +150,15 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     alive(token, owner, signal);
     publish(next); return next;
   };
+  async function persistFingerprint(job,blob,lease,owner,token,signal){
+    // The fixed-size manifest is already computed from immutable local bytes.
+    // No extra file pass for current verified uploads.
+    if(job.manifest?.part_size!==CHUNK_BYTES || !Array.isArray(job.manifest.sha256_parts) ||
+      job.manifest.total_size!==blob.size)return;
+    await ensureLease(lease,owner,token,signal);
+    await store.fingerprintMedia(job.mediaId,owner,{partHashes:job.manifest.sha256_parts,lease});
+    alive(token,owner,signal);
+  }
   const complete = async (job, result, lease, owner, token, signal) => {
     if (!committed(result) || (job.protocolVersion === 2 && !authoritativeCommit(result,job))) {
       const error = new Error('Server has not supplied a canonical workflow commit receipt.');
@@ -290,6 +299,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     if (!manifestReady(job.manifest,blob.size,job.protocolVersion === 2) ||
         (job.protocolVersion === 2 && !job.manifestFrozen))
       job = await prepareManifest(job, blob, lease, owner, token, signal);
+    await persistFingerprint(job,blob,lease,owner,token,signal);
     job = await save(job, { stage: 'workflow_registering' }, lease, owner, token, signal);
     const args = { clientRequestId: job.clientRequestId, destination: job.destination,
       filename: job.filename || job.destination?.filename || 'submission.webm',
@@ -448,6 +458,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     if (!manifestReady(job.manifest,blob.size,job.protocolVersion === 2) ||
         (job.protocolVersion === 2 && !job.manifestFrozen))
       job = await prepareManifest(job, blob, lease, owner, token, signal);
+    await persistFingerprint(job,blob,lease,owner,token,signal);
     if (!job.uploadId || !job.partSize) job = await reserveSession(job, blob, lease, owner, token, signal);
     if (finished(job)) return;
     if (job.manifest.part_size !== job.partSize) job = await prepareManifest(job, blob, lease, owner, token, signal, job.partSize);
