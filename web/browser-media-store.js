@@ -215,7 +215,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
   // Called only with a fingerprint computed from this immutable local file.
   // Do not run crypto or network work inside this transaction.
   function promoteFingerprint(id,{digestAlg,digest,size},owner,lease){
-    if(digestAlg!==DIGEST_ALG || !/^[0-9a-f]{64}$/.test(digest) ||
+    if(digestAlg!==DIGEST_ALG || typeof digest!=='string' || !/^[0-9a-f]{64}$/.test(digest) ||
       !Number.isSafeInteger(size) || size<=0)throw new TypeError('Invalid local media fingerprint.');
     const account=ownerOf(owner),key=[account,digestAlg,digest];
     const stores=['media','jobs','local_blobs',...(lease?['leases']:[])];
