@@ -127,17 +127,19 @@ test('local download uses original bytes and refuses stale or remote sources',as
   }
 });
 
-test('archive UI preview is student-only and uses isolated sample markup',()=>{
-  assert.match(html,/<div class="assignment-picker"><span id="video-path" class="video-path"><\/span><button id="studio-archive-preview-open"[^>]* hidden>Archived classes<\/button>/);
-  assert.match(html,/<dialog id="studio-archive-preview"/);
-  assert.match(html,/data-archive-header-preview hidden/);
-  assert.match(html,/disabled title="Import will be implemented separately">Import archive from file/);
+test('archive mode uses a real import picker and an isolated local reader',()=>{
+  assert.match(html,/id="studio-archive-preview-open"/);
+  assert.match(html,/id="studio-archive-export"/);
+  assert.match(html,/data-archive-file/);
+  assert.match(html,/data-archive-view/);
   assert.match(html,/Back to online mode/);
-  assert.match(app,/\$\('studio-archive-preview-open'\)\.hidden = !\(cloudStorage && isLmsStudent\)/);
-  const preview=app.slice(app.indexOf("const archivePreview = $('studio-archive-preview');"),app.indexOf("archivePreview.addEventListener('keydown'")).replace(/^\s*\/\/.*$/gm,'');
-  assert.ok(preview.includes("openDialog('studio-archive-preview')"));
-  assert.ok(preview.includes("archivePreview.addEventListener('close', resetArchivePreview)"));
-  assert.doesNotMatch(preview,/\b(?:fetch|storage|indexedDB|navigateStudioContext|navigateStudioAssignment|localStorage)\s*[.(]/);
-  const styles=source('web/style.css');
-  assert.match(styles,/\.studio-archive-preview-header\{background:var\(--ui-warning-surface\)/);
+  assert.doesNotMatch(html,/data-archive-sample/);
+  assert.match(app,/mountClassArchiveView/);
+  const view=source('web/class-archive-view.js');
+  assert.match(view,/searchableBreadcrumb/);
+  assert.match(view,/readArchiveMedia/);
+  assert.match(view,/createClassArchiveStore/);
+  assert.doesNotMatch(view,/\bfetch\s*\(/);
 });
+
+import './class-archive.test.js';
