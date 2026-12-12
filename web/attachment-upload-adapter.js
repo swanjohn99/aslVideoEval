@@ -1,18 +1,32 @@
-// File transport adapter for the existing account-scoped IndexedDB media store.
-// Video workflows retain their manifest and replacement semantics; arbitrary
-// attachments have immutable IDs and need no video probing or thumbnails.
+// Account-scoped attachment preparation and synchronization. The existing media
+// store owns queued bytes and terminal state; Activity is only a report.
 import {ATTACHMENT_MAX_BYTES,IMAGE_MAX_BYTES,validAttachmentNode} from './rich-text-attachment.js';
 import {createCloudflareMediaTransport} from './cloudflare-media-transport.js';
 import {prepareAttachmentImage} from './image-optimization-client.js';
 import {isAttachmentImage} from './image-optimization.js';
-export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttachmentImage}={}){
+import {reportActivity} from './background-activity.js';
+
+export function attachmentFailureKind(error){
+  if(error?.code==='IMAGE_CANCELLED'||error?.name==='AbortError')return 'cancelled';
+  if(error?.status===401)return 'authentication';
+  if(error?.code==='LOCAL_ATTACHMENT_MISSING'||error?.code?.startsWith('IMAGE_')||
+    (error?.status>=400&&error.status<500&&![408,425,429].includes(error.status)))return 'terminal';
+  return 'retry';
+}
+const uploadError=(message,status,code)=>Object.assign(Error(message),{status,code});
+export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttachmentImage,report=reportActivity,
+  createTransport=createCloudflareMediaTransport,fetchImpl=(...args)=>fetch(...args)}={}){
   let session=null,owner=null,controller=null,running=null,timer=null,requested=false;
+  let authPaused=new Set();
   const active=(s,o)=>session===s&&owner===o&&storage.mediaSession===s&&String(storage.user?.id||'')===o;
   const changed=()=>globalThis.window?.dispatchEvent(new Event('still-media-cache-changed'));
+  // A reporter must never affect acceptance or scheduling, even if injected.
+  const emit=async(o,event)=>{try{await report(o,event);}catch{}};
+  const activity=(o,node,status,message)=>emit(o,{id:'attachment-upload:'+node.id,title:'Attachment: '+node.name,status,message});
   function stop(){
     clearTimeout(timer);timer=null;controller?.abort();
     globalThis.window?.removeEventListener('online',wake);
-    session=null;owner=null;controller=null;running=null;requested=false;
+    session=null;owner=null;controller=null;running=null;requested=false;authPaused=new Set();
   }
   function start(s,o){
     stop();session=s;owner=String(o);controller=new AbortController();
@@ -24,51 +38,104 @@ export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttac
     requested=false;
     let retry=false;
     const s=session,o=owner,signal=controller.signal;
+    const current=()=>active(s,o)&&!signal.aborted;
     clearTimeout(timer);timer=null;
+    async function fail(node,error){
+      if(!current())return;
+      const kind=attachmentFailureKind(error);
+      if(kind==='cancelled')return;
+      if(kind==='terminal'){
+        const failure={code:error.code||'ATTACHMENT_REJECTED',message:String(error.message||'Attachment rejected.')};
+        const record=await s.store.markAttachmentFailed(node.id,o,failure);
+        if(current()&&record.kind==='attachment-upload')
+          await activity(o,node,'error',failure.message+' Replace this attachment with a new copy. Your local file is kept.');
+      }else if(kind==='authentication'){
+        authPaused.add(node.id);
+        await activity(o,node,'warning','Sign in again to resume this upload. Your file is saved locally.');
+      }else{
+        retry=true;
+        await activity(o,node,'warning','Upload not completed. Will retry automatically when connected. Your file is saved locally.');
+      }
+    }
     const work=(async()=>{
       await s.ready;
-      if(!active(s,o)||!s.store||globalThis.navigator?.onLine===false)return;
+      if(!current()||!s.store)return;
       const records=(await s.store.listMedia(o)).filter(record=>record.kind==='attachment-upload'&&
-        record.status!=='synced'&&validAttachmentNode(record.metadata?.attachment));
-      const transport=createCloudflareMediaTransport();
+        record.status!=='synced'&&!record.metadata?.attachmentFailure&&!authPaused.has(record.id)&&
+        validAttachmentNode(record.metadata?.attachment));
+      if(globalThis.navigator?.onLine===false){
+        for(const record of records)if(current())await activity(o,record.metadata.attachment,'waiting','Waiting for internet connection. Your file is saved locally.');
+        return;
+      }
+      const transport=createTransport();
       for(let offset=0;offset<records.length;offset+=20){
         const batch=[];
         for(const record of records.slice(offset,offset+20)){
-          if(!active(s,o)||signal.aborted)return;
+          if(!current())return;
           const node=record.metadata.attachment;
           try{
+            await activity(o,node,'processing','Preparing upload.');
+            const blob=await s.store.readBlob(node.id,o);
+            if(!blob)throw uploadError('Local attachment bytes are missing.',null,'LOCAL_ATTACHMENT_MISSING');
             const {digestAlg,digest,size}=await s.store.fingerprintMedia(node.id,o);
             batch.push({node,intent:{type:'attachment',id:node.id,filename:node.name,digestAlg,digest,size}});
-          }catch(error){retry=true;console.warn('Attachment fingerprint will retry:',error.message);}
+          }catch(error){await fail(node,error);}
         }
         if(!batch.length)continue;
-        if(!active(s,o)||signal.aborted)return;
-        const result=await transport.preflightMedia({accountId:o,intents:batch.map(x=>x.intent),signal});
-        if(!Array.isArray(result?.results)||result.results.length!==batch.length)
-          throw new Error('Invalid attachment preflight response.');
+        if(!current())return;
+        let result;
+        try{
+          result=await transport.preflightMedia({accountId:o,intents:batch.map(x=>x.intent),signal});
+          if(!Array.isArray(result?.results)||result.results.length!==batch.length)
+            throw Error('Invalid attachment preflight response.');
+        }catch(error){
+          // A malformed batch response does not prove that every file is bad.
+          // Isolate a permanent batch-level rejection to each file.
+          if(attachmentFailureKind(error)==='terminal'&&batch.length>1){
+            result={results:[]};
+            for(const {intent} of batch){
+              if(!current())return;
+              try{
+                const single=await transport.preflightMedia({accountId:o,intents:[intent],signal});
+                result.results.push(single?.results?.[0]||{status:'error',message:'Invalid preflight response.',httpStatus:503});
+              }catch(e){result.results.push({status:'error',message:e.message,code:e.code,httpStatus:e.status});}
+            }
+          }else{
+            for(const {node} of batch)await fail(node,error);
+            continue;
+          }
+        }
         for(let index=0;index<batch.length;index++){
-          if(!active(s,o)||signal.aborted)return;
+          if(!current())return;
           const {node}=batch[index],preflight=result.results[index];
           try{
-            await s.trackUpload(async()=>{
-              if(!active(s,o)||signal.aborted)throw new Error('Account changed.');
-              if(preflight?.status==='committed'&&preflight.id===node.id&&preflight.ready===true){
-                await s.store.markAttachmentSynced(node.id,o);changed();return;
-              }
-              if(preflight?.status!=='upload_required')
-                throw new Error(preflight?.message||'Attachment preflight failed.');
-              const blob=await s.store.readBlob(node.id,o);
-              if(!blob||!active(s,o)||signal.aborted)throw new Error('Local attachment unavailable or account changed.');
-              const response=await fetch('/api/attachments/upload/'+encodeURIComponent(node.id),{
-                method:'PUT',credentials:'same-origin',signal,body:blob,
-                headers:{'Content-Type':'application/octet-stream','X-Attachment-Owner':o,
-                  'X-Attachment-Name':encodeURIComponent(node.name),'X-Attachment-Size':String(node.size)}
-              });
-              if(!response.ok)throw new Error('Attachment upload failed ('+response.status+'). It remains saved locally.');
-              if(!active(s,o)||signal.aborted)return;
+            if(preflight?.status==='committed'&&preflight.id===node.id&&preflight.ready===true){
               await s.store.markAttachmentSynced(node.id,o);changed();
-            },{name:node.name,type:'attachment',activityId:'attachment:'+node.id,automaticRetry:true});
-          }catch(e){if(!signal.aborted){retry=true;console.warn('Attachment synchronization will retry:',e.message);}}
+              if(current())await activity(o,node,'success','Uploaded successfully.');
+              continue;
+            }
+            if(preflight?.status!=='upload_required')
+              throw uploadError(preflight?.message||'Attachment preflight failed.',preflight?.httpStatus,preflight?.code);
+            const blob=await s.store.readBlob(node.id,o);
+            if(!current())return;
+            if(!blob)throw uploadError('Local attachment bytes are missing.',null,'LOCAL_ATTACHMENT_MISSING');
+            await activity(o,node,'processing','Uploading attachment.');
+            if(!current())return;
+            const response=await fetchImpl('/api/attachments/upload/'+encodeURIComponent(node.id),{
+              method:'PUT',credentials:'same-origin',signal,body:blob,
+              headers:{'Content-Type':'application/octet-stream','X-Attachment-Owner':o,
+                'X-Attachment-Name':encodeURIComponent(node.name),'X-Attachment-Size':String(node.size)}
+            });
+            if(!response.ok){
+              let body;try{body=await response.json();}catch{}
+              throw uploadError(typeof body?.error==='string'?body.error:'Attachment upload failed ('+response.status+').',response.status,body?.code);
+            }
+            const receipt=await response.json();
+            if(receipt?.id!==node.id||receipt.ready!==true)throw Error('Invalid attachment upload acknowledgement.');
+            if(!current())return;
+            await s.store.markAttachmentSynced(node.id,o);changed();
+            if(current())await activity(o,node,'success','Uploaded successfully.');
+          }catch(error){await fail(node,error);}
         }
       }
     })();
@@ -94,16 +161,25 @@ export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttac
     const image=isAttachmentImage(file);
     let notices=[];
     if(image){
-      const prepared=await prepareImage(file instanceof File?file:new File([file],file.name||'picture',{type:file.type}),{signal});
-      check();
-      file=prepared.file;notices=prepared.notices;
+      const event={id:'image-preparation:'+crypto.randomUUID(),title:'Picture: '+(file.name||'picture')};
+      // No persistent source exists until staging. Report only settled outcomes
+      // so closing the tab cannot leave an immortal processing activity.
+      try{
+        const prepared=await prepareImage(file instanceof File?file:new File([file],file.name||'picture',{type:file.type}),{signal});
+        check();
+        file=prepared.file;notices=prepared.notices;
+        if(notices.length)await emit(o,{...event,status:'warning',message:notices.join(' ')});
+      }catch(error){
+        if(!signal.aborted&&active(s,o)&&attachmentFailureKind(error)!=='cancelled')
+          await emit(o,{...event,status:'error',message:(error.message||'Picture preparation failed.')+' Select the original or a different picture in the editor.'});
+        throw error;
+      }
     }
     const limit=image?IMAGE_MAX_BYTES:ATTACHMENT_MAX_BYTES;
     if(!file.size||file.size>limit)throw Error('Choose a file no larger than '+(limit/1048576)+' MiB.');
     const node={type:'attachment',id:'attachment:'+crypto.randomUUID(),
       name:String(file.name||'attachment').replace(/[\x00-\x1f\x7f]/g,'_').slice(0,255),
       size:file.size,created_at:Date.now()};
-    // Reject invalid Unicode names before committing a file that cannot upload.
     encodeURIComponent(node.name);
     await s.ready;
     check();
