@@ -1,7 +1,11 @@
 // Durable, account-scoped browser media and upload journal. No network or UI dependencies.
 // PR4 owns wiring this module into the current page/storage facades.
-const DATABASE_VERSION = 2;
-const DB_NAME = 'clipresponse-media-v1';
+const DATABASE_VERSION = 1;
+const DB_NAME = 'clipresponse-media-content-addressed';
+import {DIGEST_ALG, CHUNK_BYTES, hashChunk, computeContentFingerprint} from '../shared/media-fingerprint.js';
+const sameKey = (a,b) => Array.isArray(a) && Array.isArray(b) && a.length===b.length && a.every((v,i)=>v===b[i]);
+const pendingJob = job => !['synced','discarded'].includes(job.status) ||
+  (job.status!=='discarded' && job.commentPublication && job.commentPublication.state!=='synced');
 const asPromise = request => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(request.error || new Error('IndexedDB request failed'));
@@ -16,7 +20,11 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     const request = indexedDB.open(dbName, DATABASE_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
-      if (!db.objectStoreNames.contains('media')) db.createObjectStore('media', { keyPath: 'key' });
+      if (!db.objectStoreNames.contains('media')) {
+        const media = db.createObjectStore('media', { keyPath: 'key' });
+        media.createIndex('blobKey', 'blobKey');
+      }
+      if (!db.objectStoreNames.contains('local_blobs')) db.createObjectStore('local_blobs', { keyPath: 'key' });
       if (!db.objectStoreNames.contains('jobs')) db.createObjectStore('jobs', { keyPath: 'key' });
       if (!db.objectStoreNames.contains('leases')) db.createObjectStore('leases', { keyPath: 'key' });
       if (!db.objectStoreNames.contains('drafts')) db.createObjectStore('drafts', { keyPath: 'key' });
@@ -65,7 +73,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     const account = ownerOf(owner);
     const key = makeKey(account, id);
     const jobKey = job ? makeKey(account, job.id) : null;
-    return transact(job ? ['media', 'jobs'] : ['media'], 'readwrite', (tx, set, fail) => {
+    return transact(['media', 'jobs', 'local_blobs'], 'readwrite', (tx, set, fail) => {
       const media = tx.objectStore('media');
       const lookup = media.get(key);
       lookup.onsuccess = () => {
@@ -74,7 +82,9 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
         // never overwrite (or quietly reuse) an existing Blob under the same ID.
         if (previous) { fail(new Error('MEDIA_ID_REUSED: choose a new immutable media ID')); return; }
         const record = { key, id, owner: account, createdAt: now() };
-        Object.assign(record, { blob, size: blob.size, kind, metadata, updatedAt: now(),
+        const blobKey = [account, 'pending', String(id)];
+        tx.objectStore('local_blobs').add({key:blobKey,owner:account,size:blob.size,blob,createdAt:now()});
+        Object.assign(record, { blobKey, size: blob.size, mime:blob.type, kind, metadata, updatedAt: now(),
           status: previous?.status || (kind === 'download' ? 'downloaded' : 'local'),
           disposable: previous?.disposable || disposable });
         record.pins = [...new Set([...(previous?.pins || []), ...pins,
@@ -97,6 +107,65 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     });
   }
 
+  // Locked-response recovery is not an upload job. Keep exactly the current
+  // recovery take per assignment in the same durable physical media store.
+  // Save/delete and draft pointer replacement are one transaction.
+  function replaceRecoveryRecording(assignmentId,blob,metadata={},owner){
+    if(!assignmentId || !(blob instanceof Blob) || !blob.size)
+      throw new TypeError('A recovery recording and assignment are required.');
+    const account=ownerOf(owner),id=uuid(),key=makeKey(account,id),blobKey=[account,'pending',id];
+    const pointer=draftKey({kind:'recovery-recording',id:assignmentId},account);
+    return transact(['media','jobs','local_blobs','drafts'],'readwrite',(tx,set,fail)=>{
+      const media=tx.objectStore('media'),drafts=tx.objectStore('drafts');
+      const read=drafts.get(pointer);
+      read.onsuccess=()=>{
+        const prior=read.result;
+        const record={key,id,owner:account,blobKey,size:blob.size,mime:blob.type,kind:'recovery-recording',
+          metadata,createdAt:now(),updatedAt:now(),status:'local',disposable:false,pins:[]};
+        tx.objectStore('local_blobs').add({key:blobKey,owner:account,size:blob.size,blob,createdAt:now()});
+        media.add(record);
+        drafts.put({key:pointer,owner:account,target:'recovery-recording:'+assignmentId,recoveryMediaId:id,updatedAt:now()});
+        if(!prior?.recoveryMediaId){set(record);return;}
+        removeRecoveryPointer(tx,account,prior.recoveryMediaId,()=>set(record),fail);
+      };
+    });
+  }
+  function removeRecoveryPointer(tx,account,id,set,fail){
+    const media=tx.objectStore('media'),jobs=tx.objectStore('jobs'),key=makeKey(account,id);
+    const read=media.get(key);
+    read.onsuccess=()=>{
+      const row=read.result;
+      if(!row){set(false);return;}
+      if(row.owner!==account || row.kind!=='recovery-recording' || row.pins?.length)
+        return fail(new Error('Recovery recording is protected.'));
+      const lookup=jobs.getAll();
+      lookup.onsuccess=()=>{
+        if(lookup.result.some(job=>job.owner===account&&job.mediaId===id&&pendingJob(job)))
+          return fail(new Error('Recovery recording is in use.'));
+        media.delete(key);releasePhysical(tx,row.blobKey,()=>set(true));
+      };
+    };
+  }
+  async function readRecoveryRecording(assignmentId,owner){
+    const account=ownerOf(owner),pointer=await getDraft({kind:'recovery-recording',id:assignmentId},account);
+    if(!pointer?.recoveryMediaId)return null;
+    const media=await getMedia(pointer.recoveryMediaId,account);
+    if(!media || media.kind!=='recovery-recording')return null;
+    const blob=await readBlob(media.id,account);
+    return blob?{blob,metadata:media.metadata}:null;
+  }
+  function clearRecoveryRecording(assignmentId,owner){
+    const account=ownerOf(owner),pointer=draftKey({kind:'recovery-recording',id:assignmentId},account);
+    return transact(['media','jobs','local_blobs','drafts'],'readwrite',(tx,set,fail)=>{
+      const drafts=tx.objectStore('drafts'),read=drafts.get(pointer);
+      read.onsuccess=()=>{
+        if(!read.result?.recoveryMediaId){set(false);return;}
+        drafts.delete(pointer);
+        removeRecoveryPointer(tx,account,read.result.recoveryMediaId,set,fail);
+      };
+    });
+  }
+
   // Complete an immutable generic-file upload without duplicating its bytes.
   function markAttachmentSynced(id,owner){
     return transact(['media'],'readwrite',(tx,set,fail)=>{
@@ -109,7 +178,122 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
       };
     });
   }
-  const readBlob = async (id, owner) => (await get('media', makeKey(ownerOf(owner), id)))?.blob || null;
+  function readBlob(id, owner) {
+    const account=ownerOf(owner);
+    return transact(['media','local_blobs'],'readonly',(tx,set)=>{
+      const read=tx.objectStore('media').get(makeKey(account,id));
+      read.onsuccess=()=>{
+        const media=read.result;
+        if(!media || media.owner!==account || media.blobKey?.[0]!==account){set(null);return;}
+        const bytes=tx.objectStore('local_blobs').get(media.blobKey);
+        bytes.onsuccess=()=>{
+          const physical=bytes.result;
+          if(!physical || physical.owner!==account || physical.size!==media.size){set(null);return;}
+          // Byte identity is independent of the logical MIME type.
+          set(physical.blob.type===media.mime ? physical.blob : physical.blob.slice(0,physical.size,media.mime||''));
+        };
+      };
+    });
+  }
+
+  // All active jobs retain their logical record. A physical object may be removed
+  // only after the last logical pointer is removed in this same transaction.
+  function releasePhysical(tx,key,set){
+    const media=tx.objectStore('media'), blobs=tx.objectStore('local_blobs');
+    const count=media.index('blobKey').count(key);
+    count.onsuccess=()=>{
+      if(count.result){set(0);return;}
+      const read=blobs.get(key);
+      read.onsuccess=()=>{
+        const bytes=read.result;
+        if(!bytes){set(0);return;}
+        blobs.delete(key);set(bytes.size);
+      };
+    };
+  }
+
+  // Called only with a fingerprint computed from this immutable local file.
+  // Do not run crypto or network work inside this transaction.
+  function promoteFingerprint(id,{digestAlg,digest,size},owner,lease){
+    if(digestAlg!==DIGEST_ALG || typeof digest!=='string' || !/^[0-9a-f]{64}$/.test(digest) ||
+      !Number.isSafeInteger(size) || size<=0)throw new TypeError('Invalid local media fingerprint.');
+    const account=ownerOf(owner),key=[account,digestAlg,digest];
+    const stores=['media','jobs','local_blobs',...(lease?['leases']:[])];
+    return transact(stores,'readwrite',(tx,set,fail)=>withLease(tx,account,lease,()=>{
+      const media=tx.objectStore('media'),blobs=tx.objectStore('local_blobs');
+      const read=media.get(makeKey(account,id));
+      read.onsuccess=()=>{
+        const record=read.result;
+        if(!record || record.owner!==account || record.size!==size || record.blobKey?.[0]!==account)
+          return fail(new Error('Local media fingerprint does not match a durable record.'));
+        if(record.digest && !sameKey(record.blobKey,key))
+          return fail(new Error('An immutable media fingerprint cannot change.'));
+        const source=blobs.get(record.blobKey);
+        source.onsuccess=()=>{
+          if(!source.result || source.result.size!==size || source.result.owner!==account)
+            return fail(new Error('Physical media is missing or inconsistent.'));
+          const existing=blobs.get(key);
+          existing.onsuccess=()=>{
+            if(existing.result && (existing.result.size!==size || existing.result.owner!==account))
+              return fail(new Error('Physical media fingerprint collision.'));
+            if(!existing.result)blobs.add({...source.result,key,digestAlg,digest});
+            const old=record.blobKey;
+            Object.assign(record,{blobKey:key,digestAlg,digest,updatedAt:now()});
+            media.put(record);
+            if(sameKey(old,key))set(record);
+            else releasePhysical(tx,old,()=>set(record));
+          };
+        };
+      };
+    }));
+  }
+  // Only call after the logical asset has been independently authorized and
+  // its exact fingerprint was obtained from trusted server metadata.
+  // Recheck the physical record and attach the new logical pointer atomically.
+  function attachCachedFingerprint({id,owner,digestAlg,digest,size,mime='',metadata={}}){
+    if(!id || digestAlg!==DIGEST_ALG || typeof digest!=='string' || !/^[0-9a-f]{64}$/.test(digest) ||
+      !Number.isSafeInteger(size) || size<=0)throw new TypeError('Invalid cached media fingerprint.');
+    const account=ownerOf(owner),blobKey=[account,digestAlg,digest];
+    return transact(['media','jobs','local_blobs'],'readwrite',(tx,set,fail)=>{
+      const media=tx.objectStore('media'),blobs=tx.objectStore('local_blobs');
+      const bytes=blobs.get(blobKey);
+      bytes.onsuccess=()=>{
+        const physical=bytes.result;
+        if(!physical || physical.owner!==account || physical.size!==size){set(null);return;}
+        const key=makeKey(account,id),read=media.get(key);
+        read.onsuccess=()=>{
+          const prior=read.result;
+          if(prior){
+            if(!sameKey(prior.blobKey,blobKey)||prior.size!==size)
+              return fail(new Error('MEDIA_ID_REUSED: existing media has a different fingerprint.'));
+            set(prior);return;
+          }
+          const record={key,id,owner:account,blobKey,digestAlg,digest,size,mime,
+            kind:'download',status:'downloaded',disposable:true,pins:[],metadata,createdAt:now(),updatedAt:now()};
+          media.add(record);set(record);
+        };
+      };
+    });
+  }
+
+  // Standalone files (attachments and downloads) have no upload manifest.
+  // Hash only after the durable save; a retry can resume from the immutable
+  // record. Video uploads pass their already computed chunk hashes instead.
+  async function fingerprintMedia(id,owner,{partHashes,lease}={}){
+    const account=ownerOf(owner),record=await getMedia(id,account);
+    if(!record)throw new Error('Local media is missing.');
+    if(record.digest && !partHashes)return record;
+    let hashes=partHashes;
+    if(!hashes){
+      const blob=await readBlob(id,account);
+      if(!blob)throw new Error('Local media bytes are missing.');
+      hashes=[];
+      for(let offset=0;offset<blob.size;offset+=CHUNK_BYTES)
+        hashes.push(await hashChunk(await blob.slice(offset,offset+CHUNK_BYTES).arrayBuffer()));
+    }
+    const digest=await computeContentFingerprint({totalBytes:record.size,partHashes:hashes});
+    return promoteFingerprint(id,{digestAlg:DIGEST_ALG,digest,size:record.size},account,lease);
+  }
   const getMedia = (id, owner) => get('media', makeKey(ownerOf(owner), id));
   const getJob = (id, owner) => get('jobs', makeKey(ownerOf(owner), id));
   const listJobs = async owner => (await all('jobs')).filter(job => job.owner === ownerOf(owner));
@@ -358,7 +542,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
   function changePins(id, pin, add, owner) {
     if (!pin) throw new TypeError('A nonempty pin reason is required.');
     const key = makeKey(ownerOf(owner), id);
-    return transact(['media'], 'readwrite', (tx, set) => {
+    return transact(['media','jobs','local_blobs'], 'readwrite', (tx, set) => {
       const store = tx.objectStore('media');
       const request = store.get(key);
       request.onsuccess = () => {
@@ -404,7 +588,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
 
   function completeJob(id, outcome, owner, lease) {
     const account = ownerOf(owner), key = makeKey(account, id);
-    return transact(lease ? ['jobs', 'media', 'assetAliases', 'leases'] : ['jobs', 'media', 'assetAliases'], 'readwrite', (tx, set, fail) => {
+    return transact(lease ? ['jobs', 'media', 'assetAliases', 'local_blobs', 'leases'] : ['jobs', 'media', 'assetAliases', 'local_blobs'], 'readwrite', (tx, set, fail) => {
       withLease(tx, account, lease, () => {
         const jobs = tx.objectStore('jobs');
         const request = jobs.get(key);
@@ -417,6 +601,10 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
             const media = mediaRequest.result;
             if (!media) { tx.abort(); return; }
             job.status = 'synced'; job.stage = 'media_committed'; job.outcome = outcome;
+            if(media.digest){
+              job.digestAlg=media.digestAlg;job.digest=media.digest;job.size=media.size;
+              job.manifest=null;job.acknowledgedParts=[];job.manifestFrozen=false;
+            }
             job.nextAttemptAt = null; job.updatedAt = now();
             media.status = 'synced'; media.disposable = media.kind !== 'recording'; media.updatedAt = now();
             media.pins = (media.pins || []).filter(pin => pin !== 'upload:' + key);
@@ -466,7 +654,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
 
   function discardJob(id, owner) {
     const key = makeKey(ownerOf(owner), id);
-    return transact(['jobs', 'media'], 'readwrite', (tx, set) => {
+    return transact(['jobs', 'media','local_blobs'], 'readwrite', (tx, set) => {
       const jobs = tx.objectStore('jobs');
       const request = jobs.get(key);
       request.onsuccess = () => {
@@ -481,10 +669,16 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
           jobs.delete(key);
           if (media) {
             media.pins = (media.pins || []).filter(pin => pin !== 'upload:' + key && pin !== 'comment:' + job.id);
-            if (media.pins.length) mediaStore.put(media);
-            else mediaStore.delete(mediaKey); // explicit discard, never quota eviction
-          }
-          set(true);
+            // A second job can own the same logical recording.
+            const others=jobs.getAll();
+            others.onsuccess=()=>{
+              if(media.pins.length || others.result.some(j=>j.owner===job.owner && j.mediaId===job.mediaId && pendingJob(j))){
+                mediaStore.put(media);set(true);return;
+              }
+              mediaStore.delete(mediaKey);
+              releasePhysical(tx,media.blobKey,()=>set(true));
+            };
+          } else set(true);
         };
       };
     });
@@ -544,8 +738,6 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
       (allowCompleted || (media.disposable && !(media.pins || []).length));
     const account = ownerOf(owner);
     const [media, jobs] = await Promise.all([listMedia(account), listJobs(account)]);
-    const pendingJob=job=>!['synced','discarded'].includes(job.status)||
-      (job.status!=='discarded'&&job.commentPublication&&job.commentPublication.state!=='synced');
     const busy = new Set(jobs.filter(pendingJob).map(job => job.mediaId));
     const candidates = media.filter(item => (selected == null || selected.has(item.id)) &&
       eligible(item) && !busy.has(item.id) && now() - item.updatedAt >= olderThan)
@@ -554,7 +746,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     for (const item of candidates) {
       if (bytes >= targetBytes) break;
       // Recheck inside the write transaction; another tab may have pinned it.
-      await transact(['media', 'jobs'], 'readwrite', (tx, set) => {
+      await transact(['media', 'jobs','local_blobs'], 'readwrite', (tx, set) => {
         const store = tx.objectStore('media');
         const request = store.get(item.key);
         request.onsuccess = () => {
@@ -565,7 +757,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
           lookup.onsuccess = () => {
             if (lookup.result.some(job => job.owner === account && job.mediaId === current.id &&
               pendingJob(job))) { set(0); return; }
-            store.delete(current.key); set(current.size);
+            store.delete(current.key); releasePhysical(tx,current.blobKey,set);
           };
         };
       }).then(deleted => { bytes += deleted || 0; });
@@ -573,61 +765,11 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     return bytes;
   }
 
-  async function importLegacyPending({ owner, cacheStorage = globalThis.caches, origin = globalThis.location?.origin || 'https://local.invalid' } = {}) {
-    const account = ownerOf(owner);
-    if (!cacheStorage) return 0;
-    const name = 'still-cloud-pending-v1-' + account;
-    if (!(await cacheStorage.keys()).includes(name)) return 0;
-    const cache = await cacheStorage.open(name);
-    let imported = 0;
-    for (const request of await cache.keys()) {
-      const url = new URL(request.url, origin);
-      if (!url.pathname.startsWith('/pending-submissions/')) continue;
-      const assignmentId = decodeURIComponent(url.pathname.slice('/pending-submissions/'.length));
-      const clientRequestId = 'legacy-pending:' + assignmentId;
-      const id = 'pending:' + assignmentId;
-      const existing = await getJob(clientRequestId, account);
-      if (!existing) {
-        const response = await cache.match(request);
-        if (!response) continue;
-        const blob = await response.blob();
-        const filename = decodeURIComponent(response.headers.get('X-Filename') || 'submission.mp4');
-        const recordingSource = response.headers.get('X-Recording-Source') || 'uploaded';
-        const attemptId = response.headers.get('X-Attempt-Id') ||
-          response.headers.get('X-Evaluation-Attempt-Id') || null;
-        const timedPlaybackManifest = response.headers.get('X-Timed-Playback-Manifest');
-        let playbackManifest = null;
-        if (timedPlaybackManifest) {
-          try { playbackManifest = JSON.parse(decodeURIComponent(timedPlaybackManifest)); }
-          catch { throw new Error('Legacy timed playback manifest is invalid; retaining the original cache entry.'); }
-        }
-        const submitIntentHeader = response.headers.get('X-Local-Submit-Intent');
-        let submitIntent = null;
-        if (submitIntentHeader) {
-          try { submitIntent = JSON.parse(decodeURIComponent(submitIntentHeader)); }
-          catch { throw new Error('Legacy submit intent is invalid; retaining the original cache entry.'); }
-        }
-        const job = { id: clientRequestId, clientRequestId,
-          destination: { kind: 'submission', assignment_id: assignmentId, filename,
-            recording_source: recordingSource, evaluation_attempt_id: attemptId || undefined },
-          filename, recordingSource, attemptMetadata: { attemptId, timedPlaybackManifest: playbackManifest },
-          submitIntent, stage: 'local_persisted', status: 'queued',
-          attempts: 0, nextPart: 1, createdAt: now() };
-        try { await saveLocal({ id, blob, owner: account, kind: 'submission', job,
-          recordingSource, attemptMetadata: job.attemptMetadata, submitIntent }); imported++; }
-        catch (error) { if (!(await getJob(clientRequestId, account))) throw error; }
-      }
-      // Delete only after a committed replacement exists, never before.
-      if ((await getJob(clientRequestId, account)) && (await readBlob(id, account))) await cache.delete(request);
-    }
-    return imported;
-  }
-
-  return { open, saveLocal, markAttachmentSynced, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
+  return { open, saveLocal, replaceRecoveryRecording, readRecoveryRecording, clearRecoveryRecording, markAttachmentSynced, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
     requestDone, requestSubmit, requestPublish, acknowledgeAction,clearResetFinalIntent,
     stageFinalIntent, readFinalIntent, markFinalAcknowledged, pinOrdinaryPayload, markOrdinaryRejected, getAssetAlias,
-    readBlob, getMedia, getJob, listJobs, listMedia, listAssetAliases, addPin, removePin,
+    readBlob, fingerprintMedia, promoteFingerprint, attachCachedFingerprint, getMedia, getJob, listJobs, listMedia, listAssetAliases, addPin, removePin,
     updateJob, completeJob, acknowledgePart, discardJob, acquireQueueLease, claimQueueLease,
     renewQueueLease, releaseQueueLease,
-    importLegacyPending, evictDisposableMedia, close: async () => (await open()).close() };
+    evictDisposableMedia, close: async () => (await open()).close() };
 }

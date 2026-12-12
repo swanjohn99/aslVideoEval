@@ -191,21 +191,20 @@ test('media session exposes local acceptance and final-action journals without w
   assert.equal((await store.getJob('req-1')).status,'queued');
 });
 
-test('v2 startup retains legacy upload bytes and recovers them as a private manifested draft',async()=>{
+test('ordinary release startup preserves the current durable upload journal without migration',async()=>{
   const {createBrowserMediaStore}=await import('../web/browser-media-store.js');
   const {FakeIndexedDB}=await import('./helpers/fake-indexeddb.js');
-  const store=createBrowserMediaStore({indexedDB:new FakeIndexedDB(),dbName:'legacy-cutover',accountId:'legacy-user'});
-  await store.saveLocal({id:'retained',blob:new Blob(['retained bytes']),job:{id:'legacy-job',status:'failed',
-    destination:{kind:'submission',assignment_id:'assignment'},filename:'take.webm'}});
-  const s=createMediaSession({userId:'legacy-user',protocolVersion:2,store,
+  const store=createBrowserMediaStore({indexedDB:new FakeIndexedDB(),dbName:'current-release',accountId:'current-user'});
+  await store.saveLocal({id:'retained',blob:new Blob(['retained bytes']),job:{id:'pending-job',status:'failed',
+    protocolVersion:2,destination:{kind:'submission',assignment_id:'assignment'},filename:'take.webm'}});
+  const s=createMediaSession({userId:'current-user',protocolVersion:2,store,
     loadDependencies:async()=>({uploads:{createUploadManager:()=>({pumpQueue:async()=>{},stop(){}})}})});
   try {
     await s.ready;
     assert.equal(s.snapshot().error,null);
-    assert.equal((await store.getJob('legacy-job')).status,'discarded');
-    assert.equal((await store.getJob('legacy-job:v2')).protocolVersion,2);
-    assert.equal((await store.readDraft({accountId:'legacy-user',assignmentId:'assignment'})).jobId,'legacy-job:v2');
+    assert.equal((await store.getJob('pending-job')).status,'failed');
+    assert.equal((await store.listJobs()).length,1);
     assert.equal(await (await store.readBlob('retained')).text(),'retained bytes');
-    assert.equal(await store.readFinalIntent({accountId:'legacy-user',assignmentId:'assignment'}),null);
+    assert.equal(await store.readFinalIntent({accountId:'current-user',assignmentId:'assignment'}),null);
   }finally{s.dispose();}
 });

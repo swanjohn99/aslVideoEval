@@ -2,6 +2,7 @@
 import {LIFECYCLE_MEDIA_PART_SIZE,validateContentManifest} from './lifecycle-contracts.js';
 import {studioConnectivity} from './studio-connectivity.js';
 import {RELEASE_ID} from './release-id.js';
+import {CHUNK_BYTES,hashChunk} from '../shared/media-fingerprint.js';
 // "media_committed" is not a student's final Submit; submitIntent has its own lifecycle.
 const randomId = () => globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);
 const errorMessage = error => error instanceof Error ? error.message : String(error);
@@ -41,8 +42,7 @@ const committed = response => response?.committed === true || response?.media_co
 const field = (object, snake, camel) => object?.[snake] ?? object?.[camel];
 const validMetadata = value => ['duration', 'width', 'height'].every(key =>
   Number.isFinite(value?.[key]) && value[key] > 0 && value[key] <= (key === 'duration' ? 86400 : 16384));
-const sha256 = async blob => [...new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))]
-  .map(byte => byte.toString(16).padStart(2, '0')).join('');
+const sha256 = async blob => hashChunk(await blob.arrayBuffer());
 const retryable = error => {
   if (['ASSIGNMENT_REPLACED','SUBMISSION_LOCKED','CLIENT_UPDATE_REQUIRED','SUBMISSION_FINALIZED','IDEMPOTENCY_KEY_REUSED',
     'REVIEW_CONFLICT','PUBLICATION_PENDING','SOURCE_CHANGED',
@@ -150,6 +150,15 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     alive(token, owner, signal);
     publish(next); return next;
   };
+  async function persistFingerprint(job,blob,lease,owner,token,signal){
+    // The fixed-size manifest is already computed from immutable local bytes.
+    // No extra file pass for current verified uploads.
+    if(job.manifest?.part_size!==CHUNK_BYTES || !Array.isArray(job.manifest.sha256_parts) ||
+      job.manifest.total_size!==blob.size)return;
+    await ensureLease(lease,owner,token,signal);
+    await store.fingerprintMedia(job.mediaId,owner,{partHashes:job.manifest.sha256_parts,lease});
+    alive(token,owner,signal);
+  }
   const complete = async (job, result, lease, owner, token, signal) => {
     if (!committed(result) || (job.protocolVersion === 2 && !authoritativeCommit(result,job))) {
       const error = new Error('Server has not supplied a canonical workflow commit receipt.');
@@ -216,18 +225,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
   // Incremental hashing: only one part is ever materialized in memory at a time,
   // and every completed digest is durably journaled before the next digest.
   async function prepareManifest(job, blob, lease, owner, token, signal, size = partSize) {
-    if (activeReleaseId && !job.workflowId && !job.uploadId && job.releaseId !== activeReleaseId) {
-      // Pending media not yet registered on the server: discard manifests
-      // computed by an earlier browser release and reprocess from the local Blob.
-      job = await save(job, {
-        manifest: null,
-        manifestFrozen: false,
-        acknowledgedParts: [],
-        bytesSent: 0,
-        stage: 'local_persisted',
-        releaseId: activeReleaseId,
-      }, lease, owner, token, signal);
-    }
+    // Immutable bytes and the fixed digest contract survive ordinary release reloads.
     const v2 = job.protocolVersion === 2;
     if (v2) {
       if (job.manifestFrozen) {
@@ -290,6 +288,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     if (!manifestReady(job.manifest,blob.size,job.protocolVersion === 2) ||
         (job.protocolVersion === 2 && !job.manifestFrozen))
       job = await prepareManifest(job, blob, lease, owner, token, signal);
+    await persistFingerprint(job,blob,lease,owner,token,signal);
     job = await save(job, { stage: 'workflow_registering' }, lease, owner, token, signal);
     const args = { clientRequestId: job.clientRequestId, destination: job.destination,
       filename: job.filename || job.destination?.filename || 'submission.webm',
@@ -448,6 +447,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     if (!manifestReady(job.manifest,blob.size,job.protocolVersion === 2) ||
         (job.protocolVersion === 2 && !job.manifestFrozen))
       job = await prepareManifest(job, blob, lease, owner, token, signal);
+    await persistFingerprint(job,blob,lease,owner,token,signal);
     if (!job.uploadId || !job.partSize) job = await reserveSession(job, blob, lease, owner, token, signal);
     if (finished(job)) return;
     if (job.manifest.part_size !== job.partSize) job = await prepareManifest(job, blob, lease, owner, token, signal, job.partSize);
@@ -557,6 +557,58 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
     }
   }
 
+  // Only the queue-lease holder batches eligible immutable, registered jobs.
+  // Existing sessions resume normally; a failed batch is retried, never treated
+  // as a receipt or evidence of a canonical object.
+  async function preflightBatch(jobs,owner,token,signal,lease,seen){
+    if(!transport.preflightMedia)return;
+    const prepared=[];
+    for(let job of jobs){
+      if(job.uploadId || job.renewUpload || job.protocolVersion!==2 || !job.commitWorkflow)continue;
+      try{
+        const blob=await store.readBlob(job.mediaId,owner);
+        if(!blob)continue; // existing processJob handles missing media
+        if(!job.workflowId)job=await registerOnce(job,blob,lease,owner,token,signal);
+        if(finished(job))continue;
+        if(!manifestReady(job.manifest,blob.size,true)||!job.manifestFrozen)
+          job=await prepareManifest(job,blob,lease,owner,token,signal);
+        await persistFingerprint(job,blob,lease,owner,token,signal);
+        const {digestAlg,digest,size}=await store.getMedia(job.mediaId,owner);
+        if(digest && job.workflowId && !job.uploadId)
+          prepared.push({job,intent:{type:'video',workflowId:job.workflowId,digestAlg,digest,size}});
+      }catch(error){
+        if(error?.leaseLost||signal.aborted)throw error;
+        seen.add(job.id);await recordFailure(job,error,owner,token,lease);
+      }
+    }
+    if(!prepared.length)return;
+    await ensureLease(lease,owner,token,signal);
+    let response;
+    try{
+      response=await transport.preflightMedia({intents:prepared.map(p=>p.intent),accountId:owner,signal});
+      alive(token,owner,signal);
+      if(!Array.isArray(response?.results)||response.results.length!==prepared.length)
+        throw new Error('Invalid media preflight response.');
+    }catch(error){
+      if(error?.leaseLost||signal.aborted)throw error;
+      for(const {job} of prepared){seen.add(job.id);await recordFailure(job,error,owner,token,lease);}
+      return;
+    }
+    for(let index=0;index<prepared.length;index++){
+      const {job}=prepared[index],result=response.results[index];
+      try{
+        if(committed(result)){
+          await complete(job,result,lease,owner,token,signal);seen.add(job.id);
+        }else if(result?.status==='error'){
+          throw Object.assign(new Error(result.message||'Preflight rejected'),{code:result.code,status:result.httpStatus});
+        }else if(result?.status!=='upload_required')throw new Error('Invalid media preflight result.');
+      }catch(error){
+        if(error?.leaseLost||signal.aborted)throw error;
+        seen.add(job.id);await recordFailure(job,error,owner,token,lease);
+      }
+    }
+  }
+
   async function pumpQueue() {
     if (running) return running;
     if (stopped || !online()) return false;
@@ -582,17 +634,24 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
           alive(token, owner, controller.signal);
           if (!online()) break;
           const jobs = await store.listJobs(owner);
-          const next = jobs.filter(job => recoverable(job) &&
+          const batch = jobs.filter(job => recoverable(job) &&
             (job.nextAttemptAt || 0) <= now() && !seen.has(job.id))
-            .sort((a, b) => a.createdAt - b.createdAt)[0];
-          if (!next) break;
-          seen.add(next.id);
-          activeJob = next.id;
-          try { await processJob(next, token, owner, controller.signal, lease); }
-          catch (error) {
-            if (error?.leaseLost || controller.signal.aborted || token !== generation) break;
-            await recordFailure(next, error, owner, token, lease);
-          } finally { activeJob = null; }
+            .sort((a, b) => a.createdAt - b.createdAt).slice(0,20);
+          if (!batch.length) break;
+          try {await preflightBatch(batch,owner,token,controller.signal,lease,seen);}
+          catch(error){if(error?.leaseLost||controller.signal.aborted||token!==generation)break;throw error;}
+          for(const next of batch){
+            if(seen.has(next.id))continue;
+            if(!online() || controller.signal.aborted || token!==generation)break;
+            seen.add(next.id);
+            activeJob = next.id;
+            try { await processJob(next, token, owner, controller.signal, lease); }
+            catch (error) {
+              if (error?.leaseLost || controller.signal.aborted || token !== generation) break;
+              await recordFailure(next, error, owner, token, lease);
+            } finally { activeJob = null; }
+          }
+          if(controller.signal.aborted||token!==generation||owner!==account)break;
         }
         return true;
       } finally {

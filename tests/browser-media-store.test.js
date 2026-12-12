@@ -76,26 +76,6 @@ test('queue lease expires for a second tab and does not cross account boundaries
   assert.equal(await b.releaseQueueLease('student', 'tab-b'), true);
 });
 
-test('legacy Cache Storage pending entries are imported before removal and only once', async () => {
-  const idb = new FakeIndexedDB(), store = make(idb, 'student');
-  const request = new Request('https://clipresponse.test/pending-submissions/assignment-1');
-  const entries = new Map([[request.url, new Response(sample('legacy'), { headers: {
-    'X-Filename': encodeURIComponent('student response.mp4'), 'X-Recording-Source': 'recorded',
-  } })]]);
-  const cache = {
-    keys: async () => [...entries.keys()].map(url => new Request(url)),
-    match: async req => entries.get(req.url)?.clone(),
-    delete: async req => entries.delete(req.url),
-  };
-  const caches = { keys: async () => ['still-cloud-pending-v1-student'], open: async () => cache };
-  assert.equal(await store.importLegacyPending({ cacheStorage: caches }), 1);
-  assert.equal(entries.size, 0);
-  assert.equal((await store.getJob('legacy-pending:assignment-1')).status, 'queued');
-  assert.equal(await (await store.readBlob('pending:assignment-1')).text(), 'legacy');
-  assert.equal(await store.importLegacyPending({ cacheStorage: caches }), 0);
-});
-
-
 test('attempt, source, local final intent and all distinct pins survive an atomic reload', async () => {
   const idb = new FakeIndexedDB();
   const store = make(idb, 'student');
@@ -157,48 +137,6 @@ test('downloaded disposable bytes are evicted, but not pinned or standalone reco
   assert.equal(await store.readBlob('remote'), null);
   assert.ok(await store.readBlob('protected'));
   assert.ok(await store.readBlob('local-recording'));
-});
-
-test('legacy migration preserves timed manifest and attempt metadata before deletion', async () => {
-  const store = make(new FakeIndexedDB(), 'student');
-  const url = 'https://clipresponse.test/pending-submissions/exam-2';
-  const cacheEntries = new Map([[url, new Response(sample('recorded bytes'), { headers: {
-    'X-Filename': encodeURIComponent('exam two.mp4'),
-    'X-Recording-Source': 'camera',
-    'X-Evaluation-Attempt-Id': 'attempt-7',
-    'X-Timed-Playback-Manifest': encodeURIComponent(JSON.stringify({ playCount: 3 })),
-    'X-Local-Submit-Intent': encodeURIComponent(JSON.stringify({ requested: true })),
-  } })]]);
-  const cache = { keys: async () => [...cacheEntries.keys()].map(x => new Request(x)),
-    match: async req => cacheEntries.get(req.url)?.clone(),
-    delete: async req => cacheEntries.delete(req.url) };
-  const caches = { keys: async () => ['still-cloud-pending-v1-student'], open: async () => cache };
-  assert.equal(await store.importLegacyPending({ cacheStorage: caches }), 1);
-  assert.equal(cacheEntries.size, 0);
-  const job = await store.getJob('legacy-pending:exam-2');
-  assert.equal(job.filename, 'exam two.mp4');
-  assert.equal(job.recordingSource, 'camera');
-  assert.equal(job.attemptMetadata.attemptId, 'attempt-7');
-  assert.equal(job.attemptMetadata.timedPlaybackManifest.playCount, 3);
-  assert.equal(job.submitIntent.requested, true);
-  assert.equal(await (await store.readBlob('pending:exam-2')).text(), 'recorded bytes');
-});
-
-test('database v2 upgrades v1 records in place and exposes account-scoped drafts and aliases',async()=>{
-  const idb=new FakeIndexedDB();
-  const existing=await new Promise((resolve,reject)=>{const req=idb.open('media-test',1);
-    req.onupgradeneeded=()=>{req.result.createObjectStore('media',{keyPath:'key'});
-      req.result.createObjectStore('jobs',{keyPath:'key'});
-      req.result.createObjectStore('leases',{keyPath:'key'});};
-    req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
-  await new Promise((resolve,reject)=>{const tx=existing.transaction('media','readwrite');
-    tx.objectStore('media').put({key:'student-a:legacy',id:'legacy',owner:'student-a',
-      blob:sample('old'),size:3,pins:[],status:'local',disposable:false,updatedAt:10});
-    tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});
-  const store=make(idb);
-  assert.equal((await store.readBlob('legacy')).size,3);
-  assert.equal((await store.open()).version,2);
-  assert.equal((await store.listDrafts()).length,0);
 });
 
 test('local media acceptance journals attachment and job atomically without modifying bytes',async()=>{
@@ -289,4 +227,19 @@ test('explicit cleanup removes completed recordings and expired downloads but pr
   // null and fetch the bytes from R2 when Play is pressed.
   assert.equal((await store.getAssetAlias('server-finished')).mediaId,'finished');
   assert.equal(await store.readBlob('finished'),null);
+});
+
+test('new database generation does not import pre-cutover inline media',async()=>{
+  const idb=new FakeIndexedDB();
+  const old=await new Promise(resolve=>{const req=idb.open('clipresponse-media-v1',2);
+    req.onupgradeneeded=()=>req.result.createObjectStore('media',{keyPath:'key'});
+    req.onsuccess=()=>resolve(req.result);});
+  await new Promise(resolve=>{const tx=old.transaction('media','readwrite');
+    tx.objectStore('media').put({key:'student-a:legacy',blob:sample('old')});
+    tx.oncomplete=resolve;});
+  const store=createBrowserMediaStore({indexedDB:idb,accountId:'student-a'});
+  assert.equal(await store.readBlob('legacy'),null);
+  await store.saveLocal({id:'new',blob:sample('new')});
+  assert.equal(await (await store.readBlob('new')).text(),'new');
+  assert.equal((await store.listDrafts()).length,0);
 });

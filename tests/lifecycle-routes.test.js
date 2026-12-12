@@ -4,7 +4,7 @@ import {readdirSync,readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {handleLifecycleRoute} from '../cloudflare/lifecycle-routes.js';
 import {handleLms,serveMedia,scheduledCleanup} from '../cloudflare/lms.js';
-import {hashChunk} from '../shared/media-fingerprint.js';
+import {hashChunk,computeContentFingerprint} from '../shared/media-fingerprint.js';
 import {uploadRichTextAttachment,serveRichTextAttachment} from '../cloudflare/rich-text-attachments.js';
 import {loadEnrolledStudentAssets,loadTeacherPublishedAssets} from '../cloudflare/class-blobs.js';
 import {loadWorkspaceMetadata} from '../cloudflare/review-lifecycle.js';
@@ -254,6 +254,31 @@ test('fresh canonical schema deduplicates authenticated route uploads and protec
   assert.equal(head.headers.get('Content-Type'),'video/webm');
   assert.match(head.headers.get('Content-Disposition'),/two.webm/);
   await assert.rejects(get('b',a),{status:403});
+  const fp={digestAlg:first.digest_alg,digest:first.digest,size:first.size};
+  const attachmentCopy='attachment:00000000-0000-4000-8000-000000000009';
+  const attachmentMiss='attachment:00000000-0000-4000-8000-000000000008';
+  const batch=(owner,intents)=>call('/api/media/preflight',owner,'POST',{accountId:owner,intents});
+  const unauthorized={type:'attachment',id:attachmentMiss,filename:'unknown.pdf',...fp};
+  const other=(await (await batch('c',[unauthorized,{...unauthorized,digest:'0'.repeat(64)}])).json()).results;
+  assert.deepEqual(other,[{status:'upload_required'},{status:'upload_required'}]);
+  const registered=await (await call('/api/media/workflows','a','POST',{...intent,client_request_id:'duplicate',filename:'copy.webm',mime:'video/webm'})).json();
+  const intents=[{type:'video',workflowId:registered.workflow_id,...fp},
+    {type:'attachment',id:attachmentCopy,filename:'copy.pdf',...fp}];
+  const objectCount=objects.size,uploadCount=pending.size;
+  db.prepare('UPDATE media_objects SET unreferenced_at=1 WHERE id=?').run(first.id);
+  const hit=await batch('a',intents);
+  assert.equal(hit.status,200);
+  const hits=(await hit.json()).results;
+  assert.equal(hits[0].status,'committed');assert.notEqual(hits[0].asset_id,a);
+  assert.deepEqual(hits[1],{id:attachmentCopy,ready:true,status:'committed'});
+  assert.deepEqual((await (await batch('a',intents)).json()).results,hits);
+  assert.equal(objects.size,objectCount);assert.equal(pending.size,uploadCount);
+  assert.equal(db.prepare('SELECT unreferenced_at FROM media_objects WHERE id=?').get(first.id).unreferenced_at,null);
+  assert.equal(db.prepare('SELECT media_object_id FROM assets WHERE id=?').get(hits[0].asset_id).media_object_id,first.id);
+  assert.equal(db.prepare('SELECT media_object_id FROM rich_text_attachments WHERE id=?').get(attachmentCopy).media_object_id,first.id);
+  assert.equal((await get('a',hits[0].asset_id,'HEAD')).headers.get('Content-Type'),'video/webm');
+  assert.equal((await call('/api/media/preflight','c','POST',{accountId:'a',intents})).status,403);
+  assert.equal((await batch('a',Array.from({length:21},()=>intents[1]))).status,400);
   const attachment='attachment:00000000-0000-4000-8000-000000000001';
   const putAttachment=body=>uploadRichTextAttachment(new Request('https://example.test/upload',{method:'PUT',headers:{'X-Attachment-Owner':'c','X-Attachment-Name':'three.pdf','X-Attachment-Size':String(body.length)},body}),env,{id:'c'},attachment);
   assert.equal((await putAttachment(bytes)).status,200);
@@ -273,4 +298,54 @@ test('fresh canonical schema deduplicates authenticated route uploads and protec
   assert.ok(objects.has(first.object_key));
   assert.equal((await get('b',b)).status,200);
   await assert.rejects(get('a',a),{status:403});
+
+  await t.test('evaluated preflight preserves MP4 validation and committed replay',async()=>{
+    const invalidStart=await call('/api/media/workflows','c','POST',{
+      ...intent,kind:'evaluated',client_request_id:'evaluated-attachment'
+    });
+    assert.equal(invalidStart.status,201);
+    const invalidWorkflow=(await invalidStart.json()).workflow_id;
+    const invalidIntent={type:'video',workflowId:invalidWorkflow,...fp};
+    assert.deepEqual((await (await batch('c',[invalidIntent])).json()).results,[{status:'upload_required'}]);
+    const invalidState=db.prepare('SELECT status,asset_id FROM media_workflows WHERE id=?').get(invalidWorkflow);
+    assert.equal(invalidState.status,'reserved');
+    assert.equal(invalidState.asset_id,null);
+    const invalidReserve=await call('/api/media/workflows/'+invalidWorkflow+'/uploads','c','POST');
+    assert.equal(invalidReserve.status,201);
+    const invalidUpload=(await invalidReserve.json()).upload_id;
+    const invalidPath='/api/uploads/'+invalidUpload+'/parts/1';
+    await assert.rejects(handleLms(new Request('https://example.test'+invalidPath,{
+      method:'PUT',headers:{'Content-Length':String(bytes.length)},body:bytes
+    }),env,{id:'c'},invalidPath),{status:400,message:'Publish requires an exported MP4.'});
+    assert.equal(db.prepare('SELECT count(*) AS n FROM assets WHERE owner_id=? AND kind=?').get('c','evaluated').n,0);
+    assert.equal((await call('/api/media/workflows/'+invalidWorkflow,'c','DELETE')).status,200);
+
+    const mp4=new Uint8Array([0,0,0,12,...new TextEncoder().encode('ftypisom')]);
+    const mp4Hashes=[await hashChunk(mp4)];
+    const mp4Manifest={version:1,part_size:10485760,total_size:mp4.length,sha256_parts:mp4Hashes};
+    const validStart=await call('/api/media/workflows','c','POST',{
+      ...intent,kind:'evaluated',client_request_id:'evaluated-mp4',size:mp4.length,manifest:mp4Manifest
+    });
+    assert.equal(validStart.status,201);
+    const validWorkflow=(await validStart.json()).workflow_id;
+    const validIntent={type:'video',workflowId:validWorkflow,digestAlg:fp.digestAlg,size:mp4.length,
+      digest:await computeContentFingerprint({totalBytes:mp4.length,partHashes:mp4Hashes})};
+    assert.deepEqual((await (await batch('c',[validIntent])).json()).results,[{status:'upload_required'}]);
+    const validReserve=await call('/api/media/workflows/'+validWorkflow+'/uploads','c','POST');
+    assert.equal(validReserve.status,201);
+    const validUpload=(await validReserve.json()).upload_id;
+    const validPath='/api/uploads/'+validUpload+'/parts/1';
+    assert.equal((await handleLms(new Request('https://example.test'+validPath,{
+      method:'PUT',headers:{'Content-Length':String(mp4.length)},body:mp4
+    }),env,{id:'c'},validPath)).status,200);
+    assert.equal((await call('/api/uploads/'+validUpload+'/complete','c','POST')).status,201);
+    const committed=await call('/api/media/workflows/'+validWorkflow+'/commit','c','POST');
+    assert.equal(committed.status,200);
+    const receipt=await committed.json();
+    assert.equal(receipt.status,'committed');
+    assert.deepEqual((await (await batch('c',[validIntent])).json()).results,[receipt]);
+    const evaluated=await get('c',receipt.asset_id);
+    assert.equal(evaluated.headers.get('Content-Type'),'video/mp4');
+    assert.deepEqual(new Uint8Array(await evaluated.arrayBuffer()),mp4);
+  });
 });

@@ -54,7 +54,10 @@ export interface LocalMedia {
   id: string;
   key: string;
   owner: string;
-  blob: Blob;
+  blobKey: [string, string, string];
+  digestAlg?: 'sha256-chunks-10m-v1';
+  digest?: string;
+  mime: string;
   size: number;
   kind: string;
   pins: string[];
@@ -73,6 +76,9 @@ export interface BrowserMediaStore {
     attemptMetadata?: Record<string, unknown> | null; recordingSource?: string | null;
     submitIntent?: { accepted?: boolean; [key: string]: unknown } | null;
   }): Promise<{ media: LocalMedia; job?: MediaJob }>;
+  replaceRecoveryRecording(assignmentId:string,blob:Blob,metadata?:Record<string,unknown>,owner?:string):Promise<LocalMedia>;
+  readRecoveryRecording(assignmentId:string,owner?:string):Promise<{blob:Blob;metadata:Record<string,unknown>}|null>;
+  clearRecoveryRecording(assignmentId:string,owner?:string):Promise<boolean>;
   markAttachmentSynced(id:string,owner?:string):Promise<LocalMedia>;
   acceptMedia(options: {mediaId:string;destination:Record<string,unknown>;target:Record<string,unknown>;
     mutation:Record<string,unknown>;owner?:string}):Promise<{mediaId:string;jobId:string;localRevision:number}>;
@@ -92,6 +98,9 @@ export interface BrowserMediaStore {
   acknowledgeAction(action:string,target:Record<string,unknown>,requestId:string,receipt:unknown):Promise<unknown>;
   getAssetAlias(assetId:string,owner?:string):Promise<unknown>;
   readBlob(id: string, owner?: string): Promise<Blob | null>;
+  fingerprintMedia(id: string, owner?: string, options?: {partHashes?: string[]; lease?: UploadLease}): Promise<LocalMedia>;
+  attachCachedFingerprint(options: {id:string; owner?:string; digestAlg:'sha256-chunks-10m-v1'; digest:string; size:number; mime?:string; metadata?:Record<string,unknown>}): Promise<LocalMedia|null>;
+  promoteFingerprint(id: string, fingerprint: {digestAlg: 'sha256-chunks-10m-v1'; digest: string; size: number}, owner?: string, lease?: UploadLease): Promise<LocalMedia>;
   getMedia(id: string, owner?: string): Promise<LocalMedia | undefined>;
   getJob(id: string, owner?: string): Promise<MediaJob | undefined>;
   listJobs(owner?: string): Promise<MediaJob[]>;
@@ -107,9 +116,6 @@ export interface BrowserMediaStore {
   claimQueueLease(owner: string, holder: string, ttlMs?: number): Promise<UploadLease | null>;
   renewQueueLease(owner: string, holder: string, token: string, ttlMs?: number): Promise<boolean>;
   releaseQueueLease(owner: string, holder: string, token?: string): Promise<boolean>;
-  importLegacyPending(options?: {
-    owner?: string; cacheStorage?: CacheStorage; origin?: string;
-  }): Promise<number>;
   listAssetAliases(owner?: string): Promise<Array<{assetId: string; mediaId: string; owner: string}>>;
   evictDisposableMedia(options?: {
     owner?: string; targetBytes?: number; olderThan?: number; ids?: string[] | null;

@@ -63,20 +63,6 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
         onChange: reflectJob
       });
       if (localStore?.listJobs) {
-        await localStore.importLegacyPending?.({owner:accountId});
-        if(protocolVersion===2) for(const old of await localStore.listJobs(accountId)) {
-          if(old.protocolVersion===2 || ['synced','discarded'].includes(old.status))continue;
-          const assignmentId=old.destination?.assignment_id;
-          const target=old.destination?.kind==='submission' && assignmentId
-            ? {accountId,assignmentId}: {accountId,kind:'recovered-media',id:old.id};
-          if(assignmentId && await localStore.readFinalIntent?.(target))continue;
-          const receipt=await localStore.acceptMedia({owner:accountId,mediaId:old.mediaId,destination:old.destination,
-            target,mutation:{client_request_id:old.id+':v2',filename:old.filename,protocolVersion:2,
-              metadata:old.metadata||{},recordingSource:old.recordingSource}});
-          if(old.destination?.kind==='submission' && !await localStore.readDraft(target))
-            await localStore.saveDraft(target,{takeId:old.id,mediaId:old.mediaId,jobId:receipt.jobId,attemptId:old.destination.evaluation_attempt_id||null});
-          await localStore.updateJob(old.id,{status:'discarded',stage:'migrated_to_v2'},accountId);
-        }
         for (const job of await localStore.listJobs(accountId)) {
           jobs.set(job.id, {id:job.id, direction:'upload', name:job.filename || 'Video',
             status:job.status, error:job.lastError || null, details:job.destination,
@@ -95,29 +81,42 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
             // committed-asset alias can reuse retained immutable upload bytes.
             const alias = await localStore.getAssetAlias?.(assetId, owner);
             if (alias?.mediaId) {
-              const retained = await localStore.getMedia?.(alias.mediaId, owner);
-              if (retained?.blob && retained.blob.size) return retained.blob;
+              const retained = await localStore.readBlob(alias.mediaId, owner);
+              if (retained?.size) return retained;
             }
             const versioned = await localStore.readBlob(versionedId(assetId, version), owner);
             if (versioned) return versioned;
             // Never reuse an older unversioned file if the immutable source
             // changed. Only a matching, explicitly stamped upload is eligible.
             const legacy = await localStore.getMedia?.(assetId, owner);
-            if (legacy?.metadata?.sourceKey === version) return legacy.blob;
+            if (legacy?.metadata?.sourceKey === version) return localStore.readBlob(assetId, owner);
             // An expired R2 asset may be absent from today's D1 asset list,
             // so its source key is no longer available. Asset IDs are immutable:
             // after server permission succeeds, an older locally retained
             // versioned blob for this exact asset ID is still safe to use.
             const historical=(await localStore.listMedia?.(owner) || []).find(item =>
               item.id.startsWith('playback:'+assetId+':') && item.kind==='download' &&
-              item.blob?.size);
-            return historical?.blob || null;
+              item.size);
+            return historical ? localStore.readBlob(historical.id, owner) : null;
           },
-          saveLocal({assetId, version, accountId: owner, blob}) {
+          async attachCachedFingerprint({assetId,version,accountId:owner,digestAlg,digest,size,mime}){
+            const id=versionedId(assetId,version),source=storage?.records?.get(assetId);
+            const row=await localStore.attachCachedFingerprint({id,owner,digestAlg,digest,size,mime,
+              metadata:{assetId,sourceKey:version,availableAt:source?.created_at??null}});
+            return row?localStore.readBlob(id,owner):null;
+          },
+          async saveLocal({assetId, version, accountId: owner, blob, fingerprint}) {
             const source=storage?.records?.get(assetId);
-            return localStore.saveLocal({id:versionedId(assetId, version), owner,
+            const id=versionedId(assetId,version);
+            await localStore.saveLocal({id, owner,
               blob, kind:'download', disposable:true,
               metadata:{assetId,sourceKey:version,availableAt:source?.created_at ?? null}});
+            const saved=await localStore.fingerprintMedia(id,owner);
+            if(fingerprint && (saved.digest!==fingerprint.digest || saved.size!==fingerprint.size)){
+              await localStore.evictDisposableMedia({owner,ids:[id]});
+              throw new Error('Downloaded media fingerprint does not match the authorized source.');
+            }
+            return saved;
           }
         };
         const offlineGrants = createOfflineMediaGrantStore();
@@ -128,7 +127,8 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
             const permission = await storage?.authorizeMedia?.(asset.assetId || asset.id,
               {version:asset.version});
             return {allowed:true,download_available:permission?.download_available !== false,
-              ...(permission?.grant ? {grant:permission.grant} : {})};
+              ...(permission?.grant ? {grant:permission.grant} : {}),
+              asset_id:permission?.asset_id,digestAlg:permission?.digestAlg,digest:permission?.digest,size:permission?.size,mime:permission?.mime};
           },
           loadGrant: offlineGrants.loadGrant,
           saveGrant: offlineGrants.saveGrant,

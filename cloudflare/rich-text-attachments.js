@@ -119,7 +119,7 @@ export async function attachmentPermission(req,env,user,id){
   let grant=null;
   if(version===id)try{grant=await issueOfflineMediaGrant(env.DB,{accountId:String(user.id),assetId:id,version:id});}
   catch(e){console.error('Attachment offline grant unavailable:',e);}
-  return json({allowed:true,asset_id:id,download_available:!!await env.VIDEOS?.head(row.object_key),digestAlg:row.digestAlg,digest:row.digest,size:row.size,...(grant?{grant}:{})});
+  return json({allowed:true,asset_id:id,download_available:!!await env.VIDEOS?.head(row.object_key),digestAlg:row.digestAlg,digest:row.digest,size:row.size,mime:'application/octet-stream',...(grant?{grant}:{})});
 }
 export async function serveRichTextAttachment(req,env,user,id){
   if(!['GET','HEAD'].includes(req.method))return error('Unsupported attachment action.',405);

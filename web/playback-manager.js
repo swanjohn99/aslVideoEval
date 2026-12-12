@@ -179,6 +179,11 @@ export function createPlaybackManager({
     // Server retention only governs new downloads. Cached bytes remain
     // authorized while the user retains class access.
     job.downloadAvailable = result?.download_available !== false;
+    // Only the fresh, successful permission response is trusted for cross-ID reuse.
+    if(result?.asset_id===job.info.assetId && result.digestAlg==='sha256-chunks-10m-v1' &&
+      typeof result.digest==='string' && /^[0-9a-f]{64}$/.test(result.digest) &&
+      Number.isSafeInteger(result.size) && result.size>0)
+      job.fingerprint={digestAlg:result.digestAlg,digest:result.digest,size:result.size,mime:result.mime||''};
     stopExpiry(job.key); // A fresh online authorization supersedes any offline deadline.
     if (result?.grant) {
       // A failed grant write must not interfere with online playback.
@@ -195,6 +200,11 @@ export function createPlaybackManager({
     const cached = completeBlob(await store.readBlob({assetId: key.assetId, version: key.version, accountId: key.accountId}));
     assertCurrent(job);
     if (cached) { notify(job, {phase: 'cached', loaded: cached.size, total: cached.size}); return cached; }
+    if(!offline && job.fingerprint && store.attachCachedFingerprint){
+      const reused=completeBlob(await store.attachCachedFingerprint({...key,...job.fingerprint}));
+      assertCurrent(job);
+      if(reused){notify(job,{phase:'cached',loaded:reused.size,total:reused.size});return reused;}
+    }
     if (offline || isOffline()) throw failure('This video is not saved on this device.', 'OFFLINE_NOT_CACHED');
     if (job.downloadAvailable === false) throw failure('Video no longer available.', 'VIDEO_EXPIRED');
     notify(job, {phase: 'downloading', loaded: 0, total: job.asset.size ?? null});
@@ -208,14 +218,14 @@ export function createPlaybackManager({
     }
     const blob = response instanceof Blob ? response : response instanceof Response ? await response.blob() : null;
     if (!blob?.size) throw failure('The downloaded video was empty or incomplete.', 'INCOMPLETE_MEDIA');
-    const expected = Number(job.asset.expectedSize ?? job.asset.size);
+    const expected = Number(job.fingerprint?.size ?? job.asset.expectedSize ?? job.asset.size);
     if (Number.isFinite(expected) && expected > 0 && blob.size !== expected) {
       throw failure('The downloaded video size does not match the source.', 'INCOMPLETE_MEDIA');
     }
     assertCurrent(job);
     notify(job, {phase: 'saving', loaded: blob.size, total: blob.size});
     await store.saveLocal({assetId: key.assetId, version: key.version, accountId: key.accountId,
-      blob, complete: true, state: 'ready'});
+      blob, complete: true, state: 'ready', fingerprint:job.fingerprint});
     assertCurrent(job);
     notify(job, {phase: 'cached', loaded: blob.size, total: blob.size});
     return blob;

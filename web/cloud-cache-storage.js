@@ -5,30 +5,25 @@ export class CloudCacheStorage {
     this.mode = 'cloudflare';
     this.mediaUrls = new Map();
     this.mediaDownloads = new Map();
-    this.mediaCacheName = 'still-cloud-media-v1-signed-out';
-    this.storagePersistence = null;
   }
   mediaUrl(id) {return this.mediaUrls.get(id) || '';}
-  async mediaCache() {
-    if (!('caches' in globalThis)) throw new Error('Chrome local video storage is unavailable.');
-    if (!this.storagePersistence) this.storagePersistence = Promise.resolve().then(() => navigator.storage?.persist?.()).catch(() => false);
-    await this.storagePersistence;
-    return caches.open(this.mediaCacheName);
-  }
   async cacheUploadedMedia(id, blob) {
-    const store = this.mediaSession?.store;
-    if (store?.saveLocal) {
-      // PR2's IndexedDB store is the primary durable browser cache.
-      const record = this.records?.get(id);
-      const sourceKey = String(record?.sourceKey || record?.source_key ||
-        record?.object_key || record?.version || record?.etag || id);
-      await store.saveLocal({id, blob, owner:this.user?.id, kind:'download',
-        disposable:true, metadata:{sourceKey}});
-    } else {
-      const request = new Request(new URL(`/media/${id}`, location.origin));
-      const cache = await this.mediaCache();
-      await cache.put(request, new Response(blob, {headers: {'Content-Type': blob.type || 'application/octet-stream'}}));
-    }
+    const session=this.mediaSession,owner=this.user?.id;
+    await session?.ready;
+    const store=session?.store;
+    if(!owner||session!==this.mediaSession||!store)throw new Error('Persistent local media storage is unavailable.');
+    const alias=await store.getAssetAlias(id,owner);
+    const retained=alias?.mediaId?await store.readBlob(alias.mediaId,owner):null;
+    if(!retained){
+      const record=this.records?.get(id);
+      const sourceKey=String(record?.sourceKey||record?.source_key||record?.version||record?.etag||id);
+      if(!await store.getMedia(id,owner))
+        await store.saveLocal({id,blob,owner,kind:'download',disposable:true,metadata:{assetId:id,sourceKey}});
+      await store.fingerprintMedia(id,owner);
+      blob=await store.readBlob(id,owner);
+      if(!blob)throw new Error('Cached media is unavailable.');
+    }else blob=retained;
+    if(session!==this.mediaSession||owner!==this.user?.id)throw new Error('Account changed.');
     const prior = this.mediaUrls.get(id);
     if (prior) URL.revokeObjectURL(prior);
     const url = URL.createObjectURL(blob);

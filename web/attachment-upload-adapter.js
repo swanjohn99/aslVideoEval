@@ -2,6 +2,7 @@
 // Video workflows retain their manifest and replacement semantics; arbitrary
 // attachments have immutable IDs and need no video probing or thumbnails.
 import {ATTACHMENT_MAX_BYTES,validAttachmentNode} from './rich-text-attachment.js';
+import {createCloudflareMediaTransport} from './cloudflare-media-transport.js';
 export function createAttachmentUploadAdapter(storage){
   let session=null,owner=null,controller=null,running=null,timer=null,requested=false;
   const active=(s,o)=>session===s&&owner===o&&storage.mediaSession===s&&String(storage.user?.id||'')===o;
@@ -25,23 +26,48 @@ export function createAttachmentUploadAdapter(storage){
     const work=(async()=>{
       await s.ready;
       if(!active(s,o)||!s.store||globalThis.navigator?.onLine===false)return;
-      for(const record of await s.store.listMedia(o)){
+      const records=(await s.store.listMedia(o)).filter(record=>record.kind==='attachment-upload'&&
+        record.status!=='synced'&&validAttachmentNode(record.metadata?.attachment));
+      const transport=createCloudflareMediaTransport();
+      for(let offset=0;offset<records.length;offset+=20){
+        const batch=[];
+        for(const record of records.slice(offset,offset+20)){
+          if(!active(s,o)||signal.aborted)return;
+          const node=record.metadata.attachment;
+          try{
+            const {digestAlg,digest,size}=await s.store.fingerprintMedia(node.id,o);
+            batch.push({node,intent:{type:'attachment',id:node.id,filename:node.name,digestAlg,digest,size}});
+          }catch(error){retry=true;console.warn('Attachment fingerprint will retry:',error.message);}
+        }
+        if(!batch.length)continue;
         if(!active(s,o)||signal.aborted)return;
-        if(record.kind!=='attachment-upload'||record.status==='synced'||!validAttachmentNode(record.metadata?.attachment))continue;
-        const node=record.metadata.attachment;
-        try{
-          await s.trackUpload(async()=>{
-            if(!active(s,o))throw new Error('Account changed.');
-            const response=await fetch('/api/rich-text-attachments/'+encodeURIComponent(node.id),{
-              method:'PUT',credentials:'same-origin',signal,body:record.blob,
-              headers:{'Content-Type':'application/octet-stream','X-Attachment-Owner':o,
-                'X-Attachment-Name':encodeURIComponent(node.name),'X-Attachment-Size':String(node.size)}
-            });
-            if(!response.ok)throw new Error('Attachment upload failed ('+response.status+'). It remains saved locally.');
-            if(!active(s,o)||signal.aborted)return;
-            await s.store.markAttachmentSynced(node.id,o);changed();
-          },{name:node.name,type:'attachment'});
-        }catch(e){if(!signal.aborted){retry=true;console.warn('Attachment synchronization will retry:',e.message);}}
+        const result=await transport.preflightMedia({accountId:o,intents:batch.map(x=>x.intent),signal});
+        if(!Array.isArray(result?.results)||result.results.length!==batch.length)
+          throw new Error('Invalid attachment preflight response.');
+        for(let index=0;index<batch.length;index++){
+          if(!active(s,o)||signal.aborted)return;
+          const {node}=batch[index],preflight=result.results[index];
+          try{
+            await s.trackUpload(async()=>{
+              if(!active(s,o)||signal.aborted)throw new Error('Account changed.');
+              if(preflight?.status==='committed'&&preflight.id===node.id&&preflight.ready===true){
+                await s.store.markAttachmentSynced(node.id,o);changed();return;
+              }
+              if(preflight?.status!=='upload_required')
+                throw new Error(preflight?.message||'Attachment preflight failed.');
+              const blob=await s.store.readBlob(node.id,o);
+              if(!blob||!active(s,o)||signal.aborted)throw new Error('Local attachment unavailable or account changed.');
+              const response=await fetch('/api/attachments/upload/'+encodeURIComponent(node.id),{
+                method:'PUT',credentials:'same-origin',signal,body:blob,
+                headers:{'Content-Type':'application/octet-stream','X-Attachment-Owner':o,
+                  'X-Attachment-Name':encodeURIComponent(node.name),'X-Attachment-Size':String(node.size)}
+              });
+              if(!response.ok)throw new Error('Attachment upload failed ('+response.status+'). It remains saved locally.');
+              if(!active(s,o)||signal.aborted)return;
+              await s.store.markAttachmentSynced(node.id,o);changed();
+            },{name:node.name,type:'attachment'});
+          }catch(e){if(!signal.aborted){retry=true;console.warn('Attachment synchronization will retry:',e.message);}}
+        }
       }
     })();
     running=work;
