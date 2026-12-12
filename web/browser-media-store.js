@@ -2,7 +2,7 @@
 // PR4 owns wiring this module into the current page/storage facades.
 const DATABASE_VERSION = 1;
 const DB_NAME = 'clipresponse-media-content-addressed';
-const DIGEST_ALG = 'sha256-chunks-10m-v1';
+import {DIGEST_ALG, CHUNK_BYTES, hashChunk, computeContentFingerprint} from '../shared/media-fingerprint.js';
 const sameKey = (a,b) => Array.isArray(a) && Array.isArray(b) && a.length===b.length && a.every((v,i)=>v===b[i]);
 const pendingJob = job => !['synced','discarded'].includes(job.status) ||
   (job.status!=='discarded' && job.commentPublication && job.commentPublication.state!=='synced');
@@ -187,6 +187,24 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
         };
       };
     }));
+  }
+  // Standalone files (attachments and downloads) have no upload manifest.
+  // Hash only after the durable save; a retry can resume from the immutable
+  // record. Video uploads pass their already computed chunk hashes instead.
+  async function fingerprintMedia(id,owner,{partHashes,lease}={}){
+    const account=ownerOf(owner),record=await getMedia(id,account);
+    if(!record)throw new Error('Local media is missing.');
+    if(record.digest && !partHashes)return record;
+    let hashes=partHashes;
+    if(!hashes){
+      const blob=await readBlob(id,account);
+      if(!blob)throw new Error('Local media bytes are missing.');
+      hashes=[];
+      for(let offset=0;offset<blob.size;offset+=CHUNK_BYTES)
+        hashes.push(await hashChunk(await blob.slice(offset,offset+CHUNK_BYTES).arrayBuffer()));
+    }
+    const digest=await computeContentFingerprint({totalBytes:record.size,partHashes:hashes});
+    return promoteFingerprint(id,{digestAlg:DIGEST_ALG,digest,size:record.size},account,lease);
   }
   const getMedia = (id, owner) => get('media', makeKey(ownerOf(owner), id));
   const getJob = (id, owner) => get('jobs', makeKey(ownerOf(owner), id));
@@ -495,6 +513,10 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
             const media = mediaRequest.result;
             if (!media) { tx.abort(); return; }
             job.status = 'synced'; job.stage = 'media_committed'; job.outcome = outcome;
+            if(media.digest){
+              job.digestAlg=media.digestAlg;job.digest=media.digest;job.size=media.size;
+              job.manifest=null;job.acknowledgedParts=[];job.manifestFrozen=false;
+            }
             job.nextAttemptAt = null; job.updatedAt = now();
             media.status = 'synced'; media.disposable = media.kind !== 'recording'; media.updatedAt = now();
             media.pins = (media.pins || []).filter(pin => pin !== 'upload:' + key);
@@ -708,7 +730,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
   return { open, saveLocal, markAttachmentSynced, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
     requestDone, requestSubmit, requestPublish, acknowledgeAction,clearResetFinalIntent,
     stageFinalIntent, readFinalIntent, markFinalAcknowledged, pinOrdinaryPayload, markOrdinaryRejected, getAssetAlias,
-    readBlob, promoteFingerprint, getMedia, getJob, listJobs, listMedia, listAssetAliases, addPin, removePin,
+    readBlob, fingerprintMedia, promoteFingerprint, getMedia, getJob, listJobs, listMedia, listAssetAliases, addPin, removePin,
     updateJob, completeJob, acknowledgePart, discardJob, acquireQueueLease, claimQueueLease,
     renewQueueLease, releaseQueueLease,
     importLegacyPending, evictDisposableMedia, close: async () => (await open()).close() };
