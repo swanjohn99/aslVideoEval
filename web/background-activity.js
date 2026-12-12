@@ -82,10 +82,10 @@ export function mediaActivities(snapshot,offline,now=Date.now()){
     const retrying=publishing?publication.state==='retrying':job.stage==='retry_wait'||job.status==='retrying';
     const success=job.status==='synced'&&!publishing;
     if(success&&(!job.updatedAt||now-job.updatedAt>=ACTIVITY_TTL))continue;
-    const status=success?'success':failed&&!retrying?'error':offline?'waiting':retrying?'warning':'processing';
+    const status=success?'success':failed&&!retrying?'error':offline?'waiting':retrying?'warning':job.status==='queued'?'queued':'processing';
     const name=job.direction==='download'?'Video download':job.type==='attachment'?'Attachment upload':publishing?'Comment publication':'Video upload';
     const reason=publishing?publication.error:job.error;
-    const message=status==='waiting'?'Waiting for internet connection.':status==='warning'?'Will retry automatically.':status==='error'?'Could not complete.':status==='success'?'Completed.':publishing?'Saving comment to server.':'In progress.';
+    const message=status==='waiting'?'Waiting for internet connection.':status==='warning'?'Will retry automatically.':status==='error'?'Could not complete.':status==='success'?'Completed.':status==='queued'?'Waiting to start.':publishing?'Saving comment to server.':'In progress.';
     rows.push({id:'media:'+job.id,title:name+(job.direction==='download'?'':': '+(job.name||'Video')),status,message,
       details:reason||'',updatedAt:job.updatedAt||0,
       retry:status==='error'&&job.durable&&job.direction==='upload'?(publishing?'comment':'upload'):null,jobId:job.id});
@@ -94,9 +94,9 @@ export function mediaActivities(snapshot,offline,now=Date.now()){
   return rows;
 }
 export function activitySummary(rows,offline){
-  for(const [status,label,symbol] of [['error','errors','!'],['warning','warnings','⚠'],['processing','processing','↻'],['queued','queued','↻'],['waiting','waiting','↻']]){
+  for(const [status,label,symbol] of [['error','error','!'],['warning','warning','⚠'],['processing','processing','↻'],['queued','queued','↻'],['waiting','waiting','↻']]){
     const count=rows.filter(row=>row.status===status).length;
-    if(count)return {status,count,label,symbol};
+    if(count)return {status,count,label:count>1&&['error','warning'].includes(status)?label+'s':label,symbol};
   }
   return offline?{status:'waiting',count:0,label:'Offline',symbol:'○'}:{status:'success',count:0,label:'No outstanding reported work',symbol:'✓'};
 }
