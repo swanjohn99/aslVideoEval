@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS media_workflows (
   commit_token TEXT,
   lease_token TEXT,
   lease_until INTEGER,
+  released_at INTEGER,
   expires_at INTEGER NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,

@@ -122,11 +122,7 @@ installMediaFreshnessGate(video, {
 });
 const correctionVideo = $('correction-video');
 const libraryPreviewPlayer = createLibraryPreviewPlayer({video:$('clip-video'), storage,
-  onError:error => notify(error.message || 'The preview could not be loaded.', true),
-  onReady: id => {
-    if (cloudStorage) return storage.backfillLibraryThumbnails(id).catch(error =>
-      console.warn('Library thumbnails will be retried on the next Preview:', error.message));
-  }});
+  onError:error => notify(error.message || 'The preview could not be loaded.', true)});
 const feedbackHandoff = createFeedbackHandoff({main: video, feedback: $('feedback-clip-video'),
   resolveSource: id => cloudStorage && !String(id).startsWith('local:') ? storage.cachedPlaybackUrl(id) : storage.mediaUrl(id),
   onReady: () => renderEditor(),
@@ -3928,11 +3924,11 @@ function renderLibrary() {
     const card = element('article', 'library-card');
     if (libraryView !== 'list') {
       const image = element('img'); image.alt = ''; image.loading = 'lazy';
-      // A thumbnail already in this browser is immediately usable even
-      // while its copy in R2 is absent or still uploading.
-      image.src = storage.thumbnailUrl(entry.asset_id) ||
-        (cloudStorage && !String(entry.asset_id).startsWith('local:')
-          ? storage.thumbnailRemoteUrl(entry.asset_id, 'small') : '');
+      const thumbnail = storage.thumbnailUrl(entry.asset_id);
+      if (thumbnail) image.src = thumbnail;
+      else void storage.ensureThumbnail(entry.asset_id).then(url => {
+        if (url && image.isConnected) image.src = url;
+      }).catch(() => {});
       image.onerror = () => {
         const local = storage.thumbnailUrl(entry.asset_id);
         if (cloudStorage && local && image.src !== local) {image.src = local; return;}

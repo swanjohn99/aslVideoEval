@@ -14,8 +14,9 @@ export function createClassSettingsSection(item,options={}){
   const textComments=el('input');textComments.type='checkbox';textComments.checked=item.allow_text_comments!==false;
   const commentOption=(input,title)=>{const label=el('label','class-settings-comment-option');label.style.cssText='display:flex;align-items:center;gap:8px';input.style.width='auto';label.append(input,el('span','',title));return label;};
   root.append(el('h3','','Student comments'),commentOption(videoComments,'Allow video comments'),commentOption(textComments,'Allow text comments'),el('p','form-note','Applies to discussion comments, not assignment submissions or teacher feedback.'));
-  const retention=el('select');retention.disabled=true;
-  const unavailable=el('option','','Not connected in Classes');retention.append(unavailable);
+  const retention=el('select');
+  for(const days of [60,90,180,365,730]){const option=el('option','',`${days} days`);option.value=String(days);retention.append(option);}
+  retention.value=String(item.video_retention_days??60);
   const rosterHeading=el('h3','','Student access');rosterHeading.tabIndex=-1;
   const rosterNote=el('p','form-note','Students join using the invitation link in the class menu. Removing a student blocks rejoining with that link and preserves past submissions.');
   const rosterHead=el('div','class-settings-roster-head');
@@ -78,6 +79,7 @@ export function createClassSettingsSection(item,options={}){
       if(deadline.value!==item.deadline_time)patch.deadline_time=deadline.value;
       if(videoComments.checked!==(item.allow_video_comments!==false))patch.allow_video_comments=videoComments.checked;
       if(textComments.checked!==(item.allow_text_comments!==false))patch.allow_text_comments=textComments.checked;
+      if(Number(retention.value)!==(item.video_retention_days??60))patch.video_retention_days=Number(retention.value);
       return patch;
     }
   };

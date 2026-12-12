@@ -75,6 +75,10 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
         // scoped media by string key. Adapt their stores without importing
         // either unfinished implementation on PR4's base branch.
         const versionedId = (assetId, version) => 'playback:' + assetId + ':' + version;
+        const localPreview=(id,blob)=>{
+          if(blob && accountId===String(storage?.user?.id||''))storage?.queueThumbnailsForAsset?.(id,blob);
+          return blob;
+        };
         const playbackStore = {
           async readBlob({assetId, version, accountId: owner}) {
             // Playback authorization runs BEFORE this lookup. A canonical
@@ -82,14 +86,14 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
             const alias = await localStore.getAssetAlias?.(assetId, owner);
             if (alias?.mediaId) {
               const retained = await localStore.readBlob(alias.mediaId, owner);
-              if (retained?.size) return retained;
+              if (retained?.size) return localPreview(assetId,retained);
             }
             const versioned = await localStore.readBlob(versionedId(assetId, version), owner);
-            if (versioned) return versioned;
+            if (versioned) return localPreview(assetId,versioned);
             // Never reuse an older unversioned file if the immutable source
             // changed. Only a matching, explicitly stamped upload is eligible.
             const legacy = await localStore.getMedia?.(assetId, owner);
-            if (legacy?.metadata?.sourceKey === version) return localStore.readBlob(assetId, owner);
+            if (legacy?.metadata?.sourceKey === version) return localPreview(assetId,await localStore.readBlob(assetId, owner));
             // An expired R2 asset may be absent from today's D1 asset list,
             // so its source key is no longer available. Asset IDs are immutable:
             // after server permission succeeds, an older locally retained
@@ -97,13 +101,13 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
             const historical=(await localStore.listMedia?.(owner) || []).find(item =>
               item.id.startsWith('playback:'+assetId+':') && item.kind==='download' &&
               item.size);
-            return historical ? localStore.readBlob(historical.id, owner) : null;
+            return historical ? localPreview(assetId,await localStore.readBlob(historical.id, owner)) : null;
           },
           async attachCachedFingerprint({assetId,version,accountId:owner,digestAlg,digest,size,mime}){
             const id=versionedId(assetId,version),source=storage?.records?.get(assetId);
             const row=await localStore.attachCachedFingerprint({id,owner,digestAlg,digest,size,mime,
               metadata:{assetId,sourceKey:version,availableAt:source?.created_at??null}});
-            return row?localStore.readBlob(id,owner):null;
+            return row?localPreview(assetId,await localStore.readBlob(id,owner)):null;
           },
           async saveLocal({assetId, version, accountId: owner, blob, fingerprint}) {
             const source=storage?.records?.get(assetId);
@@ -116,6 +120,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
               await localStore.evictDisposableMedia({owner,ids:[id]});
               throw new Error('Downloaded media fingerprint does not match the authorized source.');
             }
+            localPreview(assetId,blob);
             return saved;
           }
         };

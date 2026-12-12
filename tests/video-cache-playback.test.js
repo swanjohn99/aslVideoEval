@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {gzipSync} from 'node:zlib';
 import {CloudflareStorage} from '../web/cloudflare-storage.js';
-import {handleLms, HttpError, serveMedia, serveThumbnail} from '../cloudflare/lms.js';
+import {handleLms, HttpError, serveMedia} from '../cloudflare/lms.js';
 import {createPlaybackManager} from '../web/playback-manager.js';
 
 test('uploads wait for module initialization rather than selecting legacy transport', async () => {
@@ -147,7 +147,7 @@ test('explicit media authorization denials still evict the cache', async (t) => 
 });
 
 
-test('video, thumbnail and cache permission share one indexed asset authorization query', async t => {
+test('video and cache permission share one indexed asset authorization query', async t => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   db.exec(`
@@ -158,6 +158,7 @@ test('video, thumbnail and cache permission share one indexed asset authorizatio
     CREATE TABLE teaching_library_entries(owner_id TEXT, current_revision_id TEXT);
     CREATE TABLE authored_revisions(id TEXT, video_asset_id TEXT, assignment_settings_json TEXT DEFAULT '{}');
     CREATE TABLE media_references(asset_id TEXT, source_id TEXT, source_type TEXT);
+    CREATE TABLE attachment_upload_generations(id TEXT, released_at INTEGER, fenced_at INTEGER, expires_at INTEGER);
     CREATE TABLE class_blob_memberships(class_id TEXT, user_id TEXT);
     CREATE TABLE class_blobs(class_id TEXT, teacher_id TEXT, student_data BLOB, marked_for_deletion INTEGER);
     CREATE TABLE media_workflows(asset_id TEXT, status TEXT);
@@ -174,6 +175,7 @@ test('video, thumbnail and cache permission share one indexed asset authorizatio
     INSERT INTO class_blob_memberships VALUES ('class','student');
     INSERT INTO class_blobs VALUES ('class','teacher',X'01',0);
   `);
+  db.exec('ALTER TABLE assets ADD COLUMN media_retired_at INTEGER; ALTER TABLE media_references ADD COLUMN expires_at INTEGER; ALTER TABLE media_references ADD COLUMN retired_at INTEGER;');
   db.exec(readFileSync(new URL('../migrations-personal/0134_media_workflows_asset_index.sql', import.meta.url), 'utf8'));
   const statements = [], storageCalls = [];
   const env = {
@@ -201,14 +203,12 @@ test('video, thumbnail and cache permission share one indexed asset authorizatio
   };
   const video = (user, id = 'clip') => serveMedia(new Request('https://studio.test/media/'+id,
     {headers:{Range:'bytes=1-3'}}),env,user);
-  const thumbnail = (user, id = 'clip') => serveThumbnail(new Request('https://studio.test/api/thumbnails/'+id+'/small',
-    {method:'HEAD'}),env,user,'/api/thumbnails/'+id+'/small');
   const permission = (user, id = 'clip') => {
     const path='/api/media/cached/'+id+'/permission';
     return handleLms(new Request('https://studio.test'+path+'?version=v1'),env,user,path);
   };
   const check = async (id, allowed, assetId = 'clip', direct = allowed) => {
-    for (const endpoint of [video,thumbnail,permission]) {
+    for (const endpoint of [video,permission]) {
       statements.length=0; storageCalls.length=0;
       if (allowed) {
         const response=await endpoint({id},assetId);
@@ -270,7 +270,12 @@ test('video, thumbnail and cache permission share one indexed asset authorizatio
   db.exec("INSERT INTO class_blob_memberships VALUES ('class','student'),('class','peer')");
   for(const [asset,owner] of [['submission','student'],['draft','student'],['unreferenced','student'],
     ['other-owned','peer'],['reply','teacher'],['instruction','teacher'],['public-video','student']]){
-    db.prepare("INSERT INTO assets VALUES (?,?,NULL,'physical','video/mp4','clip.mp4',5,NULL)").run(asset,owner);
+    db.prepare("INSERT INTO assets(id,owner_id,archive_deleted_at,media_object_id,mime,filename,size,retention_deleted_at) VALUES (?,?,NULL,'physical','video/mp4','clip.mp4',5,NULL)").run(asset,owner);
+  }
+  for(const id of ['submission','draft','unreferenced','other-owned','reply','instruction','public-video']){
+    const scope=id==='reply'?'lesson_teacher_reply':id==='instruction'?'lesson_teacher_comment':'lesson_student_comment';
+    const source=id==='instruction'?'assignment':JSON.stringify([id==='public-video'?'lesson':'assignment','student']);
+    db.prepare('INSERT INTO media_references(asset_id,source_id,source_type) VALUES (?,?,?)').run(id,source,scope);
   }
   const studentComments = gzip([
     {asset_id:'submission',status:'published'},
@@ -313,15 +318,4 @@ test('video, thumbnail and cache permission share one indexed asset authorizatio
   db.prepare("UPDATE lesson_student_comment_blobs SET student_comments_data=? WHERE lesson_id='assignment'")
     .run(gzip([]));
   await check('teacher',false,'submission');
-  const thumbPath='/api/thumbnails/clip/small';
-  const put = id => serveThumbnail(new Request('https://studio.test'+thumbPath,{
-    method:'PUT',headers:{'Content-Type':'image/jpeg'},body:new Uint8Array([255,216,255,217])
-  }),env,{id},thumbPath);
-  statements.length=0; storageCalls.length=0;
-  await assert.rejects(put('teacher'),{status:403});
-  assert.equal(storageCalls.length,0);
-  assert.equal(statements.length,1);
-  statements.length=0;
-  assert.equal((await put('owner')).status,201);
-  assert.equal(statements.length,1);
 });

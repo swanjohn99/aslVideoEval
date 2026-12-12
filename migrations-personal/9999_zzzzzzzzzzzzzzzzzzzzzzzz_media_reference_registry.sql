@@ -29,22 +29,22 @@ BEGIN
 END;
 
 CREATE TRIGGER media_ref_workflow_insert AFTER INSERT ON media_workflows
-WHEN NEW.status IN ('reserved','uploading','ready') BEGIN
+WHEN NEW.released_at IS NULL AND NEW.status IN ('reserved','uploading','ready','committed') BEGIN
   DELETE FROM media_references WHERE source_type='media_workflow' AND source_id=NEW.id
-    AND (NEW.status NOT IN ('reserved','uploading','ready') OR (asset_id IS NOT NEW.asset_id AND asset_id IS NOT NEW.expected_asset_id));
+    AND (NEW.released_at IS NOT NULL OR NEW.status NOT IN ('reserved','uploading','ready','committed') OR (asset_id IS NOT NEW.asset_id AND asset_id IS NOT NEW.expected_asset_id));
   INSERT INTO media_references(source_type,source_id,asset_id)
     SELECT 'media_workflow',NEW.id,a.id FROM assets a
-    WHERE NEW.status IN ('reserved','uploading','ready') AND a.owner_id=NEW.owner_id
+    WHERE NEW.released_at IS NULL AND NEW.status IN ('reserved','uploading','ready','committed') AND a.owner_id=NEW.owner_id
       AND (a.id=NEW.asset_id OR a.id=NEW.expected_asset_id)
       AND NOT EXISTS(SELECT 1 FROM media_references WHERE source_type='media_workflow' AND source_id=NEW.id AND asset_id=a.id);
 END;
-CREATE TRIGGER media_ref_workflow_update AFTER UPDATE OF status,asset_id,expected_asset_id ON media_workflows
-WHEN OLD.status IS NOT NEW.status OR OLD.asset_id IS NOT NEW.asset_id OR OLD.expected_asset_id IS NOT NEW.expected_asset_id BEGIN
+CREATE TRIGGER media_ref_workflow_update AFTER UPDATE OF status,asset_id,expected_asset_id,released_at ON media_workflows
+WHEN OLD.released_at IS NOT NEW.released_at OR OLD.status IS NOT NEW.status OR OLD.asset_id IS NOT NEW.asset_id OR OLD.expected_asset_id IS NOT NEW.expected_asset_id BEGIN
   DELETE FROM media_references WHERE source_type='media_workflow' AND source_id=NEW.id
-    AND (NEW.status NOT IN ('reserved','uploading','ready') OR (asset_id IS NOT NEW.asset_id AND asset_id IS NOT NEW.expected_asset_id));
+    AND (NEW.released_at IS NOT NULL OR NEW.status NOT IN ('reserved','uploading','ready','committed') OR (asset_id IS NOT NEW.asset_id AND asset_id IS NOT NEW.expected_asset_id));
   INSERT INTO media_references(source_type,source_id,asset_id)
     SELECT 'media_workflow',NEW.id,a.id FROM assets a
-    WHERE NEW.status IN ('reserved','uploading','ready') AND a.owner_id=NEW.owner_id
+    WHERE NEW.released_at IS NULL AND NEW.status IN ('reserved','uploading','ready','committed') AND a.owner_id=NEW.owner_id
       AND (a.id=NEW.asset_id OR a.id=NEW.expected_asset_id)
       AND NOT EXISTS(SELECT 1 FROM media_references WHERE source_type='media_workflow' AND source_id=NEW.id AND asset_id=a.id);
 END;

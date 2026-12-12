@@ -143,7 +143,7 @@ export function createLifecycleClient(storage) {
     // Library cards can show a thumbnail of this same local Blob before R2
     // finishes. Only a small thumbnail is cached; the video is not copied.
     if (typeof document !== 'undefined') {
-      void localThumbnailUrl(asset.id,file).then(() => {
+      void localThumbnailUrl(storage.thumbnailKey(asset.id),file).then(() => {
         if (!disposed && storage.user?.id === accountId)
           window.dispatchEvent(new CustomEvent('still-library-thumbnail-ready',
             {detail:{assetId:asset.id}}));

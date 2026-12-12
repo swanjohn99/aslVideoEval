@@ -2,7 +2,7 @@ import {clearMediaPlayer} from './media-session.js';
 
 // Fetch only on an explicit Preview action. The same Cloudflare bindPlayer()
 // path is used by the feedback panel, so downloads and local media are shared.
-export function createLibraryPreviewPlayer({video, storage, onError = () => {}, onReady = () => {}}) {
+export function createLibraryPreviewPlayer({video, storage, onError = () => {}}) {
   if (!video || !storage) throw new TypeError('A video and storage are required.');
   let generation = 0;
 
@@ -21,10 +21,6 @@ export function createLibraryPreviewPlayer({video, storage, onError = () => {}, 
     // Browsers may block autoplay after an asynchronous download. In that
     // case keep the cached source and controls available for manual Play.
     try {void Promise.resolve(video.play()).catch(() => {});} catch {}
-    // Backfill existing Library thumbnails only after the requested video
-    // has finished binding to its persistent local cache. Never during
-    // browsing, initial list rendering, or a cancelled Preview.
-    try {void Promise.resolve(onReady(id)).catch(onError);} catch (error) {onError(error);}
   }
 
   function preview(assetId) {
@@ -32,8 +28,8 @@ export function createLibraryPreviewPlayer({video, storage, onError = () => {}, 
     if (!assetId) return;
     const id = String(assetId), request = generation;
     video.dataset.asset = id;
-    if (storage.mode === 'cloudflare' && storage.thumbnailRemoteUrl && !id.startsWith('local:'))
-      video.poster = storage.thumbnailRemoteUrl(id, 'large');
+    const poster = storage.thumbnailUrl?.(id);
+    if (poster) video.poster = poster;
     const local = storage.mediaUrl(id);
     if (local) {
       video.src = local;

@@ -29,7 +29,7 @@ test('reference signature, revision, authorization, rollback and deletion share 
   db.exec("DELETE FROM assignment_response_blobs WHERE assignment_id='x'");
   assert.deepEqual(rows(),[]);
 });
-test('ready generations are unique, tombstones do not block replacement',t=>{
+test('ready generations are unique, deleting generations do not block replacement',t=>{
   const db=new DatabaseSync(':memory:');t.after(()=>db.close());
   db.exec(readFileSync(new URL('../../../migrations-personal/0127_class_blobs.sql',import.meta.url),'utf8'));
   db.exec(readFileSync(new URL('../../../migrations-personal/0129_class_blob_assets.sql',import.meta.url),'utf8'));
@@ -37,7 +37,7 @@ test('ready generations are unique, tombstones do not block replacement',t=>{
   const digest='a'.repeat(64);
   insert.run('a',digest,'objects/a','ready');
   assert.throws(()=>insert.run('b',digest,'objects/b','ready'));
-  db.exec("UPDATE media_objects SET state='tombstoned' WHERE id='a'");
+  db.exec("UPDATE media_objects SET state='deleting' WHERE id='a'");
   insert.run('b',digest,'objects/b','ready');
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM media_objects WHERE state='ready'").get().n,1);
 });

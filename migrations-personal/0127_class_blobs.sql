@@ -4,6 +4,7 @@
 CREATE TABLE class_blobs (
     class_id TEXT PRIMARY KEY,
     teacher_id TEXT NOT NULL,
+    video_retention_days INTEGER NOT NULL DEFAULT 60 CHECK(video_retention_days IN (60,90,180,365,730)),
     active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
     teacher_revision INTEGER NOT NULL,
     student_revision INTEGER NOT NULL DEFAULT 0,

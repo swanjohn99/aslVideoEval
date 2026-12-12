@@ -1,3 +1,4 @@
+import {liveMediaUsageSql} from './media-access.js';
 import {ATTACHMENT_MAX_BYTES,isAttachmentId} from '../web/rich-text-attachment.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 import {authorizeLessonReader} from './response-comment-blobs.js';
@@ -12,16 +13,16 @@ const run=(env,sql,...values)=>env.DB.prepare(sql).bind(...values).run();
 // The author can access their own drafts. A learner can only download an
 // attachment referenced by published class_blobs content owned by its uploader.
 // A copied/guessed ID from a different account grants no access.
-export async function authorizedAttachment(env,user,id){
+export async function authorizedAttachment(env,user,id,{allowExpired=false}={}){
   if(!isAttachmentId(id))return null;
-  const existing=await first(env,`SELECT f.*,o.object_key,o.digest_alg AS digestAlg,o.digest FROM rich_text_attachments f
-    JOIN media_objects o ON o.id=f.media_object_id AND o.state='ready'
-    WHERE f.id=? AND f.ready=1 AND (
+  const existing=await first(env,`SELECT f.*,o.object_key,o.digest_alg AS digestAlg,o.digest,${liveMediaUsageSql('f.id')} AS usage_live FROM rich_text_attachments f
+    ${allowExpired?'LEFT JOIN':'JOIN'} media_objects o ON o.id=f.media_object_id AND o.state='ready'
+    WHERE f.id=? AND ${allowExpired?'':"f.media_retired_at IS NULL AND "+liveMediaUsageSql('f.id')+' AND '}f.ready=1 AND (
       f.owner_id=? OR EXISTS(
         SELECT 1 FROM media_references ba
         JOIN class_blob_memberships m ON m.class_id=ba.source_id
         JOIN class_blobs b ON b.class_id=ba.source_id
-        WHERE ba.source_type='class' AND ba.asset_id=f.id AND m.user_id=? AND b.teacher_id=f.owner_id
+        WHERE ${allowExpired?'':"ba.retired_at IS NULL AND (ba.expires_at IS NULL OR ba.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER)) AND "}ba.source_type='class' AND ba.asset_id=f.id AND m.user_id=? AND b.teacher_id=f.owner_id
           AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
       )
     )`,id,user.id,user.id);
@@ -30,18 +31,18 @@ export async function authorizedAttachment(env,user,id){
   // Recheck actual class membership, ownership, publication and privacy at read time.
   const db=env.DB.withSession?.('first-primary')??env.DB;
   const candidates=(await db.prepare(`
-    SELECT f.*,o.object_key,o.digest_alg AS digestAlg,o.digest,r.class_id,r.lesson_id,r.scope,r.student_id,b.teacher_id,
+    SELECT f.*,o.object_key,o.digest_alg AS digestAlg,o.digest,${liveMediaUsageSql('f.id')} AS usage_live,r.class_id,r.lesson_id,r.scope,r.student_id,b.teacher_id,
            COALESCE(t.comments_private,0) AS comments_private
     FROM lesson_comment_attachment_refs r
     JOIN rich_text_attachments f ON f.id=r.asset_id AND f.ready=1
-    JOIN media_objects o ON o.id=f.media_object_id AND o.state='ready'
+    ${allowExpired?'LEFT JOIN':'JOIN'} media_objects o ON o.id=f.media_object_id AND o.state='ready'
     JOIN class_blobs b ON b.class_id=r.class_id AND b.marked_for_deletion=0
     LEFT JOIN class_blob_memberships m ON m.class_id=r.class_id AND m.user_id=?
     LEFT JOIN lesson_teacher_comment_blobs t ON t.class_id=r.class_id AND t.lesson_id=r.lesson_id
-    WHERE r.asset_id=? AND (b.teacher_id=? OR (m.user_id IS NOT NULL AND b.student_data IS NOT NULL))
+    WHERE (? OR EXISTS(SELECT 1 FROM media_references live WHERE live.asset_id=r.asset_id AND live.source_type=CASE r.scope WHEN 'teacher' THEN 'lesson_teacher_comment' WHEN 'reply' THEN 'lesson_teacher_reply' ELSE 'lesson_student_comment' END AND live.source_id=CASE r.scope WHEN 'teacher' THEN r.lesson_id ELSE json_array(r.lesson_id,r.student_id) END AND live.retired_at IS NULL AND (live.expires_at IS NULL OR live.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER)))) AND r.asset_id=? AND ${allowExpired?'':"f.media_retired_at IS NULL AND "+liveMediaUsageSql('f.id')+' AND '}(b.teacher_id=? OR (m.user_id IS NOT NULL AND b.student_data IS NOT NULL))
       AND ((r.scope='student' AND f.owner_id=r.student_id)
         OR (r.scope IN ('teacher','reply') AND f.owner_id=b.teacher_id))
-  `).bind(user.id,id,user.id).all()).results||[];
+  `).bind(user.id,allowExpired?1:0,id,user.id).all()).results||[];
   for(const row of candidates){
     if(row.teacher_id===user.id)return row;
     try{
@@ -78,6 +79,7 @@ export async function uploadRichTextAttachment(req,env,user,id){
   if(!reserved||reserved.filename!==name||reserved.size!==size||reserved.digest!==digest)
     return error('Attachment identity is already reserved.',409);
   const completed=()=>first(env,"SELECT f.id FROM rich_text_attachments f JOIN media_objects o ON o.id=f.media_object_id AND o.state='ready' WHERE f.id=? AND f.owner_id=? AND f.ready=1 AND o.digest_alg=? AND o.digest=? AND o.size=?",id,user.id,digestAlg,digest,size);
+  if(reserved.fenced_at!==null || (reserved.released_at===null && reserved.expires_at<=Date.now()))return error('Attachment upload expired. Save a new copy from your local source.',409);
   if(reserved.completed_at!==null)
     return await completed()?json({id,ready:true}):error('Attachment no longer available.',404);
   const key=reserved.object_key;
@@ -91,7 +93,7 @@ export async function uploadRichTextAttachment(req,env,user,id){
     object.customMetadata?.attachmentId!==id||object.customMetadata?.digest!==digest)
     return error('Attachment could not be verified.',503);
   const authority={
-    sql:"EXISTS(SELECT 1 FROM attachment_upload_generations WHERE id=? AND owner_id=? AND object_key=? AND digest=? AND size=? AND completed_at IS NULL)",
+    sql:"EXISTS(SELECT 1 FROM attachment_upload_generations WHERE id=? AND owner_id=? AND object_key=? AND digest=? AND size=? AND completed_at IS NULL AND fenced_at IS NULL AND expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER))",
     args:[id,user.id,key,digest,size]
   };
   const generation={id:key.slice('objects/'.length),key,digestAlg,digest,size,now:Date.now()};
@@ -113,13 +115,13 @@ async function unavailable(env,id){
 export async function attachmentPermission(req,env,user,id){
   if(req.method!=='GET')return error('Unsupported attachment action.',405);
   if(!isAttachmentId(id))return error('Invalid attachment ID.',400);
-  const row=await authorizedAttachment(env,user,id);
+  const row=await authorizedAttachment(env,user,id,{allowExpired:true});
   if(!row)return unavailable(env,id);
   const version=new URL(req.url).searchParams.get('version');
   let grant=null;
   if(version===id)try{grant=await issueOfflineMediaGrant(env.DB,{accountId:String(user.id),assetId:id,version:id});}
   catch(e){console.error('Attachment offline grant unavailable:',e);}
-  return json({allowed:true,asset_id:id,download_available:!!await env.VIDEOS?.head(row.object_key),digestAlg:row.digestAlg,digest:row.digest,size:row.size,mime:'application/octet-stream',...(grant?{grant}:{})});
+  return json({allowed:true,asset_id:id,download_available:!!(row.usage_live && row.object_key && await env.VIDEOS?.head(row.object_key)),digestAlg:row.digestAlg,digest:row.digest,size:row.size,mime:'application/octet-stream',...(grant?{grant}:{})});
 }
 export async function serveRichTextAttachment(req,env,user,id){
   if(!['GET','HEAD'].includes(req.method))return error('Unsupported attachment action.',405);
