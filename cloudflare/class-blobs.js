@@ -557,7 +557,7 @@ export async function loadEnrolledStudentAssets(database,userId,{includeAssetRev
       SELECT ba.asset_id AS id
       FROM class_blob_memberships m
       JOIN class_blobs b ON b.class_id=m.class_id
-      JOIN class_blob_assets ba ON ba.class_id=b.class_id
+      JOIN media_references ba ON ba.source_type='class' AND ba.source_id=b.class_id
       WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
     ) ids
     JOIN assets v ON v.id=ids.id
@@ -600,7 +600,7 @@ export async function loadTeacherPublishedAssets(database,teacherId){
       UNION
       SELECT ba.asset_id AS id
       FROM class_blobs b
-      JOIN class_blob_assets ba ON ba.class_id=b.class_id
+      JOIN media_references ba ON ba.source_type='class' AND ba.source_id=b.class_id
       WHERE b.teacher_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
     ) ids
     JOIN assets v ON v.id=ids.id

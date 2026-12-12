@@ -93,7 +93,7 @@ One row per `class_id`:
     `teacher_revision` or `active` changes, preserving quiz answer keys
     (`correct_choice`) for automatic evaluation of student quiz answers.
   - Refreshes indexed published asset metadata via
-    `GET /api/classes-data/teacher/assets` (`class_blobs JOIN class_blob_assets
+    `GET /api/classes-data/teacher/assets` (`class_blobs JOIN media_references (source_type = 'class')
     JOIN assets`) and merges with operational review/submission state from
     `/api/state?view=teaching`.
   - Browser-side projection (`projectTeacherStudioData` in

@@ -11,7 +11,7 @@ BEGIN
   SELECT NEW.owner_id, 1, 1 WHERE 1
   ON CONFLICT(teacher_id) DO UPDATE SET assets_revision=assets_revision+1,own_assets_revision=own_assets_revision+1;
   UPDATE class_blobs SET assets_revision=assets_revision+1
-  WHERE class_id IN (SELECT class_id FROM class_blob_assets WHERE asset_id=NEW.id);
+  WHERE class_id IN (SELECT source_id FROM media_references WHERE source_type='class' AND (asset_id=NEW.id));
 END;
 
 DROP TRIGGER IF EXISTS teacher_sync_assets_after_delete;
@@ -23,7 +23,7 @@ BEGIN
   SELECT OLD.owner_id, 1, 1 WHERE 1
   ON CONFLICT(teacher_id) DO UPDATE SET assets_revision=assets_revision+1,own_assets_revision=own_assets_revision+1;
   UPDATE class_blobs SET assets_revision=assets_revision+1
-  WHERE class_id IN (SELECT class_id FROM class_blob_assets WHERE asset_id=OLD.id);
+  WHERE class_id IN (SELECT source_id FROM media_references WHERE source_type='class' AND (asset_id=OLD.id));
 END;
 
 DROP TRIGGER IF EXISTS teacher_sync_assets_after_update;
@@ -50,7 +50,7 @@ BEGIN
   SELECT OLD.owner_id, 1, 1 WHERE OLD.owner_id IS NOT NEW.owner_id
   ON CONFLICT(teacher_id) DO UPDATE SET assets_revision=assets_revision+1,own_assets_revision=own_assets_revision+1;
   UPDATE class_blobs SET assets_revision=assets_revision+1
-  WHERE class_id IN (SELECT class_id FROM class_blob_assets WHERE asset_id=OLD.id OR asset_id=NEW.id);
+  WHERE class_id IN (SELECT source_id FROM media_references WHERE source_type='class' AND (asset_id=OLD.id OR asset_id=NEW.id));
 END;
 
 DROP TRIGGER IF EXISTS teacher_sync_workflows_after_insert;
@@ -64,7 +64,7 @@ BEGIN
   SELECT owner_id, 1, 1 FROM assets WHERE id=NEW.asset_id AND archive_deleted_at IS NULL
   ON CONFLICT(teacher_id) DO UPDATE SET assets_revision=assets_revision+1,own_assets_revision=own_assets_revision+1;
   UPDATE class_blobs SET assets_revision=assets_revision+1
-  WHERE class_id IN (SELECT class_id FROM class_blob_assets WHERE asset_id=NEW.asset_id);
+  WHERE class_id IN (SELECT source_id FROM media_references WHERE source_type='class' AND (asset_id=NEW.asset_id));
 END;
 
 DROP TRIGGER IF EXISTS teacher_sync_workflows_after_delete;
@@ -78,7 +78,7 @@ BEGIN
   SELECT owner_id, 1, 1 FROM assets WHERE id=OLD.asset_id AND archive_deleted_at IS NULL
   ON CONFLICT(teacher_id) DO UPDATE SET assets_revision=assets_revision+1,own_assets_revision=own_assets_revision+1;
   UPDATE class_blobs SET assets_revision=assets_revision+1
-  WHERE class_id IN (SELECT class_id FROM class_blob_assets WHERE asset_id=OLD.asset_id);
+  WHERE class_id IN (SELECT source_id FROM media_references WHERE source_type='class' AND (asset_id=OLD.asset_id));
 END;
 
 DROP TRIGGER IF EXISTS student_asset_workflow_update_old;
@@ -92,7 +92,7 @@ BEGIN
   SELECT owner_id, 1, 1 FROM assets WHERE id=OLD.asset_id AND archive_deleted_at IS NULL
   ON CONFLICT(teacher_id) DO UPDATE SET assets_revision=assets_revision+1,own_assets_revision=own_assets_revision+1;
   UPDATE class_blobs SET assets_revision=assets_revision+1
-  WHERE class_id IN (SELECT class_id FROM class_blob_assets WHERE asset_id=OLD.asset_id);
+  WHERE class_id IN (SELECT source_id FROM media_references WHERE source_type='class' AND (asset_id=OLD.asset_id));
 END;
 
 DROP TRIGGER IF EXISTS student_asset_workflow_update_new;
@@ -106,5 +106,5 @@ BEGIN
   SELECT owner_id, 1, 1 FROM assets WHERE id=NEW.asset_id AND archive_deleted_at IS NULL
   ON CONFLICT(teacher_id) DO UPDATE SET assets_revision=assets_revision+1,own_assets_revision=own_assets_revision+1;
   UPDATE class_blobs SET assets_revision=assets_revision+1
-  WHERE class_id IN (SELECT class_id FROM class_blob_assets WHERE asset_id=NEW.asset_id);
+  WHERE class_id IN (SELECT source_id FROM media_references WHERE source_type='class' AND (asset_id=NEW.asset_id));
 END;

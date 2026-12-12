@@ -15,30 +15,30 @@ WHEN NEW.asset_set_pending_ids IS NOT NULL
 BEGIN
 
     -- Remove only obsolete or no-longer-owned associations.
-    DELETE FROM class_blob_assets
-    WHERE class_id=NEW.class_id AND (
+    DELETE FROM media_references
+    WHERE source_type='class' AND source_id=NEW.class_id AND (
       asset_id NOT IN (SELECT value FROM json_each(NEW.asset_set_pending_ids))
       OR NOT (CASE WHEN substr(asset_id,1,11)='attachment:'
-        THEN EXISTS(SELECT 1 FROM rich_text_attachments a WHERE a.id=class_blob_assets.asset_id AND a.owner_id=NEW.teacher_id)
-        ELSE EXISTS(SELECT 1 FROM assets a WHERE a.id=class_blob_assets.asset_id AND a.owner_id=NEW.teacher_id)
+        THEN EXISTS(SELECT 1 FROM rich_text_attachments a WHERE a.id=media_references.asset_id AND a.owner_id=NEW.teacher_id)
+        ELSE EXISTS(SELECT 1 FROM assets a WHERE a.id=media_references.asset_id AND a.owner_id=NEW.teacher_id)
       END)
     );
 
     -- Insert only genuinely missing, teacher-owned references.
-    INSERT INTO class_blob_assets(class_id,asset_id)
-    SELECT NEW.class_id,j.value
+    INSERT INTO media_references(source_type,source_id,asset_id)
+    SELECT 'class',NEW.class_id,j.value
     FROM json_each(NEW.asset_set_pending_ids) j
     WHERE (CASE WHEN substr(j.value,1,11)='attachment:'
       THEN EXISTS(SELECT 1 FROM rich_text_attachments a WHERE a.id=j.value AND a.owner_id=NEW.teacher_id)
       ELSE EXISTS(SELECT 1 FROM assets a WHERE a.id=j.value AND a.owner_id=NEW.teacher_id)
     END)
-    AND NOT EXISTS(SELECT 1 FROM class_blob_assets ba WHERE ba.class_id=NEW.class_id AND ba.asset_id=j.value);
+    AND NOT EXISTS(SELECT 1 FROM media_references ba WHERE ba.source_type='class' AND ba.source_id=NEW.class_id AND ba.asset_id=j.value);
 
     -- Unknown or foreign IDs are still silently excluded, as before. Do not
     -- cache an incomplete verification: a later upload might make them valid.
     UPDATE class_blobs
     SET asset_set_signature=CASE
-          WHEN (SELECT COUNT(*) FROM class_blob_assets WHERE class_id=NEW.class_id)
+          WHEN (SELECT COUNT(*) FROM media_references WHERE source_type='class' AND source_id=NEW.class_id)
                = json_array_length(NEW.asset_set_pending_ids)
           THEN NEW.asset_set_signature ELSE NULL END,
         asset_set_pending_ids=NULL
@@ -52,30 +52,30 @@ WHEN NEW.asset_set_pending_ids IS NOT NULL
 BEGIN
 
     -- Remove only obsolete or no-longer-owned associations.
-    DELETE FROM class_blob_assets
-    WHERE class_id=NEW.class_id AND (
+    DELETE FROM media_references
+    WHERE source_type='class' AND source_id=NEW.class_id AND (
       asset_id NOT IN (SELECT value FROM json_each(NEW.asset_set_pending_ids))
       OR NOT (CASE WHEN substr(asset_id,1,11)='attachment:'
-        THEN EXISTS(SELECT 1 FROM rich_text_attachments a WHERE a.id=class_blob_assets.asset_id AND a.owner_id=NEW.teacher_id)
-        ELSE EXISTS(SELECT 1 FROM assets a WHERE a.id=class_blob_assets.asset_id AND a.owner_id=NEW.teacher_id)
+        THEN EXISTS(SELECT 1 FROM rich_text_attachments a WHERE a.id=media_references.asset_id AND a.owner_id=NEW.teacher_id)
+        ELSE EXISTS(SELECT 1 FROM assets a WHERE a.id=media_references.asset_id AND a.owner_id=NEW.teacher_id)
       END)
     );
 
     -- Insert only genuinely missing, teacher-owned references.
-    INSERT INTO class_blob_assets(class_id,asset_id)
-    SELECT NEW.class_id,j.value
+    INSERT INTO media_references(source_type,source_id,asset_id)
+    SELECT 'class',NEW.class_id,j.value
     FROM json_each(NEW.asset_set_pending_ids) j
     WHERE (CASE WHEN substr(j.value,1,11)='attachment:'
       THEN EXISTS(SELECT 1 FROM rich_text_attachments a WHERE a.id=j.value AND a.owner_id=NEW.teacher_id)
       ELSE EXISTS(SELECT 1 FROM assets a WHERE a.id=j.value AND a.owner_id=NEW.teacher_id)
     END)
-    AND NOT EXISTS(SELECT 1 FROM class_blob_assets ba WHERE ba.class_id=NEW.class_id AND ba.asset_id=j.value);
+    AND NOT EXISTS(SELECT 1 FROM media_references ba WHERE ba.source_type='class' AND ba.source_id=NEW.class_id AND ba.asset_id=j.value);
 
     -- Unknown or foreign IDs are still silently excluded, as before. Do not
     -- cache an incomplete verification: a later upload might make them valid.
     UPDATE class_blobs
     SET asset_set_signature=CASE
-          WHEN (SELECT COUNT(*) FROM class_blob_assets WHERE class_id=NEW.class_id)
+          WHEN (SELECT COUNT(*) FROM media_references WHERE source_type='class' AND source_id=NEW.class_id)
                = json_array_length(NEW.asset_set_pending_ids)
           THEN NEW.asset_set_signature ELSE NULL END,
         asset_set_pending_ids=NULL
@@ -91,9 +91,9 @@ WHEN substr(OLD.id,1,11)<>'attachment:'
 BEGIN
     UPDATE class_blobs SET asset_set_signature=NULL
     WHERE asset_set_signature IS NOT NULL AND class_id IN (
-      SELECT class_id FROM class_blob_assets WHERE asset_id=OLD.id
+      SELECT source_id FROM media_references WHERE source_type='class' AND asset_id=OLD.id
     );
-    DELETE FROM class_blob_assets WHERE asset_id=OLD.id;
+    DELETE FROM media_references WHERE source_type='class' AND asset_id=OLD.id;
 END;
 
 CREATE TRIGGER class_asset_set_video_identity_update
@@ -103,9 +103,9 @@ WHEN (OLD.id IS NOT NEW.id OR OLD.owner_id IS NOT NEW.owner_id)
 BEGIN
     UPDATE class_blobs SET asset_set_signature=NULL
     WHERE asset_set_signature IS NOT NULL AND class_id IN (
-      SELECT class_id FROM class_blob_assets WHERE asset_id=OLD.id
+      SELECT source_id FROM media_references WHERE source_type='class' AND asset_id=OLD.id
     );
-    DELETE FROM class_blob_assets WHERE asset_id=OLD.id;
+    DELETE FROM media_references WHERE source_type='class' AND asset_id=OLD.id;
 END;
 
 CREATE TRIGGER class_asset_set_attachment_delete
@@ -114,9 +114,9 @@ WHEN substr(OLD.id,1,11)='attachment:'
 BEGIN
     UPDATE class_blobs SET asset_set_signature=NULL
     WHERE asset_set_signature IS NOT NULL AND class_id IN (
-      SELECT class_id FROM class_blob_assets WHERE asset_id=OLD.id
+      SELECT source_id FROM media_references WHERE source_type='class' AND asset_id=OLD.id
     );
-    DELETE FROM class_blob_assets WHERE asset_id=OLD.id;
+    DELETE FROM media_references WHERE source_type='class' AND asset_id=OLD.id;
 END;
 
 CREATE TRIGGER class_asset_set_attachment_identity_update
@@ -126,7 +126,7 @@ WHEN (OLD.id IS NOT NEW.id OR OLD.owner_id IS NOT NEW.owner_id)
 BEGIN
     UPDATE class_blobs SET asset_set_signature=NULL
     WHERE asset_set_signature IS NOT NULL AND class_id IN (
-      SELECT class_id FROM class_blob_assets WHERE asset_id=OLD.id
+      SELECT source_id FROM media_references WHERE source_type='class' AND asset_id=OLD.id
     );
-    DELETE FROM class_blob_assets WHERE asset_id=OLD.id;
+    DELETE FROM media_references WHERE source_type='class' AND asset_id=OLD.id;
 END;

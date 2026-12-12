@@ -29,7 +29,7 @@ const run = (env, sql, ...args) => statement(env, sql, ...args).run();
 const changes = result => result.meta.changes;
 
 const liveAssetReferences = alias => `
-  EXISTS(SELECT 1 FROM class_blob_assets ba WHERE ba.asset_id=${alias}.id) OR
+  EXISTS(SELECT 1 FROM media_references ba WHERE ba.source_type='class' AND ba.asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM teaching_library_entries t JOIN authored_revisions r ON r.id=t.current_revision_id WHERE r.video_asset_id=${alias}.id) OR
   EXISTS(SELECT 1 FROM teaching_library_entries t JOIN authored_revisions r ON r.id=t.current_revision_id,
     json_each(r.assignment_settings_json,'$.comments') c
@@ -140,16 +140,16 @@ async function visibleAsset(env, user, id) {
       v.owner_id=?
       OR EXISTS(SELECT 1 FROM teaching_library_entries t JOIN authored_revisions r ON r.id=t.current_revision_id WHERE t.owner_id=? AND r.video_asset_id=v.id)
       OR EXISTS(
-        SELECT 1 FROM class_blob_assets ba
-        JOIN class_blob_memberships m ON m.class_id=ba.class_id
-        JOIN class_blobs b ON b.class_id=ba.class_id
-        WHERE ba.asset_id=v.id AND m.user_id=?
+        SELECT 1 FROM media_references ba
+        JOIN class_blob_memberships m ON m.class_id=ba.source_id
+        JOIN class_blobs b ON b.class_id=ba.source_id
+        WHERE ba.source_type='class' AND ba.asset_id=v.id AND m.user_id=?
           AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
       )
       OR EXISTS(
-        SELECT 1 FROM class_blob_assets ba
-        JOIN class_blobs b ON b.class_id=ba.class_id
-        WHERE ba.asset_id=v.id AND b.teacher_id=? AND b.marked_for_deletion=0
+        SELECT 1 FROM media_references ba
+        JOIN class_blobs b ON b.class_id=ba.source_id
+        WHERE ba.source_type='class' AND ba.asset_id=v.id AND b.teacher_id=? AND b.marked_for_deletion=0
       )
     )`, id, user.id, user.id, user.id, user.id);
   if (direct) return direct;
