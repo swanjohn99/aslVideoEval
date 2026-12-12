@@ -35,3 +35,15 @@ export async function verifyArchiveManifest(secret,ownerId,payload,signature){
     throw fail(403,'ARCHIVE_OWNER_MISMATCH','Sign in with the original account to open this archive.');
   return manifest;
 }
+
+export async function sealArchiveCompletion(secret,signature){
+  if(typeof signature!=='string'||!/^[a-f0-9]{64}$/.test(signature))throw fail(400,'INVALID_ARCHIVE','Invalid archive signature.');
+  const key=await signingKey(secret);
+  return hex(await crypto.subtle.sign('HMAC',key,message('clipresponse-archive-completion-v1',signature)));
+}
+export async function verifyArchiveCompletion(secret,signature,completion){
+  if(typeof completion!=='string'||!/^[a-f0-9]{64}$/.test(completion))throw fail(400,'INVALID_ARCHIVE','Archive export was not completed.');
+  const key=await signingKey(secret);
+  if(!await crypto.subtle.verify('HMAC',key,unhex(completion),message('clipresponse-archive-completion-v1',signature)))
+    throw fail(403,'INVALID_ARCHIVE','Archive completion could not be verified.');
+}
