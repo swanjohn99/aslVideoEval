@@ -225,18 +225,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
   // Incremental hashing: only one part is ever materialized in memory at a time,
   // and every completed digest is durably journaled before the next digest.
   async function prepareManifest(job, blob, lease, owner, token, signal, size = partSize) {
-    if (activeReleaseId && !job.workflowId && !job.uploadId && job.releaseId !== activeReleaseId) {
-      // Pending media not yet registered on the server: discard manifests
-      // computed by an earlier browser release and reprocess from the local Blob.
-      job = await save(job, {
-        manifest: null,
-        manifestFrozen: false,
-        acknowledgedParts: [],
-        bytesSent: 0,
-        stage: 'local_persisted',
-        releaseId: activeReleaseId,
-      }, lease, owner, token, signal);
-    }
+    // Immutable bytes and the fixed digest contract survive ordinary release reloads.
     const v2 = job.protocolVersion === 2;
     if (v2) {
       if (job.manifestFrozen) {
