@@ -120,7 +120,7 @@ if(mode==='prepare'){
 }else if(mode==='status'){
   await report({policy:await policy(),monitor:(await execute(`SELECT
     (SELECT COUNT(*) FROM class_blobs WHERE marked_for_deletion=0) AS class_blobs,
-    (SELECT COUNT(*) FROM object_deletions) AS queued_deletions`))[0]});
+    (SELECT COUNT(*) FROM media_temporary_deletions WHERE deleted_at IS NULL) AS queued_deletions`))[0]});
 }else{
   if(mode==='activate'&&environment!=='production')throw new Error('Use preview for owner acceptance on isolated staging.');
   if(mode==='preview'&&environment!=='staging')throw new Error('Preview activation is restricted to isolated staging.');
