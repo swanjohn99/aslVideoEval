@@ -11,3 +11,7 @@ The Studio top bar replaces Settings with Activity; the existing account menu op
 3. Extend the shared UI to Classes and Library once their source lifecycle is wired. No D1 tables or endpoints. Maintain one-way dependencies: sources and store -> activity model -> UI; no source imports the UI.
 
 Test account isolation, offline status, retries, history pruning, keyboard dismissal and workspace stability. Existing server upload state and authorization remain unchanged.
+
+## Attachment producer
+
+Image preparation and attachment synchronization report through the account-scoped reporter. Stable attachment IDs identify staged upload failures; persistent terminal state belongs to the media record and prevents background retries after reload. Preparation errors direct users to reselect a file; terminal upload errors direct users to replace the attachment with a new copy. No Retry action is offered for immutable rejected bytes. A dismissed report does not discard media. Sign-in failures pause until a new session; transient failures report warnings. No new D1 or telemetry.

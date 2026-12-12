@@ -1,5 +1,5 @@
 import {liveMediaUsageSql} from './media-access.js';
-import {ATTACHMENT_MAX_BYTES,isAttachmentId} from '../web/rich-text-attachment.js';
+import {ATTACHMENT_MAX_BYTES,isAttachmentId,attachmentNameFailure,attachmentBytesFailure,blobPictureReader,IMAGE_MAX_BYTES} from '../web/rich-text-attachment.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 import {authorizeLessonReader} from './response-comment-blobs.js';
 import {readVerifiedAttachment} from './media-verification.js';
@@ -65,12 +65,16 @@ export async function uploadRichTextAttachment(req,env,user,id){
   if(!name||name.length>255||/[\x00-\x1f\x7f]/.test(name))return error('Invalid attachment name.',400);
   const size=Number(req.headers.get('X-Attachment-Size'));
   if(!Number.isSafeInteger(size)||size<1||size>ATTACHMENT_MAX_BYTES)return error('Attachment must be between 1 byte and 50 MB.',413);
+  const policy=attachmentNameFailure(name,size);
+  if(policy)return json({error:policy.message,code:policy.code},policy.status);
   const suppliedLength=req.headers.get('Content-Length');
   if(suppliedLength!==null&&Number(suppliedLength)!==size)return error('Attachment length does not match.',400);
   let verified;
   try {verified=await readVerifiedAttachment(req.body,size,ATTACHMENT_MAX_BYTES);}
   catch(e){if(e instanceof TypeError)return error('Attachment length does not match.',400);throw e;}
   const {blob,digest,digestAlg}=verified;
+  const bytesPolicy=await attachmentBytesFailure(name,size,blobPictureReader(blob));
+  if(bytesPolicy)return json({error:bytesPolicy.message,code:bytesPolicy.code},bytesPolicy.status);
   // Reserve identity only after all bytes have been hashed. Same-ID retries
   // must match the original verified content, filename and account exactly.
   const proposedKey='objects/'+crypto.randomUUID(),now=Date.now();
@@ -137,4 +141,26 @@ export async function serveRichTextAttachment(req,env,user,id){
     'Content-Length':String(object.size),'Cache-Control':'private, no-store',
     'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"
   }});
+}
+
+ // Canonical reuse must not bypass the direct PUT rules. Read a bounded
+ // prefix, and at most 10 MiB for a PNG's animation chunk inspection.
+export async function canonicalAttachmentFailure(env,item,objectKey){
+  const named=attachmentNameFailure(item.filename,item.size);
+  if(named)return named;
+  const prefixObject=await env.VIDEOS.get(objectKey,{range:{offset:0,length:Math.min(32,item.size)}});
+  if(!prefixObject)throw Error('Canonical attachment bytes unavailable.');
+  const prefix=new Uint8Array(await new Response(prefixObject.body).arrayBuffer());
+  let pngBlob;
+  const read=async(offset,length)=>{
+    if(offset+length<=prefix.length)return prefix.slice(offset,offset+length);
+    if(!pngBlob){
+      if(item.size>IMAGE_MAX_BYTES)throw Error('Unexpected attachment inspection range.');
+      const object=await env.VIDEOS.get(objectKey);
+      if(!object||object.size!==item.size)throw Error('Canonical attachment bytes unavailable.');
+      pngBlob=await new Response(object.body).blob();
+    }
+    return blobPictureReader(pngBlob)(offset,length);
+  };
+  return attachmentBytesFailure(item.filename,item.size,read);
 }

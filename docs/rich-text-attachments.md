@@ -15,7 +15,7 @@ serves the stored attachment bytes as application/octet-stream with Content-Disp
 attachment, only to the owner or a currently authorized member of a class
 where the attachment appears in released assignment or lesson content.
 
-The initial transport accepts nonempty files up to 50 MiB. It uses a bounded
+The initial transport accepts nonempty files up to 50 MiB (pictures up to 10 MiB). It uses a bounded
 single-request upload, not video multipart workflows. Physical deletion of
 orphaned R2 attachment objects is intentionally deferred until reference-aware
 cleanup is implemented; removing a node never deletes other copies. Portable
@@ -45,7 +45,7 @@ an isolated worker and client; PR 2 connects the shared attachment paths.
   PNG to retain transparency; the WebP conversion warns animation may be lost.
   GIF and APNG rejection occurs before decoding and applies only to new
   preparations; existing saved content remains unchanged. Inspect PNG chunk
-  headers with bounded reads, without loading pixel data. PR 3 must enforce
+  headers with bounded reads, without loading pixel data. PR 3 enforces
   GIF and APNG rejection on server upload and dedup preflight. Other supported raster formats become
   JPEG on white. Output extension matches encoded bytes.
 - Use native createImageBitmap and OffscreenCanvas.convertToBlob. Decode once,
@@ -70,4 +70,10 @@ They run in standalone CI, never in the deployment workflow.
 
 ## PR 2 integration
 
-Studio uses the consolidated comment editor. Classes and Libraries retain their teaching-description host and node contract; both use CloudflareStorage.saveAttachment and the single worker-backed attachment adapter. New pictures are attachment references, never new inline base64 JPEGs; existing inline JPEGs stay readable. The adapter checks account/session and caller cancellation before staging optimized bytes. All picture/file selection, paste and drop paths share the same pending guard within each host. No image decode or encoding in editors. Image rendering uses the existing authorized Blob retrieval and does not fetch from a side preview. No change to server enforcement, retry classification, or authorization. A pending preparation before attachment staging is not yet a durable editor job; the original must be selected again if the tab is closed during preparation. Durable target-bound preparation recovery and terminal Activity Center actions remain follow-up work, not silently resumed without a target.
+Studio uses the consolidated comment editor. Classes and Libraries retain their teaching-description host and node contract; both use CloudflareStorage.saveAttachment and the single worker-backed attachment adapter. New pictures are attachment references, never new inline base64 JPEGs; existing inline JPEGs stay readable. The adapter checks account/session and caller cancellation before staging optimized bytes. All picture/file selection, paste and drop paths share the same pending guard within each host. No image decode or encoding in editors. Image rendering uses the existing authorized Blob retrieval and does not fetch from a side preview. PR 2 alone does not change server enforcement, retry classification, or authorization. A pending preparation before attachment staging is not yet a durable editor job; the original must be selected again if the tab is closed during preparation. PR 3 adds terminal Activity Center reporting. Durable target-bound preparation recovery remains deferred; never silently resume without a target.
+
+## PR 3: authoritative validation and terminal recovery
+
+Validate filename and known byte signatures before accepting direct PUT or canonical reuse; enforce 10 MiB for pictures and 50 MiB for other attachments. Reject GIF, APNG and SVG; check PNG chunk headers before image data. This is format policy, not a full file decoder or malware scanner. Canonical candidates are checked in R2 before a new reference is created; no additional D1 schema. Existing stored content is not rewritten. Unknown binary file types remain downloadable only.
+
+Keep permanent failure metadata on the existing account-scoped attachment media record (not a second queue). Do not retry permanent 4xx errors except transient 408/425/429; pause 401 until a new signed-in session. Missing local bytes and invalid file records require replacement. Preserve local bytes and references; report failures with a stable activity ID and actionable replacement guidance. Network and server failures remain retryable. Preparation reports errors and notices through Activity, but never resumes into a different editor; reselect the original when preparation was interrupted before staging. No automatic replacement or unsafe replay. The current Activity UI is in Studio; Classes/Library still show contextual messages.

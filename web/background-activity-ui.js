@@ -27,7 +27,7 @@ export function mountBackgroundActivity(host,{session,connectivity}){
       };
       article.append(retry);
     }
-    if(row.status==='error'&&!row.id.startsWith('media:')){
+    if((row.status==='error'&&!row.id.startsWith('media:'))||(row.status==='warning'&&row.id.startsWith('image-preparation:'))){
       const dismiss=make('button','Dismiss');dismiss.type='button';
       dismiss.onclick=()=>void reportActivity(session.userId,{...row,status:'dismissed'});
       article.append(dismiss);

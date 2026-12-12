@@ -38,7 +38,7 @@ jobs:
       - name: Test cross-runtime fingerprint parity
         run: node --test tests/media-fingerprint-runtime.test.js
       - name: Test image worker and shared attachment integration
-        run: node --test tests/image-optimization-worker.test.js tests/image-attachment-integration.test.js
+        run: node --test tests/image-optimization-worker.test.js tests/image-attachment-integration.test.js tests/attachment-failure-policy.test.js
       - name: Test shared instructional content and assessment contracts
         run: node --test tests/classes-data/integration/instructional-content.test.js
       - name: Test Studio HTML-first scaffold

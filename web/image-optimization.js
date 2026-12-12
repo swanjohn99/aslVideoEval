@@ -1,4 +1,4 @@
-import {IMAGE_MAX_BYTES,imageAttachmentMime} from './rich-text-attachment.js';
+import {IMAGE_MAX_BYTES,imageAttachmentMime,inspectAttachmentPicture,blobPictureReader} from './rich-text-attachment.js';
 
 export const SCREEN_IMAGE_LONG_EDGE=2560;
 export const SCREEN_JPEG_QUALITY=0.85;
@@ -10,26 +10,11 @@ export function isAttachmentImage(file){
 }
 export async function rejectUnsupportedAnimation(file){
   const mime=String(file.type||'').toLowerCase(),namedMime=imageAttachmentMime(file.name);
-  const signature=new Uint8Array(await file.slice(0,8).arrayBuffer());
-  const gif=String.fromCharCode(...signature.subarray(0,6));
-  if(mime==='image/gif'||namedMime==='image/gif'||gif==='GIF87a'||gif==='GIF89a')
-    throw imageFailure('IMAGE_UNSUPPORTED','GIF pictures are not supported. Choose a JPEG or static PNG picture.');
-  const animatedPng=()=>imageFailure('IMAGE_UNSUPPORTED','Animated PNG pictures are not supported. Choose a static PNG or JPEG picture.');
-  if(mime==='image/apng'||namedMime==='image/apng')throw animatedPng();
-  const pngSignature=[137,80,78,71,13,10,26,10];
-  if(signature.length!==8||!pngSignature.every((byte,i)=>signature[i]===byte))return;
-  // APNG requires acTL before the first IDAT. Read only chunk headers and skip payloads.
-  for(let offset=8;offset+12<=file.size;){
-    const header=new DataView(await file.slice(offset,offset+8).arrayBuffer());
-    const length=header.getUint32(0),type=header.getUint32(4);
-    if(type===0x6163544c)throw animatedPng(); // acTL
-    if(length>0x7fffffff||offset+12+length>file.size)
-      throw imageFailure('IMAGE_INVALID','Choose a valid PNG picture.');
-    if(type===0x49444154)return; // IDAT
-    if(type===0x49454e44)break; // IEND without image data
-    offset+=12+length;
-  }
-  throw imageFailure('IMAGE_INVALID','Choose a valid PNG picture.');
+  if(['image/svg+xml','image/gif','image/apng'].includes(mime)||['image/svg+xml','image/gif','image/apng'].includes(namedMime))
+    throw imageFailure('IMAGE_UNSUPPORTED','Choose a still raster picture instead of GIF, APNG or SVG.');
+  const signatureInfo=await inspectAttachmentPicture(file.size,blobPictureReader(file),{scanLargePng:true});
+  if(signatureInfo.unsupported)throw imageFailure('IMAGE_UNSUPPORTED','Choose a still picture instead of GIF or animated PNG.');
+  if(signatureInfo.invalid)throw imageFailure('IMAGE_INVALID','Choose a valid raster picture.');
 }
 export function fitImageDimensions(width,height){
   if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1)
@@ -63,8 +48,6 @@ export async function optimizeAttachmentImage(file){
   if(!isAttachmentImage(file))return {file,notices};
   const mime=String(file.type||'').toLowerCase();
   const namedMime=imageAttachmentMime(file.name);
-  if(mime==='image/svg+xml'||namedMime==='image/svg+xml')
-    throw imageFailure('IMAGE_UNSUPPORTED','Choose a raster picture instead of SVG.');
   if(typeof createImageBitmap!=='function'||typeof OffscreenCanvas!=='function')
     throw imageFailure('IMAGE_WORKER_UNAVAILABLE','This browser cannot prepare pictures in the background.');
   let bitmap,canvas;
