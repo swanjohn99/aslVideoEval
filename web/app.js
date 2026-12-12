@@ -5254,6 +5254,7 @@ async function boot() {
   try {
     await loadLmsContext();
     if (isLmsStudent) applyVideoMode('student');
+    $('studio-archive-preview-open').hidden = !(cloudStorage && isLmsStudent);
     $('classes-link').hidden = browserStorage || !(isLmsTeacher||isLmsStudent);
     if (!browserStorage && isLmsTeacher && !cloudStorage) for (const id of ['ready-review', 'publish-review']) $(id).hidden = false;
     if (cloudStorage && isLmsTeacher) {
@@ -5845,6 +5846,34 @@ $('student-preview').addEventListener('change', () => {
   syncStudentPreview(true);
 });
 bindClick('server', openServer);
+
+// Visual-only prototype. The modal blocks interaction with the live workspace;
+// its sample selections are never passed to Studio navigation or storage.
+const archivePreview = $('studio-archive-preview');
+const archivePreviewPicker = archivePreview.querySelector('[data-archive-picker]');
+const archivePreviewHeader = archivePreview.querySelector('[data-archive-header-preview]');
+function resetArchivePreview() {
+  archivePreview.classList.remove('is-header-preview');
+  archivePreviewPicker.hidden = false;
+  archivePreviewHeader.hidden = true;
+}
+bindClick('studio-archive-preview-open', () => {
+  resetArchivePreview();
+  openDialog('studio-archive-preview');
+});
+archivePreview.addEventListener('click', event => {
+  const sample = event.target.closest('[data-archive-sample]');
+  if (!sample) return;
+  archivePreviewHeader.querySelector('[data-archive-class]').textContent = sample.dataset.archiveSample;
+  archivePreviewHeader.querySelector('[data-archive-snapshot]').textContent = 'Exported ' + sample.dataset.snapshot;
+  archivePreview.classList.add('is-header-preview');
+  archivePreviewPicker.hidden = true;
+  archivePreviewHeader.hidden = false;
+  archivePreviewHeader.querySelector('[data-close]').focus();
+});
+archivePreview.addEventListener('close', resetArchivePreview);
+// Do not let preview keystrokes reach global live Studio shortcuts.
+archivePreview.addEventListener('keydown', event => event.stopPropagation());
 
 $('pad-labels').addEventListener('change', event => {state.session.pad_labels = event.target.value; dirty(); updateHint();});
 $('countdown-setting').addEventListener('change', event => {state.session.countdown = Number(event.target.value); dirty();});
