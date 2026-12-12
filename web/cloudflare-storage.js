@@ -174,31 +174,37 @@ export class CloudflareStorage extends CloudCacheStorage {
     }
     return result;
   }
-  async pendingSubmission(assignmentId) {
-    const cache = await caches.open(`still-cloud-pending-v1-${this.user.id}`);
-    const response = await cache.match(new Request(new URL('/pending-submissions/' + encodeURIComponent(assignmentId), location.origin)));
-    if (!response) return null;
-    const file = new File([await response.blob()], decodeURIComponent(response.headers.get('X-Filename') || 'submission.mp4'),
-      {type: response.headers.get('Content-Type') || 'video/mp4'});
-    file.evaluationAttemptId = response.headers.get('X-Evaluation-Attempt-Id') || null;
-    file.timedTakeId = response.headers.get('X-Timed-Take-Id') || null;
-    file.recordingSource = response.headers.get('X-Recording-Source') || 'uploaded';
-    try {file.evaluationManifest = JSON.parse(decodeURIComponent(response.headers.get('X-Evaluation-Manifest') || ''));} catch {}
+  async recoveryStore(){
+    const session=this.mediaSession,owner=this.user?.id;
+    await session?.ready;
+    if(!owner||session!==this.mediaSession||!session?.store)throw new Error('Local recording storage is unavailable.');
+    return {store:session.store,owner,session};
+  }
+  async pendingSubmission(assignmentId){
+    const {store,owner,session}=await this.recoveryStore();
+    const saved=await store.readRecoveryRecording(assignmentId,owner);
+    if(owner!==this.user?.id||session!==this.mediaSession)throw new Error('Account changed.');
+    if(!saved)return null;
+    const {blob,metadata}=saved;
+    const file=new File([blob],metadata.filename||'submission.mp4',{type:blob.type});
+    file.evaluationAttemptId=metadata.evaluationAttemptId||null;
+    file.timedTakeId=metadata.timedTakeId||null;
+    file.recordingSource=metadata.recordingSource||'uploaded';
+    file.evaluationManifest=metadata.evaluationManifest||{};
     return file;
   }
-  async savePendingEvaluation(assignmentId, file) {
-    const cache = await caches.open(`still-cloud-pending-v1-${this.user.id}`);
-    const request = new Request(new URL('/pending-submissions/' + encodeURIComponent(assignmentId), location.origin));
-    await cache.put(request, new Response(file, {headers:{'Content-Type':file.type || 'video/webm',
-      'X-Filename':encodeURIComponent(file.name || 'timed-evaluation.webm'),
-      'X-Evaluation-Attempt-Id':file.evaluationAttemptId || '',
-      'X-Timed-Take-Id':file.timedTakeId || '',
-      'X-Evaluation-Manifest':encodeURIComponent(JSON.stringify(file.evaluationManifest || {})),
-      'X-Recording-Source':file.recordingSource || 'recorded'}}));
+  async savePendingEvaluation(assignmentId,file){
+    const {store,owner}=await this.recoveryStore();
+    const row=await store.replaceRecoveryRecording(assignmentId,file,{
+      filename:file.name,evaluationAttemptId:file.evaluationAttemptId,timedTakeId:file.timedTakeId,
+      evaluationManifest:file.evaluationManifest,recordingSource:file.recordingSource||'recorded'
+    },owner);
+    // Recording is already durable; fingerprint consolidation is recoverable.
+    await store.fingerprintMedia(row.id,owner).catch(error=>console.warn('Recovery recording fingerprint deferred:',error.message));
   }
-  async clearPendingEvaluation(assignmentId) {
-    const cache = await caches.open(`still-cloud-pending-v1-${this.user.id}`);
-    return cache.delete(new Request(new URL('/pending-submissions/' + encodeURIComponent(assignmentId), location.origin)));
+  async clearPendingEvaluation(assignmentId){
+    const {store,owner}=await this.recoveryStore();
+    return store.clearRecoveryRecording(assignmentId,owner);
   }
   inspectUploadMetadata(blob) {return probeVideo(blob);}
   async waitForMediaQueue() {
