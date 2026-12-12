@@ -4,6 +4,7 @@ import {projectClassArchive} from '../shared/classes-data/class-archive-projecti
 import {deriveArchiveAccountKey,signArchiveManifest,verifyArchiveManifest,sealArchiveCompletion,verifyArchiveCompletion} from '../cloudflare/class-archive-signing.js';
 import {importArchiveKey,writeClassArchive,inspectClassArchive,readArchiveMedia} from '../web/class-archive-format.js';
 import {DIGEST_ALG,hashChunk,computeContentFingerprint} from '../shared/media-fingerprint.js';
+import {loadClassArchiveManifest} from '../cloudflare/class-archive.js';
 
 const ownerId='student-a',secret='test-only-secret-not-for-deployment-1234567890';
 const course={id:'class-a',title:'ASL',publication_state:'published',units:[
@@ -73,4 +74,37 @@ test('archive round trip verifies every logical permission, deduplicates bytes a
   await assert.rejects(inspectClassArchive({file:file.slice(0,file.size-1),key,ownerId,verify}));
   await assert.rejects(writeClassArchive({...options,finalize:async()=>{throw Error('revoked');}}),/revoked/);
   await assert.rejects(writeClassArchive({...options,authorize:async id=>({allowed:id==='a',asset_id:id,size:bytes.length,digest,digestAlg:DIGEST_ALG})}),/verify archive media/);
+});
+
+
+test('archive includes authorized class-wide teacher broadcasts without drafts, quizzes, duplicates or cross-class content',()=>{
+  const input={course:{...course,allow_content_export:true},ownerId,includeInstructions:true,teacherComments:[
+    {class_id:course.id,lesson_id:'a',comments:[{id:'instruction',body:'duplicate'}, {id:'broadcast',body:'Published broadcast',asset_id:'broadcast-video'}, {id:'draft-broadcast',body:'secret',status:'draft'}, {id:'quiz-broadcast',question:{correct_answer:'secret'} }]},
+    {class_id:course.id,lesson_id:'hidden',comments:[{id:'hidden-broadcast',body:'secret'}]},
+    {class_id:'other',lesson_id:'a',comments:[{id:'foreign',body:'secret'}]}
+  ]};
+  const result=projectClassArchive(input);
+  assert.deepEqual(result.course.units[0].items[0].comments.map(c=>c.id),['instruction','broadcast']);
+  assert.doesNotMatch(JSON.stringify(result),/secret|duplicate/);
+  assert.equal(projectClassArchive({...input,includeInstructions:false}).course.units[0].items[0].comments,undefined);
+  assert.equal(projectClassArchive({...input,course}).course.units[0].items[0].comments,undefined);
+});
+
+test('archive acquisition loads teacher broadcast BLOBs only for requested instructional content',async()=>{
+  const zip=async value=>Array.from(new Uint8Array(await new Response(new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()));
+  const teacher_data=await zip({...course,allow_content_export:true});
+  const teacher_comments_data=await zip([{id:'broadcast',body:'Published broadcast',asset_id:'broadcast-video'}]);
+  const batches=[];
+  const db={prepare(sql){return {sql,bind(...args){return {sql,args,first:async()=>({teacher_revision:1})};}};},async batch(statements){
+    batches.push(statements);
+    return [{results:[{teacher_data,teacher_revision:1}]},{results:[]},{results:[]},...(statements.length===4?[{results:[{class_id:course.id,lesson_id:'a',teacher_comments_data,total_rows:1,total_bytes:teacher_comments_data.length}]}]:[])];
+  }};
+  const own=await loadClassArchiveManifest(db,ownerId,course.id);
+  assert.equal(batches[0].length,3);
+  assert.deepEqual(own.asset_ids,[]);
+  const full=await loadClassArchiveManifest(db,ownerId,course.id,{includeInstructions:true});
+  assert.equal(batches[1].length,4);
+  assert.match(batches[1][3].sql,/lesson_teacher_comment_blobs/);
+  assert.deepEqual(batches[1][3].args.slice(0,2),[ownerId,course.id]);
+  assert.ok(full.asset_ids.includes('broadcast-video'));
 });
