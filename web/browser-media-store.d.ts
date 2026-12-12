@@ -112,9 +112,6 @@ export interface BrowserMediaStore {
   claimQueueLease(owner: string, holder: string, ttlMs?: number): Promise<UploadLease | null>;
   renewQueueLease(owner: string, holder: string, token: string, ttlMs?: number): Promise<boolean>;
   releaseQueueLease(owner: string, holder: string, token?: string): Promise<boolean>;
-  importLegacyPending(options?: {
-    owner?: string; cacheStorage?: CacheStorage; origin?: string;
-  }): Promise<number>;
   listAssetAliases(owner?: string): Promise<Array<{assetId: string; mediaId: string; owner: string}>>;
   evictDisposableMedia(options?: {
     owner?: string; targetBytes?: number; olderThan?: number; ids?: string[] | null;
