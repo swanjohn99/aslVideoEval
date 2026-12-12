@@ -538,7 +538,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.records.set(node.id,{id:node.id,filename:node.name,size:node.size,kind:'attachment',created_at:node.created_at,sourceKey:node.id});
     return true;
   }
-  saveAttachment(file){return this.attachmentUploads.save(file);}
+  saveAttachment(file,options){return this.attachmentUploads.save(file,options);}
   async attachmentBlob(node){
     if(!this.registerAttachment(node))throw new Error('Invalid attachment.');
     const session=this.mediaSession,owner=this.user?.id;

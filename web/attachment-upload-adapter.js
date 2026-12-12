@@ -1,9 +1,11 @@
 // File transport adapter for the existing account-scoped IndexedDB media store.
 // Video workflows retain their manifest and replacement semantics; arbitrary
 // attachments have immutable IDs and need no video probing or thumbnails.
-import {ATTACHMENT_MAX_BYTES,validAttachmentNode} from './rich-text-attachment.js';
+import {ATTACHMENT_MAX_BYTES,IMAGE_MAX_BYTES,validAttachmentNode} from './rich-text-attachment.js';
 import {createCloudflareMediaTransport} from './cloudflare-media-transport.js';
-export function createAttachmentUploadAdapter(storage){
+import {prepareAttachmentImage} from './image-optimization-client.js';
+import {isAttachmentImage,rejectUnsupportedAnimation} from './image-optimization.js';
+export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttachmentImage}={}){
   let session=null,owner=null,controller=null,running=null,timer=null,requested=false;
   const active=(s,o)=>session===s&&owner===o&&storage.mediaSession===s&&String(storage.user?.id||'')===o;
   const changed=()=>globalThis.window?.dispatchEvent(new Event('still-media-cache-changed'));
@@ -79,22 +81,42 @@ export function createAttachmentUploadAdapter(storage){
       }
     });
   }
-  async function save(file){
+  async function save(file,{signal:callerSignal,onImageNotice}={}){
     const s=session,o=owner;
     if(!s||!active(s,o))throw new Error('Sign in to attach a file.');
-    if(!(file instanceof Blob)||!file.size||file.size>ATTACHMENT_MAX_BYTES)
-      throw new Error('Choose a file between 1 byte and 50 MB.');
+    const signal=callerSignal?AbortSignal.any([controller.signal,callerSignal]):controller.signal;
+    const check=()=>{
+      if(!active(s,o))throw new Error('Account changed.');
+      if(signal.aborted)throw Object.assign(Error('File preparation was cancelled.'),{code:'IMAGE_CANCELLED'});
+    };
+    check();
+    if(!(file instanceof Blob)||!file.size)throw Error('Choose a nonempty file.');
+    const image=isAttachmentImage(file);
+    let notices=[];
+    if(image){
+      const prepared=await prepareImage(file instanceof File?file:new File([file],file.name||'picture',{type:file.type}),{signal});
+      check();
+      file=prepared.file;notices=prepared.notices;
+    }else{
+      // A misleading name/MIME must not bypass the animation restriction.
+      await rejectUnsupportedAnimation(file);check();
+    }
+    const limit=image?IMAGE_MAX_BYTES:ATTACHMENT_MAX_BYTES;
+    if(!file.size||file.size>limit)throw Error('Choose a file no larger than '+(limit/1048576)+' MiB.');
     const node={type:'attachment',id:'attachment:'+crypto.randomUUID(),
       name:String(file.name||'attachment').replace(/[\x00-\x1f\x7f]/g,'_').slice(0,255),
       size:file.size,created_at:Date.now()};
     // Reject invalid Unicode names before committing a file that cannot upload.
     encodeURIComponent(node.name);
     await s.ready;
-    if(!active(s,o)||!s.store)throw new Error('Local file storage is unavailable.');
+    check();
+    if(!s.store)throw new Error('Local file storage is unavailable.');
     await s.store.saveLocal({id:node.id,blob:file,owner:o,kind:'attachment-upload',
       metadata:{attachment:node,assetId:node.id,sourceKey:node.id,availableAt:node.created_at}});
     if(!active(s,o))throw new Error('Account changed. The file remains in its original local account.');
+    check();
     storage.registerAttachment(node);changed();wake();
+    for(const notice of notices)onImageNotice?.(notice);
     return node;
   }
   return {start,stop,save,wake};
