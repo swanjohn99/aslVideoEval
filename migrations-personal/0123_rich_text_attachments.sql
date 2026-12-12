@@ -2,7 +2,7 @@
 CREATE TABLE IF NOT EXISTS rich_text_attachments (
   id TEXT PRIMARY KEY,
   owner_id TEXT NOT NULL REFERENCES users(id),
-  object_key TEXT NOT NULL UNIQUE,
+  object_key TEXT NOT NULL,
   filename TEXT NOT NULL,
   size INTEGER NOT NULL CHECK(size>0 AND size<=52428800),
   created_at INTEGER NOT NULL,
