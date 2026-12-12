@@ -295,7 +295,7 @@ export async function handleClasses(req,env,user,path){
     const keyRoute=route.endsWith('/key');
     if(req.method!==(keyRoute?'GET':'POST'))return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     try{
-      if(keyRoute)return reply({key:await deriveArchiveAccountKey(env.CLASS_ARCHIVE_SECRET,owner)});
+      if(keyRoute)return reply({account_id:owner,key:await deriveArchiveAccountKey(env.CLASS_ARCHIVE_SECRET,owner)});
       const raw=await readBounded(req.body,MAX_ARCHIVE_MANIFEST_BYTES);
       const signature=req.headers.get('X-Archive-Signature');
       const manifest=await verifyArchiveManifest(env.CLASS_ARCHIVE_SECRET,owner,new TextDecoder('utf-8',{fatal:true}).decode(raw),signature);
@@ -311,7 +311,7 @@ export async function handleClasses(req,env,user,path){
         return reply({completion:await sealArchiveCompletion(env.CLASS_ARCHIVE_SECRET,signature)});
       }
       await verifyArchiveCompletion(env.CLASS_ARCHIVE_SECRET,signature,req.headers.get('X-Archive-Completion'));
-      return reply({valid:true});
+      return reply({valid:true,account_id:owner});
     }catch(e){
       if(e?.code==='CHUNK_TOO_LARGE')return error('INVALID_ARCHIVE','Archive metadata is too large.',413);
       if(e?.status)return error(e.code||'INVALID_ARCHIVE',e.message,e.status);
