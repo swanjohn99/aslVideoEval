@@ -101,7 +101,7 @@ function copyClass(source,id,name,allocate){
     if(record.type==='assignment'){record.group_id=nextId;record.version=1;record.predecessor_id=null;record.submission_student_ids=[];record.closes_at=null;record.close_origin=null;}
     for(const child of [...arrays(record.units),...arrays(record.items)])scrub(child,allocate());
   };
-  scrub(result,id);result.title=name;delete result.name;result.revision=0;result.favorite=false;return result;
+  scrub(result,id);result.title=name;delete result.name;result.revision=0;result.favorite=false;delete result.allow_content_export;return result;
 }
 // Explicit commands are the only teacher mutation seam. Unknown operations
 // fail closed rather than allowing an accidental legacy API write.
