@@ -81,3 +81,18 @@ test('shared fingerprint helper consolidates downloaded bytes and completed uplo
   assert.equal(done.manifest,null);
   assert.deepEqual(done.acknowledgedParts,[]);
 });
+
+test('authorized caller can attach a second logical ID without writing bytes; cross-account and size misses do not attach',async()=>{
+  const db=new FakeIndexedDB(),a=make(db),b=make(db,'b');
+  await a.saveLocal({id:'original',blob:bytes(),kind:'download',disposable:true});
+  const {digest,digestAlg,size}=await a.fingerprintMedia('original');
+  const request={id:'copy',digest,digestAlg,size,mime:'video/mp4'};
+  assert.equal(await b.attachCachedFingerprint(request),null);
+  assert.equal(await a.attachCachedFingerprint({...request,size:size+1}),null);
+  assert.ok(await a.attachCachedFingerprint(request));
+  assert.ok(await a.attachCachedFingerprint(request));
+  assert.equal((await physical(a)).length,1);
+  assert.equal(await (await a.readBlob('copy')).text(),'same');
+  assert.equal(await a.evictDisposableMedia({ids:['original']}),0);
+  assert.equal(await a.evictDisposableMedia({ids:['copy']}),size);
+});
