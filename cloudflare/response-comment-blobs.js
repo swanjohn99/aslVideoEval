@@ -1,3 +1,4 @@
+import {mediaReferenceSet,referenceUpdateParams} from './media-references.js';
 import {validateVideoFeedback,publicVideoFeedback} from '../shared/classes-data/video-feedback.js';
 import {normalizeCommentRichText,commentPlainText,commentAttachments,publishedCommentAttachmentIds} from '../shared/classes-data/comment-rich-text.js';
 // Strictly single-writer per-participant compressed blob persistence in D1:
@@ -374,6 +375,7 @@ export async function saveStudentResponse(
   const currentData=existing?await gunzipJson(existing.submitted_data,null):null;
   const nextData=applyStudentPatch(currentData,patch,now);
   const compressed=await gzipJson(nextData);
+  const refs=await mediaReferenceSet(nextData);
   const nextRevision=currentRev+1;
 
   if(!existing){
@@ -382,11 +384,11 @@ export async function saveStudentResponse(
         assignment_id,student_id,class_id,assignment_version,
         started_at,submitted_at,student_revision,teacher_revision,
         last_student_request_id,published_at,locked,
-        submitted_data,teacher_feedback_data,published_feedback_data,updated_at
-      ) SELECT ?,?,?,?,?,?,1,0,?,NULL,0,?,NULL,NULL,?
+        submitted_data,teacher_feedback_data,published_feedback_data,updated_at,asset_set_signature,asset_set_pending_ids
+      ) SELECT ?,?,?,?,?,?,1,0,?,NULL,0,?,NULL,NULL,?,?,?
       WHERE ${studentWriteGuard}
       ON CONFLICT(assignment_id,student_id) DO NOTHING
-    `).bind(assignmentId,studentId,class_id,assignment_version,now,now,client_request_id,compressed,now,
+    `).bind(assignmentId,studentId,class_id,assignment_version,now,now,client_request_id,compressed,now,refs.signature,refs.json,
       class_id,studentId,context.class_revision).run();
     if(!inserted?.meta?.changes){
       // A simultaneous first save may have succeeded. Recheck current enrollment
@@ -409,10 +411,11 @@ export async function saveStudentResponse(
   }else{
     const result=await db.prepare(`
       UPDATE assignment_response_blobs
-      SET submitted_data=?,submitted_at=?,student_revision=?,last_student_request_id=?,updated_at=?
+      SET submitted_data=?,submitted_at=?,student_revision=?,last_student_request_id=?,updated_at=?,
+          asset_set_signature=?,asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END
       WHERE assignment_id=? AND student_id=? AND class_id=? AND assignment_version=?
         AND student_revision=? AND locked=0 AND ${studentWriteGuard}
-    `).bind(compressed,now,nextRevision,client_request_id,now,assignmentId,studentId,class_id,assignment_version,currentRev,
+    `).bind(compressed,now,nextRevision,client_request_id,now,...referenceUpdateParams(refs),assignmentId,studentId,class_id,assignment_version,currentRev,
       class_id,studentId,context.class_revision).run();
     if(!result?.meta?.changes){
       throw participationConflict();
@@ -559,13 +562,18 @@ export async function saveTeacherFeedback(
           THEN MAX(published_feedback_revision+1,teacher_revision+1)
           ELSE published_feedback_revision END,`:'';
   const publishedParams=publish?[nextPublishedBlob,nextPublishedAt,nextPublishedBlob]:[];
+  const teacherRefs=teacher_feedback!==null?await mediaReferenceSet(teacher_feedback):null;
+  const publishedRefs=publish?await mediaReferenceSet(published_feedback!==null?published_feedback:teacher_feedback):null;
+  const refSet=(teacherRefs?'teacher_asset_set_signature=?,teacher_asset_set_pending_ids=CASE WHEN teacher_asset_set_signature IS NOT ? THEN ? ELSE NULL END,':'')+
+    (publishedRefs?'published_asset_set_signature=?,published_asset_set_pending_ids=CASE WHEN published_asset_set_signature IS NOT ? THEN ? ELSE NULL END,':'');
+  const refParams=[...(teacherRefs?referenceUpdateParams(teacherRefs):[]),...(publishedRefs?referenceUpdateParams(publishedRefs):[])];
   const result=await db.prepare(`
     UPDATE assignment_response_blobs
-    SET teacher_feedback_data=?,${publishedSet}
+    SET teacher_feedback_data=?,${publishedSet}${refSet}
         locked=?,teacher_revision=?,last_teacher_request_id=?,updated_at=?
     WHERE assignment_id=? AND student_id=? AND teacher_revision=?
   `).bind(
-    nextTeacherBlob,...publishedParams,
+    nextTeacherBlob,...publishedParams,...refParams,
     nextLocked,nextRevision,client_request_id,now,
     assignmentId,studentId,existing.teacher_revision
   ).run();
@@ -978,6 +986,7 @@ export async function saveStudentLessonComments(
     });
   }
   const compressed=await gzipJson(validated);
+  const refs=await mediaReferenceSet(validated);
   const published=await publishedCommentMetadata(validated);
   const nextRevision=currentRev+1;
 
@@ -985,11 +994,11 @@ export async function saveStudentLessonComments(
     const result=await db.prepare(`
       INSERT INTO lesson_student_comment_blobs(
         lesson_id,student_id,class_id,student_revision,teacher_revision,
-        last_student_request_id,student_comments_data,teacher_replies_data,updated_at,published_comment_count,published_comment_signature,student_attachment_ids
-      ) SELECT ?,?,?,1,0,?,?,NULL,?,?,?,?
+        last_student_request_id,student_comments_data,teacher_replies_data,updated_at,published_comment_count,published_comment_signature,student_attachment_ids,asset_set_signature,asset_set_pending_ids
+      ) SELECT ?,?,?,1,0,?,?,NULL,?,?,?,?,?,?
       WHERE ${studentWriteGuard} AND ${commentReviewGuard}
       ON CONFLICT(lesson_id,student_id) DO NOTHING
-    `).bind(lessonId,studentId,class_id,client_request_id,compressed,now,published.count,published.signature,attachmentIds,
+    `).bind(lessonId,studentId,class_id,client_request_id,compressed,now,published.count,published.signature,attachmentIds,refs.signature,refs.json,
       class_id,studentId,classRevision,lessonId,studentId).run();
     if(!result?.meta?.changes){
       if(await assignmentReviewLocked(db,lessonId,studentId))throw reviewLockedError();
@@ -1000,9 +1009,10 @@ export async function saveStudentLessonComments(
       UPDATE lesson_student_comment_blobs
       SET student_comments_data=?,student_revision=?,last_student_request_id=?,updated_at=?,
         reviewed_at=CASE WHEN published_comment_signature=? THEN reviewed_at ELSE NULL END,
-        published_comment_count=?,published_comment_signature=?,student_attachment_ids=?
+        published_comment_count=?,published_comment_signature=?,student_attachment_ids=?,
+        asset_set_signature=?,asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END
       WHERE lesson_id=? AND student_id=? AND class_id=? AND student_revision=? AND ${studentWriteGuard} AND ${commentReviewGuard}
-    `).bind(compressed,nextRevision,client_request_id,now,published.signature,published.count,published.signature,attachmentIds,lessonId,studentId,class_id,currentRev,
+    `).bind(compressed,nextRevision,client_request_id,now,published.signature,published.count,published.signature,attachmentIds,...referenceUpdateParams(refs),lessonId,studentId,class_id,currentRev,
       class_id,studentId,classRevision,lessonId,studentId).run();
     if(!result?.meta?.changes){
       if(await assignmentReviewLocked(db,lessonId,studentId))throw reviewLockedError();
@@ -1042,20 +1052,22 @@ export async function saveTeacherLessonComments(
   }
   const nextPrivate=comments_private===undefined?(existing?.comments_private??0):(comments_private?1:0);
   const compressed=await gzipJson(validated);
+  const refs=await mediaReferenceSet(validated);
   const nextRevision=currentRev+1;
 
   if(!existing){
     await db.prepare(`
       INSERT INTO lesson_teacher_comment_blobs(
-        lesson_id,class_id,teacher_id,revision,last_request_id,comments_private,teacher_comments_data,updated_at,published_attachment_ids
-      ) VALUES(?,?,?,1,?,?,?,?,?)
-    `).bind(lessonId,class_id,teacherId,client_request_id,nextPrivate,compressed,now,attachmentIds).run();
+        lesson_id,class_id,teacher_id,revision,last_request_id,comments_private,teacher_comments_data,updated_at,published_attachment_ids,asset_set_signature,asset_set_pending_ids
+      ) VALUES(?,?,?,1,?,?,?,?,?,?,?)
+    `).bind(lessonId,class_id,teacherId,client_request_id,nextPrivate,compressed,now,attachmentIds,refs.signature,refs.json).run();
   }else{
     const result=await db.prepare(`
       UPDATE lesson_teacher_comment_blobs
-      SET teacher_comments_data=?,revision=?,last_request_id=?,comments_private=?,updated_at=?,published_attachment_ids=?
+      SET teacher_comments_data=?,revision=?,last_request_id=?,comments_private=?,updated_at=?,published_attachment_ids=?,
+          asset_set_signature=?,asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END
       WHERE lesson_id=? AND teacher_id=? AND revision=?
-    `).bind(compressed,nextRevision,client_request_id,nextPrivate,now,attachmentIds,lessonId,teacherId,currentRev).run();
+    `).bind(compressed,nextRevision,client_request_id,nextPrivate,now,attachmentIds,...referenceUpdateParams(refs),lessonId,teacherId,currentRev).run();
     if(!result?.meta?.changes)throw err('REVISION_CONFLICT','Teacher comments changed concurrently.',409);
   }
   return {lesson_id:lessonId,revision:nextRevision,comments_private:Boolean(nextPrivate),comments:validated,replayed:false};
@@ -1117,12 +1129,14 @@ export async function saveTeacherLessonReplies(
     if(evaluation.feedback.length)stored.evaluations.push({target_comment_id:target,feedback:evaluation.feedback});
   }else stored.replies=validated;
   const compressed=await gzipJson(stored.evaluations.length?stored:stored.replies);
+  const refs=await mediaReferenceSet(stored);
   const nextRevision=existing.teacher_revision+1;
   const save=db.prepare(`
     UPDATE lesson_student_comment_blobs
-    SET teacher_replies_data=?,teacher_revision=?,last_teacher_request_id=?,updated_at=?,reply_attachment_ids=COALESCE(?,reply_attachment_ids)
+    SET teacher_replies_data=?,teacher_revision=?,last_teacher_request_id=?,updated_at=?,reply_attachment_ids=COALESCE(?,reply_attachment_ids),
+        teacher_asset_set_signature=?,teacher_asset_set_pending_ids=CASE WHEN teacher_asset_set_signature IS NOT ? THEN ? ELSE NULL END
     WHERE lesson_id=? AND student_id=? AND class_id=? AND teacher_revision=? ${evaluating?'AND student_revision=?':''}
-  `).bind(compressed,nextRevision,client_request_id,now,attachmentIds,lessonId,studentId,class_id,existing.teacher_revision,...(evaluating?[existing.student_revision]:[]));
+  `).bind(compressed,nextRevision,client_request_id,now,attachmentIds,...referenceUpdateParams(refs),lessonId,studentId,class_id,existing.teacher_revision,...(evaluating?[existing.student_revision]:[]));
   // A nonempty assignment reply save and its permanent lock commit together.
   // The request/revision predicate prevents a failed optimistic save from locking.
   const result=assignment&&(evaluating?evaluation.feedback.length:validated.length)

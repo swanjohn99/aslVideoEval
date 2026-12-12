@@ -12,7 +12,7 @@ export async function computeContentFingerprint({totalBytes, partHashes} = {}) {
       !Array.isArray(partHashes) || partHashes.length !== Math.ceil(totalBytes / CHUNK_BYTES))
     throw new TypeError('Invalid fingerprint manifest size or part count');
   for (const part of partHashes) {
-    if (typeof part !== 'string' || !/^[0-9a-f]{64}$/.test(part))
+    if (typeof part !== 'string' || part.length !== 64 || !/^[0-9a-f]{64}$/.test(part))
       throw new TypeError('Invalid SHA-256 part digest');
   }
   return hashChunk(new TextEncoder().encode(

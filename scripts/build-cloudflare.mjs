@@ -11,6 +11,7 @@ await writeFile(studioHtmlPath, studioHtml
   .replace('<main class="workspace">', '<main class="workspace teacher-right-navigation teacher-content-compact" data-studio-panel-side="right">')
   .replace('id="studio-startup" aria-label="Opening Studio" hidden', 'id="studio-startup" aria-label="Opening Studio"'));
 await cp('shared/classes-data', 'dist/shared/classes-data', {recursive: true});
+await cp('shared/media-fingerprint.js', 'dist/shared/media-fingerprint.js');
 // Bundle local-only Slide Recorder in the same Worker assets.
 await cp('slide-recorder/dist', 'dist/slide-recorder', {recursive: true});
 const recorderHtmlPath = 'dist/slide-recorder/index.html';

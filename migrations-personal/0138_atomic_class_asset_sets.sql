@@ -130,3 +130,33 @@ BEGIN
     );
     DELETE FROM media_references WHERE source_type='class' AND asset_id=OLD.id;
 END;
+
+-- class_teacher: separately versioned document reference set; no writes when unchanged.
+ALTER TABLE class_blobs ADD COLUMN teacher_asset_set_signature BLOB;
+ALTER TABLE class_blobs ADD COLUMN teacher_asset_set_pending_ids TEXT;
+CREATE TRIGGER media_ref_class_teacher_insert AFTER INSERT ON class_blobs
+WHEN NEW.teacher_asset_set_pending_ids IS NOT NULL BEGIN
+  DELETE FROM media_references WHERE source_type='class_teacher' AND source_id=NEW.class_id
+    AND (asset_id NOT IN (SELECT value FROM json_each(NEW.teacher_asset_set_pending_ids)) OR NOT (CASE WHEN substr(media_references.asset_id,1,11)='attachment:' THEN EXISTS(SELECT 1 FROM rich_text_attachments a WHERE a.id=media_references.asset_id AND a.owner_id=NEW.teacher_id) ELSE EXISTS(SELECT 1 FROM assets a WHERE a.id=media_references.asset_id AND a.owner_id=NEW.teacher_id) END));
+  INSERT INTO media_references(source_type,source_id,asset_id)
+    SELECT 'class_teacher',NEW.class_id,j.value FROM json_each(NEW.teacher_asset_set_pending_ids) j
+    WHERE (CASE WHEN substr(j.value,1,11)='attachment:' THEN EXISTS(SELECT 1 FROM rich_text_attachments a WHERE a.id=j.value AND a.owner_id=NEW.teacher_id) ELSE EXISTS(SELECT 1 FROM assets a WHERE a.id=j.value AND a.owner_id=NEW.teacher_id) END) AND NOT EXISTS(SELECT 1 FROM media_references WHERE source_type='class_teacher' AND source_id=NEW.class_id AND asset_id=j.value);
+  UPDATE class_blobs SET teacher_asset_set_signature=CASE WHEN
+    (SELECT COUNT(*) FROM media_references WHERE source_type='class_teacher' AND source_id=NEW.class_id)=json_array_length(NEW.teacher_asset_set_pending_ids)
+    THEN NEW.teacher_asset_set_signature ELSE NULL END, teacher_asset_set_pending_ids=NULL WHERE class_id=NEW.class_id;
+END;
+CREATE TRIGGER media_ref_class_teacher_update AFTER UPDATE OF teacher_asset_set_pending_ids ON class_blobs
+WHEN NEW.teacher_asset_set_pending_ids IS NOT NULL BEGIN
+  DELETE FROM media_references WHERE source_type='class_teacher' AND source_id=NEW.class_id
+    AND (asset_id NOT IN (SELECT value FROM json_each(NEW.teacher_asset_set_pending_ids)) OR NOT (CASE WHEN substr(media_references.asset_id,1,11)='attachment:' THEN EXISTS(SELECT 1 FROM rich_text_attachments a WHERE a.id=media_references.asset_id AND a.owner_id=NEW.teacher_id) ELSE EXISTS(SELECT 1 FROM assets a WHERE a.id=media_references.asset_id AND a.owner_id=NEW.teacher_id) END));
+  INSERT INTO media_references(source_type,source_id,asset_id)
+    SELECT 'class_teacher',NEW.class_id,j.value FROM json_each(NEW.teacher_asset_set_pending_ids) j
+    WHERE (CASE WHEN substr(j.value,1,11)='attachment:' THEN EXISTS(SELECT 1 FROM rich_text_attachments a WHERE a.id=j.value AND a.owner_id=NEW.teacher_id) ELSE EXISTS(SELECT 1 FROM assets a WHERE a.id=j.value AND a.owner_id=NEW.teacher_id) END) AND NOT EXISTS(SELECT 1 FROM media_references WHERE source_type='class_teacher' AND source_id=NEW.class_id AND asset_id=j.value);
+  UPDATE class_blobs SET teacher_asset_set_signature=CASE WHEN
+    (SELECT COUNT(*) FROM media_references WHERE source_type='class_teacher' AND source_id=NEW.class_id)=json_array_length(NEW.teacher_asset_set_pending_ids)
+    THEN NEW.teacher_asset_set_signature ELSE NULL END, teacher_asset_set_pending_ids=NULL WHERE class_id=NEW.class_id;
+END;
+CREATE TRIGGER media_ref_class_teacher_delete AFTER DELETE ON class_blobs
+BEGIN
+  DELETE FROM media_references WHERE source_type='class_teacher' AND source_id=OLD.class_id;
+END;
