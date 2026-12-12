@@ -7,9 +7,8 @@ import {bindStudioVideoAspect,syncStudioPositionButtons} from './studio-layout.j
 import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {recordStudentSubmission, openVideoPopup} from './student-recorder.js';
-import {renderVideoTextContent} from './teaching-description.js';
 import {mountLocalVideoDownload} from './video-actions.js';
-import {createCommentEditor,renderCommentRichText,renderCommentPreview,ensureCommentAttachmentsReady} from './studio-comment-rich-text.js';
+import {createCommentEditor,renderCommentRichText,renderCommentPreview,ensureCommentAttachmentsReady,hasStudioText} from './studio-comment-rich-text.js';
 
 import {isStudioInstruction, showStudioCommentAuthor, studioStageAuthor, studioParticipationStart, studioParticipationEnd, studioParticipationMessage, studioResponseButtonLabel, studioParticipationNextChange, studioCommentOptions, studioCommentFormatAllowed, partitionStudioDiscussion, orderDiscussionThreads, studentTimedCommentVideo} from './studio-discussion-order.js';
 import {groupStudentReviews,reviewCounts} from './student-thread-review.js';
@@ -906,6 +905,20 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const edit=document.createElement('button');edit.type='button';edit.className='quiet small studio-comment-edit';
     edit.textContent='Edit';edit.disabled=locked;edit.title=locked?instructionLockMessage:'';edit.onclick=()=>openCommentEdit(item);container.prepend(edit);
   }
+  // One mounted text surface for every Studio instruction, response and reply.
+  // Selection and save policy stay in the controller; rendering/editing use
+  // the same rich-text module in teacher and student Studio.
+  function renderStageText(item){
+    const section=$('[data-focused-text]'), body=$('[data-focused-text-body]');
+    const heading=$('[data-focused-text-heading]');
+    heading.hidden=!item?.is_prompt;
+    heading.textContent=item?.is_prompt?(selected?.is_assignment?'Assignment prompt':'Lesson description'):'';
+    section.classList.toggle('is-instruction',isStudioInstruction(item,{isAssignment:Boolean(selected?.is_assignment)}));
+    section.hidden=!hasStudioText(item);
+    if(section.hidden)body.replaceChildren();
+    else showFocusedCommentText(body,item);
+    return !section.hidden;
+  }
   function openCommentEdit(item){
     if(!canEditComment(item))return;
     if(posting)return;
@@ -1152,8 +1165,6 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     player.removeAttribute('src');
     player.load();
 
-    const focusedTextSection = $('[data-focused-text]');
-    const focusedTextBody = $('[data-focused-text-body]');
     const hasVideo = hasStageVideo();
     const videoNodes = ['.unit-player', '.unit-timeline', '.unit-controls', '.unit-markers'].map($);
 
@@ -1162,14 +1173,12 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     $('[data-captured]').hidden = !hasVideo;
     syncComposerLabels();
 
+    for (const node of videoNodes) node.hidden = !hasVideo;
+    player.hidden = !hasVideo;
+    const hasText=renderStageText(focusedComment||buildPromptComment(selected,blobState));
+    $('.unit-empty').hidden = Boolean(focusedComment)||hasVideo||hasText;
     if (focusedComment) {
-      $('[data-description]').hidden = true;
-      for (const node of videoNodes) node.hidden = !hasVideo;
-      player.hidden = !hasVideo;
-      $('.unit-empty').hidden = true;
       if (hasVideo) {
-        focusedTextSection.hidden = !String(focusedComment.body||'').trim() || focusedComment.body==='Video comment';
-        if(!focusedTextSection.hidden){focusedTextSection.classList.toggle('is-instruction',isStudioInstruction(focusedComment,{isAssignment:Boolean(selected?.is_assignment)}));showFocusedCommentText(focusedTextBody,focusedComment);}
         const targetCommentId = focusedComment.id;
         void storage.bindPlayer(player, focusedComment.asset_id, {
           userInitiated: true,
@@ -1177,25 +1186,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         }).then(() => {
           if (focusedComment?.id === targetCommentId) player.playbackRate = playbackSpeed;
         });
-      } else {
-        focusedTextSection.hidden = false;
-        const instruction = isStudioInstruction(focusedComment, {isAssignment: Boolean(selected?.is_assignment)});
-        focusedTextSection.classList.toggle('is-instruction', instruction);
-        showFocusedCommentText(focusedTextBody,focusedComment);
       }
     } else {
-      focusedTextSection.hidden = true;
-      renderVideoTextContent($('.unit-watch'), {
-        videoNodes,
-        hasVideo: !!selected?.asset_id,
-        textSection: $('[data-description]'),
-        textBody: $('[data-description-body]'),
-        nodes: selected?.description,
-        storage,
-        notify: say
-      });
-      player.hidden = !selected?.asset_id;
-      $('.unit-empty').hidden = !!selected?.asset_id || !$('[data-description]').hidden;
       if (selected?.asset_id) {
         const requestedId = selected.id;
         void storage.bindPlayer(player, selected.asset_id, {
@@ -1705,29 +1697,24 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     $('[data-assignment-instructions-heading]').hidden = !assignmentDiscussion;
     $('.unit-comments-header').classList.toggle('assignment-instructions-header', assignmentDiscussion);
     $('[data-panel-side-toggle]').hidden = !root.closest('.workspace')?.classList.contains('teacher-right-navigation');
-    $('[data-description-heading]').textContent = next?.is_assignment ? 'Assignment prompt' : 'Lesson description';
     const displayTitle = next?.title || (next?.is_assignment ? 'Choose an assignment' : 'Choose a lesson');
     $('[data-title]').textContent = displayTitle;
     $('[data-title]').title = displayTitle;
 
     const hasVideo = !!next?.asset_id, canComment = !!commentVideoId(next);
-    $('[data-focused-text]').hidden = true;
     $('[data-composer-timestamp]').hidden = !hasVideo;
     $('[data-capture]').hidden = !hasVideo;
     $('[data-captured]').hidden = !hasVideo;
     $('[data-composer-heading]').textContent = hasVideo ? 'Add a timestamped comment' : 'Add a comment';
 
-    renderVideoTextContent($('.unit-watch'), {
-      videoNodes: ['.unit-player', '.unit-timeline', '.unit-controls', '.unit-markers'].map($),
-      hasVideo, textSection: $('[data-description]'), textBody: $('[data-description-body]'),
-      nodes: next?.description, storage, notify: say
-    });
+    for(const node of ['.unit-player','.unit-timeline','.unit-controls','.unit-markers'].map($))node.hidden=!hasVideo;
+    const hasText=renderStageText(buildPromptComment(next,null));
     $('.unit-comments').hidden = !canComment;
     root.classList.toggle('no-comments', !canComment);
     $('[data-quick-bar]').hidden = !canComment;
     $('[data-feedback]').hidden = !canComment;
     player.hidden = !hasVideo;
-    $('.unit-empty').hidden = hasVideo;
+    $('.unit-empty').hidden = hasVideo||hasText;
     $('[data-form]').hidden = true;
 
     const pending = next && readPending(next);
