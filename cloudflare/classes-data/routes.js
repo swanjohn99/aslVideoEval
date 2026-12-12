@@ -289,7 +289,13 @@ export async function handleClasses(req,env,user,path){
     return error('METHOD_NOT_ALLOWED','Method not allowed',405);
   }
 
-  // Original owners can verify old archives even when new exports are disabled.
+  // The deployment flag controls teacher content only, never personal-work exports.
+  if(route==='/student/archives/policy'){
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    return reply({teacher_content_enabled:env.CLASS_ARCHIVE_EXPORT_ENABLED==='1'});
+  }
+
+  // Original owners can verify old archives even when teacher-content exports are disabled.
   // Neither endpoint checks enrollment or reads archived class content from D1.
   if(route==='/student/archives/key'||route==='/student/archives/verify'||route==='/student/archives/finalize'){
     const keyRoute=route.endsWith('/key');
@@ -300,7 +306,7 @@ export async function handleClasses(req,env,user,path){
       const signature=req.headers.get('X-Archive-Signature');
       const manifest=await verifyArchiveManifest(env.CLASS_ARCHIVE_SECRET,owner,new TextDecoder('utf-8',{fatal:true}).decode(raw),signature);
       if(route.endsWith('/finalize')){
-        if(env.CLASS_ARCHIVE_EXPORT_ENABLED!=='1')return error('NOT_FOUND','Not found.',404);
+        if(manifest.includes_instructional_content&&env.CLASS_ARCHIVE_EXPORT_ENABLED!=='1')return error('INSTRUCTION_EXPORT_DISABLED','Teacher instructional content export is disabled. Start a personal-work export instead.',403);
         const db=env.DB.withSession?.('first-primary')??env.DB;
         const latest=await db.prepare(`SELECT b.teacher_revision FROM class_blob_memberships m
           JOIN class_blobs b ON b.class_id=m.class_id
@@ -319,16 +325,15 @@ export async function handleClasses(req,env,user,path){
     }
   }
 
-  // Acquisition remains explicitly disabled until packaging, owner validation
-  // and legal rollout review are complete. Existing live access is unaffected.
+  // Personal-work acquisition is independent of the teacher-content rollout flag.
   const archiveMatch=/^\/student\/classes\/([^/]+)\/archive-manifest$/.exec(route);
   if(archiveMatch){
-    if(env.CLASS_ARCHIVE_EXPORT_ENABLED!=='1')return error('NOT_FOUND','Not found.',404);
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     const classId=decodeClassId(archiveMatch[1]);
     if(!classId)return error('INVALID_REQUEST','Invalid class ID.',400);
     const include=new URL(req.url).searchParams.get('instructions');
     if(include!==null&&include!=='0'&&include!=='1')return error('INVALID_REQUEST','Invalid instructions option.',400);
+    if(include==='1'&&env.CLASS_ARCHIVE_EXPORT_ENABLED!=='1')return error('INSTRUCTION_EXPORT_DISABLED','Teacher instructional content export is disabled. Uncheck instructional content to export your own work.',403);
     try{
       const manifest=await loadClassArchiveManifest(env.DB,owner,classId,{includeInstructions:include==='1'});
       return reply(await signArchiveManifest(env.CLASS_ARCHIVE_SECRET,manifest));
