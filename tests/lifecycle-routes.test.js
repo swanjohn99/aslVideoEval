@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {readdirSync,readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {handleLifecycleRoute} from '../cloudflare/lifecycle-routes.js';
-import {handleLms} from '../cloudflare/lms.js';
+import {handleLms,serveMedia,scheduledCleanup} from '../cloudflare/lms.js';
+import {hashChunk} from '../shared/media-fingerprint.js';
+import {uploadRichTextAttachment,serveRichTextAttachment} from '../cloudflare/rich-text-attachments.js';
 import {loadEnrolledStudentAssets,loadTeacherPublishedAssets} from '../cloudflare/class-blobs.js';
 import {loadWorkspaceMetadata} from '../cloudflare/review-lifecycle.js';
 
@@ -134,7 +136,7 @@ test('full migrations-personal schema has no orphaned triggers and supports medi
   db.exec('UPDATE lifecycle_policy SET writes_available=1 WHERE singleton=1');
   const d1WithBatch={
     ...d1,
-    batch:async stmts=>{const out=[];for(const s of stmts)out.push(await s.run());return out;}
+    batch:async stmts=>{db.exec('BEGIN IMMEDIATE');try{const out=[];for(const s of stmts)out.push(await s.run());db.exec('COMMIT');return out;}catch(e){db.exec('ROLLBACK');throw e;}}
   };
   const sha='0'.repeat(64);
   const wfRes=await handleLms(
@@ -157,4 +159,117 @@ test('full migrations-personal schema has no orphaned triggers and supports medi
   assert.ok(wfBody.id);
   assert.equal(wfBody.workflow_id,wfBody.id);
   assert.equal(wfBody.workflow_generation,1);
+});
+
+
+test('fresh canonical schema deduplicates authenticated route uploads and protects physical bytes',async t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const dir=new URL('../migrations-personal/',import.meta.url);
+  for(const file of readdirSync(dir).filter(f=>f.endsWith('.sql')).sort())db.exec(readFileSync(new URL(file,dir),'utf8'));
+  const addUser=id=>db.prepare('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)').run(id,id+'@example.edu',id,'s','h',1000,1000);
+  addUser('a');addUser('b');addUser('c');
+  assert.equal(db.prepare("SELECT count(*) AS n FROM pragma_table_info('assets') WHERE name='object_key'").get().n,0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM pragma_table_info('rich_text_attachments') WHERE name='object_key'").get().n,0);
+  const D1={prepare:sql=>({bind:(...args)=>({
+    first:async()=>db.prepare(sql).get(...args)??null,
+    all:async()=>({results:db.prepare(sql).all(...args)}),
+    run:async()=>({meta:{changes:Number(db.prepare(sql).run(...args).changes)}})
+  })}),async batch(stmts){
+    db.exec('BEGIN IMMEDIATE');
+    try{const out=[];for(const s of stmts)out.push(await s.run());db.exec('COMMIT');return out;}
+    catch(e){db.exec('ROLLBACK');throw e;}
+  }};
+  const objects=new Map(),pending=new Map(),deleted=[];
+  const bucket={
+    async createMultipartUpload(key,options){
+      const uploadId=crypto.randomUUID();
+      pending.set(uploadId,{key,options,parts:new Map()});
+      return {uploadId};
+    },
+    resumeMultipartUpload(key,id){
+      return {
+        async uploadPart(number,bytes){
+          const p=pending.get(id);
+          assert.equal(p.key,key);
+          const etag=crypto.randomUUID();p.parts.set(number,{etag,bytes:new Uint8Array(bytes)});return {partNumber:number,etag};
+        },
+        async complete(parts){
+          const p=pending.get(id);
+          if(!p)throw Error('Already completed');
+          const chunks=parts.map(({partNumber,etag})=>{const part=p.parts.get(partNumber);assert.equal(part.etag,etag);return part.bytes;});
+          const blob=new Blob(chunks);
+          const o={key,size:blob.size,customMetadata:p.options.customMetadata,httpEtag:'"media"',blob};
+          objects.set(key,o);pending.delete(id);return o;
+        },
+        async abort(){pending.delete(id);}
+      };
+    },
+    async head(key){return objects.get(key)||null;},
+    async get(key,options){const o=objects.get(key);if(!o)return null;const range=options?.range;return {...o,body:range?o.blob.slice(range.offset,range.offset+range.length).stream():o.blob.stream()};},
+    async put(key,blob,options){if(objects.has(key))return null;const o={key,size:blob.size,blob,customMetadata:options.customMetadata,httpEtag:'"media"'};objects.set(key,o);return o;},
+    async delete(key){deleted.push(key);objects.delete(key);}
+  };
+  const env={DB:D1,VIDEOS:bucket};
+  const call=(path,user,method='GET',body)=>handleLms(req(path,method,body),env,{id:user},path);
+  const bytes=new Uint8Array([1,2,3,4]);
+  const partHash=await hashChunk(bytes);
+  const manifest={version:1,part_size:10485760,total_size:bytes.length,sha256_parts:[partHash]};
+  const intent={kind:'reference',filename:'a.mp4',mime:'video/mp4',size:bytes.length,metadata:{},manifest,protocol_version:2,client_request_id:'request'};
+  assert.equal((await call('/api/media/workflows','a','POST',{...intent,protocol_version:1})).status,426);
+  async function upload(owner,filename,mime){
+    const start=await call('/api/media/workflows',owner,'POST',{...intent,filename,mime});
+    assert.equal(start.status,201);
+    const wf=(await start.json()).workflow_id;
+    const reserve=await call('/api/media/workflows/'+wf+'/uploads',owner,'POST');
+    assert.equal(reserve.status,201);
+    const id=(await reserve.json()).upload_id;
+    const partPath='/api/uploads/'+id+'/parts/1';
+    const send=body=>handleLms(new Request('https://example.test'+partPath,{method:'PUT',headers:{'Content-Length':String(body.length)},body}),env,{id:owner},partPath);
+    assert.equal((await send(new Uint8Array([9,2,3,4]))).status,422);
+    assert.equal((await send(bytes)).status,200);
+    const completePath='/api/uploads/'+id+'/complete';
+    const complete=await call(completePath,owner,'POST');
+    assert.equal(complete.status,201);
+    const asset=(await complete.json()).asset_id;
+    assert.equal((await call(completePath,owner,'POST')).status,200);
+    assert.equal((await call('/api/media/workflows/'+wf+'/commit',owner,'POST')).status,200);
+    return asset;
+  }
+  const a=await upload('a','one.mp4','video/mp4');
+  const b=await upload('b','two.webm','video/webm');
+  assert.notEqual(a,b);
+  const physical=db.prepare("SELECT * FROM media_objects WHERE state='ready'").all();
+  assert.equal(physical.length,1);
+  const first=physical[0];
+  assert.equal(db.prepare('SELECT count(*) AS n FROM assets WHERE media_object_id=?').get(first.id).n,2);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM upload_parts').get().n,0);
+  const get=(owner,id,method='GET')=>serveMedia(new Request('https://example.test/media/'+id,{method}),env,{id:owner});
+  const response=await get('a',a);
+  assert.equal(response.headers.get('Content-Type'),'video/mp4');
+  assert.match(response.headers.get('Content-Disposition'),/one.mp4/);
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()),bytes);
+  const head=await get('b',b,'HEAD');
+  assert.equal(head.headers.get('Content-Type'),'video/webm');
+  assert.match(head.headers.get('Content-Disposition'),/two.webm/);
+  await assert.rejects(get('b',a),{status:403});
+  const attachment='attachment:00000000-0000-4000-8000-000000000001';
+  const putAttachment=body=>uploadRichTextAttachment(new Request('https://example.test/upload',{method:'PUT',headers:{'X-Attachment-Owner':'c','X-Attachment-Name':'three.pdf','X-Attachment-Size':String(body.length)},body}),env,{id:'c'},attachment);
+  assert.equal((await putAttachment(bytes)).status,200);
+  assert.equal((await putAttachment(bytes)).status,200);
+  assert.equal((await putAttachment(new Uint8Array([9,2,3,4]))).status,409);
+  assert.equal(db.prepare('SELECT media_object_id FROM rich_text_attachments WHERE id=?').get(attachment).media_object_id,first.id);
+  const attachmentResponse=await serveRichTextAttachment(new Request('https://example.test/media/'+attachment),env,{id:'c'},attachment);
+  assert.equal(attachmentResponse.headers.get('Content-Type'),'application/octet-stream');
+  assert.match(attachmentResponse.headers.get('Content-Disposition'),/three.pdf/);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM media_objects').get().n,1);
+  // Expiry of a logical asset and the old upload's age cannot delete shared bytes.
+  db.prepare('UPDATE assets SET archive_deleted_at=1 WHERE id=?').run(a);
+  db.exec('UPDATE uploads SET created_at=0; UPDATE media_temporary_deletions SET created_at=0');
+  await scheduledCleanup(env);
+  assert.equal(deleted.length,2);
+  assert.ok(!deleted.includes(first.object_key));
+  assert.ok(objects.has(first.object_key));
+  assert.equal((await get('b',b)).status,200);
+  await assert.rejects(get('a',a),{status:403});
 });
