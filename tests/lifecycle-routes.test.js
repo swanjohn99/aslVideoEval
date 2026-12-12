@@ -8,6 +8,7 @@ import {hashChunk} from '../shared/media-fingerprint.js';
 import {uploadRichTextAttachment,serveRichTextAttachment} from '../cloudflare/rich-text-attachments.js';
 import {loadEnrolledStudentAssets,loadTeacherPublishedAssets} from '../cloudflare/class-blobs.js';
 import {loadWorkspaceMetadata} from '../cloudflare/review-lifecycle.js';
+import {createAttachmentUploadAdapter} from '../web/attachment-upload-adapter.js';
 
 function createDb(){
   const db=new DatabaseSync(':memory:');
@@ -273,4 +274,37 @@ test('fresh canonical schema deduplicates authenticated route uploads and protec
   assert.ok(objects.has(first.object_key));
   assert.equal((await get('b',b)).status,200);
   await assert.rejects(get('a',a),{status:403});
+  await t.test('attachment adapter synchronizes through the Worker router',async t=>{
+    let localRecord;
+    const uploaded=Promise.withResolvers();
+    const session={
+      ready:Promise.resolve(),
+      store:{
+        async listMedia(){return localRecord?[localRecord]:[];},
+        async saveLocal(record){localRecord={...record,status:'local'};},
+        async markAttachmentSynced(id,owner){
+          assert.equal(id,localRecord.id);assert.equal(owner,'c');
+          localRecord.status='synced';
+        }
+      },
+      async trackUpload(action){
+        try{await action();uploaded.resolve();}
+        catch(error){uploaded.reject(error);throw error;}
+      }
+    };
+    const storage={user:{id:'c'},mediaSession:session,registerAttachment:()=>true};
+    const adapter=createAttachmentUploadAdapter(storage);
+    t.after(()=>adapter.stop());
+    t.mock.method(globalThis,'fetch',async(path,options)=>{
+      const request=new Request('https://example.test'+path,options);
+      return handleLms(request,env,storage.user,new URL(request.url).pathname);
+    });
+    adapter.start(session,'c');
+    const node=await adapter.save(new File([bytes],'adapter.pdf',{type:'application/pdf'}));
+    await uploaded.promise;
+    assert.equal(localRecord.status,'synced');
+    assert.equal(db.prepare('SELECT media_object_id FROM rich_text_attachments WHERE id=?').get(node.id).media_object_id,first.id);
+    const response=await serveRichTextAttachment(new Request('https://example.test/media/'+node.id),env,storage.user,node.id);
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()),bytes);
+  });
 });

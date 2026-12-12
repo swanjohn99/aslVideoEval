@@ -33,7 +33,7 @@ export function createAttachmentUploadAdapter(storage){
         try{
           await s.trackUpload(async()=>{
             if(!active(s,o))throw new Error('Account changed.');
-            const response=await fetch('/api/rich-text-attachments/'+encodeURIComponent(node.id),{
+            const response=await fetch('/api/attachments/upload/'+encodeURIComponent(node.id),{
               method:'PUT',credentials:'same-origin',signal,body:record.blob,
               headers:{'Content-Type':'application/octet-stream','X-Attachment-Owner':o,
                 'X-Attachment-Name':encodeURIComponent(node.name),'X-Attachment-Size':String(node.size)}

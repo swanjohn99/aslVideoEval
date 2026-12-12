@@ -205,6 +205,7 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
       catch(error){notify(error.message,true);}
     }
     currentId=id||null;selectionEpoch++;
+    uploadInProgress=false;imageInput.value='';
     editor.replaceChildren();
     if(id && Array.isArray(description))editor.append(decodeForEditor(description));
     editor.contentEditable=String(!!id);
@@ -218,6 +219,7 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
   function restore(id,description) {
     if(currentId!==id)return;
     selectionEpoch++;
+    uploadInProgress=false;imageInput.value='';
     clearTimeout(saved);
     editor.replaceChildren();
     if(Array.isArray(description))editor.append(decodeForEditor(description));
@@ -254,7 +256,7 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
     return range&&editor.contains(range.commonAncestorContainer)?range.cloneRange():null;
   }
   const mayAttach=()=>!!currentId&&editor.contentEditable==='true'&&(!toolbar?.canEdit||toolbar.canEdit());
-  async function insertAttachments(files,range=captureRange(),epoch=selectionEpoch){
+  async function insertAttachments(files,range=captureRange(),epoch=selectionEpoch,deferChanges=false){
     if(!storage?.saveAttachment){notify('File attachments require cloud storage.',true);return;}
     for(const file of files){
       if(epoch!==selectionEpoch||!mayAttach())return;
@@ -266,8 +268,10 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
           range.collapse(false);range.insertNode(chip);range.setStartAfter(chip);range.collapse(true);
           const selection=window.getSelection();selection?.removeAllRanges();selection?.addRange(range);
         }else editor.append(chip);
-        editor.dispatchEvent(new Event('input',{bubbles:true}));
-        flush();
+        if(!deferChanges){
+          editor.dispatchEvent(new Event('input',{bubbles:true}));
+          flush();
+        }
       }catch(error){notify(error.message,true);}
     }
   }
@@ -307,10 +311,15 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
     uploadInProgress=true;
     const epoch=selectionEpoch;
     try{
-      await insertAttachments(files,captureRange(),epoch);
+      // Publish the completed batch only after get() can read it again.
+      await insertAttachments(files,captureRange(),epoch,true);
     }finally{
-      uploadInProgress=false;imageInput.value='';
-      if(epoch===selectionEpoch)flush();
+      if(epoch===selectionEpoch){
+        uploadInProgress=false;imageInput.value='';
+        editor.dispatchEvent(new Event('input',{bubbles:true}));
+        clearTimeout(saved);
+        flush();
+      }
     }
   }
   imageInput.addEventListener('change',()=>{

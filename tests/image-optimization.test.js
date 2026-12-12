@@ -61,3 +61,105 @@ test('browser image optimization caps dimensions and bytes and preserves PNG alp
   assert.ok(results.reduced.width<2560);assert.equal(results.reduced.type,'image/png');
   assert.ok(results.untouched);assert.ok(results.rejected);
 });
+
+test('teaching pictures notify the Library once after preparation and ignore stale selections',async t=>{
+  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const page=await browser.newPage();
+  const paths=['web/teaching-description.js','web/rich-text-attachment.js','shared/classes-data/rich-text-attachment.js'];
+  const sources=new Map(await Promise.all(paths.map(async path=>['/'+path,
+    await readFile(new URL('../'+path,import.meta.url),'utf8')])));
+  await page.route('http://localhost/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    return route.fulfill({contentType:path.endsWith('.js')?'text/javascript':'text/html',
+      body:sources.get(path)||'<!doctype html><div><input id="pictures" type="file"></div><div id="editor"></div>'});
+  });
+  await page.goto('http://localhost/');
+  const results=await page.evaluate(async()=>{
+    const {createTeachingDescriptionEditor}=await import('/web/teaching-description.js');
+    const editor=document.getElementById('editor'),imageInput=document.getElementById('pictures');
+    const saves=[],inputs=[],changes=[],errors=[];
+    const storage={saveAttachment:file=>new Promise(resolve=>{
+      const node={type:'attachment',id:'attachment:'+crypto.randomUUID(),name:file.name,size:file.size,created_at:Date.now()};
+      saves.push(()=>resolve(node));
+    })};
+    const controller=createTeachingDescriptionEditor({editor,imageInput,storage,
+      onChange:(id,nodes)=>changes.push({id,nodes}),notify:message=>errors.push(message)});
+    // The Library reads get() synchronously on input to enable Save and report errors.
+    editor.addEventListener('input',()=>{
+      try{inputs.push(controller.get());}catch(error){errors.push(error.message);}
+    });
+    const blocked=()=>{try{controller.get();return false;}catch{return true;}};
+    const settle=()=>new Promise(resolve=>setTimeout(resolve,0));
+    controller.select('first',[]);
+    const insertion=controller.insertImages([
+      new File(['first'],'first.jpg',{type:'image/jpeg'}),
+      new File(['second'],'second.png',{type:'image/png'})
+    ]);
+    const before={blocked:blocked(),inputs:inputs.length,changes:changes.length};
+    saves[0]();await settle();
+    const between={blocked:blocked(),inputs:inputs.length,changes:changes.length,pending:saves.length};
+    saves[1]();await insertion;
+    // A completion event must not leave a debounced duplicate save behind.
+    await new Promise(resolve=>setTimeout(resolve,700));
+    const completed={inputs:structuredClone(inputs),changes:structuredClone(changes),errors:[...errors],nodes:controller.get()};
+
+    const staleInsertion=controller.insertImages([new File(['stale'],'stale.jpg',{type:'image/jpeg'})]);
+    const replacement=[{type:'text',text:'The newly selected document'}];
+    controller.select('second',replacement);
+    inputs.length=0;changes.length=0;errors.length=0;
+    const selectedImmediately=controller.get();
+    const newInsertion=controller.insertImages([new File(['new'],'new.png',{type:'image/png'})]);
+    saves[2]();await staleInsertion;
+    const stale={blocked:blocked(),inputs:[...inputs],changes:[...changes],errors:[...errors]};
+    saves[3]();await newInsertion;
+    const selectedCompleted={inputs:[...inputs],changes:[...changes],errors:[...errors],nodes:controller.get()};
+
+    const obsoleteInsertion=controller.insertImages([new File(['old'],'obsolete.jpg',{type:'image/jpeg'})]);
+    const restored=[{type:'text',text:'Restored document'}];
+    controller.restore('second',restored);
+    inputs.length=0;changes.length=0;errors.length=0;
+    const restoredImmediately=controller.get();
+    const restoredInsertion=controller.insertImages([new File(['restored'],'restored.png',{type:'image/png'})]);
+    saves[4]();await obsoleteInsertion;
+    const obsolete={blocked:blocked(),inputs:[...inputs],changes:[...changes],errors:[...errors]};
+    saves[5]();await restoredInsertion;
+    const restoredCompleted={inputs:[...inputs],changes:[...changes],errors:[...errors],nodes:controller.get()};
+
+    // Ordinary Attach file keeps its immediate change notification.
+    inputs.length=0;changes.length=0;errors.length=0;
+    document.querySelector('button[data-attachment-control]').click();
+    const attachmentInput=document.querySelector('input[data-attachment-control]');
+    const transfer=new DataTransfer();transfer.items.add(new File(['pdf'],'notes.pdf',{type:'application/pdf'}));
+    attachmentInput.files=transfer.files;attachmentInput.dispatchEvent(new Event('change'));
+    saves[6]();await settle();
+    const ordinary={inputs:[...inputs],changes:[...changes],errors:[...errors],nodes:controller.get()};
+    controller.select(null,[]);
+    return {before,between,completed,stale,selectedImmediately,selectedCompleted,replacement,
+      obsolete,restoredImmediately,restoredCompleted,restored,ordinary};
+  });
+  assert.deepEqual(results.before,{blocked:true,inputs:0,changes:0});
+  assert.deepEqual(results.between,{blocked:true,inputs:0,changes:0,pending:2});
+  assert.deepEqual(results.completed.errors,[]);
+  assert.equal(results.completed.inputs.length,1);
+  assert.deepEqual(results.completed.inputs[0],results.completed.nodes);
+  assert.deepEqual(results.completed.nodes.map(node=>node.name),['first.jpg','second.png']);
+  assert.deepEqual(results.completed.changes,[{id:'first',nodes:results.completed.nodes}]);
+  assert.deepEqual(results.selectedImmediately,results.replacement);
+  assert.deepEqual(results.stale,{blocked:true,inputs:[],changes:[],errors:[]});
+  assert.deepEqual(results.selectedCompleted.errors,[]);
+  assert.deepEqual(results.selectedCompleted.inputs,[results.selectedCompleted.nodes]);
+  assert.deepEqual(results.selectedCompleted.changes,[{id:'second',nodes:results.selectedCompleted.nodes}]);
+  assert.deepEqual(results.selectedCompleted.nodes.slice(0,-1),results.replacement);
+  assert.equal(results.selectedCompleted.nodes.at(-1).name,'new.png');
+  assert.deepEqual(results.restoredImmediately,results.restored);
+  assert.deepEqual(results.obsolete,{blocked:true,inputs:[],changes:[],errors:[]});
+  assert.deepEqual(results.restoredCompleted.errors,[]);
+  assert.deepEqual(results.restoredCompleted.inputs,[results.restoredCompleted.nodes]);
+  assert.deepEqual(results.restoredCompleted.changes,[{id:'second',nodes:results.restoredCompleted.nodes}]);
+  assert.deepEqual(results.restoredCompleted.nodes.slice(0,-1),results.restored);
+  assert.equal(results.restoredCompleted.nodes.at(-1).name,'restored.png');
+  assert.deepEqual(results.ordinary.errors,[]);
+  assert.deepEqual(results.ordinary.inputs,[results.ordinary.nodes]);
+  assert.deepEqual(results.ordinary.changes,[{id:'second',nodes:results.ordinary.nodes}]);
+  assert.equal(results.ordinary.nodes.at(-1).name,'notes.pdf');
+});
