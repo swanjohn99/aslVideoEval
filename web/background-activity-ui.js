@@ -10,10 +10,10 @@ export function mountBackgroundActivity(host,{session,connectivity}){
   const busy=new Set();
   const make=(tag,text,cls)=>{const node=doc.createElement(tag);if(text)node.textContent=text;if(cls)node.className=cls;return node;};
   function close(){panel.hidden=true;button.setAttribute('aria-expanded','false');}
-  function toggle(){if(panel.hidden){panel.hidden=false;button.setAttribute('aria-expanded','true');}else close();}
+  function toggle(){if(panel.hidden){panel.hidden=false;button.setAttribute('aria-expanded','true');render();}else close();}
   function rowNode(row){
     const article=make('article','','activity-item');article.dataset.status=row.status;
-    article.append(make('strong',row.title),make('p',row.message||({processing:'In progress.',queued:'Queued.',waiting:'Waiting.',warning:'Warning.',error:'Could not complete.',success:'Completed.'}[row.status])));
+    article.append(make('strong',({error:'Error: ',warning:'Warning: ',waiting:'Waiting: ',success:'Completed: '}[row.status]||'')+row.title),make('p',row.message||({processing:'In progress.',queued:'Queued.',waiting:'Waiting.',warning:'Warning.',error:'Could not complete.',success:'Completed.'}[row.status])));
     if(Number.isFinite(row.progress)){const progress=make('progress');progress.max=100;progress.value=row.progress;progress.setAttribute('aria-label',row.title+' progress');article.append(progress);}
     if(row.details){const detail=make('details');detail.append(make('summary','Technical details'),make('p',row.details));article.append(detail);}
     if(row.retry){
@@ -44,6 +44,7 @@ export function mountBackgroundActivity(host,{session,connectivity}){
     button.querySelector('[data-activity-count]').textContent=state.count?String(state.count):'';
     button.setAttribute('aria-label','Activity: '+label);
     button.title=label;
+    button.querySelector('[data-activity-count]').setAttribute('aria-hidden','true');
     summary.textContent=actionError||label;
     // Do not replace focused retry controls or expanded technical details on
     // unrelated background updates; refresh when focus returns to the header.
