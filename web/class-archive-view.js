@@ -53,6 +53,7 @@ export function mountClassArchiveView(dialog,{getAccountId,onModeChange=()=>{}})
         const open=button('',()=>void openArchive(row.id),'quiet');
         open.append(el('strong','',row.title),el('span','muted','Exported '+date(row.createdAt)+' · '+size(row.size)));
         const remove=button('Remove',async()=>{
+          if(importJob)return;
           if(!confirm('Remove this imported archive from this device? Your original archive file is not deleted.'))return;
           try{check();await store.remove(row.id);await refreshPicker();}catch(e){status.textContent=e.message;}
         },'quiet small');
@@ -64,6 +65,7 @@ export function mountClassArchiveView(dialog,{getAccountId,onModeChange=()=>{}})
     reset();account();await refreshPicker();
   }
   async function openArchive(id){
+    if(importJob)return;
     try{
       check();const expected=owner,token=++epoch;
       const next=await store.get(id);
@@ -141,7 +143,7 @@ export function mountClassArchiveView(dialog,{getAccountId,onModeChange=()=>{}})
     check();selected=entry;clearMedia();detail.replaceChildren(el('h2','',entry.title));
     for(const card of side.querySelectorAll('.class-archive-entry'))card.removeAttribute('aria-current');
     entry.card?.setAttribute('aria-current','true');
-    if(entry.body)detail.append(el('p','class-archive-text',entry.body));
+    if(entry.body&&!list(entry.rich_text).length)detail.append(el('p','class-archive-text',entry.body));
     if(typeof entry.description==='string')detail.append(el('p','class-archive-text',entry.description));
     renderRich(entry.rich_text||entry.description,detail);
     if(entry.asset_id)mediaHost.append(button('Play video',()=>void play(entry.asset_id,0),'primary'));
@@ -172,18 +174,20 @@ export function mountClassArchiveView(dialog,{getAccountId,onModeChange=()=>{}})
         host.append(button('Save '+String(n.name||'attachment'),()=>void saveAttachment(n),'quiet small'));continue;
       }
       if(typeof n.text==='string'){host.append(document.createTextNode(n.text));continue;}
-      const type=({paragraph:'p',p:'p',strong:'strong',em:'em',u:'u',ul:'ul',ol:'ol',li:'li',br:'br'})[n.type]||'span';
+      const tags={paragraph:'p',p:'p',strong:'strong',em:'em',u:'u',ul:'ul',ol:'ol',li:'li',br:'br'};
+      const type=Object.hasOwn(tags,n.type)?tags[n.type]:'span';
       const child=el(type);renderRich(n.children,child,depth+1);host.append(child);
     }
   }
   async function play(assetId,at=0){
+    let job;
     try{
       check();const currentRecord=record;
       const descriptor=record.media.find(m=>m.id===assetId);
       if(!descriptor||descriptor.mime==='application/octet-stream')throw Error('Video is missing from this archive.');
       const existing=mediaHost.querySelector('video');
       if(existing&&existing.dataset.assetId===assetId&&existing.src){existing.currentTime=at;void existing.play().catch(()=>{});return;}
-      clearMedia();const job=new AbortController();mediaJob=job;
+      clearMedia();job=new AbortController();mediaJob=job;
       mediaHost.append(el('p','muted','Opening local video…'));
       const blob=await readArchiveMedia(record.file,record.key,descriptor,{signal:job.signal});
       if(job.signal.aborted||currentRecord!==record||!dialog.open)return;
@@ -191,7 +195,7 @@ export function mountClassArchiveView(dialog,{getAccountId,onModeChange=()=>{}})
       const player=el('video');player.controls=true;player.playsInline=true;player.preload='metadata';player.dataset.assetId=assetId;
       player.addEventListener('loadedmetadata',()=>{if(at)player.currentTime=Math.min(at,player.duration||at);},{once:true});
       player.src=url;mediaHost.replaceChildren(player);void player.play().catch(()=>{});
-    }catch(e){if(e.name!=='AbortError'&&dialog.open)mediaHost.replaceChildren(el('p','class-archive-status',e.message));}
+    }catch(e){if(e.name!=='AbortError'&&dialog.open&&(!job||mediaJob===job))mediaHost.replaceChildren(el('p','class-archive-status',e.message));}
   }
   async function saveAttachment(node){
     const currentRecord=record;
