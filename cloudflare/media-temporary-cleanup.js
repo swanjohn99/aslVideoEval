@@ -1,4 +1,4 @@
-// Only durable race-loser fences produced by canonical resolution may be
+// Only durable race-loser or aborted-session fences may be
 // physically removed here. Canonical collection belongs exclusively to PR 4.
 export async function processTemporaryMediaDeletions(env, now=Date.now(), limit=100) {
   // A grace period leaves concurrent conditional PUT retries time to finish.
