@@ -15,12 +15,12 @@ function report(job,{broadcast=true}={}){
   // Do not clone the manifest, receipts, or upload internals into the UI on
   // every acknowledged part. Only status and immutable comment identity travel.
   const previous=reported.get(job.id);
-  const view={id:job.id,filename:job.filename,status:job.status,stage:job.stage,lastError:job.lastError,
+  const view={id:job.id,filename:job.filename,status:job.status,stage:job.stage,lastError:job.lastError,updatedAt:job.updatedAt,
     destination:job.destination,mediaId:job.mediaId,
     ...(job.commentPublication?{commentPublication:job.commentPublication}:{}),
     ...(job.commentResult?{commentResult:job.commentResult}:{})};
   if(job.commentPublication?.state==='synced'&&previous&&previous.commentPublication?.state!=='synced'&&!view.commentResult)view.commentResult={};
-  const signature=JSON.stringify([view.status,view.lastError,view.commentPublication?.state,view.commentPublication?.error]);
+  const signature=JSON.stringify([view.status,view.stage,view.lastError,view.commentPublication?.state,view.commentPublication?.error]);
   if(previous?.signature===signature)return;
   reported.set(job.id,{signature,commentPublication:view.commentPublication});
   self.postMessage({type:'job',job:view});
