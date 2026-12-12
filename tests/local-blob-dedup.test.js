@@ -63,3 +63,21 @@ test('a pending or pinned logical record protects shared physical bytes',async()
   assert.equal(await store.discardJob('job'),true);
   assert.equal((await physical(store)).length,0);
 });
+
+test('shared fingerprint helper consolidates downloaded bytes and completed upload manifest',async()=>{
+  const {hashChunk,computeContentFingerprint,DIGEST_ALG}=await import('../shared/media-fingerprint.js');
+  const db=new FakeIndexedDB(),store=make(db);
+  const partHashes=[await hashChunk(await bytes().arrayBuffer())];
+  const digest=await computeContentFingerprint({totalBytes:4,partHashes});
+  await store.saveLocal({id:'upload',blob:bytes(),job:{id:'upload-job',status:'queued',manifest:{version:1,part_size:10485760,total_size:4,sha256_parts:partHashes}}});
+  await store.saveLocal({id:'download',blob:bytes(),kind:'download',disposable:true});
+  await store.fingerprintMedia('upload',undefined,{partHashes});
+  await make(db).fingerprintMedia('download');
+  assert.equal((await store.getMedia('upload')).digest,digest);
+  assert.equal((await physical(store)).length,1);
+  const done=await store.completeJob('upload-job',{status:'committed'});
+  assert.equal(done.digest,digest);
+  assert.equal(done.digestAlg,DIGEST_ALG);
+  assert.equal(done.manifest,null);
+  assert.deepEqual(done.acknowledgedParts,[]);
+});
