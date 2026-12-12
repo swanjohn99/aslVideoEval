@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {scheduleTimestamp,scheduleDate,displayScheduleDate,normalizeScheduleTimezone,normalizeDeadlineTime,submissionDeadlineLabel} from '../web/schedule-dates.js';
+import {scheduleStartTimestamp,scheduleClockTime,scheduleTimestamp,scheduleDate,displayScheduleDate,normalizeScheduleTimezone,normalizeDeadlineTime,submissionDeadlineLabel} from '../web/schedule-dates.js';
 import {DEFAULT_CLASS_WEEKS, DEFAULT_UNIT_WEEKS, inclusiveEndDate, wholeScheduleWeeks} from '../web/schedule-dates.js';
 import {createScheduleEditor} from '../web/schedule-editor.js';
 import {createPeriodForm, periodDefaults} from '../web/schedule-period-fields.js';
@@ -232,4 +232,19 @@ test('local midnight works across offsets and daylight-saving transitions',()=>{
   assert.equal(scheduleTimestamp('2027-11-08',zone)-scheduleTimestamp('2027-11-07',zone),25*3600000);
   assert.equal(new Date(scheduleTimestamp('2027-09-05','America/Santiago')).toISOString(),'2027-09-05T04:00:00.000Z');
   assert.throws(()=>scheduleTimestamp('2011-12-30','Pacific/Apia'));
+});
+
+test('assignment start clock uses the class timezone, minute precision and shared DST policy',()=>{
+  const zone='America/New_York';
+  assert.equal(scheduleStartTimestamp('2027-01-11',zone,'09:17'),Date.UTC(2027,0,11,14,17));
+  assert.equal(scheduleStartTimestamp('2027-05-21',zone,'09:17'),Date.UTC(2027,4,21,13,17));
+  assert.equal(scheduleStartTimestamp('2027-05-21','Asia/Kolkata','09:17'),Date.UTC(2027,4,21,3,47));
+  assert.equal(scheduleStartTimestamp('2027-03-14',zone,'02:30'),Date.UTC(2027,2,14,7,30));
+  assert.equal(scheduleClockTime(scheduleStartTimestamp('2027-03-14',zone,'02:30'),zone),'03:30');
+  assert.equal(scheduleStartTimestamp('2027-11-07',zone,'01:30'),Date.UTC(2027,10,7,5,30));
+  assert.equal(scheduleStartTimestamp('2027-01-11',zone),scheduleTimestamp('2027-01-11',zone));
+  assert.equal(scheduleClockTime(Date.UTC(2027,0,11,14,17,59,123),zone),'09:17');
+  assert.equal(scheduleClockTime(null,zone),'');
+  assert.equal(scheduleStartTimestamp('',zone,'09:17'),null);
+  assert.throws(()=>scheduleStartTimestamp('2027-01-11',zone,'24:00'));
 });
