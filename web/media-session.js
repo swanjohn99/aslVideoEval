@@ -257,7 +257,13 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       }
       return syncWaiters.get(id);
     },
-    async retry(id) {assertOpen(); if (!queue?.retry) throw new Error('Retry requires the durable upload queue.'); return queue.retry(id);},
+    async retry(id) {
+      assertOpen(); if (!queue?.retry) throw new Error('Retry requires the durable upload queue.');
+      const prior=jobs.get(id);
+      mutate(id,{status:'retrying',stage:undefined,error:null});
+      const optimistic=jobs.get(id);
+      try{return await queue.retry(id);}catch(error){if(prior&&jobs.get(id)===optimistic){jobs.set(id,prior);emit();}throw error;}
+    },
     async discard(id) {assertOpen(); if (!queue?.discard) throw new Error('Discard requires the durable upload queue.'); await queue.discard(id); mutate(id, {status:'discarded'});},
     async acquireUrl(assetId, {signal} = {}) {
       assertOpen(); await ready; assertOpen();
