@@ -859,7 +859,7 @@ export async function handleLms(req, env, user, path) {
     let grant = null;
     try { grant = await issueOfflineMediaGrant(env.DB, {accountId: String(user.id), assetId: asset.id, version}); }
     catch (error) { console.error('Offline media grant unavailable:', error); }
-    return json({allowed: true, asset_id: asset.id, download_available: !!await env.VIDEOS?.head(asset.object_key), digestAlg:asset.digestAlg,digest:asset.digest,size:asset.size, ...(grant ? {grant} : {})});
+    return json({allowed: true, asset_id: asset.id, download_available: !!await env.VIDEOS?.head(asset.object_key), digestAlg:asset.digestAlg,digest:asset.digest,size:asset.size,mime:asset.mime, ...(grant ? {grant} : {})});
   }
 
   if (path === '/api/media/replacement-lock' && req.method === 'GET') {
