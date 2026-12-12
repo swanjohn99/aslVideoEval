@@ -39,7 +39,7 @@ export async function readVerifiedAttachment(body, size, maxBytes) {
       if (done) break;
       if (!(value instanceof Uint8Array) || total + value.byteLength > size)
         throw new TypeError('Attachment length does not match');
-      chunks.push(value.slice());
+      chunks.push(value);
       total += value.byteLength;
       for (let offset = 0; offset < value.byteLength;) {
         const count = Math.min(work.length-used,value.byteLength-offset);
