@@ -107,6 +107,65 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     });
   }
 
+  // Locked-response recovery is not an upload job. Keep exactly the current
+  // recovery take per assignment in the same durable physical media store.
+  // Save/delete and draft pointer replacement are one transaction.
+  function replaceRecoveryRecording(assignmentId,blob,metadata={},owner){
+    if(!assignmentId || !(blob instanceof Blob) || !blob.size)
+      throw new TypeError('A recovery recording and assignment are required.');
+    const account=ownerOf(owner),id=uuid(),key=makeKey(account,id),blobKey=[account,'pending',id];
+    const pointer=draftKey({kind:'recovery-recording',id:assignmentId},account);
+    return transact(['media','jobs','local_blobs','drafts'],'readwrite',(tx,set,fail)=>{
+      const media=tx.objectStore('media'),drafts=tx.objectStore('drafts');
+      const read=drafts.get(pointer);
+      read.onsuccess=()=>{
+        const prior=read.result;
+        const record={key,id,owner:account,blobKey,size:blob.size,mime:blob.type,kind:'recovery-recording',
+          metadata,createdAt:now(),updatedAt:now(),status:'local',disposable:false,pins:[]};
+        tx.objectStore('local_blobs').add({key:blobKey,owner:account,size:blob.size,blob,createdAt:now()});
+        media.add(record);
+        drafts.put({key:pointer,owner:account,target:'recovery-recording:'+assignmentId,recoveryMediaId:id,updatedAt:now()});
+        if(!prior?.recoveryMediaId){set(record);return;}
+        removeRecoveryPointer(tx,account,prior.recoveryMediaId,()=>set(record),fail);
+      };
+    });
+  }
+  function removeRecoveryPointer(tx,account,id,set,fail){
+    const media=tx.objectStore('media'),jobs=tx.objectStore('jobs'),key=makeKey(account,id);
+    const read=media.get(key);
+    read.onsuccess=()=>{
+      const row=read.result;
+      if(!row){set(false);return;}
+      if(row.owner!==account || row.kind!=='recovery-recording' || row.pins?.length)
+        return fail(new Error('Recovery recording is protected.'));
+      const lookup=jobs.getAll();
+      lookup.onsuccess=()=>{
+        if(lookup.result.some(job=>job.owner===account&&job.mediaId===id&&pendingJob(job)))
+          return fail(new Error('Recovery recording is in use.'));
+        media.delete(key);releasePhysical(tx,row.blobKey,()=>set(true));
+      };
+    };
+  }
+  async function readRecoveryRecording(assignmentId,owner){
+    const account=ownerOf(owner),pointer=await getDraft({kind:'recovery-recording',id:assignmentId},account);
+    if(!pointer?.recoveryMediaId)return null;
+    const media=await getMedia(pointer.recoveryMediaId,account);
+    if(!media || media.kind!=='recovery-recording')return null;
+    const blob=await readBlob(media.id,account);
+    return blob?{blob,metadata:media.metadata}:null;
+  }
+  function clearRecoveryRecording(assignmentId,owner){
+    const account=ownerOf(owner),pointer=draftKey({kind:'recovery-recording',id:assignmentId},account);
+    return transact(['media','jobs','local_blobs','drafts'],'readwrite',(tx,set,fail)=>{
+      const drafts=tx.objectStore('drafts'),read=drafts.get(pointer);
+      read.onsuccess=()=>{
+        if(!read.result?.recoveryMediaId){set(false);return;}
+        drafts.delete(pointer);
+        removeRecoveryPointer(tx,account,read.result.recoveryMediaId,set,fail);
+      };
+    });
+  }
+
   // Complete an immutable generic-file upload without duplicating its bytes.
   function markAttachmentSynced(id,owner){
     return transact(['media'],'readwrite',(tx,set,fail)=>{
@@ -706,7 +765,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     return bytes;
   }
 
-  return { open, saveLocal, markAttachmentSynced, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
+  return { open, saveLocal, replaceRecoveryRecording, readRecoveryRecording, clearRecoveryRecording, markAttachmentSynced, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
     requestDone, requestSubmit, requestPublish, acknowledgeAction,clearResetFinalIntent,
     stageFinalIntent, readFinalIntent, markFinalAcknowledged, pinOrdinaryPayload, markOrdinaryRejected, getAssetAlias,
     readBlob, fingerprintMedia, promoteFingerprint, attachCachedFingerprint, getMedia, getJob, listJobs, listMedia, listAssetAliases, addPin, removePin,
