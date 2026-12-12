@@ -60,7 +60,8 @@ export function mountBackgroundActivity(host,{session,connectivity}){
   const escape=event=>{if(event.key==='Escape'&&!panel.hidden){event.stopPropagation();close();button.focus();}};
   const closeButton=panel.querySelector('[data-activity-close]');
   button.addEventListener('click',toggle);
-  closeButton.addEventListener('click',()=>{close();button.focus();});
+  const closeFromButton=()=>{close();button.focus();};
+  closeButton.addEventListener('click',closeFromButton);
   doc.addEventListener('click',outside);
   host.addEventListener('keydown',escape);
   host.hidden=false;
@@ -70,6 +71,6 @@ export function mountBackgroundActivity(host,{session,connectivity}){
   const onFocusOut=()=>queueMicrotask(()=>{if(!closed&&!list.contains(doc.activeElement))render();});
   list.addEventListener('focusout',onFocusOut);
   return ()=>{closed=true;unsub();unsubConnection();unsubReports();close();host.hidden=true;
-    button.removeEventListener('click',toggle);doc.removeEventListener('click',outside);host.removeEventListener('keydown',escape);list.removeEventListener('focusout',onFocusOut);
+    button.removeEventListener('click',toggle);closeButton.removeEventListener('click',closeFromButton);doc.removeEventListener('click',outside);host.removeEventListener('keydown',escape);list.removeEventListener('focusout',onFocusOut);
     list.replaceChildren();completed.replaceChildren();};
 }
