@@ -1,3 +1,4 @@
+import {deriveArchiveAccountKey,signArchiveManifest,verifyArchiveManifest,MAX_ARCHIVE_MANIFEST_BYTES} from '../class-archive-signing.js';
 import {loadClassArchiveManifest} from '../class-archive.js';
 import {loadTeacherClassRevisions,loadTeacherSyncRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadEnrolledStudentClassRevisions,loadEnrolledStudentClass,loadEnrolledStudentAssets,loadTeacherPublishedAssets,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers,loadTeacherClassAssignmentActivity,loadTeacherWorkspaceActivity} from '../class-blobs.js';
 import {
@@ -288,6 +289,23 @@ export async function handleClasses(req,env,user,path){
     return error('METHOD_NOT_ALLOWED','Method not allowed',405);
   }
 
+  // Original owners can verify old archives even when new exports are disabled.
+  // Neither endpoint checks enrollment or reads archived class content from D1.
+  if(route==='/student/archives/key'||route==='/student/archives/verify'){
+    const keyRoute=route.endsWith('/key');
+    if(req.method!==(keyRoute?'GET':'POST'))return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    try{
+      if(keyRoute)return reply({key:await deriveArchiveAccountKey(env.CLASS_ARCHIVE_SECRET,owner)});
+      const raw=await readBounded(req.body,MAX_ARCHIVE_MANIFEST_BYTES);
+      await verifyArchiveManifest(env.CLASS_ARCHIVE_SECRET,owner,new TextDecoder('utf-8',{fatal:true}).decode(raw),req.headers.get('X-Archive-Signature'));
+      return reply({valid:true});
+    }catch(e){
+      if(e?.code==='CHUNK_TOO_LARGE')return error('INVALID_ARCHIVE','Archive metadata is too large.',413);
+      if(e?.status)return error(e.code||'INVALID_ARCHIVE',e.message,e.status);
+      return error('INVALID_ARCHIVE','Could not verify archive.',400);
+    }
+  }
+
   // Acquisition remains explicitly disabled until packaging, owner validation
   // and legal rollout review are complete. Existing live access is unaffected.
   const archiveMatch=/^\/student\/classes\/([^/]+)\/archive-manifest$/.exec(route);
@@ -299,7 +317,8 @@ export async function handleClasses(req,env,user,path){
     const include=new URL(req.url).searchParams.get('instructions');
     if(include!==null&&include!=='0'&&include!=='1')return error('INVALID_REQUEST','Invalid instructions option.',400);
     try{
-      return reply(await loadClassArchiveManifest(env.DB,owner,classId,{includeInstructions:include==='1'}));
+      const manifest=await loadClassArchiveManifest(env.DB,owner,classId,{includeInstructions:include==='1'});
+      return reply(await signArchiveManifest(env.CLASS_ARCHIVE_SECRET,manifest));
     }catch(e){
       if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
       console.error('Class archive manifest failed',e);
