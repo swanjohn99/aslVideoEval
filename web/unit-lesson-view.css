@@ -268,7 +268,7 @@
   flex:1 1 auto;min-height:280px;
 }
 /* Standalone authoring replaces only stage content, not its header or thread. */
-.unit-watch.composer-standalone>:is([data-description],[data-focused-text],.unit-player,.unit-timeline,.unit-controls,.unit-markers,[data-quiz-checkpoint]){
+.unit-watch.composer-standalone>:is([data-focused-text],.unit-player,.unit-timeline,.unit-controls,.unit-markers,[data-quiz-checkpoint]){
   display:none!important;
 }
 .unit-watch.composer-standalone>.unit-stage-composer{

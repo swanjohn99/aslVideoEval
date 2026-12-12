@@ -1,5 +1,6 @@
 import {normalizeCommentRichText,commentPlainText,commentPreview,commentAttachments,attachmentMime} from '../shared/classes-data/comment-rich-text.js';
-import {attachmentSize} from './rich-text-attachment.js';
+import {attachmentSize,validAttachmentNode,collectAttachmentNodes} from './rich-text-attachment.js';
+import {hasTeachingDescription} from './teaching-description.js';
 export {commentPreview};
 export function renderCommentPreview(container,item){
   const text=document.createElement('span');text.className='studio-preview-text';text.textContent=commentPreview(item);container.replaceChildren(text);
@@ -19,7 +20,7 @@ export function renderCommentPreview(container,item){
 }
 function attachmentElement(node,{storage,editing=false,onError=()=>{},onChange=()=>{}}={}){
   const chip=document.createElement('span');chip.className='studio-comment-attachment';chip.contentEditable='false';chip.dataset.commentAttachment=JSON.stringify(node);
-  const mime=attachmentMime(node.name);
+  const mime=attachmentMime(node.name)||'application/octet-stream';
   const download=document.createElement('button');download.type='button';download.className='quiet small';
   download.textContent='↓ '+node.name+' · '+attachmentSize(node.size);download.disabled=!storage;
   async function blob(){
@@ -65,10 +66,35 @@ function nodesFromDom(parent){
     return [{type,children,...(type==='a'?{href:node.getAttribute('href')}: {})}];
   });
 }
+// The synthetic opening prompt is read-only legacy data, with a wider
+// historical description contract than editable comments. Adapt it to the
+// same safe DOM renderer without truncating it to the comment size limit.
+const legacyTags=new Set(['p','strong','em','u','ul','ol','li','br']);
+const legacyImage=/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+={0,2}$/;
+function legacyDescriptionNodes(nodes){
+  return (Array.isArray(nodes)?nodes:[]).flatMap(node=>{
+    if(!node||typeof node!=='object')return [];
+    if(node.type==='text')return [{type:'text',text:String(node.text||'')}];
+    if(validAttachmentNode(node))return [node];
+    if(node.type==='img')return typeof node.src==='string'&&node.src.length<=100000&&legacyImage.test(node.src)?[{type:'img',src:node.src}]:[];
+    if(!legacyTags.has(node.type))return [];
+    if(node.type==='br')return [{type:'br'}];
+    return [{type:node.type,children:legacyDescriptionNodes(node.children)}];
+  });
+}
+export function hasStudioText(item){
+  if(!item)return false;
+  if(item.is_prompt)return hasTeachingDescription(item.description)||typeof item.description==='string'&&Boolean(item.description.trim());
+  if(!item.asset_id)return true;
+  return (Boolean(String(item.body||'').trim())&&item.body!=='Video comment')||commentAttachments(item.rich_text).length>0;
+}
 function appendNodes(parent,nodes,options){
   for(const node of nodes){
     if(node.type==='text'){parent.append(document.createTextNode(node.text));continue;}
     if(node.type==='attachment'){parent.append(attachmentElement(node,options));continue;}
+    if(node.type==='img'){
+      const img=document.createElement('img');img.className='studio-comment-image';img.alt='Inline illustration';img.src=node.src;parent.append(img);continue;
+    }
     const el=document.createElement(node.type);
     if(node.type==='a'){el.href=node.href;el.target='_blank';el.rel='noopener noreferrer';}
     if(node.children)appendNodes(el,node.children,options);
@@ -77,6 +103,18 @@ function appendNodes(parent,nodes,options){
 }
 export function renderCommentRichText(container,item,options={}){
   container.replaceChildren();
+  if(item?.is_prompt){
+    const nodes=legacyDescriptionNodes(item.description);
+    const storage=options.storage;
+    for(const node of collectAttachmentNodes(nodes))storage?.registerAttachment?.(node);
+    appendNodes(container,nodes,{...options,editing:false});
+    for(const node of collectAttachmentNodes(nodes)){
+      if(storage?.isAutomaticMediaAllowed?.(node.id)&&globalThis.navigator?.onLine!==false)
+        void storage.cacheMediaOnDemand(node.id,{automatic:true}).catch(()=>{});
+    }
+    if(typeof item.description==='string')container.textContent=item.description;
+    return;
+  }
   try{
     if(Array.isArray(item?.rich_text)){
       appendNodes(container,normalizeCommentRichText(item.rich_text),options);return;
