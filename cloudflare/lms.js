@@ -3,8 +3,8 @@ import {retireDueMedia,processCanonicalMediaDeletions} from './media-deletion-se
 import {mediaReferenceSet,referenceUpdateParams} from './media-references.js';
 import {canReadCommentVideo} from './response-comment-blobs.js';
 import {sharedContentRoute} from './shared-content.js';
-import {isAttachmentId,ATTACHMENT_MAX_BYTES} from '../web/rich-text-attachment.js';
-import {uploadRichTextAttachment,attachmentPermission,serveRichTextAttachment} from './rich-text-attachments.js';
+import {isAttachmentId,ATTACHMENT_MAX_BYTES,attachmentNameFailure} from '../web/rich-text-attachment.js';
+import {uploadRichTextAttachment,attachmentPermission,serveRichTextAttachment,canonicalAttachmentFailure} from './rich-text-attachments.js';
 import {replacementDestination,replacementNotAllowed} from './media-replacement-locks.js';
 import {handleLifecycleRoute} from './lifecycle-routes.js';
 import {validateContentManifest} from '../web/lifecycle-contracts.js';
@@ -629,15 +629,22 @@ export async function preflightMedia(env,user,items){
       workflowFail('BAD_REQUEST','Invalid media preflight intent.',400);
   }
   const hashes=[...new Set(items.map(i=>i.digest))];
-  const candidates=await rows(statement(env,`SELECT o.id,o.digest,o.size FROM media_objects o
+  const candidates=await rows(statement(env,`SELECT o.id,o.digest,o.size,o.object_key FROM media_objects o
     WHERE o.digest_alg=? AND o.state='ready' AND o.digest IN (${hashes.map(()=>'?').join(',')}) AND ${reuseSource}`,
     DIGEST_ALG,...hashes,...reuseArgs(user)));
-  const matches=new Map(candidates.map(o=>[o.digest+':'+o.size,o.id]));
+  const matches=new Map(candidates.map(o=>[o.digest+':'+o.size,o]));
   const results=[];
   for(const item of items){
     try{
-      const objectId=matches.get(item.digest+':'+item.size);
-      results.push(item.type==='video'?await reuseVideo(env,user,item,objectId):await reuseAttachment(env,user,item,objectId));
+      const candidate=matches.get(item.digest+':'+item.size);
+      if(item.type==='attachment'){
+        const policy=attachmentNameFailure(item.filename,item.size)||
+          (candidate?await canonicalAttachmentFailure(env,item,candidate.object_key):null);
+        if(policy){results.push({status:'error',code:policy.code,message:policy.message,httpStatus:policy.status});continue;}
+        // No verified candidate: require bytes rather than trusting client metadata.
+        if(!candidate){results.push(uploadRequired());continue;}
+      }
+      results.push(item.type==='video'?await reuseVideo(env,user,item,candidate?.id):await reuseAttachment(env,user,item,candidate?.id));
     }catch(error){
       if(!(error instanceof HttpError))throw error;
       results.push({status:'error',code:error.code||'BAD_REQUEST',message:error.message,httpStatus:error.status});

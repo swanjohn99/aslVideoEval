@@ -173,8 +173,23 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
       request.onsuccess=()=>{
         const record=request.result;
         if(!record||!record.metadata?.attachment){fail(new Error('Attachment cache record missing.'));return;}
+        delete record.metadata.attachmentFailure;
         record.status='synced';record.kind='download';record.disposable=true;record.updatedAt=now();
         store.put(record);set(record);
+      };
+    });
+  }
+  function markAttachmentFailed(id,owner,failure){
+    return transact(['media'],'readwrite',(tx,set,fail)=>{
+      const store=tx.objectStore('media'),request=store.get(makeKey(ownerOf(owner),id));
+      request.onsuccess=()=>{
+        const record=request.result;
+        if(!record){fail(new Error('Attachment cache record missing.'));return;}
+        if(record.kind==='attachment-upload'&&record.status!=='synced'){
+          record.metadata={...record.metadata,attachmentFailure:failure};
+          record.updatedAt=now();store.put(record);
+        }
+        set(record);
       };
     });
   }
@@ -765,7 +780,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     return bytes;
   }
 
-  return { open, saveLocal, replaceRecoveryRecording, readRecoveryRecording, clearRecoveryRecording, markAttachmentSynced, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
+  return { open, saveLocal, replaceRecoveryRecording, readRecoveryRecording, clearRecoveryRecording, markAttachmentSynced, markAttachmentFailed, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
     requestDone, requestSubmit, requestPublish, acknowledgeAction,clearResetFinalIntent,
     stageFinalIntent, readFinalIntent, markFinalAcknowledged, pinOrdinaryPayload, markOrdinaryRejected, getAssetAlias,
     readBlob, fingerprintMedia, promoteFingerprint, attachCachedFingerprint, getMedia, getJob, listJobs, listMedia, listAssetAliases, addPin, removePin,

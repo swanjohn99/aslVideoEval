@@ -1,4 +1,4 @@
-import {IMAGE_MAX_BYTES,imageAttachmentMime} from './rich-text-attachment.js';
+import {IMAGE_MAX_BYTES,imageAttachmentMime,inspectAttachmentPicture,blobPictureReader} from './rich-text-attachment.js';
 
 export const SCREEN_IMAGE_LONG_EDGE=2560;
 export const SCREEN_JPEG_QUALITY=0.85;
@@ -39,19 +39,18 @@ export async function optimizeAttachmentImage(file){
   if(!isAttachmentImage(file))return {file,notices};
   const mime=String(file.type||'').toLowerCase();
   const namedMime=imageAttachmentMime(file.name);
-  if(mime==='image/svg+xml'||namedMime==='image/svg+xml')
-    throw imageFailure('IMAGE_UNSUPPORTED','Choose a raster picture instead of SVG.');
+  if(['image/svg+xml','image/gif','image/apng'].includes(mime)||['image/svg+xml','image/gif','image/apng'].includes(namedMime))
+    throw imageFailure('IMAGE_UNSUPPORTED','Choose a still raster picture instead of GIF, APNG or SVG.');
+  const signatureInfo=await inspectAttachmentPicture(file.size,blobPictureReader(file),{scanLargePng:true});
+  if(signatureInfo.unsupported)throw imageFailure('IMAGE_UNSUPPORTED','Choose a still picture instead of GIF or animated PNG.');
+  if(signatureInfo.invalid)throw imageFailure('IMAGE_INVALID','Choose a valid raster picture.');
   if(typeof createImageBitmap!=='function'||typeof OffscreenCanvas!=='function')
     throw imageFailure('IMAGE_WORKER_UNAVAILABLE','This browser cannot prepare pictures in the background.');
   let bitmap,canvas;
   try{
     try{bitmap=await createImageBitmap(file);}
     catch{throw imageFailure('IMAGE_INVALID','Choose a valid raster picture that this browser can open.');}
-    const signature=String.fromCharCode(...new Uint8Array(await file.slice(0,6).arrayBuffer()));
-    const isGif=signature==='GIF87a'||signature==='GIF89a';
-    if(isGif&&file.size<=IMAGE_MAX_BYTES)
-      return {file:new File([file],imageName(file.name,'gif'),{type:'image/gif',lastModified:file.lastModified}),notices};
-    const lossless=!isGif&&['image/png','image/webp'].some(type=>type===mime||type===namedMime);
+    const lossless=['image/png','image/webp'].some(type=>type===mime||type===namedMime);
     const type=lossless?'image/png':'image/jpeg';
     const {width,height}=fitImageDimensions(bitmap.width,bitmap.height);
     canvas=new OffscreenCanvas(width,height);
@@ -70,8 +69,7 @@ export async function optimizeAttachmentImage(file){
       return blob;
     };
     const blob=await encodePictureWithinLimit(encode,{width,height,lossless});
-    if(isGif)notices.push('This large GIF was saved as a still picture.');
-    else if(mime==='image/webp'||namedMime==='image/webp')
+    if(mime==='image/webp'||namedMime==='image/webp')
       notices.push('WebP was converted to PNG; animation, if present, was not retained.');
     return {file:new File([blob],imageName(file.name,lossless?'png':'jpg'),{type,lastModified:file.lastModified}),notices};
   }finally{
