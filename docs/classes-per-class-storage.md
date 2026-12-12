@@ -184,3 +184,7 @@ One row per `class_id`:
   - `GET /api/classes-data/teacher/classes/revisions` includes an indexed `member_count` per class (zero BLOB reads) so collapsed class rows display live `N student(s)` counts on load and refresh without extra requests.
   - `GET /api/classes-data/teacher/classes/:classId/members` loads the accepted student list for the **Student access** section in the class editor (`web/classes-data/views/class-settings-section.js`).
   - `DELETE /api/classes-data/teacher/classes/:classId/members` (same-origin checked) atomically records removed `user_id`s in `class_blob_invitation_removals`, deletes their `class_blob_memberships` rows, and returns the updated `members` list so the UI count updates immediately.
+
+### Assignment start clock
+
+The Classes assignment schedule editor converts the selected local date and clock to the existing `starts_at` UTC millisecond value using the shared schedule-date utilities. No JSON schema, D1 migration, API, or IndexedDB changes are required. Calendar date selection uses the existing parent-aware default; explicit time edits are validated against exact parent and due boundaries, and unchanged timestamps retain their precision. Student participation uses the existing effective timestamp gates; the future response button includes the local start time. Non-assignment schedule editors remain date-only.

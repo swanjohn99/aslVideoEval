@@ -1,5 +1,5 @@
 import {createSliderPeriod} from '../../schedule-period-fields.js';
-import {scheduleDate,scheduleTimestamp,rebaseCalendarTimezone} from '../../schedule-dates.js';
+import {scheduleDate,scheduleTimestamp,scheduleClockTime,scheduleStartTimestamp,rebaseCalendarTimezone} from '../../schedule-dates.js';
 import {classesScheduleFields,lifecycleDate,scheduledEndLabel} from '../../schedule-summary.js';
 import {el,field,section} from './controls.js';
 import {mountScheduleCalendar} from '../../schedule-calendar.js';
@@ -20,6 +20,14 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline,
   const currentZone=getTimezone||(()=>zone),currentDeadline=getDeadline||(()=>deadline);
   const root=section('schedule','Schedule'),start=el('input');
   start.type='date';start.value=scheduleDate(schedule.start,zone);
+  const startClock=kind==='assignment'?el('input'):null;
+  const clockPreview=startClock?el('p','form-note'):null;
+  if(startClock){
+    startClock.type='time';startClock.step='60';startClock.required=true;
+    startClock.value=scheduleClockTime(schedule.start,zone);
+    startClock.disabled=!start.value;
+    clockPreview.setAttribute('aria-live','polite');
+  }
   let updateDeadline=()=>{},calendar=null;
   let cachedZone,cachedConstraints;
   const now=Date.now();
@@ -33,25 +41,55 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline,
     const originalDate=scheduleDate(original,zone,side==='end');
     const value=date===undefined?(side==='start'?start.value:period.endInput.value):date;
     if(!value)return getConstraints().inherited(side);
+    if(side==='start'&&startClock){
+      const baseline=value===originalDate?original:getConstraints().startForDate(value);
+      // Calendar candidates use the parent-aware date default, not a clock
+      // chosen for a different date. Keep unchanged timestamps to the millisecond.
+      if(value!==start.value||!startClock.value||startClock.value===scheduleClockTime(baseline,currentZone()))return baseline;
+      return scheduleStartTimestamp(value,currentZone(),startClock.value);
+    }
     if(value===originalDate){
       return original!=null&&original>now&&zone!==currentZone()&&!(side==='end'&&kind!=='assignment'&&item.end_origin==='manual_close')?rebaseCalendarTimezone(original,zone,currentZone()):original;
     }
     return side==='start'?getConstraints().startForDate(value):scheduleTimestamp(value,currentZone(),true,currentDeadline());
   }
+  function refreshClock(){
+    if(!startClock)return;
+    startClock.disabled=!start.value||start.disabled;
+    clockPreview.textContent='Assignment opens: '+lifecycleDate(getValue('start'),currentZone(),'No scheduled start')+' · '+currentZone()+(!start.value?' (inherited when set)':'');
+  }
+  // Register before the period's listener so its calendar refresh observes the
+  // new date's default clock. The clear button calls onChange directly below.
+  let clockDate=start.value;
+  function syncClockDate(){
+    if(!startClock||clockDate===start.value)return;
+    clockDate=start.value;
+    const baseline=start.value?(start.value===scheduleDate(schedule.start,zone)?schedule.start:getConstraints().startForDate(start.value)):null;
+    startClock.value=scheduleClockTime(baseline,currentZone());
+  }
+  if(startClock)start.addEventListener('input',syncClockDate);
   const durationStart=()=>start.value||scheduleDate(getConstraints().inherited('start'),currentZone());
   const durationEnd=()=>scheduleDate(getConstraints().inherited('end'),currentZone(),true);
-  const period=createSliderPeriod({...schedule,kind,startInput:start,manual:item.end_origin==='manual_close',getTimezone:currentZone,getDeadline:currentDeadline,preventive:true,getDurationStart:durationStart,getDurationEnd:durationEnd,acceptEnd:value=>getConstraints().allowed(getValue('end',value),'end',getValue('start')),onChange:()=>{calendar?.refresh();updateDeadline();}});
+  const period=createSliderPeriod({...schedule,kind,startInput:start,manual:item.end_origin==='manual_close',getTimezone:currentZone,getDeadline:currentDeadline,preventive:true,getDurationStart:durationStart,getDurationEnd:durationEnd,acceptEnd:value=>getConstraints().allowed(getValue('end',value),'end',getValue('start')),onChange:()=>{syncClockDate();refreshClock();calendar?.refresh();updateDeadline();}});
   root.append(period.group);
   calendar=mountScheduleCalendar({period,start,getConstraints,getTimezone:currentZone,getValue,parentLabel:kind==='class'?null:kind==='unit'?'class':'unit',onChange:()=>root.dispatchEvent(new Event('schedule-validity-change',{bubbles:true}))});
+  if(startClock){
+    const clockLabel=el('label','','Start time');clockLabel.append(startClock);
+    const clockField=el('div');clockField.append(clockLabel,clockPreview);
+    period.group.firstElementChild.after(clockField);
+    startClock.addEventListener('input',()=>{refreshClock();calendar.refresh();});
+    refreshClock();
+  }
   calendar.refresh();
+  const valid=()=>calendar.valid()&&(!startClock||startClock.checkValidity());
   function changedPatch(){
-    if(!calendar.valid())throw Error('Resolve conflicting schedule dates before saving.');
+    if(!valid())throw Error('Resolve conflicting schedule dates or start time before saving.');
     const patch={};
-    if(start.value!==scheduleDate(item.starts_at,zone))patch.starts_at=start.value?getValue('start'):null;
+    if(start.value!==scheduleDate(item.starts_at,zone)||(startClock&&start.value&&getValue('start')!==item.starts_at))patch.starts_at=start.value?getValue('start'):null;
     const end=period.changedEnd();if('end' in end)patch[schedule.endKey]=scheduleTimestamp(end.end,currentZone(),true,currentDeadline());
     return patch;
   }
-  const result={element:root,changedPatch,valid:()=>calendar.valid(),refresh(){period.refresh();calendar.refresh();updateDeadline();}};
+  const result={element:root,changedPatch,valid,refresh(){period.refresh();refreshClock();calendar.refresh();updateDeadline();}};
   if(kind==='assignment'){
     const extension=section('assignment-deadline','');
     const head=el('div','classes-deadline-head'),deadlineNote=el('p','form-note classes-deadline-clock','Class time: '+deadline+' · '+zone);

@@ -100,7 +100,7 @@ export function studioParticipationMessage(item,options={}){
 export function studioResponseButtonLabel(item,options={}){
   if(options.isTeacher||!item?.is_assignment)return '+ Add comment';
   const start=studioParticipationStart(item,options);
-  if(start!==null)return 'Starts on '+participationDate(item,start,false);
+  if(start!==null)return 'Starts on '+participationDate(item,start,true);
   const end=studioParticipationEnd(item,options);
   return end!==null?'Ended on '+formatScheduleDay(end,item.schedule_timezone||'UTC',item.cutoff_is_scheduled??(item.close_origin!=='manual_close')):'+ Add response';
 }

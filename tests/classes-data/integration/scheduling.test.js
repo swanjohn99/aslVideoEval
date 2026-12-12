@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {effectiveSchedule,validateScheduleHierarchy,participationWindow,refreshAssignmentCutoffs,scheduledFinalSubmission,initializePublishedStart,rebaseFutureSchedules} from '../../../shared/classes-data/scheduling.js';
 import {applyCommand} from '../../../web/classes-data/render-model.js';
-import {scheduleTimestamp} from '../../../shared/classes-data/schedule-dates.js';
+import {scheduleTimestamp,scheduleStartTimestamp} from '../../../shared/classes-data/schedule-dates.js';
 
 const d=day=>Date.UTC(2027,0,day,17);
 const make=()=>({id:'c',title:'Class',publication_state:'draft',starts_at:d(1),ends_at:d(31),timezone:'UTC',units:[{id:'u',title:'Unit',starts_at:d(5),ends_at:d(20),items:[{id:'a',type:'assignment',title:'Assignment',starts_at:d(10),ends_at:d(18),grace_days:30,close_origin:'scheduled',closes_at:null},{id:'l',type:'lesson',title:'Lesson',starts_at:null,ends_at:null}]}]});
@@ -79,4 +79,23 @@ test('midnight grace preserves the calendar end date across skipped midnight',()
   const due=scheduleTimestamp('2027-09-04',zone,true,'00:00');
   assert.equal(scheduledFinalSubmission(due,1,zone),scheduleTimestamp('2027-09-05',zone,true,'00:00'));
   assert.equal(scheduledFinalSubmission(due,0,zone),due);
+});
+
+test('time-only assignment edit preserves due, grace and manual cutoff; exact bounds and inheritance still apply',()=>{
+  const c=make(),u=c.units[0],a=u.items[0];
+  a.close_origin='manual_close';a.closes_at=d(17);
+  const workspace={classes:[c]},edit=starts_at=>applyCommand(workspace,{type:'patch',target_id:'a',fields:{starts_at}},{now:()=>d(2)}).workspace.classes[0];
+  const start=scheduleStartTimestamp('2027-01-10','UTC','19:37');
+  const changed=edit(start),updated=changed.units[0].items[0];
+  assert.equal(updated.starts_at,start);
+  assert.equal(updated.ends_at,a.ends_at);
+  assert.equal(updated.grace_days,a.grace_days);
+  assert.equal(updated.closes_at,a.closes_at);
+  assert.equal(participationWindow(changed,changed.units[0],updated).start,start);
+  initializePublishedStart(changed,updated,d(9));
+  assert.equal(updated.starts_at,start);
+  assert.throws(()=>edit(d(5)-60000),{code:'INVALID_SCHEDULE'});
+  assert.throws(()=>edit(d(18)+60000),{code:'INVALID_SCHEDULE'});
+  const inherited=edit(null);
+  assert.equal(participationWindow(inherited,inherited.units[0],inherited.units[0].items[0]).start,u.starts_at);
 });

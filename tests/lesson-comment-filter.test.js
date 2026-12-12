@@ -137,7 +137,7 @@ test('student assignment response button uses the effective start and actual cut
   const start=Date.UTC(2027,0,2,2),due=Date.UTC(2027,0,3,2),end=Date.UTC(2027,0,5,2);
   const assignment={is_assignment:true,starts_at:start-86400000,release_at:start,ends_at:due,closes_at:end,schedule_timezone:'America/New_York'};
   const date=t=>new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:assignment.schedule_timezone}).format(t);
-  assert.equal(studioResponseButtonLabel(assignment,{now:start-1}),'Starts on '+date(start));
+  assert.equal(studioResponseButtonLabel(assignment,{now:start-1}),'Starts on '+new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:assignment.schedule_timezone}).format(start));
   assert.match(studioParticipationMessage(assignment,{now:start-1}),/You can add a response once the assignment opens/);
   assert.equal(studioParticipationNextChange(assignment,{now:start-1}),start);
   assert.equal(studioResponseButtonLabel(assignment,{now:start}),'+ Add response');
