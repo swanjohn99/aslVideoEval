@@ -39,11 +39,11 @@ These instructions apply only to this repository and its subdirectories.
 
 - Run automated test suites in standalone CI workflows or locally, not in staging or production deployment workflows. Deployment must not depend on those test jobs. Preserve build failures, target validation, migration checks, release verification, and environment safety gates.
 
-## Staging availability and disposable resources
+## Staging availability and deployment safety
 
 - Normal staging deployments must finish in `preview` with `writes_available=1`. Use `lifecycle_mode=preview` and verify the final remote state; a successful deployment alone does not establish availability.
 - Do not select or leave staging in maintenance unless the user explicitly requests it or rollout verification fails. Temporary maintenance during migrations is expected; restore preview after successful verification. Never bypass failed verification to enable writes.
-- Legacy code does not need preservation or backward compatibility for this rebuild. Project D1 and R2 resources and their data are disposable; reset or replace them when needed for the requested implementation, without adding preservation gates. Do not delete unrelated resources or reset data without a task-related reason.
+- Preserve existing application data and resources by default. Destructive deployment, data resets, or replacement of populated resources require explicit user authorization for the specific task; prior authorization does not carry over to future tasks.
 
 ## Removed UI and dead code
 

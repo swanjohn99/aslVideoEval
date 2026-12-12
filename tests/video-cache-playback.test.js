@@ -157,7 +157,7 @@ test('video, thumbnail and cache permission share one indexed asset authorizatio
       object_key TEXT, mime TEXT, filename TEXT);
     CREATE TABLE teaching_library_entries(owner_id TEXT, current_revision_id TEXT);
     CREATE TABLE authored_revisions(id TEXT, video_asset_id TEXT, assignment_settings_json TEXT DEFAULT '{}');
-    CREATE TABLE class_blob_assets(asset_id TEXT, class_id TEXT);
+    CREATE TABLE media_references(asset_id TEXT, source_id TEXT, source_type TEXT);
     CREATE TABLE class_blob_memberships(class_id TEXT, user_id TEXT);
     CREATE TABLE class_blobs(class_id TEXT, teacher_id TEXT, student_data BLOB, marked_for_deletion INTEGER);
     CREATE TABLE media_workflows(asset_id TEXT, status TEXT);
@@ -170,7 +170,7 @@ test('video, thumbnail and cache permission share one indexed asset authorizatio
     INSERT INTO assets VALUES ('clip','owner',NULL,'video-key','video/mp4','clip.mp4');
     INSERT INTO authored_revisions(id,video_asset_id) VALUES ('revision','clip');
     INSERT INTO teaching_library_entries VALUES ('librarian','revision');
-    INSERT INTO class_blob_assets VALUES ('clip','class');
+    INSERT INTO media_references VALUES ('clip','class','class');
     INSERT INTO class_blob_memberships VALUES ('class','student');
     INSERT INTO class_blobs VALUES ('class','teacher',X'01',0);
   `);

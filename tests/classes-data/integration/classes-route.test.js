@@ -1014,7 +1014,7 @@ test('class asset set: unchanged saves skip reconciliation, diffs are atomic, an
   const refs=[...ids,'attachment:one'];
   const save=async (baseRevision,saveId,assetIds,overrides={})=>call('/teacher/classes/asset-set',
     await buildSaveRequest({...course,...overrides},{baseRevision,saveId,extraAssetIds:assetIds}),context);
-  const links=()=>db.prepare("SELECT asset_id FROM class_blob_assets WHERE class_id='asset-set' ORDER BY asset_id").all().map(x=>x.asset_id);
+  const links=()=>db.prepare("SELECT asset_id FROM media_references WHERE source_type='class' AND source_id='asset-set' ORDER BY asset_id").all().map(x=>x.asset_id);
   const head=()=>db.prepare("SELECT teacher_revision,student_revision,last_save_id,CASE WHEN asset_set_signature IS NOT NULL THEN lower(hex(asset_set_signature)) END AS asset_set_signature,asset_set_pending_ids,teacher_data,student_data FROM class_blobs WHERE class_id='asset-set'").get();
   const before=await save(0,'s1',refs);
   assert.equal(before.status,200);
@@ -1024,19 +1024,19 @@ test('class asset set: unchanged saves skip reconciliation, diffs are atomic, an
   assert.equal(db.prepare("SELECT length(asset_set_signature) AS n FROM class_blobs WHERE class_id='asset-set'").get().n,32);
 
   // An attempted insert (including INSERT OR IGNORE) or deletion would abort.
-  db.exec(`CREATE TRIGGER test_no_asset_insert BEFORE INSERT ON class_blob_assets BEGIN SELECT RAISE(ABORT,'unexpected asset insert'); END;
-    CREATE TRIGGER test_no_asset_delete BEFORE DELETE ON class_blob_assets BEGIN SELECT RAISE(ABORT,'unexpected asset delete'); END;`);
+  db.exec(`CREATE TRIGGER test_no_asset_insert BEFORE INSERT ON media_references BEGIN SELECT RAISE(ABORT,'unexpected asset insert'); END;
+    CREATE TRIGGER test_no_asset_delete BEFORE DELETE ON media_references BEGIN SELECT RAISE(ABORT,'unexpected asset delete'); END;`);
   queries.length=0;
   assert.equal((await save(1,'s2',[...refs].reverse().concat(ids[0]),{title:'Renamed'})).status,200);
   assert.equal(head().teacher_revision,2);
-  assert.ok(!queries.some(q=>/class_blob_assets|FROM assets|FROM rich_text_attachments/i.test(q)));
+  assert.ok(!queries.some(q=>/media_references|FROM assets|FROM rich_text_attachments/i.test(q)));
   db.exec('DROP TRIGGER test_no_asset_insert; DROP TRIGGER test_no_asset_delete;');
 
   // Fail the insert after the old association has been deleted: both the
   // document and the association deletion must roll back, including revisions.
   const snapshot=head(), oldLinks=links();
   const next=[...refs.slice(1),'replacement'];
-  db.exec("CREATE TRIGGER test_asset_failure BEFORE INSERT ON class_blob_assets WHEN NEW.asset_id='replacement' BEGIN SELECT RAISE(ABORT,'simulated association failure'); END;");
+  db.exec("CREATE TRIGGER test_asset_failure BEFORE INSERT ON media_references WHEN NEW.asset_id='replacement' BEGIN SELECT RAISE(ABORT,'simulated association failure'); END;");
   assert.equal((await save(2,'s3',next,{title:'Changed'})).status,503);
   assert.deepEqual(head(),snapshot);
   assert.deepEqual(links(),oldLinks);
@@ -1075,16 +1075,16 @@ test('class asset set: initial insert rolls back on association failure and pre-
   const course=baseClass('new-asset-class',{publication_state:'published',starts_at:1000});
   const save=async (baseRevision,saveId)=>call('/teacher/classes/new-asset-class',
     await buildSaveRequest(course,{baseRevision,saveId,extraAssetIds:['owned']}),context);
-  db.exec("CREATE TRIGGER test_asset_failure BEFORE INSERT ON class_blob_assets BEGIN SELECT RAISE(ABORT,'simulated failure'); END;");
+  db.exec("CREATE TRIGGER test_asset_failure BEFORE INSERT ON media_references BEGIN SELECT RAISE(ABORT,'simulated failure'); END;");
   assert.equal((await save(0,'s1')).status,503);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM class_blobs WHERE class_id='new-asset-class'").get().n,0);
   db.exec('DROP TRIGGER test_asset_failure;');
   assert.equal((await save(0,'s1')).status,200);
   // Simulate a pre-migration row with an out-of-date index.
   db.prepare("UPDATE class_blobs SET asset_set_signature=NULL WHERE class_id='new-asset-class'").run();
-  db.prepare("DELETE FROM class_blob_assets WHERE class_id='new-asset-class'").run();
+  db.prepare("DELETE FROM media_references WHERE source_type='class' AND source_id='new-asset-class'").run();
   assert.equal((await save(1,'s2')).status,200);
-  assert.equal(db.prepare("SELECT asset_id FROM class_blob_assets WHERE class_id='new-asset-class'").get().asset_id,'owned');
+  assert.equal(db.prepare("SELECT asset_id FROM media_references WHERE source_type='class' AND source_id='new-asset-class'").get().asset_id,'owned');
 });
 
 test('browser asset digest is checked before D1 and unsigned legacy saves still canonicalize',async t=>{
@@ -1105,7 +1105,7 @@ test('browser asset digest is checked before D1 and unsigned legacy saves still 
   assert.equal((await call('/teacher/classes/signature',signed,context)).status,200);
   const legacy=await buildSaveRequest({...course,title:'Legacy'},{...opts,baseRevision:1,saveId:'s2',signed:false});
   assert.equal((await call('/teacher/classes/signature',legacy,context)).status,200);
-  assert.deepEqual(db.prepare("SELECT asset_id FROM class_blob_assets WHERE class_id='signature' ORDER BY asset_id").all().map(row=>row.asset_id),['a','b']);
+  assert.deepEqual(db.prepare("SELECT asset_id FROM media_references WHERE source_type='class' AND source_id='signature' ORDER BY asset_id").all().map(row=>row.asset_id),['a','b']);
   assert.equal(db.prepare("SELECT asset_set_pending_ids FROM class_blobs WHERE class_id='signature'").get().asset_set_pending_ids,null);
 });
 

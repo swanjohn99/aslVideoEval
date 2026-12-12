@@ -1,7 +1,8 @@
 // Per-class compressed blob persistence in D1 (class_blobs).
 // Callers authenticate teacherId / student enrollment before calling this module.
 import {readBounded} from '../shared/classes-data/workspace-binary-limits.js';
-import {canonicalClassAssetIds,isCanonicalClassAssetIds,classAssetSetDigest} from '../shared/classes-data/asset-set.js';
+import {canonicalClassAssetIds,isCanonicalClassAssetIds} from '../shared/classes-data/asset-set.js';
+import {syncMediaReferences,mediaReferenceSet,referenceUpdateParams} from './media-references.js';
 import {protectedAssignmentSnapshot} from '../shared/classes-data/model.js';
 import {canonicalJson} from '../shared/classes-data/contracts.js';
 import {validateScheduleHierarchy} from '../shared/classes-data/scheduling.js';
@@ -224,12 +225,9 @@ async function verifiedClassAssetSet(studentData,studentAssetIds,suppliedSignatu
   const invalid=()=>Object.assign(new Error('Invalid student asset set signature'),{code:'INVALID_DOCUMENT',status:400});
   if(suppliedSignature!=null&&!isCanonicalClassAssetIds(raw))throw invalid();
   const ids=suppliedSignature==null?canonicalClassAssetIds(raw):raw;
-  const digest=await classAssetSetDigest(ids);
-  if(suppliedSignature!=null&&suppliedSignature!==digest)throw invalid();
-  return {
-    signature:Uint8Array.from(digest.match(/../g),pair=>parseInt(pair,16)),
-    json:JSON.stringify(ids)
-  };
+  const refs=await syncMediaReferences(ids);
+  if(suppliedSignature!=null&&suppliedSignature!==refs.digest)throw invalid();
+  return refs;
 }
 
 export async function saveTeacherClass(database,teacherId,classId,{base_revision,save_id,active,teacher_data,student_data=null,student_asset_ids=[],student_asset_signature=null},now=Date.now()){
@@ -258,13 +256,14 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
 
   if(base_revision===0){
     await validateIncoming();
+    const teacherRefs=await mediaReferenceSet(incomingCourse);
     const studentRevision=student_data?1:0;
     let receipt=null;
     try{
       await db.prepare(`
-        INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,last_save_id,teacher_data,student_data,marked_for_deletion,updated_at,asset_set_signature,asset_set_pending_ids)
-        VALUES(?,?,?,?,?,?,?,?,0,?,?,?)
-      `).bind(classId,teacherId,active,revision,studentRevision,save_id,teacher_data,student_data,now,assetSignature,assetIdsJson).run();
+        INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,last_save_id,teacher_data,student_data,marked_for_deletion,updated_at,asset_set_signature,asset_set_pending_ids,teacher_asset_set_signature,teacher_asset_set_pending_ids)
+        VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?,?)
+      `).bind(classId,teacherId,active,revision,studentRevision,save_id,teacher_data,student_data,now,assetSignature,assetIdsJson,teacherRefs.signature,teacherRefs.json).run();
       receipt={class_id:classId,revision,student_revision:studentRevision,active,save_id};
     }catch(error){
       const existing=await db.prepare(
@@ -301,6 +300,7 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   }
   if(existing.teacher_revision!==base_revision)throw changed();
   await validateIncoming();
+  const teacherRefs=await mediaReferenceSet(incomingCourse);
 
   // Authoritative assignment-lock check: only inspect class JSON when the class is
   // published (students could start concurrently) or already has started assignments.
@@ -346,9 +346,10 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     const save=db.prepare(`
       UPDATE class_blobs
       SET active=?,teacher_revision=?,last_save_id=?,teacher_data=?,${studentSetSql}updated_at=?,asset_set_signature=?,
-          asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END
+          asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END,
+          teacher_asset_set_signature=?,teacher_asset_set_pending_ids=CASE WHEN teacher_asset_set_signature IS NOT ? THEN ? ELSE NULL END
       WHERE class_id=? AND teacher_id=? AND teacher_revision=? AND marked_for_deletion=0${activityGuardSql}
-    `).bind(active,revision,save_id,teacher_data,...studentSetParams,now,assetSignature,assetSignature,assetIdsJson,classId,teacherId,base_revision,...activityGuardParams);
+    `).bind(active,revision,save_id,teacher_data,...studentSetParams,now,assetSignature,assetSignature,assetIdsJson,...referenceUpdateParams(teacherRefs),classId,teacherId,base_revision,...activityGuardParams);
     // Keep accepted responses on the same assignment and advance only their
     // definition token; the revision/save guard makes this part of the class save.
     const deletedVersions=JSON.stringify(instructionDeletions);
@@ -557,7 +558,7 @@ export async function loadEnrolledStudentAssets(database,userId,{includeAssetRev
       SELECT ba.asset_id AS id
       FROM class_blob_memberships m
       JOIN class_blobs b ON b.class_id=m.class_id
-      JOIN class_blob_assets ba ON ba.class_id=b.class_id
+      JOIN media_references ba ON ba.source_type='class' AND ba.source_id=b.class_id
       WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
     ) ids
     JOIN assets v ON v.id=ids.id
@@ -600,7 +601,7 @@ export async function loadTeacherPublishedAssets(database,teacherId){
       UNION
       SELECT ba.asset_id AS id
       FROM class_blobs b
-      JOIN class_blob_assets ba ON ba.class_id=b.class_id
+      JOIN media_references ba ON ba.source_type='class' AND ba.source_id=b.class_id
       WHERE b.teacher_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
     ) ids
     JOIN assets v ON v.id=ids.id

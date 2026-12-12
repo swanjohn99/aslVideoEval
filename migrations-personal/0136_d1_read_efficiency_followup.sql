@@ -33,18 +33,20 @@ END;
 
 -- Class asset access can change without an assets/media_workflows mutation.
 CREATE TRIGGER IF NOT EXISTS teacher_sync_class_asset_insert
-AFTER INSERT ON class_blob_assets
+AFTER INSERT ON media_references
+WHEN NEW.source_type='class'
 BEGIN
   INSERT INTO teacher_sync_revisions(teacher_id, assets_revision, inactive_classes_revision)
-  SELECT teacher_id, 1, 0 FROM class_blobs WHERE class_id = NEW.class_id
+  SELECT teacher_id, 1, 0 FROM class_blobs WHERE class_id = NEW.source_id
   ON CONFLICT(teacher_id) DO UPDATE SET assets_revision = assets_revision + 1;
 END;
 
 CREATE TRIGGER IF NOT EXISTS teacher_sync_class_asset_delete
-AFTER DELETE ON class_blob_assets
+AFTER DELETE ON media_references
+WHEN OLD.source_type='class'
 BEGIN
   INSERT INTO teacher_sync_revisions(teacher_id, assets_revision, inactive_classes_revision)
-  SELECT teacher_id, 1, 0 FROM class_blobs WHERE class_id = OLD.class_id
+  SELECT teacher_id, 1, 0 FROM class_blobs WHERE class_id = OLD.source_id
   ON CONFLICT(teacher_id) DO UPDATE SET assets_revision = assets_revision + 1;
 END;
 

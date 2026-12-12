@@ -1,3 +1,4 @@
+import {mediaReferenceSet,referenceUpdateParams} from './media-references.js';
 import {validateVideoFeedback,publicVideoFeedback} from '../shared/classes-data/video-feedback.js';
 import {validateLibraryDescription} from './library-description.js';
 import {defaultAssessment,validateAssessment} from '../shared/classes-data/instructional-content.js';
@@ -187,7 +188,8 @@ export async function prepareAuthoredRevision(env,user,input,destination){
   const {questions,...settings}=assignment||{};
   const storedSettings={...settings,...(comments.length?{comments}:{})};
   statements.push(st(env,'INSERT INTO authored_revisions(id,owner_id,title,rich_text_document_id,video_asset_id,assignment_settings_json,quiz_set_id,created_at) VALUES(?,?,?,?,?,?,?,?)',revision,user.id,title,document,asset,JSON.stringify(storedSettings),quiz,stamp));
-  return {revision,statements};
+  const refs=await mediaReferenceSet({asset_id:asset},JSON.parse(description.json),storedSettings);
+  return {revision,statements,refs};
 }
 
 const touch=(env,user)=>st(env,'UPDATE workspace_states SET revision=revision+1 WHERE user_id=?',user.id);
@@ -239,11 +241,11 @@ export async function sharedContentRoute(req,env,user,path){
   const statements=[...prepared.statements];
   if(current){
     if(body.content_revision_id!==current.current_revision_id)fail('The Library content changed. Reload and retry.',409);
-    statements.push(st(env,'UPDATE teaching_library_entries SET current_revision_id=?,updated_at=? WHERE id=? AND owner_id=? AND current_revision_id=?',prepared.revision,Date.now(),entryId,user.id,body.content_revision_id));
+    statements.push(st(env,'UPDATE teaching_library_entries SET current_revision_id=?,updated_at=?,asset_set_signature=?,asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END WHERE id=? AND owner_id=? AND current_revision_id=?',prepared.revision,Date.now(),...referenceUpdateParams(prepared.refs),entryId,user.id,body.content_revision_id));
   }else{
     const tags=body.tags||[];if(!Array.isArray(tags)||tags.length>12||tags.some(t=>typeof t!=='string'||t.length>60))fail('Invalid tags.');
     if(body.favorite!==undefined&&typeof body.favorite!=='boolean')fail('Invalid favorite.');
-    statements.push(st(env,'INSERT INTO teaching_library_entries(id,owner_id,library_type,current_revision_id,tags_json,favorite,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',libraryId,user.id,type,prepared.revision,JSON.stringify(tags),Number(body.favorite||false),Date.now(),Date.now()));
+    statements.push(st(env,'INSERT INTO teaching_library_entries(id,owner_id,library_type,current_revision_id,tags_json,favorite,created_at,updated_at,asset_set_signature,asset_set_pending_ids) VALUES(?,?,?,?,?,?,?,?,?,?)',libraryId,user.id,type,prepared.revision,JSON.stringify(tags),Number(body.favorite||false),Date.now(),Date.now(),prepared.refs.signature,prepared.refs.json));
   }
   statements.push(touch(env,user));
   const results=await env.DB.batch(statements);

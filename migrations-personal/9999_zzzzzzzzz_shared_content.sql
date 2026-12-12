@@ -250,3 +250,33 @@ CREATE TRIGGER shared_assignment_history AFTER INSERT ON media_replacement_locks
 WHEN NEW.destination_key LIKE 'assignment:%' BEGIN
  UPDATE assignments SET has_submissions=1 WHERE 'assignment:'||id=NEW.destination_key;
 END;
+
+-- library: separately versioned document reference set; no writes when unchanged.
+ALTER TABLE teaching_library_entries ADD COLUMN asset_set_signature BLOB;
+ALTER TABLE teaching_library_entries ADD COLUMN asset_set_pending_ids TEXT;
+CREATE TRIGGER media_ref_library_insert AFTER INSERT ON teaching_library_entries
+WHEN NEW.asset_set_pending_ids IS NOT NULL BEGIN
+  DELETE FROM media_references WHERE source_type='library' AND source_id=NEW.id
+    AND (asset_id NOT IN (SELECT value FROM json_each(NEW.asset_set_pending_ids)) OR NOT (CASE WHEN substr(media_references.asset_id,1,11)='attachment:' THEN EXISTS(SELECT 1 FROM rich_text_attachments a WHERE a.id=media_references.asset_id AND a.owner_id=NEW.owner_id) ELSE EXISTS(SELECT 1 FROM assets a WHERE a.id=media_references.asset_id AND a.owner_id=NEW.owner_id) END));
+  INSERT INTO media_references(source_type,source_id,asset_id)
+    SELECT 'library',NEW.id,j.value FROM json_each(NEW.asset_set_pending_ids) j
+    WHERE (CASE WHEN substr(j.value,1,11)='attachment:' THEN EXISTS(SELECT 1 FROM rich_text_attachments a WHERE a.id=j.value AND a.owner_id=NEW.owner_id) ELSE EXISTS(SELECT 1 FROM assets a WHERE a.id=j.value AND a.owner_id=NEW.owner_id) END) AND NOT EXISTS(SELECT 1 FROM media_references WHERE source_type='library' AND source_id=NEW.id AND asset_id=j.value);
+  UPDATE teaching_library_entries SET asset_set_signature=CASE WHEN
+    (SELECT COUNT(*) FROM media_references WHERE source_type='library' AND source_id=NEW.id)=json_array_length(NEW.asset_set_pending_ids)
+    THEN NEW.asset_set_signature ELSE NULL END, asset_set_pending_ids=NULL WHERE id=NEW.id;
+END;
+CREATE TRIGGER media_ref_library_update AFTER UPDATE OF asset_set_pending_ids ON teaching_library_entries
+WHEN NEW.asset_set_pending_ids IS NOT NULL BEGIN
+  DELETE FROM media_references WHERE source_type='library' AND source_id=NEW.id
+    AND (asset_id NOT IN (SELECT value FROM json_each(NEW.asset_set_pending_ids)) OR NOT (CASE WHEN substr(media_references.asset_id,1,11)='attachment:' THEN EXISTS(SELECT 1 FROM rich_text_attachments a WHERE a.id=media_references.asset_id AND a.owner_id=NEW.owner_id) ELSE EXISTS(SELECT 1 FROM assets a WHERE a.id=media_references.asset_id AND a.owner_id=NEW.owner_id) END));
+  INSERT INTO media_references(source_type,source_id,asset_id)
+    SELECT 'library',NEW.id,j.value FROM json_each(NEW.asset_set_pending_ids) j
+    WHERE (CASE WHEN substr(j.value,1,11)='attachment:' THEN EXISTS(SELECT 1 FROM rich_text_attachments a WHERE a.id=j.value AND a.owner_id=NEW.owner_id) ELSE EXISTS(SELECT 1 FROM assets a WHERE a.id=j.value AND a.owner_id=NEW.owner_id) END) AND NOT EXISTS(SELECT 1 FROM media_references WHERE source_type='library' AND source_id=NEW.id AND asset_id=j.value);
+  UPDATE teaching_library_entries SET asset_set_signature=CASE WHEN
+    (SELECT COUNT(*) FROM media_references WHERE source_type='library' AND source_id=NEW.id)=json_array_length(NEW.asset_set_pending_ids)
+    THEN NEW.asset_set_signature ELSE NULL END, asset_set_pending_ids=NULL WHERE id=NEW.id;
+END;
+CREATE TRIGGER media_ref_library_delete AFTER DELETE ON teaching_library_entries
+BEGIN
+  DELETE FROM media_references WHERE source_type='library' AND source_id=OLD.id;
+END;

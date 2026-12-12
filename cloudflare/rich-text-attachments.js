@@ -15,10 +15,10 @@ export async function authorizedAttachment(env,user,id){
   const existing=await first(env,`SELECT f.* FROM rich_text_attachments f
     WHERE f.id=? AND f.ready=1 AND (
       f.owner_id=? OR EXISTS(
-        SELECT 1 FROM class_blob_assets ba
-        JOIN class_blob_memberships m ON m.class_id=ba.class_id
-        JOIN class_blobs b ON b.class_id=ba.class_id
-        WHERE ba.asset_id=f.id AND m.user_id=? AND b.teacher_id=f.owner_id
+        SELECT 1 FROM media_references ba
+        JOIN class_blob_memberships m ON m.class_id=ba.source_id
+        JOIN class_blobs b ON b.class_id=ba.source_id
+        WHERE ba.source_type='class' AND ba.asset_id=f.id AND m.user_id=? AND b.teacher_id=f.owner_id
           AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
       )
     )`,id,user.id,user.id);
