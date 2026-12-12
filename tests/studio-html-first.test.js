@@ -134,7 +134,7 @@ test('archive UI preview is student-only and uses isolated sample markup',()=>{
   assert.match(html,/disabled title="Import will be implemented separately">Import archive from file/);
   assert.match(html,/Back to online mode/);
   assert.match(app,/\$\('studio-archive-preview-open'\)\.hidden = !\(cloudStorage && isLmsStudent\)/);
-  const preview=app.slice(app.indexOf('// Visual-only prototype.'),app.indexOf("archivePreview.addEventListener('keydown'"));
+  const preview=app.slice(app.indexOf("const archivePreview = $('studio-archive-preview');"),app.indexOf("archivePreview.addEventListener('keydown'")).replace(/^\s*\/\/.*$/gm,'');
   assert.ok(preview.includes("openDialog('studio-archive-preview')"));
   assert.ok(preview.includes("archivePreview.addEventListener('close', resetArchivePreview)"));
   assert.doesNotMatch(preview,/\b(?:fetch|storage|indexedDB|navigateStudioContext|navigateStudioAssignment|localStorage)\s*[.(]/);
