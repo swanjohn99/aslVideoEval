@@ -21,3 +21,4 @@ jobs:
       - run: npm ci
       - run: npm run check:media:syntax
       - run: node --test tests/studio-comment-controller.test.js tests/comment-sync.test.js tests/classes-data/integration/response-and-comment-blobs.test.js
+      - run: node --test tests/browser-media-store.test.js tests/local-blob-dedup.test.js tests/upload-manager.test.js tests/media-app-integration.test.js
