@@ -1,12 +1,12 @@
 import {mediaReferenceSet,referenceUpdateParams} from './media-references.js';
 import {canReadCommentVideo} from './response-comment-blobs.js';
 import {sharedContentRoute} from './shared-content.js';
-import {isAttachmentId} from '../web/rich-text-attachment.js';
+import {isAttachmentId,ATTACHMENT_MAX_BYTES} from '../web/rich-text-attachment.js';
 import {uploadRichTextAttachment,attachmentPermission,serveRichTextAttachment} from './rich-text-attachments.js';
 import {replacementDestination,replacementNotAllowed} from './media-replacement-locks.js';
 import {handleLifecycleRoute} from './lifecycle-routes.js';
 import {validateContentManifest} from '../web/lifecycle-contracts.js';
-import {CHUNK_BYTES,hashChunk} from '../shared/media-fingerprint.js';
+import {CHUNK_BYTES,hashChunk,DIGEST_ALG,computeContentFingerprint} from '../shared/media-fingerprint.js';
 import {completeVerifiedMultipart,fingerprintVerifiedParts} from './media-verification.js';
 import {canonicalResolutionStatements} from './media-canonical-resolution.js';
 import {processTemporaryMediaDeletions} from './media-temporary-cleanup.js';
@@ -535,6 +535,114 @@ export async function discardMediaWorkflow(env, user, id) {
   return {workflow_id: id, status: 'discarded'};
 }
 
+// Same-account reuse only. Classroom access alone does not allow hash-only
+// copying. Keep candidate lookup and the write-time authorization predicate identical.
+const reuseSource = `(
+  EXISTS(SELECT 1 FROM assets a WHERE a.media_object_id=o.id
+    AND a.archive_deleted_at IS NULL AND a.retention_deleted_at IS NULL
+    AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=a.id AND w.status<>'committed')
+    AND (a.owner_id=? OR EXISTS(SELECT 1 FROM teaching_library_entries t
+      JOIN authored_revisions r ON r.id=t.current_revision_id WHERE t.owner_id=? AND r.video_asset_id=a.id)))
+  OR EXISTS(SELECT 1 FROM rich_text_attachments f WHERE f.media_object_id=o.id AND f.ready=1 AND f.owner_id=?)
+)`;
+const reuseArgs=user=>[user.id,user.id,user.id];
+const uploadRequired=()=>({status:'upload_required'});
+
+async function reuseVideo(env,user,item,objectId){
+  const row=await getMediaWorkflow(env,user,item.workflowId);
+  const body=JSON.parse(row.request_json);
+  const manifest=validateContentManifest(body.manifest,{maxSize:MAX_VIDEO});
+  if(body.size!==item.size || manifest.total_size!==item.size ||
+    await computeContentFingerprint({totalBytes:item.size,partHashes:manifest.sha256_parts})!==item.digest)
+    workflowFail('CONTENT_MISMATCH','Preflight does not match the immutable workflow manifest.',422);
+  if(row.status==='committed')return workflowResult(row);
+  await assertWorkflowCurrent(env,row);
+  if(!objectId || row.status!=='reserved' || row.current_upload_id)return uploadRequired();
+  const now=Date.now(),assetId=uid(),token=uid();
+  const receipt={workflow_id:row.id,status:'committed',asset_id:assetId,destination_key:row.destination_key,generation:row.generation};
+  const authority=`EXISTS(SELECT 1 FROM media_workflows w JOIN media_destination_heads h
+    ON h.destination_key=w.destination_key AND h.latest_workflow_id=w.id AND h.generation=w.generation
+    WHERE w.id=? AND w.owner_id=? AND w.generation=? AND w.status='reserved'
+      AND w.current_upload_id IS NULL AND w.expires_at>?)`;
+  const proof=[row.id,user.id,row.generation,now];
+  const done="EXISTS(SELECT 1 FROM media_workflows w WHERE w.id=? AND w.commit_token=? AND w.status='committed')";
+  await env.DB.batch([
+    statement(env,`INSERT INTO assets(id,owner_id,kind,media_object_id,filename,mime,size,metadata_json,created_at)
+      SELECT ?,?,?,o.id,?,?,?,?,? FROM media_objects o WHERE o.id=? AND o.digest_alg=? AND o.digest=? AND o.size=?
+      AND o.state='ready' AND ${reuseSource} AND ${authority}`,
+      assetId,user.id,body.kind,filename(body.filename),body.kind==='evaluated'?'video/mp4':String(body.mime||'video/mp4').split(';')[0],
+      item.size,JSON.stringify(metadata(body.metadata)),now,objectId,DIGEST_ALG,item.digest,item.size,...reuseArgs(user),...proof),
+    statement(env,`UPDATE media_workflows SET status='committed',asset_id=?,result_json=?,commit_token=?,updated_at=?
+      WHERE id=? AND ${authority} AND EXISTS(SELECT 1 FROM assets WHERE id=? AND owner_id=? AND media_object_id=?)`,
+      assetId,JSON.stringify(receipt),token,now,row.id,...proof,assetId,user.id,objectId),
+    statement(env,`UPDATE media_destination_heads SET committed_workflow_id=?,committed_asset_id=?,updated_at=?
+      WHERE destination_key=? AND latest_workflow_id=? AND generation=? AND ${done}`,
+      row.id,assetId,now,row.destination_key,row.id,row.generation,row.id,token),
+    statement(env,`UPDATE media_objects SET unreferenced_at=NULL,updated_at=? WHERE id=? AND ${done}`,now,objectId,row.id,token)
+  ]);
+  const latest=await getMediaWorkflow(env,user,row.id);
+  return latest.status==='committed'?workflowResult(latest):uploadRequired();
+}
+
+async function reuseAttachment(env,user,item,objectId){
+  const {id,filename:name,size,digest}=item;
+  const existing=await first(env,`SELECT f.filename,f.size,o.digest FROM rich_text_attachments f
+    JOIN media_objects o ON o.id=f.media_object_id AND o.state='ready' WHERE f.id=? AND f.owner_id=? AND f.ready=1`,id,user.id);
+  if(existing){
+    if(existing.filename!==name || existing.size!==size || existing.digest!==digest)
+      workflowFail('IDEMPOTENCY_CONFLICT','Attachment identity is already reserved.');
+    return {id,ready:true,status:'committed'};
+  }
+  if(!objectId)return uploadRequired();
+  const now=Date.now(),key='objects/'+uid();
+  // Reserve and attach in one batch. No R2 generation is written on this path.
+  // The reservation keeps existing PUT retry semantics and prevents ID reuse.
+  await env.DB.batch([
+    statement(env,`INSERT INTO attachment_upload_generations(id,owner_id,filename,size,digest,object_key,created_at,completed_at)
+      SELECT ?,?,?,?,?,?,?,? FROM media_objects o WHERE o.id=? AND o.digest_alg=? AND o.digest=? AND o.size=?
+      AND o.state='ready' AND ${reuseSource} AND NOT EXISTS(SELECT 1 FROM rich_text_attachments WHERE id=?)
+      ON CONFLICT(id) DO NOTHING`,id,user.id,name,size,digest,key,now,now,objectId,DIGEST_ALG,digest,size,...reuseArgs(user),id),
+    statement(env,`INSERT INTO rich_text_attachments(id,owner_id,media_object_id,filename,size,created_at,ready)
+      SELECT ?,?,?,?,?,?,1 WHERE EXISTS(SELECT 1 FROM attachment_upload_generations WHERE id=? AND owner_id=? AND object_key=? AND completed_at=?)
+      AND NOT EXISTS(SELECT 1 FROM rich_text_attachments WHERE id=?)`,id,user.id,objectId,name,size,now,id,user.id,key,now,id),
+    statement(env,`UPDATE media_objects SET unreferenced_at=NULL,updated_at=? WHERE id=?
+      AND EXISTS(SELECT 1 FROM rich_text_attachments WHERE id=? AND owner_id=? AND media_object_id=?)`,now,objectId,id,user.id,objectId)
+  ]);
+  const ready=await first(env,`SELECT f.id FROM rich_text_attachments f JOIN media_objects o ON o.id=f.media_object_id AND o.state='ready'
+    WHERE f.id=? AND f.owner_id=? AND f.filename=? AND f.size=? AND f.ready=1 AND o.digest_alg=? AND o.digest=?`,id,user.id,name,size,DIGEST_ALG,digest);
+  return ready?{id,ready:true,status:'committed'}:uploadRequired();
+}
+
+export async function preflightMedia(env,user,items){
+  if(!Array.isArray(items)||items.length<1||items.length>20)
+    workflowFail('BAD_REQUEST','Supply one to twenty media intents.',400);
+  for(const i of items){
+    if(!i || i.digestAlg!==DIGEST_ALG || typeof i.digest!=='string' || !/^[0-9a-f]{64}$/.test(i.digest) ||
+      !Number.isSafeInteger(i.size)||i.size<1 || i.size>MAX_VIDEO ||
+      !(i.type==='video' && typeof i.workflowId==='string' && i.workflowId.length<=100 ||
+        i.type==='attachment' && isAttachmentId(i.id) && i.size<=ATTACHMENT_MAX_BYTES &&
+        typeof i.filename==='string' && i.filename.length>0 && i.filename.length<=255 &&
+        !/[\x00-\x1f\x7f]/.test(i.filename)))
+      workflowFail('BAD_REQUEST','Invalid media preflight intent.',400);
+  }
+  const hashes=[...new Set(items.map(i=>i.digest))];
+  const candidates=await rows(statement(env,`SELECT o.id,o.digest,o.size FROM media_objects o
+    WHERE o.digest_alg=? AND o.state='ready' AND o.digest IN (${hashes.map(()=>'?').join(',')}) AND ${reuseSource}`,
+    DIGEST_ALG,...hashes,...reuseArgs(user)));
+  const matches=new Map(candidates.map(o=>[o.digest+':'+o.size,o.id]));
+  const results=[];
+  for(const item of items){
+    try{
+      const objectId=matches.get(item.digest+':'+item.size);
+      results.push(item.type==='video'?await reuseVideo(env,user,item,objectId):await reuseAttachment(env,user,item,objectId));
+    }catch(error){
+      if(!(error instanceof HttpError))throw error;
+      results.push({status:'error',code:error.code||'BAD_REQUEST',message:error.message,httpStatus:error.status});
+    }
+  }
+  return {results};
+}
+
 async function workflowRoute(req, env, user, path) {
   if (path === '/api/media/workflows' && req.method === 'POST') {
     try {
@@ -848,6 +956,10 @@ export async function handleLms(req, env, user, path) {
   if (path === '/api/health' && req.method === 'GET') return json({ok: !!env.VIDEOS, storage: 'Cloudflare R2'});
   if (path === '/api/playback-error' && req.method === 'POST') return json({ok: true});
 
+  if(path==='/api/media/preflight' && req.method==='POST'){
+    try {return json(await preflightMedia(env,user,(await req.json()).intents));}
+    catch(error){return workflowException(error);}
+  }
   if (path.startsWith('/api/media/workflows') || path.startsWith('/api/uploads/by-request/')) {
     const handled = await workflowRoute(req, env, user, path);
     if (handled) return handled;
