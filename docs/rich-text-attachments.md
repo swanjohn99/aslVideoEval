@@ -39,13 +39,15 @@ unchanged until integration.
   per preparation call, terminated on settlement or cancellation; do not
   silently fall back to main-thread encoding. The caller retains its input.
 - Raster images are recognized by MIME or filename. Reject SVG, GIF (by MIME,
-  filename or GIF87a/GIF89a signature) and undecodable input; other non-images
+  filename or GIF87a/GIF89a signature), animated PNG (APNG MIME, extension,
+  or PNG animation-control chunk before image data), and undecodable input; other non-images
   pass through unchanged. Fit the long edge to 2560 px
   without upscaling. JPEG quality starts at 0.85. PNG and WebP are encoded as
   PNG to retain transparency; the WebP conversion warns animation may be lost.
-  GIF rejection occurs before decoding and applies only to new preparations;
-  existing saved content remains unchanged. PR 3 must enforce GIF rejection on
-  server upload and dedup preflight. Other supported raster formats become
+  GIF and APNG rejection occurs before decoding and applies only to new
+  preparations; existing saved content remains unchanged. Inspect PNG chunk
+  headers with bounded reads, without loading pixel data. PR 3 must enforce
+  GIF and APNG rejection on server upload and dedup preflight. Other supported raster formats become
   JPEG on white. Output extension matches encoded bytes.
 - Use native createImageBitmap and OffscreenCanvas.convertToBlob. Decode once,
   encode once at default quality, and only if the result exceeds 10 MiB encode
