@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {CHUNK_BYTES,DIGEST_ALG,hashChunk,computeContentFingerprint} from '../../../shared/media-fingerprint.js';
-import {fingerprintVerifiedParts,readVerifiedAttachment} from '../../../cloudflare/media-verification.js';
+import {fingerprintVerifiedParts,readVerifiedAttachment,completeVerifiedMultipart} from '../../../cloudflare/media-verification.js';
 import {canonicalResolutionStatements} from '../../../cloudflare/media-canonical-resolution.js';
 
 test('single PUT and verified multipart use the same fixed-size fingerprint',async()=>{
@@ -108,4 +108,29 @@ test('a deleting generation does not block a new ready object and size mismatch 
   assert.equal(sqlite.prepare("SELECT id FROM media_objects WHERE state='ready'").get().id,'object-2');
   assert.equal(sqlite.prepare("SELECT state FROM intents WHERE id='third'").get().state,'pending');
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM media_temporary_deletions').get().n,0);
+});
+
+test('multipart completion retries recover only the exact server-owned generation',async()=>{
+  const digest=await hashChunk(new Uint8Array([3]));
+  const parts=[{part_number:1,size:1,etag:'verified-etag',verified_sha256:digest,verified_at:1}];
+  const manifest={version:1,part_size:CHUNK_BYTES,total_size:1,sha256_parts:[digest]};
+  const upload={id:'upload-1',object_key:'objects/generation-1',multipart_id:'multipart-1',size:1};
+  const object={key:upload.object_key,size:1,customMetadata:{uploadId:upload.id}};
+  let completes=0,heads=0;
+  const bucket={resumeMultipartUpload(key,id){
+    assert.equal(key,upload.object_key);assert.equal(id,upload.multipart_id);
+    return {async complete(snapshot){
+      assert.deepEqual(snapshot,[{partNumber:1,etag:'verified-etag'}]);
+      if (++completes===1)return object;
+      throw new Error('multipart already completed');
+    }};
+  },async head(key){assert.equal(key,upload.object_key);heads++;return object;}};
+  const first=await completeVerifiedMultipart(bucket,upload,parts,manifest);
+  assert.equal(heads,0);
+  assert.deepEqual(await completeVerifiedMultipart(bucket,upload,parts,manifest),first);
+  assert.equal(heads,1);
+  bucket.head=async()=>({...object,customMetadata:{uploadId:'other'}});
+  await assert.rejects(completeVerifiedMultipart(bucket,upload,parts,manifest),/already completed/);
+  bucket.head=async()=>({...object,size:2});
+  await assert.rejects(completeVerifiedMultipart(bucket,upload,parts,manifest),/already completed/);
 });
