@@ -45,13 +45,27 @@ export function submissionDeadlineLabel(time='00:00',timezone='UTC',at=Date.now(
   const zone=new Intl.DateTimeFormat('en-US',{timeZone:timezone,timeZoneName:'short'}).formatToParts(new Date(at)).find(p=>p.type==='timeZoneName')?.value||timezone;
   return 'Submission at '+clock+' ('+zone+')';
 }
+export function scheduleClockTime(timestamp,timezone='UTC'){
+  if(timestamp==null)return '';
+  const p=parts(Number(timestamp),timezone);
+  return pad(p.hour)+':'+pad(p.minute);
+}
+export function scheduleStartTimestamp(value,timezone='UTC',time='00:00'){
+  if(value==null||value==='')return null;
+  if(typeof time!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))throw new RangeError('Choose a valid start time.');
+  const [hour,minute]=time.split(':').map(Number);
+  return localScheduleTimestamp(value,timezone,hour,minute);
+}
 export function scheduleTimestamp(value,timezone='UTC',end=false,deadlineTime='00:00'){
   if(value===null||value===undefined||value==='')return null;
-  const {y,m,d}=parseDate(value);
   const deadline=normalizeDeadlineTime(deadlineTime);
   const [hour,minute]=deadline.split(':').map(Number);
   // Start at local midnight. A midnight deadline ends the selected calendar day.
-  const target=Date.UTC(y,m-1,d+(end&&deadline==='00:00'?1:0),end?hour:0,end?minute:0);
+  return localScheduleTimestamp(value,timezone,end?hour:0,end?minute:0,end&&deadline==='00:00'?1:0);
+}
+function localScheduleTimestamp(value,timezone,hour,minute,nextDay=0){
+  const {y,m,d}=parseDate(value);
+  const target=Date.UTC(y,m-1,d+nextDay,hour,minute);
   // Find the offsets on both sides of a DST transition, including half-hour
   // changes. Repeated local times choose the earlier instant; nonexistent
   // times move forward by the gap (the usual compatible DST policy).
