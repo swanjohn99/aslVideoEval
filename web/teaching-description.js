@@ -1,4 +1,4 @@
-import {validAttachmentNode,collectAttachmentNodes,attachmentSize} from './rich-text-attachment.js';
+import {validAttachmentNode,collectAttachmentNodes,attachmentSize,imageAttachmentMime} from './rich-text-attachment.js';
 // Safe, structured rich-text content for reusable teaching Library entries.
 // Never persist or render arbitrary HTML: only supported text styles, lists and
 // bounded inline JPEG data images are serialized into description_json.
@@ -50,7 +50,7 @@ export function hasTeachingDescription(nodes) {
     return hasTeachingDescription(node?.children);
   });
 }
-// A file is always a download, even when its bytes represent video/audio.
+// Images render inline with an authorized download; other attachments are downloads.
 function attachmentElement(node,{storage,editing=false,editor,notify=message=>console.warn(message)}={}){
   const chip=document.createElement('span');
   chip.className='rich-text-attachment';chip.contentEditable='false';
@@ -70,6 +70,17 @@ function attachmentElement(node,{storage,editing=false,editor,notify=message=>co
     }catch(error){notify(error.message,true);if(!editing)button.title=error.message;}
     finally{button.disabled=false;}
   });
+  const mime=imageAttachmentMime(node.name);
+  if(mime&&mime!=='image/svg+xml'&&storage?.attachmentBlob){
+    const image=document.createElement('img');image.className='teaching-description-image';image.alt=node.name;image.loading='lazy';
+    chip.append(image);
+    const account=storage.user?.id;
+    void storage.attachmentBlob(node).then(blob=>{
+      if(!chip.isConnected||account!==storage.user?.id)return;
+      const url=URL.createObjectURL(new Blob([blob],{type:mime}));
+      image.onload=image.onerror=()=>URL.revokeObjectURL(url);image.src=url;
+    }).catch(error=>{image.hidden=true;button.title=error.message;});
+  }
   chip.append(button);
   if(editing){
     const remove=document.createElement('button');remove.type='button';remove.className='quiet small rich-text-attachment-remove';
@@ -211,7 +222,7 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
     editor.replaceChildren();
     if(Array.isArray(description))editor.append(decodeForEditor(description));
   }
-  function get() {return value();}
+  function get() {if(uploadInProgress)throw Error('Pictures are still being prepared.');return value();}
   const schedule=()=>{
     if(!currentId||uploadInProgress||editor.contentEditable==='false')return;
     clearTimeout(saved);
@@ -248,7 +259,7 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
     for(const file of files){
       if(epoch!==selectionEpoch||!mayAttach())return;
       try{
-        const node=await storage.saveAttachment(file);
+        const node=await storage.saveAttachment(file,{onImageNotice:message=>{if(epoch===selectionEpoch)notify(message,false);}});
         if(epoch!==selectionEpoch||!mayAttach())return;
         const chip=attachmentElement(node,{storage,editing:true,editor,notify});
         if(range&&editor.contains(range.commonAncestorContainer)){
@@ -262,8 +273,9 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
   }
   async function insertDroppedFiles(files){
     const epoch=selectionEpoch;
-    const images=files.filter(file=>file.type.startsWith('image/'));
-    const other=files.filter(file=>!file.type.startsWith('image/'));
+    const isImage=file=>file.type.startsWith('image/')||imageAttachmentMime(file.name);
+    const images=files.filter(isImage);
+    const other=files.filter(file=>!isImage(file));
     if(images.length)await insertImages(images);
     if(other.length&&epoch===selectionEpoch)await insertAttachments(other,captureRange(),epoch);
   }
@@ -290,47 +302,16 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
       update();
     }
   }
-  async function imageData(file) {
-    if(!file?.type.startsWith('image/'))throw new Error('Choose an image file.');
-    if(file.size>8*1024*1024)throw new Error('Choose an image smaller than 8 MB.');
-    const image=await createImageBitmap(file);
-    try {
-      const ratio=Math.min(1,640/image.width,640/image.height);
-      const canvas=document.createElement('canvas');
-      canvas.width=Math.max(1,Math.round(image.width*ratio));
-      canvas.height=Math.max(1,Math.round(image.height*ratio));
-      canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
-      for(const quality of [.72,.56,.42,.28]) {
-        const src=canvas.toDataURL('image/jpeg',quality);
-        if(src.length<MAX_IMAGE)return src;
-      }
-      throw new Error('Image is still too large after compression.');
-    } finally {image.close();}
-  }
   async function insertImages(files) {
-    if(!currentId||uploadInProgress||editor.contentEditable==='false')return;
+    if(!mayAttach()||uploadInProgress)return;
     uploadInProgress=true;
-    const originallySelected=currentId,epoch=selectionEpoch;
-    try {
-      const existing=JSON.stringify(value()).match(/"type":"img"/g)?.length||0;
-      if(existing+files.length>MAX_IMAGES)throw new Error('Use no more than six inline images.');
-      for(const file of files) {
-        const src=await imageData(file);
-        if(epoch!==selectionEpoch||currentId!==originallySelected||editor.contentEditable==='false')return;
-        const img=document.createElement('img');
-        img.src=src;img.alt='Inline illustration';img.className='teaching-description-image';
-        const selection=window.getSelection();
-        const range=selection?.rangeCount?selection.getRangeAt(0):null;
-        if(range&&editor.contains(range.commonAncestorContainer)){
-          range.deleteContents();range.insertNode(img);
-          range.setStartAfter(img);range.collapse(true);
-          selection.removeAllRanges();selection.addRange(range);
-        }else editor.append(img);
-      }
-      uploadInProgress=false;
-      flush();
-    } catch(error) {notify(error.message,true);}
-    finally {uploadInProgress=false;imageInput.value='';}
+    const epoch=selectionEpoch;
+    try{
+      await insertAttachments(files,captureRange(),epoch);
+    }finally{
+      uploadInProgress=false;imageInput.value='';
+      if(epoch===selectionEpoch)flush();
+    }
   }
   imageInput.addEventListener('change',()=>{
     const files=[...imageInput.files||[]];

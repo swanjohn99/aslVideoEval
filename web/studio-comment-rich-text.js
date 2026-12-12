@@ -123,13 +123,9 @@ export function createCommentEditor({onChange=()=>{},onError=()=>{},storage,canA
         if(atEpoch!==epoch||disabled||!canAttach())break;
         const mime=attachmentMime(file.name);
         if(!mime){onError('Choose a picture, PDF or audio file (not video).');continue;}
-        if(mime.startsWith('image/')&&file.size>10*1024*1024){onError('Pictures must be smaller than 10 MB.');continue;}
-        if(mime.startsWith('image/')){
-          // Decode before persisting; SVG, HTML, renamed videos and corrupt pictures are rejected.
-          try{const bitmap=await createImageBitmap(file);bitmap.close();}catch{onError('Choose a valid raster picture.');continue;}
-        }else if(file.type.startsWith('video/')){onError('Videos must use the video controls.');continue;}
+        if(!mime.startsWith('image/')&&file.type.startsWith('video/')){onError('Videos must use the video controls.');continue;}
         try{
-          const node=await storage.saveAttachment(file);
+          const node=await storage.saveAttachment(file,{onImageNotice:message=>{if(atEpoch===epoch)onError(message);}});
           if(atEpoch!==epoch||disabled||!canAttach())break;
           const chip=attachmentElement(node,options);
           if(range&&editor.contains(range.commonAncestorContainer)){range.collapse(false);range.insertNode(chip);range.setStartAfter(chip);range.collapse(true);}

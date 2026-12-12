@@ -1,4 +1,4 @@
-import {validAttachmentNode} from './rich-text-attachment.js';
+import {validAttachmentNode,IMAGE_MAX_BYTES} from './rich-text-attachment.js';
 // Structured rich comment text. Plain body remains the compatibility/search projection.
 const formats = {jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',pdf:'application/pdf',mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4',ogg:'audio/ogg',oga:'audio/ogg'};
 export const attachmentMime=name=>{const ext=String(name||'').split('.').pop().toLowerCase();return Object.hasOwn(formats,ext)?formats[ext]:null;};
@@ -18,7 +18,7 @@ export function normalizeCommentRichText(nodes) {
       if(!n||typeof n!=='object'||++count>1000)throw Error('Invalid formatted comment.');
       if(n.type==='attachment'){
         if(!isCommentAttachment(n)||++attachments>20)throw Error('Use up to 20 supported pictures, PDFs or audio files.');
-        if(attachmentMime(n.name).startsWith('image/')&&n.size>10*1024*1024)throw Error('Pictures must be smaller than 10 MB.');
+        if(attachmentMime(n.name).startsWith('image/')&&n.size>IMAGE_MAX_BYTES)throw Error('Pictures must be at most 10 MiB.');
         return {type:'attachment',id:n.id,name:n.name,size:n.size,created_at:n.created_at};
       }
       if(n.type==='text'){

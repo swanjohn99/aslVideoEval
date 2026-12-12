@@ -1,7 +1,8 @@
 // File transport adapter for the existing account-scoped IndexedDB media store.
 // Video workflows retain their manifest and replacement semantics; arbitrary
 // attachments have immutable IDs and need no video probing or thumbnails.
-import {ATTACHMENT_MAX_BYTES,validAttachmentNode} from './rich-text-attachment.js';
+import {attachmentUploadMaxBytes,validAttachmentNode} from './rich-text-attachment.js';
+import {optimizeAttachmentImage} from './image-optimization.js';
 export function createAttachmentUploadAdapter(storage){
   let session=null,owner=null,controller=null,running=null,timer=null,requested=false;
   const active=(s,o)=>session===s&&owner===o&&storage.mediaSession===s&&String(storage.user?.id||'')===o;
@@ -53,11 +54,15 @@ export function createAttachmentUploadAdapter(storage){
       }
     });
   }
-  async function save(file){
+  async function save(file,{onImageNotice}={}){
     const s=session,o=owner;
     if(!s||!active(s,o))throw new Error('Sign in to attach a file.');
-    if(!(file instanceof Blob)||!file.size||file.size>ATTACHMENT_MAX_BYTES)
-      throw new Error('Choose a file between 1 byte and 50 MB.');
+    if(!(file instanceof Blob)||!file.size)throw new Error('Choose a nonempty file.');
+    let notice;
+    file=await optimizeAttachmentImage(file,{onNotice:message=>{notice=message;}});
+    if(!active(s,o))throw new Error('Account changed.');
+    const limit=attachmentUploadMaxBytes(file.name);
+    if(file.size>limit)throw new Error('Choose a file no larger than '+(limit/1048576)+' MiB.');
     const node={type:'attachment',id:'attachment:'+crypto.randomUUID(),
       name:String(file.name||'attachment').replace(/[\x00-\x1f\x7f]/g,'_').slice(0,255),
       size:file.size,created_at:Date.now()};
@@ -69,6 +74,7 @@ export function createAttachmentUploadAdapter(storage){
       metadata:{attachment:node,assetId:node.id,sourceKey:node.id,availableAt:node.created_at}});
     if(!active(s,o))throw new Error('Account changed. The file remains in its original local account.');
     storage.registerAttachment(node);changed();wake();
+    if(notice)onImageNotice?.(notice);
     return node;
   }
   return {start,stop,save,wake};

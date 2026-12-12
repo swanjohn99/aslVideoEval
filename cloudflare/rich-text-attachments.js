@@ -1,4 +1,4 @@
-import {ATTACHMENT_MAX_BYTES,isAttachmentId} from '../web/rich-text-attachment.js';
+import {attachmentUploadMaxBytes,isAttachmentId} from '../web/rich-text-attachment.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 import {authorizeLessonReader} from './response-comment-blobs.js';
 import {readVerifiedAttachment} from './media-verification.js';
@@ -63,11 +63,12 @@ export async function uploadRichTextAttachment(req,env,user,id){
   try{name=decodeURIComponent(req.headers.get('X-Attachment-Name')||'');}catch{return error('Invalid attachment name.',400);}
   if(!name||name.length>255||/[\x00-\x1f\x7f]/.test(name))return error('Invalid attachment name.',400);
   const size=Number(req.headers.get('X-Attachment-Size'));
-  if(!Number.isSafeInteger(size)||size<1||size>ATTACHMENT_MAX_BYTES)return error('Attachment must be between 1 byte and 50 MB.',413);
+  const limit=attachmentUploadMaxBytes(name);
+  if(!Number.isSafeInteger(size)||size<1||size>limit)return error('Attachment must be between 1 byte and '+(limit/1048576)+' MiB.',413);
   const suppliedLength=req.headers.get('Content-Length');
   if(suppliedLength!==null&&Number(suppliedLength)!==size)return error('Attachment length does not match.',400);
   let verified;
-  try {verified=await readVerifiedAttachment(req.body,size,ATTACHMENT_MAX_BYTES);}
+  try {verified=await readVerifiedAttachment(req.body,size,limit);}
   catch(e){if(e instanceof TypeError)return error('Attachment length does not match.',400);throw e;}
   const {blob,digest,digestAlg}=verified;
   // Reserve identity only after all bytes have been hashed. Same-ID retries
