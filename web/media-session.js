@@ -63,20 +63,6 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
         onChange: reflectJob
       });
       if (localStore?.listJobs) {
-        await localStore.importLegacyPending?.({owner:accountId});
-        if(protocolVersion===2) for(const old of await localStore.listJobs(accountId)) {
-          if(old.protocolVersion===2 || ['synced','discarded'].includes(old.status))continue;
-          const assignmentId=old.destination?.assignment_id;
-          const target=old.destination?.kind==='submission' && assignmentId
-            ? {accountId,assignmentId}: {accountId,kind:'recovered-media',id:old.id};
-          if(assignmentId && await localStore.readFinalIntent?.(target))continue;
-          const receipt=await localStore.acceptMedia({owner:accountId,mediaId:old.mediaId,destination:old.destination,
-            target,mutation:{client_request_id:old.id+':v2',filename:old.filename,protocolVersion:2,
-              metadata:old.metadata||{},recordingSource:old.recordingSource}});
-          if(old.destination?.kind==='submission' && !await localStore.readDraft(target))
-            await localStore.saveDraft(target,{takeId:old.id,mediaId:old.mediaId,jobId:receipt.jobId,attemptId:old.destination.evaluation_attempt_id||null});
-          await localStore.updateJob(old.id,{status:'discarded',stage:'migrated_to_v2'},accountId);
-        }
         for (const job of await localStore.listJobs(accountId)) {
           jobs.set(job.id, {id:job.id, direction:'upload', name:job.filename || 'Video',
             status:job.status, error:job.lastError || null, details:job.destination,
