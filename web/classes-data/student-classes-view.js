@@ -1,3 +1,4 @@
+import {openClassArchiveExport} from '../class-archive-api.js';
 // Student Classes view: read-only published/inactive class tree with personal tags & favorites.
 // Shares the per-class student IndexedDB cache (student-studio-store.js) with Student Studio
 // and persists personal tags/favorites separately (student-preferences-store.js).
@@ -276,7 +277,7 @@ export async function startStudentClasses({
     const actions=el('div','hierarchy-row-actions');
     const viewBtn=button('View in Studio',()=>openStudioTab(studentStudioUrl({course})),'primary',false);
     viewBtn.setAttribute('aria-label','View '+(course.title||course.name)+' in Studio');
-    actions.append(viewBtn);
+    actions.append(viewBtn,button('Export your work',()=>openClassArchiveExport({course,ownerId:String(accountId),getAccountId:()=>disposed?'':String(accountId)}),'secondary'));
 
     return studentOutlineCells(row,{name,schedule:studentSchedule('class',course,course),
       status:el('span','content-badge','Published'),actions,metadata:meta});

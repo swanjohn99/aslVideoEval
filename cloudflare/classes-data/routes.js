@@ -1,3 +1,5 @@
+import {deriveArchiveAccountKey,signArchiveManifest,verifyArchiveManifest,sealArchiveCompletion,verifyArchiveCompletion,MAX_ARCHIVE_MANIFEST_BYTES} from '../class-archive-signing.js';
+import {loadClassArchiveManifest} from '../class-archive.js';
 import {loadTeacherClassRevisions,loadTeacherSyncRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadEnrolledStudentClassRevisions,loadEnrolledStudentClass,loadEnrolledStudentAssets,loadTeacherPublishedAssets,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers,loadTeacherClassAssignmentActivity,loadTeacherWorkspaceActivity} from '../class-blobs.js';
 import {
   markAssignmentStarted,loadStudentResponseRevisions,loadStudentResponseSyncRevision,loadStudentResponse,saveStudentResponse,
@@ -285,6 +287,61 @@ export async function handleClasses(req,env,user,path){
       }
     }
     return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+  }
+
+  // The deployment flag controls teacher content only, never personal-work exports.
+  if(route==='/student/archives/policy'){
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    return reply({teacher_content_enabled:env.CLASS_ARCHIVE_EXPORT_ENABLED==='1'});
+  }
+
+  // Original owners can verify old archives even when teacher-content exports are disabled.
+  // Neither endpoint checks enrollment or reads archived class content from D1.
+  if(route==='/student/archives/key'||route==='/student/archives/verify'||route==='/student/archives/finalize'){
+    const keyRoute=route.endsWith('/key');
+    if(req.method!==(keyRoute?'GET':'POST'))return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    try{
+      if(keyRoute)return reply({account_id:owner,key:await deriveArchiveAccountKey(env.CLASS_ARCHIVE_SECRET,owner)});
+      const raw=await readBounded(req.body,MAX_ARCHIVE_MANIFEST_BYTES);
+      const signature=req.headers.get('X-Archive-Signature');
+      const manifest=await verifyArchiveManifest(env.CLASS_ARCHIVE_SECRET,owner,new TextDecoder('utf-8',{fatal:true}).decode(raw),signature);
+      if(route.endsWith('/finalize')){
+        if(manifest.includes_instructional_content&&env.CLASS_ARCHIVE_EXPORT_ENABLED!=='1')return error('INSTRUCTION_EXPORT_DISABLED','Teacher instructional content export is disabled. Start a personal-work export instead.',403);
+        const db=env.DB.withSession?.('first-primary')??env.DB;
+        const latest=await db.prepare(`SELECT b.teacher_revision FROM class_blob_memberships m
+          JOIN class_blobs b ON b.class_id=m.class_id
+          WHERE m.user_id=? AND b.class_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0`)
+          .bind(owner,manifest.course.id).first();
+        if(!latest)return error('NOT_FOUND','Published class not found.',404);
+        if(latest.teacher_revision!==manifest.class_revision)return error('ARCHIVE_CLASS_CHANGED','Class changed during export. Start again.',409);
+        return reply({completion:await sealArchiveCompletion(env.CLASS_ARCHIVE_SECRET,signature)});
+      }
+      await verifyArchiveCompletion(env.CLASS_ARCHIVE_SECRET,signature,req.headers.get('X-Archive-Completion'));
+      return reply({valid:true,account_id:owner});
+    }catch(e){
+      if(e?.code==='CHUNK_TOO_LARGE')return error('INVALID_ARCHIVE','Archive metadata is too large.',413);
+      if(e?.status)return error(e.code||'INVALID_ARCHIVE',e.message,e.status);
+      return error('INVALID_ARCHIVE','Could not verify archive.',400);
+    }
+  }
+
+  // Personal-work acquisition is independent of the teacher-content rollout flag.
+  const archiveMatch=/^\/student\/classes\/([^/]+)\/archive-manifest$/.exec(route);
+  if(archiveMatch){
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const classId=decodeClassId(archiveMatch[1]);
+    if(!classId)return error('INVALID_REQUEST','Invalid class ID.',400);
+    const include=new URL(req.url).searchParams.get('instructions');
+    if(include!==null&&include!=='0'&&include!=='1')return error('INVALID_REQUEST','Invalid instructions option.',400);
+    if(include==='1'&&env.CLASS_ARCHIVE_EXPORT_ENABLED!=='1')return error('INSTRUCTION_EXPORT_DISABLED','Teacher instructional content export is disabled. Uncheck instructional content to export your own work.',403);
+    try{
+      const manifest=await loadClassArchiveManifest(env.DB,owner,classId,{includeInstructions:include==='1'});
+      return reply(await signArchiveManifest(env.CLASS_ARCHIVE_SECRET,manifest));
+    }catch(e){
+      if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
+      console.error('Class archive manifest failed',e);
+      return error('RETRYABLE','Could not prepare the class archive.',503);
+    }
   }
 
   const studentMatch=/^\/student\/classes\/([^/]+)$/.exec(route);

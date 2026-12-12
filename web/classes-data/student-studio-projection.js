@@ -241,6 +241,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
       ends_at:courseEnd,
       schedule_timezone:course.timezone||'UTC',
       submission_deadline_time:course.deadline_time||'23:59',
+      allow_content_export:course.allow_content_export===true,
       ...(isTeacher?{member_count:Number(memberCounts?.get?.(course.id)??course.member_count??0)}:{}),
       content_lifecycle_active:true,
       units

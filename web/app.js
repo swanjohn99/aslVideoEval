@@ -1,3 +1,5 @@
+import {mountClassArchiveView} from './class-archive-view.js';
+import {openClassArchiveExport} from './class-archive-api.js';
 import {reviewCountLabel} from './student-thread-review.js';
 import {mountWrittenResponse,mountWrittenReviews} from './written-response.js';
 import {createStudioNavigation, captureListPosition, restoreListPosition} from './studio-navigation.js';
@@ -345,6 +347,7 @@ function workspaceUnitEntries(data){
   return {unitLessons:lessons.filter(l=>ids.has(l.id))};
 }
 let studentMediaPrefetch = null;
+let archiveViewing = false;
 let studentOfflineTargetIds = [], offlineReadinessRevision = 0, offlineReadinessTimer = null;
 let submissionMode = false, submissionRenderToken = 0;
 let activeTeacherQuizId = null, hiddenTeacherQuizStage = [];
@@ -1485,6 +1488,7 @@ async function renderVideoPath(item = submission()) {
   if (!browserStorage) box.append(openFolderButton());
 }
 function renderTeacherClassPath() {
+  if(cloudStorage&&isLmsStudent)$('studio-archive-export').disabled=!studioContext().classId;
   if (emptyClassesMode()) {
     $('video-path').hidden = true;
     return;
@@ -5203,7 +5207,7 @@ async function refreshStudentOfflineIndicator() {
   }
 }
 function scheduleStudentMediaPrefetch() {
-  if (!cloudStorage || !isLmsStudent || !state || !lmsUser?.id) return;
+  if (archiveViewing || !cloudStorage || !isLmsStudent || !state || !lmsUser?.id) return;
   // /api/state contains only the student's authorized asset records.
   studentOfflineTargetIds=collectStudentPrefetchAssets({
     classes: lmsClassTree?.classes || [],
@@ -5251,6 +5255,7 @@ async function boot() {
     await loadLmsContext();
     if (isLmsStudent) applyVideoMode('student');
     $('studio-archive-preview-open').hidden = !(cloudStorage && isLmsStudent);
+    $('studio-archive-export').hidden = !(cloudStorage && isLmsStudent);
     $('classes-link').hidden = browserStorage || !(isLmsTeacher||isLmsStudent);
     if (!browserStorage && isLmsTeacher && !cloudStorage) for (const id of ['ready-review', 'publish-review']) $(id).hidden = false;
     if (cloudStorage && isLmsTeacher) {
@@ -5843,33 +5848,34 @@ $('student-preview').addEventListener('change', () => {
 });
 bindClick('server', openServer);
 
-// Visual-only prototype. The modal blocks interaction with the live workspace;
-// its sample selections are never passed to Studio navigation or storage.
-const archivePreview = $('studio-archive-preview');
-const archivePreviewPicker = archivePreview.querySelector('[data-archive-picker]');
-const archivePreviewHeader = archivePreview.querySelector('[data-archive-header-preview]');
-function resetArchivePreview() {
-  archivePreview.classList.remove('is-header-preview');
-  archivePreviewPicker.hidden = false;
-  archivePreviewHeader.hidden = true;
-}
-bindClick('studio-archive-preview-open', () => {
-  resetArchivePreview();
+// Archive reader is a distinct local provider. Suspend live automatic media
+// prefetch while the archive is open, without interrupting pending submissions.
+const archiveAccount=()=>cloudStorage&&isLmsStudent?String(lmsUser?.id||''):'';
+const classArchiveView=mountClassArchiveView($('studio-archive-preview'),{
+  getAccountId:archiveAccount,
+  onModeChange(active){
+    if(active===archiveViewing)return;
+    archiveViewing=active;
+    if(active){
+      document.querySelectorAll('.workspace video,.workspace audio').forEach(player=>player.pause());
+      studentMediaPrefetch?.stop();studentMediaPrefetch=null;
+    }else{
+      scheduleStudentMediaPrefetch();
+      if(studentClassRefreshPending)queueStudentClassRefresh();
+    }
+  }
+});
+bindClick('studio-archive-preview-open',()=>{
+  if(!archiveAccount())return;
   openDialog('studio-archive-preview');
+  void classArchiveView.openPicker().catch(error=>notify(error.message,true));
 });
-archivePreview.addEventListener('click', event => {
-  const sample = event.target.closest('[data-archive-sample]');
-  if (!sample) return;
-  archivePreviewHeader.querySelector('[data-archive-class]').textContent = sample.dataset.archiveSample;
-  archivePreviewHeader.querySelector('[data-archive-snapshot]').textContent = 'Exported ' + sample.dataset.snapshot;
-  archivePreview.classList.add('is-header-preview');
-  archivePreviewPicker.hidden = true;
-  archivePreviewHeader.hidden = false;
-  archivePreviewHeader.querySelector('[data-close]').focus();
+bindClick('studio-archive-export',()=>{
+  const ownerId=archiveAccount();
+  if(!ownerId||!state)return;
+  const course=displayStudioClasses().find(row=>row.id===studioContext().classId);
+  if(course)openClassArchiveExport({course,ownerId,getAccountId:archiveAccount,storage});
 });
-archivePreview.addEventListener('close', resetArchivePreview);
-// Do not let preview keystrokes reach global live Studio shortcuts.
-archivePreview.addEventListener('keydown', event => event.stopPropagation());
 
 $('pad-labels').addEventListener('change', event => {state.session.pad_labels = event.target.value; dirty(); updateHint();});
 $('countdown-setting').addEventListener('change', event => {state.session.countdown = Number(event.target.value); dirty();});
@@ -5921,7 +5927,7 @@ window.addEventListener('blur', () => {pausePreview(); correctionVideo.pause();}
 window.addEventListener('focus', () => {if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else {refreshExportIndicators(); refreshSourceFolder();}void refreshCloudWorkspace({reason: 'focus'});});
 let policyRefreshFlight=null,policyTimer=null,lastPolicyRefreshAt=0,lastPolicyAssignment=null;
 async function refreshResponsePermissions({reason='manual'}={}){
-  if(!cloudStorage||!isLmsStudent||!state||document.hidden||studioConnectivity.isOffline())return;
+  if(archiveViewing||!cloudStorage||!isLmsStudent||!state||document.hidden||studioConnectivity.isOffline())return;
   if(policyRefreshFlight)return policyRefreshFlight;
   const id=state.session.assignment_id;if(!id)return;
   const passive=reason==='focus'||reason==='visibility';
@@ -5996,7 +6002,7 @@ async function refreshLmsNavigation({activeOnly = false, localOnly=false, maxAge
   }
 }
 async function refreshCloudWorkspace({reason = 'manual',localOnly=false} = {}) {
-  if (!cloudStorage || (!localOnly&&studioConnectivity.isOffline()) || !state || studioTransition || studioDraftTarget || studioLibraryEntry || refreshingCloudWorkspace || document.hidden || busy || renderTask || publishingReviews.size ||
+  if (archiveViewing || !cloudStorage || (!localOnly&&studioConnectivity.isOffline()) || !state || studioTransition || studioDraftTarget || studioLibraryEntry || refreshingCloudWorkspace || document.hidden || busy || renderTask || publishingReviews.size ||
       feedbackDraft || teacherFeedbackOpen || teacherFeedbackTransition || savedCount < editCount || teacherRecorderActive) return false;
   if(isLmsStudent&&(currentDialog()||unitDiscussion?.hasPendingWork?.()||
     document.activeElement?.matches?.('textarea,input:not([type=range]),[contenteditable=true]')))return false;
@@ -6007,10 +6013,10 @@ async function refreshCloudWorkspace({reason = 'manual',localOnly=false} = {}) {
   try {
     const treeBefore=JSON.stringify(lmsClassTree);
     await refreshLmsNavigation({activeOnly: isPassive,localOnly,maxAgeMs:(isPassive||reason==='startup')?FOCUS_SYNC_COOLDOWN_MS:0});
-    if(studioTransition)return;
+    if(archiveViewing||studioTransition)return;
     const fresh = await storage.loadWorkspace();
     if(!localOnly)lastCloudSyncAt = Date.now();
-    if (studioTransition || savedCount < editCount || renderTask || publishingReviews.size || teacherFeedbackOpen || teacherFeedbackTransition || teacherRecorderActive) return;
+    if (archiveViewing || studioTransition || savedCount < editCount || renderTask || publishingReviews.size || teacherFeedbackOpen || teacherFeedbackTransition || teacherRecorderActive) return;
     const shape = values => JSON.stringify(values.map(item => [item.id, item.asset_id, !!item.published, !!item.in_progress_locked, !!item.submission_locked, item.archive_expires_at,item.written_response_submission_revision]));
     const lessonShape=values=>JSON.stringify((values||[]).map(item=>[
       item.id,item.unit_id,item.position,item.title,item.asset_id,item.pending_job_id,item.description]));
@@ -6037,10 +6043,10 @@ async function refreshCloudWorkspace({reason = 'manual',localOnly=false} = {}) {
 // Rehydrate only; never turn a broadcast into another network sync.
 function queueStudentClassRefresh(){
   studentClassRefreshPending=true;
-  if(studentClassRefreshTimer!==null||document.hidden||!isLmsStudent)return;
+  if(archiveViewing||studentClassRefreshTimer!==null||document.hidden||!isLmsStudent)return;
   studentClassRefreshTimer=setTimeout(async()=>{
     studentClassRefreshTimer=null;
-    if(document.hidden||!isLmsStudent)return;
+    if(archiveViewing||document.hidden||!isLmsStudent)return;
     studentClassRefreshPending=false;
     const applied=await refreshCloudWorkspace({reason:'broadcast',localOnly:true});
     if(!applied||studentClassRefreshPending)queueStudentClassRefresh();

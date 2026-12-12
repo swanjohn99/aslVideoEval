@@ -14,6 +14,13 @@ export function createClassSettingsSection(item,options={}){
   const textComments=el('input');textComments.type='checkbox';textComments.checked=item.allow_text_comments!==false;
   const commentOption=(input,title)=>{const label=el('label','class-settings-comment-option');label.style.cssText='display:flex;align-items:center;gap:8px';input.style.width='auto';label.append(input,el('span','',title));return label;};
   root.append(el('h3','','Student comments'),commentOption(videoComments,'Allow video comments'),commentOption(textComments,'Allow text comments'),el('p','form-note','Applies to discussion comments, not assignment submissions or teacher feedback.'));
+  const contentExport=el('input');contentExport.type='checkbox';contentExport.checked=item.allow_content_export===true;
+  const exportAck=el('input');exportAck.type='checkbox';
+  const acknowledgment=commentOption(exportAck,'I confirm I have the rights, permissions and institutional authorization to allow permanent copies.');
+  const exportNotice=el('p','form-note','Students may retain authorized instructional copies after leaving the class. Turning this off prevents new exports but cannot recall completed copies. Student-owned work and returned personal feedback are separate. Instructional content export also requires service-side enablement.');
+  const syncExportAck=()=>{acknowledgment.hidden=!contentExport.checked||item.allow_content_export===true;if(!contentExport.checked)exportAck.checked=false;};
+  contentExport.addEventListener('change',syncExportAck);syncExportAck();
+  root.append(el('h3','','Content downloads'),commentOption(contentExport,'Allow students to save instructional content'),exportNotice,acknowledgment);
   const retention=el('select');
   for(const days of [60,90,180,365,730]){const option=el('option','',`${days} days`);option.value=String(days);retention.append(option);}
   retention.value=String(item.video_retention_days??60);
@@ -80,6 +87,10 @@ export function createClassSettingsSection(item,options={}){
       if(videoComments.checked!==(item.allow_video_comments!==false))patch.allow_video_comments=videoComments.checked;
       if(textComments.checked!==(item.allow_text_comments!==false))patch.allow_text_comments=textComments.checked;
       if(Number(retention.value)!==(item.video_retention_days??60))patch.video_retention_days=Number(retention.value);
+      if(contentExport.checked!==(item.allow_content_export===true)){
+        if(contentExport.checked&&!exportAck.checked)throw Error('Confirm your rights and authorization before allowing permanent instructional copies.');
+        patch.allow_content_export=contentExport.checked;
+      }
       return patch;
     }
   };
