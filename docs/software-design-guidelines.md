@@ -77,6 +77,12 @@ Simplicity must preserve authorization, atomic writes, conflict detection, and
 protection against data loss.
 
 
+## 6. Clean-slate media deduplication rollout
+
+For the explicitly approved [content-addressed media rollout](../R2.md#clean-slate-deployment-and-single-runtime-contract), use one current upload protocol, one fingerprint algorithm and one storage model. Do not add protocol-version branches, nullable completed-media compatibility pointers, legacy raw-key fallbacks, dual writes, compatibility views, or old-data backfills. Use the clean D1 schema and clean browser storage rather than migrating legacy records. Coordinate cutover across server, schema, client and environment-specific R2 bindings, with stale-client rejection. Do not interpret this project-specific exception as permission to discard data on ordinary releases.
+
+Reuse the existing verified-part logic and consolidate shared physical-object resolution, logical serving and temporary cleanup into common services. Keep logical authorization and HTTP headers separate from physical bytes. Atomic D1 transitions, R2/D1 interruption recovery, idempotency, and post-cutover offline protection remain mandatory. Disable legacy physical deletion before enabling canonical deduplication; defer canonical GC to its dedicated implementation phase.
+
 ## HTML-first UI architecture
 
 - Prefer static HTML for predictable panels, controls, loading and empty states.
