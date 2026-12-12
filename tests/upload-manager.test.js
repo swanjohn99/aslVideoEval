@@ -366,7 +366,9 @@ test('completion conflict renews a resumed v2 upload under the original request'
     assert.equal(recovered.clientRequestId, requestId);
     assert.equal(recovered.workflowId, workflowId);
     assert.equal(recovered.workflowGeneration, workflowGeneration);
-    assert.deepEqual(recovered.manifest, registered.manifest);
+    assert.equal(recovered.manifest,null);
+    assert.deepEqual(recovered.acknowledgedParts,[]);
+    assert.equal(recovered.digest,(await store.getMedia(registered.mediaId)).digest);
     assert.deepEqual(calls.slice(2), [
       ['reserve', requestId, workflowId],
       ['part', 'fresh-session', 1, requestId, workflowId],
