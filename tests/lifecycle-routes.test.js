@@ -96,10 +96,11 @@ test('full migrations-personal schema has no orphaned triggers and supports medi
   db.prepare("INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES('t1','t1@example.edu','Teacher','s','h',1000,1000)").run();
   db.prepare(`INSERT INTO uploads(id,owner_id,kind,asset_id,object_key,multipart_id,filename,mime,size,metadata_json,state,created_at,recording_source)
     VALUES('up1','t1','reference','a1','reference/t1/a1/demo.mp4','mp1','demo.mp4','video/mp4',1234,'{"duration":12.5,"width":1280,"height":720}','pending',1000,'unknown')`).run();
-  db.prepare(`INSERT INTO media_workflows(id,owner_id,client_request_id,kind,destination_key,request_json,request_fingerprint,status,generation,current_upload_id,expires_at,created_at,updated_at)
-    VALUES('wf1','t1','req1','reference','reference:t1:a1','{}','fp1','uploading',1,'up1',9999999999999,1000,1000)`).run();
-  db.prepare(`INSERT INTO assets(id,owner_id,kind,object_key,filename,mime,size,metadata_json,created_at)
-    VALUES('a1','t1','reference','reference/t1/a1/demo.mp4','demo.mp4','video/mp4',1234,'{"duration":12.5,"width":1280,"height":720}',1000)`).run();
+  db.prepare(`INSERT INTO media_workflows(id,owner_id,client_request_id,kind,destination_key,request_json,request_fingerprint,status,generation,current_upload_id,expires_at,created_at,updated_at,protocol_version,content_manifest_json)
+    VALUES('wf1','t1','req1','reference','reference:t1:a1','{}','fp1','uploading',1,'up1',9999999999999,1000,1000,2,'{}')`).run();
+  db.prepare("INSERT INTO media_objects(id,digest_alg,digest,size,object_key,state,created_at,updated_at) VALUES('physical-1','sha256-chunks-10m-v1',?,1234,'objects/test','ready',1000,1000)").run('a'.repeat(64));
+  db.prepare(`INSERT INTO assets(id,owner_id,kind,media_object_id,filename,mime,size,metadata_json,created_at)
+    VALUES('a1','t1','reference','physical-1','demo.mp4','video/mp4',1234,'{"duration":12.5,"width":1280,"height":720}',1000)`).run();
   db.prepare("UPDATE media_workflows SET status='committed',asset_id='a1',updated_at=1001 WHERE id='wf1'").run();
   db.prepare("INSERT INTO media_replacement_locks(destination_key,locked_at,trigger_kind,triggered_by) VALUES('assignment:x',1002,'media_start','t1')").run();
 
