@@ -99,13 +99,24 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
               item.size);
             return historical ? localStore.readBlob(historical.id, owner) : null;
           },
-          async saveLocal({assetId, version, accountId: owner, blob}) {
+          async attachCachedFingerprint({assetId,version,accountId:owner,digestAlg,digest,size,mime}){
+            const id=versionedId(assetId,version),source=storage?.records?.get(assetId);
+            const row=await localStore.attachCachedFingerprint({id,owner,digestAlg,digest,size,mime,
+              metadata:{assetId,sourceKey:version,availableAt:source?.created_at??null}});
+            return row?localStore.readBlob(id,owner):null;
+          },
+          async saveLocal({assetId, version, accountId: owner, blob, fingerprint}) {
             const source=storage?.records?.get(assetId);
             const id=versionedId(assetId,version);
             await localStore.saveLocal({id, owner,
               blob, kind:'download', disposable:true,
               metadata:{assetId,sourceKey:version,availableAt:source?.created_at ?? null}});
-            return localStore.fingerprintMedia(id,owner);
+            const saved=await localStore.fingerprintMedia(id,owner);
+            if(fingerprint && (saved.digest!==fingerprint.digest || saved.size!==fingerprint.size)){
+              await localStore.evictDisposableMedia({owner,ids:[id]});
+              throw new Error('Downloaded media fingerprint does not match the authorized source.');
+            }
+            return saved;
           }
         };
         const offlineGrants = createOfflineMediaGrantStore();
@@ -116,7 +127,8 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
             const permission = await storage?.authorizeMedia?.(asset.assetId || asset.id,
               {version:asset.version});
             return {allowed:true,download_available:permission?.download_available !== false,
-              ...(permission?.grant ? {grant:permission.grant} : {})};
+              ...(permission?.grant ? {grant:permission.grant} : {}),
+              asset_id:permission?.asset_id,digestAlg:permission?.digestAlg,digest:permission?.digest,size:permission?.size,mime:permission?.mime};
           },
           loadGrant: offlineGrants.loadGrant,
           saveGrant: offlineGrants.saveGrant,
