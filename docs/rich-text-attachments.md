@@ -25,3 +25,44 @@ are not yet structured rich-text editors and are outside this initial change.
 
 Deploy the new personal D1 migration before serving the new client. Run local
 Node tests and browser integration tests against staging before merging.
+
+## Automatic picture preparation rollout
+
+This section describes the confirmed target behavior; PR 1 adds an isolated,
+tested worker and client only. Existing editor and upload behavior above is
+unchanged until integration.
+
+- PR 1: shared image policy and pure browser-worker preprocessing. The caller
+  receives a File and notices, or a typed terminal error; no DOM, storage,
+  networking, account state or upload dependencies in the worker. One worker
+  per preparation call, terminated on settlement or cancellation; do not
+  silently fall back to main-thread encoding. The caller retains its input.
+- Raster images are recognized by MIME or filename. Reject SVG and undecodable
+  input; non-images pass through unchanged. Fit the long edge to 2560 px
+  without upscaling. JPEG quality starts at 0.85. PNG and WebP are encoded as
+  PNG to retain transparency; the WebP conversion warns animation may be lost.
+  GIFs within 10 MiB are preserved byte-for-byte (including dimensions and
+  animation); larger GIFs become a still JPEG with a notice. Other supported
+  raster formats become JPEG on white. Output extension matches encoded bytes.
+- Use native createImageBitmap and OffscreenCanvas.convertToBlob. Decode once,
+  encode once at default quality, and only if the result exceeds 10 MiB encode
+  once more (JPEG quality 0.425 at the same dimensions; PNG dimensions halved).
+  If the second result exceeds the cap, return IMAGE_TOO_LARGE. Decode/encode
+  errors are terminal. Release bitmap and canvas resources. The byte limit
+  applies to output, not input; browser decode/resource limits may still fail.
+- PR 2: wire this client into all rich-text image paths, before immutable
+  attachment IDs, hashing, local deduplication and server preflight. Keep
+  account and editor ownership checks and durable pending originals in the
+  existing local-first pipeline; do not create a second uploader.
+- PR 3: enforce the image limit in the server upload and dedup preflight paths,
+  classify permanent failures, report them via the existing Activity Center
+  and allow actionable recovery without infinite retry. Preserve authorization
+  and retention rules. Library portability remains tracked in #354.
+
+Tests for PR 1 use Node for the bounded encoding policy and actual Chromium
+module workers for native decoding/encoding, formats, cancellation and errors.
+They run in standalone CI, never in the deployment workflow.
+
+## PR 2 integration
+
+Studio uses the consolidated comment editor. Classes and Libraries retain their teaching-description host and node contract; both use CloudflareStorage.saveAttachment and the single worker-backed attachment adapter. New pictures are attachment references, never new inline base64 JPEGs; existing inline JPEGs stay readable. The adapter checks account/session and caller cancellation before staging optimized bytes. All picture/file selection, paste and drop paths share the same pending guard within each host. No image decode or encoding in editors. Image rendering uses the existing authorized Blob retrieval and does not fetch from a side preview. No change to server enforcement, retry classification, or authorization. A pending preparation before attachment staging is not yet a durable editor job; the original must be selected again if the tab is closed during preparation. Durable target-bound preparation recovery and terminal Activity Center actions remain follow-up work, not silently resumed without a target.
