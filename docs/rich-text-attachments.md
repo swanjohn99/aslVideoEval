@@ -2,15 +2,16 @@
 
 Attach file is available in the existing shared structured editor, including
 lesson and assignment authoring and all three libraries. Each attachment has
-an immutable ID and is rendered as a download button, never as a player or
-document preview. Insert image retains its existing compressed-image behavior.
+an immutable ID. Raster pictures display inline with a download button; other
+attachments are downloads, never players or document previews. New pictures use
+the shared worker-backed attachment pipeline described below.
 
 Files are saved in the existing account-scoped IndexedDB media store before
 being referenced. A file transport adapter retries pending uploads while the
 app is open, on reconnection and after a reload. The existing playback
 manager's Blob cache, offline grants, prefetch queue and retention settings
 also handle attachment downloads; playback itself is not used. The Worker
-serves original bytes as application/octet-stream with Content-Disposition:
+serves the stored attachment bytes as application/octet-stream with Content-Disposition:
 attachment, only to the owner or a currently authorized member of a class
 where the attachment appears in released assignment or lesson content.
 
@@ -20,17 +21,16 @@ orphaned R2 attachment objects is intentionally deferred until reference-aware
 cleanup is implemented; removing a node never deletes other copies. Portable
 library folder import/export rejects attachments rather than silently losing
 files; copying inside the application preserves immutable references.
-Teacher feedback, student response text and lesson discussion comment fields
-are not yet structured rich-text editors and are outside this initial change.
+Teacher instructions, student response text and lesson discussion comments
+use the consolidated Studio rich-text editor and the same attachment transport.
 
-Deploy the new personal D1 migration before serving the new client. Run local
-Node tests and browser integration tests against staging before merging.
+No schema change is required for image optimization. Run Node and browser
+integration tests before merging.
 
 ## Automatic picture preparation rollout
 
-This section describes the confirmed target behavior; PR 1 adds an isolated,
-tested worker and client only. Existing editor and upload behavior above is
-unchanged until integration.
+This section describes the staged rollout of the confirmed policy. PR 1 adds
+an isolated worker and client; PR 2 connects the shared attachment paths.
 
 - PR 1: shared image policy and pure browser-worker preprocessing. The caller
   receives a File and notices, or a typed terminal error; no DOM, storage,
@@ -52,8 +52,9 @@ unchanged until integration.
   applies to output, not input; browser decode/resource limits may still fail.
 - PR 2: wire this client into all rich-text image paths, before immutable
   attachment IDs, hashing, local deduplication and server preflight. Keep
-  account and editor ownership checks and durable pending originals in the
-  existing local-first pipeline; do not create a second uploader.
+  account and editor ownership checks in the existing local-first pipeline;
+  do not create a second uploader. Target-bound durable preparation recovery
+  is deferred until the Activity Center recovery controls are available.
 - PR 3: enforce the image limit in the server upload and dedup preflight paths,
   classify permanent failures, report them via the existing Activity Center
   and allow actionable recovery without infinite retry. Preserve authorization

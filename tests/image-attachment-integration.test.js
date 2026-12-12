@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {chromium} from 'playwright';
 import {createAttachmentUploadAdapter} from '../web/attachment-upload-adapter.js';
 
 function fixture(prepareImage){
@@ -60,4 +61,65 @@ test('editor entry points share saveAttachment instead of decoding or encoding p
     assert.doesNotMatch(source,/createImageBitmap|toDataURL|convertToBlob|\.toBlob\(/);
     assert.match(source,/appendRichTextPicture\(/);
   }
+});
+
+test('real editor hosts block save while preparing and cancel stale work',async t=>{
+  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const context=await browser.newContext();
+  await context.route('http://localhost/**',async route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><div id="teaching"></div><div><input id="images" type="file"></div>'});
+    if(!/^\/(web|shared)\/[a-zA-Z0-9_/-]+\.js$/.test(path))return route.fulfill({status:404});
+    try{return route.fulfill({contentType:'text/javascript',body:await readFile(new URL('..'+path,import.meta.url),'utf8')});}
+    catch{return route.fulfill({status:404});}
+  });
+  const page=await context.newPage();await page.goto('http://localhost/');
+  const result=await page.evaluate(async()=>{
+    const {createCommentEditor}=await import('/web/studio-comment-rich-text.js');
+    const {createTeachingDescriptionEditor}=await import('/web/teaching-description.js');
+    const {prepareAttachmentImage}=await import('/web/image-optimization-client.js');
+    const image=new OffscreenCanvas(40,20);
+    const file=new File([await image.convertToBlob({type:'image/png'})],'picture.png',{type:'image/png'});
+    const errors=[],stored=new Map();
+    let unblock;
+    const storage={user:{id:'a'},registerAttachment(){},
+      attachmentBlob:async node=>stored.get(node.id),
+      async saveAttachment(file,{signal}){
+        await new Promise(resolve=>{unblock=resolve;});
+        const result=await prepareAttachmentImage(file,{signal});
+        const node={type:'attachment',id:'attachment:'+crypto.randomUUID(),name:result.file.name,size:result.file.size,created_at:Date.now()};
+        stored.set(node.id,result.file);return node;
+      }};
+    const drop=editor=>{
+      const transfer=new DataTransfer();transfer.items.add(file);
+      editor.dispatchEvent(new DragEvent('drop',{dataTransfer:transfer,bubbles:true,cancelable:true}));
+    };
+    const wait=async predicate=>{
+      for(let i=0;i<100&&!predicate();i++)await new Promise(r=>setTimeout(r,20));
+      if(!predicate())throw Error('Editor did not settle');
+    };
+    const comment=createCommentEditor({storage,onError:message=>errors.push(message)});
+    document.body.append(comment.element);
+    drop(comment.editor);
+    const commentBlocked=!comment.isValid()&&comment.hasPending();
+    unblock();await wait(()=>!comment.hasPending());
+    const commentSaved=comment.read().rich_text[0].type==='attachment';
+    drop(comment.editor);
+    comment.set({body:'replacement'});
+    unblock();await new Promise(r=>setTimeout(r,100));
+    const commentUnchanged=comment.read().body==='replacement'&&!comment.hasPending();
+    const teaching=document.querySelector('#teaching');
+    const description=createTeachingDescriptionEditor({editor:teaching,imageInput:document.querySelector('#images'),storage,
+      notify:message=>errors.push(message),onChange(){}});
+    description.select('a',[]);
+    const preparing=description.insertImages([file]);
+    let teachingBlocked=false;
+    try{description.get();}catch{teachingBlocked=true;}
+    unblock();await preparing;
+    const teachingSaved=description.get()[0].type==='attachment';
+    const cancelled=description.insertImages([file]);
+    description.select('b',[]);unblock();await cancelled;
+    return {commentBlocked,commentSaved,commentUnchanged,teachingBlocked,teachingSaved,teachingUnchanged:description.get().length===0,errors};
+  });
+  assert.deepEqual(result,{commentBlocked:true,commentSaved:true,commentUnchanged:true,teachingBlocked:true,teachingSaved:true,teachingUnchanged:true,errors:[]});
 });

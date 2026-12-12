@@ -6,7 +6,7 @@
   <link rel="icon" type="image/svg+xml" sizes="any" href="./favicon.svg">
   <meta name="description" content="A calm, local workspace for reviewing ASL videos and recording signed feedback.">
   <meta name="studio-user" content="">
-  <link rel="stylesheet" href="./style.css?v=20261212-archive-ui-preview">
+  <link rel="stylesheet" href="./style.css?v=20261212-class-archive">
   <link rel="stylesheet" href="./background-activity.css">
   <link rel="stylesheet" href="./studio-connectivity.css?v=20261210-studio-light">
   <link rel="stylesheet" href="./unit-lesson-view.css?v=20261211-feedback-close">
@@ -33,7 +33,7 @@
       </nav>
     </div>
     <button id="server" class="server-button" aria-haspopup="dialog" aria-controls="server-dialog" hidden>Connection</button>
-    <div class="assignment-picker"><span id="video-path" class="video-path"></span><button id="studio-archive-preview-open" class="quiet small studio-archive-preview-open" type="button" aria-haspopup="dialog" aria-controls="studio-archive-preview" hidden>Archived classes</button></div>
+    <div class="assignment-picker"><span id="video-path" class="video-path"></span><button id="studio-archive-export" class="quiet small studio-archive-preview-open" type="button" aria-haspopup="dialog" hidden>Export your work</button><button id="studio-archive-preview-open" class="quiet small studio-archive-preview-open" type="button" aria-haspopup="dialog" aria-controls="studio-archive-preview" hidden>Archived classes</button></div>
     <div class="top-actions"><span id="save-state" class="save-state" role="status" hidden>Connecting…</span><button id="reconnect-folder" class="quiet" hidden>Reconnect folder</button><button id="download-draft" class="quiet" hidden>Download unsaved draft</button><button id="submission-mode" class="quiet" hidden>Submission</button><span id="studio-offline-ready" class="studio-offline-ready" role="status" title="Videos are saved locally with valid offline permissions." hidden>Ready for offline use</span><div id="background-activity" class="activity-host" hidden><button type="button" class="quiet activity-toggle" data-activity-toggle aria-expanded="false" aria-controls="background-activity-panel"><span data-activity-symbol aria-hidden="true">✓</span> Activity <span data-activity-count aria-hidden="true"></span></button><section id="background-activity-panel" class="activity-popup" data-activity-panel aria-label="Background activity" hidden><div class="activity-popup-header"><h2>Activity</h2><button type="button" class="quiet" data-activity-close>× Close</button></div><p class="muted">Background work on this device</p><p data-activity-summary role="status" aria-live="polite"></p><div data-activity-list></div><details data-activity-history><summary>Recently completed (0)</summary><div data-activity-completed></div></details></section></div><div id="account-menu-host" hidden></div><button id="video-folders" class="menu-button" aria-keyshortcuts="B" title="Browse for video (B)">Browse for video <kbd>B</kbd></button></div>
   </header>
   <main class="workspace">
@@ -123,29 +123,33 @@
   <dialog id="cleanup-dialog"><div class="dialog-heading"><h2>Clean up evaluated reviews</h2><button data-close class="icon-button" aria-label="Close cleanup">×</button></div><p>Keep evaluated MP4s, feedback timestamps, and subtitle text. Permanently remove the selected reviews’ working video copies, recordings, and thumbnails.</p><p class="muted">Reusable library clips, media needed by other reviews, and original files outside the app are kept. Cleaned reviews become read-only. Cleanup cannot be undone.</p><div id="cleanup-reviews"></div><p id="cleanup-empty" class="muted" hidden>No reviews are ready for cleanup. Finish and export a review first. Older exports need to be exported again to verify the current feedback.</p><div class="dialog-footer"><button data-close>Cancel</button><button id="cleanup-confirm" class="danger" disabled>Clean up selected reviews</button></div></dialog>
   <dialog id="clip-dialog"><div class="dialog-heading"><h2 id="clip-title">Preview saved clip</h2><button data-close class="icon-button" aria-label="Close clip preview">×</button></div><div class="clip-preview"><video id="clip-video" controls playsinline preload="metadata"></video><p id="clip-description" class="feedback-subtitle above-controls" hidden></p></div><div id="clip-tags" class="tag-row"></div><div class="dialog-footer"><button data-close>Back</button><button id="clip-edit">Edit details</button><button id="clip-attach" class="primary">Attach to this section</button></div></dialog>
   <dialog id="library-edit-dialog"><form id="library-form"><div class="dialog-heading"><h2>Clip details</h2><button type="button" data-close class="icon-button" aria-label="Close clip details">×</button></div><label>Title<input id="library-title" required maxlength="200"></label><fieldset id="library-tag-fieldset"><legend>Tags</legend><div id="library-tag-checks" class="tag-choices"></div></fieldset><label>New tags <span class="optional">comma separated</span><input id="library-tags" placeholder="question, face, practice"></label><label>Subtitle <span class="optional">optional</span><textarea id="library-description" rows="3"></textarea></label><small class="muted">Shown as a subtitle while this clip plays.</small><label>Aliases <span class="optional">comma separated</span><input id="library-aliases" placeholder="Your own shorthand"></label><label class="checkbox"><input id="library-favorite" type="checkbox">Favorite this clip</label><p id="library-delete-error" class="muted" role="alert" hidden></p><div class="row"><button id="replace-library-video" type="button">Replace video · new version</button><button id="archive-library" type="button" class="quiet danger">Archive clip</button><button id="delete-library" type="button" class="quiet danger">Delete clip</button></div><div class="dialog-footer"><button type="button" data-close>Cancel</button><button type="submit" class="primary">Save clip details</button><button id="library-save-add" type="submit" class="primary" hidden>Save and add to this section</button></div></form></dialog>
-  <!-- Temporary, isolated visual prototype; never reads live class data. -->
-  <dialog id="studio-archive-preview" aria-labelledby="studio-archive-preview-title">
+  <dialog id="studio-archive-preview" aria-label="Archived classes">
     <section data-archive-picker>
-      <div class="dialog-heading"><h2 id="studio-archive-preview-title">Archived classes</h2><button type="button" class="quiet small" data-close>Close</button></div>
-      <p class="studio-archive-preview-note">Design preview — sample classes only. No archives have been imported.</p>
-      <div class="studio-archive-preview-list">
-        <button type="button" data-archive-sample="ASL 101 – Fall 2026" data-snapshot="December 12, 2026"><strong>ASL 101 – Fall 2026</strong><span>Exported December 12, 2026</span></button>
-        <button type="button" data-archive-sample="ASL 102 – Spring 2026" data-snapshot="May 18, 2026"><strong>ASL 102 – Spring 2026</strong><span>Exported May 18, 2026</span></button>
-      </div>
-      <div class="dialog-footer"><button type="button" class="quiet" disabled title="Import will be implemented separately">Import archive from file</button></div>
+      <div class="dialog-heading"><h2>Archived classes</h2><button type="button" class="quiet small" data-close>Close</button></div>
+      <p class="studio-archive-preview-note">Imported classes are stored on this device. Keep a backup of your original archive files.</p>
+      <div class="studio-archive-preview-list" data-archive-list></div>
+      <p class="class-archive-status" data-archive-status role="status" aria-live="polite"></p>
+      <div class="dialog-footer"><input type="file" accept=".clipresponse" data-archive-file hidden><button type="button" class="primary" data-archive-import>Import archive from file</button></div>
     </section>
-    <section data-archive-header-preview hidden>
-      <div class="topbar studio-archive-preview-header">
+    <section data-archive-view hidden>
+      <header class="topbar studio-archive-preview-header">
         <div class="assignment-picker">
-          <div class="video-path" aria-label="Example archived class hierarchy">
-            <span class="studio-archive-preview-segment" data-archive-class></span><span class="path-separator" aria-hidden="true">›</span>
-            <span class="studio-archive-preview-segment">Unit 4</span><span class="path-separator" aria-hidden="true">›</span>
-            <span class="studio-archive-preview-segment">Storytelling</span>
-          </div>
-          <button type="button" class="quiet small studio-archive-preview-back" data-close>Back to online mode</button>
+          <div class="video-path" data-archive-breadcrumb aria-label="Archived class hierarchy"></div>
+          <button type="button" class="quiet small studio-archive-preview-back" data-archive-back data-close>Back to online mode</button>
         </div>
+      </header>
+      <div class="studio-archive-preview-status"><strong>Archive mode · Read-only</strong><span data-archive-snapshot></span></div>
+      <div class="class-archive-layout">
+        <section class="class-archive-main" aria-label="Archived content">
+          <h1 data-archive-item-title></h1>
+          <div class="class-archive-media" data-archive-media></div>
+          <div class="class-archive-detail" data-archive-detail></div>
+        </section>
+        <aside class="class-archive-sidebar" aria-label="Archived lessons and assignments">
+          <div class="studio-content-tabs" role="tablist" aria-label="Archive content"><button type="button" role="tab" data-archive-kind="lesson" aria-selected="false">Lesson</button><button type="button" role="tab" data-archive-kind="assignment" aria-selected="true">Assignment</button></div>
+          <div class="class-archive-items" data-archive-items></div>
+        </aside>
       </div>
-      <div class="studio-archive-preview-status"><strong>Archive mode · Read-only (UI preview)</strong><span data-archive-snapshot></span><span>Example header only. Your live class underneath has not changed.</span></div>
     </section>
   </dialog>
   <dialog id="local-storage-dialog" aria-label="Local video storage settings"><div class="dialog-heading"><h2>Local video storage</h2><button type="button" data-close class="icon-button" aria-label="Close settings">×</button></div><p class="muted">This setting is saved for this account on this device and applies in both Teacher and Student views.</p><label class="checkbox" for="local-video-no-auto"><input id="local-video-no-auto" type="checkbox">Do not auto-download videos — download only when I press Play</label><p class="muted">Turn this on before freeing space to stop videos from downloading again in the background. Already saved videos can still play locally.</p><label for="local-video-retention">Automatically keep videos from the last<select id="local-video-retention"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="60">60 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="forever" selected>Forever (default)</option></select></label><p class="muted">This age limit controls automatic downloads (when enabled) and scheduled local cleanup. Pressing Play can still fetch an older video.</p><p class="muted">Only unfinished uploads are protected from cleanup. Completed videos may be permanently removed even if their server copies have expired and cannot be downloaded again. Press Play to download a missing video when it is still available on the server.</p><p id="local-storage-summary" role="status" aria-live="polite">Checking storage…</p><div class="dialog-footer"><button id="local-storage-free-space" type="button">Clear storage now</button><button type="button" class="primary" data-close>Done</button></div></dialog>
@@ -320,6 +324,6 @@
   <template id="studio-review-group-template">
     <section class="unit-student-review"><header class="unit-student-review-heading"><strong></strong><span></span></header><button type="button" class="quiet small unit-review-done"></button></section>
   </template>
-  <script type="module" src="./app.js?v=20261212-background-activity"></script>
+  <script type="module" src="./app.js?v=20261212-class-archive-activity"></script>
 </body>
 </html>
