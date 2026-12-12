@@ -43,3 +43,40 @@ test('same bytes hash identically in Chromium Web Worker and Node',async t=>{
   },source+'\n'+run+'\npostMessage(await fingerprints());');
   assert.deepEqual(results,expected);
 });
+
+test('real Chromium tabs consolidate concurrent physical Blobs and preserve pinned references',async t=>{
+  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const context=await browser.newContext();
+  const storeSource=await readFile(new URL('../web/browser-media-store.js',import.meta.url),'utf8');
+  await context.route('http://localhost/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path==='/web/browser-media-store.js')return route.fulfill({contentType:'text/javascript',body:storeSource});
+    if(path==='/shared/media-fingerprint.js')return route.fulfill({contentType:'text/javascript',body:source});
+    return route.fulfill({contentType:'text/html',body:'<!doctype html><title>Local deduplication</title>'});
+  });
+  const a=await context.newPage(),b=await context.newPage();
+  await Promise.all([a.goto('http://localhost/'),b.goto('http://localhost/')]);
+  await Promise.all([a,b].map(page=>page.evaluate(async()=>{
+    const {createBrowserMediaStore}=await import('/web/browser-media-store.js');
+    globalThis.mediaStore=createBrowserMediaStore({accountId:'same-account',dbName:'two-tab-test'});
+    await mediaStore.open();
+  })));
+  await Promise.all([a.evaluate(()=>mediaStore.saveLocal({id:'one',blob:new Blob(['same']),kind:'download',disposable:true})),
+    b.evaluate(()=>mediaStore.saveLocal({id:'two',blob:new Blob(['same']),kind:'download',disposable:true,pins:['playback']}))]);
+  const [first,second]=await Promise.all([a.evaluate(()=>mediaStore.fingerprintMedia('one')),
+    b.evaluate(()=>mediaStore.fingerprintMedia('two'))]);
+  assert.equal(first.digest,second.digest);
+  const physicalCount=page=>page.evaluate(async()=>{
+    const db=await mediaStore.open();
+    return new Promise((resolve,reject)=>{
+      const req=db.transaction('local_blobs','readonly').objectStore('local_blobs').count();
+      req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+    });
+  });
+  assert.equal(await physicalCount(a),1);
+  assert.equal(await a.evaluate(()=>mediaStore.evictDisposableMedia()),0);
+  assert.equal(await b.evaluate(async()=> (await mediaStore.readBlob('two')).text()),'same');
+  await b.evaluate(()=>mediaStore.removePin('two','playback'));
+  assert.equal(await a.evaluate(()=>mediaStore.evictDisposableMedia()),4);
+  assert.equal(await physicalCount(b),0);
+});
