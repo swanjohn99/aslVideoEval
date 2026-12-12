@@ -490,7 +490,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     // The authorization decision is D1-backed. R2 may have expired while
     // the user's previously downloaded bytes are still available locally.
     const query = version ? '?version=' + encodeURIComponent(version) : '';
-    const response = await fetch(`/api/media/cached/${encodeURIComponent(id)}/permission${query}`, {
+    const path=isAttachmentId(id)?'/api/attachments/permission/'+encodeURIComponent(id):'/api/media/cached/'+encodeURIComponent(id)+'/permission';
+    const response = await fetch(path+query, {
       method: 'GET', credentials: 'same-origin', cache: 'no-store'});
     if (!response.ok) {
       // An older backend could still use 410 for R2 retention. It must not
