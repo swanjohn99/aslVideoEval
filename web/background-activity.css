@@ -1,0 +1,25 @@
+/* Studio header control uses the shared application palette. */
+.activity-host{position:relative;flex:none}
+.activity-host[hidden],.activity-popup[hidden]{display:none!important}
+.topbar .activity-toggle,body.sofa .topbar .activity-toggle{display:inline-flex;justify-content:center;align-items:center;gap:6px;min-width:112px;min-height:40px;font-size:.9rem;font-weight:600;padding:5px 9px}
+.activity-toggle[data-status=success] [data-activity-symbol]{color:var(--ui-success-text)}
+.activity-toggle[data-status=processing],.activity-toggle[data-status=queued]{color:var(--mint)}
+.activity-toggle[data-status=waiting]{color:var(--muted)}
+.activity-toggle[data-status=warning]{color:var(--ui-warning-text);background:var(--ui-warning-surface);border-color:var(--ui-warning-border)}
+.activity-toggle[data-status=error]{color:var(--danger);border-color:var(--danger);background:var(--panel)}
+.activity-popup{position:absolute;top:calc(100% + 7px);right:0;z-index:101;width:min(420px,calc(100vw - 24px));max-height:min(70vh,600px);overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:14px;box-shadow:0 8px 24px #17324d24;text-align:left;white-space:normal}
+.activity-popup-header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.activity-popup h2{font-size:1.15rem;font-weight:600}
+.activity-popup button{min-height:40px!important;font-size:.9rem!important}
+.activity-popup [data-activity-summary]{color:var(--muted);font-size:.88rem}
+.activity-item{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere;font-size:.92rem}
+.activity-item strong{display:block}
+.activity-item[data-status=error] strong{color:var(--danger)}
+.activity-item[data-status=warning] strong{color:var(--ui-warning-text)}
+.activity-item[data-status=success] strong{color:var(--ui-success-text)}
+.activity-item p{margin:4px 0;color:var(--muted)}
+.activity-item details{margin:6px 0;font-size:.85rem}
+.activity-item progress{width:100%;accent-color:var(--mint)}
+.activity-popup summary{cursor:pointer}
+.activity-popup [data-activity-history]{border-top:1px solid var(--line);padding-top:10px}
+@media(max-width:800px){.activity-popup{position:fixed;top:auto;right:12px;left:12px;width:auto;max-height:65vh}.topbar .activity-toggle,body.sofa .topbar .activity-toggle{min-width:105px}}
