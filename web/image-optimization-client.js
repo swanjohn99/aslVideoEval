@@ -1,4 +1,4 @@
-import {isAttachmentImage,imageFailure,rejectGifAttachment} from './image-optimization.js';
+import {isAttachmentImage,imageFailure,rejectUnsupportedAnimation} from './image-optimization.js';
 
 // Callers retain the original; no storage or upload side effects here.
 export async function prepareAttachmentImage(file,{signal,WorkerClass=globalThis.Worker}={}){
@@ -6,7 +6,7 @@ export async function prepareAttachmentImage(file,{signal,WorkerClass=globalThis
   const cancelled=()=>imageFailure('IMAGE_CANCELLED','Picture preparation was cancelled.');
   if(signal?.aborted)throw cancelled();
   if(!isAttachmentImage(file)){
-    await rejectGifAttachment(file);
+    await rejectUnsupportedAnimation(file);
     if(signal?.aborted)throw cancelled();
     return {file,notices:[]};
   }

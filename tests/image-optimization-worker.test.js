@@ -84,10 +84,15 @@ test('Chromium module worker prepares real images and rejects invalid inputs',as
     const disguisedGif=new File([gif],'renamed.pdf',{type:'application/pdf'});
     const namedGif=new File(['invalid'],'named.gif',{type:'application/octet-stream'});
     const typedGif=new File(['invalid'],'typed.bin',{type:'image/gif'});
+    // Genuine two-frame APNG (2x2, red then blue).
+    const apng=new File([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAACAAAAAgAAAAAAAAAAAAEACgAA6FTcAAAAABRJREFUeJxj/M/A8J+BgYGBiQEKAB8XAgJPlM6+AAAAGmZjVEwAAAABAAAAAgAAAAIAAAAAAAAAAAABAAoAAHMnNtQAAAAYZmRBVAAAAAJ4nGNkYPj/n4GBgYGJAQoAHRkCAunm7jEAAAAASUVORK5CYII='),c=>c.charCodeAt(0))],'animated.png',{type:'image/png'});
+    const disguisedApng=new File([apng],'renamed.pdf',{type:'application/pdf'});
+    const namedApng=new File(['invalid'],'named.apng',{type:'application/octet-stream'});
+    const typedApng=new File(['invalid'],'typed.bin',{type:'image/apng'});
     const webp=await make(40,30,'image/webp','alpha.webp',ctx=>{ctx.fillStyle='#f00';ctx.fillRect(10,10,10,10);});
     const webpResult=await prepare(webp);
     const errors=[];
-    for(const file of [new File(['broken'],'bad.png',{type:'image/png'}),new File(['<svg/>'],'bad.svg',{type:'image/svg+xml'}),gif,renamedGif,disguisedGif,namedGif,typedGif]){
+    for(const file of [new File(['broken'],'bad.png',{type:'image/png'}),new File(['<svg/>'],'bad.svg',{type:'image/svg+xml'}),gif,renamedGif,disguisedGif,namedGif,typedGif,apng,disguisedApng,namedApng,typedApng]){
       try{await prepare(file);errors.push('unexpected success');}catch(e){errors.push(e.code);}
     }
     return {jpg:await info((await prepare(jpg)).file),png:await info((await prepare(png)).file),
@@ -99,5 +104,5 @@ test('Chromium module worker prepares real images and rejects invalid inputs',as
   assert.equal(results.webp.alpha,0);
   assert.equal(results.webp.name,'alpha.png');
   assert.equal(results.webpNotices.length,1);
-  assert.deepEqual(results.errors,['IMAGE_INVALID',...Array(6).fill('IMAGE_UNSUPPORTED')]);
+  assert.deepEqual(results.errors,['IMAGE_INVALID',...Array(10).fill('IMAGE_UNSUPPORTED')]);
 });
