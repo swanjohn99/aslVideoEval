@@ -65,7 +65,7 @@ export function createAttachmentUploadAdapter(storage){
               if(!response.ok)throw new Error('Attachment upload failed ('+response.status+'). It remains saved locally.');
               if(!active(s,o)||signal.aborted)return;
               await s.store.markAttachmentSynced(node.id,o);changed();
-            },{name:node.name,type:'attachment'});
+            },{name:node.name,type:'attachment',activityId:'attachment:'+node.id,automaticRetry:true});
           }catch(e){if(!signal.aborted){retry=true;console.warn('Attachment synchronization will retry:',e.message);}}
         }
       }
