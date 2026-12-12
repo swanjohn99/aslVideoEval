@@ -252,7 +252,9 @@ test('Studio feedback occupies the complete navigation column for both shared an
   assert.ok(nav.includes(':has(>#unit-discussion:not([hidden]) #studio-evaluation-panel:not([hidden]),>#feedback-panel:not([hidden])) #video-list-panel{display:none!important}'));
   assert.ok(nav.includes('>#feedback-panel{display:flex!important;grid-row:1/-1}'));
   assert.ok(nav.includes('>#feedback-panel{grid-row:2}'));
-  assert.ok(css.includes('#studio-evaluation-close-feedback:not([hidden]){display:inline-flex'));
+  const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
+  assert.match(html, /id="close-feedback"[^>]*class="feedback-close-button"[^>]*aria-label="Close feedback panel"[^>]*><span aria-hidden="true">×<\/span> Close<\/button>/);
+  assert.match(css, /\.feedback-panel>\.feedback-close-button:not\(\[hidden\]\)\{[^}]*min-width:48px;min-height:48px;[^}]*font-size:1rem/);
   assert.ok(app.includes("$('close-feedback').hidden = false;"));
   assert.ok(app.includes('publishedHasFeedback && dismissedPublishedFeedbackId !== view.submission.id'));
   assert.ok(app.includes('dismissedPublishedFeedbackId = submission().id;'));
