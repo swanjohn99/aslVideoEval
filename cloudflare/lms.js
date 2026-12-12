@@ -893,7 +893,17 @@ export async function scheduledCleanup(env) {
       const current=await first(env,'SELECT state FROM uploads WHERE id=?',upload.id);
       if (current?.state!=='aborted') continue;
       await env.VIDEOS.resumeMultipartUpload(upload.object_key,upload.multipart_id).abort().catch(()=>{});
-      await run(env,'DELETE FROM upload_parts WHERE upload_id=?',upload.id);
+      // An aborted session cannot be promoted. Queue the unique generation
+      // even if R2 complete succeeded immediately before the workflow expired.
+      // Canonical keys are excluded in the same D1 batch that retires the session.
+      await env.DB.batch([
+        statement(env,`INSERT INTO media_temporary_deletions(object_key,created_at)
+          SELECT u.object_key,? FROM uploads u WHERE u.id=? AND u.state='aborted'
+          AND u.object_key LIKE 'objects/%' AND NOT EXISTS(SELECT 1 FROM media_objects o WHERE o.object_key=u.object_key)
+          ON CONFLICT(object_key) DO NOTHING`,now,upload.id),
+        statement(env,"DELETE FROM upload_parts WHERE upload_id=? AND EXISTS(SELECT 1 FROM uploads WHERE id=? AND state='aborted')",upload.id,upload.id),
+        statement(env,"DELETE FROM uploads WHERE id=? AND state='aborted'",upload.id)
+      ]);
     } catch (error) { lifecycleLog('lifecycle.upload.cleanup_failed',{code:lifecycleErrorCode(error)}); }
   }
 }
