@@ -104,8 +104,8 @@ export function openClassArchiveExport({course,ownerId,getAccountId,storage=null
   const close=button('Close',()=>dialog.close(),'quiet small');heading.append(close);
   const title=el('strong','',course.title||course.name);
   const note=el('p','','Save your accepted submissions, personal comments and returned feedback as a permanent read-only archive. You will need your original account to import it.');
-  const option=el('label','checkbox'),check=el('input');check.type='checkbox';check.checked=course.allow_content_export===true;
-  option.append(check,el('span','','Include teacher instructional content'));option.hidden=course.allow_content_export!==true;
+  const option=el('label','checkbox'),check=el('input');check.type='checkbox';check.checked=false;
+  option.append(check,el('span','','Include teacher instructional content'));option.hidden=true;
   const restriction=el('p','muted',option.hidden?'Teacher instructional content is not included.':'Teacher materials are for your authorized personal educational use. Do not redistribute content belonging to others without permission.');
   const confirm=el('label','checkbox'),ack=el('input');ack.type='checkbox';confirm.append(ack,el('span','','I understand that downloaded instructional material does not transfer copyright or permission to redistribute.'));
   confirm.hidden=option.hidden||!check.checked;
@@ -129,5 +129,14 @@ export function openClassArchiveExport({course,ownerId,getAccountId,storage=null
   dialog.addEventListener('keydown',e=>e.stopPropagation());
   dialog.addEventListener('close',()=>{controller?.abort();dialog.remove();},{once:true});
   document.body.append(dialog);dialog.showModal();
+  // Personal-work export is immediately usable, even if this policy request fails.
+  if(course.allow_content_export===true){
+    void archiveRequest(root+'/archives/policy').then(policy=>{
+      if(!dialog.open||controller||progress.textContent||policy?.teacher_content_enabled!==true)return;
+      option.hidden=false;check.checked=true;
+      restriction.textContent='Teacher materials are for your authorized personal educational use. Do not redistribute content belonging to others without permission.';
+      sync();
+    }).catch(()=>{});
+  }
   return dialog;
 }
