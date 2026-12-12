@@ -1,4 +1,4 @@
-import {deriveArchiveAccountKey,signArchiveManifest,verifyArchiveManifest,MAX_ARCHIVE_MANIFEST_BYTES} from '../class-archive-signing.js';
+import {deriveArchiveAccountKey,signArchiveManifest,verifyArchiveManifest,sealArchiveCompletion,verifyArchiveCompletion,MAX_ARCHIVE_MANIFEST_BYTES} from '../class-archive-signing.js';
 import {loadClassArchiveManifest} from '../class-archive.js';
 import {loadTeacherClassRevisions,loadTeacherSyncRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadEnrolledStudentClassRevisions,loadEnrolledStudentClass,loadEnrolledStudentAssets,loadTeacherPublishedAssets,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers,loadTeacherClassAssignmentActivity,loadTeacherWorkspaceActivity} from '../class-blobs.js';
 import {
@@ -291,13 +291,26 @@ export async function handleClasses(req,env,user,path){
 
   // Original owners can verify old archives even when new exports are disabled.
   // Neither endpoint checks enrollment or reads archived class content from D1.
-  if(route==='/student/archives/key'||route==='/student/archives/verify'){
+  if(route==='/student/archives/key'||route==='/student/archives/verify'||route==='/student/archives/finalize'){
     const keyRoute=route.endsWith('/key');
     if(req.method!==(keyRoute?'GET':'POST'))return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     try{
       if(keyRoute)return reply({key:await deriveArchiveAccountKey(env.CLASS_ARCHIVE_SECRET,owner)});
       const raw=await readBounded(req.body,MAX_ARCHIVE_MANIFEST_BYTES);
-      await verifyArchiveManifest(env.CLASS_ARCHIVE_SECRET,owner,new TextDecoder('utf-8',{fatal:true}).decode(raw),req.headers.get('X-Archive-Signature'));
+      const signature=req.headers.get('X-Archive-Signature');
+      const manifest=await verifyArchiveManifest(env.CLASS_ARCHIVE_SECRET,owner,new TextDecoder('utf-8',{fatal:true}).decode(raw),signature);
+      if(route.endsWith('/finalize')){
+        if(env.CLASS_ARCHIVE_EXPORT_ENABLED!=='1')return error('NOT_FOUND','Not found.',404);
+        const db=env.DB.withSession?.('first-primary')??env.DB;
+        const latest=await db.prepare(`SELECT b.teacher_revision FROM class_blob_memberships m
+          JOIN class_blobs b ON b.class_id=m.class_id
+          WHERE m.user_id=? AND b.class_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0`)
+          .bind(owner,manifest.course.id).first();
+        if(!latest)return error('NOT_FOUND','Published class not found.',404);
+        if(latest.teacher_revision!==manifest.class_revision)return error('ARCHIVE_CLASS_CHANGED','Class changed during export. Start again.',409);
+        return reply({completion:await sealArchiveCompletion(env.CLASS_ARCHIVE_SECRET,signature)});
+      }
+      await verifyArchiveCompletion(env.CLASS_ARCHIVE_SECRET,signature,req.headers.get('X-Archive-Completion'));
       return reply({valid:true});
     }catch(e){
       if(e?.code==='CHUNK_TOO_LARGE')return error('INVALID_ARCHIVE','Archive metadata is too large.',413);
