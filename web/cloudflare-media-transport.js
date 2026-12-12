@@ -102,7 +102,7 @@ export function createCloudflareMediaTransport({
     method: 'POST', json: intent({ ...body,
       protocol_version:2,clientRequestId }), clientRequestId, signal,
   });
-  const preflightMedia = ({intents,signal}) => request('/api/media/preflight',{method:'POST',json:{intents},signal});
+  const preflightMedia = ({intents,accountId,signal}) => request('/api/media/preflight',{method:'POST',json:{intents,accountId},signal});
   const getMediaWorkflow = ({ workflowId, signal }) => request(workflowUrl(workflowId), { signal });
   const commitMediaWorkflow = ({ workflowId, clientRequestId, signal, ...body }) =>
     request(workflowUrl(workflowId) + '/commit', { method: 'POST',
