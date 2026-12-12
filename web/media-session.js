@@ -18,7 +18,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
   const reflectJob = job => {
     if (closed || !job?.id) return;
     const previous = jobs.get(job.id);
-    jobs.set(job.id, {id:job.id,direction:'upload',name:job.filename||'Video',status:job.status,error:job.lastError||null,details:job.destination,
+    jobs.set(job.id, {id:job.id,direction:'upload',name:job.filename||'Video',status:job.status,error:job.lastError||null,details:job.destination,stage:job.stage,updatedAt:job.updatedAt||Date.now(),durable:true,
       ...(job.commentPublication?{commentPublication:job.commentPublication,mediaId:job.mediaId}:{}),
       ...(job.commentResult?{commentResult:job.commentResult}:{})});
     emit();
@@ -27,7 +27,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
   const emit = () => {for (const fn of [...listeners]) {try {fn(session.snapshot());} catch (error) {console.error(error);}}};
   const assertOpen = () => {if (closed) throw new Error('Media session ended. Sign in again.');};
   const asId = item => String(item?.id || item?.job_id || item?.client_request_id || item || '');
-  const mutate = (id, patch) => {const prior = jobs.get(id); if (!prior) return; jobs.set(id, {...prior, ...patch}); emit();};
+  const mutate = (id, patch) => {const prior = jobs.get(id); if (!prior) return; jobs.set(id, {...prior, ...patch,updatedAt:Date.now()}); emit();};
   const ready = (async () => {
     if (queue && player) return;
     if (!loadDependencies && !enableOptionalModules) return;
@@ -65,7 +65,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       if (localStore?.listJobs) {
         for (const job of await localStore.listJobs(accountId)) {
           jobs.set(job.id, {id:job.id, direction:'upload', name:job.filename || 'Video',
-            status:job.status, error:job.lastError || null, details:job.destination,
+            status:job.status, error:job.lastError || null, details:job.destination,stage:job.stage,updatedAt:job.updatedAt||0,durable:true,
             ...(job.commentPublication?{commentPublication:job.commentPublication,mediaId:job.mediaId}:{})});
         }
         emit();
@@ -75,6 +75,10 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
         // scoped media by string key. Adapt their stores without importing
         // either unfinished implementation on PR4's base branch.
         const versionedId = (assetId, version) => 'playback:' + assetId + ':' + version;
+        const localPreview=(id,blob)=>{
+          if(blob && accountId===String(storage?.user?.id||''))storage?.queueThumbnailsForAsset?.(id,blob);
+          return blob;
+        };
         const playbackStore = {
           async readBlob({assetId, version, accountId: owner}) {
             // Playback authorization runs BEFORE this lookup. A canonical
@@ -82,14 +86,14 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
             const alias = await localStore.getAssetAlias?.(assetId, owner);
             if (alias?.mediaId) {
               const retained = await localStore.readBlob(alias.mediaId, owner);
-              if (retained?.size) return retained;
+              if (retained?.size) return localPreview(assetId,retained);
             }
             const versioned = await localStore.readBlob(versionedId(assetId, version), owner);
-            if (versioned) return versioned;
+            if (versioned) return localPreview(assetId,versioned);
             // Never reuse an older unversioned file if the immutable source
             // changed. Only a matching, explicitly stamped upload is eligible.
             const legacy = await localStore.getMedia?.(assetId, owner);
-            if (legacy?.metadata?.sourceKey === version) return localStore.readBlob(assetId, owner);
+            if (legacy?.metadata?.sourceKey === version) return localPreview(assetId,await localStore.readBlob(assetId, owner));
             // An expired R2 asset may be absent from today's D1 asset list,
             // so its source key is no longer available. Asset IDs are immutable:
             // after server permission succeeds, an older locally retained
@@ -97,13 +101,13 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
             const historical=(await localStore.listMedia?.(owner) || []).find(item =>
               item.id.startsWith('playback:'+assetId+':') && item.kind==='download' &&
               item.size);
-            return historical ? localStore.readBlob(historical.id, owner) : null;
+            return historical ? localPreview(assetId,await localStore.readBlob(historical.id, owner)) : null;
           },
           async attachCachedFingerprint({assetId,version,accountId:owner,digestAlg,digest,size,mime}){
             const id=versionedId(assetId,version),source=storage?.records?.get(assetId);
             const row=await localStore.attachCachedFingerprint({id,owner,digestAlg,digest,size,mime,
               metadata:{assetId,sourceKey:version,availableAt:source?.created_at??null}});
-            return row?localStore.readBlob(id,owner):null;
+            return row?localPreview(assetId,await localStore.readBlob(id,owner)):null;
           },
           async saveLocal({assetId, version, accountId: owner, blob, fingerprint}) {
             const source=storage?.records?.get(assetId);
@@ -116,6 +120,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
               await localStore.evictDisposableMedia({owner,ids:[id]});
               throw new Error('Downloaded media fingerprint does not match the authorized source.');
             }
+            localPreview(assetId,blob);
             return saved;
           }
         };
@@ -182,11 +187,11 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       downloading: [...jobs.values()].filter(x => x.direction === 'download' && x.status === 'downloading').length,
       error: initError?.message || null};},
     subscribe(listener) {assertOpen(); listeners.add(listener); listener(session.snapshot()); return () => listeners.delete(listener);},
-    async trackUpload(operation, {name = 'Video', type = 'upload'} = {}) {
-      assertOpen(); const id = globalThis.crypto?.randomUUID?.() || String(Date.now()) + ':' + Math.random();
-      jobs.set(id, {id, name, direction:'upload', type, status:'uploading'}); emit();
+    async trackUpload(operation, {name = 'Video', type = 'upload', activityId, automaticRetry=false} = {}) {
+      assertOpen(); const id = activityId || globalThis.crypto?.randomUUID?.() || String(Date.now()) + ':' + Math.random();
+      jobs.set(id, {id, name, direction:'upload', type, status:'uploading',updatedAt:Date.now()}); emit();
       try {const result = await operation(); mutate(id, {status: 'synced'}); return result;}
-      catch (error) {mutate(id, {status: 'failed', error: error?.message || String(error)}); throw error;}
+      catch (error) {mutate(id, {status: 'failed', stage:automaticRetry?'retry_wait':undefined,error: error?.message || String(error)}); throw error;}
     },
     async enqueue(blob, details = {}, {fallback} = {}) {
       assertOpen(); await ready; assertOpen();
@@ -201,7 +206,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
         metadata:details.metadata || {}, accountId, userId:accountId});
       const id = asId(job);
       if (!id) throw new Error('The upload queue did not return a job ID.');
-      if(!jobs.has(id))jobs.set(id, {id, direction:'upload', name, status:'queued', details}); emit();
+      if(!jobs.has(id))jobs.set(id, {id, direction:'upload', name, status:'queued', details,durable:true,updatedAt:Date.now()}); emit();
       void Promise.resolve(queue.pumpQueue?.()).catch(error => mutate(id, {status:'failed', error:error.message}));
       return {pending:true, job_id:id, job};
     },
@@ -217,7 +222,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       if (!queue?.acceptMedia) throw new Error('The durable acceptance queue is not available.');
       const receipt = await queue.acceptMedia({mediaId,destination,target,mutation,owner:accountId});
       jobs.set(receipt.jobId,{id:receipt.jobId,direction:'upload',
-        name:mutation?.filename || 'Video',status:'queued',details:destination});
+        name:mutation?.filename || 'Video',status:'queued',details:destination,durable:true,updatedAt:Date.now()});
       emit();
       return receipt;
     },
@@ -257,7 +262,13 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       }
       return syncWaiters.get(id);
     },
-    async retry(id) {assertOpen(); if (!queue?.retry) throw new Error('Retry requires the durable upload queue.'); mutate(id, {status:'retrying', error:null}); return queue.retry(id);},
+    async retry(id) {
+      assertOpen(); if (!queue?.retry) throw new Error('Retry requires the durable upload queue.');
+      const prior=jobs.get(id);
+      mutate(id,{status:'retrying',stage:undefined,error:null});
+      const optimistic=jobs.get(id);
+      try{return await queue.retry(id);}catch(error){if(prior&&jobs.get(id)===optimistic){jobs.set(id,prior);emit();}throw error;}
+    },
     async discard(id) {assertOpen(); if (!queue?.discard) throw new Error('Discard requires the durable upload queue.'); await queue.discard(id); mutate(id, {status:'discarded'});},
     async acquireUrl(assetId, {signal} = {}) {
       assertOpen(); await ready; assertOpen();

@@ -753,7 +753,7 @@ export async function authorizeLessonReader(db,userId,classId,lessonId){
 // The normal asset index contains class/library media, not discussion videos.
 // On an index miss, inspect only threads authored by the asset owner in classes
 // the viewer can read. Existing compressed comments need no migration or re-save.
-export async function canReadCommentVideo(database,userId,asset){
+export async function canReadCommentVideo(database,userId,asset,{allowExpired=false}={}){
   const db=primary(database);
   const candidates=(await db.prepare(`
     SELECT s.class_id,s.lesson_id,s.student_id,b.teacher_id,
@@ -763,7 +763,7 @@ export async function canReadCommentVideo(database,userId,asset){
     JOIN class_blobs b ON b.class_id=s.class_id AND b.marked_for_deletion=0
     LEFT JOIN class_blob_memberships m ON m.class_id=b.class_id AND m.user_id=?
     LEFT JOIN lesson_teacher_comment_blobs t ON t.class_id=s.class_id AND t.lesson_id=s.lesson_id
-    WHERE s.student_id=? AND s.student_comments_data IS NOT NULL
+    WHERE (? OR EXISTS(SELECT 1 FROM media_references live WHERE live.asset_id=? AND live.source_type='lesson_student_comment' AND live.source_id=json_array(s.lesson_id,s.student_id) AND live.retired_at IS NULL AND (live.expires_at IS NULL OR live.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER)))) AND s.student_id=? AND s.student_comments_data IS NOT NULL
       AND (b.teacher_id=? OR (m.user_id IS NOT NULL AND b.student_data IS NOT NULL))
     UNION ALL
     SELECT t.class_id,t.lesson_id,NULL,b.teacher_id,t.comments_private,
@@ -771,7 +771,7 @@ export async function canReadCommentVideo(database,userId,asset){
     FROM lesson_teacher_comment_blobs t
     JOIN class_blobs b ON b.class_id=t.class_id AND b.teacher_id=t.teacher_id AND b.marked_for_deletion=0
     JOIN class_blob_memberships m ON m.class_id=b.class_id AND m.user_id=?
-    WHERE b.teacher_id=? AND b.student_data IS NOT NULL AND t.teacher_comments_data IS NOT NULL
+    WHERE (? OR EXISTS(SELECT 1 FROM media_references live WHERE live.asset_id=? AND live.source_type='lesson_teacher_comment' AND live.source_id=t.lesson_id AND live.retired_at IS NULL AND (live.expires_at IS NULL OR live.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER)))) AND b.teacher_id=? AND b.student_data IS NOT NULL AND t.teacher_comments_data IS NOT NULL
     UNION ALL
     SELECT s.class_id,s.lesson_id,s.student_id,b.teacher_id,
            COALESCE(t.comments_private,0),'reply',s.teacher_replies_data
@@ -779,8 +779,8 @@ export async function canReadCommentVideo(database,userId,asset){
     JOIN class_blobs b ON b.class_id=s.class_id AND b.marked_for_deletion=0
     JOIN class_blob_memberships m ON m.class_id=b.class_id AND m.user_id=?
     LEFT JOIN lesson_teacher_comment_blobs t ON t.class_id=s.class_id AND t.lesson_id=s.lesson_id
-    WHERE b.teacher_id=? AND b.student_data IS NOT NULL AND s.teacher_replies_data IS NOT NULL
-  `).bind(userId,asset.owner_id,userId,userId,asset.owner_id,userId,asset.owner_id).all()).results||[];
+    WHERE (? OR EXISTS(SELECT 1 FROM media_references live WHERE live.asset_id=? AND live.source_type='lesson_teacher_reply' AND live.source_id=json_array(s.lesson_id,s.student_id) AND live.retired_at IS NULL AND (live.expires_at IS NULL OR live.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER)))) AND b.teacher_id=? AND b.student_data IS NOT NULL AND s.teacher_replies_data IS NOT NULL
+  `).bind(userId,allowExpired?1:0,asset.id,asset.owner_id,userId,userId,allowExpired?1:0,asset.id,asset.owner_id,userId,allowExpired?1:0,asset.id,asset.owner_id).all()).results||[];
   for(const row of candidates){
     const raw=await gunzipJson(row.data,[]);
     const teacherData=row.scope==='reply'?teacherThreadData(raw):null;

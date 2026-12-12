@@ -7,6 +7,7 @@
   <meta name="description" content="A calm, local workspace for reviewing ASL videos and recording signed feedback.">
   <meta name="studio-user" content="">
   <link rel="stylesheet" href="./style.css?v=20261212-class-archive">
+  <link rel="stylesheet" href="./background-activity.css">
   <link rel="stylesheet" href="./studio-connectivity.css?v=20261210-studio-light">
   <link rel="stylesheet" href="./unit-lesson-view.css?v=20261211-feedback-close">
   <link rel="stylesheet" href="./video-interface.css">
@@ -33,7 +34,7 @@
     </div>
     <button id="server" class="server-button" aria-haspopup="dialog" aria-controls="server-dialog" hidden>Connection</button>
     <div class="assignment-picker"><span id="video-path" class="video-path"></span><button id="studio-archive-export" class="quiet small studio-archive-preview-open" type="button" aria-haspopup="dialog" hidden>Export your work</button><button id="studio-archive-preview-open" class="quiet small studio-archive-preview-open" type="button" aria-haspopup="dialog" aria-controls="studio-archive-preview" hidden>Archived classes</button></div>
-    <div class="top-actions"><span id="save-state" class="save-state" role="status" hidden>Connecting…</span><button id="reconnect-folder" class="quiet" hidden>Reconnect folder</button><button id="download-draft" class="quiet" hidden>Download unsaved draft</button><button id="submission-mode" class="quiet" hidden>Submission</button><span id="studio-offline-ready" class="studio-offline-ready" role="status" title="Videos are saved locally with valid offline permissions." hidden>Ready for offline use</span><button id="local-storage-settings" class="quiet" type="button" hidden>Settings</button><div id="account-menu-host" hidden></div><button id="video-folders" class="menu-button" aria-keyshortcuts="B" title="Browse for video (B)">Browse for video <kbd>B</kbd></button></div>
+    <div class="top-actions"><span id="save-state" class="save-state" role="status" hidden>Connecting…</span><button id="reconnect-folder" class="quiet" hidden>Reconnect folder</button><button id="download-draft" class="quiet" hidden>Download unsaved draft</button><button id="submission-mode" class="quiet" hidden>Submission</button><span id="studio-offline-ready" class="studio-offline-ready" role="status" title="Videos are saved locally with valid offline permissions." hidden>Ready for offline use</span><div id="background-activity" class="activity-host" hidden><button type="button" class="quiet activity-toggle" data-activity-toggle aria-expanded="false" aria-controls="background-activity-panel"><span data-activity-symbol aria-hidden="true">✓</span> Activity <span data-activity-count aria-hidden="true"></span></button><section id="background-activity-panel" class="activity-popup" data-activity-panel aria-label="Background activity" hidden><div class="activity-popup-header"><h2>Activity</h2><button type="button" class="quiet" data-activity-close>× Close</button></div><p class="muted">Background work on this device</p><p data-activity-summary role="status" aria-live="polite"></p><div data-activity-list></div><details data-activity-history><summary>Recently completed (0)</summary><div data-activity-completed></div></details></section></div><div id="account-menu-host" hidden></div><button id="video-folders" class="menu-button" aria-keyshortcuts="B" title="Browse for video (B)">Browse for video <kbd>B</kbd></button></div>
   </header>
   <main class="workspace">
     <section id="studio-startup" aria-label="Opening Studio" hidden>
@@ -327,6 +328,6 @@
   <template id="studio-review-group-template">
     <section class="unit-student-review"><header class="unit-student-review-heading"><strong></strong><span></span></header><button type="button" class="quiet small unit-review-done"></button></section>
   </template>
-  <script type="module" src="./app.js?v=20261212-class-archive"></script>
+  <script type="module" src="./app.js?v=20261212-class-archive-activity"></script>
 </body>
 </html>

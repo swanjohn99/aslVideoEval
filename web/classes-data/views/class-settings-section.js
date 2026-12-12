@@ -17,12 +17,13 @@ export function createClassSettingsSection(item,options={}){
   const contentExport=el('input');contentExport.type='checkbox';contentExport.checked=item.allow_content_export===true;
   const exportAck=el('input');exportAck.type='checkbox';
   const acknowledgment=commentOption(exportAck,'I confirm I have the rights, permissions and institutional authorization to allow permanent copies.');
-  const exportNotice=el('p','form-note','Students may retain authorized instructional copies after leaving the class. Turning this off prevents new exports but cannot recall completed copies. Student-owned work and returned personal feedback are separate. Archive export is not available until the feature is enabled.');
+  const exportNotice=el('p','form-note','Students may retain authorized instructional copies after leaving the class. Turning this off prevents new exports but cannot recall completed copies. Student-owned work and returned personal feedback are separate. Instructional content export also requires service-side enablement.');
   const syncExportAck=()=>{acknowledgment.hidden=!contentExport.checked||item.allow_content_export===true;if(!contentExport.checked)exportAck.checked=false;};
   contentExport.addEventListener('change',syncExportAck);syncExportAck();
   root.append(el('h3','','Content downloads'),commentOption(contentExport,'Allow students to save instructional content'),exportNotice,acknowledgment);
-  const retention=el('select');retention.disabled=true;
-  const unavailable=el('option','','Not connected in Classes');retention.append(unavailable);
+  const retention=el('select');
+  for(const days of [60,90,180,365,730]){const option=el('option','',`${days} days`);option.value=String(days);retention.append(option);}
+  retention.value=String(item.video_retention_days??60);
   const rosterHeading=el('h3','','Student access');rosterHeading.tabIndex=-1;
   const rosterNote=el('p','form-note','Students join using the invitation link in the class menu. Removing a student blocks rejoining with that link and preserves past submissions.');
   const rosterHead=el('div','class-settings-roster-head');
@@ -85,6 +86,7 @@ export function createClassSettingsSection(item,options={}){
       if(deadline.value!==item.deadline_time)patch.deadline_time=deadline.value;
       if(videoComments.checked!==(item.allow_video_comments!==false))patch.allow_video_comments=videoComments.checked;
       if(textComments.checked!==(item.allow_text_comments!==false))patch.allow_text_comments=textComments.checked;
+      if(Number(retention.value)!==(item.video_retention_days??60))patch.video_retention_days=Number(retention.value);
       if(contentExport.checked!==(item.allow_content_export===true)){
         if(contentExport.checked&&!exportAck.checked)throw Error('Confirm your rights and authorization before allowing permanent instructional copies.');
         patch.allow_content_export=contentExport.checked;

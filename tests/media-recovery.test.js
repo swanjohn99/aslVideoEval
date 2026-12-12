@@ -234,7 +234,7 @@ test('referenced final intent survives 30 days and renews even after logical dra
 test('all cleanup classes protect referenced media; unreferenced cleanup and local recovery work', async () => {
   const h=harness({references:[{kind:'saved_feedback',state:'awaiting_upload'}]});
   h.advance(31*DAY);
-  for(const kind of ['workflow','multipart','asset','grant','receipt','object']) {
+  for(const kind of ['workflow','multipart','asset','grant','receipt']) {
     const result=await h.service.cleanupCandidate({kind,id:'target-'+kind,
       workflowId:'workflow-1',assetId:'asset-1',objectKey:'object.mp4'});
     assert.deepEqual(result,{deleted:false,reason:'referenced'});
@@ -247,13 +247,13 @@ test('all cleanup classes protect referenced media; unreferenced cleanup and loc
   const recovery=await h.service.getResumeState({workflowId:'workflow-1',sessionId:'upload-1'});
   assert.equal(recovery.status,'local-recovery-required');
   assert.equal(recovery.recovery.requires_local_blob,true);
-  for(const kind of ['workflow','multipart','asset','grant','receipt','object']) {
+  for(const kind of ['workflow','multipart','asset','grant','receipt']) {
     assert.equal((await h.service.cleanupCandidate({kind,id:'target-'+kind,workflowId:'workflow-1',
       assetId:'asset-1',objectKey:'object.mp4'})).deleted,true);
   }
-  assert.equal(h.stats.deleted.length,1);
+  assert.equal(h.stats.deleted.length,0);
   assert.equal((await h.service.cleanupCandidate({kind:'asset',id:'legacy-ready'})).deleted,false);
-  assert.equal((await h.service.cleanupCandidate({kind:'object',id:'live-asset',objectKey:'live.mp4'})).deleted,false);
+  await assert.rejects(h.service.cleanupCandidate({kind:'object',id:'live-asset',objectKey:'live.mp4'}),errorCode('BAD_CLEANUP_KIND'));
 });
 
 test('queued publication is protected; resolved and removed references allow cleanup', () => {

@@ -67,12 +67,14 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
     }});
   });
   panel.append(defaults);
-  for (const {label, onClick} of actions) {
+  const actionButtons = [];
+  for (const {label, onClick, visible} of actions) {
     const button = doc.createElement('button');
     button.type = 'button';
     button.textContent = label;
     button.addEventListener('click', () => {menu.open = false; onClick();});
     panel.append(button);
+    actionButtons.push({button,visible});
   }
   panel.append(logout);
   menu.append(summary, panel);
@@ -99,6 +101,7 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
   return {
     setUser(user,{teacher=false,allowModeSwitch=true}={}) {
       activeUser=user;
+      for(const {button,visible} of actionButtons)button.hidden=!!visible&&!visible(user);
       nextMode=teacher?'participating':'teaching';
       mode.hidden=!user||!allowModeSwitch;
       mode.textContent=teacher?'Switch to Student mode':'Switch to Teacher mode';

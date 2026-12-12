@@ -21,7 +21,7 @@
  * assetId, mime. Workflow fields: id, destinationKey, generation, status,
  * expiresAt, manifest, currentSessionId, [finalIntent], [assetId].
  * Storage contract: resumeMultipartUpload(key, r2UploadId),
- * createMultipartUpload(key, {httpMetadata}), head(key), delete(key).
+ * createMultipartUpload(key, {httpMetadata}), head(key). Canonical physical deletion belongs to media-deletion-service.js.
  *
  * The PR1 database contracts must persist verified (number,size,sha256,etag)
  * rows with the *session ID* and fence, rather than trusting R2's listParts.
@@ -40,7 +40,7 @@ const fail = (code, message, status) => { throw new MediaRecoveryError(code, mes
 const isInt = n => Number.isSafeInteger(n) && n > 0;
 const terminalReferenceStates = new Set(['removed', 'reset', 'discarded', 'resolved']);
 const protectedReferenceKinds = new Set(['final_submission', 'saved_feedback', 'queued_publication']);
-const removableKinds = new Set(['workflow', 'multipart', 'asset', 'grant', 'receipt', 'object']);
+const removableKinds = new Set(['workflow', 'multipart', 'asset', 'grant', 'receipt']);
 const continuationActions = new Set(['upload-part', 'complete', 'renew', 'resume']);
 
 function normalizeSha(value) {
@@ -288,14 +288,6 @@ export function createMediaRecoveryService({repository, storage, now = Date.now,
     const claimed = await repository.claimCleanupIfUnreferenced({kind, id, workflowId,
       assetId, objectKey, now: now(), preserveCompletedLegacy: true});
     if (!claimed) return {deleted: false, reason: 'live-or-concurrent-reference'};
-    if (kind === 'object') {
-      try { await storage.delete(objectKey); }
-      catch (error) {
-        await repository.releaseCleanupClaim?.({kind, id, objectKey});
-        throw error;
-      }
-      await repository.finishObjectCleanup?.({id, objectKey});
-    }
     return {deleted: true};
   }
 

@@ -62,13 +62,6 @@ async function renderThumbnailSizes(videoBlob, sizes) {
   }
 }
 
-export async function createThumbnailPair(videoBlob) {
-  return renderThumbnailSizes(videoBlob, {
-    small: {width:160, height:90, quality:.76},
-    large: {width:640, height:360, quality:.8}
-  });
-}
-
 async function renderThumbnail(videoBlob) {
   return (await renderThumbnailSizes(videoBlob, {original:{width:320,height:180,quality:.82}})).original;
 }
@@ -82,14 +75,16 @@ export async function forgetLocalThumbnail(key) {
   const url = thumbnailUrls.get(key);
   if (url) URL.revokeObjectURL(url);
   thumbnailUrls.delete(key);
+  thumbnailJobs.delete(key);
   if ('caches' in globalThis) await (await caches.open(cacheName)).delete(thumbnailRequest(key));
 }
 
 export async function localThumbnailUrl(key, videoBlob = null) {
   key = String(key);
+  const epoch = thumbnailEpoch;
   if (thumbnailUrls.has(key)) return thumbnailUrls.get(key);
   if (!thumbnailJobs.has(key)) {
-    thumbnailJobs.set(key, (async () => {
+    const task = (async () => {
       if (!('caches' in globalThis)) throw new Error('Local thumbnail storage is unavailable.');
       const cache = await caches.open(cacheName);
       const request = thumbnailRequest(key);
@@ -97,13 +92,29 @@ export async function localThumbnailUrl(key, videoBlob = null) {
       if (!response) {
         if (!videoBlob) return '';
         const thumbnail = await renderThumbnail(videoBlob);
+        if (thumbnailJobs.get(key) !== task) return '';
         response = new Response(thumbnail, {headers: {'Content-Type': 'image/jpeg'}});
         await cache.put(request, response.clone());
+        if (thumbnailJobs.get(key) !== task) {
+          if (!thumbnailJobs.has(key)) await cache.delete(request);
+          return '';
+        }
       }
       const url = URL.createObjectURL(await response.blob());
+      if (epoch !== thumbnailEpoch || thumbnailJobs.get(key) !== task) {URL.revokeObjectURL(url); return '';}
       thumbnailUrls.set(key, url);
       return url;
-    })().finally(() => thumbnailJobs.delete(key)));
+    })().finally(() => {if(thumbnailJobs.get(key) === task)thumbnailJobs.delete(key);});
+    thumbnailJobs.set(key, task);
   }
   return thumbnailJobs.get(key);
+}
+
+// Invalidate in-flight reads before releasing account-owned object URLs.
+let thumbnailEpoch = 0;
+export function releaseLocalThumbnailUrls() {
+  thumbnailEpoch++;
+  for (const url of thumbnailUrls.values()) URL.revokeObjectURL(url);
+  thumbnailUrls.clear();
+  thumbnailJobs.clear();
 }

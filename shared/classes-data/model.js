@@ -36,7 +36,8 @@ function core(v){
   for(const key of originFields)if(own(v,key))nullable(v[key],string);
 }
 function classHeader(v){
-  keys(v,classFields,[...originFields,'allow_video_comments','allow_text_comments','allow_content_export'],'class');core(v);integer(v.revision);
+  keys(v,classFields,[...originFields,'allow_video_comments','allow_text_comments','video_retention_days','allow_content_export'],'class');core(v);integer(v.revision);
+  if(own(v,'video_retention_days'))oneOf(v.video_retention_days,[60,90,180,365,730],'retention days');
   for(const key of ['allow_video_comments','allow_text_comments','allow_content_export'])if(own(v,key))bool(v[key],key);
   string(v.timezone);
   try{new Intl.DateTimeFormat('en-US',{timeZone:v.timezone});}catch{fail('Invalid IANA timezone','INVALID_SCHEDULE',{entity_ids:[v.id]});}

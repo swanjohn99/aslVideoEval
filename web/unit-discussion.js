@@ -52,9 +52,6 @@ function createVideoThumbnailTile({assetId, storage, label, timestamp = null, ac
   img.alt = '';
   img.loading = 'lazy';
   const localUrl = storage?.thumbnailUrl?.(assetId) || '';
-  const remoteUrl = !String(assetId).startsWith('local:') && storage?.thumbnailRemoteUrl
-    ? storage.thumbnailRemoteUrl(assetId, 'small')
-    : '';
   let triedEnsure = false;
   const applySrc = url => {
     if (!url) { img.hidden = true; return; }
@@ -74,8 +71,8 @@ function createVideoThumbnailTile({assetId, storage, label, timestamp = null, ac
     }
     img.hidden = true;
   };
-  applySrc(localUrl || remoteUrl);
-  if (!localUrl && !remoteUrl && storage?.ensureThumbnail) {
+  applySrc(localUrl);
+  if (!localUrl && storage?.ensureThumbnail) {
     triedEnsure = true;
     void storage.ensureThumbnail(assetId).then(url => {
       if (url && img.isConnected) applySrc(url);

@@ -5,6 +5,7 @@ import {mountWrittenResponse,mountWrittenReviews} from './written-response.js';
 import {createStudioNavigation, captureListPosition, restoreListPosition} from './studio-navigation.js';
 import {getAccountStatus} from './submission-settings.js';
 import {mountAccountMenu} from './account-menu.js';
+import {mountBackgroundActivity} from './background-activity-ui.js';
 import {displayScheduleDate} from './schedule-dates.js';
 import {studioAssignmentDeadline,studioMultiVersionGroups} from './studio-assignment-deadline.js';
 import {searchableBreadcrumb} from './searchable-breadcrumb.js';
@@ -58,7 +59,9 @@ const publishingReviews = new Set();
 const cloudReviewWrites = new Set();
 
 const $ = id => document.getElementById(id);
-const accountMenu = mountAccountMenu($('account-menu-host'), {onSignOut: signOut, onSwitchMode: switchStudioView});
+const accountMenu = mountAccountMenu($('account-menu-host'), {onSignOut: signOut, onSwitchMode: switchStudioView,
+  actions:[{label:'Settings',onClick:openLocalVideoSettings,visible:user=>cloudStorage&&!!user?.id}]});
+let disposeActivity=()=>{};
 const sidebarToggle = $('sidebar-toggle');
 const sidebarWorkspace = document.querySelector('.workspace');
 const sidebarStorageKey = 'clipresponse-sidebar-visible';
@@ -124,11 +127,7 @@ installMediaFreshnessGate(video, {
 });
 const correctionVideo = $('correction-video');
 const libraryPreviewPlayer = createLibraryPreviewPlayer({video:$('clip-video'), storage,
-  onError:error => notify(error.message || 'The preview could not be loaded.', true),
-  onReady: id => {
-    if (cloudStorage) return storage.backfillLibraryThumbnails(id).catch(error =>
-      console.warn('Library thumbnails will be retried on the next Preview:', error.message));
-  }});
+  onError:error => notify(error.message || 'The preview could not be loaded.', true)});
 const feedbackHandoff = createFeedbackHandoff({main: video, feedback: $('feedback-clip-video'),
   resolveSource: id => cloudStorage && !String(id).startsWith('local:') ? storage.cachedPlaybackUrl(id) : storage.mediaUrl(id),
   onReady: () => renderEditor(),
@@ -3932,11 +3931,11 @@ function renderLibrary() {
     const card = element('article', 'library-card');
     if (libraryView !== 'list') {
       const image = element('img'); image.alt = ''; image.loading = 'lazy';
-      // A thumbnail already in this browser is immediately usable even
-      // while its copy in R2 is absent or still uploading.
-      image.src = storage.thumbnailUrl(entry.asset_id) ||
-        (cloudStorage && !String(entry.asset_id).startsWith('local:')
-          ? storage.thumbnailRemoteUrl(entry.asset_id, 'small') : '');
+      const thumbnail = storage.thumbnailUrl(entry.asset_id);
+      if (thumbnail) image.src = thumbnail;
+      else void storage.ensureThumbnail(entry.asset_id).then(url => {
+        if (url && image.isConnected) image.src = url;
+      }).catch(() => {});
       image.onerror = () => {
         const local = storage.thumbnailUrl(entry.asset_id);
         if (cloudStorage && local && image.src !== local) {image.src = local; return;}
@@ -5052,7 +5051,9 @@ async function loadLmsContext() {
 
     if (cloudStorage) {
       if (!lmsUser) {location.assign('/login'); throw new Error('Sign in to open the studio.');}
+      disposeActivity();
       storage.setUser(lmsUser);
+      disposeActivity=mountBackgroundActivity($('background-activity'),{session:storage.mediaSession,connectivity:studioConnectivity});
       const params = new URLSearchParams(location.search);
       const preferredView = lmsUser.studio_view === 'participating' ? 'participating' : 'teaching';
       const explicitView = ['teaching', 'participating'].includes(params.get('view')) ? params.get('view') : null;
@@ -5256,7 +5257,6 @@ async function boot() {
     $('studio-archive-preview-open').hidden = !(cloudStorage && isLmsStudent);
     $('studio-archive-export').hidden = !(cloudStorage && isLmsStudent);
     $('classes-link').hidden = browserStorage || !(isLmsTeacher||isLmsStudent);
-    if (cloudStorage && (isLmsTeacher || isLmsStudent)) $('local-storage-settings').hidden = false;
     if (!browserStorage && isLmsTeacher && !cloudStorage) for (const id of ['ready-review', 'publish-review']) $(id).hidden = false;
     if (cloudStorage && isLmsTeacher) {
       $('ready-review').hidden = true;
@@ -5658,13 +5658,13 @@ async function updateLocalVideoUsage() {
       ' unfinished uploads protected. Completed videos can be cleared even after their R2 copies expire.';
   } catch(error) {target.textContent='Storage details are temporarily unavailable: '+error.message;}
 }
-bindClick('local-storage-settings', () => {
+function openLocalVideoSettings() {
   if (!cloudStorage || !storage.user?.id) return;
   $('local-video-retention').value=String(storage.getLocalVideoRetention() ?? 'forever');
   $('local-video-no-auto').checked=storage.getNoAutoDownload();
   openDialog('local-storage-dialog','local-video-retention');
   void updateLocalVideoUsage();
-});
+}
 $('local-video-no-auto').addEventListener('change', event => {
   if (!cloudStorage || !storage.user?.id) return;
   try {
@@ -6002,7 +6002,7 @@ async function refreshLmsNavigation({activeOnly = false, localOnly=false, maxAge
   }
 }
 async function refreshCloudWorkspace({reason = 'manual',localOnly=false} = {}) {
-  if (!cloudStorage || (!localOnly&&studioConnectivity.isOffline()) || !state || studioTransition || studioDraftTarget || studioLibraryEntry || refreshingCloudWorkspace || document.hidden || busy || renderTask || publishingReviews.size ||
+  if (archiveViewing || !cloudStorage || (!localOnly&&studioConnectivity.isOffline()) || !state || studioTransition || studioDraftTarget || studioLibraryEntry || refreshingCloudWorkspace || document.hidden || busy || renderTask || publishingReviews.size ||
       feedbackDraft || teacherFeedbackOpen || teacherFeedbackTransition || savedCount < editCount || teacherRecorderActive) return false;
   if(isLmsStudent&&(currentDialog()||unitDiscussion?.hasPendingWork?.()||
     document.activeElement?.matches?.('textarea,input:not([type=range]),[contenteditable=true]')))return false;
@@ -6013,10 +6013,10 @@ async function refreshCloudWorkspace({reason = 'manual',localOnly=false} = {}) {
   try {
     const treeBefore=JSON.stringify(lmsClassTree);
     await refreshLmsNavigation({activeOnly: isPassive,localOnly,maxAgeMs:(isPassive||reason==='startup')?FOCUS_SYNC_COOLDOWN_MS:0});
-    if(studioTransition)return;
+    if(archiveViewing||studioTransition)return;
     const fresh = await storage.loadWorkspace();
     if(!localOnly)lastCloudSyncAt = Date.now();
-    if (studioTransition || savedCount < editCount || renderTask || publishingReviews.size || teacherFeedbackOpen || teacherFeedbackTransition || teacherRecorderActive) return;
+    if (archiveViewing || studioTransition || savedCount < editCount || renderTask || publishingReviews.size || teacherFeedbackOpen || teacherFeedbackTransition || teacherRecorderActive) return;
     const shape = values => JSON.stringify(values.map(item => [item.id, item.asset_id, !!item.published, !!item.in_progress_locked, !!item.submission_locked, item.archive_expires_at,item.written_response_submission_revision]));
     const lessonShape=values=>JSON.stringify((values||[]).map(item=>[
       item.id,item.unit_id,item.position,item.title,item.asset_id,item.pending_job_id,item.description]));
@@ -6046,7 +6046,7 @@ function queueStudentClassRefresh(){
   if(archiveViewing||studentClassRefreshTimer!==null||document.hidden||!isLmsStudent)return;
   studentClassRefreshTimer=setTimeout(async()=>{
     studentClassRefreshTimer=null;
-    if(document.hidden||!isLmsStudent)return;
+    if(archiveViewing||document.hidden||!isLmsStudent)return;
     studentClassRefreshPending=false;
     const applied=await refreshCloudWorkspace({reason:'broadcast',localOnly:true});
     if(!applied||studentClassRefreshPending)queueStudentClassRefresh();
