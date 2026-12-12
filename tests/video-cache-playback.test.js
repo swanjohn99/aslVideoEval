@@ -44,13 +44,11 @@ test('all user-facing video players avoid direct /media streaming URLs', () => {
 test('concurrent playback requests share a single local download', async () => {
   const store = new CloudflareStorage();
   let downloads = 0;
-  store.videoBlob = async () => { downloads++; return new Blob(['cached-video'], {type: 'video/mp4'}); };
-  store.cacheUploadedMedia = async (id, blob) => {
-    assert.equal(await blob.text(), 'cached-video');
-    const url = 'blob:local-video';
-    store.mediaUrls.set(id, url);
-    return url;
-  };
+  store.user={id:'teacher'};
+  store.mediaSession={playbackManager:{},acquireUrl:async id=>{
+    assert.equal(id,'asset-1');downloads++;
+    return {url:'blob:local-video',release(){}};
+  }};
   try {
     const urls = await Promise.all([store.cachedPlaybackUrl('asset-1'), store.cachedPlaybackUrl('asset-1')]);
     assert.deepEqual(urls, ['blob:local-video', 'blob:local-video']);
