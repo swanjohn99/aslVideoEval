@@ -1,3 +1,4 @@
+import {mediaReferenceSet,referenceUpdateParams} from './media-references.js';
 import {canReadCommentVideo} from './response-comment-blobs.js';
 import {sharedContentRoute} from './shared-content.js';
 import {isAttachmentId} from '../web/rich-text-attachment.js';
@@ -174,9 +175,11 @@ async function deleteLibraryEntry(env, user, id, body) {
   if (library[index].asset_id && (!asset || asset.owner_id !== user.id || !['reference', 'correction'].includes(asset.kind)))
     throw new HttpError('You cannot delete this Library clip.', 403);
   const token = uid(), revision = current.revision + 1;
+  const nextLibrary=library.filter((_,i)=>i!==index);
+  const refs=await mediaReferenceSet(nextLibrary);
   const result = await env.DB.batch([
-    statement(env, 'UPDATE workspace_states SET library_json=?,revision=?,write_token=? WHERE user_id=? AND revision=?',
-      JSON.stringify(library.filter((_, i) => i !== index)), revision, token, user.id, current.revision),
+    statement(env, 'UPDATE workspace_states SET library_json=?,revision=?,write_token=?,asset_set_signature=?,asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END WHERE user_id=? AND revision=?',
+      JSON.stringify(nextLibrary), revision, token,...referenceUpdateParams(refs), user.id, current.revision),
     statement(env, `INSERT OR IGNORE INTO object_deletions(object_key,created_at)
       SELECT object_key,? FROM assets WHERE id=? AND owner_id=?
       AND EXISTS(SELECT 1 FROM workspace_states WHERE user_id=? AND write_token=?)`,

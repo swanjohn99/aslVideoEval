@@ -691,7 +691,9 @@ test('Teacher Studio standalone composer replaces the stage and does not inherit
   const src=readFileSync(new URL('../../../web/unit-discussion.js',import.meta.url),'utf8');
   const css=readFileSync(new URL('../../../web/unit-lesson-view.css',import.meta.url),'utf8');
   assert.match(src,/\[data-open-composer\]'\)\.onclick = \(\) => openComposer\(\{focus: true, standalone: true\}\)/);
-  assert.match(src,/\[data-feedback\]'\)\.onclick = \(\) => openComposer\(\{focus: true, instruction: isTeacher && !focusedComment && usesStudyComments\(selected, blobState\)\}\)/);
+  assert.match(src,/\[data-feedback\]'\)\.onclick = event => \{/);
+  assert.match(src,/if\(canEvaluateVideo\(\)\)\{openTeacherEvaluation\(true\);return;\}/);
+  assert.match(src,/openComposer\(\{focus: true, instruction: isTeacher && isInstructionVideo\(\) && usesStudyComments\(selected, blobState\)\}\)/);
   assert.match(src,/classList\.toggle\('composer-standalone', standalone\)/);
   assert.match(src,/if \(standalone\) player\.pause\(\)/);
   assert.match(src,/classList\.remove\('composer-open', 'composer-standalone'\)/);

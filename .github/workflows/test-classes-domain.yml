@@ -31,6 +31,10 @@ jobs:
       - run: npm ci
       - name: Test Classes workspace and browser domain
         run: npm run test:classes-data && node --test tests/submission-defaults.test.js tests/release-verification.test.mjs tests/grant.test.js
+      - name: Install Chromium for Web Worker fingerprint parity
+        run: npx playwright install --with-deps chromium
+      - name: Test cross-runtime fingerprint parity
+        run: node --test tests/media-fingerprint-runtime.test.js
       - name: Test shared instructional content and assessment contracts
         run: node --test tests/classes-data/integration/instructional-content.test.js
       - name: Test Studio HTML-first scaffold
