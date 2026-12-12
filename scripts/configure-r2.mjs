@@ -41,27 +41,33 @@ const custom = await api(`${base}/domains/custom`);
 if ((custom.domains || []).some(domain => domain.enabled)) throw new Error(`${bucket} has an enabled public custom domain. Disable public bucket access before deploying private participant storage.`);
 
 const lifecycle = await api(`${base}/lifecycle`);
-// The Worker enforces per-class retention using D1's last-media-update clock.
-// The previous fixed 7-day R2 rule could erase Archive/ objects before the
-// owner's 60/90/180/365/730-day policy. Retire it without changing unrelated rules.
-const obsolete = (lifecycle.rules || []).find(rule => rule.id === 'still-student-archive-seven-days');
-if (verifyOnly) {
-  if (obsolete?.enabled)
-    throw new Error(`${bucket} still has early Archive/ deletion. Run staging manually with configure_infrastructure enabled before deployment.`);
-  console.log(`Verified private ${bucket} bucket with no obsolete seven-day Archive lifecycle rule (read-only).`);
-} else if (retireArchive) {
-  if (obsolete) {
-    const rules = (lifecycle.rules || []).filter(rule => rule.id !== 'still-student-archive-seven-days');
-    await api(`${base}/lifecycle`, {method: 'PUT', body: JSON.stringify({rules})});
-    console.log(`Removed obsolete seven-day Archive rule from ${bucket}; preserved ${rules.length} unrelated rules.`);
-  } else {
-    console.log(`Obsolete Archive rule is already absent from ${bucket}; no configuration write needed.`);
-  }
-  const updated = await api(`${base}/lifecycle`);
-  if ((updated.rules || []).some(rule => rule.id === 'still-student-archive-seven-days'))
-    throw new Error(`Obsolete Archive lifecycle rule remains present in ${bucket} after migration.`);
-} else {
-  const rules = (lifecycle.rules || []).filter(rule => rule.id !== 'still-student-archive-seven-days');
-  await api(`${base}/lifecycle`, {method: 'PUT', body: JSON.stringify({rules})});
-  console.log(`Removed obsolete seven-day Archive rule; preserved all unrelated R2 lifecycle rules.`);
+const abortRule = {id:'abort-incomplete-multipart-seven-days',enabled:true,conditions:{prefix:''},
+  abortMultipartUploadsTransition:{condition:{type:'Age',maxAge:604800}}};
+const current=lifecycle.rules||[];
+function hasAbort(rules) {
+  return rules.some(rule=>rule.enabled && rule.conditions?.prefix==='' &&
+    rule.abortMultipartUploadsTransition?.condition?.type==='Age' &&
+    rule.abortMultipartUploadsTransition.condition.maxAge===604800);
 }
+function verifyRules(rules) {
+  if(rules.some(rule=>rule.enabled && rule.deleteObjectsTransition))
+    throw new Error(`${bucket} has a completed-object deletion lifecycle rule; remove it before deployment.`);
+  if(!hasAbort(rules))throw new Error(`${bucket} needs a seven-day incomplete multipart abort rule; run infrastructure configuration.`);
+}
+if(verifyOnly){
+  verifyRules(current);
+} else {
+  // Remove completed-object expiration, preserving other transitions.
+  let rules=current.filter(rule=>rule.id!=='still-student-archive-seven-days').map(rule=>{
+    const {deleteObjectsTransition,...other}=rule;
+    return other;
+  }).filter(rule=>rule.abortMultipartUploadsTransition || rule.storageClassTransitions?.length);
+  if(!hasAbort(rules)){
+    rules=rules.filter(rule=>rule.id!==abortRule.id);
+    rules.push(abortRule);
+  }
+  if(JSON.stringify(rules)!==JSON.stringify(current))
+    await api(`${base}/lifecycle`,{method:'PUT',body:JSON.stringify({rules})});
+  verifyRules((await api(`${base}/lifecycle`)).rules||[]);
+}
+console.log(`Verified private ${bucket}: incomplete multipart abort after seven days; no enabled completed-object deletion.`);

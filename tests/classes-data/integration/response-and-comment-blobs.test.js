@@ -67,6 +67,7 @@ function setupEnv(t,{classBytes=defaultPublishedClassBytes,beforeRun=null}={}){
   db.exec(m0131);
   db.exec(m0133);
   db.exec('CREATE TABLE assets(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL)');
+  db.exec('CREATE TABLE rich_text_attachments(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,filename TEXT,size INTEGER,ready INTEGER)');
   db.exec(m0136);
   db.exec(m0140);
   db.exec(m0141);

@@ -446,12 +446,12 @@ test('0139: class assets invalidate independently of content and unrelated teach
   };
   const key=async()=>{const r=await read();return [r.own_assets_revision,r.classes.map(c=>[c.class_id,c.assets_revision])];};
   const first=await key();
-  db.prepare("INSERT INTO class_blob_assets(class_id,asset_id) VALUES('other-class','other')").run();
+  db.prepare("INSERT INTO media_references(source_type,source_id,asset_id) VALUES('class','other-class','other')").run();
   db.prepare("UPDATE assets SET filename='other.mp4' WHERE id='other'").run();
   assert.deepEqual(await key(),first);
   await saveClassViaRoute(env,{...course,title:'Renamed'},{baseRevision:1,saveId:'rename'});
   assert.deepEqual(await key(),first);
-  db.prepare("INSERT INTO class_blob_assets(class_id,asset_id) VALUES('asset-class','v1')").run();
+  db.prepare("INSERT INTO media_references(source_type,source_id,asset_id) VALUES('class','asset-class','v1')").run();
   const linked=await key();
   assert.notDeepEqual(linked,first);
   const snapshot=await read('/student/assets?asset_revisions=1');
@@ -469,7 +469,7 @@ test('0139: class assets invalidate independently of content and unrelated teach
   db.prepare("UPDATE media_workflows SET status='committed' WHERE id='w'").run();
   const committed=await key();
   assert.notDeepEqual(committed,blocked);
-  db.prepare("DELETE FROM class_blob_assets WHERE class_id='asset-class' AND asset_id='v1'").run();
+  db.prepare("DELETE FROM media_references WHERE source_type='class' AND source_id='asset-class' AND asset_id='v1'").run();
   const unlinked=await key();
   assert.notDeepEqual(unlinked,committed);
   db.prepare("UPDATE assets SET filename='mine-new.mp4' WHERE id='mine'").run();

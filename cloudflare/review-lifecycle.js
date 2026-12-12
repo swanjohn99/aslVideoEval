@@ -1,3 +1,4 @@
+import {mediaReferenceSet,referenceUpdateParams} from './media-references.js';
 import {validateLibraryDescription} from './library-description.js';
 
 const uid = () => crypto.randomUUID();
@@ -96,10 +97,11 @@ export async function saveWorkspaceMetadata(env, user, body) {
   }
   await ensureTeacherWorkspaceRow(env, teacherId);
   const library = JSON.stringify(state.library), session = JSON.stringify(state.session ?? {});
+  const refs=await mediaReferenceSet(state.library);
   const token = uid(), result = await env.DB.batch([stmt(env,
-    'UPDATE workspace_states SET revision=revision+1,library_json=?,session_json=?,write_token=? ' +
+    'UPDATE workspace_states SET revision=revision+1,library_json=?,session_json=?,write_token=?,asset_set_signature=?,asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END ' +
     'WHERE user_id=? AND revision=? AND (library_json IS NOT ? OR session_json IS NOT ?)',
-    library, session, token, teacherId, body.revision, library, session)]);
+    library, session, token, ...referenceUpdateParams(refs), teacherId, body.revision, library, session)]);
   if (!count(result[0])) {
     const same = await one(env,
       'SELECT revision FROM workspace_states WHERE user_id=? AND revision=? AND library_json IS ? AND session_json IS ?',
