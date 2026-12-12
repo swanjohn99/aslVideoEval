@@ -638,7 +638,8 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
             (job.nextAttemptAt || 0) <= now() && !seen.has(job.id))
             .sort((a, b) => a.createdAt - b.createdAt).slice(0,20);
           if (!batch.length) break;
-          await preflightBatch(batch,owner,token,controller.signal,lease,seen);
+          try {await preflightBatch(batch,owner,token,controller.signal,lease,seen);}
+          catch(error){if(error?.leaseLost||controller.signal.aborted||token!==generation)break;throw error;}
           for(const next of batch){
             if(seen.has(next.id))continue;
             if(!online() || controller.signal.aborted || token!==generation)break;
@@ -650,6 +651,7 @@ export function createUploadManager({ store, transport, accountId, ownerId = ran
               await recordFailure(next, error, owner, token, lease);
             } finally { activeJob = null; }
           }
+          if(controller.signal.aborted||token!==generation||owner!==account)break;
         }
         return true;
       } finally {
