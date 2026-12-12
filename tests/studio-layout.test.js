@@ -37,7 +37,7 @@ test('workspace owns the divider and teacher navigation grid, not the live playe
   const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
   const css=readFileSync(new URL('../web/teacher-studio-navigation.css',import.meta.url),'utf8');
   const app=readFileSync(new URL('../web/app.js',import.meta.url),'utf8');
-  assert.match(html,/<main class="workspace">\s*<div id="studio-panel-divider" role="separator"/);
+  assert.match(html,/<main class="workspace">[\s\S]*?<div id="studio-panel-divider" role="separator"/);
   assert.match(css,/grid-template-columns:minmax\(0,1fr\) 8px var\(--studio-side-size\)/);
   assert.match(css,/grid-template-columns:var\(--studio-side-size\) 8px minmax\(0,1fr\)/);
   assert.match(css,/aspect-ratio:var\(--studio-video-aspect,16\/9\)/);

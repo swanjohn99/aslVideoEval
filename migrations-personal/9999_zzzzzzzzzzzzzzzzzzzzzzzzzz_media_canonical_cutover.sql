@@ -11,11 +11,13 @@ DROP TRIGGER IF EXISTS unit_feedback_comment_media_cleanup;
 DROP TRIGGER IF EXISTS unit_lesson_comment_media_cleanup;
 DROP TABLE object_deletions;
 
-ALTER TABLE assets ADD COLUMN media_object_id TEXT NOT NULL REFERENCES media_objects(id);
+ALTER TABLE assets ADD COLUMN media_object_id TEXT REFERENCES media_objects(id);
 ALTER TABLE assets DROP COLUMN object_key;
+ALTER TABLE assets ADD COLUMN media_retired_at INTEGER;
 CREATE INDEX assets_media_object ON assets(media_object_id);
-ALTER TABLE rich_text_attachments ADD COLUMN media_object_id TEXT NOT NULL REFERENCES media_objects(id);
+ALTER TABLE rich_text_attachments ADD COLUMN media_object_id TEXT REFERENCES media_objects(id);
 ALTER TABLE rich_text_attachments DROP COLUMN object_key;
+ALTER TABLE rich_text_attachments ADD COLUMN media_retired_at INTEGER;
 CREATE INDEX attachments_media_object ON rich_text_attachments(media_object_id);
 
 -- Keep the existing workflow API's numeric protocol marker, but reject
@@ -52,14 +54,8 @@ BEGIN
       UNION ALL SELECT media_object_id FROM rich_text_attachments WHERE id=NEW.asset_id);
 END;
 CREATE TRIGGER media_asset_ready_insert BEFORE INSERT ON assets
-WHEN NOT EXISTS(SELECT 1 FROM media_objects WHERE id=NEW.media_object_id AND state='ready' AND size=NEW.size)
+WHEN NEW.media_retired_at IS NOT NULL OR NOT EXISTS(SELECT 1 FROM media_objects WHERE id=NEW.media_object_id AND state='ready' AND size=NEW.size)
 BEGIN SELECT RAISE(ABORT,'Ready verified media object required'); END;
 CREATE TRIGGER media_attachment_ready_insert BEFORE INSERT ON rich_text_attachments
-WHEN NEW.ready<>1 OR NOT EXISTS(SELECT 1 FROM media_objects WHERE id=NEW.media_object_id AND state='ready' AND size=NEW.size)
+WHEN NEW.media_retired_at IS NOT NULL OR NEW.ready<>1 OR NOT EXISTS(SELECT 1 FROM media_objects WHERE id=NEW.media_object_id AND state='ready' AND size=NEW.size)
 BEGIN SELECT RAISE(ABORT,'Ready verified attachment object required'); END;
-CREATE TRIGGER media_asset_pointer_immutable BEFORE UPDATE OF media_object_id,size ON assets
-WHEN NEW.media_object_id IS NOT OLD.media_object_id OR NEW.size IS NOT OLD.size
-BEGIN SELECT RAISE(ABORT,'Immutable media pointer'); END;
-CREATE TRIGGER media_attachment_pointer_immutable BEFORE UPDATE OF media_object_id,size ON rich_text_attachments
-WHEN NEW.media_object_id IS NOT OLD.media_object_id OR NEW.size IS NOT OLD.size
-BEGIN SELECT RAISE(ABORT,'Immutable attachment pointer'); END;

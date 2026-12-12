@@ -35,8 +35,12 @@ export async function personalCloudflareFixture({bindings = {}, outboundService,
       if(file.endsWith('_shared_content.sql')) {
         if(!sharedContent) continue;
       }
+    try {
     await db.exec((await readFile(resolve(root, 'migrations-personal', file), 'utf8')).replace(/--[^\n]*/g, '').replace(/\n/g, ' '));
+    }catch(error){await mf.dispose();throw new Error('Migration '+file+' failed: '+error.message,{cause:error});}
   }
+  await db.exec('PRAGMA foreign_keys=ON');
+  assert.equal((await db.prepare('PRAGMA foreign_keys').first()).foreign_keys,1);
   await db.prepare('UPDATE lifecycle_policy SET writes_available=1 WHERE singleton=1').run();
   const origin = String(await mf.ready).replace(/\/$/, '');
   async function api(path, {cookie, body, method = body === undefined ? 'GET' : 'POST', headers = {}, redirect} = {}) {

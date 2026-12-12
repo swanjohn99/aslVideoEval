@@ -1,4 +1,4 @@
-import {cachedThumbnailUrl, localThumbnailUrl} from './local-thumbnails.js';
+import {cachedThumbnailUrl, localThumbnailUrl, releaseLocalThumbnailUrls} from './local-thumbnails.js';
 
 export class CloudCacheStorage {
   constructor() {
@@ -28,18 +28,14 @@ export class CloudCacheStorage {
     if (prior) URL.revokeObjectURL(prior);
     const url = URL.createObjectURL(blob);
     this.mediaUrls.set(id, url);
-    void localThumbnailUrl(id, blob).catch(error => console.warn(`Could not create local thumbnail ${id}:`, error));
+    void localThumbnailUrl(this.thumbnailKey(id), blob).catch(error => console.warn(`Could not create local thumbnail ${id}:`, error));
     return url;
   }
-  thumbnailUrl(id) { return cachedThumbnailUrl(id); }
+  thumbnailKey(id) { return JSON.stringify([String(this.user?.id || ''), String(id)]); }
+  thumbnailUrl(id) { return this.user?.id ? cachedThumbnailUrl(this.thumbnailKey(id)) : ''; }
   async ensureThumbnail(id) {
-    const existing = cachedThumbnailUrl(id);
-    if (existing) return existing;
-    await this.cacheTeacherMedia([id]);
-    const mediaUrl = this.mediaUrl(id);
-    if (!mediaUrl) return localThumbnailUrl(id);
-    const response = await fetch(mediaUrl);
-    return localThumbnailUrl(id, await response.blob());
+    if (!this.user?.id) return '';
+    return localThumbnailUrl(this.thumbnailKey(id));
   }
-  dispose() { for (const url of this.mediaUrls.values()) URL.revokeObjectURL(url); this.mediaUrls.clear(); }
+  dispose() { releaseLocalThumbnailUrls(); for (const url of this.mediaUrls.values()) URL.revokeObjectURL(url); this.mediaUrls.clear(); }
 }

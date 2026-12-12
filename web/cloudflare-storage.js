@@ -9,7 +9,7 @@ import {createLifecycleClient} from './lifecycle-client.js?v=20261122-local-libr
 import {createMediaSession, bindMediaPlayer, clearMediaPlayer} from './media-session.js';
 import {studioConnectivity} from './studio-connectivity.js';
 import {createOfflineMediaGrantStore} from './offline-media-grants.js';
-import {createR2ThumbnailManager} from './r2-thumbnails.js';
+import {localThumbnailUrl} from './local-thumbnails.js';
 import {eligibleForAutomaticDownload, eligibleForLocalCleanup, readLocalVideoRetention, saveLocalVideoRetention, readNoAutoDownload, saveNoAutoDownload} from './local-video-retention.js';
 import {createCommentController} from './classes-data/comment-controller.js';
 import {createStudentStudioStore} from './classes-data/student-studio-store.js';
@@ -51,13 +51,6 @@ export class CloudflareStorage extends CloudCacheStorage {
     // Leases obtained for legacy URLs share the versioned playback-manager
     // cache with Preview and the feedback-panel player.
     this.mediaLeases = new Map();
-    this.thumbnailManager = createR2ThumbnailManager({
-      getAccountId: () => this.user?.id,
-      onUpdated: assetId => {
-        if (typeof window !== 'undefined')
-          window.dispatchEvent(new CustomEvent('still-library-thumbnail-ready', {detail:{assetId}}));
-      }
-    });
     this.unmountSync = null;
     this.removePendingWarning = null;
     this.channel = typeof window !== 'undefined' && typeof BroadcastChannel === 'function' ? new BroadcastChannel('still-cloud-media') : null;
@@ -94,7 +87,6 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.pendingOperationalState = null;
     this.unmountSync?.(); this.removePendingWarning?.();
     this.mediaSession = null;
-    this.thumbnailManager.reset();
     this.dispose();
     // A pending download must never be reused under a different account.
     this.mediaDownloads.clear();
@@ -466,6 +458,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     return this.loadWorkspace();
   }
   async evictMedia(id, broadcast = false) {
+    const thumbnailKey=this.thumbnailKey(id);
     this.revokedMedia.add(id);
     this.mediaLeases.get(id)?.release?.();
     this.mediaLeases.delete(id);
@@ -482,9 +475,9 @@ export class CloudflareStorage extends CloudCacheStorage {
       if(owner===this.user?.id&&session===this.mediaSession&&ids.length)
         await session.store.evictDisposableMedia({owner,ids,allowCompleted:true});
     }
-    await forgetLocalThumbnail(id);
+    await forgetLocalThumbnail(thumbnailKey);
     if (typeof window !== 'undefined') window.dispatchEvent(new Event('still-media-cache-changed'));
-    if (broadcast) this.channel?.postMessage({userId: this.user?.id, assetId: id});
+    if (broadcast && owner===this.user?.id) this.channel?.postMessage({userId: owner, assetId: id});
   }
   async authorizeMedia(id, {version = null} = {}) {
     // The authorization decision is D1-backed. R2 may have expired while
@@ -509,6 +502,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     return response.json();
   }
   async cacheUploadedMedia(id, blob) {
+    const account=this.user?.id,session=this.mediaSession;
     if (this.revokedMedia.has(id)) throw new Error('This video is no longer available to this account.');
     // Do not retain an older manager lease when replacing a legacy local URL.
     if (this.mediaLeases.has(id)) {
@@ -517,29 +511,27 @@ export class CloudflareStorage extends CloudCacheStorage {
       this.mediaUrls.delete(id);
     }
     const url = await super.cacheUploadedMedia(id, blob);
+    if(account!==this.user?.id || session!==this.mediaSession)throw new Error('Account changed.');
     this.queueThumbnailsForAsset(id, blob);
     return url;
   }
-  thumbnailRemoteUrl(id, size = 'small') {return this.thumbnailManager.url(id, size);}
   queueThumbnailsForAsset(id, blob) {
-    if (typeof document === 'undefined' || !blob?.size || String(id).startsWith('local:')) return;
-    void this.thumbnailManager.uploadFromBlob(id, blob).catch(error =>
-      console.warn('R2 thumbnail upload will retry on Preview:', error.message));
+    if (typeof document === 'undefined' || !this.user?.id || !blob?.size) return;
+    const account = this.user.id;
+    void localThumbnailUrl(this.thumbnailKey(id), blob).then(() => {
+      if (this.user?.id === account && typeof window !== 'undefined')
+        window.dispatchEvent(new CustomEvent('still-library-thumbnail-ready', {detail:{assetId:id}}));
+    }).catch(error => console.warn('Local thumbnail unavailable:', error.message));
   }
   queueThumbnailsForJob(jobId, blob) {
-    if (typeof document === 'undefined' || !jobId || !blob?.size) return;
-    const accountId = this.user?.id, session = this.mediaSession;
+    if (!jobId || !blob?.size) return;
+    const account = this.user?.id, session = this.mediaSession;
     void (async () => {
       const receipt = await session.awaitSynced(jobId);
-      if (this.user?.id !== accountId || this.mediaSession !== session) return;
-      const assetId = receipt?.asset_id || receipt?.asset?.id ||
-        receipt?.receipt?.asset_id || receipt?.receipt?.asset?.id;
-      if (assetId) await this.thumbnailManager.uploadFromBlob(assetId, blob);
-    })().catch(error => console.warn('Queued video thumbnail will backfill on Preview:', error.message));
-  }
-  async backfillLibraryThumbnails(id) {
-    if (String(id).startsWith('local:')) return;
-    return this.thumbnailManager.backfillAfterPreview(id, () => this.videoBlob(id));
+      if (this.user?.id !== account || this.mediaSession !== session) return;
+      const id = receipt?.asset_id || receipt?.asset?.id || receipt?.receipt?.asset_id || receipt?.receipt?.asset?.id;
+      if (id) this.queueThumbnailsForAsset(id, blob);
+    })().catch(error => console.warn('Local thumbnail unavailable:', error.message));
   }
   registerAttachment(node){
     if(!validAttachmentNode(node))return false;
@@ -783,13 +775,6 @@ export class CloudflareStorage extends CloudCacheStorage {
       }
     };
     await Promise.all([worker(), worker()]);
-  }
-  async ensureThumbnail(id) {
-    // Keep already-cached tile thumbnails visible without authorization requests
-    // while the authenticated Studio page is offline.
-    if (studioConnectivity.isOffline()) return this.records?.has(id) ? this.thumbnailUrl(id) : '';
-    if (!String(id).startsWith('local:')) await this.authorizeMedia(id);
-    return super.ensureThumbnail(id);
   }
   async saveAsset(file, kind) {
     if(this.lifecycle && kind!=='reference') return this.lifecycle.stageFeedback(file);

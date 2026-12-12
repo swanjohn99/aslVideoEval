@@ -1,3 +1,5 @@
+import {liveMediaUsageSql} from './media-access.js';
+import {retireDueMedia,processCanonicalMediaDeletions} from './media-deletion-service.js';
 import {mediaReferenceSet,referenceUpdateParams} from './media-references.js';
 import {canReadCommentVideo} from './response-comment-blobs.js';
 import {sharedContentRoute} from './shared-content.js';
@@ -16,14 +18,11 @@ import {lifecycleLog,lifecycleErrorCode} from './lifecycle-observability.js';
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
 const PART_SIZE = CHUNK_BYTES;
-const THUMBNAIL_SIZES = new Set(['small', 'large']);
-const MAX_THUMBNAIL = 512 * 1024;
 const WORKFLOW_TTL = 30 * DAY;
 const UPLOAD_SESSION_TTL = DAY;
 const UPLOAD_CLAIM_TTL = 120000;
 const WORKFLOW_KINDS = new Set(['submission', 'correction', 'reference', 'evaluated']);
 
-const thumbnailKey = (id, size) => `thumbnails/${id}/${size}.jpg`;
 const uid = () => crypto.randomUUID();
 const json = (data, status = 200) => Response.json(data, {status, headers: {'Cache-Control': 'private, no-store'}});
 const parse = value => JSON.parse(value || '{}');
@@ -123,10 +122,10 @@ async function teacherState(env, userId) {
   return first(env, 'SELECT * FROM workspace_states WHERE user_id=?', userId);
 }
 
-async function visibleAsset(env, user, id) {
-  const direct = await first(env, `SELECT v.*,o.object_key,o.digest_alg AS digestAlg,o.digest FROM assets v
-    JOIN media_objects o ON o.id=v.media_object_id AND o.state='ready'
-    WHERE v.id=? AND v.archive_deleted_at IS NULL AND v.retention_deleted_at IS NULL
+async function visibleAsset(env, user, id, {allowExpired=false}={}) {
+  const direct = await first(env, `SELECT v.*,o.object_key,o.digest_alg AS digestAlg,o.digest,${liveMediaUsageSql('v.id')} AS usage_live FROM assets v
+    ${allowExpired?'LEFT JOIN':'JOIN'} media_objects o ON o.id=v.media_object_id AND o.state='ready'
+    WHERE v.id=? AND ${allowExpired?'':"v.media_retired_at IS NULL AND "+liveMediaUsageSql('v.id')+' AND '}v.archive_deleted_at IS NULL ${allowExpired?'':'AND v.retention_deleted_at IS NULL'}
       AND NOT EXISTS (
         SELECT 1 FROM media_workflows mw
         WHERE mw.asset_id=v.id AND mw.status<>'committed'
@@ -138,24 +137,24 @@ async function visibleAsset(env, user, id) {
         SELECT 1 FROM media_references ba
         JOIN class_blob_memberships m ON m.class_id=ba.source_id
         JOIN class_blobs b ON b.class_id=ba.source_id
-        WHERE ba.source_type='class' AND ba.asset_id=v.id AND m.user_id=?
+        WHERE ${allowExpired?'':"ba.retired_at IS NULL AND (ba.expires_at IS NULL OR ba.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER)) AND "}ba.source_type='class' AND ba.asset_id=v.id AND m.user_id=?
           AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
       )
       OR EXISTS(
         SELECT 1 FROM media_references ba
         JOIN class_blobs b ON b.class_id=ba.source_id
-        WHERE ba.source_type='class' AND ba.asset_id=v.id AND b.teacher_id=? AND b.marked_for_deletion=0
+        WHERE ${allowExpired?'':"ba.retired_at IS NULL AND (ba.expires_at IS NULL OR ba.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER)) AND "}ba.source_type='class' AND ba.asset_id=v.id AND b.teacher_id=? AND b.marked_for_deletion=0
       )
     )`, id, user.id, user.id, user.id, user.id);
   if (direct) return direct;
   // Discussion videos are not class-wide assets. Apply the same asset lifecycle
   // guards before checking the published comment and its actual audience.
-  const candidate = await first(env, `SELECT a.*,o.object_key,o.digest_alg AS digestAlg,o.digest FROM assets a
-    JOIN media_objects o ON o.id=a.media_object_id AND o.state='ready'
-    WHERE a.id=? AND a.archive_deleted_at IS NULL AND a.retention_deleted_at IS NULL
+  const candidate = await first(env, `SELECT a.*,o.object_key,o.digest_alg AS digestAlg,o.digest,${liveMediaUsageSql('a.id')} AS usage_live FROM assets a
+    ${allowExpired?'LEFT JOIN':'JOIN'} media_objects o ON o.id=a.media_object_id AND o.state='ready'
+    WHERE a.id=? AND ${allowExpired?'':"a.media_retired_at IS NULL AND "+liveMediaUsageSql('a.id')+' AND '}a.archive_deleted_at IS NULL ${allowExpired?'':'AND a.retention_deleted_at IS NULL'}
       AND NOT EXISTS (SELECT 1 FROM media_workflows mw
         WHERE mw.asset_id=a.id AND mw.status<>'committed')`, id);
-  return candidate && await canReadCommentVideo(env.DB,user.id,candidate) ? candidate : null;
+  return candidate && await canReadCommentVideo(env.DB,user.id,candidate,{allowExpired}) ? candidate : null;
 }
 
 async function deleteLibraryEntry(env, user, id, body) {
@@ -539,11 +538,11 @@ export async function discardMediaWorkflow(env, user, id) {
 // copying. Keep candidate lookup and the write-time authorization predicate identical.
 const reuseSource = `(
   EXISTS(SELECT 1 FROM assets a WHERE a.media_object_id=o.id
-    AND a.archive_deleted_at IS NULL AND a.retention_deleted_at IS NULL
+    AND a.media_retired_at IS NULL AND ${liveMediaUsageSql('a.id')} AND a.archive_deleted_at IS NULL AND a.retention_deleted_at IS NULL
     AND NOT EXISTS(SELECT 1 FROM media_workflows w WHERE w.asset_id=a.id AND w.status<>'committed')
     AND (a.owner_id=? OR EXISTS(SELECT 1 FROM teaching_library_entries t
       JOIN authored_revisions r ON r.id=t.current_revision_id WHERE t.owner_id=? AND r.video_asset_id=a.id)))
-  OR EXISTS(SELECT 1 FROM rich_text_attachments f WHERE f.media_object_id=o.id AND f.ready=1 AND f.owner_id=?)
+  OR EXISTS(SELECT 1 FROM rich_text_attachments f WHERE f.media_object_id=o.id AND f.ready=1 AND f.owner_id=? AND f.media_retired_at IS NULL AND ${liveMediaUsageSql('f.id')})
 )`;
 const reuseArgs=user=>[user.id,user.id,user.id];
 const uploadRequired=()=>({status:'upload_required'});
@@ -591,7 +590,7 @@ async function reuseVideo(env,user,item,objectId){
 async function reuseAttachment(env,user,item,objectId){
   const {id,filename:name,size,digest}=item;
   const existing=await first(env,`SELECT f.filename,f.size,o.digest FROM rich_text_attachments f
-    JOIN media_objects o ON o.id=f.media_object_id AND o.state='ready' WHERE f.id=? AND f.owner_id=? AND f.ready=1`,id,user.id);
+    JOIN media_objects o ON o.id=f.media_object_id AND o.state='ready' WHERE f.id=? AND f.owner_id=? AND f.ready=1 AND EXISTS(SELECT 1 FROM attachment_upload_generations g WHERE g.id=f.id AND g.fenced_at IS NULL AND (g.released_at IS NOT NULL OR g.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER)))`,id,user.id);
   if(existing){
     if(existing.filename!==name || existing.size!==size || existing.digest!==digest)
       workflowFail('IDEMPOTENCY_CONFLICT','Attachment identity is already reserved.');
@@ -613,7 +612,7 @@ async function reuseAttachment(env,user,item,objectId){
       AND EXISTS(SELECT 1 FROM rich_text_attachments WHERE id=? AND owner_id=? AND media_object_id=?)`,now,objectId,id,user.id,objectId)
   ]);
   const ready=await first(env,`SELECT f.id FROM rich_text_attachments f JOIN media_objects o ON o.id=f.media_object_id AND o.state='ready'
-    WHERE f.id=? AND f.owner_id=? AND f.filename=? AND f.size=? AND f.ready=1 AND o.digest_alg=? AND o.digest=?`,id,user.id,name,size,DIGEST_ALG,digest);
+    WHERE f.id=? AND f.owner_id=? AND f.filename=? AND f.size=? AND f.ready=1 AND EXISTS(SELECT 1 FROM attachment_upload_generations g WHERE g.id=f.id AND g.fenced_at IS NULL AND (g.released_at IS NOT NULL OR g.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER))) AND o.digest_alg=? AND o.digest=?`,id,user.id,name,size,DIGEST_ALG,digest);
   return ready?{id,ready:true,status:'committed'}:uploadRequired();
 }
 
@@ -800,41 +799,6 @@ export async function serveMedia(req, env, user) {
   return new Response(req.method === 'HEAD' ? null : object.body, {status: range ? 206 : 200, headers});
 }
 
-export async function serveThumbnail(req, env, user, path) {
-  if (!env.VIDEOS) throw new HttpError('R2 storage is unavailable.', 503);
-  const match = /^\/api\/thumbnails\/([^/]+)\/(small|large)$/.exec(path);
-  if (!match) throw new HttpError('Thumbnail not found.', 404);
-  const [, id, size] = match;
-  if (!/^[a-zA-Z0-9:_-]{1,128}$/.test(id)) throw new HttpError('Invalid thumbnail asset.', 400);
-  if (!['GET', 'HEAD', 'PUT'].includes(req.method)) throw new HttpError('Unsupported thumbnail action.', 405);
-  const asset = await visibleAsset(env, user, id);
-  if (!asset) throw new HttpError('This video is unavailable to this account.', 403);
-  const key = thumbnailKey(id, size);
-  if (req.method === 'PUT') {
-    if (asset.owner_id !== user.id) throw new HttpError('Only the video owner may upload thumbnails.', 403);
-    if (req.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'image/jpeg')
-      throw new HttpError('Thumbnails must be JPEG images.', 415);
-    const length = Number(req.headers.get('Content-Length') || 0);
-    if (length > MAX_THUMBNAIL) throw new HttpError('Thumbnail is too large.', 413);
-    const bytes = new Uint8Array(await req.arrayBuffer());
-    if (!bytes.length || bytes.length > MAX_THUMBNAIL ||
-      bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[bytes.length - 2] !== 0xff || bytes[bytes.length - 1] !== 0xd9)
-      throw new HttpError('Invalid JPEG thumbnail.', 400);
-    await env.VIDEOS.put(key, bytes, {httpMetadata: {contentType: 'image/jpeg'}});
-    return json({asset_id: id, size}, 201);
-  }
-  const object = req.method === 'HEAD' ? await env.VIDEOS.head(key) : await env.VIDEOS.get(key);
-  if (!object) {
-    if (req.method === 'HEAD') return new Response(null, {status: 204, headers: {'Cache-Control': 'private, no-store', 'X-Thumbnail-Missing': '1'}});
-    const [width, height] = size === 'small' ? [160, 90] : [640, 360];
-    const placeholder = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#18211f"/><g transform="translate(${width / 2} ${height / 2})"><circle r="${Math.round(height * .2)}" fill="none" stroke="#53645f" stroke-width="2"/><path d="M-${Math.round(height * .055)} -${Math.round(height * .09)} L${Math.round(height * .12)} 0 L-${Math.round(height * .055)} ${Math.round(height * .09)} Z" fill="#7e9690"/></g></svg>`;
-    return new Response(placeholder, {headers: {'Content-Type': 'image/svg+xml', 'Cache-Control': 'private, no-store', 'X-Thumbnail-Missing': '1', 'X-Content-Type-Options': 'nosniff'}});
-  }
-  const headers = new Headers({'Content-Type': 'image/jpeg', 'Content-Length': String(object.size), 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'});
-  if (object.httpEtag) headers.set('ETag', object.httpEtag);
-  return new Response(req.method === 'HEAD' ? null : object.body, {headers});
-}
-
 export async function handleLms(req, env, user, path) {
   const lifecycle = await handleLifecycleRoute(req, env, user, path);
   if (lifecycle) return lifecycle;
@@ -843,8 +807,6 @@ export async function handleLms(req, env, user, path) {
   if (path.startsWith(uploadPrefix)) return uploadRichTextAttachment(req, env, user, decodeURIComponent(path.slice(uploadPrefix.length)));
   const permissionPrefix = '/api/attachments/permission/';
   if (path.startsWith(permissionPrefix)) return attachmentPermission(req, env, user, decodeURIComponent(path.slice(permissionPrefix.length)));
-
-  if (path.startsWith('/api/thumbnails/')) return serveThumbnail(req, env, user, path);
 
   if (path === '/api/lms/studio-view' && req.method === 'PUT') {
     const view = (await req.json()).view;
@@ -857,13 +819,13 @@ export async function handleLms(req, env, user, path) {
   if (path.startsWith(cachedMediaPrefix) && req.method === 'GET') {
     const raw = path.slice(cachedMediaPrefix.length);
     const id = decodeURIComponent(raw.endsWith('/permission') ? raw.slice(0, -'/permission'.length) : raw);
-    const asset = await visibleAsset(env, user, id);
+    const asset = await visibleAsset(env, user, id,{allowExpired:true});
     if (!asset) throw new HttpError('This video is unavailable to this account.', 403);
     const version = new URL(req.url).searchParams.get('version') || asset.id;
     let grant = null;
     try { grant = await issueOfflineMediaGrant(env.DB, {accountId: String(user.id), assetId: asset.id, version}); }
     catch (error) { console.error('Offline media grant unavailable:', error); }
-    return json({allowed: true, asset_id: asset.id, download_available: !!await env.VIDEOS?.head(asset.object_key), digestAlg:asset.digestAlg,digest:asset.digest,size:asset.size,mime:asset.mime, ...(grant ? {grant} : {})});
+    return json({allowed: true, asset_id: asset.id, download_available: !!(asset.usage_live && asset.object_key && await env.VIDEOS?.head(asset.object_key)), digestAlg:asset.digestAlg,digest:asset.digest,size:asset.size,mime:asset.mime, ...(grant ? {grant} : {})});
   }
 
   if (path === '/api/media/replacement-lock' && req.method === 'GET') {
@@ -984,10 +946,10 @@ export async function scheduledCleanup(env) {
   await run(env, 'DELETE FROM oauth_states WHERE expires_at<?', now);
   await run(env, 'DELETE FROM rate_limits WHERE window_start<?', now - 2 * DAY);
 
-  const expiredWorkflows = await rows(statement(env, "SELECT * FROM media_workflows WHERE status IN ('reserved','uploading','ready','superseded') AND expires_at<=? LIMIT 100", now));
+  const expiredWorkflows = await rows(statement(env, "SELECT * FROM media_workflows WHERE (status IN ('reserved','uploading','ready','superseded') OR (status='committed' AND released_at IS NULL)) AND expires_at<=? LIMIT 100", now));
   for (const entry of expiredWorkflows) {
     try {
-      const changed = await run(env, "UPDATE media_workflows SET status='expired',updated_at=? WHERE id=? AND status IN ('reserved','uploading','ready','superseded') AND expires_at<=? AND current_upload_id IS ? AND generation=?", now, entry.id, now, entry.current_upload_id, entry.generation);
+      const changed = await run(env, "UPDATE media_workflows SET status='expired',updated_at=? WHERE id=? AND (status IN ('reserved','uploading','ready','superseded') OR (status='committed' AND released_at IS NULL)) AND expires_at<=? AND current_upload_id IS ? AND generation=?", now, entry.id, now, entry.current_upload_id, entry.generation);
       if (!changes(changed)) continue;
       const upload = entry.current_upload_id && await first(env, 'SELECT * FROM uploads WHERE id=?', entry.current_upload_id);
       if (upload?.state === 'pending') {
@@ -998,9 +960,11 @@ export async function scheduledCleanup(env) {
     } catch (error) { lifecycleLog('lifecycle.workflow.expiry_failed', {workflow_id: entry.id, code: lifecycleErrorCode(error)}); }
   }
   if (!env.VIDEOS) return;
+  await retireDueMedia(env,now);
   await processTemporaryMediaDeletions(env);
-  // Keep logical records and committed receipts. Until PR 4 only abort
-  // unfinished multipart uploads; never delete a canonical physical key.
+  if(new Date(now).getUTCHours()===0)await processCanonicalMediaDeletions(env,now);
+  // Keep logical records and committed receipts. Only fenced, unpromoted
+  // multipart generations enter temporary cleanup.
   const stale = await rows(statement(env, `SELECT * FROM uploads u WHERE u.state IN ('pending','aborted')
     AND u.created_at<? AND NOT EXISTS(SELECT 1 FROM media_workflow_sessions s
       JOIN media_workflows w ON w.id=s.workflow_id WHERE s.upload_id=u.id

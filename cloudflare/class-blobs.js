@@ -249,6 +249,7 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
       if(student_data)studentCourse=await gunzipClassJson(student_data);
     }catch{throw Object.assign(new Error('Invalid gzip class document'),{code:'INVALID_DOCUMENT',status:400});}
     if(!incomingCourse||incomingCourse.id!==classId||!Array.isArray(incomingCourse.units))throw Object.assign(new Error('Invalid class identity or schedule'),{code:'INVALID_DOCUMENT',status:400});
+    if(![60,90,180,365,730].includes(incomingCourse.video_retention_days??60))throw Object.assign(new Error('Invalid retention policy'),{code:'INVALID_DOCUMENT',status:400});
     validateScheduleHierarchy(incomingCourse);
     active=isInactiveClass(incomingCourse,now)?0:1;
     if(studentCourse)validateScheduleHierarchy(studentCourse);
@@ -261,9 +262,9 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     let receipt=null;
     try{
       await db.prepare(`
-        INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,last_save_id,teacher_data,student_data,marked_for_deletion,updated_at,asset_set_signature,asset_set_pending_ids,teacher_asset_set_signature,teacher_asset_set_pending_ids)
-        VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?,?)
-      `).bind(classId,teacherId,active,revision,studentRevision,save_id,teacher_data,student_data,now,assetSignature,assetIdsJson,teacherRefs.signature,teacherRefs.json).run();
+        INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,last_save_id,teacher_data,student_data,marked_for_deletion,updated_at,asset_set_signature,asset_set_pending_ids,teacher_asset_set_signature,teacher_asset_set_pending_ids,video_retention_days)
+        VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?,?,?)
+      `).bind(classId,teacherId,active,revision,studentRevision,save_id,teacher_data,student_data,now,assetSignature,assetIdsJson,teacherRefs.signature,teacherRefs.json,incomingCourse.video_retention_days??60).run();
       receipt={class_id:classId,revision,student_revision:studentRevision,active,save_id};
     }catch(error){
       const existing=await db.prepare(
@@ -345,11 +346,11 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     const studentSetParams=studentChanged?[nextStudentRevision,student_data]:[];
     const save=db.prepare(`
       UPDATE class_blobs
-      SET active=?,teacher_revision=?,last_save_id=?,teacher_data=?,${studentSetSql}updated_at=?,asset_set_signature=?,
+      SET video_retention_days=?,active=?,teacher_revision=?,last_save_id=?,teacher_data=?,${studentSetSql}updated_at=?,asset_set_signature=?,
           asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END,
           teacher_asset_set_signature=?,teacher_asset_set_pending_ids=CASE WHEN teacher_asset_set_signature IS NOT ? THEN ? ELSE NULL END
       WHERE class_id=? AND teacher_id=? AND teacher_revision=? AND marked_for_deletion=0${activityGuardSql}
-    `).bind(active,revision,save_id,teacher_data,...studentSetParams,now,assetSignature,assetSignature,assetIdsJson,...referenceUpdateParams(teacherRefs),classId,teacherId,base_revision,...activityGuardParams);
+    `).bind(incomingCourse.video_retention_days??60,active,revision,save_id,teacher_data,...studentSetParams,now,assetSignature,assetSignature,assetIdsJson,...referenceUpdateParams(teacherRefs),classId,teacherId,base_revision,...activityGuardParams);
     // Keep accepted responses on the same assignment and advance only their
     // definition token; the revision/save guard makes this part of the class save.
     const deletedVersions=JSON.stringify(instructionDeletions);
