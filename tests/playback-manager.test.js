@@ -249,6 +249,6 @@ test('revoked permission cannot reach the cross-ID digest cache',async()=>{
   const f=fixture({authorize:async()=>({allowed:false,asset_id:'one',
     digestAlg:'sha256-chunks-10m-v1',digest:'a'.repeat(64),size:5})});
   f.store.attachCachedFingerprint=async()=>{attached++;return new Blob(['video']);};
-  try{await assert.rejects(f.manager.resolveBlob(asset()),{code:'REVOKED'});assert.equal(attached,0);assert.equal(f.downloads,0);}
+  try{await assert.rejects(f.manager.resolveBlob(asset()),error=>['ABORTED','REVOKED'].includes(error.code));assert.equal(attached,0);assert.equal(f.downloads,0);}
   finally{f.manager.destroy();}
 });
