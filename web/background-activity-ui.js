@@ -1,0 +1,75 @@
+import {activitySummary,mediaActivities,watchActivities,reportActivity} from './background-activity.js';
+
+export function mountBackgroundActivity(host,{session,connectivity}){
+  if(!session||!host)return ()=>{};
+  const doc=host.ownerDocument;
+  const button=host.querySelector('[data-activity-toggle]'),panel=host.querySelector('[data-activity-panel]');
+  const summary=host.querySelector('[data-activity-summary]'),list=host.querySelector('[data-activity-list]');
+  const history=host.querySelector('[data-activity-history]'),completed=host.querySelector('[data-activity-completed]');
+  let snapshot=session.snapshot(),offline=connectivity.isOffline(),reported=[],closed=false,actionError='';
+  const busy=new Set();
+  const make=(tag,text,cls)=>{const node=doc.createElement(tag);if(text)node.textContent=text;if(cls)node.className=cls;return node;};
+  function close(){panel.hidden=true;button.setAttribute('aria-expanded','false');}
+  function toggle(){if(panel.hidden){panel.hidden=false;button.setAttribute('aria-expanded','true');}else close();}
+  function rowNode(row){
+    const article=make('article','','activity-item');article.dataset.status=row.status;
+    article.append(make('strong',row.title),make('p',row.message||({processing:'In progress.',queued:'Queued.',waiting:'Waiting.',warning:'Warning.',error:'Could not complete.',success:'Completed.'}[row.status])));
+    if(Number.isFinite(row.progress)){const progress=make('progress');progress.max=100;progress.value=row.progress;progress.setAttribute('aria-label',row.title+' progress');article.append(progress);}
+    if(row.details){const detail=make('details');detail.append(make('summary','Technical details'),make('p',row.details));article.append(detail);}
+    if(row.retry){
+      const retry=make('button','Retry');retry.type='button';retry.disabled=busy.has(row.id);
+      retry.onclick=async()=>{
+        if(closed||busy.has(row.id))return;
+        busy.add(row.id);actionError='';render();
+        try{await (row.retry==='comment'?session.retryComment(row.jobId):session.retry(row.jobId));}
+        catch{actionError='Could not restart this task. Reopen Studio and try again.';}
+        finally{busy.delete(row.id);if(!closed)render();}
+      };
+      article.append(retry);
+    }
+    if(row.status==='error'&&!row.id.startsWith('media:')){
+      const dismiss=make('button','Dismiss');dismiss.type='button';
+      dismiss.onclick=()=>void reportActivity(session.userId,{...row,status:'dismissed'});
+      article.append(dismiss);
+    }
+    return article;
+  }
+  function render(){
+    if(closed)return;
+    const rows=[...mediaActivities(snapshot,offline),...reported];
+    const state=activitySummary(rows,offline);
+    const label=state.count?state.count+' '+state.label:state.label;
+    button.dataset.status=state.status;
+    button.querySelector('[data-activity-symbol]').textContent=state.symbol;
+    button.querySelector('[data-activity-count]').textContent=state.count?String(state.count):'';
+    button.setAttribute('aria-label','Activity: '+label);
+    button.title=label;
+    summary.textContent=actionError||label;
+    // Do not replace focused retry controls or expanded technical details on
+    // unrelated background updates; refresh when focus returns to the header.
+    if(list.contains(doc.activeElement)&&!actionError&&!busy.size)return;
+    const pending=rows.filter(row=>row.status!=='success');
+    const rank={error:0,warning:1,processing:2,queued:3,waiting:4};
+    pending.sort((a,b)=>rank[a.status]-rank[b.status]||(b.updatedAt||0)-(a.updatedAt||0));
+    list.replaceChildren(...(pending.length?pending.map(rowNode):[make('p','No reported tasks need attention.')]));
+    const recent=rows.filter(row=>row.status==='success').sort((a,b)=>b.updatedAt-a.updatedAt);
+    history.querySelector('summary').textContent='Recently completed ('+recent.length+')';
+    completed.replaceChildren(...recent.map(rowNode));
+  }
+  const outside=event=>{if(!host.contains(event.target))close();};
+  const escape=event=>{if(event.key==='Escape'&&!panel.hidden){event.stopPropagation();close();button.focus();}};
+  const closeButton=panel.querySelector('[data-activity-close]');
+  button.addEventListener('click',toggle);
+  closeButton.addEventListener('click',()=>{close();button.focus();});
+  doc.addEventListener('click',outside);
+  host.addEventListener('keydown',escape);
+  host.hidden=false;
+  const unsub=session.subscribe(value=>{snapshot=value;render();});
+  const unsubConnection=connectivity.subscribe(value=>{offline=value;render();});
+  const unsubReports=watchActivities(session.userId,value=>{reported=value;render();});
+  const onFocusOut=()=>queueMicrotask(()=>{if(!closed&&!list.contains(doc.activeElement))render();});
+  list.addEventListener('focusout',onFocusOut);
+  return ()=>{closed=true;unsub();unsubConnection();unsubReports();close();host.hidden=true;
+    button.removeEventListener('click',toggle);doc.removeEventListener('click',outside);host.removeEventListener('keydown',escape);list.removeEventListener('focusout',onFocusOut);
+    list.replaceChildren();completed.replaceChildren();};
+}
