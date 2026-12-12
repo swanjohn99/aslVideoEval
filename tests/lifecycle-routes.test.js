@@ -4,7 +4,7 @@ import {readdirSync,readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {handleLifecycleRoute} from '../cloudflare/lifecycle-routes.js';
 import {handleLms,serveMedia,scheduledCleanup} from '../cloudflare/lms.js';
-import {hashChunk} from '../shared/media-fingerprint.js';
+import {hashChunk,computeContentFingerprint} from '../shared/media-fingerprint.js';
 import {uploadRichTextAttachment,serveRichTextAttachment} from '../cloudflare/rich-text-attachments.js';
 import {loadEnrolledStudentAssets,loadTeacherPublishedAssets} from '../cloudflare/class-blobs.js';
 import {loadWorkspaceMetadata} from '../cloudflare/review-lifecycle.js';
@@ -298,4 +298,54 @@ test('fresh canonical schema deduplicates authenticated route uploads and protec
   assert.ok(objects.has(first.object_key));
   assert.equal((await get('b',b)).status,200);
   await assert.rejects(get('a',a),{status:403});
+
+  await t.test('evaluated preflight preserves MP4 validation and committed replay',async()=>{
+    const invalidStart=await call('/api/media/workflows','c','POST',{
+      ...intent,kind:'evaluated',client_request_id:'evaluated-attachment'
+    });
+    assert.equal(invalidStart.status,201);
+    const invalidWorkflow=(await invalidStart.json()).workflow_id;
+    const invalidIntent={type:'video',workflowId:invalidWorkflow,...fp};
+    assert.deepEqual((await (await batch('c',[invalidIntent])).json()).results,[{status:'upload_required'}]);
+    const invalidState=db.prepare('SELECT status,asset_id FROM media_workflows WHERE id=?').get(invalidWorkflow);
+    assert.equal(invalidState.status,'reserved');
+    assert.equal(invalidState.asset_id,null);
+    const invalidReserve=await call('/api/media/workflows/'+invalidWorkflow+'/uploads','c','POST');
+    assert.equal(invalidReserve.status,201);
+    const invalidUpload=(await invalidReserve.json()).upload_id;
+    const invalidPath='/api/uploads/'+invalidUpload+'/parts/1';
+    await assert.rejects(handleLms(new Request('https://example.test'+invalidPath,{
+      method:'PUT',headers:{'Content-Length':String(bytes.length)},body:bytes
+    }),env,{id:'c'},invalidPath),{status:400,message:'Publish requires an exported MP4.'});
+    assert.equal(db.prepare('SELECT count(*) AS n FROM assets WHERE owner_id=? AND kind=?').get('c','evaluated').n,0);
+    assert.equal((await call('/api/media/workflows/'+invalidWorkflow,'c','DELETE')).status,200);
+
+    const mp4=new Uint8Array([0,0,0,12,...new TextEncoder().encode('ftypisom')]);
+    const mp4Hashes=[await hashChunk(mp4)];
+    const mp4Manifest={version:1,part_size:10485760,total_size:mp4.length,sha256_parts:mp4Hashes};
+    const validStart=await call('/api/media/workflows','c','POST',{
+      ...intent,kind:'evaluated',client_request_id:'evaluated-mp4',size:mp4.length,manifest:mp4Manifest
+    });
+    assert.equal(validStart.status,201);
+    const validWorkflow=(await validStart.json()).workflow_id;
+    const validIntent={type:'video',workflowId:validWorkflow,digestAlg:fp.digestAlg,size:mp4.length,
+      digest:await computeContentFingerprint({totalBytes:mp4.length,partHashes:mp4Hashes})};
+    assert.deepEqual((await (await batch('c',[validIntent])).json()).results,[{status:'upload_required'}]);
+    const validReserve=await call('/api/media/workflows/'+validWorkflow+'/uploads','c','POST');
+    assert.equal(validReserve.status,201);
+    const validUpload=(await validReserve.json()).upload_id;
+    const validPath='/api/uploads/'+validUpload+'/parts/1';
+    assert.equal((await handleLms(new Request('https://example.test'+validPath,{
+      method:'PUT',headers:{'Content-Length':String(mp4.length)},body:mp4
+    }),env,{id:'c'},validPath)).status,200);
+    assert.equal((await call('/api/uploads/'+validUpload+'/complete','c','POST')).status,201);
+    const committed=await call('/api/media/workflows/'+validWorkflow+'/commit','c','POST');
+    assert.equal(committed.status,200);
+    const receipt=await committed.json();
+    assert.equal(receipt.status,'committed');
+    assert.deepEqual((await (await batch('c',[validIntent])).json()).results,[receipt]);
+    const evaluated=await get('c',receipt.asset_id);
+    assert.equal(evaluated.headers.get('Content-Type'),'video/mp4');
+    assert.deepEqual(new Uint8Array(await evaluated.arrayBuffer()),mp4);
+  });
 });

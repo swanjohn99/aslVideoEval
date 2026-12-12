@@ -557,6 +557,10 @@ async function reuseVideo(env,user,item,objectId){
     workflowFail('CONTENT_MISMATCH','Preflight does not match the immutable workflow manifest.',422);
   if(row.status==='committed')return workflowResult(row);
   await assertWorkflowCurrent(env,row);
+  // A matching digest or MIME type does not prove the evaluated-video format
+  // check ran. Keep evaluated exports on the verified multipart path until
+  // that validation has durable provenance; canonical dedup still follows it.
+  if(body.kind==='evaluated')return uploadRequired();
   if(!objectId || row.status!=='reserved' || row.current_upload_id)return uploadRequired();
   const now=Date.now(),assetId=uid(),token=uid();
   const receipt={workflow_id:row.id,status:'committed',asset_id:assetId,destination_key:row.destination_key,generation:row.generation};
@@ -570,7 +574,7 @@ async function reuseVideo(env,user,item,objectId){
     statement(env,`INSERT INTO assets(id,owner_id,kind,media_object_id,filename,mime,size,metadata_json,created_at)
       SELECT ?,?,?,o.id,?,?,?,?,? FROM media_objects o WHERE o.id=? AND o.digest_alg=? AND o.digest=? AND o.size=?
       AND o.state='ready' AND ${reuseSource} AND ${authority}`,
-      assetId,user.id,body.kind,filename(body.filename),body.kind==='evaluated'?'video/mp4':String(body.mime||'video/mp4').split(';')[0],
+      assetId,user.id,body.kind,filename(body.filename),String(body.mime||'video/mp4').split(';')[0],
       item.size,JSON.stringify(metadata(body.metadata)),now,objectId,DIGEST_ALG,item.digest,item.size,...reuseArgs(user),...proof),
     statement(env,`UPDATE media_workflows SET status='committed',asset_id=?,result_json=?,commit_token=?,updated_at=?
       WHERE id=? AND ${authority} AND EXISTS(SELECT 1 FROM assets WHERE id=? AND owner_id=? AND media_object_id=?)`,
