@@ -79,6 +79,7 @@ test('real editor hosts block save while preparing and cancel stale work',async 
     const {createTeachingDescriptionEditor}=await import('/web/teaching-description.js');
     const {prepareAttachmentImage}=await import('/web/image-optimization-client.js');
     const image=new OffscreenCanvas(40,20);
+    image.getContext('2d').fillRect(0,0,40,20);
     const file=new File([await image.convertToBlob({type:'image/png'})],'picture.png',{type:'image/png'});
     const errors=[],stored=new Map();
     let unblock;

@@ -3,7 +3,7 @@
 import {ATTACHMENT_MAX_BYTES,IMAGE_MAX_BYTES,validAttachmentNode} from './rich-text-attachment.js';
 import {createCloudflareMediaTransport} from './cloudflare-media-transport.js';
 import {prepareAttachmentImage} from './image-optimization-client.js';
-import {isAttachmentImage} from './image-optimization.js';
+import {isAttachmentImage,rejectUnsupportedAnimation} from './image-optimization.js';
 import {reportActivity} from './background-activity.js';
 
 export function attachmentFailureKind(error){
@@ -174,14 +174,15 @@ export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttac
     if(!(file instanceof Blob)||!file.size)throw Error('Choose a nonempty file.');
     const image=isAttachmentImage(file);
     let notices=[];
-    if(image){
+    {
       const event={id:'image-preparation:'+crypto.randomUUID(),title:'Picture: '+(file.name||'picture')};
       // No persistent source exists until staging. Report only settled outcomes
       // so closing the tab cannot leave an immortal processing activity.
       try{
-        const prepared=await prepareImage(file instanceof File?file:new File([file],file.name||'picture',{type:file.type}),{signal});
-        check();
-        file=prepared.file;notices=prepared.notices;
+        if(image){
+          const prepared=await prepareImage(file instanceof File?file:new File([file],file.name||'picture',{type:file.type}),{signal});
+          check();file=prepared.file;notices=prepared.notices;
+        }else{await rejectUnsupportedAnimation(file);check();}
         if(notices.length)await emit(o,{...event,status:'warning',message:notices.join(' ')});
       }catch(error){
         if(!signal.aborted&&active(s,o)&&attachmentFailureKind(error)!=='cancelled')

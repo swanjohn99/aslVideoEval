@@ -8,6 +8,14 @@ export function isAttachmentImage(file){
   return String(file?.type||'').toLowerCase().startsWith('image/')||
     Boolean(imageAttachmentMime(file?.name));
 }
+export async function rejectUnsupportedAnimation(file){
+  const mime=String(file.type||'').toLowerCase(),namedMime=imageAttachmentMime(file.name);
+  if(['image/svg+xml','image/gif','image/apng'].includes(mime)||['image/svg+xml','image/gif','image/apng'].includes(namedMime))
+    throw imageFailure('IMAGE_UNSUPPORTED','Choose a still raster picture instead of GIF, APNG or SVG.');
+  const signatureInfo=await inspectAttachmentPicture(file.size,blobPictureReader(file),{scanLargePng:true});
+  if(signatureInfo.unsupported)throw imageFailure('IMAGE_UNSUPPORTED','Choose a still picture instead of GIF or animated PNG.');
+  if(signatureInfo.invalid)throw imageFailure('IMAGE_INVALID','Choose a valid raster picture.');
+}
 export function fitImageDimensions(width,height){
   if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1)
     throw imageFailure('IMAGE_INVALID','Picture has invalid dimensions.');
@@ -36,14 +44,10 @@ function imageName(name,extension){
 export async function optimizeAttachmentImage(file){
   if(!(file instanceof File)||!file.size)throw imageFailure('IMAGE_INVALID','Choose a nonempty file.');
   const notices=[];
+  await rejectUnsupportedAnimation(file);
   if(!isAttachmentImage(file))return {file,notices};
   const mime=String(file.type||'').toLowerCase();
   const namedMime=imageAttachmentMime(file.name);
-  if(['image/svg+xml','image/gif','image/apng'].includes(mime)||['image/svg+xml','image/gif','image/apng'].includes(namedMime))
-    throw imageFailure('IMAGE_UNSUPPORTED','Choose a still raster picture instead of GIF, APNG or SVG.');
-  const signatureInfo=await inspectAttachmentPicture(file.size,blobPictureReader(file),{scanLargePng:true});
-  if(signatureInfo.unsupported)throw imageFailure('IMAGE_UNSUPPORTED','Choose a still picture instead of GIF or animated PNG.');
-  if(signatureInfo.invalid)throw imageFailure('IMAGE_INVALID','Choose a valid raster picture.');
   if(typeof createImageBitmap!=='function'||typeof OffscreenCanvas!=='function')
     throw imageFailure('IMAGE_WORKER_UNAVAILABLE','This browser cannot prepare pictures in the background.');
   let bitmap,canvas;
