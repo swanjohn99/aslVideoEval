@@ -47,19 +47,37 @@ const threadSql=`
   FROM own LIMIT ?
 `;
 
+// Broadcast comments are class-wide teacher content, not private student replies.
+const teacherSql=`
+  WITH own AS (
+    SELECT t.lesson_id,t.class_id,t.teacher_comments_data,
+      SUM(COALESCE(length(t.teacher_comments_data),0)) OVER () AS total_bytes,
+      COUNT(*) OVER () AS total_rows
+    FROM lesson_teacher_comment_blobs t
+    JOIN class_blobs b ON b.class_id=t.class_id AND b.teacher_id=t.teacher_id
+    JOIN class_blob_memberships m ON m.class_id=b.class_id
+    WHERE m.user_id=? AND t.class_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+  )
+  SELECT lesson_id,class_id,total_bytes,total_rows,
+    CASE WHEN total_bytes<=? AND total_rows<=? THEN teacher_comments_data END AS teacher_comments_data
+  FROM own LIMIT ?
+`;
+
 export async function loadClassArchiveManifest(database,ownerId,classId,{includeInstructions=false,now=Date.now()}={}){
   if(!validId(ownerId)||!validId(classId))throw fail(400,'INVALID_REQUEST','Invalid account or class.');
   const db=database.withSession?.('first-primary')??database;
   const bounds=[MAX_TOTAL_BYTES/2,MAX_RECORDS,MAX_TOTAL_BYTES/2,MAX_RECORDS,MAX_RECORDS+1];
-  const [classResult,responseResult,threadResult]=await db.batch([
+  const [classResult,responseResult,threadResult,teacherResult]=await db.batch([
     db.prepare(classSql).bind(ownerId,classId),
     db.prepare(responseSql).bind(ownerId,classId,...bounds),
-    db.prepare(threadSql).bind(ownerId,classId,...bounds)
+    db.prepare(threadSql).bind(ownerId,classId,...bounds),
+    ...(includeInstructions?[db.prepare(teacherSql).bind(ownerId,classId,MAX_TOTAL_BYTES/2,MAX_RECORDS,MAX_RECORDS+1)]:[])
   ]);
   const row=classResult.results?.[0];
   if(!row)throw access();
   const responses=responseResult.results||[],threads=threadResult.results||[];
-  for(const rows of [responses,threads]){
+  const teacherRows=teacherResult?.results||[];
+  for(const rows of [responses,threads,teacherRows]){
     if(rows.length>MAX_RECORDS||Number(rows[0]?.total_bytes||0)>MAX_TOTAL_BYTES/2||Number(rows[0]?.total_rows||0)>MAX_RECORDS)throw tooLarge();
   }
   let remaining=MAX_TOTAL_BYTES;
@@ -87,7 +105,11 @@ export async function loadClassArchiveManifest(database,ownerId,classId,{include
     ownThreads.push({...thread,comments,teacher_replies:Array.isArray(teacher)?teacher:teacher?.replies,
       teacher_evaluations:Array.isArray(teacher)?[]:teacher?.evaluations});
   }
-  const manifest=projectClassArchive({course,ownerId,includeInstructions,responses:ownResponses,threads:ownThreads,createdAt:now,revision:row.teacher_revision});
+  const teacherComments=[];
+  for(const teacherRow of teacherRows){
+    teacherComments.push({class_id:teacherRow.class_id,lesson_id:teacherRow.lesson_id,comments:await unpack(teacherRow.teacher_comments_data)});
+  }
+  const manifest=projectClassArchive({course,ownerId,includeInstructions,responses:ownResponses,threads:ownThreads,teacherComments,createdAt:now,revision:row.teacher_revision});
   manifest.asset_ids=collectMediaAssetIds(manifest.course,manifest.responses,manifest.threads);
   if(new TextEncoder().encode(JSON.stringify(manifest)).byteLength>MAX_TOTAL_BYTES)throw tooLarge();
   // Reject a membership/policy change during preparation. A completed manifest
