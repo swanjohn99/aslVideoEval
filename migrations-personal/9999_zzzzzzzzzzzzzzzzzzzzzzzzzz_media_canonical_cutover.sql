@@ -9,6 +9,7 @@ DROP TABLE media_cutover_assertion;
 DROP TRIGGER IF EXISTS unit_feedback_video_cleanup;
 DROP TRIGGER IF EXISTS unit_feedback_comment_media_cleanup;
 DROP TRIGGER IF EXISTS unit_lesson_comment_media_cleanup;
+DROP TABLE object_deletions;
 
 ALTER TABLE assets ADD COLUMN media_object_id TEXT NOT NULL REFERENCES media_objects(id);
 ALTER TABLE assets DROP COLUMN object_key;
