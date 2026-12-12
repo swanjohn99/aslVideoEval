@@ -18,6 +18,7 @@ and physical-deletion guarantees. An attachment follows its owning usage's
 applicable class retention policy or Library exemption; transfer method and
 file type do not exempt abandoned bytes from cleanup. Existing retention
 durations and authorized local-cache behavior remain unchanged.
+The broader retention-policy redesign is outside this proposal.
 
 Keep the current transfer methods and limits: videos use resumable 10 MiB
 multipart uploads up to 2 GiB; rich-text attachments use single PUT up to
@@ -31,6 +32,29 @@ and lifecycle observability. Direct deletion elsewhere is limited to durably
 fenced, provably unpromoted temporary generation keys. Reuse
 `media_temporary_deletions` for that cleanup; add no canonical deletion queue,
 reference counter, legacy reconciliation, shadow mode or activation flags.
+
+### Local-only preview thumbnails
+
+Video preview thumbnails are disposable, account-scoped browser cache entries.
+Reuse the existing browser renderer and persistent thumbnail cache with
+account-scoped keys. Generate them from recordings, uploads or video bytes
+already available locally through authorized playback/download. Restore cached
+thumbnails after refresh or browser restart; on a new device or a cache miss,
+show a placeholder until local source bytes are available. Thumbnail failure
+must not block saving, uploading or playing the source video.
+
+List and tile rendering must use cache-only thumbnail lookup. In particular,
+change the existing `ensureThumbnail()` path so a missing thumbnail cannot
+trigger a source-video download. Keep thumbnail access consistent with the
+source's authorized local-cache behavior, release active image URLs on account
+changes, and isolate each account's cache and cleanup.
+
+Remove server thumbnail routes, R2 thumbnail writes, remote image/poster URLs,
+HEAD/backfill requests and exclusively dependent code and tests. Thumbnails
+need no canonical references or server deletion/recovery mechanism. This
+clean-slate deployment starts without old R2 thumbnails, so no thumbnail
+migration or old-object cleanup pass is required. After cutover, cleared or
+evicted local thumbnails can be regenerated from authorized local source bytes.
 
 ## 2. Atomic reference tracking and attachment guards
 
@@ -77,20 +101,40 @@ interpreted as an expired or absent usage.
 Add a partial due-work index on `expires_at` for non-retired references with a
 deadline. Reuse the existing maintenance schedule to process bounded batches
 of due references. In one transaction, recheck the source policy/deadline,
-retire only those usages, and update the affected objects' markers. Retain the
-retirement state while the source still names that usage so unchanged saves
-cannot silently revive it. Source removal can remove its registry rows.
+retire only those usages, and update the affected objects' markers. Ordinary
+source saves retain retirement state while the source still names that usage;
+only a deliberate policy change as described below may reactivate it. Source
+removal can remove its registry rows.
 
 Deadlines remain per usage, never per shared physical object. Compute them
 from the applicable media update and retention policy, not the latest view,
-download or feedback-text edit. Legitimate retention-policy changes update
-the affected deadline metadata atomically with the policy save, even when the
-asset-ID set is unchanged; they do not require rebuilding its membership rows.
+download or feedback-text edit. Deliberate retention-policy changes update the
+affected deadline metadata in the same revision-guarded transaction as the
+policy save, even when the asset-ID set is unchanged. Do not rebuild membership
+rows or change media-update timestamps for that operation.
+
+If an explicit extension makes a usage's deadline future or indefinite, restore
+its protection only when its logical record is non-retired and its physical
+object is still `ready`. In that same policy transaction, clear the usage's
+`retired_at` and the object's `unreferenced_at`. Apply the ready-state guard to
+reactivation as well as new references: either the extension protects the ready
+object before a deletion claim, or the claim wins and reactivation cannot occur.
+Other expired usages remain retired unless the policy change also makes them
+eligible. A failed or conflicting policy save changes none of this metadata.
+
+Save the configured policy normally if some affected media is already
+`deleting`, has no physical record or is terminally retired, but keep those
+usages unavailable. A future configured deadline alone cannot restore access.
+Never cancel a deletion claim, restore a deleting generation to ready, or
+reattach a terminal logical record. New bytes require a new logical record
+under normal authorization.
 
 Authorization, permission responses, downloads and remote preflight reuse must
 evaluate the requested usage's current access deadline even before maintenance
-runs. Another retained class or Library usage protects bytes without restoring
-the expired usage's access. Preserve existing authorized local-cache behavior.
+runs, and require a non-retired usage and logical record backed by a `ready`
+physical object. Another retained class or Library usage protects bytes without
+restoring the expired usage's access. Preserve existing authorized local-cache
+behavior.
 
 The existence of an `assets` or attachment row retained for history is not by
 itself a retained usage. Scheduled retirement must use indexed metadata, without
@@ -254,8 +298,17 @@ an existing migration disables it, so fixture defaults are insufficient.
 - Retention expires without user interaction; another class/Library retains
   bytes while the expired usage loses server access. Text-only or unchanged
   reference saves neither renew deadlines nor revive retired usages.
-- Equivalent thumbnail protection and cleanup, including thumbnails scoped to
-  logical IDs; no orphaning or deletion while their owning usage is retained.
+- Explicit retention extensions reactivate eligible expired usages and clear
+  physical markers atomically while bytes remain ready, without changing media
+  timestamps or rebuilding membership rows. Race extension against deletion
+  claim, extend after claim/removal, and fail/conflict the policy save. Access,
+  permission and preflight agree with the resulting protection state, and
+  unrelated expired usages remain unavailable.
+- Local thumbnails survive refresh and browser restart, remain isolated by
+  account, and regenerate after cache eviction when source bytes are local.
+  Fresh-device and cache-miss lists show placeholders without video downloads;
+  thumbnail failures do not block source saves/uploads/playback. No remote
+  thumbnail routes, writes, requests or GC dependencies remain.
 - Fail-closed reference errors, unchanged-signature zero-write saves, indexed
   query plans, no bucket/global registry scans, no GC JSON decompression, no
   canonical deletion outside the service and no tombstones or legacy queues.
@@ -266,8 +319,9 @@ Update the relevant technical documents before implementation. PRs 349/351/352
 establish the merged server foundation; PR 350 supplies browser preflight and
 local deduplication. PR 4 must implement or verify all gaps in this document,
 including preflight validation, existing-ID ready-state fencing, attachment
-reservation expiry, due-usage retirement and terminal pointer detachment. Do not
-assume those guarantees already exist in the earlier PRs.
+reservation expiry, due-usage retirement, atomic policy-extension protection,
+terminal pointer detachment and local-only thumbnails. Do not assume those
+guarantees already exist in the earlier PRs.
 
 Enable canonical claims only after the full accounting and race tests pass and
 both upload transports have recovery and cleanup coverage. Verify Worker,
