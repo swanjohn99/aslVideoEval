@@ -1,5 +1,6 @@
 import {normalizeCommentRichText,commentPlainText,commentPreview,commentAttachments,attachmentMime} from '../shared/classes-data/comment-rich-text.js';
 import {attachmentSize,validAttachmentNode,collectAttachmentNodes} from './rich-text-attachment.js';
+import {appendRichTextPicture} from './rich-text-picture.js';
 import {hasTeachingDescription} from './teaching-description.js';
 export {commentPreview};
 export function renderCommentPreview(container,item){
@@ -35,15 +36,8 @@ function attachmentElement(node,{storage,editing=false,onError=()=>{},onChange=(
       const url=URL.createObjectURL(await blob()),link=document.createElement('a');link.href=url;link.download=node.name;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
     }catch(error){onError(error.message);}finally{download.disabled=false;}
   };
-  if(mime.startsWith('image/')&&storage){
-    const img=document.createElement('img');img.className='studio-comment-image';img.alt=node.name;img.loading='lazy';chip.append(img);
-    // Only the full viewer/editor asks for image bytes. Never resolve a file in a side preview.
-    void blob().then(data=>{
-      if(!chip.isConnected)return;
-      const url=URL.createObjectURL(new Blob([data],{type:mime}));
-      img.onload=img.onerror=()=>URL.revokeObjectURL(url);img.src=url;
-    }).catch(error=>{img.hidden=true;download.title=error.message;});
-  }
+  // Only full viewer/editor asks for authorized image bytes.
+  appendRichTextPicture(chip,node,{mime,load:storage?blob:null,className:'studio-comment-image',download});
   chip.append(download);
   if(editing){
     const remove=document.createElement('button');remove.type='button';remove.className='quiet small';remove.textContent='×';remove.setAttribute('aria-label','Remove '+node.name);
@@ -128,7 +122,8 @@ export function createCommentEditor({onChange=()=>{},onError=()=>{},storage,canA
   const editor=document.createElement('div');editor.className='studio-rich-comment-input';
   editor.contentEditable='true';editor.setAttribute('role','textbox');editor.setAttribute('aria-multiline','true');editor.setAttribute('aria-label','Formatted comment');
   let valid=true, pending=0, epoch=0;
-  let disabled=false;
+  let disabled=false,preparation=new AbortController();
+  const cancelPreparation=()=>{preparation.abort();preparation=new AbortController();pending=0;};
   function read(){
     const rich_text=normalizeCommentRichText(nodesFromDom(editor));
     const body=commentPlainText(rich_text).trim();if(body.length>5000)throw Error('Comment exceeds 5000 characters.');
@@ -154,28 +149,28 @@ export function createCommentEditor({onChange=()=>{},onError=()=>{},storage,canA
   const captureRange=()=>{const selection=window.getSelection();const range=selection?.rangeCount?selection.getRangeAt(0):null;return range&&editor.contains(range.commonAncestorContainer)?range.cloneRange():null;};
   const options={storage,editing:true,onChange:changed,onError};
   async function insertFiles(files,range=captureRange(),atEpoch=epoch){
+    if(atEpoch!==epoch)return;
     if(!storage||disabled||!canAttach()){onError('Attachments are not available here.');return;}
+    if(pending){onError('Finish preparing the current files first.');return;}
+    const signal=preparation.signal;
     pending++;
+    changed();
     try{
       for(const file of files){
         if(atEpoch!==epoch||disabled||!canAttach())break;
         const mime=attachmentMime(file.name);
         if(!mime){onError('Choose a picture, PDF or audio file (not video).');continue;}
-        if(mime.startsWith('image/')&&file.size>10*1024*1024){onError('Pictures must be smaller than 10 MB.');continue;}
-        if(mime.startsWith('image/')){
-          // Decode before persisting; SVG, HTML, renamed videos and corrupt pictures are rejected.
-          try{const bitmap=await createImageBitmap(file);bitmap.close();}catch{onError('Choose a valid raster picture.');continue;}
-        }else if(file.type.startsWith('video/')){onError('Videos must use the video controls.');continue;}
+        if(file.type.startsWith('video/')){onError('Videos must use the video controls.');continue;}
         try{
-          const node=await storage.saveAttachment(file);
+          const node=await storage.saveAttachment(file,{signal,onImageNotice:message=>{if(atEpoch===epoch&&!signal.aborted)onError(message);}});
           if(atEpoch!==epoch||disabled||!canAttach())break;
           const chip=attachmentElement(node,options);
           if(range&&editor.contains(range.commonAncestorContainer)){range.collapse(false);range.insertNode(chip);range.setStartAfter(chip);range.collapse(true);}
           else editor.append(chip);
           changed();
-        }catch(error){onError(error.message);}
+        }catch(error){if(atEpoch===epoch&&!signal.aborted)onError(error.message);}
       }
-    }finally{pending--;if(atEpoch===epoch)changed();}
+    }finally{if(atEpoch===epoch&&signal===preparation.signal){pending--;changed();}}
   }
   if(storage){
     const fileInput=document.createElement('input');fileInput.type='file';fileInput.multiple=true;fileInput.hidden=true;
@@ -191,7 +186,7 @@ export function createCommentEditor({onChange=()=>{},onError=()=>{},storage,canA
   editor.addEventListener('dragover',event=>{if([...event.dataTransfer?.types||[]].includes('Files'))event.preventDefault();});
   editor.addEventListener('drop',event=>{event.preventDefault();if(!disabled)void insertFiles([...event.dataTransfer?.files||[]]);});
   element.append(toolbar,editor);
-  return {element,editor,read,isValid:()=>valid&&!pending,hasPending:()=>pending>0,set(item){epoch++;renderCommentRichText(editor,item,options);valid=true;},setDisabled(value){disabled=value;editor.contentEditable=String(!disabled);for(const b of toolbar.children)b.disabled=disabled;}};
+  return {element,editor,read,isValid:()=>valid&&!pending,hasPending:()=>pending>0,set(item){epoch++;cancelPreparation();renderCommentRichText(editor,item,options);valid=true;},setDisabled(value){if(value&&!disabled){epoch++;cancelPreparation();}disabled=value;editor.contentEditable=String(!disabled);for(const b of toolbar.children)b.disabled=disabled;}};
 }
 
 // Do not commit a document pointing at a newly staged file before R2 confirms it.

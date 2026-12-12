@@ -1,5 +1,11 @@
 // Shared structured node contract, independent of the file's MIME type.
 export const ATTACHMENT_MAX_BYTES=50*1024*1024;
+export const IMAGE_MAX_BYTES=10*1024*1024;
+const imageTypes={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',bmp:'image/bmp',avif:'image/avif',heic:'image/heic',heif:'image/heif',tif:'image/tiff',tiff:'image/tiff',ico:'image/x-icon',svg:'image/svg+xml'};
+export function imageAttachmentMime(name){
+  const ext=String(name||'').split('.').pop().toLowerCase();
+  return Object.hasOwn(imageTypes,ext)?imageTypes[ext]:null;
+}
 export const isAttachmentId=id=>typeof id==='string'&&/^attachment:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 export function validAttachmentNode(node){
   return node?.type==='attachment'&&isAttachmentId(node.id)&&

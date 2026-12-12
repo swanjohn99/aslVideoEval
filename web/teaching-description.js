@@ -1,4 +1,6 @@
-import {validAttachmentNode,collectAttachmentNodes,attachmentSize} from './rich-text-attachment.js';
+import {validAttachmentNode,collectAttachmentNodes,attachmentSize,imageAttachmentMime} from './rich-text-attachment.js';
+import {appendRichTextPicture} from './rich-text-picture.js';
+import {isAttachmentImage} from './image-optimization.js';
 // Safe, structured rich-text content for reusable teaching Library entries.
 // Never persist or render arbitrary HTML: only supported text styles, lists and
 // bounded inline JPEG data images are serialized into description_json.
@@ -50,7 +52,7 @@ export function hasTeachingDescription(nodes) {
     return hasTeachingDescription(node?.children);
   });
 }
-// A file is always a download, even when its bytes represent video/audio.
+// Raster pictures display inline; other attachments remain downloads.
 function attachmentElement(node,{storage,editing=false,editor,notify=message=>console.warn(message)}={}){
   const chip=document.createElement('span');
   chip.className='rich-text-attachment';chip.contentEditable='false';
@@ -70,6 +72,12 @@ function attachmentElement(node,{storage,editing=false,editor,notify=message=>co
     }catch(error){notify(error.message,true);if(!editing)button.title=error.message;}
     finally{button.disabled=false;}
   });
+  const load=storage?.attachmentBlob?async()=>{
+    const account=storage.user?.id,blob=await storage.attachmentBlob(node);
+    if(account!==storage.user?.id)throw Error('Account changed.');
+    return blob;
+  }:null;
+  appendRichTextPicture(chip,node,{mime:imageAttachmentMime(node.name),load,className:'teaching-description-image',download:button});
   chip.append(button);
   if(editing){
     const remove=document.createElement('button');remove.type='button';remove.className='quiet small rich-text-attachment-remove';
@@ -173,7 +181,8 @@ export function bindRichTextToolbar({editor,imageInput,formatButtons=[],imageBut
 
 export function createTeachingDescriptionEditor({editor, imageInput, onChange, notify, toolbar, storage}) {
   if(toolbar)bindRichTextToolbar({editor,imageInput,...toolbar});
-  let currentId=null, saved=null, uploadInProgress=false, selectionEpoch=0;
+  let currentId=null, saved=null, uploadInProgress=false, selectionEpoch=0, preparation=new AbortController();
+  const cancelPreparation=()=>{preparation.abort();preparation=new AbortController();uploadInProgress=false;};
   const decodeForEditor=nodes=>decode(nodes,{storage,editing:true,editor,notify});
   const value=()=>encode(editor.childNodes);
   function flush() {
@@ -193,7 +202,7 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
       try {previousDescription=value();}
       catch(error){notify(error.message,true);}
     }
-    currentId=id||null;selectionEpoch++;
+    currentId=id||null;selectionEpoch++;cancelPreparation();
     editor.replaceChildren();
     if(id && Array.isArray(description))editor.append(decodeForEditor(description));
     editor.contentEditable=String(!!id);
@@ -206,12 +215,12 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
   }
   function restore(id,description) {
     if(currentId!==id)return;
-    selectionEpoch++;
+    selectionEpoch++;cancelPreparation();
     clearTimeout(saved);
     editor.replaceChildren();
     if(Array.isArray(description))editor.append(decodeForEditor(description));
   }
-  function get() {return value();}
+  function get() {if(uploadInProgress)throw Error('Files are still being prepared. Finish preparation before saving.');return value();}
   const schedule=()=>{
     if(!currentId||uploadInProgress||editor.contentEditable==='false')return;
     clearTimeout(saved);
@@ -244,29 +253,33 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
   }
   const mayAttach=()=>!!currentId&&editor.contentEditable==='true'&&(!toolbar?.canEdit||toolbar.canEdit());
   async function insertAttachments(files,range=captureRange(),epoch=selectionEpoch){
+    if(epoch!==selectionEpoch||!mayAttach()||!files.length)return;
+    if(uploadInProgress){notify('Finish preparing the current files first.',true);return;}
     if(!storage?.saveAttachment){notify('File attachments require cloud storage.',true);return;}
-    for(const file of files){
-      if(epoch!==selectionEpoch||!mayAttach())return;
-      try{
-        const node=await storage.saveAttachment(file);
-        if(epoch!==selectionEpoch||!mayAttach())return;
-        const chip=attachmentElement(node,{storage,editing:true,editor,notify});
-        if(range&&editor.contains(range.commonAncestorContainer)){
-          range.collapse(false);range.insertNode(chip);range.setStartAfter(chip);range.collapse(true);
-          const selection=window.getSelection();selection?.removeAllRanges();selection?.addRange(range);
-        }else editor.append(chip);
+    const signal=preparation.signal;
+    uploadInProgress=true;clearTimeout(saved);
+    try{
+      for(const file of files){
+        if(epoch!==selectionEpoch||!mayAttach()||signal.aborted)return;
+        try{
+          const node=await storage.saveAttachment(file,{signal,onImageNotice:message=>{if(epoch===selectionEpoch&&!signal.aborted)notify(message,false);}});
+          if(epoch!==selectionEpoch||!mayAttach()||signal.aborted)return;
+          const chip=attachmentElement(node,{storage,editing:true,editor,notify});
+          if(range&&editor.contains(range.commonAncestorContainer)){
+            range.collapse(false);range.insertNode(chip);range.setStartAfter(chip);range.collapse(true);
+            const selection=window.getSelection();selection?.removeAllRanges();selection?.addRange(range);
+          }else editor.append(chip);
+        }catch(error){if(epoch===selectionEpoch&&!signal.aborted)notify(error.message,true);}
+      }
+    }finally{
+      if(epoch===selectionEpoch&&signal===preparation.signal){
+        uploadInProgress=false;
         editor.dispatchEvent(new Event('input',{bubbles:true}));
-        flush();
-      }catch(error){notify(error.message,true);}
+        clearTimeout(saved);flush();
+      }
     }
   }
-  async function insertDroppedFiles(files){
-    const epoch=selectionEpoch;
-    const images=files.filter(file=>file.type.startsWith('image/'));
-    const other=files.filter(file=>!file.type.startsWith('image/'));
-    if(images.length)await insertImages(images);
-    if(other.length&&epoch===selectionEpoch)await insertAttachments(other,captureRange(),epoch);
-  }
+  function insertDroppedFiles(files){return insertAttachments(files);}
   if(storage?.saveAttachment&&imageInput?.parentElement){
     const parent=imageInput.parentElement;
     for(const old of parent.querySelectorAll('[data-attachment-control]'))old.remove();
@@ -290,50 +303,13 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
       update();
     }
   }
-  async function imageData(file) {
-    if(!file?.type.startsWith('image/'))throw new Error('Choose an image file.');
-    if(file.size>8*1024*1024)throw new Error('Choose an image smaller than 8 MB.');
-    const image=await createImageBitmap(file);
-    try {
-      const ratio=Math.min(1,640/image.width,640/image.height);
-      const canvas=document.createElement('canvas');
-      canvas.width=Math.max(1,Math.round(image.width*ratio));
-      canvas.height=Math.max(1,Math.round(image.height*ratio));
-      canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
-      for(const quality of [.72,.56,.42,.28]) {
-        const src=canvas.toDataURL('image/jpeg',quality);
-        if(src.length<MAX_IMAGE)return src;
-      }
-      throw new Error('Image is still too large after compression.');
-    } finally {image.close();}
-  }
-  async function insertImages(files) {
-    if(!currentId||uploadInProgress||editor.contentEditable==='false')return;
-    uploadInProgress=true;
-    const originallySelected=currentId,epoch=selectionEpoch;
-    try {
-      const existing=JSON.stringify(value()).match(/"type":"img"/g)?.length||0;
-      if(existing+files.length>MAX_IMAGES)throw new Error('Use no more than six inline images.');
-      for(const file of files) {
-        const src=await imageData(file);
-        if(epoch!==selectionEpoch||currentId!==originallySelected||editor.contentEditable==='false')return;
-        const img=document.createElement('img');
-        img.src=src;img.alt='Inline illustration';img.className='teaching-description-image';
-        const selection=window.getSelection();
-        const range=selection?.rangeCount?selection.getRangeAt(0):null;
-        if(range&&editor.contains(range.commonAncestorContainer)){
-          range.deleteContents();range.insertNode(img);
-          range.setStartAfter(img);range.collapse(true);
-          selection.removeAllRanges();selection.addRange(range);
-        }else editor.append(img);
-      }
-      uploadInProgress=false;
-      flush();
-    } catch(error) {notify(error.message,true);}
-    finally {uploadInProgress=false;imageInput.value='';}
+  async function insertImages(files){
+    const images=files.filter(isAttachmentImage);
+    if(images.length!==files.length)notify('Choose a picture file.',true);
+    await insertAttachments(images);
   }
   imageInput.addEventListener('change',()=>{
-    const files=[...imageInput.files||[]];
+    const files=[...imageInput.files||[]];imageInput.value='';
     if(files.length)void insertImages(files);
   });
   return {select,get,flush,restore,insertImages};
