@@ -227,3 +227,28 @@ test('actual permission revocation still denies locally cached media', async () 
   assert.equal(f.downloads,0);
   f.manager.destroy();
 });
+
+test('trusted permission fingerprint reuses local bytes before download; a different asset permission cannot',async()=>{
+  const digest='a'.repeat(64);
+  let attached=0;
+  const cached=new Blob(['video']);
+  const f=fixture({authorize:async asset=>({allowed:true,asset_id:asset.id==='wrong'?'another':asset.id,
+    digestAlg:'sha256-chunks-10m-v1',digest,size:5,mime:'video/mp4'})});
+  f.store.attachCachedFingerprint=async info=>{
+    attached++;assert.equal(info.digest,digest);assert.equal(info.accountId,'student-a');return cached;
+  };
+  try{
+    assert.equal(await f.manager.resolveBlob(asset('copy')),cached);
+    assert.equal(attached,1);assert.equal(f.downloads,0);
+    assert.equal((await f.manager.resolveBlob(asset('wrong'))).size,5);
+    assert.equal(attached,1);assert.equal(f.downloads,1);
+  }finally{f.manager.destroy();}
+});
+test('revoked permission cannot reach the cross-ID digest cache',async()=>{
+  let attached=0;
+  const f=fixture({authorize:async()=>({allowed:false,asset_id:'one',
+    digestAlg:'sha256-chunks-10m-v1',digest:'a'.repeat(64),size:5})});
+  f.store.attachCachedFingerprint=async()=>{attached++;return new Blob(['video']);};
+  try{await assert.rejects(f.manager.resolveBlob(asset()),{code:'REVOKED'});assert.equal(attached,0);assert.equal(f.downloads,0);}
+  finally{f.manager.destroy();}
+});
