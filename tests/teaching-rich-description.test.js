@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {hasTeachingDescription,bindRichTextToolbar} from '../web/teaching-description.js';
 import {readFileSync} from 'node:fs';
+import {hasStudioText,renderCommentRichText} from '../web/studio-comment-rich-text.js';
 
 test('empty formatted document does not qualify as a Library description',()=>{
   assert.equal(hasTeachingDescription([]),false);
@@ -98,4 +99,43 @@ test('all teaching rich-text editors delegate toolbar commands to the common edi
     assert.match(source,/toolbar:\s*\{/);
     assert.doesNotMatch(source,/document\.execCommand\(/);
   }
+});
+
+test('Studio opening descriptions and comments use the same safe text renderer',()=>{
+  const element=tag=>({tag,children:[],dataset:{},replaceChildren(){this.children=[];this.textContent='';},append(...nodes){this.children.push(...nodes);}});
+  const original=globalThis.document;
+  globalThis.document={createElement:element,createTextNode:text=>({text})};
+  try{
+    const formatted=[{type:'p',children:[{type:'strong',children:[{type:'text',text:'Read this'}]}]}];
+    const prompt=element('div'),comment=element('div');
+    renderCommentRichText(prompt,{is_prompt:true,description:formatted});
+    renderCommentRichText(comment,{rich_text:formatted,body:'Read this'});
+    assert.deepEqual(prompt.children,comment.children);
+    const image={type:'img',src:'data:image/jpeg;base64,AA=='};
+    renderCommentRichText(prompt,{is_prompt:true,description:[
+      image,{type:'img',src:'javascript:alert(1)'},{type:'script',children:[{type:'text',text:'unsafe'}]}
+    ]});
+    assert.equal(prompt.children.length,1);
+    assert.equal(prompt.children[0].src,image.src);
+    renderCommentRichText(prompt,{is_prompt:true,description:'Full legacy text'});
+    assert.equal(prompt.textContent,'Full legacy text');
+    renderCommentRichText(comment,{body:'Plain comment'});
+    assert.equal(comment.textContent,'Plain comment');
+    assert.equal(hasStudioText({is_prompt:true,description:[image]}),true);
+    assert.equal(hasStudioText({is_prompt:true,asset_id:'video',description:[]}),false);
+    assert.equal(hasStudioText({asset_id:'video',body:'Video comment'}),false);
+    assert.equal(hasStudioText({asset_id:'video',body:'A caption'}),true);
+    assert.equal(hasStudioText(null),false);
+  }finally{if(original===undefined)delete globalThis.document;else globalThis.document=original;}
+});
+
+test('Studio has a single mounted text panel for opening prompts and selected comments',()=>{
+  const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
+  const studio=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
+  assert.equal((html.match(/data-focused-text hidden/g)||[]).length,1);
+  assert.doesNotMatch(html,/data-description-body/);
+  assert.doesNotMatch(studio,/renderVideoTextContent|data-description-body/);
+  assert.ok(studio.includes('renderStageText(focusedComment||buildPromptComment(selected,blobState))'));
+  assert.ok(studio.includes('renderStageText(buildPromptComment(next,null))'));
+  assert.ok(studio.includes('renderCommentRichText(container,projected'));
 });
