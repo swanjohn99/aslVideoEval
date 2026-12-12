@@ -167,6 +167,7 @@ test('fresh canonical schema deduplicates authenticated route uploads and protec
   t.after(()=>db.close());
   const dir=new URL('../migrations-personal/',import.meta.url);
   for(const file of readdirSync(dir).filter(f=>f.endsWith('.sql')).sort())db.exec(readFileSync(new URL(file,dir),'utf8'));
+  db.exec('UPDATE lifecycle_policy SET writes_available=1 WHERE singleton=1');
   const addUser=id=>db.prepare('INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at) VALUES(?,?,?,?,?,?,?)').run(id,id+'@example.edu',id,'s','h',1000,1000);
   addUser('a');addUser('b');addUser('c');
   assert.equal(db.prepare("SELECT count(*) AS n FROM pragma_table_info('assets') WHERE name='object_key'").get().n,0);
