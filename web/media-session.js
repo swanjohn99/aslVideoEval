@@ -95,23 +95,23 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
             // committed-asset alias can reuse retained immutable upload bytes.
             const alias = await localStore.getAssetAlias?.(assetId, owner);
             if (alias?.mediaId) {
-              const retained = await localStore.getMedia?.(alias.mediaId, owner);
-              if (retained?.blob && retained.blob.size) return retained.blob;
+              const retained = await localStore.readBlob(alias.mediaId, owner);
+              if (retained?.size) return retained;
             }
             const versioned = await localStore.readBlob(versionedId(assetId, version), owner);
             if (versioned) return versioned;
             // Never reuse an older unversioned file if the immutable source
             // changed. Only a matching, explicitly stamped upload is eligible.
             const legacy = await localStore.getMedia?.(assetId, owner);
-            if (legacy?.metadata?.sourceKey === version) return legacy.blob;
+            if (legacy?.metadata?.sourceKey === version) return localStore.readBlob(assetId, owner);
             // An expired R2 asset may be absent from today's D1 asset list,
             // so its source key is no longer available. Asset IDs are immutable:
             // after server permission succeeds, an older locally retained
             // versioned blob for this exact asset ID is still safe to use.
             const historical=(await localStore.listMedia?.(owner) || []).find(item =>
               item.id.startsWith('playback:'+assetId+':') && item.kind==='download' &&
-              item.blob?.size);
-            return historical?.blob || null;
+              item.size);
+            return historical ? localStore.readBlob(historical.id, owner) : null;
           },
           saveLocal({assetId, version, accountId: owner, blob}) {
             const source=storage?.records?.get(assetId);
