@@ -80,16 +80,23 @@ test('Chromium module worker prepares real images and rejects invalid inputs',as
     const jpg=await make(4000,2000,'image/jpeg','large.jpg',ctx=>{ctx.fillStyle='#224477';ctx.fillRect(0,0,4000,2000);});
     const png=await make(40,30,'image/png','alpha.png',ctx=>{ctx.fillStyle='#f00';ctx.fillRect(10,10,10,10);});
     const gif=new File([Uint8Array.from(atob('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'),c=>c.charCodeAt(0))],'small.gif',{type:'image/gif'});
-    const gifResult=await prepare(gif);
-    const sameGif=String(new Uint8Array(await gif.arrayBuffer()))===String(new Uint8Array(await gifResult.file.arrayBuffer()));
+    const renamedGif=new File([gif],'renamed.png',{type:'image/png'});
+    const disguisedGif=new File([gif],'renamed.pdf',{type:'application/pdf'});
+    const namedGif=new File(['invalid'],'named.gif',{type:'application/octet-stream'});
+    const typedGif=new File(['invalid'],'typed.bin',{type:'image/gif'});
+    // Genuine two-frame APNG (2x2, red then blue).
+    const apng=new File([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAACAAAAAgAAAAAAAAAAAAEACgAA6FTcAAAAABRJREFUeJxj/M/A8J+BgYGBiQEKAB8XAgJPlM6+AAAAGmZjVEwAAAABAAAAAgAAAAIAAAAAAAAAAAABAAoAAHMnNtQAAAAYZmRBVAAAAAJ4nGNkYPj/n4GBgYGJAQoAHRkCAunm7jEAAAAASUVORK5CYII='),c=>c.charCodeAt(0))],'animated.png',{type:'image/png'});
+    const disguisedApng=new File([apng],'renamed.pdf',{type:'application/pdf'});
+    const namedApng=new File(['invalid'],'named.apng',{type:'application/octet-stream'});
+    const typedApng=new File(['invalid'],'typed.bin',{type:'image/apng'});
     const webp=await make(40,30,'image/webp','alpha.webp',ctx=>{ctx.fillStyle='#f00';ctx.fillRect(10,10,10,10);});
     const webpResult=await prepare(webp);
     const errors=[];
-    for(const file of [new File(['broken'],'bad.png',{type:'image/png'}),new File(['<svg/>'],'bad.svg',{type:'image/svg+xml'})]){
+    for(const file of [new File(['broken'],'bad.png',{type:'image/png'}),new File(['<svg/>'],'bad.svg',{type:'image/svg+xml'}),gif,renamedGif,disguisedGif,namedGif,typedGif,apng,disguisedApng,namedApng,typedApng]){
       try{await prepare(file);errors.push('unexpected success');}catch(e){errors.push(e.code);}
     }
     return {jpg:await info((await prepare(jpg)).file),png:await info((await prepare(png)).file),
-      webp:await info(webpResult.file),webpNotices:webpResult.notices,sameGif,errors};
+      webp:await info(webpResult.file),webpNotices:webpResult.notices,errors};
   });
   assert.deepEqual([results.jpg.width,results.jpg.height,results.jpg.type,results.jpg.name,results.jpg.lastModified],[2560,1280,'image/jpeg','large.jpg',123]);
   assert.ok(results.jpg.size<=IMAGE_MAX_BYTES);
@@ -97,6 +104,5 @@ test('Chromium module worker prepares real images and rejects invalid inputs',as
   assert.equal(results.webp.alpha,0);
   assert.equal(results.webp.name,'alpha.png');
   assert.equal(results.webpNotices.length,1);
-  assert.equal(results.sameGif,true);
-  assert.deepEqual(results.errors,['IMAGE_INVALID','IMAGE_UNSUPPORTED']);
+  assert.deepEqual(results.errors,['IMAGE_INVALID',...Array(10).fill('IMAGE_UNSUPPORTED')]);
 });

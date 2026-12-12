@@ -1,11 +1,15 @@
-import {isAttachmentImage,imageFailure} from './image-optimization.js';
+import {isAttachmentImage,imageFailure,rejectUnsupportedAnimation} from './image-optimization.js';
 
 // Callers retain the original; no storage or upload side effects here.
 export async function prepareAttachmentImage(file,{signal,WorkerClass=globalThis.Worker}={}){
   if(!(file instanceof File)||!file.size)throw imageFailure('IMAGE_INVALID','Choose a nonempty file.');
   const cancelled=()=>imageFailure('IMAGE_CANCELLED','Picture preparation was cancelled.');
   if(signal?.aborted)throw cancelled();
-  if(!isAttachmentImage(file))return {file,notices:[]};
+  if(!isAttachmentImage(file)){
+    await rejectUnsupportedAnimation(file);
+    if(signal?.aborted)throw cancelled();
+    return {file,notices:[]};
+  }
   if(!WorkerClass)throw imageFailure('IMAGE_WORKER_UNAVAILABLE','This browser cannot prepare pictures in the background.');
   let worker;
   try{worker=new WorkerClass(new URL('./image-optimization-worker.js',import.meta.url),{type:'module'});}

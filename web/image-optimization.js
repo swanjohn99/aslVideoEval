@@ -8,6 +8,29 @@ export function isAttachmentImage(file){
   return String(file?.type||'').toLowerCase().startsWith('image/')||
     Boolean(imageAttachmentMime(file?.name));
 }
+export async function rejectUnsupportedAnimation(file){
+  const mime=String(file.type||'').toLowerCase(),namedMime=imageAttachmentMime(file.name);
+  const signature=new Uint8Array(await file.slice(0,8).arrayBuffer());
+  const gif=String.fromCharCode(...signature.subarray(0,6));
+  if(mime==='image/gif'||namedMime==='image/gif'||gif==='GIF87a'||gif==='GIF89a')
+    throw imageFailure('IMAGE_UNSUPPORTED','GIF pictures are not supported. Choose a JPEG or static PNG picture.');
+  const animatedPng=()=>imageFailure('IMAGE_UNSUPPORTED','Animated PNG pictures are not supported. Choose a static PNG or JPEG picture.');
+  if(mime==='image/apng'||namedMime==='image/apng')throw animatedPng();
+  const pngSignature=[137,80,78,71,13,10,26,10];
+  if(signature.length!==8||!pngSignature.every((byte,i)=>signature[i]===byte))return;
+  // APNG requires acTL before the first IDAT. Read only chunk headers and skip payloads.
+  for(let offset=8;offset+12<=file.size;){
+    const header=new DataView(await file.slice(offset,offset+8).arrayBuffer());
+    const length=header.getUint32(0),type=header.getUint32(4);
+    if(type===0x6163544c)throw animatedPng(); // acTL
+    if(length>0x7fffffff||offset+12+length>file.size)
+      throw imageFailure('IMAGE_INVALID','Choose a valid PNG picture.');
+    if(type===0x49444154)return; // IDAT
+    if(type===0x49454e44)break; // IEND without image data
+    offset+=12+length;
+  }
+  throw imageFailure('IMAGE_INVALID','Choose a valid PNG picture.');
+}
 export function fitImageDimensions(width,height){
   if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1)
     throw imageFailure('IMAGE_INVALID','Picture has invalid dimensions.');
@@ -36,6 +59,7 @@ function imageName(name,extension){
 export async function optimizeAttachmentImage(file){
   if(!(file instanceof File)||!file.size)throw imageFailure('IMAGE_INVALID','Choose a nonempty file.');
   const notices=[];
+  await rejectUnsupportedAnimation(file);
   if(!isAttachmentImage(file))return {file,notices};
   const mime=String(file.type||'').toLowerCase();
   const namedMime=imageAttachmentMime(file.name);
@@ -47,11 +71,7 @@ export async function optimizeAttachmentImage(file){
   try{
     try{bitmap=await createImageBitmap(file);}
     catch{throw imageFailure('IMAGE_INVALID','Choose a valid raster picture that this browser can open.');}
-    const signature=String.fromCharCode(...new Uint8Array(await file.slice(0,6).arrayBuffer()));
-    const isGif=signature==='GIF87a'||signature==='GIF89a';
-    if(isGif&&file.size<=IMAGE_MAX_BYTES)
-      return {file:new File([file],imageName(file.name,'gif'),{type:'image/gif',lastModified:file.lastModified}),notices};
-    const lossless=!isGif&&['image/png','image/webp'].some(type=>type===mime||type===namedMime);
+    const lossless=['image/png','image/webp'].some(type=>type===mime||type===namedMime);
     const type=lossless?'image/png':'image/jpeg';
     const {width,height}=fitImageDimensions(bitmap.width,bitmap.height);
     canvas=new OffscreenCanvas(width,height);
@@ -70,8 +90,7 @@ export async function optimizeAttachmentImage(file){
       return blob;
     };
     const blob=await encodePictureWithinLimit(encode,{width,height,lossless});
-    if(isGif)notices.push('This large GIF was saved as a still picture.');
-    else if(mime==='image/webp'||namedMime==='image/webp')
+    if(mime==='image/webp'||namedMime==='image/webp')
       notices.push('WebP was converted to PNG; animation, if present, was not retained.');
     return {file:new File([blob],imageName(file.name,lossless?'png':'jpg'),{type,lastModified:file.lastModified}),notices};
   }finally{
