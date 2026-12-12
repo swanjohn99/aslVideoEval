@@ -557,7 +557,11 @@ export class CloudflareStorage extends CloudCacheStorage {
     const local=await session.store.getMedia(node.id,owner);
     if(session!==this.mediaSession||owner!==this.user?.id)throw new Error('Account changed.');
     // Unsynchronized files are only readable by the account that staged them.
-    if(local?.kind==='attachment-upload'&&local.blob)return local.blob;
+    if(local?.kind==='attachment-upload') {
+      const blob=await session.store.readBlob(node.id,owner);
+      if(session!==this.mediaSession||owner!==this.user?.id)throw new Error('Account changed.');
+      if(blob)return blob;
+    }
     if(!session.playbackManager)throw new Error('The file cache could not start. Reload and try again.');
     return session.playbackManager.resolveBlob(session.describeAsset(node.id));
   }
@@ -611,8 +615,9 @@ export class CloudflareStorage extends CloudCacheStorage {
     // Preexisting caches may have been stored under an older source key.
     // Only an immutable matching asset ID is eligible for reuse.
     const entries=await store.listMedia(owner);
-    return entries.some(item => item.kind==='download' && item.blob?.size &&
+    const match=entries.find(item => item.kind==='download' && item.size &&
       (item.metadata?.assetId===id || item.id.startsWith('playback:'+id+':')));
+    return !!(match && await store.readBlob(match.id,owner));
   }
   // Read-only readiness check: no network access and no media downloads.
   // This must match the playback manager's account/version/grant requirements.
@@ -643,7 +648,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     const session=this.mediaSession;
     await session?.ready;
     const media=await session?.store?.listMedia?.(this.user?.id) || [];
-    return {count:media.length,bytes:media.reduce((sum,item)=>sum+(item.size||0),0),
+    const unique=new Map(media.map(item=>[JSON.stringify(item.blobKey),item.size||0]));
+    return {count:media.length,bytes:[...unique.values()].reduce((sum,size)=>sum+size,0),
       pending:media.filter(item=>!['synced','downloaded'].includes(item.status)).length};
   }
   async cleanupOldLocalVideos({allAges = false} = {}) {
