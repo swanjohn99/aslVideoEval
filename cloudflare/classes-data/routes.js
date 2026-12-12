@@ -1,3 +1,4 @@
+import {loadClassArchiveManifest} from '../class-archive.js';
 import {loadTeacherClassRevisions,loadTeacherSyncRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadEnrolledStudentClassRevisions,loadEnrolledStudentClass,loadEnrolledStudentAssets,loadTeacherPublishedAssets,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers,loadTeacherClassAssignmentActivity,loadTeacherWorkspaceActivity} from '../class-blobs.js';
 import {
   markAssignmentStarted,loadStudentResponseRevisions,loadStudentResponseSyncRevision,loadStudentResponse,saveStudentResponse,
@@ -285,6 +286,25 @@ export async function handleClasses(req,env,user,path){
       }
     }
     return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+  }
+
+  // Acquisition remains explicitly disabled until packaging, owner validation
+  // and legal rollout review are complete. Existing live access is unaffected.
+  const archiveMatch=/^\/student\/classes\/([^/]+)\/archive-manifest$/.exec(route);
+  if(archiveMatch){
+    if(env.CLASS_ARCHIVE_EXPORT_ENABLED!=='1')return error('NOT_FOUND','Not found.',404);
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const classId=decodeClassId(archiveMatch[1]);
+    if(!classId)return error('INVALID_REQUEST','Invalid class ID.',400);
+    const include=new URL(req.url).searchParams.get('instructions');
+    if(include!==null&&include!=='0'&&include!=='1')return error('INVALID_REQUEST','Invalid instructions option.',400);
+    try{
+      return reply(await loadClassArchiveManifest(env.DB,owner,classId,{includeInstructions:include==='1'}));
+    }catch(e){
+      if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
+      console.error('Class archive manifest failed',e);
+      return error('RETRYABLE','Could not prepare the class archive.',503);
+    }
   }
 
   const studentMatch=/^\/student\/classes\/([^/]+)$/.exec(route);
