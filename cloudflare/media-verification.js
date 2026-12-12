@@ -63,3 +63,24 @@ export async function readVerifiedAttachment(body, size, maxBytes) {
     reader.releaseLock();
   }
 }
+
+// The caller reserves a unique generation key and sets uploadId in R2 custom
+// metadata at multipart initialization. It must freeze the verified snapshot
+// and prevent replacement/cleanup while completing that session.
+export async function completeVerifiedMultipart(bucket, upload, parts, manifest) {
+  const fingerprint = await fingerprintVerifiedParts(upload.size,parts,manifest);
+  const exact = object => object?.key === upload.object_key &&
+    object.size === fingerprint.size && object.customMetadata?.uploadId === upload.id;
+  let object;
+  try {
+    object = await bucket.resumeMultipartUpload(upload.object_key,upload.multipart_id)
+      .complete(parts.map(p=>({partNumber:p.part_number,etag:p.etag})));
+  } catch (error) {
+    // R2 may already have completed successfully before D1 failed or a
+    // concurrent retry completed the same generation. HEAD only that key.
+    object = await bucket.head(upload.object_key);
+    if (!exact(object)) throw error;
+  }
+  if (!exact(object)) throw new Error('Completed generation identity or size mismatch');
+  return fingerprint;
+}
