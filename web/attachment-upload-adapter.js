@@ -4,7 +4,7 @@
 import {ATTACHMENT_MAX_BYTES,IMAGE_MAX_BYTES,validAttachmentNode} from './rich-text-attachment.js';
 import {createCloudflareMediaTransport} from './cloudflare-media-transport.js';
 import {prepareAttachmentImage} from './image-optimization-client.js';
-import {isAttachmentImage} from './image-optimization.js';
+import {isAttachmentImage,rejectUnsupportedAnimation} from './image-optimization.js';
 export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttachmentImage}={}){
   let session=null,owner=null,controller=null,running=null,timer=null,requested=false;
   const active=(s,o)=>session===s&&owner===o&&storage.mediaSession===s&&String(storage.user?.id||'')===o;
@@ -97,6 +97,9 @@ export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttac
       const prepared=await prepareImage(file instanceof File?file:new File([file],file.name||'picture',{type:file.type}),{signal});
       check();
       file=prepared.file;notices=prepared.notices;
+    }else{
+      // A misleading name/MIME must not bypass the animation restriction.
+      await rejectUnsupportedAnimation(file);check();
     }
     const limit=image?IMAGE_MAX_BYTES:ATTACHMENT_MAX_BYTES;
     if(!file.size||file.size>limit)throw Error('Choose a file no larger than '+(limit/1048576)+' MiB.');
