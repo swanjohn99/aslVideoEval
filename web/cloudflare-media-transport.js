@@ -102,6 +102,7 @@ export function createCloudflareMediaTransport({
     method: 'POST', json: intent({ ...body,
       protocol_version:2,clientRequestId }), clientRequestId, signal,
   });
+  const preflightMedia = ({intents,signal}) => request('/api/media/preflight',{method:'POST',json:{intents},signal});
   const getMediaWorkflow = ({ workflowId, signal }) => request(workflowUrl(workflowId), { signal });
   const commitMediaWorkflow = ({ workflowId, clientRequestId, signal, ...body }) =>
     request(workflowUrl(workflowId) + '/commit', { method: 'POST',
@@ -127,7 +128,7 @@ export function createCloudflareMediaTransport({
   const completeUploadBytes = ({ uploadId, clientRequestId, signal, ...body }) =>
     request(uploadUrl(uploadId) + '/complete', { method: 'POST',
       json: { ...body, client_request_id: clientRequestId }, clientRequestId, signal });
-  return { beginMediaWorkflow, getMediaWorkflow, commitMediaWorkflow, discardMediaWorkflow,
+  return { preflightMedia, beginMediaWorkflow, getMediaWorkflow, commitMediaWorkflow, discardMediaWorkflow,
     reserveDeferredUpload, initializeMultipartUpload, findUploadByClientRequest,
     uploadPart, completeUploadBytes };
 }
