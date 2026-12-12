@@ -188,6 +188,35 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
       };
     }));
   }
+  // Only call after the logical asset has been independently authorized and
+  // its exact fingerprint was obtained from trusted server metadata.
+  // Recheck the physical record and attach the new logical pointer atomically.
+  function attachCachedFingerprint({id,owner,digestAlg,digest,size,mime='',metadata={}}){
+    if(!id || digestAlg!==DIGEST_ALG || typeof digest!=='string' || !/^[0-9a-f]{64}$/.test(digest) ||
+      !Number.isSafeInteger(size) || size<=0)throw new TypeError('Invalid cached media fingerprint.');
+    const account=ownerOf(owner),blobKey=[account,digestAlg,digest];
+    return transact(['media','jobs','local_blobs'],'readwrite',(tx,set,fail)=>{
+      const media=tx.objectStore('media'),blobs=tx.objectStore('local_blobs');
+      const bytes=blobs.get(blobKey);
+      bytes.onsuccess=()=>{
+        const physical=bytes.result;
+        if(!physical || physical.owner!==account || physical.size!==size){set(null);return;}
+        const key=makeKey(account,id),read=media.get(key);
+        read.onsuccess=()=>{
+          const prior=read.result;
+          if(prior){
+            if(!sameKey(prior.blobKey,blobKey)||prior.size!==size)
+              return fail(new Error('MEDIA_ID_REUSED: existing media has a different fingerprint.'));
+            set(prior);return;
+          }
+          const record={key,id,owner:account,blobKey,digestAlg,digest,size,mime,
+            kind:'download',status:'downloaded',disposable:true,pins:[],metadata,createdAt:now(),updatedAt:now()};
+          media.add(record);set(record);
+        };
+      };
+    });
+  }
+
   // Standalone files (attachments and downloads) have no upload manifest.
   // Hash only after the durable save; a retry can resume from the immutable
   // record. Video uploads pass their already computed chunk hashes instead.
@@ -680,7 +709,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
   return { open, saveLocal, markAttachmentSynced, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
     requestDone, requestSubmit, requestPublish, acknowledgeAction,clearResetFinalIntent,
     stageFinalIntent, readFinalIntent, markFinalAcknowledged, pinOrdinaryPayload, markOrdinaryRejected, getAssetAlias,
-    readBlob, fingerprintMedia, promoteFingerprint, getMedia, getJob, listJobs, listMedia, listAssetAliases, addPin, removePin,
+    readBlob, fingerprintMedia, promoteFingerprint, attachCachedFingerprint, getMedia, getJob, listJobs, listMedia, listAssetAliases, addPin, removePin,
     updateJob, completeJob, acknowledgePart, discardJob, acquireQueueLease, claimQueueLease,
     renewQueueLease, releaseQueueLease,
     evictDisposableMedia, close: async () => (await open()).close() };
