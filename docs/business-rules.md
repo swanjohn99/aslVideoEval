@@ -2,6 +2,10 @@
 
 This file records agreed product behavior across ClipResponse. It applies wherever the app offers the related workflow. This is the canonical, technology- and implementation-independent record of how ClipResponse must operate. Record agreed business rules here as they are established or changed. Describe required behavior, permissions, constraints, and outcomes, not database schemas, storage technologies, APIs, frameworks, or implementation algorithms. Implementation specifications describe how that behavior is delivered and must conform to these rules.
 
+## Usability and accessibility
+
+- Design for older, non-technical teachers as well as students. Essential controls must be obvious, readable and easy to click or tap; prefer clear action labels, generous targets, visible boundaries and keyboard focus rather than tiny icon-only controls. Shared feedback panels in both Studio views must have an obvious labeled Close button.
+
 ## Conflicting edits and recovery
 
 - Explain the expected editing workflow clearly, including saving before switching devices and avoiding overlapping unsaved edits.
