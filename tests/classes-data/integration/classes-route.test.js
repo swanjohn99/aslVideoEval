@@ -520,22 +520,17 @@ test('Classes generates unique stable invitation links, enrolls students, tracks
     assert.equal(res.status,200);
   }
 
-  const inv1Res=await call('/teacher/classes/c1/invitation',{},context);
-  assert.equal(inv1Res.status,200);
-  assert.equal(inv1Res.headers.get('Referrer-Policy'),'no-referrer');
-  const inv1=await inv1Res.json();
-  const inv1Again=await (await call('/teacher/classes/c1/invitation',{},context)).json();
-  const inv2=await (await call('/teacher/classes/c2/invitation',{},context)).json();
-  assert.deepEqual(inv1,inv1Again);
-  assert.match(inv1.path,/^\/invite\?code=[0-9a-f]{32}$/);
-  assert.equal(inv1.url,origin+inv1.path);
-  assert.notEqual(inv1.path,inv2.path);
+  assert.equal((await call('/teacher/classes/c1/invitation',{},context)).status,404);
+  assert.equal((await call('/teacher/classes/c2/invitation',{},context)).status,404);
+  const code1=db.prepare('SELECT code FROM class_blob_invitations WHERE class_id=?').get('c1').code;
+  const code2=db.prepare('SELECT code FROM class_blob_invitations WHERE class_id=?').get('c2').code;
+  assert.match(code1,/^[0-9a-f]{32}$/);
+  assert.notEqual(code1,code2);
 
   // Verify routes.js constructs invitation URLs from req.url, not a hardcoded worker ORIGIN
   const routesSource=await readFile(new URL('../../../cloudflare/classes-data/routes.js',import.meta.url),'utf8');
   assert.match(routesSource,/new URL\(invitePath,req\.url\)/);
 
-  const code1=new URL(inv1.url).searchParams.get('code');
   const inviteApi='/api/class-invitations/'+code1;
   const student1={id:'stu-1',email:'alice@example.edu',onboarding_pending:false};
   const student2={id:'stu-2',email:'bob@example.edu',onboarding_pending:false};
@@ -555,6 +550,12 @@ test('Classes generates unique stable invitation links, enrolls students, tracks
   // Publish c1 -> same invitation link now allows enrollment
   const pub=await call('/teacher/classes/c1',await buildSaveRequest(baseClass('c1',{title:'ASL 101',publication_state:'published',starts_at:1000}),{baseRevision:1,saveId:'pub-c1'}),context);
   assert.equal(pub.status,200);
+  const inv1Res=await call('/teacher/classes/c1/invitation',{},context);
+  assert.equal(inv1Res.status,200);
+  assert.equal(inv1Res.headers.get('Referrer-Policy'),'no-referrer');
+  const inv1=await inv1Res.json();
+  assert.deepEqual(inv1,{url:origin+'/invite?code='+code1,path:'/invite?code='+code1});
+  assert.deepEqual(await (await call('/teacher/classes/c1/invitation',{},context)).json(),inv1);
   assert.deepEqual(await (await inviteCall(student1)).json(),{state:'enroll',class_name:'ASL 101'});
   assert.deepEqual(await (await inviteCall(teacherUser)).json(),{state:'owner',class_name:'ASL 101'});
   assert.equal((await inviteCall(student1,'POST',{coupon:'wrong'})).status,400);

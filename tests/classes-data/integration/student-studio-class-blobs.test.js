@@ -233,6 +233,23 @@ test('createStudentStudioStore syncs incrementally, evicts removed classes, and 
   assert.equal(third.courses[0].title,'ASL 101 Revised');
   assert.equal(third.assets.length,0);
   assert.equal(readAssetsCalls,2,'readAssets should refresh when the authorized class scope changes');
+
+  // 6. Unpublishing also removes a class from the authorized revision list.
+  downloads.length=0;
+  revisions=[];
+  const hidden=await store.sync();
+  assert.deepEqual(hidden.courses,[]);
+  assert.deepEqual((await store.hydrate()).courses,[]);
+  assert.deepEqual(downloads,[]);
+
+  // 7. Republishing restores the class via the existing membership and sync.
+  revisions=[{class_id:'c1',active:1,revision:4,assets_revision:1,updated_at:400}];
+  blobs.set('c1',{revision:4,active:1,bytes:e1v2.student_bytes});
+  const restored=await store.sync();
+  assert.deepEqual(downloads,['c1']);
+  assert.deepEqual(restored.courses.map(c=>c.id),['c1']);
+  assert.equal(restored.courses[0].title,'ASL 101 Revised');
+  store.close();
 });
 
 test('student class store coalesces concurrent tab syncs and broadcasts cache changes',async()=>{

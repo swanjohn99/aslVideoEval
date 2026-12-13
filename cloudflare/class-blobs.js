@@ -623,7 +623,7 @@ export async function loadTeacherClassInvitation(database,teacherId,classId){
     SELECT i.code
     FROM class_blob_invitations i
     JOIN class_blobs b ON b.class_id=i.class_id
-    WHERE b.class_id=? AND b.teacher_id=? AND b.marked_for_deletion=0
+    WHERE b.class_id=? AND b.teacher_id=? AND b.marked_for_deletion=0 AND b.student_data IS NOT NULL
   `).bind(classId,teacherId).first();
   return row?.code||null;
 }

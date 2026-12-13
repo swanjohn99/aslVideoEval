@@ -131,7 +131,12 @@ function receive(s){
 function marked(node,yes){if(yes)node.classList.add('class-search-match');}
 function menu(label,choices,cls=''){
   const d=el('details','row-menu '+cls),summary=el('summary','',label),options=el('div','row-menu-options');
-  for(const [text,fn,disabled] of choices)options.append(button(text,()=>{d.open=false;run(fn);},'secondary',disabled));
+  for(const [text,fn,disabled,reason] of choices){
+    const action=button(text,()=>{d.open=false;run(fn);},'secondary',disabled);
+    if(reason)action.title=reason;
+    options.append(action);
+    if(reason)options.append(el('p','form-note',reason));
+  }
   d.append(summary,options);return d;
 }
 function addMenu(kind,parent,enabled){return menu('+'+kind[0].toUpperCase()+kind.slice(1)+' ⌄',[
@@ -194,10 +199,15 @@ function lifecycle(kind,item,course,enabled,unit=null){
   else primary.append(button('Close for Submission',()=>run(()=>command({type:'lifecycle',target_id:item.id,operation:'close'})),'secondary',!enabled));
   host.append(date,primary);return host;
 }
+function invitationDisabledReason(course,cs){
+  if(course?.publication_state!=='published')return 'Publish this class to enable student invitations.';
+  if(navigator.onLine===false)return 'Go online to copy the invitation link.';
+  if(!cs||cs.revision<1||cs.status!=='clean')return 'Wait until class changes are saved before copying the invitation link.';
+  return '';
+}
 async function copyClassInvitation(course){
-  const cs=classState(course.id);
-  if(navigator.onLine===false){error('Go online to copy the invitation link.');return;}
-  if(!cs||cs.revision<1){error('Save this class before copying its invitation link.');return;}
+  const reason=invitationDisabledReason(courses().find(c=>c.id===course.id),classState(course.id));
+  if(reason){error(reason);return;}
   let invitation;
   try{invitation=await adapter.readInvitation(course.id);}
   catch(e){error(e.message||'Could not load the invitation link.');return;}
@@ -211,8 +221,9 @@ async function copyClassInvitation(course){
 }
 function options(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,course=null){
   const choices=[];
+  const inviteReason=kind==='class'?invitationDisabledReason(item,cs):'';
   if(kind==='class')choices.push(
-    ['Copy invitation link',()=>copyClassInvitation(item),!cs||cs.revision<1||navigator.onLine===false],
+    ['Copy invitation link',()=>copyClassInvitation(item),Boolean(inviteReason),inviteReason],
     ['Copy class',()=>command({type:'copy',target_id:item.id}),!canCopy],
     ['Download class outline',()=>downloadOutline(item),false]
   );
