@@ -58,6 +58,19 @@ The staging selector initially uses the existing schema-isolated D1/R2
 resource workflow. Once a lifecycle release exists, it reuses that release's
 resource fingerprint so future migrations cannot strand newly accepted work.
 Prior resources are retained. No R2 objects or browser-local files are wiped.
+
+For a specifically authorized disposable staging deployment, select the manual
+workflow input **reset_staging_data** (default: false). This abandons the active
+staging dataset and selects a new, empty, uniquely named D1 database and R2
+bucket, even if the schema has not changed. All migrations run from scratch;
+the new bucket is configured automatically. Previous resources remain private
+and are not physically deleted by this workflow. Previously stored accounts,
+classes, submissions and media will not be available in the new staging app.
+Browser-local files are not erased; use a fresh browser profile for reset testing.
+A failed attempt does not deploy a new Worker if migrations fail; retrying with
+reset selected provisions another fresh pair. Subsequent ordinary deployments
+reuse the successfully deployed resource identity. The option is staging-only
+and never changes the production workflow or authorizes future resets.
 Every rollout command verifies the actual D1 UUID/name in the authenticated
 Cloudflare account before issuing SQL. Staging must match its exact isolated
 worker, origin, database and bucket names. Production must match all five
@@ -90,9 +103,9 @@ It does not reset populated data. A recognized existing database
 is maintained and migrated in place. An unrecognized populated schema fails
 closed. Disposable pre-rebuild D1 data may be reset under the PRD authorization
 after verifying the exact target, but no purge command is provided or run here:
-the existing isolated initialization path needs no destructive reset. Once this
-release accepts work, do not replace its database or reuse that authorization
-as a routine purge. Do not introduce legacy reconstruction/backfill as a gate.
+the explicit staging reset option replaces bindings without a physical purge.
+Once this release accepts work, do not replace its database without specific
+new authorization; never reuse earlier authorization as a routine purge. Do not introduce legacy reconstruction/backfill as a gate.
 
 `verify` requires the exact migration list, no foreign-key violations, compilable
 effective/retained/participation projections, no leftover transition/schedule

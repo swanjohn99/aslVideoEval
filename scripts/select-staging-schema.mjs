@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto';
+import {createHash, randomBytes} from 'node:crypto';
 import {readFile, readdir, writeFile, appendFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -40,7 +40,7 @@ export function assertStaging(config, names = {database: baseDb, bucket: baseBuc
     throw new Error('Refusing resource changes outside isolated ClipResponse staging.');
 }
 
-export async function selectResources(config, api, fingerprint) {
+export async function selectResources(config, api, fingerprint, {requireFresh=false}={}) {
   assertStaging(config);
   const names = resourceNames(fingerprint);
   const original = await api('/d1/database/' + config.d1_databases[0].database_id);
@@ -48,12 +48,14 @@ export async function selectResources(config, api, fingerprint) {
   const databases = await api('/d1/database?name=' + encodeURIComponent(names.database));
   if (!Array.isArray(databases)) throw new Error('Unexpected D1 list response.');
   let database = databases.find(item => item.name === names.database);
+  const listed = await api('/r2/buckets?name_contains=' + encodeURIComponent(names.bucket));
+  if (!Array.isArray(listed.buckets)) throw new Error('Unexpected R2 list response.');
+  const bucketExists = listed.buckets.some(item => item.name === names.bucket);
+  if (requireFresh && (database || bucketExists)) throw new Error('Reset target already exists; refusing to reuse staging data.');
   if (!database) database = await api('/d1/database', {method:'POST', body:JSON.stringify({name:names.database})});
   if (database.name !== names.database || !uuid.test(database.uuid))
     throw new Error('Unexpected staging database identity.');
-  const listed = await api('/r2/buckets?name_contains=' + encodeURIComponent(names.bucket));
-  if (!Array.isArray(listed.buckets)) throw new Error('Unexpected R2 list response.');
-  if (!listed.buckets.some(item => item.name === names.bucket))
+  if (!bucketExists)
     await api('/r2/buckets', {method:'POST', body:JSON.stringify({name:names.bucket})});
   const next = structuredClone(config);
   next.d1_databases[0].database_name = names.database;
@@ -63,17 +65,11 @@ export async function selectResources(config, api, fingerprint) {
   return next;
 }
 
-async function main() {
-  const token = process.env.CLOUDFLARE_API_TOKEN;
-  const account = process.env.CLOUDFLARE_ACCOUNT_ID;
-  if (!token || !/^[a-f0-9]{32}$/i.test(account || '')) throw new Error('Staging Cloudflare credentials are required.');
-  const configPath = '.wrangler.deploy.jsonc';
-  const config = JSON.parse(await readFile(configPath,'utf8'));
-  assertStaging(config);
-  let fingerprint = await schemaFingerprint(config.d1_databases[0].migrations_dir);
+export async function chooseResourceFingerprint(fingerprint, {reset=false, fetchRelease=()=>fetch(stagingOrigin+'/api/lifecycle/release',{cache:'no-store',signal:AbortSignal.timeout(15000)})}={}) {
+  if (reset) return randomBytes(12).toString('hex');
   // Once initialized, migrate the same isolated resources. A later schema
   // fingerprint must never strand work accepted during manual acceptance.
-  const deployed=await fetch(stagingOrigin+'/api/lifecycle/release',{cache:'no-store',signal:AbortSignal.timeout(15000)});
+  const deployed=await fetchRelease();
   if(deployed.ok){
     const release=await deployed.json();
     if(release.release_id){
@@ -82,6 +78,19 @@ async function main() {
     }
   // The pre-PRD-7 authenticated router returns 401 for this then-unknown URL.
   }else if(![401,404].includes(deployed.status))throw new Error('Could not establish the current staging release; refusing resource selection.');
+  return fingerprint;
+}
+
+async function main() {
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  const account = process.env.CLOUDFLARE_ACCOUNT_ID;
+  if (!token || !/^[a-f0-9]{32}$/i.test(account || '')) throw new Error('Staging Cloudflare credentials are required.');
+  const configPath = '.wrangler.deploy.jsonc';
+  const config = JSON.parse(await readFile(configPath,'utf8'));
+  assertStaging(config);
+  const reset = process.env.RESET_STAGING_DATA === 'true';
+  if (reset && process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch') throw new Error('Staging reset requires manual workflow dispatch.');
+  const fingerprint = await chooseResourceFingerprint(await schemaFingerprint(config.d1_databases[0].migrations_dir), {reset});
   const api = async (path, options = {}) => {
     const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + account + path, {
       ...options, headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}
@@ -90,12 +99,12 @@ async function main() {
     if (!response.ok || !result.success) throw new Error('Staging resource selection failed (' + response.status + '): ' + (result.errors || []).map(error => error.message).join('; '));
     return result.result;
   };
-  const next = await selectResources(config, api, fingerprint);
+  const next = await selectResources(config, api, fingerprint, {requireFresh:reset});
   next.vars.LIFECYCLE_RESOURCE_FINGERPRINT=fingerprint;
   await writeFile(configPath, JSON.stringify(next,null,2) + '\n');
   if (process.env.GITHUB_OUTPUT)
     await appendFile(process.env.GITHUB_OUTPUT, 'database_name=' + next.d1_databases[0].database_name + '\nbucket_name=' + next.r2_buckets[0].bucket_name + '\n');
-  console.log('Selected staging resource fingerprint ' + fingerprint + ': ' + next.d1_databases[0].database_name + ' / ' + next.r2_buckets[0].bucket_name + '. Existing initialized resources and previous resources are retained.');
+  console.log('Selected staging resource fingerprint ' + fingerprint + ': ' + next.d1_databases[0].database_name + ' / ' + next.r2_buckets[0].bucket_name + (reset ? '. Explicit reset: new empty resources; previous resources retained but no longer selected.' : '. Existing initialized resources and previous resources are retained.'));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main();
