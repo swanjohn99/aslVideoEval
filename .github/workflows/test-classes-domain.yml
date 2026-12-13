@@ -31,6 +31,8 @@ jobs:
       - run: npm ci
       - name: Test Classes workspace and browser domain
         run: npm run test:classes-data && node --test tests/submission-defaults.test.js tests/release-verification.test.mjs tests/grant.test.js
+      - name: Test isolated staging resource selection and explicit reset
+        run: node --test tests/staging-schema-deployment.test.js
       - name: Test canonical media cutover and authenticated playback
         run: node --test tests/lifecycle-routes.test.js tests/video-cache-playback.test.js tests/cloudflare-media-transport.test.js
       - name: Install Chromium for Web Worker fingerprint parity

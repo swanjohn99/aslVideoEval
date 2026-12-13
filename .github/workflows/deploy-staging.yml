@@ -8,6 +8,10 @@ on:
         type: choice
         default: preview
         options: [maintenance, preview, resume, status]
+      reset_staging_data:
+        description: 'Destructive staging reset: start with empty D1 and R2 (old data unavailable)'
+        type: boolean
+        default: false
       configure_infrastructure:
         description: Reconfigure private R2 and rotate staging Worker secrets (manual only)
         type: boolean
@@ -54,6 +58,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          RESET_STAGING_DATA: ${{ inputs.reset_staging_data }}
         run: node scripts/select-staging-schema.mjs
       - name: Enable authenticated Classes and staging test auth on staging main DB
         env:
@@ -71,15 +76,15 @@ jobs:
         run: node scripts/configure-r2.mjs --retire-obsolete-archive
       # After cleanup, ordinary pushes verify bucket privacy and retention.
       - name: Verify private staging R2 bucket
-        if: ${{ !inputs.configure_infrastructure }}
+        if: ${{ !inputs.configure_infrastructure && !inputs.reset_staging_data }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_R2_BUCKET_NAME: ${{ steps.staging_schema.outputs.bucket_name }}
         run: node scripts/configure-r2.mjs --verify-only
-      # Reapply Cloudflare infrastructure settings only on explicit manual dispatch.
+      # Configure a new reset bucket, or reapply settings on explicit manual dispatch.
       - name: Configure private staging R2 bucket
-        if: ${{ inputs.configure_infrastructure }}
+        if: ${{ inputs.configure_infrastructure || inputs.reset_staging_data }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
