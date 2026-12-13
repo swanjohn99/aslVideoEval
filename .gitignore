@@ -21,3 +21,4 @@ deploy/*.env
 # Cloudflare development output and local binding data
 dist/
 .wrangler/
+.local-dev/

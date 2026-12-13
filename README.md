@@ -38,6 +38,22 @@ See [cloudflare/README.md](cloudflare/README.md) for local Worker setup, D1 migr
 
 The GitHub Actions workflow tests and deploys the Cloudflare application after pushes to `main`.
 
+### Local full-stack testing (no deploy, OAuth bypassed)
+
+Run the full Cloudflare Worker + persistent local D1/R2 + live `web/` and `shared/` files locally on any branch:
+
+```sh
+npm run dev
+```
+
+Open `http://localhost:8787` — it automatically signs in as `teacher@local.test` (bypassing OAuth while keeping real D1 sessions and settings). Useful flags and routes:
+
+- `npm run dev -- --fresh` — wipe `.local-dev/` and re-run all migrations cleanly (recommended when switching branches with schema changes)
+- `npm run dev -- --as student` — auto-sign in as `student@local.test` (`new` tests `/welcome` onboarding; any custom slug like `student2` creates `student2@local.test`)
+- `npm run dev -- --tz America/New_York` (optional `--deadline 17:00`) — set default timezone/deadline for newly seeded accounts
+- `npm run dev -- --no-auto-login` — keep `GET /` on the signed-out landing page
+- `/__dev/login?as=student` (or `teacher`, `new`, custom slug; optional `&view=teaching|participating&tz=...&deadline=...&next=...`) — switch accounts or test settings directly, or use the quick-login panel on `/login`
+
 ## Browser-folder studio
 
 The static studio uses the checked-in `web/runtime-config.js`, which selects browser-folder storage. Serve the `web/` directory from HTTPS or localhost, then open it in current Chrome or Edge. Choose a video folder and, optionally, a reusable library folder.

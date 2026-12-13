@@ -60,6 +60,14 @@ npm ci
 npm run build:cloudflare
 ```
 
+To test a branch locally without deploying or configuring Google/Microsoft OAuth, run the local Miniflare dev server (`http://localhost:8787` with persistent `.local-dev/` D1/R2 state, live `web/` + `shared/` serving, and seeded local accounts):
+
+```sh
+npm run dev
+```
+
+Use `--fresh` to reset local D1/R2 state and re-run `migrations-personal/`, `--as teacher|student|new|<slug>` to choose the default auto-login account, `--tz <IANA>` (with optional `--deadline <HH:MM>`) for default submission settings on new accounts, `--no-auto-login` to start signed out, or visit `/__dev/login?as=student` (or `/login`) to switch accounts and roles. Restart `npm run dev` after editing `cloudflare/` or `migrations-personal/`.
+
 ## Deployment
 
 The deployment workflow builds static assets, requires the `michelle_cloudflare_token` Cloudflare API token, the `GOOGLE_CLIENT_ID` and `CLIPRESPONSE_APP_ORIGIN` repository variables, and the `GOOGLE_CLIENT_SECRET` Actions secret. It resolves the app origin from the repository variable, uploads the Worker secret, verifies private R2 configuration, applies the personal-account migrations, and deploys. See [R2.md](../R2.md) for credentials and archive retention.
