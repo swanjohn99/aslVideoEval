@@ -1,4 +1,5 @@
 import {mountClassArchiveView} from './class-archive-view.js';
+import {refreshWithReleaseCheck} from './release-guard.js';
 import {openClassArchiveExport} from './class-archive-api.js';
 import {reviewCountLabel} from './student-thread-review.js';
 import {mountWrittenResponse,mountWrittenReviews} from './written-response.js';
@@ -2442,7 +2443,7 @@ function syncWrittenReviewPanel(){
   const key=String(context.assignment.id);
   if(pane.dataset.assignmentId===key)return;
   pane.dataset.assignmentId=key;pane.replaceChildren();
-  const refresh=button('Refresh written responses',()=>{pane.dataset.assignmentId='';syncWrittenReviewPanel();});pane.append(refresh);
+  const refresh=button('Refresh written responses',()=>void refreshWithReleaseCheck(()=>{pane.dataset.assignmentId='';syncWrittenReviewPanel();}));pane.append(refresh);
   void mountWrittenReviews(pane,{assignmentId:key,accountId:storage.user.id,request:(...args)=>storage.request(...args)});
 }
 function render() {
@@ -5446,8 +5447,10 @@ bindClick('studio-panel-refresh', async () => {
   if(button.disabled || studioTransition)return;
   button.disabled=true;
   try {
-    await refreshCloudWorkspace();
-    if(!studioTransition && !$('unit-discussion').hidden)unitDiscussion?.refresh?.();
+    await refreshWithReleaseCheck(async()=>{
+      await refreshCloudWorkspace();
+      if(!studioTransition && !$('unit-discussion').hidden)unitDiscussion?.refresh?.();
+    });
   } finally {button.disabled=false;}
 });
 bindClick('submission-mode', () => setSubmissionMode(!submissionMode));
