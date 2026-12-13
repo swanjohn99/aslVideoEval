@@ -2,6 +2,7 @@ import {createClassStore,teacherClassNamespace} from './workspace-store.js';
 import {createClassesAdapter} from './classes-adapter.js';
 import {request,createPreviewTransport,prepareClassSave} from './preview-transport.js';
 import {registerClassesOffline} from './offline-shell.js';
+import {refreshWithReleaseCheck} from '../release-guard.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
 import {sortBrowserItems} from '../class-organization.js';
 import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,jumpToClassYear,decorateTeacherContentRow} from '../class-browser.js';
@@ -513,7 +514,7 @@ async function start(){
 }
 $('add-class').onclick=()=>editDialog({kind:'class'});
 $('save').onclick=()=>run(()=>serverAction(()=>adapter.save(),{saving:true}));
-$('refresh').onclick=()=>run(()=>serverAction(()=>adapter.refresh()));
+$('refresh').onclick=()=>run(()=>serverAction(()=>refreshWithReleaseCheck(()=>adapter.refresh())));
 $('discard-reload').onclick=()=>run(()=>{
   if((latest?.dirty||latest?.pending)&&!confirm('Discard all unsaved class changes and reload the latest saved versions from the server? This cannot be undone.'))return;
   return serverAction(()=>adapter.discardAndReload());
