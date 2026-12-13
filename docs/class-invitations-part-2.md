@@ -17,7 +17,7 @@ D1 and R2 resources and data are disposable. Reset or replace project resources 
 - A class has one stable reusable invitation link backed by its unique code.
 - Signed-out students reach login/signup and return to the same invitation after authentication. Support the existing Google and Microsoft providers.
 - Signed-in students go directly to the class enrollment page. Show the class name so they can verify their destination.
-- Teachers can eventually share draft links, but enrollment opens only after publication. Draft invitations say that the class is not open yet and work after publication.
+- Teachers can copy links only for saved published classes. Previously distributed draft invitations say that the class is not open yet and work after republication. Accepted memberships survive moving to draft and republishing.
 - The enrollment page accepts coupon `123` for every class. A wrong code leaves enrollment unchanged. The card option shows “Coming soon” and collects no card details.
 - Successful redemption enrolls the authenticated account exactly once. Repeated or concurrent requests must stay consistent.
 - An account recorded in `class_invitation_removals` cannot rejoin that class using the invitation. Check the removal record as part of the enrollment write so concurrent removal and redemption cannot restore access.
