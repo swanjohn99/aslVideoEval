@@ -201,6 +201,8 @@ test('Classes exposes Copy invitation link without hardcoding worker origin and 
   assert.match(settingsView,/class-settings-roster-list/);
   assert.match(settingsView,/Accepted invitation/);
   assert.match(settingsView,/selectedRemovalIds/);
+  // Keep the roster first and both policy controls at the bottom of Student access.
+  assert.match(settingsView,/root\.append\(rosterHeading,rosterNote,rosterHead,rosterList\);\s*root\.append\([^\n]*'Content downloads'[^\n]*exportNotice,acknowledgment\);\s*root\.append\([^\n]*field\('Student video retention',retention\)\);/);
 });
 
 test('Classes enables Delete class for inactive classes while keeping edits and child deletions read-only',()=>{

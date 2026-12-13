@@ -20,7 +20,6 @@ export function createClassSettingsSection(item,options={}){
   const exportNotice=el('p','form-note','Students may retain authorized instructional copies after leaving the class. Turning this off prevents new exports but cannot recall completed copies. Student-owned work and returned personal feedback are separate. Instructional content export also requires service-side enablement.');
   const syncExportAck=()=>{acknowledgment.hidden=!contentExport.checked||item.allow_content_export===true;if(!contentExport.checked)exportAck.checked=false;};
   contentExport.addEventListener('change',syncExportAck);syncExportAck();
-  root.append(el('h3','','Content downloads'),commentOption(contentExport,'Allow students to save instructional content'),exportNotice,acknowledgment);
   const retention=el('select');
   for(const days of [60,90,180,365,730]){const option=el('option','',`${days} days`);option.value=String(days);retention.append(option);}
   retention.value=String(item.video_retention_days??60);
@@ -71,7 +70,9 @@ export function createClassSettingsSection(item,options={}){
   }else{
     renderRoster(Array.isArray(item.members)?item.members:[]);
   }
-  root.append(field('Student video retention',retention),rosterHeading,rosterNote,rosterHead,rosterList);
+  root.append(rosterHeading,rosterNote,rosterHead,rosterList);
+  root.append(el('hr','class-settings-policy-divider'),el('h3','','Content downloads'),commentOption(contentExport,'Allow students to save instructional content'),exportNotice,acknowledgment);
+  root.append(el('hr','class-settings-policy-divider'),field('Student video retention',retention));
   return {
     element:root,
     rosterHeading,
