@@ -343,7 +343,7 @@ export function installReleaseGuard({
   return api;
 }
 
-// Explicit refresh actions bypass the focus throttle and defer data sync when
+// All user-invoked application refresh actions bypass the focus throttle and defer data sync when
 // the shared guard has detected a release change and is arranging a reload.
 export async function refreshWithReleaseCheck(refresh, guard = globalThis.window?.__clipresponseReleaseGuard) {
   if (guard) {

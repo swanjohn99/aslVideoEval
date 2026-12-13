@@ -1,4 +1,5 @@
 import {createCommentController} from './classes-data/comment-controller.js';
+import {refreshWithReleaseCheck} from './release-guard.js';
 import {mountTeacherEvaluation} from './teacher-studio-evaluation.js?v=20261211-shared-evaluation';
 import {publicVideoFeedback} from '../shared/classes-data/video-feedback.js';
 import {DEFAULT_KEYS} from './core.js';
@@ -1875,7 +1876,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const pending = selected && readPending(selected);
     if (pending) void postPending(selected, pending);
   }
-  $('[data-refresh]').onclick = refreshDiscussion;
+  $('[data-refresh]').onclick = () => void refreshWithReleaseCheck(refreshDiscussion);
 
   $('[data-capture]').onclick = () => {
     const entryDraft = draft();

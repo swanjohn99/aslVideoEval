@@ -361,6 +361,25 @@ test('All hosted web HTML pages include /release-guard.js', async () => {
   }
 });
 
+test('Hosted Slide Recorder receives the shared startup guard and manual refresh controls use the shared preflight', async () => {
+  const build = await readFile('scripts/build-cloudflare.mjs', 'utf8');
+  assert.ok(build.includes("recorderHtml.replace('</head>',"));
+  assert.ok(build.includes('src="/release-guard.js"'));
+  const [teacher, student, studio, discussion] = await Promise.all([
+    'web/classes-data/preview.js',
+    'web/classes-data/student-classes-view.js',
+    'web/app.js',
+    'web/unit-discussion.js',
+  ].map(path => readFile(path, 'utf8')));
+  assert.ok(teacher.includes("refreshWithReleaseCheck(()=>adapter.refresh())"));
+  assert.ok(student.includes("refreshWithReleaseCheck(()=>refreshAll())"));
+  assert.match(studio, /bindClick\('studio-panel-refresh',[\s\S]*?await refreshWithReleaseCheck\(async\(\)=>\{\s*await refreshCloudWorkspace\(\)/);
+  assert.ok(studio.includes("button('Refresh written responses',()=>void refreshWithReleaseCheck("));
+  assert.ok(discussion.includes("onclick = () => void refreshWithReleaseCheck(refreshDiscussion)"));
+  // The main panel calls this internal method after its own preflight; no duplicate check.
+  assert.ok(discussion.includes("refresh:refreshDiscussion"));
+});
+
 test('Release guard sweeps stale pending localStorage payloads when browser release changes while keeping other keys', async () => {
   const localMap = new Map([
     ['clipresponse:active-release-id', 'release-v1'],
@@ -466,7 +485,7 @@ test('Classes discards pending outbox from an older release and reprocesses loca
 
 
 
-test('Explicit Classes refresh forces a release check and skips sync on a newer release', async () => {
+test('Explicit application refresh forces a release check and skips sync on a newer release', async () => {
   const browser = makeFakeBrowser();
   const guard = installReleaseGuard({
     window: browser.win, document: browser.doc, navigator: browser.nav,
