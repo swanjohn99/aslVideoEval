@@ -191,6 +191,10 @@ test('Classes renders a single top-level sort header and applies that sort to ex
 test('Classes exposes Copy invitation link without hardcoding worker origin and renders live student count and roster',()=>{
   assert.match(entry,/\['Copy invitation link',\(\)=>copyClassInvitation\(item\)/);
   assert.match(entry,/new URL\(invitation\.path,location\.origin\)\.href/);
+  assert.match(entry,/\['Copy invitation link',\(\)=>copyClassInvitation\(item\),Boolean\(inviteReason\),inviteReason\]/);
+  assert.match(entry,/course\?\.publication_state!=='published'/);
+  assert.match(entry,/cs\.status!=='clean'/);
+  assert.match(entry,/Publish this class to enable student invitations\./);
   assert.doesNotMatch(entry,/workers\.dev/);
   assert.match(entry,/const count=cs\?\.memberCount\?\?item\.members\?\.length\?\?0/);
   assert.match(entry,/Manage student access for /);
