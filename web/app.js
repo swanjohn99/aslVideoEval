@@ -139,7 +139,7 @@ const timedPlayback = createTimedPlayback({student: video, teacher: $('timed-tea
   onError: message => notify(message, true), onLayout: () => applyVideoAspect()});
 const dialogs = [...document.querySelectorAll('dialog')];
 let showingCorrection = false;
-let state, revision = 0, assets = new Map(), capabilities = {}, history = [];
+let state, revision = 0, assets = new Map(), capabilities = {}, undoHistory = [];
 let lmsClassTree = null, lmsDashboard = null, lmsClassId = null, lmsRequestedAssignment = null, lmsUser = null, isLmsTeacher = false, isLmsStudent = location.pathname === '/student';
 let allParticipating = false, promotedParticipatingAssignment = null;
 let resetTeacherSidebarScroll = false;
@@ -588,7 +588,7 @@ const readWorkspace = (options = {}) => {
   const folder = state?.session.source_folder ?? storedWindowView()?.session?.source_folder;
   return storage.loadWorkspace(folder);
 };
-function remember() {history.push(clone(state)); if (history.length > 30) history.shift();}
+function remember() {undoHistory.push(clone(state)); if (undoHistory.length > 30) undoHistory.shift();}
 function touch(item = submission()) {
   // Feedback edits in cloud teacher Studio must never mark the submission In progress.
   // Only Save sets the durable review lock; dirty() still persists feedback automatically.
@@ -3582,7 +3582,7 @@ function hasResponseRange() {
   return true;
 }
 function willReplaceSectionClip() {return !!feedback()?.clips?.length;}
-function undo() {if (reviewLocked()) return; if (!history.length) return notify('No earlier edit to undo.'); state = history.pop(); selectedAsset = null; dirty(); render(); notify('Last edit undone.');}
+function undo() {if (reviewLocked()) return; if (!undoHistory.length) return notify('No earlier edit to undo.'); state = undoHistory.pop(); selectedAsset = null; dirty(); render(); notify('Last edit undone.');}
 function updateFolderPaths(data) {
   folderPaths.source = state.session.source_folder || '';
   folderPaths.output = folderPaths.source || data.output_folder || '';
@@ -3591,7 +3591,7 @@ function updateFolderPaths(data) {
 function acceptFolderWorkspace(data) {
   state = data.state; revision = data.revision;
   assets = new Map(data.assets.map(asset => [asset.id, asset]));
-  history = []; savedCount = editCount; clearTimeout(saveTimer);
+  undoHistory = []; savedCount = editCount; clearTimeout(saveTimer);
   updateFolderPaths(data); selectedAsset = null;
   for (const item of state.submissions) if (Number.isFinite(localPositions[item.id])) item.position = localPositions[item.id];
   $('save-state').textContent = 'Saved locally'; $('save-state').classList.remove('failed');
@@ -3828,7 +3828,7 @@ let sharedResponseLibrary=null,sharedResponseAccount=null,responseLibraryReturnU
 function leaveResponseLibraryRoute(){
   if(!responseLibraryReturnUrl)return;
   const url=responseLibraryReturnUrl;responseLibraryReturnUrl=null;
-  history.replaceState(null,'',url);
+  window.history.replaceState(null,'',url);
 }
 function openSharedResponseLibrary({select=false,initial=null,onChoose=null}={}) {
   if(!state||!cloudStorage||!isLmsTeacher)return;
@@ -3863,7 +3863,7 @@ function openSharedResponseLibrary({select=false,initial=null,onChoose=null}={})
       onOpen:()=>{
         if(!responseLibraryReturnUrl){
           responseLibraryReturnUrl=location.pathname+location.search+location.hash;
-          history.replaceState(null,'',libraryUrl('response'));
+          window.history.replaceState(null,'',libraryUrl('response'));
         }
         openDialog('shared-response-library-dialog');
       },
@@ -4095,7 +4095,7 @@ function applyWorkspace(data) {
       if(!valid){unitDiscussionContext=null;selectedUnitLesson=null;state.session.assignment_id=state.session.submission_id=state.session.feedback_id=null;setStudioEmpty(studioKind,studioContext());}
     }
   }
-  history = []; savedCount = editCount; clearTimeout(saveTimer);
+  undoHistory = []; savedCount = editCount; clearTimeout(saveTimer);
   updateFolderPaths(data);
   selectedAsset = assetId === submission()?.asset_id ? assetId : null;
   $('save-state').textContent = 'Saved locally'; $('save-state').classList.remove('failed');
