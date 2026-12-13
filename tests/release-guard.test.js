@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import vm from 'node:vm';
 import worker from '../cloudflare/personal-worker.js';
-import {installReleaseGuard, RELEASE_HEADER} from '../web/release-guard.js';
+import {installReleaseGuard, refreshWithReleaseCheck, RELEASE_HEADER} from '../web/release-guard.js';
 import {buildClassesOffline} from '../scripts/classes-offline-build.mjs';
 import {createClassStore, createMemoryClassStorage} from '../web/classes-data/workspace-store.js';
 import {createClassesAdapter} from '../web/classes-data/classes-adapter.js';
@@ -228,6 +228,8 @@ test('Client release guard attaches release header on same-origin /api/* and rel
 
   // Initial startup check hit /api/release and matched release-v1.
   await new Promise(r => setTimeout(r, 10));
+  assert.equal(browser.fetchCalls[0].input, '/api/release');
+  assert.equal(browser.fetchCalls[0].init.cache, 'no-store');
   assert.equal(browser.getReloadCount(), 0);
 
   // Cross-origin fetch does not receive X-ClipResponse-Release.
@@ -462,3 +464,46 @@ test('Classes discards pending outbox from an older release and reprocesses loca
   adapter.close();
 });
 
+
+
+test('Explicit Classes refresh forces a release check and skips sync on a newer release', async () => {
+  const browser = makeFakeBrowser();
+  const guard = installReleaseGuard({
+    window: browser.win, document: browser.doc, navigator: browser.nav,
+    releaseId: 'release-v1', BroadcastChannelImpl: browser.FakeBroadcastChannel,
+    retryDelayMs: 0, now: () => 100000,
+  });
+  await new Promise(r => setTimeout(r, 10));
+  let syncs = 0;
+  const refresh = () => { syncs++; };
+  browser.fetchCalls.length = 0;
+  await refreshWithReleaseCheck(refresh, guard);
+  assert.equal(syncs, 1);
+  assert.equal(browser.fetchCalls.length, 1);
+  assert.equal(browser.fetchCalls[0].input, '/api/release');
+  assert.equal(browser.fetchCalls[0].init.cache, 'no-store');
+  browser.setResponder(async () => new Response('{}', {headers: {[RELEASE_HEADER]: 'release-v2'}}));
+  await refreshWithReleaseCheck(refresh, guard);
+  assert.equal(syncs, 1);
+  assert.equal(guard.isReloading(), true);
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(browser.getReloadCount(), 1);
+  guard.dispose();
+});
+
+test('Explicit refresh preserves normal behavior offline and after a transient release check failure', async () => {
+  const browser = makeFakeBrowser({onLine: false});
+  const guard = installReleaseGuard({
+    window: browser.win, document: browser.doc, navigator: browser.nav,
+    releaseId: 'release-v1', BroadcastChannelImpl: browser.FakeBroadcastChannel,
+  });
+  let syncs = 0;
+  await refreshWithReleaseCheck(() => { syncs++; }, guard);
+  assert.equal(browser.fetchCalls.length, 0);
+  browser.nav.onLine = true;
+  browser.setResponder(async () => { throw Error('network unavailable'); });
+  await refreshWithReleaseCheck(() => { syncs++; }, guard);
+  assert.equal(syncs, 2);
+  assert.equal(browser.getReloadCount(), 0);
+  guard.dispose();
+});

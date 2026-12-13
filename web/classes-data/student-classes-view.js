@@ -1,4 +1,5 @@
 import {openClassArchiveExport} from '../class-archive-api.js';
+import {refreshWithReleaseCheck} from '../release-guard.js';
 // Student Classes view: read-only published/inactive class tree with personal tags & favorites.
 // Shares the per-class student IndexedDB cache (student-studio-store.js) with Student Studio
 // and persists personal tags/favorites separately (student-preferences-store.js).
@@ -90,7 +91,7 @@ export async function startStudentClasses({
   const toolbar=$('classes-header-controls');
   const manageTagsBtn=button('Manage tags',()=>openTagManager(),'secondary classes-student-btn',false);
   manageTagsBtn.id='student-manage-tags';
-  const refreshBtn=button('Refresh',()=>void refreshAll(),'secondary classes-student-btn',false);
+  const refreshBtn=button('Refresh',()=>void refreshWithReleaseCheck(()=>refreshAll()),'secondary classes-student-btn',false);
   refreshBtn.id='student-refresh';
   if(toolbar)toolbar.append(manageTagsBtn,refreshBtn);
 

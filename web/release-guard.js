@@ -326,6 +326,7 @@ export function installReleaseGuard({
   const api = {
     getReleaseId: () => currentRelease,
     didReleaseChange: () => releaseChanged,
+    isReloading: () => reloading,
     checkRelease,
     dispose() {
       win.removeEventListener?.('focus', onFocus);
@@ -340,6 +341,16 @@ export function installReleaseGuard({
 
   win.__clipresponseReleaseGuard = api;
   return api;
+}
+
+// Explicit refresh actions bypass the focus throttle and defer data sync when
+// the shared guard has detected a release change and is arranging a reload.
+export async function refreshWithReleaseCheck(refresh, guard = globalThis.window?.__clipresponseReleaseGuard) {
+  if (guard) {
+    await guard.checkRelease({force: true});
+    if (guard.isReloading()) return;
+  }
+  return refresh();
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
