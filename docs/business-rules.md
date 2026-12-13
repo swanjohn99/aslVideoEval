@@ -122,7 +122,7 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 - Mutating requests sent from a stale browser release are rejected by the server so outdated browser code cannot write to a newer deployment.
 - When browser HTML/JavaScript code changes, pending outbound payloads that have not been saved to the server are discarded and reprocessed with the new code before sending, while preserving the user's underlying local work.
 - Every newly opened online hosted application page checks the server release immediately, including Classes, Studio, Libraries, account pages and the hosted Slide Recorder. All user-invoked application Refresh actions force the shared release check before their normal data refresh (including teacher/student Classes, Studio, discussion and written responses). If an update is detected, reload the application instead of syncing with stale code. Do not add release requests to internal rendering or background synchronization solely because a function is named refresh. Offline or transient release-check failure retains the existing local behavior.
-- Offline workspaces continue operating locally while offline and check for release updates upon reconnecting.
+- Offline workspaces continue operating locally while offline and check for release updates upon reconnecting. Ordinary browser reload (F5/Ctrl+R) must recover from an invalid application shell through the network, honor online sign-in redirects, and continue to open the cached workspace when offline. Cache recovery never clears IndexedDB work.
 
 ## Shared media retention and reuse
 
