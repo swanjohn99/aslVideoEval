@@ -183,6 +183,7 @@ One row per `class_id`:
 - **Live accepted student counts and removal-only roster:**
   - `GET /api/classes-data/teacher/classes/revisions` includes an indexed `member_count` per class (zero BLOB reads) so collapsed class rows display live `N student(s)` counts on load and refresh without extra requests.
   - `GET /api/classes-data/teacher/classes/:classId/members` loads the accepted student list for the **Student access** section in the class editor (`web/classes-data/views/class-settings-section.js`).
+  - The class editor displays the student access roster first, followed by Content downloads (including the existing rights acknowledgment) and Student video retention as the final settings. This is layout only; class JSON save and membership operations are unchanged.
   - `DELETE /api/classes-data/teacher/classes/:classId/members` (same-origin checked) atomically records removed `user_id`s in `class_blob_invitation_removals`, deletes their `class_blob_memberships` rows, and returns the updated `members` list so the UI count updates immediately.
 
 ### Assignment start clock
