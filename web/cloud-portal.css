@@ -477,6 +477,7 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .class-settings-body{overflow:auto;padding:0 1.2rem;overscroll-behavior:contain}
 .class-settings-section{padding:1rem 0;border-bottom:1px solid #e3ebf1;scroll-margin-top:.6rem}
 .class-settings-section h3{margin:0 0 .8rem;font-size:1rem}
+.class-settings-policy-divider{border:0;border-top:1px solid #e3ebf1;margin:1rem 0}
 .class-settings-section>label,.class-settings-pair>label{display:grid;gap:.35rem;margin:.55rem 0;color:#314961;font-weight:600}
 .class-settings-pair{display:grid;grid-template-columns:1fr 1fr;gap:.8rem}
 .class-settings-section input,.class-settings-section select,.class-settings-section textarea{width:100%;min-height:40px;box-sizing:border-box}
