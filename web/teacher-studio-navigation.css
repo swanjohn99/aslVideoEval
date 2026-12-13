@@ -168,8 +168,7 @@
 #studio-startup{display:none}
 html[data-studio-startup] .workspace{position:relative}
 html[data-studio-startup] .workspace > :not(#studio-startup),
-html[data-studio-startup] .topbar > *,
-html[data-studio-startup] .bottom-bar > *{visibility:hidden}
+html[data-studio-startup] .topbar > *{visibility:hidden}
 html[data-studio-startup] #studio-startup{position:absolute;inset:0;z-index:10;display:grid;grid-template-columns:minmax(0,1fr) 8px var(--studio-side-size,35%);background:var(--bg,#17201f);color:var(--text)}
 .studio-startup-main{grid-column:1;grid-row:1;display:grid;place-content:center;text-align:center;padding:24px}
 .studio-startup-side{grid-column:3;grid-row:1;background:var(--panel,#26352e);padding:12px;border-left:1px solid var(--line)}
