@@ -739,12 +739,12 @@ function openDialog(id, focus = null) {
   hideCorrection(); pausePreview(); const dialog = $(id);
   if (!dialog.open) dialog.showModal();
   const target = focus ? $(focus) : dialog.querySelector('button:not([disabled]), input, select');
-  requestAnimationFrame(() => target?.focus()); updateHint();
+  requestAnimationFrame(() => target?.focus()); if (!isLmsStudent) applyShortcutLabels();
 }
 function closeDialog(dialog = currentDialog()) {
   if (!dialog) return;
   dialog.querySelectorAll('video').forEach(player => player.pause());
-  dialog.close(); updateHint();
+  dialog.close(); if (!isLmsStudent) applyShortcutLabels();
   if (!currentDialog()) requestAnimationFrame(() => {$('play').focus(); padFocused = false;});
 }
 function shortcutLetter(name) {
@@ -788,19 +788,6 @@ function applyShortcutLabels() {
   node.setAttribute('aria-keyshortcuts', letter);
   labelExportButtons();
   unitDiscussion?.refreshShortcutLabels?.();
-}
-function updateHint() {
-  if (isLmsStudent) {
-    $('context-hint').textContent = 'Space Play/pause · Arrow keys Seek · < / > Previous / next video';
-    return;
-  }
-  const modal = currentDialog();
-  const labels = state?.session.pad_labels || 'positions';
-  const select = labels === 'xbox' ? 'A' : labels === 'playstation' ? 'Cross' : 'Lower button';
-  const browse = shortcutLetter('browseVideos');
-  const exportKey = shortcutLetter('exportFeedback');
-  $('context-hint').textContent = evaluatedFolderSelected() ? `Read-only · Space Play/pause · Arrow keys Seek · < / > Previous / next video · ${browse} Browse` : modal ? detectedPad ? `${select} Select · Right button Back · Direction pad Move · ${modal?.classList.contains('student-record-dialog') ? 'Put the controller down while signing' : 'Your review position is preserved'}` : 'Tab / arrows Navigate · Enter Select · Escape Back · Your review position is preserved' : detectedPad ? `${select} Play/pause · Left button Feedback · Upper button Library · Menu Server` : `Space Play/pause · < / > Previous / next video · R Record · F Library · ${browse} Browse · ${exportKey} Export`;
-  applyShortcutLabels();
 }
 function libraryTagList() {
   const tags = new Map();
@@ -1010,14 +997,6 @@ function unitLessonCard(item,index){
     element('span','video-list-context',item.course_name+' › '+item.unit_title));
   card.append(element('span','video-list-count',String(index+1)),preview,details);
   return card;
-}
-function updateProgressLabel(view = buildSubmissionView()) {
-  if (isLmsStudent) {
-    $('review-progress').textContent = '';
-    return;
-  }
-  const complete = view.submissions.filter(item => ['Ready', 'Exported', 'Published'].includes(item.status)).length;
-  $('review-progress').textContent = view.submissions.length ? `${complete} of ${view.submissions.length} reviews ready` : '';
 }
 // Only follow explicit selection changes; ordinary rerenders must preserve manual scrolling.
 let lastSidebarSelectionId = null;
@@ -1259,7 +1238,6 @@ function renderProgress(view = buildSubmissionView()) {
       list.children.length === compactItems.length &&
       compactItems.every((item,index) => list.children[index]?.dataset.entryId === teacherContentKey(item))) {
     if (!teacherContentExpanded) restoreSidebarPosition();
-    if(lessonsActive)$('review-progress').textContent='';else updateProgressLabel(view);
     return;
   }
   if (signature) compactListSnapshots.set(list,signature); else compactListSnapshots.delete(list);
@@ -1315,7 +1293,6 @@ function renderProgress(view = buildSubmissionView()) {
     }
   }
   if (!compact || !teacherContentExpanded) restoreSidebarPosition();
-  if(tabbed && lessonsActive)$('review-progress').textContent='';else updateProgressLabel(view);
 }
 function emptyHierarchyCard(path, status) {
   const card = element('div', 'video-list-card empty-submission-card');
@@ -2466,12 +2443,10 @@ function render() {
     $('review-stage').hidden = true;
     $('unit-discussion').hidden = true;
     $('feedback-panel').hidden = true;
-    document.querySelector('.bottom-bar').hidden = true;
     document.querySelector('.workspace').classList.add('teacher-empty-workspace');
     video.pause();
     return;
   }
-  document.querySelector('.bottom-bar').hidden = false;
   document.querySelector('.workspace').classList.remove('teacher-empty-workspace');
   syncEvaluatedControls();
   syncStudentUploadControls();
@@ -2484,7 +2459,7 @@ function render() {
     for(const id of ['submission-view','review-stage','feedback-panel','unit-discussion'])$(id).hidden=true;
     $('video-list-panel').hidden=false;
     const empty=$('studio-empty-content');empty.hidden=false;empty.textContent=studioKind==='lessons'?'No lessons available in this unit':'No assignments available in this unit';
-    renderProgress();renderTeacherClassPath();updateHint();return;
+    renderProgress();renderTeacherClassPath();if (!isLmsStudent) applyShortcutLabels();return;
   }
   // A server-confirmed publication switches the teacher out of editing and
   // into the same read-only viewer used for student playback.
@@ -2515,11 +2490,11 @@ function render() {
     overlay.style.cssText='position:absolute;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:var(--surface,#171b22);font-size:1.25rem;font-weight:600';
     stage.append(overlay);
     video.pause();
-    renderProgress(view);renderTeacherClassPath();updateHint();
+    renderProgress(view);renderTeacherClassPath();if (!isLmsStudent) applyShortcutLabels();
     return;
   }
   syncVideoDownloadControl(view.submission);
-  if (submissionMode && isLmsTeacher) { renderSubmissionView(); updateHint(); return; }
+  if (submissionMode && isLmsTeacher) { renderSubmissionView(); if (!isLmsStudent) applyShortcutLabels(); return; }
   $('submission-view').hidden = true;
   $('video-list-panel').hidden = false;
   const workspace = document.querySelector('.workspace');
@@ -2549,7 +2524,7 @@ function render() {
     } else {
       renderUnitDiscussion();
     }
-    updateHint();
+    if (!isLmsStudent) applyShortcutLabels();
     return;
   }
   if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
@@ -2566,14 +2541,14 @@ function render() {
     // The video player normally updates the class/unit/assignment breadcrumb.
     // Empty assignments skip the player, so refresh the breadcrumb explicitly.
     renderTeacherClassPath();
-    updateHint();
+    if (!isLmsStudent) applyShortcutLabels();
     return;
   }
   const selectedQuiz = cloudStorage && isLmsTeacher ? lmsAssignmentContext(state?.session.assignment_id)?.assignment : null;
   if (selectedQuiz && Number(selectedQuiz.quiz_question_count || 0) > 0) {
     video.pause(); correctionVideo.pause();
     $('feedback-panel').hidden = true;
-    renderProgress(view); renderTeacherClassPath(); showTeacherQuizSheet(selectedQuiz); updateHint();
+    renderProgress(view); renderTeacherClassPath(); showTeacherQuizSheet(selectedQuiz); if (!isLmsStudent) applyShortcutLabels();
     return;
   }
   clearTeacherQuizSheet();
@@ -2587,7 +2562,7 @@ function render() {
   $('feedback-panel').hidden = !permanentFeedback;
   workspace.classList.toggle('with-feedback', permanentFeedback);
   $('close-feedback').hidden = false;
-  renderProgress(view); renderPlayer(view); renderSections(view); renderEditor(view); updateHint(); syncEvaluatedControls(view.submission);
+  renderProgress(view); renderPlayer(view); renderSections(view); renderEditor(view); if (!isLmsStudent) applyShortcutLabels(); syncEvaluatedControls(view.submission);
   if (cloudStorage) {
     const locked = reviewLocked(view.submission);
     for (const id of ['feedback-start', 'feedback-note', 'private-note']) $(id).readOnly = locked;
@@ -4252,7 +4227,7 @@ async function openRecorder(mode = 'section') {
         countdownSeconds: Number(state?.session?.countdown ?? 3),
       }),
       submitLabel: 'Save',
-      onClose: () => {teacherRecorderActive = false; updateHint();},
+      onClose: () => {teacherRecorderActive = false; if (!isLmsStudent) applyShortcutLabels();},
       onError: error => console.error('Teacher recording:', error),
       onSubmit: async file => {
         let committed = !!cloudStorage;
@@ -4928,7 +4903,7 @@ function renderBindings() {
     input.addEventListener('change', () => {
       const value = input.value.toLowerCase(); const others = {...DEFAULT_KEYS, ...state.session.shortcuts};
       if (!/^[a-z]$/.test(value) || Object.entries(others).some(([name, shortcut]) => name !== key && shortcut === value)) {notify('Choose a unique letter shortcut.', true); input.value = others[key]; return;}
-      state.session.shortcuts ||= {}; state.session.shortcuts[key] = value; dirty(); applyShortcutLabels(); updateHint(); syncCorrectionControl();
+      state.session.shortcuts ||= {}; state.session.shortcuts[key] = value; dirty(); applyShortcutLabels(); syncCorrectionControl();
     }); row.append(input); $('shortcut-bindings').append(row);
   }
 }
@@ -5279,7 +5254,6 @@ async function boot() {
       const empty = $('empty-stage');
       empty.querySelector('h2').textContent = 'No video selected';
       empty.querySelector('p').innerHTML = 'Upload your assignment video,<br>or choose an existing video from the list.';
-      $('review-progress').textContent = '';
     }
     if (cloudStorage) {
       $('server').textContent = 'Cloud storage';
@@ -5424,12 +5398,12 @@ async function boot() {
     }, status: (pad, disconnected) => {
       detectedPad = pad;
       $('pad-detail').textContent = pad ? `${pad.id} · ${pad.mapping || 'Device-specific mapping'} · last input shown below` : 'Connect your controller, then press a button with this app focused.';
-      if (disconnected) {pausePreview(); correctionVideo.pause(); notify('Controller disconnected. Your place is saved; keyboard controls remain available.', true);} updateHint();
+      if (disconnected) {pausePreview(); correctionVideo.pause(); notify('Controller disconnected. Your place is saved; keyboard controls remain available.', true);} if (!isLmsStudent) applyShortcutLabels();
     }});
   } catch (error) {$('save-state').textContent = 'Connection failed'; showStudioStartupError(error); notify(error.message + (cloudStorage ? ' Refresh or sign in again.' : ' Reconnect the folder and retry.'), true); if (browserStorage) $('reconnect-folder').hidden = false;}
 }
 
-dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', () => {if (dialog.id === 'clip-dialog') libraryPreviewPlayer.clear(); updateHint();}); dialog.addEventListener('cancel', event => {if (busy) event.preventDefault();});});
+dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', () => {if (dialog.id === 'clip-dialog') libraryPreviewPlayer.clear(); if (!isLmsStudent) applyShortcutLabels();}); dialog.addEventListener('cancel', event => {if (busy) event.preventDefault();});});
 bindClick('play', playPause); bindClick('back', () => stepVideo(-.1)); bindClick('forward', () => stepVideo(.1));
 async function switchStudioView(next) {
   if (!cloudStorage || !lmsUser || next === storage.view) return;
@@ -5619,7 +5593,7 @@ for (const [id, key] of [['feedback-note', 'note'], ['private-note', 'private_no
       }
       updateTransport(); return;
     }
-    touch(); dirty(); updateProgressLabel(); renderPlayer();
+    touch(); dirty(); renderPlayer();
   });
 }
 $('feedback-start').addEventListener('change', () => {
@@ -5880,7 +5854,7 @@ bindClick('studio-archive-export',()=>{
   if(course)openClassArchiveExport({course,ownerId,getAccountId:archiveAccount,storage});
 });
 
-$('pad-labels').addEventListener('change', event => {state.session.pad_labels = event.target.value; dirty(); updateHint();});
+$('pad-labels').addEventListener('change', event => {state.session.pad_labels = event.target.value; dirty(); if (!isLmsStudent) applyShortcutLabels();});
 $('countdown-setting').addEventListener('change', event => {state.session.countdown = Number(event.target.value); dirty();});
 bindClick('reset-pad', () => {state.session.gamepad = {}; state.session.shortcuts = {}; bindCapture = null; dirty(); renderBindings();});
 document.addEventListener('keydown', event => {
