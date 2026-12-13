@@ -260,3 +260,54 @@ test('Studio feedback occupies the complete navigation column for both shared an
   assert.ok(app.includes('dismissedPublishedFeedbackId = submission().id;'));
   assert.ok(!app.includes('if (publishedPlayback() && !unitDiscussionContext) return;'));
 });
+
+test('Teacher Response Library opens and restores the Studio route on selection and cancellation', async () => {
+  const {readFileSync}=await import('node:fs');
+  const {runInNewContext}=await import('node:vm');
+  const app=readFileSync(new URL('../web/app.js',import.meta.url),'utf8');
+  // Exercise the actual Studio route callbacks, not just the standalone Library.
+  const declaration=app.match(/^let state, revision = .*;$/m)?.[0];
+  const start=app.indexOf('let sharedResponseLibrary=');
+  const end=app.indexOf('function openLibrary(',start);
+  assert.ok(declaration && start>=0 && end>start);
+  const original='/studio?view=teaching&tab=lessons&class=c&unit=u&unit_lesson=l#feedback';
+  const location=new URL(original,'https://clipresponse.example');
+  const routes=[],chosen=[],events={};
+  let callbacks,opened=false;
+  const dialog={addEventListener:(name,fn)=>{events[name]=fn;}};
+  const status={textContent:''};
+  const sandbox={
+    location,cloudStorage:true,isLmsTeacher:true,storage:{user:{id:'teacher'}},
+    window:{history:{replaceState:(_state,_title,url)=>{
+      routes.push(url);location.href=new URL(url,location).href;
+    }}},
+    // Simulate the browser global as well as its explicit window property.
+    $:id=>id==='shared-response-library-dialog'?dialog:status,
+    createResponseLibraryRequest:()=>()=>{},
+    createTeachingLibrary:options=>{
+      callbacks=options;
+      return {setUser(){},open(){options.onOpen();},close(){options.onClose();}};
+    },
+    libraryUrl:type=>'/library?type='+type,
+    openDialog:()=>{opened=true;},
+    closeDialog:()=>{opened=false;events.close?.();}
+  };
+  sandbox.history=sandbox.window.history;
+  runInNewContext(declaration+'\nstate={library:[]};\n'+app.slice(start,end)+
+    '\nglobalThis.openResponse=openSharedResponseLibrary;',sandbox);
+  sandbox.openResponse({select:true,onChoose:entry=>chosen.push(entry.id)});
+  assert.equal(opened,true);
+  assert.equal(location.pathname+location.search,'/library?type=response');
+  callbacks.onClose();
+  callbacks.onChoose({id:'selected'});
+  assert.equal(opened,false);
+  assert.deepEqual(chosen,['selected']);
+  sandbox.openResponse({select:true,onChoose:()=>assert.fail('Cancelled selection')});
+  events.cancel({preventDefault(){}});
+  assert.equal(opened,false);
+  assert.equal(location.pathname+location.search+location.hash,original);
+  sandbox.openResponse({initial:{asset_id:'clip'}});
+  assert.equal(opened,true);
+  callbacks.onClose();
+  assert.deepEqual(routes,Array.from({length:3},()=>['/library?type=response',original]).flat());
+});
