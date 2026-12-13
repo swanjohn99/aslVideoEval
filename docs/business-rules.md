@@ -117,6 +117,16 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 - Class rows display the current number of students who have accepted the invitation, and teachers manage class access from a removal-only student list (no manual add-by-email).
 - Removing a student revokes class access and prevents that account from rejoining via the class's invitation link while preserving their past submissions and feedback. Other students can still join using the same invitation link.
 
+## Automatic synchronization in Studio and Classes
+
+- Users in Student Studio and Teacher Studio receive published comments, teacher replies, timestamped comments, instruction and class/schedule updates, quiz progress and evaluation locks, and published feedback automatically without pressing F5.
+- Periodic automatic checks run only while the browser tab is visible and focused, online, recently active, not recording, and viewing open active published content.
+- Closed items, ended or inactive classes, historical assignment reviews, empty unit contexts, and collapsed Teacher Studio navigation panels do not run periodic background checks; they check for updates on foreground focus, visibility return, reconnection, or re-expansion. Local student archives, draft items, and Library views do not run live class polling.
+- Periodic checks progressively back off when nothing changes and pause after extended inactivity until the user interacts again; detected changes and user activity reset the cadence.
+- Automatic updates reconcile in place without interrupting active video playback or recording, losing comment scroll position, or discarding unsaved comments or written response drafts. If a currently viewed comment or video reply is removed or access is revoked, notify the user and fall back cleanly.
+- Background synchronization never initiates application-release checks; explicit user Refresh actions retain the shared release check.
+- Returning focus or foreground visibility to Student Classes silently synchronizes enrolled classes and personal tags.
+
 ## Release updates and browser reloads
 
 - Whenever a new release is deployed, all open browser windows detect the release change and reload automatically so users do not continue executing stale browser code.

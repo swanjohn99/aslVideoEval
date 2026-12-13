@@ -84,6 +84,7 @@ Cloudflare publication and browser-folder exports render in the browser with the
 - `cloudflare/` — Worker API, authentication, D1, and R2 integration
 - `docs/` — product and technical documentation, including the [application business rules](docs/business-rules.md) and [software design guidelines](docs/software-design-guidelines.md)
 - [Classes per-class storage](docs/classes-per-class-storage.md) and [local-first startup](docs/classes-local-first-startup.md) — browser-first per-class persistence and offline shell
+- [Studio live synchronization](docs/studio-live-sync.md) — focused-tab adaptive Studio polling (`ETag`/`304`), zero-BLOB authorization cache, and non-destructive in-place UI updates
 - `web/` — shared browser UI and storage adapters
 - `migrations/` and `migrations-personal/` — D1 migrations
 - `scripts/` — Node-based build, deployment, and browser-test helpers

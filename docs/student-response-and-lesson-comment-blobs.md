@@ -183,6 +183,7 @@ Item visibility is independent of whether any comments or assets exist. Lesson a
 ## 3. Sync & Bandwidth Efficiency
 
 - **Revision-based incremental sync:** Just like `class_blobs`, lightweight metadata endpoints return `(id, student_revision, teacher_revision, published_at)` with zero BLOB reads; clients only download blobs whose revision changed since their last IndexedDB cache update.
+- **Composite Studio sync & warm authorization cache:** Active Studio tabs aggregate class, response, and comment revisions through `GET /api/classes-data/studio/sync` with strong `ETag` / `304 Not Modified` responses, focused-tab adaptive polling, and isolate-level zero-BLOB visibility caching in `authorizeLessonReader`. See [Studio live synchronization](studio-live-sync.md).
 - **Optimistic concurrency per writer:** Every write checks `expected_revision` (and an idempotency `client_request_id` for retries) so a stale tab/device cannot silently overwrite a newer save from the same user on another device.
 
 ---
