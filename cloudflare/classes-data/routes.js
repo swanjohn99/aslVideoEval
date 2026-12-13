@@ -144,6 +144,31 @@ function decodeClassId(segment){
   return id;
 }
 
+function studioPollSeconds(env){
+  const raw=env?.STUDIO_POLL_SECONDS;
+  if(raw===undefined||raw===null||String(raw).trim()==='')return 30;
+  const n=Number(raw);
+  if(!Number.isFinite(n))return 30;
+  if(n<=0)return 0;
+  return Math.max(10,Math.min(3600,Math.floor(n)));
+}
+
+async function computeSyncEtag(payload){
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(payload)));
+  const hex=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+  return `"${hex}"`;
+}
+
+function etagMatches(header,etag){
+  if(!header||!etag)return false;
+  const normalized=tag=>tag.trim().replace(/^W\//i,'');
+  const target=normalized(etag);
+  return header.split(',').some(part=>{
+    const candidate=normalized(part);
+    return candidate==='*'||candidate===target;
+  });
+}
+
 export async function handleClasses(req,env,user,path){
   if(!isClassesHost(req,env))return error('NOT_FOUND','Not found',404);
   if(!env.DB||env.CLASSES_DATA_ENABLED!=='1')return error('RETRYABLE','Classes data is not enabled.',503);
@@ -152,6 +177,88 @@ export async function handleClasses(req,env,user,path){
   const owner=user.id;
   const route=path.slice(PREFIX.length);
   if(route==='/status'&&req.method==='GET')return reply({account_id:owner,user:publicClassesUser(user),writes_available:true,initialized:true});
+
+  if(route==='/studio/sync'){
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const params=new URL(req.url).searchParams;
+    const role=params.get('role');
+    if(role!=='student'&&role!=='teacher'){
+      return error('INVALID_REQUEST','role must be student or teacher.',400);
+    }
+    const classId=params.get('class_id');
+    const itemId=params.get('item_id');
+    if((classId&&!itemId)||(!classId&&itemId)){
+      return error('INVALID_REQUEST','class_id and item_id must both be provided.',400);
+    }
+    const forcePrivate=params.get('private')==='1';
+    const activeParam=params.get('active');
+    const active=activeParam==='1'?1:activeParam==='0'?0:null;
+    const readCommentManifest=classId&&itemId
+      ? loadLessonCommentRevisions(env.DB,owner,itemId,classId,{forcePrivate})
+          .then(meta=>({accessible:true,...meta}))
+          .catch(e=>([401,403,404].includes(e?.status)?{accessible:false,status:e.status}:Promise.reject(e)))
+      : Promise.resolve(null);
+    try{
+      let payload;
+      if(role==='student'){
+        const [classes,responsesSyncRevision,comments]=await Promise.all([
+          loadEnrolledStudentClassRevisions(env.DB,owner,{includeAssetRevisions:true}),
+          loadStudentResponseSyncRevision(env.DB,owner),
+          readCommentManifest
+        ]);
+        payload={
+          role:'student',
+          classes:classes.map(c=>({
+            class_id:c.class_id,
+            active:c.active,
+            revision:c.revision,
+            assets_revision:c.assets_revision,
+            updated_at:c.updated_at??null
+          })),
+          own_assets_revision:classes.own_assets_revision,
+          responses_sync_revision:responsesSyncRevision,
+          ...(comments?{comments}:{})
+        };
+      }else{
+        // Capture teacher sync counters BEFORE reading class rows to preserve snapshot ordering.
+        const syncRevs=await loadTeacherSyncRevisions(env.DB,owner);
+        const [classes,comments]=await Promise.all([
+          loadTeacherClassRevisions(env.DB,owner,{active}),
+          readCommentManifest
+        ]);
+        payload={
+          role:'teacher',
+          classes:classes.map(c=>({
+            class_id:c.class_id,
+            active:c.active,
+            revision:c.revision,
+            student_revision:c.student_revision,
+            updated_at:c.updated_at??null,
+            member_count:c.member_count,
+            activity:c.activity
+          })),
+          assets_revision:syncRevs.assets_revision,
+          inactive_classes_revision:syncRevs.inactive_classes_revision,
+          ...(comments?{comments}:{})
+        };
+      }
+      const pollInterval=studioPollSeconds(env);
+      const etag=await computeSyncEtag(payload);
+      const headers={
+        'Cache-Control':'private, no-store',
+        'ETag':etag,
+        'X-Poll-Interval':String(pollInterval)
+      };
+      if(etagMatches(req.headers.get('If-None-Match'),etag)){
+        return new Response(null,{status:304,headers});
+      }
+      return reply({...payload,poll_interval:pollInterval},200,{'ETag':etag,'X-Poll-Interval':String(pollInterval)});
+    }catch(e){
+      if(e?.status===400)return error(e.code||'INVALID_REQUEST',e.message,400);
+      console.error('Classes studio sync failed',e);
+      return error('RETRYABLE','Studio sync failed.',503);
+    }
+  }
 
   if(route==='/teacher/classes/revisions'){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);

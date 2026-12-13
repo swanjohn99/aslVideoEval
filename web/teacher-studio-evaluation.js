@@ -205,7 +205,14 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   $('remove-feedback').onclick=()=>{if(canEdit()&&confirm('Remove this feedback item? Library clips stay available.'))void run(async()=>{if(context.entries.some(e=>e.id===item.id))await persist(item.status,true);else{pending.delete(item.id);item=null;original='';render();}});};
   $('editor-upload').onclick=()=>{if(canEdit())file.click();};
   file.onchange=()=>{const chosen=file.files[0];file.value='';if(chosen)void run(()=>attach(chosen));};
-  $('editor-record').onclick=()=>{void run(()=>recordStudentSubmission({submitLabel:'Save',onSubmit:attach}));};
+  let recording=false;
+  $('editor-record').onclick=()=>{
+    void run(async()=>{
+      recording=true;
+      try{return await recordStudentSubmission({submitLabel:'Save',onSubmit:attach});}
+      finally{recording=false;}
+    });
+  };
   $('editor-library').onclick=()=>{
     if(!canEdit()||!item)return;
     const current=context,target=item?.id;
@@ -283,7 +290,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
       else{item=null;original='';render();}
       return true;
     },
-    close,hasPendingWork,renderTimeline,
+    close,hasPendingWork,isRecording(){return recording;},renderTimeline,
     destroy(){destroyed=true;close(true);handoff.destroy();player.removeEventListener('timeupdate',onTimeUpdate);player.removeEventListener('seeking',onSeeking);player.removeEventListener('play',syncPausedMarker);player.removeEventListener('pause',syncPausedMarker);root.ownerDocument.removeEventListener('keydown',shortcut,true);panel.remove();}
   };
 }

@@ -9,6 +9,7 @@ import {normalizeCommentRichText,commentPlainText,commentAttachments,publishedCo
 import {readBounded} from '../shared/classes-data/workspace-binary-limits.js';
 import {isPublished} from '../shared/classes-data/model.js';
 import {participationWindow} from '../shared/classes-data/scheduling.js';
+import {RAW_DB} from './d1-metrics.js';
 
 const MAX_COMPRESSED_BLOB_BYTES=512*1024;
 const MAX_JSON_BLOB_BYTES=2*1024*1024;
@@ -731,21 +732,117 @@ export async function setStudentThreadReview(database,teacherId,lessonId,student
   return {student_id:studentId,student_revision:expected_student_revision,reviewed_at:done?now:null};
 }
 
-export async function authorizeLessonReader(db,userId,classId,lessonId){
+const STUDENT_CLASS_VISIBILITY_CACHE=new WeakMap();
+const MAX_CACHED_STUDENT_CLASSES=200;
+
+function visibilityCacheFor(cacheKey){
+  if(!cacheKey||typeof cacheKey!=='object')return null;
+  let state=STUDENT_CLASS_VISIBILITY_CACHE.get(cacheKey);
+  if(!state){
+    state={entries:new Map(),latestByClass:new Map()};
+    STUDENT_CLASS_VISIBILITY_CACHE.set(cacheKey,state);
+  }
+  return state;
+}
+
+function getCachedVisibility(state,key){
+  if(!state||!state.entries.has(key))return null;
+  const entry=state.entries.get(key);
+  state.entries.delete(key);
+  state.entries.set(key,entry);
+  return entry;
+}
+
+function peekLatestVisibility(state,classId){
+  if(!state)return null;
+  const rev=state.latestByClass.get(classId);
+  if(!Number.isSafeInteger(rev)||rev<=0)return null;
+  const entry=getCachedVisibility(state,`${classId}:${rev}`);
+  if(!entry){
+    state.latestByClass.delete(classId);
+    return null;
+  }
+  return {revision:rev,items:entry};
+}
+
+function setCachedVisibility(state,classId,revision,items){
+  if(!state||!Number.isSafeInteger(revision)||revision<=0)return;
+  const key=`${classId}:${revision}`;
+  if(state.entries.has(key))state.entries.delete(key);
+  else if(state.entries.size>=MAX_CACHED_STUDENT_CLASSES){
+    const oldest=state.entries.keys().next().value;
+    if(oldest!==undefined)state.entries.delete(oldest);
+  }
+  state.entries.set(key,items);
+  state.latestByClass.set(classId,revision);
+}
+
+function buildVisibilityMap(course){
+  const items=new Map();
+  for(const unit of course?.units||[]){
+    for(const item of unit.items||[]){
+      if(item?.id&&isPublished(course,unit,item)){
+        items.set(item.id,{
+          assignment:item.type==='assignment',
+          commentsPrivate:Boolean(item.comments_private)
+        });
+      }
+    }
+  }
+  return items;
+}
+
+export async function authorizeLessonReader(db,userId,classId,lessonId,{cacheKey}={}){
+  const cache=visibilityCacheFor(cacheKey??db?.[RAW_DB]??db);
+  const cachedLatest=peekLatestVisibility(cache,classId);
+  if(cachedLatest){
+    const row=await db.prepare(`
+      SELECT b.teacher_id,b.student_revision
+      FROM class_blobs b
+      LEFT JOIN class_blob_memberships m ON m.class_id=b.class_id AND m.user_id=? AND b.teacher_id<>?
+      WHERE b.class_id=? AND b.marked_for_deletion=0
+        AND (b.teacher_id=? OR (m.user_id IS NOT NULL AND b.student_data IS NOT NULL))
+    `).bind(userId,userId,classId,userId).first();
+    if(row?.teacher_id===userId)return {isTeacher:true,assignment:false,commentsPrivate:false,teacherId:row.teacher_id};
+    if(!row)throw err('FORBIDDEN','You do not have access to this lesson.',403);
+    if(row.student_revision===cachedLatest.revision){
+      const found=cachedLatest.items.get(lessonId);
+      if(found)return {isTeacher:false,assignment:found.assignment,commentsPrivate:found.commentsPrivate,teacherId:row.teacher_id};
+      throw err('FORBIDDEN','You do not have access to this lesson.',403);
+    }
+    const existingForRev=getCachedVisibility(cache,`${classId}:${row.student_revision}`);
+    if(existingForRev){
+      cache.latestByClass.set(classId,row.student_revision);
+      const found=existingForRev.get(lessonId);
+      if(found)return {isTeacher:false,assignment:found.assignment,commentsPrivate:found.commentsPrivate,teacherId:row.teacher_id};
+      throw err('FORBIDDEN','You do not have access to this lesson.',403);
+    }
+    const blobRow=await db.prepare(`
+      SELECT student_data FROM class_blobs
+      WHERE class_id=? AND student_revision=? AND marked_for_deletion=0 AND student_data IS NOT NULL
+    `).bind(classId,row.student_revision).first();
+    if(!blobRow?.student_data)throw err('FORBIDDEN','You do not have access to this lesson.',403);
+    const course=await gunzipJson(blobRow.student_data,null,MAX_CLASS_JSON_BYTES);
+    const items=buildVisibilityMap(course);
+    setCachedVisibility(cache,classId,row.student_revision,items);
+    const found=items.get(lessonId);
+    if(found)return {isTeacher:false,assignment:found.assignment,commentsPrivate:found.commentsPrivate,teacherId:row.teacher_id};
+    throw err('FORBIDDEN','You do not have access to this lesson.',403);
+  }
   const row=await db.prepare(`
-    SELECT b.teacher_id,CASE WHEN b.teacher_id=? THEN NULL ELSE b.student_data END AS student_data
+    SELECT b.teacher_id,b.student_revision,CASE WHEN b.teacher_id=? THEN NULL ELSE b.student_data END AS student_data
     FROM class_blobs b
     LEFT JOIN class_blob_memberships m ON m.class_id=b.class_id AND m.user_id=? AND b.teacher_id<>?
     WHERE b.class_id=? AND b.marked_for_deletion=0
       AND (b.teacher_id=? OR (m.user_id IS NOT NULL AND b.student_data IS NOT NULL))
   `).bind(userId,userId,userId,classId,userId).first();
-  if(row?.teacher_id===userId)return {isTeacher:true,assignment:false,teacherId:row.teacher_id};
+  if(row?.teacher_id===userId)return {isTeacher:true,assignment:false,commentsPrivate:false,teacherId:row.teacher_id};
   if(row){
     const course=await gunzipJson(row.student_data,null,MAX_CLASS_JSON_BYTES);
-    for(const unit of course?.units||[]){
-      const item=(unit.items||[]).find(item=>item.id===lessonId);
-      if(item&&isPublished(course,unit,item))return {isTeacher:false,assignment:item.type==='assignment',commentsPrivate:Boolean(item.comments_private),teacherId:row.teacher_id};
-    }
+    const items=buildVisibilityMap(course);
+    setCachedVisibility(cache,classId,row.student_revision,items);
+    const found=items.get(lessonId);
+    if(found)return {isTeacher:false,assignment:found.assignment,commentsPrivate:found.commentsPrivate,teacherId:row.teacher_id};
   }
   throw err('FORBIDDEN','You do not have access to this lesson.',403);
 }
@@ -754,6 +851,7 @@ export async function authorizeLessonReader(db,userId,classId,lessonId){
 // On an index miss, inspect only threads authored by the asset owner in classes
 // the viewer can read. Existing compressed comments need no migration or re-save.
 export async function canReadCommentVideo(database,userId,asset,{allowExpired=false}={}){
+  const cacheKey=database?.[RAW_DB]||database;
   const db=primary(database);
   const candidates=(await db.prepare(`
     SELECT s.class_id,s.lesson_id,s.student_id,b.teacher_id,
@@ -789,7 +887,7 @@ export async function canReadCommentVideo(database,userId,asset,{allowExpired=fa
     if(!evaluationClip&&!comments.some(comment=>comment.asset_id===asset.id||comment.feedback?.some(f=>f.clips.some(c=>c.asset_id===asset.id))))continue;
     if(row.teacher_id===userId)return true;
     try{
-      const access=await authorizeLessonReader(db,userId,row.class_id,row.lesson_id);
+      const access=await authorizeLessonReader(db,userId,row.class_id,row.lesson_id,{cacheKey});
       const privateThread=access.assignment||access.commentsPrivate||Boolean(row.comments_private);
       if(row.scope==='teacher'||!privateThread||row.student_id===userId)return true;
     }catch(error){if(error?.status!==403)throw error;}
@@ -808,13 +906,14 @@ export async function loadLessonCommentRevisions(database,userId,lessonId,classI
   if(!validId(userId)||!validId(lessonId)||!validId(classId)){
     throw err('INVALID_REQUEST','Invalid lesson comment revision query.',400);
   }
+  const cacheKey=database?.[RAW_DB]||database;
   const db=primary(database);
-  const {isTeacher,assignment}=await authorizeLessonReader(db,userId,classId,lessonId);
+  const {isTeacher,assignment,commentsPrivate:itemCommentsPrivate}=await authorizeLessonReader(db,userId,classId,lessonId,{cacheKey});
 
   const teacherMeta=await db.prepare(
     'SELECT teacher_id,revision,comments_private,updated_at FROM lesson_teacher_comment_blobs WHERE lesson_id=? AND class_id=?'
   ).bind(lessonId,classId).first();
-  const commentsPrivate=Boolean(assignment||forcePrivate||teacherMeta?.comments_private);
+  const commentsPrivate=Boolean(assignment||forcePrivate||itemCommentsPrivate||teacherMeta?.comments_private);
 
   // Privacy is purely a read-scope check on the exact same storage layout.
   const studentRows=isTeacher||!commentsPrivate
@@ -850,14 +949,15 @@ export async function loadLessonComments(database,userId,lessonId,classId,{force
   if(!validId(userId)||!validId(lessonId)||!validId(classId)){
     throw err('INVALID_REQUEST','Invalid lesson comments query.',400);
   }
+  const cacheKey=database?.[RAW_DB]||database;
   const db=primary(database);
-  const {isTeacher,assignment,teacherId:classTeacherId}=await authorizeLessonReader(db,userId,classId,lessonId);
+  const {isTeacher,assignment,commentsPrivate:itemCommentsPrivate,teacherId:classTeacherId}=await authorizeLessonReader(db,userId,classId,lessonId,{cacheKey});
 
   if(studentIds!==null&&(!Array.isArray(studentIds)||studentIds.length>50||studentIds.some(id=>!validId(id))))throw err('INVALID_REQUEST','Invalid student thread selection.',400);
   const teacherRow=await db.prepare(
     'SELECT teacher_id,revision,comments_private,updated_at'+(includeTeacher?',teacher_comments_data':'')+' FROM lesson_teacher_comment_blobs WHERE lesson_id=? AND class_id=?'
   ).bind(lessonId,classId).first();
-  const commentsPrivate=Boolean(assignment||forcePrivate||teacherRow?.comments_private);
+  const commentsPrivate=Boolean(assignment||forcePrivate||itemCommentsPrivate||teacherRow?.comments_private);
 
   // Restrict rows in SQL, not after loading compressed private documents.
   const allowedIds=studentIds===null?null:[...new Set(studentIds)].filter(id=>isTeacher||!commentsPrivate||id===userId);

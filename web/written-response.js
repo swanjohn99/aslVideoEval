@@ -136,19 +136,23 @@ async function mountBlobWrittenResponse(root,{assignment,accountId,studentRespon
  const hydrate=async(refresh=true)=>{
   let record=null;
   try{record=await studentResponseStore.getResponse(assignment.id,{refresh});}
-  catch(error){status.textContent=error.message+' Local draft remains available.';}
+  catch(error){if(pane.isConnected)status.textContent=error.message+' Local draft remains available.';}
+  if(!pane.isConnected)return;
   const server=record?.server||null;
   renderServerState(server);
   const local=readLocal();
   const acceptedText=server?.submitted_data?.written?.text??'';
-  if(local!==null){
-   input.value=local;
-   status.textContent=local!==acceptedText
-    ?'Local draft saved on this device. Click Submit written response when ready.'
-    :(acceptedText?'Written response submitted.':'');
-  }else{
-   input.value=acceptedText;
-   if(acceptedText)status.textContent='Written response submitted.';
+  const typingInInput=pane.ownerDocument?.activeElement===input;
+  if(!typingInInput||local===null){
+   if(local!==null){
+    input.value=local;
+    status.textContent=local!==acceptedText
+     ?'Local draft saved on this device. Click Submit written response when ready.'
+     :(acceptedText?'Written response submitted.':'');
+   }else{
+    input.value=acceptedText;
+    if(acceptedText)status.textContent='Written response submitted.';
+   }
   }
   if(server?.assignment_version&&server.assignment_version!==assignmentVersion){
    status.textContent='This assignment was updated. Your local draft is preserved so you can review and copy your work.';
@@ -219,6 +223,15 @@ async function mountBlobWrittenResponse(root,{assignment,accountId,studentRespon
   }
  };
 
+ let unsubscribeResponse=null;
+ if(typeof studentResponseStore.subscribe==='function'){
+  unsubscribeResponse=studentResponseStore.subscribe(event=>{
+   if(!pane.isConnected){unsubscribeResponse?.();unsubscribeResponse=null;return;}
+   if(event?.assignmentIds&&!event.assignmentIds.includes(assignment.id))return;
+   if(submitting&&event?.reason==='mutation')return;
+   void hydrate(false);
+  });
+ }
  pane.refreshWriting=()=>hydrate(true);
  await hydrate(true);
 }

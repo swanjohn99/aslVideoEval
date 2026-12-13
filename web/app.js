@@ -51,6 +51,7 @@ import {studioConnectivity} from './studio-connectivity.js';
 import {installMediaFreshnessGate} from './media-freshness.js';
 import {collectStudentPrefetchAssets, createStudentMediaPrefetch} from './student-media-prefetch.js';
 import {checkStudentOfflineReadiness} from './student-offline-readiness.js';
+import {createStudioLiveSync} from './studio-live-sync.js';
 
 const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
 if (mode === 'cloudflare') document.body.classList.add('cloud-feedback-pauses');
@@ -58,6 +59,7 @@ const browserStorage = storage.mode === 'browser';
 const cloudStorage = storage.mode === 'cloudflare';
 const publishingReviews = new Set();
 const cloudReviewWrites = new Set();
+let studioLiveSync = null;
 
 const $ = id => document.getElementById(id);
 const accountMenu = mountAccountMenu($('account-menu-host'), {onSignOut: signOut, onSwitchMode: switchStudioView,
@@ -226,6 +228,7 @@ function setStudioEmpty(kind,context) {
   studentAssignmentDetailsOpen=false;teacherFeedbackOpen=false;feedbackDraft=null;
   selectedAsset=null;feedbackHandoff.cancel();
   studioUrl();
+  if(typeof studioLiveSync!=='undefined')studioLiveSync?.targetChanged?.();
 }
 function studioApplySelection(target) {
   studioKind=target.kind;studioEmptyContext=null;
@@ -1130,8 +1133,12 @@ async function toggleTeacherContent(item) {
     if (!teacherContentExpanded) rememberTeacherListPosition();
     teacherContentExpanded = !teacherContentExpanded;
     syncTeacherContentPanel();
-    if (teacherContentExpanded) $('teacher-expanded-content').firstElementChild?.focus({preventScroll:true});
-    else {
+    if (teacherContentExpanded) {
+      $('teacher-expanded-content').firstElementChild?.focus({preventScroll:true});
+      studioLiveSync?.targetChanged?.();
+      studioLiveSync?.trigger?.('reexpand');
+    } else {
+      studioLiveSync?.targetChanged?.();
       const list = $(studioKind === 'lessons' ? 'lesson-list' : 'video-list');
       restoreListPosition(list,teacherListPositions.get(studioKind));
       list.querySelector('[data-entry-id="'+CSS.escape(teacherContentKey(item))+'"]')?.focus({preventScroll:true});
@@ -1143,6 +1150,7 @@ async function toggleTeacherContent(item) {
   if (moved && teacherActiveContent() && teacherContentKey(teacherActiveContent()) === teacherContentKey(item)) {
     teacherContentExpanded = true;
     syncTeacherContentPanel();
+    studioLiveSync?.targetChanged?.();
     $('teacher-expanded-content').firstElementChild?.focus({preventScroll:true});
   }
 }
@@ -2645,6 +2653,7 @@ function renderUnitDiscussion() {
     onItemUpdated:syncEditedStudioItem,onReviewCounts:teacherReviewCountsChanged,fromClasses,
     chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary,getFeedbackShortcuts:()=>state?.session?.shortcuts
   });
+  if(typeof studioLiveSync!=='undefined')studioLiveSync?.targetChanged?.();
 }
 function renderAssignmentDiscussion(context) {
   if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
@@ -2670,6 +2679,7 @@ function renderAssignmentDiscussion(context) {
     chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary,getFeedbackShortcuts:()=>state?.session?.shortcuts,
     fromClasses
   });
+  if(typeof studioLiveSync!=='undefined')studioLiveSync?.targetChanged?.();
 }
 async function saveLibraryEntryContent(patch) {
   if (!studioLibraryEntry?.id) throw new Error('Library entry is unavailable.');
@@ -4105,6 +4115,7 @@ function applyWorkspace(data) {
   }
   render();
   cacheCurrentTeacherAssignment();
+  if(typeof studioLiveSync!=='undefined')studioLiveSync?.targetChanged?.();
   if (restoredPendingLibrary) dirty();
 }
 function deletedClipUseCount(entry) {
@@ -5417,6 +5428,7 @@ async function boot() {
     scheduleEvaluatedRefresh(); scheduleSourceRefresh(); $('save-state').textContent = 'Saved locally';
     cacheCurrentTeacherAssignment();
     if(studentBackgroundStartupSync){studentBackgroundStartupSync=false;void refreshCloudWorkspace({reason:'startup'});}
+    initStudioLiveSync();
     // Optional standard controller support. Actual hardware is validated by the instructor.
     new GamepadInput({dispatch: padDispatch, bindings: () => state.session.gamepad, modal: () => !!currentDialog(), capture: fresh => {
       if (!bindCapture) return false; const index = fresh.findIndex(Boolean);
@@ -5450,6 +5462,11 @@ bindClick('studio-panel-refresh', async () => {
     await refreshWithReleaseCheck(async()=>{
       await refreshCloudWorkspace();
       if(!studioTransition && !$('unit-discussion').hidden)unitDiscussion?.refresh?.();
+      if(!studioTransition && isLmsStudent && storage?.studentResponseStore){
+        await storage.studentResponseStore.sync().catch(()=>{});
+        for(const pane of document.querySelectorAll('.written-response>section'))void pane.refreshWriting?.();
+      }
+      studioLiveSync?.noteManualRefresh?.();
     });
   } finally {button.disabled=false;}
 });
@@ -5966,13 +5983,96 @@ async function refreshResponsePermissions({reason='manual'}={}){
 window.addEventListener('focus',()=>void refreshResponsePermissions({reason:'focus'}));
 window.addEventListener('online',()=>void refreshResponsePermissions());
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshResponsePermissions({reason:'visibility'});});
+function applyCloudWorkspaceInPlace(fresh) {
+  if (!unitDiscussion || $('unit-discussion').hidden || studioEmptyContext || studioDraftTarget || studioLibraryEntry || teacherFeedbackOpen) {
+    return false;
+  }
+  const freshEntries = workspaceUnitEntries(fresh);
+  const unsaved = cloudStorage && state && editCount > savedCount;
+  const rebased = unsaved ? rebaseMediaWorkspace({base: lastServerWorkspace || fresh.state, local: state, remote: fresh.state}) : null;
+  const nextState = rebased?.state || fresh.state;
+  const nextAssets = new Map(fresh.assets.map(item => [item.id, item]));
+  const nextLessons = freshEntries.unitLessons;
+  const prevSession = state?.session ? {...state.session} : {};
+
+  let nextEntry = null;
+  let nextLesson = null;
+  let nextContext = unitDiscussionContext;
+  if (studioKind === 'lessons' || unitDiscussionContext) {
+    const activeLessonId = selectedUnitLesson?.id;
+    nextLesson = activeLessonId ? nextLessons.find(item => item.id === activeLessonId) || null : null;
+    if (!nextLesson) return false;
+    const course = (lmsClassTree?.classes || []).find(item => item.id === nextLesson.class_id);
+    const unit = course?.units.find(item => item.id === nextLesson.unit_id);
+    if (!course || !unit) return false;
+    nextContext = {course, unit};
+    nextEntry = nextLesson;
+  } else if (prevSession.assignment_id) {
+    const assignmentId = prevSession.assignment_id;
+    const ctx = lmsAssignmentContext(assignmentId);
+    const assignment = ctx?.assignment;
+    if (!assignment?.class_blobs) return false;
+    if (!isLmsTeacher && (assignment.extra_time_seconds != null || Number(assignment.quiz_question_count || 0) > 0)) {
+      return false;
+    }
+    if (!(nextState.assignments || []).some(item => item.id === assignmentId)) return false;
+    nextEntry = {
+      ...assignment,
+      asset_id: assignment.video_asset_id || assignment.asset_id || null,
+      description: assignment.description_rich || assignment.description || [],
+      is_assignment: true,
+      comments_private: true,
+      class_blobs: true
+    };
+  } else {
+    return false;
+  }
+  const activeTarget = unitDiscussion.getTarget?.();
+  if (!activeTarget || activeTarget.classId !== nextEntry.class_id || activeTarget.itemId !== nextEntry.id) {
+    return false;
+  }
+
+  state = nextState;
+  const restoredPendingLibrary = restorePendingLibrary();
+  lastServerWorkspace = cloudStorage ? clone(fresh.state) : null;
+  revision = fresh.revision;
+  unitLessons = nextLessons;
+  assets = nextAssets;
+  selectedUnitLesson = nextLesson;
+  unitDiscussionContext = nextContext;
+  if (state.session) {
+    state.session.assignment_id = prevSession.assignment_id ?? state.session.assignment_id ?? null;
+    state.session.submission_id = prevSession.submission_id ?? state.session.submission_id ?? null;
+    state.session.feedback_id = prevSession.feedback_id ?? state.session.feedback_id ?? null;
+  }
+  undoHistory = [];
+  savedCount = editCount;
+  clearTimeout(saveTimer);
+  updateFolderPaths(fresh);
+
+  const applied = unitDiscussion.updateEntry?.(nextEntry);
+  if (!applied) return false;
+
+  if (isLmsStudent) {
+    checkedStudentReview = null;
+    lastRequestedStudentReviewAssignment = null;
+  }
+  renderProgress();
+  renderTeacherClassPath();
+  renderVideoPath();
+  syncStudentEmptyStage();
+  cacheCurrentTeacherAssignment();
+  if (restoredPendingLibrary) dirty();
+  if (typeof studioLiveSync !== 'undefined') studioLiveSync?.targetChanged?.();
+  return true;
+}
 const FOCUS_SYNC_COOLDOWN_MS = 45_000;
 let lastCloudSyncAt = Date.now();
 let refreshingCloudWorkspace = false;
-async function refreshLmsNavigation({activeOnly = false, localOnly=false, maxAgeMs=0} = {}) {
+async function refreshLmsNavigation({activeOnly = false, localOnly=false, maxAgeMs=0, syncResponses=true} = {}) {
   if (!cloudStorage) return;
   if (storage.view === 'participating') {
-    const studentData = await storage.loadStudentClassBlobs({sync: !localOnly,maxAgeMs});
+    const studentData = await storage.loadStudentClassBlobs({sync: !localOnly,maxAgeMs,syncResponses});
     if (studioTransition) return;
     const selectedClassId = state && studioTabbed() ? studioContext().classId : null;
     lmsDashboard = {...(lmsDashboard || {}), class_blobs_student: true, classes_participating: studentData.classes_participating};
@@ -6007,30 +6107,37 @@ async function refreshLmsNavigation({activeOnly = false, localOnly=false, maxAge
 async function refreshCloudWorkspace({reason = 'manual',localOnly=false} = {}) {
   if (archiveViewing || !cloudStorage || (!localOnly&&studioConnectivity.isOffline()) || !state || studioTransition || studioDraftTarget || studioLibraryEntry || refreshingCloudWorkspace || document.hidden || busy || renderTask || publishingReviews.size ||
       feedbackDraft || teacherFeedbackOpen || teacherFeedbackTransition || savedCount < editCount || teacherRecorderActive) return false;
-  if(isLmsStudent&&(currentDialog()||unitDiscussion?.hasPendingWork?.()||
-    document.activeElement?.matches?.('textarea,input:not([type=range]),[contenteditable=true]')))return false;
+  const blockDestructiveRefresh = isLmsStudent && reason !== 'manual' && (currentDialog() || unitDiscussion?.hasPendingWork?.() ||
+    document.activeElement?.matches?.('textarea,input:not([type=range]),[contenteditable=true]'));
   const isPassive = reason === 'focus' || reason === 'visibility';
+  if (!localOnly && isPassive && typeof studioLiveSync !== 'undefined' && studioLiveSync?.handlesPassiveSync?.()) {
+    void studioLiveSync.trigger(reason);
+    return false;
+  }
   const latestSyncAt = Math.max(lastCloudSyncAt, Number((isLmsStudent?storage?.lastStudentSyncAt:storage?.lastTeacherSyncAt) || 0));
   if (!localOnly && isPassive && Date.now() - latestSyncAt < FOCUS_SYNC_COOLDOWN_MS) return false;
   refreshingCloudWorkspace = true;
   try {
     const treeBefore=JSON.stringify(lmsClassTree);
-    await refreshLmsNavigation({activeOnly: isPassive,localOnly,maxAgeMs:(isPassive||reason==='startup')?FOCUS_SYNC_COOLDOWN_MS:0});
+    await refreshLmsNavigation({activeOnly: isPassive,localOnly,maxAgeMs:(isPassive||reason==='startup')?FOCUS_SYNC_COOLDOWN_MS:0,syncResponses:reason!=='sync'});
     if(archiveViewing||studioTransition)return;
     const fresh = await storage.loadWorkspace();
     if(!localOnly)lastCloudSyncAt = Date.now();
     if (archiveViewing || studioTransition || savedCount < editCount || renderTask || publishingReviews.size || teacherFeedbackOpen || teacherFeedbackTransition || teacherRecorderActive) return;
     const shape = values => JSON.stringify(values.map(item => [item.id, item.asset_id, !!item.published, !!item.in_progress_locked, !!item.submission_locked, item.archive_expires_at,item.written_response_submission_revision]));
     const lessonShape=values=>JSON.stringify((values||[]).map(item=>[
-      item.id,item.unit_id,item.position,item.title,item.asset_id,item.pending_job_id,item.description]));
+      item.id,item.unit_id,item.position,item.title,item.asset_id,item.pending_job_id,item.description,item.comments,item.comments_private,item.allow_video_comments,item.allow_text_comments,item.closed]));
     const freshUnitEntries=workspaceUnitEntries(fresh);
     const assignmentShape=values=>JSON.stringify((values||[]).map(item=>[item.id,item.title,item.release_at,item.closes_at,item.scheduled,item.video_asset_id,item.instructions,item.description_rich,item.response_policy,item.historical_review,item.content_revision_id]));
     const studentAssetsChanged=isLmsStudent&&JSON.stringify(fresh.assets)!==JSON.stringify([...assets.values()]);
     if (studentAssetsChanged||treeBefore!==JSON.stringify(lmsClassTree)||assignmentShape(fresh.state.assignments)!==assignmentShape(state.assignments)||fresh.revision !== revision || JSON.stringify(fresh.state.library)!==JSON.stringify(state.library) || shape(fresh.state.submissions) !== shape(state.submissions) ||
         lessonShape(freshUnitEntries.unitLessons) !== lessonShape(unitLessons)) {
-      pausePreview();
-      applyWorkspace(fresh);
-      cacheCurrentTeacherAssignment();
+      if (!applyCloudWorkspaceInPlace(fresh)) {
+        if (blockDestructiveRefresh) return false;
+        pausePreview();
+        applyWorkspace(fresh);
+        cacheCurrentTeacherAssignment();
+      }
     } else if ($('teacher-empty-classes').hidden !== !emptyClassesMode()) {
       // Class membership can change even without a workspace revision change.
       render();
@@ -6041,6 +6148,106 @@ async function refreshCloudWorkspace({reason = 'manual',localOnly=false} = {}) {
     return true;
   } catch (error) {console.warn('Cloud workspace refresh:', error.message);return false;}
   finally {refreshingCloudWorkspace = false;}
+}
+function getStudioLiveSyncTarget() {
+  if (archiveViewing || !cloudStorage || !state || (!isLmsStudent && !isLmsTeacher) ||
+      studioTransition || studioDraftTarget || studioLibraryEntry || emptyClassesMode() ||
+      teacherFeedbackOpen || teacherFeedbackTransition || publishingReviews.size || busy || renderTask) {
+    return null;
+  }
+  const role = isLmsStudent ? 'student' : 'teacher';
+  const isRecording = Boolean(
+    teacherRecorderActive ||
+    unitDiscussion?.isRecording?.() ||
+    document.querySelector('dialog[open].unified-record-dialog') ||
+    $('record-dialog')?.open
+  );
+  const teacherCollapsed = Boolean(isLmsTeacher && teacherCompactNavigation() && !teacherContentExpanded);
+  const discussionTarget = !teacherCollapsed && unitDiscussion && !$('unit-discussion').hidden
+    ? (unitDiscussion.getTarget?.() || null)
+    : null;
+  const ctx = studioContext();
+  const activeCourse = (lmsClassTree?.classes || []).find(c => c.id === (discussionTarget?.classId || ctx?.classId || lmsClassId));
+  const now = Date.now();
+  const isClassInactive = Boolean(activeCourse && (
+    activeCourse.active === 0 || activeCourse.active === false ||
+    activeCourse.status === 'ended' ||
+    (activeCourse.ends_at != null && Number(activeCourse.ends_at) < now)
+  ));
+  const activeAssignment = studioKind === 'assignments' && !studioEmptyContext && state?.session?.assignment_id
+    ? (lmsAssignmentContext(state.session.assignment_id)?.assignment || null)
+    : null;
+  const isItemClosed = studioKind === 'lessons'
+    ? Boolean(selectedUnitLesson?.closed)
+    : Boolean(activeAssignment && (activeAssignment.closed || activeAssignment.historical_review));
+  const hasOpenBlobItem = Boolean(
+    !studioEmptyContext &&
+    !isClassInactive &&
+    !isItemClosed &&
+    (discussionTarget || activeAssignment?.class_blobs)
+  );
+  const mode = (teacherCollapsed || !hasOpenBlobItem) ? 'event_only' : 'active';
+  return {
+    role,
+    ...(role === 'teacher' ? {activeOnly: true} : {}),
+    ...(discussionTarget ? {classId: discussionTarget.classId, itemId: discussionTarget.itemId, isPrivate: discussionTarget.isPrivate} : {}),
+    mode,
+    isRecording
+  };
+}
+async function handleStudioLiveSync({data, target}) {
+  let anyChanged = false;
+  if (target.role === 'student') {
+    const classesMatch = await storage.studentClassStore?.matchesSyncRevisions?.(data.classes, data.own_assets_revision);
+    if (!classesMatch) {
+      await refreshCloudWorkspace({reason: 'sync'});
+      anyChanged = true;
+    } else {
+      lastCloudSyncAt = Date.now();
+    }
+    if (storage.studentResponseStore && Number.isSafeInteger(data.responses_sync_revision)) {
+      const knownRev = await storage.studentResponseStore.getKnownSyncRevision();
+      if (knownRev !== data.responses_sync_revision) {
+        const res = await storage.studentResponseStore.sync().catch(() => null);
+        if (res?.changed) anyChanged = true;
+      }
+    }
+  } else if (target.role === 'teacher') {
+    const classesMatch = await storage.teacherClassStore?.matchesSyncRevisions?.({
+      classes: data.classes,
+      assets_revision: data.assets_revision,
+      inactive_classes_revision: data.inactive_classes_revision,
+      activeOnly: Boolean(target.activeOnly)
+    });
+    if (!classesMatch) {
+      await refreshCloudWorkspace({reason: 'sync'});
+      anyChanged = true;
+    } else {
+      lastCloudSyncAt = Date.now();
+    }
+  }
+  if (data.comments && unitDiscussion && !$('unit-discussion').hidden) {
+    const currentTarget = unitDiscussion.getTarget?.();
+    if (currentTarget && currentTarget.classId === target.classId && currentTarget.itemId === target.itemId) {
+      if (data.comments.accessible === false) {
+        await refreshCloudWorkspace({reason: 'sync'});
+        anyChanged = true;
+      } else {
+        const res = await unitDiscussion.syncSilent?.(data.comments);
+        if (res?.changed) anyChanged = true;
+      }
+    }
+  }
+  return {changed: anyChanged};
+}
+function initStudioLiveSync() {
+  if (!cloudStorage || studioLiveSync || (!isLmsStudent && !isLmsTeacher)) return;
+  studioLiveSync = createStudioLiveSync({
+    getTarget: getStudioLiveSyncTarget,
+    onSync: handleStudioLiveSync
+  });
+  studioLiveSync.start();
+  window.addEventListener('pagehide', () => studioLiveSync?.stop(), {once: true});
 }
 // A peer has already performed the D1 revision check and updated IndexedDB.
 // Rehydrate only; never turn a broadcast into another network sync.

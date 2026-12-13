@@ -177,10 +177,14 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   const commentController=userId?(storage.getCommentController?.(isTeacher,accountRequest)||createCommentController({accountId:userId,isTeacher,request:accountRequest})):null;
   const request=commentController?.request||rawRequest;
   const readDiscussion=(item,options)=>commentController?commentController.load(blobCommentsPath(item),options):rawRequest(blobCommentsPath(item));
+  const syncDiscussion=async(item,options)=>{
+    if(commentController?.sync)return commentController.sync(blobCommentsPath(item),options);
+    return {state:await readDiscussion(item,options),changed:true};
+  };
   let selected = entry, comments = [], requestId = 0, posting = false, initialized = false, commentDrafts = drafts;
-  let blobState = null, replyTarget = null, focusedComment = null;
+  let blobState = null, replyTarget = null, focusedComment = null, activeReplyOverlay = null;
   const reviewsSaving=new Set();
-  let composerOpen = false;
+  let composerOpen = false, commentRecordingActive = false;
   let participationTimer = null;
   let activeCheckpoint = null, checkpointSubmitting = false;
   let videoWarningDismissed = false;
@@ -376,6 +380,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   }
 
   function closeReplyOverlay() {
+    activeReplyOverlay = null;
     if (!overlay) return;
     clearMediaPlayer(overlayVideo);
     overlayVideo.pause();
@@ -384,8 +389,9 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     overlay.hidden = true;
   }
 
-  function openReplyOverlay({assetId, title}) {
+  function openReplyOverlay({assetId, title, replyId = null, studentId = null}) {
     if (!overlay || !assetId) return;
+    activeReplyOverlay = {assetId, replyId, studentId};
     overlayTitle.textContent = title || 'Video reply';
     overlay.hidden = false;
     clearMediaPlayer(overlayVideo);
@@ -870,7 +876,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     if(item.replyStudentId){
       const parent=comments.find(c=>c.author_id===item.replyStudentId&&c.teacher_replies?.some(r=>r.id===item.id));
       const reply=parent?.teacher_replies.find(r=>r.id===item.id);
-      return reply?{...reply,is_teacher:true,replyStudentId:item.replyStudentId}:null;
+      return reply?{...reply,is_teacher:true,author_name:blobState?.teacher_name||'Teacher',replyStudentId:item.replyStudentId}:null;
     }
     return comments.find(c=>c.id===item.id)||null;
   }
@@ -1247,6 +1253,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     stageDownload.sync();
     syncStageAuthor();
     const list = $('[data-comments]');
+    const prevScrollTop = list.scrollTop;
     const quickBar = $('[data-quick-bar]');
     quickBar.remove();
     list.replaceChildren();
@@ -1540,6 +1547,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
                 event.stopPropagation();
                 openReplyOverlay({
                   assetId: reply.asset_id,
+                  replyId: reply.id,
+                  studentId: item.author_id,
                   title: `Video reply from ${blobState?.teacher_name || 'Teacher'}${reply.timestamp != null ? ` · ${time(reply.timestamp)}` : ''}`
                 });
               }
@@ -1622,45 +1631,146 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
     }
 
+    list.scrollTop = prevScrollTop;
     renderStageMarkers();
     updateTimeline();
   }
 
-  async function loadComments({local=false,force=false}={}) {
+  function resetStageToPrompt(notice = '') {
+    teacherEvaluation?.close?.(true);
+    focusedComment = null;
+    pendingStudentSeek = null;
+    editingKey = null;
+    syncStageAuthor();
+    clearMediaPlayer(player);
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+    const hasVideo = Boolean(selected?.asset_id);
+    for (const node of ['.unit-player', '.unit-timeline', '.unit-controls', '.unit-markers'].map($)) {
+      node.hidden = !hasVideo;
+    }
+    player.hidden = !hasVideo;
+    $('[data-composer-timestamp]').hidden = !hasVideo;
+    $('[data-capture]').hidden = !hasVideo;
+    $('[data-captured]').hidden = !hasVideo;
+    syncComposerLabels();
+    const hasText = renderStageText(buildPromptComment(selected, blobState));
+    $('.unit-empty').hidden = hasVideo || hasText;
+    if (hasVideo && selected?.asset_id) {
+      const requestedId = selected.id;
+      void storage.bindPlayer(player, selected.asset_id, {
+        automatic: true,
+        onError: error => say(error.message, true)
+      }).then(() => {
+        if (selected?.id === requestedId && !focusedComment) player.playbackRate = playbackSpeed;
+      });
+    }
+    syncAssignmentNotice();
+    updateReplyBanner();
+    if (notice) say(notice);
+  }
+
+  async function loadComments({local=false,force=false,silent=false,manifest=null}={}) {
     const id = commentVideoId(selected), selectedId = selected?.id, sequence = ++requestId;
-    if (!id) return;
-    say('Loading comments…');
+    if (!id) return {changed:false};
+    if (!silent) say('Loading comments…');
     try {
       if (isBlobLesson(selected)) {
-        const result = isLibraryEntry(selected)
-          ? {teacher_comments: selected.comments || [], teacher_revision: 0, student_threads: [], comments_private: Boolean(selected.is_assignment)}
-          : isDraftIsolated
-            ? {teacher_comments: [], teacher_revision: 0, student_threads: [], comments_private: Boolean(selected.is_assignment || selected.comments_private)}
-            : await readDiscussion(selected,{local,force});
-        if (destroyed || sequence !== requestId || selected?.id !== selectedId) return;
+        let result, changed = true;
+        if (isLibraryEntry(selected)) {
+          result = {teacher_comments: selected.comments || [], teacher_revision: 0, student_threads: [], comments_private: Boolean(selected.is_assignment)};
+        } else if (isDraftIsolated) {
+          result = {teacher_comments: [], teacher_revision: 0, student_threads: [], comments_private: Boolean(selected.is_assignment || selected.comments_private)};
+        } else {
+          ({state: result, changed} = await syncDiscussion(selected,{local,force,manifest}));
+        }
+        if (destroyed || sequence !== requestId || selected?.id !== selectedId) return {changed:false};
+        if (silent && !changed && blobState) return {changed:false};
+        const prevLocked = evaluationLocked();
         blobState = result;
         comments = mergeBlobComments(result);
+        let statusNotice = '';
         if (focusedComment) {
-          focusedComment = findCurrentComment(focusedComment);
-          if(focusedComment&&lockedInstruction(focusedComment)&&!$('[data-focused-text]').hidden)showFocusedCommentText($('[data-focused-text-body]'),focusedComment);
+          const prevFocused = focusedComment;
+          const nextFocused = findCurrentComment(prevFocused);
+          if (!nextFocused) {
+            statusNotice = 'The comment you were viewing is no longer available.';
+            resetStageToPrompt(statusNotice);
+          } else {
+            focusedComment = nextFocused;
+            syncStageAuthor();
+            const prevAssetId = prevFocused.asset_id || null;
+            const nextAssetId = nextFocused.asset_id || null;
+            const hasVideo = hasStageVideo();
+            if (prevAssetId !== nextAssetId) {
+              clearMediaPlayer(player);
+              player.pause();
+              player.removeAttribute('src');
+              player.load();
+              for (const node of ['.unit-player', '.unit-timeline', '.unit-controls', '.unit-markers'].map($)) {
+                node.hidden = !hasVideo;
+              }
+              player.hidden = !hasVideo;
+              $('[data-composer-timestamp]').hidden = !hasVideo;
+              $('[data-capture]').hidden = !hasVideo;
+              $('[data-captured]').hidden = !hasVideo;
+              syncComposerLabels();
+              if (nextAssetId) {
+                const targetCommentId = nextFocused.id;
+                void storage.bindPlayer(player, nextAssetId, {
+                  userInitiated: true,
+                  onError: error => say(error.message, true)
+                }).then(() => {
+                  if (focusedComment?.id === targetCommentId) player.playbackRate = playbackSpeed;
+                });
+              }
+            }
+            if (!editingKey) {
+              const hasText = renderStageText(nextFocused);
+              $('.unit-empty').hidden = Boolean(focusedComment) || hasVideo || hasText;
+            }
+          }
+        } else if (!editingKey) {
+          const hasText = renderStageText(buildPromptComment(selected, blobState));
+          $('.unit-empty').hidden = hasStageVideo() || hasText;
+        }
+        if (activeReplyOverlay?.replyId && overlay && !overlay.hidden) {
+          const stillExists = comments.some(c =>
+            (!activeReplyOverlay.studentId || c.author_id === activeReplyOverlay.studentId) &&
+            Array.isArray(c.teacher_replies) &&
+            c.teacher_replies.some(r => r.id === activeReplyOverlay.replyId && (r.asset_id || null) === (activeReplyOverlay.assetId || null))
+          );
+          if (!stillExists) {
+            closeReplyOverlay();
+            statusNotice ||= 'This video reply is no longer available.';
+          }
+        }
+        if (!prevLocked && evaluationLocked()) {
+          if (composerOpen && !hasUnsavedComposerDraft(draft())) closeComposer();
+          statusNotice ||= evaluationLockMessage;
         }
         renderComments();
         updateTimeline();
-        say('');
+        syncParticipationControls();
+        if (statusNotice) say(statusNotice);
+        else if (!silent) say('');
         if(!posting&&!evaluationLocked())void retryQueuedEdits();
-        return;
+        return {changed:true};
       }
       const result = await request(commentPath(selected));
-      if (destroyed || sequence !== requestId || selected?.id !== selectedId) return;
+      if (destroyed || sequence !== requestId || selected?.id !== selectedId) return {changed:false};
       const promptComment = buildPromptComment(selected, null);
       comments = promptComment ? [promptComment, ...result.comments] : result.comments;
       renderComments();
-      say('');
+      if (!silent) say('');
+      return {changed:true};
     } catch (error) {
       if (sequence === requestId) {
-        if(error.cacheInvalidated||[401,403,404].includes(error.status)){blobState=null;comments=[];focusedComment=null;closeReplyOverlay();clearMediaPlayer(player);player.pause();player.removeAttribute('src');player.load();renderComments();}
-        say(error.message, true);
+        if(error.cacheInvalidated||[401,403,404].includes(error.status)){blobState=null;comments=[];focusedComment=null;closeReplyOverlay();clearMediaPlayer(player);player.pause();player.removeAttribute('src');player.load();renderComments();say(error.message, true);}
+        else if (!silent) say(error.message, true);
       }
+      return {changed:false,error};
     }
   }
 
@@ -1950,8 +2060,10 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     captureForVideo();
     const id = draftKey(selected);
     const labels = composerModeLabels({isStudyMaterial: isInstructionAuthoringMode(), hasVideo: composerHasVideo()});
+    commentRecordingActive = true;
     void recordStudentSubmission({title: labels.recordTitle, onSubmit: file => saveCommentFile(file, id, {autoPublish: true})})
-      .catch(error => say(error.message, true));
+      .catch(error => say(error.message, true))
+      .finally(() => { commentRecordingActive = false; });
   };
   $('[data-record-feedback]').onclick = startCommentRecording;
   $('[data-upload-feedback]').onclick = () => { if (selected && !posting && composerOptions().video && !participationBlocked()) { captureForVideo(); $('[data-comment-file]').click(); } };
@@ -2158,8 +2270,11 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
           persistComposerDraft(target, entryDraft);
         }
         if (!destroyed) say('Video upload failed: ' + error.message, true);
-      } else if (!destroyed) {
-        say('Comment saved locally. Refresh to retry: ' + error.message, true);
+      } else {
+        if (error?.status === 409 && !destroyed && selected?.id === target.id) {
+          void loadComments({force: true});
+        }
+        if (!destroyed) say('Comment saved locally. Refresh to retry: ' + error.message, true);
       }
     } finally {
       posting = false;
@@ -2322,17 +2437,106 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     refresh:refreshDiscussion,
     refreshShortcutLabels(){syncFeedbackButton();syncParticipationControls();},
     hasPendingWork(){return posting||Boolean(teacherEvaluation?.hasPendingWork())||Boolean(editingKey)||Boolean(composerOpen&&hasUnsavedComposerDraft(draft()));},
-    updateEntryComments(next){
-      if(destroyed||next?.id!==selected?.id||next?.class_id!==selected?.class_id)return false;
-      // Preserve the editor only for comment-only changes. Other class
-      // changes must retain the existing full-refresh behavior.
-      const shape=item=>JSON.stringify([item.title,item.publication_state,item.asset_id||item.video_asset_id||null,
-        item.description_rich||item.description||[],item.starts_at,item.ends_at,item.closes_at,item.locked,item.student_started,
-        item.comments_private,item.allow_video_comments,item.allow_text_comments,item.response_policy,item.quiz_question_count,item.effective_starts_at,item.release_at,item.schedule_timezone]);
-      if(shape(next)!==shape(selected))return false;
-      selected={...selected,comments:next.comments||[]};
-      if(blobState){comments=mergeBlobComments(blobState);if(focusedComment)focusedComment=findCurrentComment(focusedComment);renderComments();}
+    updateEntry(next) {
+      if (destroyed || !next || next.id !== selected?.id || next.class_id !== selected?.class_id) return false;
+      if (Boolean(next.is_assignment) !== Boolean(selected.is_assignment)) return false;
+      if (Boolean(isBlobLesson(next)) !== Boolean(isBlobLesson(selected))) return false;
+      const prevAssetId = selected.asset_id || null;
+      const nextAssetId = next.asset_id || next.video_asset_id || null;
+      const nextDescription = next.description !== undefined ? next.description : (next.description_rich ?? selected.description ?? []);
+      const privacyChanged = Boolean(next.comments_private) !== Boolean(selected.comments_private);
+      const scheduleKey = item => JSON.stringify([item.starts_at,item.ends_at,item.closes_at,item.effective_starts_at,item.release_at,item.schedule_timezone]);
+      const scheduleChanged = scheduleKey(next) !== scheduleKey(selected);
+      selected = {...selected, ...next, asset_id: nextAssetId, description: nextDescription};
+      updateHeaderMeta(selected);
+      const displayTitle = selected?.title || (selected?.is_assignment ? 'Choose an assignment' : 'Choose a lesson');
+      $('[data-title]').textContent = displayTitle;
+      $('[data-title]').title = displayTitle;
+      if (!focusedComment) {
+        $('[data-composer-heading]').textContent = nextAssetId ? 'Add a timestamped comment' : 'Add a comment';
+      }
+      if (scheduleChanged) {
+        scheduleParticipationRefresh();
+        syncAssignmentNotice();
+      }
+      syncStageAuthor();
+      syncParticipationControls();
+      if (blobState) {
+        if (isLibraryEntry(selected)) {
+          blobState = {...blobState, teacher_comments: selected.comments || []};
+        }
+        comments = mergeBlobComments(blobState);
+      } else if (!isBlobLesson(selected)) {
+        const promptComment = buildPromptComment(selected, null);
+        const nonPrompt = comments.filter(c => !c.is_prompt);
+        comments = promptComment ? [promptComment, ...nonPrompt] : nonPrompt;
+      }
+      if (focusedComment) {
+        const nextFocused = findCurrentComment(focusedComment);
+        if (!nextFocused) {
+          resetStageToPrompt('The comment you were viewing is no longer available.');
+        } else {
+          focusedComment = nextFocused;
+          syncStageAuthor();
+          if (!editingKey) {
+            const hasText = renderStageText(nextFocused);
+            $('.unit-empty').hidden = Boolean(focusedComment) || hasStageVideo() || hasText;
+          }
+        }
+      } else {
+        const hasVideo = hasStageVideo();
+        for (const node of ['.unit-player', '.unit-timeline', '.unit-controls', '.unit-markers'].map($)) {
+          node.hidden = !hasVideo;
+        }
+        player.hidden = !hasVideo;
+        $('[data-composer-timestamp]').hidden = !hasVideo;
+        $('[data-capture]').hidden = !hasVideo;
+        $('[data-captured]').hidden = !hasVideo;
+        syncComposerLabels();
+        const hasText = editingKey ? !$('[data-focused-text]').hidden : renderStageText(buildPromptComment(selected, blobState));
+        $('.unit-empty').hidden = hasVideo || hasText;
+        if (prevAssetId !== nextAssetId) {
+          clearMediaPlayer(player);
+          player.pause();
+          player.removeAttribute('src');
+          player.load();
+          if (nextAssetId) {
+            const requestedId = selected.id;
+            void storage.bindPlayer(player, nextAssetId, {
+              automatic: true,
+              onError: error => say(error.message, true)
+            }).then(() => {
+              if (selected?.id === requestedId && !focusedComment) player.playbackRate = playbackSpeed;
+            });
+          }
+        }
+      }
+      renderComments();
+      updateTimeline();
+      if (privacyChanged && isBlobLesson(selected) && !isLibraryEntry(selected) && !isDraftIsolated) {
+        void loadComments({silent: true});
+      }
       return true;
+    },
+    updateEntryComments(next) {
+      return this.updateEntry(next);
+    },
+    syncSilent(manifest = null) {
+      if (destroyed || !selected || !commentVideoId(selected) || !isBlobLesson(selected) || isLibraryEntry(selected) || isDraftIsolated) {
+        return Promise.resolve({changed: false});
+      }
+      return loadComments({silent: true, manifest});
+    },
+    isRecording() {
+      return Boolean(commentRecordingActive || teacherEvaluation?.isRecording?.());
+    },
+    getTarget() {
+      if (destroyed || !selected || !isBlobLesson(selected) || isLibraryEntry(selected) || isDraftIsolated) return null;
+      return {
+        classId: selected.class_id,
+        itemId: selected.id,
+        isPrivate: Boolean(selected.is_assignment || selected.comments_private)
+      };
     },
     player,
     destroy() {

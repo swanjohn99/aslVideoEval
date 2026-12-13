@@ -511,6 +511,45 @@ export function createTeacherStudioStore({
       };
     },
 
+    async matchesSyncRevisions({classes:remoteClasses,assets_revision:remoteAssetsRev,inactive_classes_revision:remoteInactiveRev,activeOnly=false}={}){
+      if(!Array.isArray(remoteClasses))return false;
+      const local=await classStore.hydrate();
+      const localClasses=local.classes||{};
+      if(Object.values(localClasses).some(rec=>rec?.outbox?.status==='pending'))return false;
+      const cachedAssetsRev=validRevision(local.meta?.assets_revision)?local.meta.assets_revision:null;
+      const hasCachedAssets=Array.isArray(local.meta?.assets)&&(cachedAssetsRev!==null||typeof local.meta?.assets_revision_key==='string');
+      if(!hasCachedAssets)return false;
+      if(validRevision(remoteAssetsRev)&&cachedAssetsRev!==remoteAssetsRev)return false;
+      const cachedInactiveRev=validRevision(local.meta?.inactive_classes_revision)?local.meta.inactive_classes_revision:null;
+      const preservedInactiveOnly=Boolean(activeOnly&&cachedInactiveRev!==null&&validRevision(remoteInactiveRev)&&cachedInactiveRev===remoteInactiveRev);
+      if(activeOnly&&!preservedInactiveOnly)return false;
+
+      const remoteById=new Map(remoteClasses.map(item=>[item.class_id,item]));
+      for(const [localId,existing] of Object.entries(localClasses)){
+        if(preservedInactiveOnly&&existing?.active===0)continue;
+        if(existing?.marked_for_deletion)continue;
+        if(!remoteById.has(localId)&&!existing?.dirty&&!existing?.outbox)return false;
+      }
+
+      const localActivity=local.meta?.activity_by_class||{};
+      for(const remote of remoteClasses){
+        if(typeof remote?.class_id!=='string'||!validRevision(remote.revision))return false;
+        const existing=localClasses[remote.class_id];
+        if(existing&&(existing.dirty||existing.outbox)){
+          if((existing.member_count??0)!==(remote.member_count??0)||(existing.updated_at??null)!==(remote.updated_at??null))return false;
+        }else{
+          const existingCourse=recordCourse(existing);
+          const active=remote.active===0?0:1;
+          if(!existing||existing.revision!==remote.revision||existing.active!==active||!existingCourse)return false;
+          if((existing.member_count??0)!==(remote.member_count??0)||(existing.updated_at??null)!==(remote.updated_at??null))return false;
+        }
+        const remoteAct=remote.activity&&Object.keys(remote.activity).length?remote.activity:null;
+        const cachedAct=localActivity[remote.class_id]&&Object.keys(localActivity[remote.class_id]).length?localActivity[remote.class_id]:null;
+        if(JSON.stringify(remoteAct)!==JSON.stringify(cachedAct))return false;
+      }
+      return true;
+    },
+
     close(){
       controller.close();
       classStore.close?.();

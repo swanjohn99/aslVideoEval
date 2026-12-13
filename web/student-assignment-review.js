@@ -83,14 +83,48 @@ export async function mountStudentAssignmentReview(root,assignment,storage,paylo
     // Saved navigation is re-authorized on foreground/reconnect and Play.
     // A denial clears already-mounted online review, including corrections.
     if(!current())return;
-    const verify=async()=>{
+    const renderedSnapshot=JSON.stringify(review);
+    let lastVerifiedAt=Date.now(),pendingFreshReview=null,pauseHooked=false;
+    const applyFreshReview=fresh=>{
       if(!current())return;
-      try{await storage.request('/api/student/assignments/'+encodeURIComponent(assignment.id)+'/review');}
+      if(players.some(p=>!p.paused)){
+        pendingFreshReview=fresh;
+        if(!pauseHooked){
+          pauseHooked=true;
+          const onStop=()=>{
+            if(pendingFreshReview&&players.every(p=>p.paused)){
+              const next=pendingFreshReview;pendingFreshReview=null;
+              void mountStudentAssignmentReview(root,assignment,storage,next);
+            }
+          };
+          for(const p of players){
+            p.addEventListener('pause',onStop);
+            p.addEventListener('ended',onStop);
+          }
+          cleanups.push(()=>{for(const p of players){p.removeEventListener('pause',onStop);p.removeEventListener('ended',onStop);}});
+        }
+        return;
+      }
+      void mountStudentAssignmentReview(root,assignment,storage,fresh);
+    };
+    const verify=async({force=false}={})=>{
+      if(!current())return;
+      const now=Date.now();
+      if(!force&&now-lastVerifiedAt<5000)return;
+      lastVerifiedAt=now;
+      try{
+        const fresh=await storage.request('/api/student/assignments/'+encodeURIComponent(assignment.id)+'/review');
+        if(!current())return;
+        if(fresh&&JSON.stringify(fresh)!==renderedSnapshot){
+          applyFreshReview(fresh);
+        }
+      }
       catch(error){if(current()&&[401,403,404].includes(error.status)){clearStudentAssignmentReview(root);root.textContent=error.message;}}
     };
     const foreground=()=>{if(!document.hidden)void verify();};
-    window.addEventListener('focus',foreground);window.addEventListener('online',foreground);document.addEventListener('visibilitychange',foreground);
-    cleanups.push(()=>{window.removeEventListener('focus',foreground);window.removeEventListener('online',foreground);document.removeEventListener('visibilitychange',foreground);});
+    const reconnect=()=>{if(!document.hidden)void verify({force:true});};
+    window.addEventListener('focus',foreground);window.addEventListener('online',reconnect);document.addEventListener('visibilitychange',foreground);
+    cleanups.push(()=>{window.removeEventListener('focus',foreground);window.removeEventListener('online',reconnect);document.removeEventListener('visibilitychange',foreground);});
   }catch(error){if(current())root.textContent=error.message;}
 }
 function seekButton(player,seconds){

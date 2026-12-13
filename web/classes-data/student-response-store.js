@@ -1,7 +1,7 @@
 // Local-first IndexedDB store and revision-based sync client for student
 // assignment_response_blobs (written responses, video submissions, quiz checkpoints,
 // and published teacher feedback).
-import {createIndexedClassStorage} from './workspace-store.js';
+import {createIndexedClassStorage,classSyncChannelName} from './workspace-store.js';
 
 const API_PREFIX='/api/classes-data/student/responses';
 const stableId=()=>globalThis.crypto?.randomUUID?.()||Math.random().toString(36).slice(2);
@@ -62,13 +62,33 @@ export function createStudentResponseStore({
   accountId,
   origin=globalThis.location?.origin||'http://localhost',
   storage,
-  transport=createStudentResponseTransport()
+  transport=createStudentResponseTransport(),
+  channelFactory=typeof globalThis.BroadcastChannel==='function'?name=>new globalThis.BroadcastChannel(name):null
 }){
-  const db=storage||createIndexedClassStorage(
-    {environment:'student-responses',origin,accountId:String(accountId),fixture:'response-blobs',schema:1}
-  );
+  const namespace={environment:'student-responses',origin,accountId:String(accountId),fixture:'response-blobs',schema:1};
+  const db=storage||createIndexedClassStorage(namespace);
   const startedInSession=new Set();
-  let syncTail=Promise.resolve();
+  const listeners=new Set();
+  let syncTail=Promise.resolve(),closed=false,channel=null;
+  const emitLocal=detail=>{
+    for(const listener of [...listeners]){
+      try{listener(detail);}catch(error){console.warn('Student response sync listener:',error?.message||error);}
+    }
+  };
+  const emitChange=detail=>{
+    if(closed)return;
+    const payload={type:'student-responses-changed',...detail};
+    emitLocal({...payload,source:'local'});
+    try{channel?.postMessage?.(payload);}catch{}
+  };
+  try{
+    channel=channelFactory?.(classSyncChannelName(namespace))||null;
+    channel?.unref?.();
+    if(channel)channel.onmessage=event=>{
+      if(closed||event?.data?.type!=='student-responses-changed')return;
+      emitLocal({...event.data,source:'broadcast'});
+    };
+  }catch{channel=null;}
 
   async function readRecord(assignmentId){
     const all=await db.readAll();
@@ -141,6 +161,17 @@ export function createStudentResponseStore({
   }
 
   return {
+    subscribe(listener){
+      listeners.add(listener);
+      return ()=>listeners.delete(listener);
+    },
+
+    async getKnownSyncRevision(){
+      const local=await db.readAll();
+      const rev=local.meta?.response_sync_revision;
+      return Number.isSafeInteger(rev)&&rev>=0?rev:null;
+    },
+
     async hydrate(){
       const raw=await db.readAll();
       return raw.classes||{};
@@ -149,9 +180,13 @@ export function createStudentResponseStore({
     async getResponse(assignmentId,{refresh=false}={}){
       if(refresh){
         try{
+          const previous=await readRecord(assignmentId);
           const remote=await transport.readResponse(assignmentId);
           if(remote){
             await writeRecord(assignmentId,prev=>({...(prev||{}),server:remote,pending_start:remote.started_at?null:(prev?.pending_start??null)}));
+            if(JSON.stringify(previous?.server||null)!==JSON.stringify(remote)){
+              emitChange({assignmentIds:[assignmentId],reason:'refresh'});
+            }
           }
         }catch(error){
           if(error?.status&&error.status<500)throw error;
@@ -170,6 +205,7 @@ export function createStudentResponseStore({
       const remoteList=await transport.readRevisions(classId,{knownRevision});
       if(!Array.isArray(remoteList))throw Error('Invalid student response revision list');
       let changed=false,complete=true;
+      const changedIds=new Set();
 
       for(const meta of remoteList){
         const existing=localMap[meta.assignment_id]?.server;
@@ -194,6 +230,7 @@ export function createStudentResponseStore({
         if(full){
           await writeRecord(meta.assignment_id,prev=>({...(prev||{}),server:full,pending_start:full.started_at?null:(prev?.pending_start??null)}));
           changed=true;
+          changedIds.add(meta.assignment_id);
         }else{
           // The list changed concurrently, or the blob could not be retrieved.
           // Do not acknowledge the revision; retry next sync.
@@ -211,15 +248,19 @@ export function createStudentResponseStore({
         if(record?.pending_start&&(!classId||record.pending_start.class_id===classId)){
           try{
             const res=await flushPendingStart(assignmentId);
-            if(res.flushed)changed=true;
+            if(res.flushed){changed=true;changedIds.add(assignmentId);}
           }catch{}
         }
         if(record?.pending_quiz?.answers?.length&&(!classId||record.pending_quiz.class_id===classId)){
-          try{await flushPendingQuiz(assignmentId);changed=true;}catch{}
+          try{await flushPendingQuiz(assignmentId);changed=true;changedIds.add(assignmentId);}catch{}
         }
       }
 
-      return {responses:(await db.readAll()).classes||{},changed};
+      const resultMap=(await db.readAll()).classes||{};
+      if(changed&&changedIds.size){
+        emitChange({assignmentIds:[...changedIds],reason:'sync'});
+      }
+      return {responses:resultMap,changed};
       });
       syncTail=task.catch(()=>{});
       return task;
@@ -240,6 +281,7 @@ export function createStudentResponseStore({
             server:{...(prev?.server||{}),...row},
             pending_start:null
           }));
+          emitChange({assignmentIds:[assignment_id],reason:'mutation'});
         }
         return row;
       }catch(error){
@@ -289,6 +331,7 @@ export function createStudentResponseStore({
         },
         pending_start:null
       }));
+      emitChange({assignmentIds:[assignment_id],reason:'mutation'});
       return receipt;
     },
 
@@ -317,6 +360,7 @@ export function createStudentResponseStore({
         },
         pending_start:null
       }));
+      emitChange({assignmentIds:[assignment_id],reason:'mutation'});
       return receipt;
     },
 
@@ -340,15 +384,21 @@ export function createStudentResponseStore({
       });
       try{
         await flushPendingQuiz(assignment_id);
+        emitChange({assignmentIds:[assignment_id],reason:'mutation'});
         return {synced:true,record:await readRecord(assignment_id)};
       }catch(error){
         // Keep local locked answer if offline or transient 5xx; surface 4xx conflicts.
         if(error?.status&&error.status<500)throw error;
+        emitChange({assignmentIds:[assignment_id],reason:'mutation'});
         return {synced:false,offline:true,record:await readRecord(assignment_id)};
       }
     },
 
     close(){
+      if(closed)return;
+      closed=true;
+      listeners.clear();
+      channel?.close?.();
       db.close?.();
     }
   };

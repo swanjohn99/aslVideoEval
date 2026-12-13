@@ -30,6 +30,7 @@ export async function mountStudentQuiz(root, assignment, storage) {
   const answered=new Set();
   let videoAssetId=null;
   let quizLocked=false;
+  let initialServer=null;
 
   if(blobMode){
     questions=(Array.isArray(assignment.assessment.questions)?assignment.assessment.questions:[])
@@ -47,9 +48,10 @@ export async function mountStudentQuiz(root, assignment, storage) {
     try{record=await storage.studentResponseStore.getResponse(assignment.id,{refresh:true});}
     catch{record=await storage.studentResponseStore.getResponse(assignment.id,{refresh:false}).catch(()=>null);}
     if(!root.isConnected||storage.user?.id!==accountId)return;
-    for(const item of record?.server?.submitted_data?.quiz?.answers||[])answered.add(item.question_id);
+    initialServer=record?.server||null;
+    for(const item of initialServer?.submitted_data?.quiz?.answers||[])answered.add(item.question_id);
     for(const item of record?.pending_quiz?.answers||[])answered.add(item.question_id);
-    quizLocked=Boolean(record?.server?.locked)||assignment.can_submit===false||Boolean(assignment.scheduled)||Boolean(assignment.closed);
+    quizLocked=Boolean(initialServer?.locked)||assignment.can_submit===false||Boolean(assignment.scheduled)||Boolean(assignment.closed);
     payload={video_asset_id:videoAssetId,content_revision_id:assignmentVersion,questions,answered_question_ids:[...answered]};
   }else{
     try {payload = await quizRequest(endpoint);}
@@ -76,7 +78,7 @@ export async function mountStudentQuiz(root, assignment, storage) {
         </div>
       </section>
       <aside class="student-quiz-panel" aria-label="Video quiz questions">
-        <div class="question-heading">VIDEO QUIZ</div><h2>Questions</h2><div data-question></div><div class="student-quiz-list" data-list></div>
+        <div class="question-heading">VIDEO QUIZ</div><h2>Questions</h2><div data-question></div><div class="student-quiz-list" data-list></div><div data-quiz-feedback hidden></div>
       </aside>
     </div>`;
   const player = root.querySelector('video');
@@ -88,8 +90,28 @@ export async function mountStudentQuiz(root, assignment, storage) {
   const note = root.querySelector('[data-status]');
   const questionRoot = root.querySelector('[data-question]');
   const listRoot = root.querySelector('[data-list]');
+  const feedbackRoot = root.querySelector('[data-quiz-feedback]');
   const markers = root.querySelector('.student-quiz-markers');
-  let duration = 0, showing = '', answering = false, editing = null;
+  let duration = 0, showing = '', answering = false, editing = null, lastFeedbackText = '';
+  function renderBlobFeedback(server) {
+    if (!feedbackRoot) return;
+    const pub = server?.published_feedback_data;
+    const text = typeof pub === 'string' ? pub : (pub?.written || pub?.text || pub?.feedback || '');
+    if (text === lastFeedbackText && feedbackRoot.hidden === !text) return;
+    lastFeedbackText = text;
+    feedbackRoot.hidden = !text;
+    if (text) {
+      feedbackRoot.replaceChildren();
+      const heading = document.createElement('h3');
+      heading.textContent = 'Teacher feedback';
+      const body = document.createElement('p');
+      body.textContent = text;
+      feedbackRoot.append(heading, body);
+    } else {
+      feedbackRoot.replaceChildren();
+    }
+  }
+  if (blobMode) renderBlobFeedback(initialServer);
 
   function next() {return editing||nextUnansweredQuestion(questions, answered);}
   function displayList() {
@@ -246,6 +268,41 @@ export async function mountStudentQuiz(root, assignment, storage) {
     if(target<requested) message('Answer the next question before skipping ahead.');
     enforceCheckpoint();
   };
+  if (blobMode && typeof storage.studentResponseStore?.subscribe === 'function') {
+    let unsubscribeQuiz = null;
+    unsubscribeQuiz = storage.studentResponseStore.subscribe(event => {
+      if (!root.isConnected || storage.user?.id !== accountId) {
+        unsubscribeQuiz?.();
+        unsubscribeQuiz = null;
+        return;
+      }
+      if (event?.assignmentIds && !event.assignmentIds.includes(assignment.id)) return;
+      if (answering && event?.reason === 'mutation') return;
+      void (async () => {
+        const latest = await storage.studentResponseStore.getResponse(assignment.id, {refresh: false}).catch(() => null);
+        if (!root.isConnected || storage.user?.id !== accountId || !latest) return;
+        const beforeCount = answered.size;
+        for (const item of latest.server?.submitted_data?.quiz?.answers || []) answered.add(item.question_id);
+        for (const item of latest.pending_quiz?.answers || []) answered.add(item.question_id);
+        const prevLocked = quizLocked;
+        quizLocked = Boolean(latest.server?.locked) || assignment.can_submit === false || Boolean(assignment.scheduled) || Boolean(assignment.closed);
+        renderBlobFeedback(latest.server);
+        const countChanged = answered.size !== beforeCount;
+        const lockChanged = quizLocked !== prevLocked;
+        if (!countChanged && !lockChanged) return;
+        displayList();
+        if (lockChanged) {
+          for (const control of questionRoot.querySelectorAll('input,textarea,button')) control.disabled = quizLocked;
+          if (quizLocked) message('Your teacher has locked this assignment for evaluation.', true);
+        }
+        if (countChanged && answered.has(showing)) {
+          showing = '';
+          renderPanel(true);
+          message('Quiz progress synchronized.');
+        }
+      })();
+    });
+  }
   try {
     if (storage.bindPlayer) {
       await storage.bindPlayer(player, payload.video_asset_id, {onError:error => message(error.message,true)});

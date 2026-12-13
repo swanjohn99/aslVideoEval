@@ -529,17 +529,18 @@ export async function startStudentClasses({
     refreshOrganizer();
   }
 
-  async function refreshAll({maxAgeMs=0}={}){
+  const SYNC_FOREGROUND_MAX_AGE_MS=15_000;
+  async function refreshAll({maxAgeMs=0,silent=false}={}){
     if(busy)return;
     busy=true;
-    onError('');
+    if(!silent)onError('');
     renderPreferenceStatus();
     try{
       if(navigator.onLine===false){
         setNotice('Offline · Showing cached classes and local tags.');
         return;
       }
-      setNotice('Syncing your classes and personal tags…');
+      if(!silent)setNotice('Syncing your classes and personal tags…');
       const [syncedClasses]=await Promise.all([
         classStore.sync({maxAgeMs}),
         prefsStore.sync()
@@ -547,8 +548,10 @@ export async function startStudentClasses({
       applyClasses(syncedClasses);
       setNotice(`Showing ${projectedCourses.length} enrolled class${projectedCourses.length===1?'':'es'}.`);
     }catch(e){
-      onError(e?.message||'Could not sync classes.');
-      setNotice('Showing locally cached classes.');
+      if(!silent){
+        onError(e?.message||'Could not sync classes.');
+        setNotice('Showing locally cached classes.');
+      }
     }finally{
       busy=false;
       renderPreferenceStatus();
@@ -574,13 +577,28 @@ export async function startStudentClasses({
     if(!event.changed)return;
     void classStore.hydrate().then(applyClasses).catch(error=>onError(error.message));
   });
+  const onFocus=()=>{
+    if(document.hidden||navigator.onLine===false)return;
+    void refreshAll({maxAgeMs:SYNC_FOREGROUND_MAX_AGE_MS,silent:true});
+  };
   const onVisibility=()=>{
     if(document.visibilityState==='hidden')void prefsStore.flush();
-    else void classStore.hydrate().then(applyClasses).catch(error=>onError(error.message));
+    else{
+      void classStore.hydrate().then(applyClasses).catch(error=>onError(error.message));
+      if(navigator.onLine!==false)void refreshAll({maxAgeMs:SYNC_FOREGROUND_MAX_AGE_MS,silent:true});
+    }
+  };
+  const detachListeners=()=>{
+    window.removeEventListener('offline',onOffline);
+    window.removeEventListener('online',onOnline);
+    window.removeEventListener('focus',onFocus);
+    document.removeEventListener('visibilitychange',onVisibility);
+    window.removeEventListener('pagehide',onPageHide);
   };
   const onPageHide=()=>{
     if(disposed)return;
     disposed=true;clearTimeout(boundaryTimer);
+    detachListeners();
     void prefsStore.flush();
     organizer.dispose();
     unsubscribeClasses?.();
@@ -589,6 +607,7 @@ export async function startStudentClasses({
   };
   window.addEventListener('offline',onOffline);
   window.addEventListener('online',onOnline);
+  window.addEventListener('focus',onFocus);
   document.addEventListener('visibilitychange',onVisibility);
   window.addEventListener('pagehide',onPageHide);
 
@@ -614,10 +633,6 @@ export async function startStudentClasses({
   return {
     refresh:refreshAll,
     close(){
-      window.removeEventListener('offline',onOffline);
-      window.removeEventListener('online',onOnline);
-      document.removeEventListener('visibilitychange',onVisibility);
-      window.removeEventListener('pagehide',onPageHide);
       onPageHide();
     }
   };

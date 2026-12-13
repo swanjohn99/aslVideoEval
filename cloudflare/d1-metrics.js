@@ -139,9 +139,12 @@ function wrapStatement(rawStmt, sql, collector, prepare, bindings=[]) {
   return wrapper;
 }
 
-export function instrumentD1(db, collector) {
+export const RAW_DB = Symbol('d1-raw-db');
+
+export function instrumentD1(db, collector, rootDb = db?.[RAW_DB] || db) {
   if (!db || !collector) return db;
   return {
+    [RAW_DB]: rootDb,
     prepare(sql) {
       return wrapStatement(db.prepare(sql), sql, collector, query=>db.prepare(query));
     },
@@ -161,7 +164,7 @@ export function instrumentD1(db, collector) {
       return result;
     },
     ...(typeof db.withSession === 'function'
-      ? {withSession(constraint) { return instrumentD1(db.withSession(constraint), collector); }}
+      ? {withSession(constraint) { return instrumentD1(db.withSession(constraint), collector, rootDb); }}
       : {})
   };
 }

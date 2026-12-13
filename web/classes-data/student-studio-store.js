@@ -236,6 +236,25 @@ export function createStudentStudioStore({
       void run.then(()=>{if(flight===run)flight=null;},()=>{if(flight===run)flight=null;});
       return run;
     },
+    async matchesSyncRevisions(remoteClasses,ownAssetsRevision){
+      if(!Array.isArray(remoteClasses)||!validRevision(ownAssetsRevision))return false;
+      const local=await db.readAll();
+      const localClasses=local.classes||{};
+      if(Object.keys(localClasses).length!==remoteClasses.length)return false;
+      for(const remote of remoteClasses){
+        if(typeof remote?.class_id!=='string'||!validRevision(remote.revision))return false;
+        const existing=localClasses[remote.class_id];
+        const active=remote.active===0?0:1;
+        if(!existing||existing.revision!==remote.revision||existing.active!==active||!existing.course)return false;
+      }
+      const normalized=remoteClasses.map(item=>({class_id:item.class_id,assets_revision:item.assets_revision}));
+      normalized.own_assets_revision=ownAssetsRevision;
+      try{
+        return Array.isArray(local.meta?.assets)&&local.meta?.assets_revision_key===classAssetKey(normalized);
+      }catch{
+        return false;
+      }
+    },
     close(){
       if(closed)return;
       closed=true;listeners.clear();channel?.close?.();

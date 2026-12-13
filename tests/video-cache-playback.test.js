@@ -160,7 +160,7 @@ test('video and cache permission share one indexed asset authorization query', a
     CREATE TABLE media_references(asset_id TEXT, source_id TEXT, source_type TEXT);
     CREATE TABLE attachment_upload_generations(id TEXT, released_at INTEGER, fenced_at INTEGER, expires_at INTEGER);
     CREATE TABLE class_blob_memberships(class_id TEXT, user_id TEXT);
-    CREATE TABLE class_blobs(class_id TEXT, teacher_id TEXT, student_data BLOB, marked_for_deletion INTEGER);
+    CREATE TABLE class_blobs(class_id TEXT, teacher_id TEXT, student_data BLOB, marked_for_deletion INTEGER, student_revision INTEGER DEFAULT 1);
     CREATE TABLE media_workflows(asset_id TEXT, status TEXT);
     CREATE TABLE lesson_teacher_comment_blobs(class_id TEXT, lesson_id TEXT, teacher_id TEXT,
       comments_private INTEGER, teacher_comments_data BLOB);
@@ -173,7 +173,7 @@ test('video and cache permission share one indexed asset authorization query', a
     INSERT INTO teaching_library_entries VALUES ('librarian','revision');
     INSERT INTO media_references VALUES ('clip','class','class');
     INSERT INTO class_blob_memberships VALUES ('class','student');
-    INSERT INTO class_blobs VALUES ('class','teacher',X'01',0);
+    INSERT INTO class_blobs(class_id, teacher_id, student_data, marked_for_deletion) VALUES ('class','teacher',X'01',0);
   `);
   db.exec('ALTER TABLE assets ADD COLUMN media_retired_at INTEGER; ALTER TABLE media_references ADD COLUMN expires_at INTEGER; ALTER TABLE media_references ADD COLUMN retired_at INTEGER;');
   db.exec(readFileSync(new URL('../migrations-personal/0134_media_workflows_asset_index.sql', import.meta.url), 'utf8'));

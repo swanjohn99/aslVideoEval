@@ -37,24 +37,26 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
   }
   const read=key=>db.readClass(key);
   const put=(key,state)=>db.updateClass(key,()=>state);
-  async function synchronize(path,key,{local=false,force=false}={}){
+  async function synchronize(path,key,{local=false,force=false,manifest=null}={}){
     let cached=await read(key);
+    const target=targetOf(path);
     // A private assignment must never hydrate an older public scope.
-    if(targetOf(path).private&&cached&&!cached.comments_private){await put(key,null);cached=null;}
-    if(local&&cached)return cached;
-    if(!force&&isTeacher&&cached&&Date.now()-(verified.get(key)||0)<5000)return cached;
-    if(!online()&&cached)return cached;
+    if(target.private&&cached&&!cached.comments_private){await put(key,null);cached=null;}
+    if(local&&cached)return {state:cached,changed:false};
+    const hasManifest=Boolean(manifest&&validMeta(manifest)&&manifest.lesson_id===target.lesson&&manifest.class_id===target.classId);
+    if(!force&&!hasManifest&&isTeacher&&cached&&Date.now()-(verified.get(key)||0)<5000)return {state:cached,changed:false};
+    if(!online()&&!hasManifest&&cached)return {state:cached,changed:false};
     const query=path.indexOf('?');
     const revisionPath=path.slice(0,query)+'/revisions'+path.slice(query);
-    // Cold load takes one request. Warm load reads metadata before any BLOB.
+    // Cold load takes one request. Warm load reads metadata (or uses sync manifest) before any BLOB.
     try{
       if(!cached){
         const state=await request(path);
         await put(key,state);
         verified.set(key,Date.now());
-        return state;
+        return {state,changed:true};
       }
-      const meta=await request(revisionPath);
+      const meta=hasManifest?manifest:await request(revisionPath);
       if(!validMeta(meta))throw Error('Invalid comment revision metadata');
       if(!stateMatches(cached,meta)){
         // Never render the formerly public dataset after a private scope change.
@@ -62,34 +64,50 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
         cached=null;
         const state=await request(path);
         await put(key,state);
-        return state;
+        verified.set(key,Date.now());
+        return {state,changed:true};
       }
       const old=threadMap(cached);
-      const changed=meta.student_revisions.filter(t=>!sameThread(old.get(t.student_id),t)).map(t=>t.student_id);
+      const changedIds=meta.student_revisions.filter(t=>!sameThread(old.get(t.student_id),t)).map(t=>t.student_id);
       const teacherChanged=cached.teacher_revision!==meta.teacher_revision;
+      const lockChanged=Boolean(cached.locked)!==Boolean(meta.locked);
+      const removedThreads=(cached.student_threads||[]).length!==meta.student_revisions.length||
+        meta.student_revisions.some(t=>!old.has(t.student_id));
+      const reviewChanged=isTeacher&&meta.student_revisions.some(t=>{
+        const prev=old.get(t.student_id);
+        return prev&&(prev.reviewed_at??null)!==(t.reviewed_at??null);
+      });
+      const anyChanged=lockChanged||teacherChanged||changedIds.length>0||removedThreads||reviewChanged;
+      if(!anyChanged){
+        verified.set(key,Date.now());
+        return {state:cached,changed:false};
+      }
       let state=cached;
-      if(changed.length||teacherChanged){
-        if(changed.length>50){
+      if(changedIds.length||teacherChanged){
+        if(changedIds.length>50){
           state=await request(path);
           await put(key,state);
-          return state;
+          verified.set(key,Date.now());
+          return {state,changed:true};
         }
-        const partial=await request(path+'&teacher='+(teacherChanged?'1':'0')+'&student_ids='+encodeURIComponent(changed.join(',')));
+        const partial=await request(path+'&teacher='+(teacherChanged?'1':'0')+'&student_ids='+encodeURIComponent(changedIds.join(',')));
         if(!stateMatches(partial,meta)||partial.teacher_revision!==meta.teacher_revision){
           await put(key,null);
           cached=null;
           state=await request(path);
           await put(key,state);
-          return state;
+          verified.set(key,Date.now());
+          return {state,changed:true};
         }
         const downloaded=threadMap(partial);
         // A concurrent change may race the manifest. Never label stale data with
         // the new revision or silently retain a missing changed thread.
-        if(changed.some(id=>!downloaded.has(id))||
+        if(changedIds.some(id=>!downloaded.has(id))||
            meta.student_revisions.some(t=>downloaded.has(t.student_id)&&!sameThread(downloaded.get(t.student_id),t))){
           state=await request(path);
           await put(key,state);
-          return state;
+          verified.set(key,Date.now());
+          return {state,changed:true};
         }
         for(const [id,t] of downloaded)old.set(id,t);
         state={...cached,teacher_revision:partial.teacher_revision,
@@ -101,26 +119,34 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
       })};
       await put(key,state);
       verified.set(key,Date.now());
-      return state;
+      return {state,changed:true};
     }catch(e){
       verified.delete(key);
       if(accessError(e)){await put(key,null);if(cached)notify(key);}
       if(!cached)e.cacheInvalidated=true;
       // Only a network failure permits the existing offline-access behavior.
-      else if(offlineError(e)&&cached&&(await read(key)))return cached;
+      else if(offlineError(e)&&cached&&(await read(key)))return {state:cached,changed:false};
       throw e;
     }
   }
-  function load(path,options={}){
+  function runSync(path,options={}){
     const target=targetOf(path);
     if(!target?.classId||target.suffix!=='comments')throw Error('Invalid comment destination');
     const key=keyOf(target.lesson,target.classId);
+    const hasManifest=Boolean(options.manifest&&validMeta(options.manifest));
+    if(hasManifest)return serialized(key,()=>synchronize(path,key,options));
     const flightKey=JSON.stringify([path,Boolean(options.local),Boolean(options.force)]);
     if(inFlight.has(flightKey))return inFlight.get(flightKey);
     const task=serialized(key,()=>synchronize(path,key,options));
     inFlight.set(flightKey,task);
     void task.finally(()=>{if(inFlight.get(flightKey)===task)inFlight.delete(flightKey);}).catch(()=>{});
     return task;
+  }
+  function load(path,options={}){
+    return runSync(path,options).then(res=>res.state);
+  }
+  function sync(path,options={}){
+    return runSync(path,options);
   }
   async function applyAck(key,target,body,ack){
     if(ack.replayed){verified.delete(key);await put(key,null);return;}
@@ -167,7 +193,7 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
       return ack;
     });
   }
-  return {load,request:send,
+  return {load,sync,request:send,
     subscribe(fn){subscribers.add(fn);return ()=>subscribers.delete(fn);},
     matches(path,key){const t=targetOf(path);return Boolean(t&&keyOf(t.lesson,t.classId)===key);},
     invalidate(path){const t=targetOf(path);if(!t?.classId)return Promise.resolve();const key=keyOf(t.lesson,t.classId);verified.delete(key);return serialized(key,()=>put(key,null));},

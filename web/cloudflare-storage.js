@@ -251,14 +251,16 @@ export class CloudflareStorage extends CloudCacheStorage {
     }).catch(() => {});
     return {id:localId,job_id:receipt.job_id,local:true};
   }
-  async loadStudentClassBlobs({sync = true, maxAgeMs = 0} = {}) {
+  async loadStudentClassBlobs({sync = true, maxAgeMs = 0, syncResponses = true} = {}) {
     if (!this.studentClassStore) throw new Error('Sign in is required.');
     let snapshot;
     if (sync && !studioConnectivity.isOffline()) {
       try {
         snapshot = await this.studentClassStore.sync({maxAgeMs});
         studioConnectivity.reportSuccess();
-        void this.studentResponseStore?.sync().catch(error => console.warn('Student response sync deferred:', error.message));
+        if (syncResponses) {
+          void this.studentResponseStore?.sync().catch(error => console.warn('Student response sync deferred:', error.message));
+        }
       } catch (error) {
         if (error?.status && error.status < 500) throw error;
         studioConnectivity.reportFailure(error);
