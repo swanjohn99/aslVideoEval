@@ -40,10 +40,10 @@ test('Classes enrollment through authenticated Worker routes',async t=>{
   const ownerRoute=teacherClass('course')+'/invitation';
   assert.equal((await app.api(ownerRoute)).status,401);
   assert.equal((await app.api(ownerRoute,{cookie:student.cookie})).status,404);
-  const link=await app.ok(ownerRoute,{cookie:teacher.cookie});
+  assert.equal((await app.api(ownerRoute,{cookie:teacher.cookie})).status,404);
+  const {code}=await first('SELECT code FROM class_blob_invitations WHERE class_id=?','course');
+  const link={path:'/invite?code='+code,url:origin+'/invite?code='+code};
   assert.match(link.path,/^\/invite\?code=[0-9a-f]{32}$/);
-  assert.equal(link.url,origin+link.path);
-  assert.deepEqual(await app.ok(ownerRoute,{cookie:teacher.cookie}),link);
   const path=link.path,api='/api/class-invitations/'+new URL(link.url).searchParams.get('code');
   const count=async()=>Number((await first('SELECT count(*) AS n FROM class_blob_memberships WHERE class_id=?','course')).n);
   const redirect=await app.api(path,{redirect:'manual'});
@@ -54,6 +54,7 @@ test('Classes enrollment through authenticated Worker routes',async t=>{
   assert.equal((await app.ok(api,{cookie:student.cookie,body:{coupon:'123'}})).state,'draft');
   assert.equal(await count(),0);
   await saveClass(app,teacher,'course','Invitation class',{published:true,revision:1});
+  assert.deepEqual(await app.ok(ownerRoute,{cookie:teacher.cookie}),link);
   assert.deepEqual(await app.ok(api,{cookie:student.cookie}),{state:'enroll',class_name:'Invitation class'});
   await run('UPDATE users SET onboarding_pending=1 WHERE id=?',student.id);
   const onboarding=await app.api(path,{cookie:student.cookie,redirect:'manual'});
@@ -80,6 +81,21 @@ test('Classes enrollment through authenticated Worker routes',async t=>{
   assert.equal((await app.api('/api/class-invitations/'+'0'.repeat(32),{cookie:student.cookie})).status,404);
   assert.equal((await app.api(api,{cookie:removed.cookie,body:{coupon:'123'},headers:{Origin:'https://evil.test'}})).status,403);
   const membersRoute=teacherClass('course')+'/members';
+  const beforeDraft=await app.ok(membersRoute,{cookie:teacher.cookie});
+  assert.equal((await app.ok('/api/classes-data/student/classes/revisions',{cookie:student.cookie})).classes.length,1);
+  await saveClass(app,teacher,'course','Invitation class',{revision:2});
+  assert.equal((await app.api(ownerRoute,{cookie:teacher.cookie})).status,404);
+  assert.deepEqual(await app.ok(membersRoute,{cookie:teacher.cookie}),beforeDraft);
+  assert.equal((await app.ok(api,{cookie:student.cookie})).state,'draft');
+  assert.equal((await app.ok(api,{cookie:removed.cookie,body:{coupon:'123'}})).state,'draft');
+  assert.equal((await app.ok('/api/classes-data/student/classes/revisions',{cookie:student.cookie})).classes.length,0);
+  assert.equal((await app.api('/api/classes-data/student/classes/course',{cookie:student.cookie})).status,404);
+  await saveClass(app,teacher,'course','Invitation class',{published:true,revision:3});
+  assert.deepEqual(await app.ok(ownerRoute,{cookie:teacher.cookie}),link);
+  assert.deepEqual(await app.ok(membersRoute,{cookie:teacher.cookie}),beforeDraft);
+  assert.equal((await app.ok(api,{cookie:student.cookie})).state,'member');
+  assert.equal((await app.ok(api,{cookie:removed.cookie})).state,'removed');
+  assert.equal((await app.ok('/api/classes-data/student/classes/revisions',{cookie:student.cookie})).classes.length,1);
   const {members}=await app.ok(membersRoute,{cookie:teacher.cookie});
   const options={method:'DELETE',headers:{Origin:origin},body:{membership_ids:[members[0].id]}};
   assert.equal((await app.api(membersRoute,{...options,cookie:student.cookie})).status,404);
@@ -92,7 +108,7 @@ test('Classes enrollment through authenticated Worker routes',async t=>{
   assert.equal((await app.api(api,{cookie:student.cookie,body:{coupon:'123'}})).status,503);
   await run('UPDATE lifecycle_policy SET writes_available=1 WHERE singleton=1');
   const deleted=await app.api(teacherClass('course'),{cookie:teacher.cookie,method:'DELETE',
-    headers:{Origin:origin,'X-Base-Revision':'2','X-Save-Id':'delete-course'}});
+    headers:{Origin:origin,'X-Base-Revision':'4','X-Save-Id':'delete-course'}});
   assert.equal(deleted.status,200,await deleted.text());
   assert.equal((await app.api(api,{cookie:student.cookie})).status,404);
 });
@@ -104,7 +120,7 @@ test('each newly saved Classes class has its own stable invitation',async t=>{
   await app.db.prepare('UPDATE users SET onboarding_pending=0 WHERE id=?').bind(owner.id).run();
   const urls=[];
   for(const id of ['course-a','course-b','course-c']){
-    await saveClass(app,owner,id,id);
+    await saveClass(app,owner,id,id,{published:true});
     const route=teacherClass(id)+'/invitation';
     const first=await app.ok(route,{cookie:owner.cookie}),again=await app.ok(route,{cookie:owner.cookie});
     assert.deepEqual(first,again);
