@@ -16,7 +16,7 @@ D1 and R2 resources and data are disposable. Reset or replace project resources 
 
 - Add **Copy invitation link** to the class three-dot menu. Only the class owner can retrieve the code through teacher tools.
 - Copy a complete usable URL. Provide clear success and clipboard-failure feedback using existing UI conventions.
-- Teachers can copy the link while the class is a draft. Students can enroll after the class is published. The same link continues to work.
+- Teachers can copy the link only after publication is saved and while online with no unconfirmed edits. Students cannot enroll while draft. The same link and existing memberships survive unpublishing and republication.
 - Each created, copied, imported, or shared-content-cloned class gets its own link. Reopening the menu returns the same link for that class.
 - Teachers send links using their own email. Automatic email delivery is outside the agreed feature.
 - The student-management edit item only allows removal. Remove the manual add-by-email UI and close the corresponding direct-add API paths when releasing invitation enrollment.
