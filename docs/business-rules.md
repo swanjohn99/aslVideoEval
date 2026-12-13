@@ -111,8 +111,9 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 
 - Each saved class has one stable, unique invitation link backed by an independent invitation code. Copied classes receive their own distinct invitation links.
 - Invitation links use the active site origin and must not hardcode a specific host or worker URL.
-- Only the class owner can retrieve a class's invitation link through teacher tools. Teachers can copy the link while a class is a draft and share it directly; enrollment opens once the class is published, and the same link continues to work.
+- Only the class owner can retrieve a published class's invitation link through teacher tools. Disable copying for drafts, offline classes and classes with unconfirmed saves; enable it only after publication is saved. Previously shared links cannot accept new enrollments while a class is a draft.
 - Students join a published class by opening its invitation link, signing in (or completing onboarding), and completing enrollment. Repeated or concurrent enrollment attempts enroll the account at most once, and existing members return directly to the class.
+- Moving a class to draft hides its content from students on reconnect but preserves its invitation code, all accepted memberships, past submissions and returned feedback. Republishing restores access for the same enrolled students without another coupon or enrollment; explicit removals remain effective.
 - Class rows display the current number of students who have accepted the invitation, and teachers manage class access from a removal-only student list (no manual add-by-email).
 - Removing a student revokes class access and prevents that account from rejoining via the class's invitation link while preserving their past submissions and feedback. Other students can still join using the same invitation link.
 
