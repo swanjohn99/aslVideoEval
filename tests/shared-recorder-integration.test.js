@@ -48,7 +48,7 @@ for (const retake of [false,true]) {
     const uploads=[],state={session:{countdown:0},library:[]};
     const context={teacherRecorderActive:false,busy:false,isLmsStudent:false,cloudStorage:false,
       isLmsTeacher:false,state,submission:()=>null,reviewLocked:()=>false,
-      hideCorrection(){},pausePreview(){},updateHint(){},
+      hideCorrection(){},pausePreview(){},applyShortcutLabels(){},
       recordStudentSubmission:async value=>{options=value;},
       work:async(_label,operation)=>{try {await operation();} catch {}},
       upload:async file=>{uploads.push(file);return {id:file.name};},
@@ -79,7 +79,7 @@ for (const replacing of [false, true]) {
       isLmsTeacher:true,state:{session:{countdown:9},library:[]},
       submission:()=>submissionItem,feedback:()=>section,reviewLocked:()=>false,
       hasResponseRange:()=>true,ensureFeedback:()=>true,
-      hideCorrection(){},pausePreview(){},updateHint(){},
+      hideCorrection(){},pausePreview(){},applyShortcutLabels(){},
       recordStudentSubmission:async value=>{options=value;},
       work:async(_label,operation)=>operation(),
       upload:async()=>{uploaded++;return {id:'new-clip'};},

@@ -43,3 +43,14 @@ test('workspace owns the divider and teacher navigation grid, not the live playe
   assert.match(css,/aspect-ratio:var\(--studio-video-aspect,16\/9\)/);
   assert.match(app,/mountStudioLayout\(document.querySelector\('\.workspace'\)\)/);
 });
+
+test('Studio has no persistent shortcut or review footer and retains shortcut labels',()=>{
+  const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
+  const app=readFileSync(new URL('../web/app.js',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../web/style.css',import.meta.url),'utf8');
+  const navigation=readFileSync(new URL('../web/teacher-studio-navigation.css',import.meta.url),'utf8');
+  for (const source of [html,app,css,navigation]) assert.doesNotMatch(source,/\bbottom-bar\b|\bcontext-hint\b|\breview-progress\b/);
+  assert.match(app,/function applyShortcutLabels\(\)/);
+  assert.match(app,/unitDiscussion\?\.refreshShortcutLabels\?\.\(\)/);
+  assert.match(css,/\.workspace\{[^}]*flex:1 1 auto;min-height:0/);
+});
