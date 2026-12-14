@@ -60,7 +60,13 @@ async function buildOffline(root='dist',page='classes'){
   for(const url of assets)hash.update(url).update(await readFile(pathFor(url)));
   let template=await readFile('scripts/classes-offline-sw-template.js','utf8');
   const prefix=page==='library'?'clipresponse-library-shell-':'clipresponse-classes2-shell-';
-  if(page==='library')template=template.replaceAll('clipresponse-classes2-shell-',prefix).replaceAll('/classes','/library').replaceAll('Classes','Library').replaceAll('navigateClasses','navigateLibrary');
+  if(page==='library')template=template.replaceAll('clipresponse-classes2-shell-',prefix).replaceAll('/classes','/library').replaceAll('Classes','Library')
+    // Always check online navigation identity before falling back to the cached shell.
+    .replace('if(shell&&!reload)return shell;','')
+    .replace('    return online;',`    if(usableShell(online)){
+      try{await (await caches.open(CACHE)).put('/library',online.clone());}catch{}
+    }
+    return online;`);
   hash.update(template);
   await writeFile(join(absRoot,page+'-offline-sw.js'),template.replace('__CLASSES_CACHE__',JSON.stringify(prefix+hash.digest('hex'))).replace('__CLASSES_ASSETS__',JSON.stringify(assets)));
   return assets;

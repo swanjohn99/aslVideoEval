@@ -28,6 +28,7 @@ const request=async (path,options={})=>storage.request(path,{
 const blobType=type==='unit'?'lesson':type==='composition'?'unit':type;
 const marker='clipresponse:library-offline-account';
 let workspace,session,identity;
+function lastOfflineAccount(){try{return localStorage.getItem(marker);}catch{return null;}}
 function embeddedUser(){try{return JSON.parse(document.querySelector('meta[name="library-user"]')?.content||'null');}catch{return null;}}
 function showOfflineCatalog(){
   const host=$('teaching-library-host');
@@ -60,8 +61,11 @@ async function boot(user=null){
   if(type!=='response'){
     session=createActiveAppSession({prefix:libraryLockPrefix(blobType),onChange:s=>{if(s.state==='lost')location.reload();}});
     const start=async()=>{
-      workspace=createLibraryWorkspace({accountId:identity.id,type:blobType,authorize,canWrite:()=>session.snapshot().active});
+      workspace=createLibraryWorkspace({accountId:identity.id,type:blobType,authorize,canWrite:()=>session.snapshot().active&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id))});
       if(!offline){try{localStorage.setItem(marker,String(identity.id));}catch{}void registerLibraryOffline();}
+      window.addEventListener('storage',event=>{
+        if(event.key===marker&&event.newValue!==String(identity.id))location.reload();
+      });
       window.addEventListener('pagehide',()=>{workspace.close();session.release();},{once:true});
       window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
       if(offline&&type!=='class'){
@@ -82,6 +86,7 @@ async function mount(){
     const host=$('teaching-library-host');
     const browser=mountClassLibrary(host,{workspace,onClose:()=>location.assign('/classes')});
     window.addEventListener('online',()=>void refreshWithReleaseCheck(browser.refresh));
+    window.addEventListener('focus',()=>void refreshWithReleaseCheck(browser.refresh));
     host.querySelector('.teaching-library-toolbar').prepend($('account-menu-host'));
     notify('');return;
   }
@@ -122,8 +127,7 @@ async function mount(){
 async function start(){
   if(navigator.onLine===false){
     const user=embeddedUser();
-    let last=null;try{last=localStorage.getItem(marker);}catch{}
-    if(type==='response'||!user?.id||String(user.id)!==last)throw Error('Open this Library online with your account before using it offline.');
+    if(type==='response'||!user?.id||String(user.id)!==lastOfflineAccount())throw Error('Open this Library online with your account before using it offline.');
     return boot(user);
   }
   return refreshWithReleaseCheck(()=>runGuardedLifecycleApp({initialize:()=>boot(),pathname:'/library'}));
