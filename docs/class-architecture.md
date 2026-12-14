@@ -371,3 +371,7 @@ Classes clones native templates for the schedule section, assignment start clock
 ## HTML-first Classes hierarchy (PR 6)
 
 Teacher and student Classes clone a shared hierarchy partial for class/unit containers, expanded panels, branch and content rows, name controls, lifecycle and menu shells, cells, status badges and SVG icons. Existing rendering adapters still own record values, search matching, expansion, permissions, save warnings, commands and callbacks. Student outline retains its read-only presentation and Studio/export actions; the teacher decorator continues to move the original live controls into the final outline columns without duplicating handlers. No persistence or API changes. Row reconstruction is intentionally unchanged until PR 8.
+
+## HTML-first Class organizer (PR 7)
+
+The existing Classes search field is already static. Status/favorite filters, year navigation, date-range form, active-range clear control, tag filter headings/containers, favorite and association controls, and the shared sort header now clone native templates from `classes-organizer.html`. The organizer still binds account-specific selection, dynamic year/tag values, disabled states and focus restoration. Year navigation scrolls without changing filters; custom date ranges validate before applying. The existing serialized preference saves, retry behavior, teacher/student status rules and sort semantics are unchanged. No new requests or storage changes; incremental DOM reconciliation remains PR 8.

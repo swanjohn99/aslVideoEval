@@ -75,14 +75,33 @@ test('native editor templates preserve roster safeguards, independent form state
     studentName.append(contentKindIcon('lesson'));
     const studentActions=cloneHtmlTemplate('hierarchy-actions-template');studentOutlineCells(student,{name:studentName,schedule:cloneHtmlTemplate('hierarchy-student-date-template'),status:cloneHtmlTemplate('hierarchy-published-template'),actions:studentActions});
     const hierarchyChecks={calls,sameDate:teacher.querySelector('.browser-end-cell button')===date,sameStatus:teacher.querySelector('.browser-status-cell details')===menu,singleIcon:action.querySelectorAll('svg').length===1,studentCells:student.children.length,studentIcon:student.querySelector('.content-kind-lesson svg')?.namespaceURI==='http://www.w3.org/2000/svg'};
+    const {createClassOrganizer}=await import('/class-organizer-ui.js');
+    const {browserSortHeader}=await import('/class-browser.js');
+    const organizerHost=document.createElement('section');document.body.append(organizerHost);
+    const preferenceSaves=[],jumps=[];
+    const operations={getOrganization:async()=>({labels:[],memberships:[],favorites:[],selection:null}),saveSelection:async value=>{preferenceSaves.push(value);}};
+    const organizer=createClassOrganizer({host:organizerHost,operations,onChange:()=>{},onError:message=>{throw Error(message);},onJump:year=>jumps.push(year)});
+    await organizer.load('teacher','teaching',[]);
+    const control=key=>organizerHost.querySelector('[data-organizer-focus="'+key+'"]');
+    const teacherDraft=!!control('draft');control('inactive').click();
+    control('date-range').click();
+    const pop=organizerHost.querySelector('.organizer-date-popover'),from=pop.querySelector('[aria-label="From"]'),to=pop.querySelector('[aria-label="To"]'),apply=pop.querySelector('[type="submit"]');
+    from.value='2027-02-01';to.value='2027-01-01';to.dispatchEvent(new Event('input'));
+    const invalidDisabled=apply.disabled;to.value='2027-03-01';to.dispatchEvent(new Event('input'));apply.click();
+    const rangeApplied=!!control('clear-date');control('clear-date').click();
+    const sort=browserSortHeader(organizer,'classes');sort.querySelector('[data-sort="name"]').click();
+    const sorted=organizer.sortFor('classes').key==='name';
+    await organizer.load('student','participating',[]);
+    const organizerChecks={teacherDraft,invalidDisabled,rangeApplied,rangeCleared:!control('clear-date'),sorted,studentDraft:!!control('draft'),studentPublished:control('published').textContent,saved:preferenceSaves.some(value=>value.range==='custom'),jumps};
+    organizer.dispose();
     let saved=null;
     const dialog=openNodeEditor({kind:'unit',item:{title:'Old'},renameOnly:true,canEdit:()=>true,onDone:value=>{saved=value;}});
     dialog.querySelector('[data-name]').value='New';
     dialog.querySelector('form').requestSubmit();
     await new Promise(r=>setTimeout(r,0));
-    return {hierarchyChecks,scheduleChecks,removed,undo,requiresAck,patch,saved,mode:a.getValue().response_mode,other:b.getValue(),unique:radios[0].name!==b.element.querySelector('input[type=radio]').name,libraryExtra:b.element.querySelectorAll('input[type=checkbox],input[type=number]').length};
+    return {organizerChecks,hierarchyChecks,scheduleChecks,removed,undo,requiresAck,patch,saved,mode:a.getValue().response_mode,other:b.getValue(),unique:radios[0].name!==b.element.querySelector('input[type=radio]').name,libraryExtra:b.element.querySelectorAll('input[type=checkbox],input[type=number]').length};
   });
-  assert.deepEqual(result,{hierarchyChecks:{calls:2,sameDate:true,sameStatus:true,singleIcon:true,studentCells:4,studentIcon:true},scheduleChecks:{inherited:true,blocked:true,unchanged:true,weekdayCount:7,persistentHeader:true,grace:{grace_days:3},valid:true},removed:['s'],undo:[],requiresAck:true,patch:{allow_content_export:true},saved:{name:'New',patch:{title:'New'},removeMemberIds:[]},mode:'video',other:'written',unique:true,libraryExtra:0});
+  assert.deepEqual(result,{organizerChecks:{teacherDraft:true,invalidDisabled:true,rangeApplied:true,rangeCleared:true,sorted:true,studentDraft:false,studentPublished:'Active',saved:true,jumps:['all','all']},hierarchyChecks:{calls:2,sameDate:true,sameStatus:true,singleIcon:true,studentCells:4,studentIcon:true},scheduleChecks:{inherited:true,blocked:true,unchanged:true,weekdayCount:7,persistentHeader:true,grace:{grace_days:3},valid:true},removed:['s'],undo:[],requiresAck:true,patch:{allow_content_export:true},saved:{name:'New',patch:{title:'New'},removeMemberIds:[]},mode:'video',other:'written',unique:true,libraryExtra:0});
 
   await page.goto('http://127.0.0.1:'+server.address().port+'/library-fixture');
   const libraryChecks=await page.evaluate(async()=>{

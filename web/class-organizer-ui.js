@@ -2,7 +2,9 @@ import {organizedClasses,organizerSelection,classFilterStatus,openAssignmentCoun
 import {addTagValues} from './collection-tag-model.js';
 import {renderTagRow,positionTagPopover,tagFilterButton,configureFavoriteButton,createTagPicker,tagPickerElements,bindTagPicker,renderTagPickerControls} from './collection-tags.js';
 
-const button=(text,click)=>{const node=document.createElement('button');node.type='button';node.textContent=text;node.onclick=click;return node;};
+import {cloneHtmlTemplate} from './classes-data/views/controls.js';
+
+const button=(text,click)=>{const node=cloneHtmlTemplate('organizer-filter-button-template');node.textContent=text;node.onclick=click;return node;};
 export function createClassOrganizer({host,operations,onChange,onClearSearch=()=>{},beforeChange=()=>true,onError,inactiveOnly=false,onJump=()=>{},publishedLabel=null}) {
   let account=null,view='teaching',labels=[],memberships=[],favorites=[],selection=organizerSelection(null,[],view),courses=[],order='desc',jumpYear='all';
   let saving=Promise.resolve(),unsynced=false,syncError=false,version=0,metadataBusy=false,activePicker=null,tagResize=null;
@@ -38,20 +40,26 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
   function render(){
     const focus=host.contains(document.activeElement)?document.activeElement.dataset.organizerFocus:null;
     tagResize?.disconnect();tagResize=null;host.replaceChildren();host.hidden=false;host.classList.add('class-organization-scope');
-    const toolbar=document.createElement('div');toolbar.className='organizer-toolbar teaching-library-tag-filters';
-    const group=document.createElement('div');group.className='organizer-tabs';group.setAttribute('role','group');group.setAttribute('aria-label','Class status');
-    function filter(text,pressed,key,action){
-      const node=button(text,action);node.className='secondary';node.dataset.organizerFocus=key;node.setAttribute('aria-pressed',String(pressed));return node;
+    const toolbar=cloneHtmlTemplate('organizer-status-toolbar-template');
+    const group=toolbar.querySelector('.organizer-tabs');
+    function bindFilter(node,text,pressed,key,action){
+      node.textContent=text;node.onclick=action;node.dataset.organizerFocus=key;node.setAttribute('aria-pressed',String(pressed));return node;
     }
-    if(!inactiveOnly)group.append(filter('All',!selection.statuses.length,'all',()=>change({statuses:[]})));
-    if(!inactiveOnly)for(const [id,name] of [...(view==='teaching'?[['draft','Draft']]:[]),['published',publishedLabel||(view==='participating'?'Active':'Published')],['inactive','Inactive']]){
-      group.append(filter(name,selection.statuses.includes(id),id,()=>change({statuses:toggle(selection.statuses,id)})));
+    function filter(text,pressed,key,action){return bindFilter(cloneHtmlTemplate('organizer-filter-button-template'),text,pressed,key,action);}
+    bindFilter(toolbar.querySelector('[data-organizer-focus="favorite"]'),'☆ Favorites',selection.favoritesOnly,'favorite',()=>change({favoritesOnly:!selection.favoritesOnly}));
+    if(inactiveOnly)group.remove();
+    else{
+      bindFilter(group.querySelector('[data-organizer-focus="all"]'),'All',!selection.statuses.length,'all',()=>change({statuses:[]}));
+      if(view!=='teaching')group.querySelector('[data-organizer-focus="draft"]').remove();
+      for(const [id,name] of [...(view==='teaching'?[['draft','Draft']]:[]),['published',publishedLabel||(view==='participating'?'Active':'Published')],['inactive','Inactive']]){
+        bindFilter(group.querySelector('[data-organizer-focus="'+id+'"]'),name,selection.statuses.includes(id),id,()=>change({statuses:toggle(selection.statuses,id)}));
+      }
     }
-    toolbar.append(filter('☆ Favorites',selection.favoritesOnly,'favorite',()=>change({favoritesOnly:!selection.favoritesOnly})));if(!inactiveOnly)toolbar.append(group);
+    const retry=toolbar.querySelector('[data-retry-sync]');
+    if(syncError)retry.onclick=save;else retry.remove();
     host.append(toolbar);
-    const periods=document.createElement('div');periods.className='organizer-semesters organizer-date-toolbar';periods.setAttribute('role','group');periods.setAttribute('aria-label','Class date navigation and sorting');
     if(selection.statuses.includes('inactive')){
-      const years=document.createElement('div');years.className='organizer-year-buttons';years.setAttribute('role','group');years.setAttribute('aria-label','Jump to end year (does not filter)');
+      const periods=cloneHtmlTemplate('organizer-date-toolbar-template'),years=periods.querySelector('.organizer-year-buttons');
       function jump(year){
         if(metadataBusy||!beforeChange())return;
         jumpYear=year;
@@ -67,23 +75,18 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
         control.disabled=year!=='all'&&selection.range==='custom'&&(year<selection.from.slice(0,4)||year>selection.to.slice(0,4));
         years.append(control);
       }
-      if(years.childElementCount)periods.append(years);
-      const rangeButton=button('Enter date range',()=>{
+      if(!years.childElementCount)years.remove();
+      const rangeButton=periods.querySelector('[data-organizer-focus="date-range"]');
+      const pop=periods.querySelector('.organizer-date-popover'),form=pop.querySelector('form');
+      const from=form.querySelector('[aria-label="From"]'),to=form.querySelector('[aria-label="To"]'),note=form.querySelector('[role="status"]');
+      const cancel=form.querySelector('[data-cancel]'),apply=form.querySelector('[type="submit"]');
+      rangeButton.onclick=()=>{
         if(metadataBusy||!beforeChange())return;
         activePicker?.();
         from.value=selection.from;to.value=selection.to;note.textContent='';validate();
         positionTagPopover(pop,rangeButton);from.focus({preventScroll:true});
-      });rangeButton.className='secondary';rangeButton.dataset.organizerFocus='date-range';rangeButton.setAttribute('aria-haspopup','dialog');rangeButton.setAttribute('aria-expanded','false');
-      const pop=document.createElement('div');pop.className='library-tag-popover organizer-date-popover';pop.setAttribute('popover','auto');pop.setAttribute('role','dialog');pop.setAttribute('aria-label','Filter by class end date');
-      const form=document.createElement('form'),heading=document.createElement('strong');heading.textContent='Filter by class end date';
-      const description=document.createElement('p');description.className='form-note';description.textContent='Show classes with a scheduled end date within this period.';
-      const fields=document.createElement('div');fields.className='organizer-date-fields';
-      function dateInput(text){const label=document.createElement('label'),input=document.createElement('input');input.type='date';input.required=true;input.setAttribute('aria-label',text);label.append(document.createTextNode(text),input);fields.append(label);return input;}
-      const from=dateInput('From'),to=dateInput('To');
-      const note=document.createElement('p');note.className='form-note';note.setAttribute('role','status');
-      const actions=document.createElement('div');actions.className='library-tag-popover-footer';
-      const cancel=button('Cancel',()=>{pop.hidePopover();rangeButton.focus({preventScroll:true});});cancel.className='secondary';
-      const apply=button('Apply filter',()=>{});apply.type='submit';apply.className='primary';
+      };
+      cancel.onclick=()=>{pop.hidePopover();rangeButton.focus({preventScroll:true});};
       function validate(){
         const invalid=!!(from.value&&to.value&&from.value>to.value);
         note.textContent=invalid?'End date must be on or after start date.':'';
@@ -95,22 +98,21 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
         if(change({range:'custom',from:from.value,to:to.value})){if(pop.matches(':popover-open'))pop.hidePopover();onJump('all');}
       };
       pop.addEventListener('toggle',()=>rangeButton.setAttribute('aria-expanded',String(pop.matches(':popover-open'))));
-      actions.append(cancel,apply);form.append(heading,description,fields,note,actions);pop.append(form);
-      periods.append(rangeButton,pop);
+      host.append(periods);
     }
-    if(periods.childElementCount)host.append(periods);
     if(selection.statuses.includes('inactive')&&selection.range==='custom'){
-      const active=document.createElement('div');active.className='organizer-active-date';
-      const clear=button(selection.from+' – '+selection.to+' ×',()=>{if(change({range:'all',from:'',to:''}))onJump('all');});
-      clear.className='secondary';clear.dataset.organizerFocus='clear-date';clear.setAttribute('aria-label','Clear date filter '+selection.from+' to '+selection.to);active.append(clear);host.append(active);
+      const active=cloneHtmlTemplate('organizer-active-date-template'),clear=active.querySelector('button');
+      clear.textContent=selection.from+' – '+selection.to+' ×';clear.onclick=()=>{if(change({range:'all',from:'',to:''}))onJump('all');};
+      clear.setAttribute('aria-label','Clear date filter '+selection.from+' to '+selection.to);host.append(active);
     }
-    const tagHead=document.createElement('div');tagHead.className='organizer-tag-heading';
-    const disclosure=button('Tags '+(selection.tagsExpanded?'▾':'▸'),()=>change({tagsExpanded:!selection.tagsExpanded}));
-    disclosure.className='secondary';disclosure.dataset.organizerFocus='tags-disclosure';disclosure.setAttribute('aria-expanded',String(selection.tagsExpanded));
-    const clear=button('Clear tags',()=>change({tagIds:[]}));clear.className='quiet';clear.disabled=!selection.tagIds.length;
-    const reset=button('Clear filters',()=>{if(metadataBusy||!beforeChange())return;onClearSearch();change({statuses:[],tagIds:[],favoritesOnly:false,range:'all',from:'',to:''});});reset.className='quiet';
-    tagHead.append(disclosure,clear,reset);host.append(tagHead);
-    const tags=document.createElement('div');tags.className='organizer-toolbar teaching-library-tag-filters';tags.setAttribute('role','group');tags.setAttribute('aria-label','Filter by tags');
+    const tagHead=cloneHtmlTemplate('organizer-tag-heading-template');
+    const disclosure=tagHead.querySelector('[data-organizer-focus="tags-disclosure"]');
+    disclosure.textContent='Tags '+(selection.tagsExpanded?'▾':'▸');disclosure.onclick=()=>change({tagsExpanded:!selection.tagsExpanded});
+    disclosure.setAttribute('aria-expanded',String(selection.tagsExpanded));
+    const clear=tagHead.querySelector('[data-clear-tags]');clear.onclick=()=>change({tagIds:[]});clear.disabled=!selection.tagIds.length;
+    const reset=tagHead.querySelector('[data-reset]');reset.onclick=()=>{if(metadataBusy||!beforeChange())return;onClearSearch();change({statuses:[],tagIds:[],favoritesOnly:false,range:'all',from:'',to:''});};
+    host.append(tagHead);
+    const tags=cloneHtmlTemplate('organizer-tags-template');
     const courseIds=new Set(courses.map(c=>c.id));
     for(const label of labels){
       const selected=selection.tagIds.includes(label.id);
@@ -122,7 +124,6 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     }
     if(!selection.tagsExpanded&&!selection.tagIds.length)tags.append(document.createTextNode('All tags'));
     host.append(tags);
-    if(syncError){const retry=button('Retry sync',save);retry.dataset.retrySync='';toolbar.append(retry);}
     if(focus){const target=[...host.querySelectorAll('[data-organizer-focus]')].find(el=>el.dataset.organizerFocus===focus);(target||host.querySelector('[data-organizer-focus="tags-disclosure"]'))?.focus({preventScroll:true});}
   }
   async function reloadLabels(){
@@ -136,7 +137,7 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     activePicker?.();
     const original=assigned(course);
     let draft=original.map(l=>l.name),busy=false;
-    const scope=document.createElement('div');scope.className='class-organization-scope';
+    const scope=cloneHtmlTemplate('organizer-tag-scope-template');
     scope.replaceChildren(createTagPicker('class-tag',{noun:'class',placeholder:'e.g. ASL 101',popover:'manual'}));
     (host.closest('dialog')||document.body).append(scope);
     const controls=tagPickerElements(scope,'class-tag'),{pop,input,note}=controls;
@@ -185,11 +186,11 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     return {focus(){input.focus();scope.scrollIntoView({block:'nearest'});},canLeave(){if(busy||command){note.textContent='Finish or retry saving tags first.';return false;}return !changed()||confirm('Discard unsaved tag changes?');},canSaveOther(){if(busy||command||changed()){note.textContent='Save or reset tag changes before saving other class settings.';scope.scrollIntoView({block:'nearest'});return false;}return true;},dispose(){disposed=true;scope.replaceChildren();}};
   }
   function associations(course,onEdit,{clickable=false,showEditButton=true}={}){
-    const row=document.createElement('div');row.className='class-organization-scope library-tag-row class-label-associations';
+    const row=cloneHtmlTemplate('organizer-tag-associations-template');
     renderTagRow(row,assigned(course).map(l=>l.name),{disabled:metadataBusy,clickable,showEditButton,onEdit:anchor=>onEdit?onEdit():openTagPicker(course,anchor)});return row;
   }
   function favorite(course){
-    const node=document.createElement('button');
+    const node=cloneHtmlTemplate('organizer-favorite-template');
     return configureFavoriteButton(node,{favorite:favorites.includes(course.id),disabled:metadataBusy,noun:'class',onToggle:async()=>{
       if(metadataBusy||!beforeChange())return;activePicker?.();metadataBusy=true;node.disabled=true;
       try{const result=await operations.setFavorite(course.id,!favorites.includes(course.id));

@@ -11,14 +11,14 @@ export function browserResults(courses,query,tagNames=()=>[],allowedPeriods=peri
   return searchTeachingClasses(orderClassesNewestFirst(courses,{preserveClassOrder}),allowedPeriods,query);
 }
 export function browserSortHeader(organizer,level){
-  const row=el('div','browser-sort-header');
-  row.setAttribute('role','group');row.setAttribute('aria-label','Sort '+level);
+  const row=cloneHtmlTemplate('organizer-sort-header-template');row.setAttribute('aria-label','Sort '+level);
   const selected=organizer.sortFor(level);
   for(const [key,label] of [['name','Name'],['date',level==='content'?'Due / end':level==='classes'?'Schedule':'End date'],['status','Status']]){
     const active=selected.key===key;
-    const control=button(label+(active?(selected.direction==='asc'?' ↑':' ↓'):''),()=>organizer.setSort(level,key),'quiet');
+    const control=row.querySelector('[data-sort="'+key+'"]');
+    control.textContent=label+(active?(selected.direction==='asc'?' ↑':' ↓'):'');control.onclick=()=>organizer.setSort(level,key);
     control.setAttribute('aria-label',(level==='classes'&&key==='date'?'Sort by end date':label)+(active?', '+(selected.direction==='asc'?'ascending':'descending'):''));
-    control.setAttribute('aria-pressed',String(active));row.append(control);
+    control.setAttribute('aria-pressed',String(active));
   }
   return row;
 }
