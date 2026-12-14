@@ -17,7 +17,7 @@ import {searchableBreadcrumb} from './searchable-breadcrumb.js';
 import {libraryUrl} from './library-route.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261127-visible-select';
 import {studioReleaseFilter,studioUnits} from './studio-publication.js';
-import {claimStudioWindowName, listenForStudioTabRequests} from './studio-tab.js';
+import {listenForStudioTabRequests, releaseStudioWindowName} from './studio-tab.js';
 import {createResponseLibraryRequest,responseLibraryEntry} from './response-library-adapter.js';
 import {flattenLessonText} from './assignment-lesson.js';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
@@ -163,7 +163,49 @@ let teacherContentExpanded = false;
 const teacherListPositions = new Map();
 const studioTabbed = () => cloudStorage && (isLmsTeacher || isLmsStudent);
 const studioScope = () => JSON.stringify([lmsUser?.id, storage.view]);
-claimStudioWindowName();
+let activeStudioSession = null, studioTabListener = null, verifiedStudioAccountId = null;
+function hasPendingStudioWork({ignoreLegacyDirty = false, includeOpenEmbeddedLibrary = true} = {}) {
+  const activeRecordingDialog = Boolean(
+    document.querySelector('dialog[open].unified-record-dialog, dialog[open][data-pending-work="1"]') ||
+    $('record-dialog')?.open
+  );
+  const embeddedLibraryOpen = Boolean(
+    (includeOpenEmbeddedLibrary && $('shared-response-library-dialog')?.open) ||
+    sharedResponseLibrary?.hasPendingWork?.()
+  );
+  const writtenPending = Boolean(
+    document.querySelector('.written-response [data-submitting="1"], .written-response [data-session-dirty="1"], .written-response [data-pending-work="1"]')
+  );
+  const quizPending = Boolean(
+    document.querySelector('[data-quiz-submitting="1"], [data-quiz-unsaved="1"]')
+  );
+  return Boolean(
+    renderTask ||
+    exportJobs.size ||
+    publishingReviews.size ||
+    cloudReviewWrites.size ||
+    (!ignoreLegacyDirty && savedCount < editCount) ||
+    busy ||
+    studioTransition ||
+    teacherRecorderActive ||
+    feedbackDraft ||
+    teacherFeedbackTransition ||
+    unitDiscussion?.hasPendingWork?.() ||
+    unitDiscussion?.isRecording?.() ||
+    activeRecordingDialog ||
+    embeddedLibraryOpen ||
+    writtenPending ||
+    quizPending
+  );
+}
+function navigateBackFromDiscussion(href) {
+  const target = String(href || '');
+  return openCompanionTab(
+    target,
+    target.startsWith('/library') ? 'clipresponse-library' : 'clipresponse-classes',
+    target.startsWith('/library') ? 'Library' : 'Classes'
+  );
+}
 const studioStartupParams = new URLSearchParams(location.search);
 let pendingStudioFromClasses = ['classes','classes2'].includes(studioStartupParams.get('from'));
 let pendingStudioFromLibrary = studioStartupParams.get('from') === 'library';
@@ -2649,7 +2691,7 @@ function renderUnitDiscussion() {
   pendingStudioFromClasses = false;
   unitDiscussion=mountUnitDiscussion(root,{
     entry:selectedUnitLesson,isTeacher:!!isLmsTeacher,userId:lmsUser?.id,storage,
-    onItemUpdated:syncEditedStudioItem,onReviewCounts:teacherReviewCountsChanged,fromClasses,
+    onItemUpdated:syncEditedStudioItem,onReviewCounts:teacherReviewCountsChanged,fromClasses,onNavigateBack:navigateBackFromDiscussion,
     chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary,getFeedbackShortcuts:()=>state?.session?.shortcuts
   });
   if(typeof studioLiveSync!=='undefined')studioLiveSync?.targetChanged?.();
@@ -2676,7 +2718,8 @@ function renderAssignmentDiscussion(context) {
     onItemUpdated: syncEditedStudioItem,
     onReviewCounts: teacherReviewCountsChanged,
     chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary,getFeedbackShortcuts:()=>state?.session?.shortcuts,
-    fromClasses
+    fromClasses,
+    onNavigateBack: navigateBackFromDiscussion
   });
   if(typeof studioLiveSync!=='undefined')studioLiveSync?.targetChanged?.();
 }
@@ -2820,6 +2863,7 @@ function renderLibraryDiscussion() {
     entries: [],
     backHref,
     backLabel: 'Back to Library',
+    onNavigateBack: navigateBackFromDiscussion,
     chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary,getFeedbackShortcuts:()=>state?.session?.shortcuts,
     onSaveLibraryContent: studioBlobLibrary?saveLibraryEntryContent:null,
     onSaveLibraryComments: nextComments => saveLibraryEntryContent({comments: nextComments})
@@ -2870,7 +2914,8 @@ function renderDraftDiscussion() {
     chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary,getFeedbackShortcuts:()=>state?.session?.shortcuts,
     fromClasses,
     isDraftIsolated: true,
-    onExitDraftMode: exitStudioDraftMode
+    onExitDraftMode: exitStudioDraftMode,
+    onNavigateBack: navigateBackFromDiscussion
   });
 }
 async function exitStudioDraftMode() {
@@ -5060,6 +5105,12 @@ async function signOut() {
   try {
     await fetch('/api/auth/logout', {method: 'POST', credentials: 'same-origin'});
   } finally {
+    studioTabListener?.close();
+    studioTabListener = null;
+    activeStudioSession?.release();
+    activeStudioSession = null;
+    verifiedStudioAccountId = null;
+    releaseStudioWindowName(window);
     await clearOfflineShells();
     location.assign('/login');
   }
@@ -5280,10 +5331,15 @@ function showStudioStartupError(error) {
   $('studio-startup-retry').hidden = false;
 }
 async function boot() {
-  listenForStudioTabRequests({
-    getAccountId: () => lmsUser?.id || null,
-    canNavigate: () => !(renderTask || exportJobs.size || publishingReviews.size || savedCount < editCount || teacherRecorderActive)
-  });
+  if (cloudStorage) {
+    studioTabListener?.close();
+    studioTabListener = listenForStudioTabRequests({
+      getAccountId: () => lmsUser?.id || verifiedStudioAccountId || null,
+      isActiveOwner: () => !activeStudioSession || activeStudioSession.snapshot().active,
+      getCurrentHref: () => (responseLibraryReturnUrl ? new URL(responseLibraryReturnUrl, location.origin).href : location.href),
+      canNavigate: () => !hasPendingStudioWork()
+    });
+  }
   try {
     await loadLmsContext();
     if (isLmsStudent) applyVideoMode('student');
@@ -5463,17 +5519,64 @@ async function boot() {
 
 dialogs.forEach(dialog => {dialog.querySelectorAll('[data-close]').forEach(node => node.addEventListener('click', () => closeDialog(dialog))); dialog.addEventListener('close', () => {if (dialog.id === 'clip-dialog') libraryPreviewPlayer.clear(); if (!isLmsStudent) applyShortcutLabels();}); dialog.addEventListener('cancel', event => {if (busy) event.preventDefault();});});
 bindClick('play', playPause); bindClick('back', () => stepVideo(-.1)); bindClick('forward', () => stepVideo(.1));
+function openCompanionTab(url, windowName, label) {
+  const targetUrl = new URL(url, location.origin);
+  const tab = typeof window.open === 'function' ? window.open('', windowName) : null;
+  if (!tab) {
+    notify(`Your browser blocked opening ${label} in a new tab. Allow pop-ups for this site to keep Studio open.`, true);
+    return null;
+  }
+  let currentHref = '';
+  try {
+    currentHref = tab.location?.href || '';
+  } catch {
+    currentHref = '';
+  }
+  let sameDestination = false;
+  if (currentHref && currentHref !== 'about:blank') {
+    try {
+      const currentUrl = new URL(currentHref, location.origin);
+      sameDestination =
+        currentUrl.origin === targetUrl.origin &&
+        currentUrl.pathname.replace(/\/+$/, '') === targetUrl.pathname.replace(/\/+$/, '') &&
+        currentUrl.search === targetUrl.search;
+    } catch {}
+  }
+  if (!sameDestination) {
+    try {
+      if (currentHref === 'about:blank' && typeof tab.location?.replace === 'function') {
+        tab.location.replace(targetUrl.href);
+      } else if (typeof tab.location?.assign === 'function') {
+        tab.location.assign(targetUrl.href);
+      } else {
+        window.open(targetUrl.href, windowName);
+      }
+    } catch {
+      window.open(targetUrl.href, windowName);
+    }
+  }
+  try {
+    tab.focus?.();
+  } catch {}
+  return tab;
+}
 async function switchStudioView(next) {
   if (!cloudStorage || !lmsUser || next === storage.view) return;
+  if (hasPendingStudioWork({ignoreLegacyDirty: isLmsTeacher})) {
+    throw new Error('Finish or save your current work before switching modes.');
+  }
   try {
     if (isLmsTeacher && savedCount < editCount) await saveNow();
+    if (savedCount < editCount) {
+      throw new Error('Save your current review before switching modes.');
+    }
     await storage.request('/api/lms/studio-view', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({view: next})});
     location.assign('/studio?view='+encodeURIComponent(next));
   } catch (error) {
     throw error;
   }
 }
-bindClick('classes-link', () => location.assign(isLmsStudent?'/classes?view=participating':'/classes'));
+bindClick('classes-link', () => openCompanionTab(isLmsStudent?'/classes?view=participating':'/classes', 'clipresponse-classes', 'Classes'));
 bindClick('studio-panel-refresh', async () => {
   const button=$('studio-panel-refresh');
   if(button.disabled || studioTransition)return;
@@ -6314,9 +6417,16 @@ window.addEventListener('resize', () => requestAnimationFrame(fitSofa));
 document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitSofa));
 
 document.addEventListener('visibilitychange', () => {if (document.hidden) {pausePreview(); correctionVideo.pause();} else if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else refreshSourceFolder();});
-window.addEventListener('beforeunload', event => {if (renderTask || exportJobs.size || publishingReviews.size || savedCount < editCount || teacherRecorderActive) {event.preventDefault(); event.returnValue = '';}});
+window.addEventListener('beforeunload', event => {if (hasPendingStudioWork({includeOpenEmbeddedLibrary: false})) {event.preventDefault(); event.returnValue = '';}});
 // Every Cloudflare entry to this Studio shell shares the same tab lock, including /index.html.
-void runGuardedLifecycleApp({initialize:boot,pathname:cloudStorage ? '/studio' : location.pathname})
+void runGuardedLifecycleApp({
+  initialize: gate => {
+    activeStudioSession = gate?.session || null;
+    verifiedStudioAccountId = gate?.accountId || null;
+    return boot();
+  },
+  pathname: cloudStorage ? '/studio' : location.pathname
+})
   .catch(error=>{showStudioStartupError(error);notify('Unable to start the review studio: '+error.message,true);});
 
 new ResizeObserver(() => previewOverlays.forEach(entry => positionOverlay(entry))).observe($('video-shell'));

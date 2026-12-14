@@ -30,19 +30,34 @@ test('application paths reject protocol one and missing capability endpoints',as
   assert.equal(boots,1);
 });
 
-test('v2 blocks duplicate Studio across teacher/student routes and Retry transfers ownership',async()=>{
-  let first=0,second=0,blocked=null;
+test('v2 blocks duplicate Studio across teacher/student routes, clears inherited Studio name on blocked tab, and Retry transfers ownership',async()=>{
+  let first=0,second=0,blocked=null,firstCtx=null;
   const lock=locks(),events=[];
   const fetchImpl=async path=>path==='/api/lifecycle/capabilities'?answer(v2):answer({user:{id:'account-1'}});
-  const mkWindow=()=>({addEventListener:(name,fn)=>events.push(fn),
+  const mkWindow=(name='')=>({name,addEventListener:(ev,fn)=>events.push(fn),
     location:{reload:()=>{throw Error('Unexpected reload');}}});
-  assert.equal(await runGuardedLifecycleApp({initialize:async()=>first++,pathname:'/studio',
-    fetchImpl,locks:lock,window:mkWindow()}),'started');
+  const firstWin=mkWindow('clipresponse-studio');
+  assert.equal(await runGuardedLifecycleApp({initialize:async ctx=>{first++;firstCtx=ctx;},pathname:'/studio',
+    fetchImpl,locks:lock,window:firstWin}),'started');
+  assert.equal(firstCtx?.accountId,'account-1');
+  assert.equal(typeof firstCtx?.session?.snapshot,'function');
+  assert.equal(firstWin.name,'clipresponse-studio');
+
+  const duplicateWin=mkWindow('clipresponse-studio');
   assert.equal(await runGuardedLifecycleApp({initialize:async()=>second++,pathname:'/student',
-    fetchImpl,locks:lock,window:mkWindow(),
+    fetchImpl,locks:lock,window:duplicateWin,
     onBlocked:opts=>{blocked=opts;}}),'blocked');
+  assert.equal(duplicateWin.name,'','blocked tab must release inherited Studio window.name');
   assert.equal(first,1);assert.equal(second,0);
+
+  const unrelatedWin=mkWindow('other-name');
+  assert.equal(await runGuardedLifecycleApp({initialize:async()=>second++,pathname:'/student',
+    fetchImpl,locks:lock,window:unrelatedWin,
+    onBlocked:()=>{}}),'blocked');
+  assert.equal(unrelatedWin.name,'other-name');
+
   events[0]();await tick();
+  assert.equal(firstWin.name,'');
   assert.equal(await blocked.session.acquire('account-1'),true);
   await blocked.onReady();
   assert.equal(second,1);

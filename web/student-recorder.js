@@ -15,6 +15,7 @@ function createVideoDialog(title) {
 // Preview an uploaded file locally, or play an authorized comment attachment.
 export function openVideoPopup({file, src, assetId, storage, title = 'Video feedback', onUse, isUploader = false}) {
   const dialog = createVideoDialog(title);
+  if (onUse) dialog.dataset.pendingWork = '1';
   const video = document.createElement('video');
   video.controls = true; video.playsInline = true; video.preload = 'metadata';
   video.style.cssText = 'width:100%;max-height:55vh;background:#111;border-radius:8px';

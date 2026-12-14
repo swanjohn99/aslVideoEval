@@ -241,6 +241,14 @@ export async function startStudentClasses({
       : label;return date;
   }
 
+  const openStudentStudio=url=>openStudioTab(url,{
+    accountId,
+    onStatus:(message,info)=>{
+      if(info?.isError)onError(message);
+      else{onError('');setNotice(message);}
+    }
+  });
+
   function studentClassRow(course,expanded,toggle){
     const row=cloneHtmlTemplate('hierarchy-branch-row-template');row.classList.add('class-accordion-row');
     row.dataset.accordionId=course.id;
@@ -274,7 +282,7 @@ export async function startStudentClasses({
     meta.append(organizer.associations(course,null,{clickable:canEditPrefs(),showEditButton:true}));
 
     const actions=row.querySelector('.hierarchy-row-actions');
-    const viewBtn=button('View in Studio',()=>openStudioTab(studentStudioUrl({course})),'primary',false);
+    const viewBtn=button('View in Studio',()=>openStudentStudio(studentStudioUrl({course})),'primary',false);
     viewBtn.setAttribute('aria-label','View '+(course.title||course.name)+' in Studio');
     actions.append(viewBtn,button('Export your work',()=>openClassArchiveExport({course,ownerId:String(accountId),getAccountId:()=>disposed?'':String(accountId)}),'secondary'));
 
@@ -298,7 +306,7 @@ export async function startStudentClasses({
 
     row.querySelector('.class-row-metadata').remove();
     const actions=row.querySelector('.hierarchy-row-actions');
-    const viewBtn=button('View in Studio',()=>openStudioTab(studentStudioUrl({course,unit})),'secondary',false);
+    const viewBtn=button('View in Studio',()=>openStudentStudio(studentStudioUrl({course,unit})),'secondary',false);
     viewBtn.setAttribute('aria-label','View '+unit.title+' in Studio');
     actions.append(viewBtn);
 
@@ -318,7 +326,7 @@ export async function startStudentClasses({
     pill.dataset.tone=statusInfo.tone;
 
     const actions=cloneHtmlTemplate('hierarchy-actions-template');
-    const viewBtn=button('View in Studio',()=>openStudioTab(studentStudioUrl({course,unit,item})),'secondary',false);
+    const viewBtn=button('View in Studio',()=>openStudentStudio(studentStudioUrl({course,unit,item})),'secondary',false);
     viewBtn.setAttribute('aria-label','View '+item.title+' in Studio');
     actions.append(viewBtn);
 

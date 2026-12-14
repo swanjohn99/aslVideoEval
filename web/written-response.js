@@ -28,7 +28,8 @@ export async function mountWrittenResponse(root,{assignment,accountId,request,st
  const accepted=node('section');accepted.hidden=true;pane.append(accepted);
  const showAccepted=response=>{accepted.hidden=!response?.submitted_at;if(!accepted.hidden)accepted.replaceChildren(node('h3','Accepted writing'),node('p',response.submitted_text||''));};
  const path='/api/student/assignments/'+encodeURIComponent(assignment.id)+'/written-response';
- let saved,revision=0,timer,dirty=false,conflicted=false,flight=Promise.resolve(),pending=null;
+ let saved,revision=0,timer,dirty=false,sessionDirty=false,conflicted=false,flight=Promise.resolve(),pending=null;
+ const syncPending=()=>{if(sessionDirty||pending)pane.dataset.pendingWork='1';else delete pane.dataset.pendingWork;};
  const retain=()=>{try{localStorage.setItem(key,input.value);}catch{status.textContent='Local storage is unavailable. Download your writing before leaving.';}};
  try{saved=await request(path,{method:'GET'});revision=saved.response?.draft_revision||0;showAccepted(saved.response);let local;try{local=localStorage.getItem(key);}catch{}input.value=local??saved.response?.draft_text??'';dirty=input.value!==(saved.response?.draft_text||'');if(saved.feedback?.published_feedback){const published=node('section');published.dataset.writtenFeedback='true';published.append(node('h3','Teacher feedback'),node('p',saved.feedback.published_feedback));pane.append(published);}if(saved.response?.submitted_at)status.textContent='Written response submitted.';if(dirty)status.textContent='Local writing restored. Review it before submitting; the server draft differs.';if(saved.response_policy?.can_respond===false){input.readOnly=true;submit.disabled=true;status.textContent='This response is read-only. Your local writing is retained.';}}
  catch(error){try{input.value=localStorage.getItem(key)||'';}catch{}status.textContent=error.message+' Local writing remains available.';submit.disabled=true;return;}
@@ -39,14 +40,14 @@ export async function mountWrittenResponse(root,{assignment,accountId,request,st
    const body={text,expected_draft_revision:revision,content_revision_id:saved.content_revision_id,client_request_id:requestId()};
    // An uncertain request is retried with its exact identity before a new edit.
    const send=async operation=>request(path+(operation.submitting?'/submit':''),{method:operation.submitting?'POST':'PUT',body:JSON.stringify(operation.body)});
-   status.textContent='Saving...';submit.disabled=true;
-   try{if(pending){const replay=await send(pending);revision=replay.response.draft_revision;pending=null;body.expected_draft_revision=revision;}pending={body,submitting};const result=await send(pending);pending=null;revision=result.response.draft_revision;dirty=input.value!==text;status.textContent=dirty?'Draft changes not submitted.':submitting?'Written response submitted.':'Saved. Submit when ready.';}
+   status.textContent='Saving...';submit.disabled=true;syncPending();
+   try{if(pending){const replay=await send(pending);revision=replay.response.draft_revision;pending=null;body.expected_draft_revision=revision;}pending={body,submitting};syncPending();const result=await send(pending);pending=null;revision=result.response.draft_revision;dirty=input.value!==text;sessionDirty=dirty;status.textContent=dirty?'Draft changes not submitted.':submitting?'Written response submitted.':'Saved. Submit when ready.';}
    catch(error){if([400,403,409].includes(error.status)){conflicted=true;pending=null;}status.textContent=error.message+' Your local writing is retained. Reload to reconcile changes.';}
-   finally{submit.disabled=conflicted;}
+   finally{submit.disabled=conflicted;syncPending();}
   });return flight;
  };
  pane.submissionSnapshot=async()=>{clearTimeout(timer);const text=input.value;retain();await flight;if(conflicted)throw new Error('Reconcile the writing draft before submitting.');return {text,revision};};
- input.oninput=()=>{dirty=true;retain();status.textContent='Draft changes not submitted.';clearTimeout(timer);timer=setTimeout(()=>void save(),revision?500:0);};
+ input.oninput=()=>{dirty=true;sessionDirty=true;syncPending();retain();status.textContent='Draft changes not submitted.';clearTimeout(timer);timer=setTimeout(()=>void save(),revision?500:0);};
  submit.onclick=()=>{clearTimeout(timer);void save(true);};
  pane.refreshWriting=async()=>{
   try{const latest=await request(path,{method:'GET'});showAccepted(latest.response);if(pending)return;
@@ -179,6 +180,7 @@ async function mountBlobWrittenResponse(root,{assignment,accountId,studentRespon
  // Drafts remain strictly local on this device until explicit Submit.
  input.oninput=()=>{
   if(locked)return;
+  pane.dataset.sessionDirty='1';
   writeLocal(input.value);
   pendingRequestId=null;pendingText=null;
   status.textContent='Draft saved locally on this device. Click Submit written response when ready.';
@@ -193,7 +195,7 @@ async function mountBlobWrittenResponse(root,{assignment,accountId,studentRespon
    pendingText=text;
    pendingRequestId=requestId();
   }
-  submitting=true;submit.disabled=true;status.textContent='Submitting written response…';
+  submitting=true;pane.dataset.submitting='1';submit.disabled=true;status.textContent='Submitting written response…';
   try{
    const receipt=await studentResponseStore.submitWritten({
     assignment_id:assignment.id,
@@ -204,6 +206,7 @@ async function mountBlobWrittenResponse(root,{assignment,accountId,studentRespon
     client_request_id:pendingRequestId
    });
    pendingRequestId=null;pendingText=null;
+   delete pane.dataset.sessionDirty;
    clearLocal();
    renderServerState({
     ...receipt,
@@ -219,6 +222,7 @@ async function mountBlobWrittenResponse(root,{assignment,accountId,studentRespon
    }
   }finally{
    submitting=false;
+   delete pane.dataset.submitting;
    submit.disabled=locked;
   }
  };
