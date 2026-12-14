@@ -35,7 +35,7 @@ export function classFilterStatus(course,now=Date.now()){
 // Warnings follow the same effective cutoff as the shared archival predicate.
 // Keep persisted historical archives read-only, including pre-fix archives.
 export function teacherGraceWarnings(course,now=Date.now()){
-  if(course.student_organization||course.archived_at||course.read_only||course.inactive||!hasClassEnded(course,now))return [];
+  if(course.publication_state!=='published'||course.student_organization||course.archived_at||course.read_only||course.inactive||!hasClassEnded(course,now))return [];
   return [...openPublishedAssignments(course,now)];
 }
 export function teacherClassBoundary(courses,now=Date.now()){
