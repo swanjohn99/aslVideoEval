@@ -14,6 +14,7 @@ import {mountAccountMenu,signOutAccount} from '../account-menu.js';
 import {openStudioTab} from '../studio-tab.js';
 import {startStudentClasses} from './student-classes-view.js';
 import {cloneHtmlTemplate} from './views/controls.js';
+import {classMatchSignature,renderSignature} from '../classes-render-reconcile.js';
 
 const $=id=>document.getElementById(id);
 const el=(tag,cls='',value='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value)n.textContent=value;return n;};
@@ -395,12 +396,20 @@ function renderClass(match){
 }
 function renderRows(){
   if(!organizerReady||!latest?.dashboard)return;
+  const host=$('teaching-classes'),searching=!!query(),sort=organizer.sortFor('classes');
   const results=searchTeachingClasses(organizer.classes(),periods,query(),c=>c.tag_names||[]);
-  renderBrowserRows($('teaching-classes'),results,renderClass,{preserveScheduleLabels:true});
-  if(results.length)$('teaching-classes').prepend(browserSortHeader(organizer,'classes'));
-  for(const card of $('teaching-classes').querySelectorAll('.teaching-class')){const title=card.querySelector('.class-accordion-row .accordion-name-button'),full=card.querySelector('.hierarchy-full-title');if(title&&full)full.hidden=title.clientWidth===0||title.scrollWidth<=title.clientWidth;}
-  if(!results.length)$('teaching-classes').append(el('p','empty-card',query()?'No matching classes.':'No classes in this view. Create a class or clear filters.'));
-  $('class-search-status').textContent=query()?results.length+' matching classes':'';
+  const signatureFor=match=>{
+    const c=match.course;
+    return classMatchSignature(match,{searching,expanded:branchExpanded(openClasses,searchClasses,c.id,searching,match.units.size>0),
+      unitExpanded:(u,m)=>branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size),
+      context:[account,sort,canEdit(),busy,navigator.onLine!==false,classState(c.id),latest?.assignmentActivity?.[c.id]||null,organizer.rowRenderContext(c)]});
+  };
+  renderBrowserRows(host,results,renderClass,{preserveScheduleLabels:true,scope:account,signatureFor,
+    renderHeader:()=>browserSortHeader(organizer,'classes'),headerKey:renderSignature(sort),
+    emptyMessage:query()?'No matching classes.':'No classes in this view. Create a class or clear filters.'});
+  for(const card of host.querySelectorAll('.teaching-class')){const title=card.querySelector('.class-accordion-row .accordion-name-button'),full=card.querySelector('.hierarchy-full-title');if(title&&full){const hidden=title.clientWidth===0||title.scrollWidth<=title.clientWidth;if(full.hidden!==hidden)full.hidden=hidden;}}
+  const status=$('class-search-status'),label=query()?results.length+' matching classes':'';
+  if(status.textContent!==label)status.textContent=label;
 }
 function editDialog({kind,item,unit,parent,course,renameOnly=false,focus='details'}){
   if(!canEdit())return;
@@ -502,7 +511,7 @@ async function start(){
     if(!status)return false;
     if(status.user&&accountMenu)accountMenu.setUser(status.user,{teacher:true});
     if(status.account_id!==account){
-      writes=false;renderControls();throw Error('Signed-in account changed. Reload online to open your workspace.');
+      writes=false;renderControls();renderRows();throw Error('Signed-in account changed. Reload online to open your workspace.');
     }
     writes=status.writes_available===true;
     return true;
@@ -529,7 +538,7 @@ $('discard-reload').onclick=()=>run(()=>{
 $('correct').onclick=()=>run(()=>serverAction(()=>adapter.correctRejected()));
 $('class-search').oninput=()=>{if(studentMode)return;searchClasses.clear();searchUnits.clear();renderRows();};
 document.addEventListener('click',e=>{for(const d of document.querySelectorAll('.row-menu[open]'))if(!d.contains(e.target))d.open=false;});
-window.addEventListener('offline',()=>{if(!studentMode)renderControls();});
+window.addEventListener('offline',()=>{if(!studentMode){renderControls();renderRows();}});
 window.addEventListener('online',()=>{
   if(studentMode)return;
   renderControls();

@@ -14,6 +14,7 @@ import {classesScheduleRange} from '../schedule-summary.js';
 import {scheduleStatus,nextScheduleBoundary} from '../../shared/classes-data/scheduling.js';
 import {openStudioTab} from '../studio-tab.js';
 import {cloneHtmlTemplate} from './views/controls.js';
+import {classMatchSignature,renderSignature} from '../classes-render-reconcile.js';
 
 const $=id=>document.getElementById(id);
 const el=(tag,cls='',value='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value)n.textContent=value;return n;};
@@ -305,14 +306,14 @@ export async function startStudentClasses({
       status:cloneHtmlTemplate('hierarchy-published-template'),actions});
   }
 
-  function studentContentRow(item,unit,course,match){
+  function studentContentRow(item,unit,course,match,now){
     const group=cloneHtmlTemplate('hierarchy-content-row-template'),row=group.firstElementChild;row.classList.add('classes-student-content-row');
     const name=row.querySelector('.content-outline-name');
     name.append(contentKindIcon(item.kind));
     const titleSpan=cloneHtmlTemplate('hierarchy-student-item-title-template');titleSpan.textContent=item.title;
     name.append(titleSpan);
 
-    const statusInfo=studentItemStatusBadge(item,course);
+    const statusInfo=studentItemStatusBadge(item,course,now);
     const pill=cloneHtmlTemplate('hierarchy-student-status-template');pill.textContent=statusInfo.label;
     pill.dataset.tone=statusInfo.tone;
 
@@ -326,6 +327,7 @@ export async function startStudentClasses({
     return group;
   }
 
+  let renderNow=Date.now();
   function renderClassCard(match){
     const c=match.course;
     const searching=!!query();
@@ -354,7 +356,7 @@ export async function startStudentClasses({
           contents.id='unit-panel-'+u.id;
           const list=contents.querySelector('.ordered-teaching-content');
           for(const item of sortBrowserItems(u.content_items||[],activeSort,'content')){
-            list.append(studentContentRow(item,u,c,m));
+            list.append(studentContentRow(item,u,c,m,renderNow));
           }
           if(!(u.content_items||[]).length){
             list.append(el('p','empty-card','No published lessons or assignments in this unit yet.'));
@@ -374,18 +376,23 @@ export async function startStudentClasses({
   function renderRows(){
     const host=$('teaching-classes');
     if(!organizerReady||!host)return;
+    renderNow=Date.now();
+    const searching=!!query(),sort=organizer.sortFor('classes');
     const results=searchTeachingClasses(organizer.classes(),periods,query(),c=>c.tag_names||[]);
-    renderBrowserRows(host,results,renderClassCard,{studentOutline:true});
-    if(results.length)host.prepend(browserSortHeader(organizer,'classes'));
-    if(!results.length){
-      host.append(el('p','empty-card',query()
-        ? 'No matching classes.'
-        : projectedCourses.length
-          ? 'No classes match your current filters. Clear filters to see all enrolled classes.'
-          : 'You are not enrolled in any published classes yet.'));
-    }
-    const statusEl=$('class-search-status');
-    if(statusEl)statusEl.textContent=query()?`${results.length} matching class${results.length===1?'':'es'}`:'';
+    const signatureFor=match=>{
+      const c=match.course,expanded=branchExpanded(openClasses,searchClasses,c.id,searching,match.units.size>0);
+      const unitExpanded=(u,m)=>branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size);
+      const itemStates=expanded?(c.units||[]).filter(u=>unitExpanded(u,match.units.get(u.id))).map(u=>
+        [u.id,(u.content_items||[]).map(item=>[item.id,studentItemStatusBadge(item,c,renderNow)])]):[];
+      return classMatchSignature(match,{searching,expanded,unitExpanded,context:[accountId,sort,canEditPrefs(),organizer.rowRenderContext(c),itemStates]});
+    };
+    renderBrowserRows(host,results,renderClassCard,{studentOutline:true,scope:accountId,signatureFor,
+      renderHeader:()=>browserSortHeader(organizer,'classes'),headerKey:renderSignature(sort),
+      emptyMessage:query()?'No matching classes.':projectedCourses.length
+        ?'No classes match your current filters. Clear filters to see all enrolled classes.'
+        :'You are not enrolled in any published classes yet.'});
+    const statusEl=$('class-search-status'),label=query()?`${results.length} matching class${results.length===1?'':'es'}`:'';
+    if(statusEl&&statusEl.textContent!==label)statusEl.textContent=label;
   }
 
   function openTagManager(){
