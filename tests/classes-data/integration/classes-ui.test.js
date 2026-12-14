@@ -203,10 +203,11 @@ test('Classes exposes Copy invitation link without hardcoding worker origin and 
   assert.doesNotMatch(settingsView,/not connected to this isolated workspace/i);
   assert.match(settingsView,/class-settings-roster-head/);
   assert.match(settingsView,/class-settings-roster-list/);
-  assert.match(settingsView,/Accepted invitation/);
+  const settingsHtml=readFileSync(new URL('../../../web/templates/class-settings.html',import.meta.url),'utf8');
+  assert.match(settingsHtml,/Accepted invitation/);
   assert.match(settingsView,/selectedRemovalIds/);
   // Keep the roster first and both policy controls at the bottom of Student access.
-  assert.match(settingsView,/root\.append\(rosterHeading,rosterNote,rosterHead,rosterList\);\s*root\.append\([^\n]*'Content downloads'[^\n]*exportNotice,acknowledgment\);\s*root\.append\([^\n]*field\('Student video retention',retention\)\);/);
+  assert.match(settingsHtml,/Student access[\s\S]*class-settings-roster-list[\s\S]*Content downloads[\s\S]*Student video retention/);
 });
 
 test('Classes enables Delete class for inactive classes while keeping edits and child deletions read-only',()=>{
@@ -257,7 +258,8 @@ test('Classes provides Edit in Studio for lessons and assignments and delegates 
   assert.match(entry,/button\('Edit in Studio'/);
   assert.match(entry,/onEditInStudio/);
   assert.match(nodeEditor,/!isLinkedLibraryItem\(item\)/);
-  assert.match(nodeEditor,/button\('Edit in Studio'/);
+  assert.match(nodeEditor,/\[data-edit-studio\]/);
+  assert.match(html,/data-edit-studio>Edit in Studio/);
   assert.doesNotMatch(nodeEditor,/instructional-editor/);
   assert.doesNotMatch(assessment,/quizQuestionEditor|classes-type-switch/);
   assert.doesNotMatch(css,/classes-instructional-editor|classes-rich-text|classes-type-switch/);

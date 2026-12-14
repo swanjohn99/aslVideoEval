@@ -95,7 +95,8 @@ test('canonical assessment affects definition hash and public assessment strips 
 test('Classes keeps assignment response guidance and delegates instructional authoring to Studio',()=>{
   const source=readFileSync(new URL('../../../web/classes-data/views/node-editor.js',import.meta.url),'utf8');
   assert.doesNotMatch(source,/createInstructionalEditor/);
-  assert.match(source,/Edit in Studio/);
+  const editorHtml=readFileSync(new URL('../../../web/templates/node-editor.html',import.meta.url),'utf8');
+  assert.match(editorHtml,/Edit in Studio/);
   assert.match(source,/if\(kind==='assignment'\)\{/);
   assert.match(source,/sections\.push\(schedule\.assignmentDeadline\)/);
   const assessment=readFileSync(new URL('../../../web/classes-data/assessment-editor.js',import.meta.url),'utf8');

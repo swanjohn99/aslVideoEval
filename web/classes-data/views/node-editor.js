@@ -1,7 +1,7 @@
 import {createAssessmentEditor} from '../assessment-editor.js';
 import {createScheduleSection} from './schedule-section.js';
 import {createClassSettingsSection} from './class-settings-section.js';
-import {el,field,button,section} from './controls.js';
+import {cloneHtmlTemplate} from './controls.js';
 
 export function isLinkedLibraryItem(item){
   if(!item||typeof item!=='object')return false;
@@ -40,40 +40,32 @@ export function composeNodeSections({kind,item,course,unit,renameOnly=false,clas
   return sections;
 }
 export function openNodeEditor({kind,item,course,unit,renameOnly=false,focus='details',classOptions,lockedActivity=null,canEdit,onDone,onEditInStudio}){
-  const dialog=el('dialog','class-settings-dialog classes-node-editor'),form=el('form'),body=el('div','class-settings-body'),footer=el('footer','class-settings-footer'),msg=el('p','form-note');
+  const dialog=cloneHtmlTemplate('classes-node-editor-template'),form=dialog.querySelector('form'),body=dialog.querySelector('.class-settings-body'),msg=body.querySelector('[role="alert"]');
   const headingText=(renameOnly?'Rename ':item?'Edit ':'Create ')+kind;
-  dialog.setAttribute('aria-label',headingText);msg.setAttribute('role','alert');
-  const title=el('input');title.required=true;title.maxLength=200;title.value=item?.title||'';
-  const details=section('details',item&&!renameOnly?'Details':'');
-  details.append(field(kind[0].toUpperCase()+kind.slice(1)+' name',title));
+  dialog.setAttribute('aria-label',headingText);
+  dialog.querySelector('.eyebrow').textContent=kind.toUpperCase();
+  dialog.querySelector('h2').textContent=headingText;
+  const title=body.querySelector('[data-name]');title.value=item?.title||'';
+  body.querySelector('[data-name-label]').textContent=kind[0].toUpperCase()+kind.slice(1)+' name';
+  if(!item||renameOnly)body.querySelector('[data-editor-section="details"] h3').remove();
   const sections=composeNodeSections({kind,item,course,unit,renameOnly,classOptions});
+  const banner=body.querySelector('.classes-lock-banner');
   if(kind==='assignment'&&item&&!renameOnly&&Number(lockedActivity?.students_started||0)>0){
     const started=Number(lockedActivity.students_started);
     const submitted=Number(lockedActivity.students_submitted||0);
-    const banner=el('div','classes-lock-banner');
-    banner.setAttribute('role','note');
-    banner.append(
-      el('strong','',`Students have started this assignment (${started} started · ${submitted} submitted).`),
-      el('p','','Title and schedule updates save on this version. Changing protected assignment settings will close this version to new submissions and create a new draft replacement for students who have not yet submitted.')
-    );
-    body.append(banner);
-  }
-  body.append(details,...sections.map(s=>s.element));
+    banner.querySelector('strong').textContent=`Students have started this assignment (${started} started · ${submitted} submitted).`;
+  }else banner.remove();
+  const callout=body.querySelector('[data-editor-section="studio-authoring"]');
+  callout.before(...sections.map(s=>s.element));
   if((kind==='lesson'||kind==='assignment')&&item&&!renameOnly&&onEditInStudio&&!isLinkedLibraryItem(item)){
-    const callout=section('studio-authoring','Studio content');
-    callout.classList.add('classes-studio-callout');
-    callout.append(
-      el('p','',kind==='assignment'?'Instruction text, video upload/recording, and timestamped quiz checkpoints are edited in Studio.':'Instruction text, video upload/recording, and timed comments are edited in Studio.'),
-      button('Edit in Studio',()=>{dialog.close();onEditInStudio();},'secondary')
-    );
-    body.append(callout);
-  }
-  body.append(msg);
-  const save=button(item?'Done':'Create '+kind,()=>{},'primary');save.type='submit';
-  const cancel=button('Cancel',()=>dialog.close()),close=button('×',()=>dialog.close(),'quiet');close.setAttribute('aria-label','Close '+headingText);
-  footer.append(cancel,save);
-  const header=el('header','class-settings-head'),heading=el('div');heading.append(el('p','eyebrow',kind.toUpperCase()),el('h2','',headingText));
-  header.append(heading,close);form.append(header,body,footer);dialog.append(form);document.body.append(dialog);
+    callout.querySelector('p').textContent=kind==='assignment'?'Instruction text, video upload/recording, and timestamped quiz checkpoints are edited in Studio.':'Instruction text, video upload/recording, and timed comments are edited in Studio.';
+    callout.querySelector('[data-edit-studio]').onclick=()=>{dialog.close();onEditInStudio();};
+  }else callout.remove();
+  const save=dialog.querySelector('[data-save]'),cancel=dialog.querySelector('[data-cancel]'),close=dialog.querySelector('[data-close]');
+  save.textContent=item?'Done':'Create '+kind;
+  cancel.onclick=close.onclick=()=>dialog.close();
+  close.setAttribute('aria-label','Close '+headingText);
+  document.body.append(dialog);
   dialog.onclose=()=>dialog.remove();
   let saving=false;
   const updateSave=()=>{save.disabled=saving||sections.some(part=>part.valid&&!part.valid());};
