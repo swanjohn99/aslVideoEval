@@ -40,6 +40,20 @@ This document describes the technical architecture for single-active-Studio tab 
 - Shared across `listenForStudioTabRequests({ canNavigate })`, `switchStudioView()`, and `beforeunload` in `web/app.js` (and `unitDiscussion`'s `beforeunload` handler).
 - **Companion navigation from Studio:** Navigating out of Studio via top-bar **Classes**, the Studio **Library** dropdown (`target="_blank" rel="noopener"`), or `unitDiscussion` **Back to Classes** / **Back to Library** opens Classes or Library in a separate tab (reusing named companion tabs without reloading when already at the destination URL) so the active Studio tab remains open with its state preserved.
 
-## Follow-up scope (PR 2)
+## External caller consolidation (PR 2)
 
-PR 2 completes consolidation of remaining direct external Studio links (`Classes ×`, `class-invitation.html`/`class-invitation.js`, `grant.html`/`grant.js`, standalone Response Library close in `web/library-page.js`, brand `/` links, `account-menu.js` external mode switching, and removing the unused `studentClassRow` helper in `web/class-browser.js`), plus multi-page Playwright tests and staging verification.
+- **Preflight and link helpers in `web/studio-tab.js`:**
+  - `requestExistingStudioTab({ checkOnly: true })` and `canNavigateExistingStudioTab(url, options)` probe an active Studio owner over `BroadcastChannel` (`'focused'`, `'busy'`, or `'ready'`) without calling `focus()` or `location.assign()`, returning `false` when Studio is busy with pending work or locked without acknowledging.
+  - `bindStudioLink(element, options)` intercepts unmodified primary clicks on Studio anchors (skipping middle/modifier clicks and non-`_self` targets) and delegates to `openStudioTab`.
+- **External account-menu mode switching (`web/account-menu.js`):**
+  - When no custom `onSwitchMode` handler is supplied, `mountAccountMenu` routes mode switches through `persistAccountMode(..., { reuseStudioTab: true, allowSameTabFallback: true, accountId, onStatus })`.
+  - When `reuseStudioTab` targets a Studio URL for an active account, `persistAccountMode` runs `canNavigateExistingStudioTab` **before** calling `PUT /api/lms/studio-view`, refusing to mutate server preference if an existing Studio tab is busy or unreachable. Onboarding redirects (`/invite?...`) and non-`reuseStudioTab` callers keep direct `location.assign`.
+- **Consolidated external entry points:**
+  - `web/classes-data/preview.js`: `#classes-back` (dynamic `/studio` vs `/studio?view=participating`), `.portal-topbar a.brand`, and `mountAccountMenu` share `reportStudioStatus`, `preserveTarget: true`, and `allowSameTabFallback: false`.
+  - `web/class-library-ui.js` & `web/library-page.js`: shared instructional Library `Edit in Studio` calls `onOpenStudio` (which preflights via `canNavigateExistingStudioTab`, releases the Library workspace lock, pauses the Library page behind a `Resume Library` notice, and hands off via `openStudioTab`) or falls back to `openStudioTab`; `normalizeStudioTarget` / `isSameStudioTarget` compare `library_workspace` and `library_node` for nested Library entries; standalone Response Library close (`onClose`) and `#teaching-library-page .library-brand` call `openStudioTab` / `bindStudioLink` with `preserveTarget: true` and `allowSameTabFallback: false`; `mountAccountMenu` surfaces errors via `notify`.
+  - `web/app.js`: embedded Response Library modal clicks on `.library-brand` close `sharedResponseLibrary` cleanly in-page rather than navigating away to `/`.
+  - `web/class-invitation.js`: `#open-class`, `.invite-back`, `mountAccountMenu`, and the already-member redirect use `openStudioTab` / `bindStudioLink` with `allowSameTabFallback: true`.
+  - `web/grant.js`: `.portal-topbar a[href="/studio"]`, `.portal-topbar a.brand`, and `mountAccountMenu` share `bindStudioLink` and `#error` status reporting (`preserveTarget: true`, `allowSameTabFallback: false`).
+- **Dead code removal:** Removed unused `studentClassRow` and its exclusive helpers (`focus`, `mark`, `expander`, `itemsFor`) from `web/class-browser.js`.
+- **Browser test coverage:** Real multi-tab Chromium coverage lives in `tests/studio-tab-browser.test.js` (`window.open`, `navigator.locks`, `BroadcastChannel`, simultaneous launch race, blocked retry recovery, `persistAccountMode`, `bindStudioLink`, and cross-account isolation).
+

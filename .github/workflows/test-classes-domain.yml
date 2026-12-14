@@ -37,6 +37,8 @@ jobs:
         run: node --test tests/lifecycle-routes.test.js tests/video-cache-playback.test.js tests/cloudflare-media-transport.test.js
       - name: Install Chromium for Web Worker fingerprint parity
         run: npx playwright install --with-deps chromium
+      - name: Test Studio single-tab coordination in unit and real multi-page Chromium flows
+        run: node --test tests/studio-tab.test.js tests/account-menu.test.js tests/lifecycle-app-gate.test.js tests/studio-tab-browser.test.js
       - name: Test all shared instructional Library browser interactions
         run: npm run test:library:shared
       - name: Test cross-runtime fingerprint parity

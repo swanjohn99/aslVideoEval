@@ -3,6 +3,7 @@ import {exportBranchToLibrary,validateLibraryEntry} from '../shared/classes-data
 import {EXPECTED_RESPONSE_FORMAT_OPTIONS} from '../shared/classes-data/instructional-content.js';
 import {libraryStudioUrl} from './classes-data/library-catalog.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
+import {openStudioTab} from './studio-tab.js';
 
 // All tree operations work on an independent Library document, not a class.
 const directLink=node=>node?.reuse_mode==='copy'||node?.source?.mode==='copy'?false:node?.reuse_mode==='link'||node?.source?.mode==='link'||Boolean(node?.library_id);
@@ -77,7 +78,8 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
   }
   return validateLibraryEntry(next);
 }
-function treeControls(entry,host,{mutate,busy,catalog,accountId,act,workspace}){
+function treeControls(entry,host,{mutate,busy,catalog,accountId,act,workspace,onOpenStudio=null,onStatus=null}){
+  const notifyStudio=message=>onStatus?.(message);
   const add=(parent,kind)=>button('+ '+kind,()=>{
     const title=prompt('New '+kind+' name');
     if(title!==null&&title.trim())mutate({type:'add',id:parent.id,kind,title});
@@ -99,7 +101,21 @@ function treeControls(entry,host,{mutate,busy,catalog,accountId,act,workspace}){
   const source=node=>catalog?.workspace(node.type||'unit');
   const edit=(node,actions)=>{
     const url=libraryStudioUrl(entry,node);
-    if(url){const action=button('Edit in Studio',()=>location.assign(url));action.disabled=navigator.onLine===false;actions.append(action);}
+    if(url){
+      const action=button('Edit in Studio',async()=>{
+        if(busy||action.disabled)return;
+        action.disabled=true;
+        try{
+          if(typeof onOpenStudio==='function')await onOpenStudio(url,{entry,node});
+          else await openStudioTab(url,{accountId,allowSameTabFallback:true,onStatus:notifyStudio});
+        }catch(error){
+          notifyStudio(error?.message||'Could not open Studio.');
+        }finally{
+          if(action.isConnected)action.disabled=navigator.onLine===false;
+        }
+      });
+      action.disabled=navigator.onLine===false;actions.append(action);
+    }
   };
   const reuse=(node,actions)=>{
     const kinds=(node.library_type==='class')?['unit']:Array.isArray(node.items)?['lesson','assignment']:[];
@@ -163,7 +179,7 @@ function renderOutline(entry,host){
   }
   if(!(entry.units||entry.items||[]).length)host.append(outlineItem('No units in this template.'));
 }
-export function mountClassLibrary(host,{onChoose,onClose=()=>{},workspace,deletionImpact,catalog:libraryCatalog,type='class',accountId,selectedEntryId=null}={}){
+export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=null,workspace,deletionImpact,catalog:libraryCatalog,type='class',accountId,selectedEntryId=null}={}){
   if(!workspace)throw Error('An account-scoped Library workspace is required.');
   const page=cloneHtmlTemplate('class-library-browser-template');
   host.append(page);
@@ -207,7 +223,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},workspace,deleti
       details.open=expanded.has(entry.id);
       details.ontoggle=()=>{if(details.open)expanded.add(entry.id);else expanded.delete(entry.id);};
       if(workspace&&!picker){
-        treeControls(entry,field('outline'),{catalog:catalogService,accountId,workspace,act,busy:busy||blocked(entry.id),mutate:async command=>{
+        treeControls(entry,field('outline'),{catalog:catalogService,accountId,workspace,act,busy:busy||blocked(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},mutate:async command=>{
           const change=async()=>{
           const next=editLibraryTree(entry,command);
           await workspace.save(next);expanded.add(entry.id);await localCatalog();

@@ -6,8 +6,6 @@ import {reconcileChildren,reconcileClassEntries} from './classes-render-reconcil
 const periods=new Set(['current','past','future','archived','draft','inactive']);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!=null)node.textContent=text;return node;};
 const button=(text,action,cls='secondary')=>{const node=el('button',cls,text);node.type='button';node.onclick=action;return node;};
-const focus=(node,key)=>{node.dataset.classFocusKey=key;return node;};
-const mark=(node,match)=>{if(match)node.classList.add('class-search-match');};
 export function browserResults(courses,query,tagNames=()=>[],allowedPeriods=periods,{preserveClassOrder=true}={}){
   return searchTeachingClasses(orderClassesNewestFirst(courses,{preserveClassOrder}),allowedPeriods,query);
 }
@@ -220,76 +218,4 @@ export function jumpToClassYear(host,year){
     window.scrollTo({top:window.scrollY+top-(header?.getBoundingClientRect().height||0)-8,behavior});
   }
 }
-function expander(name,expanded,action,key){
-  const toggle=focus(button('›',action,'accordion-toggle'),key);
-  toggle.setAttribute('aria-label',(expanded?'Collapse ':'Expand ')+name);
-  toggle.setAttribute('aria-expanded',String(expanded));return toggle;
-}
-function itemsFor(unit){
-  return unit.content_items?.length?unit.content_items:[...(unit.lessons||[]).map(item=>({...item,kind:'lesson'})),...(unit.assignments||[]).map(item=>({...item,kind:'assignment'}))];
-}
-export function studentClassRow(match,{organizer,expanded,unitExpanded,onClassToggle,onUnitToggle,onPreference,onOpen,searching=false,online=true}){
-  const {course}=match,org=course.student_organization;
-  const card=el('article','cloud-class teaching-class student-class');
-  const row=el('div','accordion-row class-accordion-row');
-  const title=el('div','accordion-name');
-  const name=button(course.name,onClassToggle,'accordion-name-button');name.setAttribute('aria-expanded',String(expanded));
-  title.append(contentKindIcon('class'),name);if(!expanded)title.append(organizer.favorite(course),organizer.associations(course));
-  const metadata=el('div','class-row-metadata');
-  const status=el('span','content-badge',org?.active?'Active':course.status==='future'?'Future':'Inactive');
-  metadata.append(status);
-  if(!expanded&&org?.open_assignment_count)metadata.append(el('span','form-note',org.open_assignment_count+' open assignment'+(org.open_assignment_count===1?'':'s')));
-  const controls=el('div','hierarchy-row-actions');
-  if(org?.active)controls.append(el('span','form-note','Always in workspace'));
-  else if(org){
-    const label=el('label','student-workspace-checkbox'),check=focus(el('input'),'workspace:'+course.id);
-    check.type='checkbox';check.checked=org.explicitly_added;check.disabled=!online;
-    check.setAttribute('aria-label','Show '+course.name+' in workspace');
-    check.onchange=async()=>{const desired=check.checked;check.checked=!!course.student_organization?.explicitly_added;check.disabled=true;try{await onPreference(course,{explicitly_added:desired});}finally{check.checked=!!course.student_organization?.explicitly_added;check.disabled=!online;}};
-    label.append(check,document.createTextNode('Show in workspace'));controls.append(label);
-  }
-  const personal=el('details','row-menu browser-actions'),personalSummary=el('summary','','More ▾'),personalOptions=el('div','row-menu-options');
-  personalSummary.setAttribute('aria-label','All actions for '+course.name);
-  personal.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();personal.open=false;personalSummary.focus();}});
-  personalOptions.append(organizer.favorite(course),organizer.associations(course));personal.append(personalSummary,personalOptions);controls.append(personal);
-  row.append(expander(course.name,expanded,onClassToggle,'class:'+course.id),title,metadata,controls);mark(row,match.title);card.append(row);
-  if(!expanded)return card;
-  const panel=el('div','class-expanded-panel'),units=el('div','teaching-units');
-  if(!course.units.length)units.append(el('p','form-note','No units yet.'));
-  if(course.units.length)units.append(browserSortHeader(organizer,'units'));
-  for(const unit of organizer.sortItems(course.units,'units')){
-    const unitMatch=match.units.get(unit.id),open=unitExpanded(unit,unitMatch);
-    const section=el('section','teaching-unit'),unitRow=el('div','accordion-row unit-accordion-row'),unitName=el('div','accordion-name');
-    const toggle=()=>onUnitToggle(unit,!open);
-    const title=button(unit.title,toggle,'accordion-name-button');title.setAttribute('aria-expanded',String(open));unitName.append(contentKindIcon('unit'),title);
-    unitRow.append(expander(unit.title,open,toggle,'unit:'+unit.id),unitName,el('span','form-note',open?'':classEndDate({...unit,schedule_timezone:course.schedule_timezone})||'No end date'),el('span','unit-content-count',open?'':itemsFor(unit).length+' items'));
-    mark(unitRow,unitMatch?.title);section.append(unitRow);
-    if(open){
-      const body=el('div','unit-expanded-panel');
-      const renderItem=item=>{
-        const itemRow=el('div','ordered-content-row'),link=el('a','content-title',item.title);
-        const query=new URLSearchParams({view:'participating',class:course.id,unit:unit.id});
-        query.set(item.kind==='lesson'?'unit_lesson':'assignment',item.id);
-        link.href='/studio?'+query;
-        if(onOpen)link.onclick=event=>{event.preventDefault();onOpen(course,unit,item);};
-        itemRow.append(contentKindIcon(item.kind),link);
-        mark(itemRow,unitMatch?.items.has(item.id));
-        if(item.response_policy?.history_only)itemRow.append(el('span','form-note','Previous version · Read-only'));
-        return itemRow;
-      };
-      const items=organizer.sortItems(itemsFor(unit),'content');if(items.length)body.append(browserSortHeader(organizer,'content'));
-      for(const item of items){
-        body.append(renderItem(item));
-        if(item.replacement_children?.length){
-          const group=el('div','assignment-chain');
-          for(const child of item.replacement_children)group.append(renderItem({...child,kind:'assignment'}));
-          body.append(group);
-        }
-      }
-      if(!items.length)body.append(el('p','form-note','No lessons or assignments yet.'));
-      section.append(body);
-    }
-    units.append(section);
-  }
-  panel.append(units);card.append(panel);return card;
-}
+

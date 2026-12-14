@@ -15,22 +15,24 @@ import {mountAccountMenu} from './account-menu.js';
 import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 import {libraryType,libraryUrl} from './library-route.js';
 import {createStandaloneResponseRequest} from './response-library-adapter.js';
+import {bindStudioLink,canNavigateExistingStudioTab,openStudioTab} from './studio-tab.js';
 
 const type=libraryType(location.search);
 const storage=new CloudflareStorage();
 storage.view='teaching';
 const $=id=>document.getElementById(id);
-const account=mountAccountMenu($('account-menu-host'));
+let workspace,session,identity,catalog;
 function notify(message,error=false){
   const status=$('message');status.textContent=message;status.classList.toggle('error',error);
   status.hidden=!message;
 }
+const reportStudioStatus=(message,info)=>notify(message,Boolean(info?.isError));
+const account=mountAccountMenu($('account-menu-host'),{onStatus:reportStudioStatus,getAccountId:()=>identity?.id||null});
 const request=async (path,options={})=>storage.request(path,{
   ...options,headers:{'Content-Type':'application/json',...(options.headers||{})}
 });
 const blobType=type==='unit'?'lesson':type==='composition'?'unit':type;
 const marker='clipresponse:library-offline-account';
-let workspace,session,identity,catalog;
 function lastOfflineAccount(){try{return localStorage.getItem(marker);}catch{return null;}}
 function embeddedUser(){try{return JSON.parse(document.querySelector('meta[name="library-user"]')?.content||'null');}catch{return null;}}
 async function authorize(){
@@ -81,11 +83,31 @@ async function cachedDeletionImpact(targetLibraryId){
     return computeDeletionImpact({activeClasses,targetLibraryId});
   }finally{classes.close();}
 }
+async function openLibraryItemInStudio(url){
+  const accountId=identity?.id||null;
+  if(!await canNavigateExistingStudioTab(url,{accountId,onStatus:reportStudioStatus}))return false;
+  catalog?.close();
+  session?.release();
+  const host=$('teaching-library-host');
+  const notice=document.createElement('section');
+  notice.className='clipresponse-single-tab-notice';
+  notice.setAttribute('role','status');
+  const message=document.createElement('p');
+  message.textContent='Editing this item in Studio. Resume this Library after you finish editing in Studio.';
+  const resume=document.createElement('button');
+  resume.type='button';
+  resume.textContent='Resume Library';
+  resume.onclick=()=>location.reload();
+  notice.append(message,resume);
+  host.replaceChildren(notice);
+  await openStudioTab(url,{accountId,allowSameTabFallback:true,onStatus:reportStudioStatus});
+  return true;
+}
 async function mount(){
   if(type!=='response'){
     document.title=blobType[0].toUpperCase()+blobType.slice(1)+' Library · ClipResponse';
     const host=$('teaching-library-host');
-    const browser=mountClassLibrary(host,{workspace,catalog,type:blobType,selectedEntryId:new URLSearchParams(location.search).get('entry'),accountId:identity.id,deletionImpact:cachedDeletionImpact,onClose:()=>location.assign('/classes')});
+    const browser=mountClassLibrary(host,{workspace,catalog,type:blobType,selectedEntryId:new URLSearchParams(location.search).get('entry'),accountId:identity.id,deletionImpact:cachedDeletionImpact,onOpenStudio:openLibraryItemInStudio,onClose:()=>location.assign('/classes')});
     window.addEventListener('online',()=>void refreshWithReleaseCheck(browser.refresh));
     window.addEventListener('focus',()=>void refreshWithReleaseCheck(browser.refresh));
     const toolbar=host.querySelector('.teaching-library-toolbar');
@@ -103,10 +125,24 @@ async function mount(){
     }}):request,
     pendingNamespace:response?'response':'teaching',
     notify,
-    onClose:({selectingEntry})=>{if(!selectingEntry)location.assign(response?'/studio?view=teaching':'/classes');}
+    onClose:({selectingEntry})=>{
+      if(selectingEntry)return;
+      if(response){
+        void openStudioTab('/studio?view=teaching',{accountId:identity?.id||null,preserveTarget:true,allowSameTabFallback:false,onStatus:reportStudioStatus});
+        return;
+      }
+      location.assign('/classes');
+    }
   });
   library.setUser();
   library.open(type,{navigate:false});
+  bindStudioLink(document.querySelector('#teaching-library-page .library-brand'),{
+    url:'/studio?view=teaching',
+    preserveTarget:true,
+    allowSameTabFallback:false,
+    getAccountId:()=>identity?.id||null,
+    onStatus:reportStudioStatus
+  });
   document.title=$('teaching-library-heading').textContent+' · ClipResponse';
   // Provide normal links so any of the libraries can be opened in a new tab.
   const menu=$('teaching-library-import').parentElement;

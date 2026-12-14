@@ -1,6 +1,7 @@
 import {getAccountStatus} from './submission-settings.js';
 import {mountAccountMenu} from './account-menu.js';
 import {grantPlans} from './grant-plans.js';
+import {bindStudioLink} from './studio-tab.js';
 const form=document.querySelector('#grant-form'),grid=document.querySelector('#plan-grid'),error=document.querySelector('#error');
 for(const p of grantPlans){
  const label=document.createElement('label');label.className='plan';
@@ -8,7 +9,12 @@ for(const p of grantPlans){
  const [radio,name,price,students,storage,retention]=label.children;
  radio.value=p.id;name.textContent=p.name;price.textContent='$'+p.price+'/mo';students.textContent='Up to '+p.students+' active students';storage.textContent=p.gb+' GB shared storage';retention.textContent=p.days+' days video retention';grid.append(label);
 }
-const account=mountAccountMenu(document.querySelector('#account-menu-host'));
+let accountId=null;
+let teacherMode=false;
+const reportStudioStatus=message=>{if(error)error.textContent=message||'';};
+const account=mountAccountMenu(document.querySelector('#account-menu-host'),{onStatus:reportStudioStatus,getAccountId:()=>accountId});
+bindStudioLink(document.querySelector('.portal-topbar a[href="/studio"]'),{preserveTarget:true,allowSameTabFallback:false,getAccountId:()=>accountId,onStatus:reportStudioStatus});
+bindStudioLink(document.querySelector('.portal-topbar a.brand'),{getUrl:()=>teacherMode?'/studio?view=teaching':'/studio',preserveTarget:true,allowSameTabFallback:false,getAccountId:()=>accountId,onStatus:reportStudioStatus});
 const signIn=()=>location.replace('/login?next='+encodeURIComponent('/grant'+location.search+location.hash));
 const classId=new URLSearchParams(location.search).get('class_id');
 async function load(){
@@ -16,7 +22,9 @@ async function load(){
   const {user}=await getAccountStatus();
   if(!user){signIn();return;}
   if(user.onboarding_pending){location.replace('/welcome');return;}
+  accountId=user.id||null;
   const teacher=user.studio_view==='teaching';
+  teacherMode=teacher;
   account.setUser(user,{teacher});
   document.querySelector('#grant-classes').hidden=!teacher;
   if(!classId)return;

@@ -1,13 +1,17 @@
 import {getAccountStatus} from './submission-settings.js';
 import {mountAccountMenu} from './account-menu.js';
+import {bindStudioLink,openStudioTab} from './studio-tab.js';
 const $=id=>document.getElementById(id);
 const code=new URLSearchParams(location.search).get('code')||'';
 const invitation='/invite?'+new URLSearchParams({code});
 const endpoint='/api/class-invitations/'+encodeURIComponent(code);
 const form=$('coupon-form'),button=$('join'),message=$('message'),card=$('card-option');
-const menu=mountAccountMenu($('account-menu-host'));
-const destination=id=>'/studio?'+new URLSearchParams({view:'participating',class:id,tab:'assignments'});
+let accountId=null;
 function status(text){message.textContent=text;}
+const menu=mountAccountMenu($('account-menu-host'),{onStatus:text=>status(text),getAccountId:()=>accountId});
+const destination=id=>'/studio?'+new URLSearchParams({view:'participating',class:id,tab:'assignments'});
+bindStudioLink($('open-class'),{allowSameTabFallback:true,getAccountId:()=>accountId,onStatus:text=>status(text)});
+bindStudioLink(document.querySelector('.invite-back'),{preserveTarget:true,allowSameTabFallback:true,getAccountId:()=>accountId,onStatus:text=>status(text)});
 function show(result,{joined=false}={}){
   $('class-name').textContent=result.class_name||'Class invitation';
   form.hidden=card.hidden=true;
@@ -16,7 +20,7 @@ function show(result,{joined=false}={}){
     $('open-class').href=destination(result.class_id);
     $('open-class').hidden=false;
     if(joined){status('You joined '+result.class_name+'.');$('open-class').focus();}
-    else location.replace(destination(result.class_id));
+    else void openStudioTab(destination(result.class_id),{accountId,allowSameTabFallback:true,onStatus:text=>status(text)});
   }else if(result.state==='enroll'){
     status('Use your coupon to join this class.');
     form.hidden=card.hidden=false;
@@ -44,6 +48,7 @@ try{
   if(!user)location.replace('/login?'+new URLSearchParams({next:invitation}));
   else if(user.onboarding_pending)location.replace('/welcome?'+new URLSearchParams({next:invitation}));
   else{
+    accountId=user.id||null;
     menu.setUser(user,{teacher:user.studio_view==='teaching',allowModeSwitch:false});
     if(!/^[0-9a-f]{32}$/.test(code))status('This class invitation is unavailable.');
     else{const result=await request();if(result)show(result);}
