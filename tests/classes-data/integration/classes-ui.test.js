@@ -233,7 +233,7 @@ test('Classes enables Delete class for inactive classes while keeping edits and 
   assert.match(entry,/function options\(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,course=null\)/);
   assert.match(entry,/Delete '\+kind,[^]+?!canDelete\]/);
   assert.match(entry,/const canDeleteClass=canEdit\(\)&&!blocked&&!c\.archived_at;/);
-  assert.match(entry,/branchRow\('class',c,c,expanded,toggle,enabled,canEdit\(\),cs,canDeleteClass\)/);
+  assert.match(entry,/branchRow\('class',c,c,expanded,toggle,enabled,canEdit\(\),cs,canDeleteClass,warnings\.length\)/);
 });
 
 test('Classes uses the shared Classes header with account menu and omits obsolete public workspace banner',()=>{
