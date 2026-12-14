@@ -239,6 +239,20 @@ export function listenForStudioTabRequests({
     const currentHref = (typeof getCurrentHref === 'function' ? getCurrentHref() : '') || win.location?.href || '';
     const sameTarget = isSameStudioTarget(currentHref, data.url, baseOrigin);
     const preserveMatch = Boolean(data.preserveTarget) && matchesPreservedStudioTarget(currentHref, data.url, baseOrigin);
+    if (data.checkOnly === true) {
+      const blocked = !(sameTarget || preserveMatch) && typeof canNavigate === 'function' && canNavigate() === false;
+      const status = (sameTarget || preserveMatch) ? 'focused' : (blocked ? 'busy' : 'ready');
+      try {
+        channel.postMessage({
+          type: 'studio-open-ack',
+          requestId: data.requestId,
+          status,
+          sameTarget: Boolean(sameTarget || preserveMatch),
+          focused: false
+        });
+      } catch {}
+      return;
+    }
     if (sameTarget || preserveMatch) {
       try {
         win.focus?.();
@@ -315,7 +329,8 @@ function requestExistingStudioTab(url, {
   channelName = STUDIO_TAB_CHANNEL,
   accountId = null,
   timeoutMs = 800,
-  preserveTarget = false
+  preserveTarget = false,
+  checkOnly = false
 } = {}) {
   const normalizedAccount = normalizeAccountId(accountId);
   if (!normalizedAccount || typeof BroadcastChannelImpl !== 'function') return Promise.resolve(null);
@@ -365,7 +380,8 @@ function requestExistingStudioTab(url, {
         requestId,
         url,
         accountId: normalizedAccount,
-        preserveTarget: Boolean(preserveTarget)
+        preserveTarget: Boolean(preserveTarget),
+        checkOnly: Boolean(checkOnly)
       });
     } catch {
       finish(null);
@@ -723,3 +739,140 @@ export async function openStudioTab(url, options = {}) {
     if (inFlightLaunches.get(win) === current) inFlightLaunches.delete(win);
   }
 }
+
+export async function canNavigateExistingStudioTab(url, {
+  win = globalThis.window,
+  locks = globalThis.navigator?.locks,
+  BroadcastChannelImpl = globalThis.BroadcastChannel,
+  channelName = STUDIO_TAB_CHANNEL,
+  accountId = null,
+  lockPrefix = STUDIO_LOCK_PREFIX,
+  launchLockPrefix = STUDIO_LAUNCH_LOCK_PREFIX,
+  timeoutMs = 800,
+  launchHoldMs = 1500,
+  preserveTarget = false,
+  onStatus = null
+} = {}) {
+  const baseOrigin = win?.location?.origin || 'https://example.invalid';
+  if (!url || !win || !isAllowedStudioTarget(url, baseOrigin)) return false;
+  const normalizedAccount = normalizeAccountId(accountId);
+  if (!normalizedAccount) return true;
+  let {active: lockHeld, launching: launchHeld} = await queryStudioLocks({
+    locks,
+    accountId: normalizedAccount,
+    lockPrefix,
+    launchLockPrefix
+  });
+  if (lockHeld === false && launchHeld === true) {
+    const readyReason = await waitForStudioReady({
+      BroadcastChannelImpl,
+      channelName,
+      accountId: normalizedAccount,
+      locks,
+      lockPrefix,
+      timeoutMs: launchHoldMs
+    });
+    if (readyReason !== 'aborted') {
+      ({active: lockHeld} = await queryStudioLocks({
+        locks,
+        accountId: normalizedAccount,
+        lockPrefix,
+        launchLockPrefix
+      }));
+    }
+  }
+  if (lockHeld === false) return true;
+  const ack = (lockHeld === true || typeof BroadcastChannelImpl === 'function')
+    ? await requestExistingStudioTab(url, {
+      BroadcastChannelImpl,
+      channelName,
+      accountId: normalizedAccount,
+      timeoutMs,
+      preserveTarget,
+      checkOnly: true
+    })
+    : null;
+  if (ack?.status === 'busy') {
+    const focused = focusCachedStudioTab(win);
+    onStatus?.('Studio is already open with unsaved work. Switch to your Studio tab before opening another item.', {
+      status: 'busy',
+      isError: true,
+      focused,
+      sameTarget: false
+    });
+    return false;
+  }
+  if (lockHeld === true && !ack) {
+    const focused = focusCachedStudioTab(win);
+    onStatus?.('Studio is already open in another tab. Switch to your existing Studio tab to continue.', {
+      status: 'locked',
+      isError: true,
+      focused,
+      sameTarget: false
+    });
+    return false;
+  }
+  return true;
+}
+
+export function bindStudioLink(element, {
+  url = null,
+  getUrl = null,
+  win = null,
+  preserveTarget = false,
+  allowSameTabFallback = false,
+  accountId = null,
+  getAccountId = null,
+  onStatus = null,
+  locks,
+  BroadcastChannelImpl,
+  channelName,
+  lockPrefix,
+  launchLockPrefix,
+  timeoutMs,
+  launchHoldMs
+} = {}) {
+  if (!element || typeof element.addEventListener !== 'function') return () => {};
+  const onClick = event => {
+    if (!event || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    const targetAttr = (element.getAttribute?.('target') || element.target || '').trim().toLowerCase();
+    if (targetAttr && targetAttr !== '_self') return;
+    const activeWin = win ?? element.ownerDocument?.defaultView ?? globalThis.window;
+    const baseOrigin = activeWin?.location?.origin || 'https://example.invalid';
+    const resolvedUrl = typeof getUrl === 'function'
+      ? getUrl(element)
+      : (url ?? (element.getAttribute?.('href') || element.href || ''));
+    if (!resolvedUrl || !activeWin || !isAllowedStudioTarget(resolvedUrl, baseOrigin)) return;
+    event.preventDefault();
+    const activeAccount = typeof getAccountId === 'function' ? getAccountId(element) : accountId;
+    const openOptions = {
+      win: activeWin,
+      accountId: activeAccount,
+      preserveTarget,
+      allowSameTabFallback,
+      onStatus
+    };
+    if (locks !== undefined) openOptions.locks = locks;
+    if (BroadcastChannelImpl !== undefined) openOptions.BroadcastChannelImpl = BroadcastChannelImpl;
+    if (channelName !== undefined) openOptions.channelName = channelName;
+    if (lockPrefix !== undefined) openOptions.lockPrefix = lockPrefix;
+    if (launchLockPrefix !== undefined) openOptions.launchLockPrefix = launchLockPrefix;
+    if (timeoutMs !== undefined) openOptions.timeoutMs = timeoutMs;
+    if (launchHoldMs !== undefined) openOptions.launchHoldMs = launchHoldMs;
+    void openStudioTab(resolvedUrl, openOptions).catch(error => {
+      onStatus?.(error?.message || 'Could not open Studio.', {
+        status: 'error',
+        isError: true,
+        focused: false,
+        sameTarget: false
+      });
+    });
+  };
+  element.addEventListener('click', onClick);
+  return () => {
+    element.removeEventListener?.('click', onClick);
+  };
+}
+

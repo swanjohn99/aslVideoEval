@@ -6,6 +6,8 @@ import {
   STUDIO_LOCK_PREFIX,
   STUDIO_TAB_CHANNEL,
   STUDIO_TAB_NAME,
+  bindStudioLink,
+  canNavigateExistingStudioTab,
   claimStudioWindowName,
   hasActiveStudioLock,
   isAllowedStudioTarget,
@@ -14,6 +16,7 @@ import {
   openStudioTab,
   releaseStudioWindowName
 } from '../web/studio-tab.js';
+import {persistAccountMode} from '../web/account-menu.js';
 
 const ORIGIN = 'https://clipresponse.example';
 
@@ -788,3 +791,325 @@ test('Edit in Studio callers, Studio entrypoint, and pending-work guards wire up
   assert.match(recorder, /dataset\.pendingWork/);
   assert.ok(STUDIO_LAUNCH_LOCK_PREFIX.startsWith('clipresponse:'));
 });
+
+test('canNavigateExistingStudioTab probes active Studio tab without focusing or navigating', async () => {
+  const FakeBroadcastChannel = createFakeBroadcastChannelClass();
+  let focusCalls = 0;
+  let assignedUrls = [];
+  let allowNav = true;
+  const studioWin = {
+    name: '',
+    location: {
+      origin: ORIGIN,
+      href: `${ORIGIN}/studio?view=teaching&class=c1&unit=u1&assignment=a1`,
+      assign(url) {
+        assignedUrls.push(url);
+      }
+    },
+    document: {hasFocus: () => false},
+    focus() {
+      focusCalls++;
+    }
+  };
+  const listener = listenForStudioTabRequests({
+    win: studioWin,
+    BroadcastChannelImpl: FakeBroadcastChannel,
+    getAccountId: () => 'teacher-1',
+    canNavigate: () => allowNav
+  });
+
+  try {
+    const callerWin = {location: {origin: ORIGIN}};
+    // No active lock: returns true without waiting for channel response.
+    const unlocked = await canNavigateExistingStudioTab('/studio?view=participating', {
+      win: callerWin,
+      locks: createLocks([]),
+      BroadcastChannelImpl: FakeBroadcastChannel,
+      accountId: 'teacher-1'
+    });
+    assert.equal(unlocked, true);
+
+    const activeLocks = createLocks([`${STUDIO_LOCK_PREFIX}teacher-1`]);
+
+    // Ready Studio tab: checkOnly returns true without calling focus() or location.assign().
+    const ready = await canNavigateExistingStudioTab('/studio?view=participating', {
+      win: callerWin,
+      locks: activeLocks,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+      accountId: 'teacher-1'
+    });
+    assert.equal(ready, true);
+    assert.equal(focusCalls, 0);
+    assert.deepEqual(assignedUrls, []);
+
+    // Preserve target match: checkOnly also avoids focus/navigation.
+    const preserved = await canNavigateExistingStudioTab('/studio', {
+      win: callerWin,
+      locks: activeLocks,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+      accountId: 'teacher-1',
+      preserveTarget: true
+    });
+    assert.equal(preserved, true);
+    assert.equal(focusCalls, 0);
+    assert.deepEqual(assignedUrls, []);
+
+    // Busy Studio tab: returns false and reports busy error status.
+    allowNav = false;
+    const busyStatuses = [];
+    const busyResult = await canNavigateExistingStudioTab('/studio?view=participating', {
+      win: callerWin,
+      locks: activeLocks,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+      accountId: 'teacher-1',
+      onStatus: (message, info) => busyStatuses.push({message, ...info})
+    });
+    assert.equal(busyResult, false);
+    assert.equal(busyStatuses.length, 1);
+    assert.equal(busyStatuses[0].status, 'busy');
+    assert.equal(busyStatuses[0].isError, true);
+    assert.equal(focusCalls, 0);
+    assert.deepEqual(assignedUrls, []);
+
+    // Locked without channel reply: returns false and reports locked error status.
+    listener.close();
+    const lockedStatuses = [];
+    const lockedResult = await canNavigateExistingStudioTab('/studio?view=participating', {
+      win: callerWin,
+      locks: activeLocks,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+      accountId: 'teacher-1',
+      timeoutMs: 25,
+      onStatus: (message, info) => lockedStatuses.push({message, ...info})
+    });
+    assert.equal(lockedResult, false);
+    assert.equal(lockedStatuses.length, 1);
+    assert.equal(lockedStatuses[0].status, 'locked');
+    assert.equal(lockedStatuses[0].isError, true);
+  } finally {
+    listener.close();
+  }
+});
+
+test('bindStudioLink intercepts unmodified primary clicks and delegates to openStudioTab', async () => {
+  const FakeBroadcastChannel = createFakeBroadcastChannelClass();
+  const locks = createLocks([`${STUDIO_LOCK_PREFIX}user-1`]);
+  const assignedUrls = [];
+  let focusCalls = 0;
+  const studioWin = {
+    name: '',
+    location: {
+      origin: ORIGIN,
+      href: `${ORIGIN}/studio?view=teaching&class=c1`,
+      assign(url) {
+        assignedUrls.push(url);
+      }
+    },
+    document: {hasFocus: () => true},
+    focus() {
+      focusCalls++;
+    }
+  };
+  const studioListener = listenForStudioTabRequests({
+    win: studioWin,
+    BroadcastChannelImpl: FakeBroadcastChannel,
+    getAccountId: () => 'user-1'
+  });
+
+  const listeners = new Map();
+  let hrefValue = '/studio?view=participating&class=c2&tab=assignments';
+  const callerWin = {location: {origin: ORIGIN}};
+  const element = {
+    ownerDocument: {defaultView: callerWin},
+    getAttribute(attr) {
+      if (attr === 'href') return hrefValue;
+      return null;
+    },
+    addEventListener(type, fn) {
+      listeners.set(type, fn);
+    },
+    removeEventListener(type, fn) {
+      if (listeners.get(type) === fn) listeners.delete(type);
+    }
+  };
+
+  let currentAccount = 'user-1';
+  const unbind = bindStudioLink(element, {
+    preserveTarget: false,
+    allowSameTabFallback: false,
+    getAccountId: () => currentAccount,
+    locks,
+    BroadcastChannelImpl: FakeBroadcastChannel
+  });
+
+  try {
+    const click = listeners.get('click');
+    assert.equal(typeof click, 'function');
+
+    // Ignores Ctrl/Cmd/Shift/Alt/middle-clicks without preventing default.
+    for (const ignored of [
+      {button: 1, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false},
+      {button: 0, metaKey: true, ctrlKey: false, shiftKey: false, altKey: false},
+      {button: 0, metaKey: false, ctrlKey: true, shiftKey: false, altKey: false},
+      {button: 0, metaKey: false, ctrlKey: false, shiftKey: true, altKey: false},
+      {button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: true},
+      {button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: true}
+    ]) {
+      let prevented = false;
+      click({...ignored, preventDefault() { prevented = true; }});
+      assert.equal(prevented, false);
+    }
+    assert.deepEqual(assignedUrls, []);
+
+    // Ignores non-Studio target href without preventing default.
+    hrefValue = '/classes';
+    let classesPrevented = false;
+    click({button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, preventDefault() { classesPrevented = true; }});
+    assert.equal(classesPrevented, false);
+
+    // Intercepts unmodified left click for dynamic Studio href.
+    hrefValue = '/studio?view=participating&class=c2&tab=assignments';
+    let studioPrevented = false;
+    click({button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, preventDefault() { studioPrevented = true; }});
+    assert.equal(studioPrevented, true);
+
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.deepEqual(assignedUrls, ['/studio?view=participating&class=c2&tab=assignments']);
+    assert.equal(focusCalls, 1);
+
+    unbind();
+    assert.equal(listeners.size, 0);
+  } finally {
+    studioListener.close();
+  }
+});
+
+test('persistAccountMode preflights busy Studio tab before PUT and routes ready switches through studio-tab', async () => {
+  const FakeBroadcastChannel = createFakeBroadcastChannelClass();
+  const locks = createLocks([`${STUDIO_LOCK_PREFIX}user-7`]);
+  let allowNav = false;
+  const studioAssigned = [];
+  const studioWin = {
+    name: '',
+    location: {
+      origin: ORIGIN,
+      href: `${ORIGIN}/studio?view=teaching`,
+      assign(url) {
+        studioAssigned.push(url);
+      }
+    },
+    document: {hasFocus: () => false},
+    focus() {}
+  };
+  const listener = listenForStudioTabRequests({
+    win: studioWin,
+    BroadcastChannelImpl: FakeBroadcastChannel,
+    getAccountId: () => 'user-7',
+    canNavigate: () => allowNav
+  });
+
+  try {
+    const fetchCalls = [];
+    const fetchImpl = async (url, init) => {
+      fetchCalls.push({url, init});
+      return {ok: true};
+    };
+    const callerAssigned = [];
+    const callerWin = {
+      location: {
+        origin: ORIGIN,
+        assign(url) {
+          callerAssigned.push(url);
+        }
+      }
+    };
+
+    // Busy Studio tab blocks server preference mutation.
+    const statuses = [];
+    const blocked = await persistAccountMode('participating', {
+      destination: '/studio?view=participating',
+      accountId: 'user-7',
+      reuseStudioTab: true,
+      fetchImpl,
+      win: callerWin,
+      locks,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+      onStatus: (message, info) => statuses.push({message, ...info})
+    });
+    assert.deepEqual(blocked, {status: 'blocked', switched: false});
+    assert.equal(fetchCalls.length, 0);
+    assert.deepEqual(studioAssigned, []);
+    assert.equal(statuses[0].status, 'busy');
+    assert.equal(statuses[0].isError, true);
+
+    // Ready Studio tab saves view and navigates existing Studio tab.
+    allowNav = true;
+    const switched = await persistAccountMode('participating', {
+      destination: '/studio?view=participating',
+      accountId: 'user-7',
+      reuseStudioTab: true,
+      fetchImpl,
+      win: callerWin,
+      locks,
+      BroadcastChannelImpl: FakeBroadcastChannel
+    });
+    assert.deepEqual(switched, {status: 'switched', switched: true});
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0].url, '/api/lms/studio-view');
+    assert.deepEqual(JSON.parse(fetchCalls[0].init.body), {view: 'participating'});
+    assert.deepEqual(studioAssigned, ['/studio?view=participating']);
+    assert.deepEqual(callerAssigned, []);
+
+    // Non-reuse / onboarding redirect preserves direct location.assign.
+    const onboarding = await persistAccountMode('participating', {
+      destination: '/invite?code=0123456789abcdef0123456789abcdef',
+      accountId: 'user-7',
+      reuseStudioTab: false,
+      fetchImpl,
+      win: callerWin,
+      locks,
+      BroadcastChannelImpl: FakeBroadcastChannel
+    });
+    assert.deepEqual(onboarding, {status: 'navigated', switched: true});
+    assert.deepEqual(callerAssigned, ['/invite?code=0123456789abcdef0123456789abcdef']);
+  } finally {
+    listener.close();
+  }
+});
+
+test('PR 2 external callers wire bindStudioLink, preflight mode switches, modal brand close, and remove dead studentClassRow', () => {
+  const preview = readFileSync(new URL('../web/classes-data/preview.js', import.meta.url), 'utf8');
+  const libraryPage = readFileSync(new URL('../web/library-page.js', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+  const invitation = readFileSync(new URL('../web/class-invitation.js', import.meta.url), 'utf8');
+  const grant = readFileSync(new URL('../web/grant.js', import.meta.url), 'utf8');
+  const classBrowser = readFileSync(new URL('../web/class-browser.js', import.meta.url), 'utf8');
+  const accountMenu = readFileSync(new URL('../web/account-menu.js', import.meta.url), 'utf8');
+
+  assert.match(accountMenu, /canNavigateExistingStudioTab/);
+  assert.match(accountMenu, /reuseStudioTab:\s*true/);
+
+  assert.match(preview, /onStatus:\s*reportStudioStatus/);
+  assert.match(preview, /bindStudioLink\(\$\('classes-back'\)/);
+  assert.match(preview, /bindStudioLink\(document\.querySelector\('\.portal-topbar a\.brand'\)/);
+
+  assert.match(libraryPage, /onStatus:\s*reportStudioStatus/);
+  assert.match(libraryPage, /openStudioTab\('\/studio\?view=teaching'/);
+  assert.match(libraryPage, /bindStudioLink\(document\.querySelector\('#teaching-library-page \.library-brand'\)/);
+
+  assert.match(app, /closest\?\.\('\.library-brand'\)[\s\S]*sharedResponseLibrary\?\.close\(\)/);
+
+  assert.match(invitation, /bindStudioLink\(\$\('open-class'\)/);
+  assert.match(invitation, /bindStudioLink\(document\.querySelector\('\.invite-back'\)/);
+  assert.match(invitation, /openStudioTab\(destination\(result\.class_id\)/);
+  assert.doesNotMatch(invitation, /location\.replace\(destination\(/);
+
+  assert.match(grant, /^import \{mountAccountMenu\} from '\.\/account-menu\.js';/m);
+  assert.match(grant, /bindStudioLink\(document\.querySelector\('\.portal-topbar a\[href="\/studio"\]'\)/);
+  assert.match(grant, /bindStudioLink\(document\.querySelector\('\.portal-topbar a\.brand'\)/);
+  assert.match(grant, /onStatus:\s*reportStudioStatus/);
+
+  assert.doesNotMatch(classBrowser, /\bstudentClassRow\b/);
+  assert.doesNotMatch(classBrowser, /\bitemsFor\b/);
+});
+

@@ -14,7 +14,7 @@ import {openNodeEditor,studioEditUrl,isLinkedLibraryItem} from './views/node-edi
 import {openStudentAccessDialog} from './views/student-access-dialog.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 import {mountAccountMenu,signOutAccount} from '../account-menu.js';
-import {openStudioTab} from '../studio-tab.js';
+import {bindStudioLink,openStudioTab} from '../studio-tab.js';
 import {startStudentClasses} from './student-classes-view.js';
 import {cloneHtmlTemplate} from './views/controls.js';
 import {classMatchSignature,renderSignature} from '../classes-render-reconcile.js';
@@ -27,7 +27,14 @@ saveStatus.setAttribute('role','status');saveStatus.setAttribute('aria-live','po
 $('save').before(saveStatus);
 const saveLabel=el('span'),saveTime=el('small');saveStatus.append(saveLabel,saveTime);
 const error=message=>{$('error').textContent=message||'';$('error').hidden=!message;};
+let studioStatusMessage='';
+const reportStudioStatus=(message,info)=>{
+  if(info?.isError){studioStatusMessage='';error(message);}
+  else{error('');studioStatusMessage=message;notice(message);}
+};
 const accountMenu=$('account-menu-host')?mountAccountMenu($('account-menu-host'),{
+  onStatus:reportStudioStatus,
+  getAccountId:()=>account||null,
   onSignOut:async()=>{
     try{
       if('caches' in window){
@@ -38,7 +45,7 @@ const accountMenu=$('account-menu-host')?mountAccountMenu($('account-menu-host')
   }
 }):null;
 const periods=new Set(['current','past','future','archived','draft','inactive']);
-let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefValue=null,studioStatusMessage='';
+let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefValue=null;
 const openClasses=new Set(),openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
 let renderNow=Date.now(),teacherBoundaryTimer=null;
 const query=()=>$('class-search').value.trim();
@@ -423,10 +430,7 @@ async function openInStudio({kind,item,unit,course}){
   }
   await openStudioTab(url,{
     accountId:account,
-    onStatus:(message,info)=>{
-      if(info?.isError){studioStatusMessage='';error(message);}
-      else{error('');studioStatusMessage=message;notice(message);}
-    }
+    onStatus:reportStudioStatus
   });
 }
 function contentRow(item,unit,course,enabled,match,graceCount=0){
@@ -725,5 +729,7 @@ window.addEventListener('beforeunload',e=>{
 });
 window.addEventListener('pagehide',()=>{if(!studentMode){clearTimeout(teacherBoundaryTimer);organizer.dispose();adapter?.close();}});
 decorateMenuIcons(document.querySelector('.portal-topbar'));
+bindStudioLink($('classes-back'),{preserveTarget:true,allowSameTabFallback:false,getAccountId:()=>account||null,onStatus:reportStudioStatus});
+bindStudioLink(document.querySelector('.portal-topbar a.brand'),{getUrl:()=>$('classes-back')?.getAttribute('href')||'/studio',preserveTarget:true,allowSameTabFallback:false,getAccountId:()=>account||null,onStatus:reportStudioStatus});
 run(start);
 registerClassesOffline(ready=>{offlineShellReady=ready;if(!studentMode)renderOfflineReadiness();});

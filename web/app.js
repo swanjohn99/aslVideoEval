@@ -3916,6 +3916,13 @@ function openSharedResponseLibrary({select=false,initial=null,onChoose=null}={})
         }
       }
     });
+    dialog.addEventListener('click',event=>{
+      if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+      if(event.target?.closest?.('.library-brand')){
+        event.preventDefault();
+        sharedResponseLibrary?.close();
+      }
+    });
     dialog.addEventListener('cancel',event=>{event.preventDefault();sharedResponseLibrary.close();});
     dialog.addEventListener('close',leaveResponseLibraryRoute);
   }

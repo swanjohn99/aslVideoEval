@@ -1,4 +1,5 @@
 import {defaultSubmissionLabel,openSubmissionSettingsDialog,saveSubmissionDefaults} from './submission-settings.js';
+import {canNavigateExistingStudioTab,isAllowedStudioTarget,openStudioTab} from './studio-tab.js';
 // Shared signed-in account control for every ClipResponse page.
 export function accountIdentity(user) {
   const name = String(user?.display_name || user?.name || '').trim();
@@ -22,13 +23,60 @@ export async function signOutAccount() {
   location.assign('/login');
 }
 
-export async function persistAccountMode(view,{destination='/studio'}={}) {
-  const response=await fetch('/api/lms/studio-view',{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({view})});
-  if(!response.ok)throw new Error('Could not save your mode. Please try again.');
-  location.assign(destination);
+export async function persistAccountMode(view, {
+  destination = '/studio',
+  accountId = null,
+  reuseStudioTab = false,
+  allowSameTabFallback = true,
+  onStatus = null,
+  fetchImpl = globalThis.fetch,
+  win = globalThis.window,
+  locks = globalThis.navigator?.locks,
+  BroadcastChannelImpl = globalThis.BroadcastChannel
+} = {}) {
+  const activeWin = win ?? globalThis.window;
+  const baseOrigin = activeWin?.location?.origin || 'https://example.invalid';
+  const shouldReuseStudioTab = Boolean(
+    reuseStudioTab &&
+    accountId &&
+    activeWin &&
+    isAllowedStudioTarget(destination, baseOrigin)
+  );
+  if (shouldReuseStudioTab) {
+    const canProceed = await canNavigateExistingStudioTab(destination, {
+      win: activeWin,
+      locks,
+      BroadcastChannelImpl,
+      accountId,
+      onStatus
+    });
+    if (!canProceed) {
+      return {status: 'blocked', switched: false};
+    }
+  }
+  const response = await fetchImpl('/api/lms/studio-view', {
+    method: 'PUT',
+    credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({view})
+  });
+  if (!response.ok) throw new Error('Could not save your mode. Please try again.');
+  if (shouldReuseStudioTab) {
+    await openStudioTab(destination, {
+      win: activeWin,
+      locks,
+      BroadcastChannelImpl,
+      accountId,
+      allowSameTabFallback,
+      onStatus
+    });
+    return {status: 'switched', switched: true};
+  }
+  activeWin?.location?.assign?.(destination);
+  return {status: 'navigated', switched: true};
 }
 
-export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = [], onSwitchMode = persistAccountMode} = {}) {
+export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = [], onSwitchMode = null, onStatus = null, accountId = null, getAccountId = null} = {}) {
   const doc = host.ownerDocument;
   if (!doc.querySelector('link[data-clipresponse-account-menu]')) {
     const link = doc.createElement('link');
@@ -58,7 +106,24 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
   mode.addEventListener('click',async()=>{
     if(mode.disabled)return;
     mode.disabled=true;menu.open=false;
-    try{await onSwitchMode(nextMode);}catch(error){doc.defaultView.alert(error.message || 'Could not switch modes.');}finally{mode.disabled=false;}
+    try{
+      if(typeof onSwitchMode==='function'){
+        await onSwitchMode(nextMode);
+      }else{
+        const resolvedAccount=(typeof getAccountId==='function'?getAccountId():accountId)??activeUser?.id??activeUser?.userId??null;
+        await persistAccountMode(nextMode,{
+          destination:'/studio?'+new URLSearchParams({view:nextMode}),
+          accountId:resolvedAccount,
+          reuseStudioTab:true,
+          onStatus,
+          win:doc.defaultView||globalThis.window
+        });
+      }
+    }catch(error){
+      const msg=error.message||'Could not switch modes.';
+      if(typeof onStatus==='function')onStatus(msg,{status:'error',isError:true,focused:false,sameTarget:false});
+      else doc.defaultView?.alert(msg);
+    }finally{mode.disabled=false;}
   });
   panel.append(mode);
   let activeUser=null;
