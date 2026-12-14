@@ -131,3 +131,7 @@ Use the Classes local-first architecture across all five workspaces:
 5. **Phase 4 — Shared Tree UI, Controls Matrix & Studio Handoff:** Shared tree controls across all 5 workspaces, Studio authoring for nested owned children inside Class/Unit Libraries, and detached-timestamp playback on lesson video replacement.
 6. **Phase 5 — Reuse Workflows & Piggybacked Reconciliation:** Add to Library, Add from Library (Link/Copy), Detach, direct Inactive Copy, local deletion impact preview, and piggybacked reconciliation across `/studio/sync` and `/teacher/classes/revisions`.
 7. **Phase 6 — Measure, Roll Out & Cleanup:** D1 metrics audit (`d1-metrics.js`), full test suite (`npm run test:all`), staging verification, and dead-code removal of superseded legacy teaching-library routes/UI.
+
+## HTML-first shared shell (PR 2)
+
+The Lesson, Assignment and Teacher Response Libraries use one inert native HTML template in `web/templates/teaching-library.html`, assembled into `web/library.html` and Studio's `web/index.html`. The existing controller clones it once on first use and binds the original controls. The shared tag picker remains on its existing renderer until the separate popover migration; confirmation dialogs and repeated result rows are also unchanged. No runtime HTML fetch, API changes or new storage operations. Run `npm run html:sync` after editing the partial. Keep IDs unique in each mounted page, preserve account-menu relocation/restoration, modal ownership, editor state, and media playback lifecycle.

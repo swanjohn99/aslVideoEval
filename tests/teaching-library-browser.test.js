@@ -64,7 +64,11 @@ if(responseDialog)responseDialog.addEventListener('close',()=>document.body.clas
 </script>`;
 
 test('shared library controls save stars, filter, export and import formatted lessons and queued videos',async t=>{
-  const html=(await readFile(resolve(root,'cloud-portal.html'),'utf8')).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
+  const classesHtml=await readFile(resolve(root,'classes.html'),'utf8');
+  const libraryHtml=await readFile(resolve(root,'library.html'),'utf8');
+  const host=libraryHtml.match(/<div id="teaching-library-host">[\s\S]*?<\/template><!-- \/html-partial --><\/div>/)?.[0];
+  assert.ok(host,'shared library host exists');
+  const html=classesHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace('</main>',host+'</main>');
   const server=createServer(async(req,res)=>{
     try{
       const path=new URL(req.url,'http://localhost').pathname;

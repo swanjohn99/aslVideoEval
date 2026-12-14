@@ -30,7 +30,7 @@ test('malformed nodes do not falsely count as description content',()=>{
 test('teaching Libraries use a navigable full page instead of a modal',()=>{
   const html=readFileSync(new URL('../web/library.html',import.meta.url),'utf8');
   const library=readFileSync(new URL('../web/teaching-library.js',import.meta.url),'utf8');
-  const markup=readFileSync(new URL('../web/teaching-library-markup.js',import.meta.url),'utf8');
+  const markup=readFileSync(new URL('../web/templates/teaching-library.html',import.meta.url),'utf8');
   assert.match(library,/mountTeachingLibrary/);
   assert.match(markup,/teaching-library-page/);
   assert.doesNotMatch(html,/id="teaching-library-dialog"/);
@@ -42,7 +42,7 @@ test('teaching Libraries use a navigable full page instead of a modal',()=>{
 });
 
 test('lesson editing requires explicit Save or Copy and offers duplicate-title recovery',()=>{
-  const markup=readFileSync(new URL('../web/teaching-library-markup.js',import.meta.url),'utf8');
+  const markup=readFileSync(new URL('../web/templates/teaching-library.html',import.meta.url),'utf8');
   const editor=readFileSync(new URL('../web/teaching-library.js',import.meta.url),'utf8');
   for(const id of ['teaching-library-save','teaching-library-duplicate',
     'teaching-library-clear','teaching-library-open-existing','teaching-library-title-help'])
