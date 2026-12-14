@@ -85,7 +85,7 @@ function locateInClasses(classes,id){
 function locate(workspace,id){return locateInClasses(workspace.classes,id);}
 export const findEntity=(workspace,id)=>locate(workspace,id)?.entity;
 const newId=()=>globalThis.crypto.randomUUID();
-const protectedFields=new Set(['id','type','revision','teacher_id','publication_state','units','items','submission_student_ids','definition_revision','group_id','version','predecessor_id','replacement_children']);
+const protectedFields=new Set(['id','type','revision','teacher_id','publication_state','units','items','submission_student_ids','definition_revision','group_id','version','predecessor_id','replacement_children','synced_library_revision','source_deleted']);
 function patch(entity,fields){
   for(const [key,value] of Object.entries(fields||{})){
     if(protectedFields.has(key))fail('INVALID_EDIT','Protected field: '+key);
@@ -96,12 +96,22 @@ function copyClass(source,id,name,allocate){
   const result=copy(source);
   const scrub=(record,nextId)=>{
     record.id=nextId;record.publication_state='draft';
-    for(const key of ['revision','definition_revision','group_id','predecessor_id','replacement_children','submission_student_ids','archived_at','deleted_at','closes_at','close_origin'])
+    record.starts_at=null;record.ends_at=null;
+    for(const key of ['revision','definition_revision','group_id','predecessor_id','replacement_children','submission_student_ids','archived_at','deleted_at','closes_at','close_origin','start_origin','end_origin','source_deleted','synced_library_revision'])
       delete record[key];
-    if(record.type==='assignment'){record.group_id=nextId;record.version=1;record.predecessor_id=null;record.submission_student_ids=[];record.closes_at=null;record.close_origin=null;}
+    if(record.reuse_mode!=='link'&&!record.library_id){
+      delete record.template_slot_id;
+      delete record.source_chain;
+    }else if(Array.isArray(record.source_chain)&&source.library_id){
+      record.source_chain=record.source_chain.filter(linkId=>linkId!==source.library_id);
+      if(!record.source_chain.length)delete record.source_chain;
+    }
+    if(record.type==='assignment'){record.group_id=nextId;record.version=1;record.predecessor_id=null;record.submission_student_ids=[];record.grace_days=0;record.closes_at=null;record.close_origin=null;}
     for(const child of [...arrays(record.units),...arrays(record.items)])scrub(child,allocate());
   };
-  scrub(result,id);result.title=name;delete result.name;result.revision=0;result.favorite=false;delete result.allow_content_export;return result;
+  scrub(result,id);
+  for(const rootKey of ['library_id','reuse_mode','source','template_slot_id','source_chain'])delete result[rootKey];
+  result.title=name;delete result.name;result.revision=0;result.favorite=false;delete result.allow_content_export;return result;
 }
 // Explicit commands are the only teacher mutation seam. Unknown operations
 // fail closed rather than allowing an accidental legacy API write.

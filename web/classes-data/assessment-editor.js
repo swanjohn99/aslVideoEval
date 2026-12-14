@@ -1,4 +1,4 @@
-import {defaultAssessment,EXPECTED_RESPONSE_FORMAT_OPTIONS,hasLegacyAssessment,validateAssessment} from '../../shared/classes-data/instructional-content.js';
+import {defaultAssessment,EXPECTED_RESPONSE_FORMAT_OPTIONS,expectedResponseFormatLabel,hasLegacyAssessment,VALID_RESPONSE_MODES,validateAssessment} from '../../shared/classes-data/instructional-content.js';
 import {canonicalJson} from '../../shared/classes-data/contracts.js';
 const el=(tag,text,className)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(className)n.className=className;return n;};
 const SVG_NS='http://www.w3.org/2000/svg';
@@ -26,7 +26,7 @@ function radioChoices(label,options,value){
   root.append(el('legend',label));
   const group=el('div',null,'classes-choice-grid');root.append(group);
   const name='classes-choice-'+(++radioSequence),inputs=[];
-  const api={element:root,onchange:null,get value(){return inputs.find(x=>x.checked)?.value;},set value(v){for(const x of inputs)x.checked=x.value===v;}};
+  const api={element:root,inputs,onchange:null,get value(){return inputs.find(x=>x.checked)?.value;},set value(v){for(const x of inputs)x.checked=x.value===v;}};
   for(const [key,title] of options){
     const input=el('input',null,'classes-choice-input');input.type='radio';input.name=name;input.value=key;input.checked=key===value;
     const labelNode=el('label',null,'classes-choice-card');
@@ -49,20 +49,56 @@ function number(value,min=0,step=1){
 }
 // Assignment response guidance and video recording restrictions shared by Classes and Assignment Library.
 // Video prompts, rich text, and timestamped quiz checkpoints are authored in Studio.
-export function createAssessmentEditor(item,{onChange=()=>{}}={}){
-  const root=el('section',null,'class-settings-section classes-assessment-editor');root.dataset.editorSection='assessment';root.append(el('h3','Assignment options'));
+export function createAssessmentEditor(item,{onChange=()=>{},libraryMode=false,inheritedResponseMode=null}={}){
+  const root=el('section',null,'class-settings-section classes-assessment-editor');root.dataset.editorSection='assessment';root.append(el('h3',libraryMode?'Expected response format':'Assignment options'));
+  if(libraryMode){
+    const initialMode=VALID_RESPONSE_MODES.includes(item?.expected_response_format)
+      ?item.expected_response_format
+      :(VALID_RESPONSE_MODES.includes(item?.assessment?.response_mode)?item.assessment.response_mode:'choice');
+    const panel=el('div',null,'classes-assessment-panel');root.append(panel);
+    const response=radioChoices('Expected response format',EXPECTED_RESPONSE_FORMAT_OPTIONS,initialMode);
+    const guidanceNote=el('p','Saved as the Library default. Recording restrictions, time limits, and attempt limits are configured per class.','classes-field-note');
+    response.element.append(guidanceNote);
+    panel.append(response.element);
+    let locked=false;
+    const sync=()=>{response.element.disabled=locked;};
+    response.onchange=()=>onChange();
+    sync();
+    const read=()=>VALID_RESPONSE_MODES.includes(response.value)?response.value:'choice';
+    return {
+      element:root,
+      getValue:read,
+      setDisabled(flag){locked=Boolean(flag);sync();},
+      changedPatch(){
+        const mode=read();
+        return mode===initialMode?{}:{expected_response_format:mode};
+      }
+    };
+  }
   if(!item.assessment&&hasLegacyAssessment(item)){
     root.append(el('p','This assignment uses an older assessment definition. Its existing settings are retained; migration is not connected.'));
     return {element:root,changedPatch:()=>({}),getValue:()=>null,setDisabled:()=>{}};
   }
   const original=item.assessment??null;
   const active=original?.type==='submission'?structuredClone(original):defaultAssessment('submission');
+  const hasInherited=VALID_RESPONSE_MODES.includes(inheritedResponseMode);
+  const initialOverride=hasInherited?(item?.response_mode_override??null):undefined;
+  if(hasInherited){
+    active.response_mode=initialOverride??inheritedResponseMode;
+  }
   const baseline=canonicalJson(active);
   if(original?.type==='quiz'){
     root.append(el('p','Video quiz checkpoints are now authored directly on the video in Studio.'));
   }
   const panel=el('div',null,'classes-assessment-panel');root.append(panel);
   const response=radioChoices('Expected response format',EXPECTED_RESPONSE_FORMAT_OPTIONS,active.response_mode);
+  const useInherited=hasInherited
+    ?check(`Use Library default (${expectedResponseFormatLabel(inheritedResponseMode)||inheritedResponseMode})`,initialOverride===null)
+    :null;
+  if(useInherited){
+    useInherited.field.classList.add('classes-use-library-default');
+    response.element.prepend(useInherited.field);
+  }
   const guidanceNote=el('p','Shown as instructional guidance only. Both video and written response tools remain available to students.','classes-field-note');
   response.element.append(guidanceNote);
   const continuous=check('Continuous recording only',active.continuous_recording,'(no pausing)');
@@ -78,7 +114,13 @@ export function createAssessmentEditor(item,{onChange=()=>{}}={}){
   let locked=false;
   function sync(){
     const isTimed=timed.input.checked;
+    const inheriting=Boolean(useInherited&&useInherited.input.checked);
+    if(useInherited){
+      useInherited.input.disabled=locked;
+      if(inheriting)response.value=inheritedResponseMode;
+    }
     response.element.disabled=locked;
+    for(const radio of response.inputs)radio.disabled=locked||inheriting;
     continuous.input.disabled=locked;
     timed.input.disabled=locked;
     limitInline.hidden=!isTimed;
@@ -86,21 +128,44 @@ export function createAssessmentEditor(item,{onChange=()=>{}}={}){
     attempts.disabled=locked;
   }
   const notify=()=>{sync();onChange();};
-  response.onchange=timed.input.onchange=continuous.input.onchange=notify;
+  if(useInherited){
+    useInherited.input.onchange=()=>{
+      if(useInherited.input.checked)response.value=inheritedResponseMode;
+      notify();
+    };
+  }
+  response.onchange=()=>{
+    if(useInherited&&useInherited.input.checked)useInherited.input.checked=false;
+    notify();
+  };
+  timed.input.onchange=continuous.input.onchange=notify;
   limit.oninput=attempts.oninput=()=>onChange();
   sync();
   panel.append(response.element,row);
-  const read=()=>{const isTimed=timed.input.checked;return {
-    type:'submission',response_mode:response.value||'choice',continuous_recording:continuous.input.checked,
-    timed_recording:isTimed,time_limit_seconds:isTimed?Number(limit.value):null,max_attempts:attempts.value===''?null:Number(attempts.value)
-  };};
+  const read=()=>{
+    const isTimed=timed.input.checked;
+    const inheriting=Boolean(useInherited&&useInherited.input.checked);
+    return {
+      type:'submission',
+      response_mode:inheriting?inheritedResponseMode:(response.value||'choice'),
+      continuous_recording:continuous.input.checked,
+      timed_recording:isTimed,
+      time_limit_seconds:isTimed?Number(limit.value):null,
+      max_attempts:attempts.value===''?null:Number(attempts.value)
+    };
+  };
   return {
     element:root,
     getValue:()=>validateAssessment(read()),
     setDisabled(flag){locked=Boolean(flag);sync();},
     changedPatch(){
       const value=validateAssessment(read());
-      return canonicalJson(value)===baseline?{}:{assessment:value};
+      const patch=canonicalJson(value)===baseline?{}:{assessment:value};
+      if(hasInherited){
+        const currentOverride=useInherited.input.checked?null:(response.value||'choice');
+        if(currentOverride!==initialOverride)patch.response_mode_override=currentOverride;
+      }
+      return patch;
     }
   };
 }

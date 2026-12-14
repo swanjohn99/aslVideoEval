@@ -1,6 +1,6 @@
 import {PROTOCOL_VERSION,fail,keys,object,id,integer,string,bool,oneOf,array,uniqueIds,nullable,own,canonicalJson,hashJson,digest} from './contracts.js';
 
-import {legacyAssessmentFields,validateInstructionalContent} from './instructional-content.js';
+import {legacyAssessmentFields,validateInstructionalContent,validateResponseModeOverride} from './instructional-content.js';
 import {validateScheduleHierarchy,participationWindow} from './scheduling.js';
 import {validateVideoFeedback} from './video-feedback.js';
 
@@ -28,24 +28,35 @@ const itemFields=[...required,'type'];
 // Optional compatibility fields for legacy prompts; new items use comments.
 const legacyPromptFields=['description','asset_id'];
 const assignmentFields=['group_id','version','predecessor_id','grace_days','closes_at','close_origin','submission_student_ids','definition_revision'];
-const libraryLinkFields=['library_id','reuse_mode','source'];
-const additionalAssignmentFields=['assignment_metadata','assessment','comments',...libraryLinkFields,...legacyAssessmentFields];
+const libraryLinkFields=['library_id','reuse_mode','source','template_slot_id','source_chain','source_deleted'];
+const protectedAssignmentFields=['assignment_metadata','assessment','comments',...legacyAssessmentFields];
+const additionalAssignmentFields=[...protectedAssignmentFields,'response_mode_override',...libraryLinkFields];
 function core(v){
   id(v.id);string(v.title);if(!v.title.trim())fail('Empty title');
   state(v.publication_state);timestamp(v.starts_at);timestamp(v.ends_at);
   for(const key of originFields)if(own(v,key))nullable(v[key],string);
 }
+function validateLibraryLinkFields(v){
+  if(own(v,'library_id'))nullable(v.library_id,id);
+  if(own(v,'reuse_mode'))nullable(v.reuse_mode,x=>oneOf(x,['link','copy'],'reuse_mode'));
+  if(own(v,'source'))nullable(v.source,s=>canonicalJson(s));
+  if(own(v,'template_slot_id'))nullable(v.template_slot_id,id);
+  if(own(v,'source_chain'))nullable(v.source_chain,arr=>array(arr,x=>id(x,'source_chain entry'),'source_chain'));
+  if(own(v,'source_deleted'))bool(v.source_deleted,'source_deleted');
+}
 function classHeader(v){
-  keys(v,classFields,[...originFields,'allow_video_comments','allow_text_comments','video_retention_days','allow_content_export'],'class');core(v);integer(v.revision);
+  keys(v,classFields,[...originFields,'allow_video_comments','allow_text_comments','video_retention_days','allow_content_export','synced_library_revision',...libraryLinkFields],'class');core(v);integer(v.revision);
   if(own(v,'video_retention_days'))oneOf(v.video_retention_days,[60,90,180,365,730],'retention days');
   for(const key of ['allow_video_comments','allow_text_comments','allow_content_export'])if(own(v,key))bool(v[key],key);
+  if(own(v,'synced_library_revision'))nullable(v.synced_library_revision,x=>integer(x,'synced_library_revision'));
+  validateLibraryLinkFields(v);
   string(v.timezone);
   try{new Intl.DateTimeFormat('en-US',{timeZone:v.timezone});}catch{fail('Invalid IANA timezone','INVALID_SCHEDULE',{entity_ids:[v.id]});}
   if(typeof v.deadline_time!=='string'||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v.deadline_time))
     fail('Invalid deadline time','INVALID_SCHEDULE',{entity_ids:[v.id]});
   uniqueIds(v.tags);bool(v.favorite);return v;
 }
-function unitHeader(v,parent){keys(v,required,originFields,'unit');core(v);return v;}
+function unitHeader(v,parent){keys(v,required,[...originFields,...libraryLinkFields],'unit');core(v);validateLibraryLinkFields(v);return v;}
 const lessonOptionalFields=[...originFields,'comments_private','comments',...libraryLinkFields];
 function itemHeader(v,parent){
   object(v);oneOf(v.type,['lesson','assignment'],'item type');
@@ -60,9 +71,8 @@ function itemHeader(v,parent){
       validateVideoFeedback(c.feedback);
     }
   });
-  if(own(v,'library_id'))nullable(v.library_id,id);
-  if(own(v,'reuse_mode'))nullable(v.reuse_mode,x=>oneOf(x,['link','copy'],'reuse_mode'));
-  if(own(v,'source'))canonicalJson(v.source);
+  validateLibraryLinkFields(v);
+  if(v.type==='assignment'&&own(v,'response_mode_override'))validateResponseModeOverride(v.response_mode_override);
   // Teacher descriptions may contain rich text and private metadata; the view
   // provider independently allowlists public nodes/attachments.
   if(own(v,'description'))canonicalJson(v.description);
@@ -72,18 +82,19 @@ function itemHeader(v,parent){
     id(v.group_id);integer(v.version,'version',1);nullable(v.predecessor_id,id);
     integer(v.grace_days,'grace days');timestamp(v.closes_at);
     nullable(v.close_origin,string);uniqueIds(v.submission_student_ids);digest(v.definition_revision);
-    for(const field of additionalAssignmentFields)if(own(v,field))canonicalJson(v[field]);
+    for(const field of protectedAssignmentFields)if(own(v,field))canonicalJson(v[field]);
   }
   return v;
 }
 // Definition identity deliberately excludes display ID/version, title, roster,
-// publication and schedule. Opaque supported response/quiz metadata is retained.
+// link provenance/overrides, publication and schedule. Opaque supported
+// response/quiz metadata is retained.
 function protectedAssignmentBody(item){
   object(item);
   // Retain the historical null-default hash for legacy definitions (including
   // locked versions), while allowing new documents to omit unused prompt fields.
   const body={type:item.type,description:item.description??null,asset_id:item.asset_id??null};
-  for(const field of additionalAssignmentFields)if(own(item,field))body[field]=item[field];
+  for(const field of protectedAssignmentFields)if(own(item,field))body[field]=item[field];
   return body;
 }
 export function protectedAssignmentSnapshot(item){

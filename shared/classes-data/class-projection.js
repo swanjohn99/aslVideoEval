@@ -56,6 +56,7 @@ function projectStudentItem(item){
     base.closes_at=item.closes_at??null;
     base.close_origin=item.close_origin??null;
     base.definition_revision=item.definition_revision;
+    if(item.source_deleted===true)base.source_deleted=true;
     if(own(item,'assessment')&&item.assessment!=null){
       base.assessment=publicAssessment(item.assessment);
     }

@@ -10,6 +10,10 @@ export const EXPECTED_RESPONSE_FORMAT_OPTIONS=Object.freeze([
   Object.freeze(['both','Video and written response']),
   Object.freeze(['choice',"Video or written response — student's choice"])
 ]);
+export const VALID_RESPONSE_MODES=Object.freeze(EXPECTED_RESPONSE_FORMAT_OPTIONS.map(([mode])=>mode));
+export function validateResponseModeOverride(value){
+  return value===null?null:oneOf(value,VALID_RESPONSE_MODES,'response mode override');
+}
 const RESPONSE_FORMAT_LABELS=new Map(EXPECTED_RESPONSE_FORMAT_OPTIONS);
 export const expectedResponseFormatLabel=mode=>RESPONSE_FORMAT_LABELS.get(mode)??null;
 export function summarizeAssignmentNotice(assessmentOrEntry){
