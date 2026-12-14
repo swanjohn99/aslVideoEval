@@ -11,8 +11,8 @@
 <div id="classes-header-controls" class="classes-toolbar">
 <div class="classes-title"><h1>Classes</h1></div>
 <label class="class-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search selected classes, units, lessons and assignments</span><input id="class-search" type="search" placeholder="Search classes, units, lessons…" autocomplete="off"></label>
-<button id="add-class" class="primary" disabled>Create class</button>
-<details class="teaching-menu"><summary aria-label="More teaching tools">More..</summary><nav aria-label="Teaching tools"><a href="/slide-recorder/">Slide Recorder</a><a id="open-unit-library" href="/library?type=lesson">Lesson Library</a><a id="open-assignment-library" href="/library?type=assignment">Assignment Library</a><a href="/library?type=response">Teacher Response Library</a><a href="/library?type=unit">Unit Library</a><button id="refresh" type="button" disabled>Refresh workspace</button></nav></details>
+<button id="add-class" class="primary" disabled>Create class</button><button id="add-class-from-library" class="secondary" disabled>Add class from Library</button>
+<details class="teaching-menu"><summary aria-label="More teaching tools">More..</summary><nav aria-label="Teaching tools"><a href="/slide-recorder/">Slide Recorder</a><a id="open-unit-library" href="/library?type=lesson">Lesson Library</a><a id="open-assignment-library" href="/library?type=assignment">Assignment Library</a><a href="/library?type=response">Teacher Response Library</a><a href="/library?type=unit">Unit Library</a><a href="/library?type=class">Class Library</a><button id="refresh" type="button" disabled>Refresh workspace</button></nav></details>
 </div>
 <nav id="account-actions" class="account-actions" aria-label="Account"><button id="save" class="primary" disabled hidden>Save changes</button><button id="discard-reload" type="button" class="secondary" disabled hidden>Discard changes and reload</button><!-- html-partial: account-menu-host.html --><div id="account-menu-host" hidden></div><!-- /html-partial --></nav>
 <a id="classes-back" class="button secondary" href="/studio" aria-label="Close Classes and return to review" title="Return to review">×</a>
@@ -328,4 +328,26 @@
 <template id="organizer-tag-scope-template"><div class="class-organization-scope"></div></template>
 <template id="organizer-favorite-template"><button type="button" class="secondary teaching-library-favorite">☆</button></template>
 <template id="organizer-sort-header-template"><div class="browser-sort-header" role="group"><button type="button" class="quiet" data-sort="name">Name</button><span class="browser-sort-students">Students</span><button type="button" class="quiet" data-sort="date">Schedule</button><button type="button" class="quiet" data-sort="status">Status</button><span class="browser-sort-actions">Actions</span></div></template><!-- /html-partial -->
+<!-- html-partial: class-library-browser.html --><template id="class-library-browser-template">
+  <section class="classes-section" aria-label="Class Library">
+    <header class="teaching-library-toolbar"><h1>Class Library</h1><button data-close type="button" class="secondary" aria-label="Close Class Library">×</button></header>
+    <p class="form-note">Reusable class outlines contain teaching material, not student work or class administration.</p>
+    <label>Search templates <input data-search type="search" placeholder="Search class titles"></label>
+    <button data-refresh type="button" class="secondary">Refresh</button>
+    <p data-status role="status" aria-live="polite"></p><div data-entries></div>
+    <p data-picker-note class="form-note" hidden>Copy creates an independent draft with fresh dates and student access. Live Link is unavailable until Library synchronization is connected.</p>
+    <p data-manager-note class="form-note" hidden>Save an existing class from its More options menu in Classes. You can rename or delete saved templates here.</p>
+  </section>
+</template>
+<template id="class-library-entry-template">
+  <article class="cloud-class teaching-class">
+    <details><summary data-title></summary><ul data-outline></ul></details>
+    <div class="hierarchy-row-actions">
+      <button data-copy type="button" class="primary" hidden>Add as Copy</button>
+      <button data-link type="button" class="secondary" hidden disabled title="Live Library synchronization is not connected yet">Add as Link</button>
+      <button data-rename type="button" class="secondary" hidden>Rename</button>
+      <button data-delete type="button" class="secondary danger" hidden>Delete</button>
+    </div>
+  </article>
+</template><!-- /html-partial -->
 <script type="module" src="/classes-data/preview.js"></script></body></html>

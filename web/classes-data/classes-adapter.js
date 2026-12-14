@@ -455,7 +455,7 @@ export function createClassesAdapter({
     const actionTime=await lifecycleActionTime(command,{online,now,readServerTime});
     requireEdit();
     const {active,inactive}=visibleClasses(false);
-    const isClassCreate=command.type==='create'&&command.kind==='class';
+    const isClassCreate=(command.type==='create'&&command.kind==='class')||command.type==='create_from_library';
     const isClassCopy=command.type==='copy';
     const targetClassId=isClassCreate?null:findClassIdForTarget(command.target_id);
     const classLockedIds=targetClassId?lockedIdsForClass(targetClassId):new Set();
@@ -691,6 +691,12 @@ export function createClassesAdapter({
 
   return {
     load,
+    librarySource(classId){
+      requireEdit();
+      const rec=records[classId];
+      if(!rec?.working||rec.marked_for_deletion||rec.outbox)throw workspaceError('INVALID_STATE','Class is unavailable or has a pending save.');
+      return structuredClone(rec.working);
+    },
     refresh:options=>serial(()=>fresh(options)),
     edit,
     save,
