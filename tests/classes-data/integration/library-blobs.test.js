@@ -576,7 +576,7 @@ test('backfillLegacyTeachingLibraries migrates teaching_library_entries and unit
   assert.equal(secondRun.skipped, 2);
 });
 
-test('inactivateEndedClasses and scheduledCleanup flip ended classes inactive and freeze links without changing definition_revision while preserving grace submissions', async t => {
+test('archival retains ended classes and Library links during grace, then freezes them at the exact cutoff', async t => {
   const {db, env} = setupFullDb(t);
   const now = Date.now();
   const createdAt = now - 5 * DAY;
@@ -643,21 +643,41 @@ test('inactivateEndedClasses and scheduledCleanup flip ended classes inactive an
     "INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES('mem-1','c-ended','sgrace@example.edu',?,?)"
   ).run(studentId, createdAt);
 
-  // Run scheduledCleanup (uses Date.now() internally and invokes inactivateEndedClasses).
+  // A teacher save after the academic end must also retain active storage,
+  // even if an older client incorrectly requests active=0.
+  const saved = await saveTeacherClass(env.DB, teacherId, 'c-ended', {
+    base_revision: 1,
+    save_id: 'save-ended-2',
+    active: 0,
+    teacher_data: courseBytes.teacher_data,
+    student_data: courseBytes.student_data,
+  }, now);
+  assert.equal(saved.active, 1);
+
+  // A later candidate must not be starved by a grace-active class when limit=1.
+  const closed = await makeCourseBytes({
+    id: 'z-ended', title: 'Ended without assignments',
+    publication_state: 'published', starts_at: createdAt, ends_at: endsAt, units: [],
+  });
+  await saveTeacherClass(env.DB, teacherId, 'z-ended', {
+    base_revision: 0, save_id: 'save-z-ended', active: 1,
+    teacher_data: closed.teacher_data, student_data: closed.student_data,
+  }, createdAt);
+  const batch = await inactivateEndedClasses(env.DB, now, {limit: 1});
+  assert.deepEqual(batch, {processed: 2, updated: 1});
+  assert.equal((await loadTeacherClass(env.DB, teacherId, 'z-ended')).active, 0);
+
+  // Run the normal scheduled cleanup too.
   await scheduledCleanup(env);
-
   const loaded = await loadTeacherClass(env.DB, teacherId, 'c-ended');
-  assert.equal(loaded.active, 0);
-  const updatedCourse = gunzipJson(loaded.data);
-  const updatedItem = updatedCourse.units[0].items[0];
-  assert.equal(updatedItem.library_id ?? null, null);
-  assert.equal(updatedItem.source ?? null, null);
-  assert.equal(await definitionRevision(updatedItem), beforeDefRev);
+  assert.equal(loaded.active, 1);
+  assert.equal(loaded.revision, saved.revision);
+  const liveItem = gunzipJson(loaded.data).units[0].items[0];
+  assert.equal(liveItem.library_id, courseBytes.normalized.units[0].items[0].library_id);
+  assert.deepEqual(liveItem.source, courseBytes.normalized.units[0].items[0].source);
+  assert.equal(await definitionRevision(liveItem), beforeDefRev);
 
-  const syncAfter = db.prepare('SELECT inactive_classes_revision FROM teacher_sync_revisions WHERE teacher_id=?').get(teacherId);
-  assert.ok(syncAfter && syncAfter.inactive_classes_revision >= 1);
-
-  // Student submits during active grace period even after class became inactive.
+  // Student submits during active grace after the class academic end.
   const started = await markAssignmentStarted(env.DB, studentId, {
     assignment_id: 'assign-linked-1',
     class_id: 'c-ended',
@@ -675,9 +695,18 @@ test('inactivateEndedClasses and scheduledCleanup flip ended classes inactive an
   assert.equal(submitted.student_revision, 1);
   assert.equal(submitted.submitted_data.written.text, 'Submitted during grace window');
 
-  // Re-running inactivateEndedClasses is a no-op.
-  const second = await inactivateEndedClasses(env.DB, now + 2000);
-  assert.equal(second.updated, 0);
+  // Only the final submission cutoff makes the class eligible for archival.
+  assert.equal((await inactivateEndedClasses(env.DB, closesAt - 1)).updated, 0);
+  assert.equal((await inactivateEndedClasses(env.DB, closesAt)).updated, 1);
+  const archived = await loadTeacherClass(env.DB, teacherId, 'c-ended');
+  assert.equal(archived.active, 0);
+  const frozenItem = gunzipJson(archived.data).units[0].items[0];
+  assert.equal(frozenItem.library_id ?? null, null);
+  assert.equal(frozenItem.source ?? null, null);
+  assert.equal(await definitionRevision(frozenItem), beforeDefRev);
+  const syncAfter = db.prepare('SELECT inactive_classes_revision FROM teacher_sync_revisions WHERE teacher_id=?').get(teacherId);
+  assert.ok(syncAfter && syncAfter.inactive_classes_revision >= 1);
+  assert.equal((await inactivateEndedClasses(env.DB, closesAt + 1)).updated, 0);
 });
 
 test('removing a lesson after moving published class to draft or deleting class atomically removes lesson comment blobs', async t => {
