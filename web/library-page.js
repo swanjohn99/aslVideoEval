@@ -29,6 +29,7 @@ async function boot(){
     document.title='Class Library · ClipResponse';
     const host=$('teaching-library-host');
     mountClassLibrary(host,{onClose:()=>location.assign('/classes')});
+    host.querySelector('.teaching-library-toolbar').prepend($('account-menu-host'));
     notify('');return;
   }
   if(type==='composition'){

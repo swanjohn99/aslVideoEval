@@ -309,15 +309,15 @@ function options(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,cou
     ['Student access',()=>openClassAccess(item),busy],
     ['Copy invitation link',()=>copyClassInvitation(item),Boolean(inviteReason),inviteReason],
     ['Copy class',()=>command({type:'copy',target_id:item.id}),!canCopy],
-    ['Save to Class Library',()=>serverAction(async()=>{
-      if(!canEdit()&&!busy)throw Error('Workspace is read-only.');
+    ['Save to Class Library',async()=>{
+      if(!canEdit())throw Error('Workspace is read-only.');
       const source=adapter.librarySource(item.id);
       const title=prompt('Name of reusable class template',source.title);
       if(title===null)return;
       if(!title.trim())throw Error('Template title is required.');
-      await saveClassTemplate(source,title.trim());
-      notice('Class template saved to Class Library.');
-    }),!canCopy||navigator.onLine===false],
+      await serverAction(()=>saveClassTemplate(source,title.trim()));
+      alert('Class template saved to Class Library.');
+    },!canCopy||navigator.onLine===false],
     ['Download class outline',()=>downloadOutline(item),false]
   );
   choices.push(['Delete '+kind,()=>{

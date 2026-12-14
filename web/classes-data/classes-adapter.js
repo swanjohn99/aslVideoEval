@@ -1,4 +1,4 @@
-import {definitionRevision} from '../../shared/classes-data/model.js';
+import {definitionRevision,validateSingleClass} from '../../shared/classes-data/model.js';
 import {filterTeacherStudioClasses,isInactiveClass} from '../../shared/classes-data/class-projection.js';
 import {createClassStore,createMemoryClassStorage,namespaceKey,workspaceError} from './workspace-store.js';
 import {createClassBlobController} from './class-blob-controller.js';
@@ -500,6 +500,7 @@ export function createClassesAdapter({
       }
     }
 
+    if(command.type==='create_from_library')await validateSingleClass(affectedClass);
     requireEdit();
     const prevRec=records[affectedClass.id];
     records[affectedClass.id]=await classStore.editClass(affectedClass.id,affectedClass,prevRec?.serial);

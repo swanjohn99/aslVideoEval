@@ -21,7 +21,7 @@ async function checked(path,options={}){
 export async function readLibraryEntry(id){
   const response=await checked(url(id));
   const revision=Number(response.headers.get('X-Library-Revision'));
-  if(!Number.isSafeInteger(revision)||revision<1)throw Error('Invalid Library revision.');
+  if(!response.headers.has('X-Library-Revision')||!Number.isSafeInteger(revision)||revision<1)throw Error('Invalid Library revision.');
   const zipped=await readBounded(response.body,MAX_PART_SIZE);
   const stream=new Blob([zipped]).stream().pipeThrough(new DecompressionStream('gzip'));
   const raw=await readBounded(stream,MAX_JSON_WORKSPACE_BYTES);
@@ -70,7 +70,7 @@ export async function materializeClassCopy(entry,{title,defaults={},readEntry=re
   const librariesById=new Map();
   // Resolve only dependencies of the selected template; fail closed on missing references.
   const resolve=async(node,kind)=>{
-    if(node.reuse_mode!=='link'&&node.source?.mode!=='link')return node;
+    if(node.reuse_mode!=='link'&&node.source?.mode!=='link'&&!(node.library_id&&node.reuse_mode!=='copy'&&node.source?.mode!=='copy'))return node;
     const id=node.library_id;
     if(!librariesById.has(id))librariesById.set(id,await readEntry(id));
     const target=librariesById.get(id);
