@@ -1,0 +1,7 @@
+<template id="unit-library-dialog-template">
+  <dialog class="unit-library-dialog" aria-labelledby="unit-library-title"><form method="dialog"><header><h2 id="unit-library-title">Unit Library</h2><button class="secondary" value="cancel" aria-label="Close">Close</button></header></form><section class="unit-library-browser"><label>Search<input type="search" data-search placeholder="Search units and content"></label><div data-units></div><p data-status role="status" aria-live="polite"></p></section><details class="unit-library-editor"><summary>Create or edit a Unit</summary><label>Unit title<input data-title maxlength="200" required></label><label>Tags, comma separated<input data-tags maxlength="720"></label><label>Choose saved lessons and assignments<div data-children></div></label><p data-error role="alert"></p><button type="button" class="primary" data-save>Save Unit</button></details></dialog>
+</template>
+<template id="unit-library-card-template">
+  <article class="unit-library-card"><h3></h3><p></p><div><button type="button" class="primary" data-insert>Add to class</button><button type="button" class="secondary" data-edit>Edit</button><button type="button" class="quiet danger" data-delete>Delete</button></div></article>
+</template>
+<template id="unit-library-child-template"><label class="unit-library-child"><input type="checkbox"><span></span></label></template>

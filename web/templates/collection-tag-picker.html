@@ -1,0 +1,10 @@
+<template id="collection-tag-picker-template">
+  <div data-tag-part="tag-popover" class="library-tag-popover" popover="auto" role="dialog" aria-label="Edit tags">
+    <div class="library-tag-popover-heading"><strong>Tags</strong><span data-tag-part="tag-count"></span></div>
+    <div data-tag-part="existing-tags" class="teaching-library-existing-tags" role="group" aria-label="Assign tags to entry"></div>
+    <label data-new-tag-label>New tags</label>
+    <div class="teaching-library-new-tag"><input data-tag-part="new-tag-input" placeholder="e.g. greetings" aria-label="New tags, comma separated"><button type="button" data-tag-part="add-tag" class="secondary">Add</button></div>
+    <p data-tag-part="tag-note" class="form-note" role="status"></p>
+    <div class="library-tag-popover-footer"><button data-tag-part="cancel-tags" class="secondary" type="button">Cancel</button><button data-tag-part="save-tags" class="primary" type="button">Save tags</button></div>
+  </div>
+</template>

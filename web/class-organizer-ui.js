@@ -1,6 +1,6 @@
 import {organizedClasses,organizerSelection,classFilterStatus,openAssignmentCount,relevantClassYears,nextSort,sortBrowserItems} from './class-organization.js';
 import {addTagValues} from './collection-tag-model.js';
-import {renderTagRow,positionTagPopover,tagFilterButton,configureFavoriteButton,tagPickerMarkup,tagPickerElements,bindTagPicker,renderTagPickerControls} from './collection-tags.js';
+import {renderTagRow,positionTagPopover,tagFilterButton,configureFavoriteButton,createTagPicker,tagPickerElements,bindTagPicker,renderTagPickerControls} from './collection-tags.js';
 
 const button=(text,click)=>{const node=document.createElement('button');node.type='button';node.textContent=text;node.onclick=click;return node;};
 export function createClassOrganizer({host,operations,onChange,onClearSearch=()=>{},beforeChange=()=>true,onError,inactiveOnly=false,onJump=()=>{},publishedLabel=null}) {
@@ -137,7 +137,7 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     const original=assigned(course);
     let draft=original.map(l=>l.name),busy=false;
     const scope=document.createElement('div');scope.className='class-organization-scope';
-    scope.innerHTML=tagPickerMarkup('class-tag',{noun:'class',placeholder:'e.g. ASL 101',popover:'manual'});
+    scope.replaceChildren(createTagPicker('class-tag',{noun:'class',placeholder:'e.g. ASL 101',popover:'manual'}));
     (host.closest('dialog')||document.body).append(scope);
     const controls=tagPickerElements(scope,'class-tag'),{pop,input,note}=controls;
     function draw(){
@@ -163,7 +163,7 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     const prefix='class-settings-tag',original=assigned(course);
     let draft=original.map(l=>l.name),baseline=[...draft],busy=false,disposed=false,command=null;
     scope.dataset.embeddedTags='true';scope.classList.add('class-organization-scope');
-    scope.innerHTML=tagPickerMarkup(prefix,{noun:'class',placeholder:'e.g. ASL 101',inline:true});
+    scope.replaceChildren(createTagPicker(prefix,{noun:'class',placeholder:'e.g. ASL 101',inline:true}));
     const controls=tagPickerElements(scope,prefix),{input,note}=controls;
     const changed=()=>JSON.stringify(draft)!==JSON.stringify(baseline)||!!input.value.trim();
     function draw(){renderTagPickerControls(controls,{known:labels.map(l=>l.name),draft,disabled:busy||!!command,changed:JSON.stringify(draft)!==JSON.stringify(baseline),onChange:tags=>{draft=tags;draw();}});controls.cancel.disabled=busy||!!command;controls.cancel.textContent='Reset tags';if(command&&!busy){controls.save.disabled=false;controls.save.textContent='Retry save';}else controls.save.textContent='Save tags';}

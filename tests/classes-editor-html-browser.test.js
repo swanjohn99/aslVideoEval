@@ -11,7 +11,7 @@ test('native editor templates preserve roster safeguards, independent form state
   const server=createServer(async(req,res)=>{
     try{
       const path=new URL(req.url,'http://localhost').pathname;
-      if(path==='/'){res.setHeader('Content-Type','text/html');return res.end(html);}
+      if(path==='/'||path==='/library-fixture'){res.setHeader('Content-Type','text/html');return res.end(path==='/'?html:(await readFile(resolve(root,'web/library.html'),'utf8')).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,''));}
       const file=resolve(root,path.startsWith('/shared/')?'.'+path:'web'+path);
       if(!file.startsWith(root+sep))throw Error('invalid path');
       res.setHeader('Content-Type',extname(file)==='.js'?'text/javascript':extname(file)==='.css'?'text/css':'application/octet-stream');
@@ -69,4 +69,42 @@ test('native editor templates preserve roster safeguards, independent form state
     return {scheduleChecks,removed,undo,requiresAck,patch,saved,mode:a.getValue().response_mode,other:b.getValue(),unique:radios[0].name!==b.element.querySelector('input[type=radio]').name,libraryExtra:b.element.querySelectorAll('input[type=checkbox],input[type=number]').length};
   });
   assert.deepEqual(result,{scheduleChecks:{inherited:true,blocked:true,unchanged:true,weekdayCount:7,persistentHeader:true,grace:{grace_days:3},valid:true},removed:['s'],undo:[],requiresAck:true,patch:{allow_content_export:true},saved:{name:'New',patch:{title:'New'},removeMemberIds:[]},mode:'video',other:'written',unique:true,libraryExtra:0});
+
+  await page.goto('http://127.0.0.1:'+server.address().port+'/library-fixture');
+  const libraryChecks=await page.evaluate(async()=>{
+    const {createTagPicker,tagPickerElements,bindTagPicker,renderTagPickerControls}=await import('/collection-tags.js');
+    const {createUnitLibrary}=await import('/unit-library.js');
+    const {cloneHtmlTemplate}=await import('/classes-data/views/controls.js');
+    const picker=createTagPicker('test-auto'),inline=createTagPicker('test-inline',{noun:'class',placeholder:'e.g. ASL 101',inline:true}),manual=createTagPicker('test-manual',{popover:'manual'});
+    document.body.append(picker,inline,manual);
+    const controls=tagPickerElements(inline,'test-inline');
+    let draft=['ASL'],saved=null;
+    bindTagPicker(controls,{onAdd:()=>{},onCancel:()=>{},onSave:()=>{saved=[...draft];}});
+    renderTagPickerControls(controls,{known:['ASL','Practice'],draft,changed:true,onChange:tags=>{draft=tags;}});
+    controls.existing.querySelector('[data-tag-value="Practice"]').click();controls.save.click();
+    const pickerChecks={auto:picker.getAttribute('popover'),manual:manual.getAttribute('popover'),inline:!inline.hasAttribute('popover')&&inline.getAttribute('role')==='group',label:inline.querySelector('label').htmlFor===controls.input.id,ids:new Set([picker.id,inline.id,manual.id]).size,saved};
+    const impact=cloneHtmlTemplate('library-impact-dialog-template'),choice=cloneHtmlTemplate('library-choice-dialog-template');
+    document.body.append(impact,choice);impact.showModal();impact.querySelector('[value="confirm"]').click();
+    const confirmValue=impact.returnValue;
+    const ready=[{id:'l',library_type:'unit',readiness:'ready',title:'Lesson A'},{id:'a',library_type:'assignment',readiness:'ready',title:'Assignment A'},{id:'pending',library_type:'unit',readiness:'pending',title:'Pending'}];
+    const units=[{id:'u',revision:1,title:'Unit A',tags:['practice'],items:[{id:'l',title:'Lesson A'}]}];
+    const requests=[];
+    const request=async(path,options={})=>{if(!options.method)return {entries:path==='/api/teaching-library'?ready:units};requests.push({path,method:options.method,body:JSON.parse(options.body||'null')});return {inserted:1};};
+    const unitLibrary=createUnitLibrary({request,notify:()=>{}});
+    await unitLibrary.open({});
+    const dialog=document.querySelector('.unit-library-dialog');
+    const noInsert=!dialog.querySelector('[data-insert]');
+    dialog.querySelector('[data-edit]').click();
+    const selected=[...dialog.querySelectorAll('.unit-library-child input')].map(input=>input.checked);
+    dialog.querySelector('[data-search]').value='not found';dialog.querySelector('[data-search]').dispatchEvent(new Event('input'));
+    const noMatches=dialog.querySelector('[data-units]').textContent;
+    dialog.close();
+    await new Promise(resolve=>setTimeout(resolve,0));
+    dialog.querySelector('[data-search]').value='';
+    await unitLibrary.open({classId:'c'});
+    dialog.querySelector('[data-insert]').click();
+    await new Promise(resolve=>setTimeout(resolve,0));
+    return {pickerChecks,confirmValue,defaultReuse:choice.querySelector('input:checked').value,noInsert,selected,noMatches,requests};
+  });
+  assert.deepEqual(libraryChecks,{pickerChecks:{auto:'auto',manual:'manual',inline:true,label:true,ids:3,saved:['ASL','Practice']},confirmValue:'confirm',defaultReuse:'link',noInsert:true,selected:[true,false],noMatches:'No Units match. Create one below.',requests:[{path:'/api/unit-library/u/insert',method:'POST',body:{class_id:'c'}}]});
 });
