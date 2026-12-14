@@ -44,6 +44,8 @@ function createD1(){
   for(const file of ['0135_teacher_sync_efficiency.sql','0136_d1_read_efficiency_followup.sql','0138_atomic_class_asset_sets.sql','0139_student_class_asset_revisions.sql','0140_student_visible_feedback_revision.sql','0141_studio_comment_attachments.sql','0142_repair_asset_revision_upserts.sql']){
     sqlite.exec(readFileSync(new URL('../../../migrations-personal/'+file,import.meta.url),'utf8'));
   }
+  sqlite.exec('ALTER TABLE teacher_sync_revisions ADD COLUMN library_revision INTEGER NOT NULL DEFAULT 0;');
+  sqlite.exec('ALTER TABLE class_blobs ADD COLUMN ends_at INTEGER;');
   const wrap=statement=>({
     bind(...params){
       return {

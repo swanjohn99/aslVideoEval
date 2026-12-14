@@ -86,6 +86,8 @@ function setupSqliteEnv(t){
   db.exec(m0140);
   db.exec(m0141);
   db.exec(m0142);
+  db.exec('ALTER TABLE teacher_sync_revisions ADD COLUMN library_revision INTEGER NOT NULL DEFAULT 0;');
+  db.exec('ALTER TABLE class_blobs ADD COLUMN ends_at INTEGER;');
   const queries=[];
   const makeStmt=(sql,params=[])=>({
     bind:(...next)=>makeStmt(sql,next),

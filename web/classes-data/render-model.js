@@ -99,7 +99,9 @@ function copyClass(source,id,name,allocate){
     record.starts_at=null;record.ends_at=null;
     for(const key of ['revision','definition_revision','group_id','predecessor_id','replacement_children','submission_student_ids','archived_at','deleted_at','closes_at','close_origin','start_origin','end_origin','source_deleted','synced_library_revision'])
       delete record[key];
-    if(record.reuse_mode!=='link'&&!record.library_id){
+    const mode=record.source?.mode||record.reuse_mode||null;
+    const linked=mode==='link'||(mode!=='copy'&&Boolean(record.library_id));
+    if(!linked){
       delete record.template_slot_id;
       delete record.source_chain;
     }else if(Array.isArray(record.source_chain)&&source.library_id){

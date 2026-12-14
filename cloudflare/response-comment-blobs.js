@@ -133,6 +133,35 @@ async function resolveUserNames(db,userIds){
   return map;
 }
 
+function linkedLibrarySourceIds(matchedItem){
+  const mode=matchedItem?.source?.mode||matchedItem?.reuse_mode||null;
+  const directLinked=mode==='link'||(mode!=='copy'&&Boolean(matchedItem?.library_id));
+  const ids=new Set();
+  if(directLinked&&validId(matchedItem?.library_id))ids.add(matchedItem.library_id);
+  if(Array.isArray(matchedItem?.source_chain)){
+    for(const sourceId of matchedItem.source_chain){
+      if(validId(sourceId))ids.add(sourceId);
+    }
+  }
+  return [...ids];
+}
+
+async function assertLinkedSourcesLive(db,matchedItem){
+  if(matchedItem?.source_deleted===true){
+    throw err('ASSIGNMENT_SOURCE_DELETED','This assignment is no longer available to start.',409);
+  }
+  const ids=linkedLibrarySourceIds(matchedItem);
+  if(!ids.length)return ids;
+  const placeholders=ids.map(()=>'?').join(',');
+  const row=await db.prepare(
+    `SELECT COUNT(*) AS n FROM library_blobs WHERE entry_id IN (${placeholders})`
+  ).bind(...ids).first();
+  if(Number(row?.n||0)<ids.length){
+    throw err('ASSIGNMENT_SOURCE_DELETED','This assignment is no longer available to start.',409);
+  }
+  return ids;
+}
+
 // ============================================================================
 // 1. Assignment Response & Teacher Feedback Blobs (assignment_response_blobs)
 // ============================================================================
@@ -143,15 +172,29 @@ export async function markAssignmentStarted(database,studentId,{assignment_id,cl
   }
   const db=primary(database);
   const context=await loadStudentAssignmentContext(db,studentId,class_id);
-  validateAssignmentParticipation(await gunzipJson(context.teacher_data,null,MAX_CLASS_JSON_BYTES),studentId,assignment_id,assignment_version,now);
+  const matchedItem=validateAssignmentParticipation(await gunzipJson(context.teacher_data,null,MAX_CLASS_JSON_BYTES),studentId,assignment_id,assignment_version,now);
+  let liveSourceIds=[];
+  const candidateIds=linkedLibrarySourceIds(matchedItem);
+  if(matchedItem.source_deleted===true||candidateIds.length>0){
+    const prior=await db.prepare(
+      'SELECT 1 FROM assignment_response_blobs WHERE assignment_id=? AND student_id=?'
+    ).bind(assignment_id,studentId).first();
+    if(!prior){
+      liveSourceIds=await assertLinkedSourcesLive(db,matchedItem);
+    }
+  }
+  const sourceGuardSql=liveSourceIds.length
+    ?` AND (SELECT COUNT(*) FROM library_blobs WHERE entry_id IN (${liveSourceIds.map(()=>'?').join(',')}))=?`
+    :'';
+  const sourceGuardArgs=liveSourceIds.length?[...liveSourceIds,liveSourceIds.length]:[];
   await db.prepare(`
     INSERT OR IGNORE INTO assignment_response_blobs(
       assignment_id,student_id,class_id,assignment_version,
       started_at,submitted_at,student_revision,teacher_revision,
       published_at,locked,submitted_data,teacher_feedback_data,published_feedback_data,updated_at
     ) SELECT ?,?,?,?,?,NULL,0,0,NULL,0,NULL,NULL,NULL,?
-    WHERE ${studentWriteGuard}
-  `).bind(assignment_id,studentId,class_id,assignment_version,now,now,class_id,studentId,context.class_revision).run();
+    WHERE ${studentWriteGuard}${sourceGuardSql}
+  `).bind(assignment_id,studentId,class_id,assignment_version,now,now,class_id,studentId,context.class_revision,...sourceGuardArgs).run();
 
   const row=await db.prepare(`
     SELECT assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,
@@ -159,7 +202,12 @@ export async function markAssignmentStarted(database,studentId,{assignment_id,cl
     FROM assignment_response_blobs
     WHERE assignment_id=? AND student_id=? AND class_id=? AND ${studentWriteGuard}
   `).bind(assignment_id,studentId,class_id,class_id,studentId,context.class_revision).first();
-  if(!row)throw participationConflict();
+  if(!row){
+    if(liveSourceIds.length||matchedItem.source_deleted===true){
+      await assertLinkedSourcesLive(db,matchedItem);
+    }
+    throw participationConflict();
+  }
   if(row.assignment_version!==assignment_version){
     throw err('VERSION_MISMATCH','This assignment was updated. Your local draft is preserved.',409,{
       server_assignment_version:row.assignment_version
@@ -239,7 +287,33 @@ export async function loadStudentResponse(database,studentId,assignmentId){
   };
 }
 
-function applyStudentPatch(current,patch,now){
+function findQuizQuestionInfo(matchedItem,questionId){
+  if(!matchedItem||!questionId)return null;
+  for(const c of Array.isArray(matchedItem.comments)?matchedItem.comments:[]){
+    if(c?.id===questionId&&(c.comment_kind==='question'||c.question)){
+      const prompt=String(c.question?.prompt||c.body||'').trim();
+      const choices=Array.isArray(c.question?.choices)?c.question.choices:null;
+      return {prompt,choices};
+    }
+  }
+  for(const q of Array.isArray(matchedItem.assessment?.questions)?matchedItem.assessment.questions:[]){
+    if(q?.id===questionId){
+      const prompt=String(q.question||q.prompt||'').trim();
+      const choices=Array.isArray(q.choices)?q.choices:null;
+      return {prompt,choices};
+    }
+  }
+  for(const q of Array.isArray(matchedItem.assignment?.questions)?matchedItem.assignment.questions:[]){
+    if(q?.id===questionId){
+      const prompt=String(q.prompt||'').trim();
+      const choices=Array.isArray(q.options)?q.options:null;
+      return {prompt,choices};
+    }
+  }
+  return null;
+}
+
+function applyStudentPatch(current,patch,now,matchedItem=null){
   const next=current&&typeof current==='object'?structuredClone(current):{};
   if(!patch||typeof patch!=='object'||Array.isArray(patch)){
     throw err('INVALID_REQUEST','Submission payload is required.',400);
@@ -300,11 +374,21 @@ function applyStudentPatch(current,patch,now){
       if(existingAnswers.length>=MAX_QUIZ_ANSWERS){
         throw err('INVALID_REQUEST','Too many quiz answers.',400);
       }
+      const answerText=item.answer.trim();
       const entry={
         question_id:item.question_id,
-        answer:item.answer.trim(),
+        answer:answerText,
         answered_at:Number.isSafeInteger(item.answered_at)?item.answered_at:now
       };
+      const qInfo=findQuizQuestionInfo(matchedItem,item.question_id);
+      if(qInfo){
+        if(qInfo.prompt)entry.question_prompt=qInfo.prompt;
+        if(Array.isArray(qInfo.choices)){
+          const idx=/^\d+$/.test(answerText)?Number(answerText):-1;
+          if(idx>=0&&idx<qInfo.choices.length)entry.selected_choice_text=String(qInfo.choices[idx]);
+          else if(qInfo.choices.includes(answerText))entry.selected_choice_text=answerText;
+        }
+      }
       existingAnswers.push(entry);
       byId.set(entry.question_id,entry);
     }
@@ -371,15 +455,23 @@ export async function saveStudentResponse(
     });
   }
 
-  validateAssignmentParticipation(await gunzipJson(context.teacher_data,null,MAX_CLASS_JSON_BYTES),studentId,assignmentId,assignment_version,now);
+  const matchedItem=validateAssignmentParticipation(await gunzipJson(context.teacher_data,null,MAX_CLASS_JSON_BYTES),studentId,assignmentId,assignment_version,now);
+  let liveSourceIds=[];
+  if(!existing){
+    liveSourceIds=await assertLinkedSourcesLive(db,matchedItem);
+  }
 
   const currentData=existing?await gunzipJson(existing.submitted_data,null):null;
-  const nextData=applyStudentPatch(currentData,patch,now);
+  const nextData=applyStudentPatch(currentData,patch,now,matchedItem);
   const compressed=await gzipJson(nextData);
   const refs=await mediaReferenceSet(nextData);
   const nextRevision=currentRev+1;
 
   if(!existing){
+    const sourceGuardSql=liveSourceIds.length
+      ?` AND (SELECT COUNT(*) FROM library_blobs WHERE entry_id IN (${liveSourceIds.map(()=>'?').join(',')}))=?`
+      :'';
+    const sourceGuardArgs=liveSourceIds.length?[...liveSourceIds,liveSourceIds.length]:[];
     const inserted=await db.prepare(`
       INSERT INTO assignment_response_blobs(
         assignment_id,student_id,class_id,assignment_version,
@@ -387,11 +479,12 @@ export async function saveStudentResponse(
         last_student_request_id,published_at,locked,
         submitted_data,teacher_feedback_data,published_feedback_data,updated_at,asset_set_signature,asset_set_pending_ids
       ) SELECT ?,?,?,?,?,?,1,0,?,NULL,0,?,NULL,NULL,?,?,?
-      WHERE ${studentWriteGuard}
+      WHERE ${studentWriteGuard}${sourceGuardSql}
       ON CONFLICT(assignment_id,student_id) DO NOTHING
     `).bind(assignmentId,studentId,class_id,assignment_version,now,now,client_request_id,compressed,now,refs.signature,refs.json,
-      class_id,studentId,context.class_revision).run();
+      class_id,studentId,context.class_revision,...sourceGuardArgs).run();
     if(!inserted?.meta?.changes){
+      if(liveSourceIds.length)await assertLinkedSourcesLive(db,matchedItem);
       // A simultaneous first save may have succeeded. Recheck current enrollment
       // before acknowledging it, without applying the new-save deadline checks.
       const raced=await loadStudentAssignmentContext(db,studentId,class_id,assignmentId,

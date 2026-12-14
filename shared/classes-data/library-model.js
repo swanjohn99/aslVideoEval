@@ -37,7 +37,13 @@ const FORBIDDEN_LIBRARY_FIELDS=new Set([
 
 const arrays=v=>Array.isArray(v)?v:[];
 const copy=v=>structuredClone(v);
-const isDirectLink=node=>Boolean(node&&(node.reuse_mode==='link'||node.source?.mode==='link'||node.library_id));
+const isDirectLink=node=>{
+  if(!node||typeof node!=='object')return false;
+  const mode=node.source?.mode||node.reuse_mode||null;
+  if(mode==='link')return true;
+  if(mode==='copy')return false;
+  return Boolean(node.library_id);
+};
 
 function resolveLibraryEntry(librariesById,entryId){
   if(!librariesById||!entryId)return null;

@@ -116,6 +116,8 @@ function setupSqliteEnv(t){
   for(const sql of [m0134,m0135,m0136,m0138,m0139,m0140,m0141Sel,m0141Att,m0142]){
     db.exec(sql);
   }
+  db.exec('ALTER TABLE teacher_sync_revisions ADD COLUMN library_revision INTEGER NOT NULL DEFAULT 0;');
+  db.exec('ALTER TABLE class_blobs ADD COLUMN ends_at INTEGER;');
   db.prepare('INSERT INTO users(id,display_name) VALUES(?,?)').run(teacher.id,teacher.display_name);
   db.prepare('INSERT INTO users(id,display_name) VALUES(?,?)').run(studentA.id,studentA.display_name);
   db.prepare('INSERT INTO users(id,display_name) VALUES(?,?)').run(studentB.id,studentB.display_name);

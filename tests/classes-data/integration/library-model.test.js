@@ -225,6 +225,16 @@ test('exportBranchToLibrary strips class-only fields and stops at live links',()
   assert.throws(()=>validateLibraryEntry({...makeAssignmentLibraryEntry(),max_attempts:2}),/class-only field max_attempts/);
   assert.throws(()=>validateLibraryEntry({...makeLessonLibraryEntry(),comments_private:true}),/class-only field comments_private/);
   assert.throws(()=>validateLibraryEntry({...makeAssignmentLibraryEntry(),quiz:{written_response_enabled:false,questions:[],extra:1}}),/unknown extra/);
+
+  const legacyCopyUnit={
+    id:'u-legacy-copy',title:'Legacy Copy Unit',items:[
+      {id:'lc1',type:'lesson',title:'Copied Lesson',library_id:'lib-lesson-1',reuse_mode:'copy',source:{mode:'copy',library_id:'lib-lesson-1'},comments:[{id:'c-lc',comment_kind:'text',body:'Local edit',status:'published',created_at:1}]}
+    ]
+  };
+  const exportedLegacy=exportBranchToLibrary(legacyCopyUnit,'unit',{id:'lib-exp-lc',allocate:makeAllocator('lc')});
+  assert.equal(exportedLegacy.items[0].reuse_mode,undefined);
+  assert.equal(exportedLegacy.items[0].library_id,undefined);
+  assert.equal(exportedLegacy.items[0].comments[0].body,'Local edit');
 });
 
 test('instantiateFromLibrary preserves repeated links with deterministic occurrence IDs and class copy preserves nested links',async()=>{

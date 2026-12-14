@@ -74,6 +74,8 @@ function sqliteEnv(t){
   db.exec(m0138);
   db.exec(m0139);
   db.exec(m0142);
+  db.exec('ALTER TABLE teacher_sync_revisions ADD COLUMN library_revision INTEGER NOT NULL DEFAULT 0;');
+  db.exec('ALTER TABLE class_blobs ADD COLUMN ends_at INTEGER;');
   const queries=[];
   const makeStatement=(sql,params=[])=>({
     bind:(...next)=>makeStatement(sql,next),
@@ -323,7 +325,7 @@ test('per-class routes persist teacher_data and sanitized student_data, isolate 
   // Initial empty revisions
   let rev=await call('/teacher/classes/revisions',{},context);
   assert.equal(rev.status,200);
-  assert.deepEqual(await rev.json(),{classes:[],assets_revision:0,inactive_classes_revision:0});
+  assert.deepEqual(await rev.json(),{classes:[],assets_revision:0,inactive_classes_revision:0,library_revision:0});
   assert.equal((await call('/teacher/classes/c1',{},context)).status,404);
 
   // 1. Save draft class -> student_data is NULL, student_revision is 0, student GET returns 404
@@ -758,37 +760,17 @@ test('teacher activity endpoint returns zero-BLOB started/submitted counts and s
   assert.ok(!queries.some(sql=>/submitted_data|teacher_feedback_data|published_feedback_data|teacher_data|student_data/.test(sql)));
   assert.equal((await call('/teacher/activity?class_id=unknown',{},context)).status,404);
 
-  // 2. Modifying a1 protected fields (description, video, pre-lock comments, settings), moving a1, or deleting a1 is rejected with 409 ASSIGNMENT_LOCKED
+  // 2. Deleting a started assignment or deleting the class is rejected with 409 ASSIGNMENT_LOCKED (1 query before reject)
   queries.length=0;
-  const mutatedPrompt=structuredClone(published);
-  mutatedPrompt.units[0].items[0].description='Changed instructions!';
-  mutatedPrompt.units[0].items[0].definition_revision=await definitionRevision(mutatedPrompt.units[0].items[0]);
-  res=await call('/teacher/classes/c1',await buildSaveRequest(mutatedPrompt,{baseRevision:1,saveId:'s-prompt'}),context);
-  assert.equal(res.status,409);
-  assert.equal((await res.json()).error.code,'ASSIGNMENT_LOCKED');
-  assert.equal(queries.length,1);
-  assert.match(queries[0],/LEFT JOIN class_assignment_activity/);
-
-  const mutatedPreLock=structuredClone(published);
-  mutatedPreLock.units[0].items[0].comments[0].body='Edited locked instruction';
-  mutatedPreLock.units[0].items[0].definition_revision=await definitionRevision(mutatedPreLock.units[0].items[0]);
-  res=await call('/teacher/classes/c1',await buildSaveRequest(mutatedPreLock,{baseRevision:1,saveId:'s-prelock'}),context);
-  assert.equal(res.status,409);
-  const preLockBody=await res.json();
-  assert.equal(preLockBody.error.code,'ASSIGNMENT_LOCKED');
-  assert.deepEqual(preLockBody.error.locked_assignment_ids,['a1']);
-
-  const movedUnit=structuredClone(published);
-  movedUnit.units[1].items.push(movedUnit.units[0].items.shift());
-  res=await call('/teacher/classes/c1',await buildSaveRequest(movedUnit,{baseRevision:1,saveId:'s-move'}),context);
-  assert.equal(res.status,409);
-  assert.deepEqual((await res.json()).error.locked_assignment_ids,['a1']);
-
   const deletedA1=structuredClone(published);
   deletedA1.units[0].items=deletedA1.units[0].items.filter(i=>i.id!=='a1');
   res=await call('/teacher/classes/c1',await buildSaveRequest(deletedA1,{baseRevision:1,saveId:'s-del-a1'}),context);
   assert.equal(res.status,409);
-  assert.deepEqual((await res.json()).error.locked_assignment_ids,['a1']);
+  const delAssignBody=await res.json();
+  assert.equal(delAssignBody.error.code,'ASSIGNMENT_LOCKED');
+  assert.deepEqual(delAssignBody.error.locked_assignment_ids,['a1']);
+  assert.equal(queries.length,1);
+  assert.match(queries[0],/LEFT JOIN class_assignment_activity/);
 
   // 3. Deleting the class itself is rejected with 409 ASSIGNMENT_LOCKED
   const delClassRes=await call('/teacher/classes/c1',{
@@ -801,18 +783,30 @@ test('teacher activity endpoint returns zero-BLOB started/submitted counts and s
   assert.deepEqual(delBody.error.locked_assignment_ids,['a1']);
   assert.ok(db.prepare('SELECT class_id FROM class_blobs WHERE class_id=?').get('c1'));
 
-  // 4. Non-protected edits on a1 (e.g. extending closes_at, updating title, editing unlocked a2, adding replacement a1-v2) succeed!
-  const allowedEdit=structuredClone(published);
-  allowedEdit.units[0].items[0].closes_at=999999;
-  allowedEdit.units[0].items[0].title='Assign a1 (Extended)';
-  allowedEdit.units[0].items[1].description='Updated unlocked a2';
-  allowedEdit.units[0].items[1].definition_revision=await definitionRevision(allowedEdit.units[0].items[1]);
-  allowedEdit.units[0].items.push(await makeAssignment('a1-v2',{group_id:'a1',version:2,predecessor_id:'a1',description:'Replacement instructions'}));
-  res=await call('/teacher/classes/c1',await buildSaveRequest(allowedEdit,{baseRevision:1,saveId:'s2'}),context);
+  // 4. Interim in-place edits (prompt, pre-lock comments, unit move) and non-protected edits succeed, advancing assignment_version while preserving submitted_at!
+  const inPlaceEdit=structuredClone(published);
+  inPlaceEdit.units[0].items[0].description='Changed instructions in place!';
+  inPlaceEdit.units[0].items[0].comments[0].body='Updated study note';
+  inPlaceEdit.units[0].items[0].closes_at=999999;
+  inPlaceEdit.units[0].items[0].title='Assign a1 (Updated)';
+  inPlaceEdit.units[0].items[0].definition_revision=await definitionRevision(inPlaceEdit.units[0].items[0]);
+  const updatedA1Rev=inPlaceEdit.units[0].items[0].definition_revision;
+  inPlaceEdit.units[0].items[1].description='Updated unlocked a2';
+  inPlaceEdit.units[0].items[1].definition_revision=await definitionRevision(inPlaceEdit.units[0].items[1]);
+  res=await call('/teacher/classes/c1',await buildSaveRequest(inPlaceEdit,{baseRevision:1,saveId:'s2'}),context);
   assert.equal(res.status,200);
   assert.equal((await res.json()).revision,2);
+  let responses=db.prepare('SELECT assignment_version,submitted_at FROM assignment_response_blobs WHERE assignment_id=? ORDER BY student_id').all('a1');
+  assert.deepEqual(responses.map(r=>r.assignment_version),[updatedA1Rev,updatedA1Rev]);
+  assert.deepEqual(responses.map(r=>r.submitted_at),[null,2200]);
 
-  // 5. Atomic race guard: simulate a student starting a2 right before UPDATE class_blobs runs
+  const movedUnit=structuredClone(inPlaceEdit);
+  movedUnit.units[1].items.push(movedUnit.units[0].items.shift());
+  res=await call('/teacher/classes/c1',await buildSaveRequest(movedUnit,{baseRevision:2,saveId:'s-move'}),context);
+  assert.equal(res.status,200);
+  assert.equal((await res.json()).revision,3);
+
+  // 5. Atomic race guard: simulate a student starting a2 right before deleting a2 runs
   let raceInjected=false;
   const racingDb={
     prepare:sql=>{
@@ -827,7 +821,7 @@ test('teacher activity endpoint returns zero-BLOB started/submitted counts and s
             db.prepare(`
               INSERT INTO assignment_response_blobs(assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,updated_at)
               VALUES('a2','student-1','c1',?,3000,NULL,3000)
-            `).run(allowedEdit.units[0].items[1].definition_revision);
+            `).run(movedUnit.units[0].items[0].definition_revision);
           }
           return s.run();
         }
@@ -836,25 +830,24 @@ test('teacher activity endpoint returns zero-BLOB started/submitted counts and s
     },
     batch:stmts=>d1.batch(stmts)
   };
-  const mutateA2=structuredClone(allowedEdit);
-  mutateA2.units[0].items[1].description='Race edit on a2';
-  mutateA2.units[0].items[1].definition_revision=await definitionRevision(mutateA2.units[0].items[1]);
-  const raceRes=await call('/teacher/classes/c1',await buildSaveRequest(mutateA2,{baseRevision:2,saveId:'s-race'}),{...context,DB:racingDb});
+  const deleteA2=structuredClone(movedUnit);
+  deleteA2.units[0].items=deleteA2.units[0].items.filter(i=>i.id!=='a2');
+  const raceRes=await call('/teacher/classes/c1',await buildSaveRequest(deleteA2,{baseRevision:3,saveId:'s-race'}),{...context,DB:racingDb});
   assert.equal(raceInjected,true);
   assert.equal(raceRes.status,409);
   const raceBody=await raceRes.json();
   assert.equal(raceBody.error.code,'ASSIGNMENT_LOCKED');
   assert.deepEqual(raceBody.error.locked_assignment_ids,['a2']);
-  // Revision remains 2 (update was atomically blocked!)
-  assert.equal(db.prepare('SELECT teacher_revision FROM class_blobs WHERE class_id=?').get('c1').teacher_revision,2);
+  // Revision remains 3 (update was atomically blocked!)
+  assert.equal(db.prepare('SELECT teacher_revision FROM class_blobs WHERE class_id=?').get('c1').teacher_revision,3);
 
-  const removeInstruction=structuredClone(allowedEdit);
-  const item=removeInstruction.units[0].items[0];
+  const removeInstruction=structuredClone(movedUnit);
+  const item=removeInstruction.units[1].items[0];
   item.comments=[];
   item.definition_revision=await definitionRevision(item);
-  res=await call('/teacher/classes/c1',await buildSaveRequest(removeInstruction,{baseRevision:2,saveId:'s-delete-instruction'}),context);
+  res=await call('/teacher/classes/c1',await buildSaveRequest(removeInstruction,{baseRevision:3,saveId:'s-delete-instruction'}),context);
   assert.equal(res.status,200);
-  const responses=db.prepare('SELECT assignment_version,submitted_at FROM assignment_response_blobs WHERE assignment_id=? ORDER BY student_id').all('a1');
+  responses=db.prepare('SELECT assignment_version,submitted_at FROM assignment_response_blobs WHERE assignment_id=? ORDER BY student_id').all('a1');
   assert.deepEqual(responses.map(r=>r.assignment_version),[item.definition_revision,item.definition_revision]);
   assert.deepEqual(responses.map(r=>r.submitted_at),[null,2200]);
 });

@@ -1,6 +1,7 @@
 import {deriveArchiveAccountKey,signArchiveManifest,verifyArchiveManifest,sealArchiveCompletion,verifyArchiveCompletion,MAX_ARCHIVE_MANIFEST_BYTES} from '../class-archive-signing.js';
 import {loadClassArchiveManifest} from '../class-archive.js';
 import {loadTeacherClassRevisions,loadTeacherSyncRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadEnrolledStudentClassRevisions,loadEnrolledStudentClass,loadEnrolledStudentAssets,loadTeacherPublishedAssets,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers,loadTeacherClassAssignmentActivity,loadTeacherWorkspaceActivity} from '../class-blobs.js';
+import {loadTeacherLibraryRevisions,loadTeacherLibraryEntry,saveTeacherLibraryEntry,deleteTeacherLibraryEntry} from '../library-blobs.js';
 import {
   markAssignmentStarted,loadStudentResponseRevisions,loadStudentResponseSyncRevision,loadStudentResponse,saveStudentResponse,
   loadTeacherAssignmentResponses,loadTeacherStudentResponse,saveTeacherFeedback,
@@ -239,6 +240,7 @@ export async function handleClasses(req,env,user,path){
           })),
           assets_revision:syncRevs.assets_revision,
           inactive_classes_revision:syncRevs.inactive_classes_revision,
+          library_revision:syncRevs.library_revision,
           ...(comments?{comments}:{})
         };
       }
@@ -282,7 +284,8 @@ export async function handleClasses(req,env,user,path){
           activity:c.activity
         })),
         assets_revision:syncRevs.assets_revision,
-        inactive_classes_revision:syncRevs.inactive_classes_revision
+        inactive_classes_revision:syncRevs.inactive_classes_revision,
+        library_revision:syncRevs.library_revision
       });
     }catch(e){
       console.error('Classes class revision check failed',e);
@@ -523,6 +526,75 @@ export async function handleClasses(req,env,user,path){
       }
     }
     return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+  }
+
+  if(route==='/teacher/library/revisions'){
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const typeParam=new URL(req.url).searchParams.get('type');
+    if(typeParam!==null&&!['class','unit','assignment','lesson'].includes(typeParam)){
+      return error('INVALID_REQUEST','Invalid library type.',400);
+    }
+    try{
+      return reply(await loadTeacherLibraryRevisions(env.DB,owner,{libraryType:typeParam}));
+    }catch(e){
+      console.error('Classes library revision check failed',e);
+      return error('RETRYABLE','Library revision check failed.',503);
+    }
+  }
+
+  const libraryMatch=/^\/teacher\/library\/([^/]+)$/.exec(route);
+  if(libraryMatch){
+    const entryId=decodeClassId(libraryMatch[1]);
+    if(!entryId)return error('INVALID_DOCUMENT','Invalid library entry ID',400);
+    if((req.method==='PUT'||req.method==='POST'||req.method==='DELETE')&&req.headers.get('Origin')!==new URL(req.url).origin){
+      return error('FORBIDDEN','Same-origin requests required.',403);
+    }
+    try{
+      if(req.method==='GET'){
+        const result=await loadTeacherLibraryEntry(env.DB,owner,entryId);
+        if(!result)return error('NOT_FOUND','Library entry not found.',404);
+        return new Response(result.data,{
+          headers:{
+            'Cache-Control':'private, no-store',
+            'Content-Type':'application/octet-stream',
+            'X-Library-Type':result.library_type,
+            'X-Library-Revision':String(result.revision)
+          }
+        });
+      }
+      if(req.method==='PUT'||req.method==='POST'){
+        if(req.headers.get('Content-Type')!=='application/octet-stream')return error('INVALID_DOCUMENT','Expected binary gzip data',415);
+        const {base_revision,save_id}=parseRevisionHeaders(req,{minBase:0});
+        const library_type=req.headers.get('X-Library-Type');
+        if(!['class','unit','assignment','lesson'].includes(library_type)){
+          return error('INVALID_DOCUMENT','Invalid X-Library-Type header',400);
+        }
+        if(!req.body)return error('INVALID_DOCUMENT','Missing request body',400);
+        const bytes=await readBounded(req.body,CLASS_LIMIT);
+        if(!bytes.byteLength||!hasGzipHeader(bytes)){
+          return error('INVALID_DOCUMENT','Invalid gzip library body',400);
+        }
+        const receipt=await saveTeacherLibraryEntry(env.DB,owner,entryId,{
+          library_type,
+          base_revision,
+          save_id,
+          data:bytes
+        });
+        return reply(receipt);
+      }
+      if(req.method==='DELETE'){
+        const {base_revision,save_id}=parseRevisionHeaders(req,{minBase:1});
+        return reply(await deleteTeacherLibraryEntry(env.DB,owner,entryId,{base_revision,save_id}));
+      }
+      return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    }catch(e){
+      if(e.code==='WORKSPACE_CHANGED')return error(e.code,e.message,409);
+      if(e.code==='FORBIDDEN'||e.status===403)return error(e.code||'FORBIDDEN',e.message,403);
+      if(e.code==='CHUNK_TOO_LARGE'||e.status===413)return error('INVALID_DOCUMENT','Library entry exceeds maximum compressed size',413);
+      if(e.status===400||e.status===409||e.status===422)return error(e.code||'INVALID_DOCUMENT',e.message,e.status);
+      console.error('Classes library request failed',e);
+      return error('RETRYABLE','Library request failed.',503);
+    }
   }
 
   const blobResponse=await handleResponseAndCommentRoutes(req,env,owner,route);

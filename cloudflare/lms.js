@@ -14,6 +14,7 @@ import {canonicalResolutionStatements} from './media-canonical-resolution.js';
 import {processTemporaryMediaDeletions} from './media-temporary-cleanup.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 import {lifecycleLog,lifecycleErrorCode} from './lifecycle-observability.js';
+import {inactivateEndedClasses} from './class-blobs.js';
 
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
@@ -950,6 +951,11 @@ export async function scheduledCleanup(env) {
   await run(env, 'DELETE FROM email_tokens WHERE expires_at<?', now);
   await run(env, 'DELETE FROM oauth_states WHERE expires_at<?', now);
   await run(env, 'DELETE FROM rate_limits WHERE window_start<?', now - 2 * DAY);
+  try {
+    await inactivateEndedClasses(env.DB, now);
+  } catch (error) {
+    lifecycleLog('lifecycle.class.inactivate_failed', {code: lifecycleErrorCode(error)});
+  }
 
   const expiredWorkflows = await rows(statement(env, "SELECT * FROM media_workflows WHERE (status IN ('reserved','uploading','ready','superseded') OR (status='committed' AND released_at IS NULL)) AND expires_at<=? LIMIT 100", now));
   for (const entry of expiredWorkflows) {
