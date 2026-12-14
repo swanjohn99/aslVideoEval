@@ -125,13 +125,14 @@ function renderOutline(entry,host){
   }
   if(!entry.units.length)host.append(outlineItem('No units in this template.'));
 }
-export function mountClassLibrary(host,{onChoose,onClose=()=>{},workspace}={}){
+export function mountClassLibrary(host,{onChoose,onClose=()=>{},workspace,deletionImpact}={}){
   const page=cloneHtmlTemplate('class-library-browser-template');
   host.append(page);
   const get=part=>page.querySelector('[data-'+part+']');
   const search=get('search'),status=get('status'),entries=get('entries');
   const picker=typeof onChoose==='function';
   get('picker-note').hidden=!picker;get('manager-note').hidden=picker;
+  if(workspace&&!picker)get('manager-note').textContent='Create or expand a template to manage reusable content. Linked children are edited at their source.';
   let catalog=[],busy=false,closed=false;
   const expanded=new Set();
   if(workspace&&!picker){
@@ -141,7 +142,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},workspace}={}){
       const entry=exportBranchToLibrary({title,units:[]},'class');
       await workspace.save(entry);expanded.add(entry.id);await localCatalog();status.textContent=pendingSummary()||'Template created.';
     }),'primary');
-    get('refresh').after(create);
+    create.dataset.createTemplate='';get('refresh').after(create);
   }
   const pending=new Map();
   async function localCatalog(){catalog=await workspace.list();pending.clear();for(const rec of await workspace.records())if(rec.outbox)pending.set(rec.id,rec);}
@@ -179,7 +180,14 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},workspace}={}){
         status.textContent='Template renamed.';
       });
       field('delete').onclick=()=>void act(async()=>{
-        if(!confirm('Delete template "'+entry.title+'"? Independent classes are not deleted.'))return;
+        let warning='Deletion impact is unavailable; open Teacher Classes to refresh its local cache first.';
+        if(deletionImpact){
+          try{
+            const impact=await deletionImpact(entry.id);
+            warning='Cached saved classes: '+impact.class_count+' affected active classes, '+impact.assignment_occurrence_count+' affected assignment occurrences. Counts may be stale if Teacher Classes has not refreshed.';
+          }catch{/* Never imply that an unavailable cache contains zero affected classes. */}
+        }
+        if(!confirm('Delete template "'+entry.title+'"? Independent classes are not deleted.\\n\\n'+warning))return;
         if(workspace){await workspace.remove(entry);await localCatalog();status.textContent=pendingSummary()||'Template deleted.';return;}
         await deleteClassTemplate(entry);
         catalog=catalog.filter(x=>x.id!==entry.id);
@@ -197,6 +205,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},workspace}={}){
       button.onclick=()=>void act(async()=>{if(confirm('Discard this local change and reload the saved entry?')){await workspace.discard(rec.id);await localCatalog();status.textContent=pendingSummary();}});entries.append(button);
     }
     get('refresh').disabled=busy;
+    const create=page.querySelector('[data-create-template]');if(create)create.disabled=busy;
     get('close').disabled=busy;
   }
   async function act(fn){

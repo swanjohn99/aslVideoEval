@@ -974,14 +974,15 @@ export function computeDeletionImpact({activeClasses=[],targetLibraryId,now=Date
   const affectedOccurrenceIds=new Set();
   const linksToTarget=node=>{
     if(!node||typeof node!=='object')return false;
-    if(node.library_id===targetLibraryId)return true;
+    if(isDirectLink(node)&&node.library_id===targetLibraryId)return true;
     return Array.isArray(node.source_chain)&&node.source_chain.includes(targetLibraryId);
   };
   for(const course of arrays(activeClasses)){
     if(!course||hasClassEnded(course,now))continue;
-    let classAffected=linksToTarget(course);
+    const rootAffected=linksToTarget(course);
+    let classAffected=rootAffected;
     for(const unit of arrays(course.units)){
-      const unitAffected=linksToTarget(unit);
+      const unitAffected=rootAffected||linksToTarget(unit);
       if(unitAffected)classAffected=true;
       for(const item of arrays(unit.items)){
         const itemAffected=unitAffected||linksToTarget(item);

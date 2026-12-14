@@ -159,3 +159,7 @@ The staging Library offline worker has its own scope/cache family, and precaches
 ## Phase 4 increment — blob-backed Class Library tree authoring
 
 The Class Library manager now edits its owned instructional tree directly through the Phase 3 local workspace. Teachers can create templates, add units/lessons/assignments, rename, duplicate, delete, and reorder owned nodes; linked children are identified and remain read-only except for moving/removing the reference. Assignment expected response format is a reusable default, never a recording or attempt policy. All edits validate the complete Library document before saving. Duplicate operations allocate fresh child identities and preserve nested direct links. No class/student records are written. Offline edits use the existing durable save intent and pending/conflict UI. This increment deliberately leaves the legacy Unit/Lesson/Assignment authoring surfaces, Studio handoff, live links into Classes, and reconciliation untouched; those remain required before Phases 4–5 can be marked complete.
+
+### Phase 5 increment — local deletion-impact warning
+
+Class Library delete confirmation reads only the account-scoped Classes IndexedDB cache, counts saved active class snapshots (not local uncommitted edits), and labels the result as potentially stale. Failure to open/read the cache is shown as unavailable, not zero. Root template links count all assignment occurrences; copy-only provenance does not count as a direct link. This adds no D1 read. Other reuse and reconciliation work remains open.

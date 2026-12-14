@@ -1,4 +1,6 @@
 import {createLibraryWorkspace,libraryLockPrefix} from './classes-data/library-workspace.js';
+import {createIndexedClassStorage,teacherClassNamespace} from './classes-data/workspace-store.js';
+import {computeDeletionImpact} from '../shared/classes-data/library-model.js';
 import {createActiveAppSession,mountActiveAppNotice} from './active-app-session.js';
 import {registerLibraryOffline} from './classes-data/offline-shell.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
@@ -80,11 +82,19 @@ async function boot(user=null){
   }
   await mount();
 }
+async function cachedDeletionImpact(targetLibraryId){
+  const classes=createIndexedClassStorage(teacherClassNamespace({accountId:identity.id}));
+  try{
+    const cached=await classes.readAll();
+    const activeClasses=Object.values(cached.classes).filter(record=>record.active!==0&&record.saved).map(record=>record.saved);
+    return computeDeletionImpact({activeClasses,targetLibraryId});
+  }finally{classes.close();}
+}
 async function mount(){
   if(type==='class'){
     document.title='Class Library · ClipResponse';
     const host=$('teaching-library-host');
-    const browser=mountClassLibrary(host,{workspace,onClose:()=>location.assign('/classes')});
+    const browser=mountClassLibrary(host,{workspace,deletionImpact:cachedDeletionImpact,onClose:()=>location.assign('/classes')});
     window.addEventListener('online',()=>void refreshWithReleaseCheck(browser.refresh));
     window.addEventListener('focus',()=>void refreshWithReleaseCheck(browser.refresh));
     host.querySelector('.teaching-library-toolbar').prepend($('account-menu-host'));
