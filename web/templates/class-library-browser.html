@@ -1,0 +1,22 @@
+<template id="class-library-browser-template">
+  <section class="classes-section" aria-label="Class Library">
+    <header class="teaching-library-toolbar"><h1>Class Library</h1><button data-close type="button" class="secondary" aria-label="Close Class Library">×</button></header>
+    <p class="form-note">Reusable class outlines contain teaching material, not student work or class administration.</p>
+    <label>Search templates <input data-search type="search" placeholder="Search class titles"></label>
+    <button data-refresh type="button" class="secondary">Refresh</button>
+    <p data-status role="status" aria-live="polite"></p><div data-entries></div>
+    <p data-picker-note class="form-note" hidden>Copy creates an independent draft with fresh dates and student access. Live Link is unavailable until Library synchronization is connected.</p>
+    <p data-manager-note class="form-note" hidden>Save an existing class from its More options menu in Classes. You can rename or delete saved templates here.</p>
+  </section>
+</template>
+<template id="class-library-entry-template">
+  <article class="cloud-class teaching-class">
+    <details><summary data-title></summary><ul data-outline></ul></details>
+    <div class="hierarchy-row-actions">
+      <button data-copy type="button" class="primary" hidden>Add as Copy</button>
+      <button data-link type="button" class="secondary" hidden disabled title="Live Library synchronization is not connected yet">Add as Link</button>
+      <button data-rename type="button" class="secondary" hidden>Rename</button>
+      <button data-delete type="button" class="secondary danger" hidden>Delete</button>
+    </div>
+  </article>
+</template>

@@ -1,3 +1,5 @@
+import {openClassLibraryPicker} from '../class-library-ui.js';
+import {saveClassTemplate,materializeClassCopy} from './class-library-transport.js';
 import {createClassStore,teacherClassNamespace} from './workspace-store.js';
 import {createClassesAdapter} from './classes-adapter.js';
 import {request,createPreviewTransport,prepareClassSave} from './preview-transport.js';
@@ -116,6 +118,7 @@ function renderControls(){
   const showSave=editableNow&&(offline||latest.saveableCount>0);
   const showDiscard=editableNow&&(offline||latest.canDiscard);
   $('add-class').disabled=!canEdit();
+  $('add-class-from-library').disabled=!canEdit()||offline;
   $('save').hidden=!showSave;
   $('save').disabled=!showSave||busy||!(latest?.saveableCount>0)||offline;
   $('refresh').disabled=busy||!latest?.dashboard;
@@ -323,6 +326,15 @@ function options(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,cou
     ['Student access',()=>openClassAccess(item),busy],
     ['Copy invitation link',()=>copyClassInvitation(item),Boolean(inviteReason),inviteReason],
     ['Copy class',()=>command({type:'copy',target_id:item.id}),!canCopy],
+    ['Save to Class Library',async()=>{
+      if(!canEdit())throw Error('Workspace is read-only.');
+      const source=adapter.librarySource(item.id);
+      const title=prompt('Name of reusable class template',source.title);
+      if(title===null)return;
+      if(!title.trim())throw Error('Template title is required.');
+      await serverAction(()=>saveClassTemplate(source,title.trim()));
+      alert('Class template saved to Class Library.');
+    },!canCopy||navigator.onLine===false],
     ['Download class outline',()=>downloadOutline(item),false]
   );
   choices.push(['Delete '+kind,()=>{
@@ -668,6 +680,19 @@ async function start(){
   await adapter.load({beforeFresh});
 }
 $('add-class').onclick=()=>editDialog({kind:'class'});
+$('add-class-from-library').onclick=()=>run(()=>openClassLibraryPicker(async entry=>{
+  if(!canEdit())throw Error('Workspace is read-only.');
+  const title=prompt('Name of new class',entry.title);
+  if(title===null)return false;
+  if(!title.trim())throw Error('Class title is required.');
+  if(findCurrentClassNameMatch(courses(),title.trim(),{lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
+  const defaults=await getNewClassSubmissionDefaults();
+  const course=await materializeClassCopy(entry,{title:title.trim(),defaults});
+  await command({type:'create_from_library',entity:course});
+  organizer.showDraft();
+  openClasses.add(course.id);
+  return true;
+}));
 $('save').onclick=()=>run(()=>serverAction(()=>adapter.save(),{saving:true}));
 $('refresh').onclick=()=>run(()=>serverAction(()=>refreshWithReleaseCheck(()=>adapter.refresh())));
 $('discard-reload').onclick=()=>run(()=>{

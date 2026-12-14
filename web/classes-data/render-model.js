@@ -203,6 +203,13 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
       }
       break;
     }
+    case 'create_from_library':{
+      if(entity)fail('INVALID_EDIT','Class cannot have a parent.');
+      const course=copy(command.entity);
+      if(!course?.id||locate(workspace,course.id)||inactiveClasses.some(c=>c.id===course.id)||course.publication_state!=='draft'||course.starts_at!==null||course.ends_at!==null||!Array.isArray(course.units))fail('INVALID_EDIT','Invalid new class template instance.');
+      workspace.classes.push(course);
+      break;
+    }
     case 'copy':need();if(hit.kind!=='class')fail('INVALID_EDIT','Copy requires a class.');
       {const id=command.new_id||allocate();if(locate(workspace,id))fail('INVALID_EDIT','Duplicate copy ID.');
       workspace.classes.push(copyClass(entity,id,command.title||title(entity)+' copy',allocate));}break;

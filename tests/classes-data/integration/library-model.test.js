@@ -13,6 +13,8 @@ import {
 } from '../../../shared/classes-data/library-model.js';
 import {definitionRevision, validateSingleClass} from '../../../shared/classes-data/model.js';
 import {projectStudentClass} from '../../../shared/classes-data/class-projection.js';
+import {materializeClassCopy} from '../../../web/classes-data/class-library-transport.js';
+import {libraryUrl,libraryType} from '../../../web/library-route.js';
 import {applyCommand} from '../../../web/classes-data/render-model.js';
 import {createAssessmentEditor} from '../../../web/classes-data/assessment-editor.js';
 import {withAssessmentDocument} from '../../assessment-template-fixture.js';
@@ -532,4 +534,50 @@ test('createAssessmentEditor supports libraryMode and linked inheritedResponseMo
     assert.equal(patchOverridden.response_mode_override,'written');
     assert.equal(patchOverridden.assessment.response_mode,'written');
   });
+});
+
+test('Class Library route is independent of the existing library routes',()=>{
+  assert.equal(libraryUrl('class'),'/library?type=class');
+  assert.equal(libraryType('?type=class'),'class');
+  assert.equal(libraryType('?type=unit'),'composition');
+  assert.equal(libraryType('?type=lesson'),'unit');
+  assert.equal(libraryType('?type=assignment'),'assignment');
+  assert.equal(libraryType('?type=response'),'response');
+});
+test('Class Library picker resolves nested dependencies into an independent local draft',async()=>{
+  const libraries=new Map([
+    ['lib-assign-1',makeAssignmentLibraryEntry()],
+    ['lib-lesson-1',makeLessonLibraryEntry()],
+    ['lib-unit-1',makeUnitLibraryEntry()]
+  ]);
+  const source=makeClassLibraryEntry();
+  const readIds=[];
+  const course=await materializeClassCopy(source,{
+    title:'Next semester',
+    defaults:{timezone:'America/New_York',deadline_time:'17:00'},
+    readEntry:async id=>{readIds.push(id);return libraries.get(id);}
+  });
+  assert.equal(course.title,'Next semester');
+  assert.equal(course.timezone,'America/New_York');
+  assert.equal(course.deadline_time,'17:00');
+  assert.equal(course.publication_state,'draft');
+  assert.equal(course.starts_at,null);
+  assert.equal(course.ends_at,null);
+  assert.notEqual(course.id,source.id);
+  assert.equal(course.units[0].items.length,3);
+  assert.equal(course.units[0].items[0].asset_id,'vid-1');
+  assert.equal(new Set(readIds).size,readIds.length);
+  for(const node of [course,...course.units,...course.units.flatMap(u=>u.items)]){
+    assert.equal(node.library_id,undefined);
+    assert.equal(node.reuse_mode,undefined);
+    assert.equal(node.source_chain,undefined);
+  }
+  await validateSingleClass(course);
+  const workspace={schema_version:1,teacher_id:'teacher-1',revision:0,classes:[]};
+  const result=applyCommand(workspace,{type:'create_from_library',entity:course}).workspace;
+  assert.equal(result.classes[0].id,course.id);
+  assert.equal(result.classes[0].units[0].items.length,3);
+  assert.equal(workspace.classes.length,0);
+  assert.throws(()=>applyCommand(result,{type:'create_from_library',entity:course}),/Invalid new class template instance/);
+  await assert.rejects(materializeClassCopy(source,{readEntry:async()=>{throw Error('Missing dependency');}}),/Missing dependency/);
 });

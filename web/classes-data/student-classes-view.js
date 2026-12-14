@@ -83,7 +83,7 @@ export async function startStudentClasses({
   }
 
   // Hide teacher-only controls cleanly.
-  for(const id of ['add-class','save','discard-reload','correct','tools']){
+  for(const id of ['add-class','add-class-from-library','save','discard-reload','correct','tools']){
     const node=$(id);
     if(node)node.hidden=true;
   }

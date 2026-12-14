@@ -1,3 +1,4 @@
+import {mountClassLibrary} from './class-library-ui.js';
 import {createUnitLibrary} from './unit-library.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261127-extra-options';
 import {CloudflareStorage} from './cloudflare-storage.js';
@@ -24,6 +25,13 @@ async function boot(){
   if(!status.user){location.replace('/login?next='+encodeURIComponent(libraryUrl(type)));return;}
   storage.setUser(status.user);
   account.setUser(status.user,{teacher:true});
+  if(type==='class'){
+    document.title='Class Library · ClipResponse';
+    const host=$('teaching-library-host');
+    mountClassLibrary(host,{onClose:()=>location.assign('/classes')});
+    host.querySelector('.teaching-library-toolbar').prepend($('account-menu-host'));
+    notify('');return;
+  }
   if(type==='composition'){
     document.title='Unit Library · ClipResponse';
     const unitLibrary=createUnitLibrary({request,notify,onClose:()=>location.assign('/classes')});
@@ -43,7 +51,7 @@ async function boot(){
   document.title=$('teaching-library-heading').textContent+' · ClipResponse';
   // Provide normal links so any of the libraries can be opened in a new tab.
   const menu=$('teaching-library-import').parentElement;
-  for(const [kind,label] of [['unit','Lesson Library'],['assignment','Assignment Library'],['response','Teacher Response Library'],['composition','Unit Library']]){
+  for(const [kind,label] of [['class','Class Library'],['unit','Lesson Library'],['assignment','Assignment Library'],['response','Teacher Response Library'],['composition','Unit Library']]){
     if(kind===type)continue;
     const link=document.createElement('a');link.href=libraryUrl(kind);link.textContent=label;
     link.className='button secondary';
