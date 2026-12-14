@@ -1,0 +1,21 @@
+<template id="classes-class-settings-template">
+  <section class="class-settings-section" data-editor-section="class-settings">
+    <h3>Class settings</h3>
+    <div class="class-settings-pair class-submission-inline"><label>Submission at<input type="time" required data-deadline></label><label>Timezone<select required data-zone><option value="America/New_York">Eastern Time</option><option value="America/Chicago">Central Time</option><option value="America/Denver">Mountain Time</option><option value="America/Los_Angeles">Pacific Time</option><option value="Europe/London">United Kingdom</option><option value="Asia/Kolkata">India Standard Time</option><option value="UTC">UTC</option></select></label></div>
+    <p class="form-note">The class timezone and deadline apply to students regardless of their location. Existing dates are reconciled by the workspace when saved.</p>
+    <h3>Student comments</h3>
+    <label class="class-settings-comment-option" style="display:flex;align-items:center;gap:8px"><input type="checkbox" data-video-comments style="width:auto"><span>Allow video comments</span></label>
+    <label class="class-settings-comment-option" style="display:flex;align-items:center;gap:8px"><input type="checkbox" data-text-comments style="width:auto"><span>Allow text comments</span></label>
+    <p class="form-note">Applies to discussion comments, not assignment submissions or teacher feedback.</p>
+    <h3 data-roster-heading tabindex="-1">Student access</h3>
+    <p class="form-note">Students join using the invitation link in the class menu. Removing a student blocks rejoining with that link and preserves past submissions.</p>
+    <div class="class-settings-roster-head"><strong></strong><span>Select students to remove when you save.</span></div>
+    <div class="class-settings-roster-list"></div>
+    <hr class="class-settings-policy-divider"><h3>Content downloads</h3>
+    <label class="class-settings-comment-option" style="display:flex;align-items:center;gap:8px"><input type="checkbox" data-content-export style="width:auto"><span>Allow students to save instructional content</span></label>
+    <p class="form-note">Students may retain authorized instructional copies after leaving the class. Turning this off prevents new exports but cannot recall completed copies. Student-owned work and returned personal feedback are separate. Instructional content export also requires service-side enablement.</p>
+    <label class="class-settings-comment-option" style="display:flex;align-items:center;gap:8px"><input type="checkbox" data-export-ack style="width:auto"><span>I confirm I have the rights, permissions and institutional authorization to allow permanent copies.</span></label>
+    <hr class="class-settings-policy-divider"><label>Student video retention<select data-retention><option value="60">60 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">365 days</option><option value="730">730 days</option></select></label>
+  </section>
+</template>
+<template id="classes-roster-member-template"><div class="class-settings-member"><span class="class-settings-member-identity"><strong></strong><small>Accepted invitation</small></span><button type="button" class="quiet">Remove</button></div></template>

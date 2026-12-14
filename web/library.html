@@ -87,6 +87,34 @@
 </template><!-- /html-partial --></div>
     <p id="message" role="status" aria-live="polite">Loading library…</p>
   </main>
+<!-- html-partial: assessment-editor.html --><template id="classes-assessment-template">
+  <section class="class-settings-section classes-assessment-editor" data-editor-section="assessment">
+    <h3>Assignment options</h3>
+    <p data-legacy>This assignment uses an older assessment definition. Its existing settings are retained; migration is not connected.</p>
+    <p data-quiz>Video quiz checkpoints are now authored directly on the video in Studio.</p>
+    <div class="classes-assessment-panel">
+      <fieldset class="classes-response-choices">
+        <label class="classes-check classes-use-library-default" data-inherit-field><input type="checkbox"><span></span></label>
+        <legend>Expected response format</legend>
+        <div class="classes-choice-grid">
+          <label class="classes-choice-card"><input type="radio" class="classes-choice-input" value="video"><svg viewBox="0 0 24 24" aria-hidden="true" class="classes-choice-icon"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"></path><rect x="2" y="6" width="14" height="12" rx="2"></rect></svg><span class="classes-choice-label"></span></label>
+          <label class="classes-choice-card"><input type="radio" class="classes-choice-input" value="written"><svg viewBox="0 0 24 24" aria-hidden="true" class="classes-choice-icon"><path d="M12 20h9"></path><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"></path></svg><span class="classes-choice-label"></span></label>
+          <label class="classes-choice-card"><input type="radio" class="classes-choice-input" value="both"><svg viewBox="0 0 24 24" aria-hidden="true" class="classes-choice-icon"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M8 12h8"></path><path d="M12 8v8"></path></svg><span class="classes-choice-label"></span></label>
+          <label class="classes-choice-card"><input type="radio" class="classes-choice-input" value="choice"><svg viewBox="0 0 24 24" aria-hidden="true" class="classes-choice-icon"><circle cx="12" cy="12" r="9"></circle><path d="m9 12 2 2 4-4"></path></svg><span class="classes-choice-label"></span></label>
+        </div>
+        <p class="classes-field-note" data-guidance>Shown as instructional guidance only. Both video and written response tools remain available to students.</p>
+      </fieldset>
+      <div class="classes-assessment-row">
+        <div class="classes-recording-settings">
+          <h4>Video recording rules</h4>
+          <div class="classes-timed-row"><label class="classes-check"><input type="checkbox" data-timed><span>Time-limited recording</span></label><span class="classes-limit-inline"><input type="number" min="1" step="1" class="classes-compact-num" aria-label="Time limit in seconds" data-limit><span class="classes-unit">seconds</span></span></div>
+          <label class="classes-check"><input type="checkbox" data-continuous><span>Continuous recording only <span class="classes-check-hint">(no pausing)</span></span></label>
+        </div>
+        <div class="classes-attempts-field"><label>Maximum attempts<input type="number" min="1" step="1" placeholder="Unlimited" class="classes-attempts-input" data-attempts></label><span class="classes-field-note">Leave blank for unlimited</span></div>
+      </div>
+    </div>
+  </section>
+</template><!-- /html-partial -->
   <script type="module" src="/library-page.js"></script>
 </body>
 </html>

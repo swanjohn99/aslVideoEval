@@ -3,15 +3,8 @@ import assert from 'node:assert/strict';
 import {createAssessmentEditor} from '../web/classes-data/assessment-editor.js';
 import {defaultAssessment,validateAssessment} from '../shared/classes-data/instructional-content.js';
 
-// Minimal DOM for exercising the real Classes configuration controls.
-function withEditor(item,fn){
-  const original=globalThis.document;
-  const node=tag=>({tag,textContent:'',children:[],dataset:{},checked:false,value:'',
-    append(...children){this.children.push(...children);},setAttribute(name,value){this[name]=value;}});
-  globalThis.document={createElement:node,createElementNS:(_ns,tag)=>node(tag),createTextNode:text=>({...node('#text'),textContent:text})};
-  try{return fn(createAssessmentEditor(item));}
-  finally{if(original===undefined)delete globalThis.document;else globalThis.document=original;}
-}
+import {withAssessmentDocument} from './assessment-template-fixture.js';
+function withEditor(item,fn){return withAssessmentDocument(()=>fn(createAssessmentEditor(item)));}
 const all=node=>[node,...node.children.flatMap(all)];
 
 test('Classes exposes four response guidance choices without changing the default',()=>{

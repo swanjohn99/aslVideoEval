@@ -15,6 +15,7 @@ import {definitionRevision, validateSingleClass} from '../../../shared/classes-d
 import {projectStudentClass} from '../../../shared/classes-data/class-projection.js';
 import {applyCommand} from '../../../web/classes-data/render-model.js';
 import {createAssessmentEditor} from '../../../web/classes-data/assessment-editor.js';
+import {withAssessmentDocument} from '../../assessment-template-fixture.js';
 
 function makeAllocator(prefix='id'){
   let n=0;
@@ -495,28 +496,7 @@ test('computeDeletionImpact counts active classes and occurrences and skips inac
 });
 
 test('createAssessmentEditor supports libraryMode and linked inheritedResponseMode without freezing overrides',()=>{
-  const prevDoc=globalThis.document;
-  function makeNode(tag){
-    const n={
-      tagName:tag.toUpperCase(),children:[],attributes:{},dataset:{},
-      classList:{add(...c){this._set=this._set||new Set();c.forEach(x=>this._set.add(x));}},
-      append(...nodes){this.children.push(...nodes);},
-      prepend(...nodes){this.children.unshift(...nodes);},
-      setAttribute(k,v){this.attributes[k]=String(v);},
-      querySelectorAll(pred){
-        const out=[];
-        const walk=el=>{if(pred(el))out.push(el);for(const c of el.children||[])if(c&&typeof c==='object'&&c.tagName)walk(c);};
-        walk(this);return out;
-      }
-    };
-    return n;
-  }
-  globalThis.document={
-    createElement:makeNode,
-    createElementNS:(_ns,tag)=>makeNode(tag),
-    createTextNode:text=>({text})
-  };
-  try{
+  withAssessmentDocument(()=>{
     const libEditor=createAssessmentEditor({expected_response_format:'written'},{libraryMode:true});
     const libInputs=libEditor.element.querySelectorAll(n=>n.tagName==='INPUT');
     assert.equal(libInputs.filter(i=>i.type==='number'||i.type==='checkbox').length,0);
@@ -551,7 +531,5 @@ test('createAssessmentEditor supports libraryMode and linked inheritedResponseMo
     const patchOverridden=linkedEditor.changedPatch();
     assert.equal(patchOverridden.response_mode_override,'written');
     assert.equal(patchOverridden.assessment.response_mode,'written');
-  }finally{
-    if(prevDoc===undefined)delete globalThis.document;else globalThis.document=prevDoc;
-  }
+  });
 });
