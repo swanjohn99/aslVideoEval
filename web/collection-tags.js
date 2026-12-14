@@ -1,4 +1,5 @@
 import {sameTag,tagKey} from './collection-tag-model.js';
+import {cloneHtmlTemplate} from './classes-data/views/controls.js';
 export function renderTagRow(host,tags,{disabled=false,onEdit,clickable=false,showEditButton=true}){
   host.replaceChildren();
   for(const value of tags||[]){
@@ -40,11 +41,23 @@ export function configureFavoriteButton(button,{favorite,disabled=false,onToggle
 }
 
 // One picker markup and control binding for Classes and all three libraries.
-export function tagPickerMarkup(prefix,{noun='entry',placeholder='e.g. greetings',popover='auto',inline=false}={}){
-  return `<div id="${prefix}-tag-popover" class="${inline?'library-tag-inline':'library-tag-popover'}" ${inline?'role="group" aria-label="Edit tags"':`popover="${popover}" role="dialog" aria-label="Edit tags"`}><div class="library-tag-popover-heading"><strong>Tags</strong><span id="${prefix}-tag-count"></span></div><div id="${prefix}-existing-tags" class="teaching-library-existing-tags" role="group" aria-label="Assign tags to ${noun}"></div><label for="${prefix}-new-tag-input">New tags</label><div class="teaching-library-new-tag"><input id="${prefix}-new-tag-input" placeholder="${placeholder}" aria-label="New tags, comma separated"><button type="button" id="${prefix}-add-tag" class="secondary">Add</button></div><p id="${prefix}-tag-note" class="form-note" role="status"></p><div class="library-tag-popover-footer"><button id="${prefix}-cancel-tags" class="secondary" type="button">Cancel</button><button id="${prefix}-save-tags" class="primary" type="button">Save tags</button></div></div>`;
+export function createTagPicker(prefix,{noun='entry',placeholder='e.g. greetings',popover='auto',inline=false}={}){
+  const root=cloneHtmlTemplate('collection-tag-picker-template');
+  for(const element of [root,...root.querySelectorAll('[data-tag-part]')]){
+    element.id=prefix+'-'+element.dataset.tagPart;
+  }
+  root.className=inline?'library-tag-inline':'library-tag-popover';
+  root.setAttribute('role',inline?'group':'dialog');
+  if(inline)root.removeAttribute('popover');
+  else root.setAttribute('popover',popover);
+  const controls=tagPickerElements(root,prefix);
+  controls.existing.setAttribute('aria-label','Assign tags to '+noun);
+  controls.input.placeholder=placeholder;
+  root.querySelector('[data-new-tag-label]').htmlFor=controls.input.id;
+  return root;
 }
 export function tagPickerElements(root,prefix){
-  const element=suffix=>root.querySelector('#'+prefix+'-'+suffix);
+  const element=suffix=>{const id=prefix+'-'+suffix;return root.id===id?root:root.querySelector('#'+id);};
   return {pop:element('tag-popover'),existing:element('existing-tags'),input:element('new-tag-input'),count:element('tag-count'),note:element('tag-note'),add:element('add-tag'),cancel:element('cancel-tags'),save:element('save-tags')};
 }
 export function bindTagPicker(elements,{onAdd,onCancel,onSave}){

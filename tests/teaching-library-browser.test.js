@@ -68,7 +68,9 @@ test('shared library controls save stars, filter, export and import formatted le
   const libraryHtml=await readFile(resolve(root,'library.html'),'utf8');
   const host=libraryHtml.match(/<div id="teaching-library-host">[\s\S]*?<\/template><!-- \/html-partial --><\/div>/)?.[0];
   assert.ok(host,'shared library host exists');
-  const html=classesHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace('</main>',host+'</main>');
+  const extraTemplates=[...libraryHtml.matchAll(/<!-- html-partial: (?:library-confirmation-dialogs|unit-library)\.html -->[\s\S]*?<!-- \/html-partial -->/g)].map(m=>m[0]);
+  assert.equal(extraTemplates.length,2);
+  const html=classesHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace('</main>',host+'</main>').replace('</body>',extraTemplates.join('\n')+'</body>');
   const server=createServer(async(req,res)=>{
     try{
       const path=new URL(req.url,'http://localhost').pathname;

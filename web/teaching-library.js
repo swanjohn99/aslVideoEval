@@ -1,6 +1,7 @@
 import {addTagValues} from './collection-tag-model.js';
-import {renderTagRow,positionTagPopover,tagFilterButton,configureFavoriteButton,tagPickerMarkup,tagPickerElements,bindTagPicker,renderTagPickerControls} from './collection-tags.js';
+import {renderTagRow,positionTagPopover,tagFilterButton,configureFavoriteButton,createTagPicker,tagPickerElements,bindTagPicker,renderTagPickerControls} from './collection-tags.js';
 import {createAssessmentEditor} from './classes-data/assessment-editor.js';
+import {cloneHtmlTemplate} from './classes-data/views/controls.js';
 import {defaultAssessment} from '../shared/classes-data/instructional-content.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
 import {libraryUrl} from './library-route.js';
@@ -19,8 +20,7 @@ function mountTeachingLibrary(host) {
   const template = host?.querySelector('#teaching-library-template');
   if (!template?.content?.firstElementChild) throw new Error('Shared library HTML template is missing.');
   const page = template.content.firstElementChild.cloneNode(true);
-  // Shared tag picker remains on its existing renderer until the popover refactor.
-  page.insertAdjacentHTML('beforeend', tagPickerMarkup('teaching-library'));
+  page.append(createTagPicker('teaching-library'));
   host.append(page);
   return page;
 }
@@ -108,8 +108,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   if (!$('teaching-library-page')) mountTeachingLibrary($('teaching-library-host'));
   let currentType = 'unit', choosing = false, serverEntries = [], pending = [];
   const studioAuthored = () => currentType === 'unit' || currentType === 'assignment';
-  const impactDialog=document.createElement('dialog');impactDialog.className='library-impact-dialog';
-  impactDialog.innerHTML='<form method="dialog"><h2>Save a new version?</h2><p>Students have already started this assignment. Saving these changes will create a new version in the units below.</p><p><strong>Already started:</strong> Students can finish using their original version.</p><p><strong>Not started:</strong> Students receive the updated version.</p><h3>Affected units</h3><ul class="library-impact-list"></ul><div class="library-choice-actions"><button type="submit" value="cancel" class="secondary">Cancel</button><button type="submit" value="confirm" class="primary">Save new version</button></div></form>';
+  const impactDialog=cloneHtmlTemplate('library-impact-dialog-template');
   document.body.append(impactDialog);
   function confirmLibraryImpact(impact){
     impactDialog.querySelector('ul').replaceChildren(...impact.assignments.map(row=>{const li=document.createElement('li');li.textContent=row.assignment_title+' · '+row.unit_title+' · '+row.class_name;return li;}));
@@ -136,7 +135,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     item.assessment||null, item.assignment||null
   ]);
   let baseline = snapshot(editor);
-  const choiceDialog=document.createElement('dialog');choiceDialog.className='library-choice-dialog';choiceDialog.innerHTML='<form method="dialog"><h2 data-choice-title></h2><p data-choice-entry></p><p data-choice-question></p><label class="library-choice-card"><input type="radio" name="reuse" value="link" checked><span><strong>Use original</strong><small>Changes made in the library will automatically appear in this class.</small><small>Best for teaching the same material in multiple classes.</small><small data-choice-students hidden>Students who have already started keep their original version.</small></span></label><label class="library-choice-card"><input type="radio" name="reuse" value="copy"><span><strong>Make a separate copy</strong><small data-choice-copy></small><small>Best for adapting material to a particular class.</small></span></label><div class="library-choice-actions"><button type="button" class="secondary" data-choice-cancel>Cancel</button><button type="submit" class="primary" data-choice-submit></button></div></form>';
+  const choiceDialog=cloneHtmlTemplate('library-choice-dialog-template');
   document.body.append(choiceDialog);
   let choiceEntry=null;
   choiceDialog.querySelector('[data-choice-cancel]').onclick=()=>choiceDialog.close();

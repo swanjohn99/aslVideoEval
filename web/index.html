@@ -426,6 +426,18 @@
     <input type="range" min="0" step="1" class="schedule-duration-slider"><datalist></datalist><div class="schedule-slider-marks" aria-hidden="true"></div>
   </div>
 </template><!-- /html-partial -->
+<!-- html-partial: collection-tag-picker.html --><template id="collection-tag-picker-template">
+  <div data-tag-part="tag-popover" class="library-tag-popover" popover="auto" role="dialog" aria-label="Edit tags">
+    <div class="library-tag-popover-heading"><strong>Tags</strong><span data-tag-part="tag-count"></span></div>
+    <div data-tag-part="existing-tags" class="teaching-library-existing-tags" role="group" aria-label="Assign tags to entry"></div>
+    <label data-new-tag-label>New tags</label>
+    <div class="teaching-library-new-tag"><input data-tag-part="new-tag-input" placeholder="e.g. greetings" aria-label="New tags, comma separated"><button type="button" data-tag-part="add-tag" class="secondary">Add</button></div>
+    <p data-tag-part="tag-note" class="form-note" role="status"></p>
+    <div class="library-tag-popover-footer"><button data-tag-part="cancel-tags" class="secondary" type="button">Cancel</button><button data-tag-part="save-tags" class="primary" type="button">Save tags</button></div>
+  </div>
+</template><!-- /html-partial -->
+<!-- html-partial: library-confirmation-dialogs.html --><template id="library-impact-dialog-template"><dialog class="library-impact-dialog"><form method="dialog"><h2>Save a new version?</h2><p>Students have already started this assignment. Saving these changes will create a new version in the units below.</p><p><strong>Already started:</strong> Students can finish using their original version.</p><p><strong>Not started:</strong> Students receive the updated version.</p><h3>Affected units</h3><ul class="library-impact-list"></ul><div class="library-choice-actions"><button type="submit" value="cancel" class="secondary">Cancel</button><button type="submit" value="confirm" class="primary">Save new version</button></div></form></dialog></template>
+<template id="library-choice-dialog-template"><dialog class="library-choice-dialog"><form method="dialog"><h2 data-choice-title></h2><p data-choice-entry></p><p data-choice-question></p><label class="library-choice-card"><input type="radio" name="reuse" value="link" checked><span><strong>Use original</strong><small>Changes made in the library will automatically appear in this class.</small><small>Best for teaching the same material in multiple classes.</small><small data-choice-students hidden>Students who have already started keep their original version.</small></span></label><label class="library-choice-card"><input type="radio" name="reuse" value="copy"><span><strong>Make a separate copy</strong><small data-choice-copy></small><small>Best for adapting material to a particular class.</small></span></label><div class="library-choice-actions"><button type="button" class="secondary" data-choice-cancel>Cancel</button><button type="submit" class="primary" data-choice-submit></button></div></form></dialog></template><!-- /html-partial -->
 <script type="module" src="./app.js?v=20261212-class-archive-activity"></script>
 </body>
 </html>
