@@ -14,8 +14,7 @@ export function hasClassEnded(course,now=Date.now()){
 
 // Share the exact participation test between archival and teacher presentation.
 export function* openPublishedAssignments(course,now=Date.now()){
-  if(course?.publication_state!=='published')return;
-  for(const unit of arrays(course.units)){
+  for(const unit of arrays(course?.units)){
     if(unit?.publication_state!=='published')continue;
     for(const item of arrays(unit.items)){
       if(item?.type!=='assignment'||item.publication_state!=='published')continue;
