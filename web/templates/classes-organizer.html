@@ -1,0 +1,35 @@
+<template id="organizer-status-toolbar-template">
+  <div class="organizer-toolbar teaching-library-tag-filters">
+    <button type="button" class="secondary" data-organizer-focus="favorite">☆ Favorites</button>
+    <div class="organizer-tabs" role="group" aria-label="Class status">
+      <button type="button" class="secondary" data-organizer-focus="all">All</button>
+      <button type="button" class="secondary" data-organizer-focus="draft">Draft</button>
+      <button type="button" class="secondary" data-organizer-focus="published">Published</button>
+      <button type="button" class="secondary" data-organizer-focus="inactive">Inactive</button>
+    </div>
+    <button type="button" data-retry-sync>Retry sync</button>
+  </div>
+</template>
+<template id="organizer-date-toolbar-template">
+  <div class="organizer-semesters organizer-date-toolbar" role="group" aria-label="Class date navigation and sorting">
+    <div class="organizer-year-buttons" role="group" aria-label="Jump to end year (does not filter)"></div>
+    <button type="button" class="secondary" data-organizer-focus="date-range" aria-haspopup="dialog" aria-expanded="false">Enter date range</button>
+    <div class="library-tag-popover organizer-date-popover" popover="auto" role="dialog" aria-label="Filter by class end date">
+      <form>
+        <strong>Filter by class end date</strong>
+        <p class="form-note">Show classes with a scheduled end date within this period.</p>
+        <div class="organizer-date-fields"><label>From<input type="date" required aria-label="From"></label><label>To<input type="date" required aria-label="To"></label></div>
+        <p class="form-note" role="status"></p>
+        <div class="library-tag-popover-footer"><button type="button" class="secondary" data-cancel>Cancel</button><button type="submit" class="primary">Apply filter</button></div>
+      </form>
+    </div>
+  </div>
+</template>
+<template id="organizer-active-date-template"><div class="organizer-active-date"><button type="button" class="secondary" data-organizer-focus="clear-date"></button></div></template>
+<template id="organizer-tag-heading-template"><div class="organizer-tag-heading"><button type="button" class="secondary" data-organizer-focus="tags-disclosure"></button><button type="button" class="quiet" data-clear-tags>Clear tags</button><button type="button" class="quiet" data-reset>Clear filters</button></div></template>
+<template id="organizer-tags-template"><div class="organizer-toolbar teaching-library-tag-filters" role="group" aria-label="Filter by tags"></div></template>
+<template id="organizer-filter-button-template"><button type="button" class="secondary"></button></template>
+<template id="organizer-tag-associations-template"><div class="class-organization-scope library-tag-row class-label-associations"></div></template>
+<template id="organizer-tag-scope-template"><div class="class-organization-scope"></div></template>
+<template id="organizer-favorite-template"><button type="button" class="secondary teaching-library-favorite">☆</button></template>
+<template id="organizer-sort-header-template"><div class="browser-sort-header" role="group"><button type="button" class="quiet" data-sort="name">Name</button><button type="button" class="quiet" data-sort="date">Schedule</button><button type="button" class="quiet" data-sort="status">Status</button></div></template>
