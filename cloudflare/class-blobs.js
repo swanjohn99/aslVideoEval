@@ -3,8 +3,7 @@
 import {readBounded} from '../shared/classes-data/workspace-binary-limits.js';
 import {canonicalClassAssetIds,isCanonicalClassAssetIds} from '../shared/classes-data/asset-set.js';
 import {syncMediaReferences,mediaReferenceSet,referenceUpdateParams} from './media-references.js';
-import {protectedAssignmentSnapshot} from '../shared/classes-data/model.js';
-import {canonicalJson} from '../shared/classes-data/contracts.js';
+import {definitionRevision} from '../shared/classes-data/model.js';
 import {validateScheduleHierarchy} from '../shared/classes-data/scheduling.js';
 import {isInactiveClass} from '../shared/classes-data/class-projection.js';
 
@@ -12,7 +11,7 @@ const MAX_CLASS_BLOB_BYTES=1_800_000;
 const MAX_CLASS_JSON_BYTES=10_000_000;
 const MAX_INLINE_LOCK_IDS=80;
 const changed=()=>Object.assign(new Error('A newer version of this class was saved. Load the latest version before saving.'),{code:'WORKSPACE_CHANGED',status:409});
-const assignmentLocked=(lockedIds,message='Students have already started working on a modified or deleted assignment. Create a replacement instead.')=>
+const assignmentLocked=(lockedIds,message='Assignments with student work cannot be moved or deleted.')=>
   Object.assign(new Error(message),{code:'ASSIGNMENT_LOCKED',status:409,locked_assignment_ids:[...new Set(lockedIds)].sort()});
 const validId=value=>typeof value==='string'&&value.length>0&&value.length<=128;
 const validActive=value=>value===0||value===1;
@@ -33,37 +32,28 @@ function indexAssignments(course){
       if(!item||typeof item!=='object'||item.type!=='assignment'||!validId(item.id))continue;
       map.set(item.id,{
         unit_id:unit.id??null,
-        snapshot:protectedAssignmentSnapshot(item),
-        definition_revision:item.definition_revision
+        item
       });
     }
   }
   return map;
 }
 
-function findChangedOrDeletedAssignments(existingCourse,incomingCourse){
-  const existingMap=indexAssignments(existingCourse);
-  const incomingMap=indexAssignments(incomingCourse);
-  const changedIds=[], instructionDeletions=Object.create(null);
-  for(const [assignmentId,oldInfo] of existingMap.entries()){
-    const newInfo=incomingMap.get(assignmentId);
-    if(!newInfo||newInfo.unit_id!==oldInfo.unit_id||newInfo.snapshot!==oldInfo.snapshot){
-      // Only an ordered subset of otherwise identical instructions may be removed.
-      if(newInfo&&newInfo.unit_id===oldInfo.unit_id){
-        const before=JSON.parse(oldInfo.snapshot), after=JSON.parse(newInfo.snapshot);
-        if(Array.isArray(before.comments)&&Array.isArray(after.comments)&&after.comments.length<before.comments.length){
-          const retained=new Set(after.comments.map(c=>c.id));
-          before.comments=before.comments.filter(c=>retained.has(c.id));
-          if(canonicalJson(before)===newInfo.snapshot){
-            instructionDeletions[assignmentId]=newInfo.definition_revision;
-            continue;
-          }
-        }
+async function assignmentChanges(existingCourse,incomingCourse){
+  const incoming=indexAssignments(incomingCourse);
+  const removedIds=[], revisions=Object.create(null);
+  for(const [id,old] of indexAssignments(existingCourse)){
+    const next=incoming.get(id);
+    if(!next||next.unit_id!==old.unit_id){
+      removedIds.push(id);
+    }else if(next.item.definition_revision!==old.item.definition_revision){
+      if(!next.item.definition_revision||await definitionRevision(next.item)!==next.item.definition_revision){
+        throw Object.assign(new Error('Invalid assignment definition revision.'),{code:'INVALID_DOCUMENT',status:400});
       }
-      changedIds.push(assignmentId);
+      revisions[id]=next.item.definition_revision;
     }
   }
-  return {changedIds,instructionDeletions};
+  return {removedIds,revisions};
 }
 
 function parseClassActivityJson(raw){
@@ -305,7 +295,7 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   // Authoritative assignment-lock check: only inspect class JSON when the class is
   // published (students could start concurrently) or already has started assignments.
   const startedIds=startedAssignmentIds(existing.activity_json);
-  let changedOrDeletedIds=[], instructionDeletions={};
+  let removedIds=[], revisions={};
   if(existing.was_published||startedIds.size>0){
     if(!existing.teacher_data)throw changed();
     let existingCourse;
@@ -314,8 +304,8 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     }catch{
       throw Object.assign(new Error('Invalid gzip teacher class document'),{code:'INVALID_DOCUMENT',status:400});
     }
-    ({changedIds:changedOrDeletedIds,instructionDeletions}=findChangedOrDeletedAssignments(existingCourse,incomingCourse));
-    const alreadyLocked=changedOrDeletedIds.filter(id=>startedIds.has(id));
+    ({removedIds,revisions}=await assignmentChanges(existingCourse,incomingCourse));
+    const alreadyLocked=removedIds.filter(id=>startedIds.has(id));
     if(alreadyLocked.length){
       throw assignmentLocked(alreadyLocked);
     }
@@ -327,11 +317,11 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   // Build atomic SQL activity guard so a concurrent student start cannot be overwritten.
   let activityGuardSql='';
   let activityGuardParams=[];
-  if(changedOrDeletedIds.length>0){
-    if(changedOrDeletedIds.length<=MAX_INLINE_LOCK_IDS){
-      const placeholders=changedOrDeletedIds.map(()=>'?').join(',');
+  if(removedIds.length>0){
+    if(removedIds.length<=MAX_INLINE_LOCK_IDS){
+      const placeholders=removedIds.map(()=>'?').join(',');
       activityGuardSql=` AND NOT EXISTS (SELECT 1 FROM assignment_response_blobs WHERE class_id=? AND assignment_id IN (${placeholders}))`;
-      activityGuardParams=[classId,...changedOrDeletedIds];
+      activityGuardParams=[classId,...removedIds];
     }else{
       activityGuardSql=' AND (SELECT COUNT(DISTINCT assignment_id) FROM assignment_response_blobs WHERE class_id=?)=?';
       activityGuardParams=[classId,startedIds.size];
@@ -350,16 +340,16 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
           teacher_asset_set_signature=?,teacher_asset_set_pending_ids=CASE WHEN teacher_asset_set_signature IS NOT ? THEN ? ELSE NULL END
       WHERE class_id=? AND teacher_id=? AND teacher_revision=? AND marked_for_deletion=0${activityGuardSql}
     `).bind(active,revision,save_id,teacher_data,...studentSetParams,now,assetSignature,assetSignature,assetIdsJson,...referenceUpdateParams(teacherRefs),classId,teacherId,base_revision,...activityGuardParams);
-    // Keep accepted responses on the same assignment and advance only their
-    // definition token; the revision/save guard makes this part of the class save.
-    const deletedVersions=JSON.stringify(instructionDeletions);
-    const result=Object.keys(instructionDeletions).length
+    // Advance response tokens with the class save, including starts that raced
+    // the initial read. Never rewrite answers, feedback or evaluation locks.
+    const revisionJson=JSON.stringify(revisions);
+    const result=Object.keys(revisions).length
       ?(await db.batch([save,db.prepare(`
         UPDATE assignment_response_blobs
         SET assignment_version=(SELECT value FROM json_each(?) WHERE key=assignment_id)
         WHERE class_id=? AND assignment_id IN (SELECT key FROM json_each(?))
           AND EXISTS (SELECT 1 FROM class_blobs WHERE class_id=? AND teacher_id=? AND teacher_revision=? AND last_save_id=?)
-      `).bind(deletedVersions,classId,deletedVersions,classId,teacherId,revision,save_id)]))[0]
+      `).bind(revisionJson,classId,revisionJson,classId,teacherId,revision,save_id)]))[0]
       :await save.run();
     const changes=result?.meta?.changes??result?.changes??0;
     if(changes===0){
@@ -369,9 +359,9 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
       if(head&&head.teacher_revision===revision&&head.last_save_id===save_id){
         return {class_id:classId,revision:head.teacher_revision,student_revision:head.student_revision,active:head.active,save_id};
       }
-      if(changedOrDeletedIds.length>0){
+      if(removedIds.length>0){
         const latestStarted=await loadStartedAssignmentIds(db,classId);
-        const nowLocked=changedOrDeletedIds.filter(id=>latestStarted.has(id));
+        const nowLocked=removedIds.filter(id=>latestStarted.has(id));
         if(nowLocked.length)throw assignmentLocked(nowLocked);
       }
       throw changed();

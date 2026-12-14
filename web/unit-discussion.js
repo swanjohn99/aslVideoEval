@@ -127,20 +127,12 @@ function summarizeRichText(description, fallback = '') {
   return fallback;
 }
 
-// Pre-lock teacher videos and text comments on an assignment belong to the assignment itself
-// (its study material). Once the first student starts working and locks the assignment,
-// subsequent teacher comments belong to the separate comments thread as clarifications or replies.
-export function hasStudentSubmissionLock(item, studentThreads = []) {
-  if (!item?.is_assignment) return false;
-  if (item.locked || item.student_started) return true;
-  return Array.isArray(studentThreads) && studentThreads.some(thread => Array.isArray(thread?.comments) && thread.comments.length > 0);
-}
-
-export function shouldStoreTeacherCommentInItem({item, studentThreads = [], isDraftIsolated = false} = {}) {
+export function shouldStoreTeacherCommentInItem({item, isDraftIsolated = false} = {}) {
   if (!item) return false;
   if (item.is_library_entry && item.id) return true;
   if (!item.class_blobs || !item.class_id || !item.id) return false;
-  if (item.is_assignment) return !hasStudentSubmissionLock(item, studentThreads);
+  if (item.linked_library) return false;
+  if (item.is_assignment) return true;
   return Boolean(isDraftIsolated || item.publication_state === 'draft');
 }
 
@@ -191,9 +183,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   const effectiveBackHref = backHref || (fromClasses ? '/classes' : null);
   const isLibraryEntry = item => Boolean(item?.is_library_entry && item?.id);
   const isBlobLesson = item => Boolean((item?.class_blobs && item?.class_id && item?.id) || isLibraryEntry(item));
-  const usesStudyComments = (item, state) => shouldStoreTeacherCommentInItem({
+  const usesStudyComments = item => shouldStoreTeacherCommentInItem({
     item,
-    studentThreads: state?.student_threads || [],
     isDraftIsolated
   }) && (isLibraryEntry(item) ? Boolean(onSaveLibraryComments) : Boolean(storage.teacherClassStore?.saveItemContent));
   const blobCommentsPath = item => `/api/classes-data/lessons/${encodeURIComponent(item.id)}/comments?class_id=${encodeURIComponent(item.class_id)}${item?.is_assignment ? '&private=1' : ''}`;
@@ -293,12 +284,12 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   const composerHasVideo = () => !draft()?.standalone && hasStageVideo();
   const isInstructionVideo = () => !focusedComment || Boolean(focusedComment.is_teacher && focusedComment.is_study_material);
-  const canAuthorQuizCheckpoint = () => Boolean(isTeacher && selected?.is_assignment && isBlobLesson(selected) && usesStudyComments(selected, blobState) && composerHasVideo() && isInstructionVideo() && !replyTarget);
+  const canAuthorQuizCheckpoint = () => Boolean(isTeacher && selected?.is_assignment && isBlobLesson(selected) && usesStudyComments(selected) && composerHasVideo() && isInstructionVideo() && !replyTarget);
 
   const evaluationLocked = (item=selected) => !isTeacher && Boolean(item?.is_assignment && item.id===selected?.id && blobState?.locked);
   const evaluationLockMessage = 'Your teacher has started working on your submission.';
-  const instructionLockMessage = 'Students have already started working on this assignment. Instructions are locked.';
-  const instructionsLocked = (item=selected,state=blobState) => isTeacher && !isLibraryEntry(item) && hasStudentSubmissionLock(item,state?.student_threads||[]);
+  const instructionLockMessage = 'Edit linked instructions in the Library.';
+  const instructionsLocked = (item=selected) => isTeacher && !isLibraryEntry(item) && Boolean(item?.linked_library);
   const lockedInstruction = item => instructionsLocked() && !item?.replyStudentId && isStudioInstruction(item,{isAssignment:true});
   const participationMessage = item => evaluationLocked(item)?evaluationLockMessage:studioParticipationMessage(item,{isTeacher});
   const participationBlocked = (item=selected) => evaluationLocked(item) || studioParticipationStart(item,{isTeacher})!==null || studioParticipationEnd(item,{isTeacher})!==null;
@@ -611,7 +602,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   }
 
   function isInstructionAuthoringMode() {
-    return Boolean(isTeacher && (composerOpen ? draft()?.instruction : !replyTarget && !focusedComment && usesStudyComments(selected, blobState)));
+    return Boolean(isTeacher && (composerOpen ? draft()?.instruction : !replyTarget && !focusedComment && usesStudyComments(selected)));
   }
 
   const feedbackShortcut=()=>String(getFeedbackShortcuts()?.feedback||DEFAULT_KEYS.feedback).toUpperCase();
@@ -676,7 +667,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       merged.push(promptComment);
       seenIds.add(promptComment.id);
     }
-    const assignmentLocked = instructionsLocked(selected,state);
+    const assignmentLocked = instructionsLocked(selected);
     const studyComments = isLibraryEntry(selected)
       ? (state?.teacher_comments || [])
       : (Array.isArray(selected?.comments) ? selected.comments : []);
@@ -691,8 +682,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         author_name: state?.teacher_name || 'Teacher',
         is_teacher: true,
         is_study_material: true,
-        can_delete: isTeacher,
-        can_toggle_status: isTeacher && (!assignmentLocked || isLibraryEntry(selected)),
+        can_delete: isTeacher && !assignmentLocked,
+        can_toggle_status: isTeacher && !assignmentLocked,
         teacher_replies: []
       });
     }
@@ -855,7 +846,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   function canEditComment(item){
     return Boolean(item&&!item.is_prompt&&item.comment_kind!=='question'&&!lockedInstruction(item)&&
       (item.can_delete||item.replyStudentId&&isTeacher)&&isBlobLesson(selected)&&
-      !participationBlocked()&&commentOptions(selected,storedSubmission(item)).text&&(!item.is_study_material||usesStudyComments(selected,blobState)));
+      !participationBlocked()&&commentOptions(selected,storedSubmission(item)).text&&(!item.is_study_material||usesStudyComments(selected)));
   }
   function editDraftKey(item){
     return 'clipresponse:comment-edit:'+JSON.stringify([userId,selected?.class_id,selected?.id,item.id,item.replyStudentId||null]);
@@ -994,7 +985,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   async function deleteBlobComment(item) {
     if (!selected || !blobState) return;
-    if(lockedInstruction(item)&&!window.confirm('Students have already started this assignment. Delete this instruction for everyone?'))return;
+    if(lockedInstruction(item))return;
     if (item.is_teacher && isTeacher) {
       if (item.is_study_material) {
         const current = isLibraryEntry(selected) ? (blobState.teacher_comments || []) : (selected.comments || []);
@@ -1871,7 +1862,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     if(event.currentTarget.disabled)return;
     if(canEvaluateVideo()){openTeacherEvaluation(true);return;}
     if(isTeacher&&hasStageVideo()&&focusedComment){say('Timed teacher feedback is unavailable for this video.',true);return;}
-    openComposer({focus: true, instruction: isTeacher && isInstructionVideo() && usesStudyComments(selected, blobState)});
+    openComposer({focus: true, instruction: isTeacher && isInstructionVideo() && usesStudyComments(selected)});
   };
   player.ondblclick = () => $('[data-fullscreen]').click();
   range.oninput = () => seek(Number(range.value));
@@ -1929,7 +1920,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       if($('[data-question-toggle]').checked&&commentAttachments(entryDraft.rich_text).length)throw Error('Remove attachments before creating a quiz checkpoint.');
       const record=buildCommentRecord(target,entryDraft,'published',true);
       const destination={id:target.id,class_id:target.class_id,is_assignment:!!target.is_assignment,
-        publication_state:target.publication_state,locked:!!target.locked,student_started:!!target.student_started};
+        publication_state:target.publication_state,linked_library:!!target.linked_library};
       posting=true;updateTimeline();
       try{
         await storage.mediaSession.enqueueComment(file,{target:destination,record,isDraftIsolated});
@@ -2057,9 +2048,9 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
               })
             });
           } else if (isTeacher) {
-            if(record.instruction&&instructionsLocked(target,latest))throw new Error(instructionLockMessage);
-            if (record.commentKind === 'question' && (!target.is_assignment || !usesStudyComments(target, latest))) {
-              throw new Error('Quiz checkpoints can only be added to unlocked assignment instructions.');
+            if(record.instruction&&instructionsLocked(target))throw new Error(instructionLockMessage);
+            if (record.commentKind === 'question' && (!target.is_assignment || !usesStudyComments(target))) {
+              throw new Error('Quiz checkpoints can only be added to editable assignment instructions.');
             }
             const newComment = {
               id: record.commentId,
@@ -2079,7 +2070,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
                 ? existingComments
                 : [...existingComments, newComment];
               await saveUpdatedTeacherComments(nextComments);
-            } else if (record.instruction !== false && usesStudyComments(target, latest)) {
+            } else if (record.instruction !== false && usesStudyComments(target)) {
               const existingStudy = Array.isArray(selected?.comments) ? selected.comments : [];
               const nextStudy = existingStudy.some(c => c.id === record.commentId)
                 ? existingStudy

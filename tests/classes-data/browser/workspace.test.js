@@ -418,12 +418,11 @@ test('lifecycle action clock uses the server online and an estimate offline',asy
   let online=true,calls=0;
   const deps={online:()=>online,now:()=>123,readServerTime:async()=>{calls++;return 456;}};
   for(const operation of ['publish','publish_all','close'])assert.equal(await lifecycleActionTime({type:'lifecycle',operation},deps),456);
-  assert.equal(await lifecycleActionTime({type:'replace'},deps),456);
   assert.equal(await lifecycleActionTime({type:'patch'},deps),123);
-  assert.equal(calls,4);
+  assert.equal(calls,3);
   online=false;
   assert.equal(await lifecycleActionTime({type:'lifecycle',operation:'publish'},deps),123);
-  assert.equal(calls,4);
+  assert.equal(calls,3);
   online=true;
   await assert.rejects(()=>lifecycleActionTime({type:'lifecycle',operation:'close'},{...deps,readServerTime:async()=>{throw Error('unavailable');}}),/unavailable/);
 });

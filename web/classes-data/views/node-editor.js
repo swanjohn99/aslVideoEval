@@ -54,7 +54,7 @@ export function openNodeEditor({kind,item,course,unit,renameOnly=false,focus='de
     banner.setAttribute('role','note');
     banner.append(
       el('strong','',`Students have started this assignment (${started} started · ${submitted} submitted).`),
-      el('p','','Title and schedule updates save on this version. Changing protected assignment settings will close this version to new submissions and create a new draft replacement for students who have not yet submitted.')
+      el('p','','Changes apply to everyone, including students who already started. Existing submissions and feedback are kept.')
     );
     body.append(banner);
   }

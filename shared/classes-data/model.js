@@ -80,13 +80,10 @@ function itemHeader(v,parent){
 function protectedAssignmentBody(item){
   object(item);
   // Retain the historical null-default hash for legacy definitions (including
-  // locked versions), while allowing new documents to omit unused prompt fields.
+  // existing assignments), while allowing new documents to omit unused prompt fields.
   const body={type:item.type,description:item.description??null,asset_id:item.asset_id??null};
   for(const field of additionalAssignmentFields)if(own(item,field))body[field]=item[field];
   return body;
-}
-export function protectedAssignmentSnapshot(item){
-  return canonicalJson(protectedAssignmentBody(item));
 }
 export async function definitionRevision(item){
   return hashJson(protectedAssignmentBody(item));

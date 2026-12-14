@@ -10,7 +10,7 @@ import {RELEASE_ID} from '../release-id.js';
 // Use a fresh Worker instant for time-stamped online actions. Offline edits
 // retain an estimated action instant; an online failure is not silently ignored.
 export async function lifecycleActionTime(command,{online,now,readServerTime}){
-  const timed=command.type==='replace'||command.type==='lifecycle'&&['publish','publish_all','close'].includes(command.operation);
+  const timed=command.type==='lifecycle'&&['publish','publish_all','close'].includes(command.operation);
   if(!timed||!online()||!readServerTime)return now();
   try{return await readServerTime();}catch(error){if(!online())return now();throw error;}
 }

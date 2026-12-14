@@ -167,9 +167,6 @@ function confirmUnpublishIfLocked(kind,item,course){
   }
   return confirm(`"${item.title}" contains ${started.length} assignment${started.length===1?'':'s'} that students have already started. Unpublishing switches it to Draft and hides those assignments from students. Continue?`);
 }
-function hasProtectedAssignmentChanges(patch){
-  return Boolean(patch&&(Object.hasOwn(patch,'assessment')||Object.hasOwn(patch,'description')||Object.hasOwn(patch,'asset_id')||Object.hasOwn(patch,'comments')));
-}
 function lifecycle(kind,item,course,enabled,unit=null){
   const host=el('div','content-lifecycle-controls schedule-controls compact-lifecycle'),primary=el('div','lifecycle-primary-actions');
   const schedule=classesOutlineSchedule(kind,item,course,unit);
@@ -300,10 +297,10 @@ function contentRow(item,unit,course,enabled,match){
     const pill=el(
       'span',
       'classes-activity-meta'+(isLockedAssignment?' is-locked':''),
-      `${isLockedAssignment?'🔒 ':''}${act.students_started} started · ${act.students_submitted} submitted`
+      `${act.students_started} started · ${act.students_submitted} submitted`
     );
     pill.title=isLockedAssignment
-      ? 'Students have started this assignment. Protected content is locked; edits create a replacement.'
+      ? 'Edits apply to everyone. Assignments with student work cannot be deleted.'
       : 'No students have started this assignment yet.';
     name.append(pill);
   }
@@ -418,13 +415,7 @@ function editDialog({kind,item,unit,parent,course,renameOnly=false,focus='detail
     }else if(renameOnly&&name!==item.title){
       await command({type:'rename',target_id:item.id,title:name});
     }else if(Object.keys(patch).length){
-      if(kind==='assignment'&&Number(lockedActivity?.students_started||0)>0&&hasProtectedAssignmentChanges(patch)){
-        const started=Number(lockedActivity.students_started);
-        if(!confirm(`${started} student${started===1?'':'s'} have already started "${item.title}". Saving these protected changes will close this version to new submissions and create a new draft replacement for students who have not yet submitted. Continue?`))return false;
-        await command({type:'replace',target_id:item.id,fields:patch});
-      }else{
-        await command({type:'patch',target_id:item.id,fields:patch});
-      }
+      await command({type:'patch',target_id:item.id,fields:patch});
     }
     if(kind==='class'&&item&&removeMemberIds.length){
       await adapter.removeMembers(item.id,removeMemberIds);

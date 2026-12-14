@@ -278,7 +278,7 @@ test('Classes provides Edit in Studio for lessons and assignments and delegates 
   assert.match(app,/!context\.assignment\?\.class_blobs&&!studioLibraryEntry/);
 });
 
-test('Classes lock-safe delete preserves locked assignments and ancestors, replace closes predecessor and creates draft v2, and UI warns on unpublish',()=>{
+test('Classes lock-safe delete preserves locked assignments and ancestors, edits update started assignments in place, and UI warns on unpublish',()=>{
   const now=Date.UTC(2026,11,8,12,0);
   const workspace={
     classes:[{
@@ -311,30 +311,21 @@ test('Classes lock-safe delete preserves locked assignments and ancestors, repla
   assert.deepEqual(afterClassDelete.classes[0].units.map(u=>u.id),['u1']);
   assert.deepEqual(afterClassDelete.classes[0].units[0].items.map(i=>i.id),['a-locked']);
 
-  const afterReplace=applyCommand(workspace,{
-    type:'replace',
-    target_id:'a-locked',
-    new_id:'a-locked-v2',
-    submitted_student_ids:['s1'],
+  const edited=applyCommand(workspace,{
+    type:'patch',target_id:'a-locked',
     fields:{assessment:{type:'submission',response_mode:'video',continuous_recording:true,timed_recording:false,time_limit_seconds:null,max_attempts:2}}
   },{now:()=>now,lockedIds}).workspace;
-  const items=afterReplace.classes[0].units[0].items;
-  assert.equal(items[0].id,'a-locked');
-  assert.equal(items[0].closes_at,now);
-  assert.equal(items[0].close_origin,'manual_close');
-  assert.deepEqual(items[0].submission_student_ids,['s1']);
-  assert.equal(items[1].id,'a-locked-v2');
-  assert.equal(items[1].publication_state,'draft');
-  assert.equal(items[1].group_id,'a-locked');
-  assert.equal(items[1].version,2);
-  assert.equal(items[1].predecessor_id,'a-locked');
-  assert.deepEqual(items[1].submission_student_ids,['s2','s3']);
-  assert.equal(items[1].assessment.continuous_recording,true);
+  const items=edited.classes[0].units[0].items;
+  assert.deepEqual(items.map(item=>item.id),['a-locked','a-open','l1']);
+  assert.equal(items[0].closes_at,null);
+  assert.equal(items[0].publication_state,'published');
+  assert.deepEqual(items[0].submission_student_ids,['s1','s2','s3']);
+  assert.equal(items[0].assessment.continuous_recording,true);
 
   const nodeEditor=readFileSync(new URL('../../../web/classes-data/views/node-editor.js',import.meta.url),'utf8');
   assert.match(entry,/classes-activity-meta/);
   assert.match(entry,/confirmUnpublishIfLocked/);
-  assert.match(entry,/type:'replace'/);
+  assert.doesNotMatch(entry,/type:'replace'/);
   assert.match(nodeEditor,/classes-lock-banner/);
 });
 

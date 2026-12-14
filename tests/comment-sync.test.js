@@ -47,11 +47,11 @@ test('explicit independent teacher comment does not modify an unlocked assignmen
   assert.match(calls[1][0],/teacher-comments$/);
   assert.equal(JSON.parse(calls[1][1].body).comments[0].instruction,false);
 });
-test('queued instruction cannot publish after the assignment locks',async()=>{
-  const calls=[];
-  await assert.rejects(publishTeacherVideoComment({job:job({locked:true},{instruction:true}),request:async(path,options)=>{
-    calls.push([path,options]);return {teacher_comments:[],teacher_revision:2};
-  }}),{code:'ASSIGNMENT_LOCKED'});
-  assert.equal(calls.length,1);
-  assert.equal(commentRetryable({code:'ASSIGNMENT_LOCKED',status:409}),false);
+test('queued instructions update assignments after students start',async()=>{
+  let saved;
+  await publishTeacherVideoComment({job:job({student_started:true},{instruction:true}),
+    request:async()=>({student_threads:[{comments:[{body:'Student reply'}]}]}),
+    teacherStore:{saveItemContent:async(...args)=>{saved=args;return {status:'saved'};}}});
+  assert.equal(saved[1],'assignment-A');
+  assert.equal(saved[2].appendComment.asset_id,'video-1');
 });

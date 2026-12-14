@@ -6,7 +6,7 @@ import {createTeacherStudioStore} from '../../../web/classes-data/teacher-studio
 import {projectTeacherStudioData,findTeacherStudioDraftTarget} from '../../../web/classes-data/student-studio-projection.js';
 import {encodeClass,decodeClass,decodeStudentClass} from '../../../web/classes-data/workspace-compression-worker.js';
 import {definitionRevision} from '../../../shared/classes-data/model.js';
-import {hasStudentSubmissionLock,shouldStoreTeacherCommentInItem} from '../../../web/unit-discussion.js';
+import {shouldStoreTeacherCommentInItem} from '../../../web/unit-discussion.js';
 
 async function makeCourse(id,title,{publicationState='published',startsAt=1000,endsAt=null,units=[]}={}){
   return {
@@ -478,12 +478,9 @@ test('pre-lock assignment study comments are stored on the assignment itself, sa
     units:[{id:'u1',title:'Unit 1',publication_state:'published',starts_at:1000,ends_at:null,items:[a1]}]
   });
 
-  // Pre-lock vs post-lock routing helper
   const assignmentEntry={id:'a-study',class_id:'c-study',class_blobs:true,is_assignment:true,publication_state:'published'};
-  assert.equal(hasStudentSubmissionLock(assignmentEntry,[]),false);
-  assert.equal(shouldStoreTeacherCommentInItem({item:assignmentEntry,studentThreads:[]}),true);
-  assert.equal(hasStudentSubmissionLock(assignmentEntry,[{student_id:'s1',comments:[{id:'sc-1',body:'My video'}]}]),true);
-  assert.equal(shouldStoreTeacherCommentInItem({item:assignmentEntry,studentThreads:[{student_id:'s1',comments:[{id:'sc-1',body:'My video'}]}]}),false);
+  assert.equal(shouldStoreTeacherCommentInItem({item:assignmentEntry}),true);
+  assert.equal(shouldStoreTeacherCommentInItem({item:{...assignmentEntry,linked_library:true}}),false);
 
   // Draft lesson stores study comments on the item; published lesson uses separate comments thread
   const draftLesson={id:'l-d',class_id:'c-study',class_blobs:true,is_assignment:false,publication_state:'draft'};
@@ -650,14 +647,9 @@ test('Teacher Studio projects student_started from activityByClass and switches 
   assert.equal(quiz.students_submitted,1);
   assert.equal(quiz.student_started,true);
 
-  const {hasStudentSubmissionLock,shouldStoreTeacherCommentInItem,composerModeLabels}=await import('../../../web/unit-discussion.js');
-  // Student start locks the assignment even before any thread comment exists
-  assert.equal(hasStudentSubmissionLock(quiz,[]),true);
-  assert.equal(shouldStoreTeacherCommentInItem({item:quiz,studentThreads:[]}),false);
-
-  // Unlocked assignment and draft lesson both use Instruction mode labels
-  const unlockedAssign={...quiz,student_started:false,students_started:0};
-  assert.equal(shouldStoreTeacherCommentInItem({item:unlockedAssign,studentThreads:[]}),true);
+  const {shouldStoreTeacherCommentInItem,composerModeLabels}=await import('../../../web/unit-discussion.js');
+  // Activity does not block further instructional edits.
+  assert.equal(shouldStoreTeacherCommentInItem({item:quiz}),true);
   const draftLesson={id:'l-draft',class_id:'c-act',class_blobs:true,is_assignment:false,publication_state:'draft'};
   assert.equal(shouldStoreTeacherCommentInItem({item:draftLesson,studentThreads:[],isDraftIsolated:true}),true);
   const pubLesson={id:'l-pub',class_id:'c-act',class_blobs:true,is_assignment:false,publication_state:'published'};
@@ -693,7 +685,7 @@ test('Teacher Studio standalone composer replaces the stage and does not inherit
   assert.match(src,/\[data-open-composer\]'\)\.onclick = \(\) => openComposer\(\{focus: true, standalone: true\}\)/);
   assert.match(src,/\[data-feedback\]'\)\.onclick = event => \{/);
   assert.match(src,/if\(canEvaluateVideo\(\)\)\{openTeacherEvaluation\(true\);return;\}/);
-  assert.match(src,/openComposer\(\{focus: true, instruction: isTeacher && isInstructionVideo\(\) && usesStudyComments\(selected, blobState\)\}\)/);
+  assert.match(src,/openComposer\(\{focus: true, instruction: isTeacher && isInstructionVideo\(\) && usesStudyComments\(selected\)\}\)/);
   assert.match(src,/classList\.toggle\('composer-standalone', standalone\)/);
   assert.match(src,/if \(standalone\) player\.pause\(\)/);
   assert.match(src,/classList\.remove\('composer-open', 'composer-standalone'\)/);

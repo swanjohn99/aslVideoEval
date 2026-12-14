@@ -134,43 +134,6 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
       if(entity.type==='lesson'||entity.type==='assignment')validateInstructionalContent(entity);
       break;
     }
-    case 'replace':{
-      need();
-      if(hit.kind!=='assignment')fail('INVALID_EDIT','Replacement requires an assignment.');
-      const instant=now();
-      const priorRoster=Array.isArray(entity.submission_student_ids)?copy(entity.submission_student_ids):[];
-      const submittedSet=new Set(Array.isArray(command.submitted_student_ids)?command.submitted_student_ids:[]);
-      // Close the previous version to new submissions.
-      entity.closes_at=Math.min(participationWindow(hit.course,hit.parent,entity).cutoff??instant,instant);
-      entity.close_origin='manual_close';
-      if(submittedSet.size){
-        entity.submission_student_ids=priorRoster.filter(id=>submittedSet.has(id));
-      }
-      // Build the draft replacement starting from the previous version's definition and eligible list.
-      const replacementId=command.new_id||allocate();
-      if(locate(workspace,replacementId))fail('INVALID_EDIT','Duplicate replacement ID.');
-      const nextVersion=Math.max(1,Number(entity.version)||1)+1;
-      const replacement={
-        ...copy(entity),
-        id:replacementId,
-        publication_state:'draft',
-        group_id:entity.group_id||entity.id,
-        version:nextVersion,
-        predecessor_id:entity.id,
-        closes_at:null,
-        close_origin:null,
-        submission_student_ids:submittedSet.size?priorRoster.filter(id=>!submittedSet.has(id)):priorRoster
-      };
-      delete replacement.definition_revision;
-      const fields=command.fields||{};
-      patch(replacement,fields);
-      if(Object.hasOwn(fields,'starts_at'))replacement.start_origin='scheduled';
-      if(Object.hasOwn(fields,'ends_at'))replacement.end_origin='scheduled';
-      if(Object.hasOwn(fields,'closes_at'))replacement.close_origin='manual_close';
-      validateInstructionalContent(replacement);
-      hit.records.splice(hit.index+1,0,replacement);
-      break;
-    }
     case 'rename':need();if(!String(command.title||'').trim())fail('INVALID_EDIT','Title is required.');entity.title=command.title.trim();delete entity.name;break;
     case 'favorite':need();if(hit.kind!=='class')fail('INVALID_EDIT','Favorite requires a class.');entity.favorite=!!command.favorite;break;
     case 'tags':need();if(hit.kind!=='class'||!Array.isArray(command.tags))fail('INVALID_EDIT','Invalid class tags.');entity.tags=copy(command.tags);break;
