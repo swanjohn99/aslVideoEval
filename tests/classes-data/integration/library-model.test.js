@@ -13,7 +13,6 @@ import {
 } from '../../../shared/classes-data/library-model.js';
 import {definitionRevision, validateSingleClass} from '../../../shared/classes-data/model.js';
 import {projectStudentClass} from '../../../shared/classes-data/class-projection.js';
-import {materializeClassCopy} from '../../../web/classes-data/class-library-transport.js';
 import {libraryUrl,libraryType} from '../../../web/library-route.js';
 import {applyCommand} from '../../../web/classes-data/render-model.js';
 import {createAssessmentEditor} from '../../../web/classes-data/assessment-editor.js';
@@ -544,19 +543,14 @@ test('Class Library route is independent of the existing library routes',()=>{
   assert.equal(libraryType('?type=assignment'),'assignment');
   assert.equal(libraryType('?type=response'),'response');
 });
-test('Class Library picker resolves nested dependencies into an independent local draft',async()=>{
+test('Class Library copies preserve nested links and validate as new drafts in Classes',async()=>{
   const libraries=new Map([
     ['lib-assign-1',makeAssignmentLibraryEntry()],
     ['lib-lesson-1',makeLessonLibraryEntry()],
     ['lib-unit-1',makeUnitLibraryEntry()]
   ]);
   const source=makeClassLibraryEntry();
-  const readIds=[];
-  const course=await materializeClassCopy(source,{
-    title:'Next semester',
-    defaults:{timezone:'America/New_York',deadline_time:'17:00'},
-    readEntry:async id=>{readIds.push(id);return libraries.get(id);}
-  });
+  const course={...await instantiateFromLibrary(source,{mode:'copy',title:'Next semester',librariesById:libraries}),timezone:'America/New_York',deadline_time:'17:00'};
   assert.equal(course.title,'Next semester');
   assert.equal(course.timezone,'America/New_York');
   assert.equal(course.deadline_time,'17:00');
@@ -566,12 +560,9 @@ test('Class Library picker resolves nested dependencies into an independent loca
   assert.notEqual(course.id,source.id);
   assert.equal(course.units[0].items.length,3);
   assert.equal(course.units[0].items[0].asset_id,'vid-1');
-  assert.equal(new Set(readIds).size,readIds.length);
-  for(const node of [course,...course.units,...course.units.flatMap(u=>u.items)]){
-    assert.equal(node.library_id,undefined);
-    assert.equal(node.reuse_mode,undefined);
-    assert.equal(node.source_chain,undefined);
-  }
+  assert.equal(course.library_id,undefined);
+  assert.ok(course.units.some(unit=>unit.library_id==='lib-unit-1'));
+  assert.ok(course.units.flatMap(unit=>unit.items).some(item=>item.library_id==='lib-assign-1'));
   await validateSingleClass(course);
   const workspace={schema_version:1,teacher_id:'teacher-1',revision:0,classes:[]};
   const result=applyCommand(workspace,{type:'create_from_library',entity:course}).workspace;
@@ -579,5 +570,5 @@ test('Class Library picker resolves nested dependencies into an independent loca
   assert.equal(result.classes[0].units[0].items.length,3);
   assert.equal(workspace.classes.length,0);
   assert.throws(()=>applyCommand(result,{type:'create_from_library',entity:course}),/Invalid new class template instance/);
-  await assert.rejects(materializeClassCopy(source,{readEntry:async()=>{throw Error('Missing dependency');}}),/Missing dependency/);
+  await assert.rejects(instantiateFromLibrary(source,{mode:'copy'}),/unavailable/);
 });

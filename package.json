@@ -12,6 +12,7 @@
     "test:cloudflare": "node --test tests/slide-recorder-route.test.js tests/media-deletion-service.test.js tests/session.test.js tests/grant.test.js tests/release-guard.test.js tests/dev-local.test.js",
     "test:invitations": "node --test tests/class-invitations.test.js tests/google-auth.test.js tests/microsoft-auth.test.js",
     "test:personal": "node --test tests/google-auth.test.js",
+    "test:library:shared": "node --test tests/shared-library-browser.test.js",
     "test:library:browser": "node --test tests/teaching-library-browser.test.js",
     "test:classes:staging": "node tests/classes-data/manual/staging-stress.mjs",
     "test:captions": "node scripts/test-caption-layout.cjs",

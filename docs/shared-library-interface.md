@@ -156,10 +156,64 @@ The standalone Class Library uses this controller for cached browsing, rename, d
 The staging Library offline worker has its own scope/cache family, and precaches the release-matched shell and static dependencies; API and media requests remain network-only. An embedded authenticated account plus the last verified local account marker is required offline. Online startup and reconnect verify identity, lifecycle capabilities and release before syncing. Sign-out clears both shell cache families and the offline account marker, not IndexedDB drafts. Offline Library media playback is not guaranteed.
 
 
-## Phase 4 increment — blob-backed Class Library tree authoring
+## Phases 4–5 — shared authoring and reuse
 
-The Class Library manager now edits its owned instructional tree directly through the Phase 3 local workspace. Teachers can create templates, add units/lessons/assignments, rename, duplicate, delete, and reorder owned nodes; linked children are identified and remain read-only except for moving/removing the reference. Assignment expected response format is a reusable default, never a recording or attempt policy. All edits validate the complete Library document before saving. Duplicate operations allocate fresh child identities and preserve nested direct links. No class/student records are written. Offline edits use the existing durable save intent and pending/conflict UI. This increment deliberately leaves the legacy Unit/Lesson/Assignment authoring surfaces, Studio handoff, live links into Classes, and reconciliation untouched; those remain required before Phases 4–5 can be marked complete.
+All four instructional Library routes now mount the same tree manager, controls,
+local-first workspace and picker. Classes uses the same catalog, Library domain
+operations, native controls and Studio handoff. Teacher Response Library retains
+its separate editor. The old instructional managers are no longer mounted on
+standalone Library routes; their remaining legacy callers and storage cleanup
+belong to Phase 6.
 
-### Phase 5 increment — local deletion-impact warning
+Owned trees support creation, renaming, duplication, ordering, removal, tags,
+favorites, expected response formats, exports and nested Studio editing. Library
+editors do not offer class administration. Classes can Link or Copy at the root,
+unit and item levels, export branches, and Detach in place. Copies preserve nested
+direct links; occurrence IDs and class settings survive detach. Inactive classes
+retain their direct Copy and export actions while their content stays read-only.
+Linked ancestry blocks instructional edits and points to the controlling source.
 
-Class Library delete confirmation reads only the account-scoped Classes IndexedDB cache, counts saved active class snapshots (not local uncommitted edits), and labels the result as potentially stale. Failure to open/read the cache is shown as unavailable, not zero. Root template links count all assignment occurrences; copy-only provenance does not count as a direct link. This adds no D1 read. Other reuse and reconciliation work remains open.
+The shared picker hydrates account-scoped cached entries before refreshing.
+Unaccepted local entries cannot be linked; cached copies remain usable offline.
+Unsent offline Library edits can be coalesced. Pending records retain their last accepted compressed bytes so offline reuse of nested links never exposes an unaccepted source edit. Once a request has been attempted,
+its save ID and bytes stay frozen until acknowledged or explicitly resolved;
+conflicts and rejections preserve local work. Nested Studio edits acquire the
+same Library workspace gate, save the complete parent document, and retain its
+normal pending/conflict handling. Opening Studio from the manager navigates the
+same tab so the Library gate is released before Studio acquires it.
+
+A `video_replaced_at` marker on instructional content distinguishes older
+item-level timestamps after a video replacement. It is carried through Library
+materialization and authorized student projections. Playback labels old or
+orphaned timestamps as detached and never seeks the replacement video. Discussion
+messages and single-writer student comment blobs are not rewritten.
+
+### Revision-driven reconciliation
+
+Both teacher revision transports preserve the piggybacked `library_revision`.
+Classes checks this against IndexedDB metadata, fetches one Library manifest and
+only changed documents, and reconciles clean active classes through
+`createClassBlobController`. Only changed class content is saved. Dirty or
+conflicted classes are deferred in local metadata and retried at the same Library
+revision after resolution. Schedule conflicts retain the existing class, record
+a local warning and display it beside that class. Started assignments whose
+source disappears remain tombstones; unstarted occurrences are removed. Ended
+classes are skipped, including grace-period snapshots.
+
+Acknowledged Library saves notify Classes through an account-scoped channel.
+When no Classes editor holds the gate, Library and Teacher Studio can temporarily
+acquire that same gate and run the shared Classes controller. Teacher Studio uses
+its existing `/studio/sync` counter to wake this process. Library drafts are never
+propagated: reconciliation reads authoritative saved data when a Library record
+has a local outbox. Failed downloads do not advance the reconciliation watermark.
+The later #390 splitting workflow and Activity Center integration remain separate.
+
+Delete confirmations use saved active Classes in the account-scoped IndexedDB
+cache, count distinct classes and assignment occurrences, and label potentially
+stale counts. A missing/unreadable cache is reported as unavailable. No deletion
+impact request reads D1.
+
+Validation commands: `npm run test:all`, `npm run test:library:shared`, and
+`npm run build:cloudflare`. Phase 6 staging rollout, availability verification,
+metrics and legacy storage cleanup remain outstanding; no deployment or data
+reset is performed by this change.

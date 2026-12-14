@@ -30,11 +30,11 @@ const originFields=['start_origin','end_origin'];
 const classFields=[...required,'revision','timezone','deadline_time','tags','favorite'];
 const itemFields=[...required,'type'];
 // Optional compatibility fields for legacy prompts; new items use comments.
-const legacyPromptFields=['description','asset_id'];
+const legacyPromptFields=['description','asset_id','video_replaced_at'];
 const assignmentFields=['group_id','version','predecessor_id','grace_days','closes_at','close_origin','definition_revision'];
 const libraryLinkFields=['library_id','reuse_mode','source','template_slot_id','source_chain','source_deleted'];
 const protectedAssignmentFields=['assignment_metadata','assessment','comments',...legacyAssessmentFields];
-const additionalAssignmentFields=[...protectedAssignmentFields,'submission_student_ids','response_mode_override',...libraryLinkFields];
+const additionalAssignmentFields=[...protectedAssignmentFields,'submission_student_ids','expected_response_format','response_mode_override',...libraryLinkFields];
 function core(v){
   id(v.id);string(v.title);if(!v.title.trim())fail('Empty title');
   state(v.publication_state);timestamp(v.starts_at);timestamp(v.ends_at);
@@ -76,11 +76,13 @@ function itemHeader(v,parent){
     }
   });
   validateLibraryLinkFields(v);
+  if(v.type==='assignment'&&own(v,'expected_response_format'))oneOf(v.expected_response_format,['video','written','both','choice'],'expected_response_format');
   if(v.type==='assignment'&&own(v,'response_mode_override'))validateResponseModeOverride(v.response_mode_override);
   // Teacher descriptions may contain rich text and private metadata; the view
   // provider independently allowlists public nodes/attachments.
   if(own(v,'description'))canonicalJson(v.description);
   if(own(v,'asset_id'))nullable(v.asset_id,id);
+  if(own(v,'video_replaced_at'))integer(v.video_replaced_at,'video replacement time');
   validateInstructionalContent(v);
   if(v.type==='assignment'){
     id(v.group_id);integer(v.version,'version',1);nullable(v.predecessor_id,id);
