@@ -29,7 +29,7 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     saving=saving.then(async()=>{
       try{
         await operations.saveSelection(snapshot);
-        if(version===generation){unsynced=false;syncError=false;host.querySelector('[data-retry-sync]')?.remove();}
+        if(version===generation){unsynced=false;syncError=false;host.querySelector('[data-retry-sync]')?.remove();renderedSignature=null;}
       }catch(error){
         // Keep the selected filters for an explicit retry.
         onError(error.message+' Your selection is preserved. Use Retry sync.');
@@ -70,6 +70,7 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
       function jump(year){
         if(metadataBusy||!beforeChange())return;
         jumpYear=year;
+        renderedSignature=null;
         for(const control of years.querySelectorAll('button'))control.setAttribute('aria-pressed',String(control.dataset.year===year));
         onJump(year);
       }

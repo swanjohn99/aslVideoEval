@@ -101,9 +101,9 @@ test('native editor templates preserve roster safeguards, independent form state
     const match=(id,title=id)=>({course:{id,title,units:[]},title:false,units:new Map()});
     const render=match=>{builds++;const card=document.createElement('article'),control=document.createElement('button');card.dataset.id=match.course.id;control.textContent=match.course.title;control.dataset.classFocusKey='class:'+match.course.id;control.onclick=()=>clicks++;card.append(control);return card;};
     const draw=(results,scope='teacher')=>renderBrowserRows(incrementalHost,results,render,{studentOutline:true,scope,signatureFor:m=>JSON.stringify(m.course)});
-    draw([match('a'),match('b')]);const a=incrementalHost.children[0],b=incrementalHost.children[1],focus=b.querySelector('button');focus.focus();
-    draw([match('a','renamed'),match('b')]);const affectedOnly=incrementalHost.children[0]!==a&&incrementalHost.children[1]===b,focusKept=document.activeElement===focus;focus.click();
-    draw([match('b'),match('a','renamed')]);const reordered=incrementalHost.children[0]===b;
+    draw([match('a'),match('b')]);const cardA=incrementalHost.children[0],cardB=incrementalHost.children[1],focus=cardB.querySelector('button');focus.focus();
+    draw([match('a','renamed'),match('b')]);const affectedOnly=incrementalHost.children[0]!==cardA&&incrementalHost.children[1]===cardB,focusKept=document.activeElement===focus;focus.click();
+    draw([match('b'),match('a','renamed')]);const reordered=incrementalHost.children[0]===cardB;
     draw([match('b')]);draw([match('b'),match('a','renamed')]);const beforeScope=incrementalHost.children[0];
     draw([match('b'),match('a','renamed')],'other');
     const incrementalChecks={affectedOnly,focusKept,reordered,scopeInvalidated:incrementalHost.children[0]!==beforeScope,builds,clicks};
@@ -115,6 +115,36 @@ test('native editor templates preserve roster safeguards, independent form state
     return {incrementalChecks,organizerChecks,hierarchyChecks,scheduleChecks,removed,undo,requiresAck,patch,saved,mode:a.getValue().response_mode,other:b.getValue(),unique:radios[0].name!==b.element.querySelector('input[type=radio]').name,libraryExtra:b.element.querySelectorAll('input[type=checkbox],input[type=number]').length};
   });
   assert.deepEqual(result,{incrementalChecks:{affectedOnly:true,focusKept:true,reordered:true,scopeInvalidated:true,builds:6,clicks:1},organizerChecks:{teacherDraft:true,stableToolbar:true,invalidDisabled:true,rangeApplied:true,rangeCleared:true,sorted:true,studentDraft:false,studentPublished:'Active',saved:true,jumps:['all','all']},hierarchyChecks:{calls:2,sameDate:true,sameStatus:true,singleIcon:true,studentCells:4,studentIcon:true},scheduleChecks:{inherited:true,blocked:true,unchanged:true,weekdayCount:7,persistentHeader:true,grace:{grace_days:3},valid:true},removed:['s'],undo:[],requiresAck:true,patch:{allow_content_export:true},saved:{name:'New',patch:{title:'New'},removeMemberIds:[]},mode:'video',other:'written',unique:true,libraryExtra:0});
+
+  const organizerRecovery=await page.evaluate(async()=>{
+    const {createClassOrganizer}=await import('/class-organizer-ui.js');
+    const host=document.createElement('section');document.body.append(host);
+    let fail=true,selection=null;
+    const organizer=createClassOrganizer({host,onChange:()=>{},onError:()=>{},operations:{
+      getOrganization:async()=>({labels:[],memberships:[],favorites:[],selection}),
+      saveSelection:async value=>{if(fail)throw Error('offline');selection=value;}
+    }});
+    const settle=()=>new Promise(resolve=>setTimeout(resolve,0));
+    await organizer.load('teacher','teaching',[]);
+    organizer.showDraft();await settle();
+    const firstRetry=!!host.querySelector('[data-retry-sync]');
+    fail=false;host.querySelector('[data-retry-sync]').click();await settle();
+    const retryCleared=!host.querySelector('[data-retry-sync]');
+    fail=true;organizer.showDraft();await settle();
+    const retryRestored=!!host.querySelector('[data-retry-sync]');
+    fail=false;host.querySelector('[data-retry-sync]').click();await settle();
+    const courses=[2024,2025].map(year=>({id:String(year),publication_state:'published',ends_at:Date.UTC(year,0,1)}));
+    await organizer.load('teacher','teaching',courses);
+    host.querySelector('[data-organizer-focus="inactive"]').click();await settle();
+    host.querySelector('[data-year="2024"]').click();
+    await organizer.load('teacher','teaching',courses);
+    host.querySelector('[data-year="all"]').click();
+    await organizer.load('teacher','teaching',courses);
+    const pressed=[...host.querySelectorAll('[data-year][aria-pressed="true"]')].map(node=>node.dataset.year);
+    organizer.dispose();host.remove();
+    return {firstRetry,retryCleared,retryRestored,pressed};
+  });
+  assert.deepEqual(organizerRecovery,{firstRetry:true,retryCleared:true,retryRestored:true,pressed:['all']});
 
   await page.goto('http://127.0.0.1:'+server.address().port+'/library-fixture');
   const libraryChecks=await page.evaluate(async()=>{
