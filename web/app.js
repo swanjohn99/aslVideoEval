@@ -4069,9 +4069,17 @@ function applyWorkspace(data) {
   }
   restoreWindowView();
   assets = new Map(data.assets.map(item => [item.id, item]));
-  if (!currentAssignment()) state.session.assignment_id = state.assignments[0]?.id || null;
+  const lostAssignmentAccess = Boolean(cloudStorage && isLmsStudent && retained?.kind === 'assignments' && retained.itemId && !lmsAssignmentContext(retained.itemId));
+  if (lostAssignmentAccess) {
+    state.session.assignment_id = null;
+    state.session.submission_id = null;
+    state.session.feedback_id = null;
+    setStudioEmpty('assignments', {classId: retained.classId || studioContext().classId, unitId: retained.unitId || studioContext().unitId});
+  } else if (!currentAssignment()) {
+    state.session.assignment_id = state.assignments[0]?.id || null;
+  }
   const preserveEmpty = cloudStorage && isLmsStudent && !state.session.submission_id && !!lmsAssignmentContext(state.session.assignment_id);
-  if (!submission() && !preserveEmpty) state.session.submission_id = submissions()[0]?.id || null;
+  if (!submission() && !preserveEmpty && !lostAssignmentAccess) state.session.submission_id = submissions()[0]?.id || null;
   // Loading a workspace must not select unrelated content behind an empty unit.
   if(studioTabbed() && !(typeof studioDraftTarget !== 'undefined' && studioDraftTarget) && !(typeof studioLibraryEntry !== 'undefined' && studioLibraryEntry)){
     if(studioEmptyContext)setStudioEmpty(studioKind,studioContext());
@@ -6090,11 +6098,15 @@ async function refreshCloudWorkspace({reason = 'manual',localOnly=false} = {}) {
   }
   const latestSyncAt = Math.max(lastCloudSyncAt, Number((isLmsStudent?storage?.lastStudentSyncAt:storage?.lastTeacherSyncAt) || 0));
   if (!localOnly && isPassive && Date.now() - latestSyncAt < FOCUS_SYNC_COOLDOWN_MS) return false;
+  const prevAssignmentId = (isLmsStudent && studioTabbed() && studioInitialized && studioKind === 'assignments' && !studioEmptyContext)
+    ? (state?.session?.assignment_id || null) : null;
+  const hadPrevAssignment = Boolean(prevAssignmentId && lmsAssignmentContext(prevAssignmentId));
   refreshingCloudWorkspace = true;
   try {
     const treeBefore=JSON.stringify(lmsClassTree);
     await refreshLmsNavigation({activeOnly: isPassive,localOnly,maxAgeMs:(isPassive||reason==='startup')?FOCUS_SYNC_COOLDOWN_MS:0,syncResponses:reason!=='sync'});
     if(archiveViewing||studioTransition)return;
+    const assignmentAccessRemoved = Boolean(hadPrevAssignment && prevAssignmentId && !lmsAssignmentContext(prevAssignmentId));
     const fresh = await storage.loadWorkspace();
     if(!localOnly)lastCloudSyncAt = Date.now();
     if (archiveViewing || studioTransition || savedCount < editCount || renderTask || publishingReviews.size || teacherFeedbackOpen || teacherFeedbackTransition || teacherRecorderActive) return;
@@ -6104,13 +6116,14 @@ async function refreshCloudWorkspace({reason = 'manual',localOnly=false} = {}) {
     const freshUnitEntries=workspaceUnitEntries(fresh);
     const assignmentShape=values=>JSON.stringify((values||[]).map(item=>[item.id,item.title,item.release_at,item.closes_at,item.scheduled,item.video_asset_id,item.instructions,item.description_rich,item.response_policy,item.historical_review,item.content_revision_id]));
     const studentAssetsChanged=isLmsStudent&&JSON.stringify(fresh.assets)!==JSON.stringify([...assets.values()]);
-    if (studentAssetsChanged||treeBefore!==JSON.stringify(lmsClassTree)||assignmentShape(fresh.state.assignments)!==assignmentShape(state.assignments)||fresh.revision !== revision || JSON.stringify(fresh.state.library)!==JSON.stringify(state.library) || shape(fresh.state.submissions) !== shape(state.submissions) ||
+    if (assignmentAccessRemoved||studentAssetsChanged||treeBefore!==JSON.stringify(lmsClassTree)||assignmentShape(fresh.state.assignments)!==assignmentShape(state.assignments)||fresh.revision !== revision || JSON.stringify(fresh.state.library)!==JSON.stringify(state.library) || shape(fresh.state.submissions) !== shape(state.submissions) ||
         lessonShape(freshUnitEntries.unitLessons) !== lessonShape(unitLessons)) {
       if (!applyCloudWorkspaceInPlace(fresh)) {
-        if (blockDestructiveRefresh) return false;
+        if (blockDestructiveRefresh && !assignmentAccessRemoved) return false;
         pausePreview();
         applyWorkspace(fresh);
         cacheCurrentTeacherAssignment();
+        if (assignmentAccessRemoved) notify('Access to this assignment was removed.', true);
       }
     } else if ($('teacher-empty-classes').hidden !== !emptyClassesMode()) {
       // Class membership can change even without a workspace revision change.

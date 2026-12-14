@@ -1,6 +1,12 @@
 import {deriveArchiveAccountKey,signArchiveManifest,verifyArchiveManifest,sealArchiveCompletion,verifyArchiveCompletion,MAX_ARCHIVE_MANIFEST_BYTES} from '../class-archive-signing.js';
 import {loadClassArchiveManifest} from '../class-archive.js';
-import {loadTeacherClassRevisions,loadTeacherSyncRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,loadEnrolledStudentClassRevisions,loadEnrolledStudentClass,loadEnrolledStudentAssets,loadTeacherPublishedAssets,loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers,loadTeacherClassAssignmentActivity,loadTeacherWorkspaceActivity} from '../class-blobs.js';
+import {
+  loadTeacherClassRevisions,loadTeacherSyncRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,
+  loadEnrolledStudentClassRevisions,loadEnrolledStudentClass,loadEnrolledStudentAssets,loadTeacherPublishedAssets,
+  loadTeacherClassInvitation,loadTeacherClassMembers,removeTeacherClassMembers,restoreTeacherClassMembers,
+  loadTeacherAssignmentAccess,mutateTeacherAssignmentAccess,
+  loadTeacherClassAssignmentActivity,loadTeacherWorkspaceActivity
+} from '../class-blobs.js';
 import {loadTeacherLibraryRevisions,loadTeacherLibraryEntry,saveTeacherLibraryEntry,deleteTeacherLibraryEntry} from '../library-blobs.js';
 import {
   markAssignmentStarted,loadStudentResponseRevisions,loadStudentResponseSyncRevision,loadStudentResponse,saveStudentResponse,
@@ -213,6 +219,7 @@ export async function handleClasses(req,env,user,path){
             class_id:c.class_id,
             active:c.active,
             revision:c.revision,
+            assignment_access_revision:c.assignment_access_revision,
             assets_revision:c.assets_revision,
             updated_at:c.updated_at??null
           })),
@@ -236,7 +243,8 @@ export async function handleClasses(req,env,user,path){
             student_revision:c.student_revision,
             updated_at:c.updated_at??null,
             member_count:c.member_count,
-            activity:c.activity
+            activity:c.activity,
+            assignment_access:c.assignment_access
           })),
           assets_revision:syncRevs.assets_revision,
           inactive_classes_revision:syncRevs.inactive_classes_revision,
@@ -281,7 +289,8 @@ export async function handleClasses(req,env,user,path){
           student_revision:c.student_revision,
           updated_at:c.updated_at,
           member_count:c.member_count,
-          activity:c.activity
+          activity:c.activity,
+          assignment_access:c.assignment_access
         })),
         assets_revision:syncRevs.assets_revision,
         inactive_classes_revision:syncRevs.inactive_classes_revision,
@@ -418,12 +427,14 @@ export async function handleClasses(req,env,user,path){
       if(route.endsWith('/finalize')){
         if(manifest.includes_instructional_content&&env.CLASS_ARCHIVE_EXPORT_ENABLED!=='1')return error('INSTRUCTION_EXPORT_DISABLED','Teacher instructional content export is disabled. Start a personal-work export instead.',403);
         const db=env.DB.withSession?.('first-primary')??env.DB;
-        const latest=await db.prepare(`SELECT b.teacher_revision FROM class_blob_memberships m
+        const latest=await db.prepare(`SELECT b.teacher_revision,m.assignment_access_revision FROM class_blob_memberships m
           JOIN class_blobs b ON b.class_id=m.class_id
           WHERE m.user_id=? AND b.class_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0`)
           .bind(owner,manifest.course.id).first();
         if(!latest)return error('NOT_FOUND','Published class not found.',404);
-        if(latest.teacher_revision!==manifest.class_revision)return error('ARCHIVE_CLASS_CHANGED','Class changed during export. Start again.',409);
+        if(latest.teacher_revision!==manifest.class_revision||Number(latest.assignment_access_revision||0)!==Number(manifest.assignment_access_revision||0)){
+          return error('ARCHIVE_CLASS_CHANGED','Class changed during export. Start again.',409);
+        }
         return reply({completion:await sealArchiveCompletion(env.CLASS_ARCHIVE_SECRET,signature)});
       }
       await verifyArchiveCompletion(env.CLASS_ARCHIVE_SECRET,signature,req.headers.get('X-Archive-Completion'));
@@ -467,6 +478,7 @@ export async function handleClasses(req,env,user,path){
           'Cache-Control':'private, no-store',
           'Content-Type':'application/octet-stream',
           'X-Student-Revision':String(result.revision),
+          'X-Assignment-Access-Revision':String(result.assignment_access_revision??0),
           'X-Class-Active':String(result.active)
         }
       });
@@ -495,6 +507,34 @@ export async function handleClasses(req,env,user,path){
     }
   }
 
+  const restoreMembersMatch=/^\/teacher\/classes\/([^/]+)\/members\/restore$/.exec(route);
+  if(restoreMembersMatch){
+    const classId=decodeClassId(restoreMembersMatch[1]);
+    if(!classId)return error('INVALID_DOCUMENT','Invalid class ID',400);
+    if(req.method!=='POST')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    if(req.headers.get('Origin')!==new URL(req.url).origin){
+      return error('FORBIDDEN','Same-origin requests required.',403);
+    }
+    let body;
+    try{body=await req.json();}catch{return error('INVALID_DOCUMENT','Invalid JSON body',400);}
+    if(!Array.isArray(body?.user_ids))return error('INVALID_DOCUMENT','user_ids must be an array',400);
+    try{
+      const result=await restoreTeacherClassMembers(env.DB,owner,classId,body.user_ids);
+      if(!result)return error('NOT_FOUND','Class not found.',404);
+      return reply({
+        class_id:classId,
+        restored:result.restored,
+        editable:result.editable,
+        members:result.members,
+        removed_members:result.removed_members
+      });
+    }catch(e){
+      if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
+      console.error('Classes class member restore failed',e);
+      return error('RETRYABLE','Student restore failed.',503);
+    }
+  }
+
   const membersMatch=/^\/teacher\/classes\/([^/]+)\/members$/.exec(route);
   if(membersMatch){
     const classId=decodeClassId(membersMatch[1]);
@@ -503,7 +543,12 @@ export async function handleClasses(req,env,user,path){
       try{
         const result=await loadTeacherClassMembers(env.DB,owner,classId);
         if(!result)return error('NOT_FOUND','Class not found.',404);
-        return reply({class_id:classId,members:result.members});
+        return reply({
+          class_id:classId,
+          editable:result.editable,
+          members:result.members,
+          removed_members:result.removed_members
+        });
       }catch(e){
         console.error('Classes class members load failed',e);
         return error('RETRYABLE','Student list request failed.',503);
@@ -515,14 +560,62 @@ export async function handleClasses(req,env,user,path){
       }
       let body;
       try{body=await req.json();}catch{return error('INVALID_DOCUMENT','Invalid JSON body',400);}
-      if(!Array.isArray(body?.membership_ids))return error('INVALID_DOCUMENT','membership_ids must be an array',400);
+      const hasMembershipIds=Array.isArray(body?.membership_ids);
+      const hasUserIds=Array.isArray(body?.user_ids);
+      if(!hasMembershipIds&&!hasUserIds)return error('INVALID_DOCUMENT','membership_ids or user_ids must be an array',400);
       try{
-        const result=await removeTeacherClassMembers(env.DB,owner,classId,body.membership_ids);
+        const result=await removeTeacherClassMembers(env.DB,owner,classId,{
+          membership_ids:hasMembershipIds?body.membership_ids:[],
+          user_ids:hasUserIds?body.user_ids:[]
+        });
         if(!result)return error('NOT_FOUND','Class not found.',404);
-        return reply({class_id:classId,removed:result.removed,members:result.members});
+        return reply({
+          class_id:classId,
+          removed:result.removed,
+          editable:result.editable,
+          members:result.members,
+          removed_members:result.removed_members,
+          assignment_access:result.assignment_access
+        });
       }catch(e){
+        if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
         console.error('Classes class member removal failed',e);
         return error('RETRYABLE','Student removal failed.',503);
+      }
+    }
+    return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+  }
+
+  const assignmentAccessMatch=/^\/teacher\/classes\/([^/]+)\/assignments\/([^/]+)\/access$/.exec(route);
+  if(assignmentAccessMatch){
+    const classId=decodeClassId(assignmentAccessMatch[1]);
+    const assignmentId=decodeClassId(assignmentAccessMatch[2]);
+    if(!classId||!assignmentId)return error('INVALID_REQUEST','Invalid class or assignment ID.',400);
+    if(req.method==='GET'){
+      try{
+        const result=await loadTeacherAssignmentAccess(env.DB,owner,classId,assignmentId);
+        if(!result)return error('NOT_FOUND','Class not found.',404);
+        return reply(result);
+      }catch(e){
+        if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
+        console.error('Classes assignment access load failed',e);
+        return error('RETRYABLE','Assignment student access load failed.',503);
+      }
+    }
+    if(req.method==='PUT'){
+      if(req.headers.get('Origin')!==new URL(req.url).origin){
+        return error('FORBIDDEN','Same-origin requests required.',403);
+      }
+      let body;
+      try{body=await req.json();}catch{return error('INVALID_REQUEST','Invalid JSON body.',400);}
+      try{
+        const result=await mutateTeacherAssignmentAccess(env.DB,owner,classId,assignmentId,body);
+        if(!result)return error('NOT_FOUND','Class not found.',404);
+        return reply(result);
+      }catch(e){
+        if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
+        console.error('Classes assignment access update failed',e);
+        return error('RETRYABLE','Assignment student access update failed.',503);
       }
     }
     return error('METHOD_NOT_ALLOWED','Method not allowed',405);

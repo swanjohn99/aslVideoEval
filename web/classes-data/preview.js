@@ -9,6 +9,7 @@ import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,ju
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
 import {classesOutlineSchedule} from '../schedule-summary.js';
 import {openNodeEditor,studioEditUrl,isLinkedLibraryItem} from './views/node-editor.js';
+import {openStudentAccessDialog} from './views/student-access-dialog.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 import {mountAccountMenu,signOutAccount} from '../account-menu.js';
 import {openStudioTab} from '../studio-tab.js';
@@ -199,30 +200,110 @@ function lifecycle(kind,item,course,enabled,unit=null){
   else primary.append(button('Close for Submission',()=>run(()=>command({type:'lifecycle',target_id:item.id,operation:'close'})),'secondary',!enabled));
   return host;
 }
+function assignmentAccessLabel(course,item,cs){
+  const total=Number.isSafeInteger(cs?.memberCount)?cs.memberCount:0;
+  const restrictedMap=latest?.assignmentAccess?.[course?.id];
+  if(restrictedMap&&Object.hasOwn(restrictedMap,item.id)){
+    const granted=Number(restrictedMap[item.id]||0);
+    return {restricted:true,text:`${granted} of ${total} student${total===1?'':'s'}`};
+  }
+  return {
+    restricted:false,
+    text:total>0?`All ${total} student${total===1?'':'s'}`:'All students'
+  };
+}
+function openClassAccess(course,{onState}={}){
+  const cs=classState(course.id);
+  const readOnlyClass=Boolean(course.read_only||course.archived_at);
+  const blocked=Boolean(cs&&(cs.conflict||cs.rejected||cs.pending||cs.sending));
+  const editableNow=canEdit()&&!readOnlyClass&&!blocked;
+  const saved=(cs?.revision??0)>=1;
+  const published=course.publication_state==='published';
+  return openStudentAccessDialog({
+    kind:'class',
+    title:course.title||course.name,
+    saved,
+    editable:editableNow,
+    published,
+    memberCount:cs?.memberCount??0,
+    loadAccess:()=>adapter.loadClassAccess(course.id),
+    removeMember:async userId=>{
+      const res=await adapter.removeMembers(course.id,{user_ids:[userId]});
+      onState?.(res);
+      return res;
+    },
+    restoreMember:async userId=>{
+      const res=await adapter.restoreMembers(course.id,[userId]);
+      onState?.(res);
+      return res;
+    },
+    copyInvitation:()=>copyClassInvitation(course,{rethrow:true}),
+    invitationDisabledReason:invitationDisabledReason(courses().find(c=>c.id===course.id)||course,classState(course.id)),
+    onUpdated:state=>onState?.(state)
+  });
+}
+function openAssignmentAccess(item,course,{onState}={}){
+  const cs=classState(course.id);
+  const readOnlyClass=Boolean(course.read_only||course.archived_at);
+  const blocked=Boolean(cs&&(cs.conflict||cs.rejected||cs.pending||cs.sending));
+  const editableNow=canEdit()&&!readOnlyClass&&!blocked;
+  const saved=Boolean((cs?.revision??0)>=1&&(!Array.isArray(cs?.savedAssignmentIds)||cs.savedAssignmentIds.includes(item.id)));
+  return openStudentAccessDialog({
+    kind:'assignment',
+    title:item.title||item.name,
+    subtitle:course.title||course.name||'',
+    saved,
+    editable:editableNow,
+    published:item.publication_state==='published',
+    memberCount:cs?.memberCount??0,
+    loadAccess:()=>adapter.loadAssignmentAccess(course.id,item.id),
+    updateAccess:async body=>{
+      const res=await adapter.updateAssignmentAccess(course.id,item.id,body);
+      onState?.(res);
+      return res;
+    },
+    onUpdated:state=>onState?.(state)
+  });
+}
 function invitationDisabledReason(course,cs){
   if(course?.publication_state!=='published')return 'Publish this class to enable student invitations.';
   if(navigator.onLine===false)return 'Go online to copy the invitation link.';
   if(!cs||cs.revision<1||cs.status!=='clean')return 'Wait until class changes are saved before copying the invitation link.';
   return '';
 }
-async function copyClassInvitation(course){
+async function copyClassInvitation(course,{rethrow=false}={}){
   const reason=invitationDisabledReason(courses().find(c=>c.id===course.id),classState(course.id));
-  if(reason){error(reason);return;}
+  if(reason){
+    if(rethrow)throw Error(reason);
+    error(reason);return;
+  }
   let invitation;
   try{invitation=await adapter.readInvitation(course.id);}
-  catch(e){error(e.message||'Could not load the invitation link.');return;}
+  catch(e){
+    const msg=e.message||'Could not load the invitation link.';
+    if(rethrow)throw Error(msg);
+    error(msg);return;
+  }
   const inviteUrl=invitation?.path?new URL(invitation.path,location.origin).href:invitation?.url;
-  if(!inviteUrl){error('Could not load the invitation link.');return;}
+  if(!inviteUrl){
+    if(rethrow)throw Error('Could not load the invitation link.');
+    error('Could not load the invitation link.');return;
+  }
   try{
     if(!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');
     await navigator.clipboard.writeText(inviteUrl);
     notice('Invitation link copied. Share it with your students by email.');
-  }catch{error('Could not copy the invitation link. Allow clipboard access and try again.');}
+  }catch{
+    const msg='Could not copy the invitation link. Allow clipboard access and try again.';
+    if(rethrow)throw Error(msg);
+    error(msg);
+  }
 }
 function options(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,course=null){
   const choices=[];
   const inviteReason=kind==='class'?invitationDisabledReason(item,cs):'';
   if(kind==='class')choices.push(
+    ['Student access',()=>openClassAccess(item),busy],
     ['Copy invitation link',()=>copyClassInvitation(item),Boolean(inviteReason),inviteReason],
     ['Copy class',()=>command({type:'copy',target_id:item.id}),!canCopy],
     ['Download class outline',()=>downloadOutline(item),false]
@@ -271,13 +352,14 @@ function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=n
     actions.append(addMenu('unit',item,enabled));
     const badge=classStatusBadge(cs);
     if(badge)name.append(badge);
+    const count=cs?.memberCount??item.members?.length??0;
+    const students=button(`${count} student${count===1?'':'s'}`,()=>run(()=>openClassAccess(item)),'browser-text-target classes-access-trigger',busy);
+    students.setAttribute('aria-label',`Manage student access for ${item.title||item.name}`);
     if(!expanded){
       const favorite=organizer.favorite(item);favorite.disabled=!enabled;
-      const count=cs?.memberCount??item.members?.length??0;
-      const students=button(`${count} student${count===1?'':'s'}`,()=>{if(enabled)editDialog({kind:'class',item,course,focus:'roster'});},'browser-text-target',!enabled);
-      students.setAttribute('aria-label',`Manage student access for ${item.title||item.name}`);
-      name.append(favorite,students);
+      name.append(favorite);
     }
+    name.append(students);
   }else actions.append(addMenu('assignment',item,enabled),addMenu('lesson',item,enabled));
   actions.append(options(kind,item,enabled,canCopy,cs,canDelete,course));
   const meta=row.querySelector('.class-row-metadata');meta.className=kind==='class'?'class-row-metadata':'schedule-controls';
@@ -305,6 +387,7 @@ async function openInStudio({kind,item,unit,course}){
 }
 function contentRow(item,unit,course,enabled,match){
   const group=cloneHtmlTemplate('hierarchy-content-row-template'),row=group.firstElementChild;
+  const cs=classState(course.id);
   const open=()=>{if(enabled)editDialog({kind:item.kind,item,unit,course});};
   const name=nameControl(item.kind,item,open,enabled);
   const act=item.kind==='assignment'?assignmentActivityFor(course.id,item.id):null;
@@ -317,6 +400,12 @@ function contentRow(item,unit,course,enabled,match){
       ? 'Students have started this assignment. Protected content is locked; edits create a replacement.'
       : 'No students have started this assignment yet.';
     name.append(pill);
+  }
+  if(item.kind==='assignment'){
+    const accessInfo=assignmentAccessLabel(course,item,cs);
+    const accessBtn=button(accessInfo.text,()=>run(()=>openAssignmentAccess(item,course)),'browser-text-target classes-access-trigger'+(accessInfo.restricted?' is-restricted':''),busy);
+    accessBtn.setAttribute('aria-label',`Manage student access for ${item.title||item.name}, currently ${accessInfo.text}`);
+    name.append(accessBtn);
   }
   row.querySelector('.content-outline-name').replaceWith(name);row.append(lifecycle(item.kind,item,course,enabled,unit));marked(row,match?.items.has(item.id));
   // The shared decorator moves the real status and date controls, not clones.
@@ -337,7 +426,12 @@ function contentRow(item,unit,course,enabled,match){
       !enabled||isLockedAssignment
     );
     if(isLockedAssignment)delBtn.title='Cannot delete an assignment after students have started working on it.';
-    more.append(delBtn);
+    if(item.kind==='assignment'){
+      const accessMenuBtn=button('Student access',()=>run(()=>openAssignmentAccess(item,course)),'secondary',busy);
+      more.append(accessMenuBtn,delBtn);
+    }else{
+      more.append(delBtn);
+    }
   }
   return group;
 }
@@ -402,7 +496,7 @@ function renderRows(){
     const c=match.course;
     return classMatchSignature(match,{searching,expanded:branchExpanded(openClasses,searchClasses,c.id,searching,match.units.size>0),
       unitExpanded:(u,m)=>branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size),
-      context:[account,sort,canEdit(),busy,navigator.onLine!==false,classState(c.id),latest?.assignmentActivity?.[c.id]||null,organizer.rowRenderContext(c)]});
+      context:[account,sort,canEdit(),busy,navigator.onLine!==false,classState(c.id),latest?.assignmentActivity?.[c.id]||null,latest?.assignmentAccess?.[c.id]||null,organizer.rowRenderContext(c)]});
   };
   renderBrowserRows(host,results,renderClass,{preserveScheduleLabels:true,scope:account,signatureFor,
     renderHeader:()=>browserSortHeader(organizer,'classes'),headerKey:renderSignature(sort),
@@ -411,20 +505,32 @@ function renderRows(){
   const status=$('class-search-status'),label=query()?results.length+' matching classes':'';
   if(status.textContent!==label)status.textContent=label;
 }
-function editDialog({kind,item,unit,parent,course,renameOnly=false,focus='details'}){
+function editDialog({kind,item,unit,parent,course,renameOnly=false}){
   if(!canEdit())return;
-  const cs=kind==='class'&&item?classState(item.id):null;
+  const cs=kind==='class'&&item?classState(item.id):kind==='assignment'&&course?classState(course.id):null;
   const classOptions=kind==='class'&&item?{
     saved:(cs?.revision??0)>=1,
     memberCount:cs?.memberCount??0,
-    loadMembers:()=>adapter.loadMembers(item.id)
+    onOpenAccess:onState=>{
+      openClassAccess(item,{onState});
+    }
+  }:undefined;
+  const assignmentAccessOptions=kind==='assignment'&&item&&course&&!renameOnly?{
+    summaryText:()=>assignmentAccessLabel(course,item,classState(course.id)).text,
+    onOpenAccess:updateSummary=>{
+      openAssignmentAccess(item,course,{
+        onState:()=>{
+          updateSummary?.(assignmentAccessLabel(course,item,classState(course.id)).text);
+        }
+      });
+    }
   }:undefined;
   const lockedActivity=kind==='assignment'&&item&&course?assignmentActivityFor(course.id,item.id):null;
   const onEditInStudio=(kind==='lesson'||kind==='assignment')&&item&&unit&&course&&!renameOnly&&!isLinkedLibraryItem(item)
     ? ()=>run(()=>openInStudio({kind,item,unit,course}))
     : undefined;
   if(kind==='assignment'&&!unit)unit=course?.units?.find(u=>(u.items||u.content_items||[]).some(i=>i.id===item?.id));
-  openNodeEditor({kind,item,course,unit,renameOnly,focus,classOptions,lockedActivity,canEdit,onEditInStudio,onDone:async ({name,patch,removeMemberIds=[]})=>{
+  openNodeEditor({kind,item,course,unit,renameOnly,classOptions,assignmentAccessOptions,lockedActivity,canEdit,onEditInStudio,onDone:async ({name,patch})=>{
     if(!canEdit())throw Error('This workspace is read-only.');
     if(kind==='class'&&findCurrentClassNameMatch(courses(),name,{excludeId:item?.id,lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
     if(!item){
@@ -437,14 +543,11 @@ function editDialog({kind,item,unit,parent,course,renameOnly=false,focus='detail
     }else if(Object.keys(patch).length){
       if(kind==='assignment'&&Number(lockedActivity?.students_started||0)>0&&hasProtectedAssignmentChanges(patch)){
         const started=Number(lockedActivity.students_started);
-        if(!confirm(`${started} student${started===1?'':'s'} have already started "${item.title}". Saving these protected changes will close this version to new submissions and create a new draft replacement for students who have not yet submitted. Continue?`))return false;
+        if(!confirm(`${started} student${started===1?'':'s'} have already started "${item.title}". Saving these protected changes will close this version to new submissions and create a new draft replacement starting with All students access. Continue?`))return false;
         await command({type:'replace',target_id:item.id,fields:patch});
       }else{
         await command({type:'patch',target_id:item.id,fields:patch});
       }
-    }
-    if(kind==='class'&&item&&removeMemberIds.length){
-      await adapter.removeMembers(item.id,removeMemberIds);
     }
     refreshOrganizer();return true;
   }});

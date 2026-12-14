@@ -192,26 +192,26 @@ test('Classes renders a single top-level sort header and applies that sort to ex
   assert.deepEqual(sortBrowserItems(items,def,'content').map(x=>x.id),['l1','a1','l2']);
 });
 
-test('Classes exposes Copy invitation link without hardcoding worker origin and renders live student count and roster',()=>{
-  assert.match(entry,/\['Copy invitation link',\(\)=>copyClassInvitation\(item\)/);
-  assert.match(entry,/new URL\(invitation\.path,location\.origin\)\.href/);
+test('Classes exposes Copy invitation link without hardcoding worker origin and opens Option 3 Student access panel',()=>{
+  assert.match(entry,/\['Student access',\(\)=>openClassAccess\(item\),busy\]/);
   assert.match(entry,/\['Copy invitation link',\(\)=>copyClassInvitation\(item\),Boolean\(inviteReason\),inviteReason\]/);
+  assert.match(entry,/new URL\(invitation\.path,location\.origin\)\.href/);
   assert.match(entry,/course\?\.publication_state!=='published'/);
   assert.match(entry,/cs\.status!=='clean'/);
   assert.match(entry,/Publish this class to enable student invitations\./);
   assert.doesNotMatch(entry,/workers\.dev/);
   assert.match(entry,/const count=cs\?\.memberCount\?\?item\.members\?\.length\?\?0/);
   assert.match(entry,/Manage student access for /);
-  assert.match(entry,/focus:'roster'/);
+  assert.match(entry,/openStudentAccessDialog/);
+  const accessView=readFileSync(new URL('../../../web/classes-data/views/student-access-dialog.js',import.meta.url),'utf8');
+  assert.match(accessView,/Grant →/);
+  assert.match(accessView,/← Remove/);
   const settingsView=readFileSync(new URL('../../../web/classes-data/views/class-settings-section.js',import.meta.url),'utf8');
   assert.doesNotMatch(settingsView,/not connected to this isolated workspace/i);
-  assert.match(settingsView,/class-settings-roster-head/);
-  assert.match(settingsView,/class-settings-roster-list/);
+  assert.match(settingsView,/data-manage-access/);
   const settingsHtml=readFileSync(new URL('../../../web/templates/class-settings.html',import.meta.url),'utf8');
-  assert.match(settingsHtml,/Accepted invitation/);
-  assert.match(settingsView,/selectedRemovalIds/);
-  // Keep the roster first and both policy controls at the bottom of Student access.
-  assert.match(settingsHtml,/Student access[\s\S]*class-settings-roster-list[\s\S]*Content downloads[\s\S]*Student video retention/);
+  assert.match(settingsHtml,/Manage student access…/);
+  assert.match(settingsHtml,/Student access[\s\S]*Manage student access…[\s\S]*Content downloads[\s\S]*Student video retention/);
 });
 
 test('Classes enables Delete class for inactive classes while keeping edits and child deletions read-only',()=>{
@@ -327,20 +327,18 @@ test('Classes lock-safe delete preserves locked assignments and ancestors, repla
     type:'replace',
     target_id:'a-locked',
     new_id:'a-locked-v2',
-    submitted_student_ids:['s1'],
     fields:{assessment:{type:'submission',response_mode:'video',continuous_recording:true,timed_recording:false,time_limit_seconds:null,max_attempts:2}}
   },{now:()=>now,lockedIds}).workspace;
   const items=afterReplace.classes[0].units[0].items;
   assert.equal(items[0].id,'a-locked');
   assert.equal(items[0].closes_at,now);
   assert.equal(items[0].close_origin,'manual_close');
-  assert.deepEqual(items[0].submission_student_ids,['s1']);
   assert.equal(items[1].id,'a-locked-v2');
   assert.equal(items[1].publication_state,'draft');
   assert.equal(items[1].group_id,'a-locked');
   assert.equal(items[1].version,2);
   assert.equal(items[1].predecessor_id,'a-locked');
-  assert.deepEqual(items[1].submission_student_ids,['s2','s3']);
+  assert.equal('submission_student_ids' in items[1],false);
   assert.equal(items[1].assessment.continuous_recording,true);
 
   const nodeEditor=readFileSync(new URL('../../../web/classes-data/views/node-editor.js',import.meta.url),'utf8');

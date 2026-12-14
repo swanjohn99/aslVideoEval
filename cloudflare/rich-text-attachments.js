@@ -2,6 +2,7 @@ import {liveMediaUsageSql} from './media-access.js';
 import {ATTACHMENT_MAX_BYTES,isAttachmentId,attachmentNameFailure,attachmentBytesFailure,blobPictureReader,IMAGE_MAX_BYTES} from '../web/rich-text-attachment.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 import {authorizeLessonReader} from './response-comment-blobs.js';
+import {hasAuthorizedStudentClassAsset} from './class-blobs.js';
 import {readVerifiedAttachment} from './media-verification.js';
 import {canonicalResolutionStatements} from './media-canonical-resolution.js';
 
@@ -15,18 +16,28 @@ const run=(env,sql,...values)=>env.DB.prepare(sql).bind(...values).run();
 // A copied/guessed ID from a different account grants no access.
 export async function authorizedAttachment(env,user,id,{allowExpired=false}={}){
   if(!isAttachmentId(id))return null;
-  const existing=await first(env,`SELECT f.*,o.object_key,o.digest_alg AS digestAlg,o.digest,${liveMediaUsageSql('f.id')} AS usage_live FROM rich_text_attachments f
+  const liveClassRef=`${allowExpired?'':"mr.retired_at IS NULL AND (mr.expires_at IS NULL OR mr.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER)) AND "}mr.source_type='class' AND mr.asset_id=f.id`;
+  const direct=await first(env,`SELECT f.*,o.object_key,o.digest_alg AS digestAlg,o.digest,${liveMediaUsageSql('f.id')} AS usage_live,
+    EXISTS(
+      SELECT 1 FROM media_references mr
+      JOIN class_blobs b ON b.class_id=mr.source_id
+      JOIN class_blob_memberships m ON m.class_id=b.class_id AND m.user_id=?
+      WHERE ${liveClassRef} AND b.teacher_id=f.owner_id AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+        AND NOT EXISTS(
+          SELECT 1 FROM class_blob_assignment_restrictions ar
+          WHERE ar.class_id=b.class_id
+            AND NOT EXISTS(
+              SELECT 1 FROM class_blob_assignment_grants ag
+              WHERE ag.class_id=b.class_id AND ag.assignment_id=ar.assignment_id AND ag.user_id=m.user_id
+            )
+        )
+    ) AS unrestricted_class_access
+    FROM rich_text_attachments f
     ${allowExpired?'LEFT JOIN':'JOIN'} media_objects o ON o.id=f.media_object_id AND o.state='ready'
-    WHERE f.id=? AND ${allowExpired?'':"f.media_retired_at IS NULL AND "+liveMediaUsageSql('f.id')+' AND '}f.ready=1 AND (
-      f.owner_id=? OR EXISTS(
-        SELECT 1 FROM media_references ba
-        JOIN class_blob_memberships m ON m.class_id=ba.source_id
-        JOIN class_blobs b ON b.class_id=ba.source_id
-        WHERE ${allowExpired?'':"ba.retired_at IS NULL AND (ba.expires_at IS NULL OR ba.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER)) AND "}ba.source_type='class' AND ba.asset_id=f.id AND m.user_id=? AND b.teacher_id=f.owner_id
-          AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
-      )
-    )`,id,user.id,user.id);
-  if(existing)return existing;
+    WHERE f.id=? AND ${allowExpired?'':"f.media_retired_at IS NULL AND "+liveMediaUsageSql('f.id')+' AND '}f.ready=1`,user.id,id);
+  if(direct&&(direct.owner_id===user.id||Number(direct.unrestricted_class_access)===1||await hasAuthorizedStudentClassAsset(env.DB,user.id,id,{allowExpired,requiredOwnerId:direct.owner_id}))){
+    return direct;
+  }
   // Comment scopes are indexed by the same atomic write that changes the BLOB.
   // Recheck actual class membership, ownership, publication and privacy at read time.
   const db=env.DB.withSession?.('first-primary')??env.DB;

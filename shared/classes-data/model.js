@@ -5,13 +5,17 @@ import {validateScheduleHierarchy,participationWindow} from './scheduling.js';
 import {validateVideoFeedback} from './video-feedback.js';
 
 // Convert existing class documents at their read boundary. The old academic due
-// date was authoritative; never substitute the final submission cutoff.
+// date was authoritative; never substitute the final submission cutoff. Strip
+// legacy per-item rosters; assignment student access now lives in D1.
 export function normalizeLegacyAssignmentDates(course){
   for(const unit of Array.isArray(course?.units)?course.units:[]){
     for(const item of Array.isArray(unit?.items)?unit.items:[]){
-      if(item?.type==='assignment'&&own(item,'due_at')){
-        item.ends_at=item.due_at;
-        delete item.due_at;
+      if(item?.type==='assignment'){
+        if(own(item,'due_at')){
+          item.ends_at=item.due_at;
+          delete item.due_at;
+        }
+        delete item.submission_student_ids;
       }
     }
   }
@@ -27,10 +31,10 @@ const classFields=[...required,'revision','timezone','deadline_time','tags','fav
 const itemFields=[...required,'type'];
 // Optional compatibility fields for legacy prompts; new items use comments.
 const legacyPromptFields=['description','asset_id'];
-const assignmentFields=['group_id','version','predecessor_id','grace_days','closes_at','close_origin','submission_student_ids','definition_revision'];
+const assignmentFields=['group_id','version','predecessor_id','grace_days','closes_at','close_origin','definition_revision'];
 const libraryLinkFields=['library_id','reuse_mode','source','template_slot_id','source_chain','source_deleted'];
 const protectedAssignmentFields=['assignment_metadata','assessment','comments',...legacyAssessmentFields];
-const additionalAssignmentFields=[...protectedAssignmentFields,'response_mode_override',...libraryLinkFields];
+const additionalAssignmentFields=[...protectedAssignmentFields,'submission_student_ids','response_mode_override',...libraryLinkFields];
 function core(v){
   id(v.id);string(v.title);if(!v.title.trim())fail('Empty title');
   state(v.publication_state);timestamp(v.starts_at);timestamp(v.ends_at);
@@ -81,7 +85,9 @@ function itemHeader(v,parent){
   if(v.type==='assignment'){
     id(v.group_id);integer(v.version,'version',1);nullable(v.predecessor_id,id);
     integer(v.grace_days,'grace days');timestamp(v.closes_at);
-    nullable(v.close_origin,string);uniqueIds(v.submission_student_ids);digest(v.definition_revision);
+    nullable(v.close_origin,string);
+    if(own(v,'submission_student_ids'))uniqueIds(v.submission_student_ids);
+    digest(v.definition_revision);
     for(const field of protectedAssignmentFields)if(own(v,field))canonicalJson(v[field]);
   }
   return v;

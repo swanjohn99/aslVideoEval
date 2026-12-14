@@ -34,6 +34,7 @@ function menuIconKey(label){
   const text=label.trim().toLowerCase();
   if(text.startsWith('submission at')||text==='set submission deadline')return 'clock';
   if(text==='edit'||text.startsWith('edit '))return text.includes('tags')?'tag':'edit';
+  if(text==='student access')return 'users';
   if(text==='copy invitation link')return 'link';
   if(text.startsWith('copy '))return 'copy';
   if(text.startsWith('download '))return 'download';

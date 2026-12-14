@@ -32,6 +32,7 @@ const m0138=await readFile(new URL('../../../migrations-personal/0138_atomic_cla
 const m0139=await readFile(new URL('../../../migrations-personal/0139_student_class_asset_revisions.sql',import.meta.url),'utf8');
 const m0142=await readFile(new URL('../../../migrations-personal/0142_repair_asset_revision_upserts.sql',import.meta.url),'utf8');
 const m0135=await readFile(new URL('../../../migrations-personal/0135_teacher_sync_efficiency.sql',import.meta.url),'utf8');
+const mAccess=await readFile(new URL('../../../migrations-personal/9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzz_assignment_student_access.sql',import.meta.url),'utf8');
 
 function sqliteEnv(t){
   const db=new DatabaseSync(':memory:');
@@ -45,6 +46,11 @@ function sqliteEnv(t){
   db.exec(m0131);
   db.exec(m0133);
   db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      email TEXT,
+      display_name TEXT
+    );
     CREATE TABLE assets (
       id TEXT PRIMARY KEY,
       owner_id TEXT NOT NULL,
@@ -74,6 +80,7 @@ function sqliteEnv(t){
   db.exec(m0138);
   db.exec(m0139);
   db.exec(m0142);
+  db.exec(mAccess);
   db.exec('ALTER TABLE teacher_sync_revisions ADD COLUMN library_revision INTEGER NOT NULL DEFAULT 0;');
   db.exec('ALTER TABLE class_blobs ADD COLUMN ends_at INTEGER;');
   const queries=[];
@@ -605,6 +612,7 @@ test('Classes generates unique stable invitation links, enrolls students, tracks
 test('staging-only /api/auth/test-session is 404 on production and mints a real session cookie for Classes on staging',async t=>{
   const {db,d1}=sqliteEnv(t);
   db.exec(`
+    DROP TABLE IF EXISTS users;
     CREATE TABLE users (
       id TEXT PRIMARY KEY,
       email TEXT NOT NULL UNIQUE COLLATE NOCASE,

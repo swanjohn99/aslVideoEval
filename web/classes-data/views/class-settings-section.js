@@ -16,53 +16,25 @@ export function createClassSettingsSection(item,options={}){
   const syncExportAck=()=>{acknowledgment.hidden=!contentExport.checked||item.allow_content_export===true;if(!contentExport.checked)exportAck.checked=false;};
   contentExport.addEventListener('change',syncExportAck);syncExportAck();
   const retention=$('[data-retention]');retention.value=String(item.video_retention_days??60);
-  const rosterHeading=$('[data-roster-heading]'),rosterCount=$('.class-settings-roster-head strong'),rosterList=$('.class-settings-roster-list');
-  const initialCount=Number.isSafeInteger(options.memberCount)?options.memberCount:0;
-  rosterCount.textContent=`${initialCount} student${initialCount===1?'':'s'} have access`;
-  const removeIds=new Set();
-  function renderRoster(members){
-    rosterList.replaceChildren();
-    rosterCount.textContent=`${members.length} student${members.length===1?'':'s'} have access`;
-    if(!members.length){rosterList.append(el('p','empty-card','No students have access yet.'));return;}
-    for(const member of members){
-      const row=cloneHtmlTemplate('classes-roster-member-template');
-      const toggle=row.querySelector('button');toggle.onclick=()=>{
-        if(removeIds.has(member.id))removeIds.delete(member.id);
-        else removeIds.add(member.id);
-        updateRemoval();
-      };
-      function updateRemoval(){
-        const selected=removeIds.has(member.id);
-        row.classList.toggle('selected-for-removal',selected);
-        toggle.textContent=selected?'Undo':'Remove';
-        toggle.setAttribute('aria-label',(selected?'Keep access for ':'Remove access for ')+member.email);
-      }
-      row.querySelector('strong').textContent=member.email;
-      updateRemoval();
-      rosterList.append(row);
-    }
-  }
-  if(options.loadMembers){
-    if(options.saved===false){
-      rosterList.append(el('p','empty-card','Save this class before managing student access.'));
-    }else if(globalThis.navigator?.onLine===false){
-      rosterList.append(el('p','empty-card','Go online to view and manage student access.'));
-    }else{
-      rosterList.append(el('p','form-note','Loading students…'));
-      Promise.resolve().then(()=>options.loadMembers()).then(
-        members=>renderRoster(Array.isArray(members)?members:[]),
-        err=>{rosterList.replaceChildren(el('p','form-note',err?.message||'Could not load students.'));}
-      );
-    }
-  }else{
-    renderRoster(Array.isArray(item.members)?item.members:[]);
+  const rosterHeading=$('[data-roster-heading]');
+  const accessSummary=$('[data-access-summary]');
+  const manageBtn=$('[data-manage-access]');
+  const updateSummary=count=>{
+    const total=Number.isSafeInteger(count)&&count>=0?count:0;
+    accessSummary.textContent=`${total} student${total===1?'':'s'} enrolled`;
+  };
+  updateSummary(Number.isSafeInteger(options.memberCount)?options.memberCount:(Array.isArray(item.members)?item.members.length:0));
+  if(manageBtn){
+    manageBtn.disabled=typeof options.onOpenAccess!=='function';
+    manageBtn.onclick=()=>options.onOpenAccess?.(state=>{
+      if(Array.isArray(state?.members))updateSummary(state.members.length);
+    });
   }
   return {
     element:root,
     rosterHeading,
     getTimezone:()=>zone.value,
     getDeadline:()=>deadline.value,
-    selectedRemovalIds:()=>[...removeIds],
     changedPatch(){
       const patch={};
       if(!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(deadline.value))throw Error('Choose a valid submission time.');

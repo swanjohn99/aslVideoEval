@@ -482,16 +482,10 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .class-settings-pair{display:grid;grid-template-columns:1fr 1fr;gap:.8rem}
 .class-settings-section input,.class-settings-section select,.class-settings-section textarea{width:100%;min-height:40px;box-sizing:border-box}
 
-.class-settings-roster-head{display:flex;align-items:baseline;justify-content:space-between;gap:.5rem;margin:.9rem 0 .4rem;font-size:.82rem}.class-settings-roster-head span{color:#52677b;font-size:.75rem}
-.class-settings-roster-list{max-height:220px;overflow:auto;border:1px solid #dbe4ed;border-radius:8px}
-.class-settings-member{display:flex;align-items:center;gap:.65rem;padding:.55rem .7rem;border-bottom:1px solid #e8edf2;cursor:pointer}
-.class-settings-member:last-child{border-bottom:0}
-.class-settings-member-identity{display:grid;gap:.12rem;min-width:0}.class-settings-member-identity strong{overflow-wrap:anywhere}.class-settings-member-identity small{color:#647184}
-.class-settings-member.selected-for-removal .class-settings-member-identity{text-decoration:line-through;color:#647184}
 .class-settings-footer{display:flex;justify-content:flex-end;gap:.55rem;padding:.8rem 1.2rem;border-top:1px solid #dbe4ed;background:#f8fafc}
 .class-settings-dialog [role=alert]{margin:.5rem 1.2rem;color:#a32119}
 @media(max-width:850px){.class-accordion-row{grid-template-columns:32px minmax(0,1fr) 38px}.class-accordion-row .class-edit-settings{grid-column:2;grid-row:4;justify-self:start}.class-accordion-row .schedule-controls{grid-column:2;grid-row:2}.class-accordion-row .accordion-meta{grid-column:2;grid-row:3}.class-accordion-row .row-menu{grid-column:3;grid-row:1}}
-@media(max-width:600px){.class-settings-dialog{max-height:92dvh}.class-settings-dialog form{max-height:92dvh}.class-settings-pair{grid-template-columns:1fr;gap:0}.class-settings-head,.class-settings-footer{padding:.75rem}.class-settings-body{padding:0 .75rem}.class-settings-dialog [role=alert]{margin:.5rem .75rem}.class-settings-roster-head{align-items:flex-start;flex-direction:column}}
+@media(max-width:600px){.class-settings-dialog{max-height:92dvh}.class-settings-dialog form{max-height:92dvh}.class-settings-pair{grid-template-columns:1fr;gap:0}.class-settings-head,.class-settings-footer{padding:.75rem}.class-settings-body{padding:0 .75rem}.class-settings-dialog [role=alert]{margin:.5rem .75rem}}
 
 /* Keep the rename pencil next to the natural-width class/unit title. */
 .cloud-portal .class-accordion-row .accordion-name,.cloud-portal .unit-accordion-row .accordion-name{flex-direction:row;align-items:center;gap:.25rem}

@@ -133,31 +133,42 @@ export function createStudentResponseStore({
   async function flushPendingQuiz(assignmentId){
     const record=await readRecord(assignmentId);
     const pending=record?.pending_quiz;
-    if(!pending||!Array.isArray(pending.answers)||!pending.answers.length)return record;
+    if(!pending||!Array.isArray(pending.answers)||!pending.answers.length)return {flushed:false,record};
     const expected=record?.server?.student_revision??0;
-    const receipt=await transport.saveResponse(assignmentId,{
-      class_id:pending.class_id,
-      assignment_version:pending.assignment_version,
-      expected_student_revision:expected,
-      client_request_id:pending.client_request_id,
-      patch:{quiz:{answers:pending.answers,completed:Boolean(pending.completed)}}
-    });
-    return writeRecord(assignmentId,prev=>({
-      ...(prev||{}),
-      server:{
-        ...(prev?.server||{}),
-        assignment_id:receipt.assignment_id,
-        class_id:receipt.class_id,
-        assignment_version:receipt.assignment_version,
-        started_at:receipt.started_at,
-        submitted_at:receipt.submitted_at,
-        student_revision:receipt.student_revision,
-        locked:receipt.locked,
-        submitted_data:receipt.submitted_data
-      },
-      pending_start:null,
-      pending_quiz:null
-    }));
+    try{
+      const receipt=await transport.saveResponse(assignmentId,{
+        class_id:pending.class_id,
+        assignment_version:pending.assignment_version,
+        expected_student_revision:expected,
+        client_request_id:pending.client_request_id,
+        patch:{quiz:{answers:pending.answers,completed:Boolean(pending.completed)}}
+      });
+      const updated=await writeRecord(assignmentId,prev=>({
+        ...(prev||{}),
+        server:{
+          ...(prev?.server||{}),
+          assignment_id:receipt.assignment_id,
+          class_id:receipt.class_id,
+          assignment_version:receipt.assignment_version,
+          started_at:receipt.started_at,
+          submitted_at:receipt.submitted_at,
+          student_revision:receipt.student_revision,
+          locked:receipt.locked,
+          submitted_data:receipt.submitted_data
+        },
+        pending_start:null,
+        pending_quiz:null
+      }));
+      return {flushed:true,record:updated};
+    }catch(error){
+      // Clear permanently rejected checkpoints (e.g. revoked assignment access)
+      // while preserving any local written drafts.
+      if(error?.status&&error.status<500){
+        const updated=await writeRecord(assignmentId,prev=>({...(prev||{}),pending_quiz:null}));
+        return {flushed:false,rejected:true,error,record:updated};
+      }
+      throw error;
+    }
   }
 
   return {
@@ -206,6 +217,7 @@ export function createStudentResponseStore({
       if(!Array.isArray(remoteList))throw Error('Invalid student response revision list');
       let changed=false,complete=true;
       const changedIds=new Set();
+      const rejected=[];
 
       for(const meta of remoteList){
         const existing=localMap[meta.assignment_id]?.server;
@@ -238,8 +250,26 @@ export function createStudentResponseStore({
         }
       }
 
-      if(!classId&&complete&&!remoteList.unchanged&&Number.isSafeInteger(remoteList.sync_revision)&&remoteList.sync_revision>=0){
-        await db.updateMeta(meta=>({...meta,response_sync_revision:remoteList.sync_revision}));
+      if(!classId&&complete&&!remoteList.unchanged){
+        // Clear locally cached server snapshots when an assignment response was
+        // permanently deleted on the server, while keeping unsent written drafts
+        // and unstarted offline pending_start/pending_quiz items for flush below.
+        const remoteIds=new Set(remoteList.map(meta=>meta.assignment_id));
+        const pruneMap=(await db.readAll()).classes||{};
+        for(const [assignmentId,record] of Object.entries(pruneMap)){
+          if(remoteIds.has(assignmentId))continue;
+          if(record?.server){
+            await writeRecord(assignmentId,prev=>{
+              if(!prev)return null;
+              return prev.written_draft?{written_draft:prev.written_draft}:null;
+            });
+            changed=true;
+            changedIds.add(assignmentId);
+          }
+        }
+        if(Number.isSafeInteger(remoteList.sync_revision)&&remoteList.sync_revision>=0){
+          await db.updateMeta(meta=>({...meta,response_sync_revision:remoteList.sync_revision}));
+        }
       }
 
       // Flush any offline start signals queued locally before flushing quiz checkpoints.
@@ -249,10 +279,15 @@ export function createStudentResponseStore({
           try{
             const res=await flushPendingStart(assignmentId);
             if(res.flushed){changed=true;changedIds.add(assignmentId);}
+            else if(res.rejected){changed=true;changedIds.add(assignmentId);rejected.push({assignment_id:assignmentId,error:res.error});}
           }catch{}
         }
         if(record?.pending_quiz?.answers?.length&&(!classId||record.pending_quiz.class_id===classId)){
-          try{await flushPendingQuiz(assignmentId);changed=true;changedIds.add(assignmentId);}catch{}
+          try{
+            const res=await flushPendingQuiz(assignmentId);
+            if(res.flushed){changed=true;changedIds.add(assignmentId);}
+            else if(res.rejected){changed=true;changedIds.add(assignmentId);rejected.push({assignment_id:assignmentId,error:res.error});}
+          }catch{}
         }
       }
 
@@ -260,7 +295,7 @@ export function createStudentResponseStore({
       if(changed&&changedIds.size){
         emitChange({assignmentIds:[...changedIds],reason:'sync'});
       }
-      return {responses:resultMap,changed};
+      return {responses:resultMap,changed,rejected};
       });
       syncTail=task.catch(()=>{});
       return task;
@@ -383,7 +418,8 @@ export function createStudentResponseStore({
         };
       });
       try{
-        await flushPendingQuiz(assignment_id);
+        const flushed=await flushPendingQuiz(assignment_id);
+        if(flushed?.rejected)throw flushed.error;
         emitChange({assignmentIds:[assignment_id],reason:'mutation'});
         return {synced:true,record:await readRecord(assignment_id)};
       }catch(error){

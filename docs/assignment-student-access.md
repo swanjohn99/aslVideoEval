@@ -200,8 +200,10 @@ Deleting rows from `assignment_response_blobs` and `lesson_student_comment_blobs
 
 All teacher endpoints validate session auth, class ownership (`teacher_id = owner`), and non-deleted state; mutating endpoints also enforce same-origin (`Origin` header) and reject ended (`active = 0`) classes.
 
-1. **Enhance class roster with display names (`GET /api/classes-data/teacher/classes/:classId/members`):**
-   - Update [`loadTeacherClassMembers`](../cloudflare/class-blobs.js) to `LEFT JOIN users u ON u.id = m.user_id` and return `display_name: u.display_name || null` alongside `id`, `email`, `user_id`, and `created_at` (matching the existing `resolveUserNames` pattern in `response-comment-blobs.js`).
+1. **Class student access endpoints (`GET/DELETE /api/classes-data/teacher/classes/:classId/members` and `POST /api/classes-data/teacher/classes/:classId/members/restore`):**
+   - **`GET .../members`:** Update [`loadTeacherClassMembers`](../cloudflare/class-blobs.js) to `LEFT JOIN users u` for both `class_blob_memberships` (`members`, active access) and `class_blob_invitation_removals` (`removed_members`, previously removed/blocked students), returning `{ class_id, editable, members, removed_members }` with `display_name: u.display_name || null`, `email`, and `user_id` (`members` retains `id` and `created_at`).
+   - **`DELETE .../members`:** Accepts `{ membership_ids }` or `{ user_ids }`, enforces same-origin (`Origin`) and active class (`active = 1`, rejecting ended classes with `403 READ_ONLY`), atomically records `class_blob_invitation_removals`, deletes `class_blob_memberships` (cascading assignment grants via trigger and decrementing `member_count`), and returns `{ class_id, removed, editable, members, removed_members, assignment_access }`.
+   - **`POST .../members/restore`:** Accepts `{ user_ids }`, enforces same-origin (`Origin`) and `active = 1` (`403 READ_ONLY`), and restores only accounts present in `class_blob_invitation_removals` (no manual add-by-email). Atomically inserts back into `class_blob_memberships` (incrementing `member_count` via existing trigger and restoring `All students` assignment access while leaving `Selected students` assignments as `No access` until explicitly granted) and deletes matching rows from `class_blob_invitation_removals`. Returns `{ class_id, restored, editable, members, removed_members }`.
 
 2. **Read assignment student access (`GET /api/classes-data/teacher/classes/:classId/assignments/:assignmentId/access`):**
    - Zero class BLOB read in the normal case (reads `class_blobs` head, `class_blob_assignment_restrictions`, `class_blob_memberships LEFT JOIN users`, `class_blob_assignment_grants`, and `assignment_response_blobs` / `lesson_student_comment_blobs` activity flags for that `assignment_id`).
@@ -228,16 +230,17 @@ All teacher endpoints validate session auth, class ownership (`teacher_id = owne
    - `has_activity` is true if the student has either an `assignment_response_blobs` row (`started_at`/`submitted_at`) or published/draft assignment comments in `lesson_student_comment_blobs`, so the UI confirmation accurately warns whenever work will be permanently deleted.
 
 3. **Mutate assignment student access (`PUT /api/classes-data/teacher/classes/:classId/assignments/:assignmentId/access`):**
+   - Enforces same-origin (`Origin`) and `active = 1` (`403 READ_ONLY` if ended), and validates that `:assignmentId` is an assignment in the class's saved `teacher_data`.
    - Supports explicit discrete actions in the JSON request body:
      - `{ "action": "set_mode", "mode": "all" }`: deletes the restriction row (cascading grants) and increments `assignment_access_revision` for enrolled students who previously lacked grants. Never deletes student work.
      - `{ "action": "set_mode", "mode": "selected" }`: creates the restriction row and snapshots all currently enrolled members into `class_blob_assignment_grants` (non-destructive transition; new future joiners start with `has_access: false`).
-     - `{ "action": "grant", "user_id": "..." }`: verifies the target `user_id` is currently enrolled in `class_id`, inserts into `class_blob_assignment_grants` (requiring `selected` mode or creating restriction + grants if invoked safely), and increments `assignment_access_revision` for that `(class_id, user_id)`.
+     - `{ "action": "grant", "user_id": "..." }`: verifies the target `user_id` is currently enrolled in `class_id`, inserts into `class_blob_assignment_grants` (ensuring `selected` mode), and increments `assignment_access_revision` for that `(class_id, user_id)`.
      - `{ "action": "remove", "user_id": "..." }`: executes the atomic removal batch in Section 5 for that student.
      - `{ "action": "remove_all" }`: transitions to `selected` mode with zero grants and atomically deletes all `assignment_response_blobs` and `lesson_student_comment_blobs` for `(class_id, assignment_id)` while bumping `assignment_access_revision` for all enrolled members (shortcut for targeting 1–2 students in a large class).
-   - Returns the refreshed `{ class_id, assignment_id, mode, members, assignment_summary }` payload.
+   - Returns the refreshed `{ class_id, assignment_id, mode, editable, members, activity, assignment_access }` payload.
 
-4. **Optional lightweight summary on `GET /api/classes-data/teacher/classes/revisions`:**
-   - Include a zero-BLOB-read per-class summary of restricted assignments (e.g., `assignment_access: { [assignment_id]: grant_count }` from indexed SQL over `class_blob_assignment_restrictions` + `class_blob_assignment_grants`) so assignment rows in Classes can render `All students` vs. `5 of 6 students` immediately without fetching every assignment's access list upfront.
+4. **Lightweight summary on `GET /api/classes-data/teacher/classes/revisions` and `/studio/sync?role=teacher`:**
+   - Include a zero-BLOB-read, zero-`class_blob_memberships`-scan per-class summary of restricted assignments (`assignment_access: { [assignment_id]: grant_count }` from indexed SQL over `class_blob_assignment_restrictions` LEFT JOIN `class_blob_assignment_grants`) so assignment rows in Classes can render `All N students` vs. `5 of 6 students` immediately without fetching every assignment's access list upfront.
 
 ---
 
@@ -262,32 +265,32 @@ All teacher endpoints validate session auth, class ownership (`teacher_id = owne
 
 Designed for older, Deaf, and non-technical teachers per [UI Design Guide](ui-design-guide.md), reusing semantic light tokens from [`web/ui-palette.css`](../web/ui-palette.css) and existing dialogs in [`web/classes-data/preview.js`](../web/classes-data/preview.js) and [`web/classes-data/views/class-settings-section.js`](../web/classes-data/views/class-settings-section.js):
 
-### Separation from Edit Assignment (`Done` / `Cancel` vs. immediate mutations)
-- In [`node-editor.js`](../web/classes-data/views/node-editor.js), Edit Assignment fields save only when clicking **Done** and discard on **Cancel**.
-- Because `Remove access` (with confirmation), `Grant access`, and mode switching commit immediately on the server (including irreversible deletion on removal), open **Student access** in its own dedicated `<dialog>` from an explicit button on each assignment row (e.g., `All students` or `5 of 6 students`, mirroring the class row's `N students` button in [`preview.js`](../web/classes-data/preview.js)), with a clearly labeled **Close** button at top and bottom.
-- Also provide an entry button inside Edit Assignment (e.g., **Manage student access…**) that notes access changes apply immediately and opens the dedicated modal cleanly without losing unapplied form state.
+### Shared Option 3 dedicated two-column panel (Classes & Assignments)
+- **Why separated from Edit Class / Edit Assignment:** In [`node-editor.js`](../web/classes-data/views/node-editor.js), Edit Class and Edit Assignment settings save on **Done** and discard on **Cancel**, whereas student removals/restores and assignment access changes take effect **immediately** on the server (including permanent deletion when removing a student's assignment work). Separating student access into a shared dedicated Option 3 two-column `<dialog>` (`student-access-dialog.js`) keeps both Edit dialogs concise and eliminates `Cancel`/`Done` ambiguity.
+- **Entry points for both Classes and Assignments:**
+  - **Row button next to Schedule/Date:** Class rows show `N students` (`All` / count of enrolled students); assignment rows show `All N students` / `All students` or `G of N students`. Clicking either button opens the dedicated two-column panel directly.
+  - **`More ▾` menu item:** Both Class and Assignment `More ▾` menus include **Student access**.
+  - **Inside Edit Class / Edit Assignment:** Both dialogs include a compact one-row **Student access** summary callout with **`Manage student access…`**, opening the dedicated modal cleanly without losing unapplied draft changes.
 
 ### Layout, controls, and visual accessibility
-1. **Explicit access mode selector at top:**
-   - Two clear radio cards / segmented choices with plain-English helper text:
-     - **All enrolled students** *(Default)* — *"Every student currently in the class and any new students who join later have access."*
-     - **Selected students only** — *"Only granted students have access. New students who join later start with No access until you grant access."*
-   - Switching from **All enrolled students** to **Selected students only** keeps all currently enrolled students granted by default so teachers never accidentally wipe submissions; a secondary bordered **Remove all students** button (with explicit confirmation) lets teachers quickly restrict a large class down to 1–2 students.
-2. **Count summary & search:**
-   - Prominent header summary: e.g., `5 of 6 students have access` (using high-contrast `--ui-text` / `--ui-success-text`).
-   - Client-side search input (`Search students by name or email`) shown cleanly above the list so larger classes are fast to filter, with students sorted clearly (e.g., `No access` or matching search results easy to spot, alphabetical within group).
-3. **Readable student rows (improvements over initial mockup):**
-   - Show **full-contrast display name and email** on every row (never dim excluded student names to low-contrast grey; identify two students with the same name immediately by email).
-   - Display explicit status text (`Has access` in `--ui-success-text`, `No access` in `--ui-danger`) plus an explicit activity indicator when applicable (`Submitted` or `Started`)—never rely on color alone.
-   - Use generous (~38–42px), bordered text buttons: **`Remove access`** and **`Grant access`** (replacing short `Restore` so actions stay parallel across states).
-   - Omit decorative/unlabeled icons (such as a standalone `👥` icon) and avoid floating scroll arrows (`↓`) overlapping student rows; use standard scrollable container overflow with visible borders and keyboard focus rings.
+1. **Top context bar:**
+   - **For Assignments:** Two explicit radio cards (**All enrolled students** vs. **Selected students only**) plus a **`Remove all students`** shortcut button (when access > 0 in editable classes) and a visible **`Changes apply immediately`** badge. Switching from **All enrolled students** to **Selected students only** preserves access for currently enrolled students while new future joiners start in the left column (**No access**).
+   - **For Classes:** Header summary (`N enrolled student(s) · R removed`), invitation-link guidance note (*"New students join using the invitation link. Removing a student blocks rejoining via that link and preserves past submissions."*), and a direct **`Copy invitation link`** button (enabled when published and saved cleanly).
+2. **Two-column visual split (`No access` left | `Has access` right):**
+   - **Left column (`No access` / `Removed`):** Soft rose header (`#fdf2f2`) showing count (`No access · N students`), independent search box (`Filter no-access students…`), alphabetical list of blocked, newly joined, or previously removed students with **`Grant →`** primary buttons (no confirmation needed to grant or restore).
+   - **Right column (`Has access`):** Soft green header (`#eef8f1`) showing count (`Has access · N students`), independent search box (`Search active students by name or email…`), alphabetical list of active students (plus `Started` / `Submitted` pills on assignments) with **`← Remove`** danger-outline buttons.
+   - Stacked cleanly into a single scrollable column on narrow mobile viewports (`≤ 760px`).
+3. **Readable student rows (full contrast):**
+   - Show **full-contrast display name and email** on every row (never dim excluded or removed student names to low-contrast grey; identify two students with the same name immediately by email).
+   - Use generous (~36–40px) bordered buttons and standard accessible modal focus management (`<dialog>` with **Close** button at top and bottom).
 4. **Explicit confirmation dialogs:**
-   - **Granting access:** Immediate, no confirmation popup.
-   - **Removing access (no started/submitted work):** Confirmation dialog stating the student will immediately lose access to view and submit this assignment.
-   - **Removing access (student has `Started` or `Submitted` work):** Explicit destructive warning naming the student and confirming that removing access **permanently deletes** their existing submission, assignment comments, quiz answers, and teacher feedback for this assignment, and that granting access again later cannot recover deleted work.
-   - **`Remove all students` (when any student has work):** Explicit warning listing how many students already have started/submitted work that will be permanently deleted.
+   - **Granting / restoring access:** Immediate, no confirmation popup.
+   - **Removing access from a class:** Confirmation dialog noting the student loses online class access and cannot rejoin via the invitation link, while past submissions and returned feedback remain preserved.
+   - **Removing access from an assignment (no started/submitted work):** Confirmation dialog stating the student will immediately lose access to view and submit this assignment.
+   - **Removing access from an assignment (student has `Started` or `Submitted` work):** Explicit destructive warning naming the student and confirming that removing access **permanently deletes** their existing submission, assignment comments, quiz progress, and teacher feedback for this assignment, and that granting access again later cannot recover deleted work.
+   - **`Remove all students` (assignment shortcut):** Confirmation dialog listing how many students with existing work will have it permanently deleted.
 5. **Non-ideal and read-only states:**
-   - Mirror [`class-settings-section.js`](../web/classes-data/views/class-settings-section.js): show clear plain-English notices when the class or assignment is not yet saved online (*"Save this class before managing assignment student access"*), when offline (*"Go online to view and manage assignment student access"*), when 0 students are enrolled in the class (*"No students are enrolled in this class yet"*), and when viewing an ended/inactive class (read-only notice; `Remove access` / `Grant access` / mode controls disabled).
+   - Show clear plain-English notices when the class or assignment is not yet saved online (*"Save this class before managing student access."*), when offline (*"Go online to view and manage student access."*), when 0 students match an empty class/removed state, and when viewing an ended/inactive class (read-only notice; `Grant →`, `← Remove`, `Remove all students`, and mode controls disabled).
 
 ---
 

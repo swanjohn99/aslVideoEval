@@ -41,7 +41,7 @@ export function createClassesAdapter({
   const classStore=store||createClassStore(namespace,{
     ...(globalThis.indexedDB?{}:{storage:createMemoryClassStorage()})
   });
-  let records={},meta={organizer_preferences:{}},assignmentActivity={},hydrated=false,editable=false,closed=false,status='idle',queue=Promise.resolve();
+  let records={},meta={organizer_preferences:{}},assignmentActivity={},assignmentAccess={},hydrated=false,editable=false,closed=false,status='idle',queue=Promise.resolve();
   const sendingClasses=new Set();
   const memberCounts=new Map();
   const reprocessAfterRelease=new Set();
@@ -109,6 +109,12 @@ export function createClassesAdapter({
       const pending=Boolean(box&&!conflict&&!rejected);
       const classStatus=sending?'sending':conflict?'conflict':rejected?'rejected':pending?(online()?'pending':'pending-offline'):rec.dirty?(online()?'dirty':'pending-offline'):'clean';
       const canDiscard=owns()&&(rec.dirty||Boolean(box))&&(!box||['conflict','rejected'].includes(box.status));
+      const savedAssignmentIds=[];
+      for(const unit of rec.saved?.units||[]){
+        for(const item of unit.items||[]){
+          if(item?.type==='assignment'&&item.id)savedAssignmentIds.push(item.id);
+        }
+      }
       states[id]={
         class_id:id,
         status:classStatus,
@@ -122,6 +128,7 @@ export function createClassesAdapter({
         revision:rec.revision,
         active:rec.active,
         memberCount:memberCounts.get(id)??0,
+        savedAssignmentIds,
         lastServerSave:rec.last_server_save||null
       };
     }
@@ -168,6 +175,7 @@ export function createClassesAdapter({
       rejectedCount:rejectedList.length,
       classStates,
       assignmentActivity:structuredClone(assignmentActivity),
+      assignmentAccess:structuredClone(assignmentAccess),
       dashboard:rendered,
       studioClasses:filterTeacherStudioClasses(savedAll)
     };
@@ -196,6 +204,9 @@ export function createClassesAdapter({
     meta=data.meta||{organizer_preferences:{}};
     if(meta.activity_by_class&&typeof meta.activity_by_class==='object'){
       assignmentActivity=structuredClone(meta.activity_by_class);
+    }
+    if(meta.assignment_access_by_class&&typeof meta.assignment_access_by_class==='object'){
+      assignmentAccess=structuredClone(meta.assignment_access_by_class);
     }
     if(owns()){
       records=data.classes||{};
@@ -252,7 +263,7 @@ export function createClassesAdapter({
       }
     });
     sendingClasses.delete(classId);
-    if(outcome.record===null)delete records[classId];
+    if(outcome.record===null){delete records[classId];delete assignmentAccess[classId];}
     else if(outcome.record)records[classId]=outcome.record;
     if(outcome.status==='saved'){
       reprocessAfterRelease.delete(classId);
@@ -312,6 +323,17 @@ export function createClassesAdapter({
           activityUpdated=true;
         }
       }
+      const hasInlineAccess=remoteList.length===0||remoteList.some(item=>item.assignment_access&&typeof item.assignment_access==='object');
+      if(hasInlineAccess){
+        const nextAccess=Object.fromEntries(Object.entries(assignmentAccess)
+          .filter(([id])=>preserveInactive&&records[id]?.active===0));
+        for(const item of remoteList){
+          if(item.assignment_access&&typeof item.assignment_access==='object'){
+            nextAccess[item.class_id]=item.assignment_access;
+          }
+        }
+        assignmentAccess=nextAccess;
+      }
       const remoteIds=new Set(remoteList.map(r=>r.class_id));
 
       // Remove clean local classes that were deleted on the server.
@@ -321,6 +343,7 @@ export function createClassesAdapter({
           if(owns())await classStore.removeCleanClass(id,rec.serial);
           delete records[id];
           memberCounts.delete(id);
+          delete assignmentAccess[id];
         }
       }
 
@@ -383,6 +406,7 @@ export function createClassesAdapter({
           meta=await classStore.setSyncMeta?.({
             ...(activityUpdated&&Number.isSafeInteger(remoteList?.inactive_classes_revision)?{inactive_classes_revision:remoteList.inactive_classes_revision}:{}),
             activity_by_class:assignmentActivity,
+            assignment_access_by_class:assignmentAccess,
             last_synced_at:syncedAt
           })||meta;
         }catch{}
@@ -553,18 +577,116 @@ export function createClassesAdapter({
     const result=await transport.readMembers(classId);
     const members=Array.isArray(result?.members)?result.members:[];
     memberCounts.set(classId,members.length);
+    if(owns())await classStore.updateClassMeta?.(classId,{member_count:members.length}).catch(()=>{});
     publish();
     return members;
   }
 
-  async function removeMembers(classId,membershipIds){
+  async function loadClassAccess(classId){
+    if(closed)throw workspaceError('CLOSED','Workspace closed.');
+    if(!transport.readMembers)throw workspaceError('UNSUPPORTED','Student list is unavailable.');
+    const result=await transport.readMembers(classId);
+    const members=Array.isArray(result?.members)?result.members:[];
+    const removed_members=Array.isArray(result?.removed_members)?result.removed_members:[];
+    memberCounts.set(classId,members.length);
+    if(owns())await classStore.updateClassMeta?.(classId,{member_count:members.length}).catch(()=>{});
+    publish();
+    return {
+      class_id:classId,
+      editable:result?.editable!==false,
+      members,
+      removed_members
+    };
+  }
+
+  async function removeMembers(classId,selection){
     requireEdit();
     if(!transport.removeMembers)throw workspaceError('UNSUPPORTED','Student removal is unavailable.');
-    const result=await transport.removeMembers(classId,membershipIds);
+    const result=await transport.removeMembers(classId,selection);
     const members=Array.isArray(result?.members)?result.members:[];
+    const removed_members=Array.isArray(result?.removed_members)?result.removed_members:[];
     memberCounts.set(classId,members.length);
+    if(result?.assignment_access&&typeof result.assignment_access==='object'){
+      assignmentAccess[classId]=result.assignment_access;
+      if(owns()){
+        await classStore.setSyncMeta?.({assignment_access_by_class:assignmentAccess}).catch(()=>{});
+      }
+    }
+    if(owns())await classStore.updateClassMeta?.(classId,{member_count:members.length}).catch(()=>{});
     publish();
-    return {removed:Number(result?.removed||0),members};
+    return {
+      removed:Number(result?.removed||0),
+      editable:result?.editable!==false,
+      members,
+      removed_members,
+      assignment_access:result?.assignment_access||{}
+    };
+  }
+
+  async function restoreMembers(classId,userIds){
+    requireEdit();
+    if(!transport.restoreMembers)throw workspaceError('UNSUPPORTED','Student restore is unavailable.');
+    const result=await transport.restoreMembers(classId,userIds);
+    const members=Array.isArray(result?.members)?result.members:[];
+    const removed_members=Array.isArray(result?.removed_members)?result.removed_members:[];
+    memberCounts.set(classId,members.length);
+    if(owns())await classStore.updateClassMeta?.(classId,{member_count:members.length}).catch(()=>{});
+    publish();
+    return {
+      restored:Number(result?.restored||0),
+      editable:result?.editable!==false,
+      members,
+      removed_members
+    };
+  }
+
+  async function loadAssignmentAccess(classId,assignmentId){
+    if(closed)throw workspaceError('CLOSED','Workspace closed.');
+    if(!transport.readAssignmentAccess)throw workspaceError('UNSUPPORTED','Assignment student access is unavailable.');
+    const result=await transport.readAssignmentAccess(classId,assignmentId);
+    if(Array.isArray(result?.members)){
+      memberCounts.set(classId,result.members.length);
+      const count=result.mode==='selected'
+        ? result.members.filter(m=>m.has_access).length
+        : null;
+      const prev=assignmentAccess[classId]||{};
+      if(count===null){
+        if(Object.hasOwn(prev,assignmentId)){
+          const next={...prev};delete next[assignmentId];
+          assignmentAccess[classId]=next;
+        }
+      }else{
+        assignmentAccess[classId]={...prev,[assignmentId]:count};
+      }
+      if(owns()){
+        await classStore.setSyncMeta?.({assignment_access_by_class:assignmentAccess}).catch(()=>{});
+      }
+      publish();
+    }
+    return result;
+  }
+
+  async function updateAssignmentAccess(classId,assignmentId,body){
+    requireEdit();
+    if(!transport.updateAssignmentAccess)throw workspaceError('UNSUPPORTED','Assignment student access updates are unavailable.');
+    const result=await transport.updateAssignmentAccess(classId,assignmentId,body);
+    if(Array.isArray(result?.members)){
+      memberCounts.set(classId,result.members.length);
+    }
+    if(result?.activity&&typeof result.activity==='object'){
+      assignmentActivity[classId]=result.activity;
+    }
+    if(result?.assignment_access&&typeof result.assignment_access==='object'){
+      assignmentAccess[classId]=result.assignment_access;
+    }
+    if(owns()){
+      await classStore.setSyncMeta?.({
+        activity_by_class:assignmentActivity,
+        assignment_access_by_class:assignmentAccess
+      }).catch(()=>{});
+    }
+    publish();
+    return result;
   }
 
   return {
@@ -576,7 +698,11 @@ export function createClassesAdapter({
     correctRejected,
     readInvitation,
     loadMembers,
+    loadClassAccess,
     removeMembers,
+    restoreMembers,
+    loadAssignmentAccess,
+    updateAssignmentAccess,
     snapshot,
     organizer:(view='teaching')=>organizerData(snapshot().dashboard?.classes_teaching||[],meta.organizer_preferences?.[view]||null,view),
     setOrganizerPreferences:(view,value)=>serial(async()=>{

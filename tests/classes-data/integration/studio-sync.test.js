@@ -38,6 +38,7 @@ const m0140=await loadSql('0140_student_visible_feedback_revision.sql');
 const m0141Sel=await loadSql('0141_selective_inactive_sync_triggers.sql');
 const m0141Att=await loadSql('0141_studio_comment_attachments.sql');
 const m0142=await loadSql('0142_repair_asset_revision_upserts.sql');
+const mAccess=await loadSql('9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzz_assignment_student_access.sql');
 
 async function gzipJsonBytes(value){
   const stream=new Blob([new TextEncoder().encode(JSON.stringify(value))]).stream().pipeThrough(new CompressionStream('gzip'));
@@ -113,7 +114,7 @@ function setupSqliteEnv(t){
       write_token TEXT NOT NULL DEFAULT ''
     );
   `);
-  for(const sql of [m0134,m0135,m0136,m0138,m0139,m0140,m0141Sel,m0141Att,m0142]){
+  for(const sql of [m0134,m0135,m0136,m0138,m0139,m0140,m0141Sel,m0141Att,m0142,mAccess]){
     db.exec(sql);
   }
   db.exec('ALTER TABLE teacher_sync_revisions ADD COLUMN library_revision INTEGER NOT NULL DEFAULT 0;');

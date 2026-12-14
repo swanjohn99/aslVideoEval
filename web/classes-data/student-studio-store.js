@@ -10,19 +10,34 @@ const validRevision=value=>Number.isSafeInteger(value)&&value>=0;
 export const STUDENT_SYNC_MAX_AGE_MS=45_000;
 
 // Version the key so previously cached teacher-wide keys cannot match.
-function assetKey(own,pairs){
+function assetKey(own,pairs,accessPairs=null){
   if(!validRevision(own)||!Array.isArray(pairs)||pairs.some(pair=>
     !Array.isArray(pair)||typeof pair[0]!=='string'||!validRevision(pair[1])))
     throw Error('Invalid student asset revisions');
-  return JSON.stringify(['class-assets-v1',own,[...pairs].sort((a,b)=>a[0].localeCompare(b[0]))]);
+  const sortedPairs=[...pairs].sort((a,b)=>a[0].localeCompare(b[0]));
+  if(Array.isArray(accessPairs)){
+    if(accessPairs.some(pair=>!Array.isArray(pair)||typeof pair[0]!=='string'||!validRevision(pair[1])))
+      throw Error('Invalid student assignment access revisions');
+    const nonZeroAccessPairs=[...accessPairs]
+      .filter(pair=>pair[1]>0)
+      .sort((a,b)=>a[0].localeCompare(b[0]));
+    if(nonZeroAccessPairs.length>0){
+      return JSON.stringify(['class-assets-v1',own,sortedPairs,nonZeroAccessPairs]);
+    }
+  }
+  return JSON.stringify(['class-assets-v1',own,sortedPairs]);
 }
 function classAssetKey(list){
-  return assetKey(list.own_assets_revision,list.map(c=>[c.class_id,c.assets_revision]));
+  return assetKey(
+    list.own_assets_revision,
+    list.map(c=>[c.class_id,c.assets_revision]),
+    list.map(c=>[c.class_id,Number(c.assignment_access_revision||0)])
+  );
 }
 function sameClassAssetScope(a,b){
   try{
     const x=JSON.parse(a),y=JSON.parse(b);
-    return x[0]===y[0]&&JSON.stringify(x[2])===JSON.stringify(y[2]);
+    return x[0]===y[0]&&JSON.stringify(x[2])===JSON.stringify(y[2])&&JSON.stringify(x[3]||[])===JSON.stringify(y[3]||[]);
   }catch{return false;}
 }
 const localSyncLocks=new Map();
@@ -66,6 +81,7 @@ export function createStudentBlobTransport({fetchImpl=globalThis.fetch,decode=de
           class_id:item.class_id,
           active:item.active===0?0:1,
           revision:item.revision,
+          assignment_access_revision:validRevision(item.assignment_access_revision)?item.assignment_access_revision:0,
           assets_revision:item.assets_revision,
           updated_at:item.updated_at??null
         };
@@ -82,12 +98,21 @@ export function createStudentBlobTransport({fetchImpl=globalThis.fetch,decode=de
         throw Object.assign(Error(body?.error?.message||'Student class download failed'),body?.error||{},{status:res.status});
       }
       const revision=Number(res.headers.get('X-Student-Revision'));
+      const rawAccessRev=res.headers.get('X-Assignment-Access-Revision');
+      const assignmentAccessRevision=rawAccessRev===null?0:Number(rawAccessRev);
       const active=Number(res.headers.get('X-Class-Active')??'1');
       if(!res.headers.has('X-Student-Revision')||!validRevision(revision)||revision<1)throw Error('Invalid student class revision');
+      if(rawAccessRev!==null&&!validRevision(assignmentAccessRevision))throw Error('Invalid assignment access revision');
       const bytes=await readBounded(res.body,MAX_PART_SIZE);
       const course=await decode(bytes);
       if(course.id!==classId)throw Error('Downloaded student class ID mismatch');
-      return {class_id:classId,active:active===0?0:1,revision,course};
+      return {
+        class_id:classId,
+        active:active===0?0:1,
+        revision,
+        assignment_access_revision:assignmentAccessRevision,
+        course
+      };
     },
     async readAssets(){
       const res=await fetchImpl(API_PREFIX+'/student/assets?asset_revisions=1',{credentials:'same-origin',cache:'no-store'});
@@ -97,7 +122,10 @@ export function createStudentBlobTransport({fetchImpl=globalThis.fetch,decode=de
       }
       const data=await res.json();
       if(!Array.isArray(data?.assets))throw Error('Invalid student asset metadata');
-      return {assets:data.assets,revisionKey:assetKey(data.own_assets_revision,data.class_asset_revisions)};
+      return {
+        assets:data.assets,
+        revisionKey:assetKey(data.own_assets_revision,data.class_asset_revisions,data.class_access_revisions)
+      };
     }
   };
 }
@@ -109,6 +137,7 @@ export function createStudentStudioStore({
   transport=createStudentBlobTransport(),
   lockManager=globalThis.navigator?.locks,
   channelFactory=typeof globalThis.BroadcastChannel==='function'?name=>new globalThis.BroadcastChannel(name):null,
+  onRemovedAssets=null,
   now=()=>Date.now()
 }){
   const namespace={environment:'student-studio',origin,accountId:String(accountId),fixture:'class-blobs',schema:1};
@@ -151,10 +180,13 @@ export function createStudentStudioStore({
         }
       }
 
-      // Download only classes whose student_revision changed or are not cached locally.
+      // Download only classes whose student_revision or assignment_access_revision changed,
+      // or that are not cached locally.
       for(const remote of remoteRevisions){
         const existing=localClasses[remote.class_id];
-        if(existing&&existing.revision===remote.revision&&existing.active===remote.active&&existing.course){
+        const existingAccessRev=existing?.assignment_access_revision??0;
+        const remoteAccessRev=remote.assignment_access_revision??0;
+        if(existing&&existing.revision===remote.revision&&existingAccessRev===remoteAccessRev&&existing.active===remote.active&&existing.course){
           continue;
         }
         const downloaded=await transport.readClass(remote.class_id);
@@ -169,6 +201,7 @@ export function createStudentStudioStore({
         await db.updateClass(remote.class_id,()=>({
           class_id:downloaded.class_id,
           revision:downloaded.revision,
+          assignment_access_revision:downloaded.assignment_access_revision??remoteAccessRev,
           active:downloaded.active,
           updated_at:remote.updated_at??null,
           course:downloaded.course
@@ -176,11 +209,13 @@ export function createStudentStudioStore({
         changed=true;
       }
 
-      // Class content changes do not invalidate independent asset metadata.
+      // Class content changes do not invalidate independent asset metadata,
+      // unless assignment access or class asset revisions changed.
       const assetsRevisionKey=classAssetKey(remoteRevisions);
       const cachedKey=local.meta?.assets_revision_key;
+      const prevAssets=Array.isArray(local.meta?.assets)?local.meta.assets:[];
       const hasCachedAssets=Array.isArray(local.meta?.assets)&&cachedKey===assetsRevisionKey;
-      let assets=Array.isArray(local.meta?.assets)?local.meta.assets:[];
+      let assets=prevAssets;
       let assetsChanged=false;
       if(forceAssets||missingClass||!hasCachedAssets){
         try{
@@ -200,6 +235,12 @@ export function createStudentStudioStore({
           console.warn('Student asset metadata refresh deferred:',error.message);
         }
       }
+      const nextAssetIds=new Set(assets.map(a=>a?.id).filter(Boolean));
+      const removedAssetIds=[...new Set(prevAssets.map(a=>a?.id).filter(id=>id&&!nextAssetIds.has(id)))];
+      if(removedAssetIds.length>0&&typeof onRemovedAssets==='function'){
+        await Promise.resolve(onRemovedAssets(removedAssetIds))
+          .catch(error=>console.warn('Student media eviction:',error?.message||error));
+      }
 
       const syncedAt=now();
       await db.updateMeta(meta=>({...meta,student_last_synced_at:syncedAt,
@@ -207,7 +248,7 @@ export function createStudentStudioStore({
       const next=extractSnapshot(await db.readAll());
       const event={type:'student-sync-completed',changed:changed||assetsChanged,syncedAt};
       try{if(!closed)channel?.postMessage(event);}catch{}
-      return {...next,assets,changed:changed||assetsChanged,synced:true};
+      return {...next,assets,removedAssetIds,changed:changed||assetsChanged,synced:true};
   }
 
   return {
@@ -245,9 +286,15 @@ export function createStudentStudioStore({
         if(typeof remote?.class_id!=='string'||!validRevision(remote.revision))return false;
         const existing=localClasses[remote.class_id];
         const active=remote.active===0?0:1;
-        if(!existing||existing.revision!==remote.revision||existing.active!==active||!existing.course)return false;
+        const remoteAccessRev=validRevision(remote.assignment_access_revision)?remote.assignment_access_revision:0;
+        const existingAccessRev=existing?.assignment_access_revision??0;
+        if(!existing||existing.revision!==remote.revision||existingAccessRev!==remoteAccessRev||existing.active!==active||!existing.course)return false;
       }
-      const normalized=remoteClasses.map(item=>({class_id:item.class_id,assets_revision:item.assets_revision}));
+      const normalized=remoteClasses.map(item=>({
+        class_id:item.class_id,
+        assets_revision:item.assets_revision,
+        assignment_access_revision:validRevision(item.assignment_access_revision)?item.assignment_access_revision:0
+      }));
       normalized.own_assets_revision=ownAssetsRevision;
       try{
         return Array.isArray(local.meta?.assets)&&local.meta?.assets_revision_key===classAssetKey(normalized);

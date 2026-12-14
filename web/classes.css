@@ -132,3 +132,188 @@ body.cloud-classes-mode.classes-preview .classes-outline-date{
 .classes-outline-inheritance[data-align=center]{text-align:center}
 .classes-outline-inheritance[data-align=end]{text-align:right}
 .classes-calendar-inheritance{text-align:center;margin-top:2px}
+
+/* Row student count / access pill buttons and compact edit callouts. */
+body.cloud-classes-mode.classes-preview .classes-access-trigger{
+  flex:0 0 auto;margin-inline-start:auto;display:inline-flex;align-items:center;gap:4px;
+  min-height:28px;padding:3px 10px;border:1px solid #cbd4e0;border-radius:999px;
+  background:#fff;color:#17324d;font-size:12px;font-weight:600;line-height:1.2;white-space:nowrap;
+}
+body.cloud-classes-mode.classes-preview .classes-access-trigger:hover:not(:disabled){
+  border-color:#075b9d;background:#f4f8fc;color:#054477;
+}
+body.cloud-classes-mode.classes-preview .classes-access-trigger.is-restricted{
+  border-color:#8cb4dc;background:#e8f2fc;color:#054477;
+}
+.classes-preview .classes-access-callout-row{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:11px 13px;border:1px solid #d0dce8;border-radius:10px;background:#f7f9fc;
+}
+.classes-preview .classes-access-callout-copy{display:grid;gap:3px;min-width:0}
+.classes-preview .classes-access-callout-copy strong{font-size:14px;color:#102a43}
+.classes-preview .classes-access-callout-copy p{margin:0}
+.classes-preview .classes-access-callout-row button{flex:0 0 auto;min-height:38px}
+
+/* Option 3 dedicated two-column Student Access modal & confirmation modal. */
+.classes-preview .student-access-dialog{
+  width:min(780px,calc(100vw - 24px));max-width:min(780px,calc(100vw - 24px));max-height:min(88dvh,860px);
+}
+.classes-preview .student-access-confirm-dialog{
+  width:min(480px,calc(100vw - 24px));max-height:min(88dvh,560px);
+}
+.classes-preview .student-access-shell{
+  display:flex;flex-direction:column;max-height:min(88dvh,860px);background:#fff;color:#102a43;
+}
+.classes-preview .student-access-subtitle{
+  margin:4px 0 0;font-size:13px;color:#334e68;overflow-wrap:anywhere;
+}
+.classes-preview .student-access-sr-only{
+  position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
+  clip:rect(0,0,0,0);white-space:nowrap;border:0;
+}
+.classes-preview .student-access-context{
+  padding:12px 18px;border-bottom:1px solid #dbe4ed;background:#f7f9fc;
+}
+.classes-preview .student-access-assignment-controls{display:grid;gap:10px}
+.classes-preview .student-access-mode-grid{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;
+}
+.classes-preview .student-access-mode-card{
+  position:relative;display:flex;align-items:flex-start;gap:10px;
+  padding:10px 12px;border:1.5px solid #c6d2df;border-radius:9px;
+  background:#fff;color:#102a43;cursor:pointer;box-sizing:border-box;margin:0;
+}
+.classes-preview .student-access-mode-card:hover{border-color:#075b9d;background:#f4f8fc}
+.classes-preview .student-access-mode-card:has(input:checked){
+  border-color:#075b9d;background:#e8f2fc;box-shadow:inset 0 0 0 1px #075b9d;
+}
+.classes-preview .student-access-mode-card:has(input:focus-visible){
+  outline:3px solid #93b4ff;outline-offset:2px;
+}
+.classes-preview .student-access-mode-card input{
+  flex:0 0 auto;width:18px;height:18px;margin-top:2px;accent-color:#075b9d;
+}
+.classes-preview .student-access-mode-body{display:grid;gap:2px;min-width:0}
+.classes-preview .student-access-mode-body strong{font-size:13.5px;color:#102a43}
+.classes-preview .student-access-mode-body small{font-size:12.5px;line-height:1.35;color:#334e68;font-weight:400}
+.classes-preview .student-access-context-actions{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+}
+.classes-preview .student-access-class-controls{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+}
+.classes-preview .student-access-class-summary{display:grid;gap:4px;min-width:0;flex:1 1 280px}
+.classes-preview .student-access-class-summary p{margin:0}
+.classes-preview .student-access-class-summary-head{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+}
+.classes-preview .student-access-immediate-badge{
+  display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;
+  border:1px solid #b9ccfa;background:#eef5ff;color:#143a7a;font-size:12px;font-weight:600;
+}
+.classes-preview .student-access-banner{
+  margin:10px 18px 0;padding:10px 12px;border-radius:8px;border:1px solid #d0dce8;
+  background:#f7f9fc;color:#102a43;font-size:13.5px;font-weight:600;
+}
+.classes-preview .student-access-banner[data-tone=warning]{
+  border-color:#d4a359;background:#fff8eb;color:#4a2e00;
+}
+.classes-preview .student-access-banner[data-tone=success]{
+  border-color:#9dd6b0;background:#eef8f1;color:#14532d;
+}
+.classes-preview .student-access-error{
+  margin:10px 18px 0;padding:10px 12px;border:1px solid #f3c4c4;border-radius:8px;
+  background:#fdf2f2;color:#7f1d1d;font-size:13.5px;font-weight:600;
+}
+.classes-preview .student-access-body{
+  flex:1 1 auto;overflow:auto;padding:14px 18px 18px;overscroll-behavior:contain;
+}
+.classes-preview .student-access-columns{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:stretch;
+}
+.classes-preview .student-access-col{
+  display:flex;flex-direction:column;min-width:0;border:1px solid #d0dce8;
+  border-radius:10px;background:#fff;overflow:hidden;
+}
+.classes-preview .student-access-col-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:10px 12px;border-bottom:1px solid #d0dce8;
+}
+.classes-preview .student-access-col-head h3{margin:0;font-size:14.5px;font-weight:700}
+.classes-preview .student-access-col-count{
+  display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:24px;
+  padding:0 8px;border-radius:999px;background:#fff;font-size:12.5px;font-weight:700;
+  border:1px solid currentColor;
+}
+.classes-preview .student-access-col--denied .student-access-col-head{
+  background:#fdf2f2;color:#7f1d1d;border-bottom-color:#f3c4c4;
+}
+.classes-preview .student-access-col--granted .student-access-col-head{
+  background:#eef8f1;color:#14532d;border-bottom-color:#b8dfc4;
+}
+.classes-preview .student-access-search-wrap{
+  display:block;padding:8px 10px;border-bottom:1px solid #e3ebf1;background:#fafbfd;margin:0;
+}
+.classes-preview .student-access-search{
+  width:100%;min-height:36px;padding:6px 10px;font-size:13.5px;box-sizing:border-box;
+  border:1.5px solid #9fb2c7;border-radius:7px;background:#fff;color:#102a43;
+}
+.classes-preview .student-access-list{
+  min-height:190px;max-height:340px;overflow:auto;display:flex;flex-direction:column;
+}
+.classes-preview .student-access-empty{
+  margin:0;padding:18px 14px;font-size:13.5px;line-height:1.45;color:#334e68;
+}
+.classes-preview .student-access-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:9px 12px;border-bottom:1px solid #e8edf2;background:#fff;
+}
+.classes-preview .student-access-row:last-child{border-bottom:0}
+.classes-preview .student-access-identity{
+  display:grid;gap:2px;min-width:0;flex:1 1 auto;
+}
+.classes-preview .student-access-row-name{
+  font-size:14px;font-weight:600;color:#102a43;overflow-wrap:anywhere;
+}
+.classes-preview .student-access-row-email{
+  font-size:12.5px;color:#334e68;overflow-wrap:anywhere;
+}
+.classes-preview .student-access-row-badges{display:flex;gap:5px;flex-wrap:wrap;margin-top:2px}
+.classes-preview .student-access-activity-pill{
+  display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;
+  font-size:11.5px;font-weight:600;border:1px solid #c6d4e3;background:#f4f8fc;color:#17324d;
+}
+.classes-preview .student-access-activity-pill[data-tone=submitted]{
+  border-color:#9dd6b0;background:#eef8f1;color:#14532d;
+}
+.classes-preview .student-access-activity-pill[data-tone=started]{
+  border-color:#d4a359;background:#fff8eb;color:#4a2e00;
+}
+.classes-preview .student-access-row-btn{
+  flex:0 0 auto;min-height:36px;padding:6px 11px;font-size:12.5px;font-weight:600;white-space:nowrap;
+}
+.classes-preview .student-access-danger-btn{
+  color:#991b1b;border-color:#e5a9a4;background:#fff;
+}
+.classes-preview .student-access-danger-btn:hover:not(:disabled){
+  background:#fdf2f2;border-color:#b42318;color:#7f1d1d;
+}
+.classes-preview .student-access-danger-solid{
+  background:#b42318;border-color:#b42318;color:#fff;
+}
+.classes-preview .student-access-danger-solid:hover:not(:disabled){
+  background:#911910;border-color:#911910;color:#fff;
+}
+.classes-preview .student-access-confirm-body{padding:14px 18px;display:grid;gap:10px}
+.classes-preview .student-access-confirm-body p{margin:0;font-size:14px;line-height:1.45;color:#102a43}
+.classes-preview .student-access-confirm-warning{
+  padding:10px 12px;border:1.5px solid #e5a9a4;border-radius:8px;
+  background:#fdf2f2;color:#7f1d1d;font-size:13.5px;font-weight:600;line-height:1.45;
+}
+@media(max-width:760px){
+  .classes-preview .student-access-columns,.classes-preview .student-access-mode-grid{grid-template-columns:1fr}
+  .classes-preview .student-access-context,.classes-preview .student-access-body{padding:12px}
+  .classes-preview .student-access-list{min-height:110px;max-height:200px}
+  .classes-preview .classes-access-callout-row{flex-direction:column;align-items:flex-start}
+}
+

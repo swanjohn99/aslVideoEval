@@ -108,7 +108,7 @@ function copyClass(source,id,name,allocate){
       record.source_chain=record.source_chain.filter(linkId=>linkId!==source.library_id);
       if(!record.source_chain.length)delete record.source_chain;
     }
-    if(record.type==='assignment'){record.group_id=nextId;record.version=1;record.predecessor_id=null;record.submission_student_ids=[];record.grace_days=0;record.closes_at=null;record.close_origin=null;}
+    if(record.type==='assignment'){record.group_id=nextId;record.version=1;record.predecessor_id=null;record.grace_days=0;record.closes_at=null;record.close_origin=null;}
     for(const child of [...arrays(record.units),...arrays(record.items)])scrub(child,allocate());
   };
   scrub(result,id);
@@ -150,15 +150,10 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
       need();
       if(hit.kind!=='assignment')fail('INVALID_EDIT','Replacement requires an assignment.');
       const instant=now();
-      const priorRoster=Array.isArray(entity.submission_student_ids)?copy(entity.submission_student_ids):[];
-      const submittedSet=new Set(Array.isArray(command.submitted_student_ids)?command.submitted_student_ids:[]);
       // Close the previous version to new submissions.
       entity.closes_at=Math.min(participationWindow(hit.course,hit.parent,entity).cutoff??instant,instant);
       entity.close_origin='manual_close';
-      if(submittedSet.size){
-        entity.submission_student_ids=priorRoster.filter(id=>submittedSet.has(id));
-      }
-      // Build the draft replacement starting from the previous version's definition and eligible list.
+      // Build the draft replacement as an independent new version (defaults to All students).
       const replacementId=command.new_id||allocate();
       if(locate(workspace,replacementId))fail('INVALID_EDIT','Duplicate replacement ID.');
       const nextVersion=Math.max(1,Number(entity.version)||1)+1;
@@ -170,9 +165,9 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
         version:nextVersion,
         predecessor_id:entity.id,
         closes_at:null,
-        close_origin:null,
-        submission_student_ids:submittedSet.size?priorRoster.filter(id=>!submittedSet.has(id)):priorRoster
+        close_origin:null
       };
+      delete replacement.submission_student_ids;
       delete replacement.definition_revision;
       const fields=command.fields||{};
       patch(replacement,fields);
@@ -202,7 +197,8 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
         entity.units.push({...record,items:[]});
       }else{
         if(hit?.kind!=='unit')fail('INVALID_EDIT','Item requires a unit.');
-        const item={comments:[],...record,type:kind,...(kind==='assignment'?{group_id:id,version:1,predecessor_id:null,submission_student_ids:[],grace_days:record.grace_days??0,closes_at:record.closes_at??null,close_origin:record.close_origin??null}: {})};
+        const item={comments:[],...record,type:kind,...(kind==='assignment'?{group_id:id,version:1,predecessor_id:null,grace_days:record.grace_days??0,closes_at:record.closes_at??null,close_origin:record.close_origin??null}: {})};
+        delete item.submission_student_ids;
         if(kind==='assignment'&&!Object.hasOwn(item,'assessment')&&!hasLegacyAssessment(item))item.assessment=defaultAssessment();
         validateInstructionalContent(item);entity.items.push(item);
       }
@@ -266,7 +262,6 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
       }
       break;
     }
-    case 'roster':need();if(hit.kind!=='assignment'||!Array.isArray(command.fields?.student_ids))fail('INVALID_EDIT','Invalid roster.');entity.submission_student_ids=copy(command.fields.student_ids);break;
     case 'reorder':{
       need();const records=hit.kind==='class'?entity.units:hit.kind==='unit'?entity.items:null;
       if(!records||!Array.isArray(command.ids)||records.length!==command.ids.length||new Set(command.ids).size!==records.length||command.ids.some(id=>!records.some(r=>r.id===id)))fail('INVALID_EDIT','Reorder must include all siblings exactly once.');

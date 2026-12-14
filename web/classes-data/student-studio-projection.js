@@ -170,7 +170,6 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               comments:studyComments,
               ...assessmentFields,
               assessment:item.assessment??null,
-              ...(isTeacher&&Array.isArray(item.submission_student_ids)?{submission_student_ids:[...item.submission_student_ids]}:{}),
               ...(isTeacher?{students_started:studentsStarted,students_submitted:studentsSubmitted,student_started:studentsStarted>0,review_counts:activity?.review_counts||{remaining:0,reviewed:0,unknown:0}}:{}),
               group_id:groupId,
               replacement_group_id:groupId,

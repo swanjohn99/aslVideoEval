@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
+import {existsSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {resolve,extname,sep} from 'node:path';
 import {chromium} from 'playwright';
@@ -19,7 +20,9 @@ test('native editor templates preserve roster safeguards, independent form state
     }catch{res.writeHead(404);res.end();}
   });
   await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>{server.close(r);server.closeAllConnections();}));
-  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const defaultExec=chromium.executablePath();
+  const executablePath=existsSync(defaultExec)?defaultExec:['/usr/bin/google-chrome','/usr/bin/chromium','/usr/bin/chromium-browser'].find(existsSync);
+  const browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{})});t.after(()=>browser.close());
   const page=await browser.newPage();await page.goto('http://127.0.0.1:'+server.address().port);
   const result=await page.evaluate(async()=>{
     const {createAssessmentEditor}=await import('/classes-data/assessment-editor.js');
@@ -33,11 +36,11 @@ test('native editor templates preserve roster safeguards, independent form state
     document.body.append(a.element,b.element);
     const radios=[...a.element.querySelectorAll('input[type=radio]')];
     radios[0].checked=true;radios[0].onchange();
-    const settings=createClassSettingsSection({timezone:'Asia/Tokyo',deadline_time:'17:00',members:[{id:'s',email:'student@example.test'}]});
+    let openedAccess=0;
+    const settings=createClassSettingsSection({timezone:'Asia/Tokyo',deadline_time:'17:00',members:[{id:'s',email:'student@example.test'}]},{onOpenAccess:()=>{openedAccess++;}});
     document.body.append(settings.element);
-    const row=settings.element.querySelector('.class-settings-member button');row.click();
-    const removed=settings.selectedRemovalIds();row.click();
-    const undo=settings.selectedRemovalIds();
+    const accessSummary=settings.element.querySelector('[data-access-summary]').textContent;
+    settings.element.querySelector('[data-manage-access]').click();
     settings.element.querySelector('[data-content-export]').click();
     let requiresAck=false;try{settings.changedPatch();}catch{requiresAck=true;}
     settings.element.querySelector('[data-export-ack]').click();
@@ -112,9 +115,178 @@ test('native editor templates preserve roster safeguards, independent form state
     dialog.querySelector('[data-name]').value='New';
     dialog.querySelector('form').requestSubmit();
     await new Promise(r=>setTimeout(r,0));
-    return {incrementalChecks,organizerChecks,hierarchyChecks,scheduleChecks,removed,undo,requiresAck,patch,saved,mode:a.getValue().response_mode,other:b.getValue(),unique:radios[0].name!==b.element.querySelector('input[type=radio]').name,libraryExtra:b.element.querySelectorAll('input[type=checkbox],input[type=number]').length};
+    return {incrementalChecks,organizerChecks,hierarchyChecks,scheduleChecks,openedAccess,accessSummary,requiresAck,patch,saved,mode:a.getValue().response_mode,other:b.getValue(),unique:radios[0].name!==b.element.querySelector('input[type=radio]').name,libraryExtra:b.element.querySelectorAll('input[type=checkbox],input[type=number]').length};
   });
-  assert.deepEqual(result,{incrementalChecks:{affectedOnly:true,focusKept:true,reordered:true,scopeInvalidated:true,builds:6,clicks:1},organizerChecks:{teacherDraft:true,stableToolbar:true,invalidDisabled:true,rangeApplied:true,rangeCleared:true,sorted:true,studentDraft:false,studentPublished:'Active',saved:true,jumps:['all','all']},hierarchyChecks:{calls:2,sameDate:true,sameStatus:true,singleIcon:true,studentCells:4,studentIcon:true},scheduleChecks:{inherited:true,blocked:true,unchanged:true,weekdayCount:7,persistentHeader:true,grace:{grace_days:3},valid:true},removed:['s'],undo:[],requiresAck:true,patch:{allow_content_export:true},saved:{name:'New',patch:{title:'New'},removeMemberIds:[]},mode:'video',other:'written',unique:true,libraryExtra:0});
+  assert.deepEqual(result,{incrementalChecks:{affectedOnly:true,focusKept:true,reordered:true,scopeInvalidated:true,builds:6,clicks:1},organizerChecks:{teacherDraft:true,stableToolbar:true,invalidDisabled:true,rangeApplied:true,rangeCleared:true,sorted:true,studentDraft:false,studentPublished:'Active',saved:true,jumps:['all','all']},hierarchyChecks:{calls:2,sameDate:true,sameStatus:true,singleIcon:true,studentCells:4,studentIcon:true},scheduleChecks:{inherited:true,blocked:true,unchanged:true,weekdayCount:7,persistentHeader:true,grace:{grace_days:3},valid:true},openedAccess:1,accessSummary:'1 student enrolled',requiresAck:true,patch:{allow_content_export:true},saved:{name:'New',patch:{title:'New'}},mode:'video',other:'written',unique:true,libraryExtra:0});
+
+  const accessChecks=await page.evaluate(async()=>{
+    const {openStudentAccessDialog}=await import('/classes-data/views/student-access-dialog.js');
+    const {openNodeEditor}=await import('/classes-data/views/node-editor.js');
+    const tick=()=>new Promise(r=>setTimeout(r,0));
+
+    let mode='all';
+    const members=[
+      {user_id:'s-alex',display_name:'Alex Rivera',email:'alex@example.edu',has_access:true,has_activity:false,started_at:null,submitted_at:null},
+      {user_id:'s-bella',display_name:'Bella Chen',email:'bella@example.edu',has_access:true,has_activity:true,started_at:100,submitted_at:200}
+    ];
+    const mutations=[];
+    const assignDialog=openStudentAccessDialog({
+      kind:'assignment',
+      title:'Fingerspelling 1',
+      subtitle:'ASL 101',
+      saved:true,
+      editable:true,
+      published:true,
+      memberCount:2,
+      loadAccess:async()=>({class_id:'c1',assignment_id:'a1',mode,editable:true,published:true,members:structuredClone(members)}),
+      updateAccess:async body=>{
+        mutations.push(body);
+        if(body.action==='set_mode')mode=body.mode;
+        else if(body.action==='remove'){mode='selected';const m=members.find(x=>x.user_id===body.user_id);if(m){m.has_access=false;m.has_activity=false;m.started_at=null;m.submitted_at=null;}}
+        else if(body.action==='grant'){const m=members.find(x=>x.user_id===body.user_id);if(m)m.has_access=true;}
+        else if(body.action==='remove_all'){mode='selected';for(const m of members){m.has_access=false;m.has_activity=false;m.started_at=null;m.submitted_at=null;}}
+        return {class_id:'c1',assignment_id:'a1',mode,editable:true,published:true,members:structuredClone(members)};
+      }
+    });
+    await tick();
+    const initialModeChecked=assignDialog.querySelector('[data-mode-radio="all"]').checked;
+    assignDialog.querySelector('[data-mode-radio="selected"]').click();
+    await tick();
+    assignDialog.querySelector('[data-granted-list] [aria-label*="Bella Chen"]').click();
+    await tick();
+    const confirmModal1=document.querySelector('.student-access-confirm-dialog');
+    const warningText=confirmModal1.querySelector('[data-confirm-warning]').textContent;
+    confirmModal1.querySelector('[data-confirm-cancel]').click();
+    await tick();
+    const canceledStayed=assignDialog.querySelectorAll('[data-granted-list] .student-access-row').length===2;
+
+    assignDialog.querySelector('[data-granted-list] [aria-label*="Bella Chen"]').click();
+    await tick();
+    document.querySelector('.student-access-confirm-dialog [data-confirm-ok]').click();
+    await tick();
+    const afterRemoveGranted=assignDialog.querySelector('[data-granted-count]').textContent;
+    const afterRemoveDenied=assignDialog.querySelector('[data-denied-count]').textContent;
+
+    const deniedSearch=assignDialog.querySelector('[data-denied-search]');
+    deniedSearch.value='zzz';deniedSearch.dispatchEvent(new Event('input'));
+    const noMatchDenied=assignDialog.querySelector('[data-denied-list]').textContent;
+    deniedSearch.value='';deniedSearch.dispatchEvent(new Event('input'));
+
+    assignDialog.querySelector('[data-denied-list] [aria-label*="Bella Chen"]').click();
+    await tick();
+    const confirmOnGrant=Boolean(document.querySelector('.student-access-confirm-dialog'));
+    const afterGrantGranted=assignDialog.querySelector('[data-granted-count]').textContent;
+
+    assignDialog.querySelector('[data-remove-all]').click();
+    await tick();
+    document.querySelector('.student-access-confirm-dialog [data-confirm-ok]').click();
+    await tick();
+    const afterRemoveAllDenied=assignDialog.querySelector('[data-denied-count]').textContent;
+    assignDialog.querySelector('[data-footer-close]').click();
+
+    let activeClass=[{user_id:'s-alex',display_name:'Alex Rivera',email:'alex@example.edu'}];
+    let removedClass=[{user_id:'s-cara',display_name:'Cara Diaz',email:'cara@example.edu'}];
+    const classDialog=openStudentAccessDialog({
+      kind:'class',
+      title:'ASL 101',
+      saved:true,
+      editable:true,
+      published:true,
+      memberCount:1,
+      loadAccess:async()=>({class_id:'c1',editable:true,published:true,members:structuredClone(activeClass),removed_members:structuredClone(removedClass)}),
+      restoreMember:async uid=>{
+        const m=removedClass.find(x=>x.user_id===uid);
+        removedClass=removedClass.filter(x=>x.user_id!==uid);
+        if(m)activeClass=[...activeClass,m];
+        return {editable:true,published:true,members:structuredClone(activeClass),removed_members:structuredClone(removedClass)};
+      },
+      removeMember:async uid=>{
+        const m=activeClass.find(x=>x.user_id===uid);
+        activeClass=activeClass.filter(x=>x.user_id!==uid);
+        if(m)removedClass=[...removedClass,m];
+        return {editable:true,published:true,members:structuredClone(activeClass),removed_members:structuredClone(removedClass)};
+      },
+      copyInvitation:async()=>{}
+    });
+    await tick();
+    classDialog.querySelector('[data-denied-list] [aria-label*="Cara Diaz"]').click();
+    await tick();
+    const restoredCount=classDialog.querySelector('[data-granted-count]').textContent;
+    classDialog.querySelector('[data-granted-list] [aria-label*="Alex Rivera"]').click();
+    await tick();
+    document.querySelector('.student-access-confirm-dialog [data-confirm-ok]').click();
+    await tick();
+    const afterClassRemoveCount=classDialog.querySelector('[data-granted-count]').textContent;
+    classDialog.querySelector('[data-footer-close]').click();
+
+    const endedDialog=openStudentAccessDialog({
+      kind:'assignment',
+      title:'Archived Assign',
+      saved:true,
+      editable:false,
+      memberCount:1,
+      loadAccess:async()=>({class_id:'c2',assignment_id:'a2',mode:'selected',editable:false,published:true,members:[{user_id:'s1',display_name:'Alex',email:'alex@example.edu',has_access:true,has_activity:false}]})
+    });
+    await tick();
+    const endedBanner=endedDialog.querySelector('[data-state-banner]').textContent;
+    const endedBtnDisabled=endedDialog.querySelector('[data-granted-list] button').disabled&&endedDialog.querySelector('[data-mode-radio="all"]').disabled;
+    endedDialog.close();
+
+    let calls=0;
+    const unsavedDialog=openStudentAccessDialog({
+      kind:'assignment',title:'Draft Assign',saved:false,editable:true,
+      loadAccess:async()=>{calls++;return {};}
+    });
+    await tick();
+    const unsavedBanner=unsavedDialog.querySelector('[data-state-banner]').textContent;
+    const columnsHidden=unsavedDialog.querySelector('[data-columns]').hidden;
+    unsavedDialog.close();
+
+    let nodeCalloutOpened=0;
+    const assignEditor=openNodeEditor({
+      kind:'assignment',
+      item:{id:'a1',type:'assignment',title:'Assign 1',publication_state:'published',starts_at:null,ends_at:null,grace_days:0,closes_at:null,assessment:{type:'submission',response_mode:'choice',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}},
+      course:{id:'c1',title:'ASL 101',publication_state:'published',timezone:'UTC',deadline_time:'23:59',starts_at:null,ends_at:null,units:[]},
+      unit:{id:'u1',starts_at:null,ends_at:null,items:[]},
+      assignmentAccessOptions:{summaryText:()=>'1 of 2 students',onOpenAccess:update=>{nodeCalloutOpened++;update('All 2 students');}},
+      canEdit:()=>true,
+      onDone:()=>true
+    });
+    const editorSummaryBefore=assignEditor.querySelector('[data-editor-section="student-access"] [data-access-summary]').textContent;
+    assignEditor.querySelector('[data-editor-section="student-access"] [data-manage-access]').click();
+    const editorSummaryAfter=assignEditor.querySelector('[data-editor-section="student-access"] [data-access-summary]').textContent;
+    assignEditor.close();
+
+    return {
+      initialModeChecked,canceledStayed,hasDeleteWarning:warningText.includes('Permanent deletion'),
+      afterRemoveGranted,afterRemoveDenied,noMatchDenied,confirmOnGrant,afterGrantGranted,afterRemoveAllDenied,
+      mutationActions:mutations.map(m=>m.action),
+      restoredCount,afterClassRemoveCount,endedBanner,endedBtnDisabled,unsavedBanner,columnsHidden,calls,
+      nodeCalloutOpened,editorSummaryBefore,editorSummaryAfter
+    };
+  });
+  assert.deepEqual(accessChecks,{
+    initialModeChecked:true,
+    canceledStayed:true,
+    hasDeleteWarning:true,
+    afterRemoveGranted:'1',
+    afterRemoveDenied:'1',
+    noMatchDenied:'No matching students without access.',
+    confirmOnGrant:false,
+    afterGrantGranted:'2',
+    afterRemoveAllDenied:'2',
+    mutationActions:['set_mode','remove','grant','remove_all'],
+    restoredCount:'2',
+    afterClassRemoveCount:'1',
+    endedBanner:'This class has ended. Student access is read-only.',
+    endedBtnDisabled:true,
+    unsavedBanner:'Save this class before managing student access.',
+    columnsHidden:true,
+    calls:0,
+    nodeCalloutOpened:1,
+    editorSummaryBefore:'1 of 2 students',
+    editorSummaryAfter:'All 2 students'
+  });
 
   const organizerRecovery=await page.evaluate(async()=>{
     const {createClassOrganizer}=await import('/class-organizer-ui.js');

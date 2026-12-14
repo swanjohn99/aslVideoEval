@@ -373,7 +373,6 @@ async function materializeLeafItem(entry,itemType,{
     item.grace_days=existingItem?.grace_days??0;
     item.closes_at=existingItem?.closes_at??null;
     item.close_origin=existingItem?.close_origin??null;
-    item.submission_student_ids=copy(arrays(existingItem?.submission_student_ids));
     const override=existingItem&&own(existingItem,'response_mode_override')
       ?existingItem.response_mode_override
       :(mode==='link'?null:undefined);

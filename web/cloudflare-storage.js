@@ -99,7 +99,12 @@ export class CloudflareStorage extends CloudCacheStorage {
       this.mediaSession = createMediaSession({userId:user.id, storage:this,
         enableOptionalModules:true, protocolVersion:2});
       this.lifecycle=createLifecycleClient(this);
-      this.studentClassStore = createStudentStudioStore({accountId:user.id});
+      this.studentClassStore = createStudentStudioStore({
+        accountId:user.id,
+        onRemovedAssets: async ids => {
+          for (const id of ids) await this.evictMedia(id);
+        }
+      });
       this.studentClassStore.subscribe(detail=>{
         this.lastStudentSyncAt=Math.max(this.lastStudentSyncAt,Number(detail.syncedAt||0));
         if(detail.changed){

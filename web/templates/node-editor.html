@@ -3,7 +3,7 @@
     <form>
       <header class="class-settings-head"><div><p class="eyebrow"></p><h2></h2></div><button type="button" class="quiet" data-close>×</button></header>
       <div class="class-settings-body">
-        <div class="classes-lock-banner" role="note"><strong></strong><p>Title and schedule updates save on this version. Changing protected assignment settings will close this version to new submissions and create a new draft replacement for students who have not yet submitted.</p></div>
+        <div class="classes-lock-banner" role="note"><strong></strong><p>Title and schedule updates save on this version. Changing protected assignment settings will close this version to new submissions and create a new draft replacement starting with All students access.</p></div>
         <section class="class-settings-section" data-editor-section="details"><h3>Details</h3><label><span data-name-label></span><input data-name required maxlength="200"></label></section>
         <section class="class-settings-section classes-studio-callout" data-editor-section="studio-authoring"><h3>Studio content</h3><p></p><button type="button" class="secondary" data-edit-studio>Edit in Studio</button></section>
         <p class="form-note" role="alert"></p>
@@ -11,4 +11,16 @@
       <footer class="class-settings-footer"><button type="button" class="secondary" data-cancel>Cancel</button><button type="submit" class="primary" data-save>Done</button></footer>
     </form>
   </dialog>
+</template>
+<template id="node-editor-access-callout-template">
+  <section class="class-settings-section classes-access-callout" data-editor-section="student-access">
+    <h3>Student access</h3>
+    <div class="classes-access-callout-row">
+      <div class="classes-access-callout-copy">
+        <strong data-access-summary></strong>
+        <p class="form-note" data-access-note>Choose which students in this class can view and submit this assignment.</p>
+      </div>
+      <button type="button" class="secondary" data-manage-access>Manage student access…</button>
+    </div>
+  </section>
 </template>

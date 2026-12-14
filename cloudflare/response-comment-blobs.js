@@ -9,6 +9,7 @@ import {normalizeCommentRichText,commentPlainText,commentAttachments,publishedCo
 import {readBounded} from '../shared/classes-data/workspace-binary-limits.js';
 import {isPublished} from '../shared/classes-data/model.js';
 import {participationWindow} from '../shared/classes-data/scheduling.js';
+import {hasStudentAssignmentAccess} from './class-blobs.js';
 import {RAW_DB} from './d1-metrics.js';
 
 const MAX_COMPRESSED_BLOB_BYTES=512*1024;
@@ -46,28 +47,45 @@ async function isClassTeacher(db,userId,classId){
 }
 
 // Recheck authorization in the same SQL statement as the write: the class
-// revision pins the document validated by the Worker, and membership can change
-// independently of the document.
+// revision pins the document validated by the Worker, and membership or
+// assignment access can change independently of the document.
 const studentWriteGuard=`EXISTS (
   SELECT 1 FROM class_blob_memberships m
   JOIN class_blobs b ON b.class_id=m.class_id
   WHERE m.class_id=? AND m.user_id=? AND b.teacher_revision=?
     AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+    AND NOT EXISTS (
+      SELECT 1 FROM class_blob_assignment_restrictions r
+      WHERE r.class_id=m.class_id AND r.assignment_id=?
+        AND NOT EXISTS (
+          SELECT 1 FROM class_blob_assignment_grants g
+          WHERE g.class_id=r.class_id AND g.assignment_id=r.assignment_id AND g.user_id=m.user_id
+        )
+    )
 )`;
 const participationConflict=()=>err('REVISION_CONFLICT','Class participation or submission changed concurrently. Your local draft is preserved.',409);
 
 async function loadStudentAssignmentContext(db,studentId,classId,assignmentId=null,requestId=null,assignmentVersion=null,expectedRevision=null){
   // Keep the standalone start path small; save loads response and enrollment
   // together. Skip the teacher BLOB for replay/conflict paths.
-  const row=assignmentId===null
+  const accessSql=assignmentId===null
+    ?'1 AS assignment_accessible'
+    :`(
+      NOT EXISTS(SELECT 1 FROM class_blob_assignment_restrictions ar WHERE ar.class_id=m.class_id AND ar.assignment_id=?)
+      OR EXISTS(SELECT 1 FROM class_blob_assignment_grants ag WHERE ag.class_id=m.class_id AND ag.assignment_id=? AND ag.user_id=m.user_id)
+    ) AS assignment_accessible`;
+  const accessParams=assignmentId===null?[]:[assignmentId,assignmentId];
+  const row=requestId===null
     ?await db.prepare(`
-      SELECT b.teacher_data,b.teacher_revision AS class_revision
+      SELECT b.teacher_data,b.teacher_revision AS class_revision,
+        ${accessSql}
       FROM class_blob_memberships m
       JOIN class_blobs b ON b.class_id=m.class_id
       WHERE m.class_id=? AND m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
-    `).bind(classId,studentId).first()
+    `).bind(...accessParams,classId,studentId).first()
     :await db.prepare(`
       SELECT b.teacher_revision AS class_revision,
+        ${accessSql},
         CASE WHEN r.assignment_id IS NULL OR (
           r.class_id=b.class_id AND r.locked=0
           AND r.last_student_request_id IS NOT ?
@@ -79,12 +97,12 @@ async function loadStudentAssignmentContext(db,studentId,classId,assignmentId=nu
       JOIN class_blobs b ON b.class_id=m.class_id
       LEFT JOIN assignment_response_blobs r ON r.assignment_id=? AND r.student_id=m.user_id
       WHERE m.class_id=? AND m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
-    `).bind(requestId,assignmentVersion,expectedRevision,assignmentId,classId,studentId).first();
+    `).bind(...accessParams,requestId,assignmentVersion,expectedRevision,assignmentId,classId,studentId).first();
   if(!row)throw err('FORBIDDEN','You are not enrolled in this published class.',403);
   return row;
 }
 
-function validateAssignmentParticipation(course,studentId,assignmentId,assignmentVersion,now){
+function validateAssignmentParticipation(course,assignmentId,assignmentVersion,now,assignmentAccessible=true){
   let matchedUnit=null;
   let matchedItem=null;
   for(const unit of Array.isArray(course?.units)?course.units:[]){
@@ -100,10 +118,7 @@ function validateAssignmentParticipation(course,studentId,assignmentId,assignmen
   if(!matchedUnit||!matchedItem||!isPublished(course,matchedUnit,matchedItem)){
     throw err('ASSIGNMENT_NOT_FOUND','This published assignment is unavailable.',404);
   }
-  const eligible=!Array.isArray(matchedItem.submission_student_ids)||
-    matchedItem.submission_student_ids.length===0||
-    matchedItem.submission_student_ids.includes(studentId);
-  if(!eligible){
+  if(!assignmentAccessible){
     throw err('NOT_ELIGIBLE','You are not eligible to submit this assignment.',403);
   }
   const {start,cutoff}=participationWindow(course,matchedUnit,matchedItem);
@@ -171,8 +186,11 @@ export async function markAssignmentStarted(database,studentId,{assignment_id,cl
     throw err('INVALID_REQUEST','Invalid assignment start parameters.',400);
   }
   const db=primary(database);
-  const context=await loadStudentAssignmentContext(db,studentId,class_id);
-  const matchedItem=validateAssignmentParticipation(await gunzipJson(context.teacher_data,null,MAX_CLASS_JSON_BYTES),studentId,assignment_id,assignment_version,now);
+  const context=await loadStudentAssignmentContext(db,studentId,class_id,assignment_id,null);
+  const matchedItem=validateAssignmentParticipation(
+    await gunzipJson(context.teacher_data,null,MAX_CLASS_JSON_BYTES),
+    assignment_id,assignment_version,now,Boolean(context.assignment_accessible)
+  );
   let liveSourceIds=[];
   const candidateIds=linkedLibrarySourceIds(matchedItem);
   if(matchedItem.source_deleted===true||candidateIds.length>0){
@@ -194,14 +212,14 @@ export async function markAssignmentStarted(database,studentId,{assignment_id,cl
       published_at,locked,submitted_data,teacher_feedback_data,published_feedback_data,updated_at
     ) SELECT ?,?,?,?,?,NULL,0,0,NULL,0,NULL,NULL,NULL,?
     WHERE ${studentWriteGuard}${sourceGuardSql}
-  `).bind(assignment_id,studentId,class_id,assignment_version,now,now,class_id,studentId,context.class_revision,...sourceGuardArgs).run();
+  `).bind(assignment_id,studentId,class_id,assignment_version,now,now,class_id,studentId,context.class_revision,assignment_id,...sourceGuardArgs).run();
 
   const row=await db.prepare(`
     SELECT assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,
            student_revision,published_feedback_revision AS teacher_revision,published_feedback_revision,published_at,locked,updated_at
     FROM assignment_response_blobs
     WHERE assignment_id=? AND student_id=? AND class_id=? AND ${studentWriteGuard}
-  `).bind(assignment_id,studentId,class_id,class_id,studentId,context.class_revision).first();
+  `).bind(assignment_id,studentId,class_id,class_id,studentId,context.class_revision,assignment_id).first();
   if(!row){
     if(liveSourceIds.length||matchedItem.source_deleted===true){
       await assertLinkedSourcesLive(db,matchedItem);
@@ -455,7 +473,10 @@ export async function saveStudentResponse(
     });
   }
 
-  const matchedItem=validateAssignmentParticipation(await gunzipJson(context.teacher_data,null,MAX_CLASS_JSON_BYTES),studentId,assignmentId,assignment_version,now);
+  const matchedItem=validateAssignmentParticipation(
+    await gunzipJson(context.teacher_data,null,MAX_CLASS_JSON_BYTES),
+    assignmentId,assignment_version,now,Boolean(context.assignment_accessible)
+  );
   let liveSourceIds=[];
   if(!existing){
     liveSourceIds=await assertLinkedSourcesLive(db,matchedItem);
@@ -482,7 +503,7 @@ export async function saveStudentResponse(
       WHERE ${studentWriteGuard}${sourceGuardSql}
       ON CONFLICT(assignment_id,student_id) DO NOTHING
     `).bind(assignmentId,studentId,class_id,assignment_version,now,now,client_request_id,compressed,now,refs.signature,refs.json,
-      class_id,studentId,context.class_revision,...sourceGuardArgs).run();
+      class_id,studentId,context.class_revision,assignmentId,...sourceGuardArgs).run();
     if(!inserted?.meta?.changes){
       if(liveSourceIds.length)await assertLinkedSourcesLive(db,matchedItem);
       // A simultaneous first save may have succeeded. Recheck current enrollment
@@ -510,7 +531,7 @@ export async function saveStudentResponse(
       WHERE assignment_id=? AND student_id=? AND class_id=? AND assignment_version=?
         AND student_revision=? AND locked=0 AND ${studentWriteGuard}
     `).bind(compressed,now,nextRevision,client_request_id,now,...referenceUpdateParams(refs),assignmentId,studentId,class_id,assignment_version,currentRev,
-      class_id,studentId,context.class_revision).run();
+      class_id,studentId,context.class_revision,assignmentId).run();
     if(!result?.meta?.changes){
       throw participationConflict();
     }
@@ -887,6 +908,13 @@ function buildVisibilityMap(course){
 
 export async function authorizeLessonReader(db,userId,classId,lessonId,{cacheKey}={}){
   const cache=visibilityCacheFor(cacheKey??db?.[RAW_DB]??db);
+  const resolveFound=async(found,teacherId)=>{
+    if(!found)throw err('FORBIDDEN','You do not have access to this lesson.',403);
+    if(found.assignment&&!(await hasStudentAssignmentAccess(db,userId,classId,lessonId))){
+      throw err('FORBIDDEN','You do not have access to this lesson.',403);
+    }
+    return {isTeacher:false,assignment:found.assignment,commentsPrivate:found.commentsPrivate,teacherId};
+  };
   const cachedLatest=peekLatestVisibility(cache,classId);
   if(cachedLatest){
     const row=await db.prepare(`
@@ -899,16 +927,12 @@ export async function authorizeLessonReader(db,userId,classId,lessonId,{cacheKey
     if(row?.teacher_id===userId)return {isTeacher:true,assignment:false,commentsPrivate:false,teacherId:row.teacher_id};
     if(!row)throw err('FORBIDDEN','You do not have access to this lesson.',403);
     if(row.student_revision===cachedLatest.revision){
-      const found=cachedLatest.items.get(lessonId);
-      if(found)return {isTeacher:false,assignment:found.assignment,commentsPrivate:found.commentsPrivate,teacherId:row.teacher_id};
-      throw err('FORBIDDEN','You do not have access to this lesson.',403);
+      return resolveFound(cachedLatest.items.get(lessonId),row.teacher_id);
     }
     const existingForRev=getCachedVisibility(cache,`${classId}:${row.student_revision}`);
     if(existingForRev){
       cache.latestByClass.set(classId,row.student_revision);
-      const found=existingForRev.get(lessonId);
-      if(found)return {isTeacher:false,assignment:found.assignment,commentsPrivate:found.commentsPrivate,teacherId:row.teacher_id};
-      throw err('FORBIDDEN','You do not have access to this lesson.',403);
+      return resolveFound(existingForRev.get(lessonId),row.teacher_id);
     }
     const blobRow=await db.prepare(`
       SELECT student_data FROM class_blobs
@@ -918,9 +942,7 @@ export async function authorizeLessonReader(db,userId,classId,lessonId,{cacheKey
     const course=await gunzipJson(blobRow.student_data,null,MAX_CLASS_JSON_BYTES);
     const items=buildVisibilityMap(course);
     setCachedVisibility(cache,classId,row.student_revision,items);
-    const found=items.get(lessonId);
-    if(found)return {isTeacher:false,assignment:found.assignment,commentsPrivate:found.commentsPrivate,teacherId:row.teacher_id};
-    throw err('FORBIDDEN','You do not have access to this lesson.',403);
+    return resolveFound(items.get(lessonId),row.teacher_id);
   }
   const row=await db.prepare(`
     SELECT b.teacher_id,b.student_revision,CASE WHEN b.teacher_id=? THEN NULL ELSE b.student_data END AS student_data
@@ -934,8 +956,7 @@ export async function authorizeLessonReader(db,userId,classId,lessonId,{cacheKey
     const course=await gunzipJson(row.student_data,null,MAX_CLASS_JSON_BYTES);
     const items=buildVisibilityMap(course);
     setCachedVisibility(cache,classId,row.student_revision,items);
-    const found=items.get(lessonId);
-    if(found)return {isTeacher:false,assignment:found.assignment,commentsPrivate:found.commentsPrivate,teacherId:row.teacher_id};
+    return resolveFound(items.get(lessonId),row.teacher_id);
   }
   throw err('FORBIDDEN','You do not have access to this lesson.',403);
 }
@@ -1135,7 +1156,7 @@ async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,n
     if(!isPublished(course,matchedUnit,matchedItem)){
       throw err('FORBIDDEN','This published item is unavailable.',403);
     }
-    if(matchedItem.type==='assignment'&&Array.isArray(matchedItem.submission_student_ids)&&matchedItem.submission_student_ids.length&&!matchedItem.submission_student_ids.includes(studentId))
+    if(matchedItem.type==='assignment'&&!(await hasStudentAssignmentAccess(db,studentId,classId,lessonId)))
       throw err('NOT_ELIGIBLE','You are not eligible to submit this assignment.',403);
     const {start:effectiveStart,cutoff}=participationWindow(course,matchedUnit,matchedItem);
     if(effectiveStart!=null&&now<effectiveStart){
@@ -1192,7 +1213,7 @@ export async function saveStudentLessonComments(
       WHERE ${studentWriteGuard} AND ${commentReviewGuard}
       ON CONFLICT(lesson_id,student_id) DO NOTHING
     `).bind(lessonId,studentId,class_id,client_request_id,compressed,now,published.count,published.signature,attachmentIds,refs.signature,refs.json,
-      class_id,studentId,classRevision,lessonId,studentId).run();
+      class_id,studentId,classRevision,lessonId,lessonId,studentId).run();
     if(!result?.meta?.changes){
       if(await assignmentReviewLocked(db,lessonId,studentId))throw reviewLockedError();
       throw participationConflict();
@@ -1206,7 +1227,7 @@ export async function saveStudentLessonComments(
         asset_set_signature=?,asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END
       WHERE lesson_id=? AND student_id=? AND class_id=? AND student_revision=? AND ${studentWriteGuard} AND ${commentReviewGuard}
     `).bind(compressed,nextRevision,client_request_id,now,published.signature,published.count,published.signature,attachmentIds,...referenceUpdateParams(refs),lessonId,studentId,class_id,currentRev,
-      class_id,studentId,classRevision,lessonId,studentId).run();
+      class_id,studentId,classRevision,lessonId,lessonId,studentId).run();
     if(!result?.meta?.changes){
       if(await assignmentReviewLocked(db,lessonId,studentId))throw reviewLockedError();
       throw err('REVISION_CONFLICT','Comments changed concurrently.',409);

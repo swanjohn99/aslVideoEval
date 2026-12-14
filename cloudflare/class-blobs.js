@@ -6,7 +6,7 @@ import {syncMediaReferences,mediaReferenceSet,referenceUpdateParams} from './med
 import {protectedAssignmentSnapshot} from '../shared/classes-data/model.js';
 import {canonicalJson} from '../shared/classes-data/contracts.js';
 import {validateScheduleHierarchy} from '../shared/classes-data/scheduling.js';
-import {isInactiveClass,projectStudentClass} from '../shared/classes-data/class-projection.js';
+import {isInactiveClass,projectStudentClass,collectStudentAssetIds} from '../shared/classes-data/class-projection.js';
 import {freezeClassLinks} from '../shared/classes-data/library-model.js';
 
 const MAX_CLASS_BLOB_BYTES=1_800_000;
@@ -15,9 +15,138 @@ const MAX_INLINE_LOCK_IDS=80;
 const changed=()=>Object.assign(new Error('A newer version of this class was saved. Load the latest version before saving.'),{code:'WORKSPACE_CHANGED',status:409});
 const assignmentLocked=(lockedIds,message='Students have already started working on a modified or deleted assignment. Create a replacement instead.')=>
   Object.assign(new Error(message),{code:'ASSIGNMENT_LOCKED',status:409,locked_assignment_ids:[...new Set(lockedIds)].sort()});
+const readOnlyError=(message='This class has ended. Student access is read-only.')=>
+  Object.assign(new Error(message),{code:'READ_ONLY',status:403});
+const invalidRequest=(message,code='INVALID_REQUEST',status=400)=>
+  Object.assign(new Error(message),{code,status});
 const validId=value=>typeof value==='string'&&value.length>0&&value.length<=128;
 const validActive=value=>value===0||value===1;
 const primary=db=>db.withSession?.('first-primary')??db;
+
+function assignmentExistsInCourse(course,assignmentId){
+  if(!course||typeof course!=='object'||!Array.isArray(course.units))return false;
+  for(const unit of course.units){
+    for(const item of Array.isArray(unit?.items)?unit.items:[]){
+      if(item?.type==='assignment'&&item.id===assignmentId)return true;
+    }
+  }
+  return false;
+}
+
+function filterDeniedAssignments(course,deniedIds){
+  if(!course||typeof course!=='object'||!deniedIds||deniedIds.size===0)return course;
+  return {
+    ...course,
+    units:Array.isArray(course.units)?course.units.map(unit=>({
+      ...unit,
+      items:Array.isArray(unit?.items)?unit.items.filter(item=>!(item?.type==='assignment'&&deniedIds.has(item.id))):[]
+    })):[]
+  };
+}
+
+export async function hasStudentAssignmentAccess(database,userId,classId,assignmentId){
+  if(!validId(userId)||!validId(classId)||!validId(assignmentId))return false;
+  const db=primary(database);
+  const row=await db.prepare(`
+    SELECT 1
+    FROM class_blob_memberships m
+    JOIN class_blobs b ON b.class_id=m.class_id
+    WHERE m.class_id=? AND m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+      AND NOT EXISTS (
+        SELECT 1
+        FROM class_blob_assignment_restrictions r
+        WHERE r.class_id=m.class_id AND r.assignment_id=?
+          AND NOT EXISTS (
+            SELECT 1 FROM class_blob_assignment_grants g
+            WHERE g.class_id=r.class_id AND g.assignment_id=r.assignment_id AND g.user_id=m.user_id
+          )
+      )
+  `).bind(classId,userId,assignmentId).first();
+  return Boolean(row);
+}
+
+export async function loadDeniedAssignmentIdsForClass(database,userId,classId){
+  if(!validId(userId)||!validId(classId))return new Set();
+  const db=primary(database);
+  const {results}=await db.prepare(`
+    SELECT r.assignment_id
+    FROM class_blob_assignment_restrictions r
+    WHERE r.class_id=?
+      AND NOT EXISTS (
+        SELECT 1 FROM class_blob_assignment_grants g
+        WHERE g.class_id=r.class_id AND g.assignment_id=r.assignment_id AND g.user_id=?
+      )
+  `).bind(classId,userId).all();
+  return new Set((results||[]).map(row=>row.assignment_id).filter(validId));
+}
+
+export async function hasAuthorizedStudentClassAsset(database,userId,assetId,{allowExpired=false,requiredOwnerId=null}={}){
+  if(!validId(userId)||!validId(assetId))return false;
+  const db=primary(database);
+  const liveFilter=allowExpired
+    ? ''
+    : "ba.retired_at IS NULL AND (ba.expires_at IS NULL OR ba.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER)) AND ";
+  const ownerSql=requiredOwnerId?' AND b.teacher_id=?':'';
+  const bindings=requiredOwnerId?[assetId,userId,requiredOwnerId]:[assetId,userId];
+  const {results}=await db.prepare(`
+    SELECT DISTINCT b.class_id,
+      EXISTS (
+        SELECT 1 FROM class_blob_assignment_restrictions r
+        WHERE r.class_id=b.class_id
+          AND NOT EXISTS (
+            SELECT 1 FROM class_blob_assignment_grants g
+            WHERE g.class_id=r.class_id AND g.assignment_id=r.assignment_id AND g.user_id=m.user_id
+          )
+      ) AS has_denied
+    FROM media_references ba
+    JOIN class_blob_memberships m ON m.class_id=ba.source_id
+    JOIN class_blobs b ON b.class_id=ba.source_id
+    WHERE ${liveFilter}ba.source_type='class' AND ba.asset_id=? AND m.user_id=?
+      AND b.student_data IS NOT NULL AND b.marked_for_deletion=0${ownerSql}
+  `).bind(...bindings).all();
+  if(!results?.length)return false;
+  if(results.some(row=>Number(row.has_denied)===0))return true;
+  for(const row of results){
+    const blobRow=await db.prepare(
+      'SELECT student_data FROM class_blobs WHERE class_id=? AND student_data IS NOT NULL AND marked_for_deletion=0'
+    ).bind(row.class_id).first();
+    if(!blobRow?.student_data)continue;
+    const deniedIds=await loadDeniedAssignmentIdsForClass(db,userId,row.class_id);
+    const course=await gunzipClassJson(blobRow.student_data);
+    const filtered=filterDeniedAssignments(course,deniedIds);
+    if(collectStudentAssetIds(filtered).includes(assetId))return true;
+  }
+  return false;
+}
+
+export async function loadTeacherClassAssignmentAccessMap(database,teacherId,{active=null,classId=null}={}){
+  if(!validId(teacherId))throw new TypeError('Invalid teacher ID');
+  const db=primary(database);
+  const filters=['b.teacher_id=?','b.marked_for_deletion=0'];
+  const bindings=[teacherId];
+  if(validId(classId)){
+    filters.push('r.class_id=?');
+    bindings.push(classId);
+  }else if(active===0||active===1){
+    filters.push('b.active=?');
+    bindings.push(active);
+  }
+  const {results}=await db.prepare(`
+    SELECT r.class_id, r.assignment_id, COUNT(DISTINCT g.user_id) AS grant_count
+    FROM class_blob_assignment_restrictions r
+    JOIN class_blobs b ON b.class_id=r.class_id
+    LEFT JOIN class_blob_assignment_grants g ON g.class_id=r.class_id AND g.assignment_id=r.assignment_id
+    WHERE ${filters.join(' AND ')}
+    GROUP BY r.class_id, r.assignment_id
+  `).bind(...bindings).all();
+  const byClass=new Map();
+  for(const row of results||[]){
+    let map=byClass.get(row.class_id);
+    if(!map){map=Object.create(null);byClass.set(row.class_id,map);}
+    map[row.assignment_id]=Number(row.grant_count||0);
+  }
+  return byClass;
+}
 
 async function gunzipClassJson(blob){
   const bytes=blob instanceof Uint8Array?blob:new Uint8Array(blob);
@@ -199,15 +328,18 @@ export async function loadTeacherClassRevisions(database,teacherId,{publishedOnl
   // Optional active=0|1 separates frequently refreshed active classes from archived/inactive classes.
   const activeFilter=active===0||active===1?' AND b.active=?':'';
   const bindings=active===0||active===1?[teacherId,active]:[teacherId];
-  const {results}=await db.prepare(`
-    SELECT b.class_id,b.active,b.teacher_revision,b.student_revision,b.updated_at,b.last_save_id,b.member_count,
-      a.activity_json,r.activity_json AS review_activity_json
-    FROM class_blobs b
-    LEFT JOIN class_assignment_activity a ON a.class_id=b.class_id
-    LEFT JOIN class_comment_review_activity r ON r.class_id=b.class_id
-    WHERE b.teacher_id=? AND b.marked_for_deletion=0${activeFilter}${publishedOnly?' AND b.student_data IS NOT NULL':''}
-    ORDER BY b.class_id
-  `).bind(...bindings).all();
+  const [{results},accessMap]=await Promise.all([
+    db.prepare(`
+      SELECT b.class_id,b.active,b.teacher_revision,b.student_revision,b.updated_at,b.last_save_id,b.member_count,
+        a.activity_json,r.activity_json AS review_activity_json
+      FROM class_blobs b
+      LEFT JOIN class_assignment_activity a ON a.class_id=b.class_id
+      LEFT JOIN class_comment_review_activity r ON r.class_id=b.class_id
+      WHERE b.teacher_id=? AND b.marked_for_deletion=0${activeFilter}${publishedOnly?' AND b.student_data IS NOT NULL':''}
+      ORDER BY b.class_id
+    `).bind(...bindings).all(),
+    loadTeacherClassAssignmentAccessMap(db,teacherId,{active})
+  ]);
   return (results||[]).map(row=>({
     class_id:row.class_id,
     active:row.active,
@@ -216,7 +348,8 @@ export async function loadTeacherClassRevisions(database,teacherId,{publishedOnl
     updated_at:row.updated_at,
     last_save_id:row.last_save_id,
     member_count:Number(row.member_count||0),
-    activity:mergeReviewActivity(parseClassActivityJson(row.activity_json),row.review_activity_json)
+    activity:mergeReviewActivity(parseClassActivityJson(row.activity_json),row.review_activity_json),
+    assignment_access:accessMap.get(row.class_id)||{}
   }));
 }
 
@@ -307,11 +440,13 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   const existing=await db.prepare(`
     SELECT b.teacher_revision,b.student_revision,b.active,b.last_save_id,
       b.student_data IS NOT NULL AS was_published,
+      EXISTS(SELECT 1 FROM class_blob_assignment_restrictions WHERE class_id=b.class_id) AS has_restrictions,
       CASE WHEN b.teacher_revision=? THEN b.student_data IS NOT ? ELSE 0 END AS student_changed,
       CASE WHEN b.teacher_revision=? AND
         (b.student_data IS NOT NULL OR COALESCE(a.activity_json,'{}')<>'{}'
          OR EXISTS(SELECT 1 FROM lesson_teacher_comment_blobs WHERE class_id=b.class_id)
-         OR EXISTS(SELECT 1 FROM lesson_student_comment_blobs WHERE class_id=b.class_id))
+         OR EXISTS(SELECT 1 FROM lesson_student_comment_blobs WHERE class_id=b.class_id)
+         OR EXISTS(SELECT 1 FROM class_blob_assignment_restrictions WHERE class_id=b.class_id))
         THEN b.teacher_data END AS teacher_data,
       a.activity_json
     FROM class_blobs b
@@ -336,7 +471,7 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     }catch{
       throw Object.assign(new Error('Invalid gzip teacher class document'),{code:'INVALID_DOCUMENT',status:400});
     }
-    if(existing.was_published||startedIds.size>0){
+    if(existing.was_published||startedIds.size>0||existing.has_restrictions){
       ({deletedIds,modifiedVersions}=findChangedOrDeletedAssignments(existingCourse,incomingCourse));
       const alreadyLocked=deletedIds.filter(id=>startedIds.has(id));
       if(alreadyLocked.length){
@@ -385,6 +520,14 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
         WHERE class_id=? AND assignment_id IN (SELECT key FROM json_each(?))
           AND EXISTS (SELECT 1 FROM class_blobs WHERE class_id=? AND teacher_id=? AND teacher_revision=? AND last_save_id=?)
       `).bind(updatedVersions,classId,updatedVersions,classId,teacherId,revision,save_id));
+    }
+    if(deletedIds.length&&existing.has_restrictions){
+      const deletedJson=JSON.stringify(deletedIds);
+      extraStatements.push(db.prepare(`
+        DELETE FROM class_blob_assignment_restrictions
+        WHERE class_id=? AND assignment_id IN (SELECT value FROM json_each(?))
+          AND EXISTS (SELECT 1 FROM class_blobs WHERE class_id=? AND teacher_id=? AND teacher_revision=? AND last_save_id=?)
+      `).bind(classId,deletedJson,classId,teacherId,revision,save_id));
     }
     if(removedLessonIds.length){
       const removedJson=JSON.stringify(removedLessonIds);
@@ -564,7 +707,7 @@ export async function loadEnrolledStudentClassRevisions(database,userId,{include
     'SELECT own_assets_revision FROM teacher_sync_revisions WHERE teacher_id=?'
   ).bind(userId).first())?.own_assets_revision||0):null;
   const {results}=await db.prepare(`
-    SELECT b.class_id,b.active,b.student_revision,b.updated_at
+    SELECT b.class_id,b.active,b.student_revision,b.updated_at,m.assignment_access_revision
       ${includeAssetRevisions?',b.assets_revision':''}
     FROM class_blob_memberships m
     JOIN class_blobs b ON b.class_id=m.class_id
@@ -575,6 +718,7 @@ export async function loadEnrolledStudentClassRevisions(database,userId,{include
     class_id:row.class_id,
     active:row.active,
     revision:row.student_revision,
+    assignment_access_revision:Number(row.assignment_access_revision||0),
     updated_at:row.updated_at,
     ...(includeAssetRevisions?{assets_revision:Number(row.assets_revision)}:{})
   }));
@@ -602,18 +746,25 @@ export async function loadEnrolledStudentClass(database,userId,classId){
   if(!validId(userId)||!validId(classId))throw new TypeError('Invalid user ID or class ID');
   const db=primary(database);
   const row=await db.prepare(`
-    SELECT b.class_id,b.active,b.student_revision,b.student_data,b.updated_at
+    SELECT b.class_id,b.active,b.student_revision,b.student_data,b.updated_at,m.assignment_access_revision
     FROM class_blob_memberships m
     JOIN class_blobs b ON b.class_id=m.class_id
     WHERE m.user_id=? AND b.class_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
   `).bind(userId,classId).first();
   if(!row)return null;
+  const deniedIds=await loadDeniedAssignmentIdsForClass(db,userId,classId);
+  let data=new Uint8Array(row.student_data);
+  if(deniedIds.size>0){
+    const course=await gunzipClassJson(data);
+    data=await gzipClassJson(canonicalJson(filterDeniedAssignments(course,deniedIds)));
+  }
   return {
     class_id:row.class_id,
     active:row.active,
     revision:row.student_revision,
+    assignment_access_revision:Number(row.assignment_access_revision||0),
     updated_at:row.updated_at,
-    data:new Uint8Array(row.student_data)
+    data
   };
 }
 
@@ -637,11 +788,113 @@ function formatAssetRow(row){
 export async function loadEnrolledStudentAssets(database,userId,{includeAssetRevisions=false}={}){
   if(!validId(userId))throw new TypeError('Invalid user ID');
   const db=primary(database);
-  // Explicit json() at the scalar subquery boundary preserves the nested array
-  // even when SQLite drops the JSON subtype during query evaluation.
+  // Zero-BLOB-read pre-check: inspect which enrolled published classes have
+  // restricted assignments that exclude this student.
+  const {results:deniedRows}=await db.prepare(`
+    SELECT DISTINCT r.class_id, r.assignment_id
+    FROM class_blob_memberships m
+    JOIN class_blobs b ON b.class_id=m.class_id
+    JOIN class_blob_assignment_restrictions r ON r.class_id=b.class_id
+    WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+      AND NOT EXISTS (
+        SELECT 1 FROM class_blob_assignment_grants g
+        WHERE g.class_id=r.class_id AND g.assignment_id=r.assignment_id AND g.user_id=m.user_id
+      )
+  `).bind(userId).all();
+
+  if(!deniedRows?.length){
+    // Fast path: zero BLOB reads when all accessible assignments are unrestricted or granted.
+    // Explicit json() at the scalar subquery boundary preserves the nested array
+    // even when SQLite drops the JSON subtype during query evaluation.
+    const {results}=await db.prepare(`
+      SELECT v.id AS id,v.kind,v.filename,v.mime,v.size,v.metadata_json,v.archive_expires_at
+        ${includeAssetRevisions?',NULL AS revision_snapshot':''}
+      FROM (
+        SELECT v.id
+        FROM assets v
+        WHERE v.owner_id=? AND v.archive_deleted_at IS NULL
+        UNION
+        SELECT ba.asset_id AS id
+        FROM class_blob_memberships m
+        JOIN class_blobs b ON b.class_id=m.class_id
+        JOIN media_references ba ON ba.source_type='class' AND ba.source_id=b.class_id
+        WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+      ) ids
+      JOIN assets v ON v.id=ids.id
+      WHERE v.archive_deleted_at IS NULL
+        AND NOT EXISTS(
+          SELECT 1 FROM media_workflows w
+          WHERE w.asset_id=v.id AND w.asset_id IS NOT NULL AND w.status<>'committed'
+        )
+      ${includeAssetRevisions?`UNION ALL
+        SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,
+          json_object(
+            'own_assets_revision',COALESCE((SELECT own_assets_revision FROM teacher_sync_revisions WHERE teacher_id=?),0),
+            'class_asset_revisions',json((
+              SELECT json_group_array(json_array(b.class_id,b.assets_revision))
+              FROM class_blob_memberships m JOIN class_blobs b ON b.class_id=m.class_id
+              WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+            )),
+            'class_access_revisions',json((
+              SELECT json_group_array(json_array(m.class_id,m.assignment_access_revision))
+              FROM class_blob_memberships m JOIN class_blobs b ON b.class_id=m.class_id
+              WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+            ))
+          )`:''}
+      ORDER BY id
+    `).bind(userId,userId,...(includeAssetRevisions?[userId,userId,userId]:[])).all();
+    if(!includeAssetRevisions)return (results||[]).map(formatAssetRow);
+    const snapshot=(results||[]).find(row=>row.revision_snapshot!=null);
+    if(!snapshot)throw Error('Missing student asset revision snapshot');
+    return {
+      ...JSON.parse(snapshot.revision_snapshot),
+      assets:(results||[]).filter(row=>row.revision_snapshot==null).map(formatAssetRow)
+    };
+  }
+
+  // Filtered path: filter assets strictly from accessible items on restricted classes
+  // while keeping fast indexed media_references for unrestricted classes.
+  const deniedByClass=new Map();
+  for(const row of deniedRows){
+    let set=deniedByClass.get(row.class_id);
+    if(!set){set=new Set();deniedByClass.set(row.class_id,set);}
+    set.add(row.assignment_id);
+  }
+  const restrictedJson=JSON.stringify([...deniedByClass.keys()]);
+  const ownRev=includeAssetRevisions?Number((await db.prepare(
+    'SELECT own_assets_revision FROM teacher_sync_revisions WHERE teacher_id=?'
+  ).bind(userId).first())?.own_assets_revision||0):0;
+  const {results:classRows}=await db.prepare(`
+    SELECT b.class_id,b.assets_revision,m.assignment_access_revision,
+      CASE WHEN b.class_id IN (SELECT value FROM json_each(?)) THEN b.student_data ELSE NULL END AS student_data
+    FROM class_blob_memberships m
+    JOIN class_blobs b ON b.class_id=m.class_id
+    WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+    ORDER BY b.class_id
+  `).bind(restrictedJson,userId).all();
+
+  const unrestrictedClassIds=[];
+  const filteredAssetIds=new Set();
+  const classAssetRevisions=[];
+  const classAccessRevisions=[];
+  for(const row of classRows||[]){
+    classAssetRevisions.push([row.class_id,Number(row.assets_revision||0)]);
+    classAccessRevisions.push([row.class_id,Number(row.assignment_access_revision||0)]);
+    const deniedIds=deniedByClass.get(row.class_id);
+    if(deniedIds&&row.student_data){
+      const course=await gunzipClassJson(row.student_data);
+      for(const assetId of collectStudentAssetIds(filterDeniedAssignments(course,deniedIds))){
+        filteredAssetIds.add(assetId);
+      }
+    }else if(!deniedIds){
+      unrestrictedClassIds.push(row.class_id);
+    }
+  }
+
+  const unrestrictedJson=JSON.stringify(unrestrictedClassIds);
+  const filteredAssetJson=JSON.stringify([...filteredAssetIds]);
   const {results}=await db.prepare(`
     SELECT v.id AS id,v.kind,v.filename,v.mime,v.size,v.metadata_json,v.archive_expires_at
-      ${includeAssetRevisions?',NULL AS revision_snapshot':''}
     FROM (
       SELECT v.id
       FROM assets v
@@ -652,6 +905,15 @@ export async function loadEnrolledStudentAssets(database,userId,{includeAssetRev
       JOIN class_blobs b ON b.class_id=m.class_id
       JOIN media_references ba ON ba.source_type='class' AND ba.source_id=b.class_id
       WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+        AND b.class_id IN (SELECT value FROM json_each(?))
+      UNION
+      SELECT ba.asset_id AS id
+      FROM class_blob_memberships m
+      JOIN class_blobs b ON b.class_id=m.class_id
+      JOIN media_references ba ON ba.source_type='class' AND ba.source_id=b.class_id
+      WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+        AND b.class_id IN (SELECT value FROM json_each(?))
+        AND ba.asset_id IN (SELECT value FROM json_each(?))
     ) ids
     JOIN assets v ON v.id=ids.id
     WHERE v.archive_deleted_at IS NULL
@@ -659,25 +921,16 @@ export async function loadEnrolledStudentAssets(database,userId,{includeAssetRev
         SELECT 1 FROM media_workflows w
         WHERE w.asset_id=v.id AND w.asset_id IS NOT NULL AND w.status<>'committed'
       )
-    ${includeAssetRevisions?`UNION ALL
-      SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,
-        json_object(
-          'own_assets_revision',COALESCE((SELECT own_assets_revision FROM teacher_sync_revisions WHERE teacher_id=?),0),
-          'class_asset_revisions',json((
-            SELECT json_group_array(json_array(b.class_id,b.assets_revision))
-            FROM class_blob_memberships m JOIN class_blobs b ON b.class_id=m.class_id
-            WHERE m.user_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
-          ))
-        )`:''}
-    ORDER BY id
-  `).bind(userId,userId,...(includeAssetRevisions?[userId,userId]:[])).all();
-  if(!includeAssetRevisions)return (results||[]).map(formatAssetRow);
-  // The revision sentinel and authorized metadata share one SQL snapshot.
-  const snapshot=(results||[]).find(row=>row.revision_snapshot!=null);
-  if(!snapshot)throw Error('Missing student asset revision snapshot');
+    ORDER BY v.id
+  `).bind(userId,userId,unrestrictedJson,userId,restrictedJson,filteredAssetJson).all();
+
+  const assets=(results||[]).map(formatAssetRow);
+  if(!includeAssetRevisions)return assets;
   return {
-    ...JSON.parse(snapshot.revision_snapshot),
-    assets:(results||[]).filter(row=>row.revision_snapshot==null).map(formatAssetRow)
+    own_assets_revision:ownRev,
+    class_asset_revisions:classAssetRevisions,
+    class_access_revisions:classAccessRevisions,
+    assets
   };
 }
 
@@ -723,46 +976,309 @@ export async function loadTeacherClassMembers(database,teacherId,classId){
   if(!validId(teacherId)||!validId(classId))throw new TypeError('Invalid teacher ID or class ID');
   const db=primary(database);
   const owned=await db.prepare(
-    'SELECT class_id FROM class_blobs WHERE class_id=? AND teacher_id=? AND marked_for_deletion=0'
+    'SELECT class_id,active FROM class_blobs WHERE class_id=? AND teacher_id=? AND marked_for_deletion=0'
   ).bind(classId,teacherId).first();
   if(!owned)return null;
-  const {results}=await db.prepare(
-    'SELECT id,email,user_id,created_at FROM class_blob_memberships WHERE class_id=? ORDER BY created_at ASC,email COLLATE NOCASE ASC'
-  ).bind(classId).all();
+  const [activeRes,removedRes]=await db.batch([
+    db.prepare(`
+      SELECT m.id,m.email,u.display_name,m.user_id,m.created_at
+      FROM class_blob_memberships m
+      LEFT JOIN users u ON u.id=m.user_id
+      WHERE m.class_id=?
+      ORDER BY COALESCE(NULLIF(TRIM(u.display_name),''),m.email) COLLATE NOCASE ASC,m.created_at ASC
+    `).bind(classId),
+    db.prepare(`
+      SELECT r.user_id,u.display_name,u.email
+      FROM class_blob_invitation_removals r
+      LEFT JOIN users u ON u.id=r.user_id
+      WHERE r.class_id=?
+      ORDER BY COALESCE(NULLIF(TRIM(u.display_name),''),COALESCE(u.email,r.user_id)) COLLATE NOCASE ASC
+    `).bind(classId)
+  ]);
   return {
-    members:(results||[]).map(row=>({
+    class_id:classId,
+    editable:Number(owned.active)===1,
+    members:(activeRes?.results||[]).map(row=>({
       id:row.id,
       email:row.email,
+      display_name:row.display_name||null,
       user_id:row.user_id,
       created_at:row.created_at
+    })),
+    removed_members:(removedRes?.results||[]).map(row=>({
+      user_id:row.user_id,
+      display_name:row.display_name||null,
+      email:row.email||null
     }))
   };
 }
 
-export async function removeTeacherClassMembers(database,teacherId,classId,membershipIds){
+export async function removeTeacherClassMembers(database,teacherId,classId,selection){
   if(!validId(teacherId)||!validId(classId))throw new TypeError('Invalid teacher ID or class ID');
-  const ids=[...new Set((membershipIds||[]).filter(validId))];
+  const membershipIds=Array.isArray(selection)
+    ? [...new Set(selection.filter(validId))]
+    : [...new Set((selection?.membership_ids||[]).filter(validId))];
+  const userIds=Array.isArray(selection)
+    ? []
+    : [...new Set((selection?.user_ids||[]).filter(validId))];
   const db=primary(database);
   const owned=await db.prepare(
-    'SELECT class_id FROM class_blobs WHERE class_id=? AND teacher_id=? AND marked_for_deletion=0'
+    'SELECT class_id,active FROM class_blobs WHERE class_id=? AND teacher_id=? AND marked_for_deletion=0'
   ).bind(classId,teacherId).first();
   if(!owned)return null;
+  if(Number(owned.active)!==1)throw readOnlyError('This class has ended. Student access is read-only.');
   let removed=0;
-  if(ids.length){
-    const placeholders=ids.map(()=>'?').join(',');
+  if(membershipIds.length||userIds.length){
+    const clauses=[];
+    const params=[classId];
+    if(membershipIds.length){
+      clauses.push(`id IN (${membershipIds.map(()=>'?').join(',')})`);
+      params.push(...membershipIds);
+    }
+    if(userIds.length){
+      clauses.push(`user_id IN (${userIds.map(()=>'?').join(',')})`);
+      params.push(...userIds);
+    }
+    const filterSql=`class_id=? AND (${clauses.join(' OR ')})`;
     const results=await db.batch([
       db.prepare(`
         INSERT OR IGNORE INTO class_blob_invitation_removals(class_id,user_id)
         SELECT class_id,user_id FROM class_blob_memberships
-        WHERE class_id=? AND id IN (${placeholders})
-      `).bind(classId,...ids),
+        WHERE ${filterSql}
+      `).bind(...params),
       db.prepare(`
         DELETE FROM class_blob_memberships
-        WHERE class_id=? AND id IN (${placeholders})
-      `).bind(classId,...ids)
+        WHERE ${filterSql}
+      `).bind(...params)
     ]);
     removed=results?.[1]?.meta?.changes??results?.[1]?.changes??0;
   }
+  const [latest,accessMap]=await Promise.all([
+    loadTeacherClassMembers(db,teacherId,classId),
+    loadTeacherClassAssignmentAccessMap(db,teacherId,{classId})
+  ]);
+  return {
+    removed,
+    editable:latest?.editable??true,
+    members:latest?.members||[],
+    removed_members:latest?.removed_members||[],
+    assignment_access:accessMap.get(classId)||{}
+  };
+}
+
+export async function restoreTeacherClassMembers(database,teacherId,classId,userIds,now=Date.now()){
+  if(!validId(teacherId)||!validId(classId))throw new TypeError('Invalid teacher ID or class ID');
+  const ids=[...new Set((userIds||[]).filter(validId))];
+  const db=primary(database);
+  const owned=await db.prepare(
+    'SELECT class_id,active FROM class_blobs WHERE class_id=? AND teacher_id=? AND marked_for_deletion=0'
+  ).bind(classId,teacherId).first();
+  if(!owned)return null;
+  if(Number(owned.active)!==1)throw readOnlyError('This class has ended. Student access is read-only.');
+  let restored=0;
+  if(ids.length){
+    const placeholders=ids.map(()=>'?').join(',');
+    const results=await db.batch([
+      db.prepare(`
+        INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at,assignment_access_revision)
+        SELECT lower(hex(randomblob(16))),r.class_id,lower(trim(u.email)),r.user_id,?,?
+        FROM class_blob_invitation_removals r
+        JOIN users u ON u.id=r.user_id
+        WHERE r.class_id=? AND r.user_id IN (${placeholders})
+          AND u.email IS NOT NULL AND trim(u.email)<>''
+        ON CONFLICT DO NOTHING
+      `).bind(now,Math.max(1,now),classId,...ids),
+      db.prepare(`
+        DELETE FROM class_blob_invitation_removals
+        WHERE class_id=? AND user_id IN (${placeholders})
+          AND EXISTS(
+            SELECT 1 FROM class_blob_memberships m
+            WHERE m.class_id=class_blob_invitation_removals.class_id AND m.user_id=class_blob_invitation_removals.user_id
+          )
+      `).bind(classId,...ids)
+    ]);
+    restored=results?.[0]?.meta?.changes??results?.[0]?.changes??0;
+  }
   const latest=await loadTeacherClassMembers(db,teacherId,classId);
-  return {removed,members:latest?.members||[]};
+  return {
+    restored,
+    editable:latest?.editable??true,
+    members:latest?.members||[],
+    removed_members:latest?.removed_members||[]
+  };
+}
+
+export async function loadTeacherAssignmentAccess(database,teacherId,classId,assignmentId){
+  if(!validId(teacherId)||!validId(classId)||!validId(assignmentId))throw new TypeError('Invalid assignment access lookup');
+  const db=primary(database);
+  const [headRes,membersRes]=await db.batch([
+    db.prepare(`
+      SELECT b.class_id,b.active,(b.student_data IS NOT NULL) AS published,
+        EXISTS(SELECT 1 FROM class_blob_assignment_restrictions r WHERE r.class_id=b.class_id AND r.assignment_id=?) AS restricted
+      FROM class_blobs b
+      WHERE b.class_id=? AND b.teacher_id=? AND b.marked_for_deletion=0
+    `).bind(assignmentId,classId,teacherId),
+    db.prepare(`
+      SELECT m.user_id,u.display_name,m.email,m.created_at,
+        (g.user_id IS NOT NULL) AS granted,
+        resp.started_at,resp.submitted_at,
+        (resp.assignment_id IS NOT NULL OR EXISTS(
+          SELECT 1 FROM lesson_student_comment_blobs lc
+          WHERE lc.class_id=m.class_id AND lc.lesson_id=? AND lc.student_id=m.user_id
+        )) AS has_activity
+      FROM class_blob_memberships m
+      LEFT JOIN users u ON u.id=m.user_id
+      LEFT JOIN class_blob_assignment_grants g ON g.class_id=m.class_id AND g.assignment_id=? AND g.user_id=m.user_id
+      LEFT JOIN assignment_response_blobs resp ON resp.class_id=m.class_id AND resp.assignment_id=? AND resp.student_id=m.user_id
+      WHERE m.class_id=?
+      ORDER BY COALESCE(NULLIF(TRIM(u.display_name),''),m.email) COLLATE NOCASE ASC,m.created_at ASC
+    `).bind(assignmentId,assignmentId,assignmentId,classId)
+  ]);
+  const head=headRes?.results?.[0];
+  if(!head)return null;
+  const restricted=Boolean(head.restricted);
+  return {
+    class_id:classId,
+    assignment_id:assignmentId,
+    mode:restricted?'selected':'all',
+    editable:Number(head.active)===1,
+    published:Boolean(head.published),
+    members:(membersRes?.results||[]).map(row=>({
+      user_id:row.user_id,
+      display_name:row.display_name||null,
+      email:row.email,
+      has_access:!restricted||Boolean(row.granted),
+      has_activity:Boolean(row.has_activity),
+      started_at:row.started_at??null,
+      submitted_at:row.submitted_at??null
+    }))
+  };
+}
+
+export async function mutateTeacherAssignmentAccess(database,teacherId,classId,assignmentId,body,now=Date.now()){
+  if(!validId(teacherId)||!validId(classId)||!validId(assignmentId))throw new TypeError('Invalid assignment access mutation');
+  const db=primary(database);
+  const owned=await db.prepare(`
+    SELECT class_id,active,teacher_data,
+      EXISTS(SELECT 1 FROM class_blob_assignment_restrictions WHERE class_id=class_blobs.class_id AND assignment_id=?) AS was_restricted
+    FROM class_blobs
+    WHERE class_id=? AND teacher_id=? AND marked_for_deletion=0
+  `).bind(assignmentId,classId,teacherId).first();
+  if(!owned)return null;
+  if(Number(owned.active)!==1)throw readOnlyError('This class has ended. Assignment student access is read-only.');
+  let course=null;
+  try{course=owned.teacher_data?await gunzipClassJson(owned.teacher_data):null;}catch{}
+  if(!assignmentExistsInCourse(course,assignmentId)){
+    throw invalidRequest('Assignment not found in this class.','NOT_FOUND',404);
+  }
+
+  const action=body?.action;
+  const wasRestricted=Boolean(owned.was_restricted);
+  if(action==='set_mode'){
+    const mode=body?.mode;
+    if(mode==='all'){
+      if(wasRestricted){
+        await db.batch([
+          db.prepare(`
+            UPDATE class_blob_memberships
+            SET assignment_access_revision=assignment_access_revision+1
+            WHERE class_id=?
+              AND EXISTS(SELECT 1 FROM class_blob_assignment_restrictions r WHERE r.class_id=class_blob_memberships.class_id AND r.assignment_id=?)
+              AND NOT EXISTS(SELECT 1 FROM class_blob_assignment_grants g WHERE g.class_id=class_blob_memberships.class_id AND g.assignment_id=? AND g.user_id=class_blob_memberships.user_id)
+          `).bind(classId,assignmentId,assignmentId),
+          db.prepare('DELETE FROM class_blob_assignment_restrictions WHERE class_id=? AND assignment_id=?').bind(classId,assignmentId)
+        ]);
+      }
+    }else if(mode==='selected'){
+      if(!wasRestricted){
+        await db.batch([
+          db.prepare('INSERT INTO class_blob_assignment_restrictions(class_id,assignment_id,updated_at) VALUES(?,?,?) ON CONFLICT DO NOTHING').bind(classId,assignmentId,now),
+          db.prepare(`
+            INSERT OR IGNORE INTO class_blob_assignment_grants(class_id,assignment_id,user_id,created_at)
+            SELECT r.class_id,r.assignment_id,m.user_id,?
+            FROM class_blob_assignment_restrictions r
+            JOIN class_blob_memberships m ON m.class_id=r.class_id
+            WHERE r.class_id=? AND r.assignment_id=? AND r.updated_at=?
+          `).bind(now,classId,assignmentId,now)
+        ]);
+      }
+    }else{
+      throw invalidRequest('mode must be all or selected.');
+    }
+  }else if(action==='grant'){
+    const userId=body?.user_id;
+    if(!validId(userId))throw invalidRequest('user_id is required.');
+    const member=await db.prepare('SELECT user_id FROM class_blob_memberships WHERE class_id=? AND user_id=?').bind(classId,userId).first();
+    if(!member)throw invalidRequest('Student is not enrolled in this class.','NOT_FOUND',404);
+    if(wasRestricted){
+      await db.batch([
+        db.prepare(`
+          UPDATE class_blob_memberships
+          SET assignment_access_revision=assignment_access_revision+1
+          WHERE class_id=? AND user_id=?
+            AND NOT EXISTS(SELECT 1 FROM class_blob_assignment_grants g WHERE g.class_id=? AND g.assignment_id=? AND g.user_id=?)
+        `).bind(classId,userId,classId,assignmentId,userId),
+        db.prepare('INSERT OR IGNORE INTO class_blob_assignment_grants(class_id,assignment_id,user_id,created_at) VALUES(?,?,?,?)').bind(classId,assignmentId,userId,now)
+      ]);
+    }
+  }else if(action==='remove'){
+    const userId=body?.user_id;
+    if(!validId(userId))throw invalidRequest('user_id is required.');
+    const member=await db.prepare('SELECT user_id FROM class_blob_memberships WHERE class_id=? AND user_id=?').bind(classId,userId).first();
+    if(!member)throw invalidRequest('Student is not enrolled in this class.','NOT_FOUND',404);
+    const statements=[
+      db.prepare('INSERT OR IGNORE INTO class_blob_assignment_restrictions(class_id,assignment_id,updated_at) VALUES(?,?,?)').bind(classId,assignmentId,now)
+    ];
+    if(!wasRestricted){
+      statements.push(
+        db.prepare(`
+          INSERT OR IGNORE INTO class_blob_assignment_grants(class_id,assignment_id,user_id,created_at)
+          SELECT r.class_id,r.assignment_id,m.user_id,?
+          FROM class_blob_assignment_restrictions r
+          JOIN class_blob_memberships m ON m.class_id=r.class_id
+          WHERE r.class_id=? AND r.assignment_id=? AND r.updated_at=? AND m.user_id<>?
+        `).bind(now,classId,assignmentId,now,userId)
+      );
+    }
+    statements.push(
+      db.prepare('UPDATE class_blob_memberships SET assignment_access_revision=assignment_access_revision+1 WHERE class_id=? AND user_id=?').bind(classId,userId),
+      db.prepare('DELETE FROM class_blob_assignment_grants WHERE class_id=? AND assignment_id=? AND user_id=?').bind(classId,assignmentId,userId),
+      db.prepare('DELETE FROM assignment_response_blobs WHERE class_id=? AND assignment_id=? AND student_id=?').bind(classId,assignmentId,userId),
+      db.prepare('DELETE FROM lesson_student_comment_blobs WHERE class_id=? AND lesson_id=? AND student_id=?').bind(classId,assignmentId,userId)
+    );
+    await db.batch(statements);
+  }else if(action==='remove_all'){
+    await db.batch([
+      db.prepare(`
+        UPDATE class_blob_memberships
+        SET assignment_access_revision=assignment_access_revision+1
+        WHERE class_id=?
+          AND (
+            NOT EXISTS(SELECT 1 FROM class_blob_assignment_restrictions r WHERE r.class_id=? AND r.assignment_id=?)
+            OR EXISTS(SELECT 1 FROM class_blob_assignment_grants g WHERE g.class_id=? AND g.assignment_id=? AND g.user_id=class_blob_memberships.user_id)
+          )
+      `).bind(classId,classId,assignmentId,classId,assignmentId),
+      db.prepare('INSERT INTO class_blob_assignment_restrictions(class_id,assignment_id,updated_at) VALUES(?,?,?) ON CONFLICT(class_id,assignment_id) DO UPDATE SET updated_at=excluded.updated_at').bind(classId,assignmentId,now),
+      db.prepare('DELETE FROM class_blob_assignment_grants WHERE class_id=? AND assignment_id=?').bind(classId,assignmentId),
+      db.prepare('DELETE FROM assignment_response_blobs WHERE class_id=? AND assignment_id=?').bind(classId,assignmentId),
+      db.prepare('DELETE FROM lesson_student_comment_blobs WHERE class_id=? AND lesson_id=?').bind(classId,assignmentId)
+    ]);
+  }else{
+    throw invalidRequest('Unsupported assignment access action.');
+  }
+
+  const [accessState,activityRes,accessMap]=await Promise.all([
+    loadTeacherAssignmentAccess(db,teacherId,classId,assignmentId),
+    loadTeacherClassAssignmentActivity(db,teacherId,classId),
+    loadTeacherClassAssignmentAccessMap(db,teacherId,{classId})
+  ]);
+  const activity={};
+  for(const row of activityRes?.assignments||[]){
+    activity[row.assignment_id]={students_started:row.students_started,students_submitted:row.students_submitted};
+  }
+  return {
+    ...accessState,
+    activity,
+    assignment_access:accessMap.get(classId)||{}
+  };
 }

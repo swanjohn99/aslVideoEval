@@ -39,7 +39,7 @@ export function composeNodeSections({kind,item,course,unit,renameOnly=false,clas
   }
   return sections;
 }
-export function openNodeEditor({kind,item,course,unit,renameOnly=false,focus='details',classOptions,lockedActivity=null,canEdit,onDone,onEditInStudio}){
+export function openNodeEditor({kind,item,course,unit,renameOnly=false,classOptions,assignmentAccessOptions=null,lockedActivity=null,canEdit,onDone,onEditInStudio}){
   const dialog=cloneHtmlTemplate('classes-node-editor-template'),form=dialog.querySelector('form'),body=dialog.querySelector('.class-settings-body'),msg=body.querySelector('[role="alert"]');
   const headingText=(renameOnly?'Rename ':item?'Edit ':'Create ')+kind;
   dialog.setAttribute('aria-label',headingText);
@@ -57,6 +57,15 @@ export function openNodeEditor({kind,item,course,unit,renameOnly=false,focus='de
   }else banner.remove();
   const callout=body.querySelector('[data-editor-section="studio-authoring"]');
   callout.before(...sections.map(s=>s.element));
+  if(kind==='assignment'&&item&&!renameOnly&&assignmentAccessOptions){
+    const accessCallout=cloneHtmlTemplate('node-editor-access-callout-template');
+    const summaryEl=accessCallout.querySelector('[data-access-summary]');
+    const manageBtn=accessCallout.querySelector('[data-manage-access]');
+    const updateSummary=text=>{if(typeof text==='string')summaryEl.textContent=text;};
+    updateSummary(assignmentAccessOptions.summaryText?.()||'All students');
+    manageBtn.onclick=()=>assignmentAccessOptions.onOpenAccess?.(updateSummary);
+    callout.before(accessCallout);
+  }
   if((kind==='lesson'||kind==='assignment')&&item&&!renameOnly&&onEditInStudio&&!isLinkedLibraryItem(item)){
     callout.querySelector('p').textContent=kind==='assignment'?'Instruction text, video upload/recording, and timestamped quiz checkpoints are edited in Studio.':'Instruction text, video upload/recording, and timed comments are edited in Studio.';
     callout.querySelector('[data-edit-studio]').onclick=()=>{dialog.close();onEditInStudio();};
@@ -74,18 +83,15 @@ export function openNodeEditor({kind,item,course,unit,renameOnly=false,focus='de
   form.onsubmit=async e=>{
     e.preventDefault();if(!canEdit()||save.disabled)return;
     const name=title.value.trim();if(!name){msg.textContent='Name is required.';return;}
-    const removeMemberIds=sections.flatMap(part=>part.selectedRemovalIds?.()||[]);
-    if(removeMemberIds.length&&!confirm('Remove selected students? They will lose access and cannot rejoin this class using its invitation. Past submissions will be retained.'))return;
     saving=true;save.disabled=cancel.disabled=close.disabled=true;msg.textContent='';
     try{
       const patch={};if(item&&name!==item.title)patch.title=name;
       for(const part of sections)Object.assign(patch,part.changedPatch());
-      if(await onDone({name,patch,removeMemberIds})!==false)dialog.close();
+      if(await onDone({name,patch})!==false)dialog.close();
     }catch(e){msg.textContent=e.message;}
     finally{saving=false;cancel.disabled=close.disabled=false;updateSave();}
   };
   dialog.showModal();
-  const rosterTarget=focus==='roster'?sections.find(s=>s.rosterHeading)?.rosterHeading:null;
-  (rosterTarget||title).focus();
+  title.focus();
   return dialog;
 }

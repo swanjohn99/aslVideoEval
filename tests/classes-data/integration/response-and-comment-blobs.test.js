@@ -23,6 +23,7 @@ const m0133=await readFile(new URL('../../../migrations-personal/0133_class_assi
 const m0136=await readFile(new URL('../../../migrations-personal/0136_d1_read_efficiency_followup.sql',import.meta.url),'utf8');
 const m0141=await readFile(new URL('../../../migrations-personal/0141_studio_comment_attachments.sql',import.meta.url),'utf8');
 const m0140=await readFile(new URL('../../../migrations-personal/0140_student_visible_feedback_revision.sql',import.meta.url),'utf8');
+const mAccess=await readFile(new URL('../../../migrations-personal/9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzz_assignment_student_access.sql',import.meta.url),'utf8');
 
 async function gzipJsonBytes(value){
   const stream=new Blob([new TextEncoder().encode(JSON.stringify(value))]).stream().pipeThrough(new CompressionStream('gzip'));
@@ -45,9 +46,9 @@ const defaultPublishedClassBytes=await gzipJsonBytes({
       starts_at:1000,
       ends_at:null,
       items:[
-        {id:'a1',type:'assignment',title:'Assignment 1',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null,submission_student_ids:[]},
-        {id:'quiz-1',type:'assignment',title:'Quiz 1',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null,submission_student_ids:[]},
-        {id:'q1',type:'assignment',title:'Offline Quiz',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null,submission_student_ids:[]},
+        {id:'a1',type:'assignment',title:'Assignment 1',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null},
+        {id:'quiz-1',type:'assignment',title:'Quiz 1',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null},
+        {id:'q1',type:'assignment',title:'Offline Quiz',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null},
         {id:'l1',type:'lesson',title:'Lesson 1',publication_state:'published',starts_at:1000,ends_at:null},
         {id:'assign-1',type:'assignment',title:'Private assignment',publication_state:'published',starts_at:1000,ends_at:null}
       ]
@@ -71,6 +72,7 @@ function setupEnv(t,{classBytes=defaultPublishedClassBytes,beforeRun=null}={}){
   db.exec(m0136);
   db.exec(m0140);
   db.exec(m0141);
+  db.exec(mAccess);
   db.exec(`
     CREATE TABLE users (
       id TEXT PRIMARY KEY,
@@ -648,32 +650,34 @@ test('markAssignmentStarted and saveStudentResponse enforce publication, eligibi
           {
             id:'a-eligible',type:'assignment',title:'Subset Only',publication_state:'published',
             starts_at:now-60_000,ends_at:null,closes_at:now+60_000,
-            submission_student_ids:['student-a'],definition_revision:'rev-exact-1'
+            definition_revision:'rev-exact-1'
           },
           {
             id:'a-draft',type:'assignment',title:'Draft Assignment',publication_state:'draft',
-            starts_at:null,ends_at:null,closes_at:null,submission_student_ids:[],definition_revision:'rev-draft'
+            starts_at:null,ends_at:null,closes_at:null,definition_revision:'rev-draft'
           },
           {
             id:'a-future',type:'assignment',title:'Future Assignment',publication_state:'published',
-            starts_at:now+3_600_000,ends_at:null,closes_at:null,submission_student_ids:[],definition_revision:'rev-future'
+            starts_at:now+3_600_000,ends_at:null,closes_at:null,definition_revision:'rev-future'
           },
           {
             id:'a-closed',type:'assignment',title:'Closed Assignment',publication_state:'published',
-            starts_at:now-120_000,ends_at:null,closes_at:now-1_000,submission_student_ids:[],definition_revision:'rev-closed'
+            starts_at:now-120_000,ends_at:null,closes_at:now-1_000,definition_revision:'rev-closed'
           }
         ]
       }
     ]
   });
-  const {call}=setupEnv(t,{classBytes});
+  const {db,call}=setupEnv(t,{classBytes});
+  db.prepare("INSERT INTO class_blob_assignment_restrictions(class_id,assignment_id,updated_at) VALUES('c1','a-eligible',?)").run(now);
+  db.prepare("INSERT INTO class_blob_assignment_grants(class_id,assignment_id,user_id,created_at) VALUES('c1','a-eligible',?,?)").run(studentA.id,now);
 
   // Draft or missing assignment -> 404 ASSIGNMENT_NOT_FOUND
   let res=await call('/student/responses/a-draft/start',{method:'POST',user:studentA,body:{class_id:'c1',assignment_version:'rev-draft'}});
   assert.equal(res.status,404);
   assert.equal((await res.json()).error.code,'ASSIGNMENT_NOT_FOUND');
 
-  // Ineligible student (studentB not in submission_student_ids) -> 403 NOT_ELIGIBLE
+  // Ineligible student (studentB not granted access to restricted a-eligible) -> 403 NOT_ELIGIBLE
   res=await call('/student/responses/a-eligible/start',{method:'POST',user:studentB,body:{class_id:'c1',assignment_version:'rev-exact-1'}});
   assert.equal(res.status,403);
   assert.equal((await res.json()).error.code,'NOT_ELIGIBLE');

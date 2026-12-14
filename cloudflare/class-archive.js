@@ -16,7 +16,15 @@ const validId=v=>typeof v==='string'&&v.length>0&&v.length<=128;
 // blobs nor unpublished teacher feedback are selected. Bound compressed results
 // in SQL before pulling them into Worker memory, then cap decompressed bytes.
 const classSql=`
-  SELECT b.class_id,b.teacher_revision,b.teacher_data
+  SELECT b.class_id,b.teacher_revision,b.teacher_data,m.assignment_access_revision,
+    (SELECT json_group_array(r.assignment_id)
+     FROM class_blob_assignment_restrictions r
+     WHERE r.class_id=b.class_id
+       AND NOT EXISTS(
+         SELECT 1 FROM class_blob_assignment_grants g
+         WHERE g.class_id=r.class_id AND g.assignment_id=r.assignment_id AND g.user_id=m.user_id
+       )
+    ) AS denied_assignment_ids_json
   FROM class_blob_memberships m JOIN class_blobs b ON b.class_id=m.class_id
   WHERE m.user_id=? AND b.class_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
 `;
@@ -75,6 +83,14 @@ export async function loadClassArchiveManifest(database,ownerId,classId,{include
   ]);
   const row=classResult.results?.[0];
   if(!row)throw access();
+  let deniedAssignmentIds=[];
+  if(row.denied_assignment_ids_json){
+    try{
+      const parsed=JSON.parse(row.denied_assignment_ids_json);
+      if(Array.isArray(parsed))deniedAssignmentIds=parsed.filter(validId);
+    }catch{}
+  }
+  const accessRevision=Number(row.assignment_access_revision||0);
   const responses=responseResult.results||[],threads=threadResult.results||[];
   const teacherRows=teacherResult?.results||[];
   for(const rows of [responses,threads,teacherRows]){
@@ -109,16 +125,17 @@ export async function loadClassArchiveManifest(database,ownerId,classId,{include
   for(const teacherRow of teacherRows){
     teacherComments.push({class_id:teacherRow.class_id,lesson_id:teacherRow.lesson_id,comments:await unpack(teacherRow.teacher_comments_data)});
   }
-  const manifest=projectClassArchive({course,ownerId,includeInstructions,responses:ownResponses,threads:ownThreads,teacherComments,createdAt:now,revision:row.teacher_revision});
+  const manifest=projectClassArchive({course,ownerId,includeInstructions,responses:ownResponses,threads:ownThreads,teacherComments,deniedAssignmentIds,assignmentAccessRevision:accessRevision,createdAt:now,revision:row.teacher_revision});
   manifest.asset_ids=collectMediaAssetIds(manifest.course,manifest.responses,manifest.threads);
   if(new TextEncoder().encode(JSON.stringify(manifest)).byteLength>MAX_TOTAL_BYTES)throw tooLarge();
-  // Reject a membership/policy change during preparation. A completed manifest
-  // itself is not a media access grant and cannot bypass existing media routes.
+  // Reject a membership/policy/assignment-access change during preparation.
   const latest=await db.prepare(`
-    SELECT b.teacher_revision FROM class_blob_memberships m JOIN class_blobs b ON b.class_id=m.class_id
+    SELECT b.teacher_revision,m.assignment_access_revision FROM class_blob_memberships m JOIN class_blobs b ON b.class_id=m.class_id
     WHERE m.user_id=? AND b.class_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
   `).bind(ownerId,classId).first();
   if(!latest)throw access();
-  if(latest.teacher_revision!==row.teacher_revision)throw fail(409,'ARCHIVE_CLASS_CHANGED','Class changed while preparing the export. Try again.');
+  if(latest.teacher_revision!==row.teacher_revision||Number(latest.assignment_access_revision||0)!==accessRevision){
+    throw fail(409,'ARCHIVE_CLASS_CHANGED','Class changed while preparing the export. Try again.');
+  }
   return manifest;
 }

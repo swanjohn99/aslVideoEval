@@ -53,8 +53,11 @@ function publishedFeedback(value){
   if(Array.isArray(value.feedback))out.feedback=publicVideoFeedback(value.feedback);
   return Object.keys(out).length?out:null;
 }
-export function projectClassArchive({course,ownerId,includeInstructions=false,responses=[],threads=[],teacherComments=[],createdAt=Date.now(),revision}){
+export function projectClassArchive({course,ownerId,includeInstructions=false,responses=[],threads=[],teacherComments=[],deniedAssignmentIds=null,assignmentAccessRevision=0,createdAt=Date.now(),revision}){
   if(!published(course)||!validId(ownerId)||!validId(course.id))throw Error('Published class and authenticated account are required.');
+  const deniedSet=deniedAssignmentIds instanceof Set
+    ? deniedAssignmentIds
+    : new Set(Array.isArray(deniedAssignmentIds)?deniedAssignmentIds:[]);
   const allowed=includeInstructions===true&&course.allow_content_export===true;
   const byItem=new Map();
   const broadcasts=new Map();
@@ -62,7 +65,7 @@ export function projectClassArchive({course,ownerId,includeInstructions=false,re
     if(row?.class_id===course.id&&validId(row.lesson_id))broadcasts.set(row.lesson_id,list(row.comments));
   }
   const projected={...node(course),timezone:text(course.timezone)||'UTC',deadline_time:text(course.deadline_time)||'23:59',
-    allow_content_export:allowed,units:list(course.units).filter(published).map(unit=>({...node(unit),items:list(unit.items).filter(i=>published(i)&&['lesson','assignment'].includes(i.type)).map(item=>{
+    allow_content_export:allowed,units:list(course.units).filter(published).map(unit=>({...node(unit),items:list(unit.items).filter(i=>published(i)&&['lesson','assignment'].includes(i.type)&&!(i.type==='assignment'&&deniedSet.has(i.id))).map(item=>{
       const out={...node(item),type:item.type,comments_private:true};
       if(item.type==='assignment'){
         out.group_id=validId(item.group_id)?item.group_id:item.id;
@@ -101,6 +104,8 @@ export function projectClassArchive({course,ownerId,includeInstructions=false,re
       teacher_replies:comments(r.teacher_replies).filter(c=>ownIds.has(c.target_comment_id)),
       teacher_evaluations:list(r.teacher_evaluations).filter(e=>ownIds.has(e?.target_comment_id)).map(e=>({target_comment_id:e.target_comment_id,feedback:publicVideoFeedback(e.feedback)})).filter(e=>e.feedback.length)};
   });
+  const accessRev=Number.isSafeInteger(assignmentAccessRevision)&&assignmentAccessRevision>0?assignmentAccessRevision:0;
   return {format:'clipresponse-class-archive-manifest',version:1,owner_id:ownerId,created_at:createdAt,class_revision:revision,
+    ...(accessRev?{assignment_access_revision:accessRev}:{}),
     includes_instructional_content:allowed,course:projected,responses:safeResponses,threads:safeThreads};
 }

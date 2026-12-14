@@ -34,6 +34,7 @@ const m0136=await readFile(new URL('../../../migrations-personal/0136_d1_read_ef
 const m0140=await readFile(new URL('../../../migrations-personal/0140_student_visible_feedback_revision.sql',import.meta.url),'utf8');
 const m0141=await readFile(new URL('../../../migrations-personal/0141_selective_inactive_sync_triggers.sql',import.meta.url),'utf8');
 const m0142=await readFile(new URL('../../../migrations-personal/0142_repair_asset_revision_upserts.sql',import.meta.url),'utf8');
+const mAccess=await readFile(new URL('../../../migrations-personal/9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzz_assignment_student_access.sql',import.meta.url),'utf8');
 
 function setupSqliteEnv(t){
   const db=new DatabaseSync(':memory:');
@@ -86,6 +87,7 @@ function setupSqliteEnv(t){
   db.exec(m0140);
   db.exec(m0141);
   db.exec(m0142);
+  db.exec(mAccess);
   db.exec('ALTER TABLE teacher_sync_revisions ADD COLUMN library_revision INTEGER NOT NULL DEFAULT 0;');
   db.exec('ALTER TABLE class_blobs ADD COLUMN ends_at INTEGER;');
   const queries=[];

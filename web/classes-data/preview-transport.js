@@ -58,7 +58,8 @@ export function createPreviewTransport(){
           student_revision:validRevision(item.student_revision)?item.student_revision:0,
           updated_at:item.updated_at??null,
           member_count:validRevision(item.member_count)?item.member_count:0,
-          ...(item.activity&&typeof item.activity==='object'?{activity:item.activity}:{})
+          ...(item.activity&&typeof item.activity==='object'?{activity:item.activity}:{}),
+          ...(item.assignment_access&&typeof item.assignment_access==='object'?{assignment_access:item.assignment_access}:{})
         };
       });
       if(validRevision(data.assets_revision))list.assets_revision=data.assets_revision;
@@ -91,11 +92,34 @@ export function createPreviewTransport(){
     async readMembers(classId){
       return request('/teacher/classes/'+encodeURIComponent(classId)+'/members');
     },
-    async removeMembers(classId,membershipIds){
+    async removeMembers(classId,selection){
+      const payload=Array.isArray(selection)
+        ? {membership_ids:selection}
+        : {
+            ...(Array.isArray(selection?.membership_ids)?{membership_ids:selection.membership_ids}:{}),
+            ...(Array.isArray(selection?.user_ids)?{user_ids:selection.user_ids}:{})
+          };
       return (await response('/teacher/classes/'+encodeURIComponent(classId)+'/members',{
         method:'DELETE',
         headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({membership_ids:membershipIds})
+        body:JSON.stringify(payload)
+      })).json();
+    },
+    async restoreMembers(classId,userIds){
+      return (await response('/teacher/classes/'+encodeURIComponent(classId)+'/members/restore',{
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({user_ids:userIds})
+      })).json();
+    },
+    async readAssignmentAccess(classId,assignmentId){
+      return request('/teacher/classes/'+encodeURIComponent(classId)+'/assignments/'+encodeURIComponent(assignmentId)+'/access');
+    },
+    async updateAssignmentAccess(classId,assignmentId,body){
+      return (await response('/teacher/classes/'+encodeURIComponent(classId)+'/assignments/'+encodeURIComponent(assignmentId)+'/access',{
+        method:'PUT',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(body)
       })).json();
     },
     async commitClass(req){

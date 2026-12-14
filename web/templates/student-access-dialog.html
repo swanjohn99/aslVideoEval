@@ -1,0 +1,107 @@
+<template id="student-access-dialog-template">
+  <dialog class="class-settings-dialog student-access-dialog" aria-labelledby="student-access-heading">
+    <div class="student-access-shell">
+      <header class="class-settings-head">
+        <div>
+          <p class="eyebrow" data-eyebrow></p>
+          <h2 id="student-access-heading"></h2>
+          <p class="student-access-subtitle" data-subtitle></p>
+        </div>
+        <button type="button" class="quiet" data-close aria-label="Close student access">×</button>
+      </header>
+      <div class="student-access-context" data-context-bar>
+        <div class="student-access-assignment-controls" data-assignment-controls hidden>
+          <div class="student-access-mode-grid" role="radiogroup" aria-label="Assignment student access mode">
+            <label class="student-access-mode-card">
+              <input type="radio" name="student-access-mode" value="all" data-mode-radio="all">
+              <span class="student-access-mode-body">
+                <strong>All enrolled students</strong>
+                <small>Every enrolled and newly joined class student can view and submit.</small>
+              </span>
+            </label>
+            <label class="student-access-mode-card">
+              <input type="radio" name="student-access-mode" value="selected" data-mode-radio="selected">
+              <span class="student-access-mode-body">
+                <strong>Selected students only</strong>
+                <small>Only students in Has access can view. New joiners start in No access.</small>
+              </span>
+            </label>
+          </div>
+          <div class="student-access-context-actions">
+            <span class="student-access-immediate-badge">Changes apply immediately</span>
+            <button type="button" class="secondary student-access-danger-btn" data-remove-all>Remove all students</button>
+          </div>
+        </div>
+        <div class="student-access-class-controls" data-class-controls hidden>
+          <div class="student-access-class-summary">
+            <div class="student-access-class-summary-head">
+              <strong data-class-counts></strong>
+              <span class="student-access-immediate-badge">Changes apply immediately</span>
+            </div>
+            <p class="form-note">New students join using the invitation link. Removing a student blocks rejoining via that link and preserves past submissions.</p>
+          </div>
+          <button type="button" class="secondary" data-copy-invite>Copy invitation link</button>
+        </div>
+      </div>
+      <div class="student-access-banner" data-state-banner role="status" hidden></div>
+      <p class="student-access-error" role="alert" hidden></p>
+      <div class="class-settings-body student-access-body">
+        <div class="student-access-columns" data-columns>
+          <section class="student-access-col student-access-col--denied" aria-labelledby="student-access-denied-heading">
+            <div class="student-access-col-head">
+              <h3 id="student-access-denied-heading" data-denied-heading>No access</h3>
+              <span class="student-access-col-count" data-denied-count>0</span>
+            </div>
+            <label class="student-access-search-wrap">
+              <span class="student-access-sr-only" data-denied-search-label>Filter students without access</span>
+              <input type="search" class="student-access-search" data-denied-search placeholder="Filter no-access students…">
+            </label>
+            <div class="student-access-list" data-denied-list></div>
+          </section>
+          <section class="student-access-col student-access-col--granted" aria-labelledby="student-access-granted-heading">
+            <div class="student-access-col-head">
+              <h3 id="student-access-granted-heading" data-granted-heading>Has access</h3>
+              <span class="student-access-col-count" data-granted-count>0</span>
+            </div>
+            <label class="student-access-search-wrap">
+              <span class="student-access-sr-only" data-granted-search-label>Filter students with access</span>
+              <input type="search" class="student-access-search" data-granted-search placeholder="Filter active students…">
+            </label>
+            <div class="student-access-list" data-granted-list></div>
+          </section>
+        </div>
+      </div>
+      <footer class="class-settings-footer">
+        <button type="button" class="primary" data-footer-close>Close</button>
+      </footer>
+    </div>
+  </dialog>
+</template>
+<template id="student-access-row-template">
+  <div class="student-access-row">
+    <div class="student-access-identity">
+      <strong class="student-access-row-name" data-name></strong>
+      <span class="student-access-row-email" data-email></span>
+      <div class="student-access-row-badges" data-badges hidden></div>
+    </div>
+    <button type="button" class="student-access-row-btn" data-action></button>
+  </div>
+</template>
+<template id="student-access-confirm-template">
+  <dialog class="class-settings-dialog student-access-confirm-dialog" aria-labelledby="student-access-confirm-title">
+    <div class="student-access-shell">
+      <header class="class-settings-head">
+        <h2 id="student-access-confirm-title" data-confirm-title></h2>
+        <button type="button" class="quiet" data-confirm-close aria-label="Close confirmation">×</button>
+      </header>
+      <div class="class-settings-body student-access-confirm-body">
+        <p data-confirm-message></p>
+        <div class="student-access-confirm-warning" data-confirm-warning hidden></div>
+      </div>
+      <footer class="class-settings-footer">
+        <button type="button" class="secondary" data-confirm-cancel>Cancel</button>
+        <button type="button" class="secondary student-access-danger-solid" data-confirm-ok></button>
+      </footer>
+    </div>
+  </dialog>
+</template>

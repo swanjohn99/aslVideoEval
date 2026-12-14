@@ -8,9 +8,13 @@
     <label class="class-settings-comment-option" style="display:flex;align-items:center;gap:8px"><input type="checkbox" data-text-comments style="width:auto"><span>Allow text comments</span></label>
     <p class="form-note">Applies to discussion comments, not assignment submissions or teacher feedback.</p>
     <h3 data-roster-heading tabindex="-1">Student access</h3>
-    <p class="form-note">Students join using the invitation link in the class menu. Removing a student blocks rejoining with that link and preserves past submissions.</p>
-    <div class="class-settings-roster-head"><strong></strong><span>Select students to remove when you save.</span></div>
-    <div class="class-settings-roster-list"></div>
+    <div class="classes-access-callout-row">
+      <div class="classes-access-callout-copy">
+        <strong data-access-summary></strong>
+        <p class="form-note">New students join using the invitation link in the class menu. Removing a student blocks rejoining with that link and preserves past submissions.</p>
+      </div>
+      <button type="button" class="secondary" data-manage-access>Manage student access…</button>
+    </div>
     <hr class="class-settings-policy-divider"><h3>Content downloads</h3>
     <label class="class-settings-comment-option" style="display:flex;align-items:center;gap:8px"><input type="checkbox" data-content-export style="width:auto"><span>Allow students to save instructional content</span></label>
     <p class="form-note">Students may retain authorized instructional copies after leaving the class. Turning this off prevents new exports but cannot recall completed copies. Student-owned work and returned personal feedback are separate. Instructional content export also requires service-side enablement.</p>
@@ -18,4 +22,3 @@
     <hr class="class-settings-policy-divider"><label>Student video retention<select data-retention><option value="60">60 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">365 days</option><option value="730">730 days</option></select></label>
   </section>
 </template>
-<template id="classes-roster-member-template"><div class="class-settings-member"><span class="class-settings-member-identity"><strong></strong><small>Accepted invitation</small></span><button type="button" class="quiet">Remove</button></div></template>

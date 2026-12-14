@@ -14,7 +14,7 @@ import {canonicalResolutionStatements} from './media-canonical-resolution.js';
 import {processTemporaryMediaDeletions} from './media-temporary-cleanup.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 import {lifecycleLog,lifecycleErrorCode} from './lifecycle-observability.js';
-import {inactivateEndedClasses} from './class-blobs.js';
+import {inactivateEndedClasses,hasAuthorizedStudentClassAsset} from './class-blobs.js';
 
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
@@ -136,26 +136,36 @@ async function visibleAsset(env, user, id, {allowExpired=false}={}) {
       OR EXISTS(SELECT 1 FROM teaching_library_entries t JOIN authored_revisions r ON r.id=t.current_revision_id WHERE t.owner_id=? AND r.video_asset_id=v.id)
       OR EXISTS(
         SELECT 1 FROM media_references ba
-        JOIN class_blob_memberships m ON m.class_id=ba.source_id
         JOIN class_blobs b ON b.class_id=ba.source_id
-        WHERE ${allowExpired?'':"ba.retired_at IS NULL AND (ba.expires_at IS NULL OR ba.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER)) AND "}ba.source_type='class' AND ba.asset_id=v.id AND m.user_id=?
-          AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+        WHERE ${allowExpired?'':"ba.retired_at IS NULL AND (ba.expires_at IS NULL OR ba.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER)) AND "}ba.source_type='class' AND ba.asset_id=v.id AND b.teacher_id=? AND b.marked_for_deletion=0
       )
       OR EXISTS(
         SELECT 1 FROM media_references ba
         JOIN class_blobs b ON b.class_id=ba.source_id
-        WHERE ${allowExpired?'':"ba.retired_at IS NULL AND (ba.expires_at IS NULL OR ba.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER)) AND "}ba.source_type='class' AND ba.asset_id=v.id AND b.teacher_id=? AND b.marked_for_deletion=0
+        JOIN class_blob_memberships m ON m.class_id=b.class_id AND m.user_id=?
+        WHERE ${allowExpired?'':"ba.retired_at IS NULL AND (ba.expires_at IS NULL OR ba.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER)) AND "}ba.source_type='class'
+          AND ba.asset_id=v.id AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
+          AND NOT EXISTS(
+            SELECT 1 FROM class_blob_assignment_restrictions ar
+            WHERE ar.class_id=b.class_id
+              AND NOT EXISTS(
+                SELECT 1 FROM class_blob_assignment_grants ag
+                WHERE ag.class_id=b.class_id AND ag.assignment_id=ar.assignment_id AND ag.user_id=m.user_id
+              )
+          )
       )
     )`, id, user.id, user.id, user.id, user.id);
   if (direct) return direct;
-  // Discussion videos are not class-wide assets. Apply the same asset lifecycle
-  // guards before checking the published comment and its actual audience.
+  // Discussion videos and student class assets share lifecycle guards; verify
+  // published student class references with assignment restrictions before comments.
   const candidate = await first(env, `SELECT a.*,o.object_key,o.digest_alg AS digestAlg,o.digest,${liveMediaUsageSql('a.id')} AS usage_live FROM assets a
     ${allowExpired?'LEFT JOIN':'JOIN'} media_objects o ON o.id=a.media_object_id AND o.state='ready'
     WHERE a.id=? AND ${allowExpired?'':"a.media_retired_at IS NULL AND "+liveMediaUsageSql('a.id')+' AND '}a.archive_deleted_at IS NULL ${allowExpired?'':'AND a.retention_deleted_at IS NULL'}
       AND NOT EXISTS (SELECT 1 FROM media_workflows mw
         WHERE mw.asset_id=a.id AND mw.status<>'committed')`, id);
-  return candidate && await canReadCommentVideo(env.DB,user.id,candidate,{allowExpired}) ? candidate : null;
+  if (!candidate) return null;
+  if (await hasAuthorizedStudentClassAsset(env.DB, user.id, id, {allowExpired})) return candidate;
+  return await canReadCommentVideo(env.DB,user.id,candidate,{allowExpired}) ? candidate : null;
 }
 
 async function deleteLibraryEntry(env, user, id, body) {

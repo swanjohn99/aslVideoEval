@@ -161,6 +161,8 @@ test('video and cache permission share one indexed asset authorization query', a
     CREATE TABLE attachment_upload_generations(id TEXT, released_at INTEGER, fenced_at INTEGER, expires_at INTEGER);
     CREATE TABLE class_blob_memberships(class_id TEXT, user_id TEXT);
     CREATE TABLE class_blobs(class_id TEXT, teacher_id TEXT, student_data BLOB, marked_for_deletion INTEGER, student_revision INTEGER DEFAULT 1);
+    CREATE TABLE class_blob_assignment_restrictions(class_id TEXT, assignment_id TEXT, updated_at INTEGER);
+    CREATE TABLE class_blob_assignment_grants(class_id TEXT, assignment_id TEXT, user_id TEXT, created_at INTEGER);
     CREATE TABLE media_workflows(asset_id TEXT, status TEXT);
     CREATE TABLE lesson_teacher_comment_blobs(class_id TEXT, lesson_id TEXT, teacher_id TEXT,
       comments_private INTEGER, teacher_comments_data BLOB);

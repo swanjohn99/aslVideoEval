@@ -121,7 +121,7 @@ test('projectTeacherStudioData projects published classes from teacher_data, hid
   const pq1=u.assignments.find(a=>a.id==='q1');
   assert.equal(pq1.quiz_question_count,1);
   assert.equal(pq1.assessment.questions[0].correct_choice,1);
-  assert.deepEqual(pq1.submission_student_ids,['s1']);
+  assert.equal('submission_student_ids' in pq1,false);
 
   // Replacement version a2 is nested under a1 in content_items
   assert.equal(u.content_items.length,3);
