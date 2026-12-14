@@ -109,7 +109,10 @@ test('Classes outer schedule labels use the published start immediately, includi
 test('shared schedule cell preserves the original clickable control and label',()=>{
   const previous=globalThis.document;
   try{
-    globalThis.document={createElement:tag=>({tagName:tag,children:[],append(node){this.children.push(node);}})};
+    globalThis.document={getElementById:id=>{
+      assert.equal(id,'hierarchy-end-cell-template');
+      return {content:{firstElementChild:{cloneNode:()=>({className:'browser-end-cell',children:[],append(node){this.children.push(node);}})}}};
+    }};
     for(const kind of ['class','unit','lesson','assignment']){
       const date={textContent:classesScheduleRange(kind,{starts_at:Date.UTC(2026,11,5)},'UTC','en-US'),disabled:false,onclick:()=>kind};
       const cell=browserScheduleCell(date);
@@ -124,9 +127,9 @@ test('shared schedule cell preserves the original clickable control and label',(
 test('Classes names edit while only the dedicated chevrons toggle branch expansion',()=>{
   const names=entry.slice(entry.indexOf('function nameControl('),entry.indexOf('function branchRow('));
   const branches=entry.slice(entry.indexOf('function branchRow('),entry.indexOf('function contentRow('));
-  assert.match(names,/button\(item\.title\|\|item\.name,open,[^\n]+,!enabled\)/);
+  assert.match(names,/title\.textContent=item\.title\|\|item\.name;title\.onclick=open;title\.disabled=!enabled/);
   assert.doesNotMatch(names,/aria-expanded/);
-  assert.match(branches,/button\('',toggle,'accordion-toggle'\)/);
+  assert.match(branches,/row\.querySelector\('\.accordion-toggle'\);expander\.onclick=toggle/);
   assert.match(branches,/const open=\(\)=>\{if\(enabled\)editDialog\(\{kind,item,course\}\);\}/);
   assert.match(branches,/nameControl\(kind,item,open,enabled,true\)/);
   assert.match(branches,/Expand to show /);
