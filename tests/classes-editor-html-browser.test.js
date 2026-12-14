@@ -61,14 +61,28 @@ test('native editor templates preserve roster safeguards, independent form state
     calendar.querySelector('.schedule-calendar-done').click();
     const grace=schedule.assignmentDeadline.element.querySelector('input');grace.value='3';grace.dispatchEvent(new Event('input'));
     const scheduleChecks={inherited,blocked:!!blocked,unchanged:unchangedBefore===unchangedAfter&&unchangedAfter==='{}',weekdayCount,persistentHeader,grace:schedule.assignmentDeadline.changedPatch(),valid:schedule.valid()};
+    const {contentKindIcon,decorateMenuIcons,decorateTeacherContentRow,studentOutlineCells}=await import('/class-browser.js');
+    const {cloneHtmlTemplate}=await import('/classes-data/views/controls.js');
+    const teacher=cloneHtmlTemplate('hierarchy-content-row-template').firstElementChild;
+    const name=cloneHtmlTemplate('hierarchy-teacher-name-template');teacher.querySelector('.content-outline-name').replaceWith(name);
+    const lifecycle=cloneHtmlTemplate('hierarchy-lifecycle-template'),date=lifecycle.querySelector('.schedule-date-button'),primary=lifecycle.querySelector('.lifecycle-primary-actions');
+    let calls=0;date.onclick=()=>calls++;
+    const menu=cloneHtmlTemplate('hierarchy-menu-template');menu.classList.add('publication-status-menu');primary.append(menu);
+    const action=cloneHtmlTemplate('hierarchy-menu-action-template');action.textContent='Publish All';action.onclick=()=>calls++;primary.append(action);
+    teacher.append(lifecycle);decorateTeacherContentRow(teacher,{title:'Example'},name,()=>calls++);decorateMenuIcons(teacher);decorateMenuIcons(teacher);
+    teacher.querySelector('.browser-end-cell button').click();teacher.querySelector('.row-menu-options button').click();
+    const student=cloneHtmlTemplate('hierarchy-content-row-template').firstElementChild,studentName=student.querySelector('.content-outline-name');
+    studentName.append(contentKindIcon('lesson'));
+    const studentActions=cloneHtmlTemplate('hierarchy-actions-template');studentOutlineCells(student,{name:studentName,schedule:cloneHtmlTemplate('hierarchy-student-date-template'),status:cloneHtmlTemplate('hierarchy-published-template'),actions:studentActions});
+    const hierarchyChecks={calls,sameDate:teacher.querySelector('.browser-end-cell button')===date,sameStatus:teacher.querySelector('.browser-status-cell details')===menu,singleIcon:action.querySelectorAll('svg').length===1,studentCells:student.children.length,studentIcon:student.querySelector('.content-kind-lesson svg')?.namespaceURI==='http://www.w3.org/2000/svg'};
     let saved=null;
     const dialog=openNodeEditor({kind:'unit',item:{title:'Old'},renameOnly:true,canEdit:()=>true,onDone:value=>{saved=value;}});
     dialog.querySelector('[data-name]').value='New';
     dialog.querySelector('form').requestSubmit();
     await new Promise(r=>setTimeout(r,0));
-    return {scheduleChecks,removed,undo,requiresAck,patch,saved,mode:a.getValue().response_mode,other:b.getValue(),unique:radios[0].name!==b.element.querySelector('input[type=radio]').name,libraryExtra:b.element.querySelectorAll('input[type=checkbox],input[type=number]').length};
+    return {hierarchyChecks,scheduleChecks,removed,undo,requiresAck,patch,saved,mode:a.getValue().response_mode,other:b.getValue(),unique:radios[0].name!==b.element.querySelector('input[type=radio]').name,libraryExtra:b.element.querySelectorAll('input[type=checkbox],input[type=number]').length};
   });
-  assert.deepEqual(result,{scheduleChecks:{inherited:true,blocked:true,unchanged:true,weekdayCount:7,persistentHeader:true,grace:{grace_days:3},valid:true},removed:['s'],undo:[],requiresAck:true,patch:{allow_content_export:true},saved:{name:'New',patch:{title:'New'},removeMemberIds:[]},mode:'video',other:'written',unique:true,libraryExtra:0});
+  assert.deepEqual(result,{hierarchyChecks:{calls:2,sameDate:true,sameStatus:true,singleIcon:true,studentCells:4,studentIcon:true},scheduleChecks:{inherited:true,blocked:true,unchanged:true,weekdayCount:7,persistentHeader:true,grace:{grace_days:3},valid:true},removed:['s'],undo:[],requiresAck:true,patch:{allow_content_export:true},saved:{name:'New',patch:{title:'New'},removeMemberIds:[]},mode:'video',other:'written',unique:true,libraryExtra:0});
 
   await page.goto('http://127.0.0.1:'+server.address().port+'/library-fixture');
   const libraryChecks=await page.evaluate(async()=>{

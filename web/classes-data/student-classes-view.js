@@ -13,6 +13,7 @@ import {searchTeachingClasses,branchExpanded,setBranchExpanded} from '../cloud-p
 import {classesScheduleRange} from '../schedule-summary.js';
 import {scheduleStatus,nextScheduleBoundary} from '../../shared/classes-data/scheduling.js';
 import {openStudioTab} from '../studio-tab.js';
+import {cloneHtmlTemplate} from './views/controls.js';
 
 const $=id=>document.getElementById(id);
 const el=(tag,cls='',value='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value)n.textContent=value;return n;};
@@ -234,36 +235,32 @@ export async function startStudentClasses({
 
   function studentSchedule(kind,item,course){
     const label=classesScheduleRange(kind,item,course.schedule_timezone);
-    return el('span','classes-student-date',label==='Set dates'
+    const date=cloneHtmlTemplate('hierarchy-student-date-template');date.textContent=label==='Set dates'
       ? (kind==='assignment'?'No due date':kind==='class'?'No scheduled dates':'No end date')
-      : label);
+      : label;return date;
   }
 
   function studentClassRow(course,expanded,toggle){
-    const row=el('div','accordion-row class-accordion-row');
+    const row=cloneHtmlTemplate('hierarchy-branch-row-template');row.classList.add('class-accordion-row');
     row.dataset.accordionId=course.id;
-    const expander=button('',toggle,'accordion-toggle');
-    const chevron=el('span','chevron','›');
-    chevron.setAttribute('aria-hidden','true');
-    expander.append(chevron);
+    const expander=row.querySelector('.accordion-toggle');expander.onclick=toggle;
     expander.dataset.classFocusKey='class:'+course.id;
     expander.setAttribute('aria-expanded',String(expanded));
     if(expanded)expander.setAttribute('aria-controls','class-panel-'+course.id);
     expander.title=(expanded?'Collapse to hide ':'Expand to show ')+'units';
     expander.setAttribute('aria-label',expander.title+' for '+course.title);
 
-    const name=el('div','accordion-name');
-    name.append(expander,contentKindIcon('class'));
-    const titleBtn=button(course.title||course.name,toggle,'secondary accordion-name-button classes-student-title',false);
+    const name=cloneHtmlTemplate('hierarchy-student-name-template');row.querySelector('.accordion-name').replaceWith(name);
+    name.prepend(expander,contentKindIcon('class'));
+    const titleBtn=name.querySelector('button.classes-student-title');titleBtn.textContent=course.title||course.name;titleBtn.onclick=toggle;
     titleBtn.setAttribute('aria-label',(expanded?'Collapse ':'Expand ')+(course.title||course.name));
-    name.append(titleBtn);
 
     if(course.status==='future'){
-      const badge=el('span','classes-class-badge','Upcoming');
+      const badge=cloneHtmlTemplate('hierarchy-badge-template');badge.textContent='Upcoming';
       badge.dataset.tone='neutral';
       name.append(badge);
     }else if(course.status==='past'){
-      const badge=el('span','classes-class-badge','Inactive');
+      const badge=cloneHtmlTemplate('hierarchy-badge-template');badge.textContent='Inactive';
       badge.dataset.tone='neutral';
       name.append(badge);
     }
@@ -272,65 +269,60 @@ export async function startStudentClasses({
     favBtn.disabled=!canEditPrefs();
     name.append(favBtn);
 
-    const meta=el('div','class-row-metadata');
+    const meta=row.querySelector('.class-row-metadata');
     meta.append(organizer.associations(course,null,{clickable:canEditPrefs(),showEditButton:true}));
 
-    const actions=el('div','hierarchy-row-actions');
+    const actions=row.querySelector('.hierarchy-row-actions');
     const viewBtn=button('View in Studio',()=>openStudioTab(studentStudioUrl({course})),'primary',false);
     viewBtn.setAttribute('aria-label','View '+(course.title||course.name)+' in Studio');
     actions.append(viewBtn,button('Export your work',()=>openClassArchiveExport({course,ownerId:String(accountId),getAccountId:()=>disposed?'':String(accountId)}),'secondary'));
 
     return studentOutlineCells(row,{name,schedule:studentSchedule('class',course,course),
-      status:el('span','content-badge','Published'),actions,metadata:meta});
+      status:cloneHtmlTemplate('hierarchy-published-template'),actions,metadata:meta});
   }
 
   function studentUnitRow(unit,course,expanded,toggle){
-    const row=el('div','accordion-row unit-accordion-row');
+    const row=cloneHtmlTemplate('hierarchy-branch-row-template');row.classList.add('unit-accordion-row');
     row.dataset.accordionId=unit.id;
-    const expander=button('',toggle,'accordion-toggle');
-    const chevron=el('span','chevron','›');
-    chevron.setAttribute('aria-hidden','true');
-    expander.append(chevron);
+    const expander=row.querySelector('.accordion-toggle');expander.onclick=toggle;
     expander.dataset.classFocusKey='unit:'+unit.id;
     expander.setAttribute('aria-expanded',String(expanded));
     if(expanded)expander.setAttribute('aria-controls','unit-panel-'+unit.id);
     expander.title=(expanded?'Collapse to hide ':'Expand to show ')+'lessons and assignments';
     expander.setAttribute('aria-label',expander.title+' for '+unit.title);
 
-    const name=el('div','accordion-name');
-    name.append(expander,contentKindIcon('unit'));
-    const titleBtn=button(unit.title,toggle,'secondary accordion-name-button classes-student-title',false);
-    name.append(titleBtn);
+    const name=cloneHtmlTemplate('hierarchy-student-name-template');row.querySelector('.accordion-name').replaceWith(name);
+    name.prepend(expander,contentKindIcon('unit'));
+    const titleBtn=name.querySelector('button.classes-student-title');titleBtn.textContent=unit.title;titleBtn.onclick=toggle;
 
-    const actions=el('div','hierarchy-row-actions');
+    row.querySelector('.class-row-metadata').remove();
+    const actions=row.querySelector('.hierarchy-row-actions');
     const viewBtn=button('View in Studio',()=>openStudioTab(studentStudioUrl({course,unit})),'secondary',false);
     viewBtn.setAttribute('aria-label','View '+unit.title+' in Studio');
     actions.append(viewBtn);
 
     return studentOutlineCells(row,{name,schedule:studentSchedule('unit',unit,course),
-      status:el('span','content-badge','Published'),actions});
+      status:cloneHtmlTemplate('hierarchy-published-template'),actions});
   }
 
   function studentContentRow(item,unit,course,match){
-    const group=el('div','ordered-content-group');
-    const row=el('div','ordered-content-row classes-student-content-row');
-    const name=el('div','content-outline-name');
+    const group=cloneHtmlTemplate('hierarchy-content-row-template'),row=group.firstElementChild;row.classList.add('classes-student-content-row');
+    const name=row.querySelector('.content-outline-name');
     name.append(contentKindIcon(item.kind));
-    const titleSpan=el('span','classes-student-item-title',item.title);
+    const titleSpan=cloneHtmlTemplate('hierarchy-student-item-title-template');titleSpan.textContent=item.title;
     name.append(titleSpan);
 
     const statusInfo=studentItemStatusBadge(item,course);
-    const pill=el('span','classes-student-status',statusInfo.label);
+    const pill=cloneHtmlTemplate('hierarchy-student-status-template');pill.textContent=statusInfo.label;
     pill.dataset.tone=statusInfo.tone;
 
-    const actions=el('div','hierarchy-row-actions');
+    const actions=cloneHtmlTemplate('hierarchy-actions-template');
     const viewBtn=button('View in Studio',()=>openStudioTab(studentStudioUrl({course,unit,item})),'secondary',false);
     viewBtn.setAttribute('aria-label','View '+item.title+' in Studio');
     actions.append(viewBtn);
 
     studentOutlineCells(row,{name,schedule:studentSchedule(item.kind,item,course),status:pill,actions});
     marked(row,match?.items.has(item.id));
-    group.append(row);
     return group;
   }
 
@@ -338,36 +330,35 @@ export async function startStudentClasses({
     const c=match.course;
     const searching=!!query();
     const expanded=branchExpanded(openClasses,searchClasses,c.id,searching,match.units.size>0);
-    const card=el('article','cloud-class teaching-class student-class classes-student-class'+(c.status==='past'?' is-archived':''));
+    const card=cloneHtmlTemplate('hierarchy-class-card-template');card.classList.add('student-class','classes-student-class');card.classList.toggle('is-archived',c.status==='past');
     const toggle=()=>{setBranchExpanded(openClasses,searchClasses,c.id,searching,!expanded);renderRows();};
     const row=studentClassRow(c,expanded,toggle);
     marked(row,match.title);
     card.append(row);
 
     if(expanded){
-      const panel=el('div','class-expanded-panel');
+      const panel=cloneHtmlTemplate('hierarchy-class-panel-template');
       panel.id='class-panel-'+c.id;
-      const units=el('div','teaching-units');
+      const units=panel.querySelector('.teaching-units');
       const activeSort=organizer.sortFor('classes');
       for(const u of sortBrowserItems(c.units||[],activeSort,'units')){
         const m=match.units.get(u.id);
         const open=branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size);
-        const box=el('section','teaching-unit');
+        const box=cloneHtmlTemplate('hierarchy-unit-card-template');
         const toggleUnit=()=>{setBranchExpanded(openUnits,searchUnits,u.id,searching,!open);renderRows();};
         const ur=studentUnitRow(u,c,open,toggleUnit);
         marked(ur,m?.title);
         box.append(ur);
         if(open){
-          const contents=el('div','unit-expanded-panel');
+          const contents=cloneHtmlTemplate('hierarchy-unit-panel-template');
           contents.id='unit-panel-'+u.id;
-          const list=el('div','ordered-teaching-content');
+          const list=contents.querySelector('.ordered-teaching-content');
           for(const item of sortBrowserItems(u.content_items||[],activeSort,'content')){
             list.append(studentContentRow(item,u,c,m));
           }
           if(!(u.content_items||[]).length){
             list.append(el('p','empty-card','No published lessons or assignments in this unit yet.'));
           }
-          contents.append(list);
           box.append(contents);
         }
         units.append(box);
@@ -375,7 +366,6 @@ export async function startStudentClasses({
       if(!(c.units||[]).length){
         units.append(el('p','empty-card','No published units in this class yet.'));
       }
-      panel.append(units);
       card.append(panel);
     }
     return card;
