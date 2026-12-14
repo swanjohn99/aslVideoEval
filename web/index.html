@@ -117,7 +117,75 @@
   <div id="busy" class="busy" role="status" hidden><div class="spinner"></div><h2 id="busy-label">Saving your clip…</h2><p>Your current review is preserved.</p></div>
   <input id="feedback-clip-import" type="file" accept="video/*,.mov,.mkv,.avi" hidden><input id="video-import" type="file" accept="video/*,.mov,.mkv,.avi" multiple hidden><input id="student-video-file" type="file" accept="video/*,.mov,.mkv,.avi" hidden><input id="reference-import" type="file" accept="video/*,.mov" hidden><input id="library-folder-import" type="file" webkitdirectory directory multiple hidden>
 
-  <dialog id="shared-response-library-dialog" aria-label="Teacher Response Library"><div id="teaching-library-host"></div><p id="response-library-status" role="status" aria-live="polite"></p></dialog>
+  <dialog id="shared-response-library-dialog" aria-label="Teacher Response Library"><div id="teaching-library-host"><!-- html-partial: teaching-library.html --><template id="teaching-library-template">
+<section id="teaching-library-page" class="teaching-library-page" aria-label="Reusable teaching library" hidden>
+<div class="teaching-library-toolbar">
+  <div class="teaching-library-header">
+    <a class="library-brand" href="/" aria-label="VisiblyEd ClipResponse home"><span class="library-brand-mark" aria-hidden="true"><b>s.</b><i></i><i></i><i></i></span>VisiblyEd</a><h1 id="teaching-library-heading">Lesson Library</h1>
+    <label class="library-search"><span aria-hidden="true">⌕</span><input id="teaching-library-search" type="search" placeholder="Search titles and descriptions…" autocomplete="off" aria-label="Search titles and descriptions"></label>
+    <button id="teaching-library-new-entry" class="primary" type="button">+ New entry</button>
+    <details class="library-extra-menu"><summary aria-label="More library tools">More…</summary><div class="library-extra-items">
+      <button id="teaching-library-import" type="button" class="secondary">Import library folder</button>
+      <button id="teaching-library-export" type="button" class="secondary">Export library folder</button>
+      <p class="form-note">Exports all saved entries and videos, with text formatting preserved. Embedded images are omitted.</p>
+    </div></details>
+    <div class="library-account-slot"></div><button id="teaching-library-close" class="secondary" type="button" aria-label="Back to Classes" title="Back to Classes">×</button>
+  </div>
+  <div id="teaching-library-tag-filters" class="teaching-library-tag-filters" role="group" aria-label="Filter by tags"><button id="teaching-library-favorites" type="button" class="secondary" aria-pressed="false">☆ Favorites</button></div>
+  <div class="teaching-library-search-row"><span id="teaching-library-count" class="teaching-library-count" aria-live="polite"></span><button id="teaching-library-clear-filters" class="quiet" type="button" hidden>Reset filters</button><span id="teaching-library-transfer-status" class="form-note" role="status" aria-live="polite"></span>
+  <input id="teaching-library-import-files" type="file" webkitdirectory directory multiple hidden></div>
+  <p id="teaching-library-help" class="form-note" hidden></p>
+    <p id="teaching-library-select-hint" class="form-note" hidden></p>
+</div>
+<section class="teaching-library-pending" hidden><h2>Preparing entries</h2><p class="form-note">These entries stay on this device until video sync finishes.</p><div></div></section>
+<div class="teaching-library-scroll"><div id="teaching-library-list" class="teaching-library-list" aria-label="Library entries"><div id="teaching-library-rows"></div></div></div>
+<div id="teaching-library-editor-home">
+  <article id="teaching-library-preview-panel" class="teaching-library-preview-panel" aria-label="Library entry editor" hidden>
+    <div class="library-entry-header">
+      <button id="teaching-library-collapse" type="button" class="secondary library-chevron" aria-expanded="true" aria-controls="teaching-library-editor-body" aria-label="Collapse editor">⌄</button>
+      <div class="library-entry-name"><div class="library-title-line"><span id="teaching-library-entry-type" class="library-content-icons"></span><input id="teaching-library-title" aria-label="Entry title" maxlength="200" autocomplete="off" placeholder="Enter a unique title" aria-describedby="teaching-library-title-help"><button id="teaching-library-rename" type="button" class="library-rename-trigger" aria-label="Rename entry" title="Rename entry">✎</button></div><div id="teaching-library-header-tags" class="library-tag-row"></div></div><div id="teaching-library-header-media" class="library-row-media"><button id="teaching-library-use" type="button" class="primary library-select-entry" disabled>Select</button><button id="teaching-library-record" class="secondary" type="button">Record video</button><button id="teaching-library-upload" class="secondary" type="button">Upload video</button><button id="teaching-library-edit" class="secondary" type="button" aria-expanded="true" aria-controls="teaching-library-editor-body">Edit</button></div>
+      <button id="teaching-library-editor-favorite" class="secondary teaching-library-favorite" type="button" aria-pressed="false" hidden>☆</button>
+      <details id="teaching-library-editor-extra" class="library-extra-menu" hidden><summary>Extra Options</summary><div class="library-extra-items"><button id="teaching-library-duplicate" type="button" class="secondary">Copy</button><button id="teaching-library-delete" type="button" class="secondary danger" hidden>Delete</button></div></details>
+    </div>
+    <div id="teaching-library-title-help" class="teaching-library-title-help" aria-live="polite" hidden>
+            <span id="teaching-library-title-warning"></span>
+            <button type="button" id="teaching-library-open-existing" class="quiet">Open existing entry</button>
+          </div>
+    <div id="teaching-library-editor-body" class="library-editor-body">
+      <div class="teaching-library-preview-layout">
+        <div class="teaching-library-description-section">
+        <label id="teaching-library-description-label" for="teaching-library-description">Description (rich text, inline images)</label>
+        <div class="teaching-library-formatting" role="toolbar" aria-label="Description formatting">
+          <button type="button" data-teaching-format="bold" class="secondary" title="Bold"><strong>B</strong></button>
+          <button type="button" data-teaching-format="italic" class="secondary" title="Italic"><em>I</em></button>
+          <button type="button" data-teaching-format="underline" class="secondary" title="Underline"><u>U</u></button>
+          <button type="button" data-teaching-format="insertUnorderedList" class="secondary" title="Bullet list">• List</button>
+          <button type="button" data-teaching-format="insertOrderedList" class="secondary" title="Numbered list">1. List</button>
+          <button type="button" id="teaching-library-insert-image" class="secondary">Insert image</button>
+          <input id="teaching-library-image-file" type="file" accept="image/*" multiple hidden>
+        </div>
+        <div id="teaching-library-description" class="teaching-library-description-editor"
+          role="textbox" aria-multiline="true" aria-labelledby="teaching-library-description-label"
+          contenteditable="false" data-placeholder="Write lesson instructions, notes, or add images…"></div>
+        <p class="form-note teaching-description-note">Optional if there is a video. Supported: formatted text, lists, up to six inline images, and downloadable files (up to 50 MB each).</p>
+      </div>
+        <div class="teaching-library-player-area"><label>Video</label><video id="teaching-library-preview" playsinline controls preload="none"></video>
+          <p id="teaching-library-empty-preview" class="library-empty-video">No video attached</p>
+          <div class="library-video-actions"><button id="teaching-library-remove-video" class="secondary" type="button" hidden>Remove video</button></div>
+        </div>
+      </div>
+      <div class="teaching-library-assessment-host"></div>
+      <section class="class-settings-section classes-studio-callout"><h3>Studio content</h3><p>Prompt text, video upload/recording, and timestamped comments or quiz checkpoints are edited in Studio.</p><button type="button" class="secondary classes-edit-in-studio">Edit in Studio</button></section>
+      <p id="teaching-library-validation-error" class="teaching-library-error" role="alert" hidden></p>
+      <div class="teaching-library-tools">
+        <span id="teaching-library-sync-status" class="form-note" role="status"></span>
+        <button id="teaching-library-clear" type="button" class="secondary">Cancel</button>
+        <button id="teaching-library-save" type="button" class="primary" disabled>Save</button>
+      </div>
+    </div>
+  </article>
+</div><input id="teaching-library-file" type="file" accept="video/*" hidden></section>
+</template><!-- /html-partial --></div><p id="response-library-status" role="status" aria-live="polite"></p></dialog>
   <dialog id="library-dialog" class="library-dialog library-page" aria-label="Teacher response library"><div class="dialog-heading"><div><h2>Teacher response library</h2></div><button id="library-setup" hidden title="Set up/change library folder">Library folder</button><button data-close class="icon-button" aria-label="Back to teacher review" title="Back to teacher review">×</button></div><div class="library-search-row"><label class="sr-only" for="library-search">Search titles, tags, subtitles, and aliases</label><input id="library-search" type="search" placeholder="Try a few words: question, face, palm…"><span id="library-count" class="library-count"></span><button id="library-favorites" type="button" aria-pressed="false">☆ Favorites</button><div class="library-view-control" role="group" aria-label="Saved clip display"><button type="button" data-library-view="large" aria-pressed="false">▦ Thumbnail</button><button type="button" data-library-view="small" aria-pressed="true">▦ Small</button><button type="button" data-library-view="list" aria-pressed="false">☷ List</button></div></div><div id="library-tag-filters" class="library-tag-filters" role="group" aria-label="Filter by tags"></div><div id="library-tabs" class="tabs" role="group" aria-label="Clip library filters"><button data-filter="recent" aria-pressed="true">Recent</button><button data-filter="all">All clips</button></div><div class="library-toolbar"><button id="library-import">Import clip</button><button id="library-record" type="button">Record clip</button><button id="library-bulk-import" type="button">Import library folder</button><button id="library-cleanup">Clean up evaluated reviews</button></div><p id="library-help" class="muted">Teacher responses are kept separately from student submissions. Preview a response, then attach it to this section.</p><div id="library-results" class="library-results"></div></dialog>
   <dialog id="cleanup-dialog"><div class="dialog-heading"><h2>Clean up evaluated reviews</h2><button data-close class="icon-button" aria-label="Close cleanup">×</button></div><p>Keep evaluated MP4s, feedback timestamps, and subtitle text. Permanently remove the selected reviews’ working video copies, recordings, and thumbnails.</p><p class="muted">Reusable library clips, media needed by other reviews, and original files outside the app are kept. Cleaned reviews become read-only. Cleanup cannot be undone.</p><div id="cleanup-reviews"></div><p id="cleanup-empty" class="muted" hidden>No reviews are ready for cleanup. Finish and export a review first. Older exports need to be exported again to verify the current feedback.</p><div class="dialog-footer"><button data-close>Cancel</button><button id="cleanup-confirm" class="danger" disabled>Clean up selected reviews</button></div></dialog>
   <dialog id="clip-dialog"><div class="dialog-heading"><h2 id="clip-title">Preview saved clip</h2><button data-close class="icon-button" aria-label="Close clip preview">×</button></div><div class="clip-preview"><video id="clip-video" controls playsinline preload="metadata"></video><p id="clip-description" class="feedback-subtitle above-controls" hidden></p></div><div id="clip-tags" class="tag-row"></div><div class="dialog-footer"><button data-close>Back</button><button id="clip-edit">Edit details</button><button id="clip-attach" class="primary">Attach to this section</button></div></dialog>

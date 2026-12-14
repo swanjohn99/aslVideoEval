@@ -1,10 +1,9 @@
 import {addTagValues} from './collection-tag-model.js';
-import {renderTagRow,positionTagPopover,tagFilterButton,configureFavoriteButton,tagPickerElements,bindTagPicker,renderTagPickerControls} from './collection-tags.js';
+import {renderTagRow,positionTagPopover,tagFilterButton,configureFavoriteButton,tagPickerMarkup,tagPickerElements,bindTagPicker,renderTagPickerControls} from './collection-tags.js';
 import {createAssessmentEditor} from './classes-data/assessment-editor.js';
 import {defaultAssessment} from '../shared/classes-data/instructional-content.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
 import {libraryUrl} from './library-route.js';
-import {mountTeachingLibrary} from './teaching-library-markup.js?v=20261127-visible-select';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 // Unit Lesson and Assignment Libraries share the durable media queue, never
 // duplicate the underlying Blob, and keep only pending-upload metadata locally.
@@ -16,6 +15,16 @@ import {exportTeachingLibraryFolder,previewTeachingLibraryFolder} from './teachi
 import {openStudioTab} from './studio-tab.js';
 
 const $ = id => document.getElementById(id);
+function mountTeachingLibrary(host) {
+  const template = host?.querySelector('#teaching-library-template');
+  if (!template?.content?.firstElementChild) throw new Error('Shared library HTML template is missing.');
+  const page = template.content.firstElementChild.cloneNode(true);
+  // Shared tag picker remains on its existing renderer until the popover refactor.
+  page.insertAdjacentHTML('beforeend', tagPickerMarkup('teaching-library'));
+  host.append(page);
+  return page;
+}
+
 const titleFor = type => ({unit:'Lesson Library',assignment:'Assignment Library',response:'Teacher Response Library'})[type];
 const validType = type => !!titleFor(type);
 
@@ -145,14 +154,10 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     choiceDialog.querySelector('input[value="link"]').checked=true;
     choiceDialog.showModal();
   }
-  const assessmentHost=document.createElement('div');assessmentHost.className='teaching-library-assessment-host';
-  const studioCallout=document.createElement('section');studioCallout.className='class-settings-section classes-studio-callout';
-  const studioCalloutHeading=document.createElement('h3');studioCalloutHeading.textContent='Studio content';
-  const studioCalloutText=document.createElement('p');studioCalloutText.textContent='Prompt text, video upload/recording, and timestamped comments or quiz checkpoints are edited in Studio.';
-  const studioCalloutBtn=document.createElement('button');studioCalloutBtn.type='button';studioCalloutBtn.className='secondary classes-edit-in-studio';studioCalloutBtn.textContent='Edit in Studio';
+  const assessmentHost=$('teaching-library-page').querySelector('.teaching-library-assessment-host');
+  const studioCallout=$('teaching-library-page').querySelector('.classes-studio-callout');
+  const studioCalloutBtn=studioCallout.querySelector('.classes-edit-in-studio');
   studioCalloutBtn.onclick=()=>void openEntryInStudio();
-  studioCallout.append(studioCalloutHeading,studioCalloutText,studioCalloutBtn);
-  $('teaching-library-validation-error').before(assessmentHost,studioCallout);
   let assessmentEditor=null,assessmentError='';
   function mountAssessmentEditor(){
     assessmentHost.replaceChildren();assessmentError='';assessmentEditor=null;
@@ -253,9 +258,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const menu=event.target.closest('.library-extra-menu[open]');
     if(menu){event.preventDefault();event.stopPropagation();menu.open=false;menu.querySelector('summary').focus();}
   });
-  const recoveryPanel=document.createElement('section');recoveryPanel.className='teaching-library-pending';recoveryPanel.hidden=true;
-  recoveryPanel.innerHTML='<h2>Preparing entries</h2><p class="form-note">These entries stay on this device until video sync finishes.</p><div></div>';
-  page.querySelector('.teaching-library-scroll')?.before(recoveryPanel);
+  const recoveryPanel=page.querySelector('.teaching-library-pending');
   attachPlaybackSpeedControls($('teaching-library-preview'));
   const syncing = new Set();
   const storageKey = () => 'clipresponse-'+pendingNamespace+'-library-pending-v1:' + (storage.user?.id || '');
