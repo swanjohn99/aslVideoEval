@@ -64,25 +64,8 @@ async function verifyLinkTargets(db,ownerId,entryId,targets){
     ).bind(ownerId,...slice).all();
     for(const row of results||[])found.set(row.entry_id,row.library_type);
   }
-  const missingIds=uniqueIds.filter(id=>!found.has(id));
-  if(missingIds.length){
-    for(let offset=0;offset<missingIds.length;offset+=80){
-      const slice=missingIds.slice(offset,offset+80);
-      const placeholders=slice.map(()=>'?').join(',');
-      try{
-        const {results}=await db.prepare(
-          `SELECT id,library_type FROM teaching_library_entries WHERE owner_id=? AND id IN (${placeholders})`
-        ).bind(ownerId,...slice).all();
-        for(const row of results||[])found.set(row.id,row.library_type==='assignment'?'assignment':'lesson');
-      }catch{}
-      try{
-        const {results}=await db.prepare(
-          `SELECT id FROM unit_library_entries WHERE owner_id=? AND id IN (${placeholders})`
-        ).bind(ownerId,...slice).all();
-        for(const row of results||[])found.set(row.id,'unit');
-      }catch{}
-    }
-  }
+  // Only accepted blob entries can be linked. In particular, a retained
+  // relational row must never make a deleted blob appear available.
   for(const target of targets){
     const actualType=found.get(target.library_id);
     if(!actualType){

@@ -17,8 +17,9 @@ CREATE TABLE library_rollout_deleted (
   PRIMARY KEY(owner_id,entry_id)
 );
 CREATE TRIGGER library_rollout_record_delete AFTER DELETE ON library_blobs
-WHEN EXISTS(SELECT 1 FROM teaching_library_entries WHERE id=OLD.entry_id AND owner_id=OLD.owner_id)
-  OR EXISTS(SELECT 1 FROM unit_library_entries WHERE id=OLD.entry_id AND owner_id=OLD.owner_id)
+WHEN EXISTS(SELECT 1 FROM users WHERE id=OLD.owner_id)
+  AND (EXISTS(SELECT 1 FROM teaching_library_entries WHERE id=OLD.entry_id AND owner_id=OLD.owner_id)
+    OR EXISTS(SELECT 1 FROM unit_library_entries WHERE id=OLD.entry_id AND owner_id=OLD.owner_id))
 BEGIN
   INSERT OR IGNORE INTO library_rollout_deleted(owner_id,entry_id) VALUES(OLD.owner_id,OLD.entry_id);
 END;

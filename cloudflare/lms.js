@@ -970,7 +970,7 @@ export async function scheduledCleanup(env) {
 
   try {
     const result=await runLegacyLibraryRollout(env.DB,now);
-    if(result.completed||result.failed)lifecycleLog('library.rollout',result);
+    if(result.completed||result.failed)console.log(JSON.stringify({event:'library.rollout',...result}));
   } catch(error) {
     lifecycleLog('library.rollout.failed',{code:lifecycleErrorCode(error)});
   }

@@ -591,6 +591,13 @@ test('backfillLegacyTeachingLibraries migrates teaching_library_entries and unit
   const replay=await backfillLegacyTeachingLibraries(env.DB,teacherId,now+3000);
   assert.equal(replay.migrated,0);
   assert.equal(await loadTeacherLibraryEntry(env.DB,teacherId,'legacy-assign-1'),null);
+  const badLink={...unitDoc,id:'new-unit-with-deleted-child',revision:0};
+  const rejected=await call('/teacher/library/new-unit-with-deleted-child',{
+    method:'PUT',user:teacher,
+    headers:{'X-Base-Revision':'0','X-Save-Id':'deleted-child-link','X-Library-Type':'unit'},
+    body:gzipJson(badLink)
+  });
+  assert.equal(rejected.status,403,'Retained legacy row must not authorize new links');
   db.prepare('UPDATE library_rollout_queue SET completed_at=NULL WHERE owner_id=?').run(teacherId);
   assert.deepEqual(await runLegacyLibraryRollout(env.DB,now+4000),{completed:1,failed:0,migrated:0,skipped:2});
   assert.equal(await loadTeacherLibraryEntry(env.DB,teacherId,'legacy-assign-1'),null);
