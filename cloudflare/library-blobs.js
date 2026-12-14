@@ -123,6 +123,7 @@ export async function loadTeacherLibraryRevisions(database,ownerId,{libraryType=
   if(!validId(ownerId))throw new TypeError('Invalid owner ID');
   if(libraryType!==null&&!LIBRARY_TYPES.includes(libraryType))throw new TypeError('Invalid library type');
   const db=primary(database);
+  await ensureLegacyLibraryRollout(db,ownerId);
   const typeSql=libraryType?' AND library_type=?':'';
   const bindings=libraryType?[ownerId,libraryType]:[ownerId];
   const [syncRow,entriesRes]=await Promise.all([
@@ -293,8 +294,8 @@ export async function backfillLegacyTeachingLibraries(database,ownerId,now=Date.
   if(!validId(ownerId))throw new TypeError('Invalid owner ID');
   const db=primary(database);
   const {results:existingRows}=await db.prepare(
-    'SELECT entry_id FROM library_blobs WHERE owner_id=?'
-  ).bind(ownerId).all();
+    'SELECT entry_id FROM library_blobs WHERE owner_id=? UNION SELECT entry_id FROM library_rollout_deleted WHERE owner_id=?'
+  ).bind(ownerId,ownerId).all();
   const alreadyMigrated=new Set((existingRows||[]).map(r=>r.entry_id));
 
   const {results:legacyEntries}=await db.prepare(`
@@ -368,8 +369,10 @@ export async function backfillLegacyTeachingLibraries(database,ownerId,now=Date.
     const refs=await syncMediaReferences(collectMediaAssetIds(validated));
     const res=await db.prepare(`
       INSERT OR IGNORE INTO library_blobs(entry_id,owner_id,library_type,revision,last_save_id,data,updated_at,asset_set_signature,asset_set_pending_ids)
-      VALUES(?,?,?,?,?,?,?,?,?)
-    `).bind(row.id,ownerId,mappedType,1,'backfill:'+row.id,compressed,row.updated_at||now,refs.signature,refs.json).run();
+      SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(
+        SELECT 1 FROM library_rollout_deleted WHERE owner_id=? AND entry_id=?
+      )
+    `).bind(row.id,ownerId,mappedType,1,'backfill:'+row.id,compressed,row.updated_at||now,refs.signature,refs.json,ownerId,row.id).run();
     if(res?.meta?.changes??res?.changes??0)migrated++;else skipped++;
   }
 
@@ -396,7 +399,7 @@ export async function backfillLegacyTeachingLibraries(database,ownerId,now=Date.
         .map(t=>String(t||'').trim()).filter(Boolean).slice(0,12);
       const children=(itemsByUnit.get(unit.id)||[]).map(item=>{
         const meta=entryMeta.get(item.child_entry_id);
-        if(!meta)return null;
+        if(!meta)throw invalid('Legacy Unit contains an unavailable child; migration requires review.');
         return {
           id:item.id,
           slot_id:item.id,
@@ -406,7 +409,7 @@ export async function backfillLegacyTeachingLibraries(database,ownerId,now=Date.
           reuse_mode:'link',
           source:{mode:'link',library_id:item.child_entry_id}
         };
-      }).filter(Boolean);
+      });
       const doc=validateLibraryEntry({
         id:unit.id,
         library_type:'unit',
@@ -420,10 +423,46 @@ export async function backfillLegacyTeachingLibraries(database,ownerId,now=Date.
       const refs=await syncMediaReferences(collectMediaAssetIds(doc));
       const res=await db.prepare(`
         INSERT OR IGNORE INTO library_blobs(entry_id,owner_id,library_type,revision,last_save_id,data,updated_at,asset_set_signature,asset_set_pending_ids)
-        VALUES(?,?,?,?,?,?,?,?,?)
-      `).bind(unit.id,ownerId,'unit',1,'backfill:'+unit.id,compressed,unit.updated_at||now,refs.signature,refs.json).run();
+        SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(
+          SELECT 1 FROM library_rollout_deleted WHERE owner_id=? AND entry_id=?
+        )
+      `).bind(unit.id,ownerId,'unit',1,'backfill:'+unit.id,compressed,unit.updated_at||now,refs.signature,refs.json,ownerId,unit.id).run();
       if(res?.meta?.changes??res?.changes??0)migrated++;else skipped++;
     }
   }
   return {migrated,skipped};
+}
+
+// Queue entries are created by the additive migration, not by ordinary polls.
+// Concurrent attempts are safe: existing blobs win, and deleted IDs are fenced
+// at insertion. Only mark complete after the whole owner finishes successfully.
+export async function ensureLegacyLibraryRollout(database,ownerId,now=Date.now()){
+  const db=primary(database);
+  const pending=await db.prepare(
+    'SELECT owner_id FROM library_rollout_queue WHERE owner_id=? AND completed_at IS NULL'
+  ).bind(ownerId).first();
+  if(!pending)return null;
+  await db.prepare('UPDATE library_rollout_queue SET last_attempt_at=? WHERE owner_id=? AND completed_at IS NULL').bind(now,ownerId).run();
+  const result=await backfillLegacyTeachingLibraries(db,ownerId,now);
+  await db.prepare('UPDATE library_rollout_queue SET completed_at=? WHERE owner_id=? AND completed_at IS NULL').bind(now,ownerId).run();
+  return result;
+}
+
+export async function runLegacyLibraryRollout(database,now=Date.now()){
+  const db=primary(database);
+  const {results}=await db.prepare(
+    'SELECT owner_id FROM library_rollout_queue WHERE completed_at IS NULL ORDER BY last_attempt_at,owner_id LIMIT 3'
+  ).all();
+  const summary={completed:0,failed:0,migrated:0,skipped:0};
+  for(const {owner_id} of results||[]){
+    try{
+      const result=await ensureLegacyLibraryRollout(db,owner_id,now);
+      if(result){summary.completed++;summary.migrated+=result.migrated;summary.skipped+=result.skipped;}
+    }catch(error){
+      summary.failed++;
+      // No account IDs or instructional content in logs.
+      console.warn(JSON.stringify({event:'library.rollout.retry',code:error?.code||'RETRYABLE'}));
+    }
+  }
+  return summary;
 }
