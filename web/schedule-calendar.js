@@ -1,4 +1,5 @@
 import {scheduleDate,inclusiveEndDate} from './schedule-dates.js';
+import {cloneHtmlTemplate} from './classes-data/views/controls.js';
 // The calendar renders shared business-rule constraints; no independent date policy.
 export {scheduleConstraints} from '../shared/classes-data/scheduling.js';
 
@@ -21,13 +22,17 @@ export function blockedDateReason(value,side,other,constraints,zone){
 // edit/patch contract but are hidden, so invalid dates cannot be typed in.
 export function mountScheduleCalendar({period,start,getConstraints,getTimezone,getValue,parentLabel=null,onChange=()=>{}}){
   const inputs={start,end:period.endInput},clear={start:period.clearStart,end:period.clearEnd};
-  const buttons={},panel=el('div','schedule-calendar');
-  const status=el('p','schedule-calendar-warning');status.setAttribute('role','status');
+  const buttons={},panel=cloneHtmlTemplate('schedule-calendar-template');
+  const status=cloneHtmlTemplate('schedule-calendar-warning-template');
+  const prev=panel.querySelector('[aria-label="Previous month"]'),next=panel.querySelector('[aria-label="Next month"]'),heading=panel.querySelector('.schedule-calendar-header strong');
+  const grid=panel.querySelector('.schedule-calendar-grid'),weekdays=Array.from(grid.children),done=panel.querySelector('.schedule-calendar-done');
+  let markerLegends=[];
+  done.onclick=close;
   let active=null,month=null;
   panel.hidden=true;
   for(const side of ['start','end']){
     const input=inputs[side],label=side==='start'?'Start date':period.endInput.parentElement.textContent.trim();
-    const button=el('button','schedule-calendar-trigger');button.type='button';button.setAttribute('aria-label',label);button.setAttribute('aria-expanded','false');
+    const button=cloneHtmlTemplate('schedule-calendar-trigger-template');button.setAttribute('aria-label',label);
     input.hidden=true;input.parentElement.after(button);buttons[side]=button;
     button.onclick=()=>{if(active===side){close();return;}active=side;month=null;refresh(true);};
   }
@@ -52,17 +57,16 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
       if(bounds.upper&&date>boundaryDate(bounds.upper,zone))date=boundaryDate(bounds.upper,zone);
       month=date.slice(0,7);
     }
-    panel.hidden=false;panel.replaceChildren();
-    const head=el('div','schedule-calendar-header'),prev=el('button','','‹'),next=el('button','','›'),heading=el('strong','',new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(month+'-01T12:00:00Z')));
+    panel.hidden=false;
+    grid.replaceChildren(...weekdays);
+    for(const legend of markerLegends)legend.remove();
+    markerLegends=[];
+    heading.textContent=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(month+'-01T12:00:00Z'));
     for(const [b,label,delta] of [[prev,'Previous month',-1],[next,'Next month',1]]){
-      b.type='button';b.setAttribute('aria-label',label);
       const target=monthOffset(month,delta),limit=delta<0?bounds.lower:bounds.upper;
       b.disabled=target<'1900-01'||target>'9998-12'||Boolean(limit&&(delta<0?target<boundaryDate(limit,zone).slice(0,7):target>boundaryDate(limit,zone).slice(0,7)))||Boolean(limit&&target===boundaryDate(limit,zone).slice(0,7)&&!calendarMonthHasChoices(target,side,constraints));
       b.onclick=()=>{month=target;renderCalendar(getConstraints());panel.querySelector(delta<0?'[aria-label="Previous month"]':'[aria-label="Next month"]')?.focus();};
     }
-    head.append(prev,heading,next);panel.append(head);
-    const grid=el('div','schedule-calendar-grid');
-    for(const d of ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'])grid.append(el('span','schedule-calendar-weekday',d));
     const first=month+'-01',offset=new Date(first+'T12:00:00Z').getUTCDay();
     for(let i=0;i<offset;i++)grid.append(el('span'));
     const count=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).getUTCDate();
@@ -84,9 +88,8 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
       if(marks.length){b.classList.add('schedule-calendar-boundary');b.append(el('span','schedule-calendar-dot','•'));}
       b.onclick=()=>{if(!blocked)choose(d);};grid.append(b);
     }
-    panel.append(grid,el('p','schedule-calendar-legend','Crossed-out dates cannot be selected.'));
-    for(const b of constraints.markers)panel.append(el('p','schedule-calendar-legend','• '+b.label+': '+formatDate(boundaryDate(b,zone))));
-    const done=el('button','schedule-calendar-done','Close calendar');done.type='button';done.onclick=close;panel.append(done);
+    markerLegends=constraints.markers.map(b=>el('p','schedule-calendar-legend','• '+b.label+': '+formatDate(boundaryDate(b,zone))));
+    done.before(...markerLegends);
   }
   panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}});
   function refresh(focus=false){
@@ -95,7 +98,7 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
       const date=inputs[side].value,inherited=constraints.inherited(side),b=buttons[side];
       b.textContent=date?formatDate(date):inherited!=null?formatDate(scheduleDate(inherited,zone,side==='end')):'Not set';
       if(!date&&inherited!=null&&parentLabel){
-        b.append(el('span','classes-calendar-inheritance','Same as '+parentLabel));
+        const inheritance=cloneHtmlTemplate('schedule-calendar-inheritance-template');inheritance.textContent='Same as '+parentLabel;b.append(inheritance);
         b.title='Automatically follows the parent '+parentLabel+' '+(side==='start'?'start date':'end date')+'.';
       }else b.removeAttribute('title');
       b.setAttribute('aria-expanded',String(active===side));

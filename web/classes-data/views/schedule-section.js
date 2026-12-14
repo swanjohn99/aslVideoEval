@@ -1,7 +1,7 @@
 import {createSliderPeriod} from '../../schedule-period-fields.js';
 import {scheduleDate,scheduleTimestamp,scheduleClockTime,scheduleStartTimestamp,rebaseCalendarTimezone} from '../../schedule-dates.js';
 import {classesScheduleFields,lifecycleDate,scheduledEndLabel} from '../../schedule-summary.js';
-import {el,field,section} from './controls.js';
+import {cloneHtmlTemplate} from './controls.js';
 import {mountScheduleCalendar} from '../../schedule-calendar.js';
 import {scheduleConstraints,scheduledFinalSubmission} from '../../../shared/classes-data/scheduling.js';
 
@@ -18,15 +18,14 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline,
   const schedule=classesScheduleFields(kind,item,course);
   const zone=schedule.timezone,deadline=schedule.deadlineTime;
   const currentZone=getTimezone||(()=>zone),currentDeadline=getDeadline||(()=>deadline);
-  const root=section('schedule','Schedule'),start=el('input');
-  start.type='date';start.value=scheduleDate(schedule.start,zone);
-  const startClock=kind==='assignment'?el('input'):null;
-  const clockPreview=startClock?el('p','form-note'):null;
+  const root=cloneHtmlTemplate('classes-schedule-template'),start=root.querySelector('[data-start]');
+  start.value=scheduleDate(schedule.start,zone);
+  const clockField=kind==='assignment'?cloneHtmlTemplate('classes-start-clock-template'):null;
+  const startClock=clockField?.querySelector('input')||null;
+  const clockPreview=clockField?.querySelector('p')||null;
   if(startClock){
-    startClock.type='time';startClock.step='60';startClock.required=true;
     startClock.value=scheduleClockTime(schedule.start,zone);
     startClock.disabled=!start.value;
-    clockPreview.setAttribute('aria-live','polite');
   }
   let updateDeadline=()=>{},calendar=null;
   let cachedZone,cachedConstraints;
@@ -74,8 +73,6 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline,
   root.append(period.group);
   calendar=mountScheduleCalendar({period,start,getConstraints,getTimezone:currentZone,getValue,parentLabel:kind==='class'?null:kind==='unit'?'class':'unit',onChange:()=>root.dispatchEvent(new Event('schedule-validity-change',{bubbles:true}))});
   if(startClock){
-    const clockLabel=el('label','','Start time');clockLabel.append(startClock);
-    const clockField=el('div');clockField.append(clockLabel,clockPreview);
     period.group.firstElementChild.after(clockField);
     startClock.addEventListener('input',()=>{refreshClock();calendar.refresh();});
     refreshClock();
@@ -91,17 +88,11 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline,
   }
   const result={element:root,changedPatch,valid,refresh(){period.refresh();refreshClock();calendar.refresh();updateDeadline();}};
   if(kind==='assignment'){
-    const extension=section('assignment-deadline','');
-    const head=el('div','classes-deadline-head'),deadlineNote=el('p','form-note classes-deadline-clock','Class time: '+deadline+' · '+zone);
-    head.append(el('h3','','Submission deadline'),deadlineNote);
-    const grace=el('input','classes-compact-num');grace.type='number';grace.min='0';grace.step='1';grace.required=true;grace.value=String(item.grace_days??0);grace.setAttribute('aria-label','Grace period (calendar days)');
-    const graceField=el('label','classes-grace-inline');graceField.append(el('span','','Grace period'),grace,el('span','classes-unit','days'));
-    const academicVal=el('strong','classes-stat-value'),cutoffVal=el('strong','classes-stat-value'),manual=el('p','form-note classes-deadline-manual');
-    const academicStat=el('div','classes-deadline-stat');academicStat.append(el('span','classes-stat-label','Due date'),academicVal);
-    const cutoffStat=el('div','classes-deadline-stat');cutoffStat.append(el('span','classes-stat-label','Final submission date'),cutoffVal);
-    const summary=el('div','classes-deadline-preview');summary.setAttribute('aria-live','polite');summary.append(academicStat,cutoffStat,manual);
-    const row=el('div','classes-deadline-row');row.append(graceField,summary);
-    extension.append(head,row);
+    const extension=cloneHtmlTemplate('classes-assignment-deadline-template');
+    const $=selector=>extension.querySelector(selector);
+    $('.classes-deadline-clock').textContent='Class time: '+deadline+' · '+zone;
+    const grace=$('input');grace.value=String(item.grace_days??0);
+    const academicVal=$('[data-academic]'),cutoffVal=$('[data-cutoff]'),manual=$('.classes-deadline-manual');
     function daysValue(){
       const days=Number(grace.value);
       if(grace.value===''||!Number.isSafeInteger(days)||days<0)throw Error('Choose a nonnegative whole-day grace period.');
