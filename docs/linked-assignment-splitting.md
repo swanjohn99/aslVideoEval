@@ -92,9 +92,9 @@ Because teachers commonly edit Libraries directly without opening Studio, create
 - **Teacher Classes IndexedDB target (`teacherClassNamespace`):**
   - The background worker operates on the authoritative Teacher Classes workspace store (`teacherClassNamespace`, `environment: 'staging-classes2'` in [`web/classes-data/workspace-store.js`](../web/classes-data/workspace-store.js)), serialized per class via `withClassLock` and committed through [`createClassBlobController`](../web/classes-data/class-blob-controller.js)—**not** the read-only `teacher-studio` cache ([`web/classes-data/teacher-studio-store.js`](../web/classes-data/teacher-studio-store.js)).
   - **Tab coordination:** When a Classes tab holds the workspace editor lock, coordinate via `BroadcastChannel` so Classes refreshes clean state and commits through the shared controller; when no Classes tab is active, the background worker commits clean active classes directly through `createClassBlobController` (which enforces per-class `withClassLock`).
-  - **Cold IndexedDB bootstrap:** On a new device or cleared browser storage where Teacher Classes IndexedDB is empty, download `active = 1` classes via `/api/classes-data/teacher/classes/revisions?active=1` and `/teacher/classes/:classId` (never downloading or modifying archived `active = 0` classes).
+  - **Cold IndexedDB bootstrap:** On a new device or cleared browser storage where Teacher Classes IndexedDB is empty, download `active = 1` classes via `/api/classes-data/teacher/classes/revisions?active=1` and `/teacher/classes/:classId` (never downloading or modifying archived `active = 0` classes). Note that `active = 1` classes include ended published classes that still have open assignments (highlighted in yellow in Teacher Classes, tracked in a separate PR).
 - **Local reverse index & zero redundant writes:**
-  - Maintain a browser-local reverse index (`library_id → [{ classId, assignmentId, unitId, slotId }]`) derived from cached active classes; invalidate/rebuild on class save or download. Zero reverse index in D1.
+  - Maintain a browser-local reverse index (`library_id → [{ classId, assignmentId, unitId, slotId }]`) derived from cached active, non-ended classes; invalidate/rebuild on class save or download. Library sync eligibility and the local reverse index MUST exclude any published class whose `course.ends_at != null && course.ends_at <= now`—never rely on `active === 1` alone. Zero reverse index in D1.
   - Store `last_checked_library_revision` in IndexedDB `meta` rather than saving `course.synced_library_revision` into `class_blobs` on unaffected classes. Piggyback on existing `library_revision` in `/teacher/classes/revisions` and `/studio/sync?role=teacher`; fetch only changed Library blobs when `server.library_revision > last_checked_library_revision`.
 - **Dirty-class deferral & automatic retry:**
   - If a class record has `rec.dirty || Boolean(rec.outbox)` (unsaved local edits or pending/conflicted outbox), leave its draft completely intact, skip syncing that class, record a per-class pending deferral in Activity Center, and continue syncing other clean active classes.
@@ -107,14 +107,15 @@ Because teachers commonly edit Libraries directly without opening Studio, create
 ## 5. Synchronization & split rules
 
 ### Decision matrix for active classes
-Skip ended/archived classes (`active === 0` or `isInactiveClass(course, now)`) and copied/unlinked assignments (`reuse_mode !== 'link'`). For each linked occurrence in a clean, active class whose protected snapshot differs from the latest committed Library entry:
+Skip: (a) inactive classes (`active === 0` or `isInactiveClass(course, now)`), (b) published classes whose class end date has passed (`course.ends_at != null && course.ends_at <= now`) even when they remain `active === 1` due to still-open grace-period assignments, and (c) copied/unlinked assignments (`reuse_mode !== 'link'`). For each linked occurrence in a clean, active, non-ended class whose protected snapshot differs from the latest committed Library entry:
 
-| Participation (`hasRetainedWork`) | Cutoff state | Authorized not-started `R` | Action |
-| --- | --- | --- | --- |
-| None (`0` started/submitted/commented) | Any | — | **In-place update:** Update instructional snapshot, retain `origId` and ACL |
-| Present (`≥ 1` retained participant, enrolled or removed) | **Closed** (`closes_at <= now` or inherited effective cutoff `<= now`) | Any (including non-empty) | **Convert to copy only:** Detach `origId` to independent copy (`Selected students = S`), create **no** replacement |
-| Present (`≥ 1` retained participant, enrolled or removed) | **Open** | Empty (`R = ∅`) | **Convert to copy only:** Detach `origId` to independent copy (`Selected students = S`), create **no** replacement |
-| Present (`≥ 1` retained participant, enrolled or removed) | **Open** | Non-empty (`R ≠ ∅`) | **Split:** Detach `origId` to independent copy (`Selected students = S`) **and** create sibling linked replacement `newId` (`Selected students = R`) |
+| Class / occurrence | Participation (`hasRetainedWork`) | Cutoff state | Authorized not-started `R` | Action |
+| --- | --- | --- | --- | --- |
+| Copied/unlinked, inactive (`active === 0`), or ended published class (`course.ends_at <= now`) | Any | Any | — | **No Library synchronization** |
+| Linked, active, non-ended | None (`0` started/submitted/commented) | Any | — | **In-place update:** Update instructional snapshot, retain `origId` and ACL |
+| Linked, active, non-ended | Present (`≥ 1` retained participant, enrolled or removed) | **Closed** (`closes_at <= now` or inherited effective cutoff `<= now`) | Any (including non-empty) | **Convert to copy only:** Detach `origId` to independent copy (`Selected students = S`), create **no** replacement |
+| Linked, active, non-ended | Present (`≥ 1` retained participant, enrolled or removed) | **Open** | Empty (`R = ∅`) | **Convert to copy only:** Detach `origId` to independent copy (`Selected students = S`), create **no** replacement |
+| Linked, active, non-ended | Present (`≥ 1` retained participant, enrolled or removed) | **Open** | Non-empty (`R ≠ ∅`) | **Split:** Detach `origId` to independent copy (`Selected students = S`) **and** create sibling linked replacement `newId` (`Selected students = R`) |
 
 ### Cohort partitioning & replacement construction
 For a locked linked occurrence `origId` at split time `now`:
@@ -156,7 +157,7 @@ Because [`saveTeacherClass`](../cloudflare/class-blobs.js#L387-L579) writes `cla
 
 ### Server validation & exact-set SQL guards
 For each op in `sync_ops`, [`saveTeacherClass`](../cloudflare/class-blobs.js) enforces inside the single `db.batch`:
-- **Active & ownership check:** `active = 1`, `teacher_id = owner`, `teacher_revision = base_revision`, `marked_for_deletion = 0` (plus `last_save_id` idempotent replay).
+- **Active & non-ended ownership check:** `active = 1`, `(existingCourse.publication_state === 'draft' || existingCourse.ends_at == null || existingCourse.ends_at > now)`, `teacher_id = owner`, `teacher_revision = base_revision`, `marked_for_deletion = 0` (plus `last_save_id` idempotent replay), so an ended class kept `active = 1` for manual assignment close-out can never be synced or split by Library edits.
 - **Document diff verification (Worker):** Decompress `existing.teacher_data` and `incomingCourse`:
   - For `in_place_protected`: verify `assignment_id` existed in `existingCourse` and exists in `incomingCourse`.
   - For `split`: verify `assignment_id` existed in `existingCourse`, its normalized protected snapshot is **identical** in `incomingCourse` (original content preserved), `incoming` node is converted to an unlinked copy, and if `replacement_id` is non-null, it is a brand-new linked assignment in the same unit that did not exist in `existingCourse`.
