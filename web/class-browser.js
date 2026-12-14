@@ -113,6 +113,12 @@ export function browserScheduleCell(control){
   return cell;
 }
 
+export function browserStudentsCell(control=null){
+  const cell=cloneHtmlTemplate('hierarchy-students-cell-template');
+  cell.append(control||cloneHtmlTemplate('hierarchy-students-empty-template'));
+  return cell;
+}
+
 // A read-only outline is already laid out by the student adapter. The cells
 // use the same schedule/status/action vocabulary as the teacher outline.
 export function studentOutlineCells(row,{name,schedule,status,actions,metadata=null}){
@@ -138,12 +144,15 @@ export function decorateTeacherContentRow(row,item,name,open){
   const badge=row.querySelector('.content-badge');if(badge)name.append(badge);
   const edit=button('Edit',open);edit.classList.add('primary');actions.append(edit);
   for(const control of [...row.children])if(control.tagName==='BUTTON')actions.append(control);
+  const existingStudents=row.querySelector(':scope > .browser-students-cell');
+  const access=existingStudents?null:(row.querySelector('.classes-access-trigger')||name.querySelector('.classes-access-trigger'));
+  const studentsCell=existingStudents||browserStudentsCell(access);
   const end=browserScheduleCell(date);
   const statusCell=cloneHtmlTemplate('hierarchy-status-cell-template');if(status)statusCell.append(status);
   browserActionMenu(actions,lifecycle,item);
   lifecycle.remove();
   row.classList.add('teacher-content-outline');
-  row.prepend(name,end,statusCell,actions);
+  row.prepend(name,studentsCell,end,statusCell,actions);
 }
 // Shared presentation only. Commands retain their existing permission checks,
 // revision fences and handlers in the teacher/student adapters.
@@ -162,6 +171,8 @@ export function decorateBrowserBranch(card,course,{preserveScheduleLabels=false}
     const period=preserveScheduleLabels?lifecycle?.querySelector('.schedule-date-button'):kind==='class'?metadata?.querySelector(':scope > button'):lifecycle?.querySelector('.schedule-date-button');
     const student=card.classList.contains('student-class');
     const publicationMenu=lifecycle?.querySelector('.publication-status-menu');
+    const existingStudents=!student?row.querySelector(':scope > .browser-students-cell'):null;
+    const studentsCell=!student?(existingStudents||browserStudentsCell(row.querySelector('.classes-access-trigger'))):null;
     if(!student&&actions){
       // Keep add controls on the parent row, regardless of expansion state.
       if(kind==='unit'&&period)period.remove();
@@ -179,6 +190,7 @@ export function decorateBrowserBranch(card,course,{preserveScheduleLabels=false}
     if(student){status.append(row.querySelector('.content-badge')||el('span','content-badge','—'));}
     else if(publicationMenu){status.append(publicationMenu);}
     else{status.append(el('span','content-badge',item.publication_state==='published'?'Published':'Draft'));}
+    if(studentsCell)row.insertBefore(studentsCell,actions||null);
     row.insertBefore(end,actions||null);row.insertBefore(status,actions||null);
     if(metadata){metadata.classList.add('browser-secondary-metadata');if(kind==='unit')metadata.remove();else{metadata.querySelectorAll('.content-badge').forEach(n=>n.remove());if(!metadata.childElementCount)metadata.remove();}}
 

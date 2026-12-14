@@ -2,7 +2,7 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="classes-account" content=""><meta name="classes-user" content=""><title>Classes · ClipResponse</title><link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261127-visible-select"><link rel="stylesheet" href="/teaching-library.css?v=20261127-visible-select"><link rel="stylesheet" href="/classes-workspace.css?v=20261209-student-outline"><link rel="stylesheet" href="/media-sync.css"><link rel="stylesheet" href="/video-interface.css"><link rel="stylesheet" href="/lifecycle-ui.css?v=20261201-visible-controls"><link rel="stylesheet" href="/student-workspace.css"><link rel="stylesheet" href="/classes.css">
+<link rel="stylesheet" href="/lms.css"><link rel="stylesheet" href="/cloud-portal.css?v=20261127-visible-select"><link rel="stylesheet" href="/teaching-library.css?v=20261127-visible-select"><link rel="stylesheet" href="/classes-workspace.css?v=20261214-students-column"><link rel="stylesheet" href="/media-sync.css"><link rel="stylesheet" href="/video-interface.css"><link rel="stylesheet" href="/lifecycle-ui.css?v=20261201-visible-controls"><link rel="stylesheet" href="/student-workspace.css"><link rel="stylesheet" href="/classes.css">
 <script type="module" src="/release-guard.js"></script>
 </head>
 <body class="cloud-portal cloud-classes-mode classes-preview">
@@ -259,8 +259,10 @@
 <template id="hierarchy-lifecycle-template"><div class="content-lifecycle-controls schedule-controls compact-lifecycle"><button type="button" class="schedule-date-button browser-text-target classes-outline-date"><span class="classes-outline-date-range"></span><span class="classes-outline-inheritance"></span></button><div class="lifecycle-primary-actions"></div></div></template>
 <template id="hierarchy-end-cell-template"><div class="browser-end-cell"></div></template>
 <template id="hierarchy-status-cell-template"><div class="browser-status-cell"></div></template>
+<template id="hierarchy-students-cell-template"><div class="browser-students-cell"></div></template>
+<template id="hierarchy-students-empty-template"><span class="classes-students-empty" aria-hidden="true">—</span></template>
 <template id="hierarchy-badge-template"><span class="classes-class-badge"></span></template>
-<template id="hierarchy-activity-template"><span class="classes-activity-meta"></span></template>
+<template id="hierarchy-activity-template"><div class="classes-activity-row"><span class="classes-activity-meta"></span></div></template>
 <template id="hierarchy-student-status-template"><span class="classes-student-status"></span></template>
 <template id="hierarchy-student-date-template"><span class="classes-student-date"></span></template>
 <template id="hierarchy-published-template"><span class="content-badge">Published</span></template>
@@ -269,6 +271,8 @@
 <template id="hierarchy-icon-unit-template"><span class="content-kind content-kind-unit" title="Unit" role="img" aria-label="Unit"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 2 10 5-10 5L2 7l10-5Z m-10 10 10 5 10-5 M2 17l10 5 10-5"></path></svg></span></template>
 <template id="hierarchy-icon-lesson-template"><span class="content-kind content-kind-lesson" title="Lesson" role="img" aria-label="Lesson"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 7v14 M3 4c4-1 7 0 9 3 2-3 5-4 9-3v15c-4-1-7 0-9 2-2-2-5-3-9-2z"></path></svg></span></template>
 <template id="hierarchy-icon-assignment-template"><span class="content-kind content-kind-assignment" title="Assignment" role="img" aria-label="Assignment"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M9.5 12a2.5 2.5 0 1 1 4 2c-.9.6-1.5 1-1.5 2 M12 19h.01"></path></svg></span></template>
+<template id="hierarchy-icon-users-template"><svg class="classes-access-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg></template>
+<template id="hierarchy-icon-lock-template"><svg class="classes-activity-lock-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="18" height="11" x="3" y="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></template>
 <template id="hierarchy-menu-icon-edit-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 20h9 M16 4l4 4 M4 16l12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1z"></path></svg></template>
 <template id="hierarchy-menu-icon-clock-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 7v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0"></path></svg></template>
 <template id="hierarchy-menu-icon-link-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2 M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2"></path></svg></template>
@@ -323,5 +327,5 @@
 <template id="organizer-tag-associations-template"><div class="class-organization-scope library-tag-row class-label-associations"></div></template>
 <template id="organizer-tag-scope-template"><div class="class-organization-scope"></div></template>
 <template id="organizer-favorite-template"><button type="button" class="secondary teaching-library-favorite">☆</button></template>
-<template id="organizer-sort-header-template"><div class="browser-sort-header" role="group"><button type="button" class="quiet" data-sort="name">Name</button><button type="button" class="quiet" data-sort="date">Schedule</button><button type="button" class="quiet" data-sort="status">Status</button></div></template><!-- /html-partial -->
+<template id="organizer-sort-header-template"><div class="browser-sort-header" role="group"><button type="button" class="quiet" data-sort="name">Name</button><span class="browser-sort-students">Students</span><button type="button" class="quiet" data-sort="date">Schedule</button><button type="button" class="quiet" data-sort="status">Status</button><span class="browser-sort-actions">Actions</span></div></template><!-- /html-partial -->
 <script type="module" src="/classes-data/preview.js"></script></body></html>

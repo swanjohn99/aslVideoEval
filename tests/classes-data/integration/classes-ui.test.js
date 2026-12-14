@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {classesScheduleFields,classesScheduleRange,classesOutlineSchedule} from '../../../web/schedule-summary.js';
-import {browserScheduleCell} from '../../../web/class-browser.js';
+import {browserScheduleCell,browserStudentsCell} from '../../../web/class-browser.js';
 import {scheduleDate} from '../../../web/schedule-dates.js';
 import {sortBrowserItems} from '../../../web/class-organization.js';
 import {applyCommand,renderWorkspace} from '../../../web/classes-data/render-model.js';
@@ -419,3 +419,50 @@ test('compact Classes outline shows effective dates and identifies each inherite
   assert.equal(classesOutlineSchedule('assignment',assignment,course,{...unit,ends_at:middle}).label,'12/01/26 – 12/15/26');
   assert.equal(JSON.stringify({course,unit,assignment}),before,'rendering must never materialize inherited dates');
 });
+
+test('Teacher Classes renders Option 1 dedicated Students column, plain activity subtitle, and single-line actions without altering Student Classes',()=>{
+  const workspaceCss=readFileSync(new URL('../../../web/classes-workspace.css',import.meta.url),'utf8');
+  const classesCss=readFileSync(new URL('../../../web/classes.css',import.meta.url),'utf8');
+  const browserJs=readFileSync(new URL('../../../web/class-browser.js',import.meta.url),'utf8');
+
+  for(const id of ['hierarchy-students-cell-template','hierarchy-students-empty-template','hierarchy-icon-users-template','hierarchy-icon-lock-template']){
+    assert.ok(html.includes(`id="${id}"`),id);
+  }
+  assert.match(html,/id="hierarchy-activity-template"><div class="classes-activity-row"><span class="classes-activity-meta"><\/span><\/div>/);
+  assert.match(html,/id="organizer-sort-header-template">[\s\S]*class="browser-sort-students">Students<\/span>[\s\S]*class="browser-sort-actions">Actions<\/span>/);
+
+  assert.match(entry,/function accessButton\(/);
+  assert.match(entry,/hierarchy-icon-users-template/);
+  assert.match(entry,/hierarchy-icon-lock-template/);
+  assert.match(entry,/hierarchy-students-cell-template/);
+  assert.match(browserJs,/row\.prepend\(name,studentsCell,end,statusCell,actions\)/);
+  assert.match(browserJs,/if\(studentsCell\)row\.insertBefore\(studentsCell,actions\|\|null\)/);
+
+  // Student Classes and student dialog keep sort columns hidden and action strip stays auto-sized for Teacher Classes.
+  assert.match(workspaceCss,/\.browser-sort-header>:is\(\.browser-sort-students,\.browser-sort-actions\)\{display:none\}/);
+  assert.match(workspaceCss,/\.teaching-class:not\(\.student-class\) :is\(\.browser-outline-row,\.teacher-content-outline\)>\.hierarchy-row-actions>button\{width:auto;/);
+
+  // Unstarted activity is plain read-only text; locked activity keeps amber badge; 5-column layout scopes to non-student Teacher Classes.
+  assert.match(classesCss,/\.classes-preview \.classes-activity-row\{flex:0 0 100%;/);
+  assert.match(classesCss,/\.classes-preview \.classes-activity-meta\{[^}]*border:0;[^}]*background:transparent;/);
+  assert.match(classesCss,/\.classes-preview \.classes-activity-meta\.is-locked\{[^}]*border:1px solid #d4a359;[^}]*background:#fff3d6;/);
+  assert.match(classesCss,/body\.cloud-classes-mode\.classes-preview:not\(\.classes-student-mode\)[\s\S]*--teacher-students-width:/);
+  assert.match(classesCss,/body\.cloud-classes-mode\.classes-preview:not\(\.classes-student-mode\) \.teacher-content-outline\{/);
+
+  const previous=globalThis.document;
+  try{
+    globalThis.document={getElementById:id=>{
+      if(id==='hierarchy-students-cell-template')return {content:{firstElementChild:{cloneNode:()=>({className:'browser-students-cell',children:[],append(...nodes){this.children.push(...nodes);}})}}};
+      if(id==='hierarchy-students-empty-template')return {content:{firstElementChild:{cloneNode:()=>({className:'classes-students-empty',textContent:'—'})}}};
+      throw Error('Unexpected template '+id);
+    }};
+    const empty=browserStudentsCell();
+    assert.equal(empty.className,'browser-students-cell');
+    assert.equal(empty.children[0].className,'classes-students-empty');
+    const customBtn={className:'classes-access-trigger'};
+    const populated=browserStudentsCell(customBtn);
+    assert.equal(populated.children.length,1);
+    assert.equal(populated.children[0],customBtn);
+  }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+});
+

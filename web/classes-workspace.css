@@ -221,6 +221,7 @@
 :is(body.cloud-classes-mode,.student-workspace-dialog) .teaching-unit{border:0;border-top:1px solid #e3e9f0;border-radius:0}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-sort-header{display:grid;grid-template-columns:minmax(180px,1fr) var(--browser-date-width,230px) var(--browser-status-width,155px) var(--browser-action-width,300px);gap:10px;padding:8px 8px 8px 50px;border-bottom:1px solid #d9e0e8}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .browser-sort-header button{text-align:left;border:0;background:transparent;color:#52647b;font-size:12px}
+:is(body.cloud-classes-mode,.student-workspace-dialog) .browser-sort-header>:is(.browser-sort-students,.browser-sort-actions){display:none}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .compact-lifecycle .lifecycle-primary-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 :is(body.cloud-classes-mode,.student-workspace-dialog) .student-browser{--browser-date-width:230px;--browser-status-width:90px;--browser-action-width:200px}
 @media(max-width:700px){
@@ -279,6 +280,7 @@
 
 /* A single action strip for all teacher hierarchy levels. */
 body.cloud-classes-mode .teaching-class:not(.student-class) :is(.browser-outline-row,.teacher-content-outline)>.hierarchy-row-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;min-width:0}
+body.cloud-classes-mode .teaching-class:not(.student-class) :is(.browser-outline-row,.teacher-content-outline)>.hierarchy-row-actions>button{width:auto;flex:0 0 auto;min-width:max-content;padding:6px 12px}
 body.cloud-classes-mode .teaching-class:not(.student-class) :is(.browser-outline-row,.teacher-content-outline)>.hierarchy-row-actions>.row-menu{position:relative;flex:0 0 auto}
 body.cloud-classes-mode .teaching-class:not(.student-class) :is(.browser-outline-row,.teacher-content-outline)>.hierarchy-row-actions>.row-menu>summary{width:auto;min-width:max-content;padding:6px 10px}
 body.cloud-classes-mode .teacher-content-outline{display:grid;grid-template-columns:minmax(180px,1fr) var(--browser-date-width,230px) var(--browser-status-width,155px) var(--browser-action-width,300px);gap:10px;align-items:center;padding:8px 8px 8px 42px}

@@ -336,6 +336,12 @@ function classStatusBadge(cs){
   else if(cs.status==='sending')badge.dataset.tone='neutral';
   return badge;
 }
+function accessButton(text,fn,{restricted=false,disabled=false,label=''}={}){
+  const node=button('',fn,'classes-access-trigger'+(restricted?' is-restricted':''),disabled);
+  node.append(cloneHtmlTemplate('hierarchy-icon-users-template'),el('span','',text));
+  if(label)node.setAttribute('aria-label',label);
+  return node;
+}
 function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=null,canDelete=enabled){
   const row=cloneHtmlTemplate('hierarchy-branch-row-template');row.classList.add(kind+'-accordion-row');row.dataset.accordionId=item.id;
   const expander=row.querySelector('.accordion-toggle');expander.onclick=toggle;
@@ -353,13 +359,14 @@ function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=n
     const badge=classStatusBadge(cs);
     if(badge)name.append(badge);
     const count=cs?.memberCount??item.members?.length??0;
-    const students=button(`${count} student${count===1?'':'s'}`,()=>run(()=>openClassAccess(item)),'browser-text-target classes-access-trigger',busy);
-    students.setAttribute('aria-label',`Manage student access for ${item.title||item.name}`);
+    const students=accessButton(`${count} student${count===1?'':'s'}`,()=>run(()=>openClassAccess(item)),{disabled:busy,label:`Manage student access for ${item.title||item.name}`});
     if(!expanded){
       const favorite=organizer.favorite(item);favorite.disabled=!enabled;
       name.append(favorite);
     }
-    name.append(students);
+    const studentsCell=cloneHtmlTemplate('hierarchy-students-cell-template');
+    studentsCell.append(students);
+    row.append(studentsCell);
   }else actions.append(addMenu('assignment',item,enabled),addMenu('lesson',item,enabled));
   actions.append(options(kind,item,enabled,canCopy,cs,canDelete,course));
   const meta=row.querySelector('.class-row-metadata');meta.className=kind==='class'?'class-row-metadata':'schedule-controls';
@@ -393,19 +400,26 @@ function contentRow(item,unit,course,enabled,match){
   const act=item.kind==='assignment'?assignmentActivityFor(course.id,item.id):null;
   const isLockedAssignment=Boolean(act&&act.students_started>0);
   if(act){
-    const pill=cloneHtmlTemplate('hierarchy-activity-template');
+    const activityRow=cloneHtmlTemplate('hierarchy-activity-template');
+    const pill=activityRow.querySelector('.classes-activity-meta')||activityRow;
     pill.classList.toggle('is-locked',isLockedAssignment);
-    pill.textContent=`${isLockedAssignment?'🔒 ':''}${act.students_started} started · ${act.students_submitted} submitted`;
+    if(isLockedAssignment)pill.append(cloneHtmlTemplate('hierarchy-icon-lock-template'));
+    pill.append(document.createTextNode(`${act.students_started} started · ${act.students_submitted} submitted`));
     pill.title=isLockedAssignment
       ? 'Students have started this assignment. Protected content is locked; edits create a replacement.'
       : 'No students have started this assignment yet.';
-    name.append(pill);
+    name.append(activityRow);
   }
   if(item.kind==='assignment'){
     const accessInfo=assignmentAccessLabel(course,item,cs);
-    const accessBtn=button(accessInfo.text,()=>run(()=>openAssignmentAccess(item,course)),'browser-text-target classes-access-trigger'+(accessInfo.restricted?' is-restricted':''),busy);
-    accessBtn.setAttribute('aria-label',`Manage student access for ${item.title||item.name}, currently ${accessInfo.text}`);
-    name.append(accessBtn);
+    const accessBtn=accessButton(accessInfo.text,()=>run(()=>openAssignmentAccess(item,course)),{
+      restricted:accessInfo.restricted,
+      disabled:busy,
+      label:`Manage student access for ${item.title||item.name}, currently ${accessInfo.text}`
+    });
+    const studentsCell=cloneHtmlTemplate('hierarchy-students-cell-template');
+    studentsCell.append(accessBtn);
+    row.append(studentsCell);
   }
   row.querySelector('.content-outline-name').replaceWith(name);row.append(lifecycle(item.kind,item,course,enabled,unit));marked(row,match?.items.has(item.id));
   // The shared decorator moves the real status and date controls, not clones.
