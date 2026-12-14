@@ -1,8 +1,11 @@
-import {cp, mkdir, readFile, writeFile, access} from 'node:fs/promises';
+import {cp, mkdir, readFile, writeFile, access, rm} from 'node:fs/promises';
 import {writeReleaseManifest} from './lifecycle-release.mjs';
 import {buildClassesOffline} from './classes-offline-build.mjs';
+import {assembleHtmlPages} from './html-partials.mjs';
 await mkdir('dist', {recursive: true});
 await cp('web', 'dist', {recursive: true});
+await assembleHtmlPages({outputRoot:'dist'});
+await rm('dist/templates', {recursive:true, force:true});
 // The cloud entry starts with the current layout; standalone review is unchanged.
 const studioHtmlPath = 'dist/index.html';
 const studioHtml = await readFile(studioHtmlPath, 'utf8');

@@ -98,3 +98,9 @@ For [canonical media retirement](../cloudflare/media-deletion-service.js), avail
 - Keep browser-first processing, offline behavior and server-side authorization.
   Do not reuse live controllers across contexts until asynchronous ownership
   and pending work are safely scoped.
+
+### Shared HTML partials for Classes and Libraries
+
+Use `web/templates/*.html` as the authoritative markup for shared static components. Native `<template>` elements hold repeated or conditional structures. Pages contain generated snapshots between `<!-- html-partial: name.html -->` and `<!-- /html-partial -->` so the standalone Studio, local development and raw static browser fixtures still work. Edit the partial, run `npm run html:sync`, and commit the generated page updates; `npm run html:check` and Classes integration tests reject stale snapshots. The Cloudflare build assembles the deployable pages before release hashing and offline asset generation. No browser fetches, runtime templating engine, extra API calls or DB operations are introduced. Partials are source-only and must not be fetched by application code. Use scoped data hooks for repeated instances, avoid duplicate live IDs, and bind state and permissions in the existing controllers.
+
+Sequence: infrastructure; shared teaching library shell; common node editor and settings; schedule components; Unit Library and popovers; teacher/student hierarchy; organizer; incremental DOM updates. Keep each PR behavioral-equivalent; do not mix incremental rendering or business-rule changes into markup extraction.
