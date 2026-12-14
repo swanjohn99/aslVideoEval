@@ -366,7 +366,7 @@ test('Student Classes uses explicit outline cells instead of teacher formatting'
   const student=readFileSync(new URL('../../../web/classes-data/student-classes-view.js',import.meta.url),'utf8');
   const browser=readFileSync(new URL('../../../web/class-browser.js',import.meta.url),'utf8');
   const css=readFileSync(new URL('../../../web/classes-workspace.css',import.meta.url),'utf8');
-  assert.match(student,/renderBrowserRows\(host,results,renderClassCard,\{studentOutline:true\}\)/);
+  assert.match(student,/renderBrowserRows\(host,results,renderClassCard,\{studentOutline:true,scope:accountId,signatureFor,/);
   assert.match(browser,/if\(!studentOutline\)decorateBrowserBranch/);
   assert.equal([...student.matchAll(/studentOutlineCells\(row,\{/g)].length,3);
   assert.match(student,/status:pill,actions/);

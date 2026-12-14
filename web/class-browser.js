@@ -1,6 +1,7 @@
 import {classEndDate,classStartDate,nearestClassYear} from './class-organization.js';
 import {orderClassesNewestFirst,searchTeachingClasses} from './cloud-portal-order.js';
 import {cloneHtmlTemplate} from './classes-data/views/controls.js';
+import {reconcileChildren,reconcileClassEntries} from './classes-render-reconcile.js';
 
 const periods=new Set(['current','past','future','archived','draft','inactive']);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!=null)node.textContent=text;return node;};
@@ -57,12 +58,35 @@ export function decorateMenuIcons(root){
   }
 }
 
-export function renderBrowserRows(host,results,renderRow,{preserveScheduleLabels=false,studentOutline=false}={}){
+const browserRenderState=new WeakMap();
+export function renderBrowserRows(host,results,renderRow,{preserveScheduleLabels=false,studentOutline=false,signatureFor=null,scope=null,renderHeader=null,headerKey=null,emptyMessage=null}={}){
   host.classList.toggle('student-browser',studentOutline||results.some(match=>!!match.course.student_organization));
-  const key=host.contains(document.activeElement)?document.activeElement.dataset.classFocusKey:null;
-  host.replaceChildren(...results.map(match=>{const row=renderRow(match);row.dataset.classEndYear=classEndDate(match.course).slice(0,4);if(!studentOutline)decorateBrowserBranch(row,match.course,{preserveScheduleLabels});return row;}));
-  decorateMenuIcons(host);
-  if(key)[...host.querySelectorAll('[data-class-focus-key]')].find(node=>node.dataset.classFocusKey===key)?.focus({preventScroll:true});
+  const active=host.contains(document.activeElement)?document.activeElement:null;
+  const key=active?.dataset.classFocusKey;
+  const old=browserRenderState.get(host);
+  const previous=old?.renderer===renderRow&&old.scope===scope&&old.studentOutline===studentOutline&&old.preserveScheduleLabels===preserveScheduleLabels?old:null;
+  const {entries,nodes}=reconcileClassEntries(previous?.entries||new Map(),results,{signatureFor,build:match=>{
+    const row=renderRow(match);
+    row.dataset.classEndYear=classEndDate(match.course).slice(0,4);
+    if(!studentOutline)decorateBrowserBranch(row,match.course,{preserveScheduleLabels});
+    decorateMenuIcons(row);
+    return row;
+  }});
+  let header=null,empty=null;
+  if(results.length&&renderHeader){
+    header=previous?.header&&headerKey!=null&&previous.headerKey===headerKey?previous.header:renderHeader();
+    nodes.unshift(header);
+  }
+  if(!results.length&&emptyMessage!=null){
+    empty=previous?.empty&&previous.emptyMessage===emptyMessage?previous.empty:el('p','empty-card',emptyMessage);
+    nodes.push(empty);
+  }
+  reconcileChildren(host,nodes);
+  browserRenderState.set(host,{renderer:renderRow,scope,studentOutline,preserveScheduleLabels,entries,header,headerKey,empty,emptyMessage});
+  if(active&&document.activeElement!==active){
+    if(host.contains(active))active.focus({preventScroll:true});
+    else if(key)[...host.querySelectorAll('[data-class-focus-key]')].find(node=>node.dataset.classFocusKey===key)?.focus({preventScroll:true});
+  }
 }
 // Move existing controls rather than cloning commands or their handlers.
 function browserActionMenu(actions,lifecycle,item){

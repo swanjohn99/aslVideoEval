@@ -3,11 +3,13 @@ import {addTagValues} from './collection-tag-model.js';
 import {renderTagRow,positionTagPopover,tagFilterButton,configureFavoriteButton,createTagPicker,tagPickerElements,bindTagPicker,renderTagPickerControls} from './collection-tags.js';
 
 import {cloneHtmlTemplate} from './classes-data/views/controls.js';
+import {renderSignature} from './classes-render-reconcile.js';
 
 const button=(text,click)=>{const node=cloneHtmlTemplate('organizer-filter-button-template');node.textContent=text;node.onclick=click;return node;};
 export function createClassOrganizer({host,operations,onChange,onClearSearch=()=>{},beforeChange=()=>true,onError,inactiveOnly=false,onJump=()=>{},publishedLabel=null}) {
   let account=null,view='teaching',labels=[],memberships=[],favorites=[],selection=organizerSelection(null,[],view),courses=[],order='desc',jumpYear='all';
   let saving=Promise.resolve(),unsynced=false,syncError=false,version=0,metadataBusy=false,activePicker=null,tagResize=null;
+  let renderedSignature=null,renderedChildren=[];
   const resolveFavorites=remote=>view==='participating'&&courses.some(c=>c.student_organization)
     ?courses.filter(c=>c.student_organization?.favorite).map(c=>c.id)
     :remote.favorites||[];
@@ -38,8 +40,13 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
   function change(patch){if(metadataBusy||!beforeChange())return false;activePicker?.();jumpYear='all';selection=organizerSelection({...selection,...patch,...(inactiveOnly?{statuses:['inactive']}: {})},labels,view);save();render();onChange();return true;}
   const toggle=(values,value)=>values.includes(value)?values.filter(v=>v!==value):[...values,value];
   function render(){
+    const relevantYears=selection.statuses.includes('inactive')?relevantClassYears(organizedClasses(courses,selection,memberships,Date.now(),favorites,order)):[];
+    if(!relevantYears.includes(jumpYear))jumpYear='all';
+    const signature=renderSignature([account,view,selection,jumpYear,syncError,labels,memberships,courses.map(c=>c.id),relevantYears]);
+    host.hidden=false;host.classList.add('class-organization-scope');
+    if(signature!=null&&signature===renderedSignature&&renderedChildren.length===host.children.length&&renderedChildren.every((node,i)=>host.children[i]===node))return;
     const focus=host.contains(document.activeElement)?document.activeElement.dataset.organizerFocus:null;
-    tagResize?.disconnect();tagResize=null;host.replaceChildren();host.hidden=false;host.classList.add('class-organization-scope');
+    tagResize?.disconnect();tagResize=null;host.replaceChildren();
     const toolbar=cloneHtmlTemplate('organizer-status-toolbar-template');
     const group=toolbar.querySelector('.organizer-tabs');
     function bindFilter(node,text,pressed,key,action){
@@ -66,8 +73,6 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
         for(const control of years.querySelectorAll('button'))control.setAttribute('aria-pressed',String(control.dataset.year===year));
         onJump(year);
       }
-      const relevantYears=relevantClassYears(organizedClasses(courses,selection,memberships,Date.now(),favorites,order));
-      if(!relevantYears.includes(jumpYear))jumpYear='all';
       for(const year of relevantYears.length>1?['all',...relevantYears]:[]){
         const control=filter(year==='all'?'All periods':year,jumpYear===year,'year:'+year,()=>jump(year));
         control.dataset.year=year;
@@ -124,6 +129,7 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     }
     if(!selection.tagsExpanded&&!selection.tagIds.length)tags.append(document.createTextNode('All tags'));
     host.append(tags);
+    renderedSignature=signature;renderedChildren=Array.from(host.children);
     if(focus){const target=[...host.querySelectorAll('[data-organizer-focus]')].find(el=>el.dataset.organizerFocus===focus);(target||host.querySelector('[data-organizer-focus="tags-disclosure"]'))?.focus({preventScroll:true});}
   }
   async function reloadLabels(){
@@ -198,5 +204,5 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
       }catch(error){onError(error.message);}finally{metadataBusy=false;node.disabled=false;onChange();}
     }});
   }
-  return {load,assigned,dispose(){activePicker?.();tagResize?.disconnect();host.replaceChildren();},associations,mountTags,favorite,resetToReveal,showDraft:()=>view==='teaching'&&change({statuses:['draft'],tagIds:[],favoritesOnly:false}),sortFor:level=>selection.sort[level],setSort:(level,key)=>change({sort:{...selection.sort,[level]:nextSort(selection.sort[level],key)}}),sortItems:(items,level)=>sortBrowserItems(items,selection.sort[level],level),classes:()=>sortBrowserItems(organizedClasses(courses,selection,memberships,Date.now(),favorites,order),selection.sort.classes,'classes'),get view(){return view;},badge(course){const span=document.createElement('span');span.className='content-badge';const count=openAssignmentCount(course);span.textContent=classFilterStatus(course)==='inactive'?`${count} open assignment${count===1?'':'s'}`:'';return span;}};
+  return {load,assigned,rowRenderContext(course){return {account,view,tags:assigned(course),favorite:favorites.includes(course.id),metadataBusy};},dispose(){activePicker?.();tagResize?.disconnect();renderedSignature=null;renderedChildren=[];host.replaceChildren();},associations,mountTags,favorite,resetToReveal,showDraft:()=>view==='teaching'&&change({statuses:['draft'],tagIds:[],favoritesOnly:false}),sortFor:level=>selection.sort[level],setSort:(level,key)=>change({sort:{...selection.sort,[level]:nextSort(selection.sort[level],key)}}),sortItems:(items,level)=>sortBrowserItems(items,selection.sort[level],level),classes:()=>sortBrowserItems(organizedClasses(courses,selection,memberships,Date.now(),favorites,order),selection.sort.classes,'classes'),get view(){return view;},badge(course){const span=document.createElement('span');span.className='content-badge';const count=openAssignmentCount(course);span.textContent=classFilterStatus(course)==='inactive'?`${count} open assignment${count===1?'':'s'}`:'';return span;}};
 }
