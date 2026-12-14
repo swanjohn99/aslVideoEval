@@ -1,0 +1,133 @@
+# Shared Library Interface for Classes, Units, Assignments, and Lessons
+
+Teachers use the same tree, controls, and editing workflow across **Classes** and the **Class**, **Unit**, **Assignment**, and **Lesson** Libraries. They can reuse teaching material without carrying a previous class's student work or administration into the next one. The **Teacher Response Library** remains separate.
+
+## What gets saved where
+
+- **Use one class document with two kinds of fields on each node.** Keep reusable instructional content and class settings together in the class's existing D1 document (`class_blobs`) and browser IndexedDB cache. The field-ownership boundary governs what is included when exporting via **Add to Library**; it does not require two storage records per node.
+- **Keep student work separate.** Enrollment, discussions (`lesson_teacher_comment_blobs`, `lesson_student_comment_blobs`), attempts, submissions (`assignment_response_blobs`), and teacher feedback stay in their existing records. Only the class and occurrence identities connect them to the teaching material.
+
+### Example · Saving a unit from ASL 101
+
+| Data in ASL 101 | Saved Unit Library entry | Remains in ASL 101 |
+| - | - | - |
+| Greetings unit and owned lessons | Independent instructional copy | Original teaching material |
+| Linked assignment | Direct reference to its Library source | Existing link and local settings |
+| Instructions, quiz questions, video and attachment references | Reusable content with authorized media references | Original content and media access |
+| Expected response format | Reusable default | Existing setting or override |
+| Dates, grace period, publication, eligibility, recording and attempt limits | Omitted | Unchanged |
+| Discussions, student submissions and feedback | Never included | Existing separate records |
+
+- **Add to Library.** The browser walks the selected branch, copies only allowed reusable fields, assigns fresh `id` and `slot_id` identities to owned nodes, and stops at each live link (preserving its direct link reference). The server validates exported fields (rejecting Classes-only settings), ownership, link targets, and media/attachment permissions before saving a new independent Library document. Invalid exports are rejected without modifying the class or losing the local draft.
+- **Later saves follow ownership.** Editing ASL 101 saves its class document (`class_blobs`). Editing the exported unit saves the Unit Library entry (`library_blobs`). Saving a Library copy leaves the original independent. A linked item follows its source and keeps its own class settings.
+
+## Shared interface and tree rules
+
+- Give teachers the same controls for browsing, expanding, creating, editing, and rearranging items at every applicable level.
+- Show only the controls that apply in each workspace. For example, teachers can expand a saved unit or class template and manage its lessons and assignments in place.
+- **Choose Link or Copy at every level.** This includes starting a class from a Class Library template, adding a unit to a class, and adding lessons or assignments to a parent (in Classes or inside a Class/Unit Library).
+- **Give each class its own identity.**
+  - **Link** keeps the template's instructional tree read-only and follows its updates while the class is active. A linked root Class retains its own `id`, editable class `title`, `tags`, `favorite`, `timezone`, `deadline_time`, comment preferences, retention policy, export setting, and administration controls.
+  - **Copy** gives the class an editable tree and preserves nested links.
+  - Both start in `draft` with null dates, `grace_days: 0`, independent publication, schedules, enrollment, and student work.
+- **Allow repeated links with stable opaque occurrence IDs.** Keep existing single-column `assignment_id` and `lesson_id` primary keys in D1 (`assignment_response_blobs`, `lesson_teacher_comment_blobs`, `lesson_student_comment_blobs`). Give template children stable `slot_id`s inside Library documents, and give every instantiated occurrence in a class a unique opaque occurrence `id` (generated as `'occ:' + sha256(classId + ':' + parentOccurrenceId + ':' + slotId).slice(0, 32)` or a UUID). Week 1 and Week 15 can link the same assignment in the same unit with independent schedules, eligibility, attempts, submissions, and feedback, and moving or detaching an occurrence preserves its `id` and student work without any D1 primary-key migration.
+- **Linked nodes are always read-only for instructional content.** Teachers edit shared content at its original source. Class settings belong to the class and remain editable separately. When a node is read-only because an ancestor Unit or Class is linked, the UI identifies which linked ancestor controls it and provides navigation to the source or an explicit detach option on that ancestor.
+- **Show the relationship during selection and after adding the child.** Explain both choices in plain language in the picker and keep the selected relationship label visible on the child row in the tree. **Link** is disabled for unsaved local-only Library entries (`revision === 0`) so classes never persist dangling server references; **Copy** remains available offline from cached/local entries.
+
+| Choice | What the parent stores | Effect of editing the original |
+| - | - | - |
+| Link | Reference (`library_id`, `source_chain`, `template_slot_id`) + local class settings | The linked child reflects the change while the class is active. |
+| Copy | An independently editable child (preserving nested links inside it) | The copy stays unchanged. |
+
+- **Preserve child relationships when copying a parent.** At each level, keep links pointed at the same originals and make fresh copies of independent children. For example, copying Greetings keeps Introducing Yourself linked and gives the new unit its own editable Record a Greeting assignment.
+- **Convert one link into an independent copy (`Detach`).** Where the target itself is the linked node inside an editable context (including a root Class linked to a Class Library template, a linked Unit inside an editable Class, or a linked Lesson/Assignment inside an editable Unit), detach the selected link in place. Preserve occurrence IDs, nested relationships, class settings, `definition_revision`, and student work.
+- **Keep new children and independent copies inside their parent.** A lesson created inside Greetings appears only in that unit unless the teacher explicitly saves it to the Lesson Library.
+
+## Reuse and inactive classes
+
+- **Freeze inactive classes automatically.** `class_blobs.ends_at` tracks each class's end timestamp. The hourly `scheduledCleanup` cron queries ended active classes (`active = 1 AND ends_at <= now`), transitions `active = 0`, and strips live Library link pointers (`freezeClassLinks`) into a self-contained snapshot **without altering `definition_revision`**. Library updates and deletions never change archived instructions. Authorized media, active grace periods, and individual extensions continue working unchanged.
+- **Keep direct Copy from Inactive + Save to Class Library.** Teachers can directly copy an inactive class in Classes (with `copyClass` clearing `starts_at`, `ends_at`, origins, `grace_days`, `closes_at`, and publication status so the new class starts in `draft`), or save an inactive class to the Class Library first as a reusable template.
+- **Keep semester data in Classes.** Exclude enrollment, eligibility, submissions, discussions, feedback, schedules, publication status, `allow_content_export`, and closures from templates and copies.
+
+## Controls by workspace
+
+Only **Classes** shows administration controls. Apply the same rule to every row, including children inside a saved unit or class template. Each action still depends on item type, link state, permissions, and locks.
+
+| Controls | Classes | Class & Unit Libraries | Assignment Library | Lesson Library |
+| - | - | - | - | - |
+| Search, tags, favorites | Yes | Yes | Yes | Yes |
+| Create, edit, duplicate, delete | Yes | Yes | Yes | Yes |
+| Expand and rearrange children | Yes | Yes | — | — |
+| Add from Library (Link / Copy) | Yes | Yes | — | — |
+| Add to Library | Yes | Owned children | — | — |
+| Make independent copy (Detach) | Yes (linked root/unit/item) | Yes (linked children) | — | — |
+| Edit in Studio | Yes (editable items) | Yes (owned nested items) | Yes | Yes |
+| Expected response format | Yes (with Library inherit/override) | Yes (assignment rows) | Yes | — |
+| Recording restrictions, time limits, attempt/retry limits | Yes | — | — | — |
+| Publication status | Yes | — | — | — |
+| Schedule and grace period | Yes | — | — | — |
+| Student eligibility | Yes | — | — | — |
+| Close for Submission | Yes | — | — | — |
+| Enrollment and invitations | Yes | — | — | — |
+
+## Linked content and interim student-work rules
+
+- **New children arrive as drafts.** When a Library unit or class template gains a child, active classes linked to that unit/template receive the new child as `draft` with null dates. Students cannot see it until the teacher publishes it and its ancestors are published.
+- **Keep class settings editable.** Publication, schedules, grace periods, eligibility, recording restrictions, time limits, and attempt/retry limits belong to the class. Reconciling a Library update preserves all class settings.
+- **Only expected response format travels with an assignment as a Library default.** Linked assignments store a nullable `response_mode_override` (`null` = inherit from Library). Editing recording rules or max attempts without changing response format leaves `response_mode_override: null`.
+- **Interim in-place assignment edits (until [#380](https://github.com/swanjohn99/aslVideoEval/issues/380)).** Before student-level version pinning lands:
+  - Instructional, quiz, and setting edits apply in place on active classes (updating `assignment_response_blobs.assignment_version` atomically on `saveTeacherClass` rather than blocking with `409 ASSIGNMENT_LOCKED` or creating replacement assignments).
+  - Deleting an assignment with started students remains blocked in Classes (`409 ASSIGNMENT_LOCKED`).
+  - When recording quiz checkpoint answers, the server snapshots `question_prompt` and `selected_choice_text` into `submitted_data.quiz.answers` so teacher review remains readable even if a question is edited or removed later.
+- **Keep recording rules and attempts independent.** Relaxing a recording restriction or increasing the time limit never grants another attempt or resets attempt history.
+
+## Library edits, removals, and deletion impact
+
+- **Warn at the source with local impact counts.** Compute distinct affected active classes and assignment occurrences directly from the teacher's synced active classes in IndexedDB (**0 extra D1 reads**), excluding inactive classes and independent copies. Reusable Library entries have no Archive action.
+- **Lesson video replacement.** Allow replacing a lesson instructional video without checking for student comments. A general warning explains that existing timestamps may lose context. Student/teacher discussion messages remain visible, with old timestamps detached at playback time (never seeking in the replacement video and never mutating single-writer `lesson_student_comment_blobs`).
+- **Lesson discussion cleanup.** Removing a lesson from a class (either directly in Classes or via Library Unit/Template reconciliation) atomically deletes its rows in `lesson_teacher_comment_blobs` and `lesson_student_comment_blobs` inside `saveTeacherClass` (and `deleteTeacherClass` deletes all comment blobs for the class), releasing `media_references` immediately.
+- **Deletion policy for linked assignments & parent containers:**
+  - When a Library assignment is deleted (or removed from a linked Unit/Template):
+    - On the **server**, `markAssignmentStarted` and first-save `saveStudentResponse` (when no `assignment_response_blobs` row exists yet) run 1 indexed PK check against `library_blobs` for the item's `library_id` / `source_chain` (0 extra reads for unlinked assignments or already-started students) and reject unstarted starts immediately.
+    - During **browser reconciliation**, active occurrences with `students_started === 0` are removed automatically; occurrences with `students_started > 0` convert in place to `source_deleted: true` tombstones (preserving parent unit shells, blocking new starts, and letting already-started students finish against the last available class content and media).
+
+## Shared storage and browser-piggybacked synchronization
+
+Use the Classes local-first architecture across all five workspaces:
+
+- **D1 storage (`library_blobs`):** Modeled on `class_blobs`, storing one gzipped JSON document per top-level Class template, Unit, Assignment, or Lesson (`entry_id`, `owner_id`, `library_type IN ('class','unit','assignment','lesson')`, `revision`, `last_save_id`, `data BLOB`, `updated_at`, `asset_set_signature`, `asset_set_pending_ids`), with `media_references` triggers (`source_type = 'library'`, `expires_at = NULL`). Drops legacy unique-title and non-empty-unit restrictions.
+- **Reused Library media retention (`media_reference_deadline`):** When a `'class'` or `'class_teacher'` reference is inserted for an asset that currently has an active `'library'` reference, expiry is anchored to `MAX(media_updated_at, now) + video_retention_days * 86400000` so >60-day-old Library videos do not expire immediately upon reuse in a new class.
+- **Browser IndexedDB & per-workspace single-tab locks:** Reuse `workspace-store.js`, `class-blob-controller.js`, and `workspace-compression-worker.js` with per-library namespaces (`library-class`, `library-unit`, `library-assignment`, `library-lesson`) and per-workspace `createActiveAppSession` locks so Classes and a Library can stay open side by side.
+- **Piggybacked polling (`teacher_sync_revisions.library_revision`) — zero extra D1 reads:**
+  - `library_blobs` writes/deletes atomically increment `teacher_sync_revisions.library_revision`.
+  - Both `/api/classes-data/studio/sync?role=teacher` and `/api/classes-data/teacher/classes/revisions` already read the single `teacher_sync_revisions` row; selecting `library_revision` adds **0 D1 row reads**.
+  - **Per-class `synced_library_revision` (no global browser watermark):** Each class document records the `library_revision` it last reconciled against. Dirty or conflicted classes skip reconciliation until they are clean and never mark newer Library revisions as already applied.
+  - **Tab coordination:** When a Library save completes, it notifies open tabs via `BroadcastChannel`. Only the tab holding the **Classes** workspace lock writes reconciled `class_blobs` (if no Classes tab is open, the Library tab reconciles and saves clean active classes directly with a brief progress status). On subsequent Teacher Classes or Teacher Studio polls, if `server.library_revision > class.synced_library_revision`, the browser fetches only changed Library entries, runs `reconcileClassAgainstLibraries()`, and saves affected clean active classes.
+  - **Cross-unit template move conflicts:** If a linked Class Template moves an item between units in a way that violates `validateScheduleHierarchy` for a class's explicit dates, reconciliation marks that class with a visible `SCHEDULE_CONFLICT` warning rather than silently moving/truncating dates or failing silently.
+  - **Known interim staleness window:** Because student browsers cannot write `class_blobs`, if a teacher edits a Library entry and closes all browser tabs before client reconciliation saves an affected class, active class content on the server remains at its prior snapshot until the teacher's next open Classes/Studio session (while Library deletion still blocks new student starts immediately via the server check above).
+
+## Eight resolved logical traps (verified invariants)
+
+1. **Link metadata excluded from `definitionRevision`:** `library_id`, `reuse_mode`, `source`, `template_slot_id`, `source_chain`, `source_deleted`, and `response_mode_override` are excluded from `protectedAssignmentBody()`, so detaching a link or freezing an inactive class during an active grace period never breaks `assignment_version` checks.
+2. **Immediate start block on deleted Library assignments:** `markAssignmentStarted` and first-save `saveStudentResponse` check `source_deleted` and `library_blobs` existence via 1 indexed PK query for linked items.
+3. **Per-class sync watermark + per-workspace tab lock:** `synced_library_revision` lives on each class record; only the Classes lock holder (or Library tab when no Classes tab is active) reconciles and saves `class_blobs`.
+4. **Tombstone retention in linked containers:** Vanished linked/template children convert to `source_deleted: true` when `students_started > 0`, preserving parent unit shells and started student work.
+5. **No offline links to unsaved Library entries:** `Link` requires `revision >= 1`; `Copy` stays available offline.
+6. **Reused Library media retention:** `media_reference_deadline` anchors class usage expiry for Library-linked assets to reuse time (`MAX(media_updated_at, now)`).
+7. **Linked Class detach & cross-unit move handling:** Root linked Classes support editable `title`/settings, in-place detach, and explicit `SCHEDULE_CONFLICT` surfacing if a template move conflicts with class dates.
+8. **Expected response override & quiz snapshots:** `response_mode_override` distinguishes inherited vs. overridden defaults; `submitted_data.quiz.answers` snapshots prompt and option text at answer time.
+
+## Deferred
+
+- [Assignment access control and student-level version pinning · GitHub #380](https://github.com/swanjohn99/aslVideoEval/issues/380) covers future version pinning and immutable per-student assignment snapshots.
+- [Individual assignment accommodations · GitHub #379](https://github.com/swanjohn99/aslVideoEval/issues/379) tracks per-student overrides to attempts, recording restrictions, and time limits.
+
+## Implementation phases
+
+1. **Phase 0 — Documentation & Tracking:** Update `docs/business-rules.md`, commit `docs/shared-library-interface.md`, open umbrella GitHub tracking issue.
+2. **Phase 1 — Domain Contracts, Trap Fixes & Pure Library Model:** Update `shared/classes-data/model.js`, `instructional-content.js`, `class-projection.js`, `assessment-editor.js`, `render-model.js` (`copyClass`), and create `shared/classes-data/library-model.js` with comprehensive unit tests.
+3. **Phase 2 — Additive D1 Migration, `library_blobs` API, Cron Inactivation & Server Guards:** Add `9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzz_shared_library_blobs.sql`, `cloudflare/library-blobs.js`, `/api/classes-data/teacher/library/*` routes, `class-blobs.js` updates (ends_at, lesson comment cleanup, interim in-place assignment edits, `inactivateEndedClasses`), `lms.js` cron wiring, `response-comment-blobs.js` start block & quiz snapshots, and Miniflare/SQLite tests.
+4. **Phase 3 — Local-First Browser Store & Offline Shell:** Per-library IndexedDB stores, `class-blob-controller.js` / `workspace-compression-worker.js` support, per-workspace tab locks, and `/library` offline shell + account meta injection.
+5. **Phase 4 — Shared Tree UI, Controls Matrix & Studio Handoff:** Shared tree controls across all 5 workspaces, Studio authoring for nested owned children inside Class/Unit Libraries, and detached-timestamp playback on lesson video replacement.
+6. **Phase 5 — Reuse Workflows & Piggybacked Reconciliation:** Add to Library, Add from Library (Link/Copy), Detach, direct Inactive Copy, local deletion impact preview, and piggybacked reconciliation across `/studio/sync` and `/teacher/classes/revisions`.
+7. **Phase 6 — Measure, Roll Out & Cleanup:** D1 metrics audit (`d1-metrics.js`), full test suite (`npm run test:all`), staging verification, and dead-code removal of superseded legacy teaching-library routes/UI.
