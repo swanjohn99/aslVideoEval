@@ -217,3 +217,10 @@ Validation commands: `npm run test:all`, `npm run test:library:shared`, and
 `npm run build:cloudflare`. Phase 6 staging rollout, availability verification,
 metrics and legacy storage cleanup remain outstanding; no deployment or data
 reset is performed by this change.
+
+
+## Phase 6 — rollout and cleanup gates
+
+An additive migration snapshots owners with legacy instructional entries into a durable rollout queue. The first Library manifest for a queued owner attempts that owner's migration; scheduled cleanup also attempts a small batch of queued owners, oldest attempt first. Existing blob entries win over legacy data. A durable deletion receipt prevents a deleted blob from being resurrected by a retry; guarded inserts check the receipt in the same SQL statement. Failures leave owners queued for retry and do not silently declare completion. Owners with no legacy data are not queued. The existing Studio and Classes sync polls remain unchanged (no additional Library query); the explicit Library manifest has one indexed queue lookup. Migration is not run by ordinary sync polls.
+
+The staging verification must use existing data without a reset, verify preview availability, check all four manifests and their revision counter, and report measured D1 query/read/write/unmeasured headers. CI runs the full suite and shared Library browser coverage. A backfill completion marker and preserved legacy data are not proof that old routes are unused: retain legacy tables, media references and routes while shared-content, media authorization or old Studio callers still depend on them. Only remove them in a separately verified cutover after inventorying all remaining callers and confirming data preservation. Do not use destructive reset as migration evidence. A legacy blob deleted before the new receipt migration cannot be inferred from current rows alone; check historical records before rollout if such deletes occurred.

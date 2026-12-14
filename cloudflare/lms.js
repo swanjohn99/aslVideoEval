@@ -15,6 +15,7 @@ import {processTemporaryMediaDeletions} from './media-temporary-cleanup.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 import {lifecycleLog,lifecycleErrorCode} from './lifecycle-observability.js';
 import {inactivateEndedClasses,hasAuthorizedStudentClassAsset} from './class-blobs.js';
+import {runLegacyLibraryRollout} from './library-blobs.js';
 
 const DAY = 86400000;
 const MAX_VIDEO = 2 * 1024 ** 3;
@@ -965,6 +966,13 @@ export async function scheduledCleanup(env) {
     await inactivateEndedClasses(env.DB, now);
   } catch (error) {
     lifecycleLog('lifecycle.class.inactivate_failed', {code: lifecycleErrorCode(error)});
+  }
+
+  try {
+    const result=await runLegacyLibraryRollout(env.DB,now);
+    if(result.completed||result.failed)console.log(JSON.stringify({event:'library.rollout',...result}));
+  } catch(error) {
+    lifecycleLog('library.rollout.failed',{code:lifecycleErrorCode(error)});
   }
 
   const expiredWorkflows = await rows(statement(env, "SELECT * FROM media_workflows WHERE (status IN ('reserved','uploading','ready','superseded') OR (status='committed' AND released_at IS NULL)) AND expires_at<=? LIMIT 100", now));
