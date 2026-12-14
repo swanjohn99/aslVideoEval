@@ -4,6 +4,8 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 
 ## Usability and accessibility
 
+- **HTML-first presentation refactoring.** Moving existing Classes, Library, and Studio UI markup into shared static templates does not change user-visible controls, permissions, scheduling, saved work, or online/offline behavior. Preserve the existing workflows and safeguards; functional changes require separate decisions.
+
 - Design for older, non-technical teachers as well as students. Essential controls must be obvious, readable and easy to click or tap; prefer clear action labels, generous targets, visible boundaries and keyboard focus rather than tiny icon-only controls. Shared feedback panels in both Studio views must have an obvious labeled Close button.
 
 ## Conflicting edits and recovery
