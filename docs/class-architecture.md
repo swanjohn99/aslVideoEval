@@ -363,3 +363,7 @@ The repository should be understandable from code, module names and tests withou
 ## HTML-first node editor and configuration sections
 
 The common class/unit/lesson/assignment edit dialog, class settings, roster member rows and assessment editor clone native HTML templates. The assessment template is shared with the Library and Studio. Existing section composition, create/rename behavior, validation, assignment replacement warning, roster removal confirmation and save ownership stay in the JavaScript controllers. Unused controls are removed from each clone so they cannot affect validation or receive focus. Each editor instance owns its form controls; radio group names remain unique. Schedule markup is intentionally migrated separately. No business-rule or storage changes.
+
+## HTML-first scheduling controls
+
+Classes clones native templates for the schedule section, assignment start clock, deadline summary, shared duration slider and calendar. Date inputs remain the same controller-owned fields. Calendar navigation, weekdays and close control are persistent during month changes; only generated day cells, boundary explanations, duration ticks and values change. The older standalone schedule editor shares the slider template; the separate legacy week-creation helper is unchanged. Existing UTC/timezone calculations, explicit/inherited dates, constraints, manual cutoffs, grace period and patch logic remain authoritative. No additional fetches or persistence changes.

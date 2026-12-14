@@ -419,6 +419,13 @@
     </div>
   </section>
 </template><!-- /html-partial -->
+<!-- html-partial: schedule-slider.html --><template id="schedule-slider-template">
+  <div class="schedule-slider-editor">
+    <div class="schedule-slider-dates"><div><label data-start-field>Start date</label><button type="button" class="schedule-clear-date" data-clear-start aria-label="Clear start date">Clear ×</button></div><div><label data-end-field>End date (optional)<input type="date"></label><button type="button" class="schedule-clear-date" data-clear-end>Clear ×</button></div></div>
+    <div class="schedule-slider-header"><label>Duration</label><strong aria-live="polite"></strong></div>
+    <input type="range" min="0" step="1" class="schedule-duration-slider"><datalist></datalist><div class="schedule-slider-marks" aria-hidden="true"></div>
+  </div>
+</template><!-- /html-partial -->
 <script type="module" src="./app.js?v=20261212-class-archive-activity"></script>
 </body>
 </html>

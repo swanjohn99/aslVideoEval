@@ -1,5 +1,6 @@
 import {DEFAULT_CLASS_WEEKS, DEFAULT_UNIT_WEEKS, inclusiveEndDate, wholeScheduleWeeks, scheduleDate, scheduleTimestamp, calendarStartWithinEnd} from './schedule-dates.js';
 import {lifecycleDate} from './schedule-summary.js';
+import {cloneHtmlTemplate} from './classes-data/views/controls.js';
 
 export const durationPresets = kind => kind==='class'?[13,14,15,16]:[1,2,3,4];
 const node=(tag,text)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;return el;};
@@ -88,17 +89,14 @@ const inclusiveDays=(a,b)=>a&&b?Math.round((Date.parse(b+'T00:00:00Z')-Date.pars
 // default and inherited-date contract.
 export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00',manual=false,startInput,getTimezone=()=>timezone,getDeadline=()=>deadlineTime,onChange=()=>{},endLabel='End date',preventive=false,getDurationStart=null,getDurationEnd=null,acceptEnd=null}){
   const initial=periodDefaults({kind,start,end,timezone,deadlineTime,manual});
-  const group=node('div'),pair=node('div'),startField=node('label','Start date'),endField=node('label',endLabel+' (optional)');
-  const endInput=node('input'),clearStart=node('button','Clear ×'),clearEnd=node('button','Clear ×');
-  const header=node('div'),durationLabel=node('label','Duration'),readout=node('strong'),duration=node('input'),ticks=node('datalist'),marks=node('div');
-  group.className='schedule-slider-editor';pair.className='schedule-slider-dates';header.className='schedule-slider-header';marks.className='schedule-slider-marks';
-  for(const b of [clearStart,clearEnd]){b.type='button';b.className='schedule-clear-date';}
-  clearStart.setAttribute('aria-label','Clear start date');clearEnd.setAttribute('aria-label','Clear '+endLabel.toLowerCase());
-  endInput.type='date';endInput.value=initial.endDate;startField.append(startInput);endField.append(endInput);
-  const startBox=node('div'),endBox=node('div');startBox.append(startField,clearStart);endBox.append(endField,clearEnd);pair.append(startBox,endBox);
+  const group=cloneHtmlTemplate('schedule-slider-template'),$=selector=>group.querySelector(selector);
+  const startField=$('[data-start-field]'),endField=$('[data-end-field]');
+  const endInput=endField.querySelector('input'),clearStart=$('[data-clear-start]'),clearEnd=$('[data-clear-end]');
+  const durationLabel=$('.schedule-slider-header label'),readout=$('.schedule-slider-header strong'),duration=$('.schedule-duration-slider'),ticks=$('datalist'),marks=$('.schedule-slider-marks');
+  clearEnd.setAttribute('aria-label','Clear '+endLabel.toLowerCase());
+  endInput.value=initial.endDate;startField.append(startInput);
+  endField.firstChild.textContent=endLabel+' (optional)';
   const id='schedule-duration-'+(++sliderSequence);duration.id=id;ticks.id=id+'-ticks';durationLabel.setAttribute('for',id);duration.setAttribute('list',ticks.id);
-  duration.type='range';duration.min='0';duration.step='1';duration.className='schedule-duration-slider';readout.setAttribute('aria-live','polite');header.append(durationLabel,readout);
-  marks.setAttribute('aria-hidden','true');group.append(pair,header,duration,ticks,marks);
   let locked=false,explicitEnd=false,rangeMax=0;
   const typicalMax=kind==='class'?20:8,labels=kind==='class'?[4,8,16,20]:[1,2,4,8];
   function refresh(){

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {scheduleStartTimestamp,scheduleClockTime,scheduleTimestamp,scheduleDate,displayScheduleDate,normalizeScheduleTimezone,normalizeDeadlineTime,submissionDeadlineLabel} from '../web/schedule-dates.js';
 import {DEFAULT_CLASS_WEEKS, DEFAULT_UNIT_WEEKS, inclusiveEndDate, wholeScheduleWeeks} from '../web/schedule-dates.js';
 import {createScheduleEditor} from '../web/schedule-editor.js';
@@ -52,6 +53,7 @@ class Element {
     this.disabled = false; this.value = ''; this.listeners = {};
     this.attributes = {};
   }
+  get firstChild() { return this; }
   get value() { return this._value; }
   set value(value) { this._value = String(value); }
   append(...children) {
@@ -60,7 +62,15 @@ class Element {
       else this.children.push(child);
     }
   }
-  replaceChildren() { this.children = []; }
+  replaceChildren(...children) { this.children = children; }
+  querySelector(selector) {
+    const parts=selector.split(' ');
+    const matches=(n,s)=>s.startsWith('.')?n.className?.split(' ').includes(s.slice(1)):s.startsWith('[')?Object.hasOwn(n.attributes,s.slice(1,-1)):n.tag===s;
+    const descendants=n=>n.children.flatMap(c=>[c,...descendants(c)]);
+    let nodes=[this];
+    for(const part of parts)nodes=nodes.flatMap(n=>descendants(n).filter(c=>matches(c,part)));
+    return nodes[0]||null;
+  }
   setAttribute(key, value) { this.attributes[key] = value; }
   addEventListener(key, fn) { this.listeners[key] = fn; }
   checkValidity() {
@@ -72,9 +82,29 @@ class Element {
   close() { this.open = false; this.listeners.close?.(); }
   remove() {}
 }
+const sliderHtml=readFileSync(new URL('../web/templates/schedule-slider.html',import.meta.url),'utf8');
+function cloneSlider(){
+  const root=new Element('#fragment'),stack=[root];
+  // The fixture contains only ordinary tags, text and quoted/Boolean attributes.
+  for(const token of sliderHtml.matchAll(/<\/?[a-z][^>]*>|[^<]+/gi)){
+    const value=token[0],parent=stack.at(-1);
+    if(value.startsWith('</')){stack.pop();continue;}
+    if(!value.startsWith('<')){if(value.trim())parent.textContent+=value.trim();continue;}
+    const [,tag,attrs]=value.match(/^<([a-z]+)([^>]*)>$/i);
+    const el=new Element(tag);
+    for(const m of attrs.matchAll(/([\w-]+)(?:="([^"]*)")?/g)){
+      const [,key,v]=m;el.setAttribute(key,v??'');
+      if(key==='class')el.className=v;
+      else if(['type','min','max','step'].includes(key))el[key]=v;
+    }
+    parent.append(el);if(tag!=='input')stack.push(el);
+  }
+  return root.children[0].children[0];
+}
 function mockDocument() {
   return {body: new Element('body'), createElement: tag => new Element(tag),
-    createDocumentFragment: () => new Element('#fragment')};
+    createDocumentFragment: () => new Element('#fragment'),
+    getElementById: id => id==='schedule-slider-template'?{content:{firstElementChild:{cloneNode:cloneSlider}}}:null};
 }
 const inputsOf = element => element.children.filter(child => child.tag === 'label').map(label => label.children[0]);
 const sliderFields=element=>{

@@ -1,0 +1,10 @@
+<template id="classes-schedule-template"><section class="class-settings-section" data-editor-section="schedule"><h3>Schedule</h3><input type="date" data-start></section></template>
+<template id="classes-start-clock-template"><div><label>Start time<input type="time" step="60" required></label><p class="form-note" aria-live="polite"></p></div></template>
+<template id="classes-assignment-deadline-template">
+  <section class="class-settings-section" data-editor-section="assignment-deadline">
+    <div class="classes-deadline-head"><h3>Submission deadline</h3><p class="form-note classes-deadline-clock"></p></div>
+    <div class="classes-deadline-row"><label class="classes-grace-inline"><span>Grace period</span><input type="number" min="0" step="1" required class="classes-compact-num" aria-label="Grace period (calendar days)"><span class="classes-unit">days</span></label>
+      <div class="classes-deadline-preview" aria-live="polite"><div class="classes-deadline-stat"><span class="classes-stat-label">Due date</span><strong class="classes-stat-value" data-academic></strong></div><div class="classes-deadline-stat"><span class="classes-stat-label">Final submission date</span><strong class="classes-stat-value" data-cutoff></strong></div><p class="form-note classes-deadline-manual"></p></div>
+    </div>
+  </section>
+</template>
