@@ -422,3 +422,14 @@ body.cloud-classes-mode.classes-preview:not(.classes-student-mode) .classes-edit
   body.cloud-classes-mode.classes-preview:not(.classes-student-mode) .class-expanded-panel,
   body.cloud-classes-mode.classes-preview:not(.classes-student-mode) .unit-expanded-panel{padding-left:10px}
 }
+
+/* Post-academic-end participation warning: keep the existing Published menu. */
+.classes-preview:not(.classes-student-mode) .publication-status-menu>summary.browser-status-target[data-grace-open=true]{
+  background:#fef3c7;color:#78350f;flex-wrap:wrap;gap:0 4px;
+}
+.classes-preview:not(.classes-student-mode) .classes-grace-warning{
+  display:inline-flex;align-items:center;gap:4px;flex-basis:100%;font-size:11px;line-height:1.3;font-weight:600;
+}
+.classes-preview:not(.classes-student-mode) .classes-grace-warning::before{
+  content:"";width:8px;height:8px;flex:0 0 8px;border-radius:50%;background:#eab308;box-shadow:0 0 0 1px #92400e;
+}

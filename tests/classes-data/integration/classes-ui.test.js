@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {classesScheduleFields,classesScheduleRange,classesOutlineSchedule} from '../../../web/schedule-summary.js';
 import {browserScheduleCell,browserStudentsCell} from '../../../web/class-browser.js';
 import {scheduleDate} from '../../../web/schedule-dates.js';
-import {sortBrowserItems} from '../../../web/class-organization.js';
+import {sortBrowserItems,classFilterStatus,organizedClasses,teacherGraceWarnings,teacherClassBoundary} from '../../../web/class-organization.js';
 import {applyCommand,renderWorkspace} from '../../../web/classes-data/render-model.js';
 const html=readFileSync(new URL('../../../web/classes.html',import.meta.url),'utf8');
 const entry=readFileSync(new URL('../../../web/classes-data/preview.js',import.meta.url),'utf8');
@@ -233,7 +233,7 @@ test('Classes enables Delete class for inactive classes while keeping edits and 
   assert.match(entry,/function options\(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,course=null\)/);
   assert.match(entry,/Delete '\+kind,[^]+?!canDelete\]/);
   assert.match(entry,/const canDeleteClass=canEdit\(\)&&!blocked&&!c\.archived_at;/);
-  assert.match(entry,/branchRow\('class',c,c,expanded,toggle,enabled,canEdit\(\),cs,canDeleteClass\)/);
+  assert.match(entry,/branchRow\('class',c,c,expanded,toggle,enabled,canEdit\(\),cs,canDeleteClass,warnings\.length\)/);
 });
 
 test('Classes uses the shared Classes header with account menu and omits obsolete public workspace banner',()=>{
@@ -466,3 +466,37 @@ test('Teacher Classes renders Option 1 dedicated Students column, plain activity
   }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
 });
 
+
+
+test('Teacher Classes keeps ended classes published and locates warnings until the last effective cutoff',()=>{
+  const end=Date.UTC(2027,0,10),day=86400000;
+  const assignment=(id,fields={})=>({id,type:'assignment',title:id,publication_state:'published',grace_days:2,...fields});
+  const course={id:'class',title:'Class',publication_state:'published',timezone:'UTC',starts_at:end-10*day,ends_at:end,units:[
+    {id:'u1',title:'Unit 1',publication_state:'published',items:[assignment('a'),assignment('closed',{close_origin:'manual_close',closes_at:end}),assignment('draft',{publication_state:'draft',grace_days:90})]},
+    {id:'u2',title:'Unit 2',publication_state:'published',items:[assignment('b',{grace_days:3})]},
+    {id:'draft-unit',title:'Draft unit',publication_state:'draft',items:[assignment('ignored',{grace_days:90})]}
+  ]};
+  const rendered=now=>renderWorkspace({classes:[course]}, {}, null, now).classes_teaching[0];
+  const visible=(c,status,now)=>organizedClasses([c],{statuses:[status],tagIds:[],favoritesOnly:false,range:'all'},[],now).length;
+  assert.equal(classFilterStatus(rendered(end-1),end-1),'published');
+  assert.deepEqual(teacherGraceWarnings(rendered(end-1),end-1),[]);
+  assert.equal(teacherClassBoundary([rendered(end-1)],end-1),end);
+  const active=rendered(end);
+  assert.equal(classFilterStatus(active,end),'published');
+  assert.equal(visible(active,'published',end),1);
+  assert.equal(visible(active,'inactive',end),0);
+  assert.deepEqual(teacherGraceWarnings(active,end).map(({unitId,itemId})=>[unitId,itemId]),[['u1','a'],['u2','b']]);
+  const firstCutoff=teacherClassBoundary([active],end);
+  assert.equal(firstCutoff,end+2*day);
+  assert.deepEqual(teacherGraceWarnings(rendered(firstCutoff),firstCutoff).map(x=>x.itemId),['b']);
+  const lastCutoff=end+3*day,closed=rendered(lastCutoff);
+  assert.equal(classFilterStatus(closed,lastCutoff),'inactive');
+  assert.equal(visible(closed,'published',lastCutoff),0);
+  assert.equal(visible(closed,'inactive',lastCutoff),1);
+  assert.deepEqual(teacherGraceWarnings(closed,lastCutoff),[]);
+  assert.equal(teacherClassBoundary([closed],lastCutoff),null);
+  assert.deepEqual(teacherGraceWarnings({...active,read_only:true},end),[]);
+  assert.equal(classFilterStatus({...active,read_only:true},end),'inactive');
+  assert.equal(classFilterStatus({...active,student_organization:{active:false}},end),'inactive');
+  assert.equal(classFilterStatus({...active,publication_state:'draft'},end),'draft');
+});

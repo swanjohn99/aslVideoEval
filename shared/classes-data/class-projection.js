@@ -12,18 +12,22 @@ export function hasClassEnded(course,now=Date.now()){
   return Boolean(course&&course.publication_state!=='draft'&&course.ends_at!=null&&course.ends_at<=now);
 }
 
-export function isInactiveClass(course,now=Date.now()){
-  if(!hasClassEnded(course,now))return false;
-  for(const unit of arrays(course.units)){
+// Share the exact participation test between archival and teacher presentation.
+export function* openPublishedAssignments(course,now=Date.now()){
+  for(const unit of arrays(course?.units)){
     if(unit?.publication_state!=='published')continue;
     for(const item of arrays(unit.items)){
       if(item?.type!=='assignment'||item.publication_state!=='published')continue;
       const {start,end,cutoff}=participationWindow(course,unit,item);
       const status=scheduleStatus({start,due:end,cutoff},now);
-      if(status==='open'||status==='late')return false;
+      if(status==='open'||status==='late')yield {unitId:unit.id,itemId:item.id,cutoff};
     }
   }
-  return true;
+}
+
+export function isInactiveClass(course,now=Date.now()){
+  if(!hasClassEnded(course,now))return false;
+  return openPublishedAssignments(course,now).next().done;
 }
 
 function projectStudentStudyComments(comments){
