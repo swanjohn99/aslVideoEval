@@ -1,38 +1,96 @@
 export const STUDIO_TAB_NAME = 'clipresponse-studio';
 export const STUDIO_TAB_CHANNEL = 'clipresponse:studio-tab:v1';
 export const STUDIO_LOCK_PREFIX = 'clipresponse:active-app:v1:';
-
-const STUDIO_IDENTITY_PARAMS = [
-  'view',
-  'tab',
-  'class',
-  'unit',
-  'unit_lesson',
-  'assignment',
-  'library_entry',
-  'library_type'
-];
+export const STUDIO_LAUNCH_LOCK_PREFIX = 'clipresponse:studio-launch:v1:';
 
 const cachedStudioTabs = new WeakMap();
+const inFlightLaunches = new WeakMap();
 
-export function isSameStudioTarget(currentHref, targetUrl, baseOrigin = globalThis.location?.origin || 'https://example.invalid') {
-  if (!currentHref || !targetUrl) return false;
+function normalizeAccountId(value) {
+  if (value === null || value === undefined) return '';
+  return String(value).trim();
+}
+
+function normalizeStudioTarget(targetUrl, baseOrigin = globalThis.location?.origin || 'https://example.invalid') {
+  if (!targetUrl) return null;
   try {
-    const current = new URL(currentHref, baseOrigin);
-    const target = new URL(targetUrl, baseOrigin);
-    if (current.origin !== target.origin || current.pathname !== '/studio' || target.pathname !== '/studio') {
-      return false;
+    const parsed = new URL(targetUrl, baseOrigin);
+    if (parsed.origin !== baseOrigin) return null;
+    const rawPath = parsed.pathname.replace(/\/+$/, '') || '/';
+    if (rawPath !== '/studio' && rawPath !== '/student' && rawPath !== '/index.html') {
+      return null;
     }
-    return STUDIO_IDENTITY_PARAMS.every(key => (current.searchParams.get(key) || '') === (target.searchParams.get(key) || ''));
+    const params = parsed.searchParams;
+    const view = params.get('view') || (rawPath === '/student' ? 'participating' : '');
+    const classId = params.get('class') || '';
+    const unit = params.get('unit') || '';
+    const unit_lesson = params.get('unit_lesson') || '';
+    const assignment = params.get('assignment') || '';
+    const library_entry = params.get('library_entry') || '';
+    const library_type = params.get('library_type') || '';
+    const explicitTab = params.get('tab') || '';
+    const tab = explicitTab || (unit_lesson ? 'lessons' : assignment ? 'assignments' : '');
+    const hasExplicitItem = Boolean(classId || unit || unit_lesson || assignment || library_entry || library_type || explicitTab);
+    return {
+      view,
+      classId,
+      unit,
+      unit_lesson,
+      assignment,
+      library_entry,
+      library_type,
+      explicitTab,
+      tab,
+      hasExplicitItem
+    };
   } catch {
-    return false;
+    return null;
   }
 }
 
-function isAllowedStudioTarget(targetUrl, baseOrigin) {
+export function isAllowedStudioTarget(targetUrl, baseOrigin = globalThis.location?.origin || 'https://example.invalid') {
+  return normalizeStudioTarget(targetUrl, baseOrigin) !== null;
+}
+
+export function isSameStudioTarget(currentHref, targetUrl, baseOrigin = globalThis.location?.origin || 'https://example.invalid') {
+  const current = normalizeStudioTarget(currentHref, baseOrigin);
+  const target = normalizeStudioTarget(targetUrl, baseOrigin);
+  if (!current || !target) return false;
+  if (current.view !== target.view) return false;
+  if (target.library_entry || current.library_entry) {
+    return current.library_entry === target.library_entry && current.library_type === target.library_type;
+  }
+  if (target.unit_lesson || target.assignment || target.explicitTab) {
+    return (
+      current.tab === target.tab &&
+      current.classId === target.classId &&
+      current.unit === target.unit &&
+      current.unit_lesson === target.unit_lesson &&
+      current.assignment === target.assignment
+    );
+  }
+  if (target.classId && target.unit) {
+    return current.classId === target.classId && current.unit === target.unit;
+  }
+  if (target.classId) {
+    return current.classId === target.classId;
+  }
+  return !current.hasExplicitItem;
+}
+
+function matchesPreservedStudioTarget(currentHref, targetUrl, baseOrigin = globalThis.location?.origin || 'https://example.invalid') {
+  const current = normalizeStudioTarget(currentHref, baseOrigin);
+  const target = normalizeStudioTarget(targetUrl, baseOrigin);
+  if (!current || !target || target.hasExplicitItem) return false;
+  return !target.view || !current.view || current.view === target.view;
+}
+
+function isEmbeddedResponseLibraryUrl(href, baseOrigin) {
+  if (!href) return false;
   try {
-    const target = new URL(targetUrl, baseOrigin);
-    return target.origin === baseOrigin && target.pathname === '/studio';
+    const parsed = new URL(href, baseOrigin);
+    const rawPath = parsed.pathname.replace(/\/+$/, '') || '/';
+    return parsed.origin === baseOrigin && rawPath === '/library' && parsed.searchParams.get('type') === 'response';
   } catch {
     return false;
   }
@@ -45,11 +103,29 @@ export function claimStudioWindowName(win = globalThis.window) {
   } catch {}
 }
 
+export function releaseStudioWindowName(win = globalThis.window) {
+  if (!win) return;
+  try {
+    if (win.name === STUDIO_TAB_NAME) win.name = '';
+  } catch {}
+}
+
 function getCachedStudioTab(win) {
   const cached = cachedStudioTabs.get(win) || null;
   if (!cached) return null;
   try {
     if (cached.closed) {
+      cachedStudioTabs.delete(win);
+      return null;
+    }
+    const baseOrigin = win.location?.origin || 'https://example.invalid';
+    const href = cached.location?.href || '';
+    if (
+      href &&
+      href !== 'about:blank' &&
+      !isAllowedStudioTarget(href, baseOrigin) &&
+      !isEmbeddedResponseLibraryUrl(href, baseOrigin)
+    ) {
       cachedStudioTabs.delete(win);
       return null;
     }
@@ -60,14 +136,54 @@ function getCachedStudioTab(win) {
   return cached;
 }
 
+function isTabFocusCorroborated(tab, callerWin) {
+  try {
+    if (typeof tab.document?.hasFocus === 'function') {
+      return Boolean(tab.document.hasFocus());
+    }
+    if (typeof tab.document?.visibilityState === 'string' && typeof callerWin?.document?.visibilityState === 'string') {
+      return tab.document.visibilityState === 'visible' && callerWin.document.visibilityState === 'hidden';
+    }
+    if (typeof callerWin?.document?.hasFocus === 'function') {
+      return !callerWin.document.hasFocus();
+    }
+  } catch {}
+  return false;
+}
+
 function focusCachedStudioTab(win) {
   const cached = getCachedStudioTab(win);
   if (!cached) return false;
   try {
     cached.focus?.();
-    return true;
   } catch {
     return false;
+  }
+  return isTabFocusCorroborated(cached, win);
+}
+
+async function queryStudioLocks({
+  locks = globalThis.navigator?.locks,
+  accountId = null,
+  lockPrefix = STUDIO_LOCK_PREFIX,
+  launchLockPrefix = STUDIO_LAUNCH_LOCK_PREFIX
+} = {}) {
+  const normalizedId = normalizeAccountId(accountId);
+  if (!normalizedId || typeof locks?.query !== 'function') {
+    return {active: null, launching: null};
+  }
+  try {
+    const state = await locks.query();
+    const held = Array.isArray(state?.held) ? state.held : [];
+    const encoded = encodeURIComponent(normalizedId);
+    const activeName = lockPrefix + encoded;
+    const launchName = launchLockPrefix + encoded;
+    return {
+      active: held.some(entry => entry?.name === activeName),
+      launching: held.some(entry => entry?.name === launchName)
+    };
+  } catch {
+    return {active: null, launching: null};
   }
 }
 
@@ -76,19 +192,8 @@ export async function hasActiveStudioLock({
   accountId = null,
   lockPrefix = STUDIO_LOCK_PREFIX
 } = {}) {
-  if (typeof locks?.query !== 'function') return null;
-  try {
-    const state = await locks.query();
-    const held = Array.isArray(state?.held) ? state.held : [];
-    const normalizedId = accountId === null || accountId === undefined ? '' : String(accountId).trim();
-    if (normalizedId) {
-      const exactName = lockPrefix + encodeURIComponent(normalizedId);
-      return held.some(entry => entry?.name === exactName);
-    }
-    return held.some(entry => typeof entry?.name === 'string' && entry.name.startsWith(lockPrefix));
-  } catch {
-    return null;
-  }
+  const {active} = await queryStudioLocks({locks, accountId, lockPrefix});
+  return active;
 }
 
 export function listenForStudioTabRequests({
@@ -96,67 +201,97 @@ export function listenForStudioTabRequests({
   BroadcastChannelImpl = globalThis.BroadcastChannel,
   channelName = STUDIO_TAB_CHANNEL,
   canNavigate = () => true,
-  getAccountId = () => null
+  getAccountId = () => null,
+  isActiveOwner = () => true,
+  getCurrentHref = null
 } = {}) {
-  claimStudioWindowName(win);
+  const activeOwner = () => (typeof isActiveOwner === 'function' ? isActiveOwner() !== false : true);
+  if (activeOwner()) {
+    claimStudioWindowName(win);
+  }
   if (!win || typeof BroadcastChannelImpl !== 'function') {
-    return {close() {}};
+    return {
+      close() {
+        releaseStudioWindowName(win);
+      }
+    };
   }
   let channel = null;
   try {
     channel = new BroadcastChannelImpl(channelName);
     channel.unref?.();
   } catch {
-    return {close() {}};
+    return {
+      close() {
+        releaseStudioWindowName(win);
+      }
+    };
   }
   const onMessage = event => {
     const data = event?.data;
     if (!data || data.type !== 'studio-open-request' || !data.requestId || !data.url) return;
-    const requestedAccount = data.accountId === null || data.accountId === undefined ? '' : String(data.accountId).trim();
-    const currentAccountRaw = typeof getAccountId === 'function' ? getAccountId() : null;
-    const currentAccount = currentAccountRaw === null || currentAccountRaw === undefined ? '' : String(currentAccountRaw).trim();
-    if (requestedAccount && currentAccount && requestedAccount !== currentAccount) return;
+    if (!activeOwner()) return;
+    const requestedAccount = normalizeAccountId(data.accountId);
+    const currentAccount = normalizeAccountId(typeof getAccountId === 'function' ? getAccountId() : null);
+    if (!requestedAccount || !currentAccount || requestedAccount !== currentAccount) return;
     const baseOrigin = win.location?.origin || 'https://example.invalid';
     if (!isAllowedStudioTarget(data.url, baseOrigin)) return;
-    const currentHref = win.location?.href || '';
+    const currentHref = (typeof getCurrentHref === 'function' ? getCurrentHref() : '') || win.location?.href || '';
     const sameTarget = isSameStudioTarget(currentHref, data.url, baseOrigin);
-    if (sameTarget) {
-      try {
-        channel.postMessage({type: 'studio-open-ack', requestId: data.requestId, status: 'focused', sameTarget: true});
-      } catch {}
+    const preserveMatch = Boolean(data.preserveTarget) && matchesPreservedStudioTarget(currentHref, data.url, baseOrigin);
+    if (sameTarget || preserveMatch) {
       try {
         win.focus?.();
+      } catch {}
+      let focused = false;
+      try {
+        focused = Boolean(win.document?.hasFocus?.());
+      } catch {}
+      try {
+        channel.postMessage({type: 'studio-open-ack', requestId: data.requestId, status: 'focused', sameTarget: true, focused});
       } catch {}
       return;
     }
     if (typeof canNavigate === 'function' && canNavigate() === false) {
       try {
-        channel.postMessage({type: 'studio-open-ack', requestId: data.requestId, status: 'busy', sameTarget: false});
+        channel.postMessage({type: 'studio-open-ack', requestId: data.requestId, status: 'busy', sameTarget: false, focused: false});
       } catch {}
       return;
     }
     try {
-      channel.postMessage({type: 'studio-open-ack', requestId: data.requestId, status: 'navigated', sameTarget: false});
-    } catch {}
-    try {
-      win.location?.assign?.(data.url);
-    } catch {}
+      if (typeof win.location?.assign !== 'function') throw new Error('Navigation unavailable.');
+      win.location.assign(data.url);
+    } catch {
+      try {
+        channel.postMessage({type: 'studio-open-ack', requestId: data.requestId, status: 'error', sameTarget: false, focused: false});
+      } catch {}
+      return;
+    }
     try {
       win.focus?.();
     } catch {}
+    let focused = false;
+    try {
+      focused = Boolean(win.document?.hasFocus?.());
+    } catch {}
+    try {
+      channel.postMessage({type: 'studio-open-ack', requestId: data.requestId, status: 'navigated', sameTarget: false, focused});
+    } catch {}
   };
   const close = () => {
-    if (!channel) return;
-    const active = channel;
-    channel = null;
-    try {
-      if (typeof active.removeEventListener === 'function') {
-        active.removeEventListener('message', onMessage);
-      } else if (active.onmessage === onMessage) {
-        active.onmessage = null;
-      }
-      active.close?.();
-    } catch {}
+    if (channel) {
+      const active = channel;
+      channel = null;
+      try {
+        if (typeof active.removeEventListener === 'function') {
+          active.removeEventListener('message', onMessage);
+        } else if (active.onmessage === onMessage) {
+          active.onmessage = null;
+        }
+        active.close?.();
+      } catch {}
+    }
+    releaseStudioWindowName(win);
   };
   if (typeof channel.addEventListener === 'function') {
     channel.addEventListener('message', onMessage);
@@ -164,6 +299,14 @@ export function listenForStudioTabRequests({
     channel.onmessage = onMessage;
   }
   win.addEventListener?.('pagehide', close, {once: true});
+  if (activeOwner()) {
+    const readyAccount = normalizeAccountId(typeof getAccountId === 'function' ? getAccountId() : null);
+    if (readyAccount) {
+      try {
+        channel.postMessage({type: 'studio-ready', accountId: readyAccount});
+      } catch {}
+    }
+  }
   return {close};
 }
 
@@ -171,9 +314,11 @@ function requestExistingStudioTab(url, {
   BroadcastChannelImpl = globalThis.BroadcastChannel,
   channelName = STUDIO_TAB_CHANNEL,
   accountId = null,
-  timeoutMs = 250
+  timeoutMs = 800,
+  preserveTarget = false
 } = {}) {
-  if (typeof BroadcastChannelImpl !== 'function') return Promise.resolve(null);
+  const normalizedAccount = normalizeAccountId(accountId);
+  if (!normalizedAccount || typeof BroadcastChannelImpl !== 'function') return Promise.resolve(null);
   return new Promise(resolve => {
     let channel = null;
     let settled = false;
@@ -200,7 +345,11 @@ function requestExistingStudioTab(url, {
     const onMessage = event => {
       const data = event?.data;
       if (!data || data.type !== 'studio-open-ack' || data.requestId !== requestId) return;
-      finish({status: data.status || 'navigated', sameTarget: Boolean(data.sameTarget)});
+      finish({
+        status: data.status || 'navigated',
+        sameTarget: Boolean(data.sameTarget),
+        focused: Boolean(data.focused)
+      });
     };
     try {
       channel = new BroadcastChannelImpl(channelName);
@@ -215,7 +364,8 @@ function requestExistingStudioTab(url, {
         type: 'studio-open-request',
         requestId,
         url,
-        accountId: accountId === null || accountId === undefined ? null : String(accountId).trim() || null
+        accountId: normalizedAccount,
+        preserveTarget: Boolean(preserveTarget)
       });
     } catch {
       finish(null);
@@ -223,12 +373,106 @@ function requestExistingStudioTab(url, {
   });
 }
 
-function openNamedStudioWindow(url, {win, name}) {
-  const baseHref = win.location?.href || 'https://example.invalid';
+function waitForStudioReady({
+  win = null,
+  BroadcastChannelImpl = globalThis.BroadcastChannel,
+  channelName = STUDIO_TAB_CHANNEL,
+  accountId = null,
+  locks = null,
+  lockPrefix = STUDIO_LOCK_PREFIX,
+  timeoutMs = 1500,
+  unrefTimer = false
+} = {}) {
+  const normalizedAccount = normalizeAccountId(accountId);
+  if (timeoutMs <= 0) return Promise.resolve('timeout');
+  return new Promise(resolve => {
+    let channel = null;
+    let settled = false;
+    let timer = null;
+    const onPageHide = () => finish('aborted');
+    const finish = reason => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      try {
+        win?.removeEventListener?.('pagehide', onPageHide);
+      } catch {}
+      if (channel) {
+        try {
+          if (typeof channel.removeEventListener === 'function') {
+            channel.removeEventListener('message', onMessage);
+          } else if (channel.onmessage === onMessage) {
+            channel.onmessage = null;
+          }
+          channel.close?.();
+        } catch {}
+      }
+      resolve(reason);
+    };
+    const onMessage = event => {
+      const data = event?.data;
+      if (!data || !normalizedAccount) return;
+      if (normalizeAccountId(data.accountId) !== normalizedAccount) return;
+      if (data.type === 'studio-ready') finish('ready');
+      else if (data.type === 'studio-launch-aborted') finish('aborted');
+    };
+    try {
+      win?.addEventListener?.('pagehide', onPageHide, {once: true});
+      if (typeof BroadcastChannelImpl === 'function') {
+        channel = new BroadcastChannelImpl(channelName);
+        channel.unref?.();
+        if (typeof channel.addEventListener === 'function') {
+          channel.addEventListener('message', onMessage);
+        } else {
+          channel.onmessage = onMessage;
+        }
+      }
+      if (locks && normalizedAccount) {
+        void hasActiveStudioLock({locks, accountId: normalizedAccount, lockPrefix}).then(active => {
+          if (active === true) finish('ready');
+        });
+      }
+      timer = setTimeout(() => finish('timeout'), Math.max(0, timeoutMs));
+      if (unrefTimer) timer.unref?.();
+    } catch {
+      finish('timeout');
+    }
+  });
+}
+
+function notifyLaunchAborted({
+  BroadcastChannelImpl = globalThis.BroadcastChannel,
+  channelName = STUDIO_TAB_CHANNEL,
+  accountId = null
+} = {}) {
+  const normalizedAccount = normalizeAccountId(accountId);
+  if (!normalizedAccount || typeof BroadcastChannelImpl !== 'function') return;
+  try {
+    const channel = new BroadcastChannelImpl(channelName);
+    channel.unref?.();
+    channel.postMessage({type: 'studio-launch-aborted', accountId: normalizedAccount});
+    channel.close?.();
+  } catch {}
+}
+
+function openNamedStudioWindow(url, {win, name, preserveTarget = false, allowSameTabFallback = false, onStatus = null}) {
+  const baseOrigin = win.location?.origin || 'https://example.invalid';
+  const baseHref = win.location?.href || baseOrigin;
+  if (!isAllowedStudioTarget(url, baseOrigin)) return null;
   const targetHref = new URL(url, baseHref).href;
   const tab = typeof win.open === 'function' ? win.open('', name) : null;
   if (!tab) {
-    win.location?.assign?.(url);
+    if (allowSameTabFallback) {
+      win.location?.assign?.(url);
+      return null;
+    }
+    onStatus?.('Your browser blocked opening Studio in a new tab. Allow pop-ups for this site and try again.', {
+      status: 'popup-blocked',
+      isError: true,
+      focused: false,
+      sameTarget: false,
+      url
+    });
     return null;
   }
   cachedStudioTabs.set(win, tab);
@@ -238,7 +482,10 @@ function openNamedStudioWindow(url, {win, name}) {
   } catch {
     currentHref = '';
   }
-  if (!isSameStudioTarget(currentHref, targetHref, win.location?.origin)) {
+  const shouldReuseCurrent =
+    isSameStudioTarget(currentHref, targetHref, baseOrigin) ||
+    (preserveTarget && matchesPreservedStudioTarget(currentHref, targetHref, baseOrigin));
+  if (!shouldReuseCurrent) {
     try {
       if (currentHref === 'about:blank' && typeof tab.location?.replace === 'function') {
         tab.location.replace(url);
@@ -257,7 +504,50 @@ function openNamedStudioWindow(url, {win, name}) {
   return tab;
 }
 
-export async function openStudioTab(url, {
+function handleHandoffOutcome({win, ack, onStatus}) {
+  const cachedFocused = focusCachedStudioTab(win);
+  const focused = Boolean(ack?.focused || cachedFocused);
+  if (ack?.status === 'busy') {
+    onStatus?.('Studio is already open with unsaved work. Switch to your Studio tab before opening another item.', {
+      status: 'busy',
+      isError: true,
+      focused,
+      sameTarget: false
+    });
+  } else if (ack?.status === 'error') {
+    onStatus?.('Could not navigate your existing Studio tab. Switch to the Studio tab and try again.', {
+      status: 'error',
+      isError: true,
+      focused,
+      sameTarget: false
+    });
+  } else if (ack) {
+    if (!focused) {
+      const sameTarget = Boolean(ack.sameTarget);
+      onStatus?.(
+        sameTarget
+          ? 'Your existing Studio tab is already showing this item. Switch to the Studio tab to continue.'
+          : 'Opened in your existing Studio tab. Switch to the Studio tab to continue.',
+        {
+          status: ack.status,
+          isError: false,
+          focused: false,
+          sameTarget
+        }
+      );
+    }
+  } else {
+    onStatus?.('Studio is already open in another tab. Switch to your existing Studio tab to continue.', {
+      status: 'locked',
+      isError: true,
+      focused: false,
+      sameTarget: false
+    });
+  }
+  return getCachedStudioTab(win);
+}
+
+async function runOpenStudioTab(url, {
   win = globalThis.window,
   name = STUDIO_TAB_NAME,
   locks = globalThis.navigator?.locks,
@@ -265,52 +555,171 @@ export async function openStudioTab(url, {
   channelName = STUDIO_TAB_CHANNEL,
   accountId = null,
   lockPrefix = STUDIO_LOCK_PREFIX,
-  timeoutMs = 250,
+  launchLockPrefix = STUDIO_LAUNCH_LOCK_PREFIX,
+  timeoutMs = 800,
+  launchHoldMs = 1500,
+  preserveTarget = false,
+  allowSameTabFallback = false,
   onStatus = null
 } = {}) {
-  if (!url || !win) return null;
-  const lockHeld = await hasActiveStudioLock({locks, accountId, lockPrefix});
+  const baseOrigin = win?.location?.origin || 'https://example.invalid';
+  if (!url || !win || !isAllowedStudioTarget(url, baseOrigin)) return null;
+  const normalizedAccount = normalizeAccountId(accountId);
+  const {active: lockHeld, launching: launchHeld} = await queryStudioLocks({
+    locks,
+    accountId: normalizedAccount,
+    lockPrefix,
+    launchLockPrefix
+  });
   if (lockHeld === true) {
-    const ack = await requestExistingStudioTab(url, {BroadcastChannelImpl, channelName, accountId, timeoutMs});
-    const focused = focusCachedStudioTab(win);
-    if (ack?.status === 'busy') {
-      onStatus?.('Studio is already open with unsaved work. Switch to your Studio tab before opening another item.', {
-        status: 'busy',
-        isError: true
-      });
-    } else if (ack) {
-      if (!focused) {
-        onStatus?.('Opened in your existing Studio tab. Switch to the Studio tab to continue.', {
-          status: ack.status,
-          isError: false
-        });
-      }
-    } else if (!focused) {
-      onStatus?.('Studio is already open in another tab. Switch to your existing Studio tab to continue.', {
-        status: 'locked',
-        isError: true
-      });
-    }
-    return getCachedStudioTab(win);
+    const ack = await requestExistingStudioTab(url, {
+      BroadcastChannelImpl,
+      channelName,
+      accountId: normalizedAccount,
+      timeoutMs,
+      preserveTarget
+    });
+    return handleHandoffOutcome({win, ack, onStatus});
   }
-  if (lockHeld === null && typeof BroadcastChannelImpl === 'function') {
-    const ack = await requestExistingStudioTab(url, {BroadcastChannelImpl, channelName, accountId, timeoutMs});
+  if (lockHeld === null && normalizedAccount && typeof BroadcastChannelImpl === 'function') {
+    const ack = await requestExistingStudioTab(url, {
+      BroadcastChannelImpl,
+      channelName,
+      accountId: normalizedAccount,
+      timeoutMs,
+      preserveTarget
+    });
     if (ack) {
-      const focused = focusCachedStudioTab(win);
-      if (ack.status === 'busy') {
-        onStatus?.('Studio is already open with unsaved work. Switch to your Studio tab before opening another item.', {
-          status: 'busy',
-          isError: true
-        });
-      } else if (!focused) {
-        onStatus?.('Opened in your existing Studio tab. Switch to the Studio tab to continue.', {
-          status: ack.status,
-          isError: false
-        });
-      }
-      return getCachedStudioTab(win);
+      return handleHandoffOutcome({win, ack, onStatus});
     }
   }
-  return openNamedStudioWindow(url, {win, name});
+  if (launchHeld === true && normalizedAccount) {
+    const readyReason = await waitForStudioReady({
+      BroadcastChannelImpl,
+      channelName,
+      accountId: normalizedAccount,
+      locks,
+      lockPrefix,
+      timeoutMs: launchHoldMs
+    });
+    if (readyReason !== 'aborted') {
+      const ack = await requestExistingStudioTab(url, {
+        BroadcastChannelImpl,
+        channelName,
+        accountId: normalizedAccount,
+        timeoutMs,
+        preserveTarget
+      });
+      return handleHandoffOutcome({win, ack, onStatus});
+    }
+    const afterAbort = await hasActiveStudioLock({locks, accountId: normalizedAccount, lockPrefix});
+    if (afterAbort === true) {
+      const ack = await requestExistingStudioTab(url, {
+        BroadcastChannelImpl,
+        channelName,
+        accountId: normalizedAccount,
+        timeoutMs,
+        preserveTarget
+      });
+      return handleHandoffOutcome({win, ack, onStatus});
+    }
+  }
+  if (normalizedAccount && typeof locks?.request === 'function') {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const resolveOnce = value => {
+        if (!settled) {
+          settled = true;
+          resolve(value);
+        }
+      };
+      Promise.resolve()
+        .then(() =>
+          locks.request(
+            launchLockPrefix + encodeURIComponent(normalizedAccount),
+            {mode: 'exclusive', ifAvailable: true},
+            async lock => {
+              if (!lock) {
+                const readyReason = await waitForStudioReady({
+                  BroadcastChannelImpl,
+                  channelName,
+                  accountId: normalizedAccount,
+                  locks,
+                  lockPrefix,
+                  timeoutMs: launchHoldMs
+                });
+                if (readyReason === 'aborted') {
+                  const activeAfterAbort = await hasActiveStudioLock({
+                    locks,
+                    accountId: normalizedAccount,
+                    lockPrefix
+                  });
+                  if (activeAfterAbort !== true) {
+                    resolveOnce(openNamedStudioWindow(url, {win, name, preserveTarget, allowSameTabFallback, onStatus}));
+                    return;
+                  }
+                }
+                const ack = await requestExistingStudioTab(url, {
+                  BroadcastChannelImpl,
+                  channelName,
+                  accountId: normalizedAccount,
+                  timeoutMs,
+                  preserveTarget
+                });
+                resolveOnce(handleHandoffOutcome({win, ack, onStatus}));
+                return;
+              }
+              const activeNow = await hasActiveStudioLock({
+                locks,
+                accountId: normalizedAccount,
+                lockPrefix
+              });
+              if (activeNow === true) {
+                const ack = await requestExistingStudioTab(url, {
+                  BroadcastChannelImpl,
+                  channelName,
+                  accountId: normalizedAccount,
+                  timeoutMs,
+                  preserveTarget
+                });
+                resolveOnce(handleHandoffOutcome({win, ack, onStatus}));
+                return;
+              }
+              const tab = openNamedStudioWindow(url, {win, name, preserveTarget, allowSameTabFallback, onStatus});
+              resolveOnce(tab);
+              if (!tab) {
+                notifyLaunchAborted({BroadcastChannelImpl, channelName, accountId: normalizedAccount});
+                return;
+              }
+              await waitForStudioReady({
+                win,
+                BroadcastChannelImpl,
+                channelName,
+                accountId: normalizedAccount,
+                timeoutMs: launchHoldMs,
+                unrefTimer: true
+              });
+            }
+          )
+        )
+        .catch(error => {
+          if (!settled) reject(error);
+        });
+    });
+  }
+  return openNamedStudioWindow(url, {win, name, preserveTarget, allowSameTabFallback, onStatus});
 }
 
+export async function openStudioTab(url, options = {}) {
+  const win = options?.win ?? globalThis.window;
+  if (!url || !win) return null;
+  const previous = inFlightLaunches.get(win);
+  const current = (previous ? previous.catch(() => null) : Promise.resolve())
+    .then(() => runOpenStudioTab(url, options));
+  inFlightLaunches.set(win, current);
+  try {
+    return await current;
+  } finally {
+    if (inFlightLaunches.get(win) === current) inFlightLaunches.delete(win);
+  }
+}

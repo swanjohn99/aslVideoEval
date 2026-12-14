@@ -2,13 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
+  STUDIO_LAUNCH_LOCK_PREFIX,
   STUDIO_LOCK_PREFIX,
+  STUDIO_TAB_CHANNEL,
   STUDIO_TAB_NAME,
   claimStudioWindowName,
   hasActiveStudioLock,
+  isAllowedStudioTarget,
   isSameStudioTarget,
   listenForStudioTabRequests,
-  openStudioTab
+  openStudioTab,
+  releaseStudioWindowName
 } from '../web/studio-tab.js';
 
 const ORIGIN = 'https://clipresponse.example';
@@ -59,7 +63,41 @@ function createLocks(heldNames = []) {
   };
 }
 
-test('isSameStudioTarget ignores transient launch params like edit and from', () => {
+function createCoordinatingLocks() {
+  const held = new Set();
+  return {
+    held,
+    async query() {
+      return {held: [...held].map(name => ({name, mode: 'exclusive'}))};
+    },
+    async request(name, options, callback) {
+      assert.deepEqual(options, {mode: 'exclusive', ifAvailable: true});
+      if (held.has(name)) return callback(null);
+      held.add(name);
+      try {
+        return await callback({name});
+      } finally {
+        held.delete(name);
+      }
+    }
+  };
+}
+
+test('isAllowedStudioTarget and isSameStudioTarget support canonical routes, Student URLs, and transient params', () => {
+  for (const path of [
+    '/studio',
+    '/studio/',
+    '/student',
+    '/student/',
+    '/index.html',
+    `${ORIGIN}/studio?view=teaching`
+  ]) {
+    assert.equal(isAllowedStudioTarget(path, ORIGIN), true, path);
+  }
+  for (const bad of ['/classes', '/library?type=unit', 'https://evil.example/studio', 'javascript:alert(1)']) {
+    assert.equal(isAllowedStudioTarget(bad, ORIGIN), false, bad);
+  }
+
   assert.equal(
     isSameStudioTarget(
       `${ORIGIN}/studio?view=teaching&tab=lessons&class=c1&unit=u1&unit_lesson=l1`,
@@ -75,6 +113,50 @@ test('isSameStudioTarget ignores transient launch params like edit and from', ()
       ORIGIN
     ),
     true
+  );
+  // /student normalizes to view=participating.
+  assert.equal(isSameStudioTarget(`${ORIGIN}/student`, '/studio?view=participating', ORIGIN), true);
+  // Student Classes URLs omit tab while Studio studioUrl() sets tab=lessons or tab=assignments.
+  assert.equal(
+    isSameStudioTarget(
+      `${ORIGIN}/studio?view=participating&tab=assignments&class=c1&unit=u1&assignment=a1`,
+      '/studio?view=participating&class=c1&unit=u1&assignment=a1&from=classes',
+      ORIGIN
+    ),
+    true
+  );
+  assert.equal(
+    isSameStudioTarget(
+      `${ORIGIN}/studio?view=participating&tab=lessons&class=c1&unit=u1&unit_lesson=l1`,
+      '/studio?view=participating&class=c1&unit=u1&unit_lesson=l1&from=classes',
+      ORIGIN
+    ),
+    true
+  );
+  // Class-level and unit-level Student Classes launches match current class/unit.
+  assert.equal(
+    isSameStudioTarget(
+      `${ORIGIN}/studio?view=participating&tab=assignments&class=c1&unit=u1&assignment=a1`,
+      '/studio?view=participating&class=c1&from=classes',
+      ORIGIN
+    ),
+    true
+  );
+  assert.equal(
+    isSameStudioTarget(
+      `${ORIGIN}/studio?view=participating&tab=assignments&class=c1&unit=u1&assignment=a1`,
+      '/studio?view=participating&class=c1&unit=u1&from=classes',
+      ORIGIN
+    ),
+    true
+  );
+  assert.equal(
+    isSameStudioTarget(
+      `${ORIGIN}/studio?view=participating&tab=assignments&class=c1&unit=u1&assignment=a1`,
+      '/studio?view=participating&class=c1&unit=u2&from=classes',
+      ORIGIN
+    ),
+    false
   );
   assert.equal(
     isSameStudioTarget(
@@ -163,18 +245,54 @@ test('openStudioTab navigates and focuses an already open named Studio tab when 
   ]);
 });
 
-test('openStudioTab falls back to current tab when popup is blocked and handles cross-origin tabs', async () => {
+test('openStudioTab preserves caller tab by default when popup is blocked, allows opt-in fallback, and rejects invalid URLs', async () => {
   const blockedCalls = [];
+  const statuses = [];
   const blockedWin = {
     location: {href: `${ORIGIN}/classes`, origin: ORIGIN, assign(url) { blockedCalls.push(['self.assign', url]); }},
     open(url, name) { blockedCalls.push(['open', url, name]); return null; }
   };
   const target = '/studio?view=teaching&library_entry=lib-1&library_type=unit&edit=1&from=library';
-  assert.equal(await openStudioTab(target, {win: blockedWin, locks: null, BroadcastChannelImpl: null}), null);
+  assert.equal(
+    await openStudioTab(target, {
+      win: blockedWin,
+      locks: null,
+      BroadcastChannelImpl: null,
+      onStatus: (message, info) => statuses.push({message, ...info})
+    }),
+    null
+  );
+  assert.deepEqual(blockedCalls, [['open', '', STUDIO_TAB_NAME]]);
+  assert.equal(statuses.length, 1);
+  assert.equal(statuses[0].status, 'popup-blocked');
+  assert.equal(statuses[0].isError, true);
+  assert.equal(statuses[0].url, target);
+
+  // Explicit opt-in still permits same-tab fallback when intended.
+  assert.equal(
+    await openStudioTab(target, {
+      win: blockedWin,
+      locks: null,
+      BroadcastChannelImpl: null,
+      allowSameTabFallback: true
+    }),
+    null
+  );
   assert.deepEqual(blockedCalls, [
+    ['open', '', STUDIO_TAB_NAME],
     ['open', '', STUDIO_TAB_NAME],
     ['self.assign', target]
   ]);
+
+  // Invalid or cross-origin URLs are rejected before calling window.open.
+  const rejectedCalls = [];
+  const strictWin = {
+    location: {href: `${ORIGIN}/classes`, origin: ORIGIN},
+    open(url, name) { rejectedCalls.push(['open', url, name]); return {}; }
+  };
+  assert.equal(await openStudioTab('https://evil.example/studio', {win: strictWin, locks: null, BroadcastChannelImpl: null}), null);
+  assert.equal(await openStudioTab('/classes', {win: strictWin, locks: null, BroadcastChannelImpl: null}), null);
+  assert.deepEqual(rejectedCalls, []);
 
   const crossOriginCalls = [];
   const crossOriginTab = {
@@ -197,13 +315,14 @@ test('openStudioTab falls back to current tab when popup is blocked and handles 
   ]);
 });
 
-test('hasActiveStudioLock checks exact account lock or prefix', async () => {
+test('hasActiveStudioLock requires exact account identity', async () => {
   const locks = createLocks([`${STUDIO_LOCK_PREFIX}teacher-1`]);
   assert.equal(await hasActiveStudioLock({locks, accountId: 'teacher-1'}), true);
   assert.equal(await hasActiveStudioLock({locks, accountId: 'teacher-2'}), false);
-  assert.equal(await hasActiveStudioLock({locks}), true);
-  assert.equal(await hasActiveStudioLock({locks: createLocks([])}), false);
-  assert.equal(await hasActiveStudioLock({locks: null}), null);
+  assert.equal(await hasActiveStudioLock({locks}), null);
+  assert.equal(await hasActiveStudioLock({locks, accountId: ''}), null);
+  assert.equal(await hasActiveStudioLock({locks: createLocks([]), accountId: 'teacher-1'}), false);
+  assert.equal(await hasActiveStudioLock({locks: null, accountId: 'teacher-1'}), null);
 });
 
 test('openStudioTab hands off to an existing Studio tab over BroadcastChannel without calling window.open', async () => {
@@ -211,6 +330,7 @@ test('openStudioTab hands off to an existing Studio tab over BroadcastChannel wi
   const studioCalls = [];
   const studioWin = {
     name: 'other-name',
+    document: {hasFocus: () => false},
     location: {
       origin: ORIGIN,
       href: `${ORIGIN}/studio?view=teaching&tab=lessons&class=c1&unit=u1&unit_lesson=l1`,
@@ -246,8 +366,9 @@ test('openStudioTab hands off to an existing Studio tab over BroadcastChannel wi
   assert.equal(statuses.length, 1);
   assert.equal(statuses[0].status, 'focused');
   assert.equal(statuses[0].isError, false);
+  assert.equal(statuses[0].focused, false);
 
-  // Different item: Studio navigates in its existing tab; Classes never calls window.open.
+  // Different item: Studio navigates in its existing tab before ACKing; Classes never calls window.open.
   const nextTarget = '/studio?view=teaching&tab=assignments&class=c1&unit=u1&edit=1&from=classes&assignment=a2';
   await openStudioTab(nextTarget, {
     win: classesWin,
@@ -267,12 +388,13 @@ test('openStudioTab hands off to an existing Studio tab over BroadcastChannel wi
   assert.equal(statuses[1].isError, false);
 
   listener.close();
+  assert.equal(studioWin.name, '');
 });
 
-test('openStudioTab reuses cached Window reference to focus Studio after opening it once', async () => {
+test('openStudioTab corroborates focus honestly and skips switch guidance only when focus is confirmed', async () => {
   const FakeBroadcastChannel = createFakeBroadcastChannelClass();
-  const openedCalls = [];
   let lockHeld = false;
+  let studioFocused = false;
   const locks = {
     async query() {
       return {held: lockHeld ? [{name: `${STUDIO_LOCK_PREFIX}teacher-1`, mode: 'exclusive'}] : []};
@@ -280,13 +402,14 @@ test('openStudioTab reuses cached Window reference to focus Studio after opening
   };
   const studioTab = {
     closed: false,
+    document: {hasFocus: () => studioFocused},
     location: {
       origin: ORIGIN,
       href: 'about:blank',
-      replace(url) { openedCalls.push(['replace', url]); this.href = new URL(url, ORIGIN).href; },
-      assign(url) { openedCalls.push(['assign', url]); this.href = new URL(url, ORIGIN).href; }
+      replace(url) { this.href = new URL(url, ORIGIN).href; },
+      assign(url) { this.href = new URL(url, ORIGIN).href; }
     },
-    focus() { openedCalls.push(['focus']); }
+    focus() { studioFocused = true; }
   };
   let openCount = 0;
   const classesWin = {
@@ -298,29 +421,57 @@ test('openStudioTab reuses cached Window reference to focus Studio after opening
   await openStudioTab(firstUrl, {win: classesWin, locks, BroadcastChannelImpl: FakeBroadcastChannel, accountId: 'teacher-1'});
   assert.equal(openCount, 1);
 
-  // Studio boots, acquires lock, and starts listening on BroadcastChannel.
   lockHeld = true;
+  studioFocused = false;
   const listener = listenForStudioTabRequests({
     win: studioTab,
     BroadcastChannelImpl: FakeBroadcastChannel,
     getAccountId: () => 'teacher-1'
   });
 
-  const statuses = [];
+  const confirmedStatuses = [];
   const secondUrl = '/studio?view=teaching&tab=assignments&class=c1&unit=u1&edit=1&from=classes&assignment=a2';
   const result = await openStudioTab(secondUrl, {
     win: classesWin,
     locks,
     BroadcastChannelImpl: FakeBroadcastChannel,
     accountId: 'teacher-1',
-    onStatus: (message, info) => statuses.push({message, ...info})
+    onStatus: (message, info) => confirmedStatuses.push({message, ...info})
   });
   assert.equal(result, studioTab);
   assert.equal(openCount, 1, 'must not call window.open again while Studio holds its lock');
-  assert.equal(statuses.length, 0, 'no switch-tab warning needed when cached tab was focused');
+  assert.equal(confirmedStatuses.length, 0, 'no switch-tab guidance needed when focus was corroborated');
   assert.equal(studioTab.location.href, new URL(secondUrl, ORIGIN).href);
 
+  // Now simulate browser ignoring window.focus() (hasFocus remains false).
+  studioTab.focus = () => {};
+  studioFocused = false;
+  const deniedStatuses = [];
+  await openStudioTab('/studio?view=teaching&tab=lessons&class=c1&unit=u1&unit_lesson=l1', {
+    win: classesWin,
+    locks,
+    BroadcastChannelImpl: FakeBroadcastChannel,
+    accountId: 'teacher-1',
+    onStatus: (message, info) => deniedStatuses.push({message, ...info})
+  });
+  assert.equal(deniedStatuses.length, 1);
+  assert.equal(deniedStatuses[0].isError, false);
+  assert.equal(deniedStatuses[0].focused, false);
+
+  // If BroadcastChannel times out even with a cached WindowProxy, emit locked error rather than staying silent.
   listener.close();
+  const timeoutStatuses = [];
+  await openStudioTab('/studio?view=teaching&tab=assignments&class=c1&unit=u1&assignment=a3', {
+    win: classesWin,
+    locks,
+    BroadcastChannelImpl: FakeBroadcastChannel,
+    accountId: 'teacher-1',
+    timeoutMs: 15,
+    onStatus: (message, info) => timeoutStatuses.push({message, ...info})
+  });
+  assert.equal(timeoutStatuses.length, 1);
+  assert.equal(timeoutStatuses[0].status, 'locked');
+  assert.equal(timeoutStatuses[0].isError, true);
 });
 
 test('openStudioTab respects Studio unsaved-work guard and unresponsive lock without opening a duplicate tab', async () => {
@@ -361,6 +512,34 @@ test('openStudioTab respects Studio unsaved-work guard and unresponsive lock wit
   assert.equal(statuses[0].status, 'busy');
   assert.equal(statuses[0].isError, true);
 
+  // Generic Return to Studio with matching role preserves current item and focuses even when busy.
+  await openStudioTab('/studio?view=teaching', {
+    win: classesWin,
+    locks,
+    BroadcastChannelImpl: FakeBroadcastChannel,
+    accountId: 'teacher-1',
+    preserveTarget: true,
+    onStatus: (message, info) => statuses.push({message, ...info})
+  });
+  assert.deepEqual(studioCalls, [['studio.focus']]);
+  assert.equal(statuses.length, 2);
+  assert.equal(statuses[1].status, 'focused');
+  assert.equal(statuses[1].sameTarget, true);
+  assert.equal(statuses[1].isError, false);
+
+  // Generic Return with a different role must still respect canNavigate() === false.
+  await openStudioTab('/studio?view=participating', {
+    win: classesWin,
+    locks,
+    BroadcastChannelImpl: FakeBroadcastChannel,
+    accountId: 'teacher-1',
+    preserveTarget: true,
+    onStatus: (message, info) => statuses.push({message, ...info})
+  });
+  assert.equal(statuses.length, 3);
+  assert.equal(statuses[2].status, 'busy');
+  assert.equal(statuses[2].isError, true);
+
   // Now simulate Studio holding the lock but unable to answer BroadcastChannel.
   listener.close();
   await openStudioTab('/studio?view=teaching&tab=assignments&class=c1&unit=u1&assignment=a2', {
@@ -372,51 +551,240 @@ test('openStudioTab respects Studio unsaved-work guard and unresponsive lock wit
     onStatus: (message, info) => statuses.push({message, ...info})
   });
   assert.equal(openCalls, 0);
-  assert.equal(statuses.length, 2);
-  assert.equal(statuses[1].status, 'locked');
-  assert.equal(statuses[1].isError, true);
+  assert.equal(statuses.length, 4);
+  assert.equal(statuses[3].status, 'locked');
+  assert.equal(statuses[3].isError, true);
 });
 
-test('listenForStudioTabRequests ignores non-Studio or cross-origin URLs', async () => {
+test('listenForStudioTabRequests enforces exact account match, active owner status, and embedded Response Library URL', async () => {
   const FakeBroadcastChannel = createFakeBroadcastChannelClass();
   const assigned = [];
+  let activeOwner = false;
+  let effectiveHref = `${ORIGIN}/studio?view=teaching&tab=assignments&class=c1&unit=u1&assignment=a1`;
   const studioWin = {
+    name: 'original',
     location: {
       origin: ORIGIN,
-      href: `${ORIGIN}/studio`,
+      href: `${ORIGIN}/library?type=response`,
       assign(url) { assigned.push(url); }
-    }
+    },
+    focus() { assigned.push('focus'); }
   };
-  const listener = listenForStudioTabRequests({
+
+  // Inactive/blocked owner must not claim window.name or answer BroadcastChannel requests.
+  const inactiveListener = listenForStudioTabRequests({
     win: studioWin,
-    BroadcastChannelImpl: FakeBroadcastChannel
+    BroadcastChannelImpl: FakeBroadcastChannel,
+    getAccountId: () => 'teacher-1',
+    isActiveOwner: () => activeOwner,
+    getCurrentHref: () => effectiveHref
   });
-  const sender = new FakeBroadcastChannel('clipresponse:studio-tab:v1');
-  sender.postMessage({type: 'studio-open-request', requestId: 'r1', url: 'https://evil.example/studio'});
-  sender.postMessage({type: 'studio-open-request', requestId: 'r2', url: '/classes'});
+  assert.equal(studioWin.name, 'original');
+
+  const sender = new FakeBroadcastChannel(STUDIO_TAB_CHANNEL);
+  const acks = [];
+  sender.addEventListener('message', event => {
+    if (event.data?.type === 'studio-open-ack') acks.push(event.data);
+  });
+
+  // 1. Inactive owner ignores valid request.
+  sender.postMessage({type: 'studio-open-request', requestId: 'r-inactive', url: '/studio?view=teaching&assignment=a2', accountId: 'teacher-1'});
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.deepEqual(assigned, []);
+  assert.deepEqual(acks, []);
+
+  // 2. Active owner ignores missing accountId, mismatched accountId, and non-Studio/cross-origin URLs.
+  activeOwner = true;
+  sender.postMessage({type: 'studio-open-request', requestId: 'r-no-acct', url: '/studio?view=teaching&assignment=a2'});
+  sender.postMessage({type: 'studio-open-request', requestId: 'r-wrong-acct', url: '/studio?view=teaching&assignment=a2', accountId: 'teacher-2'});
+  sender.postMessage({type: 'studio-open-request', requestId: 'r-evil', url: 'https://evil.example/studio', accountId: 'teacher-1'});
+  sender.postMessage({type: 'studio-open-request', requestId: 'r-non-studio', url: '/classes', accountId: 'teacher-1'});
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(assigned, []);
+  assert.deepEqual(acks, []);
+
+  // 3. Embedded Response Library uses getCurrentHref so same-target focuses without reloading.
+  sender.postMessage({
+    type: 'studio-open-request',
+    requestId: 'r-embedded',
+    url: '/studio?view=teaching&tab=assignments&class=c1&unit=u1&assignment=a1',
+    accountId: 'teacher-1'
+  });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(assigned, ['focus']);
+  assert.equal(acks.length, 1);
+  assert.equal(acks[0].status, 'focused');
+
   sender.close();
-  listener.close();
+  inactiveListener.close();
 });
 
-test('claimStudioWindowName claims STUDIO_TAB_NAME unconditionally', () => {
+test('openStudioTab evicts stale cached window references that navigated away from Studio', async () => {
+  const staleTab = {
+    closed: false,
+    location: {
+      origin: ORIGIN,
+      href: `${ORIGIN}/classes`,
+      assign() { throw new Error('must not navigate stale /classes tab'); }
+    },
+    focus() {}
+  };
+  const freshTab = {
+    closed: false,
+    location: {
+      origin: ORIGIN,
+      href: 'about:blank',
+      replace(url) { this.href = new URL(url, ORIGIN).href; }
+    },
+    focus() {}
+  };
+  let opens = 0;
+  const classesWin = {
+    location: {href: `${ORIGIN}/classes`, origin: ORIGIN},
+    open() { opens += 1; return opens === 1 ? staleTab : freshTab; }
+  };
+
+  // First call caches staleTab (while it appeared at about:blank or before user navigated it).
+  staleTab.location.href = 'about:blank';
+  staleTab.location.replace = url => { staleTab.location.href = new URL(url, ORIGIN).href; };
+  await openStudioTab('/studio?view=teaching&assignment=a1', {win: classesWin, locks: null, BroadcastChannelImpl: null});
+  assert.equal(opens, 1);
+
+  // User manually navigates that cached tab to /classes; openStudioTab must evict it and open freshTab.
+  staleTab.location.href = `${ORIGIN}/classes`;
+  const result = await openStudioTab('/studio?view=teaching&assignment=a2', {win: classesWin, locks: null, BroadcastChannelImpl: null});
+  assert.equal(opens, 2);
+  assert.equal(result, freshTab);
+});
+
+test('openStudioTab serializes rapid double-clicks and coordinates simultaneous cross-tab cold launches', async () => {
+  const FakeBroadcastChannel = createFakeBroadcastChannelClass();
+  const locks = createCoordinatingLocks();
+  const openedTabs = [];
+  let studioListener = null;
+
+  const createLauncherWindow = path => ({
+    location: {href: `${ORIGIN}${path}`, origin: ORIGIN},
+    open() {
+      const tab = {
+        closed: false,
+        document: {hasFocus: () => false},
+        location: {
+          origin: ORIGIN,
+          href: 'about:blank',
+          replace(url) { this.href = new URL(url, ORIGIN).href; },
+          assign(url) { this.href = new URL(url, ORIGIN).href; }
+        },
+        focus() {}
+      };
+      openedTabs.push(tab);
+      // Simulate Studio finishing boot asynchronously, acquiring the active lock, and broadcasting studio-ready.
+      setTimeout(() => {
+        locks.held.add(`${STUDIO_LOCK_PREFIX}teacher-1`);
+        studioListener = listenForStudioTabRequests({
+          win: tab,
+          BroadcastChannelImpl: FakeBroadcastChannel,
+          getAccountId: () => 'teacher-1'
+        });
+      }, 15);
+      return tab;
+    }
+  });
+
+  const classesWin = createLauncherWindow('/classes');
+  const libraryWin = createLauncherWindow('/library');
+  const url1 = '/studio?view=teaching&tab=lessons&class=c1&unit=u1&unit_lesson=l1';
+  const url2 = '/studio?view=teaching&tab=assignments&class=c1&unit=u1&assignment=a2';
+
+  const statuses = [];
+  const [firstResult, secondResult] = await Promise.all([
+    openStudioTab(url1, {
+      win: classesWin,
+      locks,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+      accountId: 'teacher-1',
+      launchHoldMs: 500,
+      timeoutMs: 200
+    }),
+    openStudioTab(url2, {
+      win: libraryWin,
+      locks,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+      accountId: 'teacher-1',
+      launchHoldMs: 500,
+      timeoutMs: 200,
+      onStatus: (message, info) => statuses.push({message, ...info})
+    })
+  ]);
+
+  assert.equal(openedTabs.length, 1, 'simultaneous cold launchers must only open one Studio tab');
+  assert.equal(firstResult, openedTabs[0]);
+  assert.equal(secondResult, null);
+  assert.equal(openedTabs[0].location.href, new URL(url2, ORIGIN).href);
+  assert.equal(statuses.length, 1);
+  assert.equal(statuses[0].status, 'navigated');
+
+  // Same-window rapid double-click also reuses the single active Studio without spawning another window.
+  await Promise.all([
+    openStudioTab(url1, {win: classesWin, locks, BroadcastChannelImpl: FakeBroadcastChannel, accountId: 'teacher-1'}),
+    openStudioTab(url2, {win: classesWin, locks, BroadcastChannelImpl: FakeBroadcastChannel, accountId: 'teacher-1'})
+  ]);
+  assert.equal(openedTabs.length, 1);
+
+  studioListener?.close();
+  locks.held.delete(`${STUDIO_LOCK_PREFIX}teacher-1`);
+});
+
+test('claimStudioWindowName and releaseStudioWindowName manage only STUDIO_TAB_NAME', () => {
   const fresh = {name: ''};
   claimStudioWindowName(fresh);
   assert.equal(fresh.name, STUDIO_TAB_NAME);
+  releaseStudioWindowName(fresh);
+  assert.equal(fresh.name, '');
 
   const custom = {name: 'custom-tab'};
+  releaseStudioWindowName(custom);
+  assert.equal(custom.name, 'custom-tab');
   claimStudioWindowName(custom);
   assert.equal(custom.name, STUDIO_TAB_NAME);
 });
 
-test('Edit in Studio callers and Studio entrypoint wire up studio-tab.js', () => {
+test('Edit in Studio callers, Studio entrypoint, and pending-work guards wire up PR 1 contract', () => {
   const preview = readFileSync(new URL('../web/classes-data/preview.js', import.meta.url), 'utf8');
+  const studentClasses = readFileSync(new URL('../web/classes-data/student-classes-view.js', import.meta.url), 'utf8');
   const library = readFileSync(new URL('../web/teaching-library.js', import.meta.url), 'utf8');
   const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-  assert.match(preview, /openStudioTab\(url,/);
-  assert.match(library, /openStudioTab\(url,/);
-  assert.match(app, /claimStudioWindowName\(\)/);
-  assert.match(app, /listenForStudioTabRequests\(/);
-});
+  const indexHtml = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  const discussion = readFileSync(new URL('../web/unit-discussion.js', import.meta.url), 'utf8');
+  const written = readFileSync(new URL('../web/written-response.js', import.meta.url), 'utf8');
+  const quiz = readFileSync(new URL('../web/quiz-student.js', import.meta.url), 'utf8');
+  const recorder = readFileSync(new URL('../web/student-recorder.js', import.meta.url), 'utf8');
 
+  assert.match(preview, /openStudioTab\(url,/);
+  assert.match(studentClasses, /openStudioTab\(url,\s*\{[\s\S]*accountId/);
+  assert.match(library, /openStudioTab\(url,\s*\{accountId:/);
+  assert.match(library, /hasPendingWork:/);
+
+  assert.doesNotMatch(app, /^claimStudioWindowName\(\);$/m);
+  assert.match(app, /listenForStudioTabRequests\(\{[\s\S]*isActiveOwner:[\s\S]*getCurrentHref:[\s\S]*canNavigate:\s*\(\)\s*=>\s*!hasPendingStudioWork\(\)/);
+  assert.match(app, /hasPendingStudioWork/);
+  assert.match(app, /switchStudioView[\s\S]*hasPendingStudioWork/);
+  assert.match(app, /beforeunload[\s\S]*hasPendingStudioWork/);
+  assert.match(app, /openCompanionTab/);
+  assert.match(app, /onNavigateBack:\s*navigateBackFromDiscussion/);
+
+  assert.match(indexHtml, /id="studio-library-options"[\s\S]*href="\/library\?type=lesson"\s+target="_blank"\s+rel="noopener"/);
+  assert.match(indexHtml, /id="studio-library-options"[\s\S]*href="\/library\?type=class"\s+target="_blank"\s+rel="noopener"/);
+
+  assert.match(discussion, /checkpointSubmitting/);
+  assert.match(discussion, /reviewsSaving\.size/);
+  assert.match(discussion, /onNavigateBack/);
+
+  assert.match(written, /dataset\.pendingWork/);
+  assert.match(written, /dataset\.sessionDirty/);
+  assert.match(written, /dataset\.submitting/);
+  assert.match(quiz, /dataset\.quizUnsaved/);
+  assert.match(quiz, /dataset\.quizSubmitting/);
+  assert.match(recorder, /dataset\.pendingWork/);
+  assert.ok(STUDIO_LAUNCH_LOCK_PREFIX.startsWith('clipresponse:'));
+});

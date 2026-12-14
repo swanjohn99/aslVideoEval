@@ -166,7 +166,7 @@ export function composerModeLabels({isStudyMaterial = false, hasVideo = false} =
   };
 }
 
-export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, onItemUpdated, onSaveLibraryComments = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null, onReviewCounts = null, chooseFeedbackLibrary = null, saveFeedbackLibrary = null, getFeedbackShortcuts = () => DEFAULT_KEYS}) {
+export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, onItemUpdated, onSaveLibraryComments = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null, onNavigateBack = null, onReviewCounts = null, chooseFeedbackLibrary = null, saveFeedbackLibrary = null, getFeedbackShortcuts = () => DEFAULT_KEYS}) {
   if (userId && storage.user?.id !== userId) storage.setUser({id: userId});
   const accountRequest=async(path,options)=>{
     if(storage.user?.id!==userId)throw Object.assign(Error('The active account changed.'),{status:401});
@@ -1880,7 +1880,12 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         backBtn.textContent = backLabel;
         backBtn.onclick = () => {
           persistComposerDraft();
-          location.assign(effectiveBackHref);
+          if (typeof onNavigateBack === 'function') {
+            onNavigateBack(effectiveBackHref);
+          } else {
+            const opened = typeof window.open === 'function' ? window.open(effectiveBackHref, '_blank', 'noopener') : null;
+            if (!opened) location.assign(effectiveBackHref);
+          }
         };
         actions.append(backBtn);
       }
@@ -2378,7 +2383,16 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   window.addEventListener('still-media-cache-changed',retryAttachments);
   const onBeforeUnload = event => {
     persistComposerDraft();
-    if (hasUnsavedComposerDraft(draft())||teacherEvaluation?.hasPendingWork()) {
+    if (
+      hasUnsavedComposerDraft(draft()) ||
+      posting ||
+      checkpointSubmitting ||
+      reviewsSaving.size > 0 ||
+      commentRecordingActive ||
+      teacherEvaluation?.isRecording?.() ||
+      teacherEvaluation?.hasPendingWork?.() ||
+      editingKey
+    ) {
       event.preventDefault();
       event.returnValue = '';
     }
@@ -2436,7 +2450,18 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   return {
     refresh:refreshDiscussion,
     refreshShortcutLabels(){syncFeedbackButton();syncParticipationControls();},
-    hasPendingWork(){return posting||Boolean(teacherEvaluation?.hasPendingWork())||Boolean(editingKey)||Boolean(composerOpen&&hasUnsavedComposerDraft(draft()));},
+    hasPendingWork(){
+      return Boolean(
+        posting ||
+        checkpointSubmitting ||
+        reviewsSaving.size > 0 ||
+        commentRecordingActive ||
+        teacherEvaluation?.isRecording?.() ||
+        teacherEvaluation?.hasPendingWork?.() ||
+        editingKey ||
+        (composerOpen && hasUnsavedComposerDraft(draft()))
+      );
+    },
     updateEntry(next) {
       if (destroyed || !next || next.id !== selected?.id || next.class_id !== selected?.class_id) return false;
       if (Boolean(next.is_assignment) !== Boolean(selected.is_assignment)) return false;

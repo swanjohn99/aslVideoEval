@@ -173,9 +173,10 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   async function openEntryInStudio(item=null){
     if(saving)return;
     const onStatus=(message,info)=>notify(message,Boolean(info?.isError));
+    const targetAccountId=accountId||storage?.user?.id||null;
     if(item){
       const url=libraryStudioEditUrl(item);
-      if(url&&confirmDiscard())await openStudioTab(url,{onStatus});
+      if(url&&confirmDiscard())await openStudioTab(url,{accountId:targetAccountId,onStatus});
       return;
     }
     let id=selectedId;
@@ -184,7 +185,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       if(!id)return;
     }
     const url=libraryStudioEditUrl({id,library_type:currentType});
-    if(url)await openStudioTab(url,{onStatus});
+    if(url)await openStudioTab(url,{accountId:targetAccountId,onStatus});
   }
 
   const dirty = () => snapshot(editor)!==baseline;
@@ -1123,5 +1124,5 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     }
     pending=readPending();pendingBaseline=structuredClone(pending);resume();void refresh();
   }
-  return {open,close,saveFromEditor,setUser,refresh};
+  return {open,close,saveFromEditor,setUser,refresh,hasPendingWork:()=>Boolean(saving||(editorOpen&&dirty()))};
 }

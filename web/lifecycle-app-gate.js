@@ -3,6 +3,7 @@
 // The D1 capability endpoint, not a browser feature flag, decides activation.
 import {createActiveAppSession,isClipResponseAppPath,isClipResponseStudioPath,mountActiveAppNotice} from './active-app-session.js';
 import {assertContentLifecycleCapabilities} from './lifecycle-contracts.js';
+import {releaseStudioWindowName} from './studio-tab.js';
 
 function showBlockedNotice({session,accountId,onReady,document,window,surface}){
   if(!document?.body) throw new Error('A document is needed for the tab ownership notice.');
@@ -77,22 +78,26 @@ export async function runGuardedLifecycleApp({
     onMaintenance({document,window});return 'maintenance';
   }
   if(!isClipResponseStudioPath(pathname)){
-    await initialize();return 'started';
+    await initialize({accountId:identity.id});return 'started';
   }
   let started=false,closed=false;
   const session=createSession({locks,onChange:snapshot=>{
-    if(started&&!closed&&snapshot.state==='lost') window?.location?.reload?.();
+    if(started&&!closed&&snapshot.state==='lost'){
+      releaseStudioWindowName(window);
+      window?.location?.reload?.();
+    }
   }});
-  const close=()=>{closed=true;session.release();};
+  const close=()=>{closed=true;releaseStudioWindowName(window);session.release();};
   window?.addEventListener?.('pagehide',close,{once:true});
   window?.addEventListener?.('pageshow',event=>{if(event.persisted)window.location.reload();});
   const begin=async()=>{
     if(started)return;
     started=true;
-    try{await initialize();}
+    try{await initialize({accountId:identity.id,session,release:close});}
     catch(error){close();throw error;}
   };
   if(await session.acquire(identity.id)){await begin();return 'started';}
+  releaseStudioWindowName(window);
   onBlocked({session,accountId:identity.id,onReady:begin,document,window,surface:'Studio'});
   return 'blocked';
 }

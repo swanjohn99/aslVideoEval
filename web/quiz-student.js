@@ -19,6 +19,8 @@ async function quizRequest(path, options = {}) {
 // This mounts inside the existing Student studio's assignment details. The
 // native video controls and original seek bar are intentionally not exposed.
 export async function mountStudentQuiz(root, assignment, storage) {
+  delete root.dataset.quizUnsaved;
+  delete root.dataset.quizSubmitting;
   const accountId=storage.user.id;
   clearMediaPlayer(root.querySelector('video'));
   root.textContent = 'Loading video quiz…';
@@ -145,6 +147,7 @@ export async function mountStudentQuiz(root, assignment, storage) {
     const key = atCheckpoint ? pending.id : pending ? 'upcoming:' + pending.id : 'finished';
     if (!force && key === showing) return;
     showing = key;
+    delete root.dataset.quizUnsaved;
     questionRoot.replaceChildren();
     if (!pending) {
       const complete = document.createElement('p');
@@ -178,12 +181,14 @@ export async function mountStudentQuiz(root, assignment, storage) {
     }
     const button = document.createElement('button');button.type='submit';button.textContent=editing?'Resubmit answer':'Submit answer';
     button.className='primary';form.append(field,button);if(quizLocked||assignment.response_policy?.can_respond===false){for(const control of form.querySelectorAll('input,textarea,button'))control.disabled=true;}
+    form.addEventListener('input',()=>{root.dataset.quizUnsaved='1';});
+    form.addEventListener('change',()=>{root.dataset.quizUnsaved='1';});
     form.addEventListener('submit',async event => {
       event.preventDefault();if(answering||quizLocked||storage.user?.id!==accountId)return;
       const answer = pending.question_type==='multiple_choice'
         ? form.querySelector('input:checked')?.value : field.value.trim();
       if (answer === undefined || answer === '') {message('Please answer the question.',true);return;}
-      button.disabled=true;answering=true;
+      button.disabled=true;answering=true;root.dataset.quizSubmitting='1';
       try {
         if(blobMode){
           const nextAnsweredCount=answered.size+(answered.has(pending.id)?0:1);
@@ -197,7 +202,7 @@ export async function mountStudentQuiz(root, assignment, storage) {
             completed
           });
           if(!root.isConnected||storage.user?.id!==accountId)return;
-          answered.add(pending.id);editing=null;displayList();showing='';
+          answered.add(pending.id);editing=null;delete root.dataset.quizUnsaved;displayList();showing='';
           message(result.offline
             ?'Answer saved offline and will sync when you reconnect. Continue playing when you are ready.'
             :'Answer saved. Continue playing when you are ready.');
@@ -219,12 +224,12 @@ export async function mountStudentQuiz(root, assignment, storage) {
           if(receipt.bundle_id)payload.bundle_id=receipt.bundle_id;
           localStorage.removeItem(requestKey);
           if(!root.isConnected||storage.user?.id!==accountId)return;
-          answered.add(pending.id);editing=null;displayList();showing='';
+          answered.add(pending.id);editing=null;delete root.dataset.quizUnsaved;displayList();showing='';
           message('Answer saved. Continue playing when you are ready.');
           renderPanel(true);
         }
       } catch(error) {message(error.message,true);button.disabled=false;}
-      finally {answering=false;}
+      finally {answering=false;delete root.dataset.quizSubmitting;}
     });
     questionRoot.append(label,prompt,form);
   }

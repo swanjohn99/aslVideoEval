@@ -38,7 +38,7 @@ const accountMenu=$('account-menu-host')?mountAccountMenu($('account-menu-host')
   }
 }):null;
 const periods=new Set(['current','past','future','archived','draft','inactive']);
-let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefValue=null;
+let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefValue=null,studioStatusMessage='';
 const openClasses=new Set(),openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
 let renderNow=Date.now(),teacherBoundaryTimer=null;
 const query=()=>$('class-search').value.trim();
@@ -81,7 +81,7 @@ const organizerOperations={
 const organizer=createClassOrganizer({host:$('class-organizer'),operations:organizerOperations,onChange:()=>renderRows(),onClearSearch:()=>{$('class-search').value='';searchClasses.clear();searchUnits.clear();},onError:error,onJump:year=>jumpToClassYear($('teaching-classes'),year)});
 async function run(fn){
   if(busy)return;
-  error('');try{await fn();}catch(e){error(e.message);}finally{renderControls();refreshOrganizer();}
+  error('');studioStatusMessage='';try{await fn();}catch(e){error(e.message);}finally{renderControls();refreshOrganizer();}
 }
 async function serverAction(fn,{saving=false}={}){busy=true;savingWorkspace=saving;renderControls();renderRows();try{await fn();}finally{busy=false;savingWorkspace=false;renderControls();renderRows();}}
 
@@ -125,7 +125,9 @@ function renderControls(){
   $('discard-reload').hidden=!showDiscard;
   $('discard-reload').disabled=!showDiscard||busy||!latest?.canDiscard||offline;
   $('correct').hidden=!writes||!(latest?.rejectedCount>0);
-  if(latest){
+  if(studioStatusMessage){
+    notice(studioStatusMessage);
+  }else if(latest){
     const emptyOffline=!latest.dashboard&&latest.status==='offline';
     notice(emptyOffline
       ? 'Offline with no cached local workspace yet. Open Classes online once to sync.'
@@ -419,7 +421,13 @@ async function openInStudio({kind,item,unit,course}){
     const after=classState(course.id);
     if(after?.dirty||after?.pending||after?.conflict||after?.rejected)return;
   }
-  await openStudioTab(url,{accountId:account,onStatus:message=>error(message)});
+  await openStudioTab(url,{
+    accountId:account,
+    onStatus:(message,info)=>{
+      if(info?.isError){studioStatusMessage='';error(message);}
+      else{error('');studioStatusMessage=message;notice(message);}
+    }
+  });
 }
 function contentRow(item,unit,course,enabled,match,graceCount=0){
   const group=cloneHtmlTemplate('hierarchy-content-row-template'),row=group.firstElementChild;
