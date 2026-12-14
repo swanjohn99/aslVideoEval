@@ -13,7 +13,7 @@ async function response(path,options={}){
 
 export async function request(path){return (await response(path)).json();}
 
-function inWorker(message,transfer=[]){
+export function inWorker(message,transfer=[]){
   return new Promise((resolve,reject)=>{
     const worker=new Worker(new URL('./workspace-compression-worker.js',import.meta.url),{type:'module'});
     const finish=(fn,value)=>{worker.terminate();fn(value);};

@@ -13,6 +13,8 @@ export function accountIdentity(user) {
 export async function signOutAccount() {
   const response = await fetch('/api/auth/logout', {method:'POST', credentials:'same-origin'});
   if (!response.ok) throw new Error('Could not sign out. Please try again.');
+  try{localStorage.removeItem('clipresponse:library-offline-account');}catch{}
+  try{for(const key of await caches.keys())if(key.startsWith('clipresponse-library-shell-')||key.startsWith('clipresponse-classes2-shell-'))await caches.delete(key);}catch{}
   location.assign('/login');
 }
 

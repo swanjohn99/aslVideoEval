@@ -28,3 +28,10 @@ export async function registerClassesOffline(onReady=()=>{}){
     report();
   }catch{report();}
 }
+
+
+// Separate registration keeps Classes/Library cache activation independent.
+export async function registerLibraryOffline(){
+  if(location.hostname!=='clipresponse-staging.michelle-boruah.workers.dev'||!navigator.serviceWorker)return;
+  try{await navigator.serviceWorker.register('/library-offline-sw.js',{scope:'/library',updateViaCache:'none'});}catch{}
+}

@@ -200,12 +200,12 @@ async function handleRequest(request, env) {
   }
   // Embed the authenticated account identity in the Studio shell so IndexedDB
   // hydrates without waiting on an extra /api/auth/status round-trip.
-  if (request.method === 'GET' && assetResponse.ok && path === '/index.html' &&
+  if (request.method === 'GET' && assetResponse.ok && (path === '/index.html' || path === '/library.html') &&
       studioShellUser && !studioShellUser.submission_defaults_pending) {
     const escaped = JSON.stringify(publicUser(studioShellUser))
       .replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
     const html = (await assetResponse.text())
-      .replace('name="studio-user" content=""', () => `name="studio-user" content="${escaped}"`);
+      .replace(path === '/library.html' ? 'name="library-user" content=""' : 'name="studio-user" content=""', () => `name="${path === '/library.html' ? 'library-user' : 'studio-user'}" content="${escaped}"`);
     const headers = new Headers(assetResponse.headers);
     for (const name of ['Content-Length', 'Content-Encoding', 'ETag', 'Last-Modified']) headers.delete(name);
     headers.set('Cache-Control', 'private, no-store, max-age=0');

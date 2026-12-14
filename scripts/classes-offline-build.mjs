@@ -7,11 +7,11 @@ import {join,relative,resolve} from 'node:path';
 // Preserve query strings used by the HTML/CSS, match browser URL clamping for
 // relative imports (e.g. ../../shared/classes-data/ -> /shared/classes-data/),
 // and include local worker entry points referenced with new URL(..., import.meta.url).
-export async function buildClassesOffline(root='dist'){
+async function buildOffline(root='dist',page='classes'){
   const absRoot=resolve(root);
   const origin='https://classes.invalid', urls=new Set(), scripts=new Set();
   const pathFor=url=>join(absRoot,new URL(url,origin).pathname);
-  async function add(ref,from='/classes'){
+  async function add(ref,from='/'+page){
     const url=new URL(ref,origin+from);
     if(url.origin!==origin||!['http:','https:'].includes(url.protocol))return;
     const key=url.pathname+url.search;
@@ -37,7 +37,7 @@ export async function buildClassesOffline(root='dist'){
       });
     }
   };
-  const html=await readFile(join(absRoot,'classes.html'),'utf8');
+  const html=await readFile(join(absRoot,page+'.html'),'utf8');
   for(const m of html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g))await add(m[1]);
   const processed=new Set();
   while([...scripts].some(s=>!processed.has(s))){
@@ -51,14 +51,26 @@ export async function buildClassesOffline(root='dist'){
       urls.add(path);
       if(/\.m?js$/.test(path)){
         const source=await readFile(absInput,'utf8');
+        for(const m of source.matchAll(/(?:from\s*|import\s*)['"]([^'"]+\?[^'"]+)['"]/g))if(m[1].startsWith('.')||m[1].startsWith('/'))await add(m[1],path);
         for(const m of source.matchAll(/new URL\(\s*['"]([^'"]+\.(?:m?js|css))['"]\s*,\s*import\.meta\.url\s*\)/g))await add(m[1],path);
       }
     }
   }
   const assets=[...urls].sort(), hash=createHash('sha256').update(html);
   for(const url of assets)hash.update(url).update(await readFile(pathFor(url)));
-  const template=await readFile('scripts/classes-offline-sw-template.js','utf8');
+  let template=await readFile('scripts/classes-offline-sw-template.js','utf8');
+  const prefix=page==='library'?'clipresponse-library-shell-':'clipresponse-classes2-shell-';
+  if(page==='library')template=template.replaceAll('clipresponse-classes2-shell-',prefix).replaceAll('/classes','/library').replaceAll('Classes','Library').replaceAll('navigateClasses','navigateLibrary');
   hash.update(template);
-  await writeFile(join(absRoot,'classes-offline-sw.js'),template.replace('__CLASSES_CACHE__',JSON.stringify('clipresponse-classes2-shell-'+hash.digest('hex'))).replace('__CLASSES_ASSETS__',JSON.stringify(assets)));
+  await writeFile(join(absRoot,page+'-offline-sw.js'),template.replace('__CLASSES_CACHE__',JSON.stringify(prefix+hash.digest('hex'))).replace('__CLASSES_ASSETS__',JSON.stringify(assets)));
+  return assets;
+}
+
+
+export async function buildClassesOffline(root='dist'){
+  const assets=await buildOffline(root,'classes');
+  // Small test fixtures may contain only the Classes shell.
+  const library=await readFile(join(root,'library.html')).then(()=>true,error=>{if(error.code==='ENOENT')return false;throw error;});
+  if(library)await buildOffline(root,'library');
   return assets;
 }

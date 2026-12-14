@@ -15,7 +15,7 @@ function renderOutline(entry,host){
   }
   if(!entry.units.length)host.append(outlineItem('No units in this template.'));
 }
-export function mountClassLibrary(host,{onChoose,onClose=()=>{}}={}){
+export function mountClassLibrary(host,{onChoose,onClose=()=>{},workspace}={}){
   const page=cloneHtmlTemplate('class-library-browser-template');
   host.append(page);
   const get=part=>page.querySelector('[data-'+part+']');
@@ -23,6 +23,9 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{}}={}){
   const picker=typeof onChoose==='function';
   get('picker-note').hidden=!picker;get('manager-note').hidden=picker;
   let catalog=[],busy=false,closed=false;
+  const pending=new Map();
+  async function localCatalog(){catalog=await workspace.list();pending.clear();for(const rec of await workspace.records())if(rec.outbox)pending.set(rec.id,rec);}
+  function pendingSummary(){return [...pending.values()].map(rec=>rec.status==='pending'?'Saved locally; sync pending.':rec.status+': '+(rec.error||'Review required.')).join(' ');}
   function render(){
     if(closed)return;
     const term=search.value.trim().toLocaleLowerCase();
@@ -41,22 +44,28 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{}}={}){
         const title=prompt('Rename class template',entry.title);
         if(title===null)return;
         if(!title.trim())throw Error('Template title is required.');
+        if(workspace){await workspace.save({...entry,title:title.trim()});await localCatalog();status.textContent=pendingSummary()||'Template renamed.';return;}
         const saved=await saveLibraryEntry({...entry,title:title.trim()});
         catalog=catalog.map(x=>x.id===saved.id?saved:x).sort((a,b)=>a.title.localeCompare(b.title));
         status.textContent='Template renamed.';
       });
       field('delete').onclick=()=>void act(async()=>{
         if(!confirm('Delete template "'+entry.title+'"? Independent classes are not deleted.'))return;
+        if(workspace){await workspace.remove(entry);await localCatalog();status.textContent=pendingSummary()||'Template deleted.';return;}
         await deleteClassTemplate(entry);
         catalog=catalog.filter(x=>x.id!==entry.id);
         status.textContent='Template deleted.';
       });
-      for(const b of card.querySelectorAll('button'))b.disabled=busy||b.hasAttribute('data-link');
+      for(const b of card.querySelectorAll('button'))b.disabled=busy||b.hasAttribute('data-link')||pending.has(entry.id);
       entries.append(card);
     }
     if(!entries.childElementCount){
       const empty=document.createElement('p');empty.textContent=busy?'Loading templates…':term?'No matching templates.':'No saved class templates. Save a class from Classes first.';
       entries.append(empty);
+    }
+    if(workspace&&!picker)for(const rec of pending.values())if(['conflict','rejected'].includes(rec.status)){
+      const button=document.createElement('button');button.textContent='Discard local change: '+rec.id;button.disabled=busy;
+      button.onclick=()=>void act(async()=>{if(confirm('Discard this local change and reload the saved entry?')){await workspace.discard(rec.id);await localCatalog();status.textContent=pendingSummary();}});entries.append(button);
     }
     get('refresh').disabled=busy;
     get('close').disabled=busy;
@@ -68,13 +77,16 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{}}={}){
     finally{busy=false;render();}
   }
   function refresh(){
-    return act(async()=>{catalog=await listClassTemplates();status.textContent=catalog.length+' saved class templates.';});
+    return act(async()=>{
+      if(workspace){await localCatalog();render();await workspace.refresh();await localCatalog();status.textContent=pendingSummary()||catalog.length+' cached class templates.';return;}
+      catalog=await listClassTemplates();status.textContent=catalog.length+' saved class templates.';
+    });
   }
   get('refresh').onclick=()=>void refreshWithReleaseCheck(refresh);
   get('close').onclick=()=>{if(!busy){closed=true;onClose();}};
   search.oninput=render;
   void refresh();
-  return {isBusy:()=>busy};
+  return {isBusy:()=>busy,refresh};
 }
 export function openClassLibraryPicker(onChoose){
   const dialog=document.createElement('dialog');
