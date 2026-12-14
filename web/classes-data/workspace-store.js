@@ -62,7 +62,7 @@ export function createMemoryClassStorage(){
   };
 }
 
-export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexedDB){
+export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexedDB,{recordStore='classes'}={}){
   const name='clipresponse:classes-data:v2:'+namespaceKey(namespace);
   let opening,closed=false;
   function open(){
@@ -72,7 +72,7 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
       const request=indexedDB.open(name,1);
       request.onupgradeneeded=()=>{
         const db=request.result;
-        if(!db.objectStoreNames.contains('classes'))db.createObjectStore('classes');
+        if(!db.objectStoreNames.contains(recordStore))db.createObjectStore(recordStore);
         if(!db.objectStoreNames.contains('meta'))db.createObjectStore('meta');
       };
       request.onerror=()=>reject(request.error);
@@ -91,9 +91,9 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
     const db=await open();
     if(closed)throw workspaceError('CLOSED','Workspace closed.');
     return new Promise((resolve,reject)=>{
-      const tx=db.transaction(['classes','meta'],'readonly');
-      const classStore=tx.objectStore('classes'),metaStore=tx.objectStore('meta');
-      const classes={};
+      const tx=db.transaction([recordStore,'meta'],'readonly');
+      const classStore=tx.objectStore(recordStore),metaStore=tx.objectStore('meta');
+      const classes=Object.create(null);
       let meta=emptyMeta(),failure;
       tx.oncomplete=()=>resolve({classes:copy(classes),meta:copy(meta)});
       tx.onabort=()=>reject(failure||tx.error||workspaceError('STORAGE_ABORTED','Workspace storage aborted.'));
@@ -111,7 +111,7 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
   async function readClass(classId){
     const db=await open();
     return new Promise((resolve,reject)=>{
-      const tx=db.transaction('classes','readonly'),req=tx.objectStore('classes').get(classId);
+      const tx=db.transaction(recordStore,'readonly'),req=tx.objectStore(recordStore).get(classId);
       tx.oncomplete=()=>resolve(req.result==null?null:copy(req.result));
       tx.onabort=()=>reject(tx.error||workspaceError('STORAGE_ABORTED','Workspace storage aborted.'));
     });
@@ -121,7 +121,7 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
     const db=await open();
     if(closed)throw workspaceError('CLOSED','Workspace closed.');
     return new Promise((resolve,reject)=>{
-      const tx=db.transaction('classes','readwrite'),store=tx.objectStore('classes');
+      const tx=db.transaction(recordStore,'readwrite'),store=tx.objectStore(recordStore);
       let result=null,failure;
       tx.oncomplete=()=>resolve(result===null?null:copy(result));
       tx.onabort=()=>reject(failure||tx.error||workspaceError('STORAGE_ABORTED','Workspace storage aborted.'));

@@ -4,6 +4,20 @@ import {canonicalJson} from '../../shared/classes-data/contracts.js';
 import {isInactiveClass,projectStudentClass,collectStudentAssetIds,validateStudentClass} from '../../shared/classes-data/class-projection.js';
 import {MAX_PART_SIZE,MAX_COMPRESSED_WORKSPACE_BYTES,MAX_JSON_WORKSPACE_BYTES,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 
+import {validateLibraryEntry} from '../../shared/classes-data/library-model.js';
+
+const MAX_LIBRARY_JSON_BYTES=10_000_000;
+export async function encodeLibraryEntry(entry){
+  const raw=new TextEncoder().encode(JSON.stringify(validateLibraryEntry(entry)));
+  if(raw.byteLength>MAX_LIBRARY_JSON_BYTES)throw Object.assign(Error('Library entry exceeds size limit'),{code:'CHUNK_TOO_LARGE'});
+  return readBounded(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip')),MAX_PART_SIZE);
+}
+export async function decodeLibraryEntry(bytes){
+  if(!(bytes instanceof Uint8Array)||!bytes.byteLength||bytes.byteLength>MAX_PART_SIZE)throw Error('Invalid compressed Library entry');
+  const raw=await readBounded(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),MAX_LIBRARY_JSON_BYTES);
+  return validateLibraryEntry(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw)));
+}
+
 async function gzipJsonBytes(jsonText){
   const raw=new TextEncoder().encode(jsonText);
   if(raw.length>MAX_JSON_WORKSPACE_BYTES)throw Object.assign(Error('Class exceeds the JSON size limit'),{code:'CHUNK_TOO_LARGE'});
@@ -62,6 +76,10 @@ if(typeof WorkerGlobalScope!=='undefined'&&self instanceof WorkerGlobalScope){
         if(result.student_bytes)transfer.push(result.student_bytes.buffer);
         self.postMessage({result},transfer);
       }
+      else if(data.operation==='encodeLibraryEntry'){
+        const result=await encodeLibraryEntry(data.entry);self.postMessage({result},[result.buffer]);
+      }
+      else if(data.operation==='decodeLibraryEntry')self.postMessage({result:await decodeLibraryEntry(data.bytes)});
       else if(data.operation==='decodeClass')self.postMessage({result:await decodeClass(data.bytes)});
       else if(data.operation==='decodeStudentClass')self.postMessage({result:await decodeStudentClass(data.bytes)});
       else if(data.operation==='encode'){const result=await encodeWorkspace(data.workspace);self.postMessage({result},result.map(p=>p.buffer));}

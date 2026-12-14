@@ -5,7 +5,7 @@ import {reviewCountLabel} from './student-thread-review.js';
 import {mountWrittenResponse,mountWrittenReviews} from './written-response.js';
 import {createStudioNavigation, captureListPosition, restoreListPosition} from './studio-navigation.js';
 import {getAccountStatus} from './submission-settings.js';
-import {mountAccountMenu} from './account-menu.js';
+import {mountAccountMenu,clearOfflineShells} from './account-menu.js';
 import {mountBackgroundActivity} from './background-activity-ui.js';
 import {displayScheduleDate} from './schedule-dates.js';
 import {studioAssignmentDeadline,studioMultiVersionGroups} from './studio-assignment-deadline.js';
@@ -5023,6 +5023,7 @@ async function signOut() {
   try {
     await fetch('/api/auth/logout', {method: 'POST', credentials: 'same-origin'});
   } finally {
+    await clearOfflineShells();
     location.assign('/login');
   }
 }

@@ -21,6 +21,12 @@ test('built Classes release caches its shell, Web Worker closure, and serves pag
     assert.ok(assets.every(path=>!path.startsWith('/api/')));
     // Exercise the generated worker's install, navigation, static asset,
     // dedicated Web Worker module import, API bypass, and readiness behavior.
+    const librarySource=await readFile(join(dir,'library-offline-sw.js'),'utf8');
+    const libraryAssets=JSON.parse(librarySource.match(/const ASSETS=(\[[^\n]+\]);/)[1]);
+    for(const path of ['/library-page.js','/classes-data/library-workspace.js','/classes-data/workspace-compression-worker.js','/teaching-library.js?v=20261127-extra-options','/release-guard.js'])assert.ok(libraryAssets.includes(path),path);
+    assert.ok(libraryAssets.every(path=>!path.startsWith('/api/')));
+    assert.match(librarySource,/clipresponse-library-shell-/);
+    assert.match(librarySource,/new Set\(\['\/library','\/library\/','\/library\.html'\]\)/);
     const source=await readFile(join(dir,'classes-offline-sw.js'),'utf8');
     const origin='https://clipresponse-staging.michelle-boruah.workers.dev';
     const callbacks=new Map(),entries=new Map(),cacheNames=new Set();
