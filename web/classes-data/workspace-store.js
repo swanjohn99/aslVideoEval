@@ -401,6 +401,9 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
     setSyncMeta:async(patch={})=>{
       check();
       const result=await storage.updateMeta(m=>{
+        if(Number.isSafeInteger(patch.library_revision)&&patch.library_revision>=0)m.library_revision=patch.library_revision;
+        if(patch.library_warnings)m.library_warnings=copy(patch.library_warnings);
+        if(patch.library_deferred)m.library_deferred=copy(patch.library_deferred);
         if(patch.assets_revision!==undefined&&Number.isSafeInteger(patch.assets_revision)&&patch.assets_revision>=0){
           m.assets_revision=patch.assets_revision;
         }

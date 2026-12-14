@@ -224,7 +224,8 @@ test('student timed links resolve the annotated video instead of the currently s
 test('student timestamp link visibility is independent of stage video and teacher evaluation remains separate',()=>{
   const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
   assert.ok(src.includes('if (item.timestamp != null && (!item.is_teacher || hasStageVideo()))'));
-  assert.ok(src.includes('if (item.is_teacher) seek(item.timestamp); else jumpToStudentComment(item);'));
+  assert.ok(src.includes('jumpToStudentComment(item);'));
+  assert.ok(src.includes('jump.disabled=detachedTimestamp;'));
   assert.ok(src.includes('void focusCommentOnStage(target, Number(item.timestamp));'));
   assert.ok(src.includes("player.addEventListener('loadedmetadata'"));
   assert.ok(src.includes('pendingStudentSeek = studentTimestamp;'));

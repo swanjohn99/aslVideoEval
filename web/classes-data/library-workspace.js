@@ -21,7 +21,7 @@ export function createLibraryTransport({fetchImpl=(...args)=>fetch(...args)}={})
     return res;
   };
   return {
-    async manifest(type){return (await request('revisions?type='+encodeURIComponent(type))).json();},
+    async manifest(type){return (await request('revisions'+(type?'?type='+encodeURIComponent(type):''))).json();},
     async read(id){
       const res=await request(encodeURIComponent(id));
       const revision=Number(res.headers.get('X-Library-Revision'));
@@ -40,11 +40,13 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
   storage=createIndexedClassStorage(namespace,globalThis.indexedDB,{recordStore:'libraryEntries'}),
   transport=createLibraryTransport(),encode=entry=>inWorker({operation:'encodeLibraryEntry',entry}),
   decode=bytes=>inWorker({operation:'decodeLibraryEntry',bytes}),online=()=>globalThis.navigator?.onLine!==false,
-  authorize=async()=>true,canWrite=()=>true,saveId=()=>crypto.randomUUID(),releaseId=RELEASE_ID}={}){
+  authorize=async()=>true,canWrite=()=>true,onSaved=()=>{},saveId=()=>crypto.randomUUID(),releaseId=RELEASE_ID}={}){
   namespaceKey(namespace);
   let closed=false;
   const check=()=>{if(closed||!canWrite())throw fail('Library is not editable in this tab.','READ_ONLY');};
   const locked=fn=>withClassLock(namespace,'library-workspace',async()=>{check();return fn();});
+  const changes=typeof BroadcastChannel==='function'?new BroadcastChannel('clipresponse:library-saved:'+String(accountId)):null;
+  changes?.unref?.();
   const channel=typeof BroadcastChannel==='function'?new BroadcastChannel('clipresponse:library:'+namespaceKey(namespace)):null;
   channel?.unref?.();
   const notify=()=>{try{channel?.postMessage({type:'library-updated',library_type:type});}catch{}};
@@ -73,6 +75,10 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
     // idempotency token/bytes must be retried after successful release preflight.
     try{
       check();
+      await storage.updateClass(rec.id,current=>{
+        if(current?.outbox?.save_id!==box.save_id)throw fail('Local Library changed.','LOCAL_CHANGED');
+        return {...current,attempted:true};
+      });
       const receipt=await transport.commit(box);
       if(receipt.entry_id!==rec.id||receipt.save_id!==box.save_id||
         (box.deleted?receipt.deleted!==true:receipt.revision!==box.revision+1||receipt.library_type!==type))
@@ -82,7 +88,10 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
         if(current?.outbox?.save_id!==box.save_id)throw fail('Local Library changed.','LOCAL_CHANGED');
         return box.deleted?null:{id:rec.id,type,revision:receipt.revision,bytes:rec.bytes,status:'clean',outbox:null};
       });
-      notify();return {status:'saved',record:next};
+      notify();
+      try{changes?.postMessage({type:'library-saved'});}catch{}
+      void Promise.resolve().then(onSaved).catch(()=>{});
+      return {status:'saved',record:next};
     }catch(error){
       const status=error.code==='WORKSPACE_CHANGED'||error.status===409?'conflict':
         [400,403,413,415,422].includes(error.status)?'rejected':'pending';
@@ -95,26 +104,26 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
     return locked(async()=>{
       if(entry.library_type!==type||!validRevision(entry.revision))throw Error('Invalid Library edit');
       const current=await storage.readClass(entry.id);
-      if(current?.outbox)throw fail('Retry or resolve the pending Library change first.','SAVE_PENDING');
+      if(current?.outbox&&current.attempted!==false)throw fail('Retry or resolve the pending Library change first.','SAVE_PENDING');
       if((current?.revision??0)!==entry.revision)throw fail('Library entry changed. Refresh before editing.','LOCAL_CHANGED');
       if(deleted&&!current)return {status:'clean',record:null};
       if(deleted&&entry.revision===0){await storage.updateClass(entry.id,()=>null);notify();return {status:'saved',record:null};}
       const bytes=deleted?current.bytes:await encode(entry);
       const box={id:entry.id,type,revision:entry.revision,save_id:saveId(),deleted,bytes:deleted?null:bytes,release_id:releaseId};
       check();
-      const rec=await storage.updateClass(entry.id,()=>({id:entry.id,type,revision:entry.revision,bytes,deleted,status:'pending',outbox:box}));
+      const rec=await storage.updateClass(entry.id,()=>({id:entry.id,type,revision:entry.revision,bytes,deleted,status:'pending',attempted:false,accepted_bytes:current?.outbox?current.accepted_bytes:current?.bytes??null,outbox:box}));
       notify();
       if(!online())return {status:'pending',record:rec};
       try{await verify();}catch(error){return {status:'pending',record:rec,error};}
       return commit(rec);
     });
   }
-  async function refresh(){
+  async function refresh({flush=true,manifest:providedManifest}={}){
     return locked(async()=>{
       if(!online())return list();
       await verify();
-      for(const rec of await records())if(rec.outbox&&rec.status==='pending')await commit(rec);
-      const manifest=await transport.manifest(type);
+      for(const rec of await records())if(flush&&rec.outbox&&rec.status==='pending')await commit(rec);
+      const manifest=providedManifest||await transport.manifest(type);
       if(!validRevision(manifest.library_revision)||!Array.isArray(manifest.entries))throw Error('Invalid Library manifest');
       const ids=new Set();
       for(const row of manifest.entries){
@@ -153,5 +162,14 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
   }
   return {list,records,refresh,save:entry=>mutate(entry,false),remove:entry=>mutate(entry,true),discard,
     async get(id){const rec=await storage.readClass(id);return rec&&!rec.deleted?doc(rec):null;},
-    close(){closed=true;channel?.close();storage.close?.();}};
+    async getAccepted(id){
+      const rec=await storage.readClass(id);
+      if(!rec||rec.revision<1)return null;
+      if(!rec.outbox)return rec.deleted?null:doc(rec);
+      if(rec.accepted_bytes)return doc({...rec,bytes:rec.accepted_bytes});
+      if(!online())throw Error('The saved linked source is unavailable offline. Reconnect before reusing it.');
+      const remote=await transport.read(id);
+      return doc({id,revision:remote.revision,bytes:remote.bytes});
+    },
+    close(){closed=true;channel?.close();changes?.close();storage.close?.();}};
 }

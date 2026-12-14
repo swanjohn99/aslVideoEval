@@ -1,5 +1,6 @@
-import {openClassLibraryPicker} from '../class-library-ui.js';
-import {saveClassTemplate,materializeClassCopy} from './class-library-transport.js';
+import {createLibraryCatalog} from './library-catalog.js';
+import {exportBranchToLibrary} from '../../shared/classes-data/library-model.js';
+import {openLibraryPicker} from '../class-library-ui.js';
 import {createClassStore,teacherClassNamespace} from './workspace-store.js';
 import {createClassesAdapter} from './classes-adapter.js';
 import {request,createPreviewTransport,prepareClassSave} from './preview-transport.js';
@@ -38,6 +39,8 @@ const accountMenu=$('account-menu-host')?mountAccountMenu($('account-menu-host')
   }
 }):null;
 const periods=new Set(['current','past','future','archived','draft','inactive']);
+let libraryCatalog;
+const libraries=()=>libraryCatalog||(libraryCatalog=createLibraryCatalog({accountId:account}));
 let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefValue=null;
 const openClasses=new Set(),openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
 let renderNow=Date.now(),teacherBoundaryTimer=null;
@@ -118,7 +121,7 @@ function renderControls(){
   const showSave=editableNow&&(offline||latest.saveableCount>0);
   const showDiscard=editableNow&&(offline||latest.canDiscard);
   $('add-class').disabled=!canEdit();
-  $('add-class-from-library').disabled=!canEdit()||offline;
+  $('add-class-from-library').disabled=!canEdit();
   $('save').hidden=!showSave;
   $('save').disabled=!showSave||busy||!(latest?.saveableCount>0)||offline;
   $('refresh').disabled=busy||!latest?.dashboard;
@@ -157,7 +160,11 @@ function menu(label,choices,cls=''){
 }
 function addMenu(kind,parent,enabled){return menu('+'+kind[0].toUpperCase()+kind.slice(1)+' ⌄',[
   ['Create new '+kind,()=>editDialog({kind,parent}),!enabled],
-  ['Add from '+(kind==='unit'?'unit':kind)+' library',()=>{},true]
+  ['Add from '+kind+' Library',()=>openLibraryPicker({catalog:libraries(),type:kind,onChoose:async(entry,mode)=>{
+    const course=kind==='unit'?parent:courses().find(c=>c.units.some(u=>u.id===parent.id));
+    const entity=await libraries().instantiate(entry,{mode,parentCourseId:course.id,parentOccurrenceId:parent.id});
+    await command({type:'insert_from_library',target_id:parent.id,entity});
+  }}),!enabled||isLinkedLibraryItem(parent)]
 ],'hierarchy-add-menu');}
 function assignmentActivityFor(courseId,assignmentId){
   const entry=latest?.assignmentActivity?.[courseId]?.[assignmentId];
@@ -332,11 +339,18 @@ function options(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,cou
       const title=prompt('Name of reusable class template',source.title);
       if(title===null)return;
       if(!title.trim())throw Error('Template title is required.');
-      await serverAction(()=>saveClassTemplate(source,title.trim()));
+      await libraries().workspace('class').save(exportBranchToLibrary({...source,title:title.trim()},'class'));
       alert('Class template saved to Class Library.');
-    },!canCopy||navigator.onLine===false],
+    },!canCopy],
     ['Download class outline',()=>downloadOutline(item),false]
   );
+  if(kind!=='class')choices.push(['Add to Library',async()=>{
+    const owner=course||courses().find(c=>c.units.some(u=>u.id===item.id));
+    const source=adapter.librarySource(owner.id);
+    const node=source.units.find(u=>u.id===item.id)||source.units.flatMap(u=>u.items).find(i=>i.id===item.id);
+    await libraries().workspace(kind).save(exportBranchToLibrary(node,kind));
+  },!enabled||isLinkedLibraryItem(item)]);
+  if(isLinkedLibraryItem(item))choices.push(['Detach',()=>command({type:'detach',target_id:item.id}),!enabled]);
   choices.push(['Delete '+kind,()=>{
     const started=startedAssignmentsInNode(kind,item,course||item);
     const promptText=started.length
@@ -381,10 +395,11 @@ function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=n
   expander.setAttribute('aria-label',expander.title+' for '+item.title);
   const open=()=>{if(enabled)editDialog({kind,item,course});};
   const name=nameControl(kind,item,open,enabled,true);
+  if(isLinkedLibraryItem(item)){const badge=el('a','button secondary','Linked · Open source');badge.href='/library?'+new URLSearchParams({type:kind,entry:item.library_id});name.append(badge);}
   row.querySelector('.accordion-name').replaceWith(name);
   const actions=row.querySelector('.hierarchy-row-actions');actions.append(button('Edit',open,'primary',!enabled));
   if(kind==='class'){
-    actions.append(addMenu('unit',item,enabled));
+    actions.append(addMenu('unit',item,enabled&&!isLinkedLibraryItem(item)));
     const badge=classStatusBadge(cs);
     if(badge)name.append(badge);
     const count=cs?.memberCount??item.members?.length??0;
@@ -396,7 +411,7 @@ function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=n
     const studentsCell=cloneHtmlTemplate('hierarchy-students-cell-template');
     studentsCell.append(students);
     row.append(studentsCell);
-  }else actions.append(addMenu('assignment',item,enabled),addMenu('lesson',item,enabled));
+  }else actions.append(addMenu('assignment',item,enabled&&!isLinkedLibraryItem(item)&&!isLinkedLibraryItem(course)),addMenu('lesson',item,enabled&&!isLinkedLibraryItem(item)&&!isLinkedLibraryItem(course)));
   actions.append(options(kind,item,enabled,canCopy,cs,canDelete,course));
   const meta=row.querySelector('.class-row-metadata');meta.className=kind==='class'?'class-row-metadata':'schedule-controls';
   if(kind==='class'&&!expanded)meta.append(organizer.associations(item,null,{clickable:enabled,showEditButton:false}));
@@ -454,19 +469,30 @@ function contentRow(item,unit,course,enabled,match,graceCount=0){
   // The shared decorator moves the real status and date controls, not clones.
   decorateTeacherContentRow(row,item,name,open);
   const actions=row.querySelector('.hierarchy-row-actions');
-  if(actions&&!isLinkedLibraryItem(item)){
+  if(actions&&!isLinkedLibraryItem(item)&&!isLinkedLibraryItem(unit)&&!isLinkedLibraryItem(course)){
     const studioBtn=button('Edit in Studio',()=>run(()=>openInStudio({kind:item.kind,item,unit,course})),'secondary classes-edit-in-studio',!enabled);
     studioBtn.setAttribute('aria-label','Edit '+(item.title||item.name)+' in Studio');
     actions.prepend(studioBtn);
   }
   for(const b of row.querySelectorAll('.hierarchy-row-actions button'))if(!enabled)b.disabled=true;
+  const linkedAncestor=isLinkedLibraryItem(course)?course:isLinkedLibraryItem(unit)?unit:null;
+  if(isLinkedLibraryItem(item)||linkedAncestor){
+    const source=linkedAncestor||item;
+    const badge=el('a','button secondary','Linked · Open source');badge.href='/library?'+new URLSearchParams({type:source===course?'class':source===unit?'unit':item.kind,entry:source.library_id});name.append(badge);
+  }
   const more=row.querySelector('.browser-actions .row-menu-options');
+  if(more&&!linkedAncestor){
+    more.append(button(isLinkedLibraryItem(item)?'Detach':'Add to Library',()=>run(async()=>{
+      if(isLinkedLibraryItem(item))await command({type:'detach',target_id:item.id});
+      else{const source=adapter.librarySource(course.id).units.flatMap(u=>u.items).find(i=>i.id===item.id);await libraries().workspace(item.kind).save(exportBranchToLibrary(source,item.kind));}
+    }),'secondary',!enabled));
+  }
   if(more){
     const delBtn=button(
       isLockedAssignment?'Delete assignment (locked)':'Delete '+item.kind,
       ()=>run(()=>{if(confirm('Delete '+item.title+'?'))return command({type:'delete',target_id:item.id});}),
       'secondary',
-      !enabled||isLockedAssignment
+      !enabled||isLockedAssignment||Boolean(linkedAncestor)
     );
     if(isLockedAssignment)delBtn.title='Cannot delete an assignment after students have started working on it.';
     if(item.kind==='assignment'){
@@ -479,9 +505,9 @@ function contentRow(item,unit,course,enabled,match,graceCount=0){
   return group;
 }
 function renderClassAlert(c,cs){
-  if(!cs||cs.status==='clean'||cs.status==='sending')return null;
+  if(!cs||cs.status==='clean'&&!cs.libraryWarning||cs.status==='sending')return null;
   const box=cloneHtmlTemplate('hierarchy-class-alert-template');
-  const msgText=cs.conflict
+  const msgText=cs.libraryWarning?cs.libraryWarning:cs.conflict
     ? (cs.conflict.message||'A newer version of this class was saved elsewhere. Local changes are preserved.')
     : cs.rejected
       ? (cs.rejected.message||'This class could not be saved.')
@@ -574,7 +600,7 @@ function editDialog({kind,item,unit,parent,course,renameOnly=false}){
     }
   }:undefined;
   const lockedActivity=kind==='assignment'&&item&&course?assignmentActivityFor(course.id,item.id):null;
-  const onEditInStudio=(kind==='lesson'||kind==='assignment')&&item&&unit&&course&&!renameOnly&&!isLinkedLibraryItem(item)
+  const onEditInStudio=(kind==='lesson'||kind==='assignment')&&item&&unit&&course&&!renameOnly&&!isLinkedLibraryItem(item)&&!isLinkedLibraryItem(unit)&&!isLinkedLibraryItem(course)
     ? ()=>run(()=>openInStudio({kind,item,unit,course}))
     : undefined;
   if(kind==='assignment'&&!unit)unit=course?.units?.find(u=>(u.items||u.content_items||[]).some(i=>i.id===item?.id));
@@ -680,19 +706,19 @@ async function start(){
   await adapter.load({beforeFresh});
 }
 $('add-class').onclick=()=>editDialog({kind:'class'});
-$('add-class-from-library').onclick=()=>run(()=>openClassLibraryPicker(async entry=>{
+$('add-class-from-library').onclick=()=>run(()=>openLibraryPicker({catalog:libraries(),type:'class',onChoose:async (entry,mode)=>{
   if(!canEdit())throw Error('Workspace is read-only.');
   const title=prompt('Name of new class',entry.title);
   if(title===null)return false;
   if(!title.trim())throw Error('Class title is required.');
   if(findCurrentClassNameMatch(courses(),title.trim(),{lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
-  const defaults=await getNewClassSubmissionDefaults();
-  const course=await materializeClassCopy(entry,{title:title.trim(),defaults});
+  const defaults=navigator.onLine===false?{}:await getNewClassSubmissionDefaults();
+  const course={...await libraries().instantiate(entry,{mode,title:title.trim()}),...defaults};
   await command({type:'create_from_library',entity:course});
   organizer.showDraft();
   openClasses.add(course.id);
   return true;
-}));
+}}));
 $('save').onclick=()=>run(()=>serverAction(()=>adapter.save(),{saving:true}));
 $('refresh').onclick=()=>run(()=>serverAction(()=>refreshWithReleaseCheck(()=>adapter.refresh())));
 $('discard-reload').onclick=()=>run(()=>{

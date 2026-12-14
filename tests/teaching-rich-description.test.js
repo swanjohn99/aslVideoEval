@@ -110,7 +110,8 @@ test('Studio opening descriptions and comments use the same safe text renderer',
     const prompt=element('div'),comment=element('div');
     renderCommentRichText(prompt,{is_prompt:true,description:formatted});
     renderCommentRichText(comment,{rich_text:formatted,body:'Read this'});
-    assert.deepEqual(prompt.children,comment.children);
+    // Compare rendered content, not separately allocated mock DOM methods.
+    assert.deepEqual(JSON.parse(JSON.stringify(prompt.children)),JSON.parse(JSON.stringify(comment.children)));
     const image={type:'img',src:'data:image/jpeg;base64,AA=='};
     renderCommentRichText(prompt,{is_prompt:true,description:[
       image,{type:'img',src:'javascript:alert(1)'},{type:'script',children:[{type:'text',text:'unsafe'}]}
