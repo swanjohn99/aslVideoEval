@@ -50,13 +50,10 @@ This document describes the technical architecture for single-active-Studio tab 
   - When `reuseStudioTab` targets a Studio URL for an active account, `persistAccountMode` runs `canNavigateExistingStudioTab` **before** calling `PUT /api/lms/studio-view`, refusing to mutate server preference if an existing Studio tab is busy or unreachable. Onboarding redirects (`/invite?...`) and non-`reuseStudioTab` callers keep direct `location.assign`.
 - **Consolidated external entry points:**
   - `web/classes-data/preview.js`: `#classes-back` (dynamic `/studio` vs `/studio?view=participating`), `.portal-topbar a.brand`, and `mountAccountMenu` share `reportStudioStatus`, `preserveTarget: true`, and `allowSameTabFallback: false`.
-  - `web/library-page.js`: standalone Response Library close (`onClose`) and `#teaching-library-page .library-brand` call `openStudioTab` / `bindStudioLink` with `preserveTarget: true` and `allowSameTabFallback: false`, and `mountAccountMenu` surfaces errors via `notify`.
+  - `web/class-library-ui.js` & `web/library-page.js`: shared instructional Library `Edit in Studio` calls `onOpenStudio` (which preflights via `canNavigateExistingStudioTab`, releases the Library workspace lock, pauses the Library page behind a `Resume Library` notice, and hands off via `openStudioTab`) or falls back to `openStudioTab`; `normalizeStudioTarget` / `isSameStudioTarget` compare `library_workspace` and `library_node` for nested Library entries; standalone Response Library close (`onClose`) and `#teaching-library-page .library-brand` call `openStudioTab` / `bindStudioLink` with `preserveTarget: true` and `allowSameTabFallback: false`; `mountAccountMenu` surfaces errors via `notify`.
   - `web/app.js`: embedded Response Library modal clicks on `.library-brand` close `sharedResponseLibrary` cleanly in-page rather than navigating away to `/`.
   - `web/class-invitation.js`: `#open-class`, `.invite-back`, `mountAccountMenu`, and the already-member redirect use `openStudioTab` / `bindStudioLink` with `allowSameTabFallback: true`.
   - `web/grant.js`: `.portal-topbar a[href="/studio"]`, `.portal-topbar a.brand`, and `mountAccountMenu` share `bindStudioLink` and `#error` status reporting (`preserveTarget: true`, `allowSameTabFallback: false`).
 - **Dead code removal:** Removed unused `studentClassRow` and its exclusive helpers (`focus`, `mark`, `expander`, `itemsFor`) from `web/class-browser.js`.
-
-## Remaining verification before closing #394
-
-- Headed multi-tab browser verification in Chrome/Edge (tab focus behavior, `visibilitychange`, cross-tab `BroadcastChannel` + Web Lock contention) and deployed staging verification (`#394` stays open until verified).
+- **Browser test coverage:** Real multi-tab Chromium coverage lives in `tests/studio-tab-browser.test.js` (`window.open`, `navigator.locks`, `BroadcastChannel`, simultaneous launch race, blocked retry recovery, `persistAccountMode`, `bindStudioLink`, and cross-account isolation).
 

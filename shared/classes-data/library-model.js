@@ -110,8 +110,8 @@ function validateLibraryItemContent(node,context,{requireSlot=false,seenSlots=nu
   }
   const required=requireSlot?['id','slot_id','type','title']:['id','type','title'];
   const optional=node.type==='assignment'
-    ?['comments','description','asset_id','expected_response_format','quiz']
-    :['comments','description','asset_id'];
+    ?['comments','description','asset_id','video_replaced_at','expected_response_format','quiz']
+    :['comments','description','asset_id','video_replaced_at'];
   keys(node,required,optional,context);
   id(node.id,context+' id');
   if(requireSlot){
@@ -125,6 +125,7 @@ function validateLibraryItemContent(node,context,{requireSlot=false,seenSlots=nu
   if(!node.title.trim())fail('Empty title');
   if(own(node,'comments'))validateStudyComments(node.comments);
   if(own(node,'description'))canonicalJson(node.description);
+  if(own(node,'video_replaced_at'))integer(node.video_replaced_at,'video replacement time');
   if(own(node,'asset_id'))nullable(node.asset_id,x=>id(x,'asset_id'));
   if(node.type==='assignment'){
     if(own(node,'expected_response_format'))oneOf(node.expected_response_format,EXPECTED_RESPONSE_MODES,'expected_response_format');
@@ -168,8 +169,8 @@ export function validateLibraryEntry(entry){
   let extraReq=[],extraOpt=[];
   if(entry.library_type==='class')extraReq=['units'];
   else if(entry.library_type==='unit')extraReq=['items'];
-  else if(entry.library_type==='assignment')extraOpt=['comments','description','asset_id','expected_response_format','quiz'];
-  else extraOpt=['comments','description','asset_id'];
+  else if(entry.library_type==='assignment')extraOpt=['comments','description','asset_id','video_replaced_at','expected_response_format','quiz'];
+  else extraOpt=['comments','description','asset_id','video_replaced_at'];
 
   keys(entry,[...commonReq,...extraReq],extraOpt,'library entry');
   id(entry.id,'library entry id');
@@ -194,6 +195,7 @@ export function validateLibraryEntry(entry){
   }else{
     if(own(entry,'comments'))validateStudyComments(entry.comments);
     if(own(entry,'description'))canonicalJson(entry.description);
+    if(own(entry,'video_replaced_at'))integer(entry.video_replaced_at,'video replacement time');
     if(own(entry,'asset_id'))nullable(entry.asset_id,x=>id(x,'asset_id'));
     if(entry.library_type==='assignment'){
       if(own(entry,'expected_response_format'))oneOf(entry.expected_response_format,EXPECTED_RESPONSE_MODES,'expected_response_format');
@@ -221,6 +223,7 @@ function exportAssignmentPayload(node){
   const out={};
   if(own(node,'description'))out.description=copy(node.description);
   if(own(node,'asset_id'))out.asset_id=node.asset_id??null;
+  if(own(node,'video_replaced_at'))out.video_replaced_at=node.video_replaced_at;
   out.comments=exportReusableComments(node);
   if(own(node,'expected_response_format')&&VALID_RESPONSE_MODES.includes(node.expected_response_format)){
     out.expected_response_format=node.expected_response_format;
@@ -248,6 +251,7 @@ function exportLessonPayload(node){
   const out={};
   if(own(node,'description'))out.description=copy(node.description);
   if(own(node,'asset_id'))out.asset_id=node.asset_id??null;
+  if(own(node,'video_replaced_at'))out.video_replaced_at=node.video_replaced_at;
   out.comments=exportReusableComments(node);
   return out;
 }
@@ -358,6 +362,8 @@ async function materializeLeafItem(entry,itemType,{
   if(existingItem&&own(existingItem,'end_origin'))item.end_origin=existingItem.end_origin;
   if(own(entry,'description'))item.description=copy(entry.description);
   if(own(entry,'asset_id'))item.asset_id=entry.asset_id??null;
+  if(own(entry,'video_replaced_at'))item.video_replaced_at=entry.video_replaced_at;
+  if(itemType==='assignment'&&mode!=='copy')item.expected_response_format=entry.expected_response_format||'choice';
   if(itemType==='lesson'&&existingItem&&own(existingItem,'comments_private'))item.comments_private=Boolean(existingItem.comments_private);
   if(slotId)item.template_slot_id=slotId;
   if(sourceChain?.length)item.source_chain=[...sourceChain];
@@ -375,7 +381,7 @@ async function materializeLeafItem(entry,itemType,{
     item.close_origin=existingItem?.close_origin??null;
     const override=existingItem&&own(existingItem,'response_mode_override')
       ?existingItem.response_mode_override
-      :(mode==='link'?null:undefined);
+      :(mode!=='copy'?null:undefined);
     if(override!==undefined)item.response_mode_override=override;
     item.assessment=assessmentFromLibraryEntry(entry,{
       existingAssessment:existingItem?.assessment??null,
@@ -974,14 +980,15 @@ export function computeDeletionImpact({activeClasses=[],targetLibraryId,now=Date
   const affectedOccurrenceIds=new Set();
   const linksToTarget=node=>{
     if(!node||typeof node!=='object')return false;
-    if(node.library_id===targetLibraryId)return true;
+    if(isDirectLink(node)&&node.library_id===targetLibraryId)return true;
     return Array.isArray(node.source_chain)&&node.source_chain.includes(targetLibraryId);
   };
   for(const course of arrays(activeClasses)){
     if(!course||hasClassEnded(course,now))continue;
-    let classAffected=linksToTarget(course);
+    const rootAffected=linksToTarget(course);
+    let classAffected=rootAffected;
     for(const unit of arrays(course.units)){
-      const unitAffected=linksToTarget(unit);
+      const unitAffected=rootAffected||linksToTarget(unit);
       if(unitAffected)classAffected=true;
       for(const item of arrays(unit.items)){
         const itemAffected=unitAffected||linksToTarget(item);

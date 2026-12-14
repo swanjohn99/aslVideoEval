@@ -1,0 +1,69 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {extname,resolve,sep} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {chromium} from 'playwright';
+const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
+
+test('shared Library manager and picker support every instructional type and nested Link/Detach',async t=>{
+  const html=(await readFile(resolve(root,'web/library.html'),'utf8')).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
+  const server=createServer(async(req,res)=>{
+    try{
+      const path=new URL(req.url,'http://localhost').pathname;
+      if(path==='/'){res.setHeader('content-type','text/html');res.end(html);return;}
+      const file=resolve(root,'.'+path);
+      if(!file.startsWith(root+sep)){res.writeHead(403).end();return;}
+      res.setHeader('content-type',['.js','.mjs'].includes(extname(file))?'text/javascript':extname(file)==='.css'?'text/css':'application/octet-stream');
+      res.end(await readFile(file));
+    }catch{res.writeHead(404).end();}
+  });
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>server.close(r)));
+  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('http://127.0.0.1:'+server.address().port);
+  await page.evaluate(async()=>{
+    const {mountClassLibrary,openLibraryPicker}=await import('/web/class-library-ui.js');
+    const entries=new Map();
+    const ws=type=>({
+      async list(){return [...entries.values()].filter(e=>e.library_type===type);},
+      async records(){return [];},async refresh(){},async get(id){return entries.get(id);},
+      async save(e){entries.set(e.id,{...e,revision:e.revision+1});},async remove(e){entries.delete(e.id);}
+    });
+    const catalog={workspace:ws,async entries(type){return ws(type).list();}};
+    entries.set('assignment',{id:'assignment',library_type:'assignment',title:'Practice',revision:1,tags:['ASL'],favorite:false,comments:[],expected_response_format:'video'});
+    entries.set('unit',{id:'unit',library_type:'unit',title:'Greetings',revision:1,tags:[],favorite:false,items:[]});
+    const host=document.querySelector('#teaching-library-host');
+    window.showLibrary=type=>{host.replaceChildren();mountClassLibrary(host,{type,catalog,workspace:ws(type)});};
+    window.openPicker=()=>openLibraryPicker({type:'assignment',catalog,onChoose:async(e,mode)=>{window.chosen={id:e.id,mode};}});
+    window.showLibrary('unit');
+  });
+  await page.getByText('Greetings',{exact:true}).click();
+  await page.getByRole('button',{name:'Add assignment from Library',exact:true}).click();
+  await page.getByRole('button',{name:'Add as Link',exact:true}).click();
+  await page.getByRole('dialog').waitFor({state:'detached'});
+  await page.getByText('Practice · Linked',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Detach',exact:true}).click();
+  await page.getByText('Practice',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Practice · Linked',{exact:true}).count(),0);
+  await page.getByRole('button',{name:'Edit in Studio',exact:true}).waitFor();
+  await page.evaluate(()=>window.showLibrary('assignment'));
+  await page.getByText('Practice',{exact:true}).click();
+  await page.getByLabel('Expected response format').selectOption('written');
+  await page.waitForFunction(()=>document.querySelector('select')?.value==='written');
+  assert.equal(await page.getByText('Student access',{exact:true}).count(),0);
+  assert.equal(await page.getByText('Recording restrictions',{exact:true}).count(),0);
+  await page.evaluate(()=>window.showLibrary('lesson'));
+  page.once('dialog',d=>d.accept('My lesson'));
+  await page.getByRole('button',{name:'+ Create lesson',exact:true}).click();
+  await page.getByText('My lesson',{exact:true}).waitFor();
+  await page.evaluate(()=>window.showLibrary('class'));
+  page.once('dialog',d=>d.accept('My template'));
+  await page.getByRole('button',{name:'+ Create class',exact:true}).click();
+  await page.getByText('My template',{exact:true}).waitFor();
+  await page.evaluate(()=>window.openPicker());
+  await page.getByRole('button',{name:'Add as Copy',exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>window.chosen),{id:'assignment',mode:'copy'});
+  assert.deepEqual(errors,[]);
+});

@@ -177,3 +177,8 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 - Signed-in Studio, Classes, and Library users have access to the shared **Activity** button beside their account initials (in Studio, replacing the standalone Settings button while keeping local video Settings inside the account menu). Both teacher and student modes use the same Activity interface.
 - Activity is device- and account-specific. Show unresolved failures first, then warnings and ongoing/waiting work (including per-class deferrals for unsaved classes and Library synchronization status), with recent success history collapsed. Offline waiting is not an error; distinguish local saves from confirmed server synchronization. The popup does not resize the workspace or interrupt playback, and never opens automatically. Use text alongside visual status indicators. Retry invokes the existing task owner; closing the popup never cancels or discards work.
 - Keep activity information in the browser, with no additional D1, R2 or server requests for displaying it. Existing durable queues remain authoritative for pending tasks. Resolved history expires after 24 hours; unresolved errors remain until resolved or deliberately dismissed where appropriate. Do not expose another account's activity.
+
+
+### Shared instructional Library rollout
+
+Legacy instructional Library entries are migrated without overwriting an existing shared Library entry or changing its identity. Retrying migration must not restore a Library entry deleted after cutover. Teacher Response Library remains separate. Legacy data and media references remain until migration and all dependent callers are verified; no staging reset or destructive cleanup is implicit in the rollout.

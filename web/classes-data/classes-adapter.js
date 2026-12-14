@@ -1,3 +1,4 @@
+import {reconcileLibraryChanges,hasLibraryReferences} from './library-reconciliation.js';
 import {definitionRevision,validateSingleClass} from '../../shared/classes-data/model.js';
 import {filterTeacherStudioClasses,isInactiveClass} from '../../shared/classes-data/class-projection.js';
 import {createClassStore,createMemoryClassStorage,namespaceKey,workspaceError} from './workspace-store.js';
@@ -73,6 +74,9 @@ export function createClassesAdapter({
       if(!closed)onError(error);
     }
   });
+  const libraryChanges=typeof BroadcastChannel==='function'?new BroadcastChannel('clipresponse:library-saved:'+String(namespace.accountId)):null;
+  libraryChanges?.unref?.();
+  if(libraryChanges)libraryChanges.onmessage=()=>{if(owns()&&hydrated)void serial(()=>fresh()).catch(onError);};
   const notifyClassUpdated=(classId,reason='updated')=>controller.notify(classId,reason);
 
   const owns=()=>!closed&&editable&&gate.snapshot().active;
@@ -107,6 +111,7 @@ export function createClassesAdapter({
       const conflict=box?.status==='conflict'?box.failure:null;
       const rejected=box?.status==='rejected'?box.failure:null;
       const pending=Boolean(box&&!conflict&&!rejected);
+      const libraryWarning=meta.library_warnings?.[id]||null;
       const classStatus=sending?'sending':conflict?'conflict':rejected?'rejected':pending?(online()?'pending':'pending-offline'):rec.dirty?(online()?'dirty':'pending-offline'):'clean';
       const canDiscard=owns()&&(rec.dirty||Boolean(box))&&(!box||['conflict','rejected'].includes(box.status));
       const savedAssignmentIds=[];
@@ -116,7 +121,7 @@ export function createClassesAdapter({
         }
       }
       states[id]={
-        class_id:id,
+        class_id:id,libraryWarning,
         status:classStatus,
         dirty:Boolean(rec.dirty),
         pending,
@@ -375,6 +380,7 @@ export function createClassesAdapter({
               member_count:item.member_count??0,
               updated_at:item.updated_at??null
             },local?.serial);
+            if(hasLibraryReferences(fetched.course))meta=await classStore.setSyncMeta({library_deferred:{...meta.library_deferred,[item.class_id]:remoteList.library_revision??0}});
           }else{
             records[item.class_id]={
               class_id:item.class_id,
@@ -398,6 +404,12 @@ export function createClassesAdapter({
             updated_at:item.updated_at??null
           })||local;
         }
+      }
+
+      if(owns()&&Number.isSafeInteger(remoteList.library_revision)){
+        await reconcileLibraryChanges({revision:remoteList.library_revision,meta,records,activity:assignmentActivity,
+          accountId:namespace.accountId,controller,canWrite:owns,now:now(),
+          setMeta:async patch=>{meta=await classStore.setSyncMeta(patch);}});
       }
 
       if(owns()){
@@ -500,10 +512,11 @@ export function createClassesAdapter({
       }
     }
 
-    if(command.type==='create_from_library')await validateSingleClass(affectedClass);
+    if(['create_from_library','insert_from_library','detach'].includes(command.type))await validateSingleClass(affectedClass);
     requireEdit();
     const prevRec=records[affectedClass.id];
     records[affectedClass.id]=await classStore.editClass(affectedClass.id,affectedClass,prevRec?.serial);
+    if((isClassCreate||isClassCopy||command.type==='insert_from_library')&&hasLibraryReferences(affectedClass))meta=await classStore.setSyncMeta({library_deferred:{...meta.library_deferred,[affectedClass.id]:meta.library_revision??0}});
     notifyClassUpdated(affectedClass.id,'edited');
     publish(deriveOverallStatus('dirty'));
 
@@ -718,6 +731,6 @@ export function createClassesAdapter({
       return snapshot();
     }),
     search:(query,periods)=>searchWorkspace(snapshot().dashboard?.classes_teaching||[],query,periods),
-    close(){closed=true;controller.close();gate.release();classStore.close?.();}
+    close(){closed=true;libraryChanges?.close();controller.close();gate.release();classStore.close?.();}
   };
 }

@@ -321,7 +321,7 @@ test('Classes offline SW handles SKIP_WAITING and caches release-guard.js + rele
   try {
     await cp('web', dir, {recursive: true});
     await mkdir(join(dir, 'shared'), {recursive: true});
-    await cp('shared/classes-data', join(dir, 'shared/classes-data'), {recursive: true});
+    await cp('shared', join(dir, 'shared'), {recursive: true});
     const assets = await buildClassesOffline(dir);
     assert.ok(assets.includes('/release-guard.js'), 'Expected /release-guard.js in Classes offline assets');
     assert.ok(assets.includes('/release-id.js'), 'Expected /release-id.js in Classes offline assets');

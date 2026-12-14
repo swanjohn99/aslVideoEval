@@ -28,9 +28,11 @@ function normalizeStudioTarget(targetUrl, baseOrigin = globalThis.location?.orig
     const assignment = params.get('assignment') || '';
     const library_entry = params.get('library_entry') || '';
     const library_type = params.get('library_type') || '';
+    const library_workspace = params.get('library_workspace') || '';
+    const library_node = params.get('library_node') || '';
     const explicitTab = params.get('tab') || '';
     const tab = explicitTab || (unit_lesson ? 'lessons' : assignment ? 'assignments' : '');
-    const hasExplicitItem = Boolean(classId || unit || unit_lesson || assignment || library_entry || library_type || explicitTab);
+    const hasExplicitItem = Boolean(classId || unit || unit_lesson || assignment || library_entry || library_type || library_workspace || library_node || explicitTab);
     return {
       view,
       classId,
@@ -39,6 +41,8 @@ function normalizeStudioTarget(targetUrl, baseOrigin = globalThis.location?.orig
       assignment,
       library_entry,
       library_type,
+      library_workspace,
+      library_node,
       explicitTab,
       tab,
       hasExplicitItem
@@ -58,7 +62,12 @@ export function isSameStudioTarget(currentHref, targetUrl, baseOrigin = globalTh
   if (!current || !target) return false;
   if (current.view !== target.view) return false;
   if (target.library_entry || current.library_entry) {
-    return current.library_entry === target.library_entry && current.library_type === target.library_type;
+    return (
+      current.library_entry === target.library_entry &&
+      current.library_type === target.library_type &&
+      current.library_workspace === target.library_workspace &&
+      current.library_node === target.library_node
+    );
   }
   if (target.unit_lesson || target.assignment || target.explicitTab) {
     return (

@@ -1080,6 +1080,7 @@ test('persistAccountMode preflights busy Studio tab before PUT and routes ready 
 test('PR 2 external callers wire bindStudioLink, preflight mode switches, modal brand close, and remove dead studentClassRow', () => {
   const preview = readFileSync(new URL('../web/classes-data/preview.js', import.meta.url), 'utf8');
   const libraryPage = readFileSync(new URL('../web/library-page.js', import.meta.url), 'utf8');
+  const classLibraryUi = readFileSync(new URL('../web/class-library-ui.js', import.meta.url), 'utf8');
   const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
   const invitation = readFileSync(new URL('../web/class-invitation.js', import.meta.url), 'utf8');
   const grant = readFileSync(new URL('../web/grant.js', import.meta.url), 'utf8');
@@ -1094,8 +1095,14 @@ test('PR 2 external callers wire bindStudioLink, preflight mode switches, modal 
   assert.match(preview, /bindStudioLink\(document\.querySelector\('\.portal-topbar a\.brand'\)/);
 
   assert.match(libraryPage, /onStatus:\s*reportStudioStatus/);
+  assert.match(libraryPage, /canNavigateExistingStudioTab/);
+  assert.match(libraryPage, /onOpenStudio:\s*openLibraryItemInStudio/);
   assert.match(libraryPage, /openStudioTab\('\/studio\?view=teaching'/);
   assert.match(libraryPage, /bindStudioLink\(document\.querySelector\('#teaching-library-page \.library-brand'\)/);
+
+  assert.match(classLibraryUi, /from '\.\/studio-tab\.js'/);
+  assert.match(classLibraryUi, /openStudioTab\(url,/);
+  assert.doesNotMatch(classLibraryUi, /location\.assign\(url\)/);
 
   assert.match(app, /closest\?\.\('\.library-brand'\)[\s\S]*sharedResponseLibrary\?\.close\(\)/);
 
@@ -1112,4 +1119,32 @@ test('PR 2 external callers wire bindStudioLink, preflight mode switches, modal 
   assert.doesNotMatch(classBrowser, /\bstudentClassRow\b/);
   assert.doesNotMatch(classBrowser, /\bitemsFor\b/);
 });
+
+test('isSameStudioTarget distinguishes nested library_node and library_workspace for the same library_entry', () => {
+  assert.equal(
+    isSameStudioTarget(
+      `${ORIGIN}/studio?view=teaching&library_entry=lib-1&library_workspace=unit&library_node=node-a&tab=lessons`,
+      '/studio?view=teaching&edit=1&from=library&library_entry=lib-1&library_workspace=unit&library_node=node-a&tab=lessons',
+      ORIGIN
+    ),
+    true
+  );
+  assert.equal(
+    isSameStudioTarget(
+      `${ORIGIN}/studio?view=teaching&library_entry=lib-1&library_workspace=unit&library_node=node-a&tab=lessons`,
+      '/studio?view=teaching&edit=1&from=library&library_entry=lib-1&library_workspace=unit&library_node=node-b&tab=lessons',
+      ORIGIN
+    ),
+    false
+  );
+  assert.equal(
+    isSameStudioTarget(
+      `${ORIGIN}/studio?view=teaching&library_entry=lib-1&library_workspace=unit&library_node=node-a&tab=lessons`,
+      '/studio?view=teaching&edit=1&from=library&library_entry=lib-1&library_workspace=class&library_node=node-a&tab=lessons',
+      ORIGIN
+    ),
+    false
+  );
+});
+
 

@@ -13,6 +13,7 @@ export async function readTeacherRevisionScope(transport,{activeOnly=false,cache
   for(const item of archived)merged.set(item.class_id,item);
   const revisions=[...merged.values()];
   // Keep the FIRST counter so a concurrent change is picked up next sync.
+  revisions.library_revision=first.library_revision;
   revisions.assets_revision=first.assets_revision;
   revisions.inactive_classes_revision=inactiveRevision;
   return {revisions,preserveInactive:false};

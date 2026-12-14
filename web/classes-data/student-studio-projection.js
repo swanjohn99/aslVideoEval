@@ -91,7 +91,8 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
         rawItems.forEach((item,itemIndex)=>{
           const itemPubState=item.publication_state==='draft'?'draft':'published';
           const linkMode=item.source?.mode||item.reuse_mode||null;
-          const linkedLibrary=linkMode==='link'||(linkMode!=='copy'&&Boolean(item.library_id));
+          const linked=node=>node?.reuse_mode==='copy'||node?.source?.mode==='copy'?false:Boolean(node?.library_id||node?.reuse_mode==='link'||node?.source?.mode==='link');
+          const linkedLibrary=linked(item)||linked(unit)||linked(course);
           const studyComments=Array.isArray(item.comments)?item.comments.map(c=>({...c})):[];
           if(item.type==='lesson'){
             const {start:effectiveStart,cutoff:endsAt}=participationWindow(course,unit,item);
@@ -116,6 +117,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               closed,
               can_participate:itemPubState==='published'&&!scheduled&&!closed,
               asset_id:item.asset_id??null,
+              video_replaced_at:item.video_replaced_at??null,
               comments_private:Boolean(item.comments_private),
               ...(isTeacher&&item.comments_private?{review_counts:activityByClass?.[course.id]?.[item.id]?.review_counts||{remaining:0,reviewed:0,unknown:0}}:{}),
               class_blobs:true,
@@ -162,6 +164,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               can_submit:itemPubState==='published'&&!scheduled&&!closed,
               reason:itemPubState==='draft'?'draft':scheduled?'not_released_yet':closed?'closed':null,
               asset_id:item.asset_id??null,
+              video_replaced_at:item.video_replaced_at??null,
               video_asset_id:item.asset_id??null,
               video_filename:videoAsset?.filename??null,
               description:plainDescription(item.description),

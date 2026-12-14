@@ -1,3 +1,4 @@
+import {detachLinkInPlace} from '../../shared/classes-data/library-model.js';
 import {searchTeachingClasses} from '../cloud-portal-order.js';
 import {organizerSelection} from '../class-organization.js';
 import {validateScheduleHierarchy,refreshAssignmentCutoffs,rebaseFutureSchedules,initializePublishedStart,participationWindow} from '../../shared/classes-data/scheduling.js';
@@ -128,6 +129,19 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
   }
   if(hit&&command.type!=='copy'&&!(command.type==='delete'&&hit.kind==='class')&&isInactiveClass(hit.course,now()))fail('READ_ONLY','Past classes are read-only.');
   const entity=hit?.entity;
+  const linked=node=>node?.reuse_mode==='copy'||node?.source?.mode==='copy'?false:Boolean(node?.library_id||node?.reuse_mode==='link'||node?.source?.mode==='link');
+  const ancestorLinked=hit&&hit.kind!=='class'&&(linked(hit.course)||(hit.kind!=='unit'&&linked(hit.parent)));
+  const administration=new Set(['title','starts_at','ends_at','grace_days','closes_at','close_origin','assessment','response_mode_override','timezone','deadline_time','allow_content_export','video_retention_days','allow_video_comments','allow_text_comments','comments_private']);
+  if(hit&&['create','insert_from_library','reorder'].includes(command.type)&&(linked(entity)||ancestorLinked))fail('READ_ONLY','Detach the linked ancestor before changing its tree.');
+  if(hit&&['rename','patch','replace','delete','detach'].includes(command.type)){
+    if(ancestorLinked&&['delete','detach','replace','rename'].includes(command.type))fail('LINKED_ANCESTOR','Detach the linked ancestor before changing its content.');
+    if((linked(entity)||ancestorLinked)&&command.type==='patch'){
+      if(Object.keys(command.fields||{}).some(key=>!administration.has(key)||key==='title'&&hit.kind!=='class'))fail('READ_ONLY','Edit instructional content at its original Library source.');
+      if(command.fields?.assessment&&command.fields.assessment.type!=='submission')fail('READ_ONLY','Edit quiz content at its Library source.');
+    }
+    if(linked(entity)&&command.type==='rename'&&hit.kind!=='class')fail('READ_ONLY','Rename linked content at its Library source.');
+    if((linked(entity)||ancestorLinked)&&command.type==='replace')fail('READ_ONLY','Edit linked content at its Library source.');
+  }
   const previousCourse=hit?.course?copy(hit.course):null;
   const need=()=>{if(!entity)fail('INVALID_EDIT','A target is required.');};
   const isLocked=id=>lockedIds instanceof Set?lockedIds.has(id):Array.isArray(lockedIds)?lockedIds.includes(id):false;
@@ -201,6 +215,19 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
         if(kind==='assignment'&&!Object.hasOwn(item,'assessment')&&!hasLegacyAssessment(item))item.assessment=defaultAssessment();
         validateInstructionalContent(item);entity.items.push(item);
       }
+      break;
+    }
+    case 'detach':{
+      need();const detached=detachLinkInPlace(hit.course,entity.id);
+      workspace.classes[workspace.classes.findIndex(c=>c.id===hit.course.id)]=detached;
+      break;
+    }
+    case 'insert_from_library':{
+      need();const child=copy(command.entity);
+      if(!child?.id||locate(workspace,child.id)||child.publication_state!=='draft')fail('INVALID_EDIT','Invalid Library occurrence.');
+      if(hit.kind==='class'&&Array.isArray(child.items))entity.units.push(child);
+      else if(hit.kind==='unit'&&['lesson','assignment'].includes(child.type))entity.items.push(child);
+      else fail('INVALID_EDIT','Invalid Library parent.');
       break;
     }
     case 'create_from_library':{

@@ -62,6 +62,7 @@ export function createPreviewTransport(){
           ...(item.assignment_access&&typeof item.assignment_access==='object'?{assignment_access:item.assignment_access}:{})
         };
       });
+      if(validRevision(data.library_revision))list.library_revision=data.library_revision;
       if(validRevision(data.assets_revision))list.assets_revision=data.assets_revision;
       if(validRevision(data.inactive_classes_revision))list.inactive_classes_revision=data.inactive_classes_revision;
       return list;

@@ -166,7 +166,7 @@ export function composerModeLabels({isStudyMaterial = false, hasVideo = false} =
   };
 }
 
-export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, onItemUpdated, onSaveLibraryComments = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null, onNavigateBack = null, onReviewCounts = null, chooseFeedbackLibrary = null, saveFeedbackLibrary = null, getFeedbackShortcuts = () => DEFAULT_KEYS}) {
+export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, onItemUpdated, onSaveLibraryContent = null, onSaveLibraryComments = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null, onNavigateBack = null, onReviewCounts = null, chooseFeedbackLibrary = null, saveFeedbackLibrary = null, getFeedbackShortcuts = () => DEFAULT_KEYS}) {
   if (userId && storage.user?.id !== userId) storage.setUser({id: userId});
   const accountRequest=async(path,options)=>{
     if(storage.user?.id!==userId)throw Object.assign(Error('The active account changed.'),{status:401});
@@ -201,6 +201,28 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
   const cloneTemplate = id => root.ownerDocument.getElementById(id).content.cloneNode(true);
   root.replaceChildren(cloneTemplate('studio-discussion-template'));
+
+  if(isTeacher&&onSaveLibraryContent){
+    const controls=document.createElement('div');controls.className='studio-rich-comment-toolbar';
+    const input=document.createElement('input');input.type='file';input.accept='video/*';input.hidden=true;
+    const replace=document.createElement('button');replace.type='button';replace.className='secondary';replace.textContent='Upload / replace instruction video';
+    replace.onclick=()=>input.click();
+    input.onchange=async()=>{
+      const file=input.files?.[0];input.value='';if(!file||destroyed)return;
+      if(!confirm('Replace the instructional video? Existing discussion messages stay visible, but old timestamps may lose their context.'))return;
+      replace.disabled=true;
+      try{
+        const queued=await storage.saveVideo(file,{kind:'reference',filename:file.name});
+        const uploaded=queued.job_id?await storage.mediaSession.awaitSynced(queued.job_id):queued;
+        if(destroyed)return;
+        const assetId=uploaded.asset_id||uploaded.asset?.id;
+        if(!assetId)throw Error('Video upload was not confirmed.');
+        const saved=await onSaveLibraryContent({asset_id:assetId});
+        if(!destroyed)await choose({...selected,...saved.item});
+      }catch(error){say(error.message,true);}finally{replace.disabled=false;}
+    };
+    controls.append(replace,input);root.prepend(controls);
+  }
 
   // Keep async upload completion bound to this mount, even after navigation.
   const children = [...root.children];
@@ -1083,7 +1105,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       }
     } else {
       for (const item of comments) {
-        if (!item.is_prompt && !item.parent_comment_id && item.timestamp != null) {
+        if (!item.is_prompt && !item.parent_comment_id && item.timestamp != null && studentTimedCommentVideo(item,comments,selected)!==undefined) {
           items.push({timestamp: item.timestamp, author_name: item.author_name, body: item.body || 'Video comment'});
         }
       }
@@ -1354,7 +1376,8 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       const isSelected = (item.is_prompt && !focusedComment) || (focusedComment && focusedComment.id === item.id);
       const instruction = instructionIds.has(item.id);
       article.className = `unit-comment${isSelected ? ' selected' : ''}${item.status === 'draft' ? ' is-draft' : ''}${item.is_prompt ? ' is-prompt' : ''}${instruction ? ' is-instruction' : ' is-discussion-comment'}`;
-      if (item.timestamp != null && !focusedComment && selected?.asset_id) article.dataset.timestamp = item.timestamp;
+      const detachedTimestamp=item.timestamp!=null&&studentTimedCommentVideo(item,comments,selected)===undefined;
+      if (item.timestamp != null && !detachedTimestamp && !focusedComment && selected?.asset_id) article.dataset.timestamp = item.timestamp;
 
       if (!grouped && item.parent_comment_id && discussion.some(c => c.id === item.parent_comment_id)) article.classList.add('unit-discussion-reply');
       const heading = article.querySelector('header');
@@ -1385,9 +1408,10 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         const jump = document.createElement('button');
         jump.type = 'button';
         jump.className = 'unit-comment-time';
-        jump.textContent = time(item.timestamp);
+        jump.textContent = time(item.timestamp)+(detachedTimestamp?' · detached':'');
+        jump.disabled=detachedTimestamp;
         jump.setAttribute('aria-label', `Jump to ${time(item.timestamp)}`);
-        jump.onclick = event => {event.stopPropagation(); if (item.is_teacher) seek(item.timestamp); else jumpToStudentComment(item);};
+        jump.onclick = event => {event.stopPropagation(); jumpToStudentComment(item);};
         heading.append(jump);
       }
 

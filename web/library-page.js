@@ -1,10 +1,13 @@
-import {createLibraryWorkspace,libraryLockPrefix} from './classes-data/library-workspace.js';
+import {syncLibraryClasses} from './classes-data/library-background-sync.js';
+import {libraryLockPrefix} from './classes-data/library-workspace.js';
+import {createIndexedClassStorage,teacherClassNamespace} from './classes-data/workspace-store.js';
+import {computeDeletionImpact} from '../shared/classes-data/library-model.js';
 import {createActiveAppSession,mountActiveAppNotice} from './active-app-session.js';
 import {registerLibraryOffline} from './classes-data/offline-shell.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
 import {assertContentLifecycleCapabilities} from './lifecycle-contracts.js';
 import {mountClassLibrary} from './class-library-ui.js';
-import {createUnitLibrary} from './unit-library.js';
+import {createLibraryCatalog} from './classes-data/library-catalog.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261127-extra-options';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {getAccountStatus} from './submission-settings.js';
@@ -12,13 +15,13 @@ import {mountAccountMenu} from './account-menu.js';
 import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 import {libraryType,libraryUrl} from './library-route.js';
 import {createStandaloneResponseRequest} from './response-library-adapter.js';
-import {bindStudioLink,openStudioTab} from './studio-tab.js';
+import {bindStudioLink,canNavigateExistingStudioTab,openStudioTab} from './studio-tab.js';
 
 const type=libraryType(location.search);
 const storage=new CloudflareStorage();
 storage.view='teaching';
 const $=id=>document.getElementById(id);
-let workspace,session,identity;
+let workspace,session,identity,catalog;
 function notify(message,error=false){
   const status=$('message');status.textContent=message;status.classList.toggle('error',error);
   status.hidden=!message;
@@ -32,14 +35,6 @@ const blobType=type==='unit'?'lesson':type==='composition'?'unit':type;
 const marker='clipresponse:library-offline-account';
 function lastOfflineAccount(){try{return localStorage.getItem(marker);}catch{return null;}}
 function embeddedUser(){try{return JSON.parse(document.querySelector('meta[name="library-user"]')?.content||'null');}catch{return null;}}
-function showOfflineCatalog(){
-  const host=$('teaching-library-host');
-  const panel=document.createElement('section'),heading=document.createElement('h1'),list=document.createElement('ul');
-  heading.textContent=blobType[0].toUpperCase()+blobType.slice(1)+' Library · cached entries';
-  const note=document.createElement('p');note.textContent='Offline browsing only for this Library. Reconnect to use the existing editor.';
-  panel.append(heading,note,list);host.append(panel);
-  return workspace.list().then(entries=>{for(const entry of entries){const li=document.createElement('li');li.textContent=entry.title;list.append(li);}if(!entries.length)note.textContent+=' No entries cached yet.';});
-}
 async function authorize(){
   if(navigator.onLine===false)return false;
   let allowed=false;
@@ -63,16 +58,14 @@ async function boot(user=null){
   if(type!=='response'){
     session=createActiveAppSession({prefix:libraryLockPrefix(blobType),onChange:s=>{if(s.state==='lost')location.reload();}});
     const start=async()=>{
-      workspace=createLibraryWorkspace({accountId:identity.id,type:blobType,authorize,canWrite:()=>session.snapshot().active&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id))});
+      catalog=createLibraryCatalog({accountId:identity.id,authorize,onSaved:()=>syncLibraryClasses(identity.id),canWrite:()=>session.snapshot().active&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id))});
+      workspace=catalog.workspace(blobType);
       if(!offline){try{localStorage.setItem(marker,String(identity.id));}catch{}void registerLibraryOffline();}
       window.addEventListener('storage',event=>{
         if(event.key===marker&&event.newValue!==String(identity.id))location.reload();
       });
-      window.addEventListener('pagehide',()=>{workspace.close();session.release();},{once:true});
+      window.addEventListener('pagehide',()=>{catalog.close();session.release();},{once:true});
       window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
-      if(offline&&type!=='class'){
-        await showOfflineCatalog();window.addEventListener('online',()=>location.reload(),{once:true});return;
-      }
       await mount();
     };
     if(await session.acquire(identity.id))return start();
@@ -82,21 +75,48 @@ async function boot(user=null){
   }
   await mount();
 }
+async function cachedDeletionImpact(targetLibraryId){
+  const classes=createIndexedClassStorage(teacherClassNamespace({accountId:identity.id}));
+  try{
+    const cached=await classes.readAll();
+    const activeClasses=Object.values(cached.classes).filter(record=>record.active!==0&&record.saved).map(record=>record.saved);
+    return computeDeletionImpact({activeClasses,targetLibraryId});
+  }finally{classes.close();}
+}
+async function openLibraryItemInStudio(url){
+  const accountId=identity?.id||null;
+  if(!await canNavigateExistingStudioTab(url,{accountId,onStatus:reportStudioStatus}))return false;
+  catalog?.close();
+  session?.release();
+  const host=$('teaching-library-host');
+  const notice=document.createElement('section');
+  notice.className='clipresponse-single-tab-notice';
+  notice.setAttribute('role','status');
+  const message=document.createElement('p');
+  message.textContent='Editing this item in Studio. Resume this Library after you finish editing in Studio.';
+  const resume=document.createElement('button');
+  resume.type='button';
+  resume.textContent='Resume Library';
+  resume.onclick=()=>location.reload();
+  notice.append(message,resume);
+  host.replaceChildren(notice);
+  await openStudioTab(url,{accountId,allowSameTabFallback:true,onStatus:reportStudioStatus});
+  return true;
+}
 async function mount(){
-  if(type==='class'){
-    document.title='Class Library · ClipResponse';
+  if(type!=='response'){
+    document.title=blobType[0].toUpperCase()+blobType.slice(1)+' Library · ClipResponse';
     const host=$('teaching-library-host');
-    const browser=mountClassLibrary(host,{workspace,onClose:()=>location.assign('/classes')});
+    const browser=mountClassLibrary(host,{workspace,catalog,type:blobType,selectedEntryId:new URLSearchParams(location.search).get('entry'),accountId:identity.id,deletionImpact:cachedDeletionImpact,onOpenStudio:openLibraryItemInStudio,onClose:()=>location.assign('/classes')});
     window.addEventListener('online',()=>void refreshWithReleaseCheck(browser.refresh));
     window.addEventListener('focus',()=>void refreshWithReleaseCheck(browser.refresh));
-    host.querySelector('.teaching-library-toolbar').prepend($('account-menu-host'));
+    const toolbar=host.querySelector('.teaching-library-toolbar');
+    toolbar.prepend($('account-menu-host'));
+    for(const [kind,label] of [['class','Class Library'],['composition','Unit Library'],['unit','Lesson Library'],['assignment','Assignment Library'],['response','Teacher Response Library']]){
+      if(kind===type)continue;
+      const link=document.createElement('a');link.className='button secondary';link.href=libraryUrl(kind);link.textContent=label;toolbar.append(link);
+    }
     notify('');return;
-  }
-  if(workspace)void workspace.refresh().catch(error=>notify('Library cache not updated: '+error.message,true));
-  if(type==='composition'){
-    document.title='Unit Library · ClipResponse';
-    const unitLibrary=createUnitLibrary({request,notify,onClose:()=>location.assign('/classes')});
-    await unitLibrary.open({});notify('');return;
   }
   const response=type==='response';
   const library=createTeachingLibrary({

@@ -1,0 +1,26 @@
+name: Verify shared Libraries on staging
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: library-staging-verification
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify preview, authenticated Library manifests and D1 metrics
+        env:
+          STAGING_TEST_AUTH_SECRET: ${{ secrets.STAGING_TEST_AUTH_SECRET }}
+        run: node tests/classes-data/manual/staging-library-rollout.mjs

@@ -69,6 +69,7 @@ export function createTeacherBlobTransport({
           ...(item.activity&&typeof item.activity==='object'?{activity:item.activity}:{})
         };
       });
+      if(validRevision(data.library_revision))list.library_revision=data.library_revision;
       if(validRevision(data.assets_revision))list.assets_revision=data.assets_revision;
       if(validRevision(data.inactive_classes_revision))list.inactive_classes_revision=data.inactive_classes_revision;
       return list;
@@ -463,8 +464,8 @@ export function createTeacherStudioStore({
         for(const unit of updatedCourse.units||[]){
           for(const item of unit.items||[]){
             if(item.id!==itemId)continue;
-            const linkMode=item.source?.mode||item.reuse_mode||null;
-            const isLinkedLibrary=linkMode==='link'||(linkMode!=='copy'&&Boolean(item.library_id));
+            const linked=node=>node?.reuse_mode==='copy'||node?.source?.mode==='copy'?false:Boolean(node?.library_id||node?.reuse_mode==='link'||node?.source?.mode==='link');
+            const isLinkedLibrary=linked(item)||linked(unit)||linked(updatedCourse);
             if(isLinkedLibrary&&(patch.description!==undefined||patch.asset_id!==undefined||patch.comments!==undefined||patch.appendComment!==undefined)){
               throw workspaceError('READ_ONLY','Linked library items cannot be edited from a class in Studio; edit the original in the Library.');
             }
@@ -472,6 +473,7 @@ export function createTeacherStudioStore({
               item.description=patch.description;
             }
             if(patch.asset_id!==undefined){
+              if(item.asset_id&&item.asset_id!==(patch.asset_id||null))item.video_replaced_at=now;
               item.asset_id=patch.asset_id||null;
             }
             if(patch.comments!==undefined){
