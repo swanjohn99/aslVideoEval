@@ -24,6 +24,7 @@ export function createClassesAdapter({
   releaseId=RELEASE_ID,
   // Preserve the existing cross-tab lock while pre-rename tabs may still be open.
   gate=createActiveAppSession({prefix:'clipresponse:classes2:'}),
+  background=false,
   dashboard={},
   onChange=()=>{},
   onError=()=>{},
@@ -294,7 +295,7 @@ export function createClassesAdapter({
     return publish(deriveOverallStatus(anySaved?'saved':'clean'));
   }
 
-  async function fresh({beforeFresh,activeOnly=true}={}){
+  async function fresh({beforeFresh,activeOnly=true,recheck=true}={}){
     if(owns())await hydrateLocal();
     if(!online()){
       return publish(hydrated?(owns()?deriveOverallStatus('offline'):'read-only'):'offline');
@@ -304,7 +305,11 @@ export function createClassesAdapter({
       if(proceed===false||closed)return snapshot();
     }
     try{
-      const {revisions:remoteList,preserveInactive}=await readTeacherRevisionScope(
+      if(owns())for(const [id,record] of Object.entries(records)){
+        if(record.outbox?.proposed)await commitClassInternal(id);
+      }
+      const {revisions:remoteList,preserveInactive}=background?
+        {revisions:await transport.readRevisions({active:1}),preserveInactive:true}:await readTeacherRevisionScope(
         transport,{activeOnly,cachedInactiveRevision:meta?.inactive_classes_revision});
       if(closed)throw workspaceError('CLOSED','Workspace closed.');
       const hasInlineActivity=remoteList.length===0||remoteList.every(item=>item.activity&&typeof item.activity==='object');
@@ -407,16 +412,17 @@ export function createClassesAdapter({
       }
 
       if(owns()&&Number.isSafeInteger(remoteList.library_revision)){
-        await reconcileLibraryChanges({revision:remoteList.library_revision,meta,records,activity:assignmentActivity,
+        const result=await reconcileLibraryChanges({revision:remoteList.library_revision,meta,records,activity:assignmentActivity,
           accountId:namespace.accountId,controller,canWrite:owns,now:now(),
           setMeta:async patch=>{meta=await classStore.setSyncMeta(patch);}});
+        if(recheck&&(result?.retry||result?.accessChanged))return fresh({activeOnly,recheck:false});
       }
 
       if(owns()){
         const syncedAt=now();
         try{
           meta=await classStore.setSyncMeta?.({
-            ...(activityUpdated&&Number.isSafeInteger(remoteList?.inactive_classes_revision)?{inactive_classes_revision:remoteList.inactive_classes_revision}:{}),
+            ...(!background&&activityUpdated&&Number.isSafeInteger(remoteList?.inactive_classes_revision)?{inactive_classes_revision:remoteList.inactive_classes_revision}:{}),
             activity_by_class:assignmentActivity,
             assignment_access_by_class:assignmentAccess,
             last_synced_at:syncedAt
@@ -427,7 +433,7 @@ export function createClassesAdapter({
 
       // If any clean class became inactive by clock progression while stored as active=1,
       // flip it to active=0 cleanly on save if online and editable.
-      if(owns()&&autosave){
+      if(owns()&&autosave&&!background){
         for(const [id,rec] of Object.entries(records)){
           if(!rec.dirty&&!rec.outbox&&rec.active===1&&rec.working&&isInactiveClass(rec.working,now())){
             records[id]=await classStore.editClass(id,rec.working,rec.serial);
@@ -522,12 +528,16 @@ export function createClassesAdapter({
 
     if(autosave&&online()){
       await commitClassInternal(affectedClass.id);
+      if(meta.library_deferred?.[affectedClass.id]!=null&&!records[affectedClass.id]?.dirty)return fresh();
       return publish(deriveOverallStatus('saved'));
     }
     return snapshot();
   });}
 
-  async function save(classId){return serial(()=>saveInternal(classId));}
+  async function save(classId){return serial(async()=>{
+    const result=await saveInternal(classId);
+    return online()&&Object.keys(meta.library_deferred||{}).length?fresh():result;
+  });}
 
   async function discardAndReload(classId){return serial(async()=>{
     requireEdit();
@@ -562,6 +572,7 @@ export function createClassesAdapter({
         },rec.serial);
       }
     }
+    if(online()&&Object.keys(meta.library_deferred||{}).length)return fresh();
     return publish(deriveOverallStatus('clean'));
   });}
 

@@ -91,7 +91,10 @@ function parseByteLengthHeader(req,name,{min=0,max=CLASS_LIMIT,optional=false}={
   return value;
 }
 
+import {loadParticipation} from '../assignment-sync.js';
+
 function parseClassSaveHeaders(req){
+  const sync_length=parseByteLengthHeader(req,'X-Sync-Ops-Byte-Length',{min:0,max:90000,optional:true});
   const rawActive=req.headers.get('X-Class-Active');
   if(rawActive!=='0'&&rawActive!=='1'){
     throw Object.assign(new Error('Invalid X-Class-Active header'),{status:400});
@@ -103,14 +106,14 @@ function parseClassSaveHeaders(req){
   if(student_asset_signature!==null&&!/^[0-9a-f]{64}$/.test(student_asset_signature)){
     throw Object.assign(new Error('Invalid student asset signature'),{status:400});
   }
-  return {active:Number(rawActive),teacher_length,student_length,assets_length,student_asset_signature};
+  return {active:Number(rawActive),teacher_length,student_length,assets_length,sync_length,student_asset_signature};
 }
 
 const hasGzipHeader=bytes=>bytes.byteLength>=3&&bytes[0]===31&&bytes[1]===139&&bytes[2]===8;
 
-async function readClassBlobs(req,teacherLength,studentLength,assetsLength=0){
+async function readClassBlobs(req,teacherLength,studentLength,assetsLength=0,syncLength=0){
   if(!req.body)throw Object.assign(new Error('Missing request body'),{status:400});
-  const totalLength=teacherLength+studentLength+assetsLength;
+  const totalLength=teacherLength+studentLength+assetsLength+syncLength;
   let bytes;
   try{
     bytes=await readBounded(req.body,totalLength);
@@ -132,7 +135,7 @@ async function readClassBlobs(req,teacherLength,studentLength,assetsLength=0){
   let student_asset_ids=[];
   if(assetsLength>0){
     try{
-      const parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(teacherLength+studentLength)));
+      const parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(teacherLength+studentLength,totalLength-syncLength)));
       if(!Array.isArray(parsed)||parsed.length>1000||parsed.some(id=>typeof id!=='string'||!id||id.length>128)){
         throw new Error('Invalid student asset IDs');
       }
@@ -141,7 +144,14 @@ async function readClassBlobs(req,teacherLength,studentLength,assetsLength=0){
       throw Object.assign(new Error('Invalid student asset ID list'),{status:400});
     }
   }
-  return {teacher_data,student_data,student_asset_ids};
+  let sync_ops=null;
+  if(syncLength){
+    try{
+      sync_ops=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(totalLength-syncLength)));
+      if(!Array.isArray(sync_ops)||!sync_ops.length)throw Error();
+    }catch{throw Object.assign(Error('Invalid synchronization operations.'),{status:400});}
+  }
+  return {teacher_data,student_data,student_asset_ids,sync_ops};
 }
 
 function decodeClassId(segment){
@@ -586,6 +596,15 @@ export async function handleClasses(req,env,user,path){
     return error('METHOD_NOT_ALLOWED','Method not allowed',405);
   }
 
+  const participation=/^\/teacher\/classes\/([^/]+)\/participation$/.exec(route);
+  if(participation){
+    if(req.method!=='POST')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    const id=decodeClassId(participation[1]);
+    if(!id)return error('INVALID_REQUEST','Invalid class.',400);
+    try{return reply(await loadParticipation(env.DB,owner,id,(await readJsonBody(req))?.ids));}
+    catch(e){return handleBlobError(e,'Student participation lookup failed');}
+  }
+
   const assignmentAccessMatch=/^\/teacher\/classes\/([^/]+)\/assignments\/([^/]+)\/access$/.exec(route);
   if(assignmentAccessMatch){
     const classId=decodeClassId(assignmentAccessMatch[1]);
@@ -720,15 +739,15 @@ export async function handleClasses(req,env,user,path){
     if(req.method==='POST'){
       if(req.headers.get('Content-Type')!=='application/octet-stream')return error('INVALID_DOCUMENT','Expected binary gzip data',415);
       const {base_revision,save_id}=parseRevisionHeaders(req,{minBase:0});
-      const {active,teacher_length,student_length,assets_length,student_asset_signature}=parseClassSaveHeaders(req);
-      const {teacher_data,student_data,student_asset_ids}=await readClassBlobs(req,teacher_length,student_length,assets_length);
+      const {active,teacher_length,student_length,assets_length,sync_length,student_asset_signature}=parseClassSaveHeaders(req);
+      const {teacher_data,student_data,student_asset_ids,sync_ops}=await readClassBlobs(req,teacher_length,student_length,assets_length,sync_length);
       const receipt=await saveTeacherClass(env.DB,owner,classId,{
         base_revision,
         save_id,
         active,
         teacher_data,
         student_data,
-        student_asset_ids,
+        student_asset_ids,sync_ops,
         student_asset_signature
       });
       return reply(receipt);
@@ -742,7 +761,7 @@ export async function handleClasses(req,env,user,path){
 
     return error('METHOD_NOT_ALLOWED','Method not allowed',405);
   }catch(e){
-    if(e.code==='WORKSPACE_CHANGED')return error(e.code,e.message,409);
+    if(e.code==='WORKSPACE_CHANGED'||e.code==='SPLIT_CONFLICT')return error(e.code,e.message,409);
     if(e.code==='ASSIGNMENT_LOCKED'){
       return reply({error:{code:e.code,message:e.message,locked_assignment_ids:e.locked_assignment_ids||[]}},409);
     }
@@ -922,6 +941,7 @@ async function handleResponseAndCommentRoutes(req,env,userId,route){
     try{
       const body=await readJsonBody(req);
       return reply(await saveStudentLessonComments(env.DB,userId,lessonId,{
+        assignment_version:body?.assignment_version,
         class_id:body?.class_id,
         expected_student_revision:body?.expected_student_revision,
         client_request_id:body?.client_request_id,

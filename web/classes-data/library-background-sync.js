@@ -7,14 +7,14 @@ const observed=new Map();
 // The same editor gate prevents a background tab from racing foreground Classes drafts.
 export function syncLibraryClasses(accountId,{revision=null,classRevisionKey=null}={}){
   if(Number.isSafeInteger(revision)&&observed.get(String(accountId))===JSON.stringify([revision,classRevisionKey]))return Promise.resolve();
-  if(running)return running;
+  if(running)return running.then(()=>syncLibraryClasses(accountId,{revision,classRevisionKey}));
   if(!accountId||!globalThis.indexedDB||globalThis.navigator?.onLine===false)return Promise.resolve();
   running=(async()=>{
     const namespace=teacherClassNamespace({accountId});
     const gate=createActiveAppSession({prefix:'clipresponse:classes2:'});
     if(!await gate.acquire(namespaceKey(namespace)))return;
     const store=createClassStore(namespace);
-    const adapter=createClassesAdapter({namespace,store,gate,transport:createPreviewTransport(),prepareSave:prepareClassSave});
+    const adapter=createClassesAdapter({namespace,store,gate,background:true,transport:createPreviewTransport(),prepareSave:prepareClassSave});
     try{
       await adapter.load();
       const {meta}=await store.hydrate();

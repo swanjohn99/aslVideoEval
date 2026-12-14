@@ -393,7 +393,7 @@ test('server lesson comments & projection enforce inherited lesson closures and 
       items:[
         {id:'l-unlimited',type:'lesson',title:'Unlimited Lesson',publication_state:'published',ends_at:null},
         {id:'l-closed',type:'lesson',title:'Closed Lesson',publication_state:'published',ends_at:now-3*day},
-        {id:'a-extended',type:'assignment',title:'Extended Assignment',publication_state:'published',ends_at:now-2*day,grace_days:5,closes_at:now+3*day,close_origin:'scheduled'}
+        {id:'a-extended',definition_revision:'ver-1',type:'assignment',title:'Extended Assignment',publication_state:'published',ends_at:now-2*day,grace_days:5,closes_at:now+3*day,close_origin:'scheduled'}
       ]
     }]
   });
@@ -403,7 +403,7 @@ test('server lesson comments & projection enforce inherited lesson closures and 
     comments:[{id:'c1',body:'Too late',published:true,created_at:now}]
   },now),err=>err.status===403&&err.code==='PARTICIPATION_CLOSED');
 
-  const assignSave=await saveStudentLessonComments(db,'student-1','a-extended',{
+  const assignSave=await saveStudentLessonComments(db,'student-1','a-extended',{assignment_version:'ver-1',
     class_id:'class-past',
     expected_student_revision:0,
     client_request_id:'req-aext',

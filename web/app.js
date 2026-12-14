@@ -10,6 +10,7 @@ import {mountWrittenResponse,mountWrittenReviews} from './written-response.js';
 import {createStudioNavigation, captureListPosition, restoreListPosition} from './studio-navigation.js';
 import {getAccountStatus} from './submission-settings.js';
 import {mountAccountMenu,clearOfflineShells} from './account-menu.js';
+import {mountSavedWork} from './saved-work.js';
 import {mountBackgroundActivity} from './background-activity-ui.js';
 import {displayScheduleDate} from './schedule-dates.js';
 import {studioAssignmentDeadline,studioMultiVersionGroups} from './studio-assignment-deadline.js';
@@ -3652,7 +3653,8 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
     notify('Timed assignments must be completed using Start evaluation. Ordinary video uploads are disabled.', true);
     return false;
   }
-  const assignmentId = currentAssignment().id;
+  const blobAssignment = currentAssignment();
+  const assignmentId = blobAssignment.id;
   const source = evaluationAttemptId ? 'recorded' : file.recordingSource === 'recorded' ? 'recorded' : 'uploaded';
   const continuousOnly = !!currentAssignment().continuous_recording_only && !evaluationAttemptId && currentAssignment().extra_time_seconds == null;
   const existing = state.submissions.find(item => item.assignment_id === assignmentId && !item.id.endsWith('-evaluated'));
@@ -3709,27 +3711,34 @@ async function uploadStudentVideo(file, evaluationAttemptId = file?.evaluationAt
       }
       // The IndexedDB receipt is enough to close Save. The upload and final
       // selection resume from the journal after a reload or reconnect.
-      const blobAssignment = currentAssignment();
+      const responseStore=storage.studentResponseStore;
       if (blobAssignment?.class_blobs && !evaluationAttemptId && storage.studentResponseStore) {
         const version = String(blobAssignment.definition_revision || blobAssignment.content_revision_id || blobAssignment.version || 'v1');
-        void storage.studentResponseStore.markStarted({
+        await responseStore.trackUpload(assignmentId,{kind:'Video',jobId:uploadReceipt.job_id,
+          recording_source:source==='recorded'?'camera':'uploaded',class_id:blobAssignment.class_id,assignment_version:version});
+        void responseStore.markStarted({
           assignment_id: assignmentId,
           class_id: blobAssignment.class_id,
           assignment_version: version
         }).catch(() => {});
       }
       void storage.mediaSession.awaitSynced(uploadReceipt.job_id).then(async syncResult => {
-        if (blobAssignment?.class_blobs && !evaluationAttemptId && storage.studentResponseStore) {
+        if(responseStore!==storage.studentResponseStore)return;
+        if (blobAssignment?.class_blobs && !evaluationAttemptId && responseStore) {
           const syncedAssetId = syncResult?.asset_id || syncResult?.asset?.id || syncResult?.receipt?.asset_id;
           if (syncedAssetId) {
             const version = String(blobAssignment.definition_revision || blobAssignment.content_revision_id || blobAssignment.version || 'v1');
-            await storage.studentResponseStore.submitVideo({
+            await responseStore.submitVideo({
               assignment_id: assignmentId,
               class_id: blobAssignment.class_id,
               assignment_version: version,
               asset_id: syncedAssetId,
               recording_source: source === 'recorded' ? 'camera' : 'uploaded'
-            }).catch(error => console.warn('Student video blob submission:', error.message));
+            }).then(()=>responseStore.finishUpload(assignmentId,uploadReceipt.job_id)).catch(async error=>{
+              await responseStore.finishUpload(assignmentId,uploadReceipt.job_id,{kind:'Video',asset_id:syncedAssetId,
+                recording_source:source==='recorded'?'camera':'uploaded',class_id:blobAssignment.class_id,assignment_version:version});
+              notify('Video saved on this device. Contact your teacher and open Saved work. '+error.message,true);
+            });
           }
         }
         const synced = await storage.loadWorkspace();
@@ -4089,6 +4098,8 @@ function applyWorkspace(data) {
   const rebased = unsaved ? rebaseMediaWorkspace({base:lastServerWorkspace || data.state,
     local:state, remote:data.state}) : null;
   state = rebased?.state || data.state;
+  if(isLmsStudent&&storage?.studentResponseStore&&lmsUser?.id)
+    mountSavedWork({storage,accountId:lmsUser.id,classes:()=>lmsClassTree?.classes||[],currentAssignment});
   const restoredPendingLibrary = restorePendingLibrary();
   if (rebased?.conflicts?.length) console.warn('Foreground edits preserved over background media refresh:',rebased.conflicts);
   lastServerWorkspace = cloudStorage ? clone(data.state) : null;

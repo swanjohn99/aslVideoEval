@@ -34,6 +34,7 @@ export function saveComposerDraft(storage, userId, targetId, draft, replyTarget 
     }
     storage.setItem(key, JSON.stringify({
       body,
+      ...(draft?.assignmentVersion?{assignmentVersion:draft.assignmentVersion}:{}),
       ...(Array.isArray(draft?.rich_text)?{rich_text:draft.rich_text}:{}),
       timestamp: draft?.timestamp ?? 0,
       captured: Boolean(draft?.captured),

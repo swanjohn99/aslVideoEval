@@ -572,3 +572,70 @@ test('Class Library copies preserve nested links and validate as new drafts in C
   assert.throws(()=>applyCommand(result,{type:'create_from_library',entity:course}),/Invalid new class template instance/);
   await assert.rejects(instantiateFromLibrary(source,{mode:'copy'}),/unavailable/);
 });
+
+import {prepareLibrarySync} from '../../../web/classes-data/assignment-splits.js';
+import {protectedContentChanged} from '../../../shared/classes-data/protected-instructions.js';
+import {savedWorkRows} from '../../../web/saved-work.js';
+
+test('protected comparison covers nested rich instructions, videos and both kinds of questions',async()=>{
+  const original=makeAssignmentLibraryEntry();
+  original.comments.push({id:'v',asset_id:'video2',feedback:[{id:'t',start:0,end:2,note:'Timed instruction',clips:[]}]},{id:'note',timestamp:1,parent_comment_id:'v',rich_text:[
+    {type:'a',href:'https://example.edu',children:[{type:'text',text:'Read'}]},
+    {type:'attachment',id:'pic',created_at:100}
+  ]},{id:'q',comment_kind:'question',question:{prompt:'Which?',choices:['a','b'],correct_choice:0}});
+  original.quiz={questions:[{id:'checkpoint',timestamp_ms:500,question:'Quiz',choices:['A','B'],correct_choice:0}]};
+  const wrap=entry=>({library_type:'class',units:[{items:[entry]}]});
+  for(const edit of [
+    x=>x.comments.splice(1,1),x=>x.comments[1].feedback[0].note='Revised',x=>x.comments[1].asset_id='new',x=>x.comments[2].rich_text[0].href+='?changed',
+    x=>x.comments[2].rich_text[1].id='pdf',x=>x.comments[2].timestamp++,x=>x.comments[3].question.choices[1]='c',
+    x=>x.quiz.questions[0].timestamp_ms++,x=>x.comments.push({id:'next',body:'More'})
+  ]){
+    const changed=structuredClone(original);edit(changed);
+    assert.ok(protectedContentChanged(wrap(original),wrap(changed)));
+    assert.notEqual(await definitionRevision(original),await definitionRevision(changed));
+  }
+  const metadata=structuredClone(original);
+  metadata.comments[3].question.correct_choice=1;metadata.quiz.questions[0].correct_choice=1;
+  metadata.comments[1].feedback[0].private_note='Private';metadata.comments[2].rich_text[1].created_at++;metadata.comments.reverse();
+  metadata.comments.push({id:'draft',status:'draft',body:'Private'});
+  Object.assign(metadata,{title:'Other',tags:[],favorite:false,expected_response_format:'written',closes_at:5});
+  assert.equal(protectedContentChanged(original,metadata),false);
+  assert.equal(await definitionRevision(original),await definitionRevision(metadata));
+});
+
+test('nested linked class and unit copies survive repeated refresh, closed and removed-only splits',async()=>{
+  const entries=[makeAssignmentLibraryEntry(),makeLessonLibraryEntry(),makeUnitLibraryEntry(),makeClassLibraryEntry()];
+  const librariesById=new Map(entries.map(e=>[e.id,e]));
+  const course=await instantiateFromLibrary(entries[3],{mode:'link',librariesById});
+  const [direct,,closed]=course.units[0].items,owned=course.units[1].items[0];
+  closed.closes_at=4000;closed.close_origin='manual_close';
+  const read=async(_,ids)=>ids.map(id=>({id,retained:true,authorized:['a','b'],
+    started:id===owned.id?['a','b']:id===direct.id?[]:['a']}));
+  const sync=course=>prepareLibrarySync({course,librariesById,now:5000},read);
+  entries[0].comments[0].body='New';
+  entries[3].units[1].items[0].comments[0].body='New owned';
+  const first=await sync(course);
+  assert.equal(first.sync_ops.length,3);
+  assert.equal(first.sync_ops.filter(op=>op.newId).length,1);
+  const sibling=first.course.units[0].items.find(item=>item.template_slot_id===direct.template_slot_id);
+  assert.notEqual(sibling.id,direct.id);assert.equal(sibling.id,sibling.group_id);
+  const second=await sync(first.course),third=await sync(second.course);
+  assert.equal(third.unchanged,true);
+  for(const source of [direct,closed,owned]){
+    const original=third.course.units.flatMap(u=>u.items).filter(item=>item.id===source.id);
+    assert.equal(original.length,1);assert.deepEqual(original[0].comments,source.comments);
+    assert.equal(original[0].source_deleted,undefined);
+    assert.equal(original[0].source_chain,undefined);
+  }
+  entries[0].comments[0].body=direct.comments[0].body;
+  entries[3].units[1].items[0].comments[0].body=owned.comments[0].body;
+  assert.equal((await sync(course)).sync_ops.length,0);
+  assert.equal((await sync(third.course)).sync_ops.length,1);
+});
+
+test('saved work discovery retains removed and changed work and isolates accounts',()=>{
+  const keys=[['written-response-blob','s','a','old'],['written-response-blob','another','a','old']].map(k=>JSON.stringify(k));
+  const rows=savedWorkRows('s',[{id:'a',definition_revision:'new'}],{b:{pending_quiz:{assignment_version:'old',answers:[{answer:'A'}]}}},
+    {length:2,key:i=>keys[i],getItem:()=> 'Draft'});
+  assert.deepEqual(rows.map(r=>r.kind),['Quiz','Writing']);
+});

@@ -4,6 +4,8 @@ import {canonicalJson} from '../../shared/classes-data/contracts.js';
 import {isInactiveClass,projectStudentClass,collectStudentAssetIds,validateStudentClass} from '../../shared/classes-data/class-projection.js';
 import {MAX_PART_SIZE,MAX_COMPRESSED_WORKSPACE_BYTES,MAX_JSON_WORKSPACE_BYTES,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 
+import {prepareLibrarySync} from './assignment-splits.js';
+import {readParticipation} from './preview-transport.js';
 import {validateLibraryEntry} from '../../shared/classes-data/library-model.js';
 
 const MAX_LIBRARY_JSON_BYTES=10_000_000;
@@ -76,6 +78,9 @@ if(typeof WorkerGlobalScope!=='undefined'&&self instanceof WorkerGlobalScope){
         if(result.student_bytes)transfer.push(result.student_bytes.buffer);
         self.postMessage({result},transfer);
       }
+      else if(data.operation==='prepareLibrarySync'){
+        self.postMessage({result:await prepareLibrarySync(data.input,readParticipation)});
+      }
       else if(data.operation==='encodeLibraryEntry'){
         const result=await encodeLibraryEntry(data.entry);self.postMessage({result},[result.buffer]);
       }
@@ -85,6 +90,6 @@ if(typeof WorkerGlobalScope!=='undefined'&&self instanceof WorkerGlobalScope){
       else if(data.operation==='encode'){const result=await encodeWorkspace(data.workspace);self.postMessage({result},result.map(p=>p.buffer));}
       else if(data.operation==='decode')self.postMessage({result:await decodeWorkspace(data.bytes)});
       else throw Error('Unknown workspace operation');
-    }catch(e){self.postMessage({error:{message:e.message,code:e.code}});}
+    }catch(e){self.postMessage({error:{message:e.message,code:e.code,status:e.status}});}
   };
 }

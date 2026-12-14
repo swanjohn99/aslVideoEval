@@ -33,7 +33,8 @@ test('linked children cannot be renamed or edited; removing the reference leaves
 });
 
 test('deletion impact includes root-linked assignment occurrences but excludes copy provenance and ended classes',()=>{
-  const linked={id:'c1',library_id:'lib',reuse_mode:'link',publication_state:'published',ends_at:2000,units:[{items:[{id:'a1',type:'assignment'}]}]};
+  const linked={id:'c1',library_id:'lib',reuse_mode:'link',publication_state:'published',ends_at:2000,units:[{items:[{id:'a1',type:'assignment',template_slot_id:'s',source_chain:['lib']},
+    {id:'split-copy',type:'assignment'}]}]};
   const copied={id:'c2',library_id:'lib',reuse_mode:'copy',publication_state:'draft',units:[{items:[{id:'a2',type:'assignment',library_id:'lib',reuse_mode:'copy'}]}]};
   const ended={...linked,id:'c3',ends_at:500};
   const result=computeDeletionImpact({activeClasses:[linked,copied,ended],targetLibraryId:'lib',now:1000});

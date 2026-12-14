@@ -1,0 +1,51 @@
+import {isLinkedAssignment,preservedAssignment,reconcileClassAgainstLibraries} from '../../shared/classes-data/library-model.js';
+import {protectedContentChanged} from '../../shared/classes-data/protected-instructions.js';
+import {participationWindow} from '../../shared/classes-data/scheduling.js';
+import {validateInstructionalContent} from '../../shared/classes-data/instructional-content.js';
+
+export async function prepareLibrarySync(input,participation){
+  const result=await reconcileClassAgainstLibraries(input);
+  if(result.blocked)throw Object.assign(Error('SCHEDULE_CONFLICT: '+result.warnings.join(' ')),{code:'SCHEDULE_CONFLICT'});
+  const sync_ops=result.changed?await planAssignmentSync(input.course,result.course,participation,input.now):[];
+  return {course:result.course,unchanged:!result.changed,sync_ops};
+}
+
+// Mutate only the proposed class. One membership read covers all changed occurrences.
+export async function planAssignmentSync(before,course,readParticipation,now,allocate=()=>crypto.randomUUID()){
+  const previous=new Map();
+  for(const unit of before.units)for(const item of unit.items){
+    if(isLinkedAssignment(item))previous.set(item.id,{unit,item});
+  }
+  const changes=[];
+  for(const unit of course.units)for(const item of unit.items){
+    const old=previous.get(item.id);
+    if(!old||!protectedContentChanged(old.item,item))continue;
+    if(old.unit.id!==unit.id)throw Error('Keep the changed assignment in its original unit.');
+    changes.push({unit,item,old});
+  }
+  if(!changes.length)return [];
+  const states=await readParticipation(before.id,changes.map(c=>c.item.id));
+  const ops=[];
+  for(const {unit,item,old} of changes){
+    const state=states.find(s=>s.id===item.id);
+    if(!state)throw Error('Refresh to verify student access.');
+    const {authorized,started,retained}=state;
+    if(!retained){
+      validateInstructionalContent(item);
+      ops.push({type:'in_place_protected',id:item.id});
+      continue;
+    }
+    const {cutoff}=participationWindow(before,old.unit,old.item);
+    const newId=(cutoff==null||now<cutoff)&&started.length<authorized.length?allocate():null;
+    const original=preservedAssignment(old.item,Boolean(newId));
+    const siblings=[original];
+    if(newId){
+      const replacement={...item,id:newId,group_id:newId,version:1,predecessor_id:null};
+      validateInstructionalContent(replacement);
+      siblings.push(replacement);
+    }
+    unit.items.splice(unit.items.indexOf(item),1,...siblings);
+    ops.push({type:'split',id:item.id,newId,authorized,started});
+  }
+  return ops;
+}

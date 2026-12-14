@@ -154,7 +154,7 @@ function seedAttachment(db,id,ownerId,filename='handout.pdf',now=1_000_000){
   ).run(id,ownerId,filename,512,now,mediaId);
 }
 
-async function saveClassDoc(env,teacherId,course,{baseRevision=0,saveId=crypto.randomUUID(),active=1,now=1_000_000}={}){
+async function saveClassDoc(env,teacherId,course,{sync_ops=null,baseRevision=0,saveId=crypto.randomUUID(),active=1,now=1_000_000}={}){
   const normalized=await validateSingleClass({
     timezone:'UTC',
     deadline_time:'23:59',
@@ -169,7 +169,7 @@ async function saveClassDoc(env,teacherId,course,{baseRevision=0,saveId=crypto.r
   const student_asset_ids=projected?canonicalClassAssetIds(collectStudentAssetIds(projected)):[];
   const student_asset_signature=await classAssetSetDigest(student_asset_ids);
   return saveTeacherClass(env.DB,teacherId,course.id,{
-    base_revision:baseRevision,
+    base_revision:baseRevision,sync_ops,
     save_id:saveId,
     active,
     teacher_data,
@@ -436,7 +436,7 @@ test('1A/1B/1C: late joiners, full server isolation, media & attachment boundari
     patch:{written:{text:'My work'},video:{asset_id:'asset-s1-work',recording_source:'camera'}}
   },now+20);
   await saveStudentLessonComments(env.DB,s1.id,'a-restr',{
-    class_id:'c1',expected_student_revision:0,client_request_id:'cmt-s1',
+    class_id:'c1',assignment_version:aRestr.definition_revision,expected_student_revision:0,client_request_id:'cmt-s1',
     comments:[{id:'cm1',body:'Question for teacher',created_at:now+25}]
   },now+25);
   const respBeforeRev=db.prepare('SELECT revision FROM student_response_sync_revisions WHERE student_id=?').get('s1')?.revision||0;
@@ -548,7 +548,7 @@ test('client stores: student-studio-store evicts removed assignment media on ass
   assert.deepEqual(s2.courses[0].units[0].items.map(i=>i.id),['a-open']);
   assert.deepEqual(evicted,['asset-excl']);
 
-  // Response store: prune removed server response while keeping unsent written_draft and dropping 403 pending_quiz retries
+  // Response store: prune removed server response while keeping unsent written_draft and pausing 403 pending_quiz retries
   const respMem=createMemoryClassStorage();
   await respMem.updateClass('a-restr',()=>({
     server:{assignment_id:'a-restr',class_id:'c1',assignment_version:'v1',started_at:100,submitted_at:200,student_revision:1,teacher_revision:0,locked:false},
@@ -575,16 +575,94 @@ test('client stores: student-studio-store evicts removed assignment media on ass
   const syncRes=await respStore.sync();
   assert.equal(syncRes.changed,true);
   assert.equal(startAttempts,1);
-  assert.equal(saveAttempts,1);
+  assert.equal(saveAttempts,2);
   const pruned=await respStore.getResponse('a-restr');
   assert.equal(pruned?.server,undefined);
   assert.equal(pruned?.written_draft?.text,'Unsent local draft preserved');
   const offlineRec=await respStore.getResponse('a-offline');
   assert.equal(offlineRec?.pending_start,null);
-  assert.equal(offlineRec?.pending_quiz,null);
+  assert.equal(offlineRec.pending_quiz.paused,'NOT_ELIGIBLE');
+  assert.equal(pruned.pending_quiz.answers[0].answer,'A');
+  assert.equal(offlineRec.pending_quiz.answers[0].answer,'B');
 
   // Second sync does not retry rejected 403 items
   await respStore.sync();
   assert.equal(startAttempts,1);
-  assert.equal(saveAttempts,1);
+  assert.equal(saveAttempts,2);
+});
+
+import {classSaveOptions} from '../../../web/classes-data/preview-transport.js';
+import {encodeClass} from '../../../web/classes-data/workspace-compression-worker.js';
+import {planAssignmentSync} from '../../../web/classes-data/assignment-splits.js';
+import {loadParticipation} from '../../../cloudflare/assignment-sync.js';
+import {hasAuthorizedStudentClassAsset} from '../../../cloudflare/class-blobs.js';
+
+test('Library split protects exact cohorts, rejects races and preserves comment-only work',async t=>{
+  const {db,env,queries,call}=setupFullDb(t);
+  const teacher=seedUser(db,'teacher','teacher@example.edu','Teacher');
+  seedAsset(db,'video','teacher',Date.now());
+  db.exec("INSERT INTO library_blobs(entry_id,owner_id,library_type,revision,data,updated_at) VALUES('lib','teacher','assignment',1,x'00',1000)");
+  const a=await makeAssignment('a',{library_id:'lib',reuse_mode:'link',asset_id:'video',description:'Original'});
+  const course={id:'c1',title:'Course',publication_state:'published',starts_at:1000,ends_at:null,
+    units:[{id:'u',title:'Unit',publication_state:'published',starts_at:1000,ends_at:null,items:[a]}]};
+  await saveClassDoc(env,teacher.id,course,{now:Date.now()});
+  for(let i=1;i<=30;i++){
+    const user=seedUser(db,'s'+i,'s'+i+'@example.edu','Student '+i);
+    db.prepare('INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,1000)')
+      .run('m'+i,'c1',user.email,user.id);
+  }
+  const read=(id,ids)=>loadParticipation(env.DB,teacher.id,id,ids);
+  const profile=async label=>{
+    for(const [name,run] of Object.entries({
+      class:()=>loadEnrolledStudentClass(env.DB,'s1','c1'),
+      assets:()=>loadEnrolledStudentAssets(env.DB,'s1'),
+      media:()=>hasAuthorizedStudentClassAsset(env.DB,'s1','video')
+    })){
+      assert.ok(await run());
+      const count=queries.length,start=process.cpuUsage(),wall=performance.now();
+      for(let i=0;i<100;i++)await run();
+      const cpu=process.cpuUsage(start);
+      t.diagnostic([label,name,(queries.length-count)/100,'queries',(cpu.user+cpu.system)/100000,'ms local CPU',(performance.now()-wall)/100,'ms wall'].join(' '));
+    }
+  };
+  await profile('before');
+  db.exec("INSERT INTO class_blob_assignment_restrictions VALUES('c1','a',1000)");
+  for(let i=1;i<=20;i++)db.prepare("INSERT INTO class_blob_assignment_grants VALUES('c1','a',?,1000)").run('s'+i);
+  const changed=async()=>{
+    const next=structuredClone(course),item=next.units[0].items[0];
+    item.description='Updated';item.definition_revision=await definitionRevision(item);
+    const ops=await planAssignmentSync(course,next,read,1000000,()=> 'new');
+    return {next,ops};
+  };
+  const save=({next,ops},saveId)=>saveClassDoc(env,teacher.id,next,{baseRevision:1,sync_ops:ops,saveId,now:Date.now()});
+  const unlocked=await changed();
+  assert.equal(unlocked.ops[0].type,'in_place_protected');
+  const comment={class_id:'c1',expected_student_revision:0,client_request_id:'comment',comments:[{id:'message',body:'My work'}]};
+  await assert.rejects(saveStudentLessonComments(env.DB,'s1','a',comment),{code:'VERSION_MISMATCH'});
+  await saveStudentLessonComments(env.DB,'s1','a',{...comment,assignment_version:a.definition_revision});
+  await assert.rejects(save(unlocked),{code:'SPLIT_CONFLICT'});
+  for(let i=2;i<=7;i++)await markAssignmentStarted(env.DB,'s'+i,{assignment_id:'a',class_id:'c1',assignment_version:a.definition_revision});
+  const split=await changed();
+  assert.equal(split.ops[0].started.length,7);
+  const response=await call('/teacher/classes/c1/participation',{method:'POST',user:teacher,body:{ids:['a']}});
+  assert.equal(response.status,200);
+  assert.equal((await response.json())[0].authorized.length,20);
+  db.exec("UPDATE class_blob_assignment_grants SET user_id='s21' WHERE user_id='s20'");
+  await assert.rejects(save(split),{code:'SPLIT_CONFLICT'});
+  assert.equal(db.prepare('SELECT count(*) AS n FROM class_blob_assignment_restrictions').get().n,1);
+  db.exec("UPDATE class_blob_assignment_grants SET user_id='s20' WHERE user_id='s21'");
+  const encoded=await encodeClass({timezone:'UTC',deadline_time:'23:59',revision:2,tags:[],favorite:false,...split.next});
+  const options=classSaveOptions({...encoded,sync_ops:split.ops,base_revision:1,save_id:'stable'});
+  const wire=new Uint8Array(await options.body.arrayBuffer());
+  assert.ok(!new TextDecoder().decode(wire).includes('protectedContentChanged'));
+  const saved=await call('/teacher/classes/c1',{...options,user:teacher,body:wire});
+  const receipt=await saved.json();
+  assert.equal(saved.status,200,JSON.stringify(receipt));
+  assert.deepEqual(await save(split,'stable'),receipt);
+  const states=await read('c1',['a','new']);
+  assert.deepEqual(states.map(s=>s.authorized.length),[7,13]);
+  assert.equal(states[1].retained,false);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM lesson_student_comment_blobs').get().n,1);
+  assert.equal(db.prepare('SELECT min(assignment_access_revision) AS n FROM class_blob_memberships').get().n,1);
+  await profile('after');
 });

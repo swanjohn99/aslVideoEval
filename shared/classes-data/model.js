@@ -97,7 +97,9 @@ function itemHeader(v,parent){
 // Definition identity deliberately excludes display ID/version, title, roster,
 // link provenance/overrides, publication and schedule. Opaque supported
 // response/quiz metadata is retained.
-function protectedAssignmentBody(item){
+import {instructionSnapshot as protectedAssignmentBody} from './protected-instructions.js';
+
+function legacyAssignmentBody(item){
   object(item);
   // Retain the historical null-default hash for legacy definitions (including
   // locked versions), while allowing new documents to omit unused prompt fields.
@@ -134,7 +136,8 @@ export async function* validateClass(records,{seen=new Set(),verifyDefinitions=t
     }else if(record.kind==='item'){
       if(!unit||record.parent_id!==unit.id)fail('Item parent or order mismatch');
       itemHeader(v,unit);
-      if(v.type==='assignment'&&verifyDefinitions&&await definitionRevision(v)!==v.definition_revision)
+      if(v.type==='assignment'&&verifyDefinitions&&await definitionRevision(v)!==v.definition_revision&&
+         await hashJson(legacyAssignmentBody(v))!==v.definition_revision)
         fail('Instruction definition hash mismatch','INVALID_DOCUMENT',{entity_ids:[v.id]});
     }else fail('Unknown record kind');
     if(seen.has(v.id))fail('Duplicate entity ID','INVALID_DOCUMENT',{entity_ids:[v.id]});

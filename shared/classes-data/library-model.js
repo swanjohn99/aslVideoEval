@@ -571,6 +571,18 @@ export async function instantiateFromLibrary(entry,{
   });
 }
 
+export function isLinkedAssignment(item){
+  return item?.type==='assignment'&&item.reuse_mode!=='copy'&&item.source?.mode!=='copy'&&
+    Boolean(item.library_id||item.source_chain?.length);
+}
+const independent=item=>item.type==='assignment'&&!isLinkedAssignment(item);
+
+export function preservedAssignment(item,hasReplacement){
+  const original=copy(item);
+  clearLinkProperties(original,{keepSlot:!hasReplacement});
+  return original;
+}
+
 function clearLinkProperties(node,{keepSlot=false}={}){
   delete node.library_id;
   delete node.reuse_mode;
@@ -667,6 +679,7 @@ export async function reconcileClassAgainstLibraries({
   const warnings=[];
 
   const reconcileLeaf=async(existingItem,entry,{libraryId=null,slotId=null,sourceChain=null,keepTitle=false}={})=>{
+    if(independent(existingItem))return existingItem;
     if(!entry){
       if(existingItem.type==='assignment'&&isStarted(existingItem.id)){
         const next=copy(existingItem);
@@ -697,6 +710,7 @@ export async function reconcileClassAgainstLibraries({
     if(!unitEntry){
       const retained=[];
       for(const item of arrays(existingUnit.items)){
+        if(independent(item)){retained.push(item);continue;}
         if(item.type==='assignment'&&isStarted(item.id)){
           const next=copy(item);
           next.source_deleted=true;
@@ -749,6 +763,7 @@ export async function reconcileClassAgainstLibraries({
     }
     for(const leftover of arrays(existingUnit.items)){
       if(seenIds.has(leftover.id))continue;
+      if(independent(leftover)){nextItems.push(leftover);continue;}
       if(leftover.type==='assignment'&&isStarted(leftover.id)){
         const next=copy(leftover);
         next.source_deleted=true;
@@ -777,6 +792,7 @@ export async function reconcileClassAgainstLibraries({
       for(const unit of arrays(course.units)){
         const retainedItems=[];
         for(const item of arrays(unit.items)){
+          if(independent(item)){retainedItems.push(item);continue;}
           if(item.type==='assignment'&&isStarted(item.id)){
             const next=copy(item);
             next.source_deleted=true;
@@ -864,6 +880,7 @@ export async function reconcileClassAgainstLibraries({
           if(existingUnit){
             for(const leftover of arrays(existingUnit.items)){
               if(seenItemIds.has(leftover.id))continue;
+              if(independent(leftover)){nextItems.push(leftover);continue;}
               if(leftover.type==='assignment'&&isStarted(leftover.id)){
                 const next=copy(leftover);
                 next.source_deleted=true;
@@ -892,6 +909,7 @@ export async function reconcileClassAgainstLibraries({
         const retained=[];
         for(const item of arrays(leftoverUnit.items)){
           if(seenItemIds.has(item.id))continue;
+          if(independent(item)){retained.push(item);continue;}
           if(item.type==='assignment'&&isStarted(item.id)){
             const next=copy(item);
             next.source_deleted=true;
@@ -991,7 +1009,7 @@ export function computeDeletionImpact({activeClasses=[],targetLibraryId,now=Date
       const unitAffected=rootAffected||linksToTarget(unit);
       if(unitAffected)classAffected=true;
       for(const item of arrays(unit.items)){
-        const itemAffected=unitAffected||linksToTarget(item);
+        const itemAffected=!independent(item)&&(unitAffected||linksToTarget(item));
         if(itemAffected){
           classAffected=true;
           if(item.type==='assignment')affectedOccurrenceIds.add(item.id);

@@ -17,7 +17,7 @@ export function inWorker(message,transfer=[]){
   return new Promise((resolve,reject)=>{
     const worker=new Worker(new URL('./workspace-compression-worker.js',import.meta.url),{type:'module'});
     const finish=(fn,value)=>{worker.terminate();fn(value);};
-    worker.onmessage=({data})=>data.error?finish(reject,Object.assign(Error(data.error.message),{code:data.error.code})):finish(resolve,data.result);
+    worker.onmessage=({data})=>data.error?finish(reject,Object.assign(Error(data.error.message),{code:data.error.code,status:data.error.status})):finish(resolve,data.result);
     worker.onerror=()=>finish(reject,Error('Workspace compression worker failed'));
     worker.onmessageerror=()=>finish(reject,Error('Invalid compression worker response'));
     try{worker.postMessage(message,transfer);}catch(e){finish(reject,e);}
@@ -35,6 +35,12 @@ export async function prepareClassSave(record,now=Date.now()) {
 }
 
 const validRevision=value=>Number.isSafeInteger(value)&&value>=0;
+
+export async function readParticipation(classId,ids){
+  return (await response('/teacher/classes/'+encodeURIComponent(classId)+'/participation',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids})
+  })).json();
+}
 
 export function createPreviewTransport(){
   return {
@@ -131,26 +137,34 @@ export function createPreviewTransport(){
           headers:{'X-Base-Revision':String(req.base_revision),'X-Save-Id':req.save_id}
         })).json();
       }
-      const studentLen=req.student_bytes?req.student_bytes.byteLength:0;
-      const assetIds=Array.isArray(req.student_asset_ids)&&req.student_asset_ids.length?req.student_asset_ids:null;
-      const assetBytes=assetIds?new TextEncoder().encode(JSON.stringify(assetIds)):null;
-      const parts=[req.teacher_bytes];
-      if(studentLen)parts.push(req.student_bytes);
-      if(assetBytes)parts.push(assetBytes);
-      return (await response(path,{
-        method:'POST',
-        headers:{
-          'Content-Type':'application/octet-stream',
-          'X-Base-Revision':String(req.base_revision),
-          'X-Save-Id':req.save_id,
-          'X-Class-Active':String(req.active===0?0:1),
-          'X-Teacher-Byte-Length':String(req.teacher_bytes.byteLength),
-          'X-Student-Byte-Length':String(studentLen),
-          ...(assetBytes?{'X-Student-Assets-Byte-Length':String(assetBytes.byteLength)}:{}),
-          ...(req.student_asset_signature?{'X-Student-Assets-Signature':req.student_asset_signature}:{})
-        },
-        body:new Blob(parts)
-      })).json();
+      return (await response(path,classSaveOptions(req))).json();
     }
+  };
+}
+
+// Studio may retry a frozen Classes outbox, including its access operation tail.
+export function classSaveOptions(req){
+  const studentLen=req.student_bytes?req.student_bytes.byteLength:0;
+  const assetIds=Array.isArray(req.student_asset_ids)&&req.student_asset_ids.length?req.student_asset_ids:null;
+  const assetBytes=assetIds?new TextEncoder().encode(JSON.stringify(assetIds)):null;
+  const parts=[req.teacher_bytes];
+  if(studentLen)parts.push(req.student_bytes);
+  if(assetBytes)parts.push(assetBytes);
+  const sync=req.sync_ops?new TextEncoder().encode(JSON.stringify(req.sync_ops)):null;
+  if(sync)parts.push(sync);
+  return {
+    method:'POST',
+    headers:{
+      'Content-Type':'application/octet-stream',
+      'X-Base-Revision':String(req.base_revision),
+      'X-Save-Id':req.save_id,
+      'X-Class-Active':String(req.active===0?0:1),
+      'X-Teacher-Byte-Length':String(req.teacher_bytes.byteLength),
+      'X-Student-Byte-Length':String(studentLen),
+      ...(sync?{'X-Sync-Ops-Byte-Length':String(sync.byteLength)}:{}),
+      ...(assetBytes?{'X-Student-Assets-Byte-Length':String(assetBytes.byteLength)}:{}),
+      ...(req.student_asset_signature?{'X-Student-Assets-Signature':req.student_asset_signature}:{})
+    },
+    body:new Blob(parts)
   };
 }

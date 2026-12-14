@@ -65,5 +65,21 @@ test('shared Library manager and picker support every instructional type and nes
   await page.evaluate(()=>window.openPicker());
   await page.getByRole('button',{name:'Add as Copy',exact:true}).click();
   assert.deepEqual(await page.evaluate(()=>window.chosen),{id:'assignment',mode:'copy'});
+  await page.route('**/teacher/classes/course/participation',route=>route.fulfill({
+    json:[{id:'a',retained:true,authorized:['first','second'],started:['first']}]
+  }));
+  const split=await page.evaluate(async()=>{
+    const {inWorker}=await import('/web/classes-data/preview-transport.js');
+    const {instantiateFromLibrary}=await import('/shared/classes-data/library-model.js');
+    const entry={id:'lib',library_type:'assignment',title:'Practice',revision:1,tags:[],favorite:false,comments:[],expected_response_format:'video'};
+    const item=await instantiateFromLibrary(entry,{mode:'link',allocate:()=> 'a'});
+    const node={title:'Class',starts_at:null,ends_at:null,publication_state:'draft'};
+    const course={...node,id:'course',timezone:'UTC',units:[{...node,id:'unit',items:[item]}]};
+    entry.comments.push({id:'prompt',body:'New instructions'});
+    return inWorker({operation:'prepareLibrarySync',input:{course,librariesById:new Map([['lib',entry]]),now:1000}});
+  });
+  assert.equal(split.sync_ops[0].type,'split');
+  assert.equal(split.course.units[0].items[1].group_id,split.sync_ops[0].newId);
+  assert.equal(split.course.units[0].items[0].library_id,undefined);
   assert.deepEqual(errors,[]);
 });
