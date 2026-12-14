@@ -14,7 +14,7 @@ autosave on completed actions.
 - **Keeps D1 row reads and writes low:** D1 bills per row read/written, not by
   row size. A 30-class teacher refresh reads 30 metadata rows (0 blob reads when
   unchanged); saving a class writes 1 row instead of rewriting all 30 classes.
-- **Simplifies archival and sizing:** Ending a class updates `active = 0` on
+- **Simplifies archival and sizing:** Once a class ends and all published assignments have closed (including grace periods), archival updates `active = 0` on
   that class row in place—no two-step browser transfer between `active=1` and
   `active=0` blobs, and a single compressed class fits well under D1's row size
   limit without multi-part splitting.
