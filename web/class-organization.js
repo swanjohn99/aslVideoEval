@@ -1,9 +1,11 @@
 import {matchesTagsAndFavorite} from './collection-tag-model.js';
 import {scheduleDate} from './schedule-dates.js';
+import {hasClassEnded,isInactiveClass,openPublishedAssignments} from '../shared/classes-data/class-projection.js';
+import {nextScheduleBoundary} from '../shared/classes-data/scheduling.js';
 
 export function organizationStatus(course, now=Date.now()) {
   if(course.publication_state==='draft')return 'draft';
-  return course.starts_at!=null&&course.starts_at>now||course.ends_at!=null&&course.ends_at<=now?'inactive':'current';
+  return course.starts_at!=null&&course.starts_at>now||classFilterStatus(course,now)==='inactive'?'inactive':'current';
 }
 export function classStartDate(course) {
   return course.starts_at==null?'':scheduleDate(course.starts_at,course.schedule_timezone);
@@ -27,7 +29,23 @@ export function inactiveSemesterShortcuts(courses,now=Date.now()){
 export function classFilterStatus(course,now=Date.now()){
   if(course.student_organization)return course.student_organization.active?'published':'inactive';
   if(course.publication_state==='draft')return 'draft';
-  return course.ends_at!=null&&course.ends_at<=now?'inactive':'published';
+  return course.read_only===true||course.inactive===true||isInactiveClass(course,now)?'inactive':'published';
+}
+
+// Warnings follow the same effective cutoff as the shared archival predicate.
+// Keep persisted historical archives read-only, including pre-fix archives.
+export function teacherGraceWarnings(course,now=Date.now()){
+  if(course.student_organization||course.archived_at||course.read_only||course.inactive||!hasClassEnded(course,now))return [];
+  return [...openPublishedAssignments(course,now)];
+}
+export function teacherClassBoundary(courses,now=Date.now()){
+  const boundaries=[];
+  for(const course of courses){
+    if(course.publication_state!=='published'||course.archived_at||course.read_only||course.inactive)continue;
+    if(course.ends_at!=null&&course.ends_at>now)boundaries.push(course.ends_at);
+    else for(const {cutoff} of teacherGraceWarnings(course,now))boundaries.push(cutoff);
+  }
+  return nextScheduleBoundary(boundaries,now);
 }
 const date=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value?value:'';
 export function normalizeSort(value){
