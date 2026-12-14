@@ -646,39 +646,48 @@ export async function deleteTeacherClass(database,teacherId,classId,{base_revisi
 
 export async function inactivateEndedClasses(database,now=Date.now(),{limit=50}={}){
   const db=primary(database);
-  const {results}=await db.prepare(`
-    SELECT class_id,teacher_id,teacher_revision,student_revision,teacher_data,student_data
-    FROM class_blobs
-    WHERE active=1 AND marked_for_deletion=0 AND ends_at IS NOT NULL AND ends_at<=?
-    LIMIT ?
-  `).bind(now,limit).all();
-  let updated=0;
-  for(const row of results||[]){
-    try{
-      const course=await gunzipClassJson(row.teacher_data);
-      if(!isInactiveClass(course,now))continue;
-      const frozen=freezeClassLinks(course);
-      const teacherBytes=await gzipClassJson(JSON.stringify(frozen));
-      const studentObj=projectStudentClass(frozen);
-      const studentBytes=studentObj?await gzipClassJson(canonicalJson(studentObj)):null;
-      const oldStudentBytes=row.student_data?new Uint8Array(row.student_data):null;
-      const studentChanged=!bytesEqual(oldStudentBytes,studentBytes);
-      const nextRevision=row.teacher_revision+1;
-      const nextStudentRevision=studentChanged?row.student_revision+1:row.student_revision;
-      const saveId='cron-inactivate:'+crypto.randomUUID();
-      const studentSql=studentChanged?'student_revision=?,student_data=?,':'';
-      const studentParams=studentChanged?[nextStudentRevision,studentBytes]:[];
-      const res=await db.prepare(`
-        UPDATE class_blobs
-        SET active=0,teacher_revision=?,last_save_id=?,teacher_data=?,${studentSql}updated_at=?
-        WHERE class_id=? AND teacher_id=? AND teacher_revision=? AND active=1 AND marked_for_deletion=0
-      `).bind(nextRevision,saveId,teacherBytes,...studentParams,now,row.class_id,row.teacher_id,row.teacher_revision).run();
-      if(res?.meta?.changes??res?.changes??0)updated++;
-    }catch(error){
-      console.warn('Class inactivation failed',row.class_id,error?.message||error);
+  let updated=0,processed=0,cursor=null;
+  // Ended classes can stay active for arbitrary grace periods. Page past
+  // skipped rows so they cannot monopolize the cron's archival batch.
+  while(updated<limit){
+    const {results}=await db.prepare(`
+      SELECT class_id,teacher_id,teacher_revision,student_revision,teacher_data,student_data
+      FROM class_blobs
+      WHERE active=1 AND marked_for_deletion=0 AND ends_at IS NOT NULL AND ends_at<=?
+        ${cursor===null?'':'AND class_id>?'}
+      ORDER BY class_id
+      LIMIT ?
+    `).bind(now,...(cursor===null?[]:[cursor]),limit-updated).all();
+    if(!results?.length)break;
+    for(const row of results){
+      cursor=row.class_id;
+      processed++;
+      try{
+        const course=await gunzipClassJson(row.teacher_data);
+        if(!isInactiveClass(course,now))continue;
+        const frozen=freezeClassLinks(course);
+        const teacherBytes=await gzipClassJson(JSON.stringify(frozen));
+        const studentObj=projectStudentClass(frozen);
+        const studentBytes=studentObj?await gzipClassJson(canonicalJson(studentObj)):null;
+        const oldStudentBytes=row.student_data?new Uint8Array(row.student_data):null;
+        const studentChanged=!bytesEqual(oldStudentBytes,studentBytes);
+        const nextRevision=row.teacher_revision+1;
+        const nextStudentRevision=studentChanged?row.student_revision+1:row.student_revision;
+        const saveId='cron-inactivate:'+crypto.randomUUID();
+        const studentSql=studentChanged?'student_revision=?,student_data=?,':'';
+        const studentParams=studentChanged?[nextStudentRevision,studentBytes]:[];
+        const res=await db.prepare(`
+          UPDATE class_blobs
+          SET active=0,teacher_revision=?,last_save_id=?,teacher_data=?,${studentSql}updated_at=?
+          WHERE class_id=? AND teacher_id=? AND teacher_revision=? AND active=1 AND marked_for_deletion=0
+        `).bind(nextRevision,saveId,teacherBytes,...studentParams,now,row.class_id,row.teacher_id,row.teacher_revision).run();
+        if(res?.meta?.changes??res?.changes??0)updated++;
+      }catch(error){
+        console.warn('Class inactivation failed',row.class_id,error?.message||error);
+      }
     }
   }
-  return {processed:(results||[]).length,updated};
+  return {processed,updated};
 }
 
 export async function loadStudentClassRevisions(database,classIds){
