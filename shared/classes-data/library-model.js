@@ -17,7 +17,7 @@ import {
 } from './contracts.js';
 import {VALID_RESPONSE_MODES, defaultAssessment, validateAssessment} from './instructional-content.js';
 import {validateScheduleHierarchy, refreshAssignmentCutoffs} from './scheduling.js';
-import {isInactiveClass} from './class-projection.js';
+import {hasClassEnded} from './class-projection.js';
 import {definitionRevision, newEntityId} from './model.js';
 import {validateVideoFeedback} from './video-feedback.js';
 
@@ -650,7 +650,8 @@ export async function reconcileClassAgainstLibraries({
   now=Date.now()
 }){
   const course=copy(inputCourse);
-  if(isInactiveClass(course,now)){
+  // Keep post-academic-end instructional snapshots unchanged even during grace.
+  if(hasClassEnded(course,now)){
     return {changed:false,revisionUpdated:false,blocked:false,course,removedLessonIds:[],warnings:[]};
   }
   const isStarted=itemId=>startedAssignmentIds instanceof Set
@@ -977,7 +978,7 @@ export function computeDeletionImpact({activeClasses=[],targetLibraryId,now=Date
     return Array.isArray(node.source_chain)&&node.source_chain.includes(targetLibraryId);
   };
   for(const course of arrays(activeClasses)){
-    if(!course||isInactiveClass(course,now))continue;
+    if(!course||hasClassEnded(course,now))continue;
     let classAffected=linksToTarget(course);
     for(const unit of arrays(course.units)){
       const unitAffected=linksToTarget(unit);

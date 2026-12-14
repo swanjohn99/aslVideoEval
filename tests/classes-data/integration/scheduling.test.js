@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {effectiveSchedule,validateScheduleHierarchy,participationWindow,refreshAssignmentCutoffs,scheduledFinalSubmission,initializePublishedStart,rebaseFutureSchedules} from '../../../shared/classes-data/scheduling.js';
-import {applyCommand} from '../../../web/classes-data/render-model.js';
+import {applyCommand,renderClass,partitionWorkspaceClasses} from '../../../web/classes-data/render-model.js';
+import {isInactiveClass,hasClassEnded} from '../../../shared/classes-data/class-projection.js';
 import {scheduleTimestamp,scheduleStartTimestamp} from '../../../shared/classes-data/schedule-dates.js';
 
 const d=day=>Date.UTC(2027,0,day,17);
@@ -98,4 +99,33 @@ test('time-only assignment edit preserves due, grace and manual cutoff; exact bo
   assert.throws(()=>edit(d(18)+60000),{code:'INVALID_SCHEDULE'});
   const inherited=edit(null);
   assert.equal(participationWindow(inherited,inherited.units[0],inherited.units[0].items[0]).start,u.starts_at);
+});
+
+test('inactive status waits for the last published assignment cutoff, not the academic end',()=>{
+  const c=make(),u=c.units[0],a=u.items[0],l=u.items[1];
+  c.publication_state=u.publication_state=a.publication_state=l.publication_state='published';
+  u.ends_at=a.ends_at=null; // Inherit the class due date.
+  a.grace_days=40;
+  const b={...a,id:'b',grace_days:10};
+  u.items.push(b);
+  assert.equal(hasClassEnded(c,d(31)),true);
+  assert.equal(isInactiveClass(c,d(31)),false);
+  assert.equal(renderClass(c,0,d(31)).read_only,false);
+  assert.equal(renderClass(c,0,d(31)).status,'current');
+  assert.deepEqual(partitionWorkspaceClasses([c],d(31)),{active:[c],inactive:[]});
+  assert.equal(isInactiveClass(c,d(71)-1),false);
+  assert.equal(isInactiveClass(c,d(71)),true);
+  assert.equal(renderClass(c,0,d(71)).read_only,true);
+
+  a.close_origin='manual_close';a.closes_at=d(33);
+  assert.equal(isInactiveClass(c,d(33)),false); // b is still open.
+  assert.equal(isInactiveClass(c,d(41)),true);
+  b.publication_state='draft';b.grace_days=4000;
+  assert.equal(isInactiveClass(c,d(33)),true);
+  a.close_origin='scheduled';u.publication_state='draft';
+  assert.equal(isInactiveClass(c,d(31)),true);
+  u.publication_state='published';a.publication_state='draft';
+  assert.equal(isInactiveClass(c,d(31)),true);
+  c.publication_state='draft';
+  assert.equal(isInactiveClass(c,d(71)),false);
 });

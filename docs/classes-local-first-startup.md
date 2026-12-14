@@ -17,7 +17,7 @@
 3. Reconnect and save pending changes; verify only the affected classes are saved and each accepted save advances its class revision.
 4. Refresh unchanged classes; confirm the per-class revisions check skips unnecessary payload downloads.
 5. Refresh while one class has a local draft; confirm it is preserved while changed clean classes update.
-6. End a published class and save; confirm its per-class active flag changes and it appears read-only in the archive without a transfer between workspace blobs.
+6. End a published class and save; confirm it remains active/editable while any published assignment is still accepting submissions, then becomes inactive/read-only when the final assignment closes, without a transfer between workspace blobs.
 7. Create a cross-device save conflict; confirm automatic saving stops for that class and its local draft remains available. Use **Discard local changes and load latest** and verify replacement occurs only after a successful fetch.
 8. Open `/studio` and confirm unrelated routes and assets remain unaffected.
 9. With the same browser context and a cached release A, first perform ordinary F5/Ctrl+R reloads without a deployment, then deploy release B without resetting data. Open Classes online in a new tab, click Refresh, or use ordinary browser reload; confirm the version check detects B and reloads, preserving local drafts. With no new release, verify Refresh syncs normally; offline, verify cached work remains usable. Also test a cached followed login redirect, cache read failure, and an expired online session. No hard refresh should be needed after the fixed worker controls the page.

@@ -3,6 +3,8 @@ import {organizerSelection} from '../class-organization.js';
 import {validateScheduleHierarchy,refreshAssignmentCutoffs,rebaseFutureSchedules,initializePublishedStart,participationWindow} from '../../shared/classes-data/scheduling.js';
 import {defaultAssessment,hasLegacyAssessment,validateInstructionalContent} from '../../shared/classes-data/instructional-content.js';
 import {workspaceError} from './workspace-store.js';
+import {isInactiveClass} from '../../shared/classes-data/class-projection.js';
+export {isInactiveClass};
 
 const copy=structuredClone;
 const fail=(code,message)=>{throw workspaceError(code,message);};
@@ -23,9 +25,6 @@ function renderUnit(unit,position){
   return {...aliases(unit,position),content_items:items,
     lessons:items.filter(i=>i.type==='lesson'),assignments:items.filter(i=>i.type==='assignment'),
     lessons_revision:unit.lessons_revision??unit.revision??0};
-}
-export function isInactiveClass(course,now=Date.now()){
-  return Boolean(course&&course.publication_state!=='draft'&&course.ends_at!=null&&course.ends_at<=now);
 }
 export function partitionWorkspaceClasses(classes,now=Date.now()){
   const active=[],inactive=[];
