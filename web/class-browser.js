@@ -1,5 +1,6 @@
 import {classEndDate,classStartDate,nearestClassYear} from './class-organization.js';
 import {orderClassesNewestFirst,searchTeachingClasses} from './cloud-portal-order.js';
+import {cloneHtmlTemplate} from './classes-data/views/controls.js';
 
 const periods=new Set(['current','past','future','archived','draft','inactive']);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!=null)node.textContent=text;return node;};
@@ -23,44 +24,11 @@ export function browserSortHeader(organizer,level){
 }
 // Shared content-type glyphs for teacher and student hierarchy rows.
 export function contentKindIcon(kind){
-  const hierarchy=kind==='class'||kind==='unit';
-  const type=hierarchy||kind==='lesson'?kind:'assignment';
-  const label=type[0].toUpperCase()+type.slice(1);
-  // Namespace the modifier to avoid legacy container classes such as .unit.
-  const icon=el('span','content-kind content-kind-'+type);
-  icon.title=label;icon.setAttribute('role','img');icon.setAttribute('aria-label',label);
-  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
-  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width',hierarchy?'16':'18');svg.setAttribute('height',hierarchy?'16':'18');
-  svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width',hierarchy?'2':'1.8');
-  svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');
-  svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');
-  const path=document.createElementNS(svg.namespaceURI,'path');
-  path.setAttribute('d',type==='class'?'M22 10 12 5 2 10l10 5 10-5v6 M6 12v5c3.5 3 8.5 3 12 0v-5':type==='unit'?'m12 2 10 5-10 5L2 7l10-5Z m-10 10 10 5 10-5 M2 17l10 5 10-5':type==='lesson'?'M12 7v14 M3 4c4-1 7 0 9 3 2-3 5-4 9-3v15c-4-1-7 0-9 2-2-2-5-3-9-2z':'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M9.5 12a2.5 2.5 0 1 1 4 2c-.9.6-1.5 1-1.5 2 M12 19h.01');
-  svg.append(path);icon.append(svg);return icon;
+  const type=['class','unit','lesson'].includes(kind)?kind:'assignment';
+  return cloneHtmlTemplate('hierarchy-icon-'+type+'-template');
 }
 
 // Decorative line icons preserve the original accessible label and command handler.
-const menuIconPaths={
-  edit:'M12 20h9 M16 4l4 4 M4 16l12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1z',
-  clock:'M12 7v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
-  link:'M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2 M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2',
-  copy:'M8 7H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2 M9 2h10a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z',
-  download:'M12 3v12m-5-5 5 5 5-5 M4 16v4h16v-4',
-  publish:'M12 20V4m-6 6 6-6 6 6 M4 20h16',
-  all:'m3 12 4 4L17 6 m-5 12 2 2 8-8',
-  draft:'M5 3h10l4 4v14H5z M14 3v5h5 M8 12h8 M8 16h6',
-  close:'M6 11h12a2 2 0 0 1 2 2v7H4v-7a2 2 0 0 1 2-2z M8 11V7a4 4 0 0 1 8 0v4',
-  delete:'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',
-  calendar:'M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4',
-  library:'M4 4h4v16H4z M10 4h4v16h-4z M16 5l4-1 4 15-4 1z',
-  plus:'M12 5v14 M5 12h14',
-  eye:'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
-  hide:'M3 3l18 18 M10 5c7-1 12 7 12 7s-2 3-5 5 M6 6c-2 2-4 6-4 6s4 7 10 7l2-.2',
-  lessons:'M12 5v16 M3 4c4-1 7 0 9 2 2-2 5-3 9-2v15c-4-1-7 0-9 2-2-2-5-3-9-2z',
-  video:'M3 5h13v14H3z M16 10l5-4v12l-5-4',
-  import:'M12 3v12m-5-5 5 5 5-5 M4 17v4h16v-4',
-  tag:'M3 3h8l10 10-8 8L3 11z M7 7h.01',
-};
 function menuIconKey(label){
   const text=label.trim().toLowerCase();
   if(text.startsWith('submission at')||text==='set submission deadline')return 'clock';
@@ -85,11 +53,7 @@ export function decorateMenuIcons(root){
     if(control.querySelector(':scope > .class-menu-icon'))continue;
     const icon=menuIconKey(control.textContent);
     if(!icon)continue;
-    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
-    svg.setAttribute('class','class-menu-icon');svg.setAttribute('viewBox','0 0 24 24');
-    svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');
-    const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',menuIconPaths[icon]);
-    svg.append(path);control.prepend(svg);
+    control.prepend(cloneHtmlTemplate('hierarchy-menu-icon-'+icon+'-template'));
   }
 }
 
@@ -102,9 +66,9 @@ export function renderBrowserRows(host,results,renderRow,{preserveScheduleLabels
 }
 // Move existing controls rather than cloning commands or their handlers.
 function browserActionMenu(actions,lifecycle,item){
-  const menu=el('details','row-menu browser-actions');
-  const summary=el('summary','','More ▾');summary.setAttribute('aria-label','All actions for '+(item.name||item.title));
-  const options=el('div','row-menu-options');menu.append(summary,options);
+  const menu=cloneHtmlTemplate('hierarchy-menu-template');menu.classList.add('browser-actions');
+  const summary=menu.querySelector('summary');summary.textContent='More ▾';summary.setAttribute('aria-label','All actions for '+(item.name||item.title));
+  const options=menu.querySelector('.row-menu-options');
   const candidates=[...actions.children,...(lifecycle?[...lifecycle.querySelector('.lifecycle-primary-actions').children]:[])];
   for(const control of candidates){
     if(control.classList.contains('publication-status-menu')||control.classList.contains('lifecycle-state-indicator')||control.classList.contains('hierarchy-add-menu'))continue;
@@ -119,7 +83,7 @@ function browserActionMenu(actions,lifecycle,item){
 
 // One cell mounts the existing schedule control without cloning or replacing its label.
 export function browserScheduleCell(control){
-  const cell=el('div','browser-end-cell');
+  const cell=cloneHtmlTemplate('hierarchy-end-cell-template');
   if(control)cell.append(control);
   return cell;
 }
@@ -130,7 +94,7 @@ export function studentOutlineCells(row,{name,schedule,status,actions,metadata=n
   row.classList.add('browser-outline-row','classes-student-outline');
   name.classList.add('browser-name-cell');
   const end=browserScheduleCell(schedule);
-  const state=el('div','browser-status-cell');state.append(status);
+  const state=cloneHtmlTemplate('hierarchy-status-cell-template');state.append(status);
   row.append(name,end,state,actions);
   if(metadata){
     metadata.classList.add('browser-secondary-metadata');
@@ -145,12 +109,12 @@ export function decorateTeacherContentRow(row,item,name,open){
   if(!lifecycle)return;
   const date=lifecycle.querySelector('.schedule-date-button');
   const status=lifecycle.querySelector('.publication-status-menu');
-  const actions=el('div','hierarchy-row-actions');
+  const actions=cloneHtmlTemplate('hierarchy-actions-template');
   const badge=row.querySelector('.content-badge');if(badge)name.append(badge);
   const edit=button('Edit',open);edit.classList.add('primary');actions.append(edit);
   for(const control of [...row.children])if(control.tagName==='BUTTON')actions.append(control);
   const end=browserScheduleCell(date);
-  const statusCell=el('div','browser-status-cell');if(status)statusCell.append(status);
+  const statusCell=cloneHtmlTemplate('hierarchy-status-cell-template');if(status)statusCell.append(status);
   browserActionMenu(actions,lifecycle,item);
   lifecycle.remove();
   row.classList.add('teacher-content-outline');
@@ -186,7 +150,7 @@ export function decorateBrowserBranch(card,course,{preserveScheduleLabels=false}
     else if(kind==='class'){const start=classStartDate(course);const startLabel=start?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(start+'T12:00:00Z')):'No start date';const range=start||value?startLabel+' to '+date:'Set dates';if(!student&&period){period.textContent=range;period.classList.add('browser-text-target');end.append(period);}else end.textContent=start||value?range:'No scheduled dates';}
     else if(!student&&period){period.textContent=date;period.setAttribute('aria-label','Edit end date for '+(item.name||item.title)+', currently '+date);end.append(period);}
     else end.textContent=date;
-    const status=el('div','browser-status-cell');
+    const status=cloneHtmlTemplate('hierarchy-status-cell-template');
     if(student){status.append(row.querySelector('.content-badge')||el('span','content-badge','—'));}
     else if(publicationMenu){status.append(publicationMenu);}
     else{status.append(el('span','content-badge',item.publication_state==='published'?'Published':'Draft'));}

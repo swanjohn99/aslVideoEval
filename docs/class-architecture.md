@@ -367,3 +367,7 @@ The common class/unit/lesson/assignment edit dialog, class settings, roster memb
 ## HTML-first scheduling controls
 
 Classes clones native templates for the schedule section, assignment start clock, deadline summary, shared duration slider and calendar. Date inputs remain the same controller-owned fields. Calendar navigation, weekdays and close control are persistent during month changes; only generated day cells, boundary explanations, duration ticks and values change. The older standalone schedule editor shares the slider template; the separate legacy week-creation helper is unchanged. Existing UTC/timezone calculations, explicit/inherited dates, constraints, manual cutoffs, grace period and patch logic remain authoritative. No additional fetches or persistence changes.
+
+## HTML-first Classes hierarchy (PR 6)
+
+Teacher and student Classes clone a shared hierarchy partial for class/unit containers, expanded panels, branch and content rows, name controls, lifecycle and menu shells, cells, status badges and SVG icons. Existing rendering adapters still own record values, search matching, expansion, permissions, save warnings, commands and callbacks. Student outline retains its read-only presentation and Studio/export actions; the teacher decorator continues to move the original live controls into the final outline columns without duplicating handlers. No persistence or API changes. Row reconstruction is intentionally unchanged until PR 8.

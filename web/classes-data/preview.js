@@ -13,6 +13,7 @@ import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 import {mountAccountMenu,signOutAccount} from '../account-menu.js';
 import {openStudioTab} from '../studio-tab.js';
 import {startStudentClasses} from './student-classes-view.js';
+import {cloneHtmlTemplate} from './views/controls.js';
 
 const $=id=>document.getElementById(id);
 const el=(tag,cls='',value='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value)n.textContent=value;return n;};
@@ -130,14 +131,15 @@ function receive(s){
 }
 function marked(node,yes){if(yes)node.classList.add('class-search-match');}
 function menu(label,choices,cls=''){
-  const d=el('details','row-menu '+cls),summary=el('summary','',label),options=el('div','row-menu-options');
+  const d=cloneHtmlTemplate('hierarchy-menu-template'),summary=d.querySelector('summary'),options=d.querySelector('.row-menu-options');
+  if(cls)d.classList.add(cls);summary.textContent=label;
   for(const [text,fn,disabled,reason] of choices){
-    const action=button(text,()=>{d.open=false;run(fn);},'secondary',disabled);
+    const action=cloneHtmlTemplate('hierarchy-menu-action-template');action.textContent=text;action.disabled=Boolean(disabled);action.onclick=()=>{d.open=false;run(fn);};
     if(reason)action.title=reason;
     options.append(action);
     if(reason)options.append(el('p','form-note',reason));
   }
-  d.append(summary,options);return d;
+  return d;
 }
 function addMenu(kind,parent,enabled){return menu('+'+kind[0].toUpperCase()+kind.slice(1)+' ⌄',[
   ['Create new '+kind,()=>editDialog({kind,parent}),!enabled],
@@ -177,15 +179,12 @@ function hasProtectedAssignmentChanges(patch){
   return Boolean(patch&&(Object.hasOwn(patch,'assessment')||Object.hasOwn(patch,'description')||Object.hasOwn(patch,'asset_id')||Object.hasOwn(patch,'comments')));
 }
 function lifecycle(kind,item,course,enabled,unit=null){
-  const host=el('div','content-lifecycle-controls schedule-controls compact-lifecycle'),primary=el('div','lifecycle-primary-actions');
+  const host=cloneHtmlTemplate('hierarchy-lifecycle-template'),primary=host.querySelector('.lifecycle-primary-actions');
   const schedule=classesOutlineSchedule(kind,item,course,unit);
-  const date=button('',()=>editDialog({kind,item,course,unit}),'schedule-date-button browser-text-target classes-outline-date',!enabled);
-  date.append(el('span','classes-outline-date-range',schedule.label));
-  if(schedule.inheritance){
-    const label=el('span','classes-outline-inheritance',schedule.inheritance);
-    label.dataset.align=schedule.alignment;
-    date.append(label);
-  }
+  const date=host.querySelector('.schedule-date-button');date.onclick=()=>editDialog({kind,item,course,unit});date.disabled=!enabled;
+  date.querySelector('.classes-outline-date-range').textContent=schedule.label;
+  const label=date.querySelector('.classes-outline-inheritance');
+  if(schedule.inheritance){label.textContent=schedule.inheritance;label.dataset.align=schedule.alignment;}else label.remove();
   date.title=[schedule.detail,schedule.explanation].filter(Boolean).join('\n');
   date.setAttribute('aria-label','Edit schedule for '+item.title+', currently '+schedule.detail+(schedule.explanation?'. '+schedule.explanation:''));
   const status=menu(item.publication_state==='published'?'Published ▾':'Draft ▾',[
@@ -197,7 +196,7 @@ function lifecycle(kind,item,course,enabled,unit=null){
   if(kind==='class'||kind==='unit')primary.append(button('Publish All',()=>run(()=>command({type:'lifecycle',target_id:item.id,operation:'publish_all'})),'secondary',!enabled));
   if(kind==='assignment'&&item.close_origin==='manual_close')primary.append(button('Reopen submissions',()=>run(()=>command({type:'lifecycle',target_id:item.id,operation:'reopen'})),'secondary',!enabled));
   else primary.append(button('Close for Submission',()=>run(()=>command({type:'lifecycle',target_id:item.id,operation:'close'})),'secondary',!enabled));
-  host.append(date,primary);return host;
+  return host;
 }
 function invitationDisabledReason(course,cs){
   if(course?.publication_state!=='published')return 'Publish this class to enable student invitations.';
@@ -241,23 +240,23 @@ function downloadOutline(course){
   const url=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/plain'})),a=el('a');a.href=url;a.download='class-outline.txt';a.click();URL.revokeObjectURL(url);
 }
 function nameControl(kind,item,open,enabled,branch=false){
-  const n=el('div',branch?'accordion-name':'content-outline-name');n.append(contentKindIcon(kind));
-  const title=button(item.title||item.name,open,branch?'secondary accordion-name-button':'content-title',!enabled);
-  title.title=enabled?'Edit '+kind:'Read-only '+kind;title.setAttribute('aria-label',(enabled?'Edit ':'Read-only ')+kind+' '+(item.title||item.name));n.append(title);
-  const rename=button('✎',()=>editDialog({kind,item,renameOnly:true}),'rename-trigger',!enabled);rename.setAttribute('aria-label','Rename '+item.title);n.append(rename);return n;
+  const n=cloneHtmlTemplate('hierarchy-teacher-name-template'),title=n.querySelector('[data-title]'),rename=n.querySelector('[data-rename]');
+  n.className=branch?'accordion-name':'content-outline-name';n.prepend(contentKindIcon(kind));
+  title.className=branch?'secondary accordion-name-button':'content-title';title.textContent=item.title||item.name;title.onclick=open;title.disabled=!enabled;
+  title.title=enabled?'Edit '+kind:'Read-only '+kind;title.setAttribute('aria-label',(enabled?'Edit ':'Read-only ')+kind+' '+(item.title||item.name));
+  rename.onclick=()=>editDialog({kind,item,renameOnly:true});rename.disabled=!enabled;rename.setAttribute('aria-label','Rename '+item.title);return n;
 }
 function classStatusBadge(cs){
   if(!cs||cs.status==='clean')return null;
   const labels={sending:'Saving…',conflict:'Conflict',rejected:'Save rejected',pending:'Retry save','pending-offline':'Saved locally',dirty:'Unsaved'};
-  const badge=el('span','classes-class-badge',labels[cs.status]||'Unsaved');
+  const badge=cloneHtmlTemplate('hierarchy-badge-template');badge.textContent=labels[cs.status]||'Unsaved';
   if(cs.status==='conflict'||cs.status==='rejected')badge.dataset.tone='error';
   else if(cs.status==='sending')badge.dataset.tone='neutral';
   return badge;
 }
 function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=null,canDelete=enabled){
-  const row=el('div','accordion-row '+kind+'-accordion-row');row.dataset.accordionId=item.id;
-  const expander=button('',toggle,'accordion-toggle'),chevron=el('span','chevron','›');
-  chevron.setAttribute('aria-hidden','true');expander.append(chevron);
+  const row=cloneHtmlTemplate('hierarchy-branch-row-template');row.classList.add(kind+'-accordion-row');row.dataset.accordionId=item.id;
+  const expander=row.querySelector('.accordion-toggle');expander.onclick=toggle;
   expander.dataset.classFocusKey=kind+':'+item.id;expander.setAttribute('aria-expanded',String(expanded));
   if(expanded)expander.setAttribute('aria-controls',kind+'-panel-'+item.id);
   const children=kind==='class'?'units':'lessons and assignments';
@@ -265,7 +264,8 @@ function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=n
   expander.setAttribute('aria-label',expander.title+' for '+item.title);
   const open=()=>{if(enabled)editDialog({kind,item,course});};
   const name=nameControl(kind,item,open,enabled,true);
-  const actions=el('div','hierarchy-row-actions');actions.append(button('Edit',open,'primary',!enabled));
+  row.querySelector('.accordion-name').replaceWith(name);
+  const actions=row.querySelector('.hierarchy-row-actions');actions.append(button('Edit',open,'primary',!enabled));
   if(kind==='class'){
     actions.append(addMenu('unit',item,enabled));
     const badge=classStatusBadge(cs);
@@ -279,9 +279,9 @@ function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=n
     }
   }else actions.append(addMenu('assignment',item,enabled),addMenu('lesson',item,enabled));
   actions.append(options(kind,item,enabled,canCopy,cs,canDelete,course));
-  const meta=el('div',kind==='class'?'class-row-metadata':'schedule-controls');
+  const meta=row.querySelector('.class-row-metadata');meta.className=kind==='class'?'class-row-metadata':'schedule-controls';
   if(kind==='class'&&!expanded)meta.append(organizer.associations(item,null,{clickable:enabled,showEditButton:false}));
-  meta.append(lifecycle(kind,item,course,enabled));row.append(expander,name,meta,actions);return row;
+  meta.append(lifecycle(kind,item,course,enabled));return row;
 }
 async function openInStudio({kind,item,unit,course}){
   const url=studioEditUrl({kind,item,unit,course});
@@ -303,23 +303,21 @@ async function openInStudio({kind,item,unit,course}){
   await openStudioTab(url,{accountId:account,onStatus:message=>error(message)});
 }
 function contentRow(item,unit,course,enabled,match){
-  const group=el('div','ordered-content-group'),row=el('div','ordered-content-row');
+  const group=cloneHtmlTemplate('hierarchy-content-row-template'),row=group.firstElementChild;
   const open=()=>{if(enabled)editDialog({kind:item.kind,item,unit,course});};
   const name=nameControl(item.kind,item,open,enabled);
   const act=item.kind==='assignment'?assignmentActivityFor(course.id,item.id):null;
   const isLockedAssignment=Boolean(act&&act.students_started>0);
   if(act){
-    const pill=el(
-      'span',
-      'classes-activity-meta'+(isLockedAssignment?' is-locked':''),
-      `${isLockedAssignment?'🔒 ':''}${act.students_started} started · ${act.students_submitted} submitted`
-    );
+    const pill=cloneHtmlTemplate('hierarchy-activity-template');
+    pill.classList.toggle('is-locked',isLockedAssignment);
+    pill.textContent=`${isLockedAssignment?'🔒 ':''}${act.students_started} started · ${act.students_submitted} submitted`;
     pill.title=isLockedAssignment
       ? 'Students have started this assignment. Protected content is locked; edits create a replacement.'
       : 'No students have started this assignment yet.';
     name.append(pill);
   }
-  row.append(name,lifecycle(item.kind,item,course,enabled,unit));marked(row,match?.items.has(item.id));
+  row.querySelector('.content-outline-name').replaceWith(name);row.append(lifecycle(item.kind,item,course,enabled,unit));marked(row,match?.items.has(item.id));
   // The shared decorator moves the real status and date controls, not clones.
   decorateTeacherContentRow(row,item,name,open);
   const actions=row.querySelector('.hierarchy-row-actions');
@@ -340,12 +338,11 @@ function contentRow(item,unit,course,enabled,match){
     if(isLockedAssignment)delBtn.title='Cannot delete an assignment after students have started working on it.';
     more.append(delBtn);
   }
-  group.append(row);return group;
+  return group;
 }
 function renderClassAlert(c,cs){
   if(!cs||cs.status==='clean'||cs.status==='sending')return null;
-  const box=el('div','classes-class-alert');
-  box.setAttribute('role','alert');
+  const box=cloneHtmlTemplate('hierarchy-class-alert-template');
   const msgText=cs.conflict
     ? (cs.conflict.message||'A newer version of this class was saved elsewhere. Local changes are preserved.')
     : cs.rejected
@@ -353,8 +350,8 @@ function renderClassAlert(c,cs){
       : cs.status==='pending-offline'
         ? 'Changes saved locally while offline.'
         : 'Unsaved changes for this class.';
-  const msg=el('span','',msgText);
-  const actions=el('div','classes-class-alert-actions');
+  box.querySelector('span').textContent=msgText;
+  const actions=box.querySelector('.classes-class-alert-actions');
   if(!cs.conflict&&!cs.rejected&&(cs.dirty||cs.pending)){
     actions.append(button('Save class',()=>run(()=>serverAction(()=>adapter.save(c.id),{saving:true})),'primary',busy||navigator.onLine===false));
   }
@@ -367,7 +364,6 @@ function renderClassAlert(c,cs){
       return serverAction(()=>adapter.discardAndReload(c.id));
     }),'secondary',busy||navigator.onLine===false));
   }
-  box.append(msg,actions);
   return box;
 }
 function renderClass(match){
@@ -376,24 +372,24 @@ function renderClass(match){
   const blocked=Boolean(cs&&(cs.conflict||cs.rejected||cs.pending||cs.sending));
   const readOnlyClass=Boolean(c.read_only||c.archived_at),enabled=canEdit()&&!readOnlyClass&&!blocked;
   const canDeleteClass=canEdit()&&!blocked&&!c.archived_at;
-  const card=el('article','cloud-class teaching-class'+(readOnlyClass?' is-archived':''));
+  const card=cloneHtmlTemplate('hierarchy-class-card-template');card.classList.toggle('is-archived',readOnlyClass);
   const alert=renderClassAlert(c,cs);
   if(alert)card.append(alert);
   const toggle=()=>{setBranchExpanded(openClasses,searchClasses,c.id,searching,!expanded);renderRows();};
   const row=branchRow('class',c,c,expanded,toggle,enabled,canEdit(),cs,canDeleteClass);marked(row,match.title);card.append(row);
   if(expanded){
-    const panel=el('div','class-expanded-panel'),units=el('div','teaching-units');panel.id='class-panel-'+c.id;
-    const fullTitle=el('div','hierarchy-full-title',c.title);fullTitle.hidden=true;panel.append(fullTitle);
+    const panel=cloneHtmlTemplate('hierarchy-class-panel-template'),units=panel.querySelector('.teaching-units');panel.id='class-panel-'+c.id;
+    const fullTitle=el('div','hierarchy-full-title',c.title);fullTitle.hidden=true;panel.prepend(fullTitle);
     const activeSort=organizer.sortFor('classes');
     for(const u of sortBrowserItems(c.units,activeSort,'units')){
-      const m=match.units.get(u.id),open=branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size),box=el('section','teaching-unit');
+      const m=match.units.get(u.id),open=branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size),box=cloneHtmlTemplate('hierarchy-unit-card-template');
       const toggleUnit=()=>{setBranchExpanded(openUnits,searchUnits,u.id,searching,!open);renderRows();};
       const ur=branchRow('unit',u,c,open,toggleUnit,enabled,false);marked(ur,m?.title);box.append(ur);
-      if(open){const contents=el('div','unit-expanded-panel'),list=el('div','ordered-teaching-content');contents.id='unit-panel-'+u.id;for(const item of sortBrowserItems(u.content_items,activeSort,'content'))list.append(contentRow(item,u,c,enabled,m));if(!u.content_items.length)list.append(el('p','empty-card','No lessons or assignments yet. Use the buttons above to add content.'));contents.append(list);box.append(contents);}
+      if(open){const contents=cloneHtmlTemplate('hierarchy-unit-panel-template'),list=contents.querySelector('.ordered-teaching-content');contents.id='unit-panel-'+u.id;for(const item of sortBrowserItems(u.content_items,activeSort,'content'))list.append(contentRow(item,u,c,enabled,m));if(!u.content_items.length)list.append(el('p','empty-card','No lessons or assignments yet. Use the buttons above to add content.'));box.append(contents);}
       units.append(box);
     }
     if(!c.units.length)units.append(el('p','empty-card','No units yet. Add a unit to organize lessons and assignments.'));
-    panel.append(units);card.append(panel);
+    card.append(panel);
   }
   return card;
 }

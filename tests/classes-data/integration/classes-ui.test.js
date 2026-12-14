@@ -36,7 +36,7 @@ test('Classes activates the shared Classes CSS scope and control hooks',()=>{
   assert.match(html,/<body class="[^"]*\bcloud-classes-mode\b/);
   assert.match(entry,/browser-status-target/);
   assert.match(entry,/dataset\.publicationState/);
-  assert.match(entry,/['"]chevron['"]/);
+  assert.match(html,/class="chevron" aria-hidden="true"/);
   const css=readFileSync(new URL('../../../web/classes.css',import.meta.url),'utf8');
   assert.doesNotMatch(css,/\.classes-toolbar\s*\{/);
 });
@@ -46,7 +46,8 @@ test('Classes retains the rename pencil on expanded rows and restores controls a
   assert.match(css,/body\.cloud-classes-mode\.classes-preview \.browser-expanded-row \.rename-trigger\{display:inline-flex/);
   assert.match(entry,/finally\{busy=false;savingWorkspace=false;renderControls\(\);renderRows\(\);\}/);
   assert.match(entry,/writes&&latest\?\.editable&&!busy/);
-  assert.match(entry,/'rename-trigger',!enabled/);
+  assert.match(html,/class="rename-trigger" data-rename/);
+  assert.match(entry,/rename\.disabled=!enabled/);
   assert.match(html,/id="save"[^>]*\bhidden\b/);
   assert.match(html,/id="discard-reload"[^>]*\bhidden\b/);
   assert.match(entry,/const showSave=editableNow&&\(offline\|\|latest\.saveableCount>0\)/);
@@ -340,7 +341,8 @@ test('Classes lock-safe delete preserves locked assignments and ancestors, repla
   assert.equal(items[1].assessment.continuous_recording,true);
 
   const nodeEditor=readFileSync(new URL('../../../web/classes-data/views/node-editor.js',import.meta.url),'utf8');
-  assert.match(entry,/classes-activity-meta/);
+  assert.match(html,/class="classes-activity-meta"/);
+  assert.match(entry,/hierarchy-activity-template/);
   assert.match(entry,/confirmUnpublishIfLocked/);
   assert.match(entry,/type:'replace'/);
   assert.match(nodeEditor,/classes-lock-banner/);
