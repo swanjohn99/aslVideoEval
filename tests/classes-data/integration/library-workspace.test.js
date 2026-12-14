@@ -35,7 +35,11 @@ test('offline edits survive reload, unchanged entries are not downloaded, retrie
   const open=()=>createLibraryWorkspace({accountId:'a',type:'lesson',storage,transport,online:()=>online,encode:encodeLibraryEntry,decode:decodeLibraryEntry,saveId:()=> 'stable'});
   let w=open();
   await w.refresh();await w.refresh();assert.equal(reads,1);
-  online=false;await w.save({...remote,title:'Offline edit'});w.close();
+  online=false;await w.save({...remote,title:'Offline edit'});
+  assert.equal((await w.getAccepted('one')).title,'Original');
+  await w.save({...await w.get('one'),title:'Offline edit'});
+  assert.equal((await w.getAccepted('one')).title,'Original');
+  w.close();
   w=open();assert.equal((await w.list())[0].title,'Offline edit');
   online=true;await w.refresh();assert.equal((await w.records())[0].status,'pending');
   fail=false;await w.refresh();assert.equal(seen.length,2);assert.deepEqual(seen[0],seen[1]);
@@ -48,4 +52,23 @@ test('conflict does not discard local intent when server removes the entry',asyn
   await w.save(entry());online=true;await w.refresh();
   assert.equal((await w.records())[0].status,'conflict');assert.equal((await w.list())[0].title,'Original');
   await assert.rejects(w.save(entry()),{code:'SAVE_PENDING'});w.close();
+});
+
+
+test('offline Library edits coalesce only before their first send; ambiguous attempts stay frozen',async()=>{
+  let online=false,fail=true;
+  const ws=createLibraryWorkspace({accountId:'teacher',type:'lesson',storage:createMemoryClassStorage(),
+    encode:encodeLibraryEntry,decode:decodeLibraryEntry,online:()=>online,
+    transport:{async manifest(){return {library_revision:1,entries:[]};},async commit(){if(fail)throw Error('lost reply');}}
+  });
+  await ws.save(entry('lesson',0));
+  await ws.save({...await ws.get('one'),title:'Second offline edit'});
+  assert.equal((await ws.get('one')).title,'Second offline edit');
+  assert.equal((await ws.records())[0].attempted,false);
+  online=true;
+  await ws.refresh();
+  assert.equal((await ws.records())[0].attempted,true);
+  await assert.rejects(ws.save({...await ws.get('one'),title:'Must stay frozen'}),/pending Library change/);
+  assert.equal((await ws.get('one')).title,'Second offline edit');
+  ws.close();
 });

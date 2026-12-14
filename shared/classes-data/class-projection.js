@@ -60,6 +60,7 @@ function projectStudentItem(item){
   // Preserve old prompts when present; don't create them on comment-native items.
   if(own(item,'description'))base.description=item.description;
   if(own(item,'asset_id'))base.asset_id=item.asset_id;
+  if(own(item,'video_replaced_at'))base.video_replaced_at=item.video_replaced_at;
   if(own(item,'comments')&&Array.isArray(item.comments)){
     base.comments=projectStudentStudyComments(item.comments);
   }

@@ -1,3 +1,7 @@
+import {createLibraryWorkspace,libraryLockPrefix} from './classes-data/library-workspace.js';
+import {libraryNode} from './classes-data/library-catalog.js';
+import {syncLibraryClasses} from './classes-data/library-background-sync.js';
+import {createActiveAppSession} from './active-app-session.js';
 import {mountClassArchiveView} from './class-archive-view.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
 import {openClassArchiveExport} from './class-archive-api.js';
@@ -208,6 +212,26 @@ let pendingStudioFromLibrary = studioStartupParams.get('from') === 'library';
 teacherContentExpanded = pendingStudioFromClasses || studioStartupParams.has('assignment') || studioStartupParams.has('unit_lesson');
 const requestedLibraryEntryId = studioStartupParams.get('library_entry');
 let studioLibraryEntry = null;
+let studioBlobLibrary=null,studioBlobDocument=null,studioLibraryGate=null;
+const requestedLibraryWorkspace=studioStartupParams.get('library_workspace');
+const requestedLibraryNode=studioStartupParams.get('library_node');
+function projectBlobLibraryNode(document){
+  const node=libraryNode(document,requestedLibraryNode||document.id);
+  return {...node,library_type:node.type||document.library_type};
+}
+async function openBlobLibrary(){
+  if(!['class','unit','assignment','lesson'].includes(requestedLibraryWorkspace))throw Error('Invalid Library workspace.');
+  studioLibraryGate=createActiveAppSession({prefix:libraryLockPrefix(requestedLibraryWorkspace)});
+  if(!await studioLibraryGate.acquire(lmsUser.id))throw Error('Close the other editor for this Library before editing here.');
+  studioBlobLibrary=createLibraryWorkspace({accountId:lmsUser.id,type:requestedLibraryWorkspace,onSaved:()=>syncLibraryClasses(lmsUser.id),canWrite:()=>studioLibraryGate.snapshot().active});
+  await studioBlobLibrary.refresh();
+  studioBlobDocument=await studioBlobLibrary.get(requestedLibraryEntryId);
+  if(!studioBlobDocument)throw Error('Library entry no longer exists.');
+  const node=projectBlobLibraryNode(studioBlobDocument);
+  if(!['lesson','assignment'].includes(node.library_type))throw Error('Choose a lesson or assignment to edit in Studio.');
+  window.addEventListener('pagehide',()=>{studioBlobLibrary?.close();studioLibraryGate?.release();},{once:true});
+  return node;
+}
 let studioDraftTarget = null;
 let skippedOperationalStateOnBoot = false;
 const displayStudioClasses=()=>lmsClassTree?.classes||[];
@@ -2701,6 +2725,17 @@ function renderAssignmentDiscussion(context) {
 }
 async function saveLibraryEntryContent(patch) {
   if (!studioLibraryEntry?.id) throw new Error('Library entry is unavailable.');
+  if(studioBlobLibrary){
+    const next=structuredClone(studioBlobDocument),node=libraryNode(next,requestedLibraryNode||next.id);
+    if(Object.hasOwn(patch,'asset_id')&&node.asset_id&&node.asset_id!==patch.asset_id)node.video_replaced_at=Date.now();
+    for(const key of ['title','description','asset_id','comments','quiz'])if(Object.hasOwn(patch,key))node[key]=structuredClone(patch[key]);
+    const result=await studioBlobLibrary.save(next);
+    studioBlobDocument=await studioBlobLibrary.get(next.id);
+    studioLibraryEntry=projectBlobLibraryNode(studioBlobDocument);
+    if(result.error)notify('Saved locally: '+result.error.message,true);
+    else if(result.status==='pending')notify('Saved locally; Library sync pending.');
+    return {item:studioLibraryEntry};
+  }
   const path = '/api/teaching-library/' + encodeURIComponent(studioLibraryEntry.id);
   const nextTitle = patch.title !== undefined ? patch.title : studioLibraryEntry.title;
   const nextDescription = patch.description !== undefined ? patch.description : (studioLibraryEntry.description || []);
@@ -2755,6 +2790,7 @@ function notifyLibraryUpdated(entryId, contentRevisionId = null) {
 if (librarySyncChannel) {
   librarySyncChannel.onmessage = event => {
     if (event?.data?.type !== 'library-updated') return;
+    if (studioBlobLibrary) return;
     if (!studioLibraryEntry?.id || (event.data.entryId && event.data.entryId !== studioLibraryEntry.id)) return;
     void storage.request('/api/teaching-library/' + encodeURIComponent(studioLibraryEntry.id))
       .then(fresh => {
@@ -2817,7 +2853,7 @@ function renderLibraryDiscussion() {
     video_asset_id: studioLibraryEntry.asset_id || null,
     comments_private: studioLibraryEntry.library_type === 'assignment'
   };
-  const backHref = libraryUrl(studioLibraryEntry.library_type === 'assignment' ? 'assignment' : 'unit');
+  const backHref = studioBlobLibrary?'/library?type='+requestedLibraryWorkspace:libraryUrl(studioLibraryEntry.library_type === 'assignment' ? 'assignment' : 'unit');
   pendingStudioFromLibrary = false;
   unitDiscussion = mountUnitDiscussion(root, {
     entry,
@@ -2829,6 +2865,7 @@ function renderLibraryDiscussion() {
     backLabel: 'Back to Library',
     onNavigateBack: navigateBackFromDiscussion,
     chooseFeedbackLibrary:chooseStudioFeedbackLibrary,saveFeedbackLibrary:saveStudioFeedbackLibrary,getFeedbackShortcuts:()=>state?.session?.shortcuts,
+    onSaveLibraryContent: studioBlobLibrary?saveLibraryEntryContent:null,
     onSaveLibraryComments: nextComments => saveLibraryEntryContent({comments: nextComments})
   });
 }
@@ -5392,7 +5429,7 @@ async function boot() {
     if (isLmsTeacher || isLmsStudent) state.session.source_folder = '';
     if (isLmsTeacher && requestedLibraryEntryId) {
       try {
-        studioLibraryEntry = await storage.request('/api/teaching-library/' + encodeURIComponent(requestedLibraryEntryId));
+        studioLibraryEntry = requestedLibraryWorkspace?await openBlobLibrary():await storage.request('/api/teaching-library/' + encodeURIComponent(requestedLibraryEntryId));
       } catch (error) {
         notify('Could not open Library entry in Studio: ' + error.message, true);
       }
@@ -6304,6 +6341,7 @@ async function handleStudioLiveSync({data, target}) {
       }
     }
   } else if (target.role === 'teacher') {
+    if(Number.isSafeInteger(data.library_revision))await syncLibraryClasses(lmsUser?.id,{revision:data.library_revision,classRevisionKey:JSON.stringify(data.classes)});
     const classesMatch = await storage.teacherClassStore?.matchesSyncRevisions?.({
       classes: data.classes,
       assets_revision: data.assets_revision,

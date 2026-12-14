@@ -154,3 +154,73 @@ Each of the four Library types has its own account/origin-scoped IndexedDB names
 The standalone Class Library uses this controller for cached browsing, rename, delete and retry on reconnect. The other three Library types use the same storage and codec, warm their blob cache online and can browse cached titles offline; their legacy online editors remain unchanged until the shared tree UI migration. Teacher Response Library stays network-only. No live-link reconciliation is introduced here.
 
 The staging Library offline worker has its own scope/cache family, and precaches the release-matched shell and static dependencies; API and media requests remain network-only. An embedded authenticated account plus the last verified local account marker is required offline. Online startup and reconnect verify identity, lifecycle capabilities and release before syncing. Sign-out clears both shell cache families and the offline account marker, not IndexedDB drafts. Offline Library media playback is not guaranteed.
+
+
+## Phases 4–5 — shared authoring and reuse
+
+All four instructional Library routes now mount the same tree manager, controls,
+local-first workspace and picker. Classes uses the same catalog, Library domain
+operations, native controls and Studio handoff. Teacher Response Library retains
+its separate editor. The old instructional managers are no longer mounted on
+standalone Library routes; their remaining legacy callers and storage cleanup
+belong to Phase 6.
+
+Owned trees support creation, renaming, duplication, ordering, removal, tags,
+favorites, expected response formats, exports and nested Studio editing. Library
+editors do not offer class administration. Classes can Link or Copy at the root,
+unit and item levels, export branches, and Detach in place. Copies preserve nested
+direct links; occurrence IDs and class settings survive detach. Inactive classes
+retain their direct Copy and export actions while their content stays read-only.
+Linked ancestry blocks instructional edits and points to the controlling source.
+
+The shared picker hydrates account-scoped cached entries before refreshing.
+Unaccepted local entries cannot be linked; cached copies remain usable offline.
+Unsent offline Library edits can be coalesced. Pending records retain their last accepted compressed bytes so offline reuse of nested links never exposes an unaccepted source edit. Once a request has been attempted,
+its save ID and bytes stay frozen until acknowledged or explicitly resolved;
+conflicts and rejections preserve local work. Nested Studio edits acquire the
+same Library workspace gate, save the complete parent document, and retain its
+normal pending/conflict handling. Opening Studio from the manager navigates the
+same tab so the Library gate is released before Studio acquires it.
+
+A `video_replaced_at` marker on instructional content distinguishes older
+item-level timestamps after a video replacement. It is carried through Library
+materialization and authorized student projections. Playback labels old or
+orphaned timestamps as detached and never seeks the replacement video. Discussion
+messages and single-writer student comment blobs are not rewritten.
+
+### Revision-driven reconciliation
+
+Both teacher revision transports preserve the piggybacked `library_revision`.
+Classes checks this against IndexedDB metadata, fetches one Library manifest and
+only changed documents, and reconciles clean active classes through
+`createClassBlobController`. Only changed class content is saved. Dirty or
+conflicted classes are deferred in local metadata and retried at the same Library
+revision after resolution. Schedule conflicts retain the existing class, record
+a local warning and display it beside that class. Started assignments whose
+source disappears remain tombstones; unstarted occurrences are removed. Ended
+classes are skipped, including grace-period snapshots.
+
+Acknowledged Library saves notify Classes through an account-scoped channel.
+When no Classes editor holds the gate, Library and Teacher Studio can temporarily
+acquire that same gate and run the shared Classes controller. Teacher Studio uses
+its existing `/studio/sync` counter to wake this process. Library drafts are never
+propagated: reconciliation reads authoritative saved data when a Library record
+has a local outbox. Failed downloads do not advance the reconciliation watermark.
+The later #390 splitting workflow and Activity Center integration remain separate.
+
+Delete confirmations use saved active Classes in the account-scoped IndexedDB
+cache, count distinct classes and assignment occurrences, and label potentially
+stale counts. A missing/unreadable cache is reported as unavailable. No deletion
+impact request reads D1.
+
+Validation commands: `npm run test:all`, `npm run test:library:shared`, and
+`npm run build:cloudflare`. Phase 6 staging rollout, availability verification,
+metrics and legacy storage cleanup remain outstanding; no deployment or data
+reset is performed by this change.
+
+
+## Phase 6 — rollout and cleanup gates
+
+An additive migration snapshots owners with legacy instructional entries into a durable rollout queue. The first Library manifest for a queued owner attempts that owner's migration; scheduled cleanup also attempts a small batch of queued owners, oldest attempt first. Existing blob entries win over legacy data. A durable deletion receipt prevents a deleted blob from being resurrected by a retry; guarded inserts check the receipt in the same SQL statement. Failures leave owners queued for retry and do not silently declare completion. Owners with no legacy data are not queued. The existing Studio and Classes sync polls remain unchanged (no additional Library query); the explicit Library manifest has one indexed queue lookup. Migration is not run by ordinary sync polls.
+
+The staging verification must use existing data without a reset, verify preview availability, check all four manifests and their revision counter, and report measured D1 query/read/write/unmeasured headers. CI runs the full suite and shared Library browser coverage. A backfill completion marker and preserved legacy data are not proof that old routes are unused: retain legacy tables, media references and routes while shared-content, media authorization or old Studio callers still depend on them. Only remove them in a separately verified cutover after inventorying all remaining callers and confirming data preservation. Do not use destructive reset as migration evidence. A legacy blob deleted before the new receipt migration cannot be inferred from current rows alone; check historical records before rollout if such deletes occurred.

@@ -12,7 +12,7 @@ export function isLinkedLibraryItem(item){
 }
 
 export function studioEditUrl({kind,item,unit,course}){
-  if((kind!=='lesson'&&kind!=='assignment')||!item?.id||!unit?.id||!course?.id||isLinkedLibraryItem(item))return null;
+  if((kind!=='lesson'&&kind!=='assignment')||!item?.id||!unit?.id||!course?.id||isLinkedLibraryItem(item)||isLinkedLibraryItem(unit)||isLinkedLibraryItem(course))return null;
   const query=new URLSearchParams({
     view:'teaching',
     tab:kind==='lesson'?'lessons':'assignments',
@@ -34,7 +34,7 @@ export function composeNodeSections({kind,item,course,unit,renameOnly=false,clas
   const sections=[schedule];
   if(classSettings){sections.push(classSettings);classSettings.element?.addEventListener?.('input',()=>schedule.refresh?.());classSettings.element?.addEventListener?.('change',()=>schedule.refresh?.());}
   if(kind==='assignment'){
-    sections.push((factories.assessment||createAssessmentEditor)(item));
+    sections.push((factories.assessment||createAssessmentEditor)(item,{inheritedResponseMode:item.expected_response_format??(item.response_mode_override===null?item.assessment?.response_mode:null)}));
     sections.push(schedule.assignmentDeadline);
   }
   return sections;
@@ -46,6 +46,7 @@ export function openNodeEditor({kind,item,course,unit,renameOnly=false,classOpti
   dialog.querySelector('.eyebrow').textContent=kind.toUpperCase();
   dialog.querySelector('h2').textContent=headingText;
   const title=body.querySelector('[data-name]');title.value=item?.title||'';
+  title.readOnly=kind!=='class'&&Boolean(isLinkedLibraryItem(item)||isLinkedLibraryItem(unit)||isLinkedLibraryItem(course));
   body.querySelector('[data-name-label]').textContent=kind[0].toUpperCase()+kind.slice(1)+' name';
   if(!item||renameOnly)body.querySelector('[data-editor-section="details"] h3').remove();
   const sections=composeNodeSections({kind,item,course,unit,renameOnly,classOptions});
@@ -66,7 +67,7 @@ export function openNodeEditor({kind,item,course,unit,renameOnly=false,classOpti
     manageBtn.onclick=()=>assignmentAccessOptions.onOpenAccess?.(updateSummary);
     callout.before(accessCallout);
   }
-  if((kind==='lesson'||kind==='assignment')&&item&&!renameOnly&&onEditInStudio&&!isLinkedLibraryItem(item)){
+  if((kind==='lesson'||kind==='assignment')&&item&&!renameOnly&&onEditInStudio&&!isLinkedLibraryItem(item)&&!isLinkedLibraryItem(unit)&&!isLinkedLibraryItem(course)){
     callout.querySelector('p').textContent=kind==='assignment'?'Instruction text, video upload/recording, and timestamped quiz checkpoints are edited in Studio.':'Instruction text, video upload/recording, and timed comments are edited in Studio.';
     callout.querySelector('[data-edit-studio]').onclick=()=>{dialog.close();onEditInStudio();};
   }else callout.remove();

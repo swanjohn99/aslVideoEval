@@ -9,6 +9,7 @@ import {
   saveTeacherLibraryEntry,
   deleteTeacherLibraryEntry,
   backfillLegacyTeachingLibraries,
+  runLegacyLibraryRollout,
 } from '../../../cloudflare/library-blobs.js';
 import {
   saveTeacherClass,
@@ -497,7 +498,7 @@ test('library_blobs CRUD routes enforce validation, ownership, concurrency, and 
 });
 
 test('backfillLegacyTeachingLibraries migrates teaching_library_entries and unit_library_entries losslessly without media_references collision', async t => {
-  const {db, env} = setupFullDb(t);
+  const {db, env, call, queries} = setupFullDb(t);
   const now = 60_000_000;
   const teacherId = 't-backfill';
   seedUser(db, teacherId, 'backfill@example.edu', 'Backfill Teacher', now);
@@ -574,6 +575,33 @@ test('backfillLegacyTeachingLibraries migrates teaching_library_entries and unit
   const secondRun = await backfillLegacyTeachingLibraries(env.DB, teacherId, now + 2000);
   assert.equal(secondRun.migrated, 0);
   assert.equal(secondRun.skipped, 2);
+
+  // Emulate the migration's owner queue for this fixture (seeded after schema).
+  db.prepare('INSERT INTO library_rollout_queue(owner_id) VALUES(?)').run(teacherId);
+  const teacher={id:teacherId,email:'backfill@example.edu',display_name:'Backfill Teacher'};
+  const before=await (await call('/teacher/library/revisions',{user:teacher})).json();
+  assert.equal(before.entries.length,2);
+  assert.equal(typeof db.prepare('SELECT completed_at FROM library_rollout_queue WHERE owner_id=?').get(teacherId).completed_at,'number');
+  queries.length=0;
+  await call('/teacher/library/revisions',{user:teacher});
+  assert.ok(!queries.some(q=>q.includes('JOIN authored_revisions')),'Completed rollout never scans legacy entries again');
+
+  await deleteTeacherLibraryEntry(env.DB,teacherId,'legacy-assign-1',{base_revision:1,save_id:'delete-legacy'});
+  // Deliberately replay the backfill and simulate a queued retry.
+  const replay=await backfillLegacyTeachingLibraries(env.DB,teacherId,now+3000);
+  assert.equal(replay.migrated,0);
+  assert.equal(await loadTeacherLibraryEntry(env.DB,teacherId,'legacy-assign-1'),null);
+  const badLink={...unitDoc,id:'new-unit-with-deleted-child',revision:0};
+  const rejected=await call('/teacher/library/new-unit-with-deleted-child',{
+    method:'PUT',user:teacher,
+    headers:{'X-Base-Revision':'0','X-Save-Id':'deleted-child-link','X-Library-Type':'unit'},
+    body:gzipJson(badLink)
+  });
+  assert.equal(rejected.status,403,'Retained legacy row must not authorize new links');
+  db.prepare('UPDATE library_rollout_queue SET completed_at=NULL WHERE owner_id=?').run(teacherId);
+  assert.deepEqual(await runLegacyLibraryRollout(env.DB,now+4000),{completed:1,failed:0,migrated:0,skipped:2});
+  assert.equal(await loadTeacherLibraryEntry(env.DB,teacherId,'legacy-assign-1'),null);
+  assert.equal((await runLegacyLibraryRollout(env.DB,now+5000)).completed,0);
 });
 
 test('archival retains ended classes and Library links during grace, then freezes them at the exact cutoff', async t => {
