@@ -1,11 +1,14 @@
 import {execFileSync,spawnSync} from 'node:child_process';
-import {readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
-import {join,resolve} from 'node:path';
+import {readFileSync,writeFileSync,mkdtempSync,rmSync,existsSync} from 'node:fs';
+import {join,resolve,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import semver from 'semver';
 export function audit(cwd) {
- const result=spawnSync('npm',['audit','--json','--package-lock-only','--ignore-scripts'],{cwd,encoding:'utf8',timeout:120000,maxBuffer:64*1024*1024,env:{...process.env,npm_config_cache:join(tmpdir(),'quality-audit-cache')}});
+ const npmCli=process.env.npm_execpath || join(dirname(process.execPath),'node_modules/npm/bin/npm-cli.js');
+ const command=process.platform==='win32' && existsSync(npmCli) ? process.execPath : 'npm';
+ const prefix=command===process.execPath ? [npmCli] : [];
+ const result=spawnSync(command,[...prefix,'audit','--json','--package-lock-only','--ignore-scripts'],{cwd,encoding:'utf8',timeout:120000,maxBuffer:64*1024*1024,env:{...process.env,npm_config_cache:join(tmpdir(),'quality-audit-cache')}});
  if(result.error||![0,1].includes(result.status))throw Error('npm audit unavailable: '+(result.error?.message||result.stderr));
  const data=JSON.parse(result.stdout);if(data.error||!data.vulnerabilities||!data.metadata)throw Error('Invalid audit response');return data;
 }
