@@ -39,3 +39,10 @@ test('deep nesting and cognitive limits block actual over-limit code', async () 
   assert.ok(compare([], constructor).some(f => f.rule === 'max-params'));
   assert.ok((await scanSource('if(true){if(true){if(true){if(true){if(true){}}}}}')).some(f => f.function === '<module>'));
 });
+
+test('CRLF preserves duplicate function identities without concealing changes', async () => {
+  const source = 'const values = [\n' + complex(24) + ',\n' + complex(24) + '\n];';
+  const before = await scanSource(source);
+  assert.equal(compare(before, await scanSource(source.replaceAll('\n', '\r\n'))).length, 0);
+  assert.equal(compare(before, await scanSource(source.replace('];', ',' + complex(24) + '];').replaceAll('\n', '\r\n'))).length, 1);
+});
