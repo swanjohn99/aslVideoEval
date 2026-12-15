@@ -1,1 +1,5 @@
-{"version":"1.7.7","sha256":"023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757"}
+{
+  "version": "1.7.7",
+  "sha256": "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757",
+  "windowsSha256": "7f12f1801bca3d480d67aaf7774f4c2a6359a3ca8eebe382c95c10c9704aa731"
+}
