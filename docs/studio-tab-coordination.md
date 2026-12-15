@@ -56,4 +56,3 @@ This document describes the technical architecture for single-active-Studio tab 
   - `web/grant.js`: `.portal-topbar a[href="/studio"]`, `.portal-topbar a.brand`, and `mountAccountMenu` share `bindStudioLink` and `#error` status reporting (`preserveTarget: true`, `allowSameTabFallback: false`).
 - **Dead code removal:** Removed unused `studentClassRow` and its exclusive helpers (`focus`, `mark`, `expander`, `itemsFor`) from `web/class-browser.js`.
 - **Browser test coverage:** Real multi-tab Chromium coverage lives in `tests/studio-tab-browser.test.js` (`window.open`, `navigator.locks`, `BroadcastChannel`, simultaneous launch race, blocked retry recovery, `persistAccountMode`, `bindStudioLink`, and cross-account isolation).
-
