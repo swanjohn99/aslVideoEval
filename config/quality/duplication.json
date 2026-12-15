@@ -1,0 +1,6 @@
+{
+  "minLines": 6,
+  "minTokens": 50,
+  "ignore": ["**/node_modules/**", "**/vendor/**", "**/dist/**", "**/build/**", "**/coverage/**", "**/*.min.js", "**/*.map"],
+  "format": ["javascript", "typescript", "css", "markup"]
+}
