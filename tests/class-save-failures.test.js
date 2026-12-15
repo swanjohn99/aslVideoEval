@@ -189,7 +189,11 @@ test('failed best-effort sync metadata still broadcasts while downloaded class d
   const adapter = openAdapter(true);
   t.after(() => adapter.close());
   const loaded = await adapter.load();
+  // The controller unrefs its channels; a test timeout alone cannot keep Node alive.
+  const messageDeadline = setTimeout(() => synced.reject(Error('Timed out waiting for sync-completed broadcast')), 10000);
+  t.after(() => clearTimeout(messageDeadline));
   const broadcast = await synced.promise;
+  clearTimeout(messageDeadline);
   assert.equal(broadcast.origin, 'classes');
   assert.ok(broadcast.syncedAt > 0);
   assert.equal(loaded.status, 'clean');
