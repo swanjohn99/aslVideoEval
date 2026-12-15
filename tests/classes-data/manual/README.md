@@ -1,4 +1,20 @@
-# Manual staging Classes stress test
+# Staging Classes browser tests
+
+The default **roles** option in **Test Classes on staging** signs in the
+configured teacher and a separate synthetic student in isolated Chromium
+contexts. It checks both Classes views, revision requests and independent
+logout without creating or deleting classes. The staging Worker must include
+the student session handler. With Playwright Chromium installed and
+`STAGING_TEST_AUTH_SECRET` set, run
+`node tests/classes-data/manual/staging-roles.mjs`.
+
+The student uses a fixed reserved email. The endpoint accepts only teacher
+and student selectors and ignores caller-supplied emails. Both sessions use
+normal account authorization. Student mode does not enroll anyone.
+
+## Destructive teacher stress test
+
+Choose **stress** explicitly. This deletes existing classes for the test teacher.
 
 Run via the **Test Classes on staging** GitHub Actions workflow (`.github/workflows/test-classes-staging.yml`), or locally with `STAGING_TEST_AUTH_SECRET` set:
 
