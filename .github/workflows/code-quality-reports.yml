@@ -22,14 +22,14 @@ jobs:
         run: mkdir -p "$RUNNER_TEMP/code-quality"
       - name: Dependency-cruiser architecture report
         run: |
-          npm exec --yes --package=dependency-cruiser@17 -- depcruise --version
-          npm exec --yes --package=dependency-cruiser@17 -- depcruise --config .dependency-cruiser.json --output-type json --output-to "$RUNNER_TEMP/code-quality/dependencies.json" web cloudflare shared
+          node node_modules/dependency-cruiser/bin/dependency-cruise.mjs --version
+          node node_modules/dependency-cruiser/bin/dependency-cruise.mjs --config .dependency-cruiser.json --output-type json --output-to "$RUNNER_TEMP/code-quality/dependencies.json" web cloudflare shared
       - name: jscpd duplication report
         if: ${{ !cancelled() }}
         run: |
           mkdir -p "$RUNNER_TEMP/code-quality"
-          npm exec --yes --package=jscpd@4 -- jscpd --version
-          npm exec --yes --package=jscpd@4 -- jscpd web cloudflare shared slide-recorder/src scripts extension --min-lines 6 --min-tokens 50 --ignore "**/node_modules/**,**/vendor/**,**/dist/**,**/build/**,**/coverage/**,**/*.min.js,**/*.map" --reporters console,json --output "$RUNNER_TEMP/code-quality/duplication"
+          node node_modules/jscpd/bin/jscpd --version
+          node node_modules/jscpd/bin/jscpd web cloudflare shared slide-recorder/src scripts extension --min-lines 6 --min-tokens 50 --ignore "**/node_modules/**,**/vendor/**,**/dist/**,**/build/**,**/coverage/**,**/*.min.js,**/*.map" --reporters console,json --output "$RUNNER_TEMP/code-quality/duplication"
       - name: Generate combined HTML report
         if: ${{ !cancelled() }}
         run: |

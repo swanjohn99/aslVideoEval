@@ -1,0 +1,60 @@
+# Static analysis enforcement
+
+Issue [#407](https://github.com/swanjohn99/aslVideoEval/issues/407) starts from `5d33fd9e28bc82ed1f892ddbe25d31d49a174462`, synced with origin/main. The independent observer reviews the assignments and combined result; the repository owner retains approval and merge authority. No deployment or protection changes are part of this work.
+
+## Execution and ownership
+
+The integrator owns package scripts and lockfile, shared ESLint configuration, the aggregate runner, workflows and shared instructions. F owns complexity; G owns architecture; H owns scoped contracts; I owns duplication and dead code; J owns markup and accessibility; K owns workflow validation and dependency comparison. Each assignment has its own `codex/407-*` branch and isolated worktree from the starting SHA, plus the common pinned toolchain commit `522ea25`.
+
+| Command | Owner | Intended scope / evidence |
+| --- | --- | --- |
+| `npm run quality:lint -- <base>` | Integrator | Changed/untracked JavaScript and TypeScript under shared ESLint config; renamed files meet current rules. |
+| `npm run quality:complexity -- <base>` | F | Application JavaScript function metrics; see [complexity](quality-complexity.md). |
+| `npm run quality:architecture -- <base>` | G | Full web, Worker and shared graph; see [public entry points and boundaries](quality-architecture.md). |
+| `npm run quality:types -- <base>` | H | Selected shared domain contracts and static reverse caller closure; see [contracts](quality-types.md). |
+| `npm run quality:duplication -- <base>` | I | Existing jscpd application/recorder/scripts/extension scope; see [duplication and dead code](quality-duplication.md). |
+| `npm run quality:dead-code -- <base>` | I | Knip with browser HTML, Worker, recorder and dynamic entries; see [scope](quality-duplication.md). |
+| `npm run quality:html -- <base>` | J | First-party web HTML; see [markup](quality-markup.md). |
+| `npm run quality:css -- <base>` | J | First-party web CSS; see [markup](quality-markup.md). |
+| `npm run quality:workflow -- <base>` | K | GitHub Actions workflow validation; see [workflow and dependency evidence](quality-workflow.md). |
+| `npm run quality:dependencies -- <base>` | K | Same audit information applied to base/candidate manifests; see [workflow and dependency evidence](quality-workflow.md). |
+| `npm run test:quality:accessibility` | J | Isolated teacher/student browser screens; clean scoped axe rules block, broader findings are advisory. |
+
+`npm run quality -- <base>` aggregates the deterministic static scanners once. `npm run acceptance -- <base>` preserves the baseline tests and forwards the same base to quality. The default base is HEAD for local uncommitted changes; use the actual PR target merge-base for the complete branch. An unchanged historical finding can pass only under that scanner's individual matching rules. Resolving an unrelated finding cannot pay for a new one. Scanner failure is not a clean report. Enforcement scope/configuration/version changes require explicit owner review.
+
+## Local validation
+
+Run `npm ci`, the affected focused command and its fixture tests during implementation. Before committing run `npm run acceptance -- <base>`, `npm run test:quality`, affected functional suites/builds and `git diff --check`. For browser coverage install Chromium, then run `npm run test:classroom:browser` and `npm run test:quality:accessibility`; use synthetic accounts and isolated storage. Browser dependencies remain outside browserless acceptance.
+
+In this Cloud environment the default npm and Chromium caches are outside writable roots. Use `npm_config_cache=/tmp/407-npm-root` and `PLAYWRIGHT_BROWSERS_PATH=/tmp/407-browsers` for local commands. These are environment workarounds, not repository requirements.
+
+## CI and protection
+
+The unfiltered PR/merge-group quality workflow runs functional browserless acceptance independently from scanners. It does not invoke the aggregate quality command a second time. The classroom workflow retains its independent Chromium journey and adds isolated accessibility. Deployment workflows remain independent.
+
+Recommended exact check names: `Browserless acceptance`, `Lint and architecture`, `Static analysis (complexity)`, `Static analysis (types)`, `Static analysis (duplication)`, `Static analysis (dead-code)`, `Static analysis (html)`, `Static analysis (css)`, `Static analysis (workflow)`, `Static analysis (dependencies)`, `Static analysis fixtures`, `Classroom lifecycle (Chromium)` and `Accessibility (Chromium)`. Confirm the hosted names before configuring protection. GitHub returned zero repository rulesets at kickoff; classic protection reads returned HTTP 403, so actually required checks remain **unverified**. No protection setting was changed.
+
+## Starting verification and limits
+
+Clean `npm ci` and `npm run acceptance` at the starting SHA passed **120 tests, zero failures**, plus lint and architecture. The shared setup passed the same baseline after a clean install. GitHub returned no check runs for the starting merge commit. This is local verification, not a claim of hosted enforcement.
+
+Per-assignment documents record measured distributions, legacy findings, scope/exclusions, false positives, timings and reproduction commands. Scoped checks do not certify unscanned code. In particular checkJs is an incremental contract gate rather than whole-application type coverage, dead-code findings need human review, and broad axe findings remain advisory outside the explicitly clean rule scope.
+
+## Assignment reviews and measured results
+
+| Assignment draft PR | Implementation SHA | Focused fixtures | Existing findings at base under candidate rules |
+| --- | --- | ---: | --- |
+| [F #409](https://github.com/swanjohn99/aslVideoEval/pull/409) | `9f79d4a` | 5 | 435 over-target function/rule findings across 217 JS files |
+| [G #408](https://github.com/swanjohn99/aslVideoEval/pull/408) | `c50e954` | 8 | 0 findings across 210 modules |
+| [H #413](https://github.com/swanjohn99/aslVideoEval/pull/413) | `675a503` | 5 | 604 diagnostics across 36 scoped files |
+| [I #410](https://github.com/swanjohn99/aslVideoEval/pull/410) | `8c5f945` | 5 | 63 clone pairs; 26 unused file/export findings |
+| [J #411](https://github.com/swanjohn99/aslVideoEval/pull/411) | `4d93dba` | 7 | 31 HTML findings across 24 files; 0 CSS findings across 22 files |
+| [K #412](https://github.com/swanjohn99/aslVideoEval/pull/412) | `4052ffb` | 5 | 9 workflows clean; 1 existing high advisory, 0 critical |
+
+The existing high dependency finding is `ws` 8.21.0, advisory 1251030, in the root lockfile. It was already present at the starting revision; the same current advisory union is applied to both locks. It remains review work. No critical finding was observed. The recorder lock is outside this dependency gate. Blocking accessible-name rules are clean on both actual role screens; the full axe scan reports color contrast on `.empty-card` and visible/accessibility-name mismatch on `.brand` and the account summary as advisory debt. Broader axe rules require reviewed fixes before promotion.
+
+Each agent passed its clean-install 120-test acceptance baseline and the focused fixtures above. The observer independently ran representative real scanners and additional adverse cases, including improving/worsening legacy functions, offsets, reintroduction, dynamic browser entries and inline suppression attempts. The integrator also tests the aggregate runner and CI separation. Final combined local results, exact pushed SHA, hosted workflow links and the observer's final ready/blocked recommendation are recorded in the integration PR and issue #407 rather than committing a regenerated debt snapshot.
+
+The combined integration PR contains all six implementations plus shared wiring. Recommended approval/merge sequence is to review the six assignment drafts as components, approve the combined integration PR, merge that combined PR only, then close the superseded assignment drafts. This avoids merging the same shared setup/cherry-picked changes repeatedly. No merge, draft closure, deployment or protection change is automatic.
+
+Combined local verification against `5d33fd9` passed: clean `npm ci`; `npm run acceptance -- 5d33fd9` (120 baseline tests plus all ten static scanners, zero new findings); `npm run test:quality` (43 fixtures); classroom lifecycle Chromium (1); accessibility Chromium (1); `npm run build:cloudflare` including recorder typecheck/build; `git diff --check`. Browser installation from the CDN returned HTTP 403, so local runs used installed system Chromium via the disposable Playwright browser-path mapping. Hosted CI installs its configured Chromium normally. The full combined gate took several minutes under concurrent load; the type comparison alone measured 138 seconds. No deployment, data reset, protection update or GitHub merge occurred.

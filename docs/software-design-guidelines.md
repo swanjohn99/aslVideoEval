@@ -126,20 +126,15 @@ may import its private views. The controls module is public. Reviewers should
 also check indirect dependencies and service ownership, which static rules
 cannot fully determine.
 
-Dependency-cruiser scans web, cloudflare and shared for cycles and forbidden
-imports. Delete the corresponding exception in scripts/quality.mjs when
-removing any of the three legacy Worker imports. Do not add new exceptions.
-Duplication remains advisory in the manual quality report.
+Dependency-cruiser scans web, cloudflare and shared for cycles, forbidden imports and transitive access to the documented infrastructure entry points. Worker-to-browser exceptions remain zero. Duplication and dead-code checks compare individual findings using the same installed toolchain on both revisions. The manual HTML quality report remains an on-demand audit, separate from PR scanners. See [static analysis scope and commands](static-analysis-plan.md) for the exact blocking and advisory rules.
 
-Require **Lint and architecture** on the target branch in GitHub to block
-merges. The job runs separately from functional tests and deployments.
+The [static analysis plan](static-analysis-plan.md#ci-and-protection) lists recommended check names and the verified limits of branch-protection access. Configuring a workflow does not make its checks required. The owner must approve protection changes separately. Quality checks run independently from deployment.
 
 ## Browserless acceptance
 
 Run `npm run acceptance` for local changes or
 `npm run acceptance -- (git merge-base HEAD origin/main)` for a branch in
-PowerShell. The PR job runs the same baseline and passes the base SHA to
-the quality checks. Use `npm run test:baseline` to run just the Node tests.
+PowerShell. PR CI runs the same baseline independently and passes the base SHA to each focused quality check once. Use `npm run test:baseline` to run just the Node tests.
 
 The baseline exercises student access and response saves, Library offline
 retries and conflicts, staging resource isolation, and architecture rules.
