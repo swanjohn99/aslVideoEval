@@ -692,6 +692,23 @@ test('staging-only /api/auth/test-session is 404 on production and mints a real 
   assert.equal(statusJson.account_id,createdId);
   assert.equal(statusJson.user.display_name,'Staging Test Teacher');
 
+  const studentLogin = () => worker.fetch(new Request(origin+'/api/auth/test-session',{
+    method:'POST', headers:{Authorization:'Bearer '+secret},
+    body:JSON.stringify({user:'student',email:'test-teacher@example.edu'})
+  }), stagingEnv);
+  const student = await studentLogin();
+  assert.equal(student.status,200);
+  const studentId = (await student.json()).user.id;
+  assert.notEqual(studentId,createdId);
+  assert.equal((await (await studentLogin()).json()).user.id,studentId);
+  const studentCookie = student.headers.get('Set-Cookie').split(';')[0];
+  for (const [Cookie,id,view] of [[studentCookie,studentId,'participating'],[sessionHeader,createdId,'teaching']]) {
+    const status = await worker.fetch(new Request(origin+'/api/classes-data/status',{headers:{Cookie}}),stagingEnv);
+    const data = await status.json();
+    assert.equal(data.account_id,id);
+    assert.equal(data.user.studio_view,view);
+  }
+
   // 2. Existing user (e.g. already signed in via Google): reuses the exact same user ID and display name
   db.prepare('UPDATE users SET display_name=?,onboarding_pending=1 WHERE id=?').run('Real Google Name',createdId);
   const repeatRes=await worker.fetch(new Request(origin+'/api/auth/test-session',{

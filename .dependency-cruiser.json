@@ -37,6 +37,27 @@
       "to": {
         "path": "^web/"
       }
+    },
+    {
+      "name": "views-use-injected-services",
+      "severity": "warn",
+      "from": {
+        "path": "^web/classes-data/views/"
+      },
+      "to": {
+        "path": "^web/.*(store|adapter|transport|controller|sync|storage)[.]js$"
+      }
+    },
+    {
+      "name": "classes-private-views",
+      "severity": "warn",
+      "from": {
+        "pathNot": "^web/classes-data/"
+      },
+      "to": {
+        "path": "^web/classes-data/views/",
+        "pathNot": "^web/classes-data/views/controls[.]js$"
+      }
     }
   ],
   "options": {

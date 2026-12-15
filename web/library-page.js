@@ -1,3 +1,4 @@
+import {mountBackgroundActivity} from './background-activity-ui.js';
 import {syncLibraryClasses} from './classes-data/library-background-sync.js';
 import {libraryLockPrefix} from './classes-data/library-workspace.js';
 import {createIndexedClassStorage,teacherClassNamespace} from './classes-data/workspace-store.js';
@@ -53,6 +54,7 @@ async function boot(user=null){
   const status=user?{user}:await getAccountStatus();
   if(!status.user){location.replace('/login?next='+encodeURIComponent(libraryUrl(type)));return;}
   identity=status.user;
+  mountBackgroundActivity(document.getElementById('background-activity'),{accountId:identity.id});
   storage.setUser(identity);
   account.setUser(identity,{teacher:true});
   if(type!=='response'){
@@ -60,6 +62,9 @@ async function boot(user=null){
     const start=async()=>{
       catalog=createLibraryCatalog({accountId:identity.id,authorize,onSaved:()=>syncLibraryClasses(identity.id),canWrite:()=>session.snapshot().active&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id))});
       workspace=catalog.workspace(blobType);
+      const resume=()=>void syncLibraryClasses(identity.id).catch(console.warn);
+      resume();
+      window.addEventListener('online',resume);
       if(!offline){try{localStorage.setItem(marker,String(identity.id));}catch{}void registerLibraryOffline();}
       window.addEventListener('storage',event=>{
         if(event.key===marker&&event.newValue!==String(identity.id))location.reload();

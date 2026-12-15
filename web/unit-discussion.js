@@ -266,13 +266,14 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const targetId = commentVideoId(target);
     if (!targetId) return;
     const current = entryDraft || commentDrafts.get(draftKey(target));
+    if(current&&!isTeacher&&target?.definition_revision)current.assignmentVersion??=target.definition_revision;
     saveComposerDraft(localStorage, userId, targetId, current, target?.id === selected?.id ? replyTarget : null);
   };
   const pendingKey = item => 'clipresponse:pending-comment:' + draftKey(item);
   const readPending = item => {
     try {
       const record = JSON.parse(localStorage.getItem(pendingKey(item)) || 'null');
-      if (RELEASE_ID && record && record.release_id !== RELEASE_ID) {
+      if (RELEASE_ID && record && record.release_id !== RELEASE_ID && (isTeacher||!item.is_assignment)) {
         localStorage.removeItem(pendingKey(item));
         return null;
       }
@@ -508,6 +509,13 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     box.hidden = false;
   }
 
+  function startCheckpoint(){
+    if(!isTeacher&&selected?.definition_revision&&!participationBlocked())
+      void storage.studentResponseStore?.markStarted({assignment_id:selected.id,class_id:selected.class_id,
+        assignment_version:selected.definition_revision}).catch(error=>say(error.message));
+  }
+  $('[data-quiz-checkpoint]').oninput=startCheckpoint;
+
   async function submitCheckpointAnswer() {
     if (!activeCheckpoint || checkpointSubmitting || !selected || !isBlobLesson(selected) || participationBlocked()) return;
     const checkpoint = activeCheckpoint;
@@ -521,6 +529,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       answerText = $('[data-checkpoint-text]').value.trim();
       if (!answerText) { say('Enter an answer to continue.', true); return; }
     }
+    startCheckpoint();
     checkpointSubmitting = true;
     $('[data-checkpoint-submit]').disabled = true;
     say('Submitting checkpoint answer…');
@@ -545,6 +554,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         method: 'POST',
         body: JSON.stringify({
           class_id: selected.class_id,
+          assignment_version: selected.definition_revision,
           expected_student_revision: ownThread?.student_revision || 0,
           client_request_id: crypto.randomUUID(),
           comments: nextComments
@@ -555,7 +565,11 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       say('Checkpoint answered.');
       void player.play().catch(() => {});
     } catch (error) {
-      say(error.message, true);
+      if(selected?.definition_revision&&storage.studentResponseStore){
+        await storage.studentResponseStore.keepForReview(selected.id,{kind:'Checkpoint',body:answerText,
+          class_id:selected.class_id,assignment_version:selected.definition_revision});
+        say('Your checkpoint answer is saved in Saved work. Contact your teacher before retrying.',true);
+      }else say(error.message, true);
       $('[data-checkpoint-submit]').disabled = false;
     } finally {
       checkpointSubmitting = false;
@@ -795,6 +809,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       method: 'POST',
       body: JSON.stringify({
         class_id: selected.class_id,
+        assignment_version: selected.definition_revision,
         expected_student_revision: ownThread?.student_revision || 0,
         client_request_id: crypto.randomUUID(),
         comments: nextComments
@@ -957,9 +972,10 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     $('[data-focused-text]').hidden=false;
     container.replaceChildren();
     const original=fingerprint(item),local=getEditDraft(item);
+    const assignmentVersion=isTeacher?undefined:selected.definition_revision;
     if(local&&local.original!==original)say('This comment changed since the local edit. Review the current version before saving.',true);
     const editor=createCommentEditor({storage,onError:message=>say(message,true),onChange:value=>{
-      try{localStorage.setItem(key,JSON.stringify({original,value}));}
+      try{localStorage.setItem(key,JSON.stringify({original,value,assignmentVersion}));}
       catch{say('Unable to preserve this edit locally.',true);}
     }});
     editor.set(local?.original===original?local.value:item);
@@ -972,7 +988,9 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       if(posting||selected?.id!==targetId||focusedComment?.id!==item.id||!canEditComment(item))return;
       let value;try{if(!editor.isValid())throw Error('Finish inserting files or correct the formatting first.');value=editor.read();if(!value.body&&!item.asset_id)throw Error('Enter some text.');}
       catch(error){say(error.message,true);return;}
-      const record={original,value,queued:true};
+      if(assignmentVersion&&local&&local.assignmentVersion!==assignmentVersion&&
+          !confirm('Have you reviewed the current instructions with your teacher and confirmed this edit?'))return;
+      const record={original,value,queued:true,assignmentVersion};
       try{localStorage.setItem(key,JSON.stringify(record));}
       catch(error){say('Could not save the edit locally: '+error.message,true);return;}
       editingKey=null;
@@ -986,6 +1004,10 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   async function synchronizeEditedComment(item,record,key){
     if(posting||destroyed||!selected||!canEditComment(item)||editingKey===key)return;
     const targetId=selected.id, classId=selected.class_id;
+    if(!isTeacher&&selected.definition_revision&&record.assignmentVersion!==selected.definition_revision){
+      say('Your edit is saved. Contact your teacher and reopen the edit to review the current instructions.',true);
+      return;
+    }
     if(record.original!==fingerprint(item)){
       if(fingerprint(record.value)===fingerprint(item)){try{localStorage.removeItem(key);}catch{}}
       else say('A saved local edit conflicts with a newer comment. Reopen the edit to review it.',true);
@@ -1859,6 +1881,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       const savedDraft = loadComposerDraft(localStorage, userId, commentVideoId(next));
       if (savedDraft) {
         commentDrafts.set(draftKey(next), {
+          assignmentVersion:savedDraft.assignmentVersion,
           body: savedDraft.body || '',
           rich_text: savedDraft.rich_text,
           timestamp: savedDraft.timestamp ?? 0,
@@ -1964,6 +1987,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   });
   player.addEventListener('durationchange', () => { renderStageMarkers(); updateTimeline(); });
   player.addEventListener('play', () => {
+    if(currentCheckpoints().questions.length)startCheckpoint();
     if (!videoWarningDismissed) {
       videoWarningDismissed = true;
       syncAssignmentNotice();
@@ -2129,6 +2153,10 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   async function postPending(target, record) {
     if (!target || !record || posting || participationBlocked(target)) return;
     if(!draftAllowed(record,commentOptions(target,Boolean(record.standalone&&!record.parentCommentId)))){say('A saved comment uses a format disabled by the teacher. It has been retained locally.',true);return;}
+    if(!isTeacher&&target.definition_revision&&(record.paused||record.assignmentVersion!==target.definition_revision)){
+      say('Your saved comment is paused. Contact your teacher and review the latest instructions before posting.',true);
+      return;
+    }
     const key = draftKey(target), session = storage.mediaSession;
     posting = true; updateTimeline();
     say(record.jobId ? 'Synchronizing video comment… You may continue to another item.' : (record.status === 'draft' ? 'Saving draft…' : 'Posting comment…'));
@@ -2246,6 +2274,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
               method: 'POST',
               body: JSON.stringify({
                 class_id: target.class_id,
+                assignment_version: target.definition_revision,
                 expected_student_revision: ownThread?.student_revision || 0,
                 client_request_id: record.requestId || record.commentId,
                 comments: nextComments
@@ -2291,7 +2320,11 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         say(record.status === 'draft' ? 'Draft saved.' : 'Comment published.');
       }
     } catch (error) {
-      if (error?.uploadFailed) {
+      if(!isTeacher&&target.definition_revision&&[403,409].includes(error?.status)&&
+          (error.status===403||error.code==='VERSION_MISMATCH')){
+        persistPending(target,{...record,paused:true});
+        say('Your comment is saved on this device. Contact your teacher before retrying.',true);
+      }else if (error?.uploadFailed) {
         if (readPending(target)?.commentId === record.commentId) localStorage.removeItem(pendingKey(target));
         const entryDraft = commentDrafts.get(key);
         if (entryDraft && entryDraft.jobId === record.jobId) {
@@ -2364,6 +2397,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
 
     return {
       targetId: commentVideoId(target),
+      assignmentVersion:target.definition_revision,
       commentId: entryDraft.commentId,
       requestId: crypto.randomUUID(),
       createdAt: Date.now(),
@@ -2387,6 +2421,14 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     const target=selected,entryDraft=draft();
     if(!target||!commentVideoId(target)||posting||participationBlocked(target))return;
     const existing=readPending(target);
+    if(!isTeacher&&target.definition_revision&&(existing?.paused||existing&&existing.assignmentVersion!==target.definition_revision||
+        entryDraft?.assignmentVersion&&entryDraft.assignmentVersion!==target.definition_revision)){
+      if(!confirm('Contact your teacher first. Have you reviewed the current instructions and confirmed you want to post your saved work here?'))return;
+      if(existing){
+        const retry={...existing,assignmentVersion:target.definition_revision,paused:false,requestId:crypto.randomUUID()};
+        persistPending(target,retry);void postPending(target,retry);return;
+      }
+    }
     if(existing){void postPending(target,existing);return;}
     if(entryDraft?.instruction&&instructionsLocked()){say(instructionLockMessage,true);return;}
     if(!composerEditor.isValid()||(!entryDraft?.body.trim()&&!entryDraft?.file)||!draftAllowed(entryDraft,composerOptions()))return;

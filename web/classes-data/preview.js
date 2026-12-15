@@ -14,6 +14,7 @@ import {classesOutlineSchedule} from '../schedule-summary.js';
 import {openNodeEditor,studioEditUrl,isLinkedLibraryItem} from './views/node-editor.js';
 import {openStudentAccessDialog} from './views/student-access-dialog.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
+import {mountBackgroundActivity} from '../background-activity-ui.js';
 import {mountAccountMenu,signOutAccount} from '../account-menu.js';
 import {bindStudioLink,openStudioTab} from '../studio-tab.js';
 import {startStudentClasses} from './student-classes-view.js';
@@ -673,6 +674,7 @@ async function start(){
     account=initialStatus.account_id;
     parsedUser=initialStatus.user||parsedUser;
   }
+  mountBackgroundActivity($('background-activity'),{accountId:account});
   if(resolveClassesMode(parsedUser)==='participating'){
     studentMode=true;
     organizer.dispose();

@@ -112,3 +112,34 @@ test('schedule conflicts keep the accepted class untouched and persist a visible
   assert.equal(record.working.units[0].items[0].starts_at,1000);
   assert.equal(record.working.units[1].items.length,0);
 });
+
+test('a lost split receipt keeps the committed view and replays the same frozen IDs',async t=>{
+  const namespace=teacherClassNamespace({accountId:'teacher'});
+  const store=createClassStore(namespace,{storage:createMemoryClassStorage()});
+  const entry=template(),course=await instantiateFromLibrary(entry,{mode:'link',allocate:allocator()});
+  const id=course.id,old=course.units[0].items[0].id;
+  await store.installCleanClass(id,course,{revision:1,active:1});
+  entry.units[0].items[0].comments.push({id:'box',body:'New instructions'});
+  const requests=[];
+  const controller=createClassBlobController({namespace,classStore:store,
+    prepareSave:async rec=>({class_id:id,base_revision:rec.revision,save_id:crypto.randomUUID(),action:'save',
+      active:1,teacher_bytes:new Uint8Array([1]),student_bytes:null}),
+    transport:{async commitClass(request){
+      requests.push(request);
+      if(requests.length===1)throw Error('Lost response');
+      return {save_id:request.save_id,revision:2,active:1};
+    }}});
+  t.after(()=>{controller.close();store.close();});
+  const {meta,classes}=await store.hydrate();
+  await reconcileLibraryChanges({revision:2,meta,records:classes,accountId:'teacher',controller,
+    loadLibraries:async()=>new Map([[entry.id,entry]]),setMeta:patch=>store.setSyncMeta(patch),
+    participation:async()=>[{id:old,retained:true,authorized:['one','two'],started:['one']}]});
+  const frozen=(await store.hydrate()).classes[id];
+  assert.equal(frozen.working.units[0].items.length,1);
+  assert.equal(frozen.outbox.proposed.units[0].items.length,2);
+  assert.equal(frozen.dirty,false);
+  const saved=await controller.commitClass(id);
+  assert.deepEqual(requests[1],requests[0]);
+  assert.equal(saved.record.working.units[0].items[1].id,requests[0].sync_ops[0].newId);
+  assert.equal(saved.record.outbox,null);
+});

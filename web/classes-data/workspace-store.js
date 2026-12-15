@@ -284,6 +284,15 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       };
     },serial),
 
+    // Freeze a browser-generated update in one transaction. Keep the committed
+    // view visible until the server has accepted the accompanying ACLs.
+    freezeLibrarySync:(classId,course,request,serial,releaseId)=>mutateClass(classId,cur=>{
+      if(!cur||cur.dirty||cur.outbox||cur.revision!==request.base_revision)
+        throw workspaceError('LOCAL_CHANGED','The class changed during Library synchronization.');
+      cur.outbox={request:copy(request),proposed:copy(course),status:'pending',release_id:releaseId};
+      return cur;
+    },serial),
+
     freezeClassSave:async(classId,prepare,{releaseId=null}={})=>{
       check();
       const all=await storage.readAll();
@@ -307,8 +316,8 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
 
     discardOutbox:(classId,serial)=>mutateClass(classId,cur=>{
       if(!cur||!cur.outbox)return cur;
+      cur.dirty=!cur.outbox.proposed;
       cur.outbox=null;
-      cur.dirty=true;
       return cur;
     },serial),
 
@@ -325,7 +334,7 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       if(!req||receipt.save_id!==req.save_id||receipt.revision!==req.base_revision+1)
         throw workspaceError('INVALID_RECEIPT','Save acknowledgment does not match request.');
       if(receipt.deleted||req.action==='delete')return null;
-      const committed={...copy(cur.working),revision:receipt.revision};
+      const committed={...copy(cur.outbox.proposed||cur.working),revision:receipt.revision};
       return {
         class_id:classId,
         working:copy(committed),
@@ -401,7 +410,10 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
     setSyncMeta:async(patch={})=>{
       check();
       const result=await storage.updateMeta(m=>{
-        if(Number.isSafeInteger(patch.library_revision)&&patch.library_revision>=0)m.library_revision=patch.library_revision;
+        if(Number.isSafeInteger(patch.library_revision)&&patch.library_revision>=0){
+          m.library_revision=patch.library_revision;
+          m.last_checked_library_revision=patch.library_revision;
+        }
         if(patch.library_warnings)m.library_warnings=copy(patch.library_warnings);
         if(patch.library_deferred)m.library_deferred=copy(patch.library_deferred);
         if(patch.assets_revision!==undefined&&Number.isSafeInteger(patch.assets_revision)&&patch.assets_revision>=0){

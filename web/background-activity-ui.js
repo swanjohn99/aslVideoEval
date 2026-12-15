@@ -1,12 +1,12 @@
 import {activitySummary,mediaActivities,watchActivities,reportActivity} from './background-activity.js';
 
-export function mountBackgroundActivity(host,{session,connectivity}){
-  if(!session||!host)return ()=>{};
+export function mountBackgroundActivity(host,{session,connectivity,accountId=session?.userId}){
+  if(!accountId||!host)return ()=>{};
   const doc=host.ownerDocument;
   const button=host.querySelector('[data-activity-toggle]'),panel=host.querySelector('[data-activity-panel]');
   const summary=host.querySelector('[data-activity-summary]'),list=host.querySelector('[data-activity-list]');
   const history=host.querySelector('[data-activity-history]'),completed=host.querySelector('[data-activity-completed]');
-  let snapshot=session.snapshot(),offline=connectivity.isOffline(),reported=[],closed=false,actionError='';
+  let snapshot=session?.snapshot(),offline=connectivity?.isOffline()??globalThis.navigator?.onLine===false,reported=[],closed=false,actionError='';
   const busy=new Set();
   const make=(tag,text,cls)=>{const node=doc.createElement(tag);if(text)node.textContent=text;if(cls)node.className=cls;return node;};
   function close(){panel.hidden=true;button.setAttribute('aria-expanded','false');}
@@ -29,7 +29,7 @@ export function mountBackgroundActivity(host,{session,connectivity}){
     }
     if((row.status==='error'&&!row.id.startsWith('media:'))||(row.status==='warning'&&row.id.startsWith('image-preparation:'))){
       const dismiss=make('button','Dismiss');dismiss.type='button';
-      dismiss.onclick=()=>void reportActivity(session.userId,{...row,status:'dismissed'});
+      dismiss.onclick=()=>void reportActivity(accountId,{...row,status:'dismissed'});
       article.append(dismiss);
     }
     return article;
@@ -66,12 +66,12 @@ export function mountBackgroundActivity(host,{session,connectivity}){
   doc.addEventListener('click',outside);
   host.addEventListener('keydown',escape);
   host.hidden=false;
-  const unsub=session.subscribe(value=>{snapshot=value;render();});
-  const unsubConnection=connectivity.subscribe(value=>{offline=value;render();});
-  const unsubReports=watchActivities(session.userId,value=>{reported=value;render();});
+  const unsub=session?.subscribe(value=>{snapshot=value;render();});
+  const unsubConnection=connectivity?.subscribe(value=>{offline=value;render();});
+  const unsubReports=watchActivities(accountId,value=>{reported=value;render();});
   const onFocusOut=()=>queueMicrotask(()=>{if(!closed&&!list.contains(doc.activeElement))render();});
   list.addEventListener('focusout',onFocusOut);
-  return ()=>{closed=true;unsub();unsubConnection();unsubReports();close();host.hidden=true;
+  return ()=>{closed=true;unsub?.();unsubConnection?.();unsubReports();close();host.hidden=true;
     button.removeEventListener('click',toggle);closeButton.removeEventListener('click',closeFromButton);doc.removeEventListener('click',outside);host.removeEventListener('keydown',escape);list.removeEventListener('focusout',onFocusOut);
     list.replaceChildren();completed.replaceChildren();};
 }

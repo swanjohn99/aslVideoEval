@@ -166,6 +166,10 @@ export function createClassBlobController({
       notify(classId,'saved');
       return {status:'saved',record:updated,receipt};
     }catch(error){
+      if(box.proposed&&error.status>=400&&error.status<500){
+        const restored=await classStore.discardOutbox(classId,rec.serial);
+        return {status:'deferred',record:restored,error};
+      }
       const nextStatus=error.code==='WORKSPACE_CHANGED'
         ?'conflict'
         :[400,413,415,422].includes(error.status)
@@ -203,10 +207,11 @@ export function createClassBlobController({
       return withClassLock(namespace,classId,()=>commitClassUnlocked(classId,options));
     },
 
-    editAndCommitClass(classId,mutator,{autosave=true}={}){
+    editAndCommitClass(classId,mutator,{autosave=true,cleanOnly=false}={}){
       return withClassLock(namespace,classId,async()=>{
         if(closed)throw workspaceError('CLOSED','Workspace closed.');
         let rec=await readRecord(classId);
+        if(cleanOnly&&(rec?.dirty||rec?.outbox))throw workspaceError('LOCAL_CHANGED','Save or discard class changes before applying Library updates.');
         if(rec?.outbox){
           if(rec.outbox.status==='pending'&&online()&&transport?.commitClass&&prepareSave){
             const flushed=await commitClassUnlocked(classId);
@@ -224,6 +229,12 @@ export function createClassBlobController({
           throw workspaceError('INVALID_EDIT','Invalid class update.');
         }
         if(mutation.unchanged)return {status:'clean',record:rec,result:mutation.result};
+        if(mutation.sync_ops){
+          const request=await prepareSave({...rec,working:mutation.course});
+          if(mutation.sync_ops.length)request.sync_ops=mutation.sync_ops;
+          await classStore.freezeLibrarySync(classId,mutation.course,request,rec.serial,activeReleaseId);
+          return commitClassUnlocked(classId);
+        }
         const edited=await classStore.editClass(classId,mutation.course,rec?.serial);
         notify(classId,'edited');
         if(!autosave){

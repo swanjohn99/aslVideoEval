@@ -1166,14 +1166,14 @@ async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,n
   }else{
     throw err('FORBIDDEN','This published item is unavailable.',403);
   }
-  return row.class_revision;
+  return {classRevision:row.class_revision,assignment:matchedItem.type==='assignment'?matchedItem:null};
 }
 
 export async function saveStudentLessonComments(
   database,
   studentId,
   lessonId,
-  {class_id,expected_student_revision,client_request_id,comments},
+  {class_id,assignment_version,expected_student_revision,client_request_id,comments},
   now=Date.now()
 ){
   if(!validId(studentId)||!validId(lessonId)||!validId(class_id)||
@@ -1181,7 +1181,9 @@ export async function saveStudentLessonComments(
     throw err('INVALID_REQUEST','Invalid student comment save request.',400);
   }
   const db=primary(database);
-  const classRevision=await verifyStudentCommentParticipation(db,studentId,class_id,lessonId,now);
+  const {classRevision,assignment}=await verifyStudentCommentParticipation(db,studentId,class_id,lessonId,now);
+  if(assignment&&(!assignment_version||assignment_version!==assignment.definition_revision))
+    throw err('VERSION_MISMATCH','The assignment changed. Keep your work and contact your teacher.',409);
   const validated=validateCommentArray(comments,{requireTarget:false});
   const attachmentIds=await validateCommentAttachments(db,studentId,validated);
 
@@ -1203,23 +1205,40 @@ export async function saveStudentLessonComments(
   const refs=await mediaReferenceSet(validated);
   const published=await publishedCommentMetadata(validated);
   const nextRevision=currentRev+1;
+  let sources=[];
+  if(assignment&&!existing&&(assignment.source_deleted||linkedLibrarySourceIds(assignment).length)){
+    const prior=await db.prepare('SELECT 1 FROM assignment_response_blobs WHERE assignment_id=? AND student_id=?')
+      .bind(lessonId,studentId).first();
+    if(!prior)sources=await assertLinkedSourcesLive(db,assignment);
+  }
+  const liveGuard=sources.length?' AND (SELECT COUNT(*) FROM library_blobs WHERE entry_id IN (SELECT value FROM json_each(?)))=?':'';
+  const liveArgs=sources.length?[JSON.stringify(sources),sources.length]:[];
+  const write=async statement=>{
+    if(!assignment||!validated.length)return statement.run();
+    const start=db.prepare(`
+      INSERT OR IGNORE INTO assignment_response_blobs(assignment_id,student_id,class_id,assignment_version,started_at,updated_at)
+      SELECT lesson_id,student_id,class_id,?,?,? FROM lesson_student_comment_blobs
+      WHERE lesson_id=? AND student_id=? AND class_id=? AND last_student_request_id=? AND student_revision=?
+    `).bind(assignment_version,now,now,lessonId,studentId,class_id,client_request_id,nextRevision);
+    return (await db.batch([statement,start]))[0];
+  };
 
   if(!existing){
-    const result=await db.prepare(`
+    const result=await write(db.prepare(`
       INSERT INTO lesson_student_comment_blobs(
         lesson_id,student_id,class_id,student_revision,teacher_revision,
         last_student_request_id,student_comments_data,teacher_replies_data,updated_at,published_comment_count,published_comment_signature,student_attachment_ids,asset_set_signature,asset_set_pending_ids
       ) SELECT ?,?,?,1,0,?,?,NULL,?,?,?,?,?,?
-      WHERE ${studentWriteGuard} AND ${commentReviewGuard}
+      WHERE ${studentWriteGuard} AND ${commentReviewGuard}${liveGuard}
       ON CONFLICT(lesson_id,student_id) DO NOTHING
     `).bind(lessonId,studentId,class_id,client_request_id,compressed,now,published.count,published.signature,attachmentIds,refs.signature,refs.json,
-      class_id,studentId,classRevision,lessonId,lessonId,studentId).run();
+      class_id,studentId,classRevision,lessonId,lessonId,studentId,...liveArgs));
     if(!result?.meta?.changes){
       if(await assignmentReviewLocked(db,lessonId,studentId))throw reviewLockedError();
       throw participationConflict();
     }
   }else{
-    const result=await db.prepare(`
+    const result=await write(db.prepare(`
       UPDATE lesson_student_comment_blobs
       SET student_comments_data=?,student_revision=?,last_student_request_id=?,updated_at=?,
         reviewed_at=CASE WHEN published_comment_signature=? THEN reviewed_at ELSE NULL END,
@@ -1227,7 +1246,7 @@ export async function saveStudentLessonComments(
         asset_set_signature=?,asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END
       WHERE lesson_id=? AND student_id=? AND class_id=? AND student_revision=? AND ${studentWriteGuard} AND ${commentReviewGuard}
     `).bind(compressed,nextRevision,client_request_id,now,published.signature,published.count,published.signature,attachmentIds,...referenceUpdateParams(refs),lessonId,studentId,class_id,currentRev,
-      class_id,studentId,classRevision,lessonId,lessonId,studentId).run();
+      class_id,studentId,classRevision,lessonId,lessonId,studentId));
     if(!result?.meta?.changes){
       if(await assignmentReviewLocked(db,lessonId,studentId))throw reviewLockedError();
       throw err('REVISION_CONFLICT','Comments changed concurrently.',409);
