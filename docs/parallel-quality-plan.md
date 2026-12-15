@@ -23,3 +23,7 @@ Return the changed files, commands, pass and failure counts, evidence for each a
 2. Add reliable browserless suites to the baseline. Run browser tests in isolated CI with their own dependencies. Keep deployment independent.
 3. Run npm run acceptance against the PR base, the new browser suite, the affected builds and git diff --check. Compare individual violations and review the shared module coverage report. It only counts loaded files.
 4. Update the register with evidence. Verify required checks on GitHub before treating the gate as merge blocking. Resolve failing checks before advancing.
+
+## Current execution
+
+Task A is reused from `5785b71e`. Tasks B, C, D and the additional automation owner worked in independent Git worktrees and branches. See the [second integration evidence](technical-debt-register.md#second-integration-evidence) for separate draft PRs, the selected temporary base and remaining limits. The automation owner also added mandatory local testing instructions to AGENTS.md and isolated classroom Chromium CI. All PRs remain drafts pending owner approval; local integration merges do not authorize GitHub merges.
