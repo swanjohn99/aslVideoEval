@@ -48,26 +48,30 @@ export async function handleStagingTestAuth(req, env) {
     try { body = JSON.parse(raw); }
     catch { return json({error: 'The request contains invalid JSON.'}, 400); }
   }
-  const roleKey = body?.user === undefined ? 'teacher' : String(body.user);
-  if (roleKey !== 'teacher') {
+  const roleKey = body?.user === undefined ? 'teacher' : body.user;
+  const student = roleKey === 'student';
+  if (!student && roleKey !== 'teacher') {
     return json({error: 'Unknown preconfigured test user.'}, 400);
   }
 
-  const email = testTeacherEmail(env);
+  const studentEmail = 'classes-student@example.invalid';
+  if (testTeacherEmail(env) === studentEmail) return json({error: 'Conflicting test identities.'}, 409);
+  const email = student ? studentEmail : testTeacherEmail(env);
+  const view = student ? 'participating' : 'teaching';
   const existing = await env.DB.prepare('SELECT id,email,display_name FROM users WHERE email=? COLLATE NOCASE')
     .bind(email)
     .first();
   const id = existing?.id || crypto.randomUUID();
-  const displayName = existing?.display_name || 'Staging Test Teacher';
+  const displayName = existing?.display_name || (student ? 'Staging Test Student' : 'Staging Test Teacher');
   const now = Date.now();
   const sessionId = crypto.randomUUID();
   await env.DB.batch([
     existing
-      ? env.DB.prepare("UPDATE users SET studio_view='teaching',onboarding_pending=0 WHERE id=?").bind(id)
+      ? env.DB.prepare("UPDATE users SET studio_view=?,onboarding_pending=0 WHERE id=?").bind(view, id)
       : env.DB.prepare(
           `INSERT INTO users(id,email,display_name,salt,password_hash,email_verified_at,created_at,studio_view,submission_defaults_pending,onboarding_pending)
-           VALUES(?,?,?,'','',?,?,'teaching',0,0)`
-        ).bind(id, email, displayName, now, now),
+           VALUES(?,?,?,'','',?,?,?,0,0)`
+        ).bind(id, email, displayName, now, now, view),
     env.DB.prepare('DELETE FROM sessions WHERE user_id=? AND expires_at<=?').bind(id, now),
     env.DB.prepare('INSERT INTO sessions(id,user_id,expires_at) VALUES(?,?,?)')
       .bind(sessionId, id, now + TEST_SESSION_MAX_AGE_SECONDS * 1000),

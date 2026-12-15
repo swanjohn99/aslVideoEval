@@ -35,6 +35,16 @@ These instructions apply only to this repository and its subdirectories.
 - If checks fail or the work is incomplete, continue fixing it before committing. If a commit or push remains blocked by permissions, authentication, remote rejection, or missing configuration, preserve the work and clearly report the blocker; never claim a push succeeded without verifying it.
 - In the final response, briefly report the completed change, validation, commit hash, and push outcome.
 
+## Automated acceptance
+
+The [browserless acceptance gate](docs/software-design-guidelines.md#browserless-acceptance) runs in PR CI. Local testing is mandatory before committing completed changes:
+
+- Run `npm ci` in the checkout, then `npm run acceptance` for local edits. For a complete branch in PowerShell, use `npm run acceptance -- (git merge-base HEAD origin/main)`; for a stacked PR, use its actual target branch instead of `origin/main`.
+- Run the affected functional suites and builds in addition to acceptance. For classroom workflows or their fixtures, install Chromium with `npx playwright install chromium` (CI/Linux: `npx playwright install --with-deps chromium`) and run `npm run test:classroom:browser`. Use isolated local storage and synthetic accounts.
+- Review the final diff and run `git diff --check`. Fix failing checks before committing; report commands, results and any environment blocker accurately. CI success does not replace required local testing.
+
+The standalone **Classroom lifecycle (Chromium)** job runs the same browser command on every PR and merge group. Browserless acceptance remains separate from browser dependencies and deployment.
+
 ## Separate tests from deployment
 
 - Run automated test suites in standalone CI workflows or locally, not in staging or production deployment workflows. Deployment must not depend on those test jobs. Preserve build failures, target validation, migration checks, release verification, and environment safety gates.

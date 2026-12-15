@@ -2,6 +2,9 @@
 import {createIndexedClassStorage,teacherClassNamespace,namespaceKey,workspaceError} from './workspace-store.js';
 import {withClassLock} from './class-blob-controller.js';
 import {inWorker} from './preview-transport.js';
+import {reportActivity} from '../background-activity.js';
+import {protectedContentChanged} from '../../shared/classes-data/protected-instructions.js';
+import {canonicalJson} from '../../shared/classes-data/contracts.js';
 import {LIBRARY_TYPES} from '../../shared/classes-data/library-model.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 import {RELEASE_ID} from '../release-id.js';
@@ -67,6 +70,8 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
     if(!await authorize())throw fail('Sign in as the same account before syncing Library changes.','ACCOUNT_CHANGED');
     check();
   }
+  const reportSave=(id,status,message)=>globalThis.indexedDB&&reportActivity(accountId,{
+    id:'library-save:'+id,title:'Library save',status,message});
   async function commit(rec){
     if(!rec?.outbox||!online())return {status:'pending',record:rec};
     if(['conflict','rejected'].includes(rec.status))return {status:rec.status,record:rec};
@@ -89,14 +94,20 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
         return box.deleted?null:{id:rec.id,type,revision:receipt.revision,bytes:rec.bytes,status:'clean',outbox:null};
       });
       notify();
-      try{changes?.postMessage({type:'library-saved'});}catch{}
-      void Promise.resolve().then(onSaved).catch(()=>{});
+      void reportSave(rec.id,'success','Library changes saved.');
+      if(box.propagate!==false){
+        const message={type:'library-saved',libraryEntryId:rec.id,libraryType:type,
+          revision:receipt.revision,protectedContentChanged:box.protectedContentChanged};
+        try{changes?.postMessage(message);}catch{ /* Save succeeded. Cross-tab notification is best effort. */ }
+        void Promise.resolve().then(()=>onSaved(message)).catch(()=>{});
+      }
       return {status:'saved',record:next};
     }catch(error){
       const status=error.code==='WORKSPACE_CHANGED'||error.status===409?'conflict':
         [400,403,413,415,422].includes(error.status)?'rejected':'pending';
       const next=await storage.updateClass(rec.id,current=>current?.outbox?.save_id===box.save_id?
         {...current,status,error:error.message}:current);
+      void reportSave(rec.id,status==='pending'?'waiting':'error',error.message);
       notify();return {status,record:next,error};
     }
   }
@@ -109,9 +120,15 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
       if(deleted&&!current)return {status:'clean',record:null};
       if(deleted&&entry.revision===0){await storage.updateClass(entry.id,()=>null);notify();return {status:'saved',record:null};}
       const bytes=deleted?current.bytes:await encode(entry);
-      const box={id:entry.id,type,revision:entry.revision,save_id:saveId(),deleted,bytes:deleted?null:bytes,release_id:releaseId};
+      const accepted=current?.outbox?current.accepted_bytes:current?.bytes;
+      const before=accepted?await decode(accepted):null;
+      const visible=({tags,favorite,revision,updated_at,...content})=>canonicalJson(content);
+      const box={id:entry.id,type,revision:entry.revision,
+        protectedContentChanged:Boolean(current?.outbox?.protectedContentChanged||protectedContentChanged(before,deleted?null:entry)),
+        propagate:deleted||!before||visible(before)!==visible(entry),save_id:saveId(),deleted,bytes:deleted?null:bytes,release_id:releaseId};
       check();
       const rec=await storage.updateClass(entry.id,()=>({id:entry.id,type,revision:entry.revision,bytes,deleted,status:'pending',attempted:false,accepted_bytes:current?.outbox?current.accepted_bytes:current?.bytes??null,outbox:box}));
+      void reportSave(rec.id,'queued','Saving '+entry.title+'…');
       notify();
       if(!online())return {status:'pending',record:rec};
       try{await verify();}catch(error){return {status:'pending',record:rec,error};}

@@ -1146,5 +1146,3 @@ test('isSameStudioTarget distinguishes nested library_node and library_workspace
     false
   );
 });
-
-

@@ -1,5 +1,5 @@
 import {liveMediaUsageSql} from './media-access.js';
-import {ATTACHMENT_MAX_BYTES,isAttachmentId,attachmentNameFailure,attachmentBytesFailure,blobPictureReader,IMAGE_MAX_BYTES} from '../web/rich-text-attachment.js';
+import {ATTACHMENT_MAX_BYTES,isAttachmentId,attachmentNameFailure,attachmentBytesFailure,blobPictureReader,IMAGE_MAX_BYTES} from '../shared/classes-data/rich-text-attachment.js';
 import {issueOfflineMediaGrant} from './offline-media-grants.js';
 import {authorizeLessonReader} from './response-comment-blobs.js';
 import {hasAuthorizedStudentClassAsset} from './class-blobs.js';

@@ -7,7 +7,8 @@ import {protectedAssignmentSnapshot} from '../shared/classes-data/model.js';
 import {canonicalJson} from '../shared/classes-data/contracts.js';
 import {validateScheduleHierarchy} from '../shared/classes-data/scheduling.js';
 import {isInactiveClass,projectStudentClass,collectStudentAssetIds} from '../shared/classes-data/class-projection.js';
-import {freezeClassLinks} from '../shared/classes-data/library-model.js';
+import {accessStatements,syncGuard,validateSync} from './assignment-sync.js';
+import {freezeClassLinks,isLinkedAssignment} from '../shared/classes-data/library-model.js';
 
 const MAX_CLASS_BLOB_BYTES=1_800_000;
 const MAX_CLASS_JSON_BYTES=10_000_000;
@@ -176,7 +177,7 @@ function indexAssignments(course){
       if(!item||typeof item!=='object'||item.type!=='assignment'||!validId(item.id))continue;
       map.set(item.id,{
         unit_id:unit.id??null,
-        snapshot:protectedAssignmentSnapshot(item),
+        linked:isLinkedAssignment(item),snapshot:protectedAssignmentSnapshot(item),
         definition_revision:item.definition_revision
       });
     }
@@ -184,7 +185,7 @@ function indexAssignments(course){
   return map;
 }
 
-function findChangedOrDeletedAssignments(existingCourse,incomingCourse){
+function findChangedOrDeletedAssignments(existingCourse,incomingCourse,ops){
   const existingMap=indexAssignments(existingCourse);
   const incomingMap=indexAssignments(incomingCourse);
   const deletedIds=[], modifiedVersions=Object.create(null);
@@ -193,6 +194,11 @@ function findChangedOrDeletedAssignments(existingCourse,incomingCourse){
     if(!newInfo){
       deletedIds.push(assignmentId);
     }else if(newInfo.unit_id!==oldInfo.unit_id||newInfo.snapshot!==oldInfo.snapshot){
+      if(oldInfo.linked){
+        if(!ops?.some(op=>op.id===assignmentId&&op.type==='in_place_protected'))throw assignmentLocked([assignmentId]);
+      }else modifiedVersions[assignmentId]=newInfo.definition_revision;
+    }else if(oldInfo.definition_revision!==newInfo.definition_revision){
+      // Re-key existing responses when upgrading an unchanged legacy definition.
       modifiedVersions[assignmentId]=newInfo.definition_revision;
     }
   }
@@ -384,7 +390,7 @@ async function verifiedClassAssetSet(studentData,studentAssetIds,suppliedSignatu
   return refs;
 }
 
-export async function saveTeacherClass(database,teacherId,classId,{base_revision,save_id,active,teacher_data,student_data=null,student_asset_ids=[],student_asset_signature=null},now=Date.now()){
+export async function saveTeacherClass(database,teacherId,classId,{base_revision,save_id,active,teacher_data,student_data=null,student_asset_ids=[],student_asset_signature=null,sync_ops=null},now=Date.now()){
   if(!validId(teacherId)||!validId(classId)||!validId(save_id)||!validActive(active)||
     !Number.isSafeInteger(base_revision)||base_revision<0||base_revision>=Number.MAX_SAFE_INTEGER||
     !Number.isSafeInteger(now)||now<0||
@@ -395,9 +401,8 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   const db=primary(database);
   const revision=base_revision+1;
   const {signature:assetSignature,json:assetIdsJson}=await verifiedClassAssetSet(student_data,student_asset_ids,student_asset_signature);
-  let incomingCourse;
+  let incomingCourse,studentCourse=null;
   async function validateIncoming(){
-    let studentCourse;
     try{
       incomingCourse=await gunzipClassJson(teacher_data);
       if(student_data)studentCourse=await gunzipClassJson(student_data);
@@ -410,6 +415,7 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   }
 
   if(base_revision===0){
+    if(sync_ops)throw invalidRequest('Cannot split a new class.');
     await validateIncoming();
     const teacherRefs=await mediaReferenceSet(incomingCourse);
     const studentRevision=student_data?1:0;
@@ -443,7 +449,7 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
       EXISTS(SELECT 1 FROM class_blob_assignment_restrictions WHERE class_id=b.class_id) AS has_restrictions,
       CASE WHEN b.teacher_revision=? THEN b.student_data IS NOT ? ELSE 0 END AS student_changed,
       CASE WHEN b.teacher_revision=? AND
-        (b.student_data IS NOT NULL OR COALESCE(a.activity_json,'{}')<>'{}'
+        (?=1 OR b.student_data IS NOT NULL OR COALESCE(a.activity_json,'{}')<>'{}'
          OR EXISTS(SELECT 1 FROM lesson_teacher_comment_blobs WHERE class_id=b.class_id)
          OR EXISTS(SELECT 1 FROM lesson_student_comment_blobs WHERE class_id=b.class_id)
          OR EXISTS(SELECT 1 FROM class_blob_assignment_restrictions WHERE class_id=b.class_id))
@@ -452,7 +458,7 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     FROM class_blobs b
     LEFT JOIN class_assignment_activity a ON a.class_id=b.class_id
     WHERE b.class_id=? AND b.teacher_id=? AND b.marked_for_deletion=0
-  `).bind(base_revision,student_data,base_revision,classId,teacherId).first();
+  `).bind(base_revision,student_data,base_revision,sync_ops?1:0,classId,teacherId).first();
   if(!existing)throw changed();
   if(existing.teacher_revision===revision&&existing.last_save_id===save_id){
     return {class_id:classId,revision:existing.teacher_revision,student_revision:existing.student_revision,active:existing.active,save_id};
@@ -461,7 +467,8 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   await validateIncoming();
   const teacherRefs=await mediaReferenceSet(incomingCourse);
 
-  // Authoritative deletion lock check and interim in-place edit version sync.
+  let grants=[];
+  if(sync_ops&&!existing.teacher_data)throw invalidRequest('Cannot verify the original class.');
   const startedIds=startedAssignmentIds(existing.activity_json);
   let deletedIds=[], modifiedVersions=Object.create(null), removedLessonIds=[];
   if(existing.teacher_data){
@@ -471,8 +478,9 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     }catch{
       throw Object.assign(new Error('Invalid gzip teacher class document'),{code:'INVALID_DOCUMENT',status:400});
     }
-    if(existing.was_published||startedIds.size>0||existing.has_restrictions){
-      ({deletedIds,modifiedVersions}=findChangedOrDeletedAssignments(existingCourse,incomingCourse));
+    if(sync_ops)grants=await validateSync(existingCourse,incomingCourse,studentCourse,sync_ops,now);
+    if(sync_ops||existing.was_published||startedIds.size>0||existing.has_restrictions||existingCourse.units?.some(u=>u.items?.some(isLinkedAssignment))){
+      ({deletedIds,modifiedVersions}=findChangedOrDeletedAssignments(existingCourse,incomingCourse,sync_ops));
       const alreadyLocked=deletedIds.filter(id=>startedIds.has(id));
       if(alreadyLocked.length){
         throw assignmentLocked(alreadyLocked,'Cannot delete an assignment after students have started working on it.');
@@ -498,6 +506,10 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     }
   }
 
+  if(sync_ops){
+    activityGuardSql+=syncGuard;
+    activityGuardParams.push(classId,JSON.stringify(sync_ops));
+  }
   let receipt=null;
   try{
     // Omit unchanged student columns; share all revision, lock and asset guards.
@@ -511,7 +523,7 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
       WHERE class_id=? AND teacher_id=? AND teacher_revision=? AND marked_for_deletion=0${activityGuardSql}
     `).bind(incomingCourse.ends_at??null,incomingCourse.video_retention_days??60,active,revision,save_id,teacher_data,...studentSetParams,now,assetSignature,assetSignature,assetIdsJson,...referenceUpdateParams(teacherRefs),classId,teacherId,base_revision,...activityGuardParams);
 
-    const extraStatements=[];
+    const extraStatements=accessStatements(db,grants,classId,teacherId,revision,save_id,now);
     if(Object.keys(modifiedVersions).length){
       const updatedVersions=JSON.stringify(modifiedVersions);
       extraStatements.push(db.prepare(`
@@ -556,6 +568,8 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
       if(head&&head.teacher_revision===revision&&head.last_save_id===save_id){
         return {class_id:classId,revision:head.teacher_revision,student_revision:head.student_revision,active:head.active,save_id};
       }
+      if(sync_ops&&head?.teacher_revision===base_revision)
+        throw invalidRequest('Student participation changed. Refresh and retry.','SPLIT_CONFLICT',409);
       if(deletedIds.length>0){
         const latestStarted=await loadStartedAssignmentIds(db,classId);
         const nowLocked=deletedIds.filter(id=>latestStarted.has(id));
@@ -1123,10 +1137,12 @@ export async function loadTeacherAssignmentAccess(database,teacherId,classId,ass
   const [headRes,membersRes]=await db.batch([
     db.prepare(`
       SELECT b.class_id,b.active,(b.student_data IS NOT NULL) AS published,
+        (EXISTS(SELECT 1 FROM assignment_response_blobs WHERE class_id=b.class_id AND assignment_id=?)
+          OR EXISTS(SELECT 1 FROM lesson_student_comment_blobs WHERE class_id=b.class_id AND lesson_id=?)) AS retained,
         EXISTS(SELECT 1 FROM class_blob_assignment_restrictions r WHERE r.class_id=b.class_id AND r.assignment_id=?) AS restricted
       FROM class_blobs b
       WHERE b.class_id=? AND b.teacher_id=? AND b.marked_for_deletion=0
-    `).bind(assignmentId,classId,teacherId),
+    `).bind(assignmentId,assignmentId,assignmentId,classId,teacherId),
     db.prepare(`
       SELECT m.user_id,u.display_name,m.email,m.created_at,
         (g.user_id IS NOT NULL) AS granted,
@@ -1150,6 +1166,7 @@ export async function loadTeacherAssignmentAccess(database,teacherId,classId,ass
     class_id:classId,
     assignment_id:assignmentId,
     mode:restricted?'selected':'all',
+    hasRetainedWork:Boolean(head.retained),
     editable:Number(head.active)===1,
     published:Boolean(head.published),
     members:(membersRes?.results||[]).map(row=>({

@@ -87,6 +87,8 @@ test('canonical assessment affects definition hash and public assessment strips 
   const before=item.definition_revision;
   assert.equal(Object.hasOwn(publicAssessment(item.assessment).questions[0],'correct_choice'),false);
   item.assessment.questions[0].correct_choice=1;
+  assert.equal(await definitionRevision(item),before);
+  item.assessment.questions[0].question+='?';
   assert.notEqual(await definitionRevision(item),before);
   item.quiz_config={};
   item.definition_revision=await definitionRevision(item);

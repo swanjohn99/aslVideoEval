@@ -52,6 +52,11 @@ export async function mountStudentQuiz(root, assignment, storage) {
     if(!root.isConnected||storage.user?.id!==accountId)return;
     initialServer=record?.server||null;
     for(const item of initialServer?.submitted_data?.quiz?.answers||[])answered.add(item.question_id);
+    if(record?.pending_quiz&&(record.pending_quiz.paused||record.pending_quiz.assignment_version!==assignmentVersion)){
+      await storage.studentResponseStore.pauseForReview(assignment.id,record.pending_quiz.client_request_id);
+      root.textContent='Your earlier answers are saved on this device. Contact your teacher, then open Saved work to review them. Reopen the quiz to start again.';
+      return;
+    }
     for(const item of record?.pending_quiz?.answers||[])answered.add(item.question_id);
     quizLocked=Boolean(initialServer?.locked)||assignment.can_submit===false||Boolean(assignment.scheduled)||Boolean(assignment.closed);
     payload={video_asset_id:videoAssetId,content_revision_id:assignmentVersion,questions,answered_question_ids:[...answered]};
@@ -260,6 +265,9 @@ export async function mountStudentQuiz(root, assignment, storage) {
   player.addEventListener('pause',() => {play.textContent='▶ Play';});
   play.onclick=() => {
     if(!player.paused) {player.pause();return;}
+    if(blobMode&&!quizLocked)void storage.studentResponseStore.markStarted({
+      assignment_id:assignment.id,class_id:assignment.class_id,assignment_version:assignmentVersion
+    }).catch(error=>message(error.message,true));
     const pending=next();
     if(pending && player.currentTime>=pending.at_seconds-0.04) {
       enforceCheckpoint();return;
@@ -288,6 +296,11 @@ export async function mountStudentQuiz(root, assignment, storage) {
         if (!root.isConnected || storage.user?.id !== accountId || !latest) return;
         const beforeCount = answered.size;
         for (const item of latest.server?.submitted_data?.quiz?.answers || []) answered.add(item.question_id);
+        if(latest.pending_quiz?.paused){
+          message('Your answers are saved. Contact your teacher before continuing.',true);
+          quizLocked=true;
+          return;
+        }
         for (const item of latest.pending_quiz?.answers || []) answered.add(item.question_id);
         const prevLocked = quizLocked;
         quizLocked = Boolean(latest.server?.locked) || assignment.can_submit === false || Boolean(assignment.scheduled) || Boolean(assignment.closed);

@@ -50,7 +50,7 @@ const defaultPublishedClassBytes=await gzipJsonBytes({
         {id:'quiz-1',type:'assignment',title:'Quiz 1',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null},
         {id:'q1',type:'assignment',title:'Offline Quiz',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null},
         {id:'l1',type:'lesson',title:'Lesson 1',publication_state:'published',starts_at:1000,ends_at:null},
-        {id:'assign-1',type:'assignment',title:'Private assignment',publication_state:'published',starts_at:1000,ends_at:null}
+        {id:'assign-1',definition_revision:'ver-1',type:'assignment',title:'Private assignment',publication_state:'published',starts_at:1000,ends_at:null}
       ]
     }
   ]
@@ -531,7 +531,7 @@ test('unified comment blobs: universal draft/publish visibility, timestamped tea
     method:'POST',
     user:studentA,
     body:{
-      class_id:'c1',
+      class_id:'c1',assignment_version:'ver-1',
       expected_student_revision:0,
       client_request_id:'usa-1',
       comments:[
@@ -547,7 +547,7 @@ test('unified comment blobs: universal draft/publish visibility, timestamped tea
     method:'POST',
     user:studentB,
     body:{
-      class_id:'c1',
+      class_id:'c1',assignment_version:'ver-1',
       expected_student_revision:0,
       client_request_id:'usb-1',
       comments:[
@@ -614,7 +614,7 @@ test('unified comment blobs: universal draft/publish visibility, timestamped tea
     method:'POST',
     user:studentA,
     body:{
-      class_id:'c1',
+      class_id:'c1',assignment_version:'ver-1',
       expected_student_revision:1,
       client_request_id:'usa-2',
       comments:[
@@ -926,10 +926,12 @@ test('student comment saves fail closed on corrupt class data',async t=>{
 });
 
 test('teacher evaluations are independent of ordinary replies and lock only on a saved assignment evaluation',async t=>{
-  const {call,db}=setupEnv(t);
+  const course=JSON.parse(await new Response(new Blob([defaultPublishedClassBytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+  course.units[0].items[0].definition_revision='ver-1';
+  const {call,db}=setupEnv(t,{classBytes:await gzipJsonBytes(course)});
   const write=(path,body,user=teacher)=>call(path,{method:'POST',body:{class_id:'c1',...body},user});
   const video={id:'video-1',body:'Video response',asset_id:'student-video',status:'published'};
-  assert.equal((await write('/lessons/a1/student-comments',{expected_student_revision:0,client_request_id:'ev-student',comments:[video]},studentA)).status,200);
+  assert.equal((await write('/lessons/a1/student-comments',{assignment_version:'ver-1',expected_student_revision:0,client_request_id:'ev-student',comments:[video]},studentA)).status,200);
   const base='/lessons/a1/student-comments/student-a';
   const entry={id:'ev1',start:3,end:3,note:'Watch again',private_note:'private',clips:[],status:'draft'};
   assert.equal((await write(base+'/evaluations',{expected_teacher_revision:0,client_request_id:'ev-empty',evaluation:{target_comment_id:video.id,feedback:[]}})).status,200);
@@ -948,5 +950,5 @@ test('teacher evaluations are independent of ordinary replies and lock only on a
   assert.equal('private_note' in thread.teacher_evaluations[0].feedback[0],false);
   const teacherView=await (await call('/lessons/a1/comments?class_id=c1',{user:teacher})).json();
   assert.equal(teacherView.student_threads[0].teacher_evaluations[0].feedback[0].private_note,'private');
-  assert.equal((await write('/lessons/a1/student-comments',{expected_student_revision:1,client_request_id:'ev-after-lock',comments:[]},studentA)).status,409);
+  assert.equal((await write('/lessons/a1/student-comments',{assignment_version:'ver-1',expected_student_revision:1,client_request_id:'ev-after-lock',comments:[]},studentA)).status,409);
 });

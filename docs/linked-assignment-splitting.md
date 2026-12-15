@@ -214,3 +214,23 @@ Before-and-after D1 read/write and Worker CPU benchmarks (including a class with
 5. **PR 4 (Occurrence discovery & unlocked sync):** Local reverse index, cold `active=1` bootstrap, unlocked in-place sync, and `reconcileClassAgainstLibraries` copy/slot/UUID fixes across standalone, Unit, and Class Libraries.
 6. **PR 5 (Atomic locked splits):** `sync_ops` atomic `db.batch` + exact-set SQL guards in `saveTeacherClass`, retire interim `assignment_version` rewrite on protected edits, closed-assignment copy-only handling, dirty-class deferral/retry, and idempotency/conflict recovery.
 7. **PR 6 (UI, offline student recovery, & benchmarks):** Shared Activity Center partial mounted in `library.html` and `classes.html`, `flushPendingQuiz` conflict preservation + orphaned offline work confirmation UI, media retention verification, and before/after D1 & Worker CPU measurements.
+
+## Implementation and local verification (December 14)
+
+The Library save outbox carries the local change hint. The acknowledged change wakes the existing Classes synchronization service. Its revision check also recovers changes when the teacher returns on a different device. An unchanged watermark can still have independently deferred classes. A class worker compares the committed instructions before constructing any replacement. The class outbox freezes the proposed course, generated IDs and binary request together. Until the server acknowledges the save, other views continue to see the committed course.
+
+The teacher participation endpoint accepts up to 500 affected IDs in one class. The class save accepts a JSON tail of up to 90,000 bytes after the asset list, declared by X-Sync-Ops-Byte-Length. Both the preflight read and conditional class write use the same authorized and participating sets. The write checks both directions with SQL EXCEPT. The server validates the preserved original and student projection before applying the class and access updates in one batch. A failed precondition causes a refresh and one immediate recomputation. Later retries run with normal synchronization.
+
+Saved work in Student Studio lists earlier writing, comments, checkpoint answers and retained video references for the current account. Students can review and copy text or explicitly confirm a video submission to the assignment they open. They must consult the teacher and review the latest instructions. Question IDs and answer choices may have changed, so previous quiz answers are available for review and manual entry. The client never guesses a sibling from its title.
+
+### Local filtered-path measurements
+
+Run the Library split test in tests/classes-data/integration/assignment-student-access.test.js with Node 24. The fixture uses the full migration chain in SQLite and one instructional video. It enrolls 30 students, grants 20 access before the split and gives 7 the original and 13 the replacement. The measured baseline precedes the first restriction. Each sample averages 100 calls for a student retaining the original, following one warm-up. All three reads perform zero writes.
+
+| Operation | Baseline SQL statements | After split | Baseline CPU ms | After split CPU ms |
+| --- | ---: | ---: | ---: | ---: |
+| Class load | 2 | 2 | 0.63 | 6.08 |
+| Student asset list | 2 | 3 | 1.09 | 5.16 |
+| Media authorization | 1 | 3 | 0.63 | 2.03 |
+
+These are local process CPU measurements and SQL statement counts. They do not measure deployed Worker CPU or billable D1 rows. The class load performs more work even with the same statement count because the filtered path decompresses the class document. Before rollout, compare remote D1 rows and Worker CPU with representative large classes, including repeated media requests. Any future caching must account for membership and assignment access changes. No live deployment or data reset is part of this verification.

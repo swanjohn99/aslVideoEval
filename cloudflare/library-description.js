@@ -1,4 +1,4 @@
-import {validAttachmentNode} from '../web/rich-text-attachment.js';
+import {validAttachmentNode} from '../shared/classes-data/rich-text-attachment.js';
 // Shared validation for safe structured library descriptions.
 export const validateLibraryDescription = (value, invalid) => {
   if (!Array.isArray(value)) throw invalid('Invalid rich-text description.');

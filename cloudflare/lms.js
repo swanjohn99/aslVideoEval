@@ -3,11 +3,11 @@ import {retireDueMedia,processCanonicalMediaDeletions} from './media-deletion-se
 import {mediaReferenceSet,referenceUpdateParams} from './media-references.js';
 import {canReadCommentVideo} from './response-comment-blobs.js';
 import {sharedContentRoute} from './shared-content.js';
-import {isAttachmentId,ATTACHMENT_MAX_BYTES,attachmentNameFailure} from '../web/rich-text-attachment.js';
+import {isAttachmentId,ATTACHMENT_MAX_BYTES,attachmentNameFailure} from '../shared/classes-data/rich-text-attachment.js';
 import {uploadRichTextAttachment,attachmentPermission,serveRichTextAttachment,canonicalAttachmentFailure} from './rich-text-attachments.js';
 import {replacementDestination,replacementNotAllowed} from './media-replacement-locks.js';
 import {handleLifecycleRoute} from './lifecycle-routes.js';
-import {validateContentManifest} from '../web/lifecycle-contracts.js';
+import {validateContentManifest} from '../shared/lifecycle-contracts.js';
 import {CHUNK_BYTES,hashChunk,DIGEST_ALG,computeContentFingerprint} from '../shared/media-fingerprint.js';
 import {completeVerifiedMultipart,fingerprintVerifiedParts} from './media-verification.js';
 import {canonicalResolutionStatements} from './media-canonical-resolution.js';

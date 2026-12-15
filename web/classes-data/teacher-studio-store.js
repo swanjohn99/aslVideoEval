@@ -1,3 +1,4 @@
+import {classSaveOptions} from './preview-transport.js';
 // Local-first per-class IndexedDB store and sync client for Teacher Studio (class_blobs).
 // Queries teacher classes (including drafts) and downloads teacher_data blobs
 // so quiz answer keys (correct_choice) and teacher fields are available client-side,
@@ -98,28 +99,7 @@ export function createTeacherBlobTransport({
     },
     async commitClass(req){
       const path=API_PREFIX+'/teacher/classes/'+encodeURIComponent(req.class_id);
-      const studentLen=req.student_bytes?req.student_bytes.byteLength:0;
-      const assetIds=Array.isArray(req.student_asset_ids)&&req.student_asset_ids.length?req.student_asset_ids:null;
-      const assetBytes=assetIds?new TextEncoder().encode(JSON.stringify(assetIds)):null;
-      const parts=[req.teacher_bytes];
-      if(studentLen)parts.push(req.student_bytes);
-      if(assetBytes)parts.push(assetBytes);
-      const res=await fetchImpl(path,{
-        method:'POST',
-        credentials:'same-origin',
-        cache:'no-store',
-        headers:{
-          'Content-Type':'application/octet-stream',
-          'X-Base-Revision':String(req.base_revision),
-          'X-Save-Id':req.save_id,
-          'X-Class-Active':String(req.active===0?0:1),
-          'X-Teacher-Byte-Length':String(req.teacher_bytes.byteLength),
-          'X-Student-Byte-Length':String(studentLen),
-          ...(assetBytes?{'X-Student-Assets-Byte-Length':String(assetBytes.byteLength)}:{}),
-          ...(req.student_asset_signature?{'X-Student-Assets-Signature':req.student_asset_signature}:{})
-        },
-        body:new Blob(parts)
-      });
+      const res=await fetchImpl(path,{credentials:'same-origin',cache:'no-store',...classSaveOptions(req)});
       if(!res.ok){
         const body=await res.json().catch(()=>({}));
         throw Object.assign(Error(body?.error?.message||'Could not save class changes'),body?.error||{},{status:res.status});

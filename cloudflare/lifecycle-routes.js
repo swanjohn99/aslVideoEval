@@ -1,6 +1,6 @@
 // Protocol-v2 authenticated boundary. The existing single D1 policy row is
 // authoritative; an environment flag or client header can never force a cutover.
-import {validateLifecycleMutation,CONTENT_LIFECYCLE_CONTRACTS} from '../web/lifecycle-contracts.js';
+import {validateLifecycleMutation,CONTENT_LIFECYCLE_CONTRACTS} from '../shared/lifecycle-contracts.js';
 import {loadWorkspaceMetadata,saveWorkspaceMetadata} from './review-lifecycle.js';
 
 const respond=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}});

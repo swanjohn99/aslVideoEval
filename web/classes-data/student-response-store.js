@@ -133,7 +133,7 @@ export function createStudentResponseStore({
   async function flushPendingQuiz(assignmentId){
     const record=await readRecord(assignmentId);
     const pending=record?.pending_quiz;
-    if(!pending||!Array.isArray(pending.answers)||!pending.answers.length)return {flushed:false,record};
+    if(!pending||pending.paused||!Array.isArray(pending.answers)||!pending.answers.length)return {flushed:false,record};
     const expected=record?.server?.student_revision??0;
     try{
       const receipt=await transport.saveResponse(assignmentId,{
@@ -143,28 +143,32 @@ export function createStudentResponseStore({
         client_request_id:pending.client_request_id,
         patch:{quiz:{answers:pending.answers,completed:Boolean(pending.completed)}}
       });
-      const updated=await writeRecord(assignmentId,prev=>({
-        ...(prev||{}),
-        server:{
-          ...(prev?.server||{}),
-          assignment_id:receipt.assignment_id,
-          class_id:receipt.class_id,
-          assignment_version:receipt.assignment_version,
-          started_at:receipt.started_at,
-          submitted_at:receipt.submitted_at,
-          student_revision:receipt.student_revision,
-          locked:receipt.locked,
-          submitted_data:receipt.submitted_data
-        },
-        pending_start:null,
-        pending_quiz:null
-      }));
+      const updated=await writeRecord(assignmentId,prev=>{
+        // A later checkpoint can finish while this request is in flight.
+        if(!prev || prev.server?.student_revision>receipt.student_revision)return prev;
+        return {
+          ...prev,
+          server:{
+            ...(prev?.server||{}),
+            assignment_id:receipt.assignment_id,
+            class_id:receipt.class_id,
+            assignment_version:receipt.assignment_version,
+            started_at:receipt.started_at,
+            submitted_at:receipt.submitted_at,
+            student_revision:receipt.student_revision,
+            locked:receipt.locked,
+            submitted_data:receipt.submitted_data
+          },
+          pending_start:null,
+          pending_quiz:prev.pending_quiz?.client_request_id===pending.client_request_id?null:prev.pending_quiz
+        };
+      });
       return {flushed:true,record:updated};
     }catch(error){
-      // Clear permanently rejected checkpoints (e.g. revoked assignment access)
-      // while preserving any local written drafts.
+      // Keep the original identity and answers until the student reviews the conflict.
       if(error?.status&&error.status<500){
-        const updated=await writeRecord(assignmentId,prev=>({...(prev||{}),pending_quiz:null}));
+        const updated=await writeRecord(assignmentId,prev=>prev?.pending_quiz?.client_request_id===pending.client_request_id?
+          {...prev,pending_quiz:{...pending,paused:error.code||'REJECTED'}}:prev);
         return {flushed:false,rejected:true,error,record:updated};
       }
       throw error;
@@ -175,6 +179,29 @@ export function createStudentResponseStore({
     subscribe(listener){
       listeners.add(listener);
       return ()=>listeners.delete(listener);
+    },
+
+    async trackUpload(assignmentId,upload){
+      await writeRecord(assignmentId,prev=>({...prev,uploads:[...(prev?.uploads||[]),upload]}));
+    },
+
+    async finishUpload(assignmentId,jobId,work){
+      await writeRecord(assignmentId,prev=>({...prev,
+        uploads:(prev?.uploads||[]).filter(upload=>upload.jobId!==jobId),
+        ...(work?{review:[...(prev?.review||[]),work]}:{})}));
+      if(work)emitChange({assignmentIds:[assignmentId],reason:'review'});
+    },
+
+    async keepForReview(assignmentId,work){
+      await writeRecord(assignmentId,prev=>({...prev,review:[...(prev?.review||[]),work]}));
+      emitChange({assignmentIds:[assignmentId],reason:'review'});
+    },
+
+    async pauseForReview(assignmentId,requestId){
+      await writeRecord(assignmentId,prev=>{
+        if(!prev?.pending_quiz||prev.pending_quiz.client_request_id!==requestId)return prev;
+        return {...prev,pending_quiz:null,review:[...(prev.review||[]),{...prev.pending_quiz,kind:'Quiz'}]};
+      });
     },
 
     async getKnownSyncRevision(){
@@ -261,7 +288,8 @@ export function createStudentResponseStore({
           if(record?.server){
             await writeRecord(assignmentId,prev=>{
               if(!prev)return null;
-              return prev.written_draft?{written_draft:prev.written_draft}:null;
+              const {server,...localWork}=prev;
+              return Object.keys(localWork).length?localWork:null;
             });
             changed=true;
             changedIds.add(assignmentId);
@@ -402,6 +430,8 @@ export function createStudentResponseStore({
     async submitQuizCheckpoint({assignment_id,class_id,assignment_version,question_id,answer,completed=false,answered_at=Date.now()}){
       // Save locally first so offline quiz checkpoints lock and unlock the next segment immediately.
       await writeRecord(assignment_id,prev=>{
+        if(prev?.pending_quiz&&(prev.pending_quiz.paused||prev.pending_quiz.assignment_version!==assignment_version))
+          throw Error('Your earlier answers are saved. Contact your teacher and review your saved work first.');
         const existingPending=prev?.pending_quiz?.answers||[];
         const nextPending=existingPending.some(a=>a.question_id===question_id)
           ?existingPending
