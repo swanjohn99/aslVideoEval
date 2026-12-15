@@ -104,3 +104,32 @@ For [canonical media retirement](../cloudflare/media-deletion-service.js), avail
 Use `web/templates/*.html` as the authoritative markup for shared static components. Native `<template>` elements hold repeated or conditional structures. Pages contain generated snapshots between `<!-- html-partial: name.html -->` and `<!-- /html-partial -->` so the standalone Studio, local development and raw static browser fixtures still work. Edit the partial, run `npm run html:sync`, and commit the generated page updates; `npm run html:check` and Classes integration tests reject stale snapshots. The Cloudflare build assembles the deployable pages before release hashing and offline asset generation. No browser fetches, runtime templating engine, extra API calls or DB operations are introduced. Partials are source-only and must not be fetched by application code. Use scoped data hooks for repeated instances, avoid duplicate live IDs, and bind state and permissions in the existing controllers.
 
 Sequence: infrastructure; shared teaching library shell; common node editor and settings; schedule components; Unit Library and popovers; teacher/student hierarchy; organizer; incremental DOM updates. Keep each PR behavioral-equivalent; do not mix incremental rendering or business-rule changes into markup extraction.
+
+## Pull request quality checks
+
+Run `npm ci` and `npm run quality` for local edits, including untracked
+source. For the whole branch, pass the common ancestor with main as the
+argument after `--`. In PowerShell use
+`npm run quality -- (git merge-base HEAD origin/main)`.
+Run `node --test tests/quality.test.js` to check the rules themselves.
+
+The **Lint and architecture** job compares the PR merge result with its
+base commit. JavaScript and TypeScript findings are matched by file, rule,
+message and trimmed source line. Moved lines retain their existing findings.
+Edited lines and renamed files must meet the current rules. Inline ESLint
+overrides are disabled. Generated dist, vendor and minified files are excluded.
+
+Keep shared logic independent of runtime implementations. Pass I/O operations
+into domain functions and Classes views from the caller. For example, pass
+a load function instead of opening IndexedDB in a view. Only Classes code
+may import its private views. The controls module is public. Reviewers should
+also check indirect dependencies and service ownership, which static rules
+cannot fully determine.
+
+Dependency-cruiser scans web, cloudflare and shared for cycles and forbidden
+imports. Delete the corresponding exception in scripts/quality.mjs when
+removing any of the seven legacy Worker imports. Do not add new exceptions.
+Duplication remains advisory in the manual quality report.
+
+Require **Lint and architecture** on the target branch in GitHub to block
+merges. The job runs separately from functional tests and deployments.

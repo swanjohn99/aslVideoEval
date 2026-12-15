@@ -98,7 +98,7 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
       if(box.propagate!==false){
         const message={type:'library-saved',libraryEntryId:rec.id,libraryType:type,
           revision:receipt.revision,protectedContentChanged:box.protectedContentChanged};
-        try{changes?.postMessage(message);}catch{}
+        try{changes?.postMessage(message);}catch{ /* Save succeeded. Cross-tab notification is best effort. */ }
         void Promise.resolve().then(()=>onSaved(message)).catch(()=>{});
       }
       return {status:'saved',record:next};
