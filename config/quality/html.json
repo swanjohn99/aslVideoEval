@@ -1,0 +1,1 @@
+{"elements":["html5"],"rules":{"close-order":"error","no-dup-id":"error","attr-quotes":["error",{"style":"double"}],"element-permitted-content":"error","input-missing-label":"error"}}
