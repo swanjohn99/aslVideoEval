@@ -13,6 +13,7 @@ test('built Classes release caches its shell, Web Worker closure, and serves pag
     await mkdir(join(dir,'shared'),{recursive:true});
     await cp('shared/classes-data',join(dir,'shared/classes-data'),{recursive:true});
     await cp('shared/media-fingerprint.js',join(dir,'shared/media-fingerprint.js'));
+    await cp('shared/lifecycle-contracts.js',join(dir,'shared/lifecycle-contracts.js'));
     const assets=await buildClassesOffline(dir);
     for(const path of ['/favicon.svg','/cloud-portal.css?v=20261127-visible-select','/classes.css','/account-menu.css','/schedule-slider.css','/ui-palette.css',
       '/classes-data/preview.js','/classes-data/offline-shell.js','/classes-data/workspace-store.js','/classes-data/classes-adapter.js',
@@ -23,7 +24,7 @@ test('built Classes release caches its shell, Web Worker closure, and serves pag
     // dedicated Web Worker module import, API bypass, and readiness behavior.
     const librarySource=await readFile(join(dir,'library-offline-sw.js'),'utf8');
     const libraryAssets=JSON.parse(librarySource.match(/const ASSETS=(\[[^\n]+\]);/)[1]);
-    for(const path of ['/library-page.js','/classes-data/library-workspace.js','/classes-data/workspace-compression-worker.js','/teaching-library.js?v=20261127-extra-options','/release-guard.js'])assert.ok(libraryAssets.includes(path),path);
+    for(const path of ['/library-page.js','/shared/lifecycle-contracts.js','/classes-data/library-workspace.js','/classes-data/workspace-compression-worker.js','/teaching-library.js?v=20261127-extra-options','/release-guard.js'])assert.ok(libraryAssets.includes(path),path);
     assert.ok(libraryAssets.every(path=>!path.startsWith('/api/')));
     assert.match(librarySource,/clipresponse-library-shell-/);
     assert.match(librarySource,/new Set\(\['\/library','\/library\/','\/library\.html'\]\)/);
