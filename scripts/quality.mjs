@@ -34,17 +34,10 @@ const graph = JSON.parse(execFileSync(process.execPath, [
   'node_modules/dependency-cruiser/bin/dependency-cruise.mjs',
   '--config', '.dependency-cruiser.json', '--output-type', 'json', 'web', 'cloudflare', 'shared',
 ], options));
-const legacy = new Set([
-  'cloudflare/lifecycle-routes.js -> web/lifecycle-contracts.js',
-  'cloudflare/lms.js -> web/lifecycle-contracts.js',
-  'cloudflare/personal-worker.js -> web/lifecycle-contracts.js',
-]);
 for (const {rule, from, to} of graph.summary.violations) {
   const edge = from + ' -> ' + to;
-  if (rule.name === 'worker-does-not-import-browser' && legacy.delete(edge)) continue;
   failures.push(rule.name + ': ' + edge);
 }
-for (const edge of legacy) failures.push('Remove obsolete exception: ' + edge);
 if (failures.length) {
   console.error(failures.join('\n'));
   process.exitCode = 1;
