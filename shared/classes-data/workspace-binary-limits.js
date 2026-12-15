@@ -2,6 +2,7 @@
 export const MAX_PART_SIZE=1_800_000;
 export const MAX_COMPRESSED_WORKSPACE_BYTES=3_600_000;
 export const MAX_JSON_WORKSPACE_BYTES=16_000_000;
+/** @param {ReadableStream<Uint8Array> | null} stream @param {number} limit @returns {Promise<Uint8Array<ArrayBuffer>>} */
 export async function readBounded(stream,limit){
   if(!stream)throw Error('Missing body');
   const reader=stream.getReader(),chunks=[];let size=0;

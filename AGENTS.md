@@ -58,3 +58,10 @@ The standalone **Classroom lifecycle (Chromium)** job runs the same browser comm
 ## Removed UI and dead code
 
 - When removing a UI feature, remove its obsolete markup, CSS, event listeners, state, functions, imports, and exclusively dependent code rather than permanently hiding the feature with CSS or hardcoded hidden attributes, or leaving commented-out markup. Preserve shared functionality, accessibility, and legitimate conditional visibility. Trace references and update relevant tests; do not delete code solely because a selector hides it in one mode or at one viewport size.
+
+## Static analysis enforcement
+
+- During implementation, run the affected `quality:<tool>` command against the actual PR base and its fixtures listed in `npm run test:quality` (HTML/CSS share `quality-html.test.js`; lint uses `quality-integration.test.js`). Commands include lint, complexity, architecture, types, duplication, dead-code, html, css, workflow and dependencies.
+- Before committing completed work, run `npm ci`, `npm run acceptance -- <base-sha>`, `npm run test:quality`, applicable functional suites/builds and `git diff --check`. Browser changes also require the isolated classroom and accessibility Chromium checks. Keep browser dependencies out of browserless checks.
+- A new finding cannot be offset by resolving another. A scanner failure is a failed check, never a clean scan. Fix failures before committing; report environment blockers accurately and preserve the work. Do not regenerate baselines, add suppressions, lower limits or widen exclusions to obtain a green check.
+- Flag changes to enforcement configurations, thresholds, scope, rule identity or scanner versions for explicit owner review in the PR description. Document actual scope and advisory limitations in `docs/static-analysis-plan.md`; do not describe configured checks as required without verifying GitHub branch rules.

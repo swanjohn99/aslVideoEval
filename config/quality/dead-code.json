@@ -1,0 +1,8 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["web/*.html", "web/*worker.js", "web/classes-data/*worker.js", "cloudflare/personal-worker.js", "slide-recorder/index.html", "extension/{background,bridge,popup}.js", "scripts/*.{mjs,cjs}", "tests/**/*.{js,mjs,cjs}"],
+  "project": ["web/**/*.js", "cloudflare/**/*.js", "shared/**/*.js", "slide-recorder/src/**/*.{ts,tsx,js}", "extension/*.js", "scripts/**/*.{mjs,cjs}", "tests/**/*.{js,mjs,cjs}"],
+  "ignore": ["**/vendor/**", "**/dist/**", "**/*.min.js"],
+  "include": ["exports", "files"],
+  "ignoreExportsUsedInFile": true
+}

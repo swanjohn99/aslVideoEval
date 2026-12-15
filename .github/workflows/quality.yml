@@ -6,7 +6,21 @@ on:
 permissions:
   contents: read
 jobs:
-  quality:
+  acceptance:
+    name: Browserless acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:baseline
+  lint-architecture:
     name: Lint and architecture
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -20,7 +34,51 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-
-      - run: npm run acceptance -- "$BASE"
+      - run: npm run quality:lint -- "$BASE" && npm run quality:architecture -- "$BASE"
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'HEAD^' }}
+  static:
+    name: Static analysis (${{ matrix.tool }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [complexity, types, duplication, dead-code, html, css, workflow, dependencies]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run "quality:$TOOL" -- "$BASE" > "$RUNNER_TEMP/quality-report.log" 2>&1
+        env:
+          TOOL: ${{ matrix.tool }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'HEAD^' }}
+      - name: Publish scanner evidence
+        if: ${{ !cancelled() }}
+        run: cat "$RUNNER_TEMP/quality-report.log" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: quality-${{ matrix.tool }}
+          path: ${{ runner.temp }}/quality-report.log
+          if-no-files-found: error
+  fixtures:
+    name: Static analysis fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:quality
