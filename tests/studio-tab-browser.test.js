@@ -129,7 +129,7 @@ async function startFixtureServer(t) {
         if (!accountId && req.headers.referer) {
           try {
             accountId = new URL(req.headers.referer).searchParams.get('as') || '';
-          } catch {}
+          } catch { /* Ignore malformed referrers in the synthetic auth server. */ }
         }
         accountId = accountId || 'account-1';
         res.setHeader('Content-Type', 'application/json');
@@ -426,4 +426,3 @@ test('Chromium simultaneous cold launches from two independent tabs open only on
   await tabA.close();
   await tabB.close();
 });
-
