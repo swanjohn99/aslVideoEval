@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as sharedContracts from '../shared/lifecycle-contracts.js';
+import * as browserContracts from '../web/lifecycle-contracts.js';
 import {LIFECYCLE_MEDIA_PART_SIZE,LIFECYCLE_PROTOCOL_VERSION,LIFECYCLE_ERRORS,
   validateLifecycleMutation,validateReviewEditRevision,validateContentManifest,
   validateSavedMediaReference,canonicalLifecycleJson,lifecycleRequestFingerprint,
@@ -10,6 +12,9 @@ test('mutations demand protocol 2, a stable key and an explicit edit revision',(
   assert.equal(validateLifecycleMutation({protocol_version:2,client_request_id:'one'}).client_request_id,'one');
   assert.throws(()=>validateLifecycleMutation({protocol_version:1,client_request_id:'one'}),{code:LIFECYCLE_ERRORS.CLIENT_UPDATE_REQUIRED});
   assert.throws(()=>validateLifecycleMutation({protocol_version:2,client_request_id:''}),{code:LIFECYCLE_ERRORS.MEDIA_REFERENCE_INVALID});
+  for (const code of [0, 31]) {
+    assert.throws(() => validateLifecycleMutation({protocol_version:2,client_request_id:'id' + String.fromCharCode(code)}), {code:LIFECYCLE_ERRORS.MEDIA_REFERENCE_INVALID});
+  }
   assert.equal(validateReviewEditRevision(0),0);
   assert.throws(()=>validateReviewEditRevision(-1),{code:LIFECYCLE_ERRORS.REVIEW_CONFLICT});
 });
@@ -46,4 +51,10 @@ test('accepted pending final Submit is non-playable',()=>{
   const result=projectSubmissionIntent({id:'i',assignment_id:'a',student_id:'s',source:'manual',status:'pending_media'});
   assert.equal(result.playable,false);
   assert.equal(result.label,'Submitted · video synchronizing');
+});
+
+test('browser entry point preserves every shared contract export and error identity', () => {
+  assert.deepEqual(Object.keys(browserContracts), Object.keys(sharedContracts));
+  for (const key of Object.keys(sharedContracts)) assert.equal(browserContracts[key], sharedContracts[key]);
+  assert.throws(() => browserContracts.validateLifecycleMutation({}), sharedContracts.LifecycleContractError);
 });

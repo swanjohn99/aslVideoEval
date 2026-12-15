@@ -10,7 +10,7 @@ import {handleMicrosoftAuth} from './microsoft-auth.js';
 import {handleStagingTestAuth} from './staging-test-auth.js';
 import {applications, appPermission, appFromPath, routeApplication, safeNext} from './app-auth.js';
 import {actorFor, deleteSession, sessionCookie} from './session.js';
-import {CONTENT_LIFECYCLE_CONTRACTS} from '../web/lifecycle-contracts.js';
+import {CONTENT_LIFECYCLE_CONTRACTS} from '../shared/lifecycle-contracts.js';
 import {lifecycleLog,lifecycleErrorCode} from './lifecycle-observability.js';
 import {createD1MetricsCollector,instrumentD1} from './d1-metrics.js';
 
