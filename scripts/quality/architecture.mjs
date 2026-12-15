@@ -71,7 +71,7 @@ export function run(base = 'HEAD', cwd = process.cwd()) {
   const snapshot = mkdtempSync(join(tmpdir(), 'architecture-base-'));
   try {
     execFileSync('tar', ['-x', '-C', snapshot], {input: execFileSync('git', ['archive', sha], {cwd, maxBuffer: options.maxBuffer})});
-    symlinkSync(join(root, 'node_modules'), join(snapshot, 'node_modules'), 'dir');
+    symlinkSync(join(root, 'node_modules'), join(snapshot, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
     const before = scan(snapshot);
     const after = scan(cwd);
     const names = git('diff', '--name-status', '-z', '-M', sha).split('\0');

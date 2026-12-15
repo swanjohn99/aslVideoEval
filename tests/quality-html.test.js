@@ -32,7 +32,8 @@ for(const [name,extension,bad] of [['html','.html','<div><span></div>'],['css','
       mkdirSync(join(dir,'web'));mkdirSync(join(dir,'scripts'));mkdirSync(join(dir,'config'));
       cpSync('scripts/quality',join(dir,'scripts/quality'),{recursive:true});
       cpSync('config/quality',join(dir,'config/quality'),{recursive:true});
-      symlinkSync(resolve('node_modules'),join(dir,'node_modules'),'dir');
+      symlinkSync(resolve('node_modules'),join(dir,'node_modules'),process.platform === 'win32' ? 'junction' : 'dir');
+      writeFileSync(join(dir,'.gitignore'),'node_modules/\n');
       const git=(...args)=>execFileSync('git',args,{cwd:dir,stdio:'pipe'});
       const file='web/old'+extension;
       git('init');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');
