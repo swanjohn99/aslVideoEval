@@ -218,4 +218,3 @@ export function jumpToClassYear(host,year){
     window.scrollTo({top:window.scrollY+top-(header?.getBoundingClientRect().height||0)-8,behavior});
   }
 }
-
