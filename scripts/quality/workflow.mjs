@@ -6,15 +6,16 @@ import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const config=JSON.parse(readFileSync(new URL('../../config/quality/workflow.json',import.meta.url)));
 export function binary() {
-  if(process.platform!=='linux'||process.arch!=='x64') throw Error('Pinned actionlint bootstrap requires Linux amd64');
-  const dir=join(tmpdir(),'quality-actionlint-'+config.version), path=join(dir,'actionlint');
+  if(!['linux','win32'].includes(process.platform)||process.arch!=='x64') throw Error('Pinned actionlint bootstrap requires Linux or Windows amd64');
+  const windows=process.platform==='win32', extension=windows?'zip':'tar.gz', executable=windows?'actionlint.exe':'actionlint';
+  const dir=join(tmpdir(),'quality-actionlint-'+config.version+'-'+process.platform), path=join(dir,executable);
   mkdirSync(dir,{recursive:true});
   if(!existsSync(path)) {
-    const archive=execFileSync('curl',['-fsSL','--max-time','60',`https://github.com/rhysd/actionlint/releases/download/v${config.version}/actionlint_${config.version}_linux_amd64.tar.gz`],{maxBuffer:8*1024*1024});
-    if(createHash('sha256').update(archive).digest('hex')!==config.sha256) throw Error('actionlint checksum mismatch');
-    const file=join(dir,'archive.tar.gz');writeFileSync(file,archive);execFileSync('tar',['-xf',file,'-C',dir,'actionlint']);
+    const archive=execFileSync('curl',['-fsSL','--max-time','60',`https://github.com/rhysd/actionlint/releases/download/v${config.version}/actionlint_${config.version}_${windows?'windows':'linux'}_amd64.${extension}`],{maxBuffer:8*1024*1024});
+    if(createHash('sha256').update(archive).digest('hex')!==(windows?config.windowsSha256:config.sha256)) throw Error('actionlint checksum mismatch');
+    const file=join(dir,'archive.'+extension);writeFileSync(file,archive);execFileSync('tar',['-xf',file,'-C',dir,executable]);
   }
-  if(!execFileSync(path,['-version'],{encoding:'utf8'}).startsWith(config.version+'\n')) throw Error('Unexpected actionlint version');
+  if(!execFileSync(path,['-version'],{encoding:'utf8'}).replaceAll('\r\n','\n').startsWith(config.version+'\n')) throw Error('Unexpected actionlint version');
   return path;
 }
 export function scan(source, scanner=binary()) {

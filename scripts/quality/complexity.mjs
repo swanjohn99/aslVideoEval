@@ -21,6 +21,7 @@ function label(node) {
   return node.type;
 }
 export async function scanSource(source, file = 'shared/fixture.js') {
+  source = source.replaceAll('\r\n', '\n');
   const functions = [{stem: '<module>', identity: '<module>', text: source, start: 1, column: 0, end: source.split('\n').length, endColumn: Infinity}];
   const collect = {meta: {schema: []}, create(context) {
     return {'FunctionDeclaration, FunctionExpression, ArrowFunctionExpression'(node) {
