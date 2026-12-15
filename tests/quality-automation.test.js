@@ -23,7 +23,7 @@ function requireBrowserGate(value) {
 test('classroom browser gate runs unconditionally for PRs and merge groups', () => {
   requireBrowserGate(workflow);
   assert.equal(scripts['test:classroom:browser'], 'node --test tests/classroom-lifecycle-browser.test.js');
-  for (const file of ['tests/class-save-failures.test.js', 'tests/lifecycle-contracts.test.js', 'tests/quality-automation.test.js']) {
+  for (const file of ['tests/class-save-failures.test.js', 'tests/lifecycle-contracts.test.js', 'tests/quality-automation.test.js', 'tests/class-archive.test.js']) {
     assert.ok(scripts['test:baseline'].split(' ').includes(file), 'Browserless baseline omits ' + file);
   }
 });
