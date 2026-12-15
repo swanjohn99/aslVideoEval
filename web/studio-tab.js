@@ -296,10 +296,10 @@ export function listenForStudioTabRequests({
     let focused = false;
     try {
       focused = Boolean(win.document?.hasFocus?.());
-    } catch {}
+    } catch { /* Continue if this optional browser operation is unavailable. */ }
     try {
       channel.postMessage({type: 'studio-open-ack', requestId: data.requestId, status: 'navigated', sameTarget: false, focused});
-    } catch {}
+    } catch { /* Continue if this optional browser operation is unavailable. */ }
   };
   const close = () => {
     if (channel) {
@@ -312,7 +312,7 @@ export function listenForStudioTabRequests({
           active.onmessage = null;
         }
         active.close?.();
-      } catch {}
+      } catch { /* Continue if this optional browser operation is unavailable. */ }
     }
     releaseStudioWindowName(win);
   };
@@ -327,7 +327,7 @@ export function listenForStudioTabRequests({
     if (readyAccount) {
       try {
         channel.postMessage({type: 'studio-ready', accountId: readyAccount});
-      } catch {}
+      } catch { /* Continue if this optional browser operation is unavailable. */ }
     }
   }
   return {close};
@@ -362,7 +362,7 @@ function requestExistingStudioTab(url, {
             channel.onmessage = null;
           }
           channel.close?.();
-        } catch {}
+        } catch { /* Continue if this optional browser operation is unavailable. */ }
       }
       resolve(result);
     };
@@ -421,7 +421,7 @@ function waitForStudioReady({
       if (timer !== null) clearTimeout(timer);
       try {
         win?.removeEventListener?.('pagehide', onPageHide);
-      } catch {}
+      } catch { /* Continue if this optional browser operation is unavailable. */ }
       if (channel) {
         try {
           if (typeof channel.removeEventListener === 'function') {
@@ -430,7 +430,7 @@ function waitForStudioReady({
             channel.onmessage = null;
           }
           channel.close?.();
-        } catch {}
+        } catch { /* Continue if this optional browser operation is unavailable. */ }
       }
       resolve(reason);
     };
@@ -477,7 +477,7 @@ function notifyLaunchAborted({
     channel.unref?.();
     channel.postMessage({type: 'studio-launch-aborted', accountId: normalizedAccount});
     channel.close?.();
-  } catch {}
+  } catch { /* Continue if this optional browser operation is unavailable. */ }
 }
 
 function openNamedStudioWindow(url, {win, name, preserveTarget = false, allowSameTabFallback = false, onStatus = null}) {
@@ -525,7 +525,7 @@ function openNamedStudioWindow(url, {win, name, preserveTarget = false, allowSam
   }
   try {
     tab.focus?.();
-  } catch {}
+  } catch { /* Continue if this optional browser operation is unavailable. */ }
   return tab;
 }
 

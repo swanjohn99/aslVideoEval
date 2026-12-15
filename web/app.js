@@ -5544,7 +5544,7 @@ function openCompanionTab(url, windowName, label) {
     notify(`Your browser blocked opening ${label} in a new tab. Allow pop-ups for this site to keep Studio open.`, true);
     return null;
   }
-  let currentHref = '';
+  let currentHref;
   try {
     currentHref = tab.location?.href || '';
   } catch {
@@ -5558,7 +5558,7 @@ function openCompanionTab(url, windowName, label) {
         currentUrl.origin === targetUrl.origin &&
         currentUrl.pathname.replace(/\/+$/, '') === targetUrl.pathname.replace(/\/+$/, '') &&
         currentUrl.search === targetUrl.search;
-    } catch {}
+    } catch { /* Continue if this optional browser operation is unavailable. */ }
   }
   if (!sameDestination) {
     try {
@@ -5575,7 +5575,7 @@ function openCompanionTab(url, windowName, label) {
   }
   try {
     tab.focus?.();
-  } catch {}
+  } catch { /* Continue if this optional browser operation is unavailable. */ }
   return tab;
 }
 async function switchStudioView(next) {
