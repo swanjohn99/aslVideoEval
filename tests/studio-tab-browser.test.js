@@ -385,6 +385,12 @@ test('Chromium single-tab coordination handles cold launch, reuse, refresh hando
 
   // Close the active owner -> click Retry on blocked duplicate -> duplicate takes ownership cleanly.
   await studioPage.close();
+  // Closing the page and releasing its browser-managed lock are separate events.
+  // Retry is intentionally one-shot, so wait for the old owner to relinquish it.
+  await duplicateStudio.waitForFunction(async () => {
+    const {held} = await navigator.locks.query();
+    return !held.some(lock => lock.name === 'clipresponse:active-app:v1:account-1');
+  });
   await duplicateStudio.locator('.clipresponse-single-tab-notice button', {hasText: 'Retry'}).click();
   await duplicateStudio.waitForFunction(() => window.__studioStarted === true);
   assert.equal(await duplicateStudio.evaluate(() => window.name), 'clipresponse-studio');
