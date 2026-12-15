@@ -133,3 +133,22 @@ Duplication remains advisory in the manual quality report.
 
 Require **Lint and architecture** on the target branch in GitHub to block
 merges. The job runs separately from functional tests and deployments.
+
+## Browserless acceptance
+
+Run `npm run acceptance` for local changes or
+`npm run acceptance -- (git merge-base HEAD origin/main)` for a branch in
+PowerShell. The PR job runs the same baseline and passes the base SHA to
+the quality checks. Use `npm run test:baseline` to run just the Node tests.
+
+The baseline exercises student access and response saves, Library offline
+retries and conflicts, staging resource isolation, and architecture rules.
+Deployment policy tests parse the two deployment workflows, check common
+test commands and root npm scripts, and require rollout preparation,
+remote migrations and verification before changing availability. Staging
+defaults to preview with reset disabled. These checks cannot validate the
+live environment or arbitrary scripts invoked by a workflow.
+
+Keep judgment calls such as whether an abstraction is justified or a
+behavior change was approved in review. For a new enforceable rule, add a
+test that fails on a concrete violation and include it in the baseline.

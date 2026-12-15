@@ -35,6 +35,10 @@ These instructions apply only to this repository and its subdirectories.
 - If checks fail or the work is incomplete, continue fixing it before committing. If a commit or push remains blocked by permissions, authentication, remote rejection, or missing configuration, preserve the work and clearly report the blocker; never claim a push succeeded without verifying it.
 - In the final response, briefly report the completed change, validation, commit hash, and push outcome.
 
+## Automated acceptance
+
+The [browserless acceptance gate](docs/software-design-guidelines.md#browserless-acceptance) runs in PR CI. Reproduce it locally with `npm run acceptance`.
+
 ## Separate tests from deployment
 
 - Run automated test suites in standalone CI workflows or locally, not in staging or production deployment workflows. Deployment must not depend on those test jobs. Preserve build failures, target validation, migration checks, release verification, and environment safety gates.

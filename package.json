@@ -23,7 +23,9 @@
     "test:media:integration": "node --test tests/media-app-integration.test.js",
     "check:media:syntax": "node --check web/media-sync-worker.js && node --check web/media-sync-worker-client.js && node --check web/comment-sync.js && node --check web/classes-data/comment-controller.js && node --check web/app.js && node --check web/studio-live-sync.js && node --check web/written-response.js && node --check web/student-assignment-review.js && node --check web/local-video-retention.js && node --check web/cloudflare-storage.js && node --check web/browser-media-store.js && node --check web/media-session.js && node --check web/media-sync-ui.js && node --check web/workspace-media-rebase.js && node --check web/quiz-student.js && node --check web/unit-discussion.js && node --check web/lesson-content-editor.js && node --check web/assignment-lesson.js && node --check web/cloud-portal.js",
     "test:classes-data": "node --test tests/classes-data/browser/*.test.js tests/classes-data/integration/*.test.js",
-    "quality": "node scripts/quality.mjs"
+    "quality": "node scripts/quality.mjs",
+    "test:baseline": "node --test tests/quality.test.js tests/deployment-policy.test.js tests/staging-schema-deployment.test.js tests/classes-data/integration/assignment-student-access.test.js tests/classes-data/integration/library-workspace.test.js tests/classes-data/integration/response-and-comment-blobs.test.js",
+    "acceptance": "npm run test:baseline && node scripts/quality.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -35,7 +37,8 @@
     "playwright": "^1.62.1",
     "typescript": "5.9.3",
     "typescript-eslint": "8.76.0",
-    "wrangler": "4.158.0"
+    "wrangler": "4.158.0",
+    "yaml": "2.9.1"
   },
   "engines": {
     "node": ">=22"
