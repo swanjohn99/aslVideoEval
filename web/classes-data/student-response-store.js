@@ -143,22 +143,26 @@ export function createStudentResponseStore({
         client_request_id:pending.client_request_id,
         patch:{quiz:{answers:pending.answers,completed:Boolean(pending.completed)}}
       });
-      const updated=await writeRecord(assignmentId,prev=>({
-        ...(prev||{}),
-        server:{
-          ...(prev?.server||{}),
-          assignment_id:receipt.assignment_id,
-          class_id:receipt.class_id,
-          assignment_version:receipt.assignment_version,
-          started_at:receipt.started_at,
-          submitted_at:receipt.submitted_at,
-          student_revision:receipt.student_revision,
-          locked:receipt.locked,
-          submitted_data:receipt.submitted_data
-        },
-        pending_start:null,
-        pending_quiz:null
-      }));
+      const updated=await writeRecord(assignmentId,prev=>{
+        // A later checkpoint can finish while this request is in flight.
+        if(!prev || prev.server?.student_revision>receipt.student_revision)return prev;
+        return {
+          ...prev,
+          server:{
+            ...(prev?.server||{}),
+            assignment_id:receipt.assignment_id,
+            class_id:receipt.class_id,
+            assignment_version:receipt.assignment_version,
+            started_at:receipt.started_at,
+            submitted_at:receipt.submitted_at,
+            student_revision:receipt.student_revision,
+            locked:receipt.locked,
+            submitted_data:receipt.submitted_data
+          },
+          pending_start:null,
+          pending_quiz:prev.pending_quiz?.client_request_id===pending.client_request_id?null:prev.pending_quiz
+        };
+      });
       return {flushed:true,record:updated};
     }catch(error){
       // Keep the original identity and answers until the student reviews the conflict.

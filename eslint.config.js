@@ -14,12 +14,16 @@ export default defineConfig([
   {files: ['extension/**'], languageOptions: {globals: globals.webextensions}},
   {rules: {'no-eval': 'error', 'no-implied-eval': 'error', eqeqeq: ['error', 'always', {null: 'ignore'}]}},
   {
-    files: ['shared/**', 'web/classes-data/views/**'],
+    files: ['web/classes-data/views/**'],
     rules: {
       'no-restricted-globals': ['error', {globals: effects, checkGlobalObject: true}],
     },
   },
-  {files: ['shared/**'], rules: {'no-restricted-properties': ['error',
-    ...['window', 'document'].map(property => ({object: 'globalThis', property}))
-  ]}, languageOptions: {globals: {window: 'off', document: 'off'}}},
+  {files: ['shared/**'], rules: {
+    'no-restricted-globals': ['error', {
+      globals: [...effects, 'window', 'document', 'navigator', 'location'],
+      checkGlobalObject: true,
+    }],
+    'no-restricted-imports': ['error', {patterns: ['node:*']}],
+  }},
 ]);

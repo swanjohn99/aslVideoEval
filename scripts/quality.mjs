@@ -35,13 +35,9 @@ const graph = JSON.parse(execFileSync(process.execPath, [
   '--config', '.dependency-cruiser.json', '--output-type', 'json', 'web', 'cloudflare', 'shared',
 ], options));
 const legacy = new Set([
-  'cloudflare/library-description.js -> web/rich-text-attachment.js',
   'cloudflare/lifecycle-routes.js -> web/lifecycle-contracts.js',
   'cloudflare/lms.js -> web/lifecycle-contracts.js',
-  'cloudflare/lms.js -> web/rich-text-attachment.js',
   'cloudflare/personal-worker.js -> web/lifecycle-contracts.js',
-  'cloudflare/rich-text-attachments.js -> web/rich-text-attachment.js',
-  'cloudflare/submission-defaults.js -> web/schedule-dates.js',
 ]);
 for (const {rule, from, to} of graph.summary.violations) {
   const edge = from + ' -> ' + to;

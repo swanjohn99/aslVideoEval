@@ -128,7 +128,7 @@ cannot fully determine.
 
 Dependency-cruiser scans web, cloudflare and shared for cycles and forbidden
 imports. Delete the corresponding exception in scripts/quality.mjs when
-removing any of the seven legacy Worker imports. Do not add new exceptions.
+removing any of the three legacy Worker imports. Do not add new exceptions.
 Duplication remains advisory in the manual quality report.
 
 Require **Lint and architecture** on the target branch in GitHub to block

@@ -4,18 +4,13 @@
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {chromium} from 'playwright';
+import {stagingGroups} from './staging-dates.mjs';
 
 const origin='https://clipresponse-staging.michelle-boruah.workers.dev';
 const secret=String(process.env.STAGING_TEST_AUTH_SECRET||'').trim();
 if(!secret)throw Error('Missing STAGING_TEST_AUTH_SECRET environment variable.');
 const chrome='C:/Program Files/Google/Chrome/Application/chrome.exe';
-const groups=[
-  {name:'Draft',count:6},
-  {name:'Current published',count:6,start:'2026-09-01',end:'2026-12-20'},
-  {name:'Spring 2027 published',count:6,start:'2027-01-11',end:'2027-05-14'},
-  {name:'Spring 2026 inactive',count:6,start:'2026-01-12',end:'2026-05-15'},
-  {name:'Spring 2025 inactive',count:6,start:'2025-01-13',end:'2025-05-16'}
-];
+const groups=stagingGroups(Date.now());
 const prefix='Manual Classes stress';
 const browser=await chromium.launch({headless:true,...(process.platform==='win32'&&existsSync(chrome)?{executablePath:chrome}:{})});
 const context=await browser.newContext({acceptDownloads:false});

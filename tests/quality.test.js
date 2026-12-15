@@ -35,3 +35,11 @@ test('boundary patterns protect views and runtime separation', () => {
   assert.ok(blocked('shared/model.js', 'cloudflare/api.js'));
   assert.ok(!blocked('web/app.js', 'web/classes-data/views/controls.js'));
 });
+
+test('shared logic stays independent of the DOM and Node built-ins', async () => {
+  for (const usage of ['window.location.reload();', 'globalThis.document.title;', 'navigator.onLine;']) {
+    assert.ok((await rules('shared/domain.js', usage)).includes('no-restricted-globals'));
+  }
+  assert.ok((await rules('shared/domain.js', "import 'node:fs';")).includes('no-restricted-imports'));
+  assert.deepEqual(await rules('shared/domain.js', 'export const title = document => document.title;'), []);
+});

@@ -1,4 +1,4 @@
-import {normalizeScheduleTimezone,normalizeDeadlineTime} from '../web/schedule-dates.js';
+import {normalizeScheduleTimezone,normalizeDeadlineTime} from '../shared/classes-data/schedule-dates.js';
 export const initialDeadlineTime='17:00';
 export function submissionDefaults(user){
   return {default_schedule_timezone:user?.default_schedule_timezone||null,

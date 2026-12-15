@@ -36,9 +36,9 @@ empty workspace before creating test data. If inactive deletion is still
 disabled, it fails without deleting classes and reports their titles. Do not
 point this test at production or a workspace with real class data.
 
-The current scenario uses December 2026 dates and creates six classes in each
-group: draft, current published, Spring 2027 published, Spring 2026 inactive,
-and Spring 2025 inactive. Each class gets one unit with one assignment and one
+The scenario sets dates relative to the start of each run. It creates six
+classes per group across draft, current published, future published, recently
+inactive and older inactive classes. Each class gets one unit with one assignment and one
 lesson before its schedule and publication are set. The runner reloads and
 verifies 30 classes, 30 units, 30 assignments, 30 lessons, and 12 classes in
 the Inactive view, then prints browser-observed API request counts. Cloudflare
