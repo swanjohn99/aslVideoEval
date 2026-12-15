@@ -1,0 +1,25 @@
+{
+  "entries": [
+    "shared/classes-data/asset-set.js",
+    "shared/classes-data/workspace-binary-limits.js"
+  ],
+  "roots": [
+    "shared",
+    "web",
+    "cloudflare"
+  ],
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": [
+      "es2022",
+      "dom",
+      "dom.iterable"
+    ]
+  }
+}
