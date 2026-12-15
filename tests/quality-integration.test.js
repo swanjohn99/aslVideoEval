@@ -17,7 +17,8 @@ test('lint compares individual findings and refuses renames, reintroductions and
     mkdirSync(join(dir, 'web'));
     cpSync(join(root, 'eslint.config.js'), join(dir, 'eslint.config.js'));
     writeFileSync(join(dir, 'package.json'), '{"type":"module"}');
-    symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'), 'dir');
+    symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+    writeFileSync(join(dir,'.gitignore'),'node_modules/\n');
     writeFileSync(join(dir, 'web/legacy.js'), 'missing();\n');
     commit();
     assert.equal(lint().status, 0, 'unchanged legacy finding passes');
