@@ -311,3 +311,27 @@ test('Teacher Response Library opens and restores the Studio route on selection 
   callbacks.onClose();
   assert.deepEqual(routes,Array.from({length:3},()=>['/library?type=response',original]).flat());
 });
+
+test('A metadata refresh preserves a new blank evaluation without saving or locking',t=>{
+  const frame=globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame=callback=>callback();
+  t.after(()=>{if(frame)globalThis.requestAnimationFrame=frame;else delete globalThis.requestAnimationFrame;});
+  const {controller,context,fields,panel,writes}=evaluationFixture(true);
+  const empty={...context,entries:[]};
+  controller.open(empty,{createNew:true});
+  assert.equal(panel.hidden,false);
+  controller.open({...empty},{show:false});
+  assert.equal(panel.hidden,false,'metadata refresh must preserve the blank authoring panel');
+  assert.equal(fields['feedback-note'].readOnly,false);
+  assert.deepEqual(writes,[]);
+  controller.destroy();
+});
+
+test('A refresh still closes a saved evaluation removed remotely',()=>{
+  const {controller,context,panel}=evaluationFixture(true);
+  controller.open(context,{show:true});
+  assert.equal(panel.hidden,false);
+  controller.open({...context,entries:[]},{show:false});
+  assert.equal(panel.hidden,true);
+  controller.destroy();
+});

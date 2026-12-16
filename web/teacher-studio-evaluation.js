@@ -269,20 +269,23 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     $('done-feedback').parentElement.remove();
     file.remove();
   }
+  function refreshContext(next){
+    if(!canEdit()&&pending.size){pending.clear();report('Editing is no longer available.',true);}
+    // Metadata refresh must keep a newly opened blank entry available.
+    const selectedWasSaved=item&&context.entries.some(entry=>entry.id===item.id);
+    Object.assign(context,next);
+    if(item&&(selectedWasSaved||!canEdit())){
+      const latest=context.entries.find(e=>e.id===item.id);
+      if(!latest)hide();
+      else if(JSON.stringify(latest)!==snapshot()){handoff.cancel();select(latest);}
+      else if(renderedEditable!==canEdit())render();
+    }
+  }
   return {
     open(next,{createNew=false,entryId=null,show=true}={}){
       if(destroyed||busy||(createNew&&(!allowAuthoring||!next.canEdit())))return false;
       if(context?.key!==next.key){if(!close())return false;context=next;lastTime=player.currentTime||0;}
-      else if(!canEdit()||(!changed()&&!pending.size)){
-        if(!canEdit()&&pending.size){pending.clear();report('Editing is no longer available.',true);}
-        Object.assign(context,next);
-        if(item){
-          const latest=context.entries.find(e=>e.id===item.id);
-          if(!latest)hide();
-          else if(JSON.stringify(latest)!==snapshot()){handoff.cancel();select(latest);}
-          else if(renderedEditable!==canEdit())render();
-        }
-      }
+      else if(!canEdit()||(!changed()&&!pending.size))refreshContext(next);
       if(!show){renderTimeline();return true;}
       stage();panel.hidden=false;status.textContent='';
       if(createNew){if(!canEdit())return false;create();}
