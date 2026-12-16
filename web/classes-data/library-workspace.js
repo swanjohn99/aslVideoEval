@@ -99,6 +99,7 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
     if(write)check();
   }
   async function refreshReader(providedManifest){
+    if(closed)throw fail('Library workspace closed.','CLOSED');
     const cached=new Map((await acceptedCache()).map(rec=>[rec.id,rec]));
     if(!online()){readerSnapshot=cached;return list();}
     await verify(false);

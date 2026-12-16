@@ -185,7 +185,7 @@ retain their direct Copy and export actions while their content stays read-only.
 Linked ancestry blocks instructional edits and points to the controlling source.
 
 The shared picker hydrates account-scoped cached entries before refreshing.
-Unaccepted local entries cannot be linked; cached copies remain usable offline.
+Unaccepted local entries cannot be linked or exposed to a different workspace's source picker; accepted cached copies remain usable offline.
 Unsent offline Library edits can be coalesced. Pending records retain their last accepted compressed bytes so offline reuse of nested links never exposes an unaccepted source edit. Once a request has been attempted,
 its save ID and bytes stay frozen until acknowledged or explicitly resolved;
 conflicts and rejections preserve local work. Nested Studio edits acquire the same Library workspace gate, save the complete parent document, and retain its normal pending/conflict handling. Opening Studio from the manager preflights any active Studio tab before releasing the Library gate, pauses the Library tab behind a `Resume Library` notice, and hands off via `openStudioTab` so an existing Studio tab can acquire the Library gate cleanly without losing unsaved Studio work.

@@ -119,3 +119,26 @@ test('all four Library readers show accepted content and never mutate shared pen
     assert.equal(await writer.get('two'),null);
   });
 });
+
+test('losing Library ownership during commit preserves the attempted outbox for the next editor',async()=>{
+  const storage=createMemoryClassStorage();
+  let owner=true,commits=0;
+  const ws=createLibraryWorkspace({accountId:'teacher',type:'lesson',storage,canWrite:()=>owner,
+    encode:encodeLibraryEntry,decode:decodeLibraryEntry,
+    transport:{async commit(box){
+      commits++;owner=false;
+      return {entry_id:box.id,library_type:'lesson',revision:1,save_id:box.save_id};
+    }}
+  });
+  try{
+    const outcome=await ws.save(entry());
+    const persisted=await storage.readClass('one');
+    assert.equal(outcome.status,'pending');
+    assert.equal(commits,1);
+    assert.equal(persisted.attempted,true);
+    assert.equal(persisted.status,'pending');
+    assert.equal(persisted.outbox.save_id,outcome.record.outbox.save_id);
+    assert.equal(await ws.get('one'),null);
+    assert.deepEqual(await ws.list(),[]);
+  }finally{ws.close();}
+});

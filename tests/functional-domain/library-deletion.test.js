@@ -32,9 +32,9 @@ test('Library deletion preview reads only active saved classes for this teacher 
   const doubles = {
     'background-activity-ui.js': 'export function mountBackgroundActivity(){}',
     'library-background-sync.js': 'export async function syncLibraryClasses(){}',
-    'library-workspace.js': 'export const libraryLockPrefix=()=>"", createLibraryWorkspace=()=>({});',
+    'library-workspace.js': 'export const libraryLockPrefix=()=>"", createLibraryWorkspace=({canWrite})=>({isReadOnly:()=>!canWrite()});',
     'workspace-store.js': `export * from '${new URL('../../web/classes-data/workspace-store.js?real', import.meta.url)}'; export const createIndexedClassStorage=globalThis.openClasses;`,
-    'active-app-session.js': 'export const createActiveAppSession=()=>({acquire:()=>true}), mountActiveAppNotice=null;',
+    'active-app-session.js': 'export const createActiveAppSession=()=>({acquire:()=>true,snapshot:()=>({active:true,state:"active"})}), mountActiveAppNotice=null;',
     'offline-shell.js': 'export function registerLibraryOffline(){}',
     'release-guard.js': 'export const refreshWithReleaseCheck=fn=>fn();',
     'class-library-ui.js': 'export const mountClassLibrary=globalThis.mountLibrary;',
@@ -52,7 +52,9 @@ test('Library deletion preview reads only active saved classes for this teacher 
   }});
   t.after(() => hooks.deregister());
   await import('../../web/library-page.js');
-  const {deletionImpact} = await mounted.promise;
+  const {deletionImpact,workspace,catalog} = await mounted.promise;
+  assert.equal(workspace.isReadOnly(), false);
+  for (const type of ['class','unit','lesson']) assert.equal(catalog.workspace(type).isReadOnly(), true);
   assert.deepEqual(await deletionImpact('source'), {
     class_count: 1, assignment_occurrence_count: 1,
     affected_class_ids: ['saved'], affected_occurrence_ids: ['saved-task'],
