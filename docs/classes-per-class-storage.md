@@ -79,7 +79,7 @@ One row per `class_id`:
   store keyed by `class_id`, holding the teacher's cached `teacher_data`,
   `teacher_revision`, `active`, and local dirty state. Shows drafts, published
   active, and ended inactive classes via `GET /api/classes-data/teacher/classes/revisions`.
-  The account/origin-scoped Classes editor gate uses Web Locks. Duplicate tabs hydrate saved records (not dirty working copies or outboxes); online refresh reads server revisions into their in-memory view without writing the shared workspace. The broader five-workspace policy is confirmed in [business rules](business-rules.md#teacher-saves); Library alignment and complete real-tab verification remain pending.
+  The account/origin-scoped Classes editor gate uses Web Locks. Duplicate tabs hydrate saved records (not dirty working copies or outboxes); online refresh reads server revisions into their in-memory view without writing the shared workspace. The broader five-workspace policy is confirmed in [business rules](business-rules.md#teacher-saves); Library alignment uses the same lock primitive and saved-only reader policy; complete real-tab verification remains pending.
 - **Teacher Studio (`web/classes-data/teacher-studio-store.js`):**
   - Uses its own per-class IndexedDB namespace (`environment: 'teacher-studio'`)
     so Studio stays aligned with saved published state and never collides with

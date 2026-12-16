@@ -266,6 +266,11 @@ test('read-only second tab shows only saved classes and Teacher Studio view hide
   assert.equal(reader.snapshot().readOnly,true);
   assert.equal(reader.snapshot().dashboard.classes_teaching.find(c=>c.id==='c-pub').title,'Published Class');
   await assert.rejects(()=>reader.edit({type:'rename',target_id:'c-pub',title:'Blocked'}),{code:'READ_ONLY'});
+  isOnline=true;
+  await writer.save();
+  await reader.refresh();
+  assert.equal(reader.snapshot().dashboard.classes_teaching.find(c=>c.id==='c-pub').title,'Unsaved Title');
+  assert.equal(reader.snapshot().readOnly,true);
 
   writer.close();
   reader.close();

@@ -296,7 +296,7 @@ export function createClassesAdapter({
   }
 
   async function fresh({beforeFresh,activeOnly=true,recheck=true}={}){
-    if(owns())await hydrateLocal();
+    if(owns()||!online())await hydrateLocal();
     if(!online()){
       return publish(hydrated?(owns()?deriveOverallStatus('offline'):'read-only'):'offline');
     }

@@ -32,26 +32,10 @@ export async function reconcileLibraryChanges({revision,meta,records,activity={}
     const manifest=await transport.manifest();
     if(manifest.library_revision<revision)throw Error('The Library is still synchronizing. Refresh to retry.');
     for(const type of LIBRARY_TYPES){
-      const ws=createLibraryWorkspace({accountId,type,canWrite});
+      const ws=createLibraryWorkspace({accountId,type,canWrite:()=>false});
       try{
-        const entries=await ws.refresh({flush:false,manifest:{...manifest,entries:manifest.entries.filter(e=>e.library_type===type)}});
-        const accepted=new Map(entries.map(e=>[e.id,e]));
-        for(const rec of await ws.records()){
-          // A Library draft is never propagated before server acknowledgment.
-          if(rec.outbox){
-            try{
-              const remote=await transport.read(rec.id);
-              const entry=await inWorker({operation:'decodeLibraryEntry',bytes:remote.bytes});
-              libraries.set(rec.id,{...entry,revision:remote.revision});
-            }catch(e){
-              if(e.status!==404||manifest.entries.some(row=>row.entry_id===rec.id))throw e;
-            }
-          }else if(!rec.deleted){
-            const entry=accepted.get(rec.id);
-            if(!entry||entry.revision!==rec.revision)throw Error('Library changed during refresh. Retry.');
-            libraries.set(rec.id,entry);
-          }
-        }
+        const entries=await ws.refresh({manifest:{...manifest,entries:manifest.entries.filter(e=>e.library_type===type)}});
+        for(const entry of entries)libraries.set(entry.id,entry);
       }finally{ws.close();}
     }
   }

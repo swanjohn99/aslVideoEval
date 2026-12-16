@@ -80,6 +80,7 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
 }
 function treeControls(entry,host,{mutate,busy,catalog,accountId,act,workspace,onOpenStudio=null,onStatus=null}){
   const notifyStudio=message=>onStatus?.(message);
+  const readOnly=()=>workspace.isReadOnly?.()===true;
   const add=(parent,kind)=>button('+ '+kind,()=>{
     const title=prompt('New '+kind+' name');
     if(title!==null&&title.trim())mutate({type:'add',id:parent.id,kind,title});
@@ -103,7 +104,7 @@ function treeControls(entry,host,{mutate,busy,catalog,accountId,act,workspace,on
     const url=libraryStudioUrl(entry,node);
     if(url){
       const action=button('Edit in Studio',async()=>{
-        if(busy||action.disabled)return;
+        if(busy||action.disabled||readOnly())return;
         action.disabled=true;
         try{
           if(typeof onOpenStudio==='function')await onOpenStudio(url,{entry,node});
@@ -129,7 +130,8 @@ function treeControls(entry,host,{mutate,busy,catalog,accountId,act,workspace,on
         row.append(rename(node),button('Duplicate',()=>mutate({type:'duplicate',id:node.id})));format(node,row);edit(node,row);reuse(node,row);
         row.append(button('Add to Library',()=>void act(async()=>{
           const kind=node.type||(node.items?'unit':null);
-          await catalog.workspace(kind).save(exportBranchToLibrary(node,kind));
+          if(readOnly())throw Error('This Library tab is read-only.');
+          await catalog.save(exportBranchToLibrary(node,kind));
         })));
       }else{
         const link=el('a','button secondary','Open source');link.href='/library?'+new URLSearchParams({type:node.type||'unit',entry:node.library_id});row.append(link);
@@ -163,7 +165,7 @@ function treeControls(entry,host,{mutate,busy,catalog,accountId,act,workspace,on
   if(entry.tags.length)actions.append(el('span','',entry.tags.join(', ')));
   actions.append(button('Duplicate',()=>void act(async()=>{const duplicate=exportBranchToLibrary({...entry,title:entry.title+' copy'},entry.library_type,{tags:entry.tags,favorite:entry.favorite});await workspace.save(duplicate);})));
   edit(entry,actions);reuse(entry,actions);format(entry,actions);root.append(actions);host.append(root);walk(entry,host);
-  if(busy)for(const control of host.querySelectorAll('button,select'))control.disabled=true;
+  if(busy||readOnly())for(const control of host.querySelectorAll('button,select'))control.disabled=true;
 }
 
 function outlineItem(label){
@@ -191,14 +193,18 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   get('close').textContent='Close';get('close').setAttribute('aria-label','Close '+heading);
   search.placeholder='Search titles or tags';
   const picker=typeof onChoose==='function';
+  const readOnly=()=>workspace.isReadOnly?.()===true;
+  const reader=()=>!picker&&readOnly();
   get('picker-note').hidden=!picker;get('manager-note').hidden=picker;
-  if(workspace&&!picker)get('manager-note').textContent='Create or expand an entry to manage reusable content. Linked children are edited at their source.';
+  if(workspace&&!picker)get('manager-note').textContent=reader()
+    ?'Read-only tab. Browse saved content; close the other editor and reload this tab to edit.'
+    :'Create or expand an entry to manage reusable content. Linked children are edited at their source.';
   let catalog=[],busy=false,closed=false;
   const expanded=new Set(selectedEntryId?[selectedEntryId]:[]);
   let favoritesOnly=false;
   const favoriteFilter=button('Favorites only',()=>{favoritesOnly=!favoritesOnly;favoriteFilter.setAttribute('aria-pressed',String(favoritesOnly));render();});
   favoriteFilter.setAttribute('aria-pressed','false');get('refresh').after(favoriteFilter);
-  if(workspace&&!picker){
+  if(workspace&&!picker&&!reader()){
     const create=button('+ Create '+type,()=>void act(async()=>{
       const title=prompt('New '+type+' name');
       if(title===null||!title.trim())return;
@@ -208,7 +214,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     create.dataset.createTemplate='';get('refresh').after(create);
   }
   const pending=new Map();
-  async function localCatalog(){catalog=await workspace.list();pending.clear();for(const rec of await workspace.records())if(rec.outbox)pending.set(rec.id,rec);}
+  async function localCatalog(){catalog=await workspace.list();pending.clear();if(!readOnly())for(const rec of await workspace.records())if(rec.outbox)pending.set(rec.id,rec);}
   const blocked=id=>pending.has(id)&&pending.get(id).attempted!==false;
   function pendingSummary(){return [...pending.values()].map(rec=>rec.status==='pending'?'Saved locally; sync pending.':rec.status+': '+(rec.error||'Review required.')).join(' ');}
   function render(){
@@ -223,8 +229,9 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       details.open=expanded.has(entry.id);
       details.ontoggle=()=>{if(details.open)expanded.add(entry.id);else expanded.delete(entry.id);};
       if(workspace&&!picker){
-        treeControls(entry,field('outline'),{catalog:catalogService,accountId,workspace,act,busy:busy||blocked(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},mutate:async command=>{
+        treeControls(entry,field('outline'),{catalog:catalogService,accountId,workspace,act,busy:busy||reader()||blocked(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},mutate:async command=>{
           const change=async()=>{
+          if(reader())throw Error('This Library tab is read-only.');
           const next=editLibraryTree(entry,command);
           await workspace.save(next);expanded.add(entry.id);await localCatalog();
           status.textContent=pendingSummary()||'Template updated.';
@@ -234,7 +241,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
         }});
       }else renderOutline(entry,field('outline'));
       field('copy').hidden=field('link').hidden=!picker;
-      field('rename').hidden=field('delete').hidden=picker;
+      field('rename').hidden=field('delete').hidden=picker||reader();
       field('copy').onclick=()=>void act(async()=>{
         if(await onChoose(entry,'copy')!==false){closed=true;onClose();}
       });
@@ -242,12 +249,14 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       field('link').title=entry.revision<1?'Save online before linking':'Follows source updates while active';
       field('link').onclick=()=>void act(async()=>{if(await onChoose(entry,'link')!==false){closed=true;onClose();}});
       field('rename').onclick=()=>void act(async()=>{
+        if(reader())throw Error('This Library tab is read-only.');
         const title=prompt('Rename '+type,entry.title);
         if(title===null)return;
         if(!title.trim())throw Error('Template title is required.');
         if(workspace){await workspace.save({...entry,title:title.trim()});await localCatalog();status.textContent=pendingSummary()||'Template renamed.';return;}
       });
       field('delete').onclick=()=>void act(async()=>{
+        if(reader())throw Error('This Library tab is read-only.');
         let warning='Deletion impact is unavailable; open Teacher Classes to refresh its local cache first.';
         if(deletionImpact){
           try{
@@ -258,19 +267,19 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
         if(!confirm('Delete template "'+entry.title+'"? Independent classes are not deleted.\n\n'+warning))return;
         if(workspace){await workspace.remove(entry);await localCatalog();status.textContent=pendingSummary()||'Template deleted.';return;}
       });
-      for(const b of card.querySelectorAll('button'))b.disabled=b.disabled||busy||blocked(entry.id);
+      for(const b of card.querySelectorAll('button'))b.disabled=b.disabled||busy||reader()||blocked(entry.id);
       entries.append(card);
     }
     if(!entries.childElementCount){
-      const empty=document.createElement('p');empty.textContent=busy?'Loading templates…':term?'No matching templates.':'No saved entries. Create one or add teaching material from Classes.';
+      const empty=document.createElement('p');empty.textContent=busy?'Loading templates…':term?'No matching templates.':reader()?'No saved entries.':'No saved entries. Create one or add teaching material from Classes.';
       entries.append(empty);
     }
-    if(workspace&&!picker)for(const rec of pending.values())if(['conflict','rejected'].includes(rec.status)){
+    if(workspace&&!picker&&!reader())for(const rec of pending.values())if(['conflict','rejected'].includes(rec.status)){
       const button=document.createElement('button');button.textContent='Discard local change: '+rec.id;button.disabled=busy;
       button.onclick=()=>void act(async()=>{if(confirm('Discard this local change and reload the saved entry?')){await workspace.discard(rec.id);await localCatalog();status.textContent=pendingSummary();}});entries.append(button);
     }
     get('refresh').disabled=busy;
-    const create=page.querySelector('[data-create-template]');if(create)create.disabled=busy;
+    const create=page.querySelector('[data-create-template]');if(create)create.disabled=busy||reader();
     get('close').disabled=busy;
   }
   async function act(fn){

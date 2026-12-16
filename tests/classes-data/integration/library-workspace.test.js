@@ -72,3 +72,50 @@ test('offline Library edits coalesce only before their first send; ambiguous att
   assert.equal((await ws.get('one')).title,'Second offline edit');
   ws.close();
 });
+
+
+test('all four Library readers show accepted content and never mutate shared pending work',async t=>{
+  for(const type of ['class','unit','assignment','lesson'])await t.test(type,async()=>{
+    const storage=createMemoryClassStorage();
+    let online=true,revision=1,commits=0,reads=0,remoteTitle='Original';
+    const saved=id=>({...entry(type,revision),id,title:id==='one'?remoteTitle:'Delete later'});
+    const transport={
+      async manifest(){return {library_revision:revision,entries:['one','two'].map(entry_id=>({entry_id,library_type:type,revision}))};},
+      async read(id){reads++;return {revision,type,bytes:await encodeLibraryEntry(saved(id))};},
+      async commit(){commits++;throw Error('Reader must not commit');}
+    };
+    const open=canWrite=>createLibraryWorkspace({accountId:'teacher',type,storage,transport,online:()=>online,canWrite,
+      encode:encodeLibraryEntry,decode:decodeLibraryEntry});
+    const writer=open(()=>true),reader=open(()=>false);
+    t.after(()=>{writer.close();reader.close();});
+    await writer.refresh();
+    online=false;
+    await writer.save({...saved('one'),title:'Unsaved update'});
+    await writer.remove(saved('two'));
+    await writer.save({...entry(type),id:'new',title:'Unsaved new'});
+    const before=await storage.readAll();
+    assert.equal(reader.isReadOnly(),true);
+    assert.deepEqual((await reader.list()).map(e=>e.title),['Delete later','Original']);
+    assert.equal((await reader.get('one')).title,'Original');
+    assert.equal((await reader.get('two')).title,'Delete later');
+    assert.equal(await reader.get('new'),null);
+    assert.ok((await reader.records()).every(rec=>!rec.outbox&&!rec.deleted&&!rec.accepted_bytes));
+    await assert.rejects(reader.save(saved('one')),{code:'READ_ONLY'});
+    await assert.rejects(reader.remove(saved('two')),{code:'READ_ONLY'});
+    await assert.rejects(reader.discard('one'),{code:'READ_ONLY'});
+    await reader.refresh();
+    online=true;
+    const initialReads=reads;
+    await reader.refresh();
+    assert.equal(reads,initialReads,'unchanged accepted bytes must be reused');
+    revision=2;remoteTitle='New accepted revision';
+    await reader.refresh();
+    assert.equal((await reader.getAccepted('one')).title,'New accepted revision');
+    assert.equal((await reader.get('one')).revision,2);
+    assert.equal(await reader.get('new'),null);
+    assert.equal(commits,0);
+    assert.deepEqual(await storage.readAll(),before,'reader cannot change shared records, outbox or metadata');
+    assert.equal((await writer.get('one')).title,'Unsaved update');
+    assert.equal(await writer.get('two'),null);
+  });
+});

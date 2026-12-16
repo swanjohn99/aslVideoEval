@@ -48,7 +48,11 @@ const accountMenu=$('account-menu-host')?mountAccountMenu($('account-menu-host')
 }):null;
 const periods=new Set(['current','past','future','archived','draft','inactive']);
 let libraryCatalog;
-const libraries=()=>libraryCatalog||(libraryCatalog=createLibraryCatalog({accountId:account}));
+const libraries=()=>libraryCatalog||(libraryCatalog=createLibraryCatalog({accountId:account,canExport:canEdit,
+  authorize:async write=>{
+    const status=await readStatusOrRedirect();
+    return status?.account_id===account&&(!write||status.writes_available===true);
+  }}));
 let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefValue=null;
 const openClasses=new Set(),openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
 let renderNow=Date.now(),teacherBoundaryTimer=null;
@@ -349,7 +353,7 @@ function options(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,cou
       const title=prompt('Name of reusable class template',source.title);
       if(title===null)return;
       if(!title.trim())throw Error('Template title is required.');
-      await libraries().workspace('class').save(exportBranchToLibrary({...source,title:title.trim()},'class'));
+      await libraries().save(exportBranchToLibrary({...source,title:title.trim()},'class'));
       alert('Class template saved to Class Library.');
     },!canCopy],
     ['Download class outline',()=>downloadOutline(item),false]
@@ -358,7 +362,7 @@ function options(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,cou
     const owner=course||courses().find(c=>c.units.some(u=>u.id===item.id));
     const source=adapter.librarySource(owner.id);
     const node=source.units.find(u=>u.id===item.id)||source.units.flatMap(u=>u.items).find(i=>i.id===item.id);
-    await libraries().workspace(kind).save(exportBranchToLibrary(node,kind));
+    await libraries().save(exportBranchToLibrary(node,kind));
   },!enabled||isLinkedLibraryItem(item)]);
   if(isLinkedLibraryItem(item))choices.push(['Detach',()=>command({type:'detach',target_id:item.id}),!enabled]);
   choices.push(['Delete '+kind,()=>{
@@ -428,6 +432,7 @@ function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=n
   meta.append(lifecycle(kind,item,course,enabled,null,graceCount));return row;
 }
 async function openInStudio({kind,item,unit,course}){
+  if(!canEdit())throw Error('This workspace is read-only.');
   const url=studioEditUrl({kind,item,unit,course});
   if(!url)return;
   const cs=classState(course.id);
@@ -444,6 +449,7 @@ async function openInStudio({kind,item,unit,course}){
     const after=classState(course.id);
     if(after?.dirty||after?.pending||after?.conflict||after?.rejected)return;
   }
+  if(!canEdit())throw Error('This workspace is read-only.');
   await openStudioTab(url,{
     accountId:account,
     onStatus:reportStudioStatus
@@ -497,7 +503,7 @@ function contentRow(item,unit,course,enabled,match,graceCount=0){
   if(more&&!linkedAncestor){
     more.append(button(isLinkedLibraryItem(item)?'Detach':'Add to Library',()=>run(async()=>{
       if(isLinkedLibraryItem(item))await command({type:'detach',target_id:item.id});
-      else{const source=adapter.librarySource(course.id).units.flatMap(u=>u.items).find(i=>i.id===item.id);await libraries().workspace(item.kind).save(exportBranchToLibrary(source,item.kind));}
+      else{const source=adapter.librarySource(course.id).units.flatMap(u=>u.items).find(i=>i.id===item.id);await libraries().save(exportBranchToLibrary(source,item.kind));}
     }),'secondary',!enabled));
   }
   if(more){
@@ -755,7 +761,7 @@ window.addEventListener('online',()=>{
 window.addEventListener('beforeunload',e=>{
   if(!studentMode&&(latest?.dirty||latest?.pending)){e.preventDefault();e.returnValue='';}
 });
-window.addEventListener('pagehide',()=>{if(!studentMode){clearTimeout(teacherBoundaryTimer);organizer.dispose();adapter?.close();}});
+window.addEventListener('pagehide',()=>{if(!studentMode){clearTimeout(teacherBoundaryTimer);organizer.dispose();libraryCatalog?.close();adapter?.close();}});
 decorateMenuIcons(document.querySelector('.portal-topbar'));
 bindStudioLink($('classes-back'),{preserveTarget:true,allowSameTabFallback:false,getAccountId:()=>account||null,onStatus:reportStudioStatus});
 bindStudioLink(document.querySelector('.portal-topbar a.brand'),{getUrl:()=>$('classes-back')?.getAttribute('href')||'/studio',preserveTarget:true,allowSameTabFallback:false,getAccountId:()=>account||null,onStatus:reportStudioStatus});
