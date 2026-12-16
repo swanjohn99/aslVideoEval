@@ -7,9 +7,7 @@ const API_PREFIX='/api/classes-data/student/responses';
 const stableId=()=>globalThis.crypto?.randomUUID?.()||Math.random().toString(36).slice(2);
 
 // Compare inside the storage update because a newer checkpoint can arrive during a save.
-function matchesQuizRequest(record,requestId){
-  return record?.pending_quiz?.client_request_id===requestId;
-}
+const matchesQuizRequest=(record,requestId)=>record?.pending_quiz?.client_request_id===requestId;
 
 async function apiJson(fetchImpl,path,options={}){
   const res=await fetchImpl(path,{
