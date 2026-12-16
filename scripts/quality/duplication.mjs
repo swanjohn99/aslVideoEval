@@ -39,9 +39,10 @@ export function cloneIdentities(report, root) {
 
 function sourceProjection(root, destination, paths) {
   for (const path of paths) {
-    const target = join(destination, path);
+    const original = join(root, path), target = join(destination, path);
+    if (!lstatSync(original).isDirectory()) throw Error('Expected regular duplication root: ' + path);
     mkdirSync(dirname(target), {recursive: true});
-    cpSync(join(root, path), target, {recursive: true});
+    cpSync(original, target, {recursive: true});
   }
   const templates = join(destination, 'web', 'templates');
   for (const page of HTML_PARTIAL_PAGES) {
