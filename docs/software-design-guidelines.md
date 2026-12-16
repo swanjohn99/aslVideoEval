@@ -105,6 +105,10 @@ Use `web/templates/*.html` as the authoritative markup for shared static compone
 
 Sequence: infrastructure; shared teaching library shell; common node editor and settings; schedule components; Unit Library and popovers; teacher/student hierarchy; organizer; incremental DOM updates. Keep each PR behavioral-equivalent; do not mix incremental rendering or business-rule changes into markup extraction.
 
+## Instructional workspace ownership
+
+For the confirmed [five-workspace policy](business-rules.md#teacher-saves), reuse the existing account-scoped Web Locks and local storage. Separate saved-only browsing from ownership-gated mutation, synchronization and pending-save recovery. Read-only controls and the operation boundary must agree; browser ownership is coordination, not a substitute for server authorization or cross-device revision checks. Avoid new storage or API mechanisms where existing accepted snapshots suffice. See [Library alignment](shared-library-interface.md#single-editor-workspace-alignment) for the implementation status.
+
 ## Pull request quality checks
 
 GitHub Actions is the authoritative PR validation environment. Local execution is optional. For local debugging, run `npm ci`, then `npm run quality -- <actual-base-sha>` and `node --test tests/quality.test.js`. For a branch targeting main, the PowerShell base expression is `(git merge-base HEAD origin/main)`.
