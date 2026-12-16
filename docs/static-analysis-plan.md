@@ -62,3 +62,7 @@ Combined local verification against `5d33fd9` passed: clean `npm ci`; `npm run a
 ## Windows execution in #416
 
 The TypeScript scanner canonicalizes Windows diagnostic paths. Complexity identities normalize CRLF before hashing. Temporary fixture directories use junctions on Windows. Workflow checks verify the Windows actionlint 1.7.7 archive checksum, and dependency checks invoke the installed npm CLI through Node on Windows. Existing static limits and exclusions still apply. The root lock adds c8 12.0.0 with scoped test-exclude overrides. Review these changes alongside the [functional policy](testing-strategy.md). Advisory results depend on the current registry response.
+
+## Phase 5 boundary review
+
+[Assignment B](https://github.com/swanjohn99/aslVideoEval/pull/441) adds one dependency-cruiser rule, `classes-private-workspace-store`. Only modules under `web/classes-data/` may import its workspace store in the scanned production graph. The Library page calls the existing account-scoped catalog for deletion impact. The same candidate rule finds the previous page edge at the base and zero external edges after migration. [Real scanner fixtures](../tests/quality-architecture.test.js) cover the public catalog, a direct import and an outside intermediary. Code inside Classes still needs review for unnecessary exposure. The rule does not inspect computed runtime dependencies. No other rule identities, tool versions, thresholds, exclusions or job dependencies change. This scope expansion requires owner review.
