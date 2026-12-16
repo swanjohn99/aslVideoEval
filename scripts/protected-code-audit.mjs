@@ -69,26 +69,33 @@ const escapeMarkdown = value => String(value).replace(/[^a-zA-Z0-9._/ -]/gu, cha
   '&#' + char.codePointAt(0) + ';');
 const pathLabel = file => file.previous_filename ? file.previous_filename + ' → ' + file.filename : file.filename;
 
+function formatPatch(patch) {
+  return patch.split('\n').map(line => {
+    const type = line.startsWith('@@') ? 'hunk' :
+      line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : 'context';
+    return '<span class="' + type + '">' + escapeHtml(line) + '</span>';
+  }).join('\n');
+}
+
 function htmlRow(file) {
-  const patch = file.patch ?? 'Patch unavailable; inspect the full PR diff.';
-  const clipped = patch.length > 24000 ? patch.slice(0, 24000) + '\n[Display truncated]' : patch;
+  const patch = file.patch ?? 'Patch unavailable; audit evidence incomplete.';
   return '<tr><td>' + escapeHtml(file.level) + '</td><td>' + escapeHtml(pathLabel(file)) +
     '</td><td>' + escapeHtml(file.status) + '</td><td>+' + file.additions + ' / −' + file.deletions +
     '</td><td>' + escapeHtml(file.signals.join(' ') || 'Protected path change; inspect as needed.') +
-    '<details><summary>Patch excerpt</summary><pre>' + escapeHtml(clipped) + '</pre></details></td></tr>';
+    '<details' + (file.level === 'review' ? ' open' : '') + '><summary>Complete Git diff</summary><pre>' + formatPatch(patch) + '</pre></details></td></tr>';
 }
 
 export function renderHtml(report, revision) {
-  const status = report.review ? 'Review needed' : 'No protected changes requiring review';
+  const status = report.review ? 'Audit failed — Review needed (advisory)' : 'No protected changes requiring review';
   return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">' +
     '<title>Protected Code Integrity Audit</title><style>body{font:16px system-ui;margin:2rem;color:#182230}' +
     'table{border-collapse:collapse;width:100%}td,th{border:1px solid #cbd5e1;padding:.7rem;text-align:left;vertical-align:top}' +
-    'pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f1f5f9;padding:1rem}td{overflow-wrap:anywhere}</style>' +
+    'pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f1f5f9;padding:1rem}td{overflow-wrap:anywhere}.added{background:#dcfce7;color:#14532d}.removed{background:#fee2e2;color:#991b1b}.hunk{color:#1d4ed8;font-weight:bold}summary{cursor:pointer;font-weight:bold}</style>' +
     '<h1>Protected Code Integrity Audit</h1><h2>' + status + '</h2><p>PR #' + escapeHtml(revision.number) +
     ' | Base: ' + escapeHtml(revision.base) + ' | Head: ' + escapeHtml(revision.head) + '</p><p>' +
     report.total + ' changed files · ' + report.findings.length + ' protected paths · ' + report.review +
     ' requiring review</p><p>Advisory only. Signals are textual heuristics, not proof of weaker assertions. ' +
-    'GitHub may omit or truncate patches. Inspect the complete PR diff before accepting protected changes.</p>' +
+    'Every protected path is listed with its full Git diff. Review rows caused the advisory failure; informational rows did not.</p>' +
     '<table><thead><tr><th>Level</th><th>Path</th><th>Change</th><th>Lines</th><th>Signals and evidence</th></tr></thead><tbody>' +
     report.findings.map(htmlRow).join('') + '</tbody></table></html>\n';
 }
@@ -98,13 +105,13 @@ export function renderSummary(report, revision) {
     '| ' + escapeMarkdown(pathLabel(file)) + ' | ' + file.status + ' | +' + file.additions +
     ' / −' + file.deletions + ' | ' + file.level + ' | ' + file.signals.join(' ') + ' |');
   return ['## Protected Code Integrity Audit', '',
-    report.review ? '**Review needed — advisory only.**' : '**No protected changes requiring review.**',
+    report.review ? '**Review needed — advisory failure.**' : '**No protected changes requiring review.**',
     '', 'PR #' + revision.number + ' — head: ' + revision.head + ', base: ' + revision.base,
     '', report.total + ' changed files; ' + report.findings.length + ' protected paths; ' +
     report.review + ' require review.', '',
     '| File | Change | Lines | Level | Signals |', '|---|---|---|---|---|', ...rows, '',
-    report.findings.length > 100 ? 'Additional entries are in the HTML artifact.' : '',
-    'Download the protected-code-audit HTML artifact for patch excerpts. GitHub patches may be omitted or truncated.',
+    report.findings.length > 100 ? 'All additional entries are in the directly viewable HTML report.' : '',
+    'Open protected-code-audit.html using the direct link below. The report includes complete Git diffs.',
     'Signals are heuristic; passing the audit does not certify test quality.', ''].join('\n');
 }
 
@@ -121,29 +128,87 @@ function checkRevision(pr, revision) {
   }
 }
 
+// Candidate Git objects are inspected only as data, never checked out.
+function git(args, cwd = process.cwd()) {
+  return execFileSync('git', args, {cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024});
+}
+
+export function fullPatch(file, mergeBase, head, cwd = process.cwd()) {
+  const paths = [...new Set([file.previous_filename, file.filename].filter(Boolean))];
+  const patch = git(['--no-pager', '--literal-pathspecs', 'diff', '--no-color', '--no-ext-diff',
+    '--no-textconv', '--find-renames', '--full-index', '--binary', mergeBase, head, '--', ...paths], cwd);
+  if (!patch) throw Error('Protected path has no Git diff; audit evidence incomplete.');
+  return patch;
+}
+
+export function selectAuditPr(candidates, head) {
+  const matches = candidates.filter(pr => pr.state === 'open' && pr.base?.ref === 'main' && pr.head?.sha === head);
+  if (matches.length > 1) throw Error('Ambiguous PR association for workflow run.');
+  return matches[0] ?? null;
+}
+
+function findPr(run, repository) {
+  if (run.event !== 'pull_request' || !/^[0-9a-f]{40}$/.test(run.head_sha)) {
+    throw Error('Invalid upstream PR workflow metadata.');
+  }
+  const associated = run.pull_requests?.length ? run.pull_requests :
+    api('repos/' + repository + '/commits/' + run.head_sha + '/pulls?per_page=100', true).flat();
+  const numbers = [...new Set(associated.map(pr => pr.number))];
+  if (!numbers.every(number => Number.isSafeInteger(number) && number > 0)) {
+    throw Error('Invalid associated PR number.');
+  }
+  const candidates = numbers.map(number => api('repos/' + repository + '/pulls/' + number));
+  return selectAuditPr(candidates, run.head_sha);
+}
+
+function output(name, value) {
+  appendFileSync(process.env.GITHUB_OUTPUT, name + '=' + value + '\n');
+}
+
+function fetchMergeBase(revision) {
+  if (!/^[0-9a-f]{40}$/.test(revision.base) || !/^[0-9a-f]{40}$/.test(revision.head)) {
+    throw Error('Invalid Git revision.');
+  }
+  git(['fetch', '--no-tags', '--no-recurse-submodules', 'origin', revision.base,
+    'refs/pull/' + revision.number + '/head:refs/audit/head']);
+  if (git(['rev-parse', 'refs/audit/head']).trim() !== revision.head) {
+    throw Error('PR head moved during Git fetch; audit evidence is stale.');
+  }
+  return git(['merge-base', revision.base, revision.head]).trim();
+}
+
 function main() {
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
-  const pr = event.pull_request;
-  const revision = {number: pr.number, head: pr.head.sha, base: pr.base.sha};
   const repository = process.env.GITHUB_REPOSITORY;
+  const pr = findPr(event.workflow_run, repository);
+  if (!pr) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+      '## Protected Code Integrity Audit\nNo current open main-targeting PR matches this upstream revision. Superseded or closed PR; no audit verdict.\n');
+    return;
+  }
+  const revision = {number: pr.number, head: pr.head.sha, base: pr.base.sha};
+  output('pr_number', revision.number);
   const endpoint = 'repos/' + repository + '/pulls/' + revision.number;
-  const before = api(endpoint);
-  checkRevision(before, revision);
-  if (before.changed_files > 3000) throw Error('PR exceeds GitHub file-list API limit.');
+  if (pr.changed_files > 3000) throw Error('PR exceeds GitHub file-list API limit.');
   const files = api(endpoint + '/files?per_page=100', true).flat();
+  auditFiles(files, pr.changed_files);
+  const mergeBase = fetchMergeBase(revision);
+  const complete = files.map(file => [file.filename, file.previous_filename].some(protectedPath) ?
+    {...file, patch: fullPatch(file, mergeBase, revision.head)} : file);
   const after = api(endpoint);
   checkRevision(after, revision);
-  const report = auditFiles(files, after.changed_files);
-  if (before.changed_files !== after.changed_files) throw Error('PR file count changed during audit.');
-  const output = process.env.AUDIT_OUTPUT;
-  mkdirSync(output, {recursive: true});
-  writeFileSync(join(output, 'report.html'), renderHtml(report, revision));
+  if (pr.changed_files !== after.changed_files) throw Error('PR file count changed during audit.');
+  const report = auditFiles(complete, after.changed_files);
+  const directory = process.env.AUDIT_OUTPUT;
+  mkdirSync(directory, {recursive: true});
+  writeFileSync(join(directory, 'protected-code-audit.html'), renderHtml(report, revision));
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, renderSummary(report, revision));
+  output('review', report.review > 0);
   if (report.review) {
     const runUrl = process.env.GITHUB_SERVER_URL + '/' + repository + '/actions/runs/' + process.env.GITHUB_RUN_ID;
-    writeFileSync(join(output, 'comment.md'), '@swanjohn99 **Protected code changes detected** — ' +
-      report.review + ' file(s) require inspection. This is an advisory notification, not a merge block.\n\n' +
-      'Head: ' + revision.head + '\n\n[View audit summary and HTML artifact](' + runUrl + ')\n');
+    writeFileSync(join(directory, 'comment.md'), '@swanjohn99 **Protected code audit failed (advisory)** — ' +
+      report.review + ' file(s) require inspection. This is not a mandatory merge block.\n\n' +
+      'Head: ' + revision.head + '\n\n[View audit run](' + runUrl + ')\n');
   }
   console.log('Audited ' + report.total + ' files; ' + report.review + ' protected changes require review.');
 }
