@@ -1,51 +1,67 @@
 name: Protected Code Integrity Audit
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, ready_for_review, edited]
+  workflow_run:
+    workflows: [PR acceptance checks]
+    types: [completed]
 permissions:
   contents: read
   pull-requests: write
 concurrency:
-  group: protected-code-audit-${{ github.event.pull_request.number }}
+  group: protected-code-audit-${{ github.event.workflow_run.id }}
   cancel-in-progress: true
 jobs:
   audit:
+    if: ${{ github.event.workflow_run.event == 'pull_request' }}
     name: Protected code audit (advisory)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
-      # Only trusted base code is checked out. Candidate files are API data.
+      # Trusted default-branch workflow; candidate Git objects are data only.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Inspect protected changes and generate evidence
+        id: audit
         run: node scripts/protected-code-audit.mjs
         env:
           GH_TOKEN: ${{ github.token }}
           AUDIT_OUTPUT: ${{ runner.temp }}/protected-code-audit
-      - uses: actions/upload-artifact@v4
+      - name: Publish browser-viewable HTML report
+        id: report
+        if: steps.audit.outputs.pr_number != ''
+        uses: actions/upload-artifact@v7
         with:
-          name: protected-code-audit
-          path: ${{ runner.temp }}/protected-code-audit/report.html
+          path: ${{ runner.temp }}/protected-code-audit/protected-code-audit.html
+          archive: false
           if-no-files-found: error
-      - name: Notify repository owner of protected changes
+      - name: Link directly to report and notify owner
+        if: steps.audit.outputs.pr_number != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ steps.audit.outputs.pr_number }}
+          REPORT_URL: ${{ steps.report.outputs.artifact-url }}
           AUDIT_OUTPUT: ${{ runner.temp }}/protected-code-audit
         run: |
+          test -n "$REPORT_URL"
+          printf '\n[Open protected-code-audit.html directly in your browser](%s)\n' "$REPORT_URL" >> "$GITHUB_STEP_SUMMARY"
           if [ -s "$AUDIT_OUTPUT/comment.md" ]; then
+            printf '\n[Open complete HTML report (no ZIP)](%s)\n' "$REPORT_URL" >> "$AUDIT_OUTPUT/comment.md"
             gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$AUDIT_OUTPUT/comment.md"
           fi
       - name: Notify owner if audit could not complete
-        if: ${{ failure() }}
+        if: ${{ failure() && steps.audit.outputs.pr_number != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ steps.audit.outputs.pr_number }}
         run: |
           gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body "@swanjohn99 **Protected code audit incomplete.** Do not interpret this as a clean audit. Review $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID before merging."
+      - name: Mark protected changes as advisory failure after publishing
+        if: steps.audit.outputs.review == 'true'
+        run: |
+          echo "Protected code changed. Open the HTML report for the exact files and diffs."
+          exit 1
