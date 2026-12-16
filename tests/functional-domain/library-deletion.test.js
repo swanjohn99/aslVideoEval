@@ -62,3 +62,14 @@ test('Library deletion preview reads only active saved classes for this teacher 
   await assert.rejects(deletionImpact('source'), /read failed/);
   assert.equal(closed, 2);
 });
+
+test('catalog opens an owned Library assignment in Studio and refuses linked copies', async () => {
+  const {libraryStudioUrl} = await import('../../web/classes-data/library-catalog.js');
+  const entry = {id: 'source', library_type: 'assignment'};
+  const url = new URL(libraryStudioUrl(entry), 'https://example.invalid');
+  assert.equal(url.pathname, '/studio');
+  assert.equal(url.searchParams.get('library_entry'), entry.id);
+  assert.equal(url.searchParams.get('library_node'), entry.id);
+  assert.equal(url.searchParams.get('tab'), 'assignments');
+  assert.equal(libraryStudioUrl(entry, {type: 'assignment', library_id: entry.id}), null);
+});
