@@ -13,19 +13,26 @@ const scripts = JSON.parse(readFileSync('package.json', 'utf8')).scripts;
 const files = ['js', 'mjs', 'cjs'].flatMap(ext => globSync('tests/**/*.test.' + ext)).map(path => path.replaceAll('\\', '/')).sort();
 
 // Current scripts use literal node --test paths and simple npm run chains.
+// Resolve npm --prefix against the invoking package, not the repository root.
 // Do not infer coverage from comments, deployment jobs, or advisory steps.
-function collect(command, selected, seen = new Set()) {
+function collect(command, selected, seen = new Set(), scope = '.') {
   for (const part of command.split(/&&|;|\n/)) {
     if (/\bnode\s+--test\b/.test(part)) {
       for (const [pattern] of part.matchAll(/tests\/[\w./*-]+\.test\.(?:js|mjs|cjs)\b/g)) {
-        for (const file of globSync(pattern)) selected.add(file.replaceAll('\\', '/'));
+        for (const file of globSync(pattern, {cwd: scope})) {
+          selected.add((scope === '.' ? file : scope + '/' + file).replaceAll('\\', '/'));
+        }
       }
     }
     for (const [, name] of part.matchAll(/\bnpm run ([\w:-]+)/g)) {
-      if (seen.has(name)) continue;
-      seen.add(name);
-      assert.ok(scripts[name], 'Missing npm script: ' + name);
-      collect(scripts[name], selected, seen);
+      const prefix = part.match(/\s--prefix\s+([\w./-]+)(?:\s|$)/)?.[1];
+      const directory = prefix ? (scope === '.' ? prefix : scope + '/' + prefix) : scope;
+      const key = directory + ':' + name;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const packageScripts = directory === '.' ? scripts : JSON.parse(readFileSync(directory + '/package.json', 'utf8')).scripts;
+      assert.ok(packageScripts?.[name], 'Missing npm script: ' + key);
+      collect(packageScripts[name], selected, seen, directory);
     }
   }
 }
@@ -104,4 +111,13 @@ test('the actual gate command fails for failed, cancelled, skipped, missing and 
   assert.equal(run(missing).status, 1);
   assert.equal(run({...success, surprise: {result: 'success'}}).status, 1);
   assert.equal(run({}).status, 1);
+});
+
+test('inventory resolves nested build commands in the correct npm package', () => {
+  const selected = new Set();
+  const seen = new Set();
+  collect('npm run build:cloudflare', selected, seen);
+  assert.ok(seen.has('slide-recorder:build'), 'Slide Recorder build must resolve in its own package');
+  assert.ok(!seen.has('.:build'));
+  assert.throws(() => collect('npm run missing-script --prefix slide-recorder', new Set()), /Missing npm script: slide-recorder:missing-script/);
 });
