@@ -60,10 +60,10 @@ For optional local debugging, use Node 22 as in CI. Run npm ci and resolve the a
 | npm run test:mutation | Critical policy mutations | Real assertion failures for seven changed source sites and outcome counts in critical-policy-mutations |
 | npm run test:classroom:browser | Classroom lifecycle (Chromium) | Existing lifecycle and fresh role sessions through Studio |
 | npm run test:quality:accessibility | Accessibility (Chromium) | Scoped axe checks and broader advisory findings |
-| npm run test:sync:browser | Offline recovery (Chromium) | Native IndexedDB abort, reload and retry with controlled transport |
+| npm run test:sync:browser | Offline recovery (Chromium, Firefox, WebKit) | Native IndexedDB abort, reload and retry with controlled transport |
 | npm run test:media:lifecycle | Media lifecycle (Chromium) | Controller cases plus native recording, decoding and resource cleanup |
 
-Run npm run acceptance:functional -- BASE for the three new browserless jobs together. Install Chromium with npx playwright install chromium before browser checks. npm run build:cloudflare includes the recorder build. CI uploads reports from test-results even on test failure when available. Missing evidence fails the job. The workflow configuration does not establish repository protection settings. See [PR acceptance enforcement](pr-acceptance-enforcement.md) for the required repository configuration and verification.
+Run npm run acceptance:functional -- BASE for the three new browserless jobs together. For local browser checks run `npx playwright install chromium firefox webkit`. Firefox and WebKit are needed only for the cross-engine recovery journey. npm run build:cloudflare includes the recorder build. CI uploads reports from test-results even on test failure when available. Missing evidence fails the job. The workflow configuration does not establish repository protection settings. See [PR acceptance enforcement](pr-acceptance-enforcement.md) for the required repository configuration and verification.
 
 ## Measurement decisions for owner review
 
