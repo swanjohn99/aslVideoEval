@@ -218,24 +218,8 @@ export function listenForStudioTabRequests({
   if (activeOwner()) {
     claimStudioWindowName(win);
   }
-  if (!win || typeof BroadcastChannelImpl !== 'function') {
-    return {
-      close() {
-        releaseStudioWindowName(win);
-      }
-    };
-  }
+  let closed = false;
   let channel = null;
-  try {
-    channel = new BroadcastChannelImpl(channelName);
-    channel.unref?.();
-  } catch {
-    return {
-      close() {
-        releaseStudioWindowName(win);
-      }
-    };
-  }
   const onMessage = event => {
     const data = event?.data;
     if (!data || data.type !== 'studio-open-request' || !data.requestId || !data.url) return;
@@ -302,7 +286,10 @@ export function listenForStudioTabRequests({
     } catch { /* Continue if this optional browser operation is unavailable. */ }
   };
   const close = () => {
+    if (closed) return;
+    closed = true;
     if (channel) {
+      win.removeEventListener?.('pagehide', close);
       const active = channel;
       channel = null;
       try {
@@ -316,6 +303,13 @@ export function listenForStudioTabRequests({
     }
     releaseStudioWindowName(win);
   };
+  if (!win || typeof BroadcastChannelImpl !== 'function') return {close};
+  try {
+    channel = new BroadcastChannelImpl(channelName);
+    channel.unref?.();
+  } catch {
+    return {close};
+  }
   if (typeof channel.addEventListener === 'function') {
     channel.addEventListener('message', onMessage);
   } else {

@@ -6,6 +6,9 @@ import {createIndexedClassStorage,classSyncChannelName} from './workspace-store.
 const API_PREFIX='/api/classes-data/student/responses';
 const stableId=()=>globalThis.crypto?.randomUUID?.()||Math.random().toString(36).slice(2);
 
+// Compare inside the storage update because a newer checkpoint can arrive during a save.
+const matchesQuizRequest=(record,requestId)=>record?.pending_quiz?.client_request_id===requestId;
+
 async function apiJson(fetchImpl,path,options={}){
   const res=await fetchImpl(path,{
     credentials:'same-origin',
@@ -160,14 +163,14 @@ export function createStudentResponseStore({
             submitted_data:receipt.submitted_data
           },
           pending_start:null,
-          pending_quiz:prev.pending_quiz?.client_request_id===pending.client_request_id?null:prev.pending_quiz
+          pending_quiz:matchesQuizRequest(prev,pending.client_request_id)?null:prev.pending_quiz
         };
       });
       return {flushed:true,record:updated};
     }catch(error){
       // Keep the original identity and answers until the student reviews the conflict.
       if(error?.status&&error.status<500){
-        const updated=await writeRecord(assignmentId,prev=>prev?.pending_quiz?.client_request_id===pending.client_request_id?
+        const updated=await writeRecord(assignmentId,prev=>matchesQuizRequest(prev,pending.client_request_id)?
           {...prev,pending_quiz:{...pending,paused:error.code||'REJECTED'}}:prev);
         return {flushed:false,rejected:true,error,record:updated};
       }
@@ -199,7 +202,7 @@ export function createStudentResponseStore({
 
     async pauseForReview(assignmentId,requestId){
       await writeRecord(assignmentId,prev=>{
-        if(!prev?.pending_quiz||prev.pending_quiz.client_request_id!==requestId)return prev;
+        if(!prev?.pending_quiz||!matchesQuizRequest(prev,requestId))return prev;
         return {...prev,pending_quiz:null,review:[...(prev.review||[]),{...prev.pending_quiz,kind:'Quiz'}]};
       });
     },
