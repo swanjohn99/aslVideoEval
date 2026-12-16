@@ -76,7 +76,7 @@ export function run(base = 'origin/main', output = resolve(ownRoot, 'test-result
     const comparable = compare(before, after);
     writeFileSync(join(output, 'comparable-gate.json'), JSON.stringify(comparable, null, 2));
     const supplemental = omitted.length ? measure(ownRoot, join(output, 'supplemental-head'), candidates) : after;
-    const result = {...compare(before, supplemental), evidence: omitted.length ? 'baseline versus supplemental head (new candidate tests included)' : 'identical comparative test list'};
+    const result = {...compare(before, supplemental, after), evidence: omitted.length ? 'baseline versus supplemental head (new candidate tests included)' : 'identical comparative test list'};
     writeFileSync(join(output, 'gate.json'), JSON.stringify(result, null, 2));
     console.log(JSON.stringify({base: sha, output, baseSummary: summary(before), headSummary: summary(after), supplementalHeadSummary: summary(supplemental), ...result}, null, 2));
     return result.failures.length ? 1 : 0;

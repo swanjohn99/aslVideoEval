@@ -123,13 +123,17 @@ export function summary(report) {
   }
   return runtimes;
 }
-export function compare(before, after) {
+export function compare(before, after, commonHead) {
+  const common = new Map(commonHead?.files.map(file => [file.file, file]));
+  const retainedBranches = [];
   if (before.tool !== after.tool || before.version !== after.version) throw Error('Coverage tool mismatch');
   const failures = [];
   const changed = [];
   const oldFiles = new Map(before.files.map(file => [file.file, file]));
   for (const file of after.files) {
     const previous = oldFiles.get(file.file);
+    const candidate = common.get(file.file);
+    const observed = new Set(candidate?.source === file.source ? candidate.branches.filter(branch => branch.hits > 0).map(branch => branch.key) : []);
     const previousLines = previous?.source.split('\n') || [];
     if (critical.has(file.file)) for (const decision of file.unmeasuredDecisions) {
       if (!previous?.decisions.includes(decision)) failures.push({file: file.file, metric: 'branches', decision, reason: 'new or changed critical default has no independent branch evidence'});
@@ -139,6 +143,11 @@ export function compare(before, after) {
       const current = new Set(file[metric].map(item => item.key));
       for (const item of previous?.[metric] || []) {
         if (item.hits === 0 || current.has(item.key) || (item.context && !file.decisions.includes(item.context))) continue;
+        // Additional tests can split or coalesce V8 ranges. Keep exact positive candidate evidence.
+        if (metric === 'branches' && observed.has(item.key)) {
+          retainedBranches.push({file: file.file, line: item.line, key: item.key});
+          continue;
+        }
         const sourceAnchor = item.anchor || previousLines[item.line - 1].trim();
         if (sourceAnchor && file.source.includes(sourceAnchor)) failures.push({file: file.file, metric, line: item.line, reason: 'previously covered obligation disappeared from coverage'});
       }
@@ -155,5 +164,5 @@ export function compare(before, after) {
       if (percent < 95) failures.push({file: file.file, metric: 'lines', reason: 'changed c8-line coverage below 95%', covered, total: added.length});
     }
   }
-  return {policy: {changedLines: 95, changedCriticalBranches: 100, regression: 'individual source identities; improvements never offset a regression'}, changed, failures};
+  return {policy: {changedLines: 95, changedCriticalBranches: 100, regression: 'individual source identities; improvements never offset a regression'}, changed, failures, retainedBranches};
 }

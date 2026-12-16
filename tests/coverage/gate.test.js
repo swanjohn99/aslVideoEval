@@ -312,3 +312,17 @@ test('covering a duplicate public decision cannot conceal a changed private deci
     assert.ok(compare(before, after).failures.some(failure => failure.reason === 'new or changed critical branch uncovered'));
   } finally { f.dispose(); }
 });
+
+test('only an exact hit on identical candidate source preserves a missing supplemental range', () => {
+  const branch = {key: 'private:guard', line: 1, hits: 1, anchor: 'guard'};
+  const report = (branches, source = 'guard') => ({files: [{file: 'web/example.js', source, branches, lines: [], functions: []}]});
+  const base = report([branch]);
+  const missing = report([]);
+  const retained = compare(base, missing, report([branch]));
+  assert.deepEqual(retained.failures, []);
+  assert.equal(retained.retainedBranches.length, 1);
+  for (const other of [report([{...branch, hits: 0}]), report([{...branch, key: 'public:guard'}]), report([branch], 'different')]) {
+    assert.equal(compare(base, missing, other).failures.length, 1);
+  }
+  assert.equal(compare(base, report([{...branch, hits: 0}]), base).failures.length, 1);
+});

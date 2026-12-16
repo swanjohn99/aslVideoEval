@@ -44,4 +44,29 @@ Reproduced Windows failures are corrected without relaxing expectations: canonic
 
 Coverage uses pinned c8 12.0.0. Its test-exclude dependency requires scoped overrides to glob 15.0.5 and minimatch 11.0.13 to avoid newly introduced moderate advisories. Both unpatched c8 12 and older 10.1.3 produced new findings. The patched tree reports only the original three high advisories. This toolchain/override change requires explicit owner review and real coverage fixture validation; existing application dependencies are unchanged.
 
-Shared setup final local verification: clean npm ci; npm run acceptance -- 83f461c40a274fa8c60091bada3d035b0f682008 passed120baseline tests and all ten static scanners; npm run test:quality passed44/44 with zero failures/skips (93.578s); git diff --check passed. Dependency comparison reports no new findings and the existing ws advisory. Five of seven saved L coverage fixtures pass against the patched tree; two current identity-regression fixtures fail in the unfinished L implementation, which is outside this setup commit and blocks L integration. Final combined validation and independent verdict are still required.
+Shared setup final local verification: clean npm ci; npm run acceptance -- 83f461c40a274fa8c60091bada3d035b0f682008 passed 120 baseline tests and all ten static scanners; npm run test:quality passed 44/44 with zero failures/skips (93.578s); git diff --check passed. Dependency comparison reports no new findings and the existing ws advisory.
+
+## Running the combined checks
+
+Use Node 22 as in CI. Run npm ci and resolve the actual base with git merge-base HEAD origin/main. Substitute that commit for BASE below. For a stacked branch use its actual target. The [rule matrix and gap register](functional-coverage-matrix.md) map the assertions to policy.
+
+| Local command | PR and merge group job | Evidence |
+| --- | --- | --- |
+| npm run acceptance -- BASE and npm run test:quality | Existing browserless and static jobs | Baseline tests, ten scanner comparisons and enforcement fixtures |
+| npm run test:functional | Functional policies and authorization | Decision tables, Worker routes with transactional SQLite, concurrent controllers and media regression cases |
+| npm run test:coverage:fixtures then npm run test:coverage -- BASE | Functional coverage | Negative fixtures, source inventory, per-runtime summaries, raw execution, test logs, changed lines and individual failures in functional-coverage |
+| npm run test:mutation | Critical policy mutations | Real assertion failures for seven changed source sites and outcome counts in critical-policy-mutations |
+| npm run test:classroom:browser | Classroom lifecycle (Chromium) | Existing lifecycle and fresh role sessions through Studio |
+| npm run test:quality:accessibility | Accessibility (Chromium) | Scoped axe checks and broader advisory findings |
+| npm run test:sync:browser | Offline recovery (Chromium) | Native IndexedDB abort, reload and retry with controlled transport |
+| npm run test:media:lifecycle | Media lifecycle (Chromium) | Controller cases plus native recording, decoding and resource cleanup |
+
+Run npm run acceptance:functional -- BASE for the three new browserless jobs together. Install Chromium with npx playwright install chromium before browser checks. npm run build:cloudflare includes the recorder build. CI uploads reports from test-results even on test failure when available. Missing evidence fails the job. The workflow configuration does not establish repository protection settings.
+
+## Measurement decisions for owner review
+
+The initial 120-test run omitted unloaded files. With the four extra existing controller and media suites, the component comparison ran 159 tests on each side and inventoried 229 modules. The [coverage runner](../scripts/coverage/README.md) uses identical candidate tooling and common tests, then supplements the candidate with new suites. See the published reports for the actual counts per revision. Node imports of web and Worker code exercise only imported paths. Native Chromium, deployed Workers, extension and recorder coverage percentages and inline HTML scripts remain unmeasured. Unloaded files contribute zero, with synthetic c8 denominators for unexecuted functions and branches.
+
+The gate requires 95% of changed c8 lines per file and 100% of observable changed critical branch obligations in the four pilot modules. These thresholds let unchanged debt remain visible and require evidence for each critical change. Previously hit line, function and branch identities cannot lose coverage in exchange for unrelated gains. Source movement and formatting can affect matching. V8 ranges cannot establish every Boolean outcome. Changed critical default parameters without independent evidence block the gate. Complete decision coverage across all business logic remains a goal. Broad mutation, device permutations and stress runs remain outside the mandatory pilot.
+
+The browser journey exposed a metadata refresh that closed a newly opened blank teacher evaluation. A failing controller assertion reproduced it. The correction preserves the unsaved selection while still reconciling saved entries and lost edit access. The browser test forces the metadata event before editing. Written feedback for class-blob assignments remains a separate P0 gap because the current UI excludes it.

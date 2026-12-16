@@ -9,10 +9,10 @@ This inventory maps every top-level confirmed rule and the seven nested splittin
 - **S**: **Studio comment synchronization**, path-filtered PRs only.
 - **W**: `npm run test:classroom:browser`, **Classroom lifecycle (Chromium)** on every PR and merge group.
 - **A**: `npm run test:quality:accessibility`, **Accessibility (Chromium)** on every PR and merge group. Only its explicitly clean axe rules block; broad axe findings remain advisory.
-- **M**: `node --test tests/functional-domain/policy-decisions.test.js`, the new decision-table suite. The integration owner must wire it into deterministic PR/merge-group verification; it is not in baseline B on this component branch.
+- **M**: `node --test tests/functional-domain/policy-decisions.test.js`, the new decision-table suite. Runs in Functional policies and authorization on PRs and merge groups.
 - **Local**: no unconditional CI execution established by this inventory. A test file or script existing does not prove it runs remotely.
 
-The tables below cite concrete inspected assertions. Repeated references describe the same limited evidence, not additional test coverage. Other component additions are reviewed separately before their evidence is added. No branch-protection requirement is claimed.
+The tables below cite concrete inspected assertions. Repeated references describe the same limited evidence, not additional test coverage. The combined evidence below supplements these baseline rows. No branch-protection requirement is claimed.
 
 ## Canonical rule inventory
 
@@ -234,24 +234,31 @@ All 14 tests in [policy-decisions.test.js](../tests/functional-domain/policy-dec
 
 The protection table checks exclusions (administration, draft-only instructions, reordering and answer-key edits) and positive changes (instruction text, video, quiz checkpoint and options). Mutation testing in assignment Q must demonstrate that changing permissions, the exclusive deadline, or the retained-work guard causes failures; passing these cases alone does not establish mutation detection.
 
+## Combined evidence for high-risk gaps
+
+These checks run on pull requests and merge groups. The rule inventory above records the initial audit. The following assertions supersede its open questions for the stated cases only.
+
+| Layer and job | Executed behavior | Boundary |
+| --- | --- | --- |
+| M and N · Functional policies and authorization | [Policy decisions](../tests/functional-domain/policy-decisions.test.js) exercise schedule boundaries, publication, membership and split planning. [Worker routes](../tests/functional-authorization/student-work.test.js) reject stale and revoked writes, compare full durable rows after denials, and verify separate original and replacement cohorts after a linked split. | Transactional SQLite with synthetic users. Concurrent Cloudflare scheduling and later repeated Library refresh remain outside this fixture. |
+| O · Functional policies and authorization and Offline recovery (Chromium) | [Concurrent controllers](../tests/functional-sync/concurrency.test.js) serialize saves, retain conflicts and reject stale preparation. [IndexedDB](../tests/functional-sync/browser/indexed-recovery.test.js) persists drafts across aborts and reload, retries the same accepted bytes once after a lost acknowledgement, isolates accounts and orders quiz receipts. | Controlled transport. Account disposal and reopening exercise storage isolation. Full sign-out and physical disk failure remain open. |
+| P · Classroom lifecycle (Chromium) | [Studio journey](../tests/classroom-functional-browser.test.js) publishes video feedback, verifies original media bytes and read-only student feedback in fresh sessions, denies classmate access and compares retained thread contents. [Controller regression](../tests/teacher-feedback-timestamp.test.js) preserves a blank editor on metadata refresh and reconciles a deleted saved entry. | Local Worker and generated video. Written feedback has separate server evidence only. |
+| L and Q · Functional coverage and Critical policy mutations | [Gate fixtures](../tests/coverage/gate.test.js) challenge missing reports, unloaded sources, decision identity and offsetting gains. [Seven source mutations](../tests/mutation/pilot.mjs) exercise permissions, deadline boundaries and protections. | Node V8 evidence and a fixed mutation catalog. Native browser coverage percentages remain unmeasured. |
+| R · Media lifecycle (Chromium) | [Lifecycle tests](../tests/media-functional/) exercise record, stop, decode, seek, retry and disposal, checking tracks, object URLs, timers and listeners. | Synthetic media and simulated devices. Physical cameras and other engines need separate validation. |
+
 ## Prioritized remaining gaps
 
 | Priority | Missing outcome | Owner / appropriate layer | Completion evidence |
 | --- | --- | --- | --- |
-| P0 | Rejected stale/revoked writes leave exact accepted student work untouched | N / real Worker and SQLite | Persisted bytes and row counts after denial, not status alone; replay and split race assertions. |
-| P0 | Protected instruction changes and split cohorts remain atomic; copied snapshots never mutate on subsequent refresh | N plus M / integration and decision tests | Old and replacement instructions, settings, access and submissions asserted independently; removed-only and exact cutoff included. |
-| P0 | Out-of-order, lost-ack and failed storage writes preserve drafts without duplicate acceptance or account leakage | O / controlled regression plus real browser storage | Reopen after interruption, stable request identity, exact durable contents and account separation. |
-| P0 | Real teacher evaluation controls, second-student privacy and fresh session readback | P / isolated Chromium | Rendered authoring/publication controls; absent private bytes in another account and fresh browser feedback. Baseline W uses API evaluation, so it does not close this gap. |
-| P0 | New uncovered code or critical branch cannot hide behind unrelated improvements | L plus observer / coverage adverse fixtures | Same-toolchain base/head reports including unloaded eligible files, critical branch gate and explicit invalid/missing report failures. |
-| P1 | Actual inverted permission, deadline boundary and protection conditions are detected | Q / mutation pilot | Separate killed, surviving, uncovered, equivalent, invalid and timeout counts with failing assertion evidence. |
-| P1 | Recording, failure recovery and repeat disposal release owned resources | R / generated media and simulated devices | Observable tracks, object URLs, timers and listeners; physical-device/browser limitations explicit. |
+| P0 | Written teacher feedback for class-blob assignments | Product and Studio browser | The current classroom editor excludes this path. Once supported, author and publish through rendered controls, then reopen as the author and a classmate to verify privacy. |
+| P0 | Repeated linked Library refresh after a split | Worker integration | Compare original accepted snapshots, work bytes and permissions after a subsequent refresh. |
 | P1 | Archive acquisition/completion membership race and account-bound local import | Unassigned / local Worker and browser | Revoke between phases; reject completion; completed archive opens only for original account without live sync. |
 | P1 | Offline media/grant expiry, reconnect revocation and OPFS account isolation | O follow-up / browser | Play authorized cached bytes, expire grant with controlled time, revoke online, preserve pending work for original account. |
 | P1 | Full accessibility, keyboard and feedback/dialog states | Unassigned / Chromium and manual usability review | Broader axe findings resolved before promotion; focus order, labels and target size assessed in both roles. |
 | P2 | Every Studio navigation entrypoint and busy owner, release reload window and Activity popup | Unassigned / browser | Preserve unsaved contexts, playback and scroll; verify actual network calls and both role screens. |
 | P2 | Legacy instructional migration retry cannot resurrect deletion | Unassigned / isolated integration | Existing identity preserved and migration retry after deletion leaves entry deleted. |
 
-No threshold or coverage total is inferred from this inventory. See the integration strategy and L reports for measured denominators and enforced versus proposed limits. Later components must replace these open statements only with observed assertions and verified CI wiring on the combined SHA.
+No threshold or coverage total is inferred from this inventory. See the integration strategy and L reports for measured denominators and enforced versus proposed limits.
 
 ### M validation evidence
 

@@ -22,7 +22,7 @@ function requireBrowserGate(value) {
 
 test('classroom browser gate runs unconditionally for PRs and merge groups', () => {
   requireBrowserGate(workflow);
-  assert.equal(scripts['test:classroom:browser'], 'node --test tests/classroom-lifecycle-browser.test.js');
+  assert.equal(scripts['test:classroom:browser'], 'node --test tests/classroom-lifecycle-browser.test.js tests/classroom-functional-browser.test.js');
   for (const file of ['tests/class-save-failures.test.js', 'tests/lifecycle-contracts.test.js', 'tests/quality-automation.test.js', 'tests/class-archive.test.js']) {
     assert.ok(scripts['test:baseline'].split(' ').includes(file), 'Browserless baseline omits ' + file);
   }
@@ -38,4 +38,33 @@ test('browser gate rejects path-filtered triggers and ignored test failures', ()
   const skipped = structuredClone(workflow);
   skipped.jobs.classroom.if = 'false';
   assert.throws(() => requireBrowserGate(skipped), assert.AssertionError);
+});
+
+function requireFunctionalGate(value) {
+  for (const event of ['pull_request', 'merge_group']) assert.equal(value.on[event], null, 'Functional gates run on every PR/merge group');
+  for (const id of ['policies', 'coverage', 'mutation', 'media', 'offline']) {
+    const job = value.jobs[id];
+    assert.ok(job && !job.if && !job['continue-on-error'], id + ' cannot be skipped or advisory');
+    for (const step of job.steps.filter(step => step.run?.startsWith('npm run test:'))) assert.ok(!step.if && !step['continue-on-error']);
+  }
+  for (const id of ['coverage', 'mutation']) {
+    const artifacts = value.jobs[id].steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'));
+    assert.equal(artifacts.length, 1);
+    assert.equal(artifacts[0].with['if-no-files-found'], 'error', 'Missing evidence is a failed gate');
+  }
+  assert.ok(!value.jobs.policies.steps.some(step => step.run?.includes('playwright')), 'Policy checks remain browserless');
+}
+
+test('functional gates preserve unfiltered triggers and fail for missing reports', () => {
+  const functional = parse(readFileSync('.github/workflows/functional.yml', 'utf8'));
+  requireFunctionalGate(functional);
+  const filtered = structuredClone(functional);
+  filtered.on.pull_request = {paths: ['shared/**']};
+  assert.throws(() => requireFunctionalGate(filtered), assert.AssertionError);
+  const ignored = structuredClone(functional);
+  ignored.jobs.coverage.steps.find(step => step.uses?.startsWith('actions/upload-artifact@')).with['if-no-files-found'] = 'ignore';
+  assert.throws(() => requireFunctionalGate(ignored), assert.AssertionError);
+  const advisory = structuredClone(functional);
+  advisory.jobs.mutation['continue-on-error'] = true;
+  assert.throws(() => requireFunctionalGate(advisory), assert.AssertionError);
 });
