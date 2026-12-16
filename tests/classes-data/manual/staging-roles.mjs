@@ -1,23 +1,17 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
-import {STAGING_TEST_AUTH_ORIGIN as origin} from '../../../cloudflare/staging-test-auth.js';
+import {authenticateStaging, browserMode, logoutStaging, origin, stagingSecret} from './staging-browser-auth.mjs';
 
-const secret = process.env.STAGING_TEST_AUTH_SECRET?.trim();
-assert.ok(secret, 'Missing STAGING_TEST_AUTH_SECRET');
-const browser = await chromium.launch({headless: true});
+const secret = stagingSecret();
+const mode = browserMode();
+const browser = await chromium.launch(mode.launch);
 const contexts = [];
 const errors = [];
 
 async function checkWorkspace(role, view) {
   const context = await browser.newContext({baseURL: origin});
   contexts.push(context);
-  const auth = await context.request.post('/api/auth/test-session', {
-    headers: {Authorization: 'Bearer ' + secret},
-    data: {user: role},
-    maxRedirects: 0,
-  });
-  assert.equal(auth.status(), 200, role + ' test login failed');
-  const {user} = await auth.json();
+  const user = await authenticateStaging(context, role, secret);
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(role + ': ' + error.message));
   const revisions = '/api/classes-data/' + role + '/classes/revisions';
@@ -26,6 +20,7 @@ async function checkWorkspace(role, view) {
     page.goto('/classes'),
   ]);
   assert.equal(response.status(), 200, role + ' class sync failed');
+  if (mode.debug) await page.pause();
   assert.equal(await page.locator('meta[name="classes-account"]').getAttribute('content'), user.id);
   const create = page.locator('#add-class');
   if (role === 'student') {
@@ -55,6 +50,6 @@ try {
   assert.deepEqual(errors, []);
   console.log('Teacher and student workspaces, sync and session isolation passed.');
 } finally {
-  await Promise.allSettled(contexts.map(context => context.request.post('/api/auth/logout')));
+  await Promise.allSettled(contexts.map(logoutStaging));
   await browser.close();
 }

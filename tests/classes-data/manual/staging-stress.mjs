@@ -5,14 +5,14 @@ import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {chromium} from 'playwright';
 import {stagingGroups} from './staging-dates.mjs';
+import {authenticateStaging, browserMode, logoutStaging, origin, stagingSecret} from './staging-browser-auth.mjs';
 
-const origin='https://clipresponse-staging.michelle-boruah.workers.dev';
-const secret=String(process.env.STAGING_TEST_AUTH_SECRET||'').trim();
-if(!secret)throw Error('Missing STAGING_TEST_AUTH_SECRET environment variable.');
+const secret=stagingSecret();
+const mode=browserMode();
 const chrome='C:/Program Files/Google/Chrome/Application/chrome.exe';
 const groups=stagingGroups(Date.now());
 const prefix='Manual Classes stress';
-const browser=await chromium.launch({headless:true,...(process.platform==='win32'&&existsSync(chrome)?{executablePath:chrome}:{})});
+const browser=await chromium.launch({...mode.launch,...(process.platform==='win32'&&existsSync(chrome)?{executablePath:chrome}:{})});
 const context=await browser.newContext({acceptDownloads:false});
 const page=await context.newPage();
 const api=[],pageErrors=[];
@@ -151,17 +151,14 @@ async function verify(){
     writes:api.filter(r=>r.method==='POST'||r.method==='DELETE').length});
 }
 try{
-  const auth=await context.request.post(origin+'/api/auth/test-session',{
-    headers:{Authorization:'Bearer '+secret},
-    data:{user:'teacher'}
-  });
-  assert.equal(auth.status(),200,`Staging test sign-in failed (${auth.status()}): ${await auth.text()}`);
+  await authenticateStaging(context,'teacher',secret);
   await page.goto(origin+'/classes');
   assert.equal(new URL(page.url()).origin,origin);
   assert.equal(new URL(page.url()).pathname,'/classes');
   await page.locator('#account-menu-host').waitFor({state:'visible',timeout:30000});
   await page.getByText('Ready for offline workspace editing (page and assets cached).').waitFor({timeout:30000});
   await waitClean();
+  if(mode.debug)await page.pause();
   await clearExisting();
   for(const group of groups){
     for(let i=1;i<=group.count;i++){
@@ -178,6 +175,6 @@ try{
   log('failed',{message:error.message,visibleClasses:await rows().count(),pageErrors,apiRequests:api.length});
   process.exitCode=1;
 }finally{
-  await context.request.post(origin+'/api/auth/logout').catch(()=>{});
+  await logoutStaging(context).catch(()=>{});
   await browser.close();
 }
