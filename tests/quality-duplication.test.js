@@ -53,6 +53,10 @@ test('real jscpd scans authoritative HTML once and detects manual and template c
       [clone.firstFile.name, clone.secondFile.name].some(name => name.endsWith('manual.html')) &&
       [clone.firstFile.name, clone.secondFile.name].some(name => name.endsWith('templates/editor.html'))));
     rmSync(join(web, 'manual.html'));
+    writeFileSync(join(web, 'classes.html'), block + '\n' + source);
+    assert.ok(scanDuplicationReport(root).duplicates.some(clone =>
+      [clone.firstFile.name, clone.secondFile.name].some(name => name.endsWith('classes.html'))));
+    writeFileSync(join(web, 'classes.html'), block);
     writeFileSync(join(templates, 'copy.html'), source);
     assert.ok(difference(before, scanDuplicates(root)).new.length > 0);
   } finally { rmSync(root, {recursive: true, force: true}); }
