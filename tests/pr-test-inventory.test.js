@@ -82,6 +82,9 @@ test('inventory rejects missing tests, stale exceptions, filtered triggers and a
 test('PR acceptance depends directly on every mandatory job and build', () => {
   const workflow = parse(readFileSync(workflowPath, 'utf8'));
   assert.deepEqual(Object.keys(workflow.jobs).filter(id => id !== 'gate').sort(), [...required].sort());
+  const offline = workflow.jobs.offline.steps.map(step => step.run);
+  const install = offline.indexOf('npx playwright install --with-deps chromium firefox webkit');
+  assert.ok(install >= 0 && install < offline.indexOf('npm run test:sync:browser'));
   const gate = workflow.jobs.gate;
   assert.equal(gate.name, 'PR acceptance');
   assert.equal(gate.if, '${{ always() }}');
