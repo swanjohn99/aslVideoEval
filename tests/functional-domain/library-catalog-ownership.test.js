@@ -17,6 +17,7 @@ test('catalog acquires the destination lock only for an authorized explicit expo
     async save(entry){assert.equal(canWrite(),true);events.push(['save',type,entry.id]);return {status:'saved'};},
     async refresh(){events.push(['refresh',type,canWrite()]);},
     async list(){return [];},
+    async getAccepted(id){return type==='lesson'&&id==='saved-source'?{id,library_type:type,revision:1,title:'Accepted lesson',tags:[],favorite:false,comments:[]}:null;},
     close(){events.push(['close',type]);}
   });
   t.after(()=>delete globalThis.catalogFixture);
@@ -25,7 +26,7 @@ test('catalog acquires the destination lock only for an authorized explicit expo
     return next(url,context);
   }});
   t.after(()=>hooks.deregister());
-  const {createLibraryCatalog}=await import('../../web/classes-data/library-catalog.js');
+  const {createLibraryCatalog,libraryNode}=await import('../../web/classes-data/library-catalog.js');
   const {createActiveAppSession}=await import('../../web/active-app-session.js');
   const busy=createActiveAppSession({locks,prefix:'test:unit:'});
   let editable=true;
@@ -47,6 +48,12 @@ test('catalog acquires the destination lock only for an authorized explicit expo
   assert.deepEqual(events.slice(-2),[['save','lesson','lesson-1'],['close','lesson']]);
   assert.equal(owners.has('test:lesson:teacher'),false);
   assert.equal(owners.has('test:unit:teacher'),true);
+  const linked={id:'template',library_type:'unit',revision:1,title:'Unit template',tags:[],favorite:false,
+    items:[{id:'child',slot_id:'slot',type:'lesson',title:'Linked lesson',reuse_mode:'link',library_id:'saved-source'}]};
+  const sources=await catalog.dependencies(linked);
+  assert.equal(sources.get('saved-source').title,'Accepted lesson');
+  assert.equal(libraryNode(linked,'child').library_id,'saved-source');
+  assert.throws(()=>libraryNode(linked,'missing'),/unavailable/);
   catalog.close();
 });
 

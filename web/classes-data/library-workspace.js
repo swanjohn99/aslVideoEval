@@ -67,6 +67,12 @@ const defaultCanWrite=()=>true;
 /** @type {(message: object) => void} */
 const defaultOnSaved=()=>{};
 
+function libraryChannel(name){
+  const channel=typeof BroadcastChannel==='function'?new BroadcastChannel(name):null;
+  channel?.unref?.();
+  return channel;
+}
+
 export function createLibraryWorkspace({accountId=undefined,type=undefined,origin=undefined,namespace=libraryNamespace({accountId,type,origin}),
   storage=createIndexedClassStorage(namespace,globalThis.indexedDB,{recordStore:'libraryEntries'}),
   transport=createLibraryTransport(),encode=entry=>inWorker({operation:'encodeLibraryEntry',entry}),
@@ -77,10 +83,8 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
   const isReadOnly=()=>closed||!canWrite();
   const check=()=>{if(isReadOnly())throw fail('Library is not editable in this tab.','READ_ONLY');};
   const locked=async fn=>{check();return withClassLock(namespace,'library-workspace',async()=>{check();return fn();});};
-  const changes=typeof BroadcastChannel==='function'?new BroadcastChannel('clipresponse:library-saved:'+String(accountId)):null;
-  changes?.unref?.();
-  const channel=typeof BroadcastChannel==='function'?new BroadcastChannel('clipresponse:library:'+namespaceKey(namespace)):null;
-  channel?.unref?.();
+  const changes=libraryChannel('clipresponse:library-saved:'+String(accountId));
+  const channel=libraryChannel('clipresponse:library:'+namespaceKey(namespace));
   const notify=()=>{try{channel?.postMessage({type:'library-updated',library_type:type});}catch{}};
   async function doc(record){
     const entry=await decode(record.bytes);

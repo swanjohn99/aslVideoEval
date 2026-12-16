@@ -181,3 +181,27 @@ test('owner can discard a never-accepted offline entry without a server commit',
     assert.deepEqual(await ws.list(),[]);
   }finally{ws.close();}
 });
+
+test('owner refresh without flush protects a pending entry and explicit conflict discard reloads accepted data',async()=>{
+  let online=true,revision=1,commits=0,reads=0;
+  const storage=createMemoryClassStorage();
+  const transport={async manifest(){return {library_revision:revision,entries:[{entry_id:'one',library_type:'lesson',revision}]};},
+    async read(){reads++;return {type:'lesson',revision,bytes:await encodeLibraryEntry({...entry('lesson',revision),title:'Saved revision '+revision})};},
+    async commit(){commits++;throw Object.assign(Error('Conflict'),{status:409});}};
+  const ws=createLibraryWorkspace({accountId:'teacher',type:'lesson',storage,transport,online:()=>online,
+    encode:encodeLibraryEntry,decode:decodeLibraryEntry});
+  try{
+    await ws.refresh();await ws.refresh();assert.equal(reads,1);
+    online=false;await ws.save({...await ws.get('one'),title:'Pending local'});
+    const pending=await storage.readClass('one');
+    online=true;revision=2;
+    await ws.refresh({flush:false});
+    assert.equal(commits,0);assert.equal(reads,1);
+    assert.deepEqual(await storage.readClass('one'),pending);
+    await ws.refresh();assert.equal(commits,1);
+    assert.equal((await storage.readClass('one')).status,'conflict');
+    await ws.discard('one');
+    assert.equal((await ws.getAccepted('one')).title,'Saved revision 2');
+    assert.equal((await storage.readClass('one')).outbox,null);
+  }finally{ws.close();}
+});

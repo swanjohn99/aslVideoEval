@@ -25,6 +25,7 @@ class Node {
   getAttribute(name){return this.attrs[name]??null;}
   append(...nodes){for(const node of nodes){node.remove();node.parent=this;this.children.push(node);}}
   prepend(...nodes){for(const node of nodes.slice().reverse()){node.remove();node.parent=this;this.children.unshift(node);}}
+  before(node){const p=this.parent;node.remove();node.parent=p;p.children.splice(p.children.indexOf(this),0,node);}
   after(node){const p=this.parent;node.remove();node.parent=p;p.children.splice(p.children.indexOf(this)+1,0,node);}
   replaceWith(node){const p=this.parent;node.remove();node.parent=p;p.children[p.children.indexOf(this)]=node;this.parent=null;}
   remove(){if(this.parent){this.parent.children=this.parent.children.filter(n=>n!==this);this.parent=null;}}
