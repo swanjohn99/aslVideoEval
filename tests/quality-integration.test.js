@@ -41,13 +41,13 @@ test('lint compares individual findings and refuses renames, reintroductions and
 });
 
 test('CI runs scanners once, preserves independent browserless and browser coverage', () => {
-  const workflow = parse(readFileSync('.github/workflows/quality.yml', 'utf8'));
+  const workflow = parse(readFileSync('.github/workflows/pr-acceptance.yml', 'utf8'));
   for (const event of ['pull_request', 'merge_group']) assert.equal(workflow.on[event], null);
   assert.ok(workflow.jobs.acceptance.steps.some(s => s.run === 'npm run test:baseline'));
-  const commands = Object.values(workflow.jobs).flatMap(j => j.steps.map(s => s.run || '')).join('\n');
+  const commands = ['acceptance', 'lint-architecture', 'static', 'fixtures'].flatMap(id => workflow.jobs[id].steps.map(s => s.run || '')).join('\n');
   assert.ok(!commands.includes('npm run acceptance'), 'do not run aggregated scanners a second time');
   assert.ok(!commands.includes('playwright'), 'static workflow has no browser prerequisites');
   for (const tool of ['complexity','types','duplication','dead-code','html','css','workflow','dependencies']) assert.ok(workflow.jobs.static.strategy.matrix.tool.includes(tool));
-  const browser = parse(readFileSync('.github/workflows/test-classroom-lifecycle.yml', 'utf8'));
+  const browser = workflow;
   assert.ok(browser.jobs.accessibility.steps.some(s => s.run === 'npm run test:quality:accessibility'));
 });

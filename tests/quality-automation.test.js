@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parse} from 'yaml';
 
-const workflow = parse(readFileSync('.github/workflows/test-classroom-lifecycle.yml', 'utf8'));
+const workflow = parse(readFileSync('.github/workflows/pr-acceptance.yml', 'utf8'));
 const scripts = JSON.parse(readFileSync('package.json', 'utf8')).scripts;
 
 function requireBrowserGate(value) {
@@ -56,7 +56,7 @@ function requireFunctionalGate(value) {
 }
 
 test('functional gates preserve unfiltered triggers and fail for missing reports', () => {
-  const functional = parse(readFileSync('.github/workflows/functional.yml', 'utf8'));
+  const functional = parse(readFileSync('.github/workflows/pr-acceptance.yml', 'utf8'));
   requireFunctionalGate(functional);
   const filtered = structuredClone(functional);
   filtered.on.pull_request = {paths: ['shared/**']};
