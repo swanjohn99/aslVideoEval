@@ -9,6 +9,7 @@ permissions:
   contents: read
 jobs:
   probe:
+    if: false # Original Playwright run retained as historical evidence; native probe replaces it.
     name: Focus probe (${{ matrix.engine }}, ${{ matrix.mode }})
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -58,4 +59,34 @@ jobs:
           path: |
             focus-results.json
             focus-summary.md
+          if-no-files-found: warn
+  native:
+    name: Native Chromium desktop focus
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: sudo apt-get update && sudo apt-get install -y xdotool openbox xvfb
+      - name: Run native desktop probe
+        run: |
+          xvfb-run -a -s '-screen 0 1280x900x24' sh -c 'openbox >/tmp/openbox.log 2>&1 & node experiments/studio-tab-focus/native-probe.mjs'
+      - name: Publish results
+        if: always()
+        run: |
+          if [ -f native-focus-summary.md ]; then cat native-focus-summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-focus-results
+          path: |
+            native-focus-results.json
+            native-focus-summary.md
           if-no-files-found: warn
