@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {assignment, courseFor, decode, fixture, gzip, now, saveCourse} from '../functional-authorization/fixture.mjs';
 import {createStudentResponseStore, createStudentResponseTransport} from '../../web/classes-data/student-response-store.js';
+import {protectedContentChanged} from '../../shared/classes-data/protected-instructions.js';
 import {canReadCommentVideo} from '../../cloudflare/response-comment-blobs.js';
 import {createMemoryClassStorage} from '../../web/classes-data/workspace-store.js';
 
@@ -139,4 +140,12 @@ test('replaying a legacy quiz checkpoint preserves its original prompt and submi
   assert.equal(receipt.replayed, true);
   assert.deepEqual(receipt.submitted_data, submitted_data);
   assert.deepEqual(snapshot(), accepted);
+});
+
+test('an old quiz prompt cannot change unnoticed when checking a replay against protected content', () => {
+  const saved = {type: 'assignment', id: 'original', quiz: {questions: [{id: 'q1', prompt: 'First prompt'}]}};
+  const replay = structuredClone(saved);
+  assert.equal(protectedContentChanged(saved, replay), false);
+  replay.quiz.questions[0].prompt = 'Different prompt';
+  assert.equal(protectedContentChanged(saved, replay), true);
 });
