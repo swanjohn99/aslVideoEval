@@ -79,7 +79,7 @@ One row per `class_id`:
   store keyed by `class_id`, holding the teacher's cached `teacher_data`,
   `teacher_revision`, `active`, and local dirty state. Shows drafts, published
   active, and ended inactive classes via `GET /api/classes-data/teacher/classes/revisions`.
-  Single-editor-tab per browser profile remains enforced (other tabs are read-only).
+  Single-editor-tab per account, origin and browser profile remains enforced (other tabs are read-only and show accepted saved content, not the editing tab's unsaved changes). Reload after the owner closes to obtain edit rights. Class, Unit, Lesson and Assignment Libraries have independent locks with the same duplicate-tab policy; see [Shared Library Interface](shared-library-interface.md). The real multi-tab and storage regressions run in Classroom lifecycle (Chromium) on every PR and merge group.
 - **Teacher Studio (`web/classes-data/teacher-studio-store.js`):**
   - Uses its own per-class IndexedDB namespace (`environment: 'teacher-studio'`)
     so Studio stays aligned with saved published state and never collides with

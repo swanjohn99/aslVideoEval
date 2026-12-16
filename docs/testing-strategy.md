@@ -56,12 +56,12 @@ Use Node 22 as in CI. Run npm ci and resolve the actual base with git merge-base
 | npm run test:functional | Functional policies and authorization | Decision tables, Worker routes with transactional SQLite, concurrent controllers and media regression cases |
 | npm run test:coverage:fixtures then npm run test:coverage -- BASE | Functional coverage | Negative fixtures, source inventory, per-runtime summaries, raw execution, test logs, changed lines and individual failures in functional-coverage |
 | npm run test:mutation | Critical policy mutations | Real assertion failures for seven changed source sites and outcome counts in critical-policy-mutations |
-| npm run test:classroom:browser | Classroom lifecycle (Chromium) | Existing lifecycle and fresh role sessions through Studio |
+| npm run test:classroom:browser | Classroom lifecycle (Chromium) | Existing lifecycle and fresh role sessions through Studio; core Classes and instructional Library tab ownership, saved-only read-only duplicates, independent editors, safe refresh and lock recovery (`workspace-tab-browser.test.js`, `library-workspace.test.js`, `workspace.test.js`). |
 | npm run test:quality:accessibility | Accessibility (Chromium) | Scoped axe checks and broader advisory findings |
 | npm run test:sync:browser | Offline recovery (Chromium) | Native IndexedDB abort, reload and retry with controlled transport |
 | npm run test:media:lifecycle | Media lifecycle (Chromium) | Controller cases plus native recording, decoding and resource cleanup |
 
-Run npm run acceptance:functional -- BASE for the three new browserless jobs together. Install Chromium with npx playwright install chromium before browser checks. npm run build:cloudflare includes the recorder build. CI uploads reports from test-results even on test failure when available. Missing evidence fails the job. The workflow configuration does not establish repository protection settings.
+Run npm run acceptance:functional -- BASE for the three new browserless jobs together. Install Chromium with npx playwright install chromium before browser checks. npm run build:cloudflare includes the recorder build. CI uploads reports from test-results even on test failure when available. Missing evidence fails the job. The workspace ownership regression runs unconditionally in Classroom lifecycle (Chromium) on every PR and merge group, including documentation-only changes. It is a core acceptance obligation; a failing check must block approval. The workflow configuration does not establish repository protection settings; the repository owner must require Classroom lifecycle (Chromium) in main branch protection or a ruleset to enforce merge blocking.
 
 ## Measurement decisions for owner review
 
