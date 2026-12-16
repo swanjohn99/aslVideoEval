@@ -993,6 +993,7 @@ export async function reconcileClassAgainstLibraries({
   };
 }
 
+/** @param {{activeClasses?: object[], targetLibraryId: string, now?: number}} options */
 export function computeDeletionImpact({activeClasses=[],targetLibraryId,now=Date.now()}={}){
   const affectedClassIds=new Set();
   const affectedOccurrenceIds=new Set();
