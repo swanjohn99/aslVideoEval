@@ -7,7 +7,7 @@ import {createClassesAdapter} from '../../web/classes-data/classes-adapter.js';
 import {createPreviewTransport, prepareClassSave} from '../../web/classes-data/preview-transport.js';
 import {decodeClass, encodeClass} from '../../web/classes-data/workspace-compression-worker.js';
 import {teacherClassNamespace} from '../../web/classes-data/workspace-store.js';
-import {assignment, courseFor, decode, fixture, origin, saveCourse} from '../functional-authorization/fixture.mjs';
+import {assignment, courseFor, decode, fixture, origin, saveCourse, submission} from '../functional-authorization/fixture.mjs';
 
 // Run the compression module directly, without browser thread startup.
 class InlineWorker {
@@ -57,7 +57,15 @@ function monitor(t, {env, users}, count, sample) {
 async function journey(t, count, sample) {
   const context = fixture(t);
   const {db, env} = context;
-  for (let index = 0; index < count; index++) {
+  const item = await assignment();
+  await saveCourse(env, courseFor(item));
+  context.enroll('alice');
+  const accepted = await context.call('/student/responses/original', context.users.alice, {
+    method: 'POST', body: submission(item)
+  });
+  assert.equal(accepted.status, 200);
+  const before = context.snapshot();
+  for (let index = 1; index < count; index++) {
     const course = courseFor(await assignment({id: 'item-' + index, group_id: 'item-' + index}));
     course.units[0].id = 'unit-' + index;
     await saveCourse(env, {...course, id: 'course-' + index});
@@ -77,9 +85,11 @@ async function journey(t, count, sample) {
   const refresh = await measure('refresh', () => adapter.refresh());
   assert.deepEqual(errors, []);
   assert.equal(Object.keys(refresh.state.classStates).length, count);
-  const edit = await measure('edit', () => adapter.edit({type: 'favorite', target_id: 'course-0', favorite: true}));
+  assert.equal(refresh.state.assignmentActivity.course.original.students_started, 1);
+  const edit = await measure('edit', () => adapter.edit({type: 'favorite', target_id: 'course', favorite: true}));
   assert.deepEqual(errors, []);
-  const row = db.prepare("SELECT teacher_data, teacher_revision FROM class_blobs WHERE class_id='course-0'").get();
+  assert.deepEqual(context.snapshot(), before);
+  const row = db.prepare("SELECT teacher_data, teacher_revision FROM class_blobs WHERE class_id='course'").get();
   assert.equal(row.teacher_revision, 2);
   assert.equal(decode(row.teacher_data).favorite, true);
   // Allow modest framing/compression variation, but no additional round trips.
