@@ -267,3 +267,7 @@ Clean `npm ci` completed. The final focused policy suite passed **14/14**, zero 
 ## PR acceptance consolidation
 
 All existing isolated checks in this matrix run as independent jobs in `.github/workflows/pr-acceptance.yml`; the `PR acceptance` gate requires each job and the Cloudflare build to succeed. Historical workflow names identify their diagnostic job groups. The live Studio tabs exception remains non-mandatory until isolated.
+
+## Phase 4 operational resilience
+
+See [operational resilience](operational-resilience.md) for exact component evidence, budgets, adverse probes and limitations. The existing unconditional functional, offline and media jobs select the six added suites. Storage and session cases strengthen the O evidence; network replay adds actual isolated Worker denial and duplicate-write checks; budgets cover Classes startup/refresh/edit; repeated media disposal strengthens R; the 300-assignment cross-engine keyboard recovery is a focused accessibility check, not full accessibility certification. Existing P0 written feedback and repeated Library split gaps remain open. No live suite is promoted.

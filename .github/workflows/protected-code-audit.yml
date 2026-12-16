@@ -1,0 +1,51 @@
+name: Protected Code Integrity Audit
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+permissions:
+  contents: read
+  pull-requests: write
+concurrency:
+  group: protected-code-audit-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  audit:
+    name: Protected code audit (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Only trusted base code is checked out. Candidate files are API data.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Inspect protected changes and generate evidence
+        run: node scripts/protected-code-audit.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUDIT_OUTPUT: ${{ runner.temp }}/protected-code-audit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: protected-code-audit
+          path: ${{ runner.temp }}/protected-code-audit/report.html
+          if-no-files-found: error
+      - name: Notify repository owner of protected changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          AUDIT_OUTPUT: ${{ runner.temp }}/protected-code-audit
+        run: |
+          if [ -s "$AUDIT_OUTPUT/comment.md" ]; then
+            gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$AUDIT_OUTPUT/comment.md"
+          fi
+      - name: Notify owner if audit could not complete
+        if: ${{ failure() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body "@swanjohn99 **Protected code audit incomplete.** Do not interpret this as a clean audit. Review $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID before merging."
