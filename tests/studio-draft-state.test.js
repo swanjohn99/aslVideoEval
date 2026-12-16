@@ -41,6 +41,8 @@ test('composer drafts persist text, video metadata, and replyTarget locally and 
     body: 'Nice signing clarity at 0:12',
     timestamp: 12.5,
     captured: true,
+    standalone: false,
+    parentId: null,
     commentId: 'c-1',
     localId: 'local-vid-1',
     jobId: 'job-1',

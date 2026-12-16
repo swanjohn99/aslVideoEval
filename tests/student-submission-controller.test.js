@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createStudentSubmissionController, studentSubmissionView,
   teacherSubmissionTile} from '../web/student-submission-controller.js';
-import {projectStudentSubmissionSurface,projectTeacherSubmissionSurface} from '../web/student-submission-view.js';
 
 const id={accountId:'learner',assignmentId:'assignment'};
 const take=(suffix='1')=>({takeId:'take-'+suffix,mediaId:'media-'+suffix,jobId:'job-'+suffix});
@@ -109,7 +108,7 @@ test('server asset ID alone does not grant final state or media playback', async
 });
 test('teacher tile shows status and error, without a player or Done while media pending', () => {
   const intent={acknowledged:true,mediaReady:false};
-  const result=projectTeacherSubmissionSurface({intent,error:'Upload failed'});
+  const result=teacherSubmissionTile({intent,error:'Upload failed'});
   assert.equal(result.mediaReady,false);
   assert.equal(result.showPlayer,false);
   assert.equal(result.allowDone,false);
@@ -117,20 +116,19 @@ test('teacher tile shows status and error, without a player or Done while media 
   assert.equal(result.error,'Upload failed');
   assert.equal(teacherSubmissionTile({intent:{acknowledged:false}}),null);
 });
-test('Studio and class submission surfaces consume identical projections', async () => {
+test('timed draft controller exposes the shared submission state without reporting it as submitted', async () => {
   const h=harness(),c=h.controller;await c.open({...id,timed:true,maxAttempts:3,attemptsUsed:1});
   await c.setDraft(take());
   const snapshot=c.snapshot();
-  const studio=projectStudentSubmissionSurface(snapshot),classPage=projectStudentSubmissionSurface(snapshot);
-  assert.deepEqual(studio,classPage);
-  assert.equal(studio.attemptsText,'Attempts: 1 of 3');
-  assert.equal(studio.canSubmit,false);
-  const fake=()=>({hidden:true,disabled:false,textContent:''});
-  const elements={status:fake(),submit:fake(),replace:fake(),player:fake(),attempts:fake(),retry:fake()};
-  const {applyStudentSubmissionSurface}=await import('../web/student-submission-view.js');
-  applyStudentSubmissionSurface(elements,snapshot);
-  assert.equal(elements.status.textContent,'Not submitted');
-  assert.equal(elements.attempts.textContent,'Attempts: 1 of 3');
+  const projection=studentSubmissionView({timed:true,maxAttempts:3,attemptsUsed:1});
+  for(const key of Object.keys(projection)) assert.deepEqual(snapshot[key],projection[key],key);
+  assert.equal(snapshot.label,'Not submitted');
+  assert.equal(snapshot.attemptsUsed,1);
+  assert.equal(snapshot.maxAttempts,3);
+  assert.equal(snapshot.attemptsRemaining,2);
+  assert.equal(snapshot.canSubmit,false);
+  assert.equal(snapshot.canPlay,false);
+  assert.equal(snapshot.draft.takeId,'take-1');
 });
 test('timed retakes share recorder pipeline, preserve warning and auto-finalize only last take', async () => {
   const warnings=[], recordings=[], h=harness();

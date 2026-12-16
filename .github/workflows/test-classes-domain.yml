@@ -27,6 +27,19 @@ jobs:
         run: node --test tests/staging-schema-deployment.test.js
       - name: Test canonical media cutover and authenticated playback
         run: node --test tests/lifecycle-routes.test.js tests/video-cache-playback.test.js tests/cloudflare-media-transport.test.js
+  browser:
+    name: Classes and Library browser regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
       - name: Install Chromium for Web Worker fingerprint parity
         run: npx playwright install --with-deps chromium
       - name: Test Studio single-tab coordination in unit and real multi-page Chromium flows
