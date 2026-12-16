@@ -3,27 +3,8 @@ import {scheduleDate} from './schedule-dates.js';
 import {hasClassEnded,isInactiveClass,openPublishedAssignments} from '../shared/classes-data/class-projection.js';
 import {nextScheduleBoundary} from '../shared/classes-data/scheduling.js';
 
-export function organizationStatus(course, now=Date.now()) {
-  if(course.publication_state==='draft')return 'draft';
-  return course.starts_at!=null&&course.starts_at>now||classFilterStatus(course,now)==='inactive'?'inactive':'current';
-}
 export function classStartDate(course) {
   return course.starts_at==null?'':scheduleDate(course.starts_at,course.schedule_timezone);
-}
-export function semesterShortcuts(courses,dateFor=classStartDate) {
-  const buckets=new Map();
-  for(const course of courses){
-    const date=dateFor(course);if(!date)continue;
-    const year=date.slice(0,4),month=Number(date.slice(5,7));
-    const [name,from,to]=month<5?['Spring','01-01','04-30']:month<8?['Summer','05-01','07-31']:['Fall','08-01','12-31'];
-    buckets.set(`${year}-${from}`,{name:`${name} ${year}`,from:`${year}-${from}`,to:`${year}-${to}`});
-  }
-  return [...buckets.entries()].sort(([a],[b])=>b.localeCompare(a)).map(([,bucket])=>bucket);
-}
-// Class terms follow the start date, falling back to the end for legacy undated classes.
-function termDate(course){return classStartDate(course)||scheduleDate(course.ends_at,course.schedule_timezone,true);}
-export function inactiveSemesterShortcuts(courses,now=Date.now()){
-  return semesterShortcuts(courses.filter(course=>classFilterStatus(course,now)==='inactive'),termDate);
 }
 // Publication facet intentionally groups future published courses with published.
 export function classFilterStatus(course,now=Date.now()){
@@ -73,16 +54,27 @@ export function sortBrowserItems(items,selection,level='classes'){
   }).map(entry=>entry.item);
 }
 export function organizerSelection(value,labels,view){
-  const allowed=view==='teaching'?['draft','published','inactive']:['published','inactive'];
-  const legacy=value?.tab;
-  const legacyStatus=legacy==='current'?'published':legacy;
-  const raw=Array.isArray(value?.statuses)?value.statuses:allowed.includes(legacyStatus)?[legacyStatus]:typeof legacy==='string'&&legacy.startsWith('label:')?[]:view==='teaching'?['draft','published']:['published'];
-  const statuses=[...new Set(raw.filter(s=>allowed.includes(s)))];
+  const {tab,statuses,tagIds,favoritesOnly,tagsExpanded,range,from,to,sort}=value??{};
+  const defaults=view==='teaching'?['draft','published']:['published'];
+  const allowed=[...defaults,'inactive'];
+  const status=tab==='current'?'published':tab;
+  const labelTab=typeof tab==='string'&&tab.startsWith('label:');
+  let selectedStatuses=statuses;
+  if(!Array.isArray(statuses)){
+    selectedStatuses=labelTab?[]:defaults;
+    if(allowed.includes(status))selectedStatuses=[status];
+  }
+  const selectedTags=Array.isArray(tagIds)?tagIds:labelTab?[tab.slice(6)]:[];
   const available=new Set(labels.map(label=>label.id));
-  const selected=Array.isArray(value?.tagIds)?value.tagIds:legacy?.startsWith?.('label:')?[legacy.slice(6)]:[];
-  const from=date(value?.from),to=date(value?.to),custom=value?.range==='custom'&&from&&to&&from<=to;
-  return {statuses,tagIds:[...new Set(selected.filter(id=>available.has(id)))],favoritesOnly:value?.favoritesOnly===true,
-    range:custom?'custom':'all',from:custom?from:'',to:custom?to:'',tagsExpanded:value?.tagsExpanded===true,sort:Object.fromEntries(['classes','units','content'].map(level=>[level,normalizeSort(value?.sort?.[level])]))};
+  const custom=range==='custom'&&date(from)&&date(to)&&from<=to;
+  return {
+    statuses:[...new Set(selectedStatuses.filter(s=>allowed.includes(s)))],
+    tagIds:[...new Set(selectedTags.filter(id=>available.has(id)))],
+    favoritesOnly:favoritesOnly===true,
+    ...(custom?{range,from,to}:{range:'all',from:'',to:''}),
+    tagsExpanded:tagsExpanded===true,
+    sort:Object.fromEntries(['classes','units','content'].map(level=>[level,normalizeSort(sort?.[level])]))
+  };
 }
 // Use the inclusive scheduled end date in the class timezone; no start/creation fallback.
 export function classEndDate(course){
