@@ -49,6 +49,16 @@
       }
     },
     {
+      "name": "classes-private-workspace-store",
+      "severity": "warn",
+      "from": {
+        "pathNot": "^web/classes-data/"
+      },
+      "to": {
+        "path": "^web/classes-data/workspace-store[.]js$"
+      }
+    },
+    {
       "name": "classes-private-views",
       "severity": "warn",
       "from": {
