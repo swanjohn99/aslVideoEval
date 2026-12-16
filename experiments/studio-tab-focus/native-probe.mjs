@@ -31,6 +31,7 @@ const role = location.pathname.slice(1);
 const params = new URLSearchParams(location.search);
 const mode = params.get('mode');
 const id = params.get('id');
+document.title = 'Native focus probe ' + id + ' ' + role;
 let received = false, result = null, clicked = false, activation = null, requestActivation = null, ready = false;
 let sequence = 0;
 function send(event) {
@@ -74,7 +75,9 @@ if(role==='studio'){
     if(mode==='broadcast') channel.postMessage({request:'assignment-123'});
     if(mode==='named'){
       const tab=window.open('','independent-studio');
-      tab?.focus(); result={handle:!!tab};
+      let targetUrl = null;
+      try { targetUrl = tab?.location.href ?? null; } catch { /* inaccessible target */ }
+      tab?.focus(); result={handle:!!tab,targetUrl,originalStudio:targetUrl?.includes('/studio?id='+id)??false};
     }
     send('click');
   };
@@ -113,7 +116,10 @@ try{
       const browser=spawn(chromium.executablePath(),['--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--disable-search-engine-choice-screen','--start-maximized','--user-data-dir='+profile,origin+'/studio?id='+id],{stdio:'ignore'});
       try{
         await until(()=>latest(id,'studio')?.ready);
-        const wid=x('search','--onlyvisible','--name','Native focus probe').split('\n').at(-1);
+        const wid=await until(()=>{
+          try { return x('search','--onlyvisible','--name','Native focus probe '+id+' studio').split('\n').at(-1); }
+          catch { return null; } // Chrome may report page readiness before X11 exposes its title.
+        },20000);
         x('windowactivate','--sync',wid);
         x('mousemove','500','400','click','1');
         await until(()=>latest(id,'studio')?.focus && latest(id,'studio')?.visibility==='visible');
@@ -127,19 +133,37 @@ try{
         x('mousemove','500','400','click','1'); // actual experiment click
         await until(()=>events.some(e=>e.id===id&&e.role==='launcher'&&e.clicked));
         const click=events.find(e=>e.id===id&&e.role==='launcher'&&e.clicked);
-        await delay(mode==='worker-expired'?9500:2000);
+        if(mode.startsWith('worker')) {
+          await until(()=>latest(id,'launcher')?.result && latest(id,'studio')?.received,20000);
+        } else if(mode==='broadcast') {
+          await until(()=>latest(id,'studio')?.received);
+        } else if(mode==='named') {
+          await until(()=>latest(id,'launcher')?.result);
+        }
+        await delay(2000);
         result.after={studio:latest(id,'studio'),launcher:latest(id,'launcher')};
         result.valid=Boolean(result.before.studio?.visibility==='hidden'&&!result.before.studio?.focus
           && result.before.launcher?.visibility==='visible'&&result.before.launcher?.focus
           && result.calibrationStudio.opener===false&&click.activation===true
-          && (mode!=='worker-expired'||result.after.launcher?.requestActivation===false));
+          && (mode!=='worker-expired'||result.after.launcher?.requestActivation===false)
+          && (mode!=='worker-immediate'||result.after.launcher?.requestActivation===true));
         result.foregroundObserved=Boolean(result.after.studio?.focus&&result.after.studio?.visibility==='visible'
           && !result.after.launcher?.focus&&result.after.launcher?.visibility==='hidden');
+        // Positive control AFTER the observation: a native tab selection must foreground Studio.
+        x('windowactivate','--sync',wid);
+        x('key','ctrl+1');
+        await until(()=>latest(id,'studio')?.focus && latest(id,'studio')?.visibility==='visible');
+        result.positiveControl=true;
         result.outcome=!result.valid?'inconclusive':result.foregroundObserved?'foreground-observed':'not-foregrounded';
       }catch(e){result.error=String(e.stack||e);result.outcome='harness-error';}
       finally{
-        browser.kill('SIGTERM');
-        await delay(700);
+        if(browser.exitCode===null && browser.signalCode===null) {
+          const closed=new Promise(resolve=>browser.once('exit',resolve));
+          browser.kill('SIGTERM');
+          await Promise.race([closed,delay(3000)]);
+          if(browser.exitCode===null && browser.signalCode===null) browser.kill('SIGKILL');
+        }
+        await delay(500);
         await rm(profile,{recursive:true,force:true,maxRetries:3}).catch(()=>{});
       }
       rows.push(result);console.log(JSON.stringify(result));
