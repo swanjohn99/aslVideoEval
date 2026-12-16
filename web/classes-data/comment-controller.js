@@ -16,7 +16,7 @@ const offlineError=e=>e instanceof TypeError&&!e.status;
 const stateMatches=(state,meta)=>state&&state.comments_private===meta.comments_private;
 const validMeta=meta=>Array.isArray(meta?.student_revisions)&&Number.isSafeInteger(meta.teacher_revision)&&typeof meta.comments_private==='boolean';
 
-export function createCommentController({accountId,isTeacher,request,storage,now=Date.now,origin=globalThis.location?.origin||'http://localhost',channelFactory=typeof BroadcastChannel==='function'?name=>new BroadcastChannel(name):null,locks=globalThis.navigator?.locks,online=()=>globalThis.navigator?.onLine!==false}){
+export function createCommentController({accountId,isTeacher,request,storage=undefined,now=Date.now,origin=globalThis.location?.origin||'http://localhost',channelFactory=typeof BroadcastChannel==='function'?name=>new BroadcastChannel(name):null,locks=globalThis.navigator?.locks,online=()=>globalThis.navigator?.onLine!==false}){
   if(!accountId)throw Error('Authenticated comment scope required');
   const namespace={environment:'studio-comments',origin,accountId:String(accountId),fixture:isTeacher?'teacher':'student',schema:1};
   const db=storage||(globalThis.indexedDB?createIndexedClassStorage(namespace):createMemoryClassStorage());
