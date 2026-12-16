@@ -29,9 +29,9 @@ test('private attachment uploads preserve bytes, download-only headers and class
   const teacher=await app.account('teacher'),student=await app.account('student'),outsider=await app.account('outsider');
   const run=(sql,...args)=>app.db.prepare(sql).bind(...args).run();
   const file={type:'attachment',id:'attachment:'+crypto.randomUUID(),name:'example.html',size:4,created_at:Date.now()};
-  const upload='/api/rich-text-attachments/'+encodeURIComponent(file.id);
+  const upload='/api/attachments/upload/'+encodeURIComponent(file.id);
   const media='/media/'+encodeURIComponent(file.id);
-  const permission='/api/media/cache-permission/'+encodeURIComponent(file.id)+'?version='+encodeURIComponent(file.id);
+  const permission='/api/attachments/permission/'+encodeURIComponent(file.id)+'?version='+encodeURIComponent(file.id);
   const headers={'Content-Type':'application/octet-stream','X-Attachment-Owner':teacher.id,
     'X-Attachment-Name':encodeURIComponent(file.name),'X-Attachment-Size':String(file.size)};
   const bytes=new Uint8Array([60,98,62,33]);
