@@ -30,6 +30,17 @@ class Node {
   remove(){if(this.parent){this.parent.children=this.parent.children.filter(n=>n!==this);this.parent=null;}}
   replaceChildren(...nodes){for(const n of this.children)n.parent=null;this.children=[];this.append(...nodes);}
   matches(selector){
+    if(selector.includes(' ')){
+      const parts=selector.split(/\s+/),last=parts.pop();
+      if(!this.matches(last))return false;
+      let ancestor=this.parent;
+      for(const part of parts.reverse()){
+        while(ancestor&&!ancestor.matches(part))ancestor=ancestor.parent;
+        if(!ancestor)return false;
+        ancestor=ancestor.parent;
+      }
+      return true;
+    }
     if(selector[0]==='.')return this.className.split(/\s+/).includes(selector.slice(1));
     if(selector[0]==='['){
       const key=selector.slice(1,-1);
