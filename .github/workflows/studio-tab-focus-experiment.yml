@@ -1,0 +1,61 @@
+name: Studio tab focus experiment
+on:
+  push:
+    branches: [experiment/studio-tab-focus]
+    paths:
+      - 'experiments/studio-tab-focus/**'
+      - '.github/workflows/studio-tab-focus-experiment.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: Focus probe (${{ matrix.engine }}, ${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: chromium
+            mode: headless
+          - engine: firefox
+            mode: headless
+          - engine: webkit
+            mode: headless
+          - engine: chromium
+            mode: headed
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install browser
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: npx playwright install --with-deps "$ENGINE"
+      - name: Run isolated focus probe
+        env:
+          BROWSER_ENGINE: ${{ matrix.engine }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          if [ "$MODE" = headed ]; then
+            HEADED=1 xvfb-run -a node experiments/studio-tab-focus/probe.mjs
+          else
+            node experiments/studio-tab-focus/probe.mjs
+          fi
+      - name: Publish observations
+        if: always()
+        run: |
+          if [ -f focus-summary.md ]; then cat focus-summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: focus-${{ matrix.engine }}-${{ matrix.mode }}
+          path: |
+            focus-results.json
+            focus-summary.md
+          if-no-files-found: warn
