@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-export async function browserFixture(t) {
+export async function browserFixture(t, engine = chromium) {
   const server = createServer(async (req, res) => {
     const path = new URL(req.url, 'http://localhost').pathname;
     res.setHeader('Cache-Control', 'no-store');
@@ -23,8 +23,8 @@ export async function browserFixture(t) {
   await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
   t.after(() => new Promise(resolveClose => {server.close(resolveClose); server.closeAllConnections();}));
   const installed = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-  const executablePath = !existsSync(chromium.executablePath()) && process.platform === 'win32' && existsSync(installed) ? installed : undefined;
-  const browser = await chromium.launch({headless: true, ...(executablePath ? {executablePath} : {})});
+  const executablePath = engine === chromium && !existsSync(chromium.executablePath()) && process.platform === 'win32' && existsSync(installed) ? installed : undefined;
+  const browser = await engine.launch({headless: true, ...(executablePath ? {executablePath} : {})});
   t.after(() => browser.close());
   const context = await browser.newContext();
   const page = await context.newPage();
