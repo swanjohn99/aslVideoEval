@@ -15,3 +15,5 @@ Changed or new default parameters in the critical pilot fail closed when V8 expo
 Selection is derived independently on base and head using candidate tooling. The common-file union runs identically on both, including a base-selected suite removed only from the candidate package selector. Added and removed selectors are recorded. A previously selected or required test file missing on head fails clearly; genuinely new files run in supplemental head coverage. This prevents shrinking candidate discovery from hiding a coverage regression.
 
 V8 can omit a parent range after more executions. For a missing branch only, the gate also accepts a positive hit on the identical source and branch key in the common candidate run. The gate lists each such item in retainedBranches. Explicit zero hits still fail. Neither the base report nor unrelated branches can supply candidate hits.
+
+Native IndexedDB cases under tests/functional-sync/browser run in Offline recovery (Chromium). Browserless coverage selects the concurrency cases separately. The production inventory is unchanged.

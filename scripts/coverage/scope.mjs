@@ -35,6 +35,8 @@ export function selectedTests(root) {
     try {
       for (const entry of readdirSync(dir, {withFileTypes: true})) {
         const path = resolve(dir, entry.name);
+        // Native IndexedDB cases run in the separate Chromium job.
+        if (path === resolve(root, 'tests/functional-sync/browser')) continue;
         if (entry.isDirectory()) walk(path);
         else if (entry.isFile() && /\.test\.[cm]?js$/.test(entry.name)) files.push(relative(root, path).replaceAll('\\', '/'));
       }

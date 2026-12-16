@@ -56,7 +56,7 @@ test('native recorder preserves a failed-save clip, previews and seeks it, and r
   await page.getByRole('status').filter({hasText: 'Save failed: Simulated save failure'}).waitFor();
   assert.equal((await resources(page)).urls, 1, 'failed save retains the preview bytes');
   await page.getByRole('button', {name: 'Save', exact: true}).click();
-  await page.getByRole('dialog').waitFor({state: 'detached'});
+  await page.locator('dialog.unified-record-dialog').waitFor({state: 'detached'});
   assert.deepEqual(await page.evaluate(() => ({same: window.mediaProbe.submitted[0] === window.mediaProbe.submitted[1], bytes: window.mediaProbe.submitted[1].size > 0})), {same: true, bytes: true});
   assert.deepEqual(await resources(page), {tracks: ['ended'], urls: 0, intervals: 0, unload: 0, closed: 1});
   await openRecorder(page);
@@ -67,13 +67,13 @@ test('native recorder preserves a failed-save clip, previews and seeks it, and r
   assert.equal(await page.evaluate(url => window.mediaProbe.revoked.filter(value => value === url).length, oldUrl), 1);
   await recordAndStop(page);
   await page.getByRole('button', {name: 'Close', exact: true}).click();
-  await page.getByRole('dialog').waitFor({state: 'detached'});
+  await page.locator('dialog.unified-record-dialog').waitFor({state: 'detached'});
   current = await resources(page);
   assert.ok(current.tracks.every(state => state === 'ended'));
   assert.deepEqual({urls: current.urls, intervals: current.intervals, unload: current.unload, closed: current.closed}, {urls: 0, intervals: 0, unload: 0, closed: 2});
   assert.ok(await page.evaluate(() => window.mediaProbe.requests.every(request => request.audio === false)));
   await page.goto(page.url());
-  assert.equal(await page.getByRole('dialog').count(), 0, 'fresh navigation has no stale recorder view');
+  assert.equal(await page.locator('dialog.unified-record-dialog').count(), 0, 'fresh navigation has no stale recorder view');
   assert.deepEqual(pageErrors, []);
 });
 
@@ -86,13 +86,13 @@ test('camera denial can recover, and closing during pending permission or active
   await denied.page.getByRole('button', {name: 'Record', exact: true}).click();
   await denied.page.getByRole('button', {name: 'Stop', exact: true}).waitFor();
   await denied.page.getByRole('button', {name: 'Close', exact: true}).click();
-  await denied.page.getByRole('dialog').waitFor({state: 'detached'});
+  await denied.page.locator('dialog.unified-record-dialog').waitFor({state: 'detached'});
   assert.deepEqual(await resources(denied.page), {tracks: ['ended'], urls: 0, intervals: 0, unload: 0, closed: 1});
   const held = await mediaBrowser(t, {holdCamera: true});
   await held.page.evaluate(() => {void import('/unified-recorder.js').then(({recordCameraVideo}) => recordCameraVideo({countdownSeconds: 0, defaultNoAudio: true, onSubmit: () => {throw Error('closed capture must not submit');}, onClose: () => {window.mediaProbe.closed++;}}));});
   await held.page.waitForFunction(() => typeof window.mediaProbe.releaseCamera === 'function');
   await held.page.getByRole('button', {name: 'Close', exact: true}).click();
-  await held.page.getByRole('dialog').waitFor({state: 'detached'});
+  await held.page.locator('dialog.unified-record-dialog').waitFor({state: 'detached'});
   await held.page.evaluate(() => window.mediaProbe.releaseCamera());
   await held.page.waitForFunction(() => window.mediaProbe.streams.length === 1 && window.mediaProbe.streams[0].getTracks().every(track => track.readyState === 'ended'));
   assert.deepEqual(await resources(held.page), {tracks: ['ended'], urls: 0, intervals: 0, unload: 0, closed: 1});

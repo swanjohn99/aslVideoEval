@@ -250,14 +250,19 @@ test('covered decision updates preserve unrelated untested sibling decisions', (
 });
 
 
-test('candidate selection includes browserless media and excludes the native browser suite', () => {
+test('candidate selection separates browserless media and sync from native Chromium suites', () => {
   const f = fixture();
   try {
     f.file('package.json', JSON.stringify({type: 'module', scripts: {'test:baseline': 'node --test tests/policy.test.js'}}));
     mkdirSync(join(f.root, 'tests/media-functional'), {recursive: true});
     f.file('tests/media-functional/lifecycle.test.js', '');
     f.file('tests/media-functional/lifecycle-browser.test.js', '');
+    mkdirSync(join(f.root, 'tests/functional-sync/browser'), {recursive: true});
+    f.file('tests/functional-sync/concurrency.test.js', '');
+    f.file('tests/functional-sync/browser/indexed-recovery.test.js', '');
     const selected = selectedTests(f.root);
+    assert.ok(selected.includes('tests/functional-sync/concurrency.test.js'));
+    assert.ok(!selected.includes('tests/functional-sync/browser/indexed-recovery.test.js'));
     assert.ok(selected.includes('tests/policy.test.js'));
     for (const file of additionalExistingTests) assert.ok(selected.includes(file));
     assert.ok(selected.includes('tests/media-functional/lifecycle.test.js'));
