@@ -295,9 +295,12 @@ export function createClassesAdapter({
     return publish(deriveOverallStatus(anySaved?'saved':'clean'));
   }
 
+  async function hydrateOfflineReader(){if(!owns())await hydrateLocal();}
+
   async function fresh({beforeFresh,activeOnly=true,recheck=true}={}){
-    if(owns()||!online())await hydrateLocal();
+    if(owns())await hydrateLocal();
     if(!online()){
+      await hydrateOfflineReader();
       return publish(hydrated?(owns()?deriveOverallStatus('offline'):'read-only'):'offline');
     }
     if(beforeFresh){

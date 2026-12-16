@@ -142,3 +142,42 @@ test('losing Library ownership during commit preserves the attempted outbox for 
     assert.deepEqual(await ws.list(),[]);
   }finally{ws.close();}
 });
+
+
+test('readers reject unauthorized refresh, validate supplied manifests and recover missing accepted bytes online',async()=>{
+  const storage=createMemoryClassStorage();
+  const original=entry('lesson',1);
+  let online=false,allowed=true,reads=0,commits=0;
+  const bytes=await encodeLibraryEntry(original);
+  await storage.updateClass('one',()=>({id:'one',type:'lesson',revision:1,bytes,outbox:{save_id:'pending'},accepted_bytes:null}));
+  const transport={async manifest(){return {library_revision:1,entries:[{entry_id:'one',library_type:'lesson',revision:1}]};},
+    async read(){reads++;return {type:'lesson',revision:1,bytes};},
+    async commit(){commits++;throw Error('not allowed');}};
+  const reader=createLibraryWorkspace({accountId:'teacher',type:'lesson',storage,transport,online:()=>online,
+    authorize:async write=>{assert.equal(write,false);return allowed;},canWrite:()=>false,encode:encodeLibraryEntry,decode:decodeLibraryEntry});
+  try{
+    await assert.rejects(reader.getAccepted('one'),/unavailable offline/);
+    online=true;allowed=false;
+    await assert.rejects(reader.refresh(),{code:'ACCOUNT_CHANGED'});
+    allowed=true;
+    assert.equal((await reader.getAccepted('one')).title,'Original');
+    await assert.rejects(reader.refresh({manifest:{library_revision:1,entries:[{entry_id:'one',library_type:'unit',revision:1}]}}),/Invalid Library manifest entry/);
+    const manifest=await transport.manifest();
+    assert.equal((await reader.refresh({manifest}))[0].title,'Original');
+    assert.equal(reads,2);
+    assert.equal(commits,0);
+    assert.equal((await storage.readClass('one')).outbox.save_id,'pending');
+  }finally{reader.close();}
+  await assert.rejects(reader.refresh(),{code:'CLOSED'});
+});
+
+test('owner can discard a never-accepted offline entry without a server commit',async()=>{
+  const storage=createMemoryClassStorage();
+  const ws=createLibraryWorkspace({accountId:'teacher',type:'lesson',storage,online:()=>false,encode:encodeLibraryEntry,decode:decodeLibraryEntry});
+  try{
+    await ws.save(entry());
+    await ws.remove(entry());
+    assert.equal(await storage.readClass('one'),null);
+    assert.deepEqual(await ws.list(),[]);
+  }finally{ws.close();}
+});

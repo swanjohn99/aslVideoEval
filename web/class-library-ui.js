@@ -195,6 +195,9 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   const picker=typeof onChoose==='function';
   const readOnly=()=>workspace.isReadOnly?.()===true;
   const reader=()=>!picker&&readOnly();
+  const manager=()=>!picker&&!reader();
+  const controlsDisabled=id=>busy||reader()||blocked(id);
+  const emptyMessage=term=>busy?'Loading templates…':term?'No matching templates.':reader()?'No saved entries.':'No saved entries. Create one or add teaching material from Classes.';
   get('picker-note').hidden=!picker;get('manager-note').hidden=picker;
   if(workspace&&!picker)get('manager-note').textContent=reader()
     ?'Read-only tab. Browse saved content; close the other editor and reload this tab to edit.'
@@ -204,7 +207,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   let favoritesOnly=false;
   const favoriteFilter=button('Favorites only',()=>{favoritesOnly=!favoritesOnly;favoriteFilter.setAttribute('aria-pressed',String(favoritesOnly));render();});
   favoriteFilter.setAttribute('aria-pressed','false');get('refresh').after(favoriteFilter);
-  if(workspace&&!picker&&!reader()){
+  if(manager()){
     const create=button('+ Create '+type,()=>void act(async()=>{
       const title=prompt('New '+type+' name');
       if(title===null||!title.trim())return;
@@ -229,7 +232,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       details.open=expanded.has(entry.id);
       details.ontoggle=()=>{if(details.open)expanded.add(entry.id);else expanded.delete(entry.id);};
       if(workspace&&!picker){
-        treeControls(entry,field('outline'),{catalog:catalogService,accountId,workspace,act,busy:busy||reader()||blocked(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},mutate:async command=>{
+        treeControls(entry,field('outline'),{catalog:catalogService,accountId,workspace,act,busy:controlsDisabled(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},mutate:async command=>{
           const change=async()=>{
           if(reader())throw Error('This Library tab is read-only.');
           const next=editLibraryTree(entry,command);
@@ -241,7 +244,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
         }});
       }else renderOutline(entry,field('outline'));
       field('copy').hidden=field('link').hidden=!picker;
-      field('rename').hidden=field('delete').hidden=picker||reader();
+      field('rename').hidden=field('delete').hidden=!manager();
       field('copy').onclick=()=>void act(async()=>{
         if(await onChoose(entry,'copy')!==false){closed=true;onClose();}
       });
@@ -267,19 +270,19 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
         if(!confirm('Delete template "'+entry.title+'"? Independent classes are not deleted.\n\n'+warning))return;
         if(workspace){await workspace.remove(entry);await localCatalog();status.textContent=pendingSummary()||'Template deleted.';return;}
       });
-      for(const b of card.querySelectorAll('button'))b.disabled=b.disabled||busy||reader()||blocked(entry.id);
+      for(const b of card.querySelectorAll('button'))b.disabled=b.disabled||controlsDisabled(entry.id);
       entries.append(card);
     }
     if(!entries.childElementCount){
-      const empty=document.createElement('p');empty.textContent=busy?'Loading templates…':term?'No matching templates.':reader()?'No saved entries.':'No saved entries. Create one or add teaching material from Classes.';
+      const empty=document.createElement('p');empty.textContent=emptyMessage(term);
       entries.append(empty);
     }
-    if(workspace&&!picker&&!reader())for(const rec of pending.values())if(['conflict','rejected'].includes(rec.status)){
+    if(manager())for(const rec of pending.values())if(['conflict','rejected'].includes(rec.status)){
       const button=document.createElement('button');button.textContent='Discard local change: '+rec.id;button.disabled=busy;
       button.onclick=()=>void act(async()=>{if(confirm('Discard this local change and reload the saved entry?')){await workspace.discard(rec.id);await localCatalog();status.textContent=pendingSummary();}});entries.append(button);
     }
     get('refresh').disabled=busy;
-    const create=page.querySelector('[data-create-template]');if(create)create.disabled=busy||reader();
+    const create=page.querySelector('[data-create-template]');if(create)create.disabled=controlsDisabled();
     get('close').disabled=busy;
   }
   async function act(fn){

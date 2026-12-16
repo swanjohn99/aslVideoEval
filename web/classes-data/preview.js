@@ -431,8 +431,9 @@ function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=n
   if(kind==='class'&&!expanded)meta.append(organizer.associations(item,null,{clickable:enabled,showEditButton:false}));
   meta.append(lifecycle(kind,item,course,enabled,null,graceCount));return row;
 }
+function requireWorkspaceEditor(){if(!canEdit())throw Error('This workspace is read-only.');}
 async function openInStudio({kind,item,unit,course}){
-  if(!canEdit())throw Error('This workspace is read-only.');
+  requireWorkspaceEditor();
   const url=studioEditUrl({kind,item,unit,course});
   if(!url)return;
   const cs=classState(course.id);
@@ -449,7 +450,7 @@ async function openInStudio({kind,item,unit,course}){
     const after=classState(course.id);
     if(after?.dirty||after?.pending||after?.conflict||after?.rejected)return;
   }
-  if(!canEdit())throw Error('This workspace is read-only.');
+  requireWorkspaceEditor();
   await openStudioTab(url,{
     accountId:account,
     onStatus:reportStudioStatus

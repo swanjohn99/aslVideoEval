@@ -60,11 +60,16 @@ async function readSavedEntry(transport,type,row){
   return {id:row.entry_id,type,revision:remote.revision,bytes:remote.bytes};
 }
 
+/** @type {(write: boolean) => Promise<boolean>} */
+const defaultAuthorize=async()=>true;
+/** @type {() => boolean} */
+const defaultCanWrite=()=>true;
+
 export function createLibraryWorkspace({accountId,type,origin,namespace=libraryNamespace({accountId,type,origin}),
   storage=createIndexedClassStorage(namespace,globalThis.indexedDB,{recordStore:'libraryEntries'}),
   transport=createLibraryTransport(),encode=entry=>inWorker({operation:'encodeLibraryEntry',entry}),
   decode=bytes=>inWorker({operation:'decodeLibraryEntry',bytes}),online=()=>globalThis.navigator?.onLine!==false,
-  authorize=async()=>true,canWrite=()=>true,onSaved=()=>{},saveId=()=>crypto.randomUUID(),releaseId=RELEASE_ID}={}){
+  authorize=defaultAuthorize,canWrite=defaultCanWrite,onSaved=()=>{},saveId=()=>crypto.randomUUID(),releaseId=RELEASE_ID}={}){
   namespaceKey(namespace);
   let closed=false,readerSnapshot=null;
   const isReadOnly=()=>closed||!canWrite();

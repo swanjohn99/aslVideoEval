@@ -4,7 +4,10 @@ import {createIndexedClassStorage,teacherClassNamespace} from './workspace-store
 import {LIBRARY_TYPES,computeDeletionImpact,instantiateFromLibrary,validateLibraryEntry} from '../../shared/classes-data/library-model.js';
 
 // Account-scoped caches share the same codec and durable save pipeline in every surface.
-export function createLibraryCatalog({accountId,authorize,canWrite=()=>false,canExport=()=>false,onSaved}={}){
+/**
+ * @param {{accountId: string, authorize?: (write: boolean) => Promise<boolean>, canWrite?: (type: string) => boolean, canExport?: () => boolean, onSaved?: (message: object) => void}} options
+ */
+export function createLibraryCatalog({accountId,authorize,canWrite=()=>false,canExport=()=>false,onSaved}){
   const workspaces=new Map();
   const workspace=type=>{
     if(!LIBRARY_TYPES.includes(type))throw Error('Invalid Library type');
