@@ -12,11 +12,7 @@ async function openRecorder(page, {failSave = false} = {}) {
 }
 async function recordAndStop(page) {
   await page.getByRole('button', {name: 'Record', exact: true}).click();
-  await page.evaluate(() => {
-    const recorder = window.mediaProbe.recorders.at(-1);
-    if (recorder.fixtureChunks) return;
-    return new Promise(resolve => {const data = event => {if (event.data.size) {recorder.removeEventListener('dataavailable', data); resolve();}}; recorder.addEventListener('dataavailable', data);});
-  });
+  await page.waitForFunction(() => window.mediaProbe.recorders.at(-1)?.fixtureChunks > 0);
   assert.equal(await page.evaluate(() => window.mediaProbe.intervals.size), 1, 'the real recorder owns an active elapsed timer');
   await page.getByRole('button', {name: 'Stop', exact: true}).click();
   await page.getByRole('status').filter({hasText: 'Recording ready'}).waitFor();
@@ -93,7 +89,9 @@ test('camera denial can recover, and closing during pending permission or active
   await held.page.waitForFunction(() => typeof window.mediaProbe.releaseCamera === 'function');
   await held.page.getByRole('button', {name: 'Close', exact: true}).click();
   await held.page.locator('dialog.unified-record-dialog').waitFor({state: 'detached'});
-  await held.page.evaluate(() => window.mediaProbe.releaseCamera());
+  // The permission promise must be released, but evaluation must not wait
+  // for an asynchronous browser callback or return an unserializable value.
+  await held.page.evaluate(() => {window.mediaProbe.releaseCamera();});
   await held.page.waitForFunction(() => window.mediaProbe.streams.length === 1 && window.mediaProbe.streams[0].getTracks().every(track => track.readyState === 'ended'));
   assert.deepEqual(await resources(held.page), {tracks: ['ended'], urls: 0, intervals: 0, unload: 0, closed: 1});
   assert.deepEqual(denied.pageErrors, []);

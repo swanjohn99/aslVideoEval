@@ -119,17 +119,27 @@ test('current Classes editor opens Studio and persists teacher instructional con
   await studio.waitForURL(/\/studio\?/);
   assert.equal(new URL(studio.url()).searchParams.get('assignment'),ids.assignmentId);
   const instructions=studio.locator('#unit-discussion');
-  await instructions.getByRole('button',{name:'+ Add instruction',exact:true}).click();
+  async function expandInstructions(){
+    const toggle=instructions.locator('[data-instructions-toggle]');
+    await toggle.waitFor({state:'visible'});
+    if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+    await instructions.locator('[data-fixed-add-instruction]').waitFor({state:'visible'});
+  }
+  await expandInstructions();
+  await instructions.locator('[data-fixed-add-instruction]').click();
   const text='Practice the introduction before responding.';
   await instructions.locator('[contenteditable="true"]').fill(text);
   await instructions.locator('[data-submit]').click();
   await instructions.getByText(text,{exact:true}).waitFor();
   await studio.reload();
+  await expandInstructions();
   await instructions.getByText(text,{exact:true}).waitFor();
-  await instructions.getByRole('button',{name:'+ Add instruction',exact:true}).click();
+  await instructions.locator('[data-fixed-add-instruction]').click();
   await instructions.locator('[data-comment-file]').setInputFiles(await syntheticVideo(studio));
   await studio.getByRole('dialog').getByRole('button',{name:'Use video',exact:true}).click();
   await instructions.getByRole('button',{name:'Play video',exact:true}).first().waitFor({timeout:120000});
   await studio.reload();
+  await expandInstructions();
   await instructions.getByRole('button',{name:'Play video',exact:true}).first().waitFor({timeout:120000});
 });

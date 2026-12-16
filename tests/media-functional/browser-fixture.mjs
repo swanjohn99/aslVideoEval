@@ -21,13 +21,20 @@ export async function mediaBrowser(t, options = {}) {
     } catch {response.writeHead(404).end();}
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  // Register a single cleanup in dependency order. Closing the HTTP server
+  // before Chromium can deadlock while a page has active connections.
+  let browser, context;
+  t.after(async () => {
+    try {await context?.close();}
+    finally {
+      try {await browser?.close();}
+      finally {await new Promise(resolve => {server.close(resolve);server.closeAllConnections();});}
+    }
+  });
   const systemChrome = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
   const executablePath = !existsSync(chromium.executablePath()) && process.platform === 'win32' && existsSync(systemChrome) ? systemChrome : undefined;
-  const browser = await chromium.launch({headless: true, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'], ...(executablePath ? {executablePath} : {})});
-  t.after(() => browser.close());
-  const context = await browser.newContext({permissions: ['camera', 'microphone'], viewport: {width: 1200, height: 900}});
-  t.after(() => context.close());
+  browser = await chromium.launch({headless: true, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'], ...(executablePath ? {executablePath} : {})});
+  context = await browser.newContext({permissions: ['camera', 'microphone'], viewport: {width: 1200, height: 900}});
   await context.addInitScript(({failFirstCamera, holdCamera}) => {
     const probe = window.mediaProbe = {streams: [], recorders: [], requests: [], urls: new Set(), created: [], revoked: [], intervals: new Set(), unload: new Set(), errors: [], closed: 0, submitted: [], failFirstCamera, holdCamera};
     const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
