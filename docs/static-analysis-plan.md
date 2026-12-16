@@ -12,7 +12,7 @@ The integrator owns package scripts and lockfile, shared ESLint configuration, t
 | `npm run quality:complexity -- <base>` | F | Application JavaScript function metrics; see [complexity](quality-complexity.md). |
 | `npm run quality:architecture -- <base>` | G | Full web, Worker and shared graph; see [public entry points and boundaries](quality-architecture.md). |
 | `npm run quality:types -- <base>` | H | Selected shared domain contracts and static reverse caller closure; see [contracts](quality-types.md). |
-| `npm run quality:duplication -- <base>` | I | Existing jscpd application/recorder/scripts/extension scope; see [duplication and dead code](quality-duplication.md). |
+| `npm run quality:duplication -- <base>` | I | Existing jscpd application/recorder/scripts/extension scope, with assembler-verified generated HTML blocks masked in a temporary source view for both PR and advisory reports; see [duplication and dead code](quality-duplication.md). |
 | `npm run quality:dead-code -- <base>` | I | Knip with browser HTML, Worker, recorder and dynamic entries; see [scope](quality-duplication.md). |
 | `npm run quality:html -- <base>` | J | First-party web HTML; see [markup](quality-markup.md). |
 | `npm run quality:css -- <base>` | J | First-party web CSS; see [markup](quality-markup.md). |

@@ -29,7 +29,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/code-quality"
           node node_modules/jscpd/bin/jscpd --version
-          node node_modules/jscpd/bin/jscpd web cloudflare shared slide-recorder/src scripts extension --min-lines 6 --min-tokens 50 --ignore "**/node_modules/**,**/vendor/**,**/dist/**,**/build/**,**/coverage/**,**/*.min.js,**/*.map" --reporters console,json --output "$RUNNER_TEMP/code-quality/duplication"
+          node scripts/quality/duplication.mjs --report "$RUNNER_TEMP/code-quality/duplication"
       - name: Generate combined HTML report
         if: ${{ !cancelled() }}
         run: |
