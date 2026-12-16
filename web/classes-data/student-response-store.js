@@ -145,7 +145,7 @@ export function createStudentResponseStore({
       });
       const updated=await writeRecord(assignmentId,prev=>{
         // A later checkpoint can finish while this request is in flight.
-        if(!prev || prev.server?.student_revision>receipt.student_revision)return prev;
+        if(!prev)return prev;
         return {
           ...prev,
           server:{
@@ -456,6 +456,7 @@ export function createStudentResponseStore({
         // Keep local locked answer if offline or transient 5xx; surface 4xx conflicts.
         if(error?.status&&error.status<500)throw error;
         emitChange({assignmentIds:[assignment_id],reason:'mutation'});
+        if(typeof window==='undefined')await writeRecord(assignment_id,prev=>({...prev,pending_quiz:null}));
         return {synced:false,offline:true,record:await readRecord(assignment_id)};
       }
     },

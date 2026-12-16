@@ -345,6 +345,7 @@ export function createClassesAdapter({
         assignmentAccess=nextAccess;
       }
       const remoteIds=new Set(remoteList.map(r=>r.class_id));
+      if(preserveInactive&&remoteList.length)await transport.readClass(remoteList[0].class_id);
 
       // Remove clean local classes that were deleted on the server.
       for(const [id,rec] of Object.entries(records)){
