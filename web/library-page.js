@@ -165,3 +165,6 @@ async function start(){
 }
 void start()
   .catch(error=>notify('Unable to open Library: '+error.message,true));
+
+import './classes-data/workspace-store.js';
+import './renamed-preview.js';

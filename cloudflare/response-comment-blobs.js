@@ -125,7 +125,7 @@ function validateAssignmentParticipation(course,assignmentId,assignmentVersion,n
   if(status==='upcoming'){
     throw err('PARTICIPATION_NOT_OPEN','This assignment is not open for participation yet.',403);
   }
-  if(status==='closed'){
+  if(status==='never'){
     throw err('PARTICIPATION_CLOSED','This assignment is closed for new submissions.',403);
   }
   if(matchedItem.definition_revision&&assignmentVersion!==matchedItem.definition_revision){
@@ -1162,7 +1162,7 @@ async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,n
     if(status==='upcoming'){
       throw err('PARTICIPATION_NOT_OPEN','Participation is not open yet.',403);
     }
-    if(status==='closed')throw err('PARTICIPATION_CLOSED','This item is closed for participation.',403);
+    if(status==='never')throw err('PARTICIPATION_CLOSED','This item is closed for participation.',403);
   }else{
     throw err('FORBIDDEN','This published item is unavailable.',403);
   }
