@@ -8,12 +8,12 @@ function partialBlocks(html) {
   const pattern = /<!-- html-partial: ([a-z0-9][a-z0-9-]*\.html) -->[\s\S]*?<!-- \/html-partial -->/g;
   const marker = /<!--\s*\/?html-partial\b/;
   const blocks = [...html.matchAll(pattern)];
-  if (marker.test(html.replace(pattern, ''))) throw Error('Malformed HTML partial marker');
   for (const block of blocks) {
     if (marker.test(block[0].slice(block[0].indexOf('-->') + 3, block[0].lastIndexOf('<!--')))) {
       throw Error('Nested HTML partial markers are not supported');
     }
   }
+  if (marker.test(html.replace(pattern, ''))) throw Error('Malformed HTML partial marker');
   return blocks;
 }
 
