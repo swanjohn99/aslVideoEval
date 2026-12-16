@@ -74,3 +74,21 @@ test('real scanner comparison rejects replacement and reintroduction, allows ren
 }));
 
 test('empty scope is a scanner failure', () => fixture({}, root => assert.throws(() => scan(root), /scope is empty/)));
+
+test('only Classes internals may import the workspace store, even through a renamed helper', () => fixture({
+  'web/library-page.js': "import './classes-data/library-catalog.js';",
+  'web/classes-data/library-catalog.js': "import './workspace-store.js';",
+  'web/classes-data/workspace-store.js': 'export const read = () => 1;',
+}, root => {
+  const allowed = scan(root).findings;
+  assert.deepEqual(allowed, []);
+  const to = 'web/classes-data/workspace-store.js';
+  const rule = 'classes-private-workspace-store';
+  const page = join(root, 'web/library-page.js');
+  writeFileSync(page, "import './classes-data/workspace-store.js';");
+  const direct = scan(root).findings;
+  assert.deepEqual(compare(allowed, direct).added, [{rule, from: 'web/library-page.js', to}]);
+  writeFileSync(page, "import './format.js';");
+  writeFileSync(join(root, 'web/format.js'), "export * from './classes-data/workspace-store.js';");
+  assert.deepEqual(compare(direct, scan(root).findings).added, [{rule, from: 'web/format.js', to}]);
+}));

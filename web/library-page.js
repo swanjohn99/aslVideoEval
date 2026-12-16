@@ -1,8 +1,6 @@
 import {mountBackgroundActivity} from './background-activity-ui.js';
 import {syncLibraryClasses} from './classes-data/library-background-sync.js';
 import {libraryLockPrefix} from './classes-data/library-workspace.js';
-import {createIndexedClassStorage,teacherClassNamespace} from './classes-data/workspace-store.js';
-import {computeDeletionImpact} from '../shared/classes-data/library-model.js';
 import {createActiveAppSession,mountActiveAppNotice} from './active-app-session.js';
 import {registerLibraryOffline} from './classes-data/offline-shell.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
@@ -80,14 +78,6 @@ async function boot(user=null){
   }
   await mount();
 }
-async function cachedDeletionImpact(targetLibraryId){
-  const classes=createIndexedClassStorage(teacherClassNamespace({accountId:identity.id}));
-  try{
-    const cached=await classes.readAll();
-    const activeClasses=Object.values(cached.classes).filter(record=>record.active!==0&&record.saved).map(record=>record.saved);
-    return computeDeletionImpact({activeClasses,targetLibraryId});
-  }finally{classes.close();}
-}
 async function openLibraryItemInStudio(url){
   const accountId=identity?.id||null;
   if(!await canNavigateExistingStudioTab(url,{accountId,onStatus:reportStudioStatus}))return false;
@@ -112,7 +102,7 @@ async function mount(){
   if(type!=='response'){
     document.title=blobType[0].toUpperCase()+blobType.slice(1)+' Library · ClipResponse';
     const host=$('teaching-library-host');
-    const browser=mountClassLibrary(host,{workspace,catalog,type:blobType,selectedEntryId:new URLSearchParams(location.search).get('entry'),accountId:identity.id,deletionImpact:cachedDeletionImpact,onOpenStudio:openLibraryItemInStudio,onClose:()=>location.assign('/classes')});
+    const browser=mountClassLibrary(host,{workspace,catalog,type:blobType,selectedEntryId:new URLSearchParams(location.search).get('entry'),accountId:identity.id,deletionImpact:catalog.cachedDeletionImpact,onOpenStudio:openLibraryItemInStudio,onClose:()=>location.assign('/classes')});
     window.addEventListener('online',()=>void refreshWithReleaseCheck(browser.refresh));
     window.addEventListener('focus',()=>void refreshWithReleaseCheck(browser.refresh));
     const toolbar=host.querySelector('.teaching-library-toolbar');

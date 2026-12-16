@@ -1,5 +1,6 @@
 import {createLibraryWorkspace} from './library-workspace.js';
-import {LIBRARY_TYPES,instantiateFromLibrary,validateLibraryEntry} from '../../shared/classes-data/library-model.js';
+import {createIndexedClassStorage,teacherClassNamespace} from './workspace-store.js';
+import {LIBRARY_TYPES,computeDeletionImpact,instantiateFromLibrary,validateLibraryEntry} from '../../shared/classes-data/library-model.js';
 
 // Account-scoped caches share the same codec and durable save pipeline in every surface.
 export function createLibraryCatalog({accountId,authorize,canWrite,onSaved}={}){
@@ -33,7 +34,15 @@ export function createLibraryCatalog({accountId,authorize,canWrite,onSaved}={}){
     if(globalThis.navigator?.onLine!==false)for(const type of LIBRARY_TYPES)await entries(type);
     await walk(entry);return map;
   }
-  return {workspace,entries,dependencies,
+  async function cachedDeletionImpact(targetLibraryId){
+    const classes=createIndexedClassStorage(teacherClassNamespace({accountId}));
+    try{
+      const cached=await classes.readAll();
+      const activeClasses=Object.values(cached.classes).filter(record=>record.active!==0&&record.saved).map(record=>record.saved);
+      return computeDeletionImpact({activeClasses,targetLibraryId});
+    }finally{classes.close();}
+  }
+  return {workspace,entries,dependencies,cachedDeletionImpact,
     async instantiate(entry,options={}){
       if(options.mode==='link'&&entry.revision<1)throw Error('Save this Library entry online before linking it.');
       return instantiateFromLibrary(entry,{...options,librariesById:await dependencies(entry)});
