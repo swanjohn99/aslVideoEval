@@ -4,22 +4,49 @@ import {pathToFileURL} from 'node:url';
 
 export const HTML_PARTIAL_PAGES = ['classes.html', 'library.html', 'index.html'];
 
-export async function expandHtmlPartials(html, readPartial) {
+function partialBlocks(html) {
   const pattern = /<!-- html-partial: ([a-z0-9][a-z0-9-]*\.html) -->[\s\S]*?<!-- \/html-partial -->/g;
   const marker = /<!--\s*\/?html-partial\b/;
   const blocks = [...html.matchAll(pattern)];
   if (marker.test(html.replace(pattern, ''))) throw Error('Malformed HTML partial marker');
-  let output = '', end = 0;
   for (const block of blocks) {
     if (marker.test(block[0].slice(block[0].indexOf('-->') + 3, block[0].lastIndexOf('<!--')))) {
       throw Error('Nested HTML partial markers are not supported');
     }
-    const fragment = (await readPartial(block[1])).trimEnd();
-    if (!fragment || marker.test(fragment)) throw Error('Empty or nested HTML partial: ' + block[1]);
-    output += html.slice(end, block.index) + '<!-- html-partial: ' + block[1] + ' -->' + fragment + '<!-- /html-partial -->';
+  }
+  return blocks;
+}
+
+function renderPartialBlock(name, source) {
+  const fragment = source.trimEnd();
+  if (!fragment || /<!--\s*\/?html-partial\b/.test(fragment)) throw Error('Empty or nested HTML partial: ' + name);
+  return '<!-- html-partial: ' + name + ' -->' + fragment + '<!-- /html-partial -->';
+}
+
+export async function expandHtmlPartials(html, readPartial) {
+  let output = '', end = 0;
+  for (const block of partialBlocks(html)) {
+    output += html.slice(end, block.index) + renderPartialBlock(block[1], await readPartial(block[1]));
     end = block.index + block[0].length;
   }
   return output + html.slice(end);
+}
+
+// Source-only scanner view: validate every snapshot before masking it.
+// Preserve line/column positions; never write the masked view into a real page.
+export function verifiedHtmlSource(html, readPartial) {
+  const blocks = partialBlocks(html);
+  for (const block of blocks) {
+    if (block[0] !== renderPartialBlock(block[1], readPartial(block[1]))) {
+      throw Error('Stale HTML partial: ' + block[1] + '; run npm run html:sync');
+    }
+  }
+  let source = html;
+  for (const block of blocks.reverse()) {
+    const masked = block[0].replace(/[^\r\n]/g, ' ');
+    source = source.slice(0, block.index) + masked + source.slice(block.index + block[0].length);
+  }
+  return source;
 }
 
 // Snapshots keep web/ usable by static servers and existing browser fixtures.
