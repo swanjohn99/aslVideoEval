@@ -16,7 +16,7 @@ const offlineError=e=>e instanceof TypeError&&!e.status;
 const stateMatches=(state,meta)=>state&&state.comments_private===meta.comments_private;
 const validMeta=meta=>Array.isArray(meta?.student_revisions)&&Number.isSafeInteger(meta.teacher_revision)&&typeof meta.comments_private==='boolean';
 
-export function createCommentController({accountId,isTeacher,request,storage,origin=globalThis.location?.origin||'http://localhost',channelFactory=typeof BroadcastChannel==='function'?name=>new BroadcastChannel(name):null,locks=globalThis.navigator?.locks,online=()=>globalThis.navigator?.onLine!==false}){
+export function createCommentController({accountId,isTeacher,request,storage,now=Date.now,origin=globalThis.location?.origin||'http://localhost',channelFactory=typeof BroadcastChannel==='function'?name=>new BroadcastChannel(name):null,locks=globalThis.navigator?.locks,online=()=>globalThis.navigator?.onLine!==false}){
   if(!accountId)throw Error('Authenticated comment scope required');
   const namespace={environment:'studio-comments',origin,accountId:String(accountId),fixture:isTeacher?'teacher':'student',schema:1};
   const db=storage||(globalThis.indexedDB?createIndexedClassStorage(namespace):createMemoryClassStorage());
@@ -44,7 +44,7 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
     if(target.private&&cached&&!cached.comments_private){await put(key,null);cached=null;}
     if(local&&cached)return {state:cached,changed:false};
     const hasManifest=Boolean(manifest&&validMeta(manifest)&&manifest.lesson_id===target.lesson&&manifest.class_id===target.classId);
-    if(!force&&!hasManifest&&isTeacher&&cached&&Date.now()-(verified.get(key)||0)<5000)return {state:cached,changed:false};
+    if(!force&&!hasManifest&&isTeacher&&cached&&now()-(verified.get(key)||0)<5000)return {state:cached,changed:false};
     if(!online()&&!hasManifest&&cached)return {state:cached,changed:false};
     const query=path.indexOf('?');
     const revisionPath=path.slice(0,query)+'/revisions'+path.slice(query);
@@ -53,7 +53,7 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
       if(!cached){
         const state=await request(path);
         await put(key,state);
-        verified.set(key,Date.now());
+        verified.set(key,now());
         return {state,changed:true};
       }
       const meta=hasManifest?manifest:await request(revisionPath);
@@ -64,7 +64,7 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
         cached=null;
         const state=await request(path);
         await put(key,state);
-        verified.set(key,Date.now());
+        verified.set(key,now());
         return {state,changed:true};
       }
       const old=threadMap(cached);
@@ -79,7 +79,7 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
       });
       const anyChanged=lockChanged||teacherChanged||changedIds.length>0||removedThreads||reviewChanged;
       if(!anyChanged){
-        verified.set(key,Date.now());
+        verified.set(key,now());
         return {state:cached,changed:false};
       }
       let state=cached;
@@ -87,7 +87,7 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
         if(changedIds.length>50){
           state=await request(path);
           await put(key,state);
-          verified.set(key,Date.now());
+          verified.set(key,now());
           return {state,changed:true};
         }
         const partial=await request(path+'&teacher='+(teacherChanged?'1':'0')+'&student_ids='+encodeURIComponent(changedIds.join(',')));
@@ -96,7 +96,7 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
           cached=null;
           state=await request(path);
           await put(key,state);
-          verified.set(key,Date.now());
+          verified.set(key,now());
           return {state,changed:true};
         }
         const downloaded=threadMap(partial);
@@ -106,7 +106,7 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
            meta.student_revisions.some(t=>downloaded.has(t.student_id)&&!sameThread(downloaded.get(t.student_id),t))){
           state=await request(path);
           await put(key,state);
-          verified.set(key,Date.now());
+          verified.set(key,now());
           return {state,changed:true};
         }
         for(const [id,t] of downloaded)old.set(id,t);
@@ -118,7 +118,7 @@ export function createCommentController({accountId,isTeacher,request,storage,ori
         return {...record,...(isTeacher?{reviewed_at:t.reviewed_at??null}:{})};
       })};
       await put(key,state);
-      verified.set(key,Date.now());
+      verified.set(key,now());
       return {state,changed:true};
     }catch(e){
       verified.delete(key);
