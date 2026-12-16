@@ -2,11 +2,11 @@ import {createLibraryWorkspace} from './library-workspace.js';
 import {LIBRARY_TYPES,instantiateFromLibrary,validateLibraryEntry} from '../../shared/classes-data/library-model.js';
 
 // Account-scoped caches share the same codec and durable save pipeline in every surface.
-export function createLibraryCatalog({accountId,authorize,canWrite,onSaved}={}){
+export function createLibraryCatalog({accountId,authorize,canWrite,onSaved,readOnly=false}={}){
   const workspaces=new Map();
   const workspace=type=>{
     if(!LIBRARY_TYPES.includes(type))throw Error('Invalid Library type');
-    if(!workspaces.has(type))workspaces.set(type,createLibraryWorkspace({accountId,type,authorize,canWrite,onSaved}));
+    if(!workspaces.has(type))workspaces.set(type,createLibraryWorkspace({accountId,type,authorize,canWrite,onSaved,readOnly}));
     return workspaces.get(type);
   };
   async function entries(type,{refresh=true}={}){

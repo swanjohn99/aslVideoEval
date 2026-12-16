@@ -59,21 +59,21 @@ async function boot(user=null){
   account.setUser(identity,{teacher:true});
   if(type!=='response'){
     session=createActiveAppSession({prefix:libraryLockPrefix(blobType),onChange:s=>{if(s.state==='lost')location.reload();}});
-    const start=async()=>{
-      catalog=createLibraryCatalog({accountId:identity.id,authorize,onSaved:()=>syncLibraryClasses(identity.id),canWrite:()=>session.snapshot().active&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id))});
+    const start=async(readOnly=false)=>{
+      catalog=createLibraryCatalog({accountId:identity.id,authorize,readOnly,onSaved:()=>syncLibraryClasses(identity.id),canWrite:()=>session.snapshot().active&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id))});
       workspace=catalog.workspace(blobType);
       const resume=()=>void syncLibraryClasses(identity.id).catch(console.warn);
-      resume();
-      window.addEventListener('online',resume);
+      if(!readOnly){resume();window.addEventListener('online',resume);}
       if(!offline){try{localStorage.setItem(marker,String(identity.id));}catch{}void registerLibraryOffline();}
       window.addEventListener('storage',event=>{
         if(event.key===marker&&event.newValue!==String(identity.id))location.reload();
       });
       window.addEventListener('pagehide',()=>{catalog.close();session.release();},{once:true});
       window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
-      await mount();
+      await mount({readOnly});
     };
     if(await session.acquire(identity.id))return start();
+    if(session.snapshot().blocked)return start(true);
     const notice=document.createElement('div');$('teaching-library-host').append(notice);
     void mountActiveAppNotice({host:notice,session,accountId:identity.id,surface:blobType+' Library',onReady:async()=>{notice.remove();await start();}}).start();
     return;
@@ -89,6 +89,7 @@ async function cachedDeletionImpact(targetLibraryId){
   }finally{classes.close();}
 }
 async function openLibraryItemInStudio(url){
+  if(!session?.snapshot().active)return false;
   const accountId=identity?.id||null;
   if(!await canNavigateExistingStudioTab(url,{accountId,onStatus:reportStudioStatus}))return false;
   catalog?.close();
@@ -108,11 +109,11 @@ async function openLibraryItemInStudio(url){
   await openStudioTab(url,{accountId,allowSameTabFallback:true,onStatus:reportStudioStatus});
   return true;
 }
-async function mount(){
+async function mount({readOnly=false}={}){
   if(type!=='response'){
     document.title=blobType[0].toUpperCase()+blobType.slice(1)+' Library · ClipResponse';
     const host=$('teaching-library-host');
-    const browser=mountClassLibrary(host,{workspace,catalog,type:blobType,selectedEntryId:new URLSearchParams(location.search).get('entry'),accountId:identity.id,deletionImpact:cachedDeletionImpact,onOpenStudio:openLibraryItemInStudio,onClose:()=>location.assign('/classes')});
+    const browser=mountClassLibrary(host,{workspace,catalog,type:blobType,readOnly,selectedEntryId:new URLSearchParams(location.search).get('entry'),accountId:identity.id,deletionImpact:cachedDeletionImpact,onOpenStudio:openLibraryItemInStudio,onClose:()=>location.assign('/classes')});
     window.addEventListener('online',()=>void refreshWithReleaseCheck(browser.refresh));
     window.addEventListener('focus',()=>void refreshWithReleaseCheck(browser.refresh));
     const toolbar=host.querySelector('.teaching-library-toolbar');

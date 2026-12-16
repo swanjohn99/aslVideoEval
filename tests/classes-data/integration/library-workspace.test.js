@@ -72,3 +72,35 @@ test('offline Library edits coalesce only before their first send; ambiguous att
   assert.equal((await ws.get('one')).title,'Second offline edit');
   ws.close();
 });
+
+test('duplicate instructional Library readers show accepted entries and never mutate the editor outbox',async()=>{
+  for(const type of ['class','unit','assignment','lesson']){
+    let online=true,remote=entry(type,1),commits=0;
+    const storage=createMemoryClassStorage();
+    const transport={
+      manifest:async()=>({library_revision:remote.revision,entries:[{entry_id:remote.id,library_type:type,revision:remote.revision}]}),
+      read:async()=>({revision:remote.revision,type,bytes:await encodeLibraryEntry(remote)}),
+      commit:async()=>{commits++;throw Error('Reader must not commit');}
+    };
+    const options={accountId:'teacher',type,storage,transport,online:()=>online,encode:encodeLibraryEntry,decode:decodeLibraryEntry};
+    const writer=createLibraryWorkspace(options);
+    await writer.refresh();online=false;
+    await writer.save({...remote,title:'Private offline edit'});
+    await writer.save({...entry(type),id:'new',title:'Unsaved new entry'});
+    const reader=createLibraryWorkspace({...options,readOnly:true});
+    assert.deepEqual((await reader.list()).map(e=>e.title),['Original']);
+    assert.equal((await reader.get('one')).title,'Original');
+    assert.equal(await reader.get('new'),null);
+    const before=await storage.readAll();
+    online=true;await reader.refresh();
+    remote={...remote,revision:2,title:'New saved revision'};
+    assert.equal((await reader.refresh())[0].title,'New saved revision');
+    await assert.rejects(reader.save(remote),{code:'READ_ONLY'});
+    await assert.rejects(reader.remove(remote),{code:'READ_ONLY'});
+    await assert.rejects(reader.discard('one'),{code:'READ_ONLY'});
+    assert.equal(commits,0);
+    assert.deepEqual(await storage.readAll(),before);
+    assert.equal((await writer.get('one')).title,'Private offline edit');
+    reader.close();writer.close();
+  }
+});

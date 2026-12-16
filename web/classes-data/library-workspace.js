@@ -43,10 +43,10 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
   storage=createIndexedClassStorage(namespace,globalThis.indexedDB,{recordStore:'libraryEntries'}),
   transport=createLibraryTransport(),encode=entry=>inWorker({operation:'encodeLibraryEntry',entry}),
   decode=bytes=>inWorker({operation:'decodeLibraryEntry',bytes}),online=()=>globalThis.navigator?.onLine!==false,
-  authorize=async()=>true,canWrite=()=>true,onSaved=()=>{},saveId=()=>crypto.randomUUID(),releaseId=RELEASE_ID}={}){
+  authorize=async()=>true,canWrite=()=>true,readOnly=false,onSaved=()=>{},saveId=()=>crypto.randomUUID(),releaseId=RELEASE_ID}={}){
   namespaceKey(namespace);
-  let closed=false;
-  const check=()=>{if(closed||!canWrite())throw fail('Library is not editable in this tab.','READ_ONLY');};
+  let closed=false,readSnapshot=null;
+  const check=()=>{if(closed||readOnly||!canWrite())throw fail('Library is not editable in this tab.','READ_ONLY');};
   const locked=fn=>withClassLock(namespace,'library-workspace',async()=>{check();return fn();});
   const changes=typeof BroadcastChannel==='function'?new BroadcastChannel('clipresponse:library-saved:'+String(accountId)):null;
   changes?.unref?.();
@@ -59,9 +59,14 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
     return {...entry,revision:record.revision};
   }
   async function list(){
+    if(readOnly&&readSnapshot)return [...readSnapshot].sort((a,b)=>a.title.localeCompare(b.title));
     const {classes}=await storage.readAll(),result=[];
     for(const rec of Object.values(classes)){
-      if(!rec.deleted)result.push(await doc(rec));
+      if(readOnly){
+        // Pending edits and deletions belong to the editor; show only its saved version.
+        const bytes=rec.outbox?rec.accepted_bytes:rec.deleted?null:rec.bytes;
+        if(rec.revision>0&&bytes)result.push(await doc({...rec,bytes}));
+      }else if(!rec.deleted)result.push(await doc(rec));
     }
     return result.sort((a,b)=>a.title.localeCompare(b.title));
   }
@@ -135,7 +140,31 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
       return commit(rec);
     });
   }
+  // A duplicate tab may check saved revisions, but never flush the editor's
+  // outbox or install new records into the shared IndexedDB.
+  async function refreshReader(providedManifest){
+    if(closed)throw fail('Library is closed.','READ_ONLY');
+    if(!online())return list();
+    if(!await authorize())throw fail('Sign in as the same account before refreshing the Library.','ACCOUNT_CHANGED');
+    const manifest=providedManifest||await transport.manifest(type);
+    if(!validRevision(manifest.library_revision)||!Array.isArray(manifest.entries))throw Error('Invalid Library manifest');
+    const cached=new Map((await list()).map(entry=>[entry.id,entry]));
+    const next=[],ids=new Set();
+    for(const row of manifest.entries){
+      if(typeof row.entry_id!=='string'||!row.entry_id||row.library_type!==type||!validRevision(row.revision)||row.revision<1||ids.has(row.entry_id))throw Error('Invalid Library manifest entry');
+      ids.add(row.entry_id);
+      const entry=cached.get(row.entry_id);
+      if(entry?.revision===row.revision){next.push(entry);continue;}
+      const remote=await transport.read(row.entry_id);
+      if(remote.type!==type||remote.revision!==row.revision)throw Error('Library changed during refresh; retry.');
+      next.push(await doc({id:row.entry_id,revision:remote.revision,bytes:remote.bytes}));
+    }
+    if(closed)throw fail('Library is closed.','READ_ONLY');
+    readSnapshot=next;
+    return list();
+  }
   async function refresh({flush=true,manifest:providedManifest}={}){
+    if(readOnly)return refreshReader(providedManifest);
     return locked(async()=>{
       if(!online())return list();
       await verify();
@@ -178,8 +207,9 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
     });
   }
   return {list,records,refresh,save:entry=>mutate(entry,false),remove:entry=>mutate(entry,true),discard,
-    async get(id){const rec=await storage.readClass(id);return rec&&!rec.deleted?doc(rec):null;},
+    async get(id){if(readOnly)return (await list()).find(entry=>entry.id===id)||null;const rec=await storage.readClass(id);return rec&&!rec.deleted?doc(rec):null;},
     async getAccepted(id){
+      if(readOnly)return (await list()).find(entry=>entry.id===id)||null;
       const rec=await storage.readClass(id);
       if(!rec||rec.revision<1)return null;
       if(!rec.outbox)return rec.deleted?null:doc(rec);
