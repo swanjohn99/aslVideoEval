@@ -3,17 +3,7 @@ name: Classes and instructional content tests
 on:
   workflow_dispatch:
   pull_request:
-    paths:
-      - 'web/**'
-      - 'cloudflare/**'
-      - 'shared/**'
-      - 'migrations*/**'
-      - 'tests/**'
-      - 'scripts/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/test-classes-domain.yml'
-      - '.github/workflows/deploy-staging.yml'
+  merge_group:
 
 permissions:
   contents: read
@@ -24,6 +14,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -35,12 +27,27 @@ jobs:
         run: node --test tests/staging-schema-deployment.test.js
       - name: Test canonical media cutover and authenticated playback
         run: node --test tests/lifecycle-routes.test.js tests/video-cache-playback.test.js tests/cloudflare-media-transport.test.js
+  browser:
+    name: Classes and Library browser regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
       - name: Install Chromium for Web Worker fingerprint parity
         run: npx playwright install --with-deps chromium
       - name: Test Studio single-tab coordination in unit and real multi-page Chromium flows
         run: node --test tests/studio-tab.test.js tests/account-menu.test.js tests/lifecycle-app-gate.test.js tests/studio-tab-browser.test.js
       - name: Test all shared instructional Library browser interactions
         run: npm run test:library:shared
+      - name: Test teaching Library browser interactions
+        run: npm run test:library:browser
       - name: Test cross-runtime fingerprint parity
         run: node --test tests/media-fingerprint-runtime.test.js
       - name: Test normal Classes reload and HTML editors in Chromium

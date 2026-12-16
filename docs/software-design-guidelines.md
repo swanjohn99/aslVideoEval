@@ -107,11 +107,7 @@ Sequence: infrastructure; shared teaching library shell; common node editor and 
 
 ## Pull request quality checks
 
-Run `npm ci` and `npm run quality` for local edits, including untracked
-source. For the whole branch, pass the common ancestor with main as the
-argument after `--`. In PowerShell use
-`npm run quality -- (git merge-base HEAD origin/main)`.
-Run `node --test tests/quality.test.js` to check the rules themselves.
+GitHub Actions is the authoritative PR validation environment. Local execution is optional. For local debugging, run `npm ci`, then `npm run quality -- <actual-base-sha>` and `node --test tests/quality.test.js`. For a branch targeting main, the PowerShell base expression is `(git merge-base HEAD origin/main)`.
 
 The **Lint and architecture** job compares the PR merge result with its
 base commit. JavaScript and TypeScript findings are matched by file, rule,
@@ -132,7 +128,7 @@ The [static analysis plan](static-analysis-plan.md#ci-and-protection) lists reco
 
 ## Browserless acceptance
 
-Run `npm run acceptance` for local changes or
+Optionally run `npm run acceptance` for local changes or
 `npm run acceptance -- (git merge-base HEAD origin/main)` for a branch in
 PowerShell. PR CI runs the same baseline independently and passes the base SHA to each focused quality check once. Use `npm run test:baseline` to run just the Node tests.
 
