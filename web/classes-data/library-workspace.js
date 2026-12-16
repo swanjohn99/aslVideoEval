@@ -64,12 +64,14 @@ async function readSavedEntry(transport,type,row){
 const defaultAuthorize=async()=>true;
 /** @type {() => boolean} */
 const defaultCanWrite=()=>true;
+/** @type {(message: object) => void} */
+const defaultOnSaved=()=>{};
 
-export function createLibraryWorkspace({accountId,type,origin,namespace=libraryNamespace({accountId,type,origin}),
+export function createLibraryWorkspace({accountId=undefined,type=undefined,origin=undefined,namespace=libraryNamespace({accountId,type,origin}),
   storage=createIndexedClassStorage(namespace,globalThis.indexedDB,{recordStore:'libraryEntries'}),
   transport=createLibraryTransport(),encode=entry=>inWorker({operation:'encodeLibraryEntry',entry}),
   decode=bytes=>inWorker({operation:'decodeLibraryEntry',bytes}),online=()=>globalThis.navigator?.onLine!==false,
-  authorize=defaultAuthorize,canWrite=defaultCanWrite,onSaved=()=>{},saveId=()=>crypto.randomUUID(),releaseId=RELEASE_ID}={}){
+  authorize=defaultAuthorize,canWrite=defaultCanWrite,onSaved=defaultOnSaved,saveId=()=>crypto.randomUUID(),releaseId=RELEASE_ID}={}){
   namespaceKey(namespace);
   let closed=false,readerSnapshot=null;
   const isReadOnly=()=>closed||!canWrite();
