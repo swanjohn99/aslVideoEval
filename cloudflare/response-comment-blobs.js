@@ -8,7 +8,7 @@ import {normalizeCommentRichText,commentPlainText,commentAttachments,publishedCo
 // See docs/student-response-and-lesson-comment-blobs.md.
 import {readBounded} from '../shared/classes-data/workspace-binary-limits.js';
 import {isPublished} from '../shared/classes-data/model.js';
-import {participationWindow} from '../shared/classes-data/scheduling.js';
+import {participationWindow,scheduleStatus} from '../shared/classes-data/scheduling.js';
 import {hasStudentAssignmentAccess} from './class-blobs.js';
 import {RAW_DB} from './d1-metrics.js';
 
@@ -121,11 +121,11 @@ function validateAssignmentParticipation(course,assignmentId,assignmentVersion,n
   if(!assignmentAccessible){
     throw err('NOT_ELIGIBLE','You are not eligible to submit this assignment.',403);
   }
-  const {start,cutoff}=participationWindow(course,matchedUnit,matchedItem);
-  if(start!=null&&now<start){
+  const status=scheduleStatus(participationWindow(course,matchedUnit,matchedItem),now);
+  if(status==='upcoming'){
     throw err('PARTICIPATION_NOT_OPEN','This assignment is not open for participation yet.',403);
   }
-  if(cutoff!=null&&now>=cutoff){
+  if(status==='closed'){
     throw err('PARTICIPATION_CLOSED','This assignment is closed for new submissions.',403);
   }
   if(matchedItem.definition_revision&&assignmentVersion!==matchedItem.definition_revision){
@@ -1158,11 +1158,11 @@ async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,n
     }
     if(matchedItem.type==='assignment'&&!(await hasStudentAssignmentAccess(db,studentId,classId,lessonId)))
       throw err('NOT_ELIGIBLE','You are not eligible to submit this assignment.',403);
-    const {start:effectiveStart,cutoff}=participationWindow(course,matchedUnit,matchedItem);
-    if(effectiveStart!=null&&now<effectiveStart){
+    const status=scheduleStatus(participationWindow(course,matchedUnit,matchedItem),now);
+    if(status==='upcoming'){
       throw err('PARTICIPATION_NOT_OPEN','Participation is not open yet.',403);
     }
-    if(cutoff!=null&&now>=cutoff)throw err('PARTICIPATION_CLOSED','This item is closed for participation.',403);
+    if(status==='closed')throw err('PARTICIPATION_CLOSED','This item is closed for participation.',403);
   }else{
     throw err('FORBIDDEN','This published item is unavailable.',403);
   }
