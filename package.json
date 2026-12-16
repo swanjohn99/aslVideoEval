@@ -27,7 +27,7 @@
     "quality": "node scripts/quality.mjs",
     "test:baseline": "node --test --experimental-test-coverage --test-coverage-include=\"shared/**/*.js\" tests/quality.test.js tests/deployment-policy.test.js tests/staging-schema-deployment.test.js tests/classes-data/integration/assignment-student-access.test.js tests/classes-data/integration/library-workspace.test.js tests/classes-data/integration/response-and-comment-blobs.test.js tests/classes-data/integration/classes-route.test.js tests/staging-dates.test.js tests/classes-data/integration/scheduling.test.js tests/classes-data/integration/studio-sync.test.js tests/classes-data/integration/teacher-sync-efficiency.test.js tests/sync-resilience.test.js tests/submission-defaults.test.js tests/schedule-dates.test.js tests/rich-text-attachments.test.js tests/class-save-failures.test.js tests/lifecycle-contracts.test.js tests/quality-automation.test.js tests/class-archive.test.js",
     "acceptance": "npm run test:baseline && node scripts/quality.mjs",
-    "test:classroom:browser": "node --test tests/classroom-lifecycle-browser.test.js",
+    "test:classroom:browser": "node --test tests/classroom-lifecycle-browser.test.js tests/classroom-functional-browser.test.js",
     "quality:lint": "node scripts/quality.mjs --lint",
     "quality:complexity": "node scripts/quality/complexity.mjs",
     "quality:architecture": "node scripts/quality/architecture.mjs",
@@ -46,11 +46,19 @@
     "test:staging:debug": "npm run test:staging -- --debug",
     "staging:teacher": "node tests/classes-data/manual/staging-browser.mjs teacher",
     "staging:student": "node tests/classes-data/manual/staging-browser.mjs student",
-    "staging:both": "node tests/classes-data/manual/staging-browser.mjs both"
+    "staging:both": "node tests/classes-data/manual/staging-browser.mjs both",
+    "test:functional": "node --test tests/functional-domain/*.test.js tests/functional-authorization/*.test.js tests/functional-sync/*.test.js tests/offline-media-grants.test.js tests/student-offline-readiness.test.js tests/local-blob-dedup.test.js tests/local-video-retention.test.js tests/upload-manager.test.js tests/class-archive.test.js tests/media-functional/lifecycle.test.js tests/camera-recorder.test.js tests/playback-manager.test.js tests/cached-player.test.js tests/teacher-feedback-timestamp.test.js",
+    "test:coverage:fixtures": "node --test tests/coverage/gate.test.js",
+    "test:coverage": "node scripts/coverage/run.mjs",
+    "test:mutation": "node --test tests/mutation/policy.test.js tests/mutation/pilot.test.js && node tests/mutation/pilot.mjs test-results/mutation/report.json",
+    "test:media:lifecycle": "node --test tests/media-functional/*.test.js",
+    "acceptance:functional": "node scripts/functional-acceptance.mjs",
+    "test:sync:browser": "node --test tests/functional-sync/browser/*.test.js"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@eslint/js": "10.0.1",
+    "c8": "12.0.0",
     "dependency-cruiser": "17.4.3",
     "esbuild": "0.28.2",
     "eslint": "10.17.0",
@@ -73,5 +81,11 @@
   },
   "dependencies": {
     "mediabunny": "1.62.1"
+  },
+  "overrides": {
+    "test-exclude": {
+      "glob": "15.0.5",
+      "minimatch": "11.0.13"
+    }
   }
 }
