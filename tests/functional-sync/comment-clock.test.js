@@ -21,16 +21,16 @@ function transport() {
 }
 
 test('teacher verification expires at 5000 ms and unchanged metadata renews it', async t => {
-  t.mock.timers.enable({apis: ['Date'], now: 10000});
+  let time = 10000;
   const {calls, request} = transport();
-  const controller = createCommentController({accountId: 'teacher', isTeacher: true, channelFactory: null, request});
+  const controller = createCommentController({accountId: 'teacher', isTeacher: true, channelFactory: null, now: () => time, request});
   t.after(() => controller.close());
   await controller.load(path);
   for (let n = 1; n <= 2; n++) {
-    t.mock.timers.tick(4999);
+    time += 4999;
     assert.deepEqual(await controller.load(path), state);
     assert.equal(calls.length, n);
-    t.mock.timers.tick(1);
+    time++;
     await controller.load(path);
     assert.equal(calls.length, n + 1);
   }
@@ -38,11 +38,10 @@ test('teacher verification expires at 5000 ms and unchanged metadata renews it',
 });
 
 test('failed forced verification serves offline state but the next read retries immediately', async t => {
-  t.mock.timers.enable({apis: ['Date'], now: 10000});
   const {calls, request} = transport();
   let fail = true;
   const controller = createCommentController({
-    accountId: 'teacher', isTeacher: true, channelFactory: null,
+    accountId: 'teacher', isTeacher: true, channelFactory: null, now: () => 10000,
     async request(url) {
       if (fail && url === revisions) {
         fail = false;
@@ -80,7 +79,7 @@ test('Studio storage wires the default clock and separates teacher reuse from st
 
 for (const scenario of ['privacy change', 'large change', 'revision mismatch', 'missing thread', 'lock change']) {
   test('teacher verification renews after ' + scenario, async t => {
-    t.mock.timers.enable({apis: ['Date'], now: 10000});
+    let time = 10000;
     const count = scenario === 'large change' ? 51 : scenario === 'missing thread' ? 1 : 0;
     const threads = Array.from({length: count}, (_, i) => ({
       student_id: String(i), student_revision: 1, teacher_revision: 0,
@@ -93,7 +92,7 @@ for (const scenario of ['privacy change', 'large change', 'revision mismatch', '
     const updated = {...next, student_threads: threads};
     const calls = [];
     const controller = createCommentController({
-      accountId: 'teacher', isTeacher: true, channelFactory: null,
+      accountId: 'teacher', isTeacher: true, channelFactory: null, now: () => time,
       async request(url) {
         calls.push(url);
         if (url === path) return calls.length === 1 ? state : updated;
@@ -103,9 +102,9 @@ for (const scenario of ['privacy change', 'large change', 'revision mismatch', '
     });
     t.after(() => controller.close());
     await controller.load(path);
-    t.mock.timers.tick(5000);
+    time += 5000;
     assert.deepEqual(await controller.load(path), updated);
-    t.mock.timers.tick(4999);
+    time += 4999;
     assert.deepEqual(await controller.load(path), updated);
     const expected = [path, revisions];
     if (scenario === 'revision mismatch') expected.push(path + '&teacher=1&student_ids=');
