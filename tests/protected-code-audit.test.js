@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {parse} from 'yaml';
-import {auditFiles, classify, protectedPath, renderHtml, renderSummary} from '../scripts/protected-code-audit.mjs';
+import {auditFiles, classify, protectedPath, renderHtml, renderSummary, fullPatch, selectAuditPr} from '../scripts/protected-code-audit.mjs';
 
 const file = (filename, status = 'modified', extra = {}) =>
   ({filename, status, additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-old\n+new', ...extra});
@@ -57,18 +60,69 @@ test('HTML and summary escape untrusted filenames and patch text', () => {
   assert.match(summary, /Review needed/);
 });
 
-test('privileged workflow uses only trusted base code and cannot execute candidate scripts', () => {
+test('privileged workflow uses trusted default branch and publishes unzipped HTML before advisory failure', () => {
   const workflow = parse(readFileSync('.github/workflows/protected-code-audit.yml', 'utf8'));
-  assert.deepEqual(workflow.on.pull_request_target.branches, ['main']);
-  assert.ok(!workflow.on.pull_request && !workflow.on.push);
+  assert.deepEqual(workflow.on.workflow_run, {workflows: ['PR acceptance checks'], types: ['completed']});
+  assert.ok(!workflow.on.pull_request && !workflow.on.pull_request_target && !workflow.on.push);
   assert.deepEqual(workflow.permissions, {contents: 'read', 'pull-requests': 'write'});
   const steps = workflow.jobs.audit.steps;
   const checkout = steps.filter(step => step.uses?.startsWith('actions/checkout@'));
   assert.equal(checkout.length, 1);
-  assert.equal(checkout[0].with.ref, '$' + '{{ github.event.pull_request.base.sha }}');
+  assert.equal(checkout[0].with.ref, '$' + '{{ github.sha }}');
   assert.equal(checkout[0].with['persist-credentials'], false);
+  assert.equal(checkout[0].with['fetch-depth'], 0);
   assert.ok(steps.some(step => step.run === 'node scripts/protected-code-audit.mjs'));
   assert.ok(!steps.some(step => /npm (?:ci|install|run)|head\.sha/.test(step.run ?? '')));
-  assert.ok(steps.some(step => step.uses?.startsWith('actions/upload-artifact@') &&
-    step.with['if-no-files-found'] === 'error'));
+  const upload = steps.findIndex(step => step.uses === 'actions/upload-artifact@v7');
+  assert.ok(upload >= 0);
+  assert.equal(steps[upload].with.archive, false);
+  assert.equal(steps[upload].with['if-no-files-found'], 'error');
+  assert.match(steps[upload].with.path, /protected-code-audit\.html$/);
+  const link = steps.findIndex(step => step.env?.REPORT_URL);
+  assert.ok(link > upload);
+  assert.equal(steps[link].env.REPORT_URL, '$' + '{{ steps.report.outputs.artifact-url }}');
+  assert.ok(steps.at(-1).run.includes('exit 1'));
+  assert.equal(steps.at(-1).if, "steps.audit.outputs.review == 'true'");
+});
+
+test('only the current open main PR is audited, never an unrelated or stale head', () => {
+  const current = {number: 1, state: 'open', base: {ref: 'main'}, head: {sha: revision.head}};
+  assert.equal(selectAuditPr([current], revision.head), current);
+  assert.equal(selectAuditPr([current], revision.base), null);
+  assert.equal(selectAuditPr([{...current, state: 'closed'}], revision.head), null);
+  assert.equal(selectAuditPr([{...current, base: {ref: 'other'}}], revision.head), null);
+  assert.throws(() => selectAuditPr([current, {...current, number: 2}], revision.head), /Ambiguous/);
+});
+
+test('complete Git patches include exact removed and added lines, even beyond the old excerpt limit', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'protected-audit-'));
+  const git = (...args) => execFileSync('git', args, {cwd, encoding: 'utf8'}).trim();
+  try {
+    git('init', '-q');
+    git('config', 'user.name', 'Audit Fixture');
+    git('config', 'user.email', 'audit@example.invalid');
+    mkdirSync(join(cwd, 'tests'));
+    const filename = 'tests/large.test.js';
+    const path = join(cwd, filename);
+    writeFileSync(path, 'old\n' + 'x'.repeat(30000) + '\nold-tail\n');
+    git('add', '.');
+    git('commit', '-qm', 'base');
+    const base = git('rev-parse', 'HEAD');
+    writeFileSync(path, 'new\n' + 'y'.repeat(30000) + '\nnew-tail\n');
+    git('add', '.');
+    git('commit', '-qm', 'candidate');
+    const head = git('rev-parse', 'HEAD');
+    const patch = fullPatch({filename}, base, head, cwd);
+    assert.match(patch, /-old-tail/);
+    assert.match(patch, /\+new-tail/);
+    const report = auditFiles([file(filename, 'modified', {patch})], 1);
+    const html = renderHtml(report, revision);
+    assert.ok(html.includes('y'.repeat(30000)));
+    assert.ok(html.includes('-old-tail'));
+    assert.ok(html.includes('+new-tail'));
+    assert.ok(!html.includes('Display truncated'));
+    assert.ok(html.includes('class="removed"') && html.includes('class="added"'));
+  } finally {
+    rmSync(cwd, {recursive: true, force: true});
+  }
 });
