@@ -44,3 +44,14 @@ The [static analysis plan](static-analysis-plan.md) records ownership, commands 
 | Workflow/dependencies | Nine workflows clean. Root lock has one existing high ws 8.21.0 advisory (1251030), zero new findings and zero critical. Same advisory union applies to both trees. | Review/fix the high advisory separately; recorder lock remains unchecked. Critical findings require explicit review; outages fail. [Workflow/dependency scope](quality-workflow.md). |
 
 The earlier medium-priority filename-only view-boundary risk is addressed by G's real transitive scanner and concrete infrastructure inventory; it is not a proof that every future I/O service can be recognized automatically. Classic branch protection could not be read (HTTP 403); zero returned rulesets alone does not establish which checks are required.
+
+## Phase 4 operational resilience (#418)
+
+[Operational resilience evidence](operational-resilience.md) adds native receipt rollback/reopen, stable replay identity and revocation, page lock handoff and stale-account receipts, deterministic Classes query/body/document budgets, repeated media disposal and cross-engine recovery. These scoped tests do not close unrelated class metadata-write failures or native OPFS/power-loss gaps. No production defects are inferred from intentional probe failures.
+
+| Priority | Remaining evidence / architectural question | Completion check |
+| --- | --- | --- |
+| P0 | Written teacher feedback UI and repeat linked-Library refresh after split | Author/publish/reopen with privacy; repeat split refresh and verify accepted work and ACLs. |
+| P1 | Durable replay and local-account boundaries beyond scoped fixtures; archive and offline media authorization | Actual archive revoke/import, OPFS grant expiry and sign-out/reopen regressions. |
+| P1 | Resource and accessibility coverage beyond synthetic media and name checks | Physical/device and assistive-tech checks; broader dialog focus and full lifecycle coverage. |
+| P2 | Classes budget fixture represents a narrow projection; Studio navigation and migration remain partial | Measure representative additional fixtures before new thresholds; isolate live Studio suite separately. |
