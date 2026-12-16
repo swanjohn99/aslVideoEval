@@ -263,3 +263,7 @@ No threshold or coverage total is inferred from this inventory. See the integrat
 ### M validation evidence
 
 Clean `npm ci` completed. The final focused policy suite passed **14/14**, zero failures/skips/cancellations (1,345 ms on Node 24.20). In disposable copies, removing the membership guard failed the permission table (1 failure), changing the cutoff to inclusive failed boundary and closure assertions (2 failures), and bypassing retained-work protection failed four split cases. Each deliberate wrong decision exited 1; the original worktree remained unchanged. These are three targeted adverse experiments, not a comprehensive mutation score. Q owns the reproducible pilot report and additional mutant classifications.
+
+## PR acceptance consolidation
+
+All existing isolated checks in this matrix run as independent jobs in `.github/workflows/pr-acceptance.yml`; the `PR acceptance` gate requires each job and the Cloudflare build to succeed. Historical workflow names identify their diagnostic job groups. The live Studio tabs exception remains non-mandatory until isolated.

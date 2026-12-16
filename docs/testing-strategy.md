@@ -48,7 +48,7 @@ Shared setup final local verification: clean npm ci; npm run acceptance -- 83f46
 
 ## Running the combined checks
 
-GitHub Actions is the authoritative PR acceptance environment. Local runs are optional for debugging; no developer-local runtime is required for merging. All isolated test workflows run on every PR and merge group. The inventory fixture checks that each test file is selected by an unconditional workflow or explicitly listed as a live-environment exception. The only current exception is `tests/studio-tabs-browser.test.js`, which requires a seeded deployment and authenticated sessions; converting it to isolated acceptance is a follow-up. The shared browser launcher, standalone build check, aggregate gate and repository protection verification are also follow-ups. No deployment or remote test is part of acceptance.
+GitHub Actions is the authoritative PR acceptance environment. Local runs are optional for debugging; no developer-local runtime is required for merging. All isolated test workflows run on every PR and merge group. The inventory fixture checks that each test file is selected by an unconditional workflow or explicitly listed as a live-environment exception. The only current exception is `tests/studio-tabs-browser.test.js`, which requires a seeded deployment and authenticated sessions; converting it to isolated acceptance is a follow-up. The shared browser launcher and isolated replacement for the live-environment test remain follow-ups. The consolidated `PR acceptance checks` workflow runs all former mandatory jobs concurrently, adds the standalone Cloudflare build (including Slide Recorder), and finishes with a stable `PR acceptance` check that fails unless every direct dependency succeeds. No duplicate PR workflows run. No deployment or remote test is part of acceptance.
 
 For optional local debugging, use Node 22 as in CI. Run npm ci and resolve the actual base with git merge-base HEAD origin/main. Substitute that commit for BASE below. For a stacked branch use its actual target. The [rule matrix and gap register](functional-coverage-matrix.md) map the assertions to policy.
 
@@ -63,7 +63,7 @@ For optional local debugging, use Node 22 as in CI. Run npm ci and resolve the a
 | npm run test:sync:browser | Offline recovery (Chromium) | Native IndexedDB abort, reload and retry with controlled transport |
 | npm run test:media:lifecycle | Media lifecycle (Chromium) | Controller cases plus native recording, decoding and resource cleanup |
 
-Run npm run acceptance:functional -- BASE for the three new browserless jobs together. Install Chromium with npx playwright install chromium before browser checks. npm run build:cloudflare includes the recorder build. CI uploads reports from test-results even on test failure when available. Missing evidence fails the job. The workflow configuration does not establish repository protection settings.
+Run npm run acceptance:functional -- BASE for the three new browserless jobs together. Install Chromium with npx playwright install chromium before browser checks. npm run build:cloudflare includes the recorder build. CI uploads reports from test-results even on test failure when available. Missing evidence fails the job. The workflow configuration does not establish repository protection settings. See [PR acceptance enforcement](pr-acceptance-enforcement.md) for the required repository configuration and verification.
 
 ## Measurement decisions for owner review
 

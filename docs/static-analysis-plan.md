@@ -30,9 +30,9 @@ In this Cloud environment the default npm and Chromium caches are outside writab
 
 ## CI and protection
 
-The unfiltered PR/merge-group quality workflow runs functional browserless acceptance independently from scanners. It does not invoke the aggregate quality command a second time. The classroom workflow retains its independent Chromium journey and adds isolated accessibility. Deployment workflows remain independent.
+The unfiltered consolidated PR/merge-group workflow runs browserless acceptance independently from scanners. It does not invoke the aggregate quality command a second time. Classroom and isolated accessibility remain separate jobs, alongside all functional/domain/comment jobs and a standalone build. Deployment workflows remain independent.
 
-Recommended exact check names: `Browserless acceptance`, `Lint and architecture`, `Static analysis (complexity)`, `Static analysis (types)`, `Static analysis (duplication)`, `Static analysis (dead-code)`, `Static analysis (html)`, `Static analysis (css)`, `Static analysis (workflow)`, `Static analysis (dependencies)`, `Static analysis fixtures`, `Classroom lifecycle (Chromium)` and `Accessibility (Chromium)`. Confirm the hosted names before configuring protection. GitHub returned zero repository rulesets at kickoff; classic protection reads returned HTTP 403, so actually required checks remain **unverified**. No protection setting was changed.
+Recommended sole required check: `PR acceptance` (job in `PR acceptance checks`). Individual job names remain visible as diagnostic evidence. The aggregate checks every direct dependency, including the static matrix. Repository protection is a separate administrative action; see [PR acceptance enforcement](pr-acceptance-enforcement.md).
 
 ## Starting verification and limits
 

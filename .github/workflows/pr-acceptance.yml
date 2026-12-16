@@ -1,0 +1,310 @@
+name: PR acceptance checks
+on:
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    name: Browserless acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:baseline
+  lint-architecture:
+    name: Lint and architecture
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run quality:lint -- "$BASE" && npm run quality:architecture -- "$BASE"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'HEAD^' }}
+  static:
+    name: Static analysis (${{ matrix.tool }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [complexity, types, duplication, dead-code, html, css, workflow, dependencies]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run "quality:$TOOL" -- "$BASE" > "$RUNNER_TEMP/quality-report.log" 2>&1
+        env:
+          TOOL: ${{ matrix.tool }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'HEAD^' }}
+      - name: Publish scanner evidence
+        if: ${{ !cancelled() }}
+        run: cat "$RUNNER_TEMP/quality-report.log" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: quality-${{ matrix.tool }}
+          path: ${{ runner.temp }}/quality-report.log
+          if-no-files-found: error
+  fixtures:
+    name: Static analysis fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:quality
+  policies:
+    name: Functional policies and authorization
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:functional
+  coverage:
+    name: Functional coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:coverage:fixtures
+      - name: Compare base and candidate with identical coverage tooling
+        run: npm run test:coverage -- "$BASE"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'HEAD^' }}
+      - name: Publish coverage gate
+        if: ${{ !cancelled() }}
+        run: cat test-results/functional-coverage/gate.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: functional-coverage
+          path: test-results/functional-coverage
+          if-no-files-found: error
+  mutation:
+    name: Critical policy mutations
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:mutation
+      - name: Publish mutation outcomes
+        if: ${{ !cancelled() }}
+        run: cat test-results/mutation/report.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: critical-policy-mutations
+          path: test-results/mutation/report.json
+          if-no-files-found: error
+  media:
+    name: Media lifecycle (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:media:lifecycle
+  offline:
+    name: Offline recovery (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:sync:browser
+  classroom:
+    name: Classroom lifecycle (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install isolated browser dependencies
+        run: npx playwright install --with-deps chromium
+      - name: Test classroom lifecycle with local synthetic accounts
+        run: npm run test:classroom:browser
+  accessibility:
+    name: Accessibility (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:quality:accessibility
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Test Classes workspace and browser domain
+        run: npm run test:all
+      - name: Test isolated staging resource selection and explicit reset
+        run: node --test tests/staging-schema-deployment.test.js
+      - name: Test canonical media cutover and authenticated playback
+        run: node --test tests/lifecycle-routes.test.js tests/video-cache-playback.test.js tests/cloudflare-media-transport.test.js
+  browser:
+    name: Classes and Library browser regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium for Web Worker fingerprint parity
+        run: npx playwright install --with-deps chromium
+      - name: Test Studio single-tab coordination in unit and real multi-page Chromium flows
+        run: node --test tests/studio-tab.test.js tests/account-menu.test.js tests/lifecycle-app-gate.test.js tests/studio-tab-browser.test.js
+      - name: Test all shared instructional Library browser interactions
+        run: npm run test:library:shared
+      - name: Test teaching Library browser interactions
+        run: npm run test:library:browser
+      - name: Test cross-runtime fingerprint parity
+        run: node --test tests/media-fingerprint-runtime.test.js
+      - name: Test normal Classes reload and HTML editors in Chromium
+        run: node --test tests/classes-offline-navigation-browser.test.js tests/classes-editor-html-browser.test.js
+      - name: Test image worker and shared attachment integration
+        run: node --test tests/image-optimization-worker.test.js tests/image-attachment-integration.test.js tests/attachment-failure-policy.test.js
+      - name: Test shared instructional content and assessment contracts
+        run: node --test tests/classes-data/integration/instructional-content.test.js
+      - name: Test Studio HTML-first scaffold
+        run: node --test tests/studio-html-first.test.js
+  comment-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run check:media:syntax
+      - run: node --test tests/studio-comment-controller.test.js tests/comment-sync.test.js tests/classes-data/integration/response-and-comment-blobs.test.js
+      - run: node --test tests/browser-media-store.test.js tests/local-blob-dedup.test.js tests/upload-manager.test.js tests/media-app-integration.test.js tests/playback-manager.test.js tests/cloud-cache-storage.test.js tests/local-video-retention.test.js
+  build:
+    name: Cloudflare build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:cloudflare
+  gate:
+    name: PR acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [acceptance, lint-architecture, static, fixtures, policies, coverage, mutation, media, offline, classroom, accessibility, tests, browser, comment-sync, build]
+    if: ${{ always() }}
+    steps:
+      - name: Require every acceptance job to succeed
+        env:
+          PR_JOB_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          node --input-type=module <<'NODE'
+          const expected = ["acceptance","lint-architecture","static","fixtures","policies","coverage","mutation","media","offline","classroom","accessibility","tests","browser","comment-sync","build"];
+          const results = JSON.parse(process.env.PR_JOB_RESULTS);
+          const failures = expected.filter(id => results[id]?.result !== "success");
+          if (Object.keys(results).length !== expected.length || failures.length) {
+            console.error("PR acceptance failed:", JSON.stringify(results));
+            process.exitCode = 1;
+          } else {
+            console.log("All required acceptance jobs passed.");
+          }
+          NODE
