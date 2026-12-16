@@ -77,3 +77,40 @@ test('Studio storage wires the default clock and separates teacher reuse from st
   await teacher.load(path);
   assert.deepEqual(calls, [path, path, revisions, revisions]);
 });
+
+for (const scenario of ['privacy change', 'large change', 'revision mismatch', 'missing thread', 'lock change']) {
+  test('teacher verification renews after ' + scenario, async t => {
+    t.mock.timers.enable({apis: ['Date'], now: 10000});
+    const count = scenario === 'large change' ? 51 : scenario === 'missing thread' ? 1 : 0;
+    const threads = Array.from({length: count}, (_, i) => ({
+      student_id: String(i), student_revision: 1, teacher_revision: 0,
+    }));
+    const next = {
+      comments_private: scenario !== 'privacy change',
+      teacher_revision: scenario === 'revision mismatch' ? 2 : 1,
+      locked: scenario === 'lock change',
+    };
+    const updated = {...next, student_threads: threads};
+    const calls = [];
+    const controller = createCommentController({
+      accountId: 'teacher', isTeacher: true, channelFactory: null,
+      async request(url) {
+        calls.push(url);
+        if (url === path) return calls.length === 1 ? state : updated;
+        if (url === revisions) return {...next, student_revisions: threads};
+        return state;
+      },
+    });
+    t.after(() => controller.close());
+    await controller.load(path);
+    t.mock.timers.tick(5000);
+    assert.deepEqual(await controller.load(path), updated);
+    t.mock.timers.tick(4999);
+    assert.deepEqual(await controller.load(path), updated);
+    const expected = [path, revisions];
+    if (scenario === 'revision mismatch') expected.push(path + '&teacher=1&student_ids=');
+    if (scenario === 'missing thread') expected.push(path + '&teacher=0&student_ids=0');
+    if (scenario !== 'lock change') expected.push(path);
+    assert.deepEqual(calls, expected);
+  });
+}
