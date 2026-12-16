@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {assignment, courseFor, decode, fixture, now, saveCourse} from '../functional-authorization/fixture.mjs';
+import {assignment, courseFor, decode, fixture, gzip, now, saveCourse} from '../functional-authorization/fixture.mjs';
 import {createStudentResponseStore, createStudentResponseTransport} from '../../web/classes-data/student-response-store.js';
+import {canReadCommentVideo} from '../../cloudflare/response-comment-blobs.js';
 import {createMemoryClassStorage} from '../../web/classes-data/workspace-store.js';
 
 async function loseReceipt(t, transient = false) {
@@ -12,6 +13,11 @@ async function loseReceipt(t, transient = false) {
   }});
   await saveCourse(env, courseFor(item));
   enroll('alice');
+  const clip = {id: 'prompt', owner_id: 'teacher'};
+  db.prepare(`INSERT INTO lesson_teacher_comment_blobs(lesson_id,class_id,teacher_id,teacher_comments_data,updated_at)
+    VALUES('original','course','teacher',?,?)`).run(gzip([{id: 'hint', asset_id: clip.id, status: 'published'}]), now);
+  const canReadPrompt = () => canReadCommentVideo(env.DB, 'alice', clip, {allowExpired: true});
+  assert.equal(await canReadPrompt(), true);
   const writes = [];
   const receipts = [];
   const storage = createMemoryClassStorage();
@@ -20,6 +26,7 @@ async function loseReceipt(t, transient = false) {
       const path = url.slice('/api/classes-data'.length);
       if (method === 'GET') return call(path, users.alice);
       const payload = JSON.parse(body);
+      if (path.endsWith('/start')) return call(path, users.alice, {method, body: payload});
       writes.push(payload);
       if (transient && writes.length === 2) return Response.json({error: {code: 'RETRYABLE'}}, {status: 503});
       const response = await call(path, users.alice, {method, body: payload});
@@ -30,6 +37,8 @@ async function loseReceipt(t, transient = false) {
   });
   const open = () => createStudentResponseStore({accountId: 'alice', transport, storage, channelFactory: null});
   const first = open();
+  const started = await first.markStarted({assignment_id: item.id, class_id: 'course', assignment_version: item.definition_revision});
+  assert.equal(started.started_at, now);
   const result = await first.submitQuizCheckpoint({
     assignment_id: item.id, class_id: 'course', assignment_version: item.definition_revision,
     question_id: 'q1', answer: 'Flat B', answered_at: now, completed: true
@@ -55,7 +64,7 @@ async function loseReceipt(t, transient = false) {
   t.after(() => store.close());
   assert.deepEqual((await store.hydrate()).original.pending_quiz, pending);
   const changes = () => db.prepare('SELECT total_changes() AS count').get().count;
-  return {store, writes, receipts, pending, submitted, accepted, snapshot, changes, call, users};
+  return {canReadPrompt, store, writes, receipts, pending, submitted, accepted, snapshot, changes, call, users};
 }
 
 test('lost quiz receipt and a transient 503 cost one write attempt per reconnect and one accepted revision', async t => {
@@ -82,12 +91,13 @@ test('lost quiz receipt and a transient 503 cost one write attempt per reconnect
 });
 
 test('class removal between acceptance and reconnect denies replay and pauses the preserved checkpoint', async t => {
-  const {call, users, store, writes, pending, snapshot, accepted, changes} = await loseReceipt(t);
+  const {canReadPrompt, call, users, store, writes, pending, snapshot, accepted, changes} = await loseReceipt(t);
   const removal = await call('/teacher/classes/course/members', users.teacher, {
     method: 'DELETE', body: {user_ids: ['alice']}
   });
   assert.equal(removal.status, 200);
   assert.equal((await call('/student/classes/course', users.alice)).status, 404);
+  assert.equal(await canReadPrompt(), false);
   const before = changes();
   const [denied, queued] = await Promise.all([store.sync(), store.sync()]);
   assert.equal(denied.rejected.length, 1);
@@ -100,4 +110,33 @@ test('class removal between acceptance and reconnect denies replay and pauses th
   assert.deepEqual(writes, [writes[0], {...writes[0], expected_student_revision: 1}]);
   assert.deepEqual(snapshot(), accepted);
   assert.equal(changes(), before, 'denied replay must leave the database untouched');
+});
+
+test('replaying a legacy quiz checkpoint preserves its original prompt and submission', async t => {
+  const {db, call, users, enroll, snapshot} = fixture(t);
+  const item = await assignment();
+  // Seed a historical record directly, as the current class editor emits assessment.questions.
+  delete item.assessment;
+  item.assignment = {questions: [{id: 'prior', prompt: 'Original prompt'}]};
+  const bytes = gzip(courseFor(item));
+  db.prepare(`INSERT INTO class_blobs(class_id, teacher_id, active, teacher_revision, student_revision,
+    last_save_id, teacher_data, student_data, marked_for_deletion, updated_at)
+    VALUES('course','teacher',1,1,1,'legacy',?,?,0,?)`).run(bytes, bytes, now);
+  enroll('alice');
+  const body = {
+    class_id: 'course', assignment_version: item.definition_revision, client_request_id: 'prior-checkpoint',
+    expected_student_revision: 0, patch: {quiz: {answers: [{question_id: 'prior', answer: 'A'}], completed: true}}
+  };
+  const deliver = () => call('/student/responses/original', users.alice, {method: 'POST', body});
+  const first = await deliver();
+  assert.equal(first.status, 200);
+  const {submitted_data} = await first.json();
+  assert.equal(submitted_data.quiz.answers[0].question_prompt, 'Original prompt');
+  const accepted = snapshot();
+  const duplicate = await deliver();
+  assert.equal(duplicate.status, 200);
+  const receipt = await duplicate.json();
+  assert.equal(receipt.replayed, true);
+  assert.deepEqual(receipt.submitted_data, submitted_data);
+  assert.deepEqual(snapshot(), accepted);
 });
