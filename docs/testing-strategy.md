@@ -48,7 +48,9 @@ Shared setup final local verification: clean npm ci; npm run acceptance -- 83f46
 
 ## Running the combined checks
 
-Use Node 22 as in CI. Run npm ci and resolve the actual base with git merge-base HEAD origin/main. Substitute that commit for BASE below. For a stacked branch use its actual target. The [rule matrix and gap register](functional-coverage-matrix.md) map the assertions to policy.
+GitHub Actions is the authoritative PR acceptance environment. Local runs are optional for debugging; no developer-local runtime is required for merging. All isolated test workflows run on every PR and merge group. The inventory fixture checks that each test file is selected by an unconditional workflow or explicitly listed as a live-environment exception. The only current exception is `tests/studio-tabs-browser.test.js`, which requires a seeded deployment and authenticated sessions; converting it to isolated acceptance is a follow-up. The shared browser launcher, standalone build check, aggregate gate and repository protection verification are also follow-ups. No deployment or remote test is part of acceptance.
+
+For optional local debugging, use Node 22 as in CI. Run npm ci and resolve the actual base with git merge-base HEAD origin/main. Substitute that commit for BASE below. For a stacked branch use its actual target. The [rule matrix and gap register](functional-coverage-matrix.md) map the assertions to policy.
 
 | Local command | PR and merge group job | Evidence |
 | --- | --- | --- |

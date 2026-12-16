@@ -22,28 +22,28 @@ These instructions apply only to this repository and its subdirectories.
 
 ## Pull before implementing
 
-- Sync the current branch with its configured upstream by running `git pull --ff-only` before making any local implementation changes.
+- Start from the current remote target branch or synchronize the development branch with its upstream. For local checkouts use `git pull --ff-only`; connector-based edits must use the current remote revision.
 
 ## Commit and push completed code changes
 
-- After finishing a requested code change, review the final diff and run the relevant checks. Once the change is complete and checks pass, commit and push it before sending the final response. This is standing authorization; do not ask again unless the user overrides this rule or an actual permission restriction requires approval.
+- Review the diff, commit and push requested code changes to a development branch, then validate the current PR revision through GitHub Actions. Local execution is optional; a push to a development branch is necessary to obtain hosted results. This is standing authorization; do not ask again unless the user overrides this rule or an actual permission restriction requires approval.
 - Use a meaningful commit subject and a detailed commit body explaining what changed, why it changed, the resulting behavior, and the checks run with their results. Include material limitations or checks that could not run. Do not use generic messages such as `auto: save Codex changes`.
 - Include earlier uncommitted project changes when committing, even when they predate or are unrelated to the current task. The user explicitly prioritizes keeping the repository in sync with its remote. Review the full diff and staged changes, and include all pending project source, test, configuration, and documentation changes, including appropriate new files and deletions. Continue to respect ignore rules and exclude secrets, credentials, and generated or local data that should not be versioned.
 - Describe earlier changes in the detailed commit body as accurately as the available diff permits. If their original intent is unknown, say so briefly; uncertainty about their original intent is not a reason to leave them uncommitted. Do not discard or overwrite earlier work.
 - Push to the current branch's configured upstream, including any earlier commits on that branch that have not yet been pushed. If no upstream exists, use the existing project remote and the current branch name. Do not change remotes, push a detached HEAD, force-push, rewrite history, or bypass failing checks to satisfy this rule.
 - Use the repository's existing commit identity without changing global Git configuration. Do not rely on a completion hook to create the commit: create the detailed commit explicitly before ending the task.
-- If checks fail or the work is incomplete, continue fixing it before committing. If a commit or push remains blocked by permissions, authentication, remote rejection, or missing configuration, preserve the work and clearly report the blocker; never claim a push succeeded without verifying it.
+- If required hosted checks fail, investigate their logs, fix and push corrections before merging. Report any incomplete or pending validation; never claim success without evidence. If a commit or push remains blocked by permissions, authentication, remote rejection, or missing configuration, preserve the work and clearly report the blocker; never claim a push succeeded without verifying it.
 - In the final response, briefly report the completed change, validation, commit hash, and push outcome.
 
 ## Automated acceptance
 
-The [browserless acceptance gate](docs/software-design-guidelines.md#browserless-acceptance) runs in PR CI. Local testing is mandatory before committing completed changes:
+GitHub Actions is the authoritative automated PR acceptance environment. A developer-local runtime is not required to commit, push or merge a PR.
 
-- Run `npm ci` in the checkout, then `npm run acceptance` for local edits. For a complete branch in PowerShell, use `npm run acceptance -- (git merge-base HEAD origin/main)`; for a stacked PR, use its actual target branch instead of `origin/main`.
-- Run the affected functional suites and builds in addition to acceptance. For classroom workflows or their fixtures, install Chromium with `npx playwright install chromium` (CI/Linux: `npx playwright install --with-deps chromium`) and run `npm run test:classroom:browser`. Use isolated local storage and synthetic accounts.
-- Review the final diff and run `git diff --check`. Fix failing checks before committing; report commands, results and any environment blocker accurately. CI success does not replace required local testing.
-
-The standalone **Classroom lifecycle (Chromium)** job runs the same browser command on every PR and merge group. Browserless acceptance remains separate from browser dependencies and deployment.
+- Every PR and merge group must run the isolated test suites, quality scanners, coverage and mutation checks through GitHub Actions. Inspect the results for the exact candidate revision and its actual target base. Never merge with failed, cancelled, missing or unexpectedly skipped mandatory checks.
+- Run local commands only when useful for faster feedback or debugging. The optional equivalent commands are documented in [testing strategy](docs/testing-strategy.md). Use synthetic accounts and isolated storage, whether running locally or on a hosted runner.
+- Every new automated test must be selected by an unconditional PR workflow. The test inventory check rejects unselected files; explicitly documented live-environment/manual exceptions are not acceptance evidence.
+- Review the final diff, including whitespace and unintended changes. Report the hosted run links, results and any remaining validation limitations. Do not confuse configured workflows with branch-protection enforcement.
+- Keep browserless acceptance separate from browser dependencies and deployment. Browser tests should support the same assertions in headless CI and optional visible local execution; existing exceptions must be tracked until migrated.
 
 ## Separate tests from deployment
 
@@ -61,14 +61,13 @@ The standalone **Classroom lifecycle (Chromium)** job runs the same browser comm
 
 ## Static analysis enforcement
 
-- During implementation, run the affected `quality:<tool>` command against the actual PR base and its fixtures listed in `npm run test:quality` (HTML/CSS share `quality-html.test.js`; lint uses `quality-integration.test.js`). Commands include lint, complexity, architecture, types, duplication, dead-code, html, css, workflow and dependencies.
-- Before committing completed work, run `npm ci`, `npm run acceptance -- <base-sha>`, `npm run test:quality`, applicable functional suites/builds and `git diff --check`. Browser changes also require the isolated classroom and accessibility Chromium checks. Keep browser dependencies out of browserless checks.
-- A new finding cannot be offset by resolving another. A scanner failure is a failed check, never a clean scan. Fix failures before committing; report environment blockers accurately and preserve the work. Do not regenerate baselines, add suppressions, lower limits or widen exclusions to obtain a green check.
+- Validate all ten `quality:<tool>` scanners against the actual PR base and their fixture suite in GitHub Actions. Optional local debugging may use the same commands (`npm run acceptance -- <base-sha>` and `npm run test:quality`). Keep browser dependencies out of browserless checks.
+- A new finding cannot be offset by resolving another. A scanner failure is a failed check, never a clean scan. Fix failures before merging; report environment blockers accurately and preserve the work. Do not regenerate baselines, add suppressions, lower limits or widen exclusions to obtain a green check.
 - Flag changes to enforcement configurations, thresholds, scope, rule identity or scanner versions for explicit owner review in the PR description. Document actual scope and advisory limitations in `docs/static-analysis-plan.md`; do not describe configured checks as required without verifying GitHub branch rules.
 
 ## Functional testing and coverage
 
-- During implementation, run the focused policy, authorization, synchronization, coverage or mutation tests for the changed behavior. Use real logic, controlled clocks/transports, synthetic accounts and isolated storage; prove incorrect permissions or lost work fail assertions.
-- Before committing functional changes, run npm ci, npm run acceptance -- <actual-base-sha>, npm run test:quality and npm run acceptance:functional -- <actual-base-sha>. The additional functional aggregate is browserless and publishes coverage and mutation evidence under ignored test-results. Run affected builds too.
-- Browser/media changes additionally require npm run test:classroom:browser, npm run test:quality:accessibility, npm run test:media:lifecycle and npm run test:sync:browser after installing Chromium. Keep these checks independent of deployment.
+- During implementation, use focused policy, authorization, synchronization, coverage or mutation tests for the changed behavior; GitHub Actions is the default execution environment. Use real logic, controlled clocks/transports, synthetic accounts and isolated storage; prove incorrect permissions or lost work fail assertions.
+- Before merging, verify the hosted browserless, functional, coverage, mutation and browser jobs. Verify affected builds through hosted CI; the standalone mandatory build job is tracked as a follow-up until implemented. The optional local functional aggregate is `npm run acceptance:functional -- <actual-base-sha>`.
+- Classroom, accessibility, media lifecycle and offline Chromium checks run in GitHub Actions. Keep these checks independent of deployment.
 - Coverage compares base/head with the candidate toolchain, includes eligible unloaded modules and distinguishes Node imports from native runtime execution. Never hide missing reports, lower thresholds, exclude difficult files or offset an uncovered critical obligation with unrelated gains. Tooling scope and threshold changes require explicit owner review. See docs/testing-strategy.md for limitations and commands.

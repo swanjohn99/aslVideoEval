@@ -24,7 +24,7 @@ The integrator owns package scripts and lockfile, shared ESLint configuration, t
 
 ## Local validation
 
-Run `npm ci`, the affected focused command and its fixture tests during implementation. Before committing run `npm run acceptance -- <base>`, `npm run test:quality`, affected functional suites/builds and `git diff --check`. For browser coverage install Chromium, then run `npm run test:classroom:browser` and `npm run test:quality:accessibility`; use synthetic accounts and isolated storage. Browser dependencies remain outside browserless acceptance.
+GitHub Actions is authoritative for PR acceptance; local validation is optional. For local debugging run `npm ci`, the affected focused command and fixtures, or `npm run acceptance -- <base>`, `npm run test:quality`, affected functional suites/builds and `git diff --check`. For browser coverage install Chromium, then run `npm run test:classroom:browser` and `npm run test:quality:accessibility`; use synthetic accounts and isolated storage. Browser dependencies remain outside browserless acceptance.
 
 In this Cloud environment the default npm and Chromium caches are outside writable roots. Use `npm_config_cache=/tmp/407-npm-root` and `PLAYWRIGHT_BROWSERS_PATH=/tmp/407-browsers` for local commands. These are environment workarounds, not repository requirements.
 
