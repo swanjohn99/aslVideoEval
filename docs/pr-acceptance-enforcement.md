@@ -45,3 +45,38 @@ Before merging:
 - **Real hosted evidence:** the exact Phase 5 revision passed [all 33 jobs](https://github.com/swanjohn99/aslVideoEval/actions/runs/49960845756); Phase 4 exercised the runner in real temporary Git worktrees. No production-behavior red-green PR, live exception approval/revocation or post-merge enhanced report has yet been independently verified in this audit. Validate them on actual applicable PRs or isolated synthetic fixtures; never manufacture owner approval or deploy for the purpose of testing. The focused runner supports Node and Chromium; external shared state, infrastructure failures and other browsers are limitations. Do not weaken checks or existing tests to address environmental failures.
 
 This consistency audit does not authorize branch-rule changes, test edits or new acceptance gates.
+
+## Issue #464: mapped-browser command recovery
+
+Main `dfb3ff75c11d4c6a2796facda7299e88e2a970b0` contains an unconditional
+`node scripts/coverage/browser-behaviors.mjs` browser step that its frozen
+original-test runner rejects. The corrective runner accepts that exact string
+in addition to the existing command conventions. It retains command ordering,
+execution through the existing fail-fast shell, rejection of conditional or
+failure-tolerant steps/jobs, and the requirement for an original test command.
+No workflow condition, overlay scope, dependency isolation or exception rule is
+relaxed. New positive and negative fixtures in
+`tests/original-mapped-browser.test.js` run unconditionally in the fixtures job.
+The unchanged fixture first failed with the named assertion
+`base-owned mapped-browser command must be supported`; after correction all
+three new tests and both existing original-integrity tests passed locally.
+This is tooling-only work, outside application red-green declaration scope.
+
+The corrective PR still loads the broken **base-owned** runner. Its original
+browser job and final acceptance gate are therefore expected to fail against
+this base; candidate success cannot establish full acceptance. An existing-test
+exception substitutes eligible test files only and cannot repair this runner.
+The repository owner must review the exact runner/selection diff and decide how
+to recover the base under repository administration policy. No agent-authored
+approval, fabricated green result, gate bypass, protection change or merge is
+authorized by this recovery note. Keep the failed run visible and do not bypass
+the gate on unrelated PRs.
+
+After owner-directed base recovery, synchronize an unrelated subsequent PR
+(such as #463) with the recovered main and inspect full acceptance for its exact
+head and actual base. Confirm the original browser log genuinely executes the
+mapped-browser command and its tests, all nine original suites succeed, every
+mandatory candidate job succeeds, and `PR acceptance` passes. Validate the
+infrastructure revision too and record both hosted run links and exact revisions
+in the corrective PR before considering the recovery verified. Until then,
+full acceptance and subsequent-PR verification remain blocked, not waived.
