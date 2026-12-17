@@ -112,19 +112,35 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:coverage:fixtures
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:coverage:browser-fixtures
       - name: Compare base and candidate with identical coverage tooling
         run: npm run test:coverage -- "$BASE"
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'HEAD^' }}
       - name: Publish coverage gate
         if: ${{ !cancelled() }}
-        run: cat test-results/functional-coverage/gate.json >> "$GITHUB_STEP_SUMMARY"
+        run: cat test-results/functional-coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: functional-coverage
           path: test-results/functional-coverage
           if-no-files-found: error
+      - name: Publish directly viewable coverage HTML
+        id: coverage-html
+        uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: functional-coverage-html
+          path: test-results/functional-coverage/coverage.html
+          archive: false
+          if-no-files-found: error
+      - name: Link coverage source report
+        if: ${{ !cancelled() }}
+        env:
+          REPORT_URL: ${{ steps.coverage-html.outputs.artifact-url }}
+        run: echo "[Open functional coverage HTML]($REPORT_URL)" >> "$GITHUB_STEP_SUMMARY"
   mutation:
     name: Critical policy mutations
     runs-on: ubuntu-latest

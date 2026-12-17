@@ -3,12 +3,12 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-// One browserless path; native Chromium checks remain independently runnable.
+// Functional aggregate includes native Chromium coverage; policy and Node fixture commands remain browserless.
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const functional = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).scripts['test:functional'].split(/\s+/).slice(1);
 const commands = [
   functional,
-  ['--test', 'tests/coverage/gate.test.js'],
+  ['--test', 'tests/coverage/gate.test.js', 'tests/coverage/refactor.test.js', 'tests/coverage/reporting.test.js', 'tests/coverage/aggregation.test.js', 'tests/coverage/range-correspondence.test.js'],
   ['--test', 'tests/mutation/policy.test.js', 'tests/mutation/pilot.test.js'],
   ['tests/mutation/pilot.mjs', 'test-results/mutation/report.json'],
   ['scripts/coverage/run.mjs', process.argv[2] || 'origin/main']

@@ -2,6 +2,7 @@ import ts from 'typescript';
 import {readFileSync} from 'node:fs';
 import {resolve, relative} from 'node:path';
 import {critical, exclusions} from './scope.mjs';
+import {executableLines, lineCorrespondence, locationIdentity, rangeIdentity, canonical, coveredRangePartition} from './identity.mjs';
 
 function count(value, label) {
   if (!Number.isInteger(value) || value < 0) throw Error('Invalid coverage count: ' + label);
@@ -50,14 +51,21 @@ function decisionContext(file, source) {
     const offset = parsed.getPositionOfLineAndCharacter(loc.start.line - 1, loc.start.column);
     return decisions.filter(node => node.start <= offset && node.end >= offset).sort((a, b) => (a.end - a.start) - (b.end - b.start))[0]?.text || '';
   };
-  return {context, decisions: decisions.map(node => node.text), parameters: decisions.filter(node => node.kind === ts.SyntaxKind.Parameter).map(node => node.text)};
+  const position = loc => {
+    const offset = parsed.getPositionOfLineAndCharacter(loc.start.line - 1, loc.start.column);
+    const decision = decisions.filter(node => node.start <= offset && node.end >= offset).sort((a, b) => (a.end - a.start) - (b.end - b.start))[0];
+    return decision ? JSON.parse(canonical(source.slice(decision.start, offset))).length : null;
+  };
+  return {context, position, decisions: decisions.map(node => node.text), parameters: decisions.filter(node => node.kind === ts.SyntaxKind.Parameter).map(node => node.text)};
 }
 export function normalize(root, entries, raw, metadata = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Missing or invalid Istanbul report');
   const byPath = new Map(Object.entries(raw).map(([file, data]) => [relative(root, resolve(file)).replaceAll('\\', '/'), data]));
   const files = entries.map(({file, runtime, source}) => {
     const sourceLines = source.split('\n');
-    const {context, decisions, parameters} = decisionContext(file, source);
+    const identity = locationIdentity(file, source);
+    const range = rangeIdentity(file, source);
+    const {context, position, decisions, parameters} = decisionContext(file, source);
     const data = byPath.get(file);
     if (!data || !data.statementMap || !data.fnMap || !data.branchMap || !data.s || !data.f || !data.b) throw Error('Missing or invalid coverage module: ' + file);
     const lineCounts = new Map();
@@ -66,13 +74,27 @@ export function normalize(root, entries, raw, metadata = {}) {
       anchor(sourceLines, loc);
       for (let line = loc.start.line; line <= loc.end.line; line++) lineCounts.set(line, Math.max(lineCounts.get(line) || 0, hits));
     }
-    const lines = occurrences([...lineCounts].map(([line, hits]) => ({line, hits, text: sourceLines[line - 1].trim()})));
-    const functions = occurrences(Object.entries(data.fnMap).map(([id, fn]) => ({line: fn.loc.start.line, text: fn.name + ':' + anchor(sourceLines, fn.loc).split('\n')[0], hits: count(data.f[id], file + ' function ' + id)})));
-    const branches = occurrences(Object.entries(data.branchMap).flatMap(([id, branch]) => {
+    const lines = executableLines(file, source, lineCounts);
+    const functions = occurrences(Object.entries(data.fnMap).map(([id, fn]) => ({line: fn.loc.start.line, text: fn.name + ':' + identity(fn.loc), hits: count(data.f[id], file + ' function ' + id)})));
+    const branchItems = Object.entries(data.branchMap).flatMap(([id, branch]) => {
       const hits = data.b[id];
       if (!Array.isArray(hits) || hits.length !== branch.locations?.length) throw Error('Invalid branch counts: ' + file);
-      return branch.locations.map((loc, i) => ({line: loc.start.line, context: context(loc), anchor: anchor(sourceLines, loc).split('\n')[0], text: context(loc) + ':' + branch.type + ':' + anchor(sourceLines, branch.loc).split('\n')[0] + ':' + i + ':' + anchor(sourceLines, loc).split('\n')[0], hits: count(hits[i], file + ' branch ' + id)}));
-    }));
+      return branch.locations.map((loc, i) => {
+        const measured = range(loc);
+        const entry = measured.identity === 'module-entry' || measured.identity.startsWith('function-entry:');
+        const decision = entry ? '' : context(loc);
+        const text = JSON.stringify([decision, entry ? null : position(loc), branch.type, i, entry ? '' : identity(loc), measured.identity]);
+        return {line: loc.start.line, loc, scope: measured.scope, precise: data.all !== true, context: decision, anchor: anchor(sourceLines, loc).split('\n')[0], syntax: measured.syntax, text, key: text, hits: count(hits[i], file + ' branch ' + id)};
+      });
+    });
+    // V8 may expose the same source interval through multiple parent ranges.
+    // Identity comes from source boundaries, not report occurrence order.
+    const uniqueBranches = new Map();
+    for (const item of branchItems) {
+      const previous = uniqueBranches.get(item.key);
+      uniqueBranches.set(item.key, {...item, hits: Math.max(previous?.hits || 0, item.hits)});
+    }
+    const branches = [...uniqueBranches.values()];
     const unmeasuredDecisions = parameters.filter(key => !branches.some(branch => branch.context === key));
     const coverage = Object.fromEntries(Object.entries({lines, functions, branches}).map(([name, items]) => {
       const covered = items.filter(item => item.hits > 0).length;
@@ -80,18 +102,18 @@ export function normalize(root, entries, raw, metadata = {}) {
     }));
     return {file, runtime, source, decisions, unmeasuredDecisions, lines, functions, branches, coverage, all: data.all === true};
   });
-  return {schema: 1, tool: 'c8/V8', measurement: 'Node V8 imports, not native browser/Worker execution', exclusions, ...metadata, files};
+  return {schema: 1, identityVersion: 3, tool: 'c8/V8', measurement: 'Node V8 imports, not native browser/Worker execution', exclusions, ...metadata, files};
 }
 export function readReport(path, expectedInventory) {
   let report;
   try { report = JSON.parse(readFileSync(path, 'utf8')); } catch (error) { throw Error('Required coverage report unavailable: ' + path + ': ' + error.message, {cause: error}); }
-  if (report.schema !== 1 || report.tool !== 'c8/V8' || typeof report.version !== 'string' || !Array.isArray(report.files) || !report.files.length || !report.collection?.rawFiles || !report.collection?.executedModules) throw Error('Invalid or empty required coverage report: ' + path);
+  if (report.schema !== 1 || report.identityVersion !== 3 || report.tool !== 'c8/V8' || typeof report.version !== 'string' || !Array.isArray(report.files) || !report.files.length || !report.collection?.rawFiles || !report.collection?.executedModules) throw Error('Invalid or empty required coverage report: ' + path);
   const paths = new Set();
   for (const file of report.files) {
     if (paths.has(file.file)) throw Error('Duplicate coverage module: ' + file.file);
     paths.add(file.file);
     if (typeof file.source !== 'string' || !Array.isArray(file.decisions) || !Array.isArray(file.unmeasuredDecisions)) throw Error('Missing source decision inventory: ' + file.file);
-    if (file.source.trim() && !file.lines?.length) throw Error('Missing module line evidence: ' + file.file);
+    if (executableLines(file.file, file.source, new Map(file.source.split('\n').map((_, i) => [i + 1, 0]))).length && !file.lines?.length) throw Error('Missing module line evidence: ' + file.file);
     for (const metric of ['lines', 'functions', 'branches']) {
       if (!Array.isArray(file[metric])) throw Error('Missing metric: ' + file.file + ' ' + metric);
       const keys = new Set();
@@ -109,7 +131,7 @@ export function readReport(path, expectedInventory) {
 export function summary(report) {
   const runtimes = {};
   for (const file of report.files) {
-    const runtime = runtimes[file.runtime] ||= {modules: 0, unloaded: 0, nativeRuntime: 'unmeasured', unmeasuredDecisions: 0, lines: {covered: 0, total: 0}, functions: {covered: 0, total: 0}, branches: {covered: 0, total: 0}};
+    const runtime = runtimes[file.runtime] ||= {modules: 0, unloaded: 0, nativeRuntime: report.browserCollection ? 'mapped Chromium CDP evidence; native server/extension/recorder APIs unmeasured' : 'unmeasured', unmeasuredDecisions: 0, lines: {covered: 0, total: 0}, functions: {covered: 0, total: 0}, branches: {covered: 0, total: 0}};
     runtime.modules++;
     runtime.unmeasuredDecisions += file.unmeasuredDecisions.length;
     if (file.all) runtime.unloaded++;
@@ -126,15 +148,17 @@ export function summary(report) {
 export function compare(before, after, commonHead) {
   const common = new Map(commonHead?.files.map(file => [file.file, file]));
   const retainedBranches = [];
-  if (before.tool !== after.tool || before.version !== after.version) throw Error('Coverage tool mismatch');
+  if (before.identityVersion !== after.identityVersion || before.tool !== after.tool || before.version !== after.version || JSON.stringify(before.runtimeVersions) !== JSON.stringify(after.runtimeVersions) || before.nodeVersion !== after.nodeVersion) throw Error('Coverage tool mismatch');
   const failures = [];
   const changed = [];
+  const obligations = [];
   const oldFiles = new Map(before.files.map(file => [file.file, file]));
   for (const file of after.files) {
     const previous = oldFiles.get(file.file);
     const candidate = common.get(file.file);
     const observed = new Set(candidate?.source === file.source ? candidate.branches.filter(branch => branch.hits > 0).map(branch => branch.key) : []);
     const previousLines = previous?.source.split('\n') || [];
+    const correspondence = lineCorrespondence(previous, file);
     if (critical.has(file.file)) for (const decision of file.unmeasuredDecisions) {
       if (!previous?.decisions.includes(decision)) failures.push({file: file.file, metric: 'branches', decision, reason: 'new or changed critical default has no independent branch evidence'});
     }
@@ -142,21 +166,28 @@ export function compare(before, after, commonHead) {
       const prior = new Map((previous?.[metric] || []).map(item => [item.key, item]));
       const current = new Set(file[metric].map(item => item.key));
       for (const item of previous?.[metric] || []) {
+        if (metric === 'lines' && item.tokenKeys && item.tokenKeys.every(key => correspondence.current.has(key))) continue;
         if (item.hits === 0 || current.has(item.key) || (item.context && !file.decisions.includes(item.context))) continue;
+        if (metric === 'branches' && previous.source === file.source && coveredRangePartition(file.source, item, file.branches)) {
+          retainedBranches.push({file: file.file, line: item.line, key: item.key, reason: 'specific candidate V8 ranges cover the missing range'});
+          continue;
+        }
         // Additional tests can split or coalesce V8 ranges. Keep exact positive candidate evidence.
         if (metric === 'branches' && observed.has(item.key)) {
           retainedBranches.push({file: file.file, line: item.line, key: item.key});
           continue;
         }
+        if (metric === 'branches' && item.syntax && !canonical(file.source).includes(item.syntax.slice(1, -1))) continue;
         const sourceAnchor = item.anchor || previousLines[item.line - 1].trim();
         if (sourceAnchor && file.source.includes(sourceAnchor)) failures.push({file: file.file, metric, line: item.line, reason: 'previously covered obligation disappeared from coverage'});
       }
       for (const item of file[metric]) {
-        if (prior.get(item.key)?.hits > 0 && item.hits === 0) failures.push({file: file.file, metric, line: item.line, reason: 'previously covered obligation regressed'});
+        if (!prior.has(item.key) && (metric !== 'lines' || !item.tokenKeys || item.tokenKeys.some(key => !correspondence.prior.has(key)))) obligations.push({file: file.file, metric, line: item.line, hits: item.hits, key: item.key, sourceChanged: previous?.source !== file.source});
+        if ((prior.get(item.key)?.hits > 0 || (metric === 'lines' && item.tokenKeys?.some(key => correspondence.prior.get(key)?.hits > 0))) && item.hits === 0) failures.push({file: file.file, metric, line: item.line, reason: 'previously covered obligation regressed'});
         if (metric === 'branches' && critical.has(file.file) && !prior.has(item.key) && item.hits === 0 && (!previous || (item.context && !previous.decisions.includes(item.context)) || !previous.source.includes(item.anchor))) failures.push({file: file.file, metric, line: item.line, reason: 'new or changed critical branch uncovered'});
       }
       if (metric !== 'lines') continue;
-      const added = file.lines.filter(item => !prior.has(item.key));
+      const added = file.lines.filter(item => !prior.has(item.key) && (!item.tokenKeys || item.tokenKeys.some(key => !correspondence.prior.has(key))));
       if (!added.length) continue;
       const covered = added.filter(item => item.hits > 0).length;
       const percent = covered / added.length * 100;
@@ -164,5 +195,5 @@ export function compare(before, after, commonHead) {
       if (percent < 95) failures.push({file: file.file, metric: 'lines', reason: 'changed c8-line coverage below 95%', covered, total: added.length});
     }
   }
-  return {policy: {changedLines: 95, changedCriticalBranches: 100, regression: 'individual source identities; improvements never offset a regression'}, changed, failures, retainedBranches};
+  return {policy: {changedLines: 95, changedCriticalBranches: 100, regression: 'individual source identities; improvements never offset a regression'}, changed, obligations, failures, retainedBranches};
 }

@@ -1,11 +1,14 @@
 import {spawnSync, execFileSync} from 'node:child_process';
-import {mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, symlinkSync, rmSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, symlinkSync, rmSync, realpathSync, cpSync} from 'node:fs';
 import {resolve, join, relative, dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 import {inventory, roots, exclusions, planSelection, eligible} from './scope.mjs';
 import {normalize, summary, compare, readReport} from './report.mjs';
+import {browserSelection, measureBrowser} from './browser-run.mjs';
+import {combine, mapFor} from './browser-report.mjs';
+import {htmlReport} from './html.mjs';
 
 const ownRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const require = createRequire(import.meta.url);
@@ -19,8 +22,10 @@ export function parseTestResults(output) {
   return counts;
 }
 export function measure(root, output, tests) {
+  root = realpathSync(root);
   mkdirSync(output, {recursive: true});
   if (!tests.length) throw Error('No coverage tests selected');
+  const startingInventory = inventory(root);
   const binary = c8Binary();
   const version = JSON.parse(readFileSync(resolve(dirname(binary), '../package.json'), 'utf8')).version;
   const args = [binary, '--all', '--clean=true', '--exclude-after-remap=true', '--reporter=json', '--reporter=json-summary', '--reports-dir=' + output, '--temp-directory=' + join(output, 'raw'), '--exclude-node-modules=true'];
@@ -45,16 +50,21 @@ export function measure(root, output, tests) {
       if (!script.url.startsWith('file:')) continue;
       const name = relative(root, fileURLToPath(script.url)).replaceAll('\\', '/');
       if (eligible(name)) modules.add(name);
+      if ((eligible(name) || name.startsWith('dist/')) && /\.[cm]?js$/.test(name)) {
+        const source = readFileSync(resolve(root, name), 'utf8');
+        mapFor(root, name, {source, url: script.url});
+      }
     }
   }
   if (!rawFiles.length || !modules.size) throw Error('Empty V8 collection; refusing synthetic all-zero report');
   const entries = inventory(root);
-  const report = normalize(root, entries, JSON.parse(readFileSync(join(output, 'coverage-final.json'), 'utf8')), {version, tests, testResults, collection: {rawFiles: rawFiles.length, executedModules: modules.size}, inventory: entries.map(entry => entry.file)});
+  if (JSON.stringify(entries) !== JSON.stringify(startingInventory)) throw Error('Source revision changed during Node coverage collection');
+  const report = normalize(root, entries, JSON.parse(readFileSync(join(output, 'coverage-final.json'), 'utf8')), {version, nodeVersion: process.version, tests, testResults, collection: {rawFiles: rawFiles.length, executedModules: modules.size}, inventory: entries.map(entry => entry.file)});
   writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2));
   writeFileSync(join(output, 'summary.json'), JSON.stringify(summary(report), null, 2));
   return readReport(join(output, 'report.json'), entries.map(entry => entry.file));
 }
-export function run(base = 'origin/main', output = resolve(ownRoot, 'test-results/functional-coverage')) {
+export async function run(base = 'origin/main', output = resolve(ownRoot, 'test-results/functional-coverage')) {
   output = resolve(output);
   const git = (...args) => execFileSync('git', args, {cwd: ownRoot, maxBuffer: 128 * 1024 * 1024});
   const sha = git('rev-parse', '--verify', base + '^{commit}').toString().trim();
@@ -69,22 +79,49 @@ export function run(base = 'origin/main', output = resolve(ownRoot, 'test-result
     const candidates = selected.supplementalTests;
     const omitted = selected.newFiles;
     mkdirSync(output, {recursive: true});
-    writeFileSync(join(output, 'comparison.json'), JSON.stringify({base: sha, candidate: git('rev-parse', 'HEAD').toString().trim(), tests, excludedNewTests: omitted, selectionChanges: selected, baseCheckout: 'disposable archive removed after measurement', tooling: 'candidate pinned c8/config on both revisions', selection: 'expanded from initial 120-test baseline: baseline plus camera-recorder/playback-manager/cached-player/teacher-feedback-timestamp; supplemental domain/authorization/sync and media lifecycle unit only', caveat: 'native browser, Worker, extension and recorder execution is unmeasured; all eligible source remains in zero-inclusive inventory'}, null, 2));
+    const nativeSelection = browserSelection(disposable, ownRoot);
+    const manifest = {base: sha, candidate: git('rev-parse', 'HEAD').toString().trim(), candidateDirty: Boolean(git('status', '--porcelain', '--untracked-files=normal').toString().trim()), tests, excludedNewTests: omitted, selectionChanges: selected, browserTests: nativeSelection, baseCheckout: 'disposable archive removed after measurement', tooling: 'candidate pinned c8/V8-to-Istanbul/CDP and candidate common scenario bytes on both revisions', caveat: 'native Cloudflare workerd, extension/recorder APIs and inline HTML are unmeasured; all eligible source remains in zero-inclusive inventory'};
+    writeFileSync(join(output, 'comparison.json'), JSON.stringify(manifest, null, 2));
     if (selected.missingFromBase.length || selected.missingFromHead.length) throw Error('Previously selected or required test files are missing: ' + JSON.stringify({base: selected.missingFromBase, head: selected.missingFromHead}));
+    // The common lane uses identical scenario/helper bytes. The independent
+    // Original tests jobs still use frozen base tests and dependencies.
+    for (const path of ['tests', 'scripts', 'config', '.github', 'package.json', 'package-lock.json', 'eslint.config.js']) cpSync(join(ownRoot, path), join(disposable, path), {recursive: true});
     const before = measure(disposable, join(output, 'base'), tests);
     const after = measure(ownRoot, join(output, 'head'), tests);
-    const comparable = compare(before, after);
+    const nativeBefore = await measureBrowser(disposable, join(output, 'browser-base'), nativeSelection.common, {version: before.version}, parseTestResults);
+    const nativeAfter = await measureBrowser(ownRoot, join(output, 'browser-head'), nativeSelection.common, {version: after.version}, parseTestResults);
+    const combinedBefore = combine(before, nativeBefore);
+    const combinedAfter = combine(after, nativeAfter);
+    const comparable = compare(combinedBefore, combinedAfter);
     writeFileSync(join(output, 'comparable-gate.json'), JSON.stringify(comparable, null, 2));
     const supplemental = omitted.length ? measure(ownRoot, join(output, 'supplemental-head'), candidates) : after;
-    const result = {...compare(before, supplemental, after), evidence: omitted.length ? 'baseline versus supplemental head (new candidate tests included)' : 'identical comparative test list'};
+    const nativeSupplemental = nativeSelection.newFiles.length ? await measureBrowser(ownRoot, join(output, 'browser-supplemental-head'), nativeSelection.supplemental, {version: after.version}, parseTestResults) : nativeAfter;
+    const combinedSupplemental = combine(supplemental, nativeSupplemental);
+    const result = {...compare(combinedBefore, combinedSupplemental, combinedAfter), evidence: 'identical comparative scenarios plus separately recorded supplemental candidate scenarios'};
+    for (const [name, report] of [['combined-base', combinedBefore], ['combined-head', combinedAfter], ['combined-supplemental-head', combinedSupplemental]]) writeFileSync(join(output, name + '.json'), JSON.stringify(report, null, 2));
+    manifest.runtimeVersions = combinedSupplemental.runtimeVersions;
+    manifest.mappingGaps = nativeSupplemental.collection.mappingGaps;
+    manifest.testResults = {nodeBase: before.testResults, nodeCommonHead: after.testResults, nodeSupplementalHead: supplemental.testResults, browserBase: nativeBefore.testResults, browserCommonHead: nativeAfter.testResults, browserSupplementalHead: nativeSupplemental.testResults};
+    writeFileSync(join(output, 'comparison.json'), JSON.stringify(manifest, null, 2));
     writeFileSync(join(output, 'gate.json'), JSON.stringify(result, null, 2));
-    console.log(JSON.stringify({base: sha, output, baseSummary: summary(before), headSummary: summary(after), supplementalHeadSummary: summary(supplemental), ...result}, null, 2));
+    htmlReport(output, manifest, supplemental, nativeSupplemental, combinedSupplemental, result);
+    console.log(JSON.stringify({base: sha, output, baseSummary: summary(combinedBefore), headSummary: summary(combinedAfter), supplementalHeadSummary: summary(combinedSupplemental), ...result}, null, 2));
     return result.failures.length ? 1 : 0;
   } finally {
     rmSync(disposable, {recursive: true, force: true});
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  try { process.exitCode = run(process.argv[2], process.argv[3]); }
-  catch (error) { console.error('Functional coverage failed: ' + error.message); process.exitCode = 2; }
+  try { process.exitCode = await run(process.argv[2], process.argv[3]); }
+  catch (error) {
+    console.error('Functional coverage failed: ' + error.message);
+    const output = resolve(process.argv[3] || join(ownRoot, 'test-results/functional-coverage'));
+    mkdirSync(output, {recursive: true});
+    const result = {changed: [], failures: [{file: 'collection', metric: 'collection', reason: error.message}]};
+    writeFileSync(join(output, 'gate.json'), JSON.stringify(result, null, 2));
+    let manifest = {base: process.argv[2], candidate: 'collection failed'};
+    try {manifest = JSON.parse(readFileSync(join(output, 'comparison.json'), 'utf8'));} catch { /* No comparison was completed. */ }
+    htmlReport(output, manifest, {files: []}, {files: []}, {files: []}, result);
+    process.exitCode = 2;
+  }
 }

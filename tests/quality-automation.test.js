@@ -49,7 +49,8 @@ function requireFunctionalGate(value) {
   }
   for (const id of ['coverage', 'mutation']) {
     const artifacts = value.jobs[id].steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'));
-    assert.equal(artifacts.length, 1);
+    assert.equal(artifacts.length, id === 'coverage' ? 2 : 1);
+    for (const artifact of artifacts) assert.equal(artifact.with['if-no-files-found'], 'error', 'Missing evidence is a failed gate');
     assert.equal(artifacts[0].with['if-no-files-found'], 'error', 'Missing evidence is a failed gate');
   }
   assert.ok(!value.jobs.policies.steps.some(step => step.run?.includes('playwright')), 'Policy checks remain browserless');

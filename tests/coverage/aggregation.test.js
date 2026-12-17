@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync, mkdirSync, writeFileSync, rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {browserReport} from '../../scripts/coverage/browser-report.mjs';
+import {inventory} from '../../scripts/coverage/scope.mjs';
+
+test('partial temporal snapshots cannot manufacture hits outside their observed functions', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'coverage-intervals-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  mkdirSync(join(root, 'web')); mkdirSync(join(root, 'raw'));
+  const source = 'export function used() {\n return 1;\n}\nexport function never() {\n return 2;\n}\n';
+  writeFileSync(join(root, 'web/module.js'), source);
+  const usedStart = source.indexOf('function used'), usedEnd = source.indexOf('}') + 1;
+  const neverStart = source.indexOf('function never'), neverEnd = source.lastIndexOf('}') + 1;
+  const fn = (name, startOffset, endOffset, count) => ({functionName: name, isBlockCoverage: true, ranges: [{startOffset, endOffset, count}]});
+  const used = fn('used', usedStart, usedEnd, 1);
+  const script = {id: '1', sessionId: 'session', source, url: 'http://localhost/web/module.js'};
+  const snapshot = functions => ({sessionId: 'session', result: [{scriptId: '1', url: script.url, functions}]});
+  const evidence = {schema: 1, runtime: 'Chromium CDP', browserVersion: {product: 'fixture', jsVersion: 'fixture'}, errors: [], targets: [{sessionId: 'session', isolate: 'isolate'}], scripts: [script], snapshots: [snapshot([fn('', 0, source.length, 1), used, fn('never', neverStart, neverEnd, 0)]), snapshot([used])]};
+  const path = join(root, 'raw/chromium-fixture.json');
+  writeFileSync(path, JSON.stringify(evidence));
+  const report = await browserReport(root, inventory(root), join(root, 'raw'));
+  assert.equal(report.files[0].lines.find(line => line.text === 'return 2;').hits, 0);
+  assert.ok(report.files[0].lines.find(line => line.text === 'return 1;').hits > 0);
+  evidence.snapshots[1].result[0].functions = [];
+  writeFileSync(path, JSON.stringify(evidence));
+  await assert.rejects(browserReport(root, inventory(root), join(root, 'raw')), /Missing Chromium execution ranges/);
+});

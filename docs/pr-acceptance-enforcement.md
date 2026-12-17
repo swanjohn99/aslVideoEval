@@ -14,3 +14,7 @@ The repository administrator must configure the actual GitHub protection rule af
 At implementation time the branch API reported status check enforcement off and no required contexts. The connector cannot write repository branch protection; this document is a configuration checklist, not a claim that it has been applied. The PR must be reviewed and validated on its exact revision. Until repository enforcement is verified, manually require all hosted results to pass.
 
 The browser launcher migration (PR2) is deliberately deferred. The existing live-environment Studio tabs exception remains explicitly tracked in the inventory; it is not mandatory acceptance evidence. No deployment workflows are changed.
+
+## Coverage evidence expansion (#457)
+
+The existing mandatory Functional coverage job additionally installs Chromium and runs native collection fixtures before comparing base/candidate. It publishes raw evidence and directly viewable HTML; failures/missing evidence remain fatal. This changes acceptance control and requires owner review. All existing jobs, final gate dependencies, ten quality scanners, original-test and red-green protections remain intact. Browserless acceptance does not install a browser. No branch-rule or deployment changes are made. Recheck GitHub protection independently for the actual PR revision; workflow configuration is not enforcement evidence.
