@@ -75,7 +75,7 @@ export function normalize(root, entries, raw, metadata = {}) {
       for (let line = loc.start.line; line <= loc.end.line; line++) lineCounts.set(line, Math.max(lineCounts.get(line) || 0, hits));
     }
     const lines = executableLines(file, source, lineCounts);
-    const functions = occurrences(Object.entries(data.fnMap).map(([id, fn]) => ({line: fn.loc.start.line, text: fn.name + ':' + identity(fn.loc), hits: count(data.f[id], file + ' function ' + id)})));
+    const functions = occurrences(Object.entries(data.fnMap).map(([id, fn]) => ({line: fn.loc.start.line, text: identity(fn.loc), hits: count(data.f[id], file + ' function ' + id)})));
     const branchItems = Object.entries(data.branchMap).flatMap(([id, branch]) => {
       const hits = data.b[id];
       if (!Array.isArray(hits) || hits.length !== branch.locations?.length) throw Error('Invalid branch counts: ' + file);
@@ -102,12 +102,12 @@ export function normalize(root, entries, raw, metadata = {}) {
     }));
     return {file, runtime, source, decisions, unmeasuredDecisions, lines, functions, branches, coverage, all: data.all === true};
   });
-  return {schema: 1, identityVersion: 3, tool: 'c8/V8', measurement: 'Node V8 imports, not native browser/Worker execution', exclusions, ...metadata, files};
+  return {schema: 1, identityVersion: 4, tool: 'c8/V8', measurement: 'Node V8 imports, not native browser/Worker execution', exclusions, ...metadata, files};
 }
 export function readReport(path, expectedInventory) {
   let report;
   try { report = JSON.parse(readFileSync(path, 'utf8')); } catch (error) { throw Error('Required coverage report unavailable: ' + path + ': ' + error.message, {cause: error}); }
-  if (report.schema !== 1 || report.identityVersion !== 3 || report.tool !== 'c8/V8' || typeof report.version !== 'string' || !Array.isArray(report.files) || !report.files.length || !report.collection?.rawFiles || !report.collection?.executedModules) throw Error('Invalid or empty required coverage report: ' + path);
+  if (report.schema !== 1 || report.identityVersion !== 4 || report.tool !== 'c8/V8' || typeof report.version !== 'string' || !Array.isArray(report.files) || !report.files.length || !report.collection?.rawFiles || !report.collection?.executedModules) throw Error('Invalid or empty required coverage report: ' + path);
   const paths = new Set();
   for (const file of report.files) {
     if (paths.has(file.file)) throw Error('Duplicate coverage module: ' + file.file);

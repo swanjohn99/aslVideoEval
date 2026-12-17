@@ -53,7 +53,7 @@ try {
     await registration.unregister();
     return result;
   }), 11);
-  assert.equal(await page.evaluate(async () => (await import('/dist/compiled.js')).mapped()), 17);
+  assert.equal(await page.evaluate(async () => (await import('/dist/compiled.js')).mangled()), 17);
   await page.reload();
   await popup.close();
   const direct = await browser.newPage();

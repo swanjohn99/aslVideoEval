@@ -28,8 +28,8 @@ test('real Chromium covers tabs, popup, frame, dynamic imports, worker and sourc
     const original = 'export function mapped() { return 17; }\n';
     put('shared/mapped.ts', original);
     const map = {version: 3, sources: ['../shared/mapped.ts'], sourcesContent: [original], names: [], mappings: 'AAAA'};
-    put('dist/compiled.js', original + '//# sourceMappingURL=data:application/json;base64,' + Buffer.from(JSON.stringify(map)).toString('base64'));
-    put('tests/node.test.js', "import assert from 'node:assert/strict'; import {value} from '../shared/overlap.js'; import {value as other} from '../shared/node-only.js'; assert.equal(value(), 7); assert.equal(other(), 3);\n");
+    put('dist/compiled.js', original.replace('function mapped', 'function mangled') + '//# sourceMappingURL=data:application/json;base64,' + Buffer.from(JSON.stringify(map)).toString('base64'));
+    put('tests/node.test.js', "import assert from 'node:assert/strict'; import {value} from '../shared/overlap.js'; import {value as other} from '../shared/node-only.js'; import {mapped} from '../shared/mapped.ts'; assert.equal(mapped(),17); assert.equal(value(), 7); assert.equal(other(), 3);\n");
     const run = spawnSync(process.execPath, ['--import', resolve(toolingRoot, 'scripts/coverage-preload.mjs'), resolve(import.meta.dirname, 'native-fixture.mjs')], {cwd: toolingRoot, env: {...process.env, CHROMIUM_COVERAGE_DIR: output, NATIVE_FIXTURE_ROOT: root}, encoding: 'utf8', timeout: 90000});
     assert.equal(run.status, 0, run.stdout + run.stderr);
     const evidence = JSON.parse(readFileSync(join(output, readdirSync(output)[0])));
@@ -46,6 +46,7 @@ test('real Chromium covers tabs, popup, frame, dynamic imports, worker and sourc
     assert.ok(file(browser, 'shared/node-only.js').lines.every(item => item.hits === 0));
     assert.ok(file(combined, 'web/unloaded.js').lines.every(item => item.hits === 0));
     for (const metric of ['lines', 'functions', 'branches']) assert.equal(file(combined, 'shared/overlap.js')[metric].length, file(node, 'shared/overlap.js')[metric].length, 'overlapping ' + metric + ' evidence cannot double-count');
+    assert.equal(file(combined, 'shared/mapped.ts').functions.length, file(node, 'shared/mapped.ts').functions.length, 'source-mapped function names cannot duplicate an original source function');
     assert.ok(file(combined, 'shared/overlap.js').lines.every(item => item.nodeHits > 0 && item.browserHits > 0));
     assert.equal(sourcePath(root, 'http://localhost/web/only-browser.js?x=2#ignored'), 'web/only-browser.js');
     assert.throws(() => combine(node, {...browser, version: 'incompatible'}), /Incompatible/);
