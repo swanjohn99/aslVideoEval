@@ -183,7 +183,10 @@ export function compare(before, after, commonHead) {
       }
       for (const item of file[metric]) {
         if (!prior.has(item.key) && (metric !== 'lines' || !item.tokenKeys || item.tokenKeys.some(key => !correspondence.prior.has(key)))) obligations.push({file: file.file, metric, line: item.line, hits: item.hits, key: item.key, sourceChanged: previous?.source !== file.source});
-        if ((prior.get(item.key)?.hits > 0 || (metric === 'lines' && item.tokenKeys?.some(key => correspondence.prior.get(key)?.hits > 0))) && item.hits === 0) failures.push({file: file.file, metric, line: item.line, reason: 'previously covered obligation regressed'});
+        if ((prior.get(item.key)?.hits > 0 || (metric === 'lines' && item.tokenKeys?.some(key => correspondence.prior.get(key)?.hits > 0))) && item.hits === 0) {
+          if (metric === 'branches' && previous.source === file.source && coveredRangePartition(file.source, prior.get(item.key), file.branches, previous.branches)) retainedBranches.push({file: file.file, line: item.line, key: item.key, reason: 'specific candidate V8 ranges preserve the previously covered tokens'});
+          else failures.push({file: file.file, metric, line: item.line, reason: 'previously covered obligation regressed'});
+        }
         if (metric === 'branches' && critical.has(file.file) && !prior.has(item.key) && item.hits === 0 && (!previous || (item.context && !previous.decisions.includes(item.context)) || !previous.source.includes(item.anchor))) failures.push({file: file.file, metric, line: item.line, reason: 'new or changed critical branch uncovered'});
       }
       if (metric !== 'lines') continue;

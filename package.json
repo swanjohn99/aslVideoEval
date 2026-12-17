@@ -49,7 +49,7 @@
     "staging:both": "node tests/classes-data/manual/staging-browser.mjs both",
     "test:functional": "node --test tests/functional-domain/*.test.js tests/functional-authorization/*.test.js tests/functional-sync/*.test.js tests/offline-media-grants.test.js tests/student-offline-readiness.test.js tests/local-blob-dedup.test.js tests/local-video-retention.test.js tests/upload-manager.test.js tests/class-archive.test.js tests/media-functional/lifecycle.test.js tests/camera-recorder.test.js tests/playback-manager.test.js tests/cached-player.test.js tests/teacher-feedback-timestamp.test.js",
     "test:coverage:fixtures": "node --test tests/coverage/gate.test.js tests/coverage/refactor.test.js tests/coverage/reporting.test.js tests/coverage/aggregation.test.js tests/coverage/range-correspondence.test.js tests/coverage/source-identity.test.js tests/coverage/runtime-union.test.js tests/coverage/nonexecutable-ranges.test.js",
-    "test:coverage:browser-fixtures": "node --test tests/coverage/native-browser.test.js",
+    "test:coverage:browser-fixtures": "node --test tests/coverage/native-browser.test.js tests/coverage/studio-lock-browser.test.js tests/coverage/teacher-transport-browser.test.js",
     "test:coverage": "node scripts/coverage/run.mjs",
     "test:mutation": "node --test tests/mutation/policy.test.js tests/mutation/pilot.test.js && node tests/mutation/pilot.mjs test-results/mutation/report.json",
     "test:media:lifecycle": "node --test tests/media-functional/*.test.js",

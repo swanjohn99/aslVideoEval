@@ -18,6 +18,9 @@ export function browserTests(root) {
     'tests/functional-sync/browser/indexed-recovery.test.js',
     'tests/functional-sync/browser/storage-recovery.test.js', 'tests/functional-sync/browser/sessions.test.js',
   ];
+  for (const scenario of ['tests/coverage/studio-lock-browser.test.js', 'tests/coverage/teacher-transport-browser.test.js']) {
+    if (existsSync(resolve(root, scenario))) files.push(scenario);
+  }
   const proofs = resolve(root, 'tests/red-green');
   if (existsSync(proofs)) for (const name of readdirSync(proofs)) {
     if (name.endsWith('.json') && JSON.parse(requireText(join(proofs, name))).browser === 'chromium') files.push('tests/red-green/' + name.replace(/\.json$/, '.test.js'));
