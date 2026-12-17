@@ -6,19 +6,17 @@ if (process.env.CHROMIUM_COVERAGE_DIR) {
   chromium.launch = async (options = {}) => {
     const {browser, collector, dispose} = await launchCovered(chromium, options, process.env.CHROMIUM_COVERAGE_DIR);
     const activity = new WeakMap();
+    const requestsSeen = new WeakSet(), requestCounts = new Map();
     const settle = async page => {
       if (!page.isClosed() && page.url() !== 'about:blank') {
         const state = activity.get(page);
         if (!state) throw Error('Missing native page request checkpoint');
         const deadline = Date.now() + 30000;
         while (state.pending.size || Date.now() - state.last < 500) {
-          // Playwright may omit requestfinished for a SharedWorker main script.
-          // Its parsed source plus recorded native execution proves that load
-          // completed; an unmatched or unobserved request still blocks/fails.
+          // A missing finish marker needs actual native completion evidence.
           for (const request of state.pending) {
-            if (request.resourceType() !== 'script') continue;
-            const loaded = [...collector.targets.values()].some(target => target.initialized && ['worker', 'shared_worker', 'service_worker'].includes(target.type) && [...target.scripts.values()].some(script => script.url === request.url() && target.observed.has(JSON.stringify([script.scriptId, script.url]))));
-            if (loaded) {state.pending.delete(request); state.last = Date.now();}
+            const workerLoaded = request.resourceType() === 'script' && [...collector.targets.values()].some(target => !target.detached && target.initialized && ['worker', 'shared_worker', 'service_worker'].includes(target.type) && [...target.scripts.values()].some(script => script.url === request.url() && target.observed.has(JSON.stringify([script.scriptId, script.url]))));
+            if (workerLoaded || collector.requestCompleted(request.url(), requestCounts.get(request.url()))) {state.pending.delete(request); state.last = Date.now();}
           }
           if (Date.now() >= deadline) throw Error('Native request checkpoint timed out with ' + state.pending.size + ' pending requests');
           await new Promise(resolve => setTimeout(resolve, 25));
@@ -30,7 +28,10 @@ if (process.env.CHROMIUM_COVERAGE_DIR) {
       if (activity.has(page)) return;
       const state = {pending: new Set(), last: Date.now()};
       activity.set(page, state);
-      page.on('request', request => {state.pending.add(request); state.last = Date.now();});
+      page.on('request', request => {
+        if (!requestsSeen.has(request)) {requestsSeen.add(request); requestCounts.set(request.url(), (requestCounts.get(request.url()) || 0) + 1);}
+        state.pending.add(request); state.last = Date.now();
+      });
       const finished = request => {state.pending.delete(request); state.last = Date.now();};
       page.on('requestfinished', finished);
       page.on('requestfailed', finished);

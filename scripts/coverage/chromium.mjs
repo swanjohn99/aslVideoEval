@@ -18,6 +18,7 @@ export class ChromiumCoverage {
     this.pauses = new Map();
     this.sequence = 0;
     this.snapshots = [];
+    this.requestCounts = new Map();
   }
   async connect(endpoint) {
     this.socket = new WebSocket(endpoint);
@@ -73,9 +74,31 @@ export class ChromiumCoverage {
       if (target) target.detached = true;
     }
     const target = this.targets.get(sessionId);
+    if (target && method === 'Network.requestWillBeSent') {
+      this.requestCounts.set(params.request.url, (this.requestCounts.get(params.request.url) || 0) + 1);
+      target.network.set(params.requestId, {url: params.request.url, start: params.wallTime * 1000, received: 0, length: null, complete: false});
+    }
+    const request = target?.network.get(params?.requestId);
+    if (request && method === 'Network.responseReceived') {
+      const headers = Object.fromEntries(Object.entries(params.response.headers).map(([name, value]) => [name.toLowerCase(), value]));
+      if ((!headers['content-encoding'] || headers['content-encoding'] === 'identity') && /^\d+$/.test(headers['content-length'] || '')) request.length = Number(headers['content-length']);
+      request.complete ||= request.length === 0;
+    }
+    if (request && method === 'Network.dataReceived') {
+      request.received += params.dataLength;
+      request.complete ||= request.length !== null && request.received === request.length;
+    }
+    if (request && ['Network.loadingFinished', 'Network.loadingFailed'].includes(method)) request.complete = true;
     if (method === 'Debugger.scriptParsed' && target && params.url) {
-      this.track(this.send('Debugger.getScriptSource', {scriptId: params.scriptId}, sessionId).then(({scriptSource}) => {
-        target.scripts.set(JSON.stringify([params.scriptId, params.url]), {...params, source: scriptSource});
+      const remember = (source, sourceEvidence) => target.scripts.set(JSON.stringify([params.scriptId, params.url]), {...params, source, sourceEvidence});
+      const cached = this.sourceFor(params);
+      if (cached !== undefined) remember(cached, 'same-browser URL and native content hash');
+      else this.track(this.send('Debugger.getScriptSource', {scriptId: params.scriptId}, sessionId).then(({scriptSource}) => {
+        remember(scriptSource, 'Debugger.getScriptSource');
+      }).catch(error => {
+        const concurrent = this.sourceFor(params);
+        if (concurrent === undefined || !error.message.startsWith('Debugger.getScriptSource: No script for id:')) throw error;
+        remember(concurrent, 'same-browser URL and native content hash');
       }));
     }
     if (method === 'Debugger.paused' && target) {
@@ -97,7 +120,7 @@ export class ChromiumCoverage {
     if (method === 'Profiler.preciseCoverageDeltaUpdate' && target) this.record(target, params.result);
   }
   async attach({sessionId, targetInfo, waitingForDebugger}) {
-    const target = {sessionId, waitingForDebugger, ...targetInfo, scripts: new Map(), observed: new Set(), detached: false, mainPaused: Promise.withResolvers(), initialization: Promise.withResolvers()};
+    const target = {sessionId, waitingForDebugger, ...targetInfo, scripts: new Map(), observed: new Set(), network: new Map(), detached: false, mainPaused: Promise.withResolvers(), initialization: Promise.withResolvers()};
     this.targets.set(sessionId, target);
     // A tab target is a container, not a JavaScript isolate. Auto-attach to its
     // page/frame descendants too. Unsupported targets must never remain paused.
@@ -118,6 +141,7 @@ export class ChromiumCoverage {
           this.send('Debugger.enable', {}, sessionId),
         ];
         if (worker) startup.push(this.send('Debugger.setInstrumentationBreakpoint', {instrumentation: 'beforeScriptExecution'}, sessionId).then(({breakpointId}) => {target.startupBreakpoint = breakpointId;}));
+        if (['page', 'iframe'].includes(targetInfo.type)) startup.push(this.send('Network.enable', {}, sessionId));
         const initialized = Promise.all(startup);
         initialized.catch(() => {});
         if (worker) {
@@ -170,6 +194,18 @@ export class ChromiumCoverage {
     }
     this.snapshots.push({target: {id: target.targetId, type: target.type}, sessionId: target.sessionId, result});
   }
+  sourceFor({url, hash}) {
+    if (!hash) return undefined;
+    for (const target of this.targets.values()) for (const script of target.scripts.values()) {
+      if (script.url === url && script.hash === hash && typeof script.source === 'string') return script.source;
+    }
+    return undefined;
+  }
+  requestCompleted(url, observedCount) {
+    if (this.requestCounts.get(url) !== observedCount) return false;
+    const requests = [...this.targets.values()].flatMap(target => [...target.network.values()]).filter(request => request.url === url);
+    return requests.length > 0 && requests.every(request => request.complete);
+  }
   async flush() {
     // Serialize snapshots: takePreciseCoverage resets counters.
     const previous = this.flushing;
@@ -206,7 +242,7 @@ export class ChromiumCoverage {
       }
     }
     const scripts = [...this.targets.values()].flatMap(target => [...target.scripts.values()].map(script => ({sessionId: target.sessionId, id: script.scriptId, ...script})));
-    const evidence = {schema: 1, runtime: 'Chromium CDP', scenario: process.argv.slice(1), nodeVersion: process.version, browserVersion: this.browserVersion, targets: [...this.targets.values()].map(({scripts, observed, mainPaused, initialization, ...target}) => ({...target, scripts: scripts.size, observed: observed.size})), scripts, snapshots: this.snapshots, errors: this.errors};
+    const evidence = {schema: 1, runtime: 'Chromium CDP', networkRequestCounts: Object.fromEntries(this.requestCounts), scenario: process.argv.slice(1), nodeVersion: process.version, browserVersion: this.browserVersion, targets: [...this.targets.values()].map(({scripts, observed, network, mainPaused, initialization, ...target}) => ({...target, scripts: scripts.size, observed: observed.size, network: [...network.values()]})), scripts, snapshots: this.snapshots, errors: this.errors};
     mkdirSync(this.directory, {recursive: true});
     writeFileSync(this.evidencePath, JSON.stringify(evidence));
     this.socket.close();
