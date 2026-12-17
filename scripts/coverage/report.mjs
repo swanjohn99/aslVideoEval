@@ -2,6 +2,7 @@ import ts from 'typescript';
 import {readFileSync} from 'node:fs';
 import {resolve, relative} from 'node:path';
 import {critical, exclusions} from './scope.mjs';
+import {classifiedLines} from './browser-only.mjs';
 
 function count(value, label) {
   if (!Number.isInteger(value) || value < 0) throw Error('Invalid coverage count: ' + label);
@@ -123,7 +124,9 @@ export function summary(report) {
   }
   return runtimes;
 }
-export function compare(before, after, commonHead) {
+export function compare(before, after, commonHead, classifications = []) {
+  const browserLines = classifiedLines(classifications, after);
+  const browserOnly = [];
   const common = new Map(commonHead?.files.map(file => [file.file, file]));
   const retainedBranches = [];
   if (before.tool !== after.tool || before.version !== after.version) throw Error('Coverage tool mismatch');
@@ -156,7 +159,10 @@ export function compare(before, after, commonHead) {
         if (metric === 'branches' && critical.has(file.file) && !prior.has(item.key) && item.hits === 0 && (!previous || (item.context && !previous.decisions.includes(item.context)) || !previous.source.includes(item.anchor))) failures.push({file: file.file, metric, line: item.line, reason: 'new or changed critical branch uncovered'});
       }
       if (metric !== 'lines') continue;
-      const added = file.lines.filter(item => !prior.has(item.key));
+      const newLines = file.lines.filter(item => !prior.has(item.key));
+      const classified = newLines.filter(item => browserLines.get(file.file)?.has(item.line));
+      if (classified.length) browserOnly.push({file: file.file, lines: classified.map(item => item.line)});
+      const added = newLines.filter(item => !browserLines.get(file.file)?.has(item.line));
       if (!added.length) continue;
       const covered = added.filter(item => item.hits > 0).length;
       const percent = covered / added.length * 100;
@@ -164,5 +170,5 @@ export function compare(before, after, commonHead) {
       if (percent < 95) failures.push({file: file.file, metric: 'lines', reason: 'changed c8-line coverage below 95%', covered, total: added.length});
     }
   }
-  return {policy: {changedLines: 95, changedCriticalBranches: 100, regression: 'individual source identities; improvements never offset a regression'}, changed, failures, retainedBranches};
+  return {policy: {changedLines: 95, changedCriticalBranches: 100, regression: 'individual source identities; improvements never offset a regression'}, changed, failures, retainedBranches, browserOnly};
 }

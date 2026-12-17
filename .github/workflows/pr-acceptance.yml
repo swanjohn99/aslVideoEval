@@ -259,6 +259,8 @@ jobs:
         run: node --test tests/classes-data/integration/instructional-content.test.js
       - name: Test Studio HTML-first scaffold
         run: node --test tests/studio-html-first.test.js
+      - name: Execute all classified native browser behavioral mappings
+        run: node scripts/coverage/browser-behaviors.mjs
       - name: Run accumulated regression proofs and red-green harness
         run: node --test tests/red-green/*.test.js
   comment-sync:
