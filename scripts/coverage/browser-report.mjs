@@ -60,11 +60,11 @@ export async function browserReport(root, entries, directory, metadata = {}) {
       const target = raw.targets.find(target => target.sessionId === script.sessionId);
       if (!raw.snapshots.some(snapshot => raw.targets.find(other => other.sessionId === snapshot.sessionId)?.isolate === target?.isolate && snapshot.result?.some(range => range.scriptId === script.id && range.url === script.url))) throw Error('Missing Chromium script ranges: ' + script.url);
     }
-    const scripts = new Map(raw.scripts.map(script => [script.sessionId + ':' + script.id, script]));
+    const scripts = new Map(raw.scripts.map(script => [JSON.stringify([script.sessionId, script.id, script.url]), script]));
     for (const snapshot of raw.snapshots) {
       if (!Array.isArray(snapshot.result)) throw Error('Invalid Chromium snapshot');
       for (const range of snapshot.result) {
-        const script = scripts.get(snapshot.sessionId + ':' + range.scriptId) || raw.scripts.find(script => script.id === range.scriptId && script.url === range.url);
+        const script = scripts.get(JSON.stringify([snapshot.sessionId, range.scriptId, range.url])) || raw.scripts.find(script => script.id === range.scriptId && script.url === range.url);
         if (!script) {
           if (/\.[cm]?js(?:[?#]|$)/.test(range.url)) throw Error('Missing Chromium script source: ' + range.url);
           continue;

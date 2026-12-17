@@ -75,7 +75,7 @@ export class ChromiumCoverage {
     const target = this.targets.get(sessionId);
     if (method === 'Debugger.scriptParsed' && target && params.url) {
       this.track(this.send('Debugger.getScriptSource', {scriptId: params.scriptId}, sessionId).then(({scriptSource}) => {
-        target.scripts.set(params.scriptId, {...params, source: scriptSource});
+        target.scripts.set(JSON.stringify([params.scriptId, params.url]), {...params, source: scriptSource});
       }));
     }
     if (method === 'Debugger.paused' && target) {
@@ -161,8 +161,8 @@ export class ChromiumCoverage {
   }
   record(target, result) {
     for (const script of result) {
-      target.observed.add(script.scriptId);
-      for (const other of this.targets.values()) if (target.isolate && other.isolate === target.isolate) other.observed.add(script.scriptId);
+      target.observed.add(JSON.stringify([script.scriptId, script.url]));
+      for (const other of this.targets.values()) if (target.isolate && other.isolate === target.isolate) other.observed.add(JSON.stringify([script.scriptId, script.url]));
     }
     this.snapshots.push({target: {id: target.targetId, type: target.type}, sessionId: target.sessionId, result});
   }
@@ -194,14 +194,14 @@ export class ChromiumCoverage {
     // script through a different session than its scriptParsed event.
     for (const snapshot of this.snapshots) {
       const isolate = this.targets.get(snapshot.sessionId)?.isolate;
-      for (const script of snapshot.result) for (const target of this.targets.values()) if (target.isolate === isolate) target.observed.add(script.scriptId);
+      for (const script of snapshot.result) for (const target of this.targets.values()) if (target.isolate === isolate) target.observed.add(JSON.stringify([script.scriptId, script.url]));
     }
     for (const target of this.targets.values()) {
       for (const [id, script] of target.scripts) {
         if (/^(https?:|file:|blob:)/.test(script.url) && /\.[cm]?js(?:[?#]|$)/.test(script.url) && !target.observed.has(id)) this.errors.push('Missing target script coverage: ' + target.type + ' ' + script.url);
       }
     }
-    const scripts = [...this.targets.values()].flatMap(target => [...target.scripts].map(([id, script]) => ({sessionId: target.sessionId, id, ...script})));
+    const scripts = [...this.targets.values()].flatMap(target => [...target.scripts.values()].map(script => ({sessionId: target.sessionId, id: script.scriptId, ...script})));
     const evidence = {schema: 1, runtime: 'Chromium CDP', scenario: process.argv.slice(1), nodeVersion: process.version, browserVersion: this.browserVersion, targets: [...this.targets.values()].map(({scripts, observed, mainPaused, initialization, ...target}) => ({...target, scripts: scripts.size, observed: observed.size})), scripts, snapshots: this.snapshots, errors: this.errors};
     mkdirSync(this.directory, {recursive: true});
     writeFileSync(this.evidencePath, JSON.stringify(evidence));
