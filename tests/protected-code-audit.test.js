@@ -5,7 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {parse} from 'yaml';
-import {auditFiles, classify, protectedPath, renderHtml, renderSummary, fullPatch, selectAuditPr} from '../scripts/protected-code-audit.mjs';
+import {auditFiles, classify, protectedPath, renderHtml, renderSummary, fullPatch, selectAuditPr, categoryCounts} from '../scripts/protected-code-audit.mjs';
 
 const file = (filename, status = 'modified', extra = {}) =>
   ({filename, status, additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-old\n+new', ...extra});
@@ -125,4 +125,66 @@ test('complete Git patches include exact removed and added lines, even beyond th
   } finally {
     rmSync(cwd, {recursive: true, force: true});
   }
+});
+
+test('classifies new tests separately from insertions, replacements, deletion and moves', () => {
+  const items = [
+    file('tests/new.test.js', 'added', {deletions: 0, patch: '@@ -0,0 +1 @@\n+test("new", fn);'}),
+    file('tests/existing.test.js', 'modified', {deletions: 0, patch: '@@ -1,0 +2 @@\n+test("new", fn);'}),
+    file('tests/existing2.test.js', 'modified', {patch: '@@ -1 +1 @@\n-assert.equal(x, 1);\n+assert.equal(x, 2);'}),
+    file('tests/existing3.test.js', 'modified'),
+    file('tests/deleted.test.js', 'removed'),
+    file('web/moved.js', 'renamed', {previous_filename: 'tests/moved.test.js'})
+  ];
+  const report = auditFiles(items, items.length);
+  assert.deepEqual(report.findings.map(item => item.category), [
+    'New test file', 'Additions to existing test', 'Potential test weakening',
+    'Existing test changed', 'Test file deleted', 'Test file renamed or moved'
+  ]);
+  assert.deepEqual(report.findings.map(item => item.level), ['info', 'review', 'review', 'review', 'review', 'review']);
+  assert.equal(report.review, 5);
+  assert.equal(Object.fromEntries(categoryCounts(report.findings))['New test file'], 1);
+  assert.match(renderHtml(report, revision), /Change categories \(file counts\)/);
+  assert.match(renderSummary(report, revision), /Additions to existing test: 1/);
+});
+
+test('insertions that can alter existing behavior are never silently cleared', () => {
+  for (const line of ['test.skip("x", fn)', 'test("x", {skip: reason}, fn)', 'it.only("x", fn)',
+    'test("x", {todo: true}, fn)', 'xit("x", fn)', 't.skip("reason")']) {
+    const item = classify(file('tests/a.test.js', 'modified', {deletions: 0, patch: '+'
+      + line}));
+    assert.equal(item.category, 'Potential test weakening', line);
+    assert.equal(item.level, 'review', line);
+  }
+  for (const line of ['return;', 'assert.equal(a, b);', 'mock.method(store, "save", noop);']) {
+    const item = classify(file('tests/a.test.js', 'modified', {deletions: 0, patch: '+' + line}));
+    assert.equal(item.category, 'Additions to existing test');
+    assert.equal(item.level, 'review');
+  }
+  assert.equal(classify(file('tests/a.test.js', 'added', {patch: 'GIT binary patch\nliteral 1'})).level, 'review');
+  assert.equal(classify(file('tests/a.test.js', 'added', {patch: undefined})).level, 'review');
+});
+
+test('protects colocated test files, nested fixtures, and nested tooling without misclassifying normal runtime', () => {
+  for (const path of ['extension/background.test.js', 'slide-recorder/src/ui/App.test.tsx',
+    'slide-recorder/e2e/shell.spec.ts', 'slide-recorder/scripts/launcher-lock.test.mjs']) {
+    assert.equal(classify(file(path)).category, 'Existing test changed', path);
+  }
+  for (const path of ['tests/helpers/dom.js', 'slide-recorder/src/test/setup.ts', 'slide-recorder/e2e/fixture.ts']) {
+    assert.equal(classify(file(path)).category, 'Test helper or fixture changed', path);
+  }
+  for (const path of ['slide-recorder/vite.config.ts', '.github/workflows/pr-acceptance.yml',
+    'scripts/original-test-integrity.mjs', 'package-lock.json']) {
+    assert.equal(classify(file(path)).category, 'Enforcement or tooling changed', path);
+  }
+  assert.equal(classify(file('docs/testing-strategy.md')).category, 'Protected guidance changed');
+  assert.equal(classify(file('extension/background.js')), null);
+  assert.equal(classify(file('slide-recorder/src/ui/App.tsx')), null);
+});
+
+test('complete patches distinguish Git headers from source lines beginning with repeated signs', () => {
+  const patch = 'diff --git a/tests/a.test.js b/tests/a.test.js\n--- a/tests/a.test.js\n+++ b/tests/a.test.js\n@@ -1 +1 @@\n---counter; assert.equal(a, b);\n+++counter;';
+  const item = classify(file('tests/a.test.js', 'modified', {patch}));
+  assert.equal(item.category, 'Potential test weakening');
+  assert.ok(item.signals.some(signal => signal.includes('Assertion line removed')));
 });
