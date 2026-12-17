@@ -2,21 +2,33 @@ import {execFileSync} from 'node:child_process';
 import {appendFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {api} from './github-api.mjs';
 
-const TEST_FILE = /^tests\/.+\.test\.(?:js|mjs|cjs|ts|mts|cts)$/;
+const TEST_FILE = /(?:^|\/)[^/]+\.(?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/;
+const TEST_SUPPORT = /^(?:tests\/|slide-recorder\/(?:e2e\/|src\/test\/))/;
 const PROTECTED_PATH = /^(?:tests\/|\.github\/|\.codex\/|\.cursor\/|scripts\/|config\/|docs\/|AGENTS\.md$|\.gitignore$)/;
-const CONTROL_FILE = /(?:^|\/)(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|\.npmrc|(?:eslint|playwright|vitest|jest|stylelint|knip|tsconfig|actionlint)(?:[.-][^/]*)?|\.eslintrc[^/]*|\.dependency-cruiser[^/]*|\.jscpd[^/]*|\.stylelintrc[^/]*|\.htmlvalidate[^/]*|\.nycrc[^/]*|AGENTS\.md)$/;
+const CONTROL_FILE = /(?:^|\/)(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|\.npmrc|(?:eslint|playwright|vitest|vite|jest|stylelint|knip|tsconfig|actionlint)(?:[.-][^/]*)?|\.eslintrc[^/]*|\.dependency-cruiser[^/]*|\.jscpd[^/]*|\.stylelintrc[^/]*|\.htmlvalidate[^/]*|\.nycrc[^/]*|AGENTS\.md)$/;
 const ASSERTION = /\b(?:assert(?:\.[\w]+)?|expect)\s*\(/;
 const TEST_DECLARATION = /\b(?:test|it|describe)\s*\(/;
-const TEST_MODIFIER = /\b(?:test|it|describe)\s*\.\s*(?:skip|todo|only)\b|\bskip\s*:\s*true\b/;
+const TEST_MODIFIER = /\b(?:test|it|describe|suite)\s*\.\s*(?:skip|todo|only)\b|\b(?:skip|todo|only)\s*:\s*(?!false\b)[\w"'\x60]|\b(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(|\.\s*(?:skip|todo|only)\s*\(|\b(?:test-name-pattern|test-skip-pattern|test-only)\b/;
 
 export function protectedPath(path) {
-  return typeof path === 'string' && (PROTECTED_PATH.test(path) || CONTROL_FILE.test(path));
+  return typeof path === 'string' && (PROTECTED_PATH.test(path) || CONTROL_FILE.test(path) || TEST_FILE.test(path) || TEST_SUPPORT.test(path));
 }
 
+// Work from full Git hunks, not API excerpts. Headerless patches are accepted
+// for callers using GitHub's patch representation and existing audit fixtures.
 function changedLines(patch, prefix) {
-  return (patch ?? '').split('\n').filter(line => line.startsWith(prefix) &&
-    !line.startsWith(prefix.repeat(3))).map(line => line.slice(1));
+  const lines = (patch ?? '').split('\n');
+  const hasHunks = lines.some(line => line.startsWith('@@ '));
+  let inHunk = !hasHunks;
+  const result = [];
+  for (const line of lines) {
+    if (line.startsWith('diff --git ')) inHunk = false;
+    if (line.startsWith('@@ ')) inHunk = true;
+    if (inHunk && line.startsWith(prefix)) result.push(line.slice(1));
+  }
+  return result;
 }
 
 function patchSignals(file) {
@@ -24,10 +36,27 @@ function patchSignals(file) {
   const added = changedLines(file.patch, '+');
   const signals = [];
   if (!file.patch) signals.push('No text patch supplied by GitHub; inspect the full diff.');
+  if (/^GIT binary patch$|^Binary files .* differ$/m.test(file.patch ?? '')) signals.push('Binary test change; text inspection unavailable.');
   if (removed.some(line => ASSERTION.test(line))) signals.push('Assertion line removed or replaced.');
   if (removed.some(line => TEST_DECLARATION.test(line))) signals.push('Test declaration removed or replaced.');
   if (added.some(line => TEST_MODIFIER.test(line))) signals.push('Possible skip, todo or exclusive-test marker added.');
   return signals;
+}
+
+function testCategory(file, signals) {
+  if (file.status === 'removed') return 'Test file deleted';
+  if (file.status === 'renamed') return 'Test file renamed or moved';
+  if (signals.length) return 'Potential test weakening';
+  if (file.status === 'added') return 'New test file';
+  if (file.status === 'modified' && file.deletions === 0 &&
+      file.additions > 0 && !changedLines(file.patch, '-').length) return 'Additions to existing test';
+  return 'Existing test changed';
+}
+
+function protectedCategory(paths) {
+  if (paths.some(path => CONTROL_FILE.test(path) || /^(?:\.github\/|scripts\/|config\/|\.gitignore$)/.test(path))) return 'Enforcement or tooling changed';
+  if (paths.some(path => TEST_SUPPORT.test(path))) return 'Test helper or fixture changed';
+  return 'Protected guidance changed';
 }
 
 export function classify(file) {
@@ -35,10 +64,17 @@ export function classify(file) {
   if (!paths.some(protectedPath)) return null;
   const isTest = paths.some(path => TEST_FILE.test(path));
   const signals = isTest ? patchSignals(file) : [];
-  const isNewTest = file.status === 'added' && TEST_FILE.test(file.filename);
+  const category = isTest ? testCategory(file, signals) : protectedCategory(paths);
   if (isTest && file.status === 'removed') signals.push('Existing test file deleted.');
-  const informational = isNewTest && signals.length === 0;
-  return {...file, level: informational ? 'info' : 'review', signals};
+  if (category === 'Additions to existing test') signals.push('Insertions only; inspect for changes to existing test behavior.');
+  const level = category === 'New test file' ? 'info' : 'review';
+  return {...file, category, level, signals};
+}
+
+export function categoryCounts(findings) {
+  const counts = new Map();
+  for (const {category} of findings) counts.set(category, (counts.get(category) ?? 0) + 1);
+  return [...counts].sort(([a], [b]) => a.localeCompare(b));
 }
 
 function validFile(file) {
@@ -79,7 +115,7 @@ function formatPatch(patch) {
 
 function htmlRow(file) {
   const patch = file.patch ?? 'Patch unavailable; audit evidence incomplete.';
-  return '<tr><td>' + escapeHtml(file.level) + '</td><td>' + escapeHtml(pathLabel(file)) +
+  return '<tr><td>' + escapeHtml(file.level) + '</td><td>' + escapeHtml(file.category) + '</td><td>' + escapeHtml(pathLabel(file)) +
     '</td><td>' + escapeHtml(file.status) + '</td><td>+' + file.additions + ' / −' + file.deletions +
     '</td><td>' + escapeHtml(file.signals.join(' ') || 'Protected path change; inspect as needed.') +
     '<details' + (file.level === 'review' ? ' open' : '') + '><summary>Complete Git diff</summary><pre>' + formatPatch(patch) + '</pre></details></td></tr>';
@@ -95,30 +131,26 @@ export function renderHtml(report, revision) {
     ' | Base: ' + escapeHtml(revision.base) + ' | Head: ' + escapeHtml(revision.head) + '</p><p>' +
     report.total + ' changed files · ' + report.findings.length + ' protected paths · ' + report.review +
     ' requiring review</p><p>Advisory only. Signals are textual heuristics, not proof of weaker assertions. ' +
-    'Every protected path is listed with its full Git diff. Review rows caused the advisory failure; informational rows did not.</p>' +
-    '<table><thead><tr><th>Level</th><th>Path</th><th>Change</th><th>Lines</th><th>Signals and evidence</th></tr></thead><tbody>' +
+    'Every protected path is listed with its full Git diff. Review rows caused the advisory failure; informational rows did not. Insertions into existing tests still require review.</p>' +
+    '<h3>Change categories (file counts)</h3><ul>' + categoryCounts(report.findings).map(([name, count]) => '<li>' + escapeHtml(name) + ': ' + count + '</li>').join('') + '</ul>' +
+    '<table><thead><tr><th>Level</th><th>Category</th><th>Path</th><th>Change</th><th>Lines</th><th>Signals and evidence</th></tr></thead><tbody>' +
     report.findings.map(htmlRow).join('') + '</tbody></table></html>\n';
 }
 
 export function renderSummary(report, revision) {
   const rows = report.findings.slice(0, 100).map(file =>
     '| ' + escapeMarkdown(pathLabel(file)) + ' | ' + file.status + ' | +' + file.additions +
-    ' / −' + file.deletions + ' | ' + file.level + ' | ' + file.signals.join(' ') + ' |');
+    ' / −' + file.deletions + ' | ' + file.level + ' | ' + file.category + ' | ' + file.signals.join(' ') + ' |');
   return ['## Protected Code Integrity Audit', '',
     report.review ? '**Review needed — advisory failure.**' : '**No protected changes requiring review.**',
     '', 'PR #' + revision.number + ' — head: ' + revision.head + ', base: ' + revision.base,
     '', report.total + ' changed files; ' + report.findings.length + ' protected paths; ' +
     report.review + ' require review.', '',
-    '| File | Change | Lines | Level | Signals |', '|---|---|---|---|---|', ...rows, '',
+    ...categoryCounts(report.findings).map(([name, count]) => '- ' + name + ': ' + count), '',
+    '| File | Change | Lines | Level | Category | Signals |', '|---|---|---|---|---|---|', ...rows, '',
     report.findings.length > 100 ? 'All additional entries are in the directly viewable HTML report.' : '',
     'Open protected-code-audit.html using the direct link below. The report includes complete Git diffs.',
     'Signals are heuristic; passing the audit does not certify test quality.', ''].join('\n');
-}
-
-function api(endpoint, paginate = false) {
-  const args = ['api', endpoint];
-  if (paginate) args.push('--paginate', '--slurp');
-  return JSON.parse(execFileSync('gh', args, {encoding: 'utf8', maxBuffer: 64 * 1024 * 1024}));
 }
 
 function checkRevision(pr, revision) {

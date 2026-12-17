@@ -48,7 +48,9 @@ GitHub Actions is the authoritative automated PR acceptance environment. A devel
 ## Original test integrity
 
 - Original behavioral suites run on the exact PR/merge-group candidate application with tests, fixtures, scripts, workflow selection and locked dependencies from the actual target base, in a disposable workspace. Both the original and normal candidate lanes must pass. Add new tests to the candidate lane; never edit original tests to bypass a failure.
-- Do not weaken original-test selection, overlay scope, dependency isolation, or the final gate. Intentional incompatible business-rule changes or changes requiring new dependencies need explicit owner review; a narrowly scoped exception mechanism is not yet implemented. Do not invent an exemption or bypass the gate. Changes to acceptance control files require owner review; the advisory protected-code report remains enabled.
+- Do not weaken original-test selection, overlay scope, dependency isolation, or the final gate. Intentional incompatible business-rule changes or changes requiring new dependencies need explicit owner review. The only original-test exception is the owner-authored, exact-head/base PR comment documented in the testing strategy; agents must never post, edit, revoke or manufacture this approval on the owner's behalf. Do not invent an exemption or bypass the gate. Changes to acceptance control files require owner review; the advisory protected-code report remains enabled.
+
+- The protected-code audit distinguishes new test files, additions to existing tests, potential weakening, deletions/moves, fixtures/helpers, tooling and guidance. Prefer separate new test files where practical. Additions to existing tests remain reviewable; do not treat textual classification as proof of behavioral equivalence or an approval. Existing mandatory original/candidate lanes remain unchanged.
 
 ## Separate tests from deployment
 
