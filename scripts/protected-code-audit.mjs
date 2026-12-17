@@ -2,6 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {appendFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {api} from './github-api.mjs';
 
 const TEST_FILE = /(?:^|\/)[^/]+\.(?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/;
 const TEST_SUPPORT = /^(?:tests\/|slide-recorder\/(?:e2e\/|src\/test\/))/;
@@ -150,12 +151,6 @@ export function renderSummary(report, revision) {
     report.findings.length > 100 ? 'All additional entries are in the directly viewable HTML report.' : '',
     'Open protected-code-audit.html using the direct link below. The report includes complete Git diffs.',
     'Signals are heuristic; passing the audit does not certify test quality.', ''].join('\n');
-}
-
-function api(endpoint, paginate = false) {
-  const args = ['api', endpoint];
-  if (paginate) args.push('--paginate', '--slurp');
-  return JSON.parse(execFileSync('gh', args, {encoding: 'utf8', maxBuffer: 64 * 1024 * 1024}));
 }
 
 function checkRevision(pr, revision) {
