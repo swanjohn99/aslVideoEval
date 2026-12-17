@@ -11,10 +11,13 @@ test('Chromium hands a launch-lock contender to the existing Studio without open
     response.end(request.url === '/studio-tab.js' ? source : '<!doctype html><title>Synthetic Studio coordination</title>');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  let browser;
+  t.after(async () => {
+    try {await browser?.close();}
+    finally {await new Promise(resolve => server.close(resolve));}
+  });
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch({headless: process.env.COVERAGE_HEADED !== '1'});
-  t.after(() => browser.close());
+  browser = await chromium.launch({headless: process.env.COVERAGE_HEADED !== '1'});
   const context = await browser.newContext();
   const owner = await context.newPage(), contender = await context.newPage();
   await owner.goto(origin + '/studio?view=teaching');

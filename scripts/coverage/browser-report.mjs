@@ -109,7 +109,7 @@ export async function browserReport(root, entries, directory, metadata = {}) {
     converter.applyCoverage([{functionName: '(empty-report)', isBlockCoverage: true, ranges: [{startOffset: 0, endOffset: entry.source.length, count: 0}]}]);
     Object.assign(raw, converter.toIstanbul());
   }
-  return normalize(root, entries, raw, {...metadata, collection: {rawFiles: files.length, executedModules: merged.files().length, mappedScripts, targets, mappingGaps}, runtimeVersions: {node: process.version, chromium: JSON.parse([...browserVersions][0])}, measurement: 'Native Chromium CDP pages, frames and worker isolates'});
+  return normalize(root, entries, raw, {...metadata, nativeRanges: true, collection: {rawFiles: files.length, executedModules: merged.files().length, mappedScripts, targets, mappingGaps}, runtimeVersions: {node: process.version, chromium: JSON.parse([...browserVersions][0])}, measurement: 'Native Chromium CDP pages, frames and worker isolates'});
 }
 export function combine(node, browser) {
   if (node.identityVersion !== browser.identityVersion || node.version !== browser.version || node.inventory.join('\n') !== browser.inventory.join('\n')) throw Error('Incompatible runtime report inventories or tooling');

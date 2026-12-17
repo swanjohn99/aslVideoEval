@@ -5,17 +5,39 @@ import {launchCovered} from './coverage/launch.mjs';
 if (process.env.CHROMIUM_COVERAGE_DIR) {
   chromium.launch = async (options = {}) => {
     const {browser, collector, dispose} = await launchCovered(chromium, options, process.env.CHROMIUM_COVERAGE_DIR);
+    const activity = new WeakMap();
     const settle = async page => {
-      if (!page.isClosed()) {
-        await page.waitForLoadState('networkidle');
+      if (!page.isClosed() && page.url() !== 'about:blank') {
+        const state = activity.get(page);
+        if (!state) throw Error('Missing native page request checkpoint');
+        const deadline = Date.now() + 30000;
+        while (state.pending.size || Date.now() - state.last < 500) {
+          // Playwright may omit requestfinished for a SharedWorker main script.
+          // Its parsed source plus recorded native execution proves that load
+          // completed; an unmatched or unobserved request still blocks/fails.
+          for (const request of state.pending) {
+            if (request.resourceType() !== 'script') continue;
+            const loaded = [...collector.targets.values()].some(target => target.initialized && ['worker', 'shared_worker', 'service_worker'].includes(target.type) && [...target.scripts.values()].some(script => script.url === request.url() && target.observed.has(JSON.stringify([script.scriptId, script.url]))));
+            if (loaded) {state.pending.delete(request); state.last = Date.now();}
+          }
+          if (Date.now() >= deadline) throw Error('Native request checkpoint timed out with ' + state.pending.size + ' pending requests');
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
         await page.evaluate(() => Promise.resolve());
       }
     };
     const wrapPage = page => {
+      if (activity.has(page)) return;
+      const state = {pending: new Set(), last: Date.now()};
+      activity.set(page, state);
+      page.on('request', request => {state.pending.add(request); state.last = Date.now();});
+      const finished = request => {state.pending.delete(request); state.last = Date.now();};
+      page.on('requestfinished', finished);
+      page.on('requestfailed', finished);
       for (const name of ['goto', 'reload', 'goBack', 'goForward', 'close']) {
         const operation = page[name].bind(page);
         page[name] = async (...args) => {
-          if (name === 'close') await settle(page);
+          await settle(page);
           await collector.flush(); return operation(...args);
         };
       }

@@ -20,9 +20,12 @@ function owner(node, parsed) {
 }
 // Physical lines remain the changed-line denominator. Token correspondences
 // only match unchanged executable syntax across formatting and unique moves.
-export function executableLines(file, source, lineCounts) {
+export function executableLines(file, source, lineCounts, ranges) {
   const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const sourceLines = source.split('\n');
+  const position = point => parsed.getPositionOfLineAndCharacter(point.line - 1, point.column);
+  const spans = ranges?.map(item => ({start: position(item.loc.start), end: position(item.loc.end), hits: item.hits}));
+  const preciseHits = new Map();
   const ignored = new Set([ts.SyntaxKind.OpenBraceToken, ts.SyntaxKind.CloseBraceToken, ts.SyntaxKind.SemicolonToken, ts.SyntaxKind.TryKeyword, ts.SyntaxKind.CatchKeyword, ts.SyntaxKind.FinallyKeyword, ts.SyntaxKind.ElseKeyword, ts.SyntaxKind.EndOfFileToken]);
   const nodes = new Map();
   function visit(node) {
@@ -53,9 +56,15 @@ export function executableLines(file, source, lineCounts) {
       if (!lineCounts.has(line)) return;
       if (!lines.has(line)) lines.set(line, []);
       lines.get(line).push(JSON.stringify([stem, ordinal, index]));
+      if (spans) {
+        const matches = spans.filter(span => span.start <= token.getStart(parsed) && span.end >= token.end).sort((a,b) => (a.end - a.start) - (b.end - b.start));
+        const width = matches.length ? matches[0].end - matches[0].start : -1;
+        const hits = Math.max(0, ...matches.filter(span => span.end - span.start === width).map(span => span.hits));
+        preciseHits.set(line, Math.max(preciseHits.get(line) || 0, hits));
+      }
     });
   }
-  return [...lines].sort(([a], [b]) => a - b).map(([line, tokenKeys]) => ({line, hits: lineCounts.get(line), text: sourceLines[line - 1].trim(), tokenKeys, key: JSON.stringify(tokenKeys)}));
+  return [...lines].sort(([a], [b]) => a - b).map(([line, tokenKeys]) => ({line, hits: spans ? preciseHits.get(line) || 0 : lineCounts.get(line), text: sourceLines[line - 1].trim(), tokenKeys, key: JSON.stringify(tokenKeys)}));
 }
 export function lineCorrespondence(previous, file) {
   const prior = new Map();

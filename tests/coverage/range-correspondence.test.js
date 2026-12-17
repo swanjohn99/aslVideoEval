@@ -25,3 +25,13 @@ test('finer explicit V8 ranges preserve a missing parent without inventing branc
   for (const alternative of [{...parent, scope: '<module>'}, {...parent, precise: false}]) assert.ok(compare(report([old]), report([alternative])).failures.length);
   assert.ok(compare(report([old]), report([parent, {...branch('uncovered-outcome', split, end, 0), precise: true, scope: 'function-a'}])).failures.length);
 });
+
+test('splitting preserves only the baseline tokens that were actually covered', () => {
+  const parent = branch('baseline-parent', start, end, 1);
+  const uncovered = branch('baseline-uncovered-left', start, split, 0);
+  const covered = branch('candidate-covered-right', split, end, 1);
+  const before = report([parent, uncovered]);
+  assert.deepEqual(compare(before, report([covered])).failures, [], 'an explicitly uncovered baseline child is not lost covered work');
+  assert.ok(compare(before, report([])).failures.length, 'losing the covered outcome still fails');
+  assert.ok(compare(before, report([{...covered, hits: 0}])).failures.length, 'an explicitly zero candidate outcome still fails');
+});
