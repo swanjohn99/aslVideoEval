@@ -149,24 +149,27 @@ function withWorktree(repo, revision, action) {
   const parent = mkdtempSync(join(tmpdir(), 'red-green-proof-'));
   const worktree = join(parent, 'worktree');
   let attached = false;
-  let failed = false;
+  const failures = [];
   try {
     command(repo, 'git', ['worktree', 'add', '--detach', '--quiet', worktree, revision]);
     attached = true;
     action(worktree);
   } catch (error) {
-    failed = true;
-    throw error;
-  } finally {
-    try {
-      if (attached) command(repo, 'git', ['worktree', 'remove', '--force', worktree]);
-    } catch (error) {
-      if (!failed) throw error;
-      console.error('Additional worktree cleanup failure: ' + error.message);
-    } finally {
-      rmSync(parent, {recursive: true, force: true});
-    }
+    failures.push(error);
   }
+  try {
+    if (attached) command(repo, 'git', ['worktree', 'remove', '--force', worktree]);
+  } catch (error) {
+    failures.push(error);
+  }
+  try {
+    rmSync(parent, {recursive: true, force: true});
+  } catch (error) {
+    failures.push(error);
+  }
+  // Keep the first failure authoritative; report cleanup failures separately.
+  for (const error of failures.slice(1)) console.error('Additional worktree cleanup failure:', error);
+  if (failures.length) throw failures[0];
 }
 
 function runProof(repo, revision, source, item, phase, installedBrowsers) {
