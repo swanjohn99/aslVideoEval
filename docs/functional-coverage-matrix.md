@@ -2,6 +2,18 @@
 
 This inventory maps every top-level confirmed rule and the seven nested splitting rules in [business-rules.md](business-rules.md), at integration baseline `83f461c40a274fa8c60091bada3d035b0f682008`. Rule identifiers are section names and bullet ordinals; links point to the canonical statement. A row is **partial** unless its complete outcome has been verified. A passing suite does not certify every sentence of a rule. Manual review and source-text assertions are not execution evidence.
 
+## Feature-planning scenario register (current procedure)
+
+For each new feature or intentional behavioral/business-rule change, follow the [risk-based feature planning procedure](testing-strategy.md#risk-based-feature-planning-current-operating-procedure). Before application implementation, record the proposed test matrix in the feature issue or linked plan and discuss the scenarios and expected outcomes with the owner. After agreement, record the agreed scenarios here in the relevant rule rows or a clearly identified feature-specific subsection, linking the plan and owner agreement. Do not claim owner agreement, execution or coverage that has not occurred.
+
+Use this row format when extending the register; it is a template, not an implemented scenario:
+
+| Feature / scenario ID / linked rule | Risk, role and expected outcome | Selected layer / rationale | Test path and named assertion (existing or planned) | Mandatory PR job / command / evidence link | Status / residual gap |
+| --- | --- | --- | --- | --- | --- |
+| Link agreed plan and rule | Failure risk and observable result | Unit / integration / native browser | Exact path/name when known | Existing selector; add exact head/base run when verified | Proposed / agreed / partial / verified / deferred |
+
+Consider permissions, persistence, cancellation, recovery, concurrency and accessibility where applicable, as well as normal journeys and business rules. Link material exclusions and owner-accepted deferrals from the feature plan. Update rows at PR review with actual assertions, execution results and unresolved risks. A planned scenario or source-text match is not verified evidence; a partial assertion must remain partial. Reuse existing rows when the same scenario already exists rather than duplicating coverage claims. There is no browser coverage percentage or arbitrary test-count requirement; existing coverage/mutation gates and original-test protections remain unchanged.
+
 ## Commands and CI scope
 
 - **B**: `npm run test:baseline` in **Browserless acceptance**, every PR and merge group.

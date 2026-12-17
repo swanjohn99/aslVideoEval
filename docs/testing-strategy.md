@@ -2,6 +2,57 @@
 
 Issue #416 builds on #414. The integration baseline is origin/main `83f461c40a274fa8c60091bada3d035b0f682008` (contains #414 merge `4060a84c`). All assignments start in separate worktrees. The owner retains approval and merge authority. This opening baseline and assignment record is historical; the current operating rules are in AGENTS.md and the later acceptance and test-integrity sections. No deployments, destructive staging tests, protection changes or issue closure are authorized by this strategy.
 
+## Risk-based feature planning (current operating procedure)
+
+Apply this procedure to new features and intentional behavioral or business-rule changes before application implementation. For focused bug fixes, the existing regression-first rule remains mandatory; use the same risk discussion when a fix changes behavior or exposes material new risks. This procedure supplements, rather than replaces, the existing acceptance, coverage, mutation and test-integrity rules below.
+
+### 1. Propose and agree on scenarios
+
+Read [AGENTS.md](../AGENTS.md), [business rules](business-rules.md), the existing implementation, relevant tests and the [functional coverage matrix](functional-coverage-matrix.md). Identify the affected users, normal journey, boundary conditions, invariants and consequences of failure. Inspect existing assertions rather than assuming a filename establishes coverage. Discuss the proposed matrix and expected outcomes with the owner before editing application code. Clarify unsettled rules instead of making them implicit in tests. Record the owner's agreement (issue/comment, plan or conversation reference), the agreed scenarios, reuse/new evidence, and any accepted residual risk. Do not mark agreement on the owner's behalf. If implementation changes the agreed scope or behavior, revisit the affected scenarios and record the new agreement before proceeding.
+
+Consider these risks where applicable; this is a discussion aid, not a requirement to manufacture one test per category:
+
+| Risk | Questions to consider |
+| --- | --- |
+| User journeys and business rules | Which role completes the task, what is allowed, what are the boundaries and observable success/failure outcomes? |
+| Permissions and privacy | Can another account, role, read-only tab or expired session read or mutate protected work? Does the server reject direct unauthorized requests? |
+| Persistence and integrity | What survives save, reload, offline use or restart? Can a failed/partial write corrupt accepted work or change identity? |
+| Cancellation | What happens when the user cancels, closes, navigates away or interrupts an upload/save? Are unwanted side effects or resource leaks prevented? |
+| Recovery | What happens on timeout, lost connection, storage failure or interrupted retry? Is unsaved work preserved, retry safe and the error actionable? |
+| Concurrency | What happens with multiple tabs/devices, stale revisions, simultaneous requests or duplicate retries? Are conflicts and ownership handled correctly? |
+| Accessibility | Can the journey be completed using keyboard and meaningful focus/labels, with readable feedback and usable controls? Consider relevant viewport and assistive technology behavior. |
+
+Record material risks as scenarios or explicitly explain why they are not applicable, deferred or covered by existing evidence. Prioritize by severity of user harm/data loss, likelihood/exposure, and ability to detect/recover; avoid arbitrary numeric targets.
+
+### 2. Choose the test layer by the risk
+
+| Layer | Appropriate evidence |
+| --- | --- |
+| Unit | Real deterministic policy, validation, date boundaries, state transitions and error decisions; use controlled clocks and inputs. |
+| Integration | Actual collaborating modules, Worker/API authorization, transaction/SQLite or storage/controller boundaries, persisted readback, rollback, retry/idempotency and concurrent state changes. Use isolated fixtures and controlled faults at the relevant boundary. |
+| Native browser | Important end-to-end user journeys and behavior dependent on real rendering, DOM events, keyboard/focus, navigation/reload, IndexedDB, Web Locks, media or multi-page coordination. Exercise production UI/controller boundaries using real browser pages and synthetic accounts; assert user-visible behavior and persisted effects when relevant. Choose browser engines based on the affected risk and existing suite conventions. |
+
+Prefer focused tests at the lowest layer that can actually demonstrate the outcome, with complementary integration or browser evidence where the lower layer cannot establish the risk. A simulated DOM, fake storage/lock primitive or source-text check may support focused tests but cannot establish native browser behavior. Browserless tests remain browserless; native browser tests must use the real browser and the same assertions in headless CI and optional visible local execution (reuse existing launch/fixture conventions; document any limitation). Do not use live staging or external accounts to obtain mandatory evidence. No required browser coverage percentage, minimum number of browser tests, or arbitrary overall test count is imposed. Existing measured coverage and mutation requirements remain unchanged.
+
+### 3. Record the plan and coverage evidence
+
+Use the feature issue or its linked plan for the proposed and agreed matrix; the following is a reusable template, not a mandatory separate document:
+
+| Scenario / rule / role | Risk and priority | Expected observable result | Layer and rationale | Existing assertion or proposed test path | Mandatory PR job / command | Status / gap |
+| --- | --- | --- | --- | --- | --- | --- |
+| Stable scenario ID; link rule | Impact and failure mode | Success, denial or recovery outcome | Unit / integration / native browser | Exact test name/path when known | Existing job and selector | Proposed / agreed / partial / verified / deferred |
+
+Record owner agreement and its source, date or revision, relevant exclusions and accepted residual risks alongside the table. Mirror agreed scenarios in the existing functional coverage matrix (link the plan; add or extend the relevant rule/scenario rows). Keep planned rows clearly distinct from implemented and verified evidence. At PR review, record the actual assertion name and file, workflow/job/command, exact head/base run link and remaining gaps. A configured job, planned test or passing unrelated suite does not prove a scenario. Do not mark untested/deferred risks verified.
+
+### 4. Add tests using the existing framework and PR discovery
+
+1. Prefer new standalone files; obtain explicit scope-specific owner permission before editing any existing test, fixture, mock, helper, snapshot or expectation. Reuse existing fixtures without changing them; use isolated synthetic accounts/storage and controlled time or transports.
+2. Choose an existing mandatory suite. For example, new Node policy, authorization and synchronization files in `tests/functional-domain/*.test.js`, `tests/functional-authorization/*.test.js` and `tests/functional-sync/*.test.js` are selected by `npm run test:functional` (Functional policies and authorization). Classes integration files under `tests/classes-data/integration/*.test.js` are selected through `test:classes-data` / `test:all`. Native cross-engine recovery files in `tests/functional-sync/browser/*.test.js` are selected by `npm run test:sync:browser`; native media files in `tests/media-functional/*.test.js` by `npm run test:media:lifecycle`. Classroom, accessibility and Classes/Library browser jobs include explicit file selectors; check the actual commands and installed browsers rather than relying on filenames.
+3. If the appropriate existing suite does not select the file, propose the minimal explicit selector or supported glob in its existing mandatory npm script or workflow, subject to owner review of acceptance-control changes. Do not add path filters, optional/conditional steps, skip markers, live-environment exceptions or a new framework just to accommodate a test. Keep browser installation out of browserless jobs.
+4. Verify discovery with the existing `tests/pr-test-inventory.test.js` (selected by `npm run test:quality` in Static analysis fixtures). It inventories root `tests/**/*.test.js|mjs|cjs` and resolves literal Node test paths/globs and npm run chains from unconditional PR/merge-group steps. It is a selection check, not proof of execution or adequate assertions; inspect the actual hosted suite result. New tests outside that inventory still require verified mandatory execution; do not assume discovery. Preserve existing exceptions unchanged.
+5. For behavioral changes, follow the [red-green convention](#test-driven-development-and-red-green-verification--phase-4): write the new test before application edits, capture its expected RED assertion, add the new `tests/red-green/<id>.json` declaration and same-name standalone `.test.js` with exact paths/name/message, obtain GREEN using identical proof bytes, and run full PR acceptance. The focused runner supports Node and Chromium; use additional ordinary suites for other browser engines or complementary cases. Do not fake RED, reuse historical declarations or weaken assertions. Documentation-only changes with no runtime diff require no behavioral declaration.
+6. Verify the exact candidate/base hosted run: the selected mandatory job actually ran and passed the test, the inventory passed, red-green and original-test lanes passed as applicable, and final `PR acceptance` passed. Local execution is optional. Keep the existing [test-integrity operating checklist](pr-acceptance-enforcement.md), protected-code audit, original-test gate, owner-only exception and coverage/mutation protections intact. Scenario approval is distinct from permission to edit existing tests, change enforcement or grant an original-test exception.
+
 ## Baseline reproduced before changes
 
 Local Windows Node 24.20.0/npm 11.19.0 differs from CI Node 22. An independent pristine observer reproduced the tests and environment failures. Existing jobs include Browserless acceptance, Lint and architecture, Static analysis (complexity, types, duplication, dead-code, html, css, workflow, dependencies), Static analysis fixtures, Classroom lifecycle (Chromium), Accessibility (Chromium), plus path-filtered domain/comment and manual staging/deployment workflows. Preserve names; protection is owned separately.
@@ -149,3 +200,7 @@ For a behavioral change, read the rules, create a separate new test first, confi
 The original lane uses base tooling, dependencies, and selection with candidate application overlays; the red-green lane compares full committed revisions with identical new proof bytes and each revision's own locked dependencies. They answer different questions and neither replaces normal test suites, coverage or mutation testing. Reports do not prove chronological authoring order or semantic completeness. No behavioral proof is required for a no-runtime-diff PR. Refactor, performance and non-reproducible declarations account for runtime paths but do not automatically prove those classifications; review rationale and appropriate alternative evidence. New runtime roots and genuinely changed dependency interfaces may require an explicitly reviewed adaptation rather than a fake assertion or weakened gate.
 
 The current main acceptance workflow has 16 direct job groups plus the final aggregator, expanding to 33 hosted jobs with its static and original-test matrices. The exact inventory is asserted by the existing PR inventory test. Phase 5 [run 49960845756](https://github.com/swanjohn99/aslVideoEval/actions/runs/49960845756) passed all 33 jobs, including the 21 audit/integrity fixtures. Phase 4 [run 49958966876](https://github.com/swanjohn99/aslVideoEval/actions/runs/49958966876) passed the real Git worktree isolation harness. These runs do not constitute evidence of repository branch-rule enforcement, a live owner exception, or a live enhanced HTML report produced after Phase 5 merged. Verify those separately, as described in the checklist. Never modify acceptance tests to create a passing result.
+
+## Testing pyramid coverage enforcement
+
+Use unit and integration tests for measurable logic, and native browser tests for actual DOM, browser APIs and important journeys. Retain the 95% measurable changed-line and 100% applicable changed critical-branch gate and all individual regression protections. For genuine native-browser-only lines, use the exact-source classification and mandatory named behavior mapping described in [coverage tooling](../scripts/coverage/README.md#native-browser-only-classification-owner-review-required). Owner review of each entry is mandatory before merge; a manifest is not approval. The coverage and browser jobs independently validate the classification and mapped execution, and the full PR acceptance result is required. Do not classify difficult business logic out of the measurable denominator. No native browser percentage is required.
