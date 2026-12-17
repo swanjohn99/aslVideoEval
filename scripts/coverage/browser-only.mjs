@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {readFileSync, realpathSync, statSync} from 'node:fs';
-import {resolve, relative} from 'node:path';
+import {resolve} from 'node:path';
 import {critical, eligible} from './scope.mjs';
 
 export const classificationPath = 'scripts/coverage/browser-only.json';
@@ -19,8 +19,8 @@ export function validateClassifications(entries, root) {
   for (const entry of entries) {
     if (!entry || typeof entry.file !== 'string' || !eligible(entry.file) ||
         !/^(web|extension|slide-recorder\/src)\//.test(entry.file) || critical.has(entry.file) ||
-        resolve(root, entry.file) !== resolve(root, relative(root, resolve(root, entry.file))) ||
-        entry.file.split('/').some(part => part === '..' || part === '.') || seen.has(entry.file)) {
+        !/^[\w./-]+$/.test(entry.file) ||
+        entry.file.split('/').some(part => !part || part === '..' || part === '.') || seen.has(entry.file)) {
       throw Error('Invalid, duplicate or critical browser-only source: ' + entry?.file);
     }
     seen.add(entry.file);

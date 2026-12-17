@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {sourceHash, validateClassifications, classifiedLines} from '../../scripts/coverage/browser-only.mjs';
 import {compare} from '../../scripts/coverage/report.mjs';
-import {verifyBehaviorResults} from '../../scripts/coverage/browser-behaviors.mjs';
+import {verifyBehaviorResults, runBrowserBehaviors} from '../../scripts/coverage/browser-behaviors.mjs';
 
 const source = 'document.title = "ready";\n';
 const file = 'web/browser-only.js';
@@ -69,4 +69,22 @@ test('mapped assertion must execute and pass, not merely exist or be skipped', (
   assert.throws(() => verifyBehaviorResults(tap('not ok 1 - updates browser title', {tests: 1, pass: 0, fail: 1, skipped: 0, todo: 0}), [proof.name]), /unskipped/);
   assert.throws(() => verifyBehaviorResults(tap('ok 1 - updates browser title\nok 2 - updates browser title', {tests: 2, pass: 2, fail: 0, skipped: 0, todo: 0}), [proof.name]), /ambiguous/);
   assert.throws(() => verifyBehaviorResults('', [proof.name]), /complete/);
+});
+
+test('actual discovery executes the mapped test and rejects a missing, skipped or failing case', () => {
+  const f = fixture();
+  try {
+    mkdirSync(join(f.root, 'scripts/coverage'), {recursive: true});
+    writeFileSync(join(f.root, 'scripts/coverage/browser-only.json'), JSON.stringify([entry]));
+    const setup = "const test = require('node:test'); const assert = require('node:assert/strict');\n";
+    const write = code => writeFileSync(join(f.root, proof.file), setup + code);
+    write("test('updates browser title', () => assert.equal(1, 1));");
+    assert.doesNotThrow(() => runBrowserBehaviors(f.root));
+    write("test('unrelated', () => assert.equal(1, 1));");
+    assert.throws(() => runBrowserBehaviors(f.root), /Missing or ambiguous/);
+    write("test.skip('updates browser title', () => {});");
+    assert.throws(() => runBrowserBehaviors(f.root), /unskipped/);
+    write("test('updates browser title', () => assert.equal(1, 2));");
+    assert.throws(() => runBrowserBehaviors(f.root), /Mapped browser test failed/);
+  } finally { f.close(); }
 });

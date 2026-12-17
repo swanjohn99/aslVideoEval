@@ -127,6 +127,7 @@ export function summary(report) {
 export function compare(before, after, commonHead, classifications = []) {
   const browserLines = classifiedLines(classifications, after);
   const browserOnly = [];
+  if (commonHead) classifiedLines(classifications, commonHead);
   const common = new Map(commonHead?.files.map(file => [file.file, file]));
   const retainedBranches = [];
   if (before.tool !== after.tool || before.version !== after.version) throw Error('Coverage tool mismatch');
