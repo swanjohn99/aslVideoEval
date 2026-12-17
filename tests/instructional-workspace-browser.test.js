@@ -50,7 +50,7 @@ async function assertDisabled(locator){
 }
 
 test('native tabs enforce independent Classes and Library ownership and preserve accepted content',{timeout:360000},async t=>{
-  const {session}=await classroomBrowser(t,{headless:process.env.PW_HEADED!=='1'});
+  const {session}=await classroomBrowser(t,{headless:process.env.PW_HEADED!=='1',offlineShells:true});
   const teacher=await session('teacher');
   const {context,page:classes}=teacher;
   await createPublishedAssignment(teacher);
@@ -89,6 +89,18 @@ test('native tabs enforce independent Classes and Library ownership and preserve
     assert.equal(await createButton(editors.get(type),type).isEnabled(),true);
   }
   const editor=editors.get('lesson'),reader=readers.get('lesson');
+  // Staging registers this worker automatically; the local fixture explicitly
+  // installs the same generated worker and waits for it to control both tabs.
+  await editor.evaluate(()=>navigator.serviceWorker.register('/library-offline-sw.js',{scope:'/library'}).then(()=>undefined));
+  for(const page of [editor,reader]){
+    await page.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.endsWith('/library-offline-sw.js'));
+    assert.equal(await page.evaluate(async()=>{
+      const name=(await caches.keys()).find(key=>key.startsWith('clipresponse-library-shell-'));
+      if(!name)return false;
+      const cache=await caches.open(name);
+      return Boolean(await cache.match('/classes-data/workspace-compression-worker.js'));
+    }),true,'the production offline cache must contain the compression worker');
+  }
   const before=await libraryStorage(editor,'lesson',user.id);
   assert.equal(Object.keys(before.classes).length,1);
   const writes=[];
@@ -96,7 +108,8 @@ test('native tabs enforce independent Classes and Library ownership and preserve
   await context.setOffline(true);
   try{
     await promptAction(editor,editor.locator('article [data-rename]'),'Unsaved local lesson');
-    await editor.getByText('Unsaved local lesson',{exact:true}).first().waitFor();
+    await editor.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+    assert.equal(await editor.getByText('Unsaved local lesson',{exact:true}).first().isVisible(),true,await editor.locator('[data-status]').innerText());
     await createEntry(editor,'lesson','Unsaved new lesson');
     const pending=await libraryStorage(editor,'lesson',user.id);
     assert.equal(Object.values(pending.classes).filter(record=>record.outbox).length,2);

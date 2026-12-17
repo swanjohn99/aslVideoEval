@@ -207,7 +207,7 @@ async function serveFile(filePath, method) {
   }
 }
 
-function createAssetsBinding() {
+function createAssetsBinding(offlineWorkerRoot) {
   return async function assetsFetch(request) {
     const method = (request.method || 'GET').toUpperCase();
     if (!['GET', 'HEAD'].includes(method)) {
@@ -219,6 +219,10 @@ function createAssetsBinding() {
       pathname = decodeURIComponent(reqUrl.pathname);
     } catch {
       return new Response('Bad request', {status: 400, headers: {'Cache-Control': 'no-store'}});
+    }
+
+    if (offlineWorkerRoot && ['/classes-offline-sw.js', '/library-offline-sw.js'].includes(pathname)) {
+      return serveFile(safeResolve(offlineWorkerRoot, pathname), method);
     }
 
     if (pathname === '/runtime-config.js') {
@@ -499,7 +503,7 @@ export async function startLocalDevServer(userOptions = {}) {
       CLASSES_DATA_ENABLED: '1',
     },
     serviceBindings: {
-      ASSETS: createAssetsBinding(),
+      ASSETS: createAssetsBinding(userOptions.offlineWorkerRoot),
     },
   }));
 

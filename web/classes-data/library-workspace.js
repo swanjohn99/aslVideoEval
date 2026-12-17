@@ -69,7 +69,7 @@ const defaultOnSaved=()=>{};
 
 function libraryChannel(name){
   const channel=typeof BroadcastChannel==='function'?new BroadcastChannel(name):null;
-  channel?.unref?.();
+  if(channel&&'unref' in channel&&typeof channel.unref==='function')channel.unref();
   return channel;
 }
 
