@@ -26,11 +26,20 @@ test('original test and helper remain unchanged while candidate application chan
   put('scripts/runner.cjs', 'original');
   git('add', '.'); git('commit', '-m', 'base');
   const base = git('rev-parse', 'HEAD');
+  // The outer node:test process marks its children with NODE_TEST_CONTEXT.
+  // Nested --test must start a fresh runner rather than silently skip files.
+  const env = {...process.env};
+  delete env.NODE_TEST_CONTEXT;
+  const runTest = cwd => spawnSync(process.execPath, ['--test', '--test-reporter=tap', 'tests/check.test.cjs'],
+    {cwd, encoding: 'utf8', env});
+  const baseline = runTest(repo);
+  assert.equal(baseline.status, 0, baseline.stdout + baseline.stderr);
+  assert.match(baseline.stdout, /^# pass 1$/m);
   put('web/value.cjs', 'module.exports = 2;');
   put('web/new.cjs', 'new');
   rmSync(join(repo, 'web/removed.cjs'));
   put('tests/expected.cjs', 'module.exports = 2;');
-  put('tests/check.test.cjs', '// weakened');
+  put('tests/check.test.cjs', "require('node:assert/strict').equal(require('../web/value.cjs'), 2);");
   put('tests/added.test.cjs', '// new');
   put('package.json', '{"scripts":{"test":"true"}}');
   put('scripts/runner.cjs', 'candidate');
@@ -45,10 +54,12 @@ test('original test and helper remain unchanged while candidate application chan
   assert.equal(read('web/new.cjs'), 'new');
   assert.equal(existsSync(join(target, 'web/removed.cjs')), false);
   assert.equal(existsSync(join(target, 'tests/added.test.cjs')), false);
-  const original = spawnSync(process.execPath, ['--test', 'tests/check.test.cjs'], {cwd: target, encoding: 'utf8'});
-  const candidate = spawnSync(process.execPath, ['--test', 'tests/check.test.cjs'], {cwd: repo, encoding: 'utf8'});
-  assert.equal(candidate.status, 0);
-  assert.equal(original.status, 1);
+  const original = runTest(target);
+  const candidate = runTest(repo);
+  assert.equal(candidate.status, 0, candidate.stdout + candidate.stderr);
+  assert.match(candidate.stdout, /^# pass 1$/m);
+  assert.equal(original.status, 1, original.stdout + original.stderr);
+  assert.match(original.stdout, /^# fail 1$/m);
   assert.match(original.stdout, /2 !== 1/);
 });
 
