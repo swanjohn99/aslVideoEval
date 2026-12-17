@@ -74,7 +74,6 @@ export function normalize(root, entries, raw, metadata = {}) {
       anchor(sourceLines, loc);
       for (let line = loc.start.line; line <= loc.end.line; line++) lineCounts.set(line, Math.max(lineCounts.get(line) || 0, hits));
     }
-    const functions = occurrences(Object.entries(data.fnMap).map(([id, fn]) => ({line: fn.loc.start.line, text: identity(fn.loc), hits: count(data.f[id], file + ' function ' + id)})));
     const branchItems = Object.entries(data.branchMap).flatMap(([id, branch]) => {
       const hits = data.b[id];
       if (!Array.isArray(hits) || hits.length !== branch.locations?.length) throw Error('Invalid branch counts: ' + file);
@@ -94,6 +93,13 @@ export function normalize(root, entries, raw, metadata = {}) {
       uniqueBranches.set(item.key, {...item, hits: Math.max(previous?.hits || 0, item.hits)});
     }
     const branches = [...uniqueBranches.values()];
+    const before = (a, b) => a.line < b.line || (a.line === b.line && a.column <= b.column);
+    const functions = occurrences(Object.entries(data.fnMap).map(([id, fn]) => {
+      const hits = count(data.f[id], file + ' function ' + id);
+      const scope = range(fn.loc).scope;
+      const evidence = metadata.nativeRanges && hits === 0 && scope !== '<module>' && branches.find(branch => branch.hits > 0 && branch.scope === scope && before(fn.loc.start, branch.loc.start) && before(branch.loc.end, fn.loc.end));
+      return {line: fn.loc.start.line, text: identity(fn.loc), hits: evidence ? 1 : hits, ...(evidence ? {counterHits: hits, nativeBodyEvidence: evidence.key} : {})};
+    }));
     const lines = executableLines(file, source, lineCounts, metadata.nativeRanges ? branches : undefined);
     const unmeasuredDecisions = parameters.filter(key => !branches.some(branch => branch.context === key));
     const coverage = Object.fromEntries(Object.entries({lines, functions, branches}).map(([name, items]) => {
@@ -102,12 +108,12 @@ export function normalize(root, entries, raw, metadata = {}) {
     }));
     return {file, runtime, source, decisions, unmeasuredDecisions, lines, functions, branches, coverage, all: data.all === true};
   });
-  return {schema: 1, identityVersion: 6, tool: 'c8/V8', measurement: 'Node V8 imports, not native browser/Worker execution', exclusions, ...metadata, files};
+  return {schema: 1, identityVersion: 7, tool: 'c8/V8', measurement: 'Node V8 imports, not native browser/Worker execution', exclusions, ...metadata, files};
 }
 export function readReport(path, expectedInventory) {
   let report;
   try { report = JSON.parse(readFileSync(path, 'utf8')); } catch (error) { throw Error('Required coverage report unavailable: ' + path + ': ' + error.message, {cause: error}); }
-  if (report.schema !== 1 || report.identityVersion !== 6 || report.tool !== 'c8/V8' || typeof report.version !== 'string' || !Array.isArray(report.files) || !report.files.length || !report.collection?.rawFiles || !report.collection?.executedModules) throw Error('Invalid or empty required coverage report: ' + path);
+  if (report.schema !== 1 || report.identityVersion !== 7 || report.tool !== 'c8/V8' || typeof report.version !== 'string' || !Array.isArray(report.files) || !report.files.length || !report.collection?.rawFiles || !report.collection?.executedModules) throw Error('Invalid or empty required coverage report: ' + path);
   const paths = new Set();
   for (const file of report.files) {
     if (paths.has(file.file)) throw Error('Duplicate coverage module: ' + file.file);

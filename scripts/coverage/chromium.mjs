@@ -1,12 +1,14 @@
-import {mkdirSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
-import {randomUUID} from 'node:crypto';
+import {mkdirSync, writeFileSync, readFileSync} from 'node:fs';
+import {join, resolve} from 'node:path';
+import {randomUUID, createHash} from 'node:crypto';
+import {sourcePath} from './browser-report.mjs';
 
 // A separate CDP connection observes every isolate; Playwright page coverage
 // alone omits dedicated/shared/service workers and out-of-process frames.
 export class ChromiumCoverage {
-  constructor(directory) {
+  constructor(directory, root = process.cwd()) {
     this.directory = directory;
+    this.root = resolve(root);
     mkdirSync(directory, {recursive: true});
     this.evidencePath = join(directory, 'chromium-' + process.pid + '-' + randomUUID() + '.json');
     writeFileSync(this.evidencePath, JSON.stringify({schema: 1, runtime: 'Chromium CDP', errors: ['collection did not finish']}));
@@ -96,9 +98,12 @@ export class ChromiumCoverage {
       else this.track(this.send('Debugger.getScriptSource', {scriptId: params.scriptId}, sessionId).then(({scriptSource}) => {
         remember(scriptSource, 'Debugger.getScriptSource');
       }).catch(error => {
+        if (!error.message.startsWith('Debugger.getScriptSource: No script for id:')) throw error;
         const concurrent = this.sourceFor(params);
-        if (concurrent === undefined || !error.message.startsWith('Debugger.getScriptSource: No script for id:')) throw error;
-        remember(concurrent, 'same-browser URL and native content hash');
+        if (concurrent !== undefined) {remember(concurrent, 'same-browser URL and native content hash'); return;}
+        const verified = this.checkoutSource(params);
+        if (verified === undefined) throw Error(error.message + ' (' + params.url + ')', {cause: error});
+        remember(verified, 'checkout bytes verified against native SHA-256');
       }));
     }
     if (method === 'Debugger.paused' && target) {
@@ -200,6 +205,14 @@ export class ChromiumCoverage {
       if (script.url === url && script.hash === hash && typeof script.source === 'string') return script.source;
     }
     return undefined;
+  }
+  checkoutSource({url, hash}) {
+    if (!/^[a-f\d]{64}$/i.test(hash || '')) return undefined;
+    const file = sourcePath(this.root, url);
+    if (!file || file.startsWith('..') || !/\.[cm]?[jt]sx?$/.test(file)) return undefined;
+    let source;
+    try {source = readFileSync(resolve(this.root, file), 'utf8');} catch {return undefined;}
+    return createHash('sha256').update(source).digest('hex') === hash.toLowerCase() ? source : undefined;
   }
   requestCompleted(url, observedCount) {
     if (this.requestCounts.get(url) !== observedCount) return false;
