@@ -54,6 +54,21 @@ try {
     return result;
   }), 11);
   assert.equal(await page.evaluate(async () => (await import('/dist/compiled.js')).mangled()), 17);
+  await page.evaluate(async () => {
+    const {tick} = await import('/web/only-browser.js?revision=1');
+    window.nativeTicks = 0;
+    window.nativeTicker = setInterval(() => {window.nativeTicks += tick();}, 0);
+  });
+  await page.waitForFunction(() => window.nativeTicks >= 10);
+  const extra = [];
+  for (let index = 0; index < 3; index++) {
+    const opened = context.waitForEvent('page');
+    await page.evaluate(url => window.open(url), origin + '/fixture');
+    const tab = await opened; await tab.waitForLoadState(); extra.push(tab);
+  }
+  const ticks = await page.evaluate(() => {clearInterval(window.nativeTicker); return window.nativeTicks;});
+  console.log('NATIVE_TICKS=' + ticks);
+  for (const tab of extra) await tab.close();
   await page.reload();
   await popup.close();
   const direct = await browser.newPage();

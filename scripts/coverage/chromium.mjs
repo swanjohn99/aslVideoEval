@@ -120,10 +120,14 @@ export class ChromiumCoverage {
         if (worker) startup.push(this.send('Debugger.setInstrumentationBreakpoint', {instrumentation: 'beforeScriptExecution'}, sessionId).then(({breakpointId}) => {target.startupBreakpoint = breakpointId;}));
         const initialized = Promise.all(startup);
         initialized.catch(() => {});
-        target.startQueued = true;
-        for (const resolve of this.readyWaiters.get(target.targetId) || []) resolve();
-        this.readyWaiters.delete(target.targetId);
-        await this.send('Runtime.runIfWaitingForDebugger', {}, sessionId);
+        if (worker) {
+          target.startQueued = true;
+          for (const resolve of this.readyWaiters.get(target.targetId) || []) resolve();
+          this.readyWaiters.delete(target.targetId);
+          await this.send('Runtime.runIfWaitingForDebugger', {}, sessionId);
+        }
+        // Pages/frames do not need the worker startup exception. Keep the
+        // proxy blocked until profiling and their lifecycle hooks are ready.
         await initialized;
         if (worker) {
           const timer = setTimeout(() => target.mainPaused.reject(Error('Worker never paused before execution: ' + targetInfo.url)), 15000);

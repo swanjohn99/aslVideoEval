@@ -15,7 +15,7 @@ test('real Chromium covers tabs, popup, frame, dynamic imports, worker and sourc
   const put = (file, text) => {mkdirSync(resolve(root, file, '..'), {recursive: true}); writeFileSync(resolve(root, file), text);};
   try {
     put('package.json', '{"type":"module"}');
-    put('web/only-browser.js', 'export function value() { return 42; }\n');
+    put('web/only-browser.js', 'export function value() { return 42; }\nexport function tick() { return 1; }\n');
     put('web/direct-close.js', 'export function value() { return 5; }\n');
     put('web/frame.js', 'export function value() { return 9; }\n');
     put('shared/overlap.js', 'export function value() { return 7; }\n');
@@ -33,6 +33,10 @@ test('real Chromium covers tabs, popup, frame, dynamic imports, worker and sourc
     const run = spawnSync(process.execPath, ['--import', resolve(toolingRoot, 'scripts/coverage-preload.mjs'), resolve(import.meta.dirname, 'native-fixture.mjs')], {cwd: toolingRoot, env: {...process.env, CHROMIUM_COVERAGE_DIR: output, NATIVE_FIXTURE_ROOT: root}, encoding: 'utf8', timeout: 90000});
     assert.equal(run.status, 0, run.stdout + run.stderr);
     const evidence = JSON.parse(readFileSync(join(output, readdirSync(output)[0])));
+    const expectedTicks = Number(run.stdout.match(/NATIVE_TICKS=(\d+)/)?.[1]);
+    const recordedTicks = evidence.snapshots.flatMap(snapshot => snapshot.result).filter(script => script.url.includes('/web/only-browser.js')).flatMap(script => script.functions).filter(fn => fn.functionName === 'tick').reduce((sum, fn) => sum + fn.ranges[0].count, 0);
+    assert.ok(expectedTicks > 0);
+    assert.equal(recordedTicks, expectedTicks, 'profiling additional tabs must not reset uncollected execution');
     assert.deepEqual(evidence.errors, [], 'native collection must complete without errors');
     assert.ok(evidence.targets.some(target => target.type === 'worker' && target.observed > 0), 'actual worker isolate must have ranges');
     assert.ok(evidence.targets.filter(target => target.type === 'page').length >= 2);
