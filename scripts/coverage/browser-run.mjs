@@ -18,7 +18,7 @@ export function browserTests(root) {
     'tests/functional-sync/browser/indexed-recovery.test.js',
     'tests/functional-sync/browser/storage-recovery.test.js', 'tests/functional-sync/browser/sessions.test.js',
   ];
-  for (const scenario of ['tests/coverage/studio-lock-browser.test.js', 'tests/coverage/teacher-transport-browser.test.js']) {
+  for (const scenario of ['tests/coverage/studio-lock-browser.test.js', 'tests/coverage/teacher-transport-browser.test.js', 'tests/coverage/studio-race-browser.test.js', 'tests/coverage/playback-error-browser.test.js', 'tests/coverage/studio-departure-browser.test.js']) {
     if (existsSync(resolve(root, scenario))) files.push(scenario);
   }
   const proofs = resolve(root, 'tests/red-green');
