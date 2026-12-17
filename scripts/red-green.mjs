@@ -108,33 +108,33 @@ function gitText(repo, ...args) {
   return execFileSync('git', args, {cwd: repo, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024});
 }
 
-function changedPaths(repo, base, ...args) {
-  return gitText(repo, 'diff', '--name-only', '--no-renames', '-z', ...args, base, 'HEAD', '--').split('\0').filter(Boolean);
+function changedPaths(repo, base, candidate, ...args) {
+  return gitText(repo, 'diff', '--name-only', '--no-renames', '-z', ...args, base, candidate, '--').split('\0').filter(Boolean);
 }
 
-function regularFile(repo, path) {
-  if (!/^100644 blob [a-f0-9]{40}\t/.test(gitText(repo, '--literal-pathspecs', 'ls-tree', 'HEAD', '--', path))) {
+function regularFile(repo, candidate, path) {
+  if (!/^100644 blob [a-f0-9]{40}\t/.test(gitText(repo, '--literal-pathspecs', 'ls-tree', candidate, '--', path))) {
     throw Error('Red-green evidence must be a regular committed file: ' + path);
   }
 }
 
-function readPlan(repo, base) {
-  const runtimePaths = gitText(repo, 'diff', '--name-only', '--no-renames', '-z', base, 'HEAD',
+function readPlan(repo, base, candidate) {
+  const runtimePaths = gitText(repo, 'diff', '--name-only', '--no-renames', '-z', base, candidate,
     '--', ...runtimeRoots, ...excluded).split('\0').filter(Boolean);
-  const changed = changedPaths(repo, base);
-  const added = new Set(changedPaths(repo, base, '--diff-filter=A'));
+  const changed = changedPaths(repo, base, candidate);
+  const added = new Set(changedPaths(repo, base, candidate, '--diff-filter=A'));
   const declarations = [];
   for (const file of changed.filter(path => path.startsWith('tests/red-green/') && path.endsWith('.json'))) {
     if (!added.has(file) || !evidencePath.test(file)) throw Error('Use a new uniquely named red-green declaration: ' + file);
-    regularFile(repo, file);
-    declarations.push([file, JSON.parse(gitText(repo, 'show', 'HEAD:' + file))]);
+    regularFile(repo, candidate, file);
+    declarations.push([file, JSON.parse(gitText(repo, 'show', candidate + ':' + file))]);
   }
   const newTests = [...added].filter(path => proofPath.test(path));
   const invalidTest = [...added].find(path => path.startsWith('tests/red-green/') &&
     /\.(?:test|spec)\.[^/]+$/.test(path) && !proofPath.test(path));
   if (invalidTest) throw Error('Unsupported regression proof path: ' + invalidTest);
   const plan = planEvidence(runtimePaths, declarations, newTests);
-  for (const item of plan.filter(item => item.test)) regularFile(repo, item.test);
+  for (const item of plan.filter(item => item.test)) regularFile(repo, candidate, item.test);
   return plan;
 }
 
@@ -142,33 +142,59 @@ function command(cwd, program, args) {
   execFileSync(program, args, {cwd, stdio: 'inherit', timeout: 300000});
 }
 
-function prove(repo, base, plan) {
-  const behavioral = plan.filter(item => item.test);
-  if (!behavioral.length) return;
-  const parent = mkdtempSync(join(tmpdir(), 'red-green-base-'));
-  const old = join(parent, 'worktree');
+// Both phases use fresh committed worktrees. A proof can create temporary
+// files or mutate its own checkout without contaminating another proof or
+// the developer's working tree. Install each revision's own locked packages.
+function withWorktree(repo, revision, action) {
+  const parent = mkdtempSync(join(tmpdir(), 'red-green-proof-'));
+  const worktree = join(parent, 'worktree');
   let attached = false;
+  let failed = false;
   try {
-    command(repo, 'git', ['worktree', 'add', '--detach', old, base]);
+    command(repo, 'git', ['worktree', 'add', '--detach', '--quiet', worktree, revision]);
     attached = true;
-    command(old, 'npm', ['ci']);
-    if (behavioral.some(item => item.browser === 'chromium')) {
-      for (const cwd of [repo, old]) command(cwd, 'npx', ['--no-install', 'playwright', 'install', '--with-deps', 'chromium']);
-    }
-    for (const item of behavioral) {
-      const source = gitText(repo, 'show', 'HEAD:' + item.test);
-      const target = join(old, item.test);
-      mkdirSync(dirname(target), {recursive: true});
-      writeFileSync(target, source);
-      if (gitText(repo, 'diff', 'HEAD', '--', item.test)) throw Error('Candidate regression test changed after checkout: ' + item.test);
-      verifyRun(executeTest(old, item.test), item, 'red');
-      console.log('RED: expected assertion failed on base — ' + item.test);
-      verifyRun(executeTest(repo, item.test), item, 'green');
-      console.log('GREEN: identical test passed on candidate — ' + item.test);
-    }
+    action(worktree);
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    if (attached) command(repo, 'git', ['worktree', 'remove', '--force', old]);
-    rmSync(parent, {recursive: true, force: true});
+    try {
+      if (attached) command(repo, 'git', ['worktree', 'remove', '--force', worktree]);
+    } catch (error) {
+      if (!failed) throw error;
+      console.error('Additional worktree cleanup failure: ' + error.message);
+    } finally {
+      rmSync(parent, {recursive: true, force: true});
+    }
+  }
+}
+
+function runProof(repo, revision, source, item, phase, installedBrowsers) {
+  console.log(phase.toUpperCase() + ': verifying ' + item.test + ' at ' + revision);
+  withWorktree(repo, revision, cwd => {
+    command(cwd, 'npm', ['ci', '--no-audit', '--no-fund']);
+    if (item.browser === 'chromium' && !installedBrowsers.has(revision)) {
+      command(cwd, 'npx', ['--no-install', 'playwright', 'install', '--with-deps', 'chromium']);
+      installedBrowsers.add(revision);
+    }
+    // Use the identical committed bytes in both checkouts, independent of
+    // local edits, Git line-ending conversion or dependency install scripts.
+    const target = join(cwd, item.test);
+    mkdirSync(dirname(target), {recursive: true});
+    writeFileSync(target, source);
+    verifyRun(executeTest(cwd, item.test), item, phase);
+  });
+}
+
+function prove(repo, base, candidate, plan) {
+  const installedBrowsers = new Set();
+  for (const item of plan.filter(item => item.test)) {
+    const source = execFileSync('git', ['show', candidate + ':' + item.test],
+      {cwd: repo, maxBuffer: 32 * 1024 * 1024});
+    runProof(repo, base, source, item, 'red', installedBrowsers);
+    console.log('RED: expected assertion failed on base — ' + item.test);
+    runProof(repo, candidate, source, item, 'green', installedBrowsers);
+    console.log('GREEN: identical test passed on candidate — ' + item.test);
   }
 }
 
@@ -177,14 +203,14 @@ function main(base) {
   const sha = gitText(repo, 'rev-parse', '--verify', base + '^{commit}').trim();
   const candidate = gitText(repo, 'rev-parse', 'HEAD').trim();
   command(repo, 'git', ['merge-base', '--is-ancestor', sha, candidate]);
-  const plan = readPlan(repo, sha);
+  const plan = readPlan(repo, sha, candidate);
   console.log(JSON.stringify({base: sha, candidate, declarations: plan}, null, 2));
   if (process.env.GITHUB_STEP_SUMMARY) {
     const evidence = JSON.stringify({base: sha, candidate, declarations: plan}, null, 2);
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\n## Red-green declarations (review non-behavioral reasons)\n<pre>' +
       evidence.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</pre>\n');
   }
-  prove(repo, sha, plan);
+  prove(repo, sha, candidate, plan);
   console.log('Red-green gate passed; ' + plan.filter(item => item.test).length + ' behavioral proofs, ' +
     plan.filter(item => !item.test).length + ' declared non-behavioral cases.');
 }
