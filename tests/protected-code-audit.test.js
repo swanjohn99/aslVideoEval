@@ -64,7 +64,7 @@ test('privileged workflow uses trusted default branch and publishes unzipped HTM
   const workflow = parse(readFileSync('.github/workflows/protected-code-audit.yml', 'utf8'));
   assert.deepEqual(workflow.on.workflow_run, {workflows: ['PR acceptance checks'], types: ['completed']});
   assert.ok(!workflow.on.pull_request && !workflow.on.pull_request_target && !workflow.on.push);
-  assert.deepEqual(workflow.permissions, {contents: 'read', 'pull-requests': 'write'});
+  assert.deepEqual(workflow.permissions, {contents: 'read', actions: 'read', 'pull-requests': 'write'});
   const steps = workflow.jobs.audit.steps;
   const checkout = steps.filter(step => step.uses?.startsWith('actions/checkout@'));
   assert.equal(checkout.length, 1);
