@@ -102,12 +102,12 @@ export function normalize(root, entries, raw, metadata = {}) {
     }));
     return {file, runtime, source, decisions, unmeasuredDecisions, lines, functions, branches, coverage, all: data.all === true};
   });
-  return {schema: 1, identityVersion: 4, tool: 'c8/V8', measurement: 'Node V8 imports, not native browser/Worker execution', exclusions, ...metadata, files};
+  return {schema: 1, identityVersion: 5, tool: 'c8/V8', measurement: 'Node V8 imports, not native browser/Worker execution', exclusions, ...metadata, files};
 }
 export function readReport(path, expectedInventory) {
   let report;
   try { report = JSON.parse(readFileSync(path, 'utf8')); } catch (error) { throw Error('Required coverage report unavailable: ' + path + ': ' + error.message, {cause: error}); }
-  if (report.schema !== 1 || report.identityVersion !== 4 || report.tool !== 'c8/V8' || typeof report.version !== 'string' || !Array.isArray(report.files) || !report.files.length || !report.collection?.rawFiles || !report.collection?.executedModules) throw Error('Invalid or empty required coverage report: ' + path);
+  if (report.schema !== 1 || report.identityVersion !== 5 || report.tool !== 'c8/V8' || typeof report.version !== 'string' || !Array.isArray(report.files) || !report.files.length || !report.collection?.rawFiles || !report.collection?.executedModules) throw Error('Invalid or empty required coverage report: ' + path);
   const paths = new Set();
   for (const file of report.files) {
     if (paths.has(file.file)) throw Error('Duplicate coverage module: ' + file.file);
@@ -168,7 +168,7 @@ export function compare(before, after, commonHead) {
       for (const item of previous?.[metric] || []) {
         if (metric === 'lines' && item.tokenKeys && item.tokenKeys.every(key => correspondence.current.has(key))) continue;
         if (item.hits === 0 || current.has(item.key) || (item.context && !file.decisions.includes(item.context))) continue;
-        if (metric === 'branches' && previous.source === file.source && coveredRangePartition(file.source, item, file.branches)) {
+        if (metric === 'branches' && previous.source === file.source && coveredRangePartition(file.source, item, file.branches, previous.branches)) {
           retainedBranches.push({file: file.file, line: item.line, key: item.key, reason: 'specific candidate V8 ranges cover the missing range'});
           continue;
         }

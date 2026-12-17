@@ -6,7 +6,10 @@ if (process.env.CHROMIUM_COVERAGE_DIR) {
   chromium.launch = async (options = {}) => {
     const {browser, collector, dispose} = await launchCovered(chromium, options, process.env.CHROMIUM_COVERAGE_DIR);
     const settle = async page => {
-      if (!page.isClosed()) await page.evaluate(() => Promise.resolve());
+      if (!page.isClosed()) {
+        await page.waitForLoadState('networkidle');
+        await page.evaluate(() => Promise.resolve());
+      }
     };
     const wrapPage = page => {
       for (const name of ['goto', 'reload', 'goBack', 'goForward', 'close']) {

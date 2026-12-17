@@ -108,23 +108,31 @@ export function rangeIdentity(file, source) {
 // A missing V8 parent range can be replaced by finer explicit ranges. Prove
 // that partition using actual candidate ranges, never a containing function's
 // hit or an unrelated percentage gain. Explicit narrower zeros block proof.
-export function coveredRangePartition(source, obligation, candidates) {
+export function coveredRangePartition(source, obligation, candidates, baseline = null) {
   if (!obligation.loc) return false;
   const parsed = ts.createSourceFile('range.js', source, ts.ScriptTarget.Latest, true);
   const offset = point => parsed.getPositionOfLineAndCharacter(point.line - 1, point.column);
   const start = offset(obligation.loc.start), end = offset(obligation.loc.end);
-  const ranges = candidates.filter(item => item.loc).map(item => ({start: offset(item.loc.start), end: offset(item.loc.end), hits: item.hits, precise: item.precise, scope: item.scope})).filter(item => (item.start >= start && item.end <= end) || (item.precise && obligation.precise && item.scope === obligation.scope));
+  const prepare = items => items.filter(item => item.loc).map(item => ({...item, start: offset(item.loc.start), end: offset(item.loc.end)})).filter(item => (item.start >= start && item.end <= end) || (item.precise && obligation.precise && item.scope === obligation.scope));
+  const covered = (ranges, from, to) => {
+    const channels = ranges.some(item => typeof item.hasNode === 'boolean') ? [['nodeHits','hasNode'],['browserHits','hasBrowser']] : [['hits',null]];
+    return channels.some(([count, present]) => {
+      const matches = ranges.filter(item => (!present || item[present]) && item.start <= from && item.end >= to).sort((a,b) => (a.end - a.start) - (b.end - b.start));
+      if (!matches.length) return false;
+      const width = matches[0].end - matches[0].start;
+      return matches.some(item => item.end - item.start === width && item[count] > 0);
+    });
+  };
+  const ranges = prepare(candidates), prior = baseline ? prepare(baseline) : null;
   const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, source.slice(start, end));
   const ignored = new Set([ts.SyntaxKind.OpenBraceToken, ts.SyntaxKind.CloseBraceToken, ts.SyntaxKind.SemicolonToken]);
-  let tokens = 0;
   for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFileToken; kind = scanner.scan()) {
     if (ignored.has(kind)) continue;
-    tokens++;
     const from = start + scanner.getTokenPos(), to = start + scanner.getTextPos();
-    const matches = ranges.filter(item => item.start <= from && item.end >= to).sort((a,b) => (a.end - a.start) - (b.end - b.start));
-    if (!matches.length) return false;
-    const width = matches[0].end - matches[0].start;
-    if (!matches.some(item => item.end - item.start === width && item.hits > 0)) return false;
+    // A broad positive range never overrides its own explicitly zero child.
+    // Evaluate each runtime's hierarchy separately before taking their union.
+    if (prior && !covered(prior, from, to)) continue;
+    if (!covered(ranges, from, to)) return false;
   }
-  return tokens > 0;
+  return true;
 }

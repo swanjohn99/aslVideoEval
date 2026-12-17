@@ -121,10 +121,10 @@ export function combine(node, browser) {
     for (const metric of ['lines', 'functions', 'branches']) {
       const nodeItems = metric !== 'lines' && file.all && !other.all ? [] : file[metric];
       const browserItems = metric !== 'lines' && other.all && !file.all ? [] : other[metric];
-      const items = new Map(nodeItems.map(item => [item.key, {...item, nodeHits: item.hits, browserHits: 0}]));
+      const items = new Map(nodeItems.map(item => [item.key, {...item, nodeHits: item.hits, browserHits: 0, hasNode: true, hasBrowser: false}]));
       for (const item of browserItems) {
         const previous = items.get(item.key);
-        items.set(item.key, {...item, nodeHits: previous?.nodeHits || 0, browserHits: item.hits, hits: Math.max(previous?.hits || 0, item.hits)});
+        items.set(item.key, {...item, nodeHits: previous?.nodeHits || 0, browserHits: item.hits, hasNode: previous?.hasNode || false, hasBrowser: true, hits: Math.max(previous?.hits || 0, item.hits)});
       }
       metrics[metric] = [...items.values()];
     }
