@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, mkdirSync, writeFileSync, rmSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync} from 'node:fs';
+import {execFileSync, spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {planEvidence, verifyRun, executeTest} from '../../scripts/red-green.mjs';
@@ -67,4 +69,76 @@ test('real Node runner proves the identical regression fails on old behavior and
   assert.throws(() => verifyRun(executeTest(old, path), declaration, 'red'), /RED/);
   writeFileSync(join(old, path), "import test from 'node:test'; test.skip('correct value', () => {});");
   assert.throws(() => verifyRun(executeTest(old, path), declaration, 'red'), /RED/);
+});
+
+test('complete Git runner proves committed behavior in fresh worktrees and leaves the caller untouched', t => {
+  const root = mkdtempSync(join(tmpdir(), 'red-green-git-fixture-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  const git = (...args) => execFileSync('git', args, {cwd: root, encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe']}).trim();
+  const put = (path, source) => writeFileSync(join(root, path), source);
+  git('init', '-b', 'main');
+  git('config', 'user.name', 'Red-green fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  mkdirSync(join(root, 'web'));
+  put('package.json', '{"name":"red-green-fixture","version":"1.0.0","type":"module"}');
+  put('package-lock.json', '{"name":"red-green-fixture","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"red-green-fixture","version":"1.0.0"}}}');
+  put('web/app.js', 'export default 1;\n');
+  git('add', '.'); git('commit', '-m', 'base');
+  const base = git('rev-parse', 'HEAD');
+  mkdirSync(join(root, 'tests/red-green'), {recursive: true});
+  put('web/app.js', 'export default 2;\n');
+  for (const [id, setup] of [
+    ['a', "writeFileSync('scratch-marker', 'temporary');"],
+    ['b', "assert.equal(existsSync('scratch-marker'), false, 'proof leaked state');"]
+  ]) {
+    const name = 'correct value ' + id, message = 'RED-GREEN: ' + name;
+    put('tests/red-green/' + id + '.json', JSON.stringify({...declaration, name, message}));
+    put('tests/red-green/' + id + '.test.js', [
+      "import test from 'node:test';",
+      "import assert from 'node:assert/strict';",
+      "import {writeFileSync, existsSync} from 'node:fs';",
+      "import value from '../../web/app.js';",
+      'test(' + JSON.stringify(name) + ', () => { ' + setup +
+        ' assert.equal(value, 2, ' + JSON.stringify(message) + '); });'
+    ].join('\n'));
+  }
+  git('add', '.'); git('commit', '-m', 'candidate');
+  // Uncommitted application changes must not influence either proof.
+  put('web/app.js', 'export default 99;\n');
+  const runner = fileURLToPath(new URL('../../scripts/red-green.mjs', import.meta.url));
+  const env = {...process.env, npm_config_offline: 'true'};
+  delete env.GITHUB_STEP_SUMMARY;
+  delete env.NODE_TEST_CONTEXT;
+  const result = spawnSync(process.execPath, [runner, base], {
+    cwd: root, env, encoding: 'utf8', timeout: 120000, maxBuffer: 4 * 1024 * 1024
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /2 behavioral proofs, 0 declared non-behavioral cases/);
+  assert.match(result.stdout, /GREEN: identical test passed on candidate — tests\/red-green\/b.test.js/);
+  assert.equal(readFileSync(join(root, 'web/app.js'), 'utf8'), 'export default 99;\n');
+  assert.equal(existsSync(join(root, 'scratch-marker')), false);
+  assert.equal(git('worktree', 'list', '--porcelain').split('\n').filter(line => line.startsWith('worktree ')).length, 1);
+});
+
+test('no-application-change CLI needs no npm installation or red-green declaration', t => {
+  const root = mkdtempSync(join(tmpdir(), 'red-green-noop-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  const git = (...args) => execFileSync('git', args, {cwd: root, encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe']}).trim();
+  git('init', '-b', 'main');
+  git('config', 'user.name', 'Red-green fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  writeFileSync(join(root, 'README.md'), 'before');
+  git('add', '.'); git('commit', '-m', 'base');
+  const base = git('rev-parse', 'HEAD');
+  writeFileSync(join(root, 'README.md'), 'after');
+  git('add', '.'); git('commit', '-m', 'documentation only');
+  const env = {...process.env};
+  delete env.GITHUB_STEP_SUMMARY;
+  const runner = fileURLToPath(new URL('../../scripts/red-green.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [runner, base], {cwd: root, env, encoding: 'utf8', timeout: 30000});
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /0 behavioral proofs, 0 declared non-behavioral cases/);
+  assert.doesNotMatch(result.stdout, /npm ci/);
 });
