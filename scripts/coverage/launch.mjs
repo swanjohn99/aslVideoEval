@@ -72,7 +72,7 @@ export async function launchCovered(chromium, options, directory) {
       clearTimeout(timer);
     }
     process.removeListener('exit', onExit);
-    rmSync(profile, {recursive: true, force: true});
+    rmSync(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
   };
   try {
     const url = await endpoint;
