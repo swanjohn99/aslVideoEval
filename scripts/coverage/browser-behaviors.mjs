@@ -19,9 +19,12 @@ export function runBrowserBehaviors(root) {
     if (!files.has(proof.file)) files.set(proof.file, new Set());
     files.get(proof.file).add(proof.name);
   }
+  const env = {...process.env};
+  delete env.NODE_TEST_CONTEXT;
+  delete env.NODE_V8_COVERAGE;
   for (const [file, names] of files) {
     const result = spawnSync(process.execPath, ['--test', '--test-reporter=tap', file], {
-      cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024
+      cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, env
     });
     console.log(result.stdout || '');
     if (result.stderr) console.error(result.stderr);
