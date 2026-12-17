@@ -49,3 +49,29 @@ test('formatting cannot conceal a new uncovered critical guard or insufficient c
   assert.ok(result.failures.some(item => item.reason === 'new or changed critical branch uncovered'));
   assert.ok(result.failures.some(item => item.reason.includes('95%')));
 });
+
+test('formatting an already-uncovered legacy path does not invent lost execution', t => {
+  const scan = fixture(t);
+  const calls = 'assert.equal(allowed(false), false); assert.equal(sibling(), 2);';
+  const result = compare(scan(original, calls), scan(formatted, calls));
+  assert.deepEqual(result.failures, []);
+  assert.deepEqual(result.changed, []);
+});
+
+test('duplicate moved source is not assumed to correspond', t => {
+  const scan = fixture(t);
+  const duplicate = 'sibling();\n';
+  const before = scan(original + duplicate + duplicate);
+  const after = scan(duplicate + original + duplicate);
+  const result = compare(before, after);
+  assert.ok(result.failures.some(item => item.reason.includes('ambiguous')), JSON.stringify(result));
+});
+
+test('optional statement semicolons and trailing commas do not create new executable obligations', t => {
+  const scan = fixture(t);
+  const before = scan(original + 'export const values = [1, 2,];\n');
+  const after = scan(formatted.replaceAll('return 2;', 'return 2').replaceAll('return true;', 'return true').replaceAll('return false;', 'return false') + 'export const values = [\n  1,\n  2\n]\n');
+  const result = compare(before, after);
+  assert.deepEqual(result.failures, []);
+  assert.deepEqual(result.changed, []);
+});
