@@ -5,6 +5,7 @@ on:
     types: [completed]
 permissions:
   contents: read
+  actions: read
   pull-requests: write
 concurrency:
   group: protected-code-audit-${{ github.event.workflow_run.id }}
