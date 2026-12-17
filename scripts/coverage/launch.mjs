@@ -63,10 +63,21 @@ export async function launchCovered(chromium, options, directory) {
   const onExit = () => child.kill('SIGKILL');
   process.once('exit', onExit);
   const dispose = async () => {
+    let graceful = false;
+    if (browser?.isConnected()) {
+      try {
+        const session = await browser.newBrowserCDPSession();
+        await session.send('Browser.close');
+        graceful = true;
+      } catch (error) {
+        if (browser.isConnected()) throw error;
+        graceful = true;
+      }
+    }
     await bridge?.close();
     if (child.exitCode === null && child.signalCode === null) {
       const exited = once(child, 'exit');
-      child.kill('SIGTERM');
+      if (!graceful) child.kill('SIGTERM');
       const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
       await exited;
       clearTimeout(timer);

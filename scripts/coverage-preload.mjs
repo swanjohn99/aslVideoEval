@@ -38,7 +38,7 @@ if (process.env.CHROMIUM_COVERAGE_DIR) {
         await collector.finish();
       }
       catch (error) {console.error('Required Chromium coverage failed: ' + error.message);}
-      finally {try {await close(...args);} finally {await dispose();}}
+      finally {try {await dispose();} finally {await close(...args);}}
       // Collection errors remain in the required raw report. Reporting them
       // after normal test cleanup prevents a failed hook leaking local servers.
       // browserReport rejects failed/incomplete reports even if assertions pass.
