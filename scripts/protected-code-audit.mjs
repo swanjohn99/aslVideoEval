@@ -3,6 +3,7 @@ import {appendFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {api} from './github-api.mjs';
+import {collectIntegrityRun, escapeHtml, renderIntegrityEvidence} from './test-integrity-report.mjs';
 
 const TEST_FILE = /(?:^|\/)[^/]+\.(?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/;
 const TEST_SUPPORT = /^(?:tests\/|slide-recorder\/(?:e2e\/|src\/test\/))/;
@@ -99,8 +100,6 @@ export function auditFiles(files, expectedCount) {
   return {total: files.length, findings, review: findings.filter(file => file.level === 'review').length};
 }
 
-const escapeHtml = value => String(value).replace(/[&<>"']/g, char =>
-  ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[char]);
 const escapeMarkdown = value => String(value).replace(/[^a-zA-Z0-9._/ -]/gu, char =>
   '&#' + char.codePointAt(0) + ';');
 const pathLabel = file => file.previous_filename ? file.previous_filename + ' → ' + file.filename : file.filename;
@@ -132,6 +131,7 @@ export function renderHtml(report, revision) {
     report.total + ' changed files · ' + report.findings.length + ' protected paths · ' + report.review +
     ' requiring review</p><p>Advisory only. Signals are textual heuristics, not proof of weaker assertions. ' +
     'Every protected path is listed with its full Git diff. Review rows caused the advisory failure; informational rows did not. Insertions into existing tests still require review.</p>' +
+    renderIntegrityEvidence(report.integrity, revision) +
     '<h3>Change categories (file counts)</h3><ul>' + categoryCounts(report.findings).map(([name, count]) => '<li>' + escapeHtml(name) + ': ' + count + '</li>').join('') + '</ul>' +
     '<table><thead><tr><th>Level</th><th>Category</th><th>Path</th><th>Change</th><th>Lines</th><th>Signals and evidence</th></tr></thead><tbody>' +
     report.findings.map(htmlRow).join('') + '</tbody></table></html>\n';
@@ -146,6 +146,9 @@ export function renderSummary(report, revision) {
     '', 'PR #' + revision.number + ' — head: ' + revision.head + ', base: ' + revision.base,
     '', report.total + ' changed files; ' + report.findings.length + ' protected paths; ' +
     report.review + ' require review.', '',
+    ...(report.integrity ? ['Acceptance gate (GitHub): ' + escapeMarkdown(report.integrity.gate.conclusion) +
+      '; revision evidence ' + (report.integrity.gate.verified ? 'matched' : 'not verified') + '.',
+      'Original-test and red-green evidence is in the HTML report.', ''] : []),
     ...categoryCounts(report.findings).map(([name, count]) => '- ' + name + ': ' + count), '',
     '| File | Change | Lines | Level | Category | Signals |', '|---|---|---|---|---|---|', ...rows, '',
     report.findings.length > 100 ? 'All additional entries are in the directly viewable HTML report.' : '',
@@ -209,7 +212,7 @@ function fetchMergeBase(revision) {
   return git(['merge-base', revision.base, revision.head]).trim();
 }
 
-function main() {
+async function main() {
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
   const repository = process.env.GITHUB_REPOSITORY;
   const pr = findPr(event.workflow_run, repository);
@@ -227,10 +230,11 @@ function main() {
   const mergeBase = fetchMergeBase(revision);
   const complete = files.map(file => [file.filename, file.previous_filename].some(protectedPath) ?
     {...file, patch: fullPatch(file, mergeBase, revision.head)} : file);
+  const integrity = await collectIntegrityRun(event.workflow_run, revision, repository);
   const after = api(endpoint);
   checkRevision(after, revision);
   if (pr.changed_files !== after.changed_files) throw Error('PR file count changed during audit.');
-  const report = auditFiles(complete, after.changed_files);
+  const report = {...auditFiles(complete, after.changed_files), integrity};
   const directory = process.env.AUDIT_OUTPUT;
   mkdirSync(directory, {recursive: true});
   writeFileSync(join(directory, 'protected-code-audit.html'), renderHtml(report, revision));
@@ -245,4 +249,4 @@ function main() {
   console.log('Audited ' + report.total + ' files; ' + report.review + ' protected changes require review.');
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
