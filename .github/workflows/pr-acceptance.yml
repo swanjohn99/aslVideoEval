@@ -259,6 +259,8 @@ jobs:
         run: node --test tests/classes-data/integration/instructional-content.test.js
       - name: Test Studio HTML-first scaffold
         run: node --test tests/studio-html-first.test.js
+      - name: Run accumulated regression proofs and red-green harness
+        run: node --test tests/red-green/*.test.js
   comment-sync:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -343,11 +345,37 @@ jobs:
         env:
           ORIGINAL_SUITE: ${{ matrix.suite }}
         run: node scripts/original-test-integrity.mjs run "$ORIGINAL_SUITE"
+  red-green:
+    name: Red-green regression evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Verify exact base and candidate regression outcomes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'HEAD^' }}
+        run: |
+          BASE_SHA=$(git rev-parse --verify "$BASE^{commit}")
+          PROOF_RUNNER="$RUNNER_TEMP/red-green.mjs"
+          if git cat-file -e "$BASE_SHA:scripts/red-green.mjs" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/red-green.mjs" > "$PROOF_RUNNER"
+          else
+            cp scripts/red-green.mjs "$PROOF_RUNNER"
+          fi
+          node "$PROOF_RUNNER" "$BASE_SHA"
   gate:
     name: PR acceptance
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [acceptance, lint-architecture, static, fixtures, policies, coverage, mutation, media, offline, classroom, accessibility, tests, browser, comment-sync, build, original-tests]
+    needs: [acceptance, lint-architecture, static, fixtures, policies, coverage, mutation, media, offline, classroom, accessibility, tests, browser, comment-sync, build, original-tests, red-green]
     if: ${{ always() }}
     steps:
       - name: Require every acceptance job to succeed
@@ -355,7 +383,7 @@ jobs:
           PR_JOB_RESULTS: ${{ toJSON(needs) }}
         run: |
           node --input-type=module <<'NODE'
-          const expected = ["acceptance","lint-architecture","static","fixtures","policies","coverage","mutation","media","offline","classroom","accessibility","tests","browser","comment-sync","build","original-tests"];
+          const expected = ["acceptance","lint-architecture","static","fixtures","policies","coverage","mutation","media","offline","classroom","accessibility","tests","browser","comment-sync","build","original-tests","red-green"];
           const results = JSON.parse(process.env.PR_JOB_RESULTS);
           const failures = expected.filter(id => results[id]?.result !== "success");
           if (Object.keys(results).length !== expected.length || failures.length) {
