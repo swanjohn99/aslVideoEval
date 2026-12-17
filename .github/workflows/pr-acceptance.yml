@@ -330,6 +330,7 @@ jobs:
           APPROVER="$RUNNER_TEMP/original-test-exceptions.mjs"
           if git cat-file -e "$BASE_SHA:scripts/original-test-exceptions.mjs" 2>/dev/null; then
             git show "$BASE_SHA:scripts/original-test-exceptions.mjs" > "$APPROVER"
+            git show "$BASE_SHA:scripts/github-api.mjs" > "$RUNNER_TEMP/github-api.mjs"
             node "$APPROVER" "$BASE_SHA" "$RUNNER_TEMP/original-tests"
           else
             echo "Base does not yet support original-test exceptions; none applied."

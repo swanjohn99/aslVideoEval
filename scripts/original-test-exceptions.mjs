@@ -2,6 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync, appendFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {api} from './github-api.mjs';
 
 const marker = 'ORIGINAL-TEST-EXCEPTION ';
 const shaPattern = /^[a-f0-9]{40}$/;
@@ -77,12 +78,6 @@ export function applyApproval(repo, base, destination, approval) {
   git(destination, ['--literal-pathspecs', 'restore', '--source=' + candidate,
     '--staged', '--worktree', '--', ...value.paths]);
   return value.paths;
-}
-
-function api(endpoint, paginate = false) {
-  const args = ['api', endpoint];
-  if (paginate) args.push('--paginate', '--slurp');
-  return JSON.parse(execFileSync('gh', args, {encoding: 'utf8', maxBuffer: 32 * 1024 * 1024}));
 }
 
 function main(base, destination) {
