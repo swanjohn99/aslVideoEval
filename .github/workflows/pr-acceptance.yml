@@ -82,7 +82,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:quality
-      - run: node --test tests/protected-code-audit.test.js
+      - run: node --test tests/protected-code-audit.test.js tests/original-test-integrity.test.js
   policies:
     name: Functional policies and authorization
     runs-on: ubuntu-latest
@@ -287,11 +287,50 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build:cloudflare
+  original-tests:
+    name: Original tests (${{ matrix.suite }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [acceptance, policies, tests, browser, comment-sync, media, offline, classroom, accessibility]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Prepare original test workspace
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'HEAD^' }}
+        run: |
+          BASE_SHA=$(git rev-parse --verify "$BASE^{commit}")
+          RUNNER="$RUNNER_TEMP/original-test-integrity.mjs"
+          if git cat-file -e "$BASE_SHA:scripts/original-test-integrity.mjs" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/original-test-integrity.mjs" > "$RUNNER"
+          else
+            # Bootstrap only: the initial implementation is not yet on the base.
+            cp scripts/original-test-integrity.mjs "$RUNNER"
+          fi
+          node "$RUNNER" prepare "$BASE_SHA" "$RUNNER_TEMP/original-tests"
+          cp "$RUNNER" "$RUNNER_TEMP/original-tests/scripts/original-test-integrity.mjs"
+      - name: Install original locked test dependencies
+        working-directory: ${{ runner.temp }}/original-tests
+        run: npm ci
+      - name: Run original acceptance commands against candidate application
+        working-directory: ${{ runner.temp }}/original-tests
+        env:
+          ORIGINAL_SUITE: ${{ matrix.suite }}
+        run: node scripts/original-test-integrity.mjs run "$ORIGINAL_SUITE"
   gate:
     name: PR acceptance
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [acceptance, lint-architecture, static, fixtures, policies, coverage, mutation, media, offline, classroom, accessibility, tests, browser, comment-sync, build]
+    needs: [acceptance, lint-architecture, static, fixtures, policies, coverage, mutation, media, offline, classroom, accessibility, tests, browser, comment-sync, build, original-tests]
     if: ${{ always() }}
     steps:
       - name: Require every acceptance job to succeed
@@ -299,7 +338,7 @@ jobs:
           PR_JOB_RESULTS: ${{ toJSON(needs) }}
         run: |
           node --input-type=module <<'NODE'
-          const expected = ["acceptance","lint-architecture","static","fixtures","policies","coverage","mutation","media","offline","classroom","accessibility","tests","browser","comment-sync","build"];
+          const expected = ["acceptance","lint-architecture","static","fixtures","policies","coverage","mutation","media","offline","classroom","accessibility","tests","browser","comment-sync","build","original-tests"];
           const results = JSON.parse(process.env.PR_JOB_RESULTS);
           const failures = expected.filter(id => results[id]?.result !== "success");
           if (Object.keys(results).length !== expected.length || failures.length) {

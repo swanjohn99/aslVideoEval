@@ -45,6 +45,11 @@ GitHub Actions is the authoritative automated PR acceptance environment. A devel
 - Review the final diff, including whitespace and unintended changes. Report the hosted run links, results and any remaining validation limitations. The single `PR acceptance` job must pass for the exact candidate and base. It depends on every isolated mandatory job, including the Cloudflare build, and fails for unsuccessful or missing results. Verify branch protection separately; never confuse configured workflows with repository enforcement.
 - Keep browserless acceptance separate from browser dependencies and deployment. Browser tests should support the same assertions in headless CI and optional visible local execution; existing exceptions must be tracked until migrated.
 
+## Original test integrity
+
+- Original behavioral suites run on the exact PR/merge-group candidate application with tests, fixtures, scripts, workflow selection and locked dependencies from the actual target base, in a disposable workspace. Both the original and normal candidate lanes must pass. Add new tests to the candidate lane; never edit original tests to bypass a failure.
+- Do not weaken original-test selection, overlay scope, dependency isolation, or the final gate. Intentional incompatible business-rule changes or changes requiring new dependencies need explicit owner review; a narrowly scoped exception mechanism is not yet implemented. Do not invent an exemption or bypass the gate. Changes to acceptance control files require owner review; the advisory protected-code report remains enabled.
+
 ## Separate tests from deployment
 
 - Run automated test suites in standalone CI workflows or locally, not in staging or production deployment workflows. Deployment must not depend on those test jobs. Preserve build failures, target validation, migration checks, release verification, and environment safety gates.
