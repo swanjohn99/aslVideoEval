@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {chromium} from 'playwright';
 import {startLocalDevServer} from '../../scripts/dev-local.mjs';
 
-export async function classroomBrowser(t) {
+export async function classroomBrowser(t, {headless = true} = {}) {
   const stateDir = await mkdtemp(join(tmpdir(), 'classroom-browser-'));
   let app, browser;
   const contexts = new Set();
@@ -19,7 +19,7 @@ export async function classroomBrowser(t) {
   const installed = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
   const executablePath = !existsSync(chromium.executablePath()) && process.platform === 'win32' && existsSync(installed)
     ? installed : undefined;
-  browser = await chromium.launch({headless: true, ...(executablePath ? {executablePath} : {})});
+  browser = await chromium.launch({headless, ...(executablePath ? {executablePath} : {})});
   async function session(account, storageState) {
     const context = await browser.newContext({baseURL: app.url, storageState, viewport: {width: 1440, height: 1000}});
     contexts.add(context);

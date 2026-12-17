@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp, mkdir, readFile, writeFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {expandHtmlPartials, assembleHtmlPages, HTML_PARTIAL_PAGES} from '../../../scripts/html-partials.mjs';
+import {expandHtmlPartials, verifiedHtmlSource, assembleHtmlPages, HTML_PARTIAL_PAGES} from '../../../scripts/html-partials.mjs';
 
 const block = (name, body) => '<!-- html-partial: ' + name + ' -->' + body + '<!-- /html-partial -->';
 
@@ -46,4 +46,18 @@ test('build expansion updates output without changing sources; stale snapshots f
   }
   await assembleHtmlPages({sourceRoot});
   await assembleHtmlPages({sourceRoot,check:true});
+});
+
+test('verified source preserves manual HTML and exact positions, masking only synchronized blocks', () => {
+  const fragment = '<div>one</div>\r\n<p>two</p>';
+  const generated = block('menu.html', fragment);
+  const prefix = '<main>\n', suffix = '\n<footer>Manual markup</footer></main>';
+  const html = prefix + generated + suffix;
+  const read = name => { assert.equal(name, 'menu.html'); return fragment + '\n'; };
+  const projected = verifiedHtmlSource(html, read);
+  assert.equal(projected, prefix + generated.replace(/[^\r\n]/g, ' ') + suffix);
+  assert.equal(projected.length, html.length);
+  assert.equal(verifiedHtmlSource(prefix + suffix, read), prefix + suffix);
+  assert.throws(() => verifiedHtmlSource(html.replace('one', 'changed'), read), /Stale HTML partial/);
+  assert.throws(() => verifiedHtmlSource(block('outer.html', generated), read), /Nested/);
 });

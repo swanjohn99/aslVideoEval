@@ -58,13 +58,13 @@ async function boot(user=null){
   account.setUser(identity,{teacher:true});
   if(type!=='response'){
     session=createActiveAppSession({prefix:libraryLockPrefix(blobType),onChange:s=>{if(s.state==='lost')location.reload();}});
-    const start=async()=>{
-      const owns=()=>session.snapshot().active&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id));
+    const start=async acquired=>{
+      const owns=()=>acquired&&session.snapshot().active&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id));
       catalog=createLibraryCatalog({accountId:identity.id,authorize,onSaved:()=>syncLibraryClasses(identity.id),
         canWrite:kind=>kind===blobType&&owns(),canExport:owns});
       workspace=catalog.workspace(blobType);
       const resume=()=>{if(owns())void syncLibraryClasses(identity.id).catch(console.warn);};
-      resume();
+      if(acquired)void syncLibraryClasses(identity.id).catch(console.warn);
       window.addEventListener('online',resume);
       if(!offline){try{localStorage.setItem(marker,String(identity.id));}catch{}void registerLibraryOffline();}
       window.addEventListener('storage',event=>{
@@ -74,9 +74,10 @@ async function boot(user=null){
       window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
       await mount();
     };
-    if(await session.acquire(identity.id)||session.snapshot().state==='blocked')return start();
+    const acquired=await session.acquire(identity.id);
+    if(acquired||session.snapshot().state==='blocked')return start(acquired);
     const notice=document.createElement('div');$('teaching-library-host').append(notice);
-    void mountActiveAppNotice({host:notice,session,accountId:identity.id,surface:blobType+' Library',onReady:async()=>{notice.remove();await start();}}).start();
+    void mountActiveAppNotice({host:notice,session,accountId:identity.id,surface:blobType+' Library',onReady:async()=>{notice.remove();await start(true);}}).start();
     return;
   }
   await mount();

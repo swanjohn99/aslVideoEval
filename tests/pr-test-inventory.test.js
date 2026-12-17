@@ -4,7 +4,7 @@ import {globSync, readFileSync} from 'node:fs';
 import {parse} from 'yaml';
 import {spawnSync} from 'node:child_process';
 
-const required = ["acceptance","lint-architecture","static","fixtures","policies","coverage","mutation","media","offline","classroom","accessibility","tests","browser","comment-sync","build"];
+const required = ["acceptance","lint-architecture","static","fixtures","policies","coverage","mutation","media","offline","classroom","accessibility","tests","browser","comment-sync","build","original-tests"];
 const workflowPath = '.github/workflows/pr-acceptance.yml';
 const manual = new Map([
   ['tests/studio-tabs-browser.test.js', 'Requires seeded remote deployment, authenticated storage state and class IDs; isolate before promoting to PR acceptance.']
@@ -82,6 +82,11 @@ test('inventory rejects missing tests, stale exceptions, filtered triggers and a
 test('PR acceptance depends directly on every mandatory job and build', () => {
   const workflow = parse(readFileSync(workflowPath, 'utf8'));
   assert.deepEqual(Object.keys(workflow.jobs).filter(id => id !== 'gate').sort(), [...required].sort());
+  const original = workflow.jobs['original-tests'];
+  assert.deepEqual(original.strategy.matrix.suite, ['acceptance', 'policies', 'tests', 'browser', 'comment-sync', 'media', 'offline', 'classroom', 'accessibility']);
+  assert.equal(original.strategy['fail-fast'], false);
+  assert.ok(original.steps.some(step => step.run?.includes('git show "$BASE_SHA:scripts/original-test-integrity.mjs"')));
+  assert.ok(original.steps.some(step => step.run === 'node scripts/original-test-integrity.mjs run "$ORIGINAL_SUITE"'));
   const offline = workflow.jobs.offline.steps.map(step => step.run);
   const install = offline.indexOf('npx playwright install --with-deps chromium firefox webkit');
   assert.ok(install >= 0 && install < offline.indexOf('npm run test:sync:browser'));
