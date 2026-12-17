@@ -16,6 +16,7 @@ test('real Chromium covers tabs, popup, frame, dynamic imports, worker and sourc
   try {
     put('package.json', '{"type":"module"}');
     put('web/only-browser.js', 'export function value() { return 42; }\n');
+    put('web/direct-close.js', 'export function value() { return 5; }\n');
     put('web/frame.js', 'export function value() { return 9; }\n');
     put('shared/overlap.js', 'export function value() { return 7; }\n');
     put('shared/node-only.js', 'export function value() { return 3; }\n');
@@ -41,7 +42,7 @@ test('real Chromium covers tabs, popup, frame, dynamic imports, worker and sourc
     const combined = combine(node, browser);
     const file = (report, path) => report.files.find(file => file.file === path);
     assert.ok(file(node, 'web/only-browser.js').lines.every(item => item.hits === 0));
-    for (const path of ['web/only-browser.js', 'web/frame.js', 'web/worker.js', 'web/shared-worker.js', 'web/service-worker.js', 'shared/worker-policy.js', 'shared/mapped.ts']) assert.ok(file(browser, path).lines.some(item => item.hits > 0), path);
+    for (const path of ['web/only-browser.js', 'web/direct-close.js', 'web/frame.js', 'web/worker.js', 'web/shared-worker.js', 'web/service-worker.js', 'shared/worker-policy.js', 'shared/mapped.ts']) assert.ok(file(browser, path).lines.some(item => item.hits > 0), path);
     assert.ok(file(browser, 'shared/node-only.js').lines.every(item => item.hits === 0));
     assert.ok(file(combined, 'web/unloaded.js').lines.every(item => item.hits === 0));
     for (const metric of ['lines', 'functions', 'branches']) assert.equal(file(combined, 'shared/overlap.js')[metric].length, file(node, 'shared/overlap.js')[metric].length, 'overlapping ' + metric + ' evidence cannot double-count');

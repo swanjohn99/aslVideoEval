@@ -56,6 +56,9 @@ try {
   assert.equal(await page.evaluate(async () => (await import('/dist/compiled.js')).mapped()), 17);
   await page.reload();
   await popup.close();
+  const direct = await browser.newPage();
+  await direct.goto(origin + '/fixture');
+  assert.equal(await direct.evaluate(async () => (await import('/web/direct-close.js')).value()), 5);
   await context.close();
 } finally {
   try {await browser?.close();} finally {await new Promise(resolve => {server.close(resolve); server.closeAllConnections();});}

@@ -30,7 +30,13 @@ if (process.env.CHROMIUM_COVERAGE_DIR) {
     };
     const close = browser.close.bind(browser);
     browser.close = async (...args) => {
-      try {await collector.finish();}
+      try {
+        for (const context of browser.contexts()) for (const page of context.pages()) {
+          try {await settle(page);}
+          catch (error) {if (!page.isClosed()) collector.errors.push('Target teardown checkpoint failed: ' + error.message);}
+        }
+        await collector.finish();
+      }
       catch (error) {console.error('Required Chromium coverage failed: ' + error.message);}
       finally {try {await close(...args);} finally {await dispose();}}
       // Collection errors remain in the required raw report. Reporting them
