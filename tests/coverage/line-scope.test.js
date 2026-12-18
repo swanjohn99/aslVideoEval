@@ -22,6 +22,7 @@ function makeFixture(t, dir) {
 
 const sampleBase = `function get(id) { return {dirty: id === 'd'}; }
 function report() {}
+function send(target, opts) { return opts.online ? target : 'offline'; }
 export function helperA(id) {
   const cs = get(id);
   return cs.dirty ? 'a' : 'b';
@@ -58,7 +59,7 @@ export function untouched(id, flag) {
 
 const sampleShortLauncher = sampleBase.replace(
   /export function launcher[\s\S]*?\n\}/,
-  `export function launcher(id, online, run) {\n  return run({accountId: id, online, onStatus: report});\n}`
+  `export function launcher(id, online, run) {\n  return run(send({accountId: id, onStatus: report}, {online}));\n}`
 );
 
 const sampleTest = (extra = "assert.equal(helperB('d'), 'c');") =>
@@ -142,7 +143,7 @@ test('removing a covered line entry without deleting its source line reports dis
 test('renaming a critical function cannot evade changed-line or critical-branch gates', t => {
   const scan = makeFixture(t, 'shared/classes-data');
   const baseSource = 'export function check(a) {\n  if (a) return true;\n  return false;\n}\n';
-  const headSource = 'export function checkRenamed(a) {\n  if (a === null) return null;\n  if (a) return true;\n  return false;\n}\n';
+  const headSource = 'export function checkRenamed(a) {\n  if (a === null) {\n    return null;\n  }\n  if (a) return true;\n  return false;\n}\n';
   const makeTest = name => `import assert from 'node:assert/strict';\nimport {${name}} from '../shared/classes-data/model.js';\nassert.equal(${name}(true), true);\nassert.equal(${name}(false), false);\n`;
   const before = scan('shared/classes-data/model.js', baseSource, makeTest('check'));
   const after = scan('shared/classes-data/model.js', headSource, makeTest('checkRenamed'));
