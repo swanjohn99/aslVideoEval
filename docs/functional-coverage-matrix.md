@@ -304,3 +304,17 @@ See [operational resilience](operational-resilience.md) for exact component evid
 | Medium · lost keyboard focus | Verify keyboard activation and usable focus after toolbar replacement in mandatory Chromium. Existing row focus evidence covers a different control. |
 
 Use Classes and Library browser regressions for organizer and deadline rendering. Existing offline recovery covers three engines. No additional engine-specific risk has been established for these cases.
+
+### Follow-up evidence · 09edf1d
+
+The initial gaps above are addressed by [two Chromium journeys](../tests/module-journeys-browser.test.js) in the unconditional Classes and Library browser regressions job. Local runs passed. The final PR record tracks hosted confirmation.
+
+| Agreed journey | Named assertion and boundaries |
+| --- | --- |
+| Participation | “student outline crosses opening, due and exclusive grace cutoff in a different browser zone” advances the real student view on a controlled clock. Reopened written-response controls enable submission at start, preserve accepted text and lock at cutoff. Synthetic stores isolate this check. Functional policies separately runs the Worker denial and snapshot assertions above. |
+| DST display | The same test checks the rendered March 8 due and March 9 final date in New York from Tokyo across a 23-hour grace day. |
+| Save, retry and reload | “keyboard filters survive retry, queued sorts, IndexedDB reload and role changes” checks cancellation before mutation, failed save with visible selection, explicit retry, a newer sort during the pending write, then visible ordering and the selected filter after reload. |
+| Role changes | The same test switches views, excludes draft controls and verifies teaching persistence and participating reset with separate selection stores. The fixture supplies role-appropriate courses. Worker authorization remains separate. |
+| Keyboard | The same test uses Space and Enter and checks the active element after a rerender. It does not measure screen reader output. |
+
+Functional policies also selects [mutation decisions](../tests/functional-domain/module-decisions.test.js), [organizer boundaries](../tests/functional-domain/organizer-boundaries.test.js), [calendar validation](../tests/functional-domain/schedule-validation.test.js) and [module edge cases](../tests/functional-domain/module-edge-cases.test.js).
