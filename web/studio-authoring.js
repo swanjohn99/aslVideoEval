@@ -25,6 +25,7 @@ function bindBack({historyWindow, pendingWork, actions}, status, active, signal)
   if (!historyWindow || !actions.back) return () => { if (!blocked()) exit(); };
 
   const {history} = historyWindow;
+  const parentState = history.state;
   let navigating = false;
   const enter = () => history.pushState({authoring:true}, '');
   enter();
@@ -33,6 +34,13 @@ function bindBack({historyWindow, pendingWork, actions}, status, active, signal)
     if (blocked()) enter();
     else exit();
   }, {signal});
+  signal.addEventListener('abort', () => {
+    if (history.state?.authoring !== true) return;
+    // Neutralize the abandoned entry before returning to the parent's entry.
+    // A Back already requested by the button must not be requested twice.
+    history.replaceState(parentState, '');
+    if (!navigating) history.back();
+  }, {once:true});
   return () => {
     if (navigating || blocked()) return;
     navigating = true;

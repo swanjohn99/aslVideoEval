@@ -104,4 +104,4 @@ The labeled Back action reads pendingWork() on each attempt. Recording, foregrou
 
 ### #470 · Guard browser Back in the embedded editor
 
-Pass historyWindow for same-document navigation. The labeled button requests one traversal. The popstate listener rechecks pending work before exit, reinstating the child entry if blocked. Disposal removes the listener. History contains no draft data.
+Pass historyWindow for same-document navigation. The labeled button requests one traversal. The popstate listener rechecks pending work before exit, reinstating the child entry if blocked. Disposal removes the listener. If forced teardown occurs while the child entry is current, neutralize its state and traverse back to the parent unless a Back traversal is already pending. No draft data is put in history; a neutralized forward entry can still exist because browser history entries cannot be deleted directly. The owner approved a native Chromium regression for forced teardown and the next Back, plus a Node regression for an already pending traversal.
