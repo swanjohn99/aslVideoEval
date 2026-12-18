@@ -8,7 +8,7 @@ Tab memory is visit-local, keyed by account/view/unit; the URL retains the selec
 
 - `node --test tests/studio-navigation.test.js`
 - `node --check web/app.js`
-- For the authenticated browser smoke suite, set STUDIO_TEST_URL to the local/dev Studio origin. Seed a mixed-content unit for each role and set STUDIO_TEACHER_STATE / STUDIO_STUDENT_STATE to Playwright storage-state files for the corresponding authenticated account; set STUDIO_TEACHER_CLASS, STUDIO_TEACHER_UNIT, STUDIO_TEACHER_LESSON, STUDIO_TEACHER_ASSIGNMENT and the analogous STUDIO_STUDENT_* values to fixture IDs. Run `node --test tests/studio-tabs-browser.test.js`. Missing environment variables skip the associated case. Never commit auth state. No new Actions workflow.
+- Run `node --test tests/studio-tabs-browser.test.js` for isolated teacher and student sessions. The fixture creates and publishes a lesson and assignment and enrolls a synthetic student. See [browser setup and visible mode](testing-strategy.md#headless-and-visible-browser-tests).
 
 ## Additional manual acceptance (not covered by the smoke suite)
 

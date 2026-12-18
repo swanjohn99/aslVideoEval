@@ -1,3 +1,4 @@
+import {launchBrowser} from '../../scripts/browser-launch.cjs';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
@@ -33,7 +34,7 @@ export async function mediaBrowser(t, options = {}) {
   });
   const systemChrome = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
   const executablePath = !existsSync(chromium.executablePath()) && process.platform === 'win32' && existsSync(systemChrome) ? systemChrome : undefined;
-  browser = await chromium.launch({headless: true, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'], ...(executablePath ? {executablePath} : {})});
+  browser = await launchBrowser(chromium, {args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'], ...(executablePath ? {executablePath} : {})});
   context = await browser.newContext({permissions: ['camera', 'microphone'], viewport: {width: 1200, height: 900}});
   await context.addInitScript(({failFirstCamera, holdCamera}) => {
     const probe = window.mediaProbe = {streams: [], recorders: [], requests: [], urls: new Set(), created: [], revoked: [], intervals: new Set(), unload: new Set(), errors: [], closed: 0, submitted: [], failFirstCamera, holdCamera};

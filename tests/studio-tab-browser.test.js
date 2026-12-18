@@ -1,3 +1,4 @@
+import {launchBrowser} from '../scripts/browser-launch.cjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -202,10 +203,7 @@ async function startFixtureServer(t) {
 
 async function launchChromium(t) {
   const executablePath = resolveExecutablePath();
-  const browser = await chromium.launch({
-    headless: process.env.HEADED !== '1',
-    ...(executablePath ? {executablePath} : {})
-  });
+  const browser = await launchBrowser(chromium, executablePath ? {executablePath} : {});
   t.after(() => browser.close());
   return browser;
 }

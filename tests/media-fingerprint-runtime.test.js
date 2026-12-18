@@ -1,3 +1,4 @@
+import {launchBrowser} from '../scripts/browser-launch.cjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -31,7 +32,7 @@ test('same bytes hash identically in Cloudflare workerd and Node',async t=>{
   assert.deepEqual(await response.json(),expected);
 });
 test('same bytes hash identically in Chromium Web Worker and Node',async t=>{
-  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const browser=await launchBrowser(chromium);t.after(()=>browser.close());
   const page=await browser.newPage();
   await page.route('http://localhost/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>Fingerprint parity</title>'}));
   await page.goto('http://localhost/');
@@ -45,7 +46,7 @@ test('same bytes hash identically in Chromium Web Worker and Node',async t=>{
 });
 
 test('real Chromium tabs consolidate concurrent physical Blobs and preserve pinned references',async t=>{
-  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const browser=await launchBrowser(chromium);t.after(()=>browser.close());
   const context=await browser.newContext();
   const storeSource=await readFile(new URL('../web/browser-media-store.js',import.meta.url),'utf8');
   await context.route('http://localhost/**',route=>{

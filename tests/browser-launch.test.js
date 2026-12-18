@@ -32,6 +32,7 @@ test('shared launcher defaults to headless, preserves arguments and propagates e
 test('mandatory browser commands run unconditionally and propagate failures', () => {
   const required = (job, command) => job.steps.some(step => step.run === command && !step.if && !step['continue-on-error']);
   for (const [id, command] of [
+    ['browser', 'node --test tests/studio-tabs-browser.test.js'],
     ['browser', 'npm run test:recorder'], ['browser', 'npm run test:captions'],
     ['browser', 'node scripts/coverage/browser-behaviors.mjs'],
     ['classroom', 'npm run test:classroom:browser'], ['accessibility', 'npm run test:quality:accessibility'],
@@ -41,7 +42,21 @@ test('mandatory browser commands run unconditionally and propagate failures', ()
     assert.ok(!required({steps: [{run: command + ' || true'}]}, command));
     assert.ok(!required({steps: [{run: command, 'continue-on-error': true}]}, command));
   }
-  const recorder = JSON.parse(read('package.json')).scripts['test:recorder'];
+  const scripts = JSON.parse(read('package.json')).scripts;
+  for (const id of ['browser', 'classroom', 'accessibility', 'offline', 'media']) {
+    for (const {run} of workflow.jobs[id].steps) {
+      if (!run) continue;
+      assert.doesNotMatch(run, /[|;]|\n/);
+      const name = run.match(/^npm run (test:[\w:-]+)$/)?.[1];
+      if (name) assert.doesNotMatch(scripts[name], /[|;]|\n/);
+    }
+  }
+  const nested = JSON.parse(read('slide-recorder/package.json')).scripts;
+  assert.equal(nested.test, 'vitest run');
+  assert.equal(nested['test:e2e'], 'playwright test');
+  assert.equal(nested['test:launcher'], 'node --test scripts/*.test.mjs');
+  assert.equal(nested['test:extension'], 'node --test ../extension/*.test.js');
+  const recorder = scripts['test:recorder'];
   assert.deepEqual(recorder.split(' && '), ['npm ci --prefix slide-recorder', 'npm run test --prefix slide-recorder',
     'npm run test:launcher --prefix slide-recorder', 'npm run test:extension --prefix slide-recorder',
     'npm run test:e2e --prefix slide-recorder']);

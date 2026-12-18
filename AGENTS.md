@@ -43,7 +43,7 @@ GitHub Actions is the authoritative automated PR acceptance environment. A devel
 - Run local commands only when useful for faster feedback or debugging. The optional equivalent commands are documented in [testing strategy](docs/testing-strategy.md). Use synthetic accounts and isolated storage, whether running locally or on a hosted runner.
 - Every new automated test must be selected by an unconditional PR workflow. The test inventory check rejects unselected files; explicitly documented live-environment/manual exceptions are not acceptance evidence.
 - Review the final diff, including whitespace and unintended changes. Report the hosted run links, results and any remaining validation limitations. The single `PR acceptance` job must pass for the exact candidate and base. It depends on every isolated mandatory job, including the Cloudflare build, and fails for unsuccessful or missing results. Verify branch protection separately; never confuse configured workflows with repository enforcement.
-- Keep browserless acceptance separate from browser dependencies and deployment. Browser tests should support the same assertions in headless CI and optional visible local execution; existing exceptions must be tracked until migrated.
+- Keep browserless acceptance separate from browser dependencies and deployment. Use `scripts/browser-launch.cjs` for isolated browser tests. Run the same assertions headlessly by default and visibly with `HEADED=1`. Preserve engine selection, launch options, cleanup and failure propagation. Keep live staging scripts manual. See [browser commands](docs/testing-strategy.md#headless-and-visible-browser-tests).
 
 ## Risk-based testing during feature planning
 

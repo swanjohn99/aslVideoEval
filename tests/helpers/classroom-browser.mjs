@@ -1,3 +1,4 @@
+import {launchBrowser} from '../../scripts/browser-launch.cjs';
 import {mkdtemp, rm} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -19,7 +20,7 @@ export async function classroomBrowser(t) {
   const installed = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
   const executablePath = !existsSync(chromium.executablePath()) && process.platform === 'win32' && existsSync(installed)
     ? installed : undefined;
-  browser = await chromium.launch({headless: true, ...(executablePath ? {executablePath} : {})});
+  browser = await launchBrowser(chromium, executablePath ? {executablePath} : {});
   async function session(account, storageState) {
     const context = await browser.newContext({baseURL: app.url, storageState, viewport: {width: 1440, height: 1000}});
     contexts.add(context);
