@@ -15,7 +15,10 @@ export async function request(path){return (await response(path)).json();}
 
 export function inWorker(message,transfer=[]){
   return new Promise((resolve,reject)=>{
-    const worker=new Worker(new URL('./workspace-compression-worker.js',import.meta.url),{type:'module'});
+    const url=globalThis.location?.pathname.startsWith('/library')
+      ?new URL('../library-compression-worker.js',import.meta.url)
+      :new URL('./workspace-compression-worker.js',import.meta.url);
+    const worker=new Worker(url,{type:'module'});
     const finish=(fn,value)=>{worker.terminate();fn(value);};
     worker.onmessage=({data})=>data.error?finish(reject,Object.assign(Error(data.error.message),{code:data.error.code,status:data.error.status})):finish(resolve,data.result);
     worker.onerror=()=>finish(reject,Error('Workspace compression worker failed'));
