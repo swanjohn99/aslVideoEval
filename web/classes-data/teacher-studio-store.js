@@ -201,12 +201,6 @@ export function createTeacherStudioStore({
     return record.course||null;
   }
 
-  function acceptedRecordCourse(record){
-    // Historical course-only records held accepted downloads or acknowledged
-    // saves. An explicit saved:null denotes a new, unaccepted class instead.
-    return record?.saved===undefined?record?.course:record.saved;
-  }
-
   function extractSnapshot(raw,acceptedOnly){
     const courses=[];
     const memberCounts=new Map();
@@ -544,4 +538,10 @@ export function createTeacherStudioStore({
       classStore.close?.();
     }
   };
+}
+
+// Historical course-only records held accepted downloads or acknowledged
+// saves. An explicit saved:null denotes a new, unaccepted class instead.
+function acceptedRecordCourse(record){
+  return record?.saved===undefined?record?.course:record.saved;
 }
