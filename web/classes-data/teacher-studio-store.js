@@ -201,11 +201,17 @@ export function createTeacherStudioStore({
     return record.course||null;
   }
 
-  function extractSnapshot(raw){
+  function acceptedRecordCourse(record){
+    // Historical course-only records held accepted downloads or acknowledged
+    // saves. An explicit saved:null denotes a new, unaccepted class instead.
+    return record?.saved===undefined?record?.course:record.saved;
+  }
+
+  function extractSnapshot(raw,acceptedOnly){
     const courses=[];
     const memberCounts=new Map();
     for(const record of Object.values(raw.classes||{})){
-      const course=recordCourse(record);
+      const course=acceptedOnly?acceptedRecordCourse(record):recordCourse(record);
       if(course){
         courses.push(course);
         memberCounts.set(course.id,Number(record.member_count||0));
@@ -226,8 +232,8 @@ export function createTeacherStudioStore({
       return controller.subscribe(listener);
     },
 
-    async hydrate(){
-      return extractSnapshot(await classStore.hydrate());
+    async hydrate({acceptedOnly=false}={}){
+      return extractSnapshot(await classStore.hydrate(),acceptedOnly);
     },
 
     async readOperationalMetadata(){
@@ -242,7 +248,7 @@ export function createTeacherStudioStore({
       return controller.flushPending(options);
     },
 
-    async sync({activeOnly=false,forceAssets=false}={}){
+    async sync({activeOnly=false,forceAssets=false,acceptedOnly=false}={}){
       // Flush any previously queued outbox saves before pulling remote updates.
       if(online()&&transport.commitClass){
         const beforeSync=await classStore.hydrate();
@@ -417,7 +423,7 @@ export function createTeacherStudioStore({
 
       controller.notifySync?.({syncedAt,origin:'teacher-studio'});
 
-      const next=extractSnapshot(await classStore.hydrate());
+      const next=extractSnapshot(await classStore.hydrate(),acceptedOnly);
       return {...next,assets:next.assets,lastSyncedAt:syncedAt,changed,synced:true};
     },
 
