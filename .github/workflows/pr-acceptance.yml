@@ -257,6 +257,7 @@ jobs:
         run: node --test tests/media-fingerprint-runtime.test.js
       - name: Test normal Classes reload and HTML editors in Chromium
         run: node --test tests/classes-offline-navigation-browser.test.js tests/classes-editor-html-browser.test.js
+      - run: node --test tests/module-journeys-browser.test.js
       - name: Test image worker and shared attachment integration
         run: node --test tests/image-optimization-worker.test.js tests/image-attachment-integration.test.js tests/attachment-failure-policy.test.js
       - name: Test shared instructional content and assessment contracts

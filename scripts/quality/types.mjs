@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import {boundaries} from './module-scope.mjs';
 import {readFileSync, readdirSync, mkdtempSync, rmSync, symlinkSync} from 'node:fs';
 import {resolve, relative, dirname} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -18,6 +19,13 @@ export function scan(root, settings = config) {
   while (changed) { changed = false; for (const [file,deps] of imports) if (!scope.has(file) && deps.some(d=>scope.has(d))) {scope.add(file);changed=true;} }
   const parsed = ts.convertCompilerOptionsFromJson(settings.compilerOptions,root);
   if (parsed.errors.length) throw Error(ts.flattenDiagnosticMessageText(parsed.errors[0].messageText,' '));
+  // A sibling .d.ts or .ts can otherwise silently replace the JS contract for callers.
+  for (const entry of settings.entries.filter(file => Object.hasOwn(boundaries, file))) {
+    const target = ts.resolveModuleName('./' + entry, resolve(root, 'caller.js'), parsed.options, ts.sys).resolvedModule;
+    if (!target || canonicalPath(target.resolvedFileName) !== canonicalPath(resolve(root, entry))) {
+      throw Error('Missing or shadowed module contract: ' + entry);
+    }
+  }
   const program = ts.createProgram([...scope],parsed.options);
   const findings = ts.getPreEmitDiagnostics(program).filter(d=>!d.file || scope.has(canonicalPath(d.file.fileName))).map(d=>{
     const file = d.file ? relative(root,d.file.fileName).replaceAll('\\','/') : '<compiler>';

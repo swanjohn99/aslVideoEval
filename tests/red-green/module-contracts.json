@@ -1,0 +1,5 @@
+{
+  "kind": "refactor",
+  "paths": ["shared/classes-data/scheduling.js", "web/class-organization.js"],
+  "reason": "Scheduling extracts calendar validation and prior assignment lookup without changing validation order or writes. Organizer keeps both optional positional arguments as a typed tuple, drops the unused sort level binding and initializes comparison only in the selected branch. Separate functional, compiler and browser tests exercise existing behavior."
+}
