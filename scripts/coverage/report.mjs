@@ -23,21 +23,78 @@ function occurrences(items) {
     return {...item, key: JSON.stringify([item.text, ordinal])};
   });
 }
-function decisionContext(file, source) {
-  const printer = ts.createPrinter({removeComments: true, newLine: ts.NewLineKind.LineFeed});
+function parseScopes(file, source) {
   const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   if (parsed.parseDiagnostics.length) throw Error('Invalid coverage source: ' + file + ': ' + ts.flattenDiagnosticMessageText(parsed.parseDiagnostics[0].messageText, ' '));
+  const sourceLines = source.split('\n');
+  const scopes = [];
+  const ownerName = node => ts.isFunctionLike(node)
+    ? (node.name?.getText(parsed) || node.parent?.name?.getText(parsed) || '<anonymous>')
+    : (node.name?.getText(parsed) || '<class>');
+  const scopeOwners = node => {
+    const owners = [];
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (ts.isFunctionLike(parent) || ts.isClassDeclaration(parent) || ts.isClassExpression(parent)) owners.unshift(ownerName(parent));
+    }
+    return owners;
+  };
+  function collectScopes(node) {
+    if (ts.isFunctionLike(node) || ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
+      scopes.push({start: node.getStart(parsed), end: node.getEnd(), name: [...scopeOwners(node), ownerName(node)].join('/')});
+    }
+    ts.forEachChild(node, collectScopes);
+  }
+  collectScopes(parsed);
+  const lineOwner = line => {
+    const raw = sourceLines[line - 1] || '';
+    const indent = raw.search(/\S/);
+    const offset = parsed.getPositionOfLineAndCharacter(line - 1, indent < 0 ? 0 : indent);
+    return scopes
+      .filter(scope => scope.start <= offset && offset < scope.end)
+      .sort((a, b) => (a.end - a.start) - (b.end - b.start))[0]?.name || '';
+  };
+  return {parsed, sourceLines, scopeOwners, lineOwner};
+}
+function sourceLineCounts(file, source) {
+  const {parsed, sourceLines, lineOwner} = parseScopes(file, source);
+  const active = new Set();
+  function mark(node) {
+    if (ts.isJSDoc(node)) return;
+    const children = node.getChildren(parsed);
+    if (children.length) {
+      for (const child of children) mark(child);
+      return;
+    }
+    const start = node.getStart(parsed);
+    if (start < node.end) {
+      const first = parsed.getLineAndCharacterOfPosition(start).line + 1;
+      const last = parsed.getLineAndCharacterOfPosition(node.end - 1).line + 1;
+      for (let line = first; line <= last; line++) active.add(line);
+    }
+  }
+  mark(parsed);
+  const counts = new Map();
+  for (const line of active) {
+    const text = lineOwner(line) + ':' + sourceLines[line - 1].trim();
+    counts.set(text, (counts.get(text) || 0) + 1);
+  }
+  return counts;
+}
+function countByText(items) {
+  const counts = new Map();
+  for (const item of items) counts.set(item.text, (counts.get(item.text) || 0) + 1);
+  return counts;
+}
+function decisionContext(file, source) {
+  const printer = ts.createPrinter({removeComments: true, newLine: ts.NewLineKind.LineFeed});
+  const {parsed, scopeOwners, lineOwner} = parseScopes(file, source);
   const decisions = [];
   function visit(node) {
     let expression;
     if (ts.isIfStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node) || ts.isForStatement(node) || ts.isSwitchStatement(node) || ts.isCaseClause(node)) expression = node.expression || node.condition;
     if (ts.isConditionalExpression(node)) expression = node.condition;
     if (ts.isBinaryExpression(node) && ['&&', '||', '??'].includes(node.operatorToken.getText(parsed))) expression = node;
-    const owners = [];
-    for (let parent = node.parent; parent; parent = parent.parent) {
-      if (ts.isFunctionLike(parent)) owners.unshift(parent.name?.getText(parsed) || parent.parent?.name?.getText(parsed) || '<anonymous>');
-      else if (ts.isClassDeclaration(parent) || ts.isClassExpression(parent)) owners.unshift(parent.name?.getText(parsed) || '<class>');
-    }
+    const owners = scopeOwners(node);
     if (expression || ts.isCatchClause(node) || ts.isDefaultClause(node) || (ts.isParameter(node) && node.initializer)) decisions.push({kind: node.kind, start: node.getStart(parsed), end: node.getEnd(), text: owners.join('/') + ':' + ts.SyntaxKind[node.kind] + ':' + printer.printNode(ts.EmitHint.Unspecified, node, parsed).trim()});
     ts.forEachChild(node, visit);
   }
@@ -52,14 +109,14 @@ function decisionContext(file, source) {
     const offset = parsed.getPositionOfLineAndCharacter(loc.start.line - 1, loc.start.column);
     return decisions.filter(node => node.start <= offset && node.end >= offset).sort((a, b) => (a.end - a.start) - (b.end - b.start))[0]?.text || '';
   };
-  return {context, decisions: decisions.map(node => node.text), parameters: decisions.filter(node => node.kind === ts.SyntaxKind.Parameter).map(node => node.text)};
+  return {context, lineOwner, decisions: decisions.map(node => node.text), parameters: decisions.filter(node => node.kind === ts.SyntaxKind.Parameter).map(node => node.text)};
 }
 export function normalize(root, entries, raw, metadata = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Missing or invalid Istanbul report');
   const byPath = new Map(Object.entries(raw).map(([file, data]) => [relative(root, resolve(file)).replaceAll('\\', '/'), data]));
   const files = entries.map(({file, runtime, source}) => {
     const sourceLines = source.split('\n');
-    const {context, decisions, parameters} = decisionContext(file, source);
+    const {context, lineOwner, decisions, parameters} = decisionContext(file, source);
     const data = byPath.get(file);
     if (!data || !data.statementMap || !data.fnMap || !data.branchMap || !data.s || !data.f || !data.b) throw Error('Missing or invalid coverage module: ' + file);
     const lineCounts = new Map();
@@ -68,7 +125,11 @@ export function normalize(root, entries, raw, metadata = {}) {
       anchor(sourceLines, loc);
       for (let line = loc.start.line; line <= loc.end.line; line++) lineCounts.set(line, Math.max(lineCounts.get(line) || 0, hits));
     }
-    const lines = occurrences([...lineCounts].map(([line, hits]) => ({line, hits, text: sourceLines[line - 1].trim()})));
+    const lines = occurrences([...lineCounts].map(([line, hits]) => {
+      const owner = lineOwner(line);
+      const anchorText = sourceLines[line - 1].trim();
+      return {line, hits, owner, anchor: anchorText, text: owner + ':' + anchorText};
+    }));
     const functions = occurrences(Object.entries(data.fnMap).map(([id, fn]) => ({line: fn.loc.start.line, loc: fn.loc, kind: fn.name, text: fn.name + ':' + anchor(sourceLines, fn.loc).split('\n')[0], hits: count(data.f[id], file + ' function ' + id)})));
     const branches = occurrences(Object.entries(data.branchMap).flatMap(([id, branch]) => {
       const hits = data.b[id];
@@ -145,6 +206,7 @@ export function compare(before, after, commonHead, classifications = []) {
     const candidate = common.get(file.file);
     const observed = new Set(candidate?.source === file.source ? candidate.branches.filter(branch => branch.hits > 0).map(branch => branch.key) : []);
     const previousLines = previous?.source.split('\n') || [];
+    let prevSrcCounts, currSrcCounts, priorLineCounts, currentLineCounts;
     if (critical.has(file.file)) for (const decision of file.unmeasuredDecisions) {
       if (!previous?.decisions.includes(decision)) failures.push({file: file.file, metric: 'branches', decision, reason: 'new or changed critical default has no independent branch evidence'});
     }
@@ -156,6 +218,18 @@ export function compare(before, after, commonHead, classifications = []) {
         // Additional tests can split or coalesce V8 ranges. Keep exact positive candidate evidence.
         if (metric === 'branches' && observed.has(item.key)) {
           retainedBranches.push({file: file.file, line: item.line, key: item.key});
+          continue;
+        }
+        if (metric === 'lines' && typeof item.owner === 'string') {
+          prevSrcCounts ??= sourceLineCounts(file.file, previous.source);
+          currSrcCounts ??= sourceLineCounts(file.file, file.source);
+          priorLineCounts ??= countByText(previous.lines);
+          currentLineCounts ??= countByText(file.lines);
+          const deleted = Math.max(0, (prevSrcCounts.get(item.text) || 0) - (currSrcCounts.get(item.text) || 0));
+          const expected = (priorLineCounts.get(item.text) || 0) - deleted;
+          if ((currentLineCounts.get(item.text) || 0) < expected) {
+            failures.push({file: file.file, metric, line: item.line, reason: 'previously covered obligation disappeared from coverage'});
+          }
           continue;
         }
         const sourceAnchor = item.anchor || previousLines[item.line - 1].trim();
