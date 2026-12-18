@@ -329,3 +329,5 @@ Functional policies also selects [mutation decisions](../tests/functional-domain
 | Exclusive instructional editing | Same job runs tests/red-green/studio-authoring-session.test.js for Chromium contention, keyboard activation, disposal, independent resources and request counts. Functional domain runs tests/functional-domain/studio-authoring.test.js for keys and stale capabilities | Local pass with direct mounting. Parent launch and mutation authorization remain pending |
 | Parent ownership | Offline Chromium runs tests/functional-sync/browser/instructional-ownership.test.js for six concurrent owners, reader takeover, pending deletion and account isolation | Additional evidence for #449. Does not exercise launchers |
 | Parent retention, recovery and publication | Planned Chromium Back, pending-work, Evaluation and resource checks, controller retry, quiz, media, permissions, protection and splitting assertions, three-engine offline coverage | Pending integration |
+
+- **Cancel Authoring when the parent loses ownership** — authoring-parent and authoring-lifetime cover cancellation before, during and after acquisition. Live launcher integration remains pending.

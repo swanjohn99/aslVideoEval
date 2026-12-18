@@ -1,0 +1,10 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/studio-authoring.js"
+  ],
+  "reason": "Cancel Authoring on parent teardown",
+  "name": "Ending parent ownership cancels pending and mounted Authoring",
+  "message": "RED-GREEN: parent abort releases the child"
+}
