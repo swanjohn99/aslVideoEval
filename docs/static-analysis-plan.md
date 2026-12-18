@@ -80,3 +80,7 @@ The frozen-base recovery limitation and follow-up validation are documented in
 ## Scheduling contract scope · #420
 
 Owner review required for the additional scheduling entry in checkJs and its fixture in test:quality. The existing comparison includes unchanged static callers. The fixture compiles real scheduling code with valid and invalid caller expressions independently of the comparison. This step leaves the other scanners and thresholds unchanged. [Certification status](module-certification.md) records the remaining absolute checks.
+
+### Both candidates · #420 follow-up
+
+Owner review required for the organizer type entry, shadowing guard, absolute checks in test:quality, coverage requirement on all named exports, additional mutation report and mandatory Chromium step. The [scope](module-certification.md) is pinned separately from type configuration. All ten comparison scanners, fixture selection, gate dependencies, original lanes and limits remain in place. The six applicable JavaScript scanners also check both whole files through their existing APIs. These checks cover static import edges and registered source paths. Dynamic resolution and arbitrary external input still need runtime evidence.

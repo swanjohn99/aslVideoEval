@@ -15,3 +15,7 @@ Validation uses isolated disposable compiler projects for valid calls, invalid a
 ## Scheduling expansion · #420
 
 The third explicit entry is shared/classes-data/scheduling.js. participationWindow and scheduleStatus declare nullable epoch boundaries, grace days and status results. The compiler fixture tests an unchanged browser caller with bad grace and cutoff inputs and incompatible uses of both results. The scanner still compares the reverse closure with the base. See [the baseline](module-certification.md) for the current measurements and remaining gaps.
+
+### Organizer and scheduling contracts · #420
+
+The fourth explicit entry is web/class-organization.js. Both candidates now declare their complete exported functions. Local comparison with bd6cb81 found 59 files and 639 existing diagnostics with zero added or resolved. Sibling TypeScript sources or declarations that shadow a candidate JavaScript entry fail resolution. The organizer fixture changes the return contract under an unchanged caller and probes a shadowing declaration. [Whole-file checks](module-certification.md) run separately from diagnostic comparison.

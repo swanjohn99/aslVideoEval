@@ -48,3 +48,16 @@ Depends on collection-tag-model, schedule-dates, class-projection and scheduling
 | relevantClassYears, nearestClassYear, orderClassesByEnd | Limit inactive years, resolve closest year and order by end with deterministic ties. |
 
 Baseline c8 covered 71/118 lines and 7/16 functions. organizedClasses has six parameters against five. ESLint found unused level and a redundant cmp initializer. Remaining work includes those findings, explicit contracts, direct mutation of filter and sort decisions, storage reload, retry, role and focus evidence, and enforcement probes.
+
+## Implementation evidence · 09edf1d against bd6cb816add1ca6051a1df430476eede32e7a340
+
+The baseline above is historical. [#468](https://github.com/swanjohn99/aslVideoEval/pull/468) merged the first contracts. The follow-up covers both modules. Both remain candidates until the final hosted evidence and independent verdict are recorded on [#420](https://github.com/swanjohn99/aslVideoEval/issues/420). The PR record identifies the exact merge tested, including later documentation changes.
+
+| Module | Checks added | Residual risk |
+| --- | --- | --- |
+| Scheduling | All ten exports have JSDoc. Separate range, parent, grace and prior-item helpers keep validation order. Functional cases check missing grace and timezone, overflow, rollback and rebasing. The pilot kills exclusive-start, inclusive-close and extend-manual-close. | The native journey uses a synthetic response store. Real Worker route tests independently check denied writes and retained snapshots. Calendar coverage samples time zones and transitions. |
+| Organizer | All fourteen exports have JSDoc. The optional favorites and order tuple preserves positional calls. Sorting ignores the historical level argument. The pilot kills accept-draft-filter, ignore-favorites and reverse-sort. | Native tests exercise the organizer with real IndexedDB and controlled operation failures. They do not prove cross-device sync. Student filters are temporary. Locale-sensitive collation depends on the engine. |
+
+The mandatory quality fixture requires both paths, exact export lists and explicit type entries. It runs ESLint, complexity, architecture, duplication, dead-code and checkJs without accepting prior findings in these files. Existing comparison jobs continue to check callers and other files. A missing type entry, relocated file, invalid syntax, restored parameter violation, incompatible caller or shadowing declaration fails independently of runtime evidence declarations. The coverage job rejects a missing report, unloaded module or unexecuted named export. It retains ordinary changed-line, branch and regression requirements. No exemptions or new score threshold apply.
+
+The mutation job publishes both reports and fails if any of the six added mutants lacks an assertion kill. Unsupported mutations include arbitrary storage interleavings and engine-specific rendering faults. The compiler uses the existing non-strict configuration and cannot prove the shape of untyped external JSON. Native and runtime assertions remain necessary. See [the journey matrix](functional-coverage-matrix.md#module-certification-journeys--420).

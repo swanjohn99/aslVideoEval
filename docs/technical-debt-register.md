@@ -76,3 +76,7 @@ Student write authorization and late receipts take priority. The Worker file has
 ## Module certification · #420
 
 [Baseline and outstanding work](module-certification.md) track two candidates. Scheduling still exceeds two complexity limits and lacks full contract and native evidence. Organizer still exceeds the parameter limit and has two lint findings. Neither has direct mutation evidence. Reassess each independently after absolute checks, failure probes, hosted acceptance and independent review.
+
+### #420 follow-up · 09edf1d
+
+The two scheduling complexity findings, organizer parameter finding and two lint findings cleared locally. Both modules now have direct targeted mutation evidence, native journeys and checks for each named export. Keep both as candidates until final hosted acceptance and independent review. See [remaining risks and evidence](module-certification.md). The 639 pre-existing caller diagnostics remain outside these two files.
