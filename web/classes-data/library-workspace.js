@@ -111,8 +111,10 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
   }
   async function refreshReader(providedManifest){
     if(closed)throw fail('Library workspace closed.','CLOSED');
+    // Only a successful online manifest can replace an authoritative reader snapshot.
+    // Before the first manifest, list reads the available accepted shared cache.
+    if(!online())return list();
     const cached=new Map((await acceptedCache()).map(rec=>[rec.id,rec]));
-    if(!online()){readerSnapshot=cached;return list();}
     await verify(false);
     const manifest=providedManifest||await transport.manifest(type);
     manifestEntries(manifest,type);
