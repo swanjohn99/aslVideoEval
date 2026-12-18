@@ -1,0 +1,9 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "web/studio-authoring.js"
+  ],
+  "reason": "Preserve parent regions and restore focus and scroll",
+  "name": "Authoring preserves the exact visibility of each parent region",
+  "message": "RED-GREEN: mounted Authoring suspends parent regions"
+}
