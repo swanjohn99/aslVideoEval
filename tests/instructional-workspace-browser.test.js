@@ -109,7 +109,7 @@ test('native tabs enforce independent Classes and Library ownership and preserve
   try{
     await promptAction(editor,editor.locator('article [data-rename]'),'Unsaved local lesson');
     await editor.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
-    assert.equal(await editor.getByText('Unsaved local lesson',{exact:true}).first().isVisible(),true,await editor.locator('[data-status]').innerText());
+    assert.equal(await editor.getByText('Unsaved local lesson',{exact:true}).first().isVisible(),true,await editor.locator('#teaching-library-host .classes-section > p[data-status]').innerText());
     await createEntry(editor,'lesson','Unsaved new lesson');
     const pending=await libraryStorage(editor,'lesson',user.id);
     assert.equal(Object.values(pending.classes).filter(record=>record.outbox).length,2);
