@@ -1,0 +1,84 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {registerHooks} from 'node:module';
+import {setImmediate as settle} from 'node:timers/promises';
+
+test('Classes actions authorize each export and recheck ownership before opening Studio',async t=>{
+  const nodes=[],fields=new Map(),listeners={},exports=[],studio=[];
+  function element(){
+    const node={dataset:{},value:'',classList:{add(){},toggle(){}},
+      append(){},prepend(){},before(){},replaceWith(){},remove(){},setAttribute(){},
+      querySelector:()=>element(),querySelectorAll:()=>[],get firstElementChild(){return element();}};
+    nodes.push(node);
+    return node;
+  }
+  const lesson={id:'l',title:'Lesson',kind:'lesson',type:'lesson'};
+  const unit={id:'u',title:'Unit',items:[lesson],content_items:[lesson]};
+  const course={id:'c',title:'Class',units:[unit]};
+  const state={editable:true,dashboard:{classes_teaching:[course]},classStates:{c:{revision:1,status:'clean'}}};
+  let account='teacher',closed=false;
+  Object.assign(globalThis,{
+    document:{getElementById(id){
+      if(id==='account-menu-host')return null;
+      if(!fields.has(id))fields.set(id,element());
+      return fields.get(id);
+    },createElement:element,querySelector:()=>null,addEventListener(){}},
+    location:{search:'',origin:'https://example.invalid'},
+    window:{addEventListener:(name,fn)=>{listeners[name]=fn;}},
+    prompt:()=>course.title,alert(){},
+    fixture:{nodes,element,course,studio,request:async()=>({account_id:account,writes_available:true}),
+      adapter:({onChange})=>({load:()=>onChange(state),librarySource:()=>course,close(){}}),
+      catalog:({authorize,canExport})=>({
+        async save(entry){
+          if(!canExport()||!await authorize(true))throw Error('denied');
+          exports.push(entry.library_type);
+        },
+        close(){closed=true;}
+      })}
+  });
+  const doubles={
+    'library-catalog.js':'export const createLibraryCatalog=fixture.catalog;',
+    'classes-adapter.js':'export const createClassesAdapter=fixture.adapter;',
+    'preview-transport.js':'export const request=fixture.request,createPreviewTransport=()=>({}),prepareClassSave=null;',
+    'workspace-store.js':'export const teacherClassNamespace=()=>({}),createClassStore=()=>({});',
+    'class-organizer-ui.js':'export const createClassOrganizer=()=>({load(){fixture.nodes.length=0;},dispose(){},classes:()=>[fixture.course],sortFor:()=>"manual"});',
+    'class-browser.js':'export const browserSortHeader=null,contentKindIcon=fixture.element,decorateMenuIcons=()=>{},renderBrowserRows=(host,rows,render)=>rows.forEach(render),jumpToClassYear=null,decorateTeacherContentRow=()=>{};',
+    'cloud-portal-order.js':'export const searchTeachingClasses=()=>[{course:fixture.course,units:new Map()}],branchExpanded=()=>true,setBranchExpanded=null,findCurrentClassNameMatch=null;',
+    'controls.js':'export const cloneHtmlTemplate=fixture.element;',
+    'node-editor.js':'export const openNodeEditor=null,studioEditUrl=()=>"/studio",isLinkedLibraryItem=()=>false;',
+    'studio-tab.js':'export const bindStudioLink=()=>{},openStudioTab=url=>fixture.studio.push(url);',
+    'background-activity-ui.js':'export function mountBackgroundActivity(){}',
+    'offline-shell.js':'export function registerClassesOffline(){}'
+  };
+  const hooks=registerHooks({resolve(url,context,next){
+    const source=context.parentURL?.endsWith('/preview.js')&&doubles[url.split('/').at(-1)];
+    return source?{shortCircuit:true,url:'data:text/javascript,'+encodeURIComponent(source)}:next(url,context);
+  }});
+  t.after(()=>hooks.deregister());
+  await import('../../web/classes-data/preview.js');
+  await settle();
+  const error=()=>fields.get('error').textContent;
+  assert.equal(error(),'');
+  const actions=label=>nodes.filter(node=>node.textContent===label);
+  const save=actions('Save to Class Library')[0],add=actions('Add to Library'),edit=actions('Edit in Studio')[0];
+  assert.equal(add.length,2);
+  for(const action of [save,...add,edit]){
+    action.onclick();
+    await settle();
+    assert.equal(error(),'');
+  }
+  assert.deepEqual(exports,['class','unit','lesson']);
+  assert.deepEqual(studio,['/studio']);
+  account='other';
+  save.onclick();
+  await settle();
+  assert.equal(error(),'denied');
+  assert.equal(exports.length,3);
+  state.editable=false;
+  edit.onclick();
+  await settle();
+  assert.match(error(),/read-only/);
+  assert.equal(studio.length,1);
+  listeners.pagehide();
+  assert.equal(closed,true);
+});

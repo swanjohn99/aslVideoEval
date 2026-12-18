@@ -39,6 +39,12 @@ export function createLibraryTransport({fetchImpl=(...args)=>fetch(...args)}={})
   };
 }
 
+function saveFailureStatus(error){
+  if(error.code==='WORKSPACE_CHANGED'||error.status===409)return 'conflict';
+  if([400,403,413,415,422].includes(error.status))return 'rejected';
+  return 'pending';
+}
+
 // Accepted snapshots deliberately exclude working bytes, deletion intent and outbox metadata.
 function acceptedRecord(rec){
   if(!rec||rec.revision<1)return null;
@@ -107,7 +113,8 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
   async function verify(write=true){
     if(!await authorize(write))throw fail('Sign in as the same account before syncing Library changes.','ACCOUNT_CHANGED');
     if(closed)throw fail('Library workspace closed.','CLOSED');
-    if(write)check();
+    if(!write)return;
+    check();
   }
   async function refreshReader(providedManifest){
     if(closed)throw fail('Library workspace closed.','CLOSED');
@@ -167,11 +174,11 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     }catch(error){
       // A released editor cannot change the durable outbox, even after a lost response.
       if(isReadOnly())return {status:'pending',record:rec,error};
-      const status=error.code==='WORKSPACE_CHANGED'||error.status===409?'conflict':
-        [400,403,413,415,422].includes(error.status)?'rejected':'pending';
+      const status=saveFailureStatus(error);
       const next=await storage.updateClass(rec.id,current=>current?.outbox?.save_id===box.save_id?
         {...current,status,error:error.message}:current);
-      void reportSave(rec.id,status==='pending'?'waiting':'error',error.message);
+      const activity=status==='pending'?'waiting':'error';
+      void reportSave(rec.id,activity,error.message);
       notify();return {status,record:next,error};
     }
   }
@@ -209,7 +216,8 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       const ids=manifestEntries(manifest,type);
       for(const row of manifest.entries){
         const current=await storage.readClass(row.entry_id);
-        if(current?.outbox||current?.revision===row.revision)continue;
+        if(current?.outbox)continue;
+        if(current?.revision===row.revision)continue;
         const saved=await readSavedEntry(transport,type,row);
         await doc(saved);
         check();
@@ -241,7 +249,8 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       const saved=readerSnapshot.get(id);
       return saved?doc(saved):null;
     }
-    const rec=await storage.readClass(id),saved=acceptedRecord(rec);
+    const rec=await storage.readClass(id);
+    const saved=acceptedRecord(rec);
     if(saved)return doc(saved);
     if(!rec?.outbox||rec.revision<1)return null;
     if(!online())throw Error('The saved linked source is unavailable offline. Reconnect before reusing it.');
