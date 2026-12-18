@@ -73,6 +73,33 @@ function bindControls(root, options, active, signal) {
   field('back').focus();
 }
 
+function bindInstructionList(root, {instructions, actions}, active, signal) {
+  if (instructions === undefined) return;
+  const list = root.querySelector('[data-authoring-list]');
+  const empty = root.querySelector('[data-authoring-empty]');
+  const template = root.querySelector('[data-authoring-row]');
+  signal.addEventListener('abort', () => {
+    list.replaceChildren();
+    empty.hidden = true;
+  }, {once:true});
+  list.replaceChildren();
+  empty.hidden = instructions.length !== 0;
+  const select = actions.select;
+  for (const {id,label,preview} of instructions) {
+    const row = template.content.cloneNode(true);
+    const button = row.querySelector('[data-authoring-select]');
+    button.dataset.authoringId = id;
+    button.textContent = label;
+    button.setAttribute('aria-label', preview ? label + ': ' + preview : label);
+    row.querySelector('[data-authoring-body]').textContent = preview;
+    button.disabled = typeof select !== 'function';
+    if (!button.disabled) button.addEventListener('click', () => {
+      if (active()) select({id,signal,active});
+    }, {signal});
+    list.append(row);
+  }
+}
+
 function suspendParent(root, {parentRegions, returnFocus}, signal) {
   if (!parentRegions?.length) return;
   const view = root.ownerDocument?.defaultView;
@@ -114,6 +141,7 @@ export async function mountAuthoring(root, options) {
       return null;
     }
     suspendParent(root, options, controller.signal);
+    bindInstructionList(root, options, active, controller.signal);
     bindControls(root, options, active, controller.signal);
     return {active, dispose};
   } catch (error) {

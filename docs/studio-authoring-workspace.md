@@ -120,3 +120,25 @@ This slice implements the approved **Save and recover** and **Published changes*
 Use `tests/functional-sync/teacher-studio-accepted-snapshot.test.js` (Functional policies and authorization, also selected by coverage) and `tests/red-green/studio-accepted-snapshot.test.js` (Red-green regression evidence and accumulated proofs). These use the real workspace record and controller APIs with isolated memory storage and controlled transport, not a simulated browser. No new browser-dependent behavior is introduced; cross-tab Evaluation reconciliation, selection/playback preservation, actual IndexedDB durability, permissions, accessibility and launcher integration remain covered by the broader plan or pending.
 
 Implementation: `createTeacherStudioStore.hydrate({acceptedOnly:true})` and `sync({acceptedOnly:true})` select `saved` even when a class has dirty working data or is marked for deletion. An explicit `saved:null` omits a working-only creation. Historical course-only records represent accepted downloads/acknowledged commits (verified in the pre-shared-store implementation at 55b880a's parent); retain that fallback only when the saved field is absent. No global change to `recordCourse`, no publication filtering at this boundary, and no change to transport, pending-outbox flush, acknowledgement, metadata or revision handling. In a conflict, the view reflects the last locally accepted snapshot, not an unverified working copy or a newly fetched conflicting revision. The default remains unchanged until separately approved caller migration.
+
+### #470 · Render the embedded instruction list from supplied content (#482)
+
+The parent maps its already-authorized, ordered instruction comments through
+`authoringInstructionRows(items)` in `web/studio-authoring-instructions.js`.
+This pure mapper reuses the shared `commentPreview` helper and carries only the
+comment ID, a numbered text/video label and plain-text preview. Load it with the
+other Authoring modules before entry; no media or submission data is loaded.
+Pass the resulting rows as optional `instructions` to `mountAuthoring`, and
+provide `actions.select({id, signal, active})` if selection is available.
+The shell clones its native row template, presents an explicit empty state for
+an empty supplied array, and scopes handlers and rows to the mount lifetime.
+Omitting the list keeps existing scaffold-only mounts working. The parent owns
+authorization, resolving a selected ID and any playback or editing that follows.
+
+The previously approved [#470 scenarios](#470-acceptance-plan) (initial keyboard
+access and teacher navigation) and the explicit #482 expected behavior cover
+this slice. Native Chromium directly mounts the real shell to test safe text,
+order, IDs, accessible names, keyboard activation, teardown/reentry and zero
+requests after module preparation. Focused domain tests cover preview mapping
+and the selection capability. Launcher wiring, media playback, saves and
+published projections remain separate increments.
