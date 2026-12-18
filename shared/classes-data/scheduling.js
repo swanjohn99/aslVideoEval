@@ -1,6 +1,15 @@
 import {fail} from './contracts.js';
 import {shiftScheduledEndDays,rebaseCalendarTimezone,scheduleDate,scheduleTimestamp,calendarStartWithinEnd} from './schedule-dates.js';
 
+/**
+ * @typedef {ScheduledItem & {id?: string, title?: string, name?: string, kind?: string, timezone?: string,
+ *   start_origin?: string|null, end_origin?: string|null, units?: ScheduleNode[],
+ *   items?: ScheduleNode[], content_items?: ScheduleNode[], lessons?: ScheduleNode[],
+ *   assignments?: ScheduleNode[], replacement_children?: ScheduleNode[]}} ScheduleNode
+ * @typedef {{value:number, side:string, label:string, name:string, kind:string, id?:string}} Marker
+ * @typedef {'start'|'end'} Side
+ */
+
 const children=node=>Array.isArray(node?.units)?node.units:Array.isArray(node?.items)?node.items:[];
 const finite=value=>Number.isSafeInteger(value)&&Math.abs(value)<=8.64e15?value:null;
 const max=(a,b)=>a==null?b:b==null?a:Math.max(a,b);
@@ -9,39 +18,63 @@ const rawEnd=item=>item?.type==='assignment'&&Object.hasOwn(item,'due_at')?item.
 const ownEnd=item=>finite(rawEnd(item));
 
 // Runtime bounds also protect students reading older, inconsistent schedules.
+/**
+ * @param {...ScheduleNode} nodes
+ * @returns {{start:number|null, end:number|null}}
+ */
 export function effectiveSchedule(...nodes){
   let start=null,end=null;
   for(const node of nodes){start=max(start,finite(node?.starts_at));end=min(end,ownEnd(node));}
   return {start,end};
 }
 
+/**
+ * @template {ScheduleNode} T
+ * @param {T} course
+ * @returns {T} The unchanged input or an INVALID_SCHEDULE error is thrown.
+ */
 export function validateScheduleHierarchy(course){
   const zone=course.timezone||'UTC';
   const within=(start,end)=>calendarStartWithinEnd(start,end,zone);
-  function visit(node,parent,parentNode){
-    const start=finite(node?.starts_at),end=ownEnd(node);
-    const bad=message=>fail((node?.title||node?.id||'Item')+': '+message,'INVALID_SCHEDULE',{entity_ids:[node?.id,parentNode?.id].filter(Boolean)});
-    if(node?.starts_at!=null&&start===null||rawEnd(node)!=null&&end===null)bad('Choose valid schedule dates.');
-    if(!within(start,end))bad('End date cannot precede start date.');
+  function requireRange(start,end,message,bad){
+    if(!within(start,end))bad(message);
+  }
+  function validateParent(parent,start,end,bad){
     if(parent){
       if(start!=null&&parent.start!=null&&start<parent.start||!within(parent.start,end))
         bad('Scheduled dates cannot precede the parent start date.');
       if(!within(start,parent.end)||end!=null&&parent.end!=null&&end>parent.end)
         bad('Scheduled dates cannot exceed the parent end date.');
     }
-    const effective={start:start??parent?.start??null,end:end??parent?.end??null};
-    if(!within(effective.start,effective.end))bad('Inherited end precedes start.');
+  }
+  function validateGrace(node,effective,bad){
     if(node?.type==='assignment'){
       if(!Number.isSafeInteger(node.grace_days??0)||(node.grace_days??0)<0)bad('Grace period must be nonnegative whole days.');
       try{scheduledFinalSubmission(effective.end,node.grace_days??0,course.timezone||'UTC');}
       catch{bad('Final submission date is outside the supported calendar range.');}
     }
+  }
+  function visit(node,parent,parentNode){
+    const start=finite(node?.starts_at),end=ownEnd(node);
+    const bad=message=>fail((node?.title||node?.id||'Item')+': '+message,'INVALID_SCHEDULE',{entity_ids:[node?.id,parentNode?.id].filter(Boolean)});
+    if(node?.starts_at!=null&&start===null||rawEnd(node)!=null&&end===null)bad('Choose valid schedule dates.');
+    requireRange(start,end,'End date cannot precede start date.',bad);
+    validateParent(parent,start,end,bad);
+    const effective={start:start??parent?.start??null,end:end??parent?.end??null};
+    requireRange(effective.start,effective.end,'Inherited end precedes start.',bad);
+    validateGrace(node,effective,bad);
     for(const child of children(node))visit(child,effective,node);
   }
   visit(course,null,null);
   return course;
 }
 
+/**
+ * @param {number|null} due
+ * @param {number} [grace]
+ * @param {string} [timezone]
+ * @returns {number|null}
+ */
 export function scheduledFinalSubmission(due,grace=0,timezone='UTC'){
   if(due==null)return null;
   if(!Number.isSafeInteger(grace)||grace<0)throw new RangeError('Choose a nonnegative whole-day grace period.');
@@ -88,16 +121,31 @@ export function scheduleStatus({start=null,due=null,cutoff=null},now=Date.now())
   if(due!=null&&now>=due)return 'late';
   return 'open';
 }
+/**
+ * @param {Iterable<number|null|undefined>} values
+ * @param {number} [now]
+ * @returns {number|null}
+ */
 export function nextScheduleBoundary(values,now=Date.now()){
   let next=null;
   for(const value of values)if(Number.isFinite(value)&&value>now&&(next==null||value<next))next=value;
   return next;
 }
-export function refreshAssignmentCutoffs(course,previousCourse){
+function previousAssignments(previousCourse){
   const previous=new Map();
   for(const unit of previousCourse?.units||[])for(const item of unit.items||[]){
     if(item.type==='assignment')previous.set(item.id,{item,unit});
   }
+  return previous;
+}
+
+/**
+ * @param {ScheduleNode} course Updated in place.
+ * @param {ScheduleNode|null} [previousCourse]
+ * @returns {void}
+ */
+export function refreshAssignmentCutoffs(course,previousCourse){
+  const previous=previousAssignments(previousCourse);
   for(const unit of course.units||[])for(const item of unit.items||[]){
     if(item.type!=='assignment'||item.close_origin==='manual_close')continue;
     const before=previous.get(item.id),due=effectiveSchedule(course,unit,item).end;
@@ -109,6 +157,13 @@ export function refreshAssignmentCutoffs(course,previousCourse){
   }
 }
 
+/**
+ * @param {ScheduleNode} course Updated in place.
+ * @param {string} from
+ * @param {string} to
+ * @param {number} now
+ * @returns {void}
+ */
 export function rebaseFutureSchedules(course,from,to,now){
   if(!from||!to||from===to)return;
   function visit(node){
@@ -119,6 +174,12 @@ export function rebaseFutureSchedules(course,from,to,now){
   visit(course);
 }
 
+/**
+ * @param {ScheduleNode} course
+ * @param {ScheduleNode} node
+ * @param {number} instant
+ * @returns {void}
+ */
 export function initializePublishedStart(course,node,instant){
   if(node.starts_at!=null)return;
   const had=Object.hasOwn(node,'start_origin'),origin=node.start_origin;
@@ -144,6 +205,15 @@ const leaves=u=>{
 
 // The academic boundaries constrain the graph; grace periods and manual
 // assignment submission closures never restrict a parent schedule.
+/**
+ * @param {{kind:string, item:ScheduleNode, course:ScheduleNode, unit?:ScheduleNode|null,
+ *   timezone?:string, originalTimezone?:string, now?:number}} options
+ * @returns {{parentStart:Marker|null, parentEnd:Marker|null, childStart:Marker|null, childEnd:Marker|null,
+ *   markers:Marker[], limits:(side:Side, other?:number|null)=>{lower:Marker|null, upper:Marker|null, markers:Marker[]},
+ *   allowed:(value:number|null, side:Side, other?:number|null)=>boolean,
+ *   violations:(value:number|null, side:Side, other?:number|null)=>Marker[],
+ *   startForDate:(date:string)=>number|null, inherited:(side:Side)=>number|null}}
+ */
 export function scheduleConstraints({kind,item,course,unit:parentUnit,timezone=course?.timezone||'UTC',originalTimezone=timezone,now=Date.now()}){
   const unit=kind==='unit'?item:kind==='class'?null:parentUnit??(course?.units||[]).find(u=>leaves(u).some(n=>n.id===item.id));
   const ancestors=kind==='class'?[]:kind==='unit'?[['class',course]]:[['class',course],['unit',unit]];

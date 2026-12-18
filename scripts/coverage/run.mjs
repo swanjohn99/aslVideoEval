@@ -1,3 +1,4 @@
+import {requireModuleCoverage} from '../quality/module-scope.mjs';
 import {spawnSync, execFileSync} from 'node:child_process';
 import {mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, symlinkSync, rmSync} from 'node:fs';
 import {resolve, join, relative, dirname} from 'node:path';
@@ -77,6 +78,7 @@ export function run(base = 'origin/main', output = resolve(ownRoot, 'test-result
     const comparable = compare(before, after);
     writeFileSync(join(output, 'comparable-gate.json'), JSON.stringify(comparable, null, 2));
     const supplemental = omitted.length ? measure(ownRoot, join(output, 'supplemental-head'), candidates) : after;
+    requireModuleCoverage(supplemental);
     const classifications = readClassifications(ownRoot);
     const result = {...compare(before, supplemental, after, classifications), classifications, evidence: omitted.length ? 'baseline versus supplemental head (new candidate tests included)' : 'identical comparative test list'};
     writeFileSync(join(output, 'gate.json'), JSON.stringify(result, null, 2));
