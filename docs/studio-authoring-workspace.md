@@ -97,3 +97,7 @@ Pass the parent lifetime as parentSignal. Aborting it cancels an outstanding loc
 ### #470 · Restore parent visibility, keyboard focus and scroll
 
 Supply parentRegions outside the child and the invoking element as returnFocus. Only a successful source lock suspends these regions. Disposal and failed entry restore their original hidden and inert values without remounting the workspace.
+
+### #470 · Keep recordings, drafts and pending saves open on Back
+
+The labeled Back action reads pendingWork() on each attempt. Recording, foreground saving and dirty composer state each have a specific visible message. Resolve the work and retry. Forced parent teardown still releases ownership. Browser history is a separate increment.
