@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "paths": ["web/classes-data/teacher-studio-store.js"],
+  "reason": "Expose the locally accepted Teacher Studio snapshot without substituting working edits or hiding an unaccepted deletion.",
+  "name": "accepted Teacher Studio reads exclude unacknowledged edits",
+  "message": "RED-GREEN: accepted Teacher Studio reads exclude unacknowledged edits",
+  "browser": "none"
+}

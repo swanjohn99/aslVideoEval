@@ -105,3 +105,18 @@ The labeled Back action reads pendingWork() on each attempt. Recording, foregrou
 ### #470 · Guard browser Back in the embedded editor
 
 Pass historyWindow for same-document navigation. The labeled button requests one traversal. The popstate listener rechecks pending work before exit, reinstating the child entry if blocked. Disposal removes the listener. If forced teardown occurs while the child entry is current, neutralize its state and traverse back to the parent unless a Back traversal is already pending. No draft data is put in history; a neutralized forward entry can still exist because browser history entries cannot be deleted directly. The owner approved a native Chromium regression for forced teardown and the next Back, plus a Node regression for an already pending traversal.
+
+### #478 · Expose a saved-only Teacher Studio snapshot
+
+This slice implements the approved **Save and recover** and **Published changes** scenarios above, at the store boundary only. The owner approval recorded in the #470 acceptance plan covers those outcomes. No launcher or Evaluation caller changes in this PR.
+
+| Risk / expected outcome | Evidence and rationale |
+| --- | --- |
+| Unsaved edit, pending deletion, or new local class leaks into an accepted view | Integration: hydrate and sync real class-store records, compare default and accepted snapshots, check saved instructional asset references and retention of local work. |
+| Rejected, conflicted or unconfirmed save changes the accepted view | Integration: freeze actual outboxes, drive the existing sync/controller with controlled transport outcomes, assert saved snapshots remain unchanged and the outbox remains recoverable. |
+| Acknowledged update or deletion is missed | Integration: successful receipts advance the saved revision or remove the record; both hydrate and sync expose the result. |
+| Extra downloads, lost metadata or unintended publication filtering | Integration: compare metadata, member counts and asset cache; assert unchanged warm sync call counts, retain saved draft classes and historical accepted course records. |
+
+Use `tests/functional-sync/teacher-studio-accepted-snapshot.test.js` (Functional policies and authorization, also selected by coverage) and `tests/red-green/studio-accepted-snapshot.test.js` (Red-green regression evidence and accumulated proofs). These use the real workspace record and controller APIs with isolated memory storage and controlled transport, not a simulated browser. No new browser-dependent behavior is introduced; cross-tab Evaluation reconciliation, selection/playback preservation, actual IndexedDB durability, permissions, accessibility and launcher integration remain covered by the broader plan or pending.
+
+Implementation: `createTeacherStudioStore.hydrate({acceptedOnly:true})` and `sync({acceptedOnly:true})` select `saved` even when a class has dirty working data or is marked for deletion. An explicit `saved:null` omits a working-only creation. Historical course-only records represent accepted downloads/acknowledged commits (verified in the pre-shared-store implementation at 55b880a's parent); retain that fallback only when the saved field is absent. No global change to `recordCourse`, no publication filtering at this boundary, and no change to transport, pending-outbox flush, acknowledgement, metadata or revision handling. In a conflict, the view reflects the last locally accepted snapshot, not an unverified working copy or a newly fetched conflicting revision. The default remains unchanged until separately approved caller migration.
