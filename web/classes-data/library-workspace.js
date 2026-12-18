@@ -206,6 +206,9 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       return commit(rec);
     });
   }
+  /**
+   * @param {{flush?: boolean, manifest?: {library_revision: number, entries: Array<{entry_id: string, library_type: string, revision: number}>}}} [options]
+   */
   async function refresh({flush=true,manifest:providedManifest}={}){
     if(isReadOnly())return refreshReader(providedManifest);
     return locked(async()=>{
