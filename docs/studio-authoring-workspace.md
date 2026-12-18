@@ -105,3 +105,25 @@ The labeled Back action reads pendingWork() on each attempt. Recording, foregrou
 ### #470 · Guard browser Back in the embedded editor
 
 Pass historyWindow for same-document navigation. The labeled button requests one traversal. The popstate listener rechecks pending work before exit, reinstating the child entry if blocked. Disposal removes the listener. If forced teardown occurs while the child entry is current, neutralize its state and traverse back to the parent unless a Back traversal is already pending. No draft data is put in history; a neutralized forward entry can still exist because browser history entries cannot be deleted directly. The owner approved a native Chromium regression for forced teardown and the next Back, plus a Node regression for an already pending traversal.
+
+### #470 · Render the embedded instruction list from supplied content (#482)
+
+The parent maps its already-authorized, ordered instruction comments through
+`authoringInstructionRows(items)` in `web/studio-authoring-instructions.js`.
+This pure mapper reuses the shared `commentPreview` helper and carries only the
+comment ID, a numbered text/video label and plain-text preview. Load it with the
+other Authoring modules before entry; no media or submission data is loaded.
+Pass the resulting rows as optional `instructions` to `mountAuthoring`, and
+provide `actions.select({id, signal, active})` if selection is available.
+The shell clones its native row template, presents an explicit empty state for
+an empty supplied array, and scopes handlers and rows to the mount lifetime.
+Omitting the list keeps existing scaffold-only mounts working. The parent owns
+authorization, resolving a selected ID and any playback or editing that follows.
+
+The previously approved [#470 scenarios](#470-acceptance-plan) (initial keyboard
+access and teacher navigation) and the explicit #482 expected behavior cover
+this slice. Native Chromium directly mounts the real shell to test safe text,
+order, IDs, accessible names, keyboard activation, teardown/reentry and zero
+requests after module preparation. Focused domain tests cover preview mapping
+and the selection capability. Launcher wiring, media playback, saves and
+published projections remain separate increments.
