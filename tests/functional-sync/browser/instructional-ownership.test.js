@@ -83,6 +83,7 @@ test('Evaluation coexists with five editors and a reader recovers an offline del
     assert.ok(record.outbox.save_id);
     await reader.reload();
     await reader.locator('[data-manager-note]').filter({hasText: 'Read-only tab'}).waitFor();
+    await reader.locator('[data-refresh]:enabled').waitFor();
     await reader.getByText(title, {exact: true}).click();
     assert.equal(await reader.getByRole('button', {name: 'Edit in Studio', exact: true}).isDisabled(), true);
     assert.deepEqual(await assignmentStorage(reader, user.id), pending);
@@ -91,6 +92,7 @@ test('Evaluation coexists with five editors and a reader recovers an offline del
     const refreshed = reader.waitForResponse(response =>
       response.url().includes('/teacher/library/revisions?type=assignment') && response.ok());
     await context.setOffline(false);
+    await reader.locator('[data-refresh]').click();
     await refreshed;
     await reader.locator('[data-refresh]:enabled').waitFor();
     await reader.getByText(title, {exact: true}).waitFor();
