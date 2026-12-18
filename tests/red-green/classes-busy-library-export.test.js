@@ -18,7 +18,7 @@ test('Classes export cannot write into a busy Library',{timeout:120000},async t=
     return response.json();
   };
   const initial=await manifest();
-  await classes.locator('.class-accordion-row').getByText('More options ⌄',{exact:true}).click();
+  await classes.locator('.class-accordion-row summary[aria-label="All actions for Functional ASL"]').click();
   let saved;
   const alerted=new Promise(resolve=>{saved=resolve;});
   classes.on('dialog',async dialog=>{
