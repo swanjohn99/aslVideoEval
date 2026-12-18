@@ -1,3 +1,4 @@
+import {launchBrowser} from '../../scripts/browser-launch.cjs';
 import {cp, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -17,7 +18,7 @@ async function buildOfflineFixture(stateDir) {
   return root;
 }
 
-export async function classroomBrowser(t, {headless = true, offlineShells = false} = {}) {
+export async function classroomBrowser(t, {offlineShells = false} = {}) {
   const stateDir = await mkdtemp(join(tmpdir(), 'classroom-browser-'));
   let app, browser;
   const contexts = new Set();
@@ -32,7 +33,7 @@ export async function classroomBrowser(t, {headless = true, offlineShells = fals
   const installed = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
   const executablePath = !existsSync(chromium.executablePath()) && process.platform === 'win32' && existsSync(installed)
     ? installed : undefined;
-  browser = await chromium.launch({headless, ...(executablePath ? {executablePath} : {})});
+  browser = await launchBrowser(chromium, executablePath ? {executablePath} : {});
   async function session(account, storageState) {
     const context = await browser.newContext({baseURL: app.url, storageState, viewport: {width: 1440, height: 1000}});
     contexts.add(context);

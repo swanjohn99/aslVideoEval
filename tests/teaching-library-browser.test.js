@@ -1,3 +1,4 @@
+import {launchBrowser} from '../scripts/browser-launch.cjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -9,11 +10,11 @@ import {classroomBrowser} from './helpers/classroom-browser.mjs';
 import {createPublishedAssignment, syntheticVideo} from './classroom-functional/support.mjs';
 
 async function launchChromium(){
-  try{return await chromium.launch({headless:true});}
+  try{return await launchBrowser(chromium);}
   catch(error){
     const installed='C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
     if(process.platform==='win32'&&existsSync(installed))
-      return chromium.launch({headless:true,executablePath:installed});
+      return launchBrowser(chromium, {executablePath:installed});
     throw error;
   }
 }

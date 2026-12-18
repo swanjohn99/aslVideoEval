@@ -65,4 +65,14 @@ The TypeScript scanner canonicalizes Windows diagnostic paths. Complexity identi
 
 ## Phase 5 boundary review
 
+Issue #464 proposes a narrow acceptance-control change for owner review:
+`originalCommands()` additionally permits the exact base-owned
+`node scripts/coverage/browser-behaviors.mjs` command. The fixtures
+job checks command validation and replays selection against the proposed
+workflow. Only #465 on the affected base applies the pinned allowlist diff
+to its original browser runner and checks byte equality before execution. Existing test
+files, scanner scope, versions, thresholds, exclusions and baselines are unchanged.
+The frozen-base recovery limitation and follow-up validation are documented in
+[PR acceptance enforcement](pr-acceptance-enforcement.md#issue-464-mapped-browser-command-recovery).
+
 [Assignment B](https://github.com/swanjohn99/aslVideoEval/pull/441) adds one dependency-cruiser rule, `classes-private-workspace-store`. Only modules under `web/classes-data/` may import its workspace store in the scanned production graph. The Library page calls the existing account-scoped catalog for deletion impact. The same candidate rule finds the previous page edge at the base and zero external edges after migration. [Real scanner fixtures](../tests/quality-architecture.test.js) cover the public catalog, a direct import and an outside intermediary. Code inside Classes still needs review for unnecessary exposure. The rule does not inspect computed runtime dependencies. No other rule identities, tool versions, thresholds, exclusions or job dependencies change. This scope expansion requires owner review.

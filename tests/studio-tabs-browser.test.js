@@ -1,22 +1,47 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {chromium} from 'playwright';
+import {classroomBrowser, jsonResponse} from './helpers/classroom-browser.mjs';
+import {createPublishedAssignment} from './classroom-functional/support.mjs';
 
-// Run locally against a development deployment with a seeded mixed-content unit.
-// Keep authentication files outside git; teacher/student may use separate accounts.
-const base=process.env.STUDIO_TEST_URL;
-for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
-  const storageState=process.env['STUDIO_'+role+'_STATE'];
-  const classId=process.env['STUDIO_'+role+'_CLASS'];
-  const unitId=process.env['STUDIO_'+role+'_UNIT'];
-  const lessonId=process.env['STUDIO_'+role+'_LESSON'];
-  const assignmentId=process.env['STUDIO_'+role+'_ASSIGNMENT'];
-  const skip=!(base&&storageState&&classId&&unitId&&lessonId&&assignmentId);
-  test(view+' Studio tabs: deep link, keyboard, context and sidebar visibility',{skip},async t=>{
-    const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
-    const context=await browser.newContext({storageState,viewport:{width:1360,height:900}});
-    const page=await context.newPage();
-    const errors=[];page.on('pageerror',error=>errors.push(error.message));
+async function mixedUnit(t, view) {
+  const {app, session} = await classroomBrowser(t);
+  const teacher = await session('teacher');
+  const {page} = teacher;
+  const ids = await createPublishedAssignment(teacher);
+  await page.getByText('+Lesson ⌄', {exact:true}).click();
+  await page.getByRole('button', {name:'Create new lesson', exact:true}).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('[data-name]').fill('Greetings');
+  await dialog.getByRole('button', {name:'Create lesson', exact:true}).click();
+  await dialog.waitFor({state:'detached'});
+  await page.getByText('All changes saved', {exact:true}).waitFor();
+  await page.getByLabel('Publication options for Greetings, currently draft').click();
+  await page.getByRole('button', {name:'Publish', exact:true}).click();
+  await page.getByLabel('Publication options for Greetings, currently published').waitFor();
+  await page.getByText('All changes saved', {exact:true}).waitFor();
+  const lessonId = await page.evaluate(async ({classId, assignmentId}) => {
+    const {decodeClass} = await import('/classes-data/workspace-compression-worker.js');
+    const response = await fetch('/api/classes-data/teacher/classes/' + classId);
+    const course = await decodeClass(new Uint8Array(await response.arrayBuffer()));
+    return course.units[0].items.find(item => item.id !== assignmentId).id;
+  }, ids);
+  let target = page;
+  if (view === 'participating') {
+    target = (await session('student')).page;
+    const invite = await jsonResponse(teacher.context, '/api/classes-data/teacher/classes/' + ids.classId + '/invitation');
+    await target.goto(invite.path);
+    await target.locator('#coupon').fill('123');
+    await target.locator('#join').click();
+    await target.getByText('You joined Functional ASL.', {exact:true}).waitFor();
+  }
+  await target.setViewportSize({width:1360,height:900});
+  return {...ids, lessonId, page:target, base:app.url};
+}
+
+for(const view of ['teaching','participating']){
+  test(view+' Studio tabs: deep link, keyboard, context and sidebar visibility',{timeout:180000},async t=>{
+    const {page,base,classId,unitId,lessonId,assignmentId}=await mixedUnit(t,view);
+    const errors=[];page.on('pageerror',error=>errors.push(error.stack));
     const obsoleteStudentRequests=[];
     if(view==='participating')page.on('request',request=>{
       const path=new URL(request.url()).pathname;
@@ -25,7 +50,7 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
     });
     const params=new URLSearchParams({view,class:classId,unit:unitId,unit_lesson:lessonId,tab:'assignments'});
     await page.goto(new URL('/studio?'+params,base).href);
-    const lessons=page.getByRole('tab',{name:/Lessons/}),assignments=page.getByRole('tab',{name:/Assignments/});
+    const lessons=page.getByRole('tab',{name:/^Lesson\b/}),assignments=page.getByRole('tab',{name:/^Assignment\b/});
     await page.waitForFunction(()=>document.querySelector('#studio-lessons-tab')?.getAttribute('aria-selected')==='true');
     const value=label=>page.locator('select[aria-label="'+label+'"]').inputValue();
     assert.equal(await value('Class'),classId);
@@ -46,8 +71,8 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
       const video=await page.locator('#unit-discussion .unit-player video').elementHandle();
       const discussion=await page.locator('#unit-comments-panel').elementHandle();
       const divider=page.locator('#studio-panel-divider');
-      const left=page.locator('[data-studio-panel-side="left"]:visible');
-      const right=page.locator('[data-studio-panel-side="right"]:visible');
+      const left=page.locator('button[data-studio-panel-side="left"]:visible');
+      const right=page.locator('button[data-studio-panel-side="right"]:visible');
       await right.click();
       await divider.dblclick();
       const initial=await page.locator('#unit-comments-panel').boundingBox();
@@ -78,7 +103,8 @@ for(const [view,role] of [['teaching','TEACHER'],['participating','STUDENT']]){
       assert.ok(bounds.x>=stage.x+stage.width-2,'navigation is to the right of the player');
       await item.click();
       assert.equal(await header.getAttribute('aria-expanded'),'true');
-      assert.equal(await lessons.isVisible(),false);
+      assert.equal(await lessons.isVisible(),true);
+      assert.equal(await page.locator('#lesson-list').isVisible(),false);
       assert.equal(await page.locator('#unit-comments-panel').isVisible(),true);
       assert.equal(await video.evaluate(node=>node===document.querySelector('#unit-discussion .unit-player video')),true);
       assert.equal(await discussion.evaluate(node=>node===document.getElementById('unit-comments-panel')),true);

@@ -1,3 +1,4 @@
+import {launchBrowser} from '../scripts/browser-launch.cjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -53,7 +54,7 @@ test('client bypasses non-images, terminates on cancel and rejects unavailable w
   assert.equal(terminated,2);
 });
 test('Chromium module worker prepares real images and rejects invalid inputs',async t=>{
-  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const browser=await launchBrowser(chromium);t.after(()=>browser.close());
   const page=await browser.newPage();
   const paths=['web/image-optimization.js','web/image-optimization-worker.js','web/image-optimization-client.js','web/rich-text-attachment.js','shared/classes-data/rich-text-attachment.js'];
   const sources=new Map(await Promise.all(paths.map(async path=>['/'+path,await readFile(new URL('../'+path,import.meta.url),'utf8')])));

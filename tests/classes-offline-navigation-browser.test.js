@@ -1,3 +1,4 @@
+import {launchBrowser} from '../scripts/browser-launch.cjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -28,7 +29,7 @@ test('ordinary Classes reload recovers from redirected cache, preserves offline 
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();}));
   const origin='http://127.0.0.1:'+server.address().port;
-  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const browser=await launchBrowser(chromium);t.after(()=>browser.close());
   const context=await browser.newContext();
   const page=await context.newPage();
   await page.goto(origin+'/classes');

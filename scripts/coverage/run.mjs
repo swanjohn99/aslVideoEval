@@ -6,6 +6,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 import {inventory, roots, exclusions, planSelection, eligible} from './scope.mjs';
 import {normalize, summary, compare, readReport} from './report.mjs';
+import {readClassifications} from './browser-only.mjs';
 
 const ownRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const require = createRequire(import.meta.url);
@@ -76,7 +77,8 @@ export function run(base = 'origin/main', output = resolve(ownRoot, 'test-result
     const comparable = compare(before, after);
     writeFileSync(join(output, 'comparable-gate.json'), JSON.stringify(comparable, null, 2));
     const supplemental = omitted.length ? measure(ownRoot, join(output, 'supplemental-head'), candidates) : after;
-    const result = {...compare(before, supplemental, after), evidence: omitted.length ? 'baseline versus supplemental head (new candidate tests included)' : 'identical comparative test list'};
+    const classifications = readClassifications(ownRoot);
+    const result = {...compare(before, supplemental, after, classifications), classifications, evidence: omitted.length ? 'baseline versus supplemental head (new candidate tests included)' : 'identical comparative test list'};
     writeFileSync(join(output, 'gate.json'), JSON.stringify(result, null, 2));
     console.log(JSON.stringify({base: sha, output, baseSummary: summary(before), headSummary: summary(after), supplementalHeadSummary: summary(supplemental), ...result}, null, 2));
     return result.failures.length ? 1 : 0;

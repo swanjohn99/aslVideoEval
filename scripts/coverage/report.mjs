@@ -2,6 +2,8 @@ import ts from 'typescript';
 import {readFileSync} from 'node:fs';
 import {resolve, relative} from 'node:path';
 import {critical, exclusions} from './scope.mjs';
+import {classifiedLines} from './browser-only.mjs';
+import {refactorComparison} from './refactor.mjs';
 
 function count(value, label) {
   if (!Number.isInteger(value) || value < 0) throw Error('Invalid coverage count: ' + label);
@@ -67,11 +69,11 @@ export function normalize(root, entries, raw, metadata = {}) {
       for (let line = loc.start.line; line <= loc.end.line; line++) lineCounts.set(line, Math.max(lineCounts.get(line) || 0, hits));
     }
     const lines = occurrences([...lineCounts].map(([line, hits]) => ({line, hits, text: sourceLines[line - 1].trim()})));
-    const functions = occurrences(Object.entries(data.fnMap).map(([id, fn]) => ({line: fn.loc.start.line, text: fn.name + ':' + anchor(sourceLines, fn.loc).split('\n')[0], hits: count(data.f[id], file + ' function ' + id)})));
+    const functions = occurrences(Object.entries(data.fnMap).map(([id, fn]) => ({line: fn.loc.start.line, loc: fn.loc, kind: fn.name, text: fn.name + ':' + anchor(sourceLines, fn.loc).split('\n')[0], hits: count(data.f[id], file + ' function ' + id)})));
     const branches = occurrences(Object.entries(data.branchMap).flatMap(([id, branch]) => {
       const hits = data.b[id];
       if (!Array.isArray(hits) || hits.length !== branch.locations?.length) throw Error('Invalid branch counts: ' + file);
-      return branch.locations.map((loc, i) => ({line: loc.start.line, context: context(loc), anchor: anchor(sourceLines, loc).split('\n')[0], text: context(loc) + ':' + branch.type + ':' + anchor(sourceLines, branch.loc).split('\n')[0] + ':' + i + ':' + anchor(sourceLines, loc).split('\n')[0], hits: count(hits[i], file + ' branch ' + id)}));
+      return branch.locations.map((loc, i) => ({line: loc.start.line, loc, kind: branch.type + ':' + i, context: context(loc), anchor: anchor(sourceLines, loc).split('\n')[0], text: context(loc) + ':' + branch.type + ':' + anchor(sourceLines, branch.loc).split('\n')[0] + ':' + i + ':' + anchor(sourceLines, loc).split('\n')[0], hits: count(hits[i], file + ' branch ' + id)}));
     }));
     const unmeasuredDecisions = parameters.filter(key => !branches.some(branch => branch.context === key));
     const coverage = Object.fromEntries(Object.entries({lines, functions, branches}).map(([name, items]) => {
@@ -123,7 +125,10 @@ export function summary(report) {
   }
   return runtimes;
 }
-export function compare(before, after, commonHead) {
+export function compare(before, after, commonHead, classifications = []) {
+  const browserLines = classifiedLines(classifications, after);
+  const browserOnly = [];
+  if (commonHead) classifiedLines(classifications, commonHead);
   const common = new Map(commonHead?.files.map(file => [file.file, file]));
   const retainedBranches = [];
   if (before.tool !== after.tool || before.version !== after.version) throw Error('Coverage tool mismatch');
@@ -132,6 +137,11 @@ export function compare(before, after, commonHead) {
   const oldFiles = new Map(before.files.map(file => [file.file, file]));
   for (const file of after.files) {
     const previous = oldFiles.get(file.file);
+    const refactored = refactorComparison(previous, file, critical.has(file.file));
+    if (refactored) {
+      failures.push(...refactored);
+      continue;
+    }
     const candidate = common.get(file.file);
     const observed = new Set(candidate?.source === file.source ? candidate.branches.filter(branch => branch.hits > 0).map(branch => branch.key) : []);
     const previousLines = previous?.source.split('\n') || [];
@@ -156,7 +166,10 @@ export function compare(before, after, commonHead) {
         if (metric === 'branches' && critical.has(file.file) && !prior.has(item.key) && item.hits === 0 && (!previous || (item.context && !previous.decisions.includes(item.context)) || !previous.source.includes(item.anchor))) failures.push({file: file.file, metric, line: item.line, reason: 'new or changed critical branch uncovered'});
       }
       if (metric !== 'lines') continue;
-      const added = file.lines.filter(item => !prior.has(item.key));
+      const newLines = file.lines.filter(item => !prior.has(item.key));
+      const classified = newLines.filter(item => browserLines.get(file.file)?.has(item.line));
+      if (classified.length) browserOnly.push({file: file.file, lines: classified.map(item => item.line)});
+      const added = newLines.filter(item => !browserLines.get(file.file)?.has(item.line));
       if (!added.length) continue;
       const covered = added.filter(item => item.hits > 0).length;
       const percent = covered / added.length * 100;
@@ -164,5 +177,6 @@ export function compare(before, after, commonHead) {
       if (percent < 95) failures.push({file: file.file, metric: 'lines', reason: 'changed c8-line coverage below 95%', covered, total: added.length});
     }
   }
-  return {policy: {changedLines: 95, changedCriticalBranches: 100, regression: 'individual source identities; improvements never offset a regression'}, changed, failures, retainedBranches};
+  return {policy: {changedLines: 95, changedCriticalBranches: 100, regression: 'individual source identities; improvements never offset a regression'}, changed, failures, retainedBranches, browserOnly};
 }
+

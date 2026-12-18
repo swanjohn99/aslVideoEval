@@ -40,7 +40,8 @@ export function originalCommands(workflow, suite) {
       throw Error('Unsupported original step configuration: ' + suite);
     }
     if (step.run === 'npm ci') continue;
-    if (!/^(?:npm run (?:test:|check:)|node --test |npx playwright install --with-deps )/.test(step.run)) {
+    if (step.run !== 'node scripts/coverage/browser-behaviors.mjs' &&
+        !/^(?:npm run (?:test:|check:)|node --test |npx playwright install --with-deps )/.test(step.run)) {
       throw Error('Unsupported original command: ' + step.run);
     }
     commands.push(step.run);

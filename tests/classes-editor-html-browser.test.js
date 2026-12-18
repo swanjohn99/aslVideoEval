@@ -1,3 +1,4 @@
+import {launchBrowser} from '../scripts/browser-launch.cjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -22,7 +23,7 @@ test('native editor templates preserve roster safeguards, independent form state
   await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>{server.close(r);server.closeAllConnections();}));
   const defaultExec=chromium.executablePath();
   const executablePath=existsSync(defaultExec)?defaultExec:['/usr/bin/google-chrome','/usr/bin/chromium','/usr/bin/chromium-browser'].find(existsSync);
-  const browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{})});t.after(()=>browser.close());
+  const browser=await launchBrowser(chromium, executablePath ? {executablePath} : {});t.after(()=>browser.close());
   const page=await browser.newPage();await page.goto('http://127.0.0.1:'+server.address().port);
   const result=await page.evaluate(async()=>{
     const {createAssessmentEditor}=await import('/classes-data/assessment-editor.js');
