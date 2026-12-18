@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "paths": ["web/classes-data/preview-transport.js", "web/library-compression-worker.js"],
+  "reason": "The Library must be able to compress drafts and read saved bytes offline under its own service worker without first visiting Classes.",
+  "name": "Library compression round trips offline without a Classes worker",
+  "message": "RED-GREEN: Library compression round trips offline without a Classes worker",
+  "browser": "chromium"
+}

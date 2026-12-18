@@ -1,18 +1,34 @@
-import {createLibraryWorkspace} from './library-workspace.js';
+import {createLibraryWorkspace,libraryLockPrefix} from './library-workspace.js';
+import {createActiveAppSession} from '../active-app-session.js';
 import {createIndexedClassStorage,teacherClassNamespace} from './workspace-store.js';
 import {LIBRARY_TYPES,computeDeletionImpact,instantiateFromLibrary,validateLibraryEntry} from '../../shared/classes-data/library-model.js';
 
 // Account-scoped caches share the same codec and durable save pipeline in every surface.
-export function createLibraryCatalog({accountId,authorize,canWrite,onSaved}={}){
+/**
+ * @param {{accountId: string, authorize?: (write: boolean) => Promise<boolean>, canWrite?: (type: string) => boolean, canExport?: () => boolean, onSaved?: (message: object) => void}} options
+ */
+export function createLibraryCatalog({accountId,authorize,canWrite=()=>false,canExport=()=>false,onSaved}){
   const workspaces=new Map();
   const workspace=type=>{
     if(!LIBRARY_TYPES.includes(type))throw Error('Invalid Library type');
-    if(!workspaces.has(type))workspaces.set(type,createLibraryWorkspace({accountId,type,authorize,canWrite,onSaved}));
+    if(!workspaces.has(type))workspaces.set(type,createLibraryWorkspace({accountId,type,authorize,canWrite:()=>canWrite(type),onSaved}));
     return workspaces.get(type);
   };
+  // Export is a separate destination edit: acquire its existing gate without disturbing a live editor.
+  async function save(entry){
+    const type=entry.library_type,ws=workspace(type);
+    if(canWrite(type))return ws.save(entry);
+    if(!canExport())throw Error('This workspace is read-only.');
+    const gate=createActiveAppSession({prefix:libraryLockPrefix(type)});
+    if(!await gate.acquire(accountId))throw Error('Close the other editor for this Library before adding content.');
+    const destination=createLibraryWorkspace({accountId,type,authorize,onSaved,
+      canWrite:()=>gate.snapshot().active&&canExport()});
+    try{return await destination.save(entry);}
+    finally{destination.close();gate.release();}
+  }
   async function entries(type,{refresh=true}={}){
     const ws=workspace(type);
-    if(refresh&&globalThis.navigator?.onLine!==false)await ws.refresh();
+    if(refresh)await ws.refresh();
     return ws.list();
   }
   async function dependencies(entry){
@@ -42,7 +58,7 @@ export function createLibraryCatalog({accountId,authorize,canWrite,onSaved}={}){
       return computeDeletionImpact({activeClasses,targetLibraryId});
     }finally{classes.close();}
   }
-  return {workspace,entries,dependencies,cachedDeletionImpact,
+  return {workspace,entries,save,dependencies,cachedDeletionImpact,
     async instantiate(entry,options={}){
       if(options.mode==='link'&&entry.revision<1)throw Error('Save this Library entry online before linking it.');
       return instantiateFromLibrary(entry,{...options,librariesById:await dependencies(entry)});

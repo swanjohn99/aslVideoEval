@@ -216,3 +216,26 @@ test('failed best-effort sync metadata still broadcasts while downloaded class d
   assert.equal(readRequests.length, 1);
   assert.ok((await storage.readAll()).meta.last_synced_at > 0);
 });
+
+test('Classes reader cannot discard a local draft; editor retains it until successful saved reload',async t=>{
+  const storage=faultStorage();
+  const initial=await dirtyStore(storage);initial.close();
+  let online=false,failRead=false;
+  const transport={readRevisions:async()=>[{class_id:'c',revision:1,active:1,activity:{}}],
+    readClass:async()=>{if(failRead)throw Error('Saved read failed');return {course,revision:1,active:1,student_revision:0};}};
+  const open=owner=>createClassesAdapter({namespace,store:createClassStore(namespace,{storage}),transport,prepareSave,
+    gate:{acquire:async()=>owner,snapshot:()=>({active:owner}),release(){}},autosave:false,online:()=>online});
+  const editor=open(true),reader=open(false);
+  t.after(()=>{editor.close();reader.close();});
+  await editor.load();await reader.load();
+  const before=await storage.readAll();
+  await assert.rejects(reader.discardAndReload('c'),{code:'READ_ONLY'});
+  assert.deepEqual(await storage.readAll(),before);
+  online=true;failRead=true;
+  await assert.rejects(editor.discardAndReload('c'),/Saved read failed/);
+  assert.equal((await storage.readClass('c')).working.title,'Local draft');
+  failRead=false;
+  await editor.discardAndReload('c');
+  const after=await storage.readClass('c');
+  assert.equal(after.working.title,'Saved class');assert.equal(after.dirty,false);
+});

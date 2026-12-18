@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "paths": ["web/classes-data/preview.js"],
+  "reason": "A Classes editor can export to an independently owned Library only when it can acquire the destination Web Lock. With the Class Library already open for editing, the actual Classes export must reject without modifying the saved manifest.",
+  "name": "Classes export cannot write into a busy Library",
+  "message": "RED-GREEN: Classes export cannot write into a busy Library",
+  "browser": "chromium"
+}

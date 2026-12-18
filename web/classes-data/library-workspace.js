@@ -39,36 +39,105 @@ export function createLibraryTransport({fetchImpl=(...args)=>fetch(...args)}={})
   };
 }
 
-export function createLibraryWorkspace({accountId,type,origin,namespace=libraryNamespace({accountId,type,origin}),
+function saveFailureStatus(error){
+  if(error.code==='WORKSPACE_CHANGED'||error.status===409)return 'conflict';
+  if([400,403,413,415,422].includes(error.status))return 'rejected';
+  return 'pending';
+}
+
+// Accepted snapshots deliberately exclude working bytes, deletion intent and outbox metadata.
+function acceptedRecord(rec){
+  if(!rec||rec.revision<1)return null;
+  const bytes=rec.outbox?rec.accepted_bytes:rec.deleted?null:rec.bytes;
+  return bytes?{id:rec.id,type:rec.type,revision:rec.revision,bytes}:null;
+}
+function manifestEntries(manifest,type){
+  if(!validRevision(manifest.library_revision)||!Array.isArray(manifest.entries))throw Error('Invalid Library manifest');
+  const ids=new Set();
+  for(const row of manifest.entries){
+    if(typeof row.entry_id!=='string'||!row.entry_id||row.library_type!==type||!validRevision(row.revision)||row.revision<1||ids.has(row.entry_id))throw Error('Invalid Library manifest entry');
+    ids.add(row.entry_id);
+  }
+  return ids;
+}
+async function readSavedEntry(transport,type,row){
+  const remote=await transport.read(row.entry_id);
+  if(remote.type!==type||remote.revision!==row.revision)throw Error('Library changed during refresh; retry.');
+  return {id:row.entry_id,type,revision:remote.revision,bytes:remote.bytes};
+}
+
+/** @type {(write: boolean) => Promise<boolean>} */
+const defaultAuthorize=async()=>true;
+/** @type {() => boolean} */
+const defaultCanWrite=()=>true;
+/** @type {(message: object) => void} */
+const defaultOnSaved=()=>{};
+
+function libraryChannel(name){
+  const channel=typeof BroadcastChannel==='function'?new BroadcastChannel(name):null;
+  if(channel&&'unref' in channel&&typeof channel.unref==='function')channel.unref();
+  return channel;
+}
+
+export function createLibraryWorkspace({accountId=undefined,type=undefined,origin=undefined,namespace=libraryNamespace({accountId,type,origin}),
   storage=createIndexedClassStorage(namespace,globalThis.indexedDB,{recordStore:'libraryEntries'}),
   transport=createLibraryTransport(),encode=entry=>inWorker({operation:'encodeLibraryEntry',entry}),
   decode=bytes=>inWorker({operation:'decodeLibraryEntry',bytes}),online=()=>globalThis.navigator?.onLine!==false,
-  authorize=async()=>true,canWrite=()=>true,onSaved=()=>{},saveId=()=>crypto.randomUUID(),releaseId=RELEASE_ID}={}){
+  authorize=defaultAuthorize,canWrite=defaultCanWrite,onSaved=defaultOnSaved,saveId=()=>crypto.randomUUID(),releaseId=RELEASE_ID}={}){
   namespaceKey(namespace);
-  let closed=false;
-  const check=()=>{if(closed||!canWrite())throw fail('Library is not editable in this tab.','READ_ONLY');};
-  const locked=fn=>withClassLock(namespace,'library-workspace',async()=>{check();return fn();});
-  const changes=typeof BroadcastChannel==='function'?new BroadcastChannel('clipresponse:library-saved:'+String(accountId)):null;
-  changes?.unref?.();
-  const channel=typeof BroadcastChannel==='function'?new BroadcastChannel('clipresponse:library:'+namespaceKey(namespace)):null;
-  channel?.unref?.();
+  let closed=false,readerSnapshot=null;
+  const isReadOnly=()=>closed||!canWrite();
+  const check=()=>{if(isReadOnly())throw fail('Library is not editable in this tab.','READ_ONLY');};
+  const locked=async fn=>{check();return withClassLock(namespace,'library-workspace',async()=>{check();return fn();});};
+  const changes=libraryChannel('clipresponse:library-saved:'+String(accountId));
+  const channel=libraryChannel('clipresponse:library:'+namespaceKey(namespace));
   const notify=()=>{try{channel?.postMessage({type:'library-updated',library_type:type});}catch{}};
   async function doc(record){
     const entry=await decode(record.bytes);
     if(entry.id!==record.id||entry.library_type!==type)throw Error('Library cache identity mismatch');
     return {...entry,revision:record.revision};
   }
+  async function cachedRecords(){return Object.values((await storage.readAll()).classes);}
+  async function acceptedCache(){return (await cachedRecords()).map(acceptedRecord).filter(Boolean);}
+  async function records(){
+    if(!isReadOnly())return cachedRecords();
+    return readerSnapshot===null?acceptedCache():[...readerSnapshot.values()];
+  }
   async function list(){
-    const {classes}=await storage.readAll(),result=[];
-    for(const rec of Object.values(classes)){
+    const result=[];
+    for(const rec of await records()){
       if(!rec.deleted)result.push(await doc(rec));
     }
     return result.sort((a,b)=>a.title.localeCompare(b.title));
   }
-  async function records(){return Object.values((await storage.readAll()).classes);}
-  async function verify(){
-    if(!await authorize())throw fail('Sign in as the same account before syncing Library changes.','ACCOUNT_CHANGED');
+  async function verify(write=true){
+    if(!await authorize(write))throw fail('Sign in as the same account before syncing Library changes.','ACCOUNT_CHANGED');
+    if(closed)throw fail('Library workspace closed.','CLOSED');
+    if(!write)return;
     check();
+  }
+  async function refreshReader(providedManifest){
+    if(closed)throw fail('Library workspace closed.','CLOSED');
+    // Only a successful online manifest can replace an authoritative reader snapshot.
+    // Before the first manifest, list reads the available accepted shared cache.
+    if(!online())return list();
+    const cached=new Map((await acceptedCache()).map(rec=>[rec.id,rec]));
+    await verify(false);
+    const manifest=providedManifest||await transport.manifest(type);
+    manifestEntries(manifest,type);
+    const next=new Map();
+    for(const row of manifest.entries){
+      const id=row.entry_id;
+      const previous=readerSnapshot?.get(id);
+      const local=cached.get(id);
+      const rec=previous?.revision===row.revision?previous:
+        local?.revision===row.revision?local:await readSavedEntry(transport,type,row);
+      await doc(rec);
+      next.set(id,rec);
+    }
+    if(closed)throw fail('Library workspace closed.','CLOSED');
+    readerSnapshot=next;
+    return list();
   }
   const reportSave=(id,status,message)=>globalThis.indexedDB&&reportActivity(accountId,{
     id:'library-save:'+id,title:'Library save',status,message});
@@ -103,11 +172,13 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
       }
       return {status:'saved',record:next};
     }catch(error){
-      const status=error.code==='WORKSPACE_CHANGED'||error.status===409?'conflict':
-        [400,403,413,415,422].includes(error.status)?'rejected':'pending';
+      // A released editor cannot change the durable outbox, even after a lost response.
+      if(isReadOnly())return {status:'pending',record:rec,error};
+      const status=saveFailureStatus(error);
       const next=await storage.updateClass(rec.id,current=>current?.outbox?.save_id===box.save_id?
         {...current,status,error:error.message}:current);
-      void reportSave(rec.id,status==='pending'?'waiting':'error',error.message);
+      const activity=status==='pending'?'waiting':'error';
+      void reportSave(rec.id,activity,error.message);
       notify();return {status,record:next,error};
     }
   }
@@ -118,7 +189,7 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
       if(current?.outbox&&current.attempted!==false)throw fail('Retry or resolve the pending Library change first.','SAVE_PENDING');
       if((current?.revision??0)!==entry.revision)throw fail('Library entry changed. Refresh before editing.','LOCAL_CHANGED');
       if(deleted&&!current)return {status:'clean',record:null};
-      if(deleted&&entry.revision===0){await storage.updateClass(entry.id,()=>null);notify();return {status:'saved',record:null};}
+      if(deleted&&entry.revision===0){check();await storage.updateClass(entry.id,()=>null);notify();return {status:'saved',record:null};}
       const bytes=deleted?current.bytes:await encode(entry);
       const accepted=current?.outbox?current.accepted_bytes:current?.bytes;
       const before=accepted?await decode(accepted):null;
@@ -135,26 +206,25 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
       return commit(rec);
     });
   }
+  /**
+   * @param {{flush?: boolean, manifest?: {library_revision: number, entries: Array<{entry_id: string, library_type: string, revision: number}>}}} [options]
+   */
   async function refresh({flush=true,manifest:providedManifest}={}){
+    if(isReadOnly())return refreshReader(providedManifest);
     return locked(async()=>{
       if(!online())return list();
       await verify();
       for(const rec of await records())if(flush&&rec.outbox&&rec.status==='pending')await commit(rec);
       const manifest=providedManifest||await transport.manifest(type);
-      if(!validRevision(manifest.library_revision)||!Array.isArray(manifest.entries))throw Error('Invalid Library manifest');
-      const ids=new Set();
-      for(const row of manifest.entries){
-        if(typeof row.entry_id!=='string'||!row.entry_id||row.library_type!==type||!validRevision(row.revision)||row.revision<1||ids.has(row.entry_id))throw Error('Invalid Library manifest entry');
-        ids.add(row.entry_id);
-      }
+      const ids=manifestEntries(manifest,type);
       for(const row of manifest.entries){
         const current=await storage.readClass(row.entry_id);
-        if(current?.outbox||current?.revision===row.revision)continue;
-        const remote=await transport.read(row.entry_id);
-        if(remote.type!==type||remote.revision!==row.revision)throw Error('Library changed during refresh; retry.');
-        await doc({id:row.entry_id,revision:remote.revision,bytes:remote.bytes});
+        if(current?.outbox)continue;
+        if(current?.revision===row.revision)continue;
+        const saved=await readSavedEntry(transport,type,row);
+        await doc(saved);
         check();
-        await storage.updateClass(row.entry_id,cur=>cur?.outbox?cur:{id:row.entry_id,type,revision:remote.revision,bytes:remote.bytes,status:'clean',outbox:null});
+        await storage.updateClass(row.entry_id,cur=>cur?.outbox?cur:{...saved,status:'clean',outbox:null});
       }
       for(const rec of await records())if(!ids.has(rec.id)&&!rec.outbox){
         check();await storage.updateClass(rec.id,cur=>cur?.outbox?cur:null);
@@ -177,16 +247,24 @@ export function createLibraryWorkspace({accountId,type,origin,namespace=libraryN
       notify();return list();
     });
   }
-  return {list,records,refresh,save:entry=>mutate(entry,false),remove:entry=>mutate(entry,true),discard,
-    async get(id){const rec=await storage.readClass(id);return rec&&!rec.deleted?doc(rec):null;},
-    async getAccepted(id){
-      const rec=await storage.readClass(id);
-      if(!rec||rec.revision<1)return null;
-      if(!rec.outbox)return rec.deleted?null:doc(rec);
-      if(rec.accepted_bytes)return doc({...rec,bytes:rec.accepted_bytes});
-      if(!online())throw Error('The saved linked source is unavailable offline. Reconnect before reusing it.');
-      const remote=await transport.read(id);
-      return doc({id,revision:remote.revision,bytes:remote.bytes});
+  async function getAccepted(id){
+    if(isReadOnly()&&readerSnapshot!==null){
+      const saved=readerSnapshot.get(id);
+      return saved?doc(saved):null;
+    }
+    const rec=await storage.readClass(id);
+    const saved=acceptedRecord(rec);
+    if(saved)return doc(saved);
+    if(!rec?.outbox||rec.revision<1)return null;
+    if(!online())throw Error('The saved linked source is unavailable offline. Reconnect before reusing it.');
+    await verify(false);
+    const remote=await transport.read(id);
+    return doc({id,revision:remote.revision,bytes:remote.bytes});
+  }
+  return {list,records,refresh,isReadOnly,save:entry=>mutate(entry,false),remove:entry=>mutate(entry,true),discard,getAccepted,
+    async get(id){
+      if(isReadOnly())return getAccepted(id);
+      const rec=await storage.readClass(id);return rec&&!rec.deleted?doc(rec):null;
     },
     close(){closed=true;channel?.close();changes?.close();storage.close?.();}};
 }

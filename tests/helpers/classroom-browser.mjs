@@ -1,12 +1,24 @@
 import {launchBrowser} from '../../scripts/browser-launch.cjs';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {cp, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {chromium} from 'playwright';
 import {startLocalDevServer} from '../../scripts/dev-local.mjs';
+import {buildClassesOffline} from '../../scripts/classes-offline-build.mjs';
 
-export async function classroomBrowser(t) {
+// Build the production offline service workers in an isolated directory; the
+// local app otherwise deliberately serves only uncached source assets.
+async function buildOfflineFixture(stateDir) {
+  const root = join(stateDir, 'offline-assets');
+  await cp(new URL('../../web/', import.meta.url), root, {recursive: true});
+  await cp(new URL('../../shared/', import.meta.url), join(root, 'shared'), {recursive: true});
+  await writeFile(join(root, 'runtime-config.js'), "export const mode = 'cloudflare';\nexport const mediaModulesReady = true;\n");
+  await buildClassesOffline(root);
+  return root;
+}
+
+export async function classroomBrowser(t, {offlineShells = false} = {}) {
   const stateDir = await mkdtemp(join(tmpdir(), 'classroom-browser-'));
   let app, browser;
   const contexts = new Set();
@@ -16,7 +28,8 @@ export async function classroomBrowser(t) {
     await app?.close();
     await rm(stateDir, {recursive: true, force: true});
   });
-  app = await startLocalDevServer({port: 0, stateDir, autoLogin: false, timezone: 'UTC'});
+  const offlineWorkerRoot = offlineShells ? await buildOfflineFixture(stateDir) : undefined;
+  app = await startLocalDevServer({port: 0, stateDir, autoLogin: false, timezone: 'UTC', offlineWorkerRoot});
   const installed = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
   const executablePath = !existsSync(chromium.executablePath()) && process.platform === 'win32' && existsSync(installed)
     ? installed : undefined;

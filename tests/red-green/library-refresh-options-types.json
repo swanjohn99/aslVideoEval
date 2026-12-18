@@ -1,0 +1,5 @@
+{
+  "kind": "refactor",
+  "paths": ["web/classes-data/library-workspace.js"],
+  "reason": "Document the existing refresh options, including the manifest supplied by saved-only reconciliation. This JSDoc-only correction fixes TS2353 without changing executable code, validation, authorization or persistence. Existing Library reader and reconciliation regression proofs continue to cover runtime behavior."
+}

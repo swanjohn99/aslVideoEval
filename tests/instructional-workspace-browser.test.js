@@ -1,0 +1,153 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {classroomBrowser} from './helpers/classroom-browser.mjs';
+import {createPublishedAssignment} from './classroom-functional/support.mjs';
+
+const types=['class','unit','lesson','assignment'];
+const pathFor=type=>'/library?type='+type;
+const createButton=(page,type)=>page.getByRole('button',{name:'+ Create '+type,exact:true});
+const savedTitle=type=>'Saved '+type+' template';
+async function waitLibrary(page,type,reader=false){
+  await page.locator('[data-manager-note]').waitFor();
+  await page.waitForFunction(reader=>document.querySelector('[data-manager-note]').textContent.includes(reader?'Read-only tab':'Create or expand'),reader);
+  await page.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+  assert.equal(await createButton(page,type).count(),reader?0:1);
+}
+async function openPage(context,path){
+  const page=await context.newPage();
+  page.setDefaultTimeout(20000);
+  await page.goto(path);
+  return page;
+}
+async function promptAction(page,button,value){
+  const dialog=page.waitForEvent('dialog');
+  const click=button.click();
+  await (await dialog).accept(value);
+  await click;
+}
+async function createEntry(page,type,title){
+  await promptAction(page,createButton(page,type),title);
+  await page.getByText(title,{exact:true}).first().waitFor();
+  await page.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+}
+async function libraryStorage(page,type,accountId){
+  return page.evaluate(async ({type,accountId})=>{
+    const {libraryNamespace}=await import('/classes-data/library-workspace.js');
+    const {createIndexedClassStorage}=await import('/classes-data/workspace-store.js');
+    const store=createIndexedClassStorage(libraryNamespace({accountId,type}),indexedDB,{recordStore:'libraryEntries'});
+    try{return await store.readAll();}finally{store.close();}
+  },{type,accountId});
+}
+async function acceptedCount(page,type,count){
+  await page.waitForFunction(async({type,count})=>{
+    const response=await fetch('/api/classes-data/teacher/library/revisions?type='+type);
+    return response.ok&&(await response.json()).entries.length===count;
+  },{type,count});
+}
+async function assertDisabled(locator){
+  await locator.waitFor({state:'attached'});
+  assert.equal(await locator.isDisabled(),true);
+}
+
+test('native tabs enforce independent Classes and Library ownership and preserve accepted content',{timeout:360000},async t=>{
+  const {session}=await classroomBrowser(t,{headless:process.env.PW_HEADED!=='1',offlineShells:true});
+  const teacher=await session('teacher');
+  const {context,page:classes}=teacher;
+  await createPublishedAssignment(teacher);
+  const {user}=await (await context.request.get('/api/auth/status')).json();
+  const editors=new Map(),readers=new Map();
+  for(const type of types){
+    const editor=await openPage(context,pathFor(type));
+    await waitLibrary(editor,type);
+    await createEntry(editor,type,savedTitle(type));
+    await acceptedCount(editor,type,1);
+    editors.set(type,editor);
+  }
+  const duplicateClasses=await openPage(context,'/classes?view=teaching');
+  await duplicateClasses.waitForFunction(()=>document.querySelector('#notice').textContent.includes('Read-only tab'));
+  await assertDisabled(duplicateClasses.locator('#add-class'));
+  await duplicateClasses.getByRole('button',{name:'Expand to show units for Functional ASL'}).click();
+  await duplicateClasses.getByRole('button',{name:'Expand to show lessons and assignments for Introductions'}).click();
+  await assertDisabled(duplicateClasses.getByRole('button',{name:'Edit Signed introduction in Studio',exact:true}));
+  assert.equal(await duplicateClasses.locator('#refresh').isEnabled(),true);
+  assert.equal(await duplicateClasses.locator('#save').isVisible(),false);
+  assert.equal(await duplicateClasses.locator('#discard-reload').isVisible(),false);
+  for(const type of types){
+    const reader=await openPage(context,pathFor(type));
+    await waitLibrary(reader,type,true);
+    await reader.getByText(savedTitle(type),{exact:true}).first().click();
+    assert.equal(await reader.locator('article details[open]').count(),1);
+    assert.equal(await reader.locator('article button:not([disabled]):not([hidden])').count(),0);
+    if(type==='lesson'||type==='assignment')await assertDisabled(reader.getByRole('button',{name:'Edit in Studio',exact:true}));
+    await reader.locator('[data-search]').fill('not present');
+    assert.equal(await reader.getByText(savedTitle(type),{exact:true}).count(),0);
+    await reader.locator('[data-search]').fill('Saved');
+    await reader.getByText(savedTitle(type),{exact:true}).first().waitFor();
+    await reader.locator('[data-refresh]').click();
+    await waitLibrary(reader,type,true);
+    readers.set(type,reader);
+    assert.equal(await createButton(editors.get(type),type).isEnabled(),true);
+  }
+  const editor=editors.get('lesson'),reader=readers.get('lesson');
+  // Staging registers this worker automatically; the local fixture explicitly
+  // installs the same generated worker and waits for it to control both tabs.
+  await editor.evaluate(()=>navigator.serviceWorker.register('/library-offline-sw.js',{scope:'/library'}).then(()=>undefined));
+  for(const page of [editor,reader]){
+    await page.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.endsWith('/library-offline-sw.js'));
+    assert.equal(await page.evaluate(async()=>{
+      const name=(await caches.keys()).find(key=>key.startsWith('clipresponse-library-shell-'));
+      if(!name)return false;
+      const cache=await caches.open(name);
+      return Boolean(await cache.match('/classes-data/workspace-compression-worker.js'));
+    }),true,'the production offline cache must contain the compression worker');
+  }
+  const before=await libraryStorage(editor,'lesson',user.id);
+  assert.equal(Object.keys(before.classes).length,1);
+  const writes=[];
+  reader.on('request',request=>{if(['PUT','DELETE'].includes(request.method())&&new URL(request.url()).pathname.includes('/teacher/library/'))writes.push(request.url());});
+  // Diagnostic only: identify the script/import that fails in the real offline browser.
+  const compressionPath=url=>new URL(url).pathname;
+  const compressionAsset=url=>/^\/(classes-data|shared)\//.test(compressionPath(url));
+  context.on('requestfailed',request=>{
+    if(compressionAsset(request.url()))t.diagnostic('Offline script request failed: '+compressionPath(request.url())+' · '+request.failure()?.errorText);
+  });
+  context.on('response',response=>{
+    if(compressionAsset(response.url())&&response.request().resourceType()==='script')
+      t.diagnostic('Script response: '+compressionPath(response.url())+' · '+response.status()+' · service worker='+response.fromServiceWorker());
+  });
+  for(const [name,page] of [['editor',editor],['reader',reader]]){
+    page.on('pageerror',failure=>t.diagnostic(name+' page error: '+failure.message));
+    page.on('console',message=>{if(message.type()==='error')t.diagnostic(name+' console: '+message.text());});
+    page.on('worker',worker=>t.diagnostic(name+' worker: '+compressionPath(worker.url())));
+  }
+  await context.setOffline(true);
+  try{
+    await promptAction(editor,editor.locator('article [data-rename]'),'Unsaved local lesson');
+    await editor.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+    assert.equal(await editor.getByText('Unsaved local lesson',{exact:true}).first().isVisible(),true,await editor.locator('#teaching-library-host .classes-section > p[data-status]').innerText());
+    await createEntry(editor,'lesson','Unsaved new lesson');
+    const pending=await libraryStorage(editor,'lesson',user.id);
+    assert.equal(Object.values(pending.classes).filter(record=>record.outbox).length,2);
+    await reader.locator('[data-refresh]').click();
+    await waitLibrary(reader,'lesson',true);
+    await reader.getByText(savedTitle('lesson'),{exact:true}).first().waitFor();
+    assert.equal(await reader.getByText('Unsaved local lesson',{exact:true}).count(),0);
+    assert.equal(await reader.getByText('Unsaved new lesson',{exact:true}).count(),0);
+    assert.deepEqual(await libraryStorage(reader,'lesson',user.id),pending);
+  }finally{await context.setOffline(false);}
+  await acceptedCount(editor,'lesson',2);
+  await reader.locator('[data-refresh]').click();
+  await reader.getByText('Unsaved local lesson',{exact:true}).first().waitFor();
+  await waitLibrary(reader,'lesson',true);
+  assert.deepEqual(writes,[]);
+  // Closing the owners, not an elapsed timeout or an automatic takeover, permits a reload to edit.
+  for(const type of types){
+    await editors.get(type).close();
+    await readers.get(type).reload();
+    await waitLibrary(readers.get(type),type);
+  }
+  await classes.close();
+  await duplicateClasses.reload();
+  await duplicateClasses.waitForFunction(()=>!document.querySelector('#add-class').disabled);
+  assert.equal(await duplicateClasses.locator('#add-class').isEnabled(),true);
+});

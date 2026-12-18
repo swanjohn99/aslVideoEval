@@ -251,6 +251,8 @@ jobs:
       - run: npm run test:recorder
       - name: Test all shared instructional Library browser interactions
         run: npm run test:library:shared
+      - name: Test native multi-tab instructional workspace ownership
+        run: node --test tests/instructional-workspace-browser.test.js
       - name: Test teaching Library browser interactions
         run: npm run test:library:browser
       - name: Test cross-runtime fingerprint parity

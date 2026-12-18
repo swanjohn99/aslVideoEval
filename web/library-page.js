@@ -34,12 +34,13 @@ const blobType=type==='unit'?'lesson':type==='composition'?'unit':type;
 const marker='clipresponse:library-offline-account';
 function lastOfflineAccount(){try{return localStorage.getItem(marker);}catch{return null;}}
 function embeddedUser(){try{return JSON.parse(document.querySelector('meta[name="library-user"]')?.content||'null');}catch{return null;}}
-async function authorize(){
+async function authorize(write=true){
   if(navigator.onLine===false)return false;
   let allowed=false;
   await refreshWithReleaseCheck(async()=>{
     const status=await getAccountStatus();
     if(status.user?.id!==identity.id){location.reload();return;}
+    if(!write){allowed=true;return;}
     const response=await fetch('/api/lifecycle/capabilities',{credentials:'same-origin',cache:'no-store'});
     if(!response.ok)return;
     const caps=await response.json();assertContentLifecycleCapabilities(caps);
@@ -57,11 +58,13 @@ async function boot(user=null){
   account.setUser(identity,{teacher:true});
   if(type!=='response'){
     session=createActiveAppSession({prefix:libraryLockPrefix(blobType),onChange:s=>{if(s.state==='lost')location.reload();}});
-    const start=async()=>{
-      catalog=createLibraryCatalog({accountId:identity.id,authorize,onSaved:()=>syncLibraryClasses(identity.id),canWrite:()=>session.snapshot().active&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id))});
+    const start=async acquired=>{
+      const owns=()=>acquired&&session.snapshot().active&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id));
+      catalog=createLibraryCatalog({accountId:identity.id,authorize,onSaved:()=>syncLibraryClasses(identity.id),
+        canWrite:kind=>kind===blobType&&owns(),canExport:owns});
       workspace=catalog.workspace(blobType);
-      const resume=()=>void syncLibraryClasses(identity.id).catch(console.warn);
-      resume();
+      const resume=()=>{if(owns())void syncLibraryClasses(identity.id).catch(console.warn);};
+      if(acquired)void syncLibraryClasses(identity.id).catch(console.warn);
       window.addEventListener('online',resume);
       if(!offline){try{localStorage.setItem(marker,String(identity.id));}catch{}void registerLibraryOffline();}
       window.addEventListener('storage',event=>{
@@ -71,16 +74,19 @@ async function boot(user=null){
       window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
       await mount();
     };
-    if(await session.acquire(identity.id))return start();
+    const acquired=await session.acquire(identity.id);
+    if(acquired||session.snapshot().state==='blocked')return start(acquired);
     const notice=document.createElement('div');$('teaching-library-host').append(notice);
-    void mountActiveAppNotice({host:notice,session,accountId:identity.id,surface:blobType+' Library',onReady:async()=>{notice.remove();await start();}}).start();
+    void mountActiveAppNotice({host:notice,session,accountId:identity.id,surface:blobType+' Library',onReady:async()=>{notice.remove();await start(true);}}).start();
     return;
   }
   await mount();
 }
 async function openLibraryItemInStudio(url){
+  if(!session?.snapshot().active)throw Error('This Library tab is read-only.');
   const accountId=identity?.id||null;
   if(!await canNavigateExistingStudioTab(url,{accountId,onStatus:reportStudioStatus}))return false;
+  if(!session?.snapshot().active)throw Error('This Library tab is read-only.');
   catalog?.close();
   session?.release();
   const host=$('teaching-library-host');
