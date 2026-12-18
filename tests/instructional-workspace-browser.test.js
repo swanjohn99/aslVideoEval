@@ -105,6 +105,21 @@ test('native tabs enforce independent Classes and Library ownership and preserve
   assert.equal(Object.keys(before.classes).length,1);
   const writes=[];
   reader.on('request',request=>{if(['PUT','DELETE'].includes(request.method())&&new URL(request.url()).pathname.includes('/teacher/library/'))writes.push(request.url());});
+  // Diagnostic only: identify the script/import that fails in the real offline browser.
+  const compressionPath=url=>new URL(url).pathname;
+  const compressionAsset=url=>/^\/(classes-data|shared)\//.test(compressionPath(url));
+  context.on('requestfailed',request=>{
+    if(compressionAsset(request.url()))t.diagnostic('Offline script request failed: '+compressionPath(request.url())+' · '+request.failure()?.errorText);
+  });
+  context.on('response',response=>{
+    if(compressionAsset(response.url())&&response.request().resourceType()==='script')
+      t.diagnostic('Script response: '+compressionPath(response.url())+' · '+response.status()+' · service worker='+response.fromServiceWorker());
+  });
+  for(const [name,page] of [['editor',editor],['reader',reader]]){
+    page.on('pageerror',failure=>t.diagnostic(name+' page error: '+failure.message));
+    page.on('console',message=>{if(message.type()==='error')t.diagnostic(name+' console: '+message.text());});
+    page.on('worker',worker=>t.diagnostic(name+' worker: '+compressionPath(worker.url())));
+  }
   await context.setOffline(true);
   try{
     await promptAction(editor,editor.locator('article [data-rename]'),'Unsaved local lesson');
