@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "paths": ["web/classes-data/library-workspace.js"],
+  "reason": "A saved-only reader must retain its latest authoritative online manifest snapshot when refreshing offline, including new entries, changed revisions and deleted entries, without reading private pending edits or changing shared storage.",
+  "name": "Library reader preserves the latest accepted snapshot offline",
+  "message": "RED-GREEN: Library reader preserves the latest accepted snapshot offline",
+  "browser": "none"
+}
