@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "paths": ["web/classes-data/classes-adapter.js"],
+  "reason": "An offline read-only Classes tab refreshes the latest accepted local class records without exposing or mutating pending working edits.",
+  "name": "offline Classes reader refresh sees newly accepted content",
+  "message": "RED-GREEN: offline Classes reader refresh sees newly accepted content",
+  "browser": "none"
+}

@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "paths": ["web/classes-data/library-reconciliation.js"],
+  "reason": "A Classes editor does not own the Library editor locks; reconciliation must read saved manifests without granting write permission to any instructional Library, and preserve dirty Classes edits.",
+  "name": "Classes reconciliation cannot edit Library workspaces",
+  "message": "RED-GREEN: Classes reconciliation cannot edit Library workspaces",
+  "browser": "none"
+}

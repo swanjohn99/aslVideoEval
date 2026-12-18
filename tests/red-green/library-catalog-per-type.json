@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "paths": ["web/classes-data/library-catalog.js"],
+  "reason": "Catalog permission is evaluated per Library type; a separate destination export is forbidden without source workspace permission.",
+  "name": "Library catalog grants write access only to its owned type",
+  "message": "RED-GREEN: Library catalog grants write access only to its owned type",
+  "browser": "none"
+}

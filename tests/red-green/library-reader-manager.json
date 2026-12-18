@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "paths": ["web/class-library-ui.js", "web/library-page.js"],
+  "reason": "In real Chromium pages with shared Web Locks and IndexedDB, a duplicate Library tab mounts a browsable accepted-only manager, omits creation and disables Studio authoring while its independent owning tab remains editable.",
+  "name": "duplicate Library tab browses accepted entries without edit controls",
+  "message": "RED-GREEN: duplicate Library tab browses accepted entries without edit controls",
+  "browser": "chromium"
+}
