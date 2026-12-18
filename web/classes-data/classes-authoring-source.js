@@ -1,0 +1,43 @@
+import {isLinkedLibraryItem,studioEditUrl} from './views/node-editor.js';
+
+const unavailable=()=>Error('This item is no longer available for editing in Studio.');
+
+function resolveClass(current,target){
+  if(!current.editable||!target.accountId||current.accountId!==target.accountId)
+    throw Error('This workspace is read-only.');
+  const course=current.dashboard?.classes_teaching?.find(value=>value.id===target.classId);
+  const state=current.classStates?.[target.classId];
+  if(!course||!state||course.read_only||course.archived_at||state.marked_for_deletion)throw unavailable();
+  if(state.conflict||state.rejected)throw Error('Resolve the save issue for this class before editing in Studio.');
+  return {course,state};
+}
+
+// Resolve only the current owned occurrence. This is an identity lookup,
+// not permission to modify protected instructions or a persisted document.
+export function resolveClassesAuthoringSource(current,target){
+  const {course,state}=resolveClass(current,target);
+  const {kind,unitId,itemId}=target;
+  const unit=course.units?.find(value=>value.id===unitId);
+  const item=unit?.content_items?.find(value=>value.id===itemId);
+  if(!item||item.type!==kind||!['lesson','assignment'].includes(kind))throw unavailable();
+  if([course,unit,item].some(isLinkedLibraryItem))throw unavailable();
+  return {kind,course,unit,item,state,source:{
+    accountId:current.accountId,workspace:'classes',documentId:course.id,nodeId:item.id
+  }};
+}
+
+const needsSave=state=>state.dirty||state.pending||(state.revision??0)<1;
+
+// Until embedded Authoring is wired up, keep the existing save-before-launch
+// mechanism, but never construct a URL using a stale occurrence.
+export async function launchClassesAuthoringSource(target,{current,online,save,launch}){
+  let resolved=resolveClassesAuthoringSource(current(),target);
+  if(resolved.state.sending)return;
+  if(needsSave(resolved.state)){
+    if(!online())throw Error('Go online and save this class before editing in Studio.');
+    await save(resolved.course.id);
+    resolved=resolveClassesAuthoringSource(current(),target);
+    if(needsSave(resolved.state)||resolved.state.sending)return;
+  }
+  return launch(studioEditUrl(resolved),resolved.source.accountId);
+}
