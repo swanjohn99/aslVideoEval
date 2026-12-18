@@ -335,3 +335,5 @@ Functional policies also selects [mutation decisions](../tests/functional-domain
 - **Restore parent visibility, keyboard focus and scroll** — authoring-return checks mixed region state, failed entry and keyboard return in both HTML shells. Live launcher integration remains pending.
 
 - **Keep recordings, drafts and pending saves open on Back** — authoring-back verifies blocker priority, retry and clean exit. Live launcher integration remains pending.
+
+- **Guard browser Back in the embedded editor** — authoring-history covers native Chromium Back, duplicate clicks and a save starting during traversal. Live launcher integration remains pending.
