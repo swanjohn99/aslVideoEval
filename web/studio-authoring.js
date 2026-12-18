@@ -30,6 +30,22 @@ function bindControls(root, options, active, signal) {
   field('back').focus();
 }
 
+function suspendParent(root, {parentRegions, returnFocus}, signal) {
+  if (!parentRegions?.length) return;
+  const view = root.ownerDocument?.defaultView;
+  const x = view?.scrollX, y = view?.scrollY;
+  const previous = parentRegions.map(region=>[region,region.hidden,region.inert]);
+  signal.addEventListener('abort', () => {
+    for (const [region,hidden,inert] of previous) {
+      region.hidden = hidden;
+      region.inert = inert;
+    }
+    returnFocus?.focus({preventScroll:true});
+    view?.scrollTo(x,y);
+  }, {once:true});
+  for (const region of parentRegions) region.hidden = region.inert = true;
+}
+
 // The parent supplies only authorized actions and stays responsible for its own lock.
 // Async actions must recheck active() at the mutation boundary after any await.
 export async function mountAuthoring(root, options) {
@@ -42,8 +58,8 @@ export async function mountAuthoring(root, options) {
   const active = () => !controller.signal.aborted && session.snapshot().active && canEdit();
   function dispose() {
     if (controller.signal.aborted) return;
-    controller.abort();
     root.hidden = root.inert = true;
+    controller.abort();
     sessions.delete(root);
     session.release();
   }
@@ -54,6 +70,7 @@ export async function mountAuthoring(root, options) {
       dispose();
       return null;
     }
+    suspendParent(root, options, controller.signal);
     bindControls(root, options, active, controller.signal);
     return {active, dispose};
   } catch (error) {
