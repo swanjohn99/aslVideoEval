@@ -45,3 +45,32 @@ Before merging:
 - **Real hosted evidence:** the exact Phase 5 revision passed [all 33 jobs](https://github.com/swanjohn99/aslVideoEval/actions/runs/49960845756); Phase 4 exercised the runner in real temporary Git worktrees. No production-behavior red-green PR, live exception approval/revocation or post-merge enhanced report has yet been independently verified in this audit. Validate them on actual applicable PRs or isolated synthetic fixtures; never manufacture owner approval or deploy for the purpose of testing. The focused runner supports Node and Chromium; external shared state, infrastructure failures and other browsers are limitations. Do not weaken checks or existing tests to address environmental failures.
 
 This consistency audit does not authorize branch-rule changes, test edits or new acceptance gates.
+
+## Issue #464: mapped-browser command recovery
+
+Main `dfb3ff75c11d4c6a2796facda7299e88e2a970b0` contains an unconditional
+`node scripts/coverage/browser-behaviors.mjs` browser step that its frozen
+original-test runner rejects. The corrective runner accepts that exact string
+in addition to the existing command conventions. It retains command ordering,
+execution through the existing fail-fast shell, rejection of conditional or
+failure-tolerant steps/jobs, and the requirement for an original test command.
+No workflow condition, overlay scope, dependency isolation or exception rule is
+relaxed. New positive and negative fixtures in
+`tests/original-mapped-browser.test.js` run unconditionally in the fixtures job.
+The unchanged fixture first failed with the named assertion
+`base-owned mapped-browser command must be supported`; after correction all
+three new tests and both existing original-integrity tests passed locally.
+This is tooling-only work, outside application red-green declaration scope.
+
+For PR #465 alone, the original browser job on the exact affected base above
+applies the runner diff from that base to commit `4f46ebf` after workspace
+preparation. That diff adds only the exact command to the allowlist. A byte
+comparison with the proposed runner must pass before execution. The original
+workflow, test files, dependencies and commands all come from the base.
+The other eight original jobs use the unmodified base runner.
+
+On subsequent PRs the repair step is inactive. The mandatory fixtures job
+parses the proposed workflow and checks that its own runner selects every
+command in order for every original suite. This catches incompatible changes
+before they reach main. Verify the original browser logs and full acceptance
+on both #465 and an unrelated PR synchronized with the repaired main.
