@@ -4,13 +4,16 @@ import {hasClassEnded,isInactiveClass,openPublishedAssignments} from '../shared/
 import {nextScheduleBoundary} from '../shared/classes-data/scheduling.js';
 
 /**
- * @typedef {{id?:string, name?:string, title?:string, ends_at?:number|null, starts_at?:number|null,
- *   content_items?:BrowserRow[], schedule_timezone?:string, status?:string, publication_state?:string, deleted_at?:number|null,
+ * @typedef {import('../shared/classes-data/scheduling.js').ScheduledItem & {
+ *   id?:string, title?:string, publication_state:string, deleted_at?:number|null,
+ *   schedule_starts_at?:number|null, release_at?:number|null}} AssignmentRow
+ * @typedef {import('../shared/classes-data/scheduling.js').ScheduleBounds & {
+ *   id?:string, name?:string, title?:string, timezone?:string, schedule_timezone?:string,
+ *   status?:string, publication_state?:string, deleted_at?:number|null,
  *   archived_at?:number|null, read_only?:boolean, inactive?:boolean,
  *   student_organization?:{active:boolean, open_assignment_count:number},
- *   units?:Array<{publication_state:string, deleted_at?:number|null, starts_at?:number|null,
- *     assignments?:Array<{publication_state:string, deleted_at?:number|null, schedule_starts_at?:number|null,
- *       release_at?:number|null, closes_at?:number|null}>}>}} BrowserRow
+ *   units?:Array<BrowserRow & {publication_state:string}>, content_items?:BrowserRow[],
+ *   items?:AssignmentRow[], assignments?:AssignmentRow[]}} BrowserRow
  * @typedef {{key:string, direction:'asc'|'desc'}} Sort
  * @typedef {{statuses:string[], tagIds:string[], favoritesOnly:boolean, tagsExpanded:boolean,
  *   range:string, from:string, to:string, sort:Record<string,Sort>}} Selection

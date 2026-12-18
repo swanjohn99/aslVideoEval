@@ -2,7 +2,7 @@ import {fail} from './contracts.js';
 import {shiftScheduledEndDays,rebaseCalendarTimezone,scheduleDate,scheduleTimestamp,calendarStartWithinEnd} from './schedule-dates.js';
 
 /**
- * @typedef {ScheduledItem & {id?: string, title?: string, timezone?: string,
+ * @typedef {ScheduledItem & {id?: string, title?: string, name?: string, kind?: string, timezone?: string,
  *   start_origin?: string|null, end_origin?: string|null, units?: ScheduleNode[],
  *   items?: ScheduleNode[], content_items?: ScheduleNode[], lessons?: ScheduleNode[],
  *   assignments?: ScheduleNode[], replacement_children?: ScheduleNode[]}} ScheduleNode
@@ -227,16 +227,7 @@ export function scheduleConstraints({kind,item,course,unit:parentUnit,timezone=c
     return {value,side,label:kindLabel(k)+' '+(side==='start'?'start date':k==='assignment'?'due date':'end date'),name:name(n),kind:k,id:n.id};
   }
   const parents=[...ancestors].reverse().flatMap(([k,n])=>[boundary(k,n,'start'),boundary(k,n,'end')]).filter(Boolean);
-  /**
- * @typedef {ScheduledItem & {id?: string, title?: string, timezone?: string,
- *   start_origin?: string|null, end_origin?: string|null, units?: ScheduleNode[],
- *   items?: ScheduleNode[], content_items?: ScheduleNode[], lessons?: ScheduleNode[],
- *   assignments?: ScheduleNode[], replacement_children?: ScheduleNode[]}} ScheduleNode
- * @typedef {{value:number, side:string, label:string, name:string, kind:string, id?:string}} Marker
- * @typedef {'start'|'end'} Side
- */
-
-const children=descendants.flatMap(([k,n])=>[boundary(k,n,'start'),boundary(k,n,'end')]).filter(Boolean);
+  const children=descendants.flatMap(([k,n])=>[boundary(k,n,'start'),boundary(k,n,'end')]).filter(Boolean);
   const strongest=(list,mode)=>list.reduce((best,b)=>!best||(mode==='max'?b.value>best.value:b.value<best.value)?b:best,null);
   const parentStart=strongest(parents.filter(b=>b.side==='start'),'max');
   const parentEnd=strongest(parents.filter(b=>b.side==='end'),'min');
