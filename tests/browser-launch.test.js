@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {globSync, readFileSync} from 'node:fs';
+import {parse} from 'yaml';
+
+const read = path => readFileSync(path, 'utf8');
+const workflow = parse(read('.github/workflows/pr-acceptance.yml'));
+
+test('isolated browser tests always use the shared launch policy', () => {
+  const files = globSync(['tests/**/*.{js,mjs,cjs}', 'slide-recorder/e2e/**/*.ts',
+    'slide-recorder/playwright.config.ts', 'scripts/test-*.cjs', 'extension/*.test.js'])
+    .map(file => file.replaceAll('\\', '/')).filter(file => !file.startsWith('tests/classes-data/manual/'));
+  const bypass = (source, config = false) => /\.\s*launch(?:PersistentContext)?\s*\(/.test(source) || config && /\bheadless\s*:\s*(true|false)/.test(source);
+  assert.ok(bypass('engine.launch({})'));
+  assert.ok(bypass('headless: false', true));
+  assert.deepEqual(files.filter(file => file !== 'tests/browser-launch.test.js' && bypass(read(file), file.endsWith('playwright.config.ts'))), []);
+});
+
+test('shared launcher defaults to headless, preserves arguments and propagates errors', async () => {
+  const {launchBrowser} = await import('../scripts/browser-launch.cjs');
+  const engine = {launch: options => options};
+  const options = {args: ['--use-fake-device-for-media-stream'], executablePath: 'custom'};
+  for (const [env, headless] of [[{}, true], [{HEADED: '0'}, true], [{HEADED: '1'}, false]]) {
+    assert.deepEqual(await launchBrowser(engine, options, env), {...options, headless});
+  }
+  for (const HEADED of ['', 'true', '2']) {
+    await assert.rejects(async () => launchBrowser(engine, options, {HEADED}), /HEADED/);
+  }
+  await assert.rejects(async () => launchBrowser({launch: async () => {throw Error('missing browser');}}), /missing browser/);
+});
+
+test('mandatory browser commands run unconditionally and propagate failures', () => {
+  const required = (job, command) => job.steps.some(step => step.run === command && !step.if && !step['continue-on-error']);
+  for (const [id, command] of [
+    ['browser', 'npm run test:recorder'], ['browser', 'npm run test:captions'],
+    ['browser', 'node scripts/coverage/browser-behaviors.mjs'],
+    ['classroom', 'npm run test:classroom:browser'], ['accessibility', 'npm run test:quality:accessibility'],
+    ['offline', 'npm run test:sync:browser'], ['media', 'npm run test:media:lifecycle']
+  ]) {
+    assert.ok(required(workflow.jobs[id], command), command);
+    assert.ok(!required({steps: [{run: command + ' || true'}]}, command));
+    assert.ok(!required({steps: [{run: command, 'continue-on-error': true}]}, command));
+  }
+  const recorder = JSON.parse(read('package.json')).scripts['test:recorder'];
+  assert.deepEqual(recorder.split(' && '), ['npm ci --prefix slide-recorder', 'npm run test --prefix slide-recorder',
+    'npm run test:launcher --prefix slide-recorder', 'npm run test:extension --prefix slide-recorder',
+    'npm run test:e2e --prefix slide-recorder']);
+});
