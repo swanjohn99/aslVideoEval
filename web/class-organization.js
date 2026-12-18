@@ -3,10 +3,35 @@ import {scheduleDate} from './schedule-dates.js';
 import {hasClassEnded,isInactiveClass,openPublishedAssignments} from '../shared/classes-data/class-projection.js';
 import {nextScheduleBoundary} from '../shared/classes-data/scheduling.js';
 
+/**
+ * @typedef {{id?:string, name?:string, title?:string, ends_at?:number|null, starts_at?:number|null,
+ *   content_items?:BrowserRow[], schedule_timezone?:string, status?:string, publication_state?:string, deleted_at?:number|null,
+ *   archived_at?:number|null, read_only?:boolean, inactive?:boolean,
+ *   student_organization?:{active:boolean, open_assignment_count:number},
+ *   units?:Array<{publication_state:string, deleted_at?:number|null, starts_at?:number|null,
+ *     assignments?:Array<{publication_state:string, deleted_at?:number|null, schedule_starts_at?:number|null,
+ *       release_at?:number|null, closes_at?:number|null}>}>}} BrowserRow
+ * @typedef {{key:string, direction:'asc'|'desc'}} Sort
+ * @typedef {{statuses:string[], tagIds:string[], favoritesOnly:boolean, tagsExpanded:boolean,
+ *   range:string, from:string, to:string, sort:Record<string,Sort>}} Selection
+ * @typedef {{tab?:string, statuses?:string[], tagIds?:string[], favoritesOnly?:boolean,
+ *   tagsExpanded?:boolean, range?:string, from?:string, to?:string,
+ *   sort?:Record<string,{key?:string,direction?:string}>}} Preferences
+ */
+
+/**
+ * @param {BrowserRow} course
+ * @returns {string}
+ */
 export function classStartDate(course) {
   return course.starts_at==null?'':scheduleDate(course.starts_at,course.schedule_timezone);
 }
 // Publication facet intentionally groups future published courses with published.
+/**
+ * @param {BrowserRow} course
+ * @param {number} [now]
+ * @returns {'draft'|'published'|'inactive'}
+ */
 export function classFilterStatus(course,now=Date.now()){
   if(course.student_organization)return course.student_organization.active?'published':'inactive';
   if(course.publication_state==='draft')return 'draft';
@@ -15,10 +40,20 @@ export function classFilterStatus(course,now=Date.now()){
 
 // Warnings follow the same effective cutoff as the shared archival predicate.
 // Keep persisted historical archives read-only, including pre-fix archives.
+/**
+ * @param {BrowserRow} course
+ * @param {number} [now]
+ * @returns {Array<{unitId:string,itemId:string,cutoff:number|null}>}
+ */
 export function teacherGraceWarnings(course,now=Date.now()){
   if(course.publication_state!=='published'||course.student_organization||course.archived_at||course.read_only||course.inactive||!hasClassEnded(course,now))return [];
   return [...openPublishedAssignments(course,now)];
 }
+/**
+ * @param {BrowserRow[]} courses
+ * @param {number} [now]
+ * @returns {number|null}
+ */
 export function teacherClassBoundary(courses,now=Date.now()){
   const boundaries=[];
   for(const course of courses){
@@ -29,21 +64,45 @@ export function teacherClassBoundary(courses,now=Date.now()){
   return nextScheduleBoundary(boundaries,now);
 }
 const date=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value?value:'';
+/**
+ * @param {{key?:string,direction?:string}|null} value
+ * @returns {Sort}
+ */
 export function normalizeSort(value){
   return {key:['default','name','date','status'].includes(value?.key)?value.key:'default',direction:value?.direction==='desc'?'desc':'asc'};
 }
+/**
+ * @param {Sort|null} value
+ * @param {string} key
+ * @returns {Sort}
+ */
 export function nextSort(value,key){
   const current=normalizeSort(value);
   return current.key!==key?{key,direction:'asc'}:current.direction==='asc'?{key,direction:'desc'}:{key:'default',direction:'asc'};
 }
-export function sortBrowserItems(items,selection,level='classes'){
+/**
+ * Level is selected by the caller. Older calls may pass the level as a third argument.
+ * @template {BrowserRow} T
+ * @overload
+ * @param {T[]} items
+ * @param {Sort|null} selection
+ * @param {string} [level]
+ * @returns {T[]}
+ */
+/**
+ * @template {BrowserRow} T
+ * @param {T[]} items
+ * @param {Sort|null} selection
+ * @returns {T[]}
+ */
+export function sortBrowserItems(items,selection){
   const {key,direction}=normalizeSort(selection);
   if(key==='default')return [...items];
   const sign=direction==='asc'?1:-1;
   const date=item=>item.ends_at;
   const status=item=>item.student_organization?(item.student_organization.active?0:({future:1,past:2}[item.status]??3)):({draft:0,published:1}[item.publication_state]??2);
   return items.map((item,index)=>({item,index})).sort((a,b)=>{
-    let cmp=0;
+    let cmp;
     if(key==='date'){
       const x=date(a.item),y=date(b.item);
       if(x==null||y==null)return x==null&&y==null?a.index-b.index:x==null?1:-1;
@@ -53,6 +112,12 @@ export function sortBrowserItems(items,selection,level='classes'){
     return sign*cmp||a.index-b.index||String(a.item.id).localeCompare(String(b.item.id));
   }).map(entry=>entry.item);
 }
+/**
+ * @param {Preferences|null} value
+ * @param {{id:string}[]} labels
+ * @param {string} view
+ * @returns {Selection}
+ */
 export function organizerSelection(value,labels,view){
   const {tab,statuses,tagIds,favoritesOnly,tagsExpanded,range,from,to,sort}=value??{};
   const defaults=view==='teaching'?['draft','published']:['published'];
@@ -77,13 +142,28 @@ export function organizerSelection(value,labels,view){
   };
 }
 // Use the inclusive scheduled end date in the class timezone; no start/creation fallback.
+/**
+ * @param {BrowserRow} course
+ * @returns {string}
+ */
 export function classEndDate(course){
   return scheduleDate(course.ends_at,course.schedule_timezone,true);
 }
+/**
+ * @param {BrowserRow[]} courses
+ * @param {number} [now]
+ * @returns {string[]}
+ */
 export function relevantClassYears(courses,now=Date.now()){
   const years=[...new Set(courses.filter(course=>course.deleted_at==null&&classFilterStatus(course,now)==='inactive').map(course=>classEndDate(course).slice(0,4)).filter(Boolean))].sort((a,b)=>b.localeCompare(a)).slice(0,5);
   return years.length>1?years:[];
 }
+/**
+ * @template {BrowserRow} T
+ * @param {T[]} courses
+ * @param {string} [order]
+ * @returns {T[]}
+ */
 export function orderClassesByEnd(courses,order='desc'){
   const end=course=>course.ends_at==null?Infinity:Number(course.ends_at);
   return [...courses].sort((a,b)=>{
@@ -92,12 +172,27 @@ export function orderClassesByEnd(courses,order='desc'){
     return String(a.id).localeCompare(String(b.id));
   });
 }
+/**
+ * @param {string|number} year
+ * @param {string[]} years
+ * @returns {string|null}
+ */
 export function nearestClassYear(year,years){
   const finite=years.filter(Boolean);
   if(!finite.length)return null;
   return finite.reduce((best,current)=>Math.abs(Number(current)-Number(year))<Math.abs(Number(best)-Number(year))?current:best);
 }
-export function organizedClasses(courses,selection,memberships,now=Date.now(),favorites=[],order='desc'){
+/**
+ * @template {BrowserRow} T
+ * @param {T[]} courses
+ * @param {Selection} selection
+ * @param {{class_id:string,label_id:string}[]} memberships
+ * @param {number} [now]
+ * @param {[favorites?:string[],order?:string]} options Optional positional arguments retained for existing callers.
+ * @returns {T[]}
+ */
+export function organizedClasses(courses,selection,memberships,now=Date.now(),...options){
+  const [favorites=[],order='desc']=options;
   const favoriteIds=new Set(favorites),byClass=new Map();
   for(const m of memberships){if(!byClass.has(m.class_id))byClass.set(m.class_id,[]);byClass.get(m.class_id).push(m.label_id);}
   return orderClassesByEnd(courses.filter(course=>{
@@ -110,6 +205,11 @@ export function organizedClasses(courses,selection,memberships,now=Date.now(),fa
     return !!end&&end>=selection.from&&end<=selection.to;
   }),order);
 }
+/**
+ * @param {BrowserRow} course
+ * @param {number} [now]
+ * @returns {number}
+ */
 export function openAssignmentCount(course,now=Date.now()) {
   if(course.student_organization)return course.student_organization.open_assignment_count;
   if(course.publication_state!=='published'||course.deleted_at!=null)return 0;

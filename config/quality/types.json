@@ -2,7 +2,8 @@
   "entries": [
     "shared/classes-data/asset-set.js",
     "shared/classes-data/workspace-binary-limits.js",
-    "shared/classes-data/scheduling.js"
+    "shared/classes-data/scheduling.js",
+    "web/class-organization.js"
   ],
   "roots": [
     "shared",
