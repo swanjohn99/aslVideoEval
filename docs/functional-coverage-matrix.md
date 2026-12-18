@@ -278,7 +278,14 @@ Clean `npm ci` completed. The final focused policy suite passed **14/14**, zero 
 
 ## PR acceptance consolidation
 
-All existing isolated checks in this matrix run as independent jobs in `.github/workflows/pr-acceptance.yml`; the `PR acceptance` gate requires each job and the Cloudflare build to succeed. Historical workflow names identify their diagnostic job groups. The live Studio tabs exception remains non-mandatory until isolated.
+All existing isolated checks in this matrix run as independent jobs in `.github/workflows/pr-acceptance.yml`; the `PR acceptance` gate requires each job and the Cloudflare build to succeed. Historical workflow names identify their diagnostic job groups. [Issue #431](https://github.com/swanjohn99/aslVideoEval/issues/431) moves Studio navigation into the mandatory browser job. See [commands and prerequisites](testing-strategy.md#headless-and-visible-browser-tests).
+
+| Scenario | Mandatory evidence | Scope |
+| --- | --- | --- |
+| Mode selection and missing suites | fixtures job, `tests/browser-launch.test.js` and inventory | Default headless, visible opt-in, invalid values, launch failures and required commands |
+| Studio content navigation | browser job, `tests/studio-tabs-browser.test.js` | Synthetic teacher and enrolled student, deep links, focus, keyboard activation, persistent toolbar, discussion and player identity, narrow layout, page errors and retired routes |
+| Studio live sync | browser and red-green jobs, `tests/red-green/studio-recording-state.test.js` | Both evaluation roles report idle state without throwing. Active recording duration is outside this proof. |
+| Caption layout and recorder | browser job, `npm run test:captions` and `npm run test:recorder` | Real layout, simulated camera and screen, extension logic and launcher tests. Physical devices remain untested. |
 
 ## Phase 4 operational resilience
 

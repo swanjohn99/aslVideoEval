@@ -12,7 +12,7 @@ function loadPlaywright() {
 
 function browserOptions(downloadsPath, env = process.env) {
   const options = {
-    headless: true, downloadsPath,
+    downloadsPath,
     args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
   };
   if (env.ASL_TEST_BROWSER) {

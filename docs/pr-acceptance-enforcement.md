@@ -13,7 +13,7 @@ The repository administrator must configure the actual GitHub protection rule af
 
 At initial implementation time the branch API reported status check enforcement off and no required contexts. At the Phase 6 audit (main `fe127982bd63b4c0c56a3bb456d2e6a0ad1f6486`), the branch endpoint reported `protected: true`, but the detailed protection API returned 403 and the rules endpoint was unavailable through the connector. The exact required checks, strict up-to-date setting, and bypass configuration therefore remain unverified; do not infer them from the protected flag. The connector cannot write repository branch protection; this document is a configuration checklist, not a claim that it has been applied. The PR must be reviewed and validated on its exact revision. Until repository enforcement is verified, manually require all hosted results to pass.
 
-The browser launcher migration (PR2) is deliberately deferred. The existing live-environment Studio tabs exception remains explicitly tracked in the inventory; it is not mandatory acceptance evidence. No deployment workflows are changed.
+The browser job includes isolated Studio content navigation, caption layout and the nested Slide Recorder and extension suites. The fixtures job guards launch policy and mandatory selection. Both jobs feed the existing gate. [Visible local runs](testing-strategy.md#headless-and-visible-browser-tests) are optional. Live staging scripts and deployments remain separate.
 
 ## Current test integrity checklist
 

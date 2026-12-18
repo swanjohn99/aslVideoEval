@@ -1,3 +1,4 @@
+import {launchBrowser} from '../../../scripts/browser-launch.cjs';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
@@ -24,7 +25,7 @@ export async function browserFixture(t, engine = chromium) {
   t.after(() => new Promise(resolveClose => {server.close(resolveClose); server.closeAllConnections();}));
   const installed = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
   const executablePath = engine === chromium && !existsSync(chromium.executablePath()) && process.platform === 'win32' && existsSync(installed) ? installed : undefined;
-  const browser = await engine.launch({headless: true, ...(executablePath ? {executablePath} : {})});
+  const browser = await launchBrowser(engine, executablePath ? {executablePath} : {});
   t.after(() => browser.close());
   const context = await browser.newContext();
   const page = await context.newPage();

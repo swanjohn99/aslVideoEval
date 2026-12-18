@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "paths": ["web/teacher-studio-evaluation.js"],
+  "reason": "Studio live sync must be able to query the recording state for editable and read-only evaluations without a ReferenceError.",
+  "name": "Studio evaluations report idle recording state to live sync in both roles",
+  "message": "RED-GREEN: Studio evaluation recording state is readable and idle",
+  "browser": "chromium"
+}

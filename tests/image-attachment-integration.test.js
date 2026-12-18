@@ -1,3 +1,4 @@
+import {launchBrowser} from '../scripts/browser-launch.cjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -64,7 +65,7 @@ test('editor entry points share saveAttachment instead of decoding or encoding p
 });
 
 test('real editor hosts block save while preparing and cancel stale work',async t=>{
-  const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
+  const browser=await launchBrowser(chromium);t.after(()=>browser.close());
   const context=await browser.newContext();
   await context.route('http://localhost/**',async route=>{
     const path=new URL(route.request().url()).pathname;

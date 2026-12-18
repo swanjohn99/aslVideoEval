@@ -50,6 +50,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   $('done-feedback').after(publish);
   const file=root.ownerDocument.createElement('input');file.type='file';file.accept='video/*,.mov,.mkv,.avi';file.hidden=true;
   panel.prepend(file);
+  let recording=false;
   let context=null,item=null,busy=false,original='',destroyed=false,renderedEditable=null;
   const pending=new Map();
   let lastTime=player.currentTime||0, pausedAt=null;
@@ -205,7 +206,6 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   $('remove-feedback').onclick=()=>{if(canEdit()&&confirm('Remove this feedback item? Library clips stay available.'))void run(async()=>{if(context.entries.some(e=>e.id===item.id))await persist(item.status,true);else{pending.delete(item.id);item=null;original='';render();}});};
   $('editor-upload').onclick=()=>{if(canEdit())file.click();};
   file.onchange=()=>{const chosen=file.files[0];file.value='';if(chosen)void run(()=>attach(chosen));};
-  let recording=false;
   $('editor-record').onclick=()=>{
     void run(async()=>{
       recording=true;

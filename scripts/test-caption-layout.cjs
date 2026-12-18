@@ -1,4 +1,5 @@
 // Check actual browser line boxes against the video, including unspaced notes.
+const {launchBrowser} = require('./browser-launch.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -9,7 +10,7 @@ const longWord = '123ghjjhkkhkhkkjdjflasjflajfklasdjfalkdsjfalskdjflkasjflakejfl
 
 (async () => {
   fs.mkdirSync(output, {recursive: true});
-  const browser = await loadPlaywright().chromium.launch(browserOptions(output));
+  const browser = await launchBrowser(loadPlaywright().chromium, browserOptions(output));
   try {
     const page = await browser.newPage({viewport: {width: 1200, height: 900}});
     await page.setContent('<div class="video-shell"><p id="feedback-subtitle" class="feedback-subtitle"></p></div>');

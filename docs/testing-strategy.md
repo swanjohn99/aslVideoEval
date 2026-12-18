@@ -99,7 +99,7 @@ Shared setup final local verification: clean npm ci; npm run acceptance -- 83f46
 
 ## Running the combined checks
 
-GitHub Actions is the authoritative PR acceptance environment. Local runs are optional for debugging; no developer-local runtime is required for merging. All isolated test workflows run on every PR and merge group. The inventory fixture checks that each test file is selected by an unconditional workflow or explicitly listed as a live-environment exception. The only current exception is `tests/studio-tabs-browser.test.js`, which requires a seeded deployment and authenticated sessions; converting it to isolated acceptance is a follow-up. The shared browser launcher and isolated replacement for the live-environment test remain follow-ups. The consolidated `PR acceptance checks` workflow runs all former mandatory jobs concurrently, adds the standalone Cloudflare build (including Slide Recorder), and finishes with a stable `PR acceptance` check that fails unless every direct dependency succeeds. No duplicate PR workflows run. No deployment or remote test is part of acceptance.
+GitHub Actions is the authoritative PR acceptance environment. Local runs are optional for debugging; no developer-local runtime is required for merging. All isolated test workflows run on every PR and merge group. The inventory fixture checks that each test file is selected by an unconditional workflow or explicitly listed as a live-environment exception. There are currently no live exceptions in the automated test inventory. The consolidated `PR acceptance checks` workflow runs all former mandatory jobs concurrently, adds the standalone Cloudflare build (including Slide Recorder), and finishes with a stable `PR acceptance` check that fails unless every direct dependency succeeds. No duplicate PR workflows run. No deployment or remote test is part of acceptance.
 
 For optional local debugging, use Node 22 as in CI. Run npm ci and resolve the actual base with git merge-base HEAD origin/main. Substitute that commit for BASE below. For a stacked branch use its actual target. The [rule matrix and gap register](functional-coverage-matrix.md) map the assertions to policy.
 
@@ -115,6 +115,33 @@ For optional local debugging, use Node 22 as in CI. Run npm ci and resolve the a
 | npm run test:media:lifecycle | Media lifecycle (Chromium) | Controller cases plus native recording, decoding and resource cleanup |
 
 Run npm run acceptance:functional -- BASE for the three new browserless jobs together. For local browser checks run `npx playwright install chromium firefox webkit`. Firefox and WebKit are needed only for the cross-engine recovery journey. npm run build:cloudflare includes the recorder build. CI uploads reports from test-results even on test failure when available. Missing evidence fails the job. The workflow configuration does not establish repository protection settings. See [PR acceptance enforcement](pr-acceptance-enforcement.md) for the required repository configuration and verification.
+
+## Headless and visible browser tests
+
+Use Node 22 and npm at the repository root. Run `npm ci` and `npx playwright install chromium firefox webkit`. On Linux install system dependencies too with `npx playwright install --with-deps chromium firefox webkit`. Slide Recorder uses installed stable Google Chrome and starts its own server on port 4173. Leave that port free. Its aggregate installs its nested lockfile. The offline suite uses all three Playwright engines. Other root browser tests use Chromium.
+
+Run any command below unchanged for headless execution. For a visible desktop session, set the variable once in the same terminal before running the commands. Use a graphical session on Linux.
+
+| Shell | Visible | Return to headless |
+| --- | --- | --- |
+| Windows PowerShell | `$env:HEADED = '1'` | `$env:HEADED = '0'` |
+| macOS or Linux (zsh or bash) | `export HEADED=1` | `unset HEADED` |
+
+Unset or `0` means headless. Only `1` requests visible windows. Invalid values and launch failures fail the command. The mode changes only browser visibility. Both modes run the same assertions without manual interaction, remote credentials or staging fixtures.
+
+| Coverage | Command |
+| --- | --- |
+| Classroom and accessibility | `npm run test:classroom:browser` and `npm run test:quality:accessibility` |
+| Media and offline recovery | `npm run test:media:lifecycle` and `npm run test:sync:browser` |
+| Studio ownership and content tabs | `node --test tests/studio-tab-browser.test.js tests/studio-tabs-browser.test.js` |
+| Shared and teaching Libraries | `npm run test:library:shared` and `npm run test:library:browser` |
+| Classes reload and editors | `node --test tests/classes-offline-navigation-browser.test.js tests/classes-editor-html-browser.test.js` |
+| Fingerprint and image workers | `node --test tests/media-fingerprint-runtime.test.js tests/image-optimization-worker.test.js tests/image-attachment-integration.test.js tests/attachment-failure-policy.test.js` |
+| Caption layout | `npm run test:captions` |
+| Slide Recorder and extension | `npm run test:recorder` |
+| Classified behaviors and regression proofs | `node scripts/coverage/browser-behaviors.mjs` and `node --test "tests/red-green/*.test.js"` |
+
+The recorder command covers Vitest under `slide-recorder/src`, Node launcher tests under `slide-recorder/scripts`, Node extension tests under `extension` and Playwright under `slide-recorder/e2e`. The latter simulates extension messages and media streams. It does not exercise physical devices or an installed extension. Live scripts in `tests/classes-data/manual` and the UI capture utility remain outside acceptance. Use `node --test tests/browser-launch.test.js tests/pr-test-inventory.test.js` to check the launcher and workflow without installing browsers.
 
 ## Instructional workspace ownership regression plan
 

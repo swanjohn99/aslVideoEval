@@ -6,9 +6,7 @@ import {spawnSync} from 'node:child_process';
 
 const required = ["acceptance","lint-architecture","static","fixtures","policies","coverage","mutation","media","offline","classroom","accessibility","tests","browser","comment-sync","build","original-tests","red-green"];
 const workflowPath = '.github/workflows/pr-acceptance.yml';
-const manual = new Map([
-  ['tests/studio-tabs-browser.test.js', 'Requires seeded remote deployment, authenticated storage state and class IDs; isolate before promoting to PR acceptance.']
-]);
+const manual = new Map();
 const scripts = JSON.parse(readFileSync('package.json', 'utf8')).scripts;
 const files = ['js', 'mjs', 'cjs'].flatMap(ext => globSync('tests/**/*.test.' + ext)).map(path => path.replaceAll('\\', '/')).sort();
 
@@ -71,7 +69,7 @@ test('every automated test file is selected by unconditional PR and merge-group 
 
 test('inventory rejects missing tests, stale exceptions, filtered triggers and advisory jobs', () => {
   assert.throws(() => checkInventory(['tests/new.test.js'], new Set(), new Map()), /Unselected/);
-  assert.throws(() => checkInventory([], new Set(), manual), /Stale/);
+  assert.throws(() => checkInventory([], new Set(), new Map([['missing.test.js', 'fixture']])), /Stale/);
   const workflow = {name: 'fixture', on: {pull_request: {paths: ['web/**']}, merge_group: null}, jobs: {}};
   assert.throws(() => selection(workflow, new Set()), /every pull_request/);
   workflow.on.pull_request = null;
