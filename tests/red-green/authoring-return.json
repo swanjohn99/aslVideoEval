@@ -1,5 +1,6 @@
 {
   "kind": "behavior",
+  "browser": "none",
   "paths": [
     "web/studio-authoring.js"
   ],
