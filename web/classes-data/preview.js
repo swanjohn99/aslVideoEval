@@ -12,6 +12,7 @@ import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,ju
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
 import {classesOutlineSchedule} from '../schedule-summary.js';
 import {openNodeEditor,studioEditUrl,isLinkedLibraryItem} from './views/node-editor.js';
+import {launchClassesAuthoringSource} from './classes-authoring-source.js';
 import {openStudentAccessDialog} from './views/student-access-dialog.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 import {mountBackgroundActivity} from '../background-activity-ui.js';
@@ -431,29 +432,13 @@ function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=n
   if(kind==='class'&&!expanded)meta.append(organizer.associations(item,null,{clickable:enabled,showEditButton:false}));
   meta.append(lifecycle(kind,item,course,enabled,null,graceCount));return row;
 }
-function requireWorkspaceEditor(){if(!canEdit())throw Error('This workspace is read-only.');}
-async function openInStudio({kind,item,unit,course}){
-  requireWorkspaceEditor();
-  const url=studioEditUrl({kind,item,unit,course});
-  if(!url)return;
-  const cs=classState(course.id);
-  if(cs?.conflict||cs?.rejected){
-    error('Resolve the save issue for this class before editing in Studio.');
-    return;
-  }
-  if(cs?.dirty||cs?.pending||(cs?.revision??0)<1){
-    if(navigator.onLine===false){
-      error('Go online and save this class before editing in Studio.');
-      return;
-    }
-    await serverAction(()=>adapter.save(course.id),{saving:true});
-    const after=classState(course.id);
-    if(after?.dirty||after?.pending||after?.conflict||after?.rejected)return;
-  }
-  requireWorkspaceEditor();
-  await openStudioTab(url,{
-    accountId:account,
-    onStatus:reportStudioStatus
+function openInStudio({kind,item,unit,course}){
+  return launchClassesAuthoringSource({accountId:account,kind,classId:course.id,unitId:unit.id,itemId:item.id},{
+    current:()=>({accountId:account,editable:canEdit(),dashboard:latest?.dashboard,classStates:latest?.classStates}),
+    online:()=>navigator.onLine!==false,
+    save:id=>serverAction(()=>adapter.save(id),{saving:true}),
+    urlFor:studioEditUrl,
+    launch:(url,accountId)=>openStudioTab(url,{accountId,onStatus:reportStudioStatus})
   });
 }
 function contentRow(item,unit,course,enabled,match,graceCount=0){

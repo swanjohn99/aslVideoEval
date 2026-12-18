@@ -142,3 +142,11 @@ order, IDs, accessible names, keyboard activation, teardown/reentry and zero
 requests after module preparation. Focused domain tests cover preview mapping
 and the selection capability. Launcher wiring, media playback, saves and
 published projections remain separate increments.
+
+### #470 · Resolve a Classes item from current working state (#476)
+
+The legacy row and node-editor launchers now share a Classes source resolver. It resolves the account, class, unit and actual lesson/assignment occurrence in the current editable dashboard, rejects deleted or moved paths, inactive classes, linked ancestry and rejected/conflicted saves, and identifies copies and local revision-zero drafts without network I/O. The source is a canonical identity only; it does not grant permission to modify protected instructions.
+
+The legacy standalone Studio launch remains in service. It saves a dirty/pending/new class as before when online, then re-resolves the same path and account after save, constructs the URL from current objects, and declines to launch if the target is no longer eligible or the save remains unconfirmed. Embedded mounting and mutation capabilities remain deferred.
+
+This slice maps to the owner-approved #470 save-and-recover and workspace ownership scenarios. Functional domain covers deleted/moved nodes, kinds, linked ancestry versus copies, local drafts, rename identity, owner changes, recovery and the retained legacy save policy. The Classes and Library browser regressions job selects the native test that exercises both real launch controls, observes the existing launch API and supplies a controlled save completion that removes the selected item. The test-first [hosted RED run](https://github.com/swanjohn99/aslVideoEval/actions/runs/50398866369) recorded the expected named assertion (three launches instead of two). The test does not exercise actual tab activation, which remains covered by the existing Studio coordination tests. No new API, persistence mechanism, or protected-test changes.
