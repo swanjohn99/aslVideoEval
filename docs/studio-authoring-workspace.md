@@ -83,3 +83,9 @@ The owner selected “Approve these scenarios for #470” in the implementation 
 | Teacher navigation | Both Back paths preserve context and guard drafts, saves and recordings, without extra requests or leaks | Chromium navigation and lifecycle counts |
 | Save and recover | Parent controller preserves drafts, quizzes and media after disconnect, lost acknowledgments and conflicts. Enforce permissions, links, copies, splitting and protected work | Controller and persistence integration, three-engine offline cache and recovery |
 | Published changes | Evaluation keeps selection, feedback and playback. Students see accepted published content only | Chromium cross-tab and projection tests |
+
+### Implementation checkpoint on #449 main (5ae806e7)
+
+The initial HTML now includes the shared inert shell. The question partial and composer labels are shared with standalone Studio. The isolated mount contract takes an owned source, a current authorization callback and explicit actions. A parent must resolve the canonical document and node before entry and recheck authorization at commit. The component never boots a controller. Local Chromium measured zero requests during two direct mount/dispose cycles after module load. This excludes parent startup, media and saves. Cold and warm application timings, memory and offline recovery remain unmeasured.
+
+The #449 reader implementation supersedes the pending rollout note in the historical audit. The next increment must connect the Classes launchers and protect overlapping standalone writers. The current launchers, legacy direct routes, parent save paths and offline module graphs remain unchanged. See the [coverage register](functional-coverage-matrix.md#470-studio-authoring).

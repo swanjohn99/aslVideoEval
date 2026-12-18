@@ -1,0 +1,62 @@
+import {createActiveAppSession} from './active-app-session.js';
+import {composerModeLabels} from './studio-composer-labels.js';
+
+const sessions = new WeakSet();
+
+export function authoringKey({accountId, workspace, documentId, nodeId}) {
+  const parts = [accountId, workspace, documentId, nodeId];
+  if (parts.some(value => typeof value !== 'string' || !value.trim())) throw Error('Missing instructional source.');
+  return JSON.stringify(parts);
+}
+
+function bindControls(root, options, active, signal) {
+  const {actions, backLabel, breadcrumb} = options;
+  const field = name => root.querySelector('[data-authoring-' + name + ']');
+  const labels = composerModeLabels({isStudyMaterial:true});
+  field('breadcrumb').textContent = breadcrumb;
+  field('back').textContent = backLabel;
+  field('text').textContent = labels.openButton;
+  field('record').textContent = labels.recordButton;
+  field('upload').textContent = labels.uploadButton;
+  for (const name of ['back', 'text', 'record', 'upload']) {
+    const button = field(name);
+    const action = actions[name];
+    button.disabled = typeof action !== 'function';
+    if (!button.disabled) button.addEventListener('click', () => {
+      if (name === 'back' || active()) action({signal, active});
+    }, {signal});
+  }
+  root.hidden = root.inert = false;
+  field('back').focus();
+}
+
+// The parent supplies only authorized actions and stays responsible for its own lock.
+// Async actions must recheck active() at the mutation boundary after any await.
+export async function mountAuthoring(root, options) {
+  const {source, canEdit, locks} = options;
+  if (sessions.has(root) || !canEdit()) return null;
+  const key = authoringKey(source);
+  const controller = new AbortController();
+  const session = createActiveAppSession({locks, prefix:'clipresponse:studio:authoring:v1:',
+    onChange:state => { if (state.state === 'lost') dispose(); }});
+  const active = () => session.snapshot().active && canEdit();
+  function dispose() {
+    if (controller.signal.aborted) return;
+    controller.abort();
+    root.hidden = root.inert = true;
+    sessions.delete(root);
+    session.release();
+  }
+  sessions.add(root);
+  try {
+    if (!await session.acquire(key) || !active()) {
+      dispose();
+      return null;
+    }
+    bindControls(root, options, active, controller.signal);
+    return {active, dispose};
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+}

@@ -1,3 +1,5 @@
+import {composerModeLabels} from './studio-composer-labels.js';
+export {composerModeLabels};
 import {createCommentController} from './classes-data/comment-controller.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
 import {mountTeacherEvaluation} from './teacher-studio-evaluation.js?v=20261211-shared-evaluation';
@@ -139,31 +141,6 @@ export function shouldStoreTeacherCommentInItem({item, studentThreads = [], isDr
   if (!item.class_blobs || !item.class_id || !item.id) return false;
   if (item.is_assignment) return !hasStudentSubmissionLock(item, studentThreads);
   return Boolean(isDraftIsolated || item.publication_state === 'draft');
-}
-
-export function composerModeLabels({isStudyMaterial = false, hasVideo = false} = {}) {
-  if (isStudyMaterial) {
-    return {
-      openButton: '+ Add instructions',
-      stageButton: 'Add timestamped instructions',
-      heading: hasVideo ? 'Add timestamped instructions' : 'Add instructions',
-      placeholder: 'Add instructions for students…',
-      recordButton: 'Record instruction video',
-      uploadButton: 'Upload instruction video',
-      recordTitle: 'Record instruction video',
-      previewTitle: 'Preview instruction video'
-    };
-  }
-  return {
-    openButton: '+ Add comment',
-    stageButton: 'Add timestamped comment',
-    heading: hasVideo ? 'Add a timestamped comment' : 'Add a comment',
-    placeholder: 'Share what you noticed…',
-    recordButton: 'Record video comment',
-    uploadButton: 'Upload video comment',
-    recordTitle: 'Record video comment',
-    previewTitle: 'Preview video comment'
-  };
 }
 
 export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = defaultStorage, onItemUpdated, onSaveLibraryContent = null, onSaveLibraryComments = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null, onNavigateBack = null, onReviewCounts = null, chooseFeedbackLibrary = null, saveFeedbackLibrary = null, getFeedbackShortcuts = () => DEFAULT_KEYS}) {

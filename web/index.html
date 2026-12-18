@@ -313,18 +313,18 @@
     </div>
     <textarea id="unit-comment-body" rows="7" maxlength="2000" placeholder="Share what you noticed…">
     </textarea>
-    <div class="unit-question-box" data-question-box hidden>
-    <label class="unit-question-toggle-label">
-    <input type="checkbox" data-question-toggle> Add as timestamped quiz checkpoint</label>
-    <div class="unit-question-fields" data-question-fields hidden>
-    <label>Choices (one per line; leave blank for open-ended)<textarea rows="3" data-question-choices placeholder="Option A&#10;Option B">
-    </textarea>
-    </label>
-    <label>Correct choice<select data-question-correct>
-    </select>
-    </label>
-    </div>
-    </div>
+    <!-- html-partial: studio-question.html --><div class="unit-question-box" data-question-box data-authoring-quiz hidden>
+<label class="unit-question-toggle-label">
+<input type="checkbox" data-question-toggle> Add as timestamped quiz checkpoint</label>
+<div class="unit-question-fields" data-question-fields hidden>
+<label>Choices (one per line; leave blank for open-ended)<textarea rows="3" data-question-choices placeholder="Option A&#10;Option B">
+</textarea>
+</label>
+<label>Correct choice<select data-question-correct>
+</select>
+</label>
+</div>
+</div><!-- /html-partial -->
     <div class="unit-composer-footer">
     <div class="unit-video-compose">
     <button type="button" class="quiet small" data-record-feedback>Record video</button>

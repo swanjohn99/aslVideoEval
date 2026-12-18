@@ -1,0 +1,33 @@
+<header class="authoring-header">
+  <button type="button" class="secondary" data-authoring-back>← Back to workspace</button>
+  <div>
+    <h1 id="authoring-title">Studio Authoring</h1>
+    <p data-authoring-breadcrumb></p>
+  </div>
+</header>
+<p role="status" data-authoring-status></p>
+<p data-authoring-loading hidden>Loading instructions…</p>
+<p role="alert" data-authoring-error hidden></p>
+<div class="authoring-workspace">
+  <div class="authoring-stage">
+    <video data-authoring-player aria-label="Instruction video" controls playsinline preload="none"></video>
+    <div class="authoring-actions">
+      <button type="button" class="primary" data-authoring-text>Add instructions</button>
+      <button type="button" class="secondary" data-authoring-record>Record instruction video</button>
+      <button type="button" class="secondary" data-authoring-upload>Upload instruction video</button>
+      <input type="file" accept="video/*" aria-label="Choose instruction video" data-authoring-file hidden>
+    </div>
+    <div data-authoring-editor></div>
+  </div>
+  <aside aria-label="Instructional content">
+    <h2>Instructions</h2>
+    <p data-authoring-empty hidden>No instructions yet. Add text or a video to get started.</p>
+    <ol data-authoring-list></ol>
+    <template data-authoring-row>
+      <li>
+        <button type="button" class="secondary" data-authoring-select></button>
+        <div data-authoring-body></div>
+      </li>
+    </template>
+  </aside>
+</div>
