@@ -1,0 +1,11 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "web/classes-data/preview.js",
+    "web/classes-data/classes-authoring-source.js"
+  ],
+  "reason": "Exercise both real Classes launch controls and recheck the current item after a controlled async save completion.",
+  "name": "Classes launchers reject an item removed during save",
+  "message": "RED-GREEN: deleted item must not launch Studio after save",
+  "browser": "chromium"
+}
