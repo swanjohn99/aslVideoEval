@@ -67,8 +67,10 @@ The TypeScript scanner canonicalizes Windows diagnostic paths. Complexity identi
 
 Issue #464 proposes a narrow acceptance-control change for owner review:
 `originalCommands()` additionally permits the exact base-owned
-`node scripts/coverage/browser-behaviors.mjs` command. The unconditional fixtures
-job selects a new standalone positive/negative regression file. Existing test
+`node scripts/coverage/browser-behaviors.mjs` command. The fixtures
+job checks command validation and replays selection against the proposed
+workflow. Only #465 on the affected base applies the pinned allowlist diff
+to its original browser runner and checks byte equality before execution. Existing test
 files, scanner scope, versions, thresholds, exclusions and baselines are unchanged.
 The frozen-base recovery limitation and follow-up validation are documented in
 [PR acceptance enforcement](pr-acceptance-enforcement.md#issue-464-mapped-browser-command-recovery).
