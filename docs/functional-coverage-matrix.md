@@ -333,3 +333,5 @@ Functional policies also selects [mutation decisions](../tests/functional-domain
 - **Cancel Authoring when the parent loses ownership** — authoring-parent and authoring-lifetime cover cancellation before, during and after acquisition. Live launcher integration remains pending.
 
 - **Restore parent visibility, keyboard focus and scroll** — authoring-return checks mixed region state, failed entry and keyboard return in both HTML shells. Live launcher integration remains pending.
+
+- **Keep recordings, drafts and pending saves open on Back** — authoring-back verifies blocker priority, retry and clean exit. Live launcher integration remains pending.

@@ -9,10 +9,23 @@ export function authoringKey({accountId, workspace, documentId, nodeId}) {
   return JSON.stringify(parts);
 }
 
+function backNotice({recording, saving, dirty} = {}) {
+  if (recording) return 'Finish or cancel the recording before going back.';
+  if (saving) return 'Please wait until saving finishes before going back.';
+  if (dirty) return 'Save or discard your draft before going back.';
+  return '';
+}
+
 function bindControls(root, options, active, signal) {
   const {actions, backLabel, breadcrumb} = options;
   const field = name => root.querySelector('[data-authoring-' + name + ']');
   const labels = composerModeLabels({isStudyMaterial:true});
+  const status = field('status');
+  status.textContent = '';
+  function requestBack() {
+    status.textContent = backNotice(options.pendingWork?.());
+    if (!status.textContent) actions.back({signal, active});
+  }
   field('breadcrumb').textContent = breadcrumb;
   field('back').textContent = backLabel;
   field('text').textContent = labels.openButton;
@@ -23,7 +36,8 @@ function bindControls(root, options, active, signal) {
     const action = actions[name];
     button.disabled = typeof action !== 'function';
     if (!button.disabled) button.addEventListener('click', () => {
-      if (name === 'back' || active()) action({signal, active});
+      if (name === 'back') requestBack();
+      else if (active()) action({signal, active});
     }, {signal});
   }
   root.hidden = root.inert = false;
