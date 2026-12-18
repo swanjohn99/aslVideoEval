@@ -248,7 +248,8 @@ export function createTeacherStudioStore({
       return controller.flushPending(options);
     },
 
-    async sync({activeOnly=false,forceAssets=false,acceptedOnly=false}={}){
+    /** @param {{activeOnly?: boolean, forceAssets?: boolean, acceptedOnly?: boolean}} [options] */
+    async sync({activeOnly=false,forceAssets=false,acceptedOnly}={}){
       // Flush any previously queued outbox saves before pulling remote updates.
       if(online()&&transport.commitClass){
         const beforeSync=await classStore.hydrate();
