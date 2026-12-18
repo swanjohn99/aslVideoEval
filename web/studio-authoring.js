@@ -33,13 +33,13 @@ function bindControls(root, options, active, signal) {
 // The parent supplies only authorized actions and stays responsible for its own lock.
 // Async actions must recheck active() at the mutation boundary after any await.
 export async function mountAuthoring(root, options) {
-  const {source, canEdit, locks} = options;
-  if (sessions.has(root) || !canEdit()) return null;
+  const {source, canEdit, locks, parentSignal} = options;
+  if (parentSignal?.aborted || sessions.has(root) || !canEdit()) return null;
   const key = authoringKey(source);
   const controller = new AbortController();
   const session = createActiveAppSession({locks, prefix:'clipresponse:studio:authoring:v1:',
     onChange:state => { if (state.state === 'lost') dispose(); }});
-  const active = () => session.snapshot().active && canEdit();
+  const active = () => !controller.signal.aborted && session.snapshot().active && canEdit();
   function dispose() {
     if (controller.signal.aborted) return;
     controller.abort();
@@ -48,6 +48,7 @@ export async function mountAuthoring(root, options) {
     session.release();
   }
   sessions.add(root);
+  parentSignal?.addEventListener("abort", dispose, {once:true, signal:controller.signal});
   try {
     if (!await session.acquire(key) || !active()) {
       dispose();
