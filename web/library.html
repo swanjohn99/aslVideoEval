@@ -13,7 +13,8 @@
   <link rel="stylesheet" href="/video-interface.css">
   <link rel="stylesheet" href="/classes.css">
   <script type="module" src="/release-guard.js"></script>
-<link rel="stylesheet" href="/background-activity.css"></head>
+<link rel="stylesheet" href="/background-activity.css">
+<link rel="stylesheet" href="/studio-authoring.css"></head>
 <body class="cloud-portal cloud-classes-mode teaching-library-route">
   <main class="cloud-main">
     <!-- html-partial: background-activity.html --><div id="background-activity" class="activity-host" hidden><button type="button" class="quiet activity-toggle" data-activity-toggle aria-expanded="false" aria-controls="background-activity-panel"><span data-activity-symbol aria-hidden="true">✓</span> Activity <span data-activity-count aria-hidden="true"></span></button><section id="background-activity-panel" class="activity-popup" data-activity-panel aria-label="Background activity" hidden><div class="activity-popup-header"><h2>Activity</h2><button type="button" class="quiet" data-activity-close>× Close</button></div><p class="muted">Background work on this device</p><p data-activity-summary role="status" aria-live="polite"></p><div data-activity-list></div><details data-activity-history><summary>Recently completed (0)</summary><div data-activity-completed></div></details></section></div><!-- /html-partial --><!-- html-partial: account-menu-host.html --><div id="account-menu-host" hidden></div><!-- /html-partial -->
@@ -88,6 +89,53 @@
 </template><!-- /html-partial --></div>
     <p id="message" role="status" aria-live="polite">Loading library…</p>
   </main>
+<section data-authoring aria-labelledby="authoring-title" hidden inert>
+<!-- html-partial: studio-authoring.html --><header class="authoring-header">
+  <button type="button" class="secondary" data-authoring-back>← Back to workspace</button>
+  <div>
+    <h1 id="authoring-title">Studio Authoring</h1>
+    <p data-authoring-breadcrumb></p>
+  </div>
+</header>
+<p role="status" data-authoring-status></p>
+<p data-authoring-loading hidden>Loading instructions…</p>
+<p role="alert" data-authoring-error hidden></p>
+<div class="authoring-workspace">
+  <div class="authoring-stage">
+    <video data-authoring-player aria-label="Instruction video" controls playsinline preload="none"></video>
+    <div class="authoring-actions">
+      <button type="button" class="primary" data-authoring-text>Add instructions</button>
+      <button type="button" class="secondary" data-authoring-record>Record instruction video</button>
+      <button type="button" class="secondary" data-authoring-upload>Upload instruction video</button>
+      <input type="file" accept="video/*" aria-label="Choose instruction video" data-authoring-file hidden>
+    </div>
+    <div data-authoring-editor></div>
+  </div>
+  <aside aria-label="Instructional content">
+    <h2>Instructions</h2>
+    <p data-authoring-empty hidden>No instructions yet. Add text or a video to get started.</p>
+    <ol data-authoring-list></ol>
+    <template data-authoring-row>
+      <li>
+        <button type="button" class="secondary" data-authoring-select></button>
+        <div data-authoring-body></div>
+      </li>
+    </template>
+  </aside>
+</div><!-- /html-partial -->
+<!-- html-partial: studio-question.html --><div class="unit-question-box" data-question-box data-authoring-quiz hidden>
+<label class="unit-question-toggle-label">
+<input type="checkbox" data-question-toggle> Add as timestamped quiz checkpoint</label>
+<div class="unit-question-fields" data-question-fields hidden>
+<label>Choices (one per line; leave blank for open-ended)<textarea rows="3" data-question-choices placeholder="Option A&#10;Option B">
+</textarea>
+</label>
+<label>Correct choice<select data-question-correct>
+</select>
+</label>
+</div>
+</div><!-- /html-partial -->
+</section>
 <!-- html-partial: assessment-editor.html --><template id="classes-assessment-template">
   <section class="class-settings-section classes-assessment-editor" data-editor-section="assessment">
     <h3>Assignment options</h3>

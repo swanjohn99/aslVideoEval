@@ -318,3 +318,14 @@ The initial gaps above are addressed by [two Chromium journeys](../tests/module-
 | Keyboard | The same test uses Space and Enter and checks the active element after a rerender. It does not measure screen reader output. |
 
 Functional policies also selects [mutation decisions](../tests/functional-domain/module-decisions.test.js), [organizer boundaries](../tests/functional-domain/organizer-boundaries.test.js), [calendar validation](../tests/functional-domain/schedule-validation.test.js) and [module edge cases](../tests/functional-domain/module-edge-cases.test.js).
+
+## #470 Studio Authoring
+
+[Owner-approved scenarios and test layers](studio-authoring-workspace.md#470-acceptance-plan) apply to the [instructional workspace rules](business-rules.md#studio-tab-ownership-and-workspace-navigation).
+
+| Scenario | Assertions and mandatory selection | Status and remaining risk |
+| --- | --- | --- |
+| Initial document | Classes and Library browser regressions runs tests/red-green/studio-authoring-shell.test.js for inert static markup, IDs and shared quiz controls | Local pass. HTML alone cannot prove behavior |
+| Exclusive instructional editing | Same job runs tests/red-green/studio-authoring-session.test.js for Chromium contention, keyboard activation, disposal, independent resources and request counts. Functional domain runs tests/functional-domain/studio-authoring.test.js for keys and stale capabilities | Local pass with direct mounting. Parent launch and mutation authorization remain pending |
+| Parent ownership | Offline Chromium runs tests/functional-sync/browser/instructional-ownership.test.js for six concurrent owners, reader takeover, pending deletion and account isolation | Additional evidence for #449. Does not exercise launchers |
+| Parent retention, recovery and publication | Planned Chromium Back, pending-work, Evaluation and resource checks, controller retry, quiz, media, permissions, protection and splitting assertions, three-engine offline coverage | Pending integration |

@@ -1,0 +1,15 @@
+{
+  "kind": "behavior",
+  "name": "Instructional workspaces ship an inert Studio Authoring shell",
+  "message": "RED-GREEN: initial workspace HTML contains one hidden inert Authoring section",
+  "browser": "none",
+  "paths": [
+    "web/classes.html",
+    "web/library.html",
+    "web/index.html",
+    "web/templates/studio-authoring.html",
+    "web/templates/studio-question.html",
+    "web/studio-authoring.css"
+  ],
+  "reason": "Check the complete workspace shell before scripts run, including shared quiz controls and isolation from the Evaluation workspace."
+}

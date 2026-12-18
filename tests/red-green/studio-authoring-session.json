@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "paths": ["web/studio-authoring.js", "web/studio-composer-labels.js", "web/unit-discussion.js"],
+  "reason": "Mount an isolated instructional editor with shared composer labels, explicit teacher actions and resource ownership. Preserve standalone discussion callers.",
+  "name": "Authoring scopes controls and releases its resource on disposal",
+  "message": "RED-GREEN: the workspace can mount a scoped Authoring session",
+  "browser": "chromium"
+}
