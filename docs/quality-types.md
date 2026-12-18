@@ -11,3 +11,7 @@ Unchecked areas: scripts, tests, slide-recorder, runtime modules outside the sta
 The measured comparison against `5d33fd9` found **604 existing, zero new and zero resolved diagnostics**, in 36 scoped files. The source review found hundreds of existing diagnostics in the caller closure, including browser globals, loosely inferred object shapes and Worker APIs. These remain individual legacy findings, not a claim that all callers are type safe. The machine-readable CLI output records exact existing, new and resolved counts plus scanned paths; fixtures distinguish a clean compiler result from a configuration/scanner error. A full two-revision scan takes about 138 seconds under parallel load on the shared Cloud machine; runtime varies with concurrent jobs.
 
 Validation uses isolated disposable compiler projects for valid calls, invalid arguments, changed contracts affecting unchanged callers, incompatible returns, identity/multiplicity, renamed diagnostics, reintroduction and invalid compiler configuration. No browser, account, storage, staging or deployment access is needed.
+
+## Scheduling expansion · #420
+
+The third explicit entry is shared/classes-data/scheduling.js. participationWindow and scheduleStatus declare nullable epoch boundaries, grace days and status results. The compiler fixture tests an unchanged browser caller with bad grace and cutoff inputs and incompatible uses of both results. The scanner still compares the reverse closure with the base. See [the baseline](module-certification.md) for the current measurements and remaining gaps.

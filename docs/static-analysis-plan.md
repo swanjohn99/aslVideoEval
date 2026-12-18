@@ -76,3 +76,7 @@ The frozen-base recovery limitation and follow-up validation are documented in
 [PR acceptance enforcement](pr-acceptance-enforcement.md#issue-464-mapped-browser-command-recovery).
 
 [Assignment B](https://github.com/swanjohn99/aslVideoEval/pull/441) adds one dependency-cruiser rule, `classes-private-workspace-store`. Only modules under `web/classes-data/` may import its workspace store in the scanned production graph. The Library page calls the existing account-scoped catalog for deletion impact. The same candidate rule finds the previous page edge at the base and zero external edges after migration. [Real scanner fixtures](../tests/quality-architecture.test.js) cover the public catalog, a direct import and an outside intermediary. Code inside Classes still needs review for unnecessary exposure. The rule does not inspect computed runtime dependencies. No other rule identities, tool versions, thresholds, exclusions or job dependencies change. This scope expansion requires owner review.
+
+## Scheduling contract scope · #420
+
+Owner review required for the additional scheduling entry in checkJs and its fixture in test:quality. The existing comparison includes unchanged static callers. The fixture compiles real scheduling code with valid and invalid caller expressions independently of the comparison. This step leaves the other scanners and thresholds unchanged. [Certification status](module-certification.md) records the remaining absolute checks.

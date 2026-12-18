@@ -50,6 +50,19 @@ export function scheduledFinalSubmission(due,grace=0,timezone='UTC'){
   return cutoff;
 }
 
+/**
+ * @typedef {{starts_at?: number|null, ends_at?: number|null}} ScheduleBounds
+ * @typedef {ScheduleBounds & {type?: string, due_at?: number|null, closes_at?: number|null,
+ *   grace_days?: number|null, close_origin?: string|null}} ScheduledItem
+ */
+
+/**
+ * Resolve inherited dates and submission overrides in epoch milliseconds.
+ * @param {ScheduleBounds & {timezone?: string}} course
+ * @param {ScheduleBounds} unit
+ * @param {ScheduledItem} item
+ * @returns {{start: number|null, end: number|null, cutoff: number|null}}
+ */
 export function participationWindow(course,unit,item){
   const {start,end}=effectiveSchedule(course,unit,item);
   if(item?.type!=='assignment')return {start,end,cutoff:end};
@@ -63,6 +76,12 @@ export function participationWindow(course,unit,item){
 }
 
 // Derive time-sensitive states from instants rather than cached booleans.
+/**
+ * Supply the academic end as due when the caller distinguishes late from open.
+ * @param {{start?: number|null, due?: number|null, cutoff?: number|null}} bounds
+ * @param {number} [now]
+ * @returns {'upcoming'|'closed'|'late'|'open'}
+ */
 export function scheduleStatus({start=null,due=null,cutoff=null},now=Date.now()){
   if(start!=null&&now<start)return 'upcoming';
   if(cutoff!=null&&now>=cutoff)return 'closed';
