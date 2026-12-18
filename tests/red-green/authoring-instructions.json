@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "browser": "chromium",
+  "paths": ["web/studio-authoring.js", "web/studio-authoring-instructions.js"],
+  "reason": "Bind a parent-supplied instructional preview list to the existing shell without side effects or stale selection handlers.",
+  "name": "Authoring renders only the supplied instruction rows and releases their handlers",
+  "message": "RED-GREEN: an explicitly empty instruction list displays its empty state"
+}

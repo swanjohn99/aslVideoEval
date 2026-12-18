@@ -106,6 +106,43 @@ The labeled Back action reads pendingWork() on each attempt. Recording, foregrou
 
 Pass historyWindow for same-document navigation. The labeled button requests one traversal. The popstate listener rechecks pending work before exit, reinstating the child entry if blocked. Disposal removes the listener. If forced teardown occurs while the child entry is current, neutralize its state and traverse back to the parent unless a Back traversal is already pending. No draft data is put in history; a neutralized forward entry can still exist because browser history entries cannot be deleted directly. The owner approved a native Chromium regression for forced teardown and the next Back, plus a Node regression for an already pending traversal.
 
+### #478 · Expose a saved-only Teacher Studio snapshot
+
+This slice implements the approved **Save and recover** and **Published changes** scenarios above, at the store boundary only. The owner approval recorded in the #470 acceptance plan covers those outcomes. No launcher or Evaluation caller changes in this PR.
+
+| Risk / expected outcome | Evidence and rationale |
+| --- | --- |
+| Unsaved edit, pending deletion, or new local class leaks into an accepted view | Integration: hydrate and sync real class-store records, compare default and accepted snapshots, check saved instructional asset references and retention of local work. |
+| Rejected, conflicted or unconfirmed save changes the accepted view | Integration: freeze actual outboxes, drive the existing sync/controller with controlled transport outcomes, assert saved snapshots remain unchanged and the outbox remains recoverable. |
+| Acknowledged update or deletion is missed | Integration: successful receipts advance the saved revision or remove the record; both hydrate and sync expose the result. |
+| Extra downloads, lost metadata or unintended publication filtering | Integration: compare metadata, member counts and asset cache; assert unchanged warm sync call counts, retain saved draft classes and historical accepted course records. |
+
+Use `tests/functional-sync/teacher-studio-accepted-snapshot.test.js` (Functional policies and authorization, also selected by coverage) and `tests/red-green/studio-accepted-snapshot.test.js` (Red-green regression evidence and accumulated proofs). These use the real workspace record and controller APIs with isolated memory storage and controlled transport, not a simulated browser. No new browser-dependent behavior is introduced; cross-tab Evaluation reconciliation, selection/playback preservation, actual IndexedDB durability, permissions, accessibility and launcher integration remain covered by the broader plan or pending.
+
+Implementation: `createTeacherStudioStore.hydrate({acceptedOnly:true})` and `sync({acceptedOnly:true})` select `saved` even when a class has dirty working data or is marked for deletion. An explicit `saved:null` omits a working-only creation. Historical course-only records represent accepted downloads/acknowledged commits (verified in the pre-shared-store implementation at 55b880a's parent); retain that fallback only when the saved field is absent. No global change to `recordCourse`, no publication filtering at this boundary, and no change to transport, pending-outbox flush, acknowledgement, metadata or revision handling. In a conflict, the view reflects the last locally accepted snapshot, not an unverified working copy or a newly fetched conflicting revision. The default remains unchanged until separately approved caller migration.
+
+### #470 · Render the embedded instruction list from supplied content (#482)
+
+The parent maps its already-authorized, ordered instruction comments through
+`authoringInstructionRows(items)` in `web/studio-authoring-instructions.js`.
+This pure mapper reuses the shared `commentPreview` helper and carries only the
+comment ID, a numbered text/video label and plain-text preview. Load it with the
+other Authoring modules before entry; no media or submission data is loaded.
+Pass the resulting rows as optional `instructions` to `mountAuthoring`, and
+provide `actions.select({id, signal, active})` if selection is available.
+The shell clones its native row template, presents an explicit empty state for
+an empty supplied array, and scopes handlers and rows to the mount lifetime.
+Omitting the list keeps existing scaffold-only mounts working. The parent owns
+authorization, resolving a selected ID and any playback or editing that follows.
+
+The previously approved [#470 scenarios](#470-acceptance-plan) (initial keyboard
+access and teacher navigation) and the explicit #482 expected behavior cover
+this slice. Native Chromium directly mounts the real shell to test safe text,
+order, IDs, accessible names, keyboard activation, teardown/reentry and zero
+requests after module preparation. Focused domain tests cover preview mapping
+and the selection capability. Launcher wiring, media playback, saves and
+published projections remain separate increments.
+
 ### #470 · Resolve a Classes item from current working state (#476)
 
 The legacy row and node-editor launchers now share a Classes source resolver. It resolves the account, class, unit and actual lesson/assignment occurrence in the current editable dashboard, rejects deleted or moved paths, inactive classes, linked ancestry and rejected/conflicted saves, and identifies copies and local revision-zero drafts without network I/O. The source is a canonical identity only; it does not grant permission to modify protected instructions.
