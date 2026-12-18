@@ -142,12 +142,12 @@ jobs:
       - run: npm run test:mutation
       - name: Publish mutation outcomes
         if: ${{ !cancelled() }}
-        run: cat test-results/mutation/report.json >> "$GITHUB_STEP_SUMMARY"
+        run: cat test-results/mutation/report.json test-results/mutation/modules.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: critical-policy-mutations
-          path: test-results/mutation/report.json
+          path: test-results/mutation/
           if-no-files-found: error
   media:
     name: Media lifecycle (Chromium)

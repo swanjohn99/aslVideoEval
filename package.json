@@ -39,7 +39,7 @@
     "quality:css": "node scripts/quality/css.mjs",
     "quality:workflow": "node scripts/quality/workflow.mjs",
     "quality:dependencies": "node scripts/quality/dependencies.mjs",
-    "test:quality": "node --test tests/quality.test.js tests/quality-automation.test.js tests/quality-complexity.test.js tests/quality-architecture.test.js tests/quality-types.test.js tests/quality-scheduling.test.js tests/quality-duplication.test.js tests/quality-dead-code.test.js tests/quality-html.test.js tests/quality-workflow.test.js tests/quality-dependencies.test.js tests/quality-integration.test.js tests/pr-test-inventory.test.js",
+    "test:quality": "node --test tests/quality.test.js tests/quality-automation.test.js tests/quality-complexity.test.js tests/quality-architecture.test.js tests/quality-types.test.js tests/quality-scheduling.test.js tests/quality-module-scope.test.js tests/quality-duplication.test.js tests/quality-dead-code.test.js tests/quality-html.test.js tests/quality-workflow.test.js tests/quality-dependencies.test.js tests/quality-integration.test.js tests/pr-test-inventory.test.js",
     "test:quality:accessibility": "node --test tests/quality-accessibility.test.js",
     "test:quality:markup": "node --test tests/quality-html.test.js",
     "test:staging": "node tests/classes-data/manual/staging-roles.mjs",
@@ -51,7 +51,7 @@
     "test:functional": "node --test tests/functional-domain/*.test.js tests/functional-authorization/*.test.js tests/functional-sync/*.test.js tests/offline-media-grants.test.js tests/student-offline-readiness.test.js tests/local-blob-dedup.test.js tests/local-video-retention.test.js tests/upload-manager.test.js tests/class-archive.test.js tests/media-functional/lifecycle.test.js tests/camera-recorder.test.js tests/playback-manager.test.js tests/cached-player.test.js tests/teacher-feedback-timestamp.test.js",
     "test:coverage:fixtures": "node --test tests/coverage/*.test.js",
     "test:coverage": "node scripts/coverage/run.mjs",
-    "test:mutation": "node --test tests/mutation/policy.test.js tests/mutation/pilot.test.js && node tests/mutation/pilot.mjs test-results/mutation/report.json",
+    "test:mutation": "node --test tests/mutation/policy.test.js tests/mutation/pilot.test.js && node tests/mutation/pilot.mjs test-results/mutation/report.json && node scripts/quality/module-mutations.mjs test-results/mutation/modules.json",
     "test:media:lifecycle": "node --test tests/media-functional/*.test.js",
     "acceptance:functional": "node scripts/functional-acceptance.mjs",
     "test:sync:browser": "node --test tests/functional-sync/browser/*.test.js"
