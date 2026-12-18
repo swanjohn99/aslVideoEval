@@ -11,7 +11,7 @@ import {sortBrowserItems,teacherGraceWarnings,teacherClassBoundary} from '../cla
 import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,jumpToClassYear,decorateTeacherContentRow} from '../class-browser.js';
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
 import {classesOutlineSchedule} from '../schedule-summary.js';
-import {openNodeEditor,isLinkedLibraryItem} from './views/node-editor.js';
+import {openNodeEditor,studioEditUrl,isLinkedLibraryItem} from './views/node-editor.js';
 import {launchClassesAuthoringSource} from './classes-authoring-source.js';
 import {openStudentAccessDialog} from './views/student-access-dialog.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
@@ -437,6 +437,7 @@ function openInStudio({kind,item,unit,course}){
     current:()=>({accountId:account,editable:canEdit(),dashboard:latest?.dashboard,classStates:latest?.classStates}),
     online:()=>navigator.onLine!==false,
     save:id=>serverAction(()=>adapter.save(id),{saving:true}),
+    urlFor:studioEditUrl,
     launch:(url,accountId)=>openStudioTab(url,{accountId,onStatus:reportStudioStatus})
   });
 }
