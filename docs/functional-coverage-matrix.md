@@ -290,3 +290,17 @@ All existing isolated checks in this matrix run as independent jobs in `.github/
 ## Phase 4 operational resilience
 
 See [operational resilience](operational-resilience.md) for exact component evidence, budgets, adverse probes and limitations. The existing unconditional functional, offline and media jobs select the six added suites. Storage and session cases strengthen the O evidence; network replay adds actual isolated Worker denial and duplicate-write checks; budgets cover Classes startup/refresh/edit; repeated media disposal strengthens R; the 300-assignment cross-engine keyboard recovery is a focused accessibility check, not full accessibility certification. Existing P0 written feedback and repeated Library split gaps remain open. No live suite is promoted.
+
+## Module certification journeys · #420
+
+[Owner agreement and baseline](https://github.com/swanjohn99/aslVideoEval/issues/420#issuecomment-7844100831). Preserve current behavior. Use synthetic accounts, isolated storage and controlled clocks. The following evidence remains partial.
+
+| Journey and risk | Evidence and mandatory follow-up |
+| --- | --- |
+| High · premature or closed student writes | Functional policies and authorization runs “student response and discussion writes share inclusive start and exclusive cutoff” including unchanged denied snapshots. Classroom Chromium still needs the student transition across both boundaries. |
+| High · wrong grace day in another zone | Functional policies runs “a New York spring deadline stays at local midnight through grace” plus invalid input, replacement and next-refresh cases in [scheduling contracts](../tests/functional-domain/scheduling-contracts.test.js). Check rendered due and final labels from a different browser zone in Chromium. |
+| High · lost filters and sort | Editable teaching selection persists locally. Participating selection is temporary, separate from tags and favorites. The native editor checks retry with substitute operations. Verify real storage, reload order, cancellation and a newer selection during save. |
+| Medium · state leaking between roles | Organizer domain tests and native editor controls cover defaults and draft visibility. Verify round-trip selections and visible rows in Chromium. |
+| Medium · lost keyboard focus | Verify keyboard activation and usable focus after toolbar replacement in mandatory Chromium. Existing row focus evidence covers a different control. |
+
+Use Classes and Library browser regressions for organizer and deadline rendering. Existing offline recovery covers three engines. No additional engine-specific risk has been established for these cases.
