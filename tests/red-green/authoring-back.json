@@ -1,0 +1,10 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/studio-authoring.js"
+  ],
+  "reason": "Keep pending recordings drafts and saves open on Back",
+  "name": "Back keeps the active editor until pending work is resolved",
+  "message": "RED-GREEN: Back retains an active recording"
+}

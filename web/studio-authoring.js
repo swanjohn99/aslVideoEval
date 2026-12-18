@@ -9,10 +9,23 @@ export function authoringKey({accountId, workspace, documentId, nodeId}) {
   return JSON.stringify(parts);
 }
 
+function backNotice({recording, saving, dirty} = {}) {
+  if (recording) return 'Finish or cancel the recording before going back.';
+  if (saving) return 'Please wait until saving finishes before going back.';
+  if (dirty) return 'Save or discard your draft before going back.';
+  return '';
+}
+
 function bindControls(root, options, active, signal) {
   const {actions, backLabel, breadcrumb} = options;
   const field = name => root.querySelector('[data-authoring-' + name + ']');
   const labels = composerModeLabels({isStudyMaterial:true});
+  const status = field('status');
+  status.textContent = '';
+  function requestBack() {
+    status.textContent = backNotice(options.pendingWork?.());
+    if (!status.textContent) actions.back({signal, active});
+  }
   field('breadcrumb').textContent = breadcrumb;
   field('back').textContent = backLabel;
   field('text').textContent = labels.openButton;
@@ -23,11 +36,28 @@ function bindControls(root, options, active, signal) {
     const action = actions[name];
     button.disabled = typeof action !== 'function';
     if (!button.disabled) button.addEventListener('click', () => {
-      if (name === 'back' || active()) action({signal, active});
+      if (name === 'back') requestBack();
+      else if (active()) action({signal, active});
     }, {signal});
   }
   root.hidden = root.inert = false;
   field('back').focus();
+}
+
+function suspendParent(root, {parentRegions, returnFocus}, signal) {
+  if (!parentRegions?.length) return;
+  const view = root.ownerDocument?.defaultView;
+  const x = view?.scrollX, y = view?.scrollY;
+  const previous = parentRegions.map(region=>[region,region.hidden,region.inert]);
+  signal.addEventListener('abort', () => {
+    for (const [region,hidden,inert] of previous) {
+      region.hidden = hidden;
+      region.inert = inert;
+    }
+    returnFocus?.focus({preventScroll:true});
+    view?.scrollTo(x,y);
+  }, {once:true});
+  for (const region of parentRegions) region.hidden = region.inert = true;
 }
 
 // The parent supplies only authorized actions and stays responsible for its own lock.
@@ -42,8 +72,8 @@ export async function mountAuthoring(root, options) {
   const active = () => !controller.signal.aborted && session.snapshot().active && canEdit();
   function dispose() {
     if (controller.signal.aborted) return;
-    controller.abort();
     root.hidden = root.inert = true;
+    controller.abort();
     sessions.delete(root);
     session.release();
   }
@@ -54,6 +84,7 @@ export async function mountAuthoring(root, options) {
       dispose();
       return null;
     }
+    suspendParent(root, options, controller.signal);
     bindControls(root, options, active, controller.signal);
     return {active, dispose};
   } catch (error) {
