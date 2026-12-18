@@ -1,0 +1,10 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "web/studio-authoring.js"
+  ],
+  "reason": "Guard native browser Back with the same live pending work check",
+  "name": "Navigating back with a draft restores the Authoring history entry",
+  "message": "RED-GREEN: blocked browser Back reinstates the editor entry",
+  "browser": "none"
+}

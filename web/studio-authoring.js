@@ -16,16 +16,45 @@ function backNotice({recording, saving, dirty} = {}) {
   return '';
 }
 
+function bindBack({historyWindow, pendingWork, actions}, status, active, signal) {
+  const blocked = () => {
+    status.textContent = backNotice(pendingWork?.());
+    return Boolean(status.textContent);
+  };
+  const exit = () => actions.back({signal, active});
+  if (!historyWindow || !actions.back) return () => { if (!blocked()) exit(); };
+
+  const {history} = historyWindow;
+  const parentState = history.state;
+  let navigating = false;
+  const enter = () => history.pushState({authoring:true}, '');
+  enter();
+  historyWindow.addEventListener('popstate', () => {
+    navigating = false;
+    if (blocked()) enter();
+    else exit();
+  }, {signal});
+  signal.addEventListener('abort', () => {
+    if (history.state?.authoring !== true) return;
+    // Neutralize the abandoned entry before returning to the parent's entry.
+    // A Back already requested by the button must not be requested twice.
+    history.replaceState(parentState, '');
+    if (!navigating) history.back();
+  }, {once:true});
+  return () => {
+    if (navigating || blocked()) return;
+    navigating = true;
+    history.back();
+  };
+}
+
 function bindControls(root, options, active, signal) {
   const {actions, backLabel, breadcrumb} = options;
   const field = name => root.querySelector('[data-authoring-' + name + ']');
   const labels = composerModeLabels({isStudyMaterial:true});
   const status = field('status');
   status.textContent = '';
-  function requestBack() {
-    status.textContent = backNotice(options.pendingWork?.());
-    if (!status.textContent) actions.back({signal, active});
-  }
+  const requestBack = bindBack(options, status, active, signal);
   field('breadcrumb').textContent = breadcrumb;
   field('back').textContent = backLabel;
   field('text').textContent = labels.openButton;

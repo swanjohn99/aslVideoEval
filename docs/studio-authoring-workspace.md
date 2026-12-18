@@ -101,3 +101,7 @@ Supply parentRegions outside the child and the invoking element as returnFocus. 
 ### #470 · Keep recordings, drafts and pending saves open on Back
 
 The labeled Back action reads pendingWork() on each attempt. Recording, foreground saving and dirty composer state each have a specific visible message. Resolve the work and retry. Forced parent teardown still releases ownership. Browser history is a separate increment.
+
+### #470 · Guard browser Back in the embedded editor
+
+Pass historyWindow for same-document navigation. The labeled button requests one traversal. The popstate listener rechecks pending work before exit, reinstating the child entry if blocked. Disposal removes the listener. If forced teardown occurs while the child entry is current, neutralize its state and traverse back to the parent unless a Back traversal is already pending. No draft data is put in history; a neutralized forward entry can still exist because browser history entries cannot be deleted directly. The owner approved a native Chromium regression for forced teardown and the next Back, plus a Node regression for an already pending traversal.
