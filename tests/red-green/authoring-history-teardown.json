@@ -1,0 +1,10 @@
+{
+  "kind": "behavior",
+  "browser": "chromium",
+  "paths": [
+    "web/studio-authoring.js"
+  ],
+  "reason": "Prove native history cleanup on forced parent teardown, including the following Back traversal",
+  "name": "Forced Authoring teardown restores the parent history entry",
+  "message": "RED-GREEN: Authoring owns a distinct history entry"
+}
