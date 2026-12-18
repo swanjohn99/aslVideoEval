@@ -1,0 +1,5 @@
+{
+  "kind": "refactor",
+  "paths": ["shared/classes-data/scheduling.js"],
+  "reason": "JSDoc describes participation inputs, nullable epoch boundaries and status results for checkJs. Executable code and Worker authorization semantics are unchanged."
+}
