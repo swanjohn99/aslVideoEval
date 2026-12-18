@@ -71,3 +71,15 @@ Use existing acceptance jobs, test inventory, and protected-code audit. Do not w
 - Lifecycle and performance: no repeat auth or class/Library fetch solely for navigation, no duplicated background services, camera/mic never started by preload, resources disposed, cold and warm asset behavior. Check offline closure and release update with relevant supported browser engines. Run existing coverage/mutation/quality checks and Cloudflare build in hosted PR acceptance. Report exact candidate/base, run links, observed counts, failures and limitations. Never merge a missing or failing gate.
 
 No runtime change, performance measurement, browser proof or deployment is part of this design-only PR.
+
+## #470 acceptance plan
+
+The owner selected “Approve these scenarios for #470” in the implementation conversation. The approval covers the following incremental scenarios. Existing tests remain unchanged. No merge or deployment is included.
+
+| Journey and risk | Expected result | Mandatory PR evidence planned |
+| --- | --- | --- |
+| Initial load and keyboard access | Shared static shell, unique IDs, inert until mounted, explicit capabilities, focus restored | Browserless HTML and policy assertions, Chromium controls and disposal |
+| Five editors alongside Evaluation | Readers cannot launch or mutate, canonical keys exclude duplicate writers, release on exit, reload and account change | Unit keys and Chromium multi-page ownership |
+| Teacher navigation | Both Back paths preserve context and guard drafts, saves and recordings, without extra requests or leaks | Chromium navigation and lifecycle counts |
+| Save and recover | Parent controller preserves drafts, quizzes and media after disconnect, lost acknowledgments and conflicts. Enforce permissions, links, copies, splitting and protected work | Controller and persistence integration, three-engine offline cache and recovery |
+| Published changes | Evaluation keeps selection, feedback and playback. Students see accepted published content only | Chromium cross-tab and projection tests |
