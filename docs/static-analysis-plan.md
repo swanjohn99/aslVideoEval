@@ -12,7 +12,7 @@ The integrator owns package scripts and lockfile, shared ESLint configuration, t
 | `npm run quality:complexity -- <base>` | F | Application JavaScript function metrics; see [complexity](quality-complexity.md). |
 | `npm run quality:architecture -- <base>` | G | Full web, Worker and shared graph; see [public entry points and boundaries](quality-architecture.md). |
 | `npm run quality:types -- <base>` | H | Selected shared domain contracts and static reverse caller closure; see [contracts](quality-types.md). |
-| `npm run quality:duplication -- <base>` | I | Existing jscpd application/recorder/scripts/extension scope; see [duplication and dead code](quality-duplication.md). |
+| `npm run quality:duplication -- <base>` | I | Existing jscpd application/recorder/scripts/extension scope, with assembler-verified generated HTML blocks masked in a temporary source view for both PR and advisory reports; see [duplication and dead code](quality-duplication.md). |
 | `npm run quality:dead-code -- <base>` | I | Knip with browser HTML, Worker, recorder and dynamic entries; see [scope](quality-duplication.md). |
 | `npm run quality:html -- <base>` | J | First-party web HTML; see [markup](quality-markup.md). |
 | `npm run quality:css -- <base>` | J | First-party web CSS; see [markup](quality-markup.md). |
@@ -64,5 +64,15 @@ Combined local verification against `5d33fd9` passed: clean `npm ci`; `npm run a
 The TypeScript scanner canonicalizes Windows diagnostic paths. Complexity identities normalize CRLF before hashing. Temporary fixture directories use junctions on Windows. Workflow checks verify the Windows actionlint 1.7.7 archive checksum, and dependency checks invoke the installed npm CLI through Node on Windows. Existing static limits and exclusions still apply. The root lock adds c8 12.0.0 with scoped test-exclude overrides. Review these changes alongside the [functional policy](testing-strategy.md). Advisory results depend on the current registry response.
 
 ## Phase 5 boundary review
+
+Issue #464 proposes a narrow acceptance-control change for owner review:
+`originalCommands()` additionally permits the exact base-owned
+`node scripts/coverage/browser-behaviors.mjs` command. The fixtures
+job checks command validation and replays selection against the proposed
+workflow. Only #465 on the affected base applies the pinned allowlist diff
+to its original browser runner and checks byte equality before execution. Existing test
+files, scanner scope, versions, thresholds, exclusions and baselines are unchanged.
+The frozen-base recovery limitation and follow-up validation are documented in
+[PR acceptance enforcement](pr-acceptance-enforcement.md#issue-464-mapped-browser-command-recovery).
 
 [Assignment B](https://github.com/swanjohn99/aslVideoEval/pull/441) adds one dependency-cruiser rule, `classes-private-workspace-store`. Only modules under `web/classes-data/` may import its workspace store in the scanned production graph. The Library page calls the existing account-scoped catalog for deletion impact. The same candidate rule finds the previous page edge at the base and zero external edges after migration. [Real scanner fixtures](../tests/quality-architecture.test.js) cover the public catalog, a direct import and an outside intermediary. Code inside Classes still needs review for unnecessary exposure. The rule does not inspect computed runtime dependencies. No other rule identities, tool versions, thresholds, exclusions or job dependencies change. This scope expansion requires owner review.
