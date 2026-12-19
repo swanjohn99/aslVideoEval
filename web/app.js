@@ -3,6 +3,21 @@ import {libraryNode} from './classes-data/library-catalog.js';
 import {patchLibraryEntryContent} from './classes-data/library-instructional-patch.js';
 import {syncLibraryClasses} from './classes-data/library-background-sync.js';
 import {createActiveAppSession} from './active-app-session.js';
+import {isAuthoringLocked} from './studio-authoring.js';
+
+async function resolveUnlockedDraftTarget(target, user, onBlocked) {
+  if (!target?.isDraft) return null;
+  if (user?.id && target.course?.id && target.item?.id && await isAuthoringLocked({
+    accountId: String(user.id),
+    workspace: 'classes',
+    documentId: String(target.course.id),
+    nodeId: String(target.item.id)
+  })) {
+    onBlocked('This item is currently open for authoring in Classes.', true);
+    return null;
+  }
+  return target;
+}
 import {mountClassArchiveView} from './class-archive-view.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
 import {openClassArchiveExport} from './class-archive-api.js';
@@ -5213,8 +5228,9 @@ async function loadLmsContext() {
               assignmentId: requestedAssignment || null
             })
             : null;
-          if (localTarget?.isDraft) {
-            studioDraftTarget = localTarget;
+          const unlockedDraft = await resolveUnlockedDraftTarget(localTarget, lmsUser, notify);
+          if (unlockedDraft) {
+            studioDraftTarget = unlockedDraft;
             skippedOperationalStateOnBoot = true;
             teacherData = localData;
             if (!studioConnectivity.isOffline() && storage.teacherClassStore?.sync) {
@@ -5463,8 +5479,9 @@ async function boot() {
             lessonId: requestedDraftLessonId || null,
             assignmentId: requestedDraftAssignmentId || null
           });
-          if (found?.isDraft) {
-            studioDraftTarget = found;
+          const unlockedDraft = await resolveUnlockedDraftTarget(found, lmsUser, notify);
+          if (unlockedDraft) {
+            studioDraftTarget = unlockedDraft;
           }
         } catch (error) {
           console.warn('Could not resolve Studio draft target:', error.message);

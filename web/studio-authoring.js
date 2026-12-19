@@ -2,11 +2,17 @@ import {createActiveAppSession} from './active-app-session.js';
 import {composerModeLabels} from './studio-composer-labels.js';
 
 const sessions = new WeakSet();
+export const AUTHORING_LOCK_PREFIX = 'clipresponse:studio:authoring:v1:';
 
 export function authoringKey({accountId, workspace, documentId, nodeId}) {
   const parts = [accountId, workspace, documentId, nodeId];
   if (parts.some(value => typeof value !== 'string' || !value.trim())) throw Error('Missing instructional source.');
   return JSON.stringify(parts);
+}
+
+export async function isAuthoringLocked(source, locks = globalThis.navigator?.locks) {
+  if (!locks?.request) return false;
+  return locks.request(AUTHORING_LOCK_PREFIX + authoringKey(source), {ifAvailable: true}, lock => !lock);
 }
 
 function backNotice({recording, saving, dirty} = {}) {
@@ -129,7 +135,7 @@ export async function mountAuthoring(root, options) {
   if (parentSignal?.aborted || sessions.has(root) || !canEdit()) return null;
   const key = authoringKey(source);
   const controller = new AbortController();
-  const session = createActiveAppSession({locks, prefix:'clipresponse:studio:authoring:v1:',
+  const session = createActiveAppSession({locks, prefix:AUTHORING_LOCK_PREFIX,
     onChange:state => { if (state.state === 'lost') dispose(); }});
   const active = () => !controller.signal.aborted && session.snapshot().active && canEdit();
   function dispose() {
