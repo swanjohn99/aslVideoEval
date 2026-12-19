@@ -326,6 +326,11 @@ export function exportBranchToLibrary(node,kind,{id:entryId,allocate=newEntityId
   return validateLibraryEntry(base);
 }
 
+/**
+ * @param {any} source
+ * @param {any} kind
+ * @param {{title?: any, allocate?: any, tags?: any, favorite?: boolean}} [options]
+ */
 export function prepareLibraryCopy(source,kind,{title,allocate=newEntityId,tags=[],favorite=false}={}){
   oneOf(kind,LIBRARY_TYPES,'library_type');
   object(source,'copy source');
