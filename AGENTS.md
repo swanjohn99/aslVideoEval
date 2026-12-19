@@ -2,6 +2,13 @@
 
 These instructions apply only to this repository and its subdirectories.
 
+## Prototype quick start (exact `prototype` branch only)
+
+- Confirm the actual branch/ref and its tip first. Only the permanent `prototype` branch qualifies; if the branch is unknown, detached, a PR, or any other branch, use the normal rules below.
+- Start with the request, relevant fields in [PROTOTYPE.md](PROTOTYPE.md), and the affected code in [CODEMAP.md](CODEMAP.md). Inspect existing implementations and reuse them. Expand into relevant design/business rules and dependencies when the change or risk warrants it; do not routinely audit the whole repository, load unrelated production test docs, or write lengthy plans. Preserve authorization, atomic writes and student work.
+- PC/VM: use `npm run preflight` (automatic locked dependency setup); no extra browser setup, browser tests, heavy functional suites, coverage or mutation runs during ordinary exploration. Connector-only: publish authorized changes to the confirmed branch and inspect hosted lightweight checks for that exact SHA; no local runtime setup required. Disclose local failures, pending/missing hosted checks and deployment separately.
+- Follow the [prototype exploration rules](#prototype-exploration) for sync, handover and production port; see [connector publishing and diagnostics](docs/testing-strategy.md#prototype-connector-publishing-and-diagnostics) for efficient reads, atomic commits and targeted failure handling.
+
 ## Prefer the simplest sufficient solution
 
 - Implement the simplest solution that satisfies the current confirmed requirements first. Add complexity gradually when a concrete need, observed failure, or measured limit justifies it.
@@ -38,7 +45,7 @@ These instructions apply only to this repository and its subdirectories.
 ## Prototype exploration
 
 - Use the single permanent `prototype` branch for exploratory pre-release work only. Start each cycle from latest main after the previous accepted work has been ported, and only reset/recreate the branch with the owner's authorization and no unpreserved work. Record the initial main SHA in `PROTOTYPE.md`. At session start fetch main, inspect divergence, and merge main periodically during active work; resolve conflicts without discarding prototype changes.
-- Inspect existing implementations and reuse them before adding equivalents. Use issue-linked commits, searchable `PROTOTYPE(#issue):` markers for temporary code, and a short `PROTOTYPE.md` with the issue, base SHA, reuse decisions, shortcuts, gaps and eventual accepted SHA. Freeze an accepted version by SHA. Port only selected changes into a fresh main-based development branch, using all normal planning, RED–GREEN, original-test and PR acceptance requirements. Never open a direct prototype-to-main PR.
+- Inspect existing implementations and reuse them before adding equivalents. Use issue-linked commits, searchable `PROTOTYPE(#issue):` markers for temporary code, and a short `PROTOTYPE.md` with the issue, objective, base and sync SHAs, entry points, reuse decisions, shortcuts, gaps and eventual accepted SHA; update only changed fields, not Git history or logs. Freeze an accepted version by SHA. Port only selected changes into a fresh main-based development branch, using all normal planning, RED–GREEN, original-test and PR acceptance requirements. Never open a direct prototype-to-main PR.
 - On the exact local `prototype` branch, `npm run preflight` automatically performs locked root dependency setup and runs the reviewed browser-free list. The same list runs on prototype pushes. Do not add browser, functional-suite, coverage, mutation, browser downloads, system setup or deployment commands to it. Change the check policy, workflow, scanner settings or pinned test selection through a normal reviewed main PR, then merge main into prototype. Do not put any checks in deployment workflows.
 - The prototype exception is only for inexpensive exploration, not a substitute for production acceptance. Other branches, PRs, merge groups, detached/unknown contexts retain normal full preflight; existing local `--quick` is only edit-time feedback, never PR evidence. See [prototype preflight](docs/testing-strategy.md#prototype-preflight).
 
