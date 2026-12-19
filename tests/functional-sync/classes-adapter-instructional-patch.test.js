@@ -4,6 +4,7 @@ import {createClassesAdapter} from '../../web/classes-data/classes-adapter.js';
 import {createTeacherStudioStore} from '../../web/classes-data/teacher-studio-store.js';
 import {createClassStore, createMemoryClassStorage, teacherClassNamespace} from '../../web/classes-data/workspace-store.js';
 import {AUTHORING_LOCK_PREFIX, authoringKey, isAuthoringLocked} from '../../web/studio-authoring.js';
+import {CloudflareStorage} from '../../web/cloudflare-storage.js';
 
 function createMockGate(initial=true){
   let active=false;
@@ -141,6 +142,10 @@ test('Classes adapter enforces protected assignment safeguards, linked ancestry,
       items:[{id:'lesson-linked',type:'lesson',title:'Linked Lesson',description:'Orig',comments:[]}]
     }]
   };
+  const endedCourse={
+    ...makeSavedCourse('class-ended'),
+    archived_at:1700000000000
+  };
 
   const gate=createMockGate(true);
   const adapter=createClassesAdapter({
@@ -152,16 +157,44 @@ test('Classes adapter enforces protected assignment safeguards, linked ancestry,
     transport:{
       readRevisions:async()=>[
         {class_id:'class-1',revision:1,active:1,student_revision:0,activity:{'assign-1':{students_started:0,students_submitted:0}}},
-        {class_id:'class-linked',revision:1,active:1,student_revision:0}
+        {class_id:'class-linked',revision:1,active:1,student_revision:0},
+        {class_id:'class-ended',revision:1,active:0,student_revision:0}
       ],
       readClass:async id=>({
-        class_id:id,revision:1,active:1,student_revision:0,
-        course:structuredClone(id==='class-1'?savedCourse:linkedCourse)
+        class_id:id,revision:1,active:id==='class-ended'?0:1,student_revision:0,
+        course:structuredClone(id==='class-1'?savedCourse:id==='class-linked'?linkedCourse:endedCourse)
       }),
       commitClass:async()=>({revision:2,active:1,student_revision:0})
     }
   });
   await adapter.load();
+
+  // Missing class is rejected.
+  await assert.rejects(
+    ()=>adapter.patchInstructionalContent(
+      {accountId:'teacher-1',classId:'missing-class',unitId:'unit-1',itemId:'lesson-1',kind:'lesson'},
+      {description:'Missing class'}
+    ),
+    err=>err.code==='NOT_FOUND'
+  );
+
+  // Ended or archived class is rejected.
+  await assert.rejects(
+    ()=>adapter.patchInstructionalContent(
+      {accountId:'teacher-1',classId:'class-ended',unitId:'unit-1',itemId:'lesson-1',kind:'lesson'},
+      {description:'Ended class'}
+    ),
+    err=>err.code==='READ_ONLY'
+  );
+
+  // Missing item is rejected.
+  await assert.rejects(
+    ()=>adapter.patchInstructionalContent(
+      {accountId:'teacher-1',classId:'class-1',unitId:'unit-1',itemId:'missing-item',kind:'lesson'},
+      {description:'Missing item'}
+    ),
+    err=>err.code==='NOT_FOUND'
+  );
 
   // Cached zero-start count must NEVER grant permission for protected assignment writes.
   await assert.rejects(
@@ -181,12 +214,21 @@ test('Classes adapter enforces protected assignment safeguards, linked ancestry,
     err=>err.code==='READ_ONLY'
   );
 
-  // Stale callback rejected.
+  // Stale callback rejected before and after async work.
   await assert.rejects(
     ()=>adapter.patchInstructionalContent(
       {accountId:'teacher-1',classId:'class-1',unitId:'unit-1',itemId:'lesson-1',kind:'lesson'},
       {description:'Stale'},
       {isActive:()=>false}
+    ),
+    err=>err.code==='STALE_SESSION'
+  );
+  let activeChecks=0;
+  await assert.rejects(
+    ()=>adapter.patchInstructionalContent(
+      {accountId:'teacher-1',classId:'class-1',unitId:'unit-1',itemId:'lesson-1',kind:'lesson'},
+      {description:'Stale after async'},
+      {isActive:()=>(++activeChecks)===1}
     ),
     err=>err.code==='STALE_SESSION'
   );
@@ -242,4 +284,44 @@ test('Legacy teacher-studio-store blocks simultaneous instructional writes while
   locks.release(lockName);
   assert.equal(await isAuthoringLocked(source,locks),false);
   store.close();
+});
+
+test('CloudflareStorage.findTeacherDraftTarget blocks draft resolution while Classes authoring lock is held', async () => {
+  const locks=createMockLocks();
+  const storage=new CloudflareStorage();
+  storage.user={id:'teacher-1'};
+  const draftCourse={
+    id:'class-1',
+    title:'ASL 101',
+    publication_state:'draft',
+    units:[{
+      id:'unit-1',
+      title:'Unit 1',
+      publication_state:'draft',
+      items:[{id:'lesson-1',type:'lesson',title:'Draft Lesson',publication_state:'draft',description:'Initial',comments:[]}]
+    }]
+  };
+  storage.teacherClassStore={
+    async hydrate(){
+      return {courses:[draftCourse],assets:[],memberCounts:{},activityByClass:{}};
+    }
+  };
+  const query={classId:'class-1',unitId:'unit-1',lessonId:'lesson-1'};
+
+  const unlocked=await storage.findTeacherDraftTarget(query,locks);
+  assert.equal(unlocked?.isDraft,true);
+  assert.equal(unlocked?.item?.id,'lesson-1');
+
+  const lockName=AUTHORING_LOCK_PREFIX+authoringKey({
+    accountId:'teacher-1',
+    workspace:'classes',
+    documentId:'class-1',
+    nodeId:'lesson-1'
+  });
+  locks.hold(lockName);
+  assert.equal(await storage.findTeacherDraftTarget(query,locks),null);
+
+  locks.release(lockName);
+  assert.equal((await storage.findTeacherDraftTarget(query,locks))?.item?.id,'lesson-1');
+  assert.equal(await storage.findTeacherDraftTarget({classId:'class-1',unitId:'unit-1',lessonId:'missing'},locks),null);
 });

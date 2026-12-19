@@ -429,6 +429,7 @@ export function createTeacherStudioStore({
       if(!transport.commitClass){
         throw workspaceError('UNSUPPORTED','Saving class changes is unavailable in this environment.');
       }
+      assertInstructionalPatchAllowed(patch);
       if(resolvedNamespace.accountId&&await isAuthoringLocked({
         accountId:String(resolvedNamespace.accountId),
         workspace:'classes',
@@ -437,7 +438,6 @@ export function createTeacherStudioStore({
       },locks)){
         throw workspaceError('AUTHORING_LOCKED','This item is currently open for authoring in Classes. Close it there before editing here.');
       }
-      assertInstructionalPatchAllowed(patch);
       const outcome=await controller.editAndCommitClass(classId,async record=>{
         const baseCourse=recordCourse(record);
         if(patch.appendComment!==undefined&&record?.dirty){
