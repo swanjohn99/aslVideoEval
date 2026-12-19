@@ -326,6 +326,29 @@ export function exportBranchToLibrary(node,kind,{id:entryId,allocate=newEntityId
   return validateLibraryEntry(base);
 }
 
+export function prepareLibraryCopy(source,kind,{title,allocate=newEntityId,tags=[],favorite=false}={}){
+  oneOf(kind,LIBRARY_TYPES,'library_type');
+  object(source,'copy source');
+  if(typeof allocate!=='function')fail('allocate must be a function');
+  if(source.library_type!==undefined&&source.library_type!==kind){
+    fail('Unsupported copy source library_type: '+source.library_type);
+  }
+  if(source.type!==undefined&&source.type!==kind){
+    fail('Unsupported copy source type: '+source.type);
+  }
+  if(kind!=='class'&&isDirectLink(source)){
+    fail('Cannot copy a linked '+kind+' directly to the Library.');
+  }
+  let input=source;
+  if(title!==undefined){
+    string(title,'title');
+    const cleanTitle=title.trim();
+    if(!cleanTitle)fail('Empty title');
+    input={...source,title:cleanTitle};
+  }
+  return exportBranchToLibrary(input,kind,{allocate,tags,favorite});
+}
+
 function assessmentFromLibraryEntry(entry,{existingAssessment=null,responseModeOverride=null}={}){
   if(entry.quiz){
     return {
