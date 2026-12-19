@@ -1,0 +1,8 @@
+{
+  "kind": "refactor",
+  "paths": [
+    "web/classes-data/classes-instructional-patch.js",
+    "web/classes-data/teacher-studio-store.js"
+  ],
+  "reason": "Extract the pure in-memory instructional item patch rules (description, asset_id clearing and replacement timestamp, comments validation and cloning, appendComment replay detection, and Classes-owned title/publication_state rejection) from createTeacherStudioStore.saveItemContent into web/classes-data/classes-instructional-patch.js without changing transport, authorization, dirty-record, class-lifetime, linked-library, definition_revision, or commit behavior. New characterization and domain tests verify the preserved contract."
+}
