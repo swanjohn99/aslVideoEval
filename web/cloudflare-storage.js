@@ -284,20 +284,19 @@ export class CloudflareStorage extends CloudCacheStorage {
     let snapshot;
     if (sync && !studioConnectivity.isOffline()) {
       try {
-        snapshot = await this.teacherClassStore.sync({activeOnly});
+        snapshot = await this.teacherClassStore.sync({activeOnly, acceptedOnly: true});
         studioConnectivity.reportSuccess();
       } catch (error) {
         if (error?.status && error.status < 500) throw error;
         studioConnectivity.reportFailure(error);
-        snapshot = await this.teacherClassStore.hydrate();
+        snapshot = await this.teacherClassStore.hydrate({acceptedOnly: true});
       }
     } else {
-      snapshot = await this.teacherClassStore.hydrate();
+      snapshot = await this.teacherClassStore.hydrate({acceptedOnly: true});
     }
     if (Number(snapshot?.lastSyncedAt || 0) > this.lastTeacherSyncAt) {
       this.lastTeacherSyncAt = Number(snapshot.lastSyncedAt);
     }
-    this.lastTeacherSnapshot = snapshot;
     const projected = projectTeacherStudioData(snapshot.courses, snapshot.assets, Date.now(), {
       memberCounts: snapshot.memberCounts,
       activityByClass: snapshot.activityByClass
@@ -307,7 +306,7 @@ export class CloudflareStorage extends CloudCacheStorage {
   }
   async findTeacherDraftTarget(target = {}) {
     if (!this.teacherClassStore) return null;
-    const snapshot = this.lastTeacherSnapshot || await this.teacherClassStore.hydrate();
+    const snapshot = await this.teacherClassStore.hydrate();
     return findTeacherStudioDraftTarget(snapshot.courses, snapshot.assets, target, Date.now(), {
       memberCounts: snapshot.memberCounts,
       activityByClass: snapshot.activityByClass
