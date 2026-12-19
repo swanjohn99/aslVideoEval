@@ -13,7 +13,7 @@ function validTestPath(file) {
   return typeof file === 'string' && /^tests\/(?:[\w-]+\/)*[\w-]+\.test\.[cm]?js$/.test(file);
 }
 
-export function validateClassifications(entries, root) {
+export function validateClassifications(entries, root, {originalOverlay = false} = {}) {
   if (!Array.isArray(entries)) throw Error('Browser-only classifications must be an array');
   const seen = new Set();
   for (const entry of entries) {
@@ -24,13 +24,21 @@ export function validateClassifications(entries, root) {
       throw Error('Invalid, duplicate or critical browser-only source: ' + entry?.file);
     }
     seen.add(entry.file);
-    const sourcePath = resolve(root, entry.file);
-    if (realpathSync(sourcePath) !== sourcePath || !statSync(sourcePath).isFile()) throw Error('Invalid browser-only source path: ' + entry.file);
-    const source = readFileSync(sourcePath, 'utf8');
-    if (entry.sha256 !== sourceHash(source)) throw Error('Stale browser-only classification: ' + entry.file);
+    let maxLine = Infinity;
+    if (originalOverlay) {
+      if (typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256)) {
+        throw Error('Invalid browser-only classification hash: ' + entry.file);
+      }
+    } else {
+      const sourcePath = resolve(root, entry.file);
+      if (realpathSync(sourcePath) !== sourcePath || !statSync(sourcePath).isFile()) throw Error('Invalid browser-only source path: ' + entry.file);
+      const source = readFileSync(sourcePath, 'utf8');
+      if (entry.sha256 !== sourceHash(source)) throw Error('Stale browser-only classification: ' + entry.file);
+      maxLine = source.split('\n').length;
+    }
     if (typeof entry.reason !== 'string' || !entry.reason.trim() || !Array.isArray(entry.lines) ||
         !entry.lines.length || new Set(entry.lines).size !== entry.lines.length ||
-        entry.lines.some(line => !Number.isInteger(line) || line < 1 || line > source.split('\n').length) ||
+        entry.lines.some(line => !Number.isInteger(line) || line < 1 || line > maxLine) ||
         !Array.isArray(entry.tests) || !entry.tests.length) throw Error('Incomplete browser-only classification: ' + entry.file);
     const mapped = new Set();
     for (const proof of entry.tests) {
@@ -48,8 +56,8 @@ export function validateClassifications(entries, root) {
   return entries;
 }
 
-export function readClassifications(root) {
-  return validateClassifications(JSON.parse(readFileSync(resolve(root, classificationPath), 'utf8')), root);
+export function readClassifications(root, options) {
+  return validateClassifications(JSON.parse(readFileSync(resolve(root, classificationPath), 'utf8')), root, options);
 }
 
 export function classifiedLines(entries, report) {

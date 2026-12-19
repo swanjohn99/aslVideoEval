@@ -12,8 +12,8 @@ export function verifyBehaviorResults(output, names) {
   }
 }
 
-export function runBrowserBehaviors(root) {
-  const entries = readClassifications(root);
+export function runBrowserBehaviors(root, options = {}) {
+  const entries = readClassifications(root, options);
   const files = new Map();
   for (const entry of entries) for (const proof of entry.tests) {
     if (!files.has(proof.file)) files.set(proof.file, new Set());
@@ -36,5 +36,11 @@ export function runBrowserBehaviors(root) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  runBrowserBehaviors(resolve(dirname(fileURLToPath(import.meta.url)), '../..'));
+  const args = process.argv.slice(2);
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--original-overlay')) {
+    throw Error('Usage: browser-behaviors.mjs [--original-overlay]');
+  }
+  runBrowserBehaviors(resolve(dirname(fileURLToPath(import.meta.url)), '../..'), {
+    originalOverlay: args[0] === '--original-overlay'
+  });
 }
