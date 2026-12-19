@@ -20,7 +20,7 @@
   {
     "file": "web/classes-data/preview.js",
     "sha256": "6e10bb09417ba0af56f549f2b27b1badca789d0d8be8cff779fb140f790ba46b",
-    "lines": [482, 485, 486, 487, 490, 491, 493, 524, 525, 671, 674, 675, 676, 679, 700, 701],
+    "lines": [482, 485, 486, 487, 490, 491, 493, 671, 674, 675, 676, 679, 700, 701],
     "reason": "Classes browser DOM entrypoint wiring for embedded Authoring (openEmbeddedAuthoring adapter save/replacement callbacks, disabled launcher tooltip/aria-description attributes, and editDialog read-only inspection/Studio launcher wiring); all launcher, adapter, mutations, media client, editor, quiz, and lock logic has Node coverage.",
     "tests": [
       {
