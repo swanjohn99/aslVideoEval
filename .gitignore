@@ -22,3 +22,4 @@ deploy/*.env
 dist/
 .wrangler/
 .local-dev/
+.deployment-worker/

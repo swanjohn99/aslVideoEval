@@ -15,13 +15,22 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: still-cloudflare-production
   cancel-in-progress: false
 
 jobs:
+  build:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    uses: ./.github/workflows/deployment-build.yml
+    with:
+      candidate: ${{ github.sha }}
+      baseline: ${{ github.sha }}
   deploy:
+    needs: build
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production
@@ -33,14 +42,24 @@ jobs:
       CLOUDFLARE_R2_BUCKET_NAME: ${{ vars.CLOUDFLARE_R2_BUCKET_NAME }}
       CLIPRESPONSE_APP_ORIGIN: ${{ vars.CLIPRESPONSE_APP_ORIGIN }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify trusted deployment boundary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ github.sha }}
+        run: |
+          node scripts/deployment-policy.mjs verify "$CANDIDATE" "$CANDIDATE"
+          node scripts/deployment-policy.mjs environment production
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: deployment-payload
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - run: npm ci
-      - run: npm run build:cloudflare
-        env:
-          CLIPRESPONSE_MEDIA_V2_ENABLED: '1'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Prepare production deployment configuration
         env:
           CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
@@ -51,49 +70,47 @@ jobs:
           GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           RECORDER_WORKER_NAME: ${{ vars.RECORDER_WORKER_NAME }}
-        run: node scripts/prepare-cloudflare-config.mjs
+        run: |
+          node scripts/prepare-cloudflare-config.mjs
+          node scripts/deployment-config.mjs
       - name: Configure private production R2 storage
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_R2_BUCKET_NAME: ${{ vars.CLOUDFLARE_R2_BUCKET_NAME }}
         run: node scripts/configure-r2.mjs
       - name: Verify target and block acceptance before schema changes
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node scripts/lifecycle-rollout.mjs prepare --environment production
       - name: Apply production D1 migrations
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
-          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          command: d1 migrations apply ${{ vars.CLOUDFLARE_D1_DATABASE_NAME }} --remote --config .wrangler.deploy.jsonc
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          DATABASE_NAME: ${{ vars.CLOUDFLARE_D1_DATABASE_NAME }}
+        run: node node_modules/wrangler/bin/wrangler.js d1 migrations apply "$DATABASE_NAME" --remote --config .wrangler.deploy.jsonc
       - name: Configure shared application signing key
         if: ${{ vars.RECORDER_WORKER_NAME != '' }}
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           APP_GATEWAY_SECRET: ${{ secrets.APP_GATEWAY_SECRET }}
         run: |
           test "${#APP_GATEWAY_SECRET}" -ge 32 || { echo "APP_GATEWAY_SECRET must be at least 32 characters"; exit 1; }
           printf '%s' "$APP_GATEWAY_SECRET" | npx wrangler secret put APP_GATEWAY_SECRET --config .wrangler.deploy.jsonc
       - name: Deploy production Worker
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
-          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy --config .wrangler.deploy.jsonc
-          secrets: |
-            GOOGLE_CLIENT_SECRET
         env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: node scripts/deployment-publish.mjs
       - name: Verify complete production schema and deployed release
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node scripts/lifecycle-rollout.mjs verify --environment production
       - name: Apply owner-gated production policy
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           LIFECYCLE_MODE: ${{ inputs.lifecycle_mode }}
           ACCEPTANCE_RECORD: ${{ inputs.acceptance_record }}
         run: node scripts/lifecycle-rollout.mjs "$LIFECYCLE_MODE" --environment production --acceptance "$ACCEPTANCE_RECORD"

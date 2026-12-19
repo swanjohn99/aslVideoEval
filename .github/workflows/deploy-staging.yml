@@ -19,29 +19,48 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: still-cloudflare-staging
   cancel-in-progress: false
 
 jobs:
+  build:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    uses: ./.github/workflows/deployment-build.yml
+    with:
+      candidate: ${{ github.sha }}
+      baseline: ${{ github.sha }}
   deploy:
+    needs: build
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: staging
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify trusted deployment boundary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ github.sha }}
+        run: |
+          node scripts/deployment-policy.mjs verify "$CANDIDATE" "$CANDIDATE"
+          node scripts/deployment-policy.mjs environment staging
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: deployment-payload
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: |
             package-lock.json
             slide-recorder/package-lock.json
-      - run: npm ci
-      - run: npm run build:cloudflare
-        env:
-          CLIPRESPONSE_MEDIA_V2_ENABLED: '1'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Prepare isolated staging configuration
         env:
           CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
@@ -52,11 +71,13 @@ jobs:
           GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           RECORDER_WORKER_NAME: ${{ vars.RECORDER_WORKER_NAME }}
-        run: node scripts/prepare-cloudflare-config.mjs
+        run: |
+          node scripts/prepare-cloudflare-config.mjs
+          node scripts/deployment-config.mjs
       - name: Select staging resources for the migration fingerprint
         id: staging_schema
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           RESET_STAGING_DATA: ${{ inputs.reset_staging_data }}
         run: node scripts/select-staging-schema.mjs
@@ -70,7 +91,7 @@ jobs:
       - name: Retire obsolete seven-day Archive R2 lifecycle
         if: ${{ false }}
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_R2_BUCKET_NAME: ${{ steps.staging_schema.outputs.bucket_name }}
         run: node scripts/configure-r2.mjs --retire-obsolete-archive
@@ -78,7 +99,7 @@ jobs:
       - name: Verify private staging R2 bucket
         if: ${{ !inputs.configure_infrastructure && !inputs.reset_staging_data }}
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_R2_BUCKET_NAME: ${{ steps.staging_schema.outputs.bucket_name }}
         run: node scripts/configure-r2.mjs --verify-only
@@ -86,25 +107,25 @@ jobs:
       - name: Configure private staging R2 bucket
         if: ${{ inputs.configure_infrastructure || inputs.reset_staging_data }}
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_R2_BUCKET_NAME: ${{ steps.staging_schema.outputs.bucket_name }}
         run: node scripts/configure-r2.mjs
       - name: Verify target and block acceptance before schema changes
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/lifecycle-rollout.mjs prepare --environment staging
       - name: Apply staging D1 migrations
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
-          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          command: d1 migrations apply ${{ steps.staging_schema.outputs.database_name }} --remote --config .wrangler.deploy.jsonc
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          DATABASE_NAME: ${{ steps.staging_schema.outputs.database_name }}
+        run: node node_modules/wrangler/bin/wrangler.js d1 migrations apply "$DATABASE_NAME" --remote --config .wrangler.deploy.jsonc
       - name: Configure shared application signing key (manual only)
         if: ${{ inputs.configure_infrastructure && vars.RECORDER_WORKER_NAME != '' }}
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           APP_GATEWAY_SECRET: ${{ secrets.APP_GATEWAY_SECRET }}
         run: |
@@ -112,7 +133,7 @@ jobs:
           printf '%s' "$APP_GATEWAY_SECRET" | npx wrangler secret put APP_GATEWAY_SECRET --config .wrangler.deploy.jsonc
       - name: Deploy staging Worker with required Google OAuth secret
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           STAGING_TEST_AUTH_SECRET: ${{ secrets.STAGING_TEST_AUTH_SECRET }}
@@ -127,15 +148,15 @@ jobs:
           secret_file="$(mktemp "$RUNNER_TEMP/clipresponse-oauth.XXXXXX.json")"
           trap 'rm -f "$secret_file"' EXIT
           node -e 'const s={GOOGLE_CLIENT_SECRET:process.env.GOOGLE_CLIENT_SECRET}; const t=(process.env.STAGING_TEST_AUTH_SECRET||"").trim(); if(t)s.STAGING_TEST_AUTH_SECRET=t; require("node:fs").writeFileSync(process.argv[1], JSON.stringify(s))' "$secret_file"
-          npx --no-install wrangler deploy --config .wrangler.deploy.jsonc --secrets-file "$secret_file"
+          npx --no-install wrangler deploy --no-bundle --config .wrangler.deploy.jsonc --secrets-file "$secret_file"
       - name: Verify complete staging schema and deployed release
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/lifecycle-rollout.mjs verify --environment staging
       - name: Apply explicitly selected staging policy
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.MICHELLE_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           LIFECYCLE_MODE: ${{ inputs.lifecycle_mode || 'preview' }}
         run: node scripts/lifecycle-rollout.mjs "$LIFECYCLE_MODE" --environment staging

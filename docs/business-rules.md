@@ -155,6 +155,8 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 
 ## Release updates and browser reloads
 
+- **Isolated prototype workspace.** The permanent prototype site prominently identifies itself as experimental and displays its deployed source commit and timestamp. It uses independent accounts, credentials and storage with ordinary sign-in and authorization; prototype deployment and cycle refresh preserve existing saved work unless the owner separately authorizes a specific data reset. Production integration uses a frozen accepted version and normal reviewed acceptance.
+
 - Whenever a new release is deployed, all open browser windows detect the release change and reload automatically so users do not continue executing stale browser code.
 - Mutating requests sent from a stale browser release are rejected by the server so outdated browser code cannot write to a newer deployment.
 - When browser HTML/JavaScript code changes, pending outbound payloads that have not been saved to the server are discarded and reprocessed with the new code before sending, while preserving the user's underlying local work.

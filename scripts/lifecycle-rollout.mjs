@@ -3,11 +3,12 @@ import {parseArgs} from 'node:util';
 import {assertStaging,resourceNames,validClassesBinding} from './select-staging-schema.mjs';
 import {releaseManifest,sha256} from './lifecycle-release.mjs';
 import {verifyDeployedRelease} from './release-verification.mjs';
+import {assertPrototype,currentPrototype,verifyPrototypeTarget,cloudflareApi,activatePrototype} from './prototype-target.mjs';
 
 const {positionals,values}=parseArgs({allowPositionals:true,options:{environment:{type:'string'},acceptance:{type:'string'}}});
 const mode=positionals[0]||'status',environment=values.environment;
-if(positionals.length>1||!['prepare','status','verify','preview','activate','maintenance','resume'].includes(mode)||!['staging','production'].includes(environment))
-  throw new Error('Use prepare|status|verify|preview|activate|maintenance|resume --environment staging|production [--acceptance path].');
+if(positionals.length>1||!['prepare','status','verify','preview','activate','maintenance','resume'].includes(mode)||!['staging','production','prototype'].includes(environment))
+  throw new Error('Use prepare|status|verify|preview|activate|maintenance|resume --environment staging|production|prototype [--acceptance path].');
 const configPath='.wrangler.deploy.jsonc';
 const config=JSON.parse(await readFile(configPath,'utf8'));
 const database=config.d1_databases?.[0],bucket=config.r2_buckets?.[0];
@@ -17,7 +18,11 @@ if((environment==='staging'?!validClassesBinding(config):config.d1_databases?.le
   config.r2_buckets?.length!==1||bucket?.binding!=='VIDEOS'||!/^[a-f0-9-]{36}$/i.test(database.database_id))throw new Error('Unexpected deployment bindings.');
 const origin=new URL(config.vars.APP_ORIGIN);
 if(origin.protocol!=='https:'||origin.origin!==config.vars.APP_ORIGIN)throw new Error('Expected an exact HTTPS application origin.');
-if(environment==='staging')assertStaging(config,resourceNames(config.vars.LIFECYCLE_RESOURCE_FINGERPRINT));
+if(environment==='prototype'){
+  assertPrototype(config,account);
+  await currentPrototype();
+  await verifyPrototypeTarget(config,account,cloudflareApi);
+}else if(environment==='staging')assertStaging(config,resourceNames(config.vars.LIFECYCLE_RESOURCE_FINGERPRINT));
 else{
   // Production has no guessed identifiers: require the existing deployment vars.
   const expected={name:process.env.CLOUDFLARE_WORKER_NAME,database_id:process.env.CLOUDFLARE_D1_DATABASE_ID,
@@ -39,7 +44,8 @@ function report(result){
   if(process.env.GITHUB_STEP_SUMMARY)return appendFile(process.env.GITHUB_STEP_SUMMARY,'```json\n'+JSON.stringify(record,null,2)+'\n```\n');
 }
 // Use the same verified account and database UUID for every policy query.
-async function execute(sql){
+async function execute(sql,{checkCurrent=true}={}){
+  if(environment==='prototype'&&checkCurrent)await currentPrototype();
   const response=await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/d1/database/${database.database_id}/query`,{
     method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
     body:JSON.stringify({sql}),signal:AbortSignal.timeout(60000)
@@ -123,15 +129,24 @@ if(mode==='prepare'){
     (SELECT COUNT(*) FROM media_temporary_deletions WHERE deleted_at IS NULL) AS queued_deletions`))[0]});
 }else{
   if(mode==='activate'&&environment!=='production')throw new Error('Use preview for owner acceptance on isolated staging.');
-  if(mode==='preview'&&environment!=='staging')throw new Error('Preview activation is restricted to isolated staging.');
+  if(mode==='preview'&&!['staging','prototype'].includes(environment))throw new Error('Preview activation is restricted to isolated staging or prototype.');
   if(mode!=='verify'&&(await policy())?.writes_available!==0)throw new Error('Enter maintenance before changing or resuming the rollout.');
   const schema=await verifySchema(),manifest=await verifyRelease();
   if(mode==='verify')await report({policy:schema.state,migrations:schema.migrations,release_id:manifest.release_id,result:'Schema and deployed artifacts verified; manual acceptance unchanged.'});
   else{
     let acceptance=null;
     if(mode==='activate'||environment==='production')acceptance=await ownerAcceptance(manifest);
-    await execute(`DROP TRIGGER IF EXISTS lifecycle_initialization_hold; UPDATE lifecycle_policy SET writes_available=1,updated_at=${Date.now()} WHERE singleton=1`);
-    const active=await policy();if(active.writes_available!==1)throw new Error('Write availability acknowledgement failed.');
+    if(environment==='prototype'){
+      const auth=await fetch(origin.origin+'/api/auth/status',{cache:'no-store',signal:AbortSignal.timeout(15000)});
+      if(!auth.ok||(await auth.json()).google_configured!==true)throw new Error('Prototype Google sign-in configuration is unavailable; keep maintenance enabled.');
+      await currentPrototype();
+    }
+    const enable=()=>execute(`DROP TRIGGER IF EXISTS lifecycle_initialization_hold; UPDATE lifecycle_policy SET writes_available=1,updated_at=${Date.now()} WHERE singleton=1`);
+    let active;
+    if(environment==='prototype')active=await activatePrototype({enable,read:policy,current:currentPrototype,
+      disable:()=>execute(`UPDATE lifecycle_policy SET writes_available=0,updated_at=${Date.now()} WHERE singleton=1`,{checkCurrent:false})});
+    else{await enable();active=await policy();}
+    if(active.writes_available!==1)throw new Error('Write availability acknowledgement failed.');
     await report({policy:active,migrations:schema.migrations,release_id:manifest.release_id,owner_acceptance_sha256:acceptance,
       result:mode==='preview'?'Staging ready for owner manual acceptance.':'Verified release accepting work.'});
   }

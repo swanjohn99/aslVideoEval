@@ -1,0 +1,35 @@
+name: Owner prototype cycle
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        required: true
+        options: [initialize, freeze, refresh]
+      expected_sha:
+        description: Exact accepted prototype SHA (freeze and refresh)
+        type: string
+permissions:
+  contents: write
+  actions: write
+  checks: read
+  pull-requests: read
+concurrency:
+  group: still-cloudflare-prototype
+  cancel-in-progress: false
+jobs:
+  cycle:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Preserve accepted work and update with exact-head comparison
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/prototype-cycle.mjs
