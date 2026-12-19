@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {classroomBrowser} from '../../helpers/classroom-browser.mjs';
+
+test('Library Studio editor persists patched blob lesson instructions across reload', {timeout: 180000}, async t => {
+  const {session} = await classroomBrowser(t);
+  const {page} = await session('teacher');
+  await page.goto('/library?type=lesson');
+  await page.locator('[data-manager-note]').waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-manager-note]').textContent.includes('Create or expand'));
+  await page.waitForFunction(() => !document.querySelector('[data-refresh]').disabled);
+
+  const createBtn = page.getByRole('button', {name: '+ Create lesson', exact: true});
+  const dialog = page.waitForEvent('dialog');
+  const createClick = createBtn.click();
+  await (await dialog).accept('Studio Patch Lesson');
+  await createClick;
+  await page.getByText('Studio Patch Lesson', {exact: true}).first().waitFor();
+  await page.waitForFunction(() => !document.querySelector('[data-refresh]').disabled);
+
+  await page.getByText('Studio Patch Lesson', {exact: true}).first().click();
+  const popup = page.waitForEvent('popup');
+  await page.getByRole('button', {name: 'Edit in Studio', exact: true}).click();
+  const studio = await popup;
+  await studio.waitForURL(/\/studio\?/);
+  const params = new URL(studio.url()).searchParams;
+  assert.equal(params.get('library_workspace'), 'lesson');
+  assert.ok(params.get('library_entry'));
+
+  const instructions = studio.locator('#unit-discussion');
+  async function expandInstructions() {
+    const toggle = instructions.locator('[data-instructions-toggle]');
+    await toggle.waitFor({state: 'visible'});
+    if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    await instructions.locator('[data-fixed-add-instruction]').waitFor({state: 'visible'});
+  }
+
+  await expandInstructions();
+  await instructions.locator('[data-fixed-add-instruction]').click();
+  const text = 'Sign clearly for the lesson prompt.';
+  const savedInstruction = instructions.locator('.unit-comment.is-instruction').getByText(text, {exact: true});
+  await instructions.locator('[contenteditable="true"]').fill(text);
+  await instructions.locator('[data-submit]').click();
+  await savedInstruction.waitFor({state: 'visible'});
+
+  await studio.reload();
+  await expandInstructions();
+  await savedInstruction.waitFor({state: 'visible'});
+});
