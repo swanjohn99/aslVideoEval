@@ -1,1 +1,15 @@
-[]
+[
+  {
+    "file": "web/app.js",
+    "sha256": "03ec250604947b84489120b74683618f24b8945272403f35ea523ae88a00e859",
+    "lines": [3, 2731],
+    "reason": "Standalone Studio browser entrypoint wiring (static import and 1-line delegation to patchLibraryEntryContent inside saveLibraryEntryContent); web/app.js binds top-level browser DOM/window globals and cannot be imported in Node c8, while all extracted patch logic in web/classes-data/library-instructional-patch.js has 100% Node coverage.",
+    "tests": [
+      {
+        "file": "tests/functional-sync/browser/library-instructional-patch-browser.test.js",
+        "name": "Library Studio editor persists patched blob lesson instructions across reload",
+        "behavior": "Opens a blob Library lesson in Studio via Edit in Studio, saves a new instructional comment through web/app.js saveLibraryEntryContent and patchLibraryEntryContent, and verifies the persisted instruction survives reload."
+      }
+    ]
+  }
+]

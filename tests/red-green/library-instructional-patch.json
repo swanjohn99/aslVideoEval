@@ -1,0 +1,8 @@
+{
+  "kind": "refactor",
+  "paths": [
+    "web/classes-data/library-instructional-patch.js",
+    "web/app.js"
+  ],
+  "reason": "Extract the pure blob Library clone, owned-node lookup, and allowlisted instructional patch rules (title, description, asset_id, comments, quiz, deep copies, explicit clears, and video_replaced_at) from saveLibraryEntryContent in web/app.js into web/classes-data/library-instructional-patch.js using the owned-node resolver libraryNode without changing workspace.save, workspace.get, notification, recovery, or legacy API behavior. New domain and caller-level tests verify the preserved contract."
+}
