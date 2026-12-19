@@ -119,6 +119,7 @@ export class CloudflareStorage extends CloudCacheStorage {
           if (Number(detail?.syncedAt || 0) > this.lastTeacherSyncAt) {
             this.lastTeacherSyncAt = Number(detail.syncedAt);
           }
+          this.lastTeacherSnapshot = null;
           this.lastTeacherProjection = null;
           this.onTeacherClassUpdated?.(detail);
         }
