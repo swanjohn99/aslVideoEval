@@ -1,6 +1,5 @@
 import {createActiveAppSession} from './active-app-session.js';
 import {composerModeLabels} from './studio-composer-labels.js';
-import {authoringInstructionRows, authoringItemInstructions} from './studio-authoring-instructions.js';
 
 const sessions = new WeakSet();
 
@@ -74,9 +73,8 @@ function bindControls(root, options, active, signal) {
   field('back').focus();
 }
 
-function bindInstructionList(root, {instructions, item, actions}, active, signal) {
-  const rows = instructions ?? (item !== undefined ? authoringInstructionRows(authoringItemInstructions(item)) : undefined);
-  if (rows === undefined) return;
+function bindInstructionList(root, {instructions, actions}, active, signal) {
+  if (instructions === undefined) return;
   const list = root.querySelector('[data-authoring-list]');
   const empty = root.querySelector('[data-authoring-empty]');
   const template = root.querySelector('[data-authoring-row]');
@@ -85,9 +83,9 @@ function bindInstructionList(root, {instructions, item, actions}, active, signal
     empty.hidden = true;
   }, {once:true});
   list.replaceChildren();
-  empty.hidden = rows.length !== 0;
+  empty.hidden = instructions.length !== 0;
   const select = actions.select;
-  for (const {id,label,preview} of rows) {
+  for (const {id,label,preview} of instructions) {
     const row = template.content.cloneNode(true);
     const button = row.querySelector('[data-authoring-select]');
     button.dataset.authoringId = id;
@@ -100,6 +98,12 @@ function bindInstructionList(root, {instructions, item, actions}, active, signal
     }, {signal});
     list.append(row);
   }
+}
+
+async function resolveInstructions({instructions, item}) {
+  if (instructions !== undefined || item === undefined) return instructions;
+  const {authoringInstructionRows, authoringItemInstructions} = await import('./studio-authoring-instructions.js');
+  return authoringInstructionRows(authoringItemInstructions(item));
 }
 
 function suspendParent(root, {parentRegions, returnFocus}, signal) {
@@ -138,12 +142,16 @@ export async function mountAuthoring(root, options) {
   sessions.add(root);
   parentSignal?.addEventListener("abort", dispose, {once:true, signal:controller.signal});
   try {
-    if (!await session.acquire(key) || !active()) {
+    const [acquired, instructions] = await Promise.all([
+      session.acquire(key),
+      resolveInstructions(options)
+    ]);
+    if (!acquired || !active()) {
       dispose();
       return null;
     }
     suspendParent(root, options, controller.signal);
-    bindInstructionList(root, options, active, controller.signal);
+    bindInstructionList(root, {...options, instructions}, active, controller.signal);
     bindControls(root, options, active, controller.signal);
     return {active, dispose};
   } catch (error) {

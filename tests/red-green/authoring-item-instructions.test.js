@@ -10,7 +10,10 @@ test('Authoring adapts owned items and drops old rows and selection when switchi
   const html = await readFile('web/classes.html', 'utf8');
   await page.setContent(html.replace(/<script[^>]*><\/script>|<link[^>]*>/g, ''));
   await page.evaluate(async () => {
-    const {mountAuthoring} = await import('/studio-authoring.js');
+    const [{mountAuthoring}] = await Promise.all([
+      import('/studio-authoring.js'),
+      import('/studio-authoring-instructions.js')
+    ]);
     const root = document.querySelector('[data-authoring]');
     window.selections = [];
     window.signals = [];
