@@ -29,7 +29,7 @@ export function dependencies(prototype = false) {
     if (prototype && !healthy()) throw Error('Locked dependency installation is incomplete');
     writeFileSync(stamp, key);
   } catch (error) {
-    throw Error('Cannot install locked npm dependencies. Check Node/npm, registry/network, lockfile and directory permissions: ' + error.message);
+    throw Error('Cannot install locked npm dependencies. Check Node/npm, registry/network, lockfile and directory permissions: ' + error.message, {cause:error});
   }
   console.log('Locked dependency setup (' + Math.round(performance.now()-started) + ' ms)');
 }
