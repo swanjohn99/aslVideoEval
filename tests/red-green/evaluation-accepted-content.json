@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "paths": ["web/cloudflare-storage.js"],
+  "reason": "Use accepted-only Teacher Studio snapshots in Evaluation loads across online sync, offline hydration and transient-error fallback without leaking working edits or breaking explicit draft lookups.",
+  "name": "Evaluation loads show only accepted published content and keep explicit draft lookups on working data",
+  "message": "RED-GREEN: Evaluation loads show only accepted published content and keep explicit draft lookups on working data",
+  "browser": "none"
+}
