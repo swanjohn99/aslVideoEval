@@ -1,0 +1,26 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "web/studio-question-controls.js",
+    "web/unit-discussion.js",
+    "web/studio-authoring.js",
+    "web/studio-authoring-instructions.js",
+    "web/studio-authoring-mutations.js",
+    "web/studio-authoring-editor.js",
+    "web/studio-authoring.css",
+    "web/templates/studio-authoring.html",
+    "web/classes.html",
+    "web/library.html",
+    "web/classes-data/classes-instructional-patch.js",
+    "web/classes-data/library-instructional-patch.js",
+    "web/classes-data/classes-authoring-source.js",
+    "web/classes-data/classes-adapter.js",
+    "web/classes-data/preview.js",
+    "web/classes-data/views/node-editor.js",
+    "web/app.js"
+  ],
+  "reason": "Complete embedded Classes Studio Authoring with shared assignment quiz and video checkpoint controls, fresh participation checks and authorized replacement, read-only launcher guards, and full Classes same-document cutover with legacy direct-edit URL protection.",
+  "name": "Embedded Classes Authoring enables assignments, preserves quiz assessments in both patch contracts, and enforces fresh participation checks and authorized replacement",
+  "message": "RED-GREEN: supportsEmbeddedClassesAuthoring must enable embedded Classes authoring for assignments",
+  "browser": "none"
+}
