@@ -116,7 +116,7 @@ test('trusted policy fixes browser-free argv and rejects modified control files 
 
 test('production gate rejects a direct prototype-to-main PR without skipping any required jobs', t => {
   const workflow = readFileSync('.github/workflows/pr-acceptance.yml', 'utf8');
-  const script = workflow.match(/node --input-type=module <<'NODE'\n([\s\S]+?)\n          NODE/)?.[1]?.replace(/^ {10}/gm, '');
+  const script = workflow.match(/node --input-type=module <<'NODE'\r?\n([\s\S]+?)\r?\n {10}NODE/)?.[1]?.replace(/^ {10}/gm, '');
   assert.ok(script, 'production gate executable script');
   const cwd = mkdtempSync(join(tmpdir(), 'prototype-gate-'));
   t.after(() => rmSync(cwd,{recursive:true,force:true}));

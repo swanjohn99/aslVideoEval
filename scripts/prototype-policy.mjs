@@ -26,7 +26,7 @@ export function selectMode({branch, env, event, head}) {
 }
 
 export function currentMode(cwd = process.cwd(), env = process.env) {
-  let branch = '', head = '', event;
+  let branch = '', head, event;
   try { head = git(cwd, 'rev-parse', 'HEAD'); } catch { return 'full'; }
   try { branch = git(cwd, 'symbolic-ref', '--quiet', '--short', 'HEAD'); } catch { /* Detached. */ }
   try {
