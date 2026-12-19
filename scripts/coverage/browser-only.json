@@ -20,7 +20,7 @@
   {
     "file": "web/classes-data/preview.js",
     "sha256": "d3b3aabf001d78085c7381e060ebe520aebc7cf469b2713bfc05abf012aeb3bf",
-    "lines": [61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 188, 189, 190, 466, 467, 468, 469, 470, 471, 472, 473, 474, 475, 476, 477, 478, 479, 480, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493, 494, 495, 496, 497, 498, 499, 500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 514, 523, 524, 525, 526, 527, 528, 529, 530, 531, 532, 674, 675, 676, 677, 678, 679, 680, 681, 682, 683, 684, 704, 705, 707, 792],
+    "lines": [67, 68, 69, 70, 71, 72, 466, 467, 468, 469, 470, 471, 472, 473, 474, 475, 476, 477, 478, 479, 480, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493, 494, 495, 496, 497, 498, 499, 500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 514, 684, 704, 705, 792],
     "reason": "Classes browser DOM entrypoint wiring for embedded Authoring (studioDisabledReason, getAuthoringMedia, openEmbeddedAuthoring mounting <section data-authoring> with document regions/focus restoration, Classes adapter callbacks and replacement prompt, read-only launcher disabled reasons, node-editor read-only inspection, ownership-loss dialog sync, and account-change disposal); all launcher, adapter, mutations, media client, editor, quiz, and lock logic has Node coverage.",
     "tests": [
       {
