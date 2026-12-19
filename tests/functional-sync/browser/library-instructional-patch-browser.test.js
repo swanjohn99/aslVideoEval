@@ -30,15 +30,15 @@ test('Library Studio editor persists patched blob lesson instructions across rel
 
   const instructions = studio.locator('#unit-discussion');
   async function expandInstructions() {
-    const toggle = instructions.locator('[data-instructions-toggle]');
-    await toggle.waitFor({state: 'visible'});
-    if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
-    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
-    await instructions.locator('[data-fixed-add-instruction]').waitFor({state: 'visible'});
+    const summary = instructions.locator('.unit-instruction-summary');
+    await summary.waitFor({state: 'visible'});
+    const isOpen = await summary.evaluate(el => Boolean(el.closest('details')?.open));
+    if (!isOpen) await summary.click();
+    await instructions.locator('.unit-add-instruction').waitFor({state: 'visible'});
   }
 
   await expandInstructions();
-  await instructions.locator('[data-fixed-add-instruction]').click();
+  await instructions.locator('.unit-add-instruction').click();
   const text = 'Sign clearly for the lesson prompt.';
   const savedInstruction = instructions.locator('.unit-comment.is-instruction').getByText(text, {exact: true});
   await instructions.locator('[contenteditable="true"]').fill(text);
