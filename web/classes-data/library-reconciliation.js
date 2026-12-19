@@ -37,24 +37,26 @@ async function readSavedLibraries(accountId,revision){
 // Called only by the Classes editor-lock holder, using its existing class controller.
 export async function reconcileLibraryChanges({revision,meta,records,activity={},accountId,controller,setMeta,canWrite=()=>true,loadLibraries,participation=readParticipation,now=Date.now()}){
   if(!Number.isSafeInteger(revision)||revision<0||!canWrite())return;
+  const knownRevision=Number.isSafeInteger(meta?.library_revision)&&meta.library_revision>=0?meta.library_revision:-1;
+  const targetRevision=Math.max(knownRevision,revision);
   const deferred={...(meta.library_deferred||{})},warnings={};
   for(const id of Object.keys(deferred))if(!records[id])delete deferred[id];
   if(revision<=(meta.last_checked_library_revision??meta.library_revision??-1)&&!Object.keys(deferred).length)return;
   const eligible=record=>record.active!==0&&record.working&&!record.marked_for_deletion&&
     hasLibraryReferences(record.working)&&!hasClassEnded(record.working,now);
   if(!Object.values(records).some(eligible)){
-    await setMeta({library_revision:revision,library_deferred:{},library_warnings:{}});
+    await setMeta({library_revision:targetRevision,library_deferred:{},library_warnings:{}});
     return;
   }
   let retry=false,accessChanged=false;
-  const libraries=loadLibraries?await loadLibraries():await readSavedLibraries(accountId,revision);
+  const libraries=loadLibraries?await loadLibraries():await readSavedLibraries(accountId,targetRevision);
   for(const [id,record] of Object.entries(records)){
     if(!canWrite())throw Error('Classes editor lock was lost.');
     if(!eligible(record)){delete deferred[id];continue;}
     const report=(status,message)=>globalThis.indexedDB&&reportActivity(accountId,{
       id:'library-sync:'+id,title:'Library updates · '+record.working.title,status,message});
     if(record.dirty||record.outbox){
-      deferred[id]=revision;
+      deferred[id]=targetRevision;
       warnings[id]=record.outbox?.proposed?'Waiting for the class save to finish.':'Save or discard class changes to apply Library updates.';
       await report('waiting',warnings[id]);
       continue;
@@ -62,7 +64,7 @@ export async function reconcileLibraryChanges({revision,meta,records,activity={}
     let count=0;
     const outcome=await controller.editAndCommitClass(id,async current=>{
       if(!canWrite())throw Error('Classes editor lock was lost.');
-      if(!current||current.dirty||current.outbox||current.serial!==record.serial){deferred[id]=revision;return {course:current?.working||record.working,unchanged:true};}
+      if(!current||current.dirty||current.outbox||current.serial!==record.serial){deferred[id]=targetRevision;return {course:current?.working||record.working,unchanged:true};}
       const started=new Set(Object.entries(activity[id]||{}).filter(([,v])=>v.students_started>0).map(([key])=>key));
       const input={course:current.working,librariesById:libraries,startedAssignmentIds:started,now};
       const mutation=typeof Worker==='function'?await inWorker({operation:'prepareLibrarySync',input}):
@@ -72,10 +74,10 @@ export async function reconcileLibraryChanges({revision,meta,records,activity={}
       if(!mutation.unchanged)await report('processing','Saving class changes…');
       delete deferred[id];
       return mutation;
-    },{cleanOnly:true}).catch(error=>{deferred[id]=revision;return {error};});
+    },{cleanOnly:true}).catch(error=>{deferred[id]=targetRevision;return {error};});
     if(outcome.error){
       if(['SPLIT_CONFLICT','WORKSPACE_CHANGED','ASSIGNMENT_LOCKED'].includes(outcome.error.code))retry=true;
-      deferred[id]=revision;warnings[id]=outcome.error.message;
+      deferred[id]=targetRevision;warnings[id]=outcome.error.message;
       await report(outcome.error.status>=500||outcome.error.status===409?'waiting':'error',outcome.error.message+' Refresh to retry.');
     }else if(outcome.status==='saved'||meta.library_deferred?.[id]!=null&&deferred[id]==null){
       if(count)accessChanged=true;
@@ -84,6 +86,6 @@ export async function reconcileLibraryChanges({revision,meta,records,activity={}
     if(outcome.record)records[id]=outcome.record;
   }
   if(!canWrite())throw Error('Classes editor lock was lost.');
-  await setMeta({library_revision:revision,library_deferred:deferred,library_warnings:warnings});
+  await setMeta({library_revision:targetRevision,library_deferred:deferred,library_warnings:warnings});
   return {deferred,retry,accessChanged};
 }
