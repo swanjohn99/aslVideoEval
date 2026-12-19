@@ -127,6 +127,24 @@ The trusted policy checks tracked/untracked control changes against origin/main 
 For the exploration cycle, keep PROTOTYPE.md at the repository root on prototype: issue link, original main SHA, last synced main SHA, reviewed existing implementations/reuse, explicitly temporary shortcuts, remaining work, and frozen accepted SHA. Use PROTOTYPE(#issue): markers and issue-linked commits. Preserve accepted work before recreating/resetting prototype, and implement the production port from current main rather than merging the prototype branch. Initial permanent-branch creation is coordinated with #522 only after both workflow changes are merged.
 
 
+### Prototype connector publishing and diagnostics
+
+For an authorized connector-only session, confirm the exact branch and capture its current commit SHA. Read the handover and relevant [code map](../CODEMAP.md) entries. List filenames before requesting large diffs; read relevant line ranges and batch independent reads where supported. Pin reads to the captured SHA; reuse unchanged content at that SHA rather than fetching it repeatedly. Compare the branch with main and sync as required by [AGENTS.md](../AGENTS.md).
+
+Prepare one coherent edit (including the changed handover fields). Where supported, create a Git tree based on the captured commit tree, then a single commit with that captured commit as parent. Review changed filenames and relevant patches. Re-read the branch tip just before publishing and update the ref without force, with an expected-head guard where supported. If the tip changed or the update is rejected, compare old and new heads, reread affected files, reconcile without discarding either change, and rebuild on the new parent. Never force-push, reset, or blindly retry the stale tree. If atomic publication is unavailable, prefer an authorized runtime/other supported route or report the limitation; avoid per-file pushes that trigger redundant deployments.
+
+After publication, capture and verify the actual pushed SHA. Independently report local checks (if any), hosted checks and deployment. Use these existing GitHub connector operations (or equivalent GitHub UI/API):
+
+1. Fetch workflow runs for that SHA with event `push` (connector `fetch_commit_workflow_runs`); confirm the run is the `Prototype preflight` workflow and matches branch/SHA. If the compact response omits the SHA or run link, read the run resource. Fetch the latest attempt's jobs (`fetch_workflow_run_jobs`) and its failing step summary before requesting logs. A queued, running, missing, cancelled or failed check is not passing; a successful deployment does not change its status.
+2. Fetch `GET /repos/{owner}/{repo}/commits/{sha}/check-runs` for check summaries and annotation counts; read the check's annotations (`GET /repos/{owner}/{repo}/check-runs/{id}/annotations`) when exposed. The current connector exposes check-run lists but rejected the annotations endpoint in a probe of #524's Lint and architecture check. Use the GitHub check/run UI when available. If necessary fetch only the affected job's logs (`fetch_workflow_job_logs` can return a whole job; filter to the failing step and diagnostic excerpt before loading into context). If annotations/logs are unavailable, state that limitation; do not invent a file, line or rule. No new workflow is needed.
+3. Group failures by root cause, fix related known issues together, and check the new SHA. If the same failure returns, compare the new annotation/log and step to the prior evidence, inspect relevant inputs/dependencies and revise the diagnosis before editing again. Retry an unchanged SHA only for a specific reason (e.g. confirmed transient runner failure). Report remaining blockers concisely.
+
+Illustrative failure report (not an executed prototype check; replace placeholders with actual values):
+- Commit: `<full pushed SHA>`; hosted: failed, `Browser-free prototype checks` / lint.
+- File: `web/studio-composer-labels.js:5`; rule: `no-undef`; message: `instructionLabel is not defined` (example); run: `https://github.com/swanjohn99/aslVideoEval/actions/runs/<run-id>`.
+- Local: not run (connector-only); deployment: succeeded for this SHA (example), not validation.
+- If repeated after a fix: compare the new SHA's evidence and actual changed file; check whether the identifier is still undefined, whether the wrong source was edited, or whether the report is from a stale run. Do not rerun blindly.
+
 ### Local preflight
 
 Use a local or cloud checkout with Git, Node 22 and npm. Run `npm run preflight:setup` on a fresh checkout, after dependency changes or when prerequisites are missing. The command checks the Node version, runs `npm ci` with development dependencies, installs missing Playwright browsers and verifies actual headless launches. It checks both Chromium variants, Firefox, WebKit and the Google Chrome channel used by recorder E2E. Launch failures return a nonzero status even when downloads succeeded.
