@@ -66,19 +66,64 @@ export function createLibraryCatalog({accountId,authorize,canWrite=()=>false,can
     close(){for(const ws of workspaces.values())ws.close();workspaces.clear();}
   };
 }
-export function libraryNode(entry,nodeId=entry.id){
+const nonEmpty=value=>typeof value==='string'&&value.trim().length>0;
+function isDirectLink(node){
+  const mode=node.source?.mode||node.reuse_mode||null;
+  return mode==='link'||(mode!=='copy'&&Boolean(node.library_id));
+}
+function findOwnedLibraryNode(entry,nodeId){
+  if(!entry||typeof entry!=='object'||!nonEmpty(nodeId))return null;
   function find(node){
+    if(!node||typeof node!=='object'||isDirectLink(node))return null;
     if(node.id===nodeId)return node;
-    if(node.reuse_mode==='link'||node.library_id)return null;
-    for(const child of node.units||node.items||[]){const found=find(child);if(found)return found;}
+    for(const child of node.units||node.items||[]){
+      const found=find(child);
+      if(found)return found;
+    }
     return null;
   }
-  const node=find(entry);
+  return find(entry);
+}
+function authoringNodeKind(entry,node){
+  const kind=node===entry?entry.library_type:node.type;
+  return kind==='lesson'||kind==='assignment'?kind:null;
+}
+function resolveOwnedAuthoringTarget(entry,nodeId){
+  if(!entry||typeof entry!=='object'||!LIBRARY_TYPES.includes(entry.library_type)||!nonEmpty(entry.id))return null;
+  const node=findOwnedLibraryNode(entry,nodeId);
+  const kind=node?authoringNodeKind(entry,node):null;
+  return kind?{kind,node}:null;
+}
+export function libraryNode(entry,nodeId=entry?.id){
+  const node=findOwnedLibraryNode(entry,nodeId);
   if(!node)throw Error('Owned Library item is unavailable. Open the original Library source.');
   return node;
 }
+export function resolveLibraryAuthoringSource({accountId,entry,nodeId=entry?.id}={}){
+  if(!nonEmpty(accountId))throw Error('Missing instructional source.');
+  const target=resolveOwnedAuthoringTarget(entry,nodeId);
+  if(!target)throw Error('Owned Library item is unavailable. Open the original Library source.');
+  return {
+    kind:target.kind,
+    node:target.node,
+    source:{
+      accountId,
+      workspace:entry.library_type,
+      documentId:entry.id,
+      nodeId:target.node.id
+    }
+  };
+}
 export function libraryStudioUrl(entry,node=entry){
-  const kind=node.library_type||node.type;
-  if(!['lesson','assignment'].includes(kind)||node.library_id)return null;
-  return '/studio?'+new URLSearchParams({view:'teaching',edit:'1',from:'library',library_entry:entry.id,library_workspace:entry.library_type,library_node:node.id,tab:kind==='assignment'?'assignments':'lessons'});
+  const target=resolveOwnedAuthoringTarget(entry,node?.id);
+  if(!target||target.node!==node)return null;
+  return '/studio?'+new URLSearchParams({
+    view:'teaching',
+    edit:'1',
+    from:'library',
+    library_entry:entry.id,
+    library_workspace:entry.library_type,
+    library_node:target.node.id,
+    tab:target.kind==='assignment'?'assignments':'lessons'
+  });
 }
