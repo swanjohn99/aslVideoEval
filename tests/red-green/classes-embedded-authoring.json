@@ -10,5 +10,6 @@
   ],
   "reason": "Connect Classes to staged embedded Authoring without forced navigation saves, route instructional patches through the serialized Classes adapter with protection checks, and block simultaneous legacy Studio instructional writes.",
   "name": "Classes embedded authoring mounts without saving and routes instructional patches through the serialized adapter",
-  "message": "RED-GREEN: staged embedded launch must mount from working state without saving"
+  "message": "RED-GREEN: staged embedded launch must mount from working state without saving",
+  "browser": "none"
 }

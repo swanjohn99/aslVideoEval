@@ -10,10 +10,10 @@ test('Staged Classes embedded Authoring launches from row and node editor with z
 
   const ids=await createPublishedAssignment(teacher);
   await page.goto(new URL('/classes?authoring=embedded', page.url()).href);
-  await page.getByRole('button',{name:'Edit Signed introduction in Studio',exact:true}).waitFor();
 
-  // Set search and scroll to verify parent state preservation.
+  // Set search to expand the matching class/unit and verify parent state preservation.
   const search=page.locator('#class-search');
+  await search.waitFor();
   await search.fill('Signed introduction');
   await page.getByRole('button',{name:'Edit Signed introduction in Studio',exact:true}).waitFor();
 
