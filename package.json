@@ -54,7 +54,8 @@
     "test:mutation": "node --test tests/mutation/policy.test.js tests/mutation/pilot.test.js && node tests/mutation/pilot.mjs test-results/mutation/report.json && node scripts/quality/module-mutations.mjs test-results/mutation/modules.json",
     "test:media:lifecycle": "node --test tests/media-functional/*.test.js",
     "acceptance:functional": "node scripts/functional-acceptance.mjs",
-    "test:sync:browser": "node --test tests/functional-sync/browser/*.test.js"
+    "test:sync:browser": "node --test tests/functional-sync/browser/*.test.js",
+    "preflight": "node scripts/preflight.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
