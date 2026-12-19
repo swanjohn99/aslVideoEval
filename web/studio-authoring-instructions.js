@@ -35,6 +35,22 @@ function isExcludedComment(comment) {
     EXCLUDED_KINDS.has(comment.comment_kind);
 }
 
+function studyCommentInstruction(comment, seen) {
+  if (!comment || typeof comment !== 'object') return null;
+  const id = nonEmpty(comment.id);
+  if (!id || seen.has(id) || isExcludedComment(comment)) return null;
+  seen.add(id);
+  return {
+    id,
+    is_prompt: false,
+    is_study_material: true,
+    status: comment.status === 'draft' ? 'draft' : 'published',
+    asset_id: nonEmpty(comment.asset_id) || nonEmpty(comment.video_asset_id),
+    body: typeof comment.body === 'string' ? comment.body : '',
+    ...(Array.isArray(comment.rich_text) ? {rich_text: comment.rich_text} : {})
+  };
+}
+
 // Project an owned lesson or assignment into its prompt and own study comments.
 // Never reads discussion threads, replies, submissions, feedback or quiz answers.
 export function authoringItemInstructions(item) {
@@ -50,19 +66,8 @@ export function authoringItemInstructions(item) {
     seen.add(prompt.id);
   }
   for (const comment of Array.isArray(item.comments) ? item.comments : []) {
-    if (!comment || typeof comment !== 'object') continue;
-    const id = nonEmpty(comment.id);
-    if (!id || seen.has(id) || isExcludedComment(comment)) continue;
-    seen.add(id);
-    result.push({
-      id,
-      is_prompt: false,
-      is_study_material: true,
-      status: comment.status === 'draft' ? 'draft' : 'published',
-      asset_id: nonEmpty(comment.asset_id) || nonEmpty(comment.video_asset_id),
-      body: typeof comment.body === 'string' ? comment.body : '',
-      ...(Array.isArray(comment.rich_text) ? {rich_text: comment.rich_text} : {})
-    });
+    const entry = studyCommentInstruction(comment, seen);
+    if (entry) result.push(entry);
   }
   return result;
 }
