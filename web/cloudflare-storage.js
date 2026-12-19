@@ -16,6 +16,7 @@ import {createStudentStudioStore} from './classes-data/student-studio-store.js';
 import {createStudentResponseStore} from './classes-data/student-response-store.js';
 import {createTeacherStudioStore} from './classes-data/teacher-studio-store.js';
 import {projectStudentStudioData,projectTeacherStudioData,findTeacherStudioDraftTarget} from './classes-data/student-studio-projection.js';
+import {isAuthoringLocked} from './studio-authoring.js';
 
 export async function probeVideo(blob) {
   // MediaRecorder WebM files can report Infinity in an HTMLVideoElement.
@@ -304,13 +305,23 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.lastTeacherProjection = projected;
     return projected;
   }
-  async findTeacherDraftTarget(target = {}) {
+  async findTeacherDraftTarget(target = {}, locks = globalThis.navigator?.locks) {
     if (!this.teacherClassStore) return null;
     const snapshot = await this.teacherClassStore.hydrate();
-    return findTeacherStudioDraftTarget(snapshot.courses, snapshot.assets, target, Date.now(), {
+    const found = findTeacherStudioDraftTarget(snapshot.courses, snapshot.assets, target, Date.now(), {
       memberCounts: snapshot.memberCounts,
       activityByClass: snapshot.activityByClass
     });
+    if (!found?.isDraft) return found;
+    if (this.user?.id && found.course?.id && found.item?.id && await isAuthoringLocked({
+      accountId: String(this.user.id),
+      workspace: 'classes',
+      documentId: String(found.course.id),
+      nodeId: String(found.item.id)
+    }, locks)) {
+      return null;
+    }
+    return found;
   }
   async readTeacherWorkspaceMetadata(){
     const store=this.teacherClassStore;

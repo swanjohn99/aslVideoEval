@@ -6,7 +6,12 @@ import {createClassBlobController} from './class-blob-controller.js';
 import {readTeacherRevisionScope} from './teacher-revision-sync.js';
 import {createActiveAppSession} from '../active-app-session.js';
 import {renderWorkspace,applyCommand,organizerData,searchWorkspace} from './render-model.js';
+import {applyInstructionalPatch,assertInstructionalPatchAllowed} from './classes-instructional-patch.js';
 import {RELEASE_ID} from '../release-id.js';
+
+const isLinkedNode=node=>node?.reuse_mode==='copy'||node?.source?.mode==='copy'
+  ? false
+  : Boolean(node?.library_id||node?.reuse_mode==='link'||node?.source?.mode==='link');
 
 // Use a fresh Worker instant for time-stamped online actions. Offline edits
 // retain an estimated action instant; an online failure is not silently ignored.
@@ -537,6 +542,64 @@ export function createClassesAdapter({
     return snapshot();
   });}
 
+  function validateInstructionalTarget(target,options,rec){
+    if(target?.accountId&&String(target.accountId)!==String(namespace.accountId)){
+      throw workspaceError('READ_ONLY','This workspace is read-only.');
+    }
+    if(options?.isActive&&!options.isActive()){
+      throw workspaceError('STALE_SESSION','Authoring session is no longer active.');
+    }
+    if(!rec?.working||rec.marked_for_deletion){
+      throw workspaceError('NOT_FOUND','Class is unavailable.');
+    }
+    if(rec.outbox){
+      throw workspaceError('SAVE_PENDING','Finish or discard the pending save for this class.');
+    }
+    if(rec.active===0||rec.working.archived_at||isInactiveClass(rec.working,now())){
+      throw workspaceError('READ_ONLY','Ended or archived classes are read-only and cannot be edited.');
+    }
+  }
+
+  function resolvePatchItem(updatedCourse,target,rec,options){
+    const unit=updatedCourse.units?.find(value=>value.id===target.unitId);
+    const item=unit?.items?.find(value=>value.id===target.itemId);
+    if(!item||item.type!==target.kind||!['lesson','assignment'].includes(target.kind)){
+      throw workspaceError('NOT_FOUND','Lesson or assignment not found in this class.');
+    }
+    if(isLinkedNode(updatedCourse)||isLinkedNode(unit)||isLinkedNode(item)){
+      throw workspaceError('READ_ONLY','Linked library items cannot be edited from a class; edit the original in the Library.');
+    }
+    if(item.type==='assignment'&&((rec.revision??0)>=1||rec.saved)&&!options?.verifiedUnlocked){
+      throw workspaceError('PROTECTED_WRITE_DISABLED','Protected assignment instructional edits require live participation verification.');
+    }
+    return item;
+  }
+
+  async function patchInstructionalContent(target,patch={},options={}){return serial(async()=>{
+    requireEdit();
+    if(!hydrated)throw workspaceError('INVALID_STATE','Workspace is not loaded.');
+    assertInstructionalPatchAllowed(patch);
+    const rec=records[target?.classId];
+    validateInstructionalTarget(target,options,rec);
+    const updatedCourse=structuredClone(rec.working);
+    const item=resolvePatchItem(updatedCourse,target,rec,options);
+    const patched=applyInstructionalPatch(item,patch,now());
+    if(patched.unchanged)return {snapshot:snapshot(),item:patched.item,unchanged:true};
+    if(item.type==='assignment')item.definition_revision=await definitionRevision(item);
+    requireEdit();
+    if(options?.isActive&&!options.isActive()){
+      throw workspaceError('STALE_SESSION','Authoring session is no longer active.');
+    }
+    records[target.classId]=await classStore.editClass(target.classId,updatedCourse,rec.serial);
+    notifyClassUpdated(target.classId,'edited');
+    publish(deriveOverallStatus('dirty'));
+    if(autosave&&online()){
+      await commitClassInternal(target.classId);
+      return {snapshot:publish(deriveOverallStatus('saved')),item:patched.item,unchanged:false};
+    }
+    return {snapshot:snapshot(),item:patched.item,unchanged:false};
+  });}
+
   async function save(classId){return serial(async()=>{
     const result=await saveInternal(classId);
     return online()&&Object.keys(meta.library_deferred||{}).length?fresh():result;
@@ -727,6 +790,7 @@ export function createClassesAdapter({
     },
     refresh:options=>serial(()=>fresh(options)),
     edit,
+    patchInstructionalContent,
     save,
     discardAndReload,
     correctRejected,

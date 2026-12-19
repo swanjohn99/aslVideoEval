@@ -11,5 +11,18 @@
         "behavior": "Opens a blob Library lesson in Studio via Edit in Studio, saves a new instructional comment through web/app.js saveLibraryEntryContent and patchLibraryEntryContent, and verifies the persisted instruction survives reload."
       }
     ]
+  },
+  {
+    "file": "web/classes-data/preview.js",
+    "sha256": "5896f5c843da5ec8860dc1643755abf24a1c42730c22323cbd6d019ffe5bfbfd",
+    "lines": [447, 448, 449, 450, 451, 452, 453, 454, 455, 456, 457, 458, 459, 460, 461, 462, 463, 464, 465, 466, 467, 468, 469, 470, 471, 472, 473, 474, 475, 631, 652, 740],
+    "reason": "Classes browser DOM entrypoint wiring for staged embedded Authoring (?authoring=embedded): mounting <section data-authoring> with document regions/focus restoration, node-editor focus capture, and account-change disposal; all launcher, adapter, and lock logic has Node coverage.",
+    "tests": [
+      {
+        "file": "tests/functional-sync/browser/classes-embedded-authoring.test.js",
+        "name": "Staged Classes embedded Authoring launches from row and node editor with zero transition requests, guards read-only tab and ownership loss, and restores state on both Back paths",
+        "behavior": "Exercises both real Classes Edit in Studio launch controls in Chromium under ?authoring=embedded, traces transition requests, verifies second read-only tab and both Back paths."
+      }
+    ]
   }
 ]
