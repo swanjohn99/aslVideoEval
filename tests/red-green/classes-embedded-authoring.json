@@ -1,0 +1,15 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "web/classes-data/classes-authoring-source.js",
+    "web/classes-data/classes-adapter.js",
+    "web/classes-data/preview.js",
+    "web/classes-data/teacher-studio-store.js",
+    "web/studio-authoring.js",
+    "web/app.js"
+  ],
+  "reason": "Connect Classes to staged embedded Authoring without forced navigation saves, route instructional patches through the serialized Classes adapter with protection checks, and block simultaneous legacy Studio instructional writes.",
+  "name": "Classes embedded authoring mounts without saving and routes instructional patches through the serialized adapter",
+  "message": "RED-GREEN: staged embedded launch must mount from working state without saving",
+  "browser": "none"
+}
