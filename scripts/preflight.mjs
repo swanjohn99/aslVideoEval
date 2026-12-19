@@ -1,0 +1,100 @@
+import {execFileSync, spawnSync} from 'node:child_process';
+import {closeSync, existsSync, mkdirSync, openSync, readFileSync} from 'node:fs';
+
+import {resolve} from 'node:path';
+import {plan, argumentsFor} from './preflight-plan.mjs';
+import {replay} from './preflight-original.mjs';
+import {originalCommands} from './original-test-integrity.mjs';
+import {readClassifications} from './coverage/browser-only.mjs';
+
+const args = process.argv.slice(2);
+const quick = args.includes('--quick');
+const targets = args.filter(arg => arg !== '--quick');
+const [target = 'origin/main'] = targets;
+if (targets.length > 1 || target.startsWith('-')) {
+  console.error('Usage: npm run preflight -- [--quick] [target-ref]');
+  process.exit(2);
+}
+
+let base;
+try {
+  base = execFileSync('git', ['merge-base', 'HEAD', target], {encoding: 'utf8'}).trim();
+} catch {
+  console.error(`Cannot resolve a merge base with ${target}. Fetch the target and sufficient Git history.`);
+  process.exit(2);
+}
+
+const directory = 'test-results/preflight';
+mkdirSync(directory, {recursive: true});
+console.log(`Preflight against ${target} (${base.slice(0, 12)})`);
+const failures = [];
+function check(name, command, parameters, cwd = process.cwd()) {
+  const log = `${directory}/${name.replaceAll(':', '-')}.log`;
+  const fd = openSync(log, 'w');
+  let result;
+  try {
+    result = spawnSync(command, parameters, {cwd, stdio: ['ignore', fd, fd]});
+  } finally {
+    closeSync(fd);
+  }
+  if (result.status === 0) {
+    console.log('PASS', name);
+    return true;
+  }
+  failures.push(name);
+  console.error('FAIL', name, result.error?.message || result.signal || `exit ${result.status}`, log);
+}
+
+function run(name, ...parameters) {
+  check(name, process.execPath, [process.env.npm_execpath, 'run', '--silent', name, '--', ...parameters]);
+}
+
+check('whitespace', 'git', ['diff', '--check', base, '--']);
+run('html:check');
+if (!existsSync('node_modules/eslint')) {
+  console.error('Dependencies missing. Run npm run preflight:setup and retry. Preflight incomplete.');
+  process.exit(2);
+}
+function execute(groups, cwd) {
+  for (const [job, commands] of groups) {
+    for (const [index, command] of commands.entries()) {
+      const label = command.replace(/^npm run |^node --test tests\/|^node scripts\/coverage\//, '').split(' ')[0];
+      const name = [cwd ? 'original' : 'candidate', job, index + 1, label.replace(/[^a-zA-Z0-9_.-]/g, '-')].join('-');
+      check(name, process.execPath, argumentsFor(command, base), cwd);
+    }
+  }
+}
+
+async function full() {
+  const {parse} = await import('yaml');
+  const workflow = cwd => parse(readFileSync(resolve(cwd, '.github/workflows/pr-acceptance.yml'), 'utf8'));
+  const source = workflow(process.cwd());
+  const version = source.jobs.acceptance.steps.find(step => step.uses?.startsWith('actions/setup-node@')).with['node-version'];
+  if (process.versions.node.split('.')[0] !== version) {
+    console.warn('Node version differs from CI. Use Node ' + version + ' for parity.');
+  }
+  if (execFileSync('git', ['rev-parse', target + '^{commit}'], {encoding: 'utf8'}).trim() !== base) {
+    console.error('Target has advanced. Update the branch before relying on preflight.');
+    failures.push('base');
+  }
+  try {
+    readClassifications(process.cwd());
+    console.log('PASS browser classifications');
+  } catch (error) {
+    failures.push('classifications');
+    console.error(error.message, 'Review browser-only evidence with the owner. No hashes changed.');
+  }
+  const groups = plan(source, originalCommands);
+  execute(groups);
+  const changes = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], {encoding: 'utf8'});
+  if (changes) {
+    console.error('Original tests require a clean committed candidate. Commit intended changes and retry.');
+    failures.push('original');
+    return;
+  }
+  await replay(base, workflow, check, execute);
+}
+
+if (quick) run('quality:lint', base);
+else await full();
+if (failures.length) process.exitCode = 1;

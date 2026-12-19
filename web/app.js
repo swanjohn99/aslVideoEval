@@ -1,5 +1,6 @@
 import {createLibraryWorkspace,libraryLockPrefix} from './classes-data/library-workspace.js';
 import {libraryNode} from './classes-data/library-catalog.js';
+import {patchLibraryEntryContent} from './classes-data/library-instructional-patch.js';
 import {syncLibraryClasses} from './classes-data/library-background-sync.js';
 import {createActiveAppSession} from './active-app-session.js';
 import {mountClassArchiveView} from './class-archive-view.js';
@@ -2727,9 +2728,7 @@ function renderAssignmentDiscussion(context) {
 async function saveLibraryEntryContent(patch) {
   if (!studioLibraryEntry?.id) throw new Error('Library entry is unavailable.');
   if(studioBlobLibrary){
-    const next=structuredClone(studioBlobDocument),node=libraryNode(next,requestedLibraryNode||next.id);
-    if(Object.hasOwn(patch,'asset_id')&&node.asset_id&&node.asset_id!==patch.asset_id)node.video_replaced_at=Date.now();
-    for(const key of ['title','description','asset_id','comments','quiz'])if(Object.hasOwn(patch,key))node[key]=structuredClone(patch[key]);
+    const next=patchLibraryEntryContent(studioBlobDocument,patch,{nodeId:requestedLibraryNode});
     const result=await studioBlobLibrary.save(next);
     studioBlobDocument=await studioBlobLibrary.get(next.id);
     studioLibraryEntry=projectBlobLibraryNode(studioBlobDocument);
