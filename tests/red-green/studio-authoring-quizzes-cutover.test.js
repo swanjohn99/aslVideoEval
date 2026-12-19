@@ -100,29 +100,39 @@ test('Embedded Classes Authoring enables assignments, preserves quiz assessments
   const commits = [];
 
   const storage = createMemoryClassStorage();
-  const namespace = teacherClassNamespace('teacher-1');
-  const classStore = createClassStore({storage, namespace});
-  await classStore.installDownloadedClass('class-1', serverCourse, {revision: 1, active: 1, student_revision: 0});
+  const namespace = teacherClassNamespace({accountId: 'teacher-1', origin: 'http://localhost'});
+  const store = createClassStore(namespace, {storage});
+  online = true;
 
   const adapter = createClassesAdapter({
-    classStore,
+    store,
     namespace,
     locks: fakeLocks(),
     online: () => online,
     autosave: true,
     now: () => 5000,
+    prepareSave: async rec => ({
+      class_id: rec.class_id,
+      base_revision: rec.revision,
+      save_id: 'save-' + commits.length,
+      action: 'save',
+      active: 1,
+      teacher_bytes: new Uint8Array([1]),
+      student_bytes: null
+    }),
     transport: {
       readRevisions: async () => [{class_id: 'class-1', revision: serverRevision, active: 1, student_revision: 0}],
       readClass: async () => ({class_id: 'class-1', revision: serverRevision, active: 1, student_revision: 0, course: structuredClone(serverCourse)}),
       commitClass: async payload => {
         commits.push(payload);
         serverRevision += 1;
-        return {status: 'committed', revision: serverRevision, student_revision: 0};
+        return {revision: serverRevision, active: 1, student_revision: 0, accepted_at: 5000};
       }
     }
   });
 
-  await adapter.open();
+  await adapter.load();
+  online = false;
   const target = {accountId: 'teacher-1', classId: 'class-1', unitId: 'unit-1', itemId: 'assign-1', kind: 'assignment'};
 
   // Offline / unavailable participation check must leave protected content unchanged.

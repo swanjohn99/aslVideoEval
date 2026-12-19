@@ -5197,34 +5197,20 @@ async function loadLmsContext() {
         isLmsStudent = true;
       } else {
         let teacherData;
+        const legacyClassesEditUrl = !requestedLibraryEntryId && (pendingStudioFromClasses || studioStartupParams.get('edit') === '1');
         if (requestedLibraryEntryId) {
           skippedOperationalStateOnBoot = true;
           teacherData = await storage.loadTeacherClassBlobs({sync: false});
-        } else if (requestedUnitLessonId || requestedAssignment) {
-          // Local-first check: when opening a draft from Classes or refreshing a draft URL,
-          // IndexedDB already holds the latest saved class, so we can render immediately without
-          // blocking on remote class sync or teacher metadata.
-          const localData = await storage.loadTeacherClassBlobs({sync: false});
-          const localTarget = typeof storage.findTeacherDraftTarget === 'function'
-            ? await storage.findTeacherDraftTarget({
-              classId: requestedClass || null,
-              unitId: requestedUnitId || null,
-              lessonId: requestedUnitLessonId || null,
-              assignmentId: requestedAssignment || null
-            })
-            : null;
-          if (localTarget?.isDraft) {
-            studioDraftTarget = localTarget;
-            skippedOperationalStateOnBoot = true;
-            teacherData = localData;
-            if (!studioConnectivity.isOffline() && storage.teacherClassStore?.sync) {
-              void storage.teacherClassStore.sync().catch(error => console.warn('Background teacher class sync deferred:', error.message));
-            }
-          } else {
-            storage.prefetchTeacherWorkspaceMetadata();
-            teacherData = await storage.loadTeacherClassBlobs({sync: !studioConnectivity.isOffline()});
-          }
         } else {
+          if (legacyClassesEditUrl) {
+            pendingStudioFromClasses = false;
+            const cleaned = new URLSearchParams(studioStartupParams);
+            cleaned.delete('edit');
+            cleaned.delete('from');
+            const query = cleaned.toString();
+            window.history.replaceState(null, '', query ? `/studio?${query}` : '/studio');
+            notify('Edit class lessons and assignments directly from Classes.', false);
+          }
           storage.prefetchTeacherWorkspaceMetadata();
           teacherData = await storage.loadTeacherClassBlobs({sync: !studioConnectivity.isOffline()});
         }
@@ -5449,26 +5435,6 @@ async function boot() {
         studioLibraryEntry = requestedLibraryWorkspace?await openBlobLibrary():await storage.request('/api/teaching-library/' + encodeURIComponent(requestedLibraryEntryId));
       } catch (error) {
         notify('Could not open Library entry in Studio: ' + error.message, true);
-      }
-    } else if (isLmsTeacher && !studioDraftTarget && lmsDashboard?.class_blobs_teacher && typeof storage.findTeacherDraftTarget === 'function') {
-      const requestedDraftLessonId = studioStartupParams.get('unit_lesson');
-      const requestedDraftAssignmentId = studioStartupParams.get('assignment');
-      const hasPublishedLesson = requestedDraftLessonId && studioLessons().some(row => row.item.id === requestedDraftLessonId);
-      const hasPublishedAssignment = requestedDraftAssignmentId && Boolean(lmsAssignmentContext(requestedDraftAssignmentId));
-      if ((requestedDraftLessonId && !hasPublishedLesson) || (requestedDraftAssignmentId && !hasPublishedAssignment)) {
-        try {
-          const found = await storage.findTeacherDraftTarget({
-            classId: studioStartupParams.get('class') || null,
-            unitId: studioStartupParams.get('unit') || null,
-            lessonId: requestedDraftLessonId || null,
-            assignmentId: requestedDraftAssignmentId || null
-          });
-          if (found?.isDraft) {
-            studioDraftTarget = found;
-          }
-        } catch (error) {
-          console.warn('Could not resolve Studio draft target:', error.message);
-        }
       }
     }
     if(studioTabbed()){

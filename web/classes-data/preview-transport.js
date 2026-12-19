@@ -47,6 +47,7 @@ export async function readParticipation(classId,ids){
 
 export function createPreviewTransport(){
   return {
+    readParticipation,
     async readServerTime(){
       const r=await fetch('/api/release',{cache:'no-store',credentials:'same-origin'});
       if(!r.ok)throw Error('Could not verify server time. Try again or work offline.');

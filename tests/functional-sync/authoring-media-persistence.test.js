@@ -30,7 +30,8 @@ test('Instruction mutation builders support add, edit, delete, video replacement
   assert.equal(isAuthoringVideoFile(null), false);
 
   assert.equal(supportsEmbeddedClassesAuthoring({kind: 'lesson'}), true);
-  assert.equal(supportsEmbeddedClassesAuthoring({kind: 'assignment'}), false);
+  assert.equal(supportsEmbeddedClassesAuthoring({kind: 'assignment'}), true);
+  assert.equal(supportsEmbeddedClassesAuthoring({kind: 'unit'}), false);
 
   const item = {
     id: 'lesson-1',

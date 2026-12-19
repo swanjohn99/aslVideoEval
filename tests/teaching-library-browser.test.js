@@ -109,39 +109,39 @@ test('current Teacher Response Library supports filtering, persisted favorites, 
   assert.deepEqual(errors,[]);
 });
 
-test('current Classes editor opens Studio and persists teacher instructional content', {timeout:180000},async t=>{
+test('current Classes editor opens embedded Authoring and persists teacher instructional content', {timeout:180000},async t=>{
   const {session}=await classroomBrowser(t);
   const teacher=await session('teacher');
-  const ids=await createPublishedAssignment(teacher);
+  await createPublishedAssignment(teacher);
   const page=teacher.page;
-  const popup=page.waitForEvent('popup');
-  await page.getByRole('button',{name:'Edit Signed introduction in Studio',exact:true}).click();
-  const studio=await popup;
-  await studio.waitForURL(/\/studio\?/);
-  assert.equal(new URL(studio.url()).searchParams.get('assignment'),ids.assignmentId);
-  const instructions=studio.locator('#unit-discussion');
-  async function expandInstructions(){
-    const toggle=instructions.locator('[data-instructions-toggle]');
-    await toggle.waitFor({state:'visible'});
-    if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
-    assert.equal(await toggle.getAttribute('aria-expanded'),'true');
-    await instructions.locator('[data-fixed-add-instruction]').waitFor({state:'visible'});
-  }
-  await expandInstructions();
-  await instructions.locator('[data-fixed-add-instruction]').click();
+  const openEmbedded=async()=>{
+    await page.getByRole('button',{name:'Edit Signed introduction in Studio',exact:true}).click();
+    await page.locator('[data-authoring]').waitFor({state:'visible'});
+  };
+  await openEmbedded();
+  const authoring=page.locator('[data-authoring]');
+  await authoring.locator('[data-authoring-text]').click();
   const text='Practice the introduction before responding.';
-  const savedInstruction=instructions.locator('.unit-comment.is-instruction').getByText(text,{exact:true});
-  await instructions.locator('[contenteditable="true"]').fill(text);
-  await instructions.locator('[data-submit]').click();
-  await savedInstruction.waitFor({state:'visible'});
-  await studio.reload();
-  await expandInstructions();
-  await savedInstruction.waitFor({state:'visible'});
-  await instructions.locator('[data-fixed-add-instruction]').click();
-  await instructions.locator('[data-comment-file]').setInputFiles(await syntheticVideo(studio));
-  await studio.getByRole('dialog').getByRole('button',{name:'Use video',exact:true}).click();
-  await instructions.locator('.unit-comment.is-instruction').getByRole('button',{name:/^(Play video|Playing in stage)$/}).waitFor({timeout:120000});
-  await studio.reload();
-  await expandInstructions();
-  await instructions.locator('.unit-comment.is-instruction').getByRole('button',{name:/^(Play video|Playing in stage)$/}).waitFor({timeout:120000});
+  await authoring.locator('[contenteditable="true"]').fill(text);
+  await authoring.locator('[data-authoring-save]').click();
+  await authoring.locator('[data-authoring-list]').getByText(text).waitFor({state:'visible'});
+  await authoring.locator('[data-authoring-back]').click();
+  await authoring.waitFor({state:'hidden'});
+
+  await page.reload();
+  await page.getByRole('button',{name:'Expand to show units for Functional ASL'}).click();
+  await page.getByRole('button',{name:'Expand to show lessons and assignments for Introductions'}).click();
+  await openEmbedded();
+  await authoring.locator('[data-authoring-list]').getByText(text).waitFor({state:'visible'});
+  await authoring.locator('[data-authoring-file]').setInputFiles(await syntheticVideo(page));
+  await page.getByRole('dialog').getByRole('button',{name:'Use video',exact:true}).click();
+  await authoring.locator('[data-authoring-list] button').filter({hasText:/^Video instruction/}).first().waitFor({timeout:120000});
+  await authoring.locator('[data-authoring-back]').click();
+  await authoring.waitFor({state:'hidden'});
+
+  await page.reload();
+  await page.getByRole('button',{name:'Expand to show units for Functional ASL'}).click();
+  await page.getByRole('button',{name:'Expand to show lessons and assignments for Introductions'}).click();
+  await openEmbedded();
+  await authoring.locator('[data-authoring-list] button').filter({hasText:/^Video instruction/}).first().waitFor({timeout:120000});
 });
