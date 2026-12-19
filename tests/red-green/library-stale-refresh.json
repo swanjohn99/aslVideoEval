@@ -1,0 +1,11 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "web/classes-data/library-workspace.js",
+    "web/classes-data/library-reconciliation.js"
+  ],
+  "reason": "An older Library manifest refresh arriving after a newly accepted entry must not delete the accepted entry or regress library_revision in editable workspaces, saved-only readers, or Classes reconciliation.",
+  "name": "Stale Library refresh preserves accepted entries and never regresses revision",
+  "message": "RED-GREEN: Stale Library refresh preserves accepted entries and never regresses revision",
+  "browser": "none"
+}
