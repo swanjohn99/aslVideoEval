@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "paths": ["web/classes-data/library-catalog.js"],
+  "reason": "Reject linked Library targets, linked unit ancestry, and detached caller objects while allowing copied Library nodes in libraryNode and libraryStudioUrl.",
+  "name": "Library authoring lookup rejects linked targets and detached nodes",
+  "message": "RED-GREEN: Library authoring lookup rejects linked targets and detached nodes",
+  "browser": "none"
+}
