@@ -60,7 +60,9 @@ function execute(groups, cwd) {
     for (const [index, command] of commands.entries()) {
       const label = command.replace(/^npm run |^node --test tests\/|^node scripts\/coverage\//, '').split(' ')[0];
       const name = [cwd ? 'original' : 'candidate', job, index + 1, label.replace(/[^a-zA-Z0-9_.-]/g, '-')].join('-');
-      check(name, process.execPath, argumentsFor(command, base), cwd);
+      const parameters = argumentsFor(command, base);
+      if (cwd && command === 'node scripts/coverage/browser-behaviors.mjs') parameters.push('--original-overlay');
+      check(name, process.execPath, parameters, cwd);
     }
   }
 }

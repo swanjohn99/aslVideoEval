@@ -9,6 +9,7 @@ const exclusions = [':(exclude,glob)**/*.test.*', ':(exclude,glob)**/*.spec.*',
   ':(exclude,glob)**/tests/**', ':(exclude)slide-recorder/src/test'];
 const suites = ['acceptance', 'policies', 'tests', 'browser', 'comment-sync',
   'media', 'offline', 'classroom', 'accessibility'];
+const mappedBrowserCommand = 'node scripts/coverage/browser-behaviors.mjs';
 
 function git(cwd, args, input) {
   return execFileSync('git', args, {cwd, input, maxBuffer: 32 * 1024 * 1024});
@@ -40,7 +41,7 @@ export function originalCommands(workflow, suite) {
       throw Error('Unsupported original step configuration: ' + suite);
     }
     if (step.run === 'npm ci') continue;
-    if (step.run !== 'node scripts/coverage/browser-behaviors.mjs' &&
+    if (step.run !== mappedBrowserCommand &&
         !/^(?:npm run (?:test:|check:)|node --test |npx playwright install --with-deps )/.test(step.run)) {
       throw Error('Unsupported original command: ' + step.run);
     }
@@ -52,12 +53,17 @@ export function originalCommands(workflow, suite) {
   return commands;
 }
 
+export function originalExecutionCommand(command) {
+  return command === mappedBrowserCommand ? mappedBrowserCommand + ' --original-overlay' : command;
+}
+
 async function runOriginal(suite) {
   const {parse} = await import('yaml');
   const workflow = parse(readFileSync('.github/workflows/pr-acceptance.yml', 'utf8'));
   for (const command of originalCommands(workflow, suite)) {
-    console.log('Original command: ' + command);
-    execFileSync('bash', ['-e', '-o', 'pipefail', '-c', command], {stdio: 'inherit'});
+    const execution = originalExecutionCommand(command);
+    console.log('Original command: ' + execution);
+    execFileSync('bash', ['-e', '-o', 'pipefail', '-c', execution], {stdio: 'inherit'});
   }
 }
 
