@@ -1,0 +1,20 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "web/classes-data/classes-authoring-source.js",
+    "web/classes-data/preview.js",
+    "web/studio-authoring.js",
+    "web/studio-authoring-instructions.js",
+    "web/studio-authoring-mutations.js",
+    "web/studio-authoring-media.js",
+    "web/studio-authoring-editor.js",
+    "web/templates/studio-authoring.html",
+    "web/classes.html",
+    "web/library.html",
+    "web/studio-authoring.css"
+  ],
+  "reason": "Enable rich-text instruction editing, video playback, upload, and recording inside the shared embedded Studio Authoring shell, wire real dirty/recording/saving Back guards, and activate embedded authoring for supported non-quiz Classes lessons while retaining the existing Studio route for assignments.",
+  "name": "Embedded Authoring activates for supported Classes lessons, retains legacy route for assignments, and wires editor actions",
+  "message": "RED-GREEN: launchClassesAuthoringSource must retain the legacy route when shouldMount returns false",
+  "browser": "none"
+}

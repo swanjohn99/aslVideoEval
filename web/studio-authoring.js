@@ -79,18 +79,12 @@ function bindControls(root, options, active, signal) {
   field('back').focus();
 }
 
-function bindInstructionList(root, {instructions, actions}, active, signal) {
-  if (instructions === undefined) return;
+function renderInstructionRows(root, instructions, select, active, signal) {
   const list = root.querySelector('[data-authoring-list]');
   const empty = root.querySelector('[data-authoring-empty]');
   const template = root.querySelector('[data-authoring-row]');
-  signal.addEventListener('abort', () => {
-    list.replaceChildren();
-    empty.hidden = true;
-  }, {once:true});
   list.replaceChildren();
   empty.hidden = instructions.length !== 0;
-  const select = actions.select;
   for (const {id,label,preview} of instructions) {
     const row = template.content.cloneNode(true);
     const button = row.querySelector('[data-authoring-select]');
@@ -106,10 +100,42 @@ function bindInstructionList(root, {instructions, actions}, active, signal) {
   }
 }
 
+function bindInstructionList(root, {instructions, actions}, active, signal) {
+  if (instructions === undefined) return () => {};
+  const list = root.querySelector('[data-authoring-list]');
+  const empty = root.querySelector('[data-authoring-empty]');
+  signal.addEventListener('abort', () => {
+    list.replaceChildren();
+    empty.hidden = true;
+  }, {once:true});
+  const render = rows => renderInstructionRows(root, rows, actions.select, active, signal);
+  render(instructions);
+  return render;
+}
+
+function mergePendingWork(parentPending, editorPending) {
+  if (!parentPending && !editorPending) return undefined;
+  return () => {
+    const a = parentPending?.() || {};
+    const b = editorPending?.() || {};
+    return {
+      recording: Boolean(a.recording || b.recording),
+      saving: Boolean(a.saving || b.saving),
+      dirty: Boolean(a.dirty || b.dirty)
+    };
+  };
+}
+
 async function resolveInstructions({instructions, item}) {
   if (instructions !== undefined || item === undefined) return instructions;
   const {authoringInstructionRows, authoringItemInstructions} = await import('./studio-authoring-instructions.js');
   return authoringInstructionRows(authoringItemInstructions(item));
+}
+
+async function loadEditorBinder(options) {
+  if (!options.editor) return null;
+  const {bindAuthoringEditor} = await import('./studio-authoring-editor.js');
+  return bindAuthoringEditor;
 }
 
 function suspendParent(root, {parentRegions, returnFocus}, signal) {
@@ -148,17 +174,35 @@ export async function mountAuthoring(root, options) {
   sessions.add(root);
   parentSignal?.addEventListener("abort", dispose, {once:true, signal:controller.signal});
   try {
-    const [acquired, instructions] = await Promise.all([
+    const [acquired, instructions, bindEditor] = await Promise.all([
       session.acquire(key),
-      resolveInstructions(options)
+      resolveInstructions(options),
+      loadEditorBinder(options)
     ]);
     if (!acquired || !active()) {
       dispose();
       return null;
     }
-    suspendParent(root, options, controller.signal);
-    bindInstructionList(root, {...options, instructions}, active, controller.signal);
-    bindControls(root, options, active, controller.signal);
+    const renderRef = {current: null};
+    const boundEditor = bindEditor
+      ? bindEditor(root, {
+          item: options.item,
+          editor: options.editor,
+          active,
+          signal: controller.signal,
+          renderList: rows => renderRef.current?.(rows)
+        })
+      : null;
+    const mergedOptions = boundEditor
+      ? {
+          ...options,
+          actions: {...boundEditor.actions, ...options.actions},
+          pendingWork: mergePendingWork(options.pendingWork, boundEditor.pendingWork)
+        }
+      : options;
+    suspendParent(root, mergedOptions, controller.signal);
+    renderRef.current = bindInstructionList(root, {...mergedOptions, instructions}, active, controller.signal);
+    bindControls(root, mergedOptions, active, controller.signal);
     return {active, dispose};
   } catch (error) {
     dispose();

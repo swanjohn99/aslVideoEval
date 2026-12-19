@@ -30,9 +30,9 @@ const needsSave=state=>state.dirty||state.pending||(state.revision??0)<1;
 
 // Until embedded Authoring is wired up, keep the existing save-before-launch
 // mechanism, but never construct a URL using a stale occurrence.
-export async function launchClassesAuthoringSource(target,{current,online,save,launch,mount=null,urlFor=studioEditUrl}){
+export async function launchClassesAuthoringSource(target,{current,online,save,launch,mount=null,shouldMount=null,urlFor=studioEditUrl}){
   let resolved=resolveClassesAuthoringSource(current(),target);
-  if(typeof mount==='function')return mount(resolved);
+  if(typeof mount==='function'&&(typeof shouldMount==='function'?shouldMount(resolved):true))return mount(resolved);
   if(resolved.state.sending)return;
   if(needsSave(resolved.state)){
     if(!online())throw Error('Go online and save this class before editing in Studio.');
@@ -41,4 +41,8 @@ export async function launchClassesAuthoringSource(target,{current,online,save,l
     if(needsSave(resolved.state)||resolved.state.sending)return;
   }
   return launch(urlFor(resolved),resolved.source.accountId);
+}
+
+export function supportsEmbeddedClassesAuthoring(resolved){
+  return resolved?.kind==='lesson';
 }

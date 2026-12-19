@@ -14,14 +14,19 @@
   },
   {
     "file": "web/classes-data/preview.js",
-    "sha256": "5896f5c843da5ec8860dc1643755abf24a1c42730c22323cbd6d019ffe5bfbfd",
-    "lines": [447, 448, 449, 450, 451, 452, 453, 454, 455, 456, 457, 458, 459, 460, 461, 462, 463, 464, 465, 466, 467, 468, 469, 470, 471, 472, 473, 474, 475, 631, 652, 740],
-    "reason": "Classes browser DOM entrypoint wiring for staged embedded Authoring (?authoring=embedded): mounting <section data-authoring> with document regions/focus restoration, node-editor focus capture, and account-change disposal; all launcher, adapter, and lock logic has Node coverage.",
+    "sha256": "842ade89cee6b3756ddce5b0be564acc138f46d988b4c75fc99d2c0d88bb9c5a",
+    "lines": [62, 63, 64, 65, 66, 67, 458, 459, 460, 461, 462, 463, 464, 465, 466, 467, 468, 469, 470, 471, 472, 473, 474, 475, 476, 477, 478, 479, 480, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493, 494, 495, 496, 653, 674, 762],
+    "reason": "Classes browser DOM entrypoint wiring for embedded Authoring (getAuthoringMedia, openEmbeddedAuthoring mounting <section data-authoring> with document regions/focus restoration and Classes adapter callbacks, node-editor focus capture, and account-change disposal); all launcher, adapter, mutations, media client, editor, and lock logic has Node coverage.",
     "tests": [
       {
         "file": "tests/functional-sync/browser/classes-embedded-authoring.test.js",
         "name": "Staged Classes embedded Authoring launches from row and node editor with zero transition requests, guards read-only tab and ownership loss, and restores state on both Back paths",
         "behavior": "Exercises both real Classes Edit in Studio launch controls in Chromium under ?authoring=embedded, traces transition requests, verifies second read-only tab and both Back paths."
+      },
+      {
+        "file": "tests/functional-sync/browser/authoring-rich-text-video.test.js",
+        "name": "Classes embedded Authoring supports rich-text CRUD, player selection, controlled recording, denied permission, upload cancellation, Back guards, and zero Evaluation requests",
+        "behavior": "Exercises default /classes lesson launch into embedded Authoring in Chromium, verifying rich-text add/edit/cancel/delete, video upload and player selection, controlled recording, denied permission, Back guards, repeated entry, and zero Evaluation requests."
       }
     ]
   }
