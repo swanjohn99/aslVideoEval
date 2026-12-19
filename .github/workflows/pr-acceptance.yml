@@ -83,6 +83,7 @@ jobs:
       - run: npm ci
       - run: npm run test:quality
       - run: node --test tests/browser-launch.test.js
+      - run: node --test tests/prototype-preflight.test.js tests/prototype-preflight-workflow.test.js
       - run: node --test tests/protected-code-audit.test.js tests/original-test-integrity.test.js tests/original-mapped-browser.test.js tests/original-workflow-compatibility.test.js tests/original-test-exceptions.test.js tests/test-integrity-report.test.js
   policies:
     name: Functional policies and authorization
@@ -401,6 +402,14 @@ jobs:
           node --input-type=module <<'NODE'
           const expected = ["acceptance","lint-architecture","static","fixtures","policies","coverage","mutation","media","offline","classroom","accessibility","tests","browser","comment-sync","build","original-tests","red-green"];
           const results = JSON.parse(process.env.PR_JOB_RESULTS);
+          if (process.env.GITHUB_EVENT_NAME === "pull_request") {
+            const { readFileSync } = await import("node:fs");
+            const { pull_request: pr } = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+            if (pr.head.ref === "prototype" && pr.base.ref === "main") {
+              console.error("Direct prototype-to-main PRs are forbidden; port accepted changes from fresh main.");
+              process.exit(1);
+            }
+          }
           const failures = expected.filter(id => results[id]?.result !== "success");
           if (Object.keys(results).length !== expected.length || failures.length) {
             console.error("PR acceptance failed:", JSON.stringify(results));

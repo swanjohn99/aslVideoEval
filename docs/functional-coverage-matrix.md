@@ -380,3 +380,15 @@ Plan and owner decisions: [Concurrent additive Library copies](shared-library-in
 - **Teacher Response Library & folder import/export:** Excluded from #491; Teacher Response Library retains its unique-title validation in `web/response-library-adapter.js`, and folder import/export retains `web/shared-library-operations.js`.
 - **Cross-engine multi-tab copy tests:** Multi-tab live copy journeys target mandatory Chromium (`Classes and Library browser regressions`), relying on existing three-engine IndexedDB/Web Locks recovery (`npm run test:sync:browser`) for Firefox/WebKit storage durability unless an engine-specific defect appears.
 - **Screen-reader output:** Keyboard focus, labels, and dialog preservation are verified in Chromium (`#500`, `#501`); full assistive-technology narration remains manual.
+
+
+### Prototype preflight infrastructure (#521)
+
+Owner agreement: December 19, 2026 implementation conversation. No application UI/business-rule coverage is introduced by this policy change. Mandatory PR selection: Static analysis fixtures, `node --test tests/prototype-preflight.test.js tests/prototype-preflight-workflow.test.js`.
+
+| Risk / agreed scenario | Evidence | State |
+| --- | --- | --- |
+| Exact local branch and consistent push identity only; PR, merge group, detached and override attempts | Context selection table | Local fixture verified |
+| Fresh, cached, partial and stale locked dependencies; failed install is explicit | Isolated Git repo and fake npm/Playwright process capture | Local fixture verified; real platform/install smoke pending |
+| Browser launch/download or lifecycle hooks in prototype | Original setup assertion RED; identical test GREEN, direct argv and control validation | Local fixture verified; hosted prototype execution pending |
+| Weakened production acceptance or direct prototype-to-main PR | Existing PR gate failure cases retained; actual gate script rejects direct prototype main PR; changed control fixture rejected | Local targeted fixture verified; full hosted acceptance pending |

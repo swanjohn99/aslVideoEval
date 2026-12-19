@@ -6,12 +6,16 @@ import {plan, argumentsFor} from './preflight-plan.mjs';
 import {replay} from './preflight-original.mjs';
 import {originalCommands} from './original-test-integrity.mjs';
 import {readClassifications} from './coverage/browser-only.mjs';
+import {currentMode, verifyControls, changedSyntaxFiles, prototypeCommands} from './prototype-policy.mjs';
+import {dependencies} from './preflight-setup.mjs';
 
 const args = process.argv.slice(2);
+const prototype = currentMode() === 'prototype';
 const quick = args.includes('--quick');
 const targets = args.filter(arg => arg !== '--quick');
 const [target = 'origin/main'] = targets;
-if (targets.length > 1 || target.startsWith('-')) {
+if (targets.length > 1 || target.startsWith('-') || (prototype && target !== 'origin/main') ||
+    (quick && !prototype && (process.env.GITHUB_ACTIONS || process.env.GITHUB_EVENT_NAME || process.env.CI))) {
   console.error('Usage: npm run preflight -- [--quick] [target-ref]');
   process.exit(2);
 }
@@ -29,6 +33,7 @@ mkdirSync(directory, {recursive: true});
 console.log(`Preflight against ${target} (${base.slice(0, 12)})`);
 const failures = [];
 function check(name, command, parameters, cwd = process.cwd()) {
+  const started = performance.now();
   const log = `${directory}/${name.replaceAll(':', '-')}.log`;
   const fd = openSync(log, 'w');
   let result;
@@ -38,7 +43,7 @@ function check(name, command, parameters, cwd = process.cwd()) {
     closeSync(fd);
   }
   if (result.status === 0) {
-    console.log('PASS', name);
+    console.log('PASS', name, Math.round(performance.now()-started) + ' ms');
     return true;
   }
   failures.push(name);
@@ -49,12 +54,20 @@ function run(name, ...parameters) {
   check(name, process.execPath, [process.env.npm_execpath, 'run', '--silent', name, '--', ...parameters]);
 }
 
-check('whitespace', 'git', ['diff', '--check', base, '--']);
-run('html:check');
-if (!existsSync('node_modules/eslint')) {
-  console.error('Dependencies missing. Run npm run preflight:setup and retry. Preflight incomplete.');
-  process.exit(2);
+function reduced() {
+  verifyControls();
+  const major = Number(process.versions.node.split('.')[0]);
+  if (major < 22) throw Error('Install Node 22 and npm before running preflight.');
+  if (major !== 22) console.warn('CI uses Node 22. Current runtime:', process.version);
+  dependencies(true);
+  const started = performance.now();
+  for (const {name,command,args: parameters} of prototypeCommands(base, changedSyntaxFiles(base))) {
+    check(name, command, parameters);
+  }
+  console.log('Prototype checks (excluding dependency setup): ' + Math.round(performance.now()-started) + ' ms');
+  if (failures.length) process.exitCode = 1;
 }
+
 function execute(groups, cwd) {
   for (const [job, commands] of groups) {
     for (const [index, command] of commands.entries()) {
@@ -97,6 +110,16 @@ async function full() {
   await replay(base, workflow, check, execute);
 }
 
-if (quick) run('quality:lint', base);
-else await full();
+if (prototype) {
+  reduced();
+} else {
+  check('whitespace', 'git', ['diff', '--check', base, '--']);
+  run('html:check');
+  if (!existsSync('node_modules/eslint')) {
+    console.error('Dependencies missing. Run npm run preflight:setup and retry. Preflight incomplete.');
+    process.exit(2);
+  }
+  if (quick) run('quality:lint', base);
+  else await full();
+}
 if (failures.length) process.exitCode = 1;
