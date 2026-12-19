@@ -86,6 +86,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
   authorize=defaultAuthorize,canWrite=defaultCanWrite,onSaved=defaultOnSaved,saveId=()=>crypto.randomUUID(),releaseId=RELEASE_ID}={}){
   namespaceKey(namespace);
   const knownLibraryRevision=meta=>validRevision(meta?.library_revision)?meta.library_revision:-1;
+  const currentBaseRevision=async()=>Math.max(knownLibraryRevision((await storage.readAll()).meta),0);
   const protectedByRevision=(rec,manifestRevision)=>Boolean(rec&&validRevision(rec.min_delete_revision)&&manifestRevision<rec.min_delete_revision);
   let closed=false,readerSnapshot=null,readerRevision=-1;
   const isReadOnly=()=>closed||!canWrite();
@@ -194,8 +195,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
   async function mutate(entry,deleted){
     return locked(async()=>{
       if(entry.library_type!==type||!validRevision(entry.revision))throw Error('Invalid Library edit');
-      const {classes,meta}=await storage.readAll();
-      const current=classes[entry.id]||null;
+      const current=await storage.readClass(entry.id);
       if(current?.outbox&&current.attempted!==false)throw fail('Retry or resolve the pending Library change first.','SAVE_PENDING');
       if((current?.revision??0)!==entry.revision)throw fail('Library entry changed. Refresh before editing.','LOCAL_CHANGED');
       if(deleted&&!current)return {status:'clean',record:null};
@@ -207,7 +207,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       const box={id:entry.id,type,revision:entry.revision,
         protectedContentChanged:Boolean(current?.outbox?.protectedContentChanged||protectedContentChanged(before,deleted?null:entry)),
         propagate:deleted||!before||visible(before)!==visible(entry),save_id:saveId(),deleted,bytes:deleted?null:bytes,release_id:releaseId,
-        base_library_revision:Math.max(knownLibraryRevision(meta),0)};
+        base_library_revision:await currentBaseRevision()};
       check();
       const rec=await storage.updateClass(entry.id,()=>({id:entry.id,type,revision:entry.revision,bytes,deleted,status:'pending',attempted:false,accepted_bytes:current?.outbox?current.accepted_bytes:current?.bytes??null,outbox:box}));
       void reportSave(rec.id,'queued','Saving '+entry.title+'…');
