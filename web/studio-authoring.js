@@ -100,6 +100,12 @@ function bindInstructionList(root, {instructions, actions}, active, signal) {
   }
 }
 
+async function resolveInstructions({instructions, item}) {
+  if (instructions !== undefined || item === undefined) return instructions;
+  const {authoringInstructionRows, authoringItemInstructions} = await import('./studio-authoring-instructions.js');
+  return authoringInstructionRows(authoringItemInstructions(item));
+}
+
 function suspendParent(root, {parentRegions, returnFocus}, signal) {
   if (!parentRegions?.length) return;
   const view = root.ownerDocument?.defaultView;
@@ -136,12 +142,16 @@ export async function mountAuthoring(root, options) {
   sessions.add(root);
   parentSignal?.addEventListener("abort", dispose, {once:true, signal:controller.signal});
   try {
-    if (!await session.acquire(key) || !active()) {
+    const [acquired, instructions] = await Promise.all([
+      session.acquire(key),
+      resolveInstructions(options)
+    ]);
+    if (!acquired || !active()) {
       dispose();
       return null;
     }
     suspendParent(root, options, controller.signal);
-    bindInstructionList(root, options, active, controller.signal);
+    bindInstructionList(root, {...options, instructions}, active, controller.signal);
     bindControls(root, options, active, controller.signal);
     return {active, dispose};
   } catch (error) {
