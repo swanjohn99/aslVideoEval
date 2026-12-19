@@ -8,6 +8,7 @@ import {createClassStore,createIndexedClassStorage,teacherClassNamespace,workspa
 import {createClassBlobController} from './class-blob-controller.js';
 import {readTeacherRevisionScope} from './teacher-revision-sync.js';
 import {applyInstructionalPatch,assertInstructionalPatchAllowed} from './classes-instructional-patch.js';
+import {isAuthoringLocked} from '../studio-authoring.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 import {definitionRevision} from '../../shared/classes-data/model.js';
 import {RELEASE_ID} from '../release-id.js';
@@ -143,6 +144,7 @@ export function createTeacherStudioStore({
   encode,
   releaseId=RELEASE_ID,
   online=()=>globalThis.navigator?.onLine!==false,
+  locks=globalThis.navigator?.locks,
   onChange=null
 }){
   const resolvedNamespace=namespace||teacherClassNamespace({accountId,origin});
@@ -428,6 +430,14 @@ export function createTeacherStudioStore({
         throw workspaceError('UNSUPPORTED','Saving class changes is unavailable in this environment.');
       }
       assertInstructionalPatchAllowed(patch);
+      if(resolvedNamespace.accountId&&await isAuthoringLocked({
+        accountId:String(resolvedNamespace.accountId),
+        workspace:'classes',
+        documentId:String(classId),
+        nodeId:String(itemId)
+      },locks)){
+        throw workspaceError('AUTHORING_LOCKED','This item is currently open for authoring in Classes. Close it there before editing here.');
+      }
       const outcome=await controller.editAndCommitClass(classId,async record=>{
         const baseCourse=recordCourse(record);
         if(patch.appendComment!==undefined&&record?.dirty){

@@ -1,0 +1,11 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "cloudflare/library-blobs.js",
+    "migrations-personal/9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz_library_deleted_entries.sql"
+  ],
+  "reason": "Prevent replaying a frozen base_revision=0 Library create after deletion from resurrecting the deleted entry or re-registering its media, and reject mismatched library_type replays with 409 WORKSPACE_CHANGED.",
+  "name": "replaying a frozen Library create after deletion rejects with 409 without resurrecting",
+  "message": "RED-GREEN: replaying a frozen Library create after deletion must reject with 409 WORKSPACE_CHANGED",
+  "browser": "none"
+}

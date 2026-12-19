@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "paths": ["shared/classes-data/library-model.js"],
+  "reason": "Expose prepareLibraryCopy in shared/classes-data/library-model.js to build independent copies with fresh IDs for all four instructional types while preserving media IDs and live nested links, allowing duplicate titles, leaving sources unchanged, and rejecting unsupported sources.",
+  "name": "prepareLibraryCopy builds independent copies with fresh IDs and rejects unsupported sources",
+  "message": "RED-GREEN: prepareLibraryCopy builds independent copies with fresh IDs and rejects unsupported sources",
+  "browser": "none"
+}
