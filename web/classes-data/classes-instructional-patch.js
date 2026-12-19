@@ -1,3 +1,5 @@
+import {validateAssessment} from '../../shared/classes-data/instructional-content.js';
+
 const patchError=(code,message)=>Object.assign(new Error(message),{code});
 
 // Reject Classes-owned metadata edits before entering any write transaction.
@@ -5,6 +7,23 @@ export function assertInstructionalPatchAllowed(patch={}){
   if(patch.title!==undefined||patch.publication_state!==undefined){
     throw patchError('READ_ONLY','Edit item titles and publication state in Classes.');
   }
+}
+
+function applyAssessmentPatch(item,assessment){
+  if(assessment===undefined)return;
+  if(item.type!=='assignment'){
+    throw patchError('INVALID_REQUEST','Quizzes can only be saved on assignments.');
+  }
+  if(assessment===null){
+    delete item.assessment;
+    return;
+  }
+  try{
+    validateAssessment(assessment,{published:item.publication_state==='published'});
+  }catch(error){
+    throw patchError('INVALID_REQUEST',error.message);
+  }
+  item.assessment=structuredClone(assessment);
 }
 
 // Apply an instructional content patch to an already authorized class item in memory.
@@ -18,6 +37,7 @@ export function applyInstructionalPatch(item,patch={},now=Date.now()){
   if(patch.appendComment!==undefined&&!patch.appendComment?.id){
     throw patchError('INVALID_REQUEST','Comment ID is required.');
   }
+  applyAssessmentPatch(item,patch.assessment);
   if(patch.description!==undefined){
     item.description=structuredClone(patch.description);
   }

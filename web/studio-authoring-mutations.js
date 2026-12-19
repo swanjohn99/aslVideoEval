@@ -1,8 +1,10 @@
 import {commentAttachments} from '../shared/classes-data/comment-rich-text.js';
+import {buildCheckpointQuestionPayload} from './studio-question-controls.js';
 
 const VIDEO_EXT = /\.(mp4|mov|m4v|webm|ogv|ogg|mkv|avi|3gp)$/i;
 const nonEmpty = value => typeof value === 'string' && value.trim() ? value.trim() : '';
 const mutationError = (code, message) => Object.assign(new Error(message), {code});
+const isAssignmentItem = item => Boolean(item && ((item.library_type || item.type) === 'assignment' || item.is_assignment));
 
 export function formatAuthoringTimestamp(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return '';
@@ -27,6 +29,121 @@ export function canReplaceInstructionVideo(instruction) {
   return Boolean(instruction && instruction.asset_id && instruction.comment_kind !== 'question');
 }
 
+export function canAuthorVideoCheckpoint(item, {selected = null, timestamp = null, isReply = false, locked = false} = {}) {
+  return Boolean(
+    isAssignmentItem(item) &&
+    !locked &&
+    !isReply &&
+    selected?.asset_id &&
+    Number.isFinite(timestamp) &&
+    timestamp >= 0
+  );
+}
+
+export function canEditQuizCheckpoint(instruction, {locked = false} = {}) {
+  return Boolean(!locked && instruction && !instruction.is_prompt && instruction.comment_kind === 'question');
+}
+
+export function canDeleteQuizCheckpoint(instruction, {canDelete = true, locked = false} = {}) {
+  return Boolean(canDelete && !locked && instruction && !instruction.is_prompt && instruction.comment_kind === 'question');
+}
+
+function assertCheckpointWritable(item, {locked = false, verb = 'added to'} = {}) {
+  if (!isAssignmentItem(item)) {
+    throw mutationError('READ_ONLY', `Quiz checkpoints can only be ${verb} assignments.`);
+  }
+  if (locked) {
+    throw mutationError('READ_ONLY', `Quiz checkpoints can only be ${verb} unlocked assignment instructions.`);
+  }
+}
+
+function findQuestionCheckpoint(item, targetId) {
+  const id = nonEmpty(targetId);
+  const existing = Array.isArray(item?.comments) ? item.comments : [];
+  const target = existing.find(comment => comment?.id === id);
+  if (!target || target.comment_kind !== 'question') {
+    throw mutationError('NOT_FOUND', 'Quiz checkpoint not found.');
+  }
+  return {id, existing, target};
+}
+
+function readCheckpointEntryPayload(entry) {
+  return buildCheckpointQuestionPayload({
+    prompt: entry.prompt ?? entry.body ?? '',
+    choices: entry.choices ?? entry.question?.choices ?? [],
+    correctChoice: entry.correct_choice ?? entry.question?.correct_choice ?? null,
+    hasAttachments: commentAttachments(entry.rich_text).length > 0,
+    isReply: false,
+    canAuthor: true
+  });
+}
+
+function hasCheckpointInstructionVideo(item, existing, parentCommentId) {
+  if (parentCommentId) {
+    return existing.some(comment => comment?.id === parentCommentId && nonEmpty(comment.asset_id));
+  }
+  return Boolean(nonEmpty(item?.asset_id) || nonEmpty(item?.video_asset_id));
+}
+
+function appendStudyComment(existing, comment) {
+  const found = existing.find(entry => entry?.id === comment.id);
+  if (found) return {unchanged: true, comment: found, patch: null};
+  return {unchanged: false, comment, patch: {comments: [...structuredClone(existing), comment]}};
+}
+
+export function buildAddCheckpointPatch(item, entry = {}, {now = Date.now(), locked = false} = {}) {
+  const id = nonEmpty(entry.id);
+  if (!id) throw mutationError('INVALID_REQUEST', 'Checkpoint ID is required.');
+  assertCheckpointWritable(item, {locked, verb: 'added to'});
+  if (entry.is_reply || entry.target_comment_id || entry.replyStudentId) {
+    throw mutationError('INVALID_REQUEST', 'Quiz checkpoints cannot be added as replies.');
+  }
+  const timestamp = Number(entry.timestamp);
+  if (!Number.isFinite(timestamp) || timestamp < 0) {
+    throw mutationError('INVALID_REQUEST', 'Select a video timestamp before adding a quiz checkpoint.');
+  }
+  const parentCommentId = nonEmpty(entry.parent_comment_id) || null;
+  const existing = Array.isArray(item?.comments) ? item.comments : [];
+  if (!hasCheckpointInstructionVideo(item, existing, parentCommentId)) {
+    throw mutationError('INVALID_REQUEST', 'Quiz checkpoints require an assignment instruction video.');
+  }
+  const question = readCheckpointEntryPayload(entry);
+  return appendStudyComment(existing, {
+    id,
+    timestamp: Math.floor(timestamp),
+    parent_comment_id: parentCommentId,
+    comment_kind: 'question',
+    question,
+    body: question.prompt,
+    asset_id: null,
+    status: entry.status === 'draft' ? 'draft' : 'published',
+    created_at: Number.isFinite(entry.created_at) ? entry.created_at : now
+  });
+}
+
+export function buildEditCheckpointPatch(item, targetId, entry = {}, {locked = false} = {}) {
+  assertCheckpointWritable(item, {locked, verb: 'edited on'});
+  const {id, existing, target} = findQuestionCheckpoint(item, targetId);
+  const question = readCheckpointEntryPayload(entry);
+  const unchanged = (target.body || '') === question.prompt &&
+    JSON.stringify(target.question || null) === JSON.stringify(question);
+  if (unchanged) return {unchanged: true, comment: target, patch: null};
+  const updated = {...structuredClone(target), body: question.prompt, question};
+  delete updated.rich_text;
+  const comments = existing.map(comment => comment?.id === id ? updated : structuredClone(comment));
+  return {unchanged: false, comment: updated, patch: {comments}};
+}
+
+export function buildDeleteCheckpointPatch(item, targetId, {canDelete = true, locked = false} = {}) {
+  if (!canDelete || locked) {
+    throw mutationError('READ_ONLY', 'You do not have permission to delete this quiz checkpoint.');
+  }
+  assertCheckpointWritable(item, {locked: false, verb: 'deleted on'});
+  const {id, existing} = findQuestionCheckpoint(item, targetId);
+  const comments = existing.filter(comment => comment?.id !== id).map(comment => structuredClone(comment));
+  return {unchanged: false, patch: {comments}};
+}
+
 function hasInstructionContent({body, rich_text, asset_id}) {
   return Boolean(nonEmpty(asset_id) || nonEmpty(body) || commentAttachments(rich_text).length > 0);
 }
@@ -43,10 +160,7 @@ export function buildAddInstructionPatch(item, entry = {}, {now = Date.now()} = 
     throw mutationError('INVALID_REQUEST', 'Enter instruction text, attach a file, or choose a video.');
   }
   const existing = Array.isArray(item?.comments) ? item.comments : [];
-  if (existing.some(comment => comment?.id === id)) {
-    return {unchanged: true, comment: existing.find(comment => comment?.id === id), patch: null};
-  }
-  const comment = {
+  return appendStudyComment(existing, {
     id,
     timestamp: Number.isFinite(entry.timestamp) ? entry.timestamp : null,
     parent_comment_id: nonEmpty(entry.parent_comment_id) || null,
@@ -56,8 +170,7 @@ export function buildAddInstructionPatch(item, entry = {}, {now = Date.now()} = 
     asset_id: assetId,
     status: entry.status === 'draft' ? 'draft' : 'published',
     created_at: Number.isFinite(entry.created_at) ? entry.created_at : now
-  };
-  return {unchanged: false, comment, patch: {comments: [...structuredClone(existing), comment]}};
+  });
 }
 
 function findStudyComment(item, targetId, quizMessage) {

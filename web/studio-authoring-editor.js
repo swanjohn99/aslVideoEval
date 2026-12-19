@@ -2,16 +2,23 @@ import {composerModeLabels} from './studio-composer-labels.js';
 import {createCommentEditor, ensureCommentAttachmentsReady, renderCommentRichText} from './studio-comment-rich-text.js';
 import {authoringInstructionRows, authoringItemInstructions} from './studio-authoring-instructions.js';
 import {
+  buildAddCheckpointPatch,
   buildAddInstructionPatch,
+  buildDeleteCheckpointPatch,
   buildDeleteInstructionPatch,
+  buildEditCheckpointPatch,
   buildEditInstructionPatch,
+  canAuthorVideoCheckpoint,
   canDeleteInstruction,
+  canDeleteQuizCheckpoint,
   canEditInstruction,
+  canEditQuizCheckpoint,
   canReplaceInstructionVideo,
   finalizeAuthoringVideoJob,
   formatAuthoringTimestamp,
   isAuthoringVideoFile
 } from './studio-authoring-mutations.js';
+import {bindAssessmentQuizPanel, bindQuestionCheckpointControls} from './studio-question-controls.js';
 import {openVideoPopup, recordStudentSubmission} from './student-recorder.js';
 
 function newId() {
@@ -57,6 +64,18 @@ function collectStageElements(root) {
   };
 }
 
+function appendCheckpointChoices(viewerBody, instruction) {
+  const choices = instruction.comment_kind === 'question' ? instruction.question?.choices : null;
+  if (!Array.isArray(choices) || !choices.length || typeof document === 'undefined') return;
+  const listEl = document.createElement('ol');
+  choices.forEach((choice, idx) => {
+    const li = document.createElement('li');
+    li.textContent = instruction.question.correct_choice === idx ? `${choice} (Correct)` : choice;
+    listEl.append(li);
+  });
+  viewerBody.append(listEl);
+}
+
 function buildDraftPatch(mode, latest, value) {
   if (mode.kind === 'add') {
     return buildAddInstructionPatch(latest, {
@@ -90,6 +109,7 @@ export function bindAuthoringEditor(root, {
   const makeCommentEditor = editor.createEditor || createCommentEditor;
   const renderRichText = editor.renderRichText || renderCommentRichText;
   const canDelete = typeof editor.canDelete === 'function' ? editor.canDelete : () => true;
+  const isLocked = typeof editor.isLocked === 'function' ? editor.isLocked : () => false;
   const getItem = () => {
     try { return editor.getItem?.() || currentItem; }
     catch { return currentItem; }
@@ -105,6 +125,25 @@ export function bindAuthoringEditor(root, {
   let previewDialog = null;
   let pendingFileMode = null;
   const pendingJobs = new Map();
+  const questionControls = bindQuestionCheckpointControls(root, {
+    onChange: () => {
+      if (!editorMode || signal.aborted) return;
+      dirty = true;
+      if (retryBtn) retryBtn.hidden = true;
+    },
+    signal
+  });
+  const assessmentQuiz = bindAssessmentQuizPanel(root, {
+    getItem,
+    getPlayerSeconds: () => (player && !player.hidden && Number.isFinite(Number(player.currentTime)) ? Number(player.currentTime) : 0),
+    canEdit: () => active(),
+    active,
+    signal,
+    onSavePatch: patch => editor.savePatch(patch, {signal, active}),
+    onRefreshItem: updated => refreshFromItem(updated),
+    onError: message => { if (!signal.aborted && active()) showError(message); },
+    onStatus: message => { if (!signal.aborted && active()) setStatus(message); }
+  });
 
   const setStatus = message => {
     if (statusEl) statusEl.textContent = message || '';
@@ -171,10 +210,12 @@ export function bindAuthoringEditor(root, {
     }
     if (viewerBody && (editor.renderRichText || typeof document !== 'undefined')) {
       renderRichText(viewerBody, instruction, {storage: media, onError: showError});
+      appendCheckpointChoices(viewerBody, instruction);
     }
-    if (editBtn) editBtn.hidden = !canEditInstruction(instruction);
+    const locked = isLocked();
+    if (editBtn) editBtn.hidden = !(canEditInstruction(instruction) || canEditQuizCheckpoint(instruction, {locked}));
     if (replaceVideoBtn) replaceVideoBtn.hidden = !canReplaceInstructionVideo(instruction);
-    if (deleteBtn) deleteBtn.hidden = !canDeleteInstruction(instruction, {canDelete: canDelete()});
+    if (deleteBtn) deleteBtn.hidden = !(canDeleteInstruction(instruction, {canDelete: canDelete()}) || canDeleteQuizCheckpoint(instruction, {canDelete: canDelete(), locked}));
     bindSelectedPlayer(instruction);
     updateListHighlight();
   }
@@ -185,6 +226,7 @@ export function bindAuthoringEditor(root, {
     renderList(rows);
     selectedId = selectId && currentInstruction(selectId) ? selectId : null;
     renderSelectedViewer();
+    assessmentQuiz.refresh(currentItem);
   }
 
   function syncEditorTimestampUi() {
@@ -198,6 +240,8 @@ export function bindAuthoringEditor(root, {
   function setEditorBusy(busy) {
     saving = busy;
     commentEditor?.setDisabled?.(busy);
+    questionControls.setDisabled(busy);
+    assessmentQuiz.setDisabled(busy);
     if (saveBtn) saveBtn.disabled = busy;
     if (cancelBtn) cancelBtn.disabled = busy;
     if (retryBtn) retryBtn.disabled = busy;
@@ -210,6 +254,7 @@ export function bindAuthoringEditor(root, {
     if (commentEditor || (!editor.createEditor && typeof document === 'undefined') || !editorHost?.replaceChildren) return commentEditor;
     commentEditor = makeCommentEditor({
       storage: media,
+      canAttach: () => !questionControls.isChecked(),
       onChange: () => {
         if (!editorMode || signal.aborted) return;
         dirty = true;
@@ -227,6 +272,8 @@ export function bindAuthoringEditor(root, {
     editorMode = null;
     dirty = false;
     commentEditor?.set?.({});
+    questionControls.reset();
+    questionControls.setVisible(false);
     if (editorBox) editorBox.hidden = true;
     if (retryBtn) retryBtn.hidden = true;
     showError('');
@@ -237,10 +284,25 @@ export function bindAuthoringEditor(root, {
     showError('');
     const selected = selectedId ? currentInstruction(selectedId) : null;
     const {timestamp, parentCommentId} = capturePlayerTimestamp(player, selected);
+    const checkpointTimestamp = timestamp ?? (selected?.asset_id && player && !player.hidden ? 0 : null);
+    const canCheckpoint = canAuthorVideoCheckpoint(currentItem, {
+      selected,
+      timestamp: checkpointTimestamp,
+      isReply: false,
+      locked: isLocked()
+    });
     const labels = composerModeLabels({isStudyMaterial: true, hasVideo: timestamp != null});
-    editorMode = {kind: 'add', commentId: newId(), timestamp, parentCommentId};
+    editorMode = {
+      kind: 'add',
+      commentId: newId(),
+      timestamp,
+      checkpointTimestamp,
+      parentCommentId: selected?.asset_id ? (selected.is_prompt ? null : selected.id) : parentCommentId
+    };
     if (editorHeading) editorHeading.textContent = labels.heading;
     syncEditorTimestampUi();
+    questionControls.reset();
+    questionControls.setVisible(canCheckpoint);
     const ce = ensureCommentEditor();
     ce?.set?.({});
     dirty = false;
@@ -249,17 +311,38 @@ export function bindAuthoringEditor(root, {
     ce?.editor?.focus?.();
   }
 
+  function prepareEditControls(instruction, editingCheckpoint) {
+    if (editorHeading) editorHeading.textContent = editingCheckpoint ? 'Edit quiz checkpoint' : 'Edit instruction';
+    if (editorTimestamp) editorTimestamp.hidden = true;
+    if (clearTimestampBtn) clearTimestampBtn.hidden = true;
+    if (editingCheckpoint) {
+      questionControls.setVisible(true);
+      questionControls.setValue({
+        checked: true,
+        choices: instruction.question?.choices || [],
+        correctChoice: instruction.question?.correct_choice ?? null
+      });
+      if (questionControls.toggle) questionControls.toggle.disabled = true;
+    } else {
+      questionControls.reset();
+      questionControls.setVisible(false);
+    }
+  }
+
   function openEditTextEditor() {
     if (!active() || saving || !selectedId) return;
     const instruction = currentInstruction(selectedId);
-    if (!canEditInstruction(instruction)) return;
+    const editingCheckpoint = canEditQuizCheckpoint(instruction, {locked: isLocked()});
+    if (!editingCheckpoint && !canEditInstruction(instruction)) return;
     showError('');
-    editorMode = {kind: 'edit', targetId: instruction.id, timestamp: instruction.timestamp ?? null};
-    if (editorHeading) editorHeading.textContent = 'Edit instruction';
-    if (editorTimestamp) editorTimestamp.hidden = true;
-    if (clearTimestampBtn) clearTimestampBtn.hidden = true;
+    editorMode = {
+      kind: editingCheckpoint ? 'edit-checkpoint' : 'edit',
+      targetId: instruction.id,
+      timestamp: instruction.timestamp ?? null
+    };
+    prepareEditControls(instruction, editingCheckpoint);
     const ce = ensureCommentEditor();
-    ce?.set?.(instruction);
+    ce?.set?.(editingCheckpoint ? {body: instruction.question?.prompt || instruction.body || ''} : instruction);
     dirty = false;
     if (retryBtn) retryBtn.hidden = true;
     if (editorBox) editorBox.hidden = false;
@@ -272,10 +355,43 @@ export function bindAuthoringEditor(root, {
   }
 
   async function commitEditorPatch(mode, value) {
-    if (media?.mediaSession) await ensureCommentAttachmentsReady(media, value.rich_text);
+    const isCheckpoint = mode.kind === 'edit-checkpoint' || (mode.kind === 'add' && questionControls.isChecked());
+    if (!isCheckpoint && media?.mediaSession) await ensureCommentAttachmentsReady(media, value.rich_text);
     if (signal.aborted || !active()) return null;
     const latest = getItem();
-    const built = buildDraftPatch(mode, latest, value);
+    let built;
+    if (mode.kind === 'add' && questionControls.isChecked()) {
+      const payload = questionControls.readPayload({
+        prompt: value.body,
+        hasAttachments: false,
+        isReply: false,
+        canAuthor: true
+      });
+      built = buildAddCheckpointPatch(latest, {
+        id: mode.commentId,
+        prompt: payload.prompt,
+        choices: payload.choices,
+        correct_choice: payload.correct_choice,
+        rich_text: value.rich_text,
+        timestamp: mode.timestamp ?? mode.checkpointTimestamp,
+        parent_comment_id: mode.parentCommentId
+      }, {locked: isLocked()});
+    } else if (mode.kind === 'edit-checkpoint') {
+      const payload = questionControls.readPayload({
+        prompt: value.body,
+        hasAttachments: false,
+        isReply: false,
+        canAuthor: true
+      });
+      built = buildEditCheckpointPatch(latest, mode.targetId, {
+        prompt: payload.prompt,
+        choices: payload.choices,
+        correct_choice: payload.correct_choice,
+        rich_text: value.rich_text
+      }, {locked: isLocked()});
+    } else {
+      built = buildDraftPatch(mode, latest, value);
+    }
     if (built.unchanged || !built.patch) return latest;
     return (await editor.savePatch(built.patch, {signal, active})) || getItem();
   }
@@ -310,17 +426,20 @@ export function bindAuthoringEditor(root, {
     if (!active() || signal.aborted || saving || !selectedId) return;
     const targetId = selectedId;
     const instruction = currentInstruction(targetId);
-    if (!canDeleteInstruction(instruction, {canDelete: canDelete()})) return;
+    const deletingCheckpoint = canDeleteQuizCheckpoint(instruction, {canDelete: canDelete(), locked: isLocked()});
+    if (!deletingCheckpoint && !canDeleteInstruction(instruction, {canDelete: canDelete()})) return;
     showError('');
     setEditorBusy(true);
-    setStatus('Deleting instruction…');
+    setStatus(deletingCheckpoint ? 'Deleting quiz checkpoint…' : 'Deleting instruction…');
     try {
-      const built = buildDeleteInstructionPatch(getItem(), targetId, {canDelete: canDelete()});
+      const built = deletingCheckpoint
+        ? buildDeleteCheckpointPatch(getItem(), targetId, {canDelete: canDelete(), locked: isLocked()})
+        : buildDeleteInstructionPatch(getItem(), targetId, {canDelete: canDelete()});
       const updated = (await editor.savePatch(built.patch, {signal, active})) || getItem();
       if (signal.aborted || !active()) return;
       if (editorMode?.targetId === targetId) closeEditor();
       refreshFromItem(updated, {selectId: null});
-      setStatus('Instruction deleted.');
+      setStatus(deletingCheckpoint ? 'Quiz checkpoint deleted.' : 'Instruction deleted.');
     } catch (error) {
       if (signal.aborted || !active()) return;
       showError(error.message || 'Could not delete instruction.');
@@ -503,6 +622,7 @@ export function bindAuthoringEditor(root, {
 
   function handleAbort() {
     closeEditor();
+    assessmentQuiz.reset();
     clearPlayer();
     if (viewer) viewer.hidden = true;
     viewerBody?.replaceChildren?.();
@@ -520,12 +640,13 @@ export function bindAuthoringEditor(root, {
   }
 
   bindEvents();
+  assessmentQuiz.refresh(currentItem);
 
   return {
     pendingWork: () => ({
       recording,
-      saving,
-      dirty: Boolean(dirty || previewDialog?.open || commentEditor?.hasPending?.())
+      saving: Boolean(saving || assessmentQuiz.isSaving()),
+      dirty: Boolean(dirty || previewDialog?.open || commentEditor?.hasPending?.() || assessmentQuiz.isDirty())
     }),
     actions: {
       text: openAddTextEditor,
