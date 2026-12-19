@@ -17,7 +17,9 @@ test(name,()=>{
     units:[{id:'u-link',title:'Linked Unit',library_id:'src-u1',reuse_mode:'link',items:[nestedInLinkedUnit]}]
   };
 
-  assert.throws(()=>libraryNode(unit,linkedLesson.id),/Owned Library item/,message);
+  let rejectedLinked=false;
+  try{libraryNode(unit,linkedLesson.id);}catch(error){rejectedLinked=/Owned Library item/.test(error?.message||'');}
+  assert.equal(rejectedLinked,true,message);
   assert.equal(libraryStudioUrl(unit,{id:'detached-l1',type:'lesson',title:'Detached'}),null,message);
   assert.equal(libraryStudioUrl(classEntry,nestedInLinkedUnit),null,message);
   assert.equal(libraryNode(unit,copiedLesson.id),copiedLesson,message);

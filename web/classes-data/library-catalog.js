@@ -99,6 +99,9 @@ export function libraryNode(entry,nodeId=entry?.id){
   if(!node)throw Error('Owned Library item is unavailable. Open the original Library source.');
   return node;
 }
+/**
+ * @param {{accountId?: string, entry?: any, nodeId?: string}} [options]
+ */
 export function resolveLibraryAuthoringSource({accountId,entry,nodeId=entry?.id}={}){
   if(!nonEmpty(accountId))throw Error('Missing instructional source.');
   const target=resolveOwnedAuthoringTarget(entry,nodeId);
