@@ -30,7 +30,7 @@ const needsSave=state=>state.dirty||state.pending||(state.revision??0)<1;
 
 // Until embedded Authoring is wired up, keep the existing save-before-launch
 // mechanism, but never construct a URL using a stale occurrence.
-export async function launchClassesAuthoringSource(target,{current,online,save=null,launch=null,mount=null,shouldMount=null,urlFor=studioEditUrl}){
+export async function launchClassesAuthoringSource(target,{current,online,save,launch,mount=null,shouldMount=null,urlFor=studioEditUrl}){
   let resolved=resolveClassesAuthoringSource(current(),target);
   if(typeof mount==='function'&&(typeof shouldMount==='function'?shouldMount(resolved):true))return mount(resolved);
   if(resolved.state.sending)return;
@@ -45,4 +45,11 @@ export async function launchClassesAuthoringSource(target,{current,online,save=n
 
 export function supportsEmbeddedClassesAuthoring(resolved){
   return resolved?.kind==='lesson'||resolved?.kind==='assignment';
+}
+
+export function studioDisabledReason({editable,course,state}){
+  if(!editable)return 'This Classes tab is read-only. Use the active Classes editor tab to edit in Studio.';
+  if(course?.read_only||course?.archived_at)return 'Archived or ended classes are read-only.';
+  if(state&&(state.conflict||state.rejected||state.pending||state.sending))return 'Resolve the save issue for this class before editing in Studio.';
+  return '';
 }

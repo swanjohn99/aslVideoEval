@@ -21,7 +21,7 @@ import {authoringInstructionRows, authoringItemInstructions} from '../../web/stu
 import {publicAssessment} from '../../shared/classes-data/instructional-content.js';
 import {applyInstructionalPatch} from '../../web/classes-data/classes-instructional-patch.js';
 import {patchLibraryEntryContent} from '../../web/classes-data/library-instructional-patch.js';
-import {launchClassesAuthoringSource} from '../../web/classes-data/classes-authoring-source.js';
+import {launchClassesAuthoringSource, studioDisabledReason} from '../../web/classes-data/classes-authoring-source.js';
 import {mountAuthoring} from '../../web/studio-authoring.js';
 import {bindStudioAuthoringCallout} from '../../web/classes-data/views/node-editor.js';
 import {createClassesAdapter} from '../../web/classes-data/classes-adapter.js';
@@ -424,6 +424,7 @@ test('Classes adapter allows offline draft assignment edits, rejects missing/fai
   );
   assert.equal(draftResult.replaced, false);
   assert.deepEqual(draftResult.item.assessment, localQuiz);
+  await assert.rejects(() => adapter.edit({type: 'rename', target_id: 'missing-id', title: 'X'}));
 
   await adapter.close();
 });
@@ -730,15 +731,21 @@ test('bindStudioAuthoringCallout keeps Edit in Studio visible and disabled with 
   });
   assert.equal(linkedCallout.callout.removed, true);
 
-  // launchClassesAuthoringSource works without save/launch when mount is provided.
+  // launchClassesAuthoringSource works with mount and studioDisabledReason covers all disabled states.
   let mounted = 0;
   await launchClassesAuthoringSource(
     {accountId: 'teacher-1', kind: 'lesson', classId: 'c1', unitId: 'u1', itemId: 'l1'},
     {
       current: () => ({accountId: 'teacher-1', editable: true, dashboard: {classes_teaching: [course]}, classStates: {c1: {revision: 1}}}),
       online: () => true,
+      save: null,
+      launch: null,
       mount: async () => { mounted++; return {mounted: true}; }
     }
   );
   assert.equal(mounted, 1);
+  assert.match(studioDisabledReason({editable: false, course, state: {}}), /read-only/i);
+  assert.match(studioDisabledReason({editable: true, course: {archived_at: 1}, state: {}}), /Archived/);
+  assert.match(studioDisabledReason({editable: true, course, state: {conflict: {reason: 'rev'}}}), /Resolve the save issue/);
+  assert.equal(studioDisabledReason({editable: true, course, state: {revision: 1}}), '');
 });

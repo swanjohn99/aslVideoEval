@@ -9,23 +9,6 @@ export function assertInstructionalPatchAllowed(patch={}){
   }
 }
 
-function applyAssessmentPatch(item,assessment){
-  if(assessment===undefined)return;
-  if(item.type!=='assignment'){
-    throw patchError('INVALID_REQUEST','Quizzes can only be saved on assignments.');
-  }
-  if(assessment===null){
-    delete item.assessment;
-    return;
-  }
-  try{
-    validateAssessment(assessment,{published:item.publication_state==='published'});
-  }catch(error){
-    throw patchError('INVALID_REQUEST',error.message);
-  }
-  item.assessment=structuredClone(assessment);
-}
-
 // Apply an instructional content patch to an already authorized class item in memory.
 // Callers retain transport, authorization, dirty-record, class-lifetime, linked-library,
 // assignment definition_revision, and commit ordering responsibilities.
@@ -37,7 +20,6 @@ export function applyInstructionalPatch(item,patch={},now=Date.now()){
   if(patch.appendComment!==undefined&&!patch.appendComment?.id){
     throw patchError('INVALID_REQUEST','Comment ID is required.');
   }
-  applyAssessmentPatch(item,patch.assessment);
   if(patch.description!==undefined){
     item.description=structuredClone(patch.description);
   }
@@ -56,5 +38,23 @@ export function applyInstructionalPatch(item,patch={},now=Date.now()){
     }
     item.comments=[...current,structuredClone(patch.appendComment)];
   }
+  applyAssessmentPatch(item,patch.assessment);
   return {item,unchanged:false};
+}
+
+function applyAssessmentPatch(item,assessment){
+  if(assessment===undefined)return;
+  if(item.type!=='assignment'){
+    throw patchError('INVALID_REQUEST','Quizzes can only be saved on assignments.');
+  }
+  if(assessment===null){
+    delete item.assessment;
+    return;
+  }
+  try{
+    validateAssessment(assessment,{published:item.publication_state==='published'});
+  }catch(error){
+    throw patchError('INVALID_REQUEST',error.message);
+  }
+  item.assessment=structuredClone(assessment);
 }

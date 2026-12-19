@@ -16,7 +16,7 @@ test('Classes actions authorize each export and recheck ownership before opening
   const unit={id:'u',title:'Unit',items:[lesson],content_items:[lesson]};
   const course={id:'c',title:'Class',units:[unit]};
   const state={editable:true,dashboard:{classes_teaching:[course]},classStates:{c:{revision:1,status:'clean'}}};
-  let account='teacher',closed=false;
+  let account='teacher',closed=false,onAdapterChange=null;
   Object.assign(globalThis,{
     document:{getElementById(id){
       if(id==='account-menu-host')return null;
@@ -27,7 +27,7 @@ test('Classes actions authorize each export and recheck ownership before opening
     window:{addEventListener:(name,fn)=>{listeners[name]=fn;}},
     prompt:()=>course.title,alert(){},
     fixture:{nodes,element,course,studio,request:async()=>({account_id:account,writes_available:true}),
-      adapter:({onChange})=>({load:()=>{fixture.onChange=onChange;onChange(state);},librarySource:()=>course,close(){}}),
+      adapter:({onChange})=>({load:()=>{onAdapterChange=onChange;onChange(state);},librarySource:()=>course,close(){}}),
       catalog:({authorize,canExport})=>({
         async save(entry){
           if(!canExport()||!await authorize(true))throw Error('denied');
@@ -78,7 +78,7 @@ test('Classes actions authorize each export and recheck ownership before opening
   assert.equal(error(),'denied');
   assert.equal(exports.length,3);
   state.editable=false;
-  fixture.onChange(state);
+  onAdapterChange(state);
   edit.onclick();
   await settle();
   assert.match(error(),/read-only/);

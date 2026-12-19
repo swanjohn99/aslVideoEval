@@ -12,7 +12,7 @@ import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,ju
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
 import {classesOutlineSchedule} from '../schedule-summary.js';
 import {openNodeEditor,isLinkedLibraryItem} from './views/node-editor.js';
-import {launchClassesAuthoringSource,resolveClassesAuthoringSource,supportsEmbeddedClassesAuthoring} from './classes-authoring-source.js';
+import {launchClassesAuthoringSource,resolveClassesAuthoringSource,studioDisabledReason,supportsEmbeddedClassesAuthoring} from './classes-authoring-source.js';
 import {mountAuthoring} from '../studio-authoring.js';
 import {createAuthoringMediaClient} from '../studio-authoring-media.js';
 import {openStudentAccessDialog} from './views/student-access-dialog.js';
@@ -58,12 +58,6 @@ const libraries=()=>libraryCatalog||(libraryCatalog=createLibraryCatalog({accoun
   }}));
 let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefValue=null;
 let authoringSession=null,authoringParentController=null,authoringMedia=null;
-function studioDisabledReason(course,cs){
-  if(!canEdit())return 'This Classes tab is read-only. Use the active Classes editor tab to edit in Studio.';
-  if(course?.read_only||course?.archived_at)return 'Archived or ended classes are read-only.';
-  if(cs&&(cs.conflict||cs.rejected||cs.pending||cs.sending))return 'Resolve the save issue for this class before editing in Studio.';
-  return '';
-}
 function getAuthoringMedia(){
   if(authoringMedia&&authoringMedia.user?.id===account)return authoringMedia;
   authoringMedia?.dispose();
@@ -516,6 +510,8 @@ function openInStudio({kind,item,unit,course,returnFocus}){
   return launchClassesAuthoringSource({accountId:account,kind,classId:course.id,unitId:unit.id,itemId:item.id},{
     current:()=>({accountId:account,editable:canEdit(),dashboard:latest?.dashboard,classStates:latest?.classStates}),
     online:()=>navigator.onLine!==false,
+    save:null,
+    launch:null,
     mount:resolved=>openEmbeddedAuthoring(resolved,returnFocus),
     shouldMount:supportsEmbeddedClassesAuthoring
   });
@@ -523,7 +519,7 @@ function openInStudio({kind,item,unit,course,returnFocus}){
 function makeContentStudioButton({item,unit,course,cs,enabled}){
   const studioBtn=button('Edit in Studio',()=>run(()=>openInStudio({kind:item.kind,item,unit,course,returnFocus:studioBtn})),'secondary classes-edit-in-studio',!enabled);
   studioBtn.setAttribute('aria-label','Edit '+(item.title||item.name)+' in Studio');
-  const reason=!enabled?studioDisabledReason(course,cs):'';
+  const reason=!enabled?studioDisabledReason({editable:canEdit(),course,state:cs}):'';
   if(reason){
     studioBtn.title=reason;
     studioBtn.setAttribute('aria-description',reason);
@@ -702,7 +698,7 @@ function editDialog({kind,item,unit,parent,course,renameOnly=false}){
   }:undefined;
   const lockedActivity=kind==='assignment'&&item&&course?assignmentActivityFor(course.id,item.id):null;
   const onEditInStudio=buildEditInStudioOption({kind,item,unit,course,renameOnly,returnFocus});
-  const editInStudioDisabledReason=()=>studioDisabledReason(course,classState(course?.id));
+  const editInStudioDisabledReason=()=>studioDisabledReason({editable:canEdit(),course,state:classState(course?.id)});
   if(kind==='assignment'&&!unit)unit=course?.units?.find(u=>(u.items||u.content_items||[]).some(i=>i.id===item?.id));
   openNodeEditor({kind,item,course,unit,renameOnly,classOptions,assignmentAccessOptions,lockedActivity,canEdit,onEditInStudio,editInStudioDisabledReason,onDone:async ({name,patch})=>{
     if(!canEdit())throw Error('This workspace is read-only.');
