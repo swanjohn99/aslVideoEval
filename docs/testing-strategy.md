@@ -101,6 +101,32 @@ Shared setup final local verification: clean npm ci; npm run acceptance -- 83f46
 
 GitHub Actions is the authoritative PR acceptance environment. Use local checks first where possible. However, no developer-local runtime is required for merging. All isolated test workflows run on every PR and merge group. The inventory fixture checks that each test file is selected by an unconditional workflow or explicitly listed as a live-environment exception. There are currently no live exceptions in the automated test inventory. The consolidated `PR acceptance checks` workflow runs all former mandatory jobs concurrently, adds the standalone Cloudflare build (including Slide Recorder), and finishes with a stable `PR acceptance` check that fails unless every direct dependency succeeds. No duplicate PR workflows run. No deployment or remote test is part of acceptance.
 
+### Prototype preflight
+
+Issue #521 — owner approved the risk-based matrix in the implementation conversation on December 19, 2026. No application behavior or existing test assertions are changed.
+
+Use Node 22, npm, Git and the existing OS Git/tar toolchain. Fetch main before opening a session and periodically during exploration. On the exact local branch `prototype`, `npm run preflight` automatically selects the reduced plan; the push-only `Prototype preflight` workflow invokes the same entrypoint directly after validating the controls with the policy from `origin/main`. No caller flag can select reduced mode for another branch or PR. Hosted selection additionally checks the actual push event, ref, SHA and workflow identity. Keep the local npm entrypoints unchanged; the hosted path bypasses npm script hooks. Do not add hooks to these entrypoints. Production acceptance keeps every existing mandatory job and rejects direct prototype-to-main pull requests.
+
+| Reviewed check | Command family |
+| --- | --- |
+| Whitespace | git diff --check against the main merge base |
+| HTML partial consistency | node scripts/html-partials.mjs --check |
+| Syntax | node --check for changed and untracked JavaScript files (no test execution) |
+| Lint | node scripts/quality.mjs --lint BASE |
+| Architecture | node scripts/quality/architecture.mjs BASE |
+| Type contracts | node scripts/quality/types.mjs BASE |
+| Duplication | node scripts/quality/duplication.mjs BASE |
+| Fast unit smoke | node --test tests/quiz-core.test.js |
+
+Root locked dependencies are installed with npm ci --include=dev --no-audit --no-fund --ignore-scripts; no nested recorder install, browser download, browser launch, operating-system installation, broad functional suite, coverage or mutation command is selected. The root lock includes packages used by full acceptance, including the Playwright JavaScript package, but the reduced setup never requests its browser binaries. Valid dependency stamps and npm tree checks are reused; missing tool entrypoints, stale runtime/manifest/lock stamps or incomplete trees trigger repair. A failed setup is explicit, not a skipped check. Dependency changes are allowed through the lockfile; check scripts and scanner/tool configuration changes must be reviewed on main. Prototype setup never accepts --with-system-deps. Keep the checks separate from deployment.
+
+Both cold dependency install and warm dependency validation print elapsed milliseconds. Individual checks and total check time are logged separately in test-results/preflight and the Actions summary. The goal is under one minute of warm checks, not a time-based pass condition. Compare the actual reported costs on the first prototype pushes; do not claim a speedup from synthetic process fixtures. Wide scans (types, architecture and duplication) are initially retained for measurement, not replaced by a weaker approximation. Local Windows/macOS and Linux should use the same argv; platform measurements and full-repository cold/warm evidence remain pending until a real checkout or prototype workflow is available.
+
+The trusted policy checks tracked/untracked control changes against origin/main before starting; merge upstream changes to controls rather than editing them in prototype. The production protected-code audit remains advisory. A branch-authored push workflow can itself be removed or rewritten by someone with repository write access; this is not a GitHub ruleset or immutable enforcement against a malicious writer. Protect the check/workflow definitions through repository review/rulesets where available. No candidate preflight report can satisfy the separate required PR acceptance context.
+
+For the exploration cycle, keep PROTOTYPE.md at the repository root on prototype: issue link, original main SHA, last synced main SHA, reviewed existing implementations/reuse, explicitly temporary shortcuts, remaining work, and frozen accepted SHA. Use PROTOTYPE(#issue): markers and issue-linked commits. Preserve accepted work before recreating/resetting prototype, and implement the production port from current main rather than merging the prototype branch. Initial permanent-branch creation is coordinated with #522 only after both workflow changes are merged.
+
+
 ### Local preflight
 
 Use a local or cloud checkout with Git, Node 22 and npm. Run `npm run preflight:setup` on a fresh checkout, after dependency changes or when prerequisites are missing. The command checks the Node version, runs `npm ci` with development dependencies, installs missing Playwright browsers and verifies actual headless launches. It checks both Chromium variants, Firefox, WebKit and the Google Chrome channel used by recorder E2E. Launch failures return a nonzero status even when downloads succeeded.

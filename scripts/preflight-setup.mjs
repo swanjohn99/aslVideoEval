@@ -3,24 +3,35 @@ import {execFileSync, spawnSync} from 'node:child_process';
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {currentMode, verifyControls, prototypeTools} from './prototype-policy.mjs';
 
 export function dependencyKey(manifest, lock, runtime) {
   return createHash('sha256').update(JSON.stringify([manifest, lock, runtime])).digest('hex');
 }
 
-function dependencies() {
+export function dependencies(prototype = false) {
+  const started = performance.now();
   const key = dependencyKey(readFileSync('package.json', 'utf8'), readFileSync('package-lock.json', 'utf8'),
-    [process.version, process.platform, process.arch]);
+    [process.version, process.platform, process.arch, prototype ? 'browser-free' : 'full']);
   const stamp = 'node_modules/.preflight-lock';
   const npm = process.env.npm_execpath;
-  if (existsSync(stamp) && readFileSync(stamp, 'utf8') === key &&
-      spawnSync(process.execPath, [npm, 'ls', '--all', '--include=dev'], {stdio: 'ignore'}).status === 0) {
-    console.log('Reusing locked npm dependencies');
+  if (!npm || !existsSync(npm)) throw Error('npm CLI is unavailable. Run npm run preflight using Node 22 and npm.');
+  const healthy = () => (!prototype || prototypeTools.every(file => existsSync(resolve('node_modules',file)))) &&
+    spawnSync(process.execPath, [npm, 'ls', '--all', '--include=dev'], {stdio: 'ignore'}).status === 0;
+  if (existsSync(stamp) && readFileSync(stamp, 'utf8') === key && healthy()) {
+    console.log('Reusing locked npm dependencies (' + Math.round(performance.now()-started) + ' ms)');
     return;
   }
   console.log('Installing locked npm dependencies');
-  execFileSync(process.execPath, [npm, 'ci', '--include=dev', '--no-audit', '--no-fund'], {stdio: 'inherit'});
-  writeFileSync(stamp, key);
+  try {
+    execFileSync(process.execPath, [npm, 'ci', '--include=dev', '--no-audit', '--no-fund',
+      ...(prototype ? ['--ignore-scripts'] : [])], {stdio: 'inherit'});
+    if (prototype && !healthy()) throw Error('Locked dependency installation is incomplete');
+    writeFileSync(stamp, key);
+  } catch (error) {
+    throw Error('Cannot install locked npm dependencies. Check Node/npm, registry/network, lockfile and directory permissions: ' + error.message);
+  }
+  console.log('Locked dependency setup (' + Math.round(performance.now()-started) + ' ms)');
 }
 
 export async function ensureBrowser(probe, install) {
@@ -78,8 +89,17 @@ async function main(args) {
   const major = Number(process.versions.node.split('.')[0]);
   if (major < 22) throw Error('Install Node 22 and npm before running setup.');
   if (major !== 22) console.warn('CI uses Node 22. Current runtime:', process.version);
-  dependencies();
+  const prototype = currentMode() === 'prototype';
   const system = args.includes('--with-system-deps');
+  if (prototype) {
+    if (system) throw Error('System/browser setup is forbidden on prototype.');
+    verifyControls();
+  }
+  dependencies(prototype);
+  if (prototype) {
+    console.log('Prototype setup complete; no browser binaries or system packages requested.');
+    return;
+  }
   if (system && process.platform === 'linux') playwright('install-deps', 'chromium', 'firefox', 'webkit');
   await verifyBrowsers(system);
 }
