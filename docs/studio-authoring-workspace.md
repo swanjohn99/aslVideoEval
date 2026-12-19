@@ -121,6 +121,19 @@ Use `tests/functional-sync/teacher-studio-accepted-snapshot.test.js` (Functional
 
 Implementation: `createTeacherStudioStore.hydrate({acceptedOnly:true})` and `sync({acceptedOnly:true})` select `saved` even when a class has dirty working data or is marked for deletion. An explicit `saved:null` omits a working-only creation. Historical course-only records represent accepted downloads/acknowledged commits (verified in the pre-shared-store implementation at 55b880a's parent); retain that fallback only when the saved field is absent. No global change to `recordCourse`, no publication filtering at this boundary, and no change to transport, pending-outbox flush, acknowledgement, metadata or revision handling. In a conflict, the view reflects the last locally accepted snapshot, not an unverified working copy or a newly fetched conflicting revision. The default remains unchanged until separately approved caller migration.
 
+### #479 · Show only accepted class content in Evaluation
+
+This slice implements the approved **Published changes** and **Save and recover** scenarios at the `CloudflareStorage` Evaluation read boundary, building on #478.
+
+| Risk / expected outcome | Evidence and rationale |
+| --- | --- |
+| Local teacher edits to a published item leak into Evaluation during online sync, offline hydration, or transient-error fallback | Storage integration: `tests/functional-sync/evaluation-accepted-content.test.js` and `tests/red-green/evaluation-accepted-content.test.js` exercise `CloudflareStorage.loadTeacherClassBlobs` across online sync, warm `activeOnly` sync, explicit `sync:false`, offline connectivity, HTTP 503, and network errors with distinct working/saved descriptions. |
+| Saved or newly accepted drafts appear in ordinary Evaluation browsing | Storage integration: assert `projectTeacherStudioData` continues to filter out saved and newly accepted draft classes and draft items while exposing acknowledged published updates. |
+| Authorization denial (`403`) silently falls back to cached data | Storage integration: assert HTTP 403 rejects directly without cached fallback or marking connectivity offline. |
+| Legacy explicit draft lookups break or leak working data into Evaluation | Storage integration: assert `findTeacherDraftTarget` reads the local working view via `teacherClassStore.hydrate()` with zero network requests after `loadTeacherClassBlobs`, and subsequent Evaluation reads remain accepted-only. |
+
+Implementation: `CloudflareStorage.loadTeacherClassBlobs` passes `acceptedOnly: true` to `teacherClassStore.sync` and both `teacherClassStore.hydrate` paths (offline/`sync:false` and transient-error fallback), keeps the `< 500` error rethrow and `projectTeacherStudioData` publication filter intact, and drops `lastTeacherSnapshot`. `findTeacherDraftTarget` hydrates directly from `teacherClassStore.hydrate()` so explicit legacy draft lookups retain their intended working view without reusing Evaluation's accepted-only snapshot or leaking working edits into Evaluation. Cross-tab live playback reconciliation remains deferred.
+
 ### #470 · Render the embedded instruction list from supplied content (#482)
 
 The parent maps its already-authorized, ordered instruction comments through
