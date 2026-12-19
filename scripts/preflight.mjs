@@ -52,7 +52,7 @@ function run(name, ...parameters) {
 check('whitespace', 'git', ['diff', '--check', base, '--']);
 run('html:check');
 if (!existsSync('node_modules/eslint')) {
-  console.error('Dependencies missing. Run npm ci and retry. Preflight incomplete.');
+  console.error('Dependencies missing. Run npm run preflight:setup and retry. Preflight incomplete.');
   process.exit(2);
 }
 function execute(groups, cwd) {

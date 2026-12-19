@@ -103,7 +103,11 @@ GitHub Actions is the authoritative PR acceptance environment. Use local checks 
 
 ### Local preflight
 
-Use the agent’s checkout on a cloud VM or workstation. Use Node 22 as specified in PR acceptance, run `npm ci` on setup and after lockfile changes, and install the locked Playwright browsers with `npx playwright install chromium firefox webkit`. The recorder E2E suite also requires an installed Google Chrome channel. Linux hosts need Playwright system libraries. Preflight never installs system packages.
+Use a local or cloud checkout with Git, Node 22 and npm. Run `npm run preflight:setup` on a fresh checkout, after dependency changes or when prerequisites are missing. The command checks the Node version, runs `npm ci` with development dependencies, installs missing Playwright browsers and verifies actual headless launches. It checks both Chromium variants, Firefox, WebKit and the Google Chrome channel used by recorder E2E. Launch failures return a nonzero status even when downloads succeeded.
+
+On repeat runs, setup reuses a successful install when the project manifest, lockfile, Node version, platform and architecture match and `npm ls --all` succeeds. A first run or a stale install replaces the root `node_modules` via `npm ci`. The recorder and original-test suites still perform their own locked installs.
+
+On an authorized machine, `npm run preflight:setup -- --with-system-deps` also requests Playwright system libraries on Linux and installation of a missing Google Chrome channel. This may need administrator rights. Default setup leaves system packages alone. A blocked browser, unavailable network or unsupported host can still prevent local acceptance. Report affected checks and verify them in Actions.
 
 - During edits, run focused tests and `npm run preflight -- --quick` for whitespace, HTML partial consistency and changed-file lint. Stage new files for whitespace checks.
 - Before pushing, commit the intended candidate, fetch the target with `git fetch origin main` and run `npm run preflight`. For stacked work pass the actual refreshed target, e.g. `npm run preflight -- origin/feature`. A missing merge base requires fetching more history. An outdated branch or uncommitted files prevent a complete result.
