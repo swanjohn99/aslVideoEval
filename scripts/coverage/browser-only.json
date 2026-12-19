@@ -2,7 +2,7 @@
   {
     "file": "web/app.js",
     "sha256": "211733999580993d294feef0504b5307ca50ad2d431705694d7eab81c5474bbe",
-    "lines": [3, 2731, 5200, 5204, 5205, 5206, 5207, 5208, 5209, 5210, 5211, 5212, 5213],
+    "lines": [3, 2731, 5200, 5205, 5206, 5207, 5208, 5209, 5210, 5211, 5212],
     "reason": "Standalone Studio browser entrypoint wiring (static import, 1-line delegation to patchLibraryEntryContent inside saveLibraryEntryContent, and legacy Classes direct-edit URL guard in loadLmsContext); web/app.js binds top-level browser DOM/window globals and cannot be imported in Node c8, while all extracted patch logic has Node coverage.",
     "tests": [
       {
@@ -20,7 +20,7 @@
   {
     "file": "web/classes-data/preview.js",
     "sha256": "d3b3aabf001d78085c7381e060ebe520aebc7cf469b2713bfc05abf012aeb3bf",
-    "lines": [67, 68, 69, 70, 71, 72, 466, 467, 468, 469, 470, 471, 472, 473, 474, 475, 476, 477, 478, 479, 480, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493, 494, 495, 496, 497, 498, 499, 500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 514, 684, 704, 705, 792],
+    "lines": [488, 491, 492, 493, 496, 497, 499, 704, 705],
     "reason": "Classes browser DOM entrypoint wiring for embedded Authoring (studioDisabledReason, getAuthoringMedia, openEmbeddedAuthoring mounting <section data-authoring> with document regions/focus restoration, Classes adapter callbacks and replacement prompt, read-only launcher disabled reasons, node-editor read-only inspection, ownership-loss dialog sync, and account-change disposal); all launcher, adapter, mutations, media client, editor, quiz, and lock logic has Node coverage.",
     "tests": [
       {
