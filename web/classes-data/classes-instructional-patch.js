@@ -1,6 +1,5 @@
-import {validateAssessment} from '../../shared/classes-data/instructional-content.js';
-
 const patchError=(code,message)=>Object.assign(new Error(message),{code});
+import {validateAssessment} from '../../shared/classes-data/instructional-content.js';
 
 // Reject Classes-owned metadata edits before entering any write transaction.
 export function assertInstructionalPatchAllowed(patch={}){

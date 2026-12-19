@@ -22,6 +22,7 @@ import {publicAssessment} from '../../shared/classes-data/instructional-content.
 import {applyInstructionalPatch} from '../../web/classes-data/classes-instructional-patch.js';
 import {patchLibraryEntryContent} from '../../web/classes-data/library-instructional-patch.js';
 import {launchClassesAuthoringSource, studioDisabledReason} from '../../web/classes-data/classes-authoring-source.js';
+import {teacherClassBoundary} from '../../web/class-organization.js';
 import {mountAuthoring} from '../../web/studio-authoring.js';
 import {bindStudioAuthoringCallout} from '../../web/classes-data/views/node-editor.js';
 import {createClassesAdapter} from '../../web/classes-data/classes-adapter.js';
@@ -731,8 +732,9 @@ test('bindStudioAuthoringCallout keeps Edit in Studio visible and disabled with 
   });
   assert.equal(linkedCallout.callout.removed, true);
 
-  // launchClassesAuthoringSource works with mount and studioDisabledReason covers all disabled states.
+  // launchClassesAuthoringSource works with mount and retains legacy fallback when shouldMount returns false.
   let mounted = 0;
+  let launchedLegacy = 0;
   await launchClassesAuthoringSource(
     {accountId: 'teacher-1', kind: 'lesson', classId: 'c1', unitId: 'u1', itemId: 'l1'},
     {
@@ -743,7 +745,21 @@ test('bindStudioAuthoringCallout keeps Edit in Studio visible and disabled with 
       mount: async () => { mounted++; return {mounted: true}; }
     }
   );
+  await launchClassesAuthoringSource(
+    {accountId: 'teacher-1', kind: 'lesson', classId: 'c1', unitId: 'u1', itemId: 'l1'},
+    {
+      current: () => ({accountId: 'teacher-1', editable: true, dashboard: {classes_teaching: [course]}, classStates: {c1: {revision: 1}}}),
+      online: () => true,
+      save: async () => {},
+      launch: async () => { launchedLegacy++; },
+      mount: async () => { mounted++; },
+      shouldMount: () => false
+    }
+  );
   assert.equal(mounted, 1);
+  assert.equal(launchedLegacy, 1);
+  assert.equal(teacherClassBoundary([{publication_state: 'published', ends_at: 2000, units: []}], 1000), 2000);
+  assert.equal(teacherClassBoundary([{publication_state: 'published', ends_at: 500, units: []}], 1000), null);
   assert.match(studioDisabledReason({editable: false, course, state: {}}), /read-only/i);
   assert.match(studioDisabledReason({editable: true, course: {archived_at: 1}, state: {}}), /Archived/);
   assert.match(studioDisabledReason({editable: true, course, state: {conflict: {reason: 'rev'}}}), /Resolve the save issue/);
