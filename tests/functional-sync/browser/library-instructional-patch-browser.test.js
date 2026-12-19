@@ -18,9 +18,10 @@ test('Library Studio editor persists patched blob lesson instructions across rel
   await page.getByText('Studio Patch Lesson', {exact: true}).first().waitFor();
   await page.waitForFunction(() => !document.querySelector('[data-refresh]').disabled);
 
-  await page.getByText('Studio Patch Lesson', {exact: true}).first().click();
+  const editInStudio = page.getByRole('button', {name: 'Edit in Studio', exact: true});
+  await editInStudio.waitFor({state: 'visible'});
   const popup = page.waitForEvent('popup');
-  await page.getByRole('button', {name: 'Edit in Studio', exact: true}).click();
+  await editInStudio.click();
   const studio = await popup;
   await studio.waitForURL(/\/studio\?/);
   const params = new URL(studio.url()).searchParams;
