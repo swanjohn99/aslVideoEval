@@ -103,12 +103,14 @@ GitHub Actions is the authoritative PR acceptance environment. Use local checks 
 
 ### Local preflight
 
-Use the agent’s checkout on a cloud VM or workstation. With Node 22 and Git, run `npm ci` once and again after dependency changes. Fetch the target before comparing. For main, run `git fetch origin main` then `npm run preflight`. For stacked work pass the actual fetched target, e.g. `npm run preflight -- origin/feature`. Missing history requires a deeper fetch. The runner uses the merge base with HEAD and checks the current working tree. Stage new files for whitespace checks.
+Use the agent’s checkout on a cloud VM or workstation. Use Node 22 as specified in PR acceptance, run `npm ci` on setup and after lockfile changes, and install the locked Playwright browsers with `npx playwright install chromium firefox webkit`. The recorder E2E suite also requires an installed Google Chrome channel. Linux hosts need Playwright system libraries. Preflight never installs system packages.
 
-- During edits, run focused tests and use `npm run preflight -- --quick` for whitespace, HTML partial consistency and changed-file lint.
-- Before pushing, use the default run for those checks, the other nine quality scanners, baseline tests and functional tests. Inspect the named logs in ignored `test-results/preflight/` only for failures. Each check overwrites its own log. A nonzero exit requires investigation.
-- The workflow scanner needs Linux or Windows x64 and may download actionlint. The dependency scanner needs npm audit access. Report environment limitations and verify affected jobs in Actions. Connector-only sessions can use hosted checks directly.
-- Run relevant browser, coverage and other focused checks locally when practical. Preflight never deploys or pushes. Full hosted acceptance remains mandatory.
+- During edits, run focused tests and `npm run preflight -- --quick` for whitespace, HTML partial consistency and changed-file lint. Stage new files for whitespace checks.
+- Before pushing, commit the intended candidate, fetch the target with `git fetch origin main` and run `npm run preflight`. For stacked work pass the actual refreshed target, e.g. `npm run preflight -- origin/feature`. A missing merge base requires fetching more history. An outdated branch or uncommitted files prevent a complete result.
+- The default run reads the PR workflow, including quality scanners and fixtures, unit and integration suites, mutation, comparative coverage, offline recovery across engines, Classes/Library tests and named native behavior mappings. New supported test commands in those jobs are picked up directly. Review unsupported commands and new mandatory jobs explicitly. Browser-only classification hashes are validated without modification. Any classification change still requires owner review.
+- Preflight uses the base integrity runner to overlay committed candidate application files onto original tests in a disposable Git worktree. It installs the base dependencies with `npm ci` there and replays all original suites using the base workflow. The local suites share that worktree and use preinstalled browsers. Local runs do not apply owner exceptions.
+- Inspect the named logs under ignored `test-results/preflight/` for failures. Each check overwrites its own log. The workflow scanner needs Linux or Windows x64 and may download actionlint. npm audit and recorder installs need network access. Report unavailable checks and verify them in Actions.
+- GitHub retains clean isolated jobs, the Cloudflare build, independent red-green proof, approval and exception checks, and the final merge gate. Local success cannot authorize a merge.
 
 #### Individual commands
 
