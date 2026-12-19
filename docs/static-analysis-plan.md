@@ -59,6 +59,26 @@ The combined integration PR contains all six implementations plus shared wiring.
 
 Combined local verification against `5d33fd9` passed: clean `npm ci`; `npm run acceptance -- 5d33fd9` (120 baseline tests plus all ten static scanners, zero new findings); `npm run test:quality` (43 fixtures); classroom lifecycle Chromium (1); accessibility Chromium (1); `npm run build:cloudflare` including recorder typecheck/build; `git diff --check`. Browser installation from the CDN returned HTTP 403, so local runs used installed system Chromium via the disposable Playwright browser-path mapping. Hosted CI installs its configured Chromium normally. The full combined gate took several minutes under concurrent load; the type comparison alone measured 138 seconds. No deployment, data reset, protection update or GitHub merge occurred.
 
+## Prototype deployment enforcement (#522; owner review required)
+
+The deployment-only trusted baseline policy compares executable inputs with
+the captured main commit before dependency installation. It protects workflow
+steps/actions, build/deployment helpers, package manifests/locks/hooks, nested
+configuration and the application imports executed by build/verification
+tooling. It rejects symlinks and submodules. This is separate from all ten
+unchanged static scanners, their fixtures and the advisory protected-code audit.
+New focused fixtures and a native banner check join existing unconditional PR
+jobs; the final acceptance dependencies remain unchanged. These workflow and
+enforcement changes require explicit owner review before merge.
+
+The independent credential boundary is GitHub's main-only environment branch
+policy plus environment-scoped credentials; repository/organization secrets
+accessible to experimental workflows must be removed by the owner. A copied
+candidate workflow cannot override that environment restriction. Repository
+administrators remain trusted. Branch protection currently requires
+`PR acceptance` with strict up-to-date checks (read via GitHub API December 19,
+2026); no protection update was performed.
+
 ## Windows execution in #416
 
 The TypeScript scanner canonicalizes Windows diagnostic paths. Complexity identities normalize CRLF before hashing. Temporary fixture directories use junctions on Windows. Workflow checks verify the Windows actionlint 1.7.7 archive checksum, and dependency checks invoke the installed npm CLI through Node on Windows. Existing static limits and exclusions still apply. The root lock adds c8 12.0.0 with scoped test-exclude overrides. Review these changes alongside the [functional policy](testing-strategy.md). Advisory results depend on the current registry response.

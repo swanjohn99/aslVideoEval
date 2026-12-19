@@ -1,0 +1,10 @@
+name: Prototype deployment request
+on:
+  push:
+    branches: [prototype]
+permissions: {}
+jobs:
+  request:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'Prototype deployment requested'

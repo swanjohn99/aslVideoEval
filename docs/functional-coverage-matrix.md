@@ -16,6 +16,22 @@ Consider permissions, persistence, cancellation, recovery, concurrency and acces
 
 ## Commands and CI scope
 
+### Isolated prototype deployment and cycle (#522)
+
+Owner agreement: December 19, 2026 implementation conversation (“aprrove”);
+specific permission to edit `tests/deployment-policy.test.js` was separately
+granted in the same conversation. See [agreed matrix](prototype-deployment.md).
+
+| Scenario | Evidence | State |
+| --- | --- | --- |
+| Reject nested tooling, hooks, actions, dependencies, policy and transitive build imports | `tests/deployment-controls.test.js`; mandatory Static analysis fixtures | Local verified |
+| Builds separated from credentials; three deployment-only environments | `tests/deployment-isolation.test.js`, `tests/deployment-policy.test.js`; Static analysis fixtures / browserless baseline | Base assertion RED, candidate GREEN |
+| Wrong targets/public bucket/bindings; stale deployment requests | `tests/prototype-target.test.js`, `tests/deployment-controls.test.js` | Local verified; live privileged rollout pending credentials |
+| Archive failure, pending work, concurrent push, exact-main redeployment | `tests/prototype-cycle.test.js`; Static analysis fixtures | Controlled API fixture verified; owner cycle after merge pending |
+| Prominent source/time banner at desktop/mobile widths; keyboard access retained | `tests/prototype-banner-browser.test.js`; mandatory Studio browser job | Native Chromium verified locally |
+| Google sign-in and disposable save/reload | Separate owner-authorized live verification | Pending dedicated OAuth/deployment credentials; no acceptance claim |
+
+
 - **B**: `npm run test:baseline` in **Browserless acceptance**, every PR and merge group.
 - **C**: `npm run test:all` in **Classes and instructional content tests**, every PR and merge group, plus manual runs (initial baseline was path-filtered).
 - **S**: **Studio comment synchronization**, every PR and merge group, plus manual runs (initial baseline was path-filtered).
