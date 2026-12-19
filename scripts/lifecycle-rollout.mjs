@@ -39,7 +39,8 @@ if(!metadataResponse.ok||!metadata.success||metadata.result?.uuid!==database.dat
   throw new Error('Configured D1 identity could not be verified in the authenticated account. No policy was changed.');
 function report(result){
   const record={mode,environment,target,...result,
-    ...(process.env.GITHUB_RUN_ID?{workflow_run:`${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,commit:process.env.GITHUB_SHA}:{})};
+    ...(process.env.GITHUB_RUN_ID?{workflow_run:`${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+      commit:environment==='prototype'?process.env.CANDIDATE:process.env.GITHUB_SHA,tooling_commit:process.env.GITHUB_SHA}:{})};
   console.log(JSON.stringify(record));
   if(process.env.GITHUB_STEP_SUMMARY)return appendFile(process.env.GITHUB_STEP_SUMMARY,'```json\n'+JSON.stringify(record,null,2)+'\n```\n');
 }
@@ -148,6 +149,6 @@ if(mode==='prepare'){
     else{await enable();active=await policy();}
     if(active.writes_available!==1)throw new Error('Write availability acknowledgement failed.');
     await report({policy:active,migrations:schema.migrations,release_id:manifest.release_id,owner_acceptance_sha256:acceptance,
-      result:mode==='preview'?'Staging ready for owner manual acceptance.':'Verified release accepting work.'});
+      result:mode==='preview'?(environment==='prototype'?'Prototype ready for owner manual acceptance.':'Staging ready for owner manual acceptance.'):'Verified release accepting work.'});
   }
 }

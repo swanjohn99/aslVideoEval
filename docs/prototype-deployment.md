@@ -71,6 +71,13 @@ through branch protection on December 19, 2026). Enforcement changes in this
 PR require owner review. No lint, preflight, tests or browser installation run
 inside deployment workflows.
 
+Inspection found repository-level secrets `CLOUDFLARE_R2_STORAGE_TOKEN` and
+`PAGES_DEPLOY_TOKEN`. Their values are not readable through GitHub's API and
+were not accessed, moved or deleted. The owner must relocate/revoke any such
+credentials available to prototype-authored workflows before claiming full
+credential isolation. Staging and production already have environment-scoped
+Cloudflare/OAuth secrets, but still need main-only environment policies.
+
 ## Owner setup and live acceptance
 
 After reviewing and merging this infrastructure PR, configure a `prototype`
@@ -102,3 +109,13 @@ Live verification remains pending until dedicated credentials, consent test
 accounts and this PR's merged main workflows are available. Record deployment
 run, source SHA, release ID, Google sign-in and disposable save/reload evidence
 here before describing the prototype as available.
+
+Validation: deployment-isolation assertions fail against unchanged main and
+pass with the implementation; focused policy/API/real-Git fixtures and native
+Chromium banner checks pass. Locked setup, credential-free build/Worker dry-run,
+quick preflight, inventory and actionlint passed locally. Full local preflight
+was attempted on committed `d6a86467`; baseline and functional policies passed,
+but unchanged LF-only playback marker assertions and browser classification
+hashes fail in the Windows CRLF checkout. The run was stopped after recording
+these failures, before final race fixes; no existing tests or browser hashes
+were edited. CI Node 22/Linux must validate the final PR head and actual base.

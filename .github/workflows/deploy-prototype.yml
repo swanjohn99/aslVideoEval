@@ -5,6 +5,10 @@ on:
     types: [completed]
     branches: [prototype]
   workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Optional exact prototype SHA for an owner cycle redeployment
+        type: string
 permissions:
   contents: read
   actions: read

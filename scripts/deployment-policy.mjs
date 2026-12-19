@@ -33,6 +33,8 @@ export function selectPrototype(event, eventName, repository, current) {
   if (!sha.test(current)) throw Error('Prototype branch is missing.');
   if (eventName === 'workflow_dispatch') {
     if (!['main','refs/heads/main'].includes(event.ref)) throw Error('Retry must run the main-owned workflow.');
+    if (event.inputs?.expected_sha && event.inputs.expected_sha !== current)
+      throw Error('Prototype moved after the owner cycle; refusing a different source SHA.');
     return current;
   }
   const run = event.workflow_run;

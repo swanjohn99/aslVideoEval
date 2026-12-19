@@ -89,7 +89,7 @@ async function main() {
       archive:'prototype-archive/' + process.env.GITHUB_RUN_ID + '-' + process.env.GITHUB_RUN_ATTEMPT + '-' + expected, api});
   } else throw Error('Select initialize, freeze or refresh.');
   if (await head('prototype') !== captured) throw Error('Prototype no longer equals captured main; no deployment requested.');
-  await github('actions/workflows/deploy-prototype.yml/dispatches', {method:'POST',body:JSON.stringify({ref:'main'})});
+  await github('actions/workflows/deploy-prototype.yml/dispatches', {method:'POST',body:JSON.stringify({ref:'main',inputs:{expected_sha:captured}})});
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\nPrototype now equals captured main `' + captured + '`. Explicit deployment requested; verify the isolated deployment run before calling the site available.\n');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main();

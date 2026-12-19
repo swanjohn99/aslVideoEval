@@ -38,6 +38,8 @@ test('prototype selection rejects stale and foreign events and retry branches', 
   for(const changed of [{head_sha:'b'.repeat(40)},{head_branch:'main'},{event:'pull_request'},{head_repository:{full_name:'other/repo'}}])
     assert.throws(() => selectPrototype({workflow_run:{...run,...changed}},'workflow_run','owner/repo',sha),/Stale or foreign/);
   assert.equal(selectPrototype({ref:'refs/heads/main'},'workflow_dispatch','owner/repo',sha),sha);
+  assert.equal(selectPrototype({ref:'main',inputs:{expected_sha:sha}},'workflow_dispatch','owner/repo',sha),sha);
+  assert.throws(() => selectPrototype({ref:'main',inputs:{expected_sha:'b'.repeat(40)}},'workflow_dispatch','owner/repo',sha),/moved after the owner cycle/);
   assert.throws(() => selectPrototype({ref:'refs/heads/prototype'},'workflow_dispatch','owner/repo',sha),/main-owned/);
 });
 
