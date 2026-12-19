@@ -1,22 +1,27 @@
 [
   {
     "file": "web/app.js",
-    "sha256": "03ec250604947b84489120b74683618f24b8945272403f35ea523ae88a00e859",
-    "lines": [3, 2731],
-    "reason": "Standalone Studio browser entrypoint wiring (static import and 1-line delegation to patchLibraryEntryContent inside saveLibraryEntryContent); web/app.js binds top-level browser DOM/window globals and cannot be imported in Node c8, while all extracted patch logic in web/classes-data/library-instructional-patch.js has 100% Node coverage.",
+    "sha256": "211733999580993d294feef0504b5307ca50ad2d431705694d7eab81c5474bbe",
+    "lines": [3, 2731, 5200, 5204, 5205, 5206, 5207, 5208, 5209, 5210, 5211, 5212, 5213],
+    "reason": "Standalone Studio browser entrypoint wiring (static import, 1-line delegation to patchLibraryEntryContent inside saveLibraryEntryContent, and legacy Classes direct-edit URL guard in loadLmsContext); web/app.js binds top-level browser DOM/window globals and cannot be imported in Node c8, while all extracted patch logic has Node coverage.",
     "tests": [
       {
         "file": "tests/functional-sync/browser/library-instructional-patch-browser.test.js",
         "name": "Library Studio editor persists patched blob lesson instructions across reload",
         "behavior": "Opens a blob Library lesson in Studio via Edit in Studio, saves a new instructional comment through web/app.js saveLibraryEntryContent and patchLibraryEntryContent, and verifies the persisted instruction survives reload."
+      },
+      {
+        "file": "tests/functional-sync/browser/authoring-quizzes-cutover.test.js",
+        "name": "Classes cutover: both launchers, assignment quiz/checkpoint round trips, read-only guards, concurrent Evaluation, and student view",
+        "behavior": "Navigates to legacy /studio?...&edit=1&from=classes in Chromium and verifies web/app.js strips edit/from and stays in ordinary published Evaluation browsing without entering isolated Classes draft mode."
       }
     ]
   },
   {
     "file": "web/classes-data/preview.js",
-    "sha256": "842ade89cee6b3756ddce5b0be564acc138f46d988b4c75fc99d2c0d88bb9c5a",
-    "lines": [62, 63, 64, 65, 66, 67, 458, 459, 460, 461, 462, 463, 464, 465, 466, 467, 468, 469, 470, 471, 472, 473, 474, 475, 476, 477, 478, 479, 480, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493, 494, 495, 496, 653, 674, 762],
-    "reason": "Classes browser DOM entrypoint wiring for embedded Authoring (getAuthoringMedia, openEmbeddedAuthoring mounting <section data-authoring> with document regions/focus restoration and Classes adapter callbacks, node-editor focus capture, and account-change disposal); all launcher, adapter, mutations, media client, editor, and lock logic has Node coverage.",
+    "sha256": "d3b3aabf001d78085c7381e060ebe520aebc7cf469b2713bfc05abf012aeb3bf",
+    "lines": [61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 188, 189, 190, 466, 467, 468, 469, 470, 471, 472, 473, 474, 475, 476, 477, 478, 479, 480, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493, 494, 495, 496, 497, 498, 499, 500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 514, 523, 524, 525, 526, 527, 528, 529, 530, 531, 532, 674, 675, 676, 677, 678, 679, 680, 681, 682, 683, 684, 704, 705, 707, 792],
+    "reason": "Classes browser DOM entrypoint wiring for embedded Authoring (studioDisabledReason, getAuthoringMedia, openEmbeddedAuthoring mounting <section data-authoring> with document regions/focus restoration, Classes adapter callbacks and replacement prompt, read-only launcher disabled reasons, node-editor read-only inspection, ownership-loss dialog sync, and account-change disposal); all launcher, adapter, mutations, media client, editor, quiz, and lock logic has Node coverage.",
     "tests": [
       {
         "file": "tests/functional-sync/browser/classes-embedded-authoring.test.js",
@@ -27,6 +32,11 @@
         "file": "tests/functional-sync/browser/authoring-rich-text-video.test.js",
         "name": "Classes embedded Authoring supports rich-text CRUD, player selection, controlled recording, denied permission, upload cancellation, Back guards, and zero Evaluation requests",
         "behavior": "Exercises default /classes lesson launch into embedded Authoring in Chromium, verifying rich-text add/edit/cancel/delete, video upload and player selection, controlled recording, denied permission, Back guards, repeated entry, and zero Evaluation requests."
+      },
+      {
+        "file": "tests/functional-sync/browser/authoring-quizzes-cutover.test.js",
+        "name": "Classes cutover: both launchers, assignment quiz/checkpoint round trips, read-only guards, concurrent Evaluation, and student view",
+        "behavior": "Exercises both real Classes launchers for assignments, quiz checkpoint and ordinary quiz round trips, read-only Classes keeping both launchers visible and disabled with accessible reasons, direct edit URL blocking, concurrent Evaluation, and student view."
       }
     ]
   }

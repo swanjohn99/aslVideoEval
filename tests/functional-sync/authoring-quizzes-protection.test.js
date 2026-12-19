@@ -352,7 +352,7 @@ test('Classes adapter allows offline draft assignment edits, rejects missing/fai
   const adapter = createClassesAdapter({
     store,
     namespace,
-    locks: {request: (_n, _o, cb) => cb({name: _n})},
+    gate: {acquire: async () => true, release() {}, snapshot: () => ({active: true})},
     online: () => online,
     autosave: false,
     now: () => 5000,

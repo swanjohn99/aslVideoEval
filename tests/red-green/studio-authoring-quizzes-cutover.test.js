@@ -7,12 +7,8 @@ import {createClassesAdapter} from '../../web/classes-data/classes-adapter.js';
 import {createClassStore, createMemoryClassStorage, teacherClassNamespace} from '../../web/classes-data/workspace-store.js';
 import {definitionRevision} from '../../shared/classes-data/model.js';
 
-function fakeLocks() {
-  return {
-    request(_name, _options, callback) {
-      return callback({name: _name});
-    }
-  };
+function fakeGate() {
+  return {acquire: async () => true, release() {}, snapshot: () => ({active: true})};
 }
 
 function makeCourse(assignment) {
@@ -107,7 +103,7 @@ test('Embedded Classes Authoring enables assignments, preserves quiz assessments
   const adapter = createClassesAdapter({
     store,
     namespace,
-    locks: fakeLocks(),
+    gate: fakeGate(),
     online: () => online,
     autosave: true,
     now: () => 5000,
