@@ -7,6 +7,7 @@ import {classSaveOptions} from './preview-transport.js';
 import {createClassStore,createIndexedClassStorage,teacherClassNamespace,workspaceError} from './workspace-store.js';
 import {createClassBlobController} from './class-blob-controller.js';
 import {readTeacherRevisionScope} from './teacher-revision-sync.js';
+import {applyInstructionalPatch,assertInstructionalPatchAllowed} from './classes-instructional-patch.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 import {definitionRevision} from '../../shared/classes-data/model.js';
 import {RELEASE_ID} from '../release-id.js';
@@ -426,9 +427,7 @@ export function createTeacherStudioStore({
       if(!transport.commitClass){
         throw workspaceError('UNSUPPORTED','Saving class changes is unavailable in this environment.');
       }
-      if(patch.title!==undefined||patch.publication_state!==undefined){
-        throw workspaceError('READ_ONLY','Edit item titles and publication state in Classes.');
-      }
+      assertInstructionalPatchAllowed(patch);
       const outcome=await controller.editAndCommitClass(classId,async record=>{
         const baseCourse=recordCourse(record);
         if(patch.appendComment!==undefined&&record?.dirty){
@@ -450,28 +449,12 @@ export function createTeacherStudioStore({
             if(isLinkedLibrary&&(patch.description!==undefined||patch.asset_id!==undefined||patch.comments!==undefined||patch.appendComment!==undefined)){
               throw workspaceError('READ_ONLY','Linked library items cannot be edited from a class in Studio; edit the original in the Library.');
             }
-            if(patch.description!==undefined){
-              item.description=patch.description;
-            }
-            if(patch.asset_id!==undefined){
-              if(item.asset_id&&item.asset_id!==(patch.asset_id||null))item.video_replaced_at=now;
-              item.asset_id=patch.asset_id||null;
-            }
-            if(patch.comments!==undefined){
-              if(!Array.isArray(patch.comments))throw workspaceError('INVALID_REQUEST','Study comments must be an array.');
-              item.comments=structuredClone(patch.comments);
-            }
-            if(patch.appendComment!==undefined){
-              const comment=patch.appendComment;
-              if(!comment?.id)throw workspaceError('INVALID_REQUEST','Comment ID is required.');
-              const current=Array.isArray(item.comments)?item.comments:[];
-              if(current.some(c=>c.id===comment.id))return {course:baseCourse,result:{item},unchanged:true};
-              item.comments=[...current,structuredClone(comment)];
-            }
+            const patched=applyInstructionalPatch(item,patch,now);
+            if(patched.unchanged)return {course:baseCourse,result:{item:patched.item},unchanged:true};
             if(item.type==='assignment'){
               item.definition_revision=await definitionRevision(item);
             }
-            updatedItem=item;
+            updatedItem=patched.item;
             break;
           }
           if(updatedItem)break;
