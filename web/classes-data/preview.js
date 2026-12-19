@@ -12,8 +12,9 @@ import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,ju
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
 import {classesOutlineSchedule} from '../schedule-summary.js';
 import {openNodeEditor,studioEditUrl,isLinkedLibraryItem} from './views/node-editor.js';
-import {launchClassesAuthoringSource} from './classes-authoring-source.js';
+import {launchClassesAuthoringSource,resolveClassesAuthoringSource,supportsEmbeddedClassesAuthoring} from './classes-authoring-source.js';
 import {mountAuthoring} from '../studio-authoring.js';
+import {createAuthoringMediaClient} from '../studio-authoring-media.js';
 import {openStudentAccessDialog} from './views/student-access-dialog.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 import {mountBackgroundActivity} from '../background-activity-ui.js';
@@ -56,8 +57,18 @@ const libraries=()=>libraryCatalog||(libraryCatalog=createLibraryCatalog({accoun
     return status?.account_id===account&&(!write||status.writes_available===true);
   }}));
 let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefValue=null;
-let authoringSession=null,authoringParentController=null;
+let authoringSession=null,authoringParentController=null,authoringMedia=null;
 const embeddedAuthoringEnabled=()=>new URLSearchParams(location.search).get('authoring')==='embedded';
+function getAuthoringMedia(){
+  if(authoringMedia&&authoringMedia.user?.id===account)return authoringMedia;
+  authoringMedia?.dispose();
+  authoringMedia=account?createAuthoringMediaClient({accountId:account}):null;
+  return authoringMedia;
+}
+function disposeAuthoringMedia(){
+  authoringMedia?.dispose();
+  authoringMedia=null;
+}
 function closeEmbeddedAuthoring(){
   authoringParentController?.abort();
   authoringParentController=null;
@@ -452,6 +463,7 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
   authoringParentController=parentController;
   const parentRegions=[document.querySelector('.portal-topbar'),document.querySelector('main.cloud-main')].filter(Boolean);
   const breadcrumb=[resolved.course.title,resolved.unit.title,resolved.item.title].filter(Boolean).join(' / ');
+  const target={accountId:resolved.source.accountId,kind:resolved.kind,classId:resolved.course.id,unitId:resolved.unit.id,itemId:resolved.item.id};
   const session=await mountAuthoring(root,{
     source:resolved.source,
     item:resolved.item,
@@ -462,6 +474,15 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
     historyWindow:window,
     backLabel:'← Back to Classes',
     breadcrumb,
+    editor:{
+      getItem:()=>resolveClassesAuthoringSource({accountId:account,editable:canEdit(),dashboard:latest?.dashboard,classStates:latest?.classStates},target).item,
+      savePatch:async (patch,{active})=>{
+        const result=await adapter.patchInstructionalContent(target,patch,{isActive:active});
+        return result.item;
+      },
+      media:getAuthoringMedia(),
+      canDelete:()=>Boolean(canEdit()&&account===resolved.source.accountId)
+    },
     actions:{
       back:()=>closeEmbeddedAuthoring()
     }
@@ -479,7 +500,8 @@ function openInStudio({kind,item,unit,course,returnFocus}){
     online:()=>navigator.onLine!==false,
     save:id=>serverAction(()=>adapter.save(id),{saving:true}),
     urlFor:studioEditUrl,
-    ...(embeddedAuthoringEnabled()?{mount:resolved=>openEmbeddedAuthoring(resolved,returnFocus)}:{}),
+    mount:resolved=>openEmbeddedAuthoring(resolved,returnFocus),
+    shouldMount:resolved=>embeddedAuthoringEnabled()||(supportsEmbeddedClassesAuthoring(resolved)&&Boolean(document.querySelector('[data-authoring]'))),
     launch:(url,accountId)=>openStudioTab(url,{accountId,onStatus:reportStudioStatus})
   });
 }
@@ -737,7 +759,7 @@ async function start(){
     if(!status)return false;
     if(status.user&&accountMenu)accountMenu.setUser(status.user,{teacher:true});
     if(status.account_id!==account){
-      writes=false;closeEmbeddedAuthoring();renderControls();renderRows();throw Error('Signed-in account changed. Reload online to open your workspace.');
+      writes=false;closeEmbeddedAuthoring();disposeAuthoringMedia();renderControls();renderRows();throw Error('Signed-in account changed. Reload online to open your workspace.');
     }
     writes=status.writes_available===true;
     return true;
@@ -790,7 +812,7 @@ window.addEventListener('online',()=>{
 window.addEventListener('beforeunload',e=>{
   if(!studentMode&&(latest?.dirty||latest?.pending)){e.preventDefault();e.returnValue='';}
 });
-window.addEventListener('pagehide',()=>{if(!studentMode){closeEmbeddedAuthoring();clearTimeout(teacherBoundaryTimer);organizer.dispose();libraryCatalog?.close();adapter?.close();}});
+window.addEventListener('pagehide',()=>{if(!studentMode){closeEmbeddedAuthoring();disposeAuthoringMedia();clearTimeout(teacherBoundaryTimer);organizer.dispose();libraryCatalog?.close();adapter?.close();}});
 decorateMenuIcons(document.querySelector('.portal-topbar'));
 bindStudioLink($('classes-back'),{preserveTarget:true,allowSameTabFallback:false,getAccountId:()=>account||null,onStatus:reportStudioStatus});
 bindStudioLink(document.querySelector('.portal-topbar a.brand'),{getUrl:()=>$('classes-back')?.getAttribute('href')||'/studio',preserveTarget:true,allowSameTabFallback:false,getAccountId:()=>account||null,onStatus:reportStudioStatus});

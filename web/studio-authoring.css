@@ -12,7 +12,12 @@
 [data-authoring] [hidden] { display: none; }
 
 .authoring-header,
-.authoring-actions {
+.authoring-actions,
+.authoring-viewer-head,
+.authoring-viewer-actions,
+.authoring-editor-head,
+.authoring-editor-actions,
+.authoring-pending-row {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
@@ -49,7 +54,16 @@
   gap: 16px;
 }
 
+.authoring-stage {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
 .authoring-workspace aside,
+.authoring-viewer,
+.authoring-editor,
+.authoring-pending,
 [data-authoring] [data-authoring-quiz] {
   padding: 16px;
   border: 1px solid var(--ui-line);
@@ -57,14 +71,96 @@
   background: var(--ui-panel);
 }
 
+.authoring-viewer-head,
+.authoring-editor-head {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.authoring-viewer-body {
+  line-height: 1.5;
+}
+
+.authoring-timestamp {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-line);
+  font-size: 0.875rem;
+}
+
 [data-authoring-player] {
   display: block;
   width: 100%;
   aspect-ratio: 16 / 9;
   max-height: 60vh;
-  margin-bottom: 12px;
   background: var(--ui-media-surface);
   border-radius: 12px;
+}
+
+[data-authoring] [data-authoring-list] {
+  display: grid;
+  gap: 10px;
+  padding-left: 0;
+  list-style: none;
+}
+
+[data-authoring] [data-authoring-list] li {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--ui-line);
+  border-radius: 10px;
+}
+
+[data-authoring] [data-authoring-list] li.is-selected {
+  border-color: var(--ui-selected-border);
+}
+
+[data-authoring] .studio-rich-comment-editor {
+  display: grid;
+  gap: 8px;
+}
+
+[data-authoring] .studio-rich-comment-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+[data-authoring] .studio-rich-comment-input {
+  min-height: 96px;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  line-height: 1.5;
+}
+
+[data-authoring] .studio-comment-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--ui-line);
+  border-radius: 6px;
+}
+
+[data-authoring] .studio-comment-image {
+  display: block;
+  max-width: 100%;
+  max-height: 240px;
+  border-radius: 6px;
+}
+
+[data-authoring] [data-authoring-pending-list] {
+  display: grid;
+  gap: 8px;
+  padding-left: 0;
+  list-style: none;
+  margin: 10px 0 0;
 }
 
 [data-authoring] [data-authoring-quiz] { margin-top: 12px; }

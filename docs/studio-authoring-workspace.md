@@ -205,3 +205,14 @@ To prevent simultaneous legacy instructional writes while embedded Authoring hol
 Remaining to activate in the next two PRs:
 1. Wire the rich-text, video recording/upload, and assignment quiz checkpoint composers plus live participation verification safeguards into the embedded Authoring shell.
 2. Wire the four Library workspaces and switch the default Classes/Library launchers over to embedded Authoring once every workflow replacement is complete.
+
+### #470 · Enable rich-text instructions, video playback, upload and recording (#511)
+
+`web/templates/studio-authoring.html` (synchronized into `web/classes.html` and `web/library.html` via `npm run html:sync`) and `web/studio-authoring.css` now include static viewer, editor, action, and pending-upload hosts while preserving all existing inert-shell invariants.
+
+Reusable, workspace-independent modules power non-quiz authoring for Classes and all four Libraries without booting Evaluation or student submission services:
+- `web/studio-authoring-mutations.js`: pure add/edit/delete/replace-video patch builders and `finalizeAuthoringVideoJob`, preserving timestamps, immutable fields, `video_replaced_at` semantics, idempotent retry by stable comment ID, and separation from ordinary discussion posts.
+- `web/studio-authoring-media.js`: `createAuthoringMediaClient` reuses the shared account-scoped `createMediaSession`, `createAttachmentUploadAdapter`, `bindMediaPlayer`/`clearMediaPlayer`, `local:` IndexedDB playback leases, and `/api/media/cached/:id/permission` authorization without creating `CloudflareStorage`, student stores, or Evaluation controllers.
+- `web/studio-authoring-editor.js` and `web/studio-authoring.js`: bind the selected instruction to the viewer and player hosts, reuse `createCommentEditor`, `renderCommentRichText`, `ensureCommentAttachmentsReady`, `recordStudentSubmission` (`unified-recorder.js`), and `openVideoPopup`, connect live `{recording, saving, dirty}` state to both Back button and browser Back (`popstate`) guards, request media devices only on explicit user action, ignore stale callbacks, release tracks/leases/object URLs/listeners on exit, and preserve queued uploads in `mediaSession` on exit.
+
+`web/classes-data/classes-authoring-source.js` exports `supportsEmbeddedClassesAuthoring(resolved)` and `web/classes-data/preview.js` activates embedded Authoring by default for owned Classes lessons (`kind === 'lesson'`), while retaining the existing Studio tab route for Classes assignments (quiz checkpoints and live participation verification remain in the next PR). Staged `?authoring=embedded` continues to open embedded Authoring for both lessons and assignments.

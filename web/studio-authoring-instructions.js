@@ -47,7 +47,11 @@ function studyCommentInstruction(comment, seen) {
     status: comment.status === 'draft' ? 'draft' : 'published',
     asset_id: nonEmpty(comment.asset_id) || nonEmpty(comment.video_asset_id),
     body: typeof comment.body === 'string' ? comment.body : '',
-    ...(Array.isArray(comment.rich_text) ? {rich_text: comment.rich_text} : {})
+    ...(Array.isArray(comment.rich_text) ? {rich_text: comment.rich_text} : {}),
+    ...(Number.isFinite(comment.timestamp) ? {timestamp: comment.timestamp} : {}),
+    ...(nonEmpty(comment.parent_comment_id) ? {parent_comment_id: nonEmpty(comment.parent_comment_id)} : {}),
+    ...(nonEmpty(comment.comment_kind) ? {comment_kind: nonEmpty(comment.comment_kind)} : {}),
+    ...(Number.isFinite(comment.created_at) ? {created_at: comment.created_at} : {})
   };
 }
 

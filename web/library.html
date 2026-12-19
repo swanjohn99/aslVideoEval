@@ -102,14 +102,50 @@
 <p role="alert" data-authoring-error hidden></p>
 <div class="authoring-workspace">
   <div class="authoring-stage">
-    <video data-authoring-player aria-label="Instruction video" controls playsinline preload="none"></video>
+    <video data-authoring-player aria-label="Instruction video" controls playsinline preload="none" hidden></video>
+    <section class="authoring-viewer" data-authoring-viewer aria-label="Selected instruction" hidden>
+      <div class="authoring-viewer-head">
+        <h2 data-authoring-viewer-heading></h2>
+        <span class="authoring-timestamp" data-authoring-viewer-timestamp hidden></span>
+        <div class="authoring-viewer-actions" data-authoring-viewer-actions>
+          <button type="button" class="secondary" data-authoring-edit hidden>Edit</button>
+          <button type="button" class="secondary" data-authoring-replace-video hidden>Replace video</button>
+          <button type="button" class="secondary" data-authoring-delete hidden>Delete</button>
+        </div>
+      </div>
+      <div class="authoring-viewer-body" data-authoring-viewer-body></div>
+    </section>
     <div class="authoring-actions">
       <button type="button" class="primary" data-authoring-text>Add instructions</button>
       <button type="button" class="secondary" data-authoring-record>Record instruction video</button>
       <button type="button" class="secondary" data-authoring-upload>Upload instruction video</button>
       <input type="file" accept="video/*" aria-label="Choose instruction video" data-authoring-file hidden>
     </div>
-    <div data-authoring-editor></div>
+    <div class="authoring-editor" data-authoring-editor hidden>
+      <div class="authoring-editor-head">
+        <h2 data-authoring-editor-heading>Add instructions</h2>
+        <span class="authoring-timestamp" data-authoring-editor-timestamp hidden></span>
+        <button type="button" class="quiet small" data-authoring-clear-timestamp hidden>Remove timestamp</button>
+      </div>
+      <div data-authoring-editor-host></div>
+      <div class="authoring-editor-actions">
+        <button type="button" class="primary" data-authoring-save>Save</button>
+        <button type="button" class="secondary" data-authoring-cancel>Cancel</button>
+        <button type="button" class="secondary" data-authoring-retry hidden>Retry save</button>
+      </div>
+    </div>
+    <section class="authoring-pending" data-authoring-pending aria-label="Pending video uploads" hidden>
+      <h2>Video uploads</h2>
+      <ul data-authoring-pending-list></ul>
+      <template data-authoring-pending-row>
+        <li class="authoring-pending-row">
+          <span data-authoring-pending-label></span>
+          <span data-authoring-pending-status></span>
+          <button type="button" class="secondary small" data-authoring-pending-retry hidden>Retry</button>
+          <button type="button" class="secondary small" data-authoring-pending-cancel hidden>Cancel</button>
+        </li>
+      </template>
+    </section>
   </div>
   <aside aria-label="Instructional content">
     <h2>Instructions</h2>
