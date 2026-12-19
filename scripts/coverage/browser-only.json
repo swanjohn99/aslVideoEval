@@ -20,8 +20,8 @@
   {
     "file": "web/classes-data/preview.js",
     "sha256": "d3b3aabf001d78085c7381e060ebe520aebc7cf469b2713bfc05abf012aeb3bf",
-    "lines": [488, 491, 492, 493, 496, 497, 499, 704, 705],
-    "reason": "Classes browser DOM entrypoint wiring for embedded Authoring (studioDisabledReason, getAuthoringMedia, openEmbeddedAuthoring mounting <section data-authoring> with document regions/focus restoration, Classes adapter callbacks and replacement prompt, read-only launcher disabled reasons, node-editor read-only inspection, ownership-loss dialog sync, and account-change disposal); all launcher, adapter, mutations, media client, editor, quiz, and lock logic has Node coverage.",
+    "lines": [488, 491, 492, 493, 496, 497, 499, 675, 678, 679, 680, 683, 704, 705],
+    "reason": "Classes browser DOM entrypoint wiring for embedded Authoring (openEmbeddedAuthoring adapter save/replacement callbacks and editDialog read-only inspection/Studio launcher wiring); all launcher, adapter, mutations, media client, editor, quiz, and lock logic has Node coverage.",
     "tests": [
       {
         "file": "tests/functional-sync/browser/classes-embedded-authoring.test.js",
@@ -37,6 +37,19 @@
         "file": "tests/functional-sync/browser/authoring-quizzes-cutover.test.js",
         "name": "Classes cutover: both launchers, assignment quiz/checkpoint round trips, read-only guards, concurrent Evaluation, and student view",
         "behavior": "Exercises both real Classes launchers for assignments, quiz checkpoint and ordinary quiz round trips, read-only Classes keeping both launchers visible and disabled with accessible reasons, direct edit URL blocking, concurrent Evaluation, and student view."
+      }
+    ]
+  },
+  {
+    "file": "web/unit-discussion.js",
+    "sha256": "0c14e76fa74ba318423c2b114f0449178ce34c1bf6285963a44b1016446579f8",
+    "lines": [265, 268, 612, 2052, 2064, 2281, 2330, 2331, 2332, 2333, 2334, 2335, 2336, 2337, 2338, 2377],
+    "reason": "Standalone Studio mountUnitDiscussion DOM wiring delegating [data-question-box] controls to web/studio-question-controls.js; mountUnitDiscussion binds browser DOM/player/storage globals and is not mounted in Node c8, while all extracted question logic in web/studio-question-controls.js has Node coverage.",
+    "tests": [
+      {
+        "file": "tests/functional-sync/browser/authoring-quizzes-cutover.test.js",
+        "name": "Classes cutover: both launchers, assignment quiz/checkpoint round trips, read-only guards, concurrent Evaluation, and student view",
+        "behavior": "Mounts standalone Studio Evaluation and student views concurrently with Classes Authoring in Chromium, verifying unit-discussion loads cleanly with the shared studio-question-controls.js wiring."
       }
     ]
   }

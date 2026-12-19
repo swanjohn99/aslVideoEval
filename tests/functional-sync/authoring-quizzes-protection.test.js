@@ -21,6 +21,9 @@ import {authoringInstructionRows, authoringItemInstructions} from '../../web/stu
 import {publicAssessment} from '../../shared/classes-data/instructional-content.js';
 import {applyInstructionalPatch} from '../../web/classes-data/classes-instructional-patch.js';
 import {patchLibraryEntryContent} from '../../web/classes-data/library-instructional-patch.js';
+import {launchClassesAuthoringSource} from '../../web/classes-data/classes-authoring-source.js';
+import {mountAuthoring} from '../../web/studio-authoring.js';
+import {bindStudioAuthoringCallout} from '../../web/classes-data/views/node-editor.js';
 import {createClassesAdapter} from '../../web/classes-data/classes-adapter.js';
 import {createClassStore, createMemoryClassStorage, teacherClassNamespace} from '../../web/classes-data/workspace-store.js';
 import {definitionRevision} from '../../shared/classes-data/model.js';
@@ -223,10 +226,19 @@ test('Checkpoint and ordinary assignment quiz mutations enforce assignment-only,
   assert.throws(() => buildQuizAssessmentPatch(assignment, {written_response_enabled: false, questions: [{id: 'q3', timestamp_ms: 0, type: 'multiple_choice', question: 'Bad', choices: ['Only one'], correct_choice: 0}]}), err => err.code === 'INVALID_REQUEST');
 
   // Patch contracts: Classes rejects invalid/lesson assessment, Library ignores lesson assessment and preserves assignment assessment.
+  const validQuiz = quizBuilt.assessment;
+  const patchedClassAssign = applyInstructionalPatch({id: 'a1', type: 'assignment', publication_state: 'draft'}, {assessment: validQuiz});
+  assert.deepEqual(patchedClassAssign.item.assessment, validQuiz);
+  assert.throws(() => applyInstructionalPatch({id: 'l1', type: 'lesson', publication_state: 'draft'}, {assessment: validQuiz}), err => err.code === 'INVALID_REQUEST');
   assert.throws(() => applyInstructionalPatch({id: 'a1', type: 'assignment', publication_state: 'published'}, {assessment: {type: 'quiz', written_response_enabled: false, questions: []}}), err => err.code === 'INVALID_REQUEST');
-  const cleared = applyInstructionalPatch({id: 'a1', type: 'assignment', assessment: quizBuilt.assessment}, {assessment: null});
+  const cleared = applyInstructionalPatch({id: 'a1', type: 'assignment', assessment: validQuiz}, {assessment: null});
   assert.equal(cleared.item.assessment, undefined);
-  const libCleared = patchLibraryEntryContent({id: 'la1', library_type: 'assignment', assessment: quizBuilt.assessment}, {assessment: null});
+
+  const patchedLibAssign = patchLibraryEntryContent({id: 'la1', library_type: 'assignment'}, {assessment: validQuiz});
+  assert.deepEqual(patchedLibAssign.assessment, validQuiz);
+  const patchedLibLesson = patchLibraryEntryContent({id: 'll1', library_type: 'lesson'}, {assessment: validQuiz});
+  assert.equal(patchedLibLesson.assessment, undefined);
+  const libCleared = patchLibraryEntryContent({id: 'la1', library_type: 'assignment', assessment: validQuiz}, {assessment: null});
   assert.equal(libCleared.assessment, undefined);
 });
 
@@ -414,4 +426,319 @@ test('Classes adapter allows offline draft assignment edits, rejects missing/fai
   assert.deepEqual(draftResult.item.assessment, localQuiz);
 
   await adapter.close();
+});
+
+test('Classes adapter fresh participation checks allow unlocked in-place saves and authorized replacement on started assignments', async () => {
+  const storage = createMemoryClassStorage();
+  const namespace = teacherClassNamespace({accountId: 'teacher-1', origin: 'http://localhost'});
+  const store = createClassStore(namespace, {storage});
+  const savedAssignment = {
+    id: 'saved-a1',
+    type: 'assignment',
+    title: 'Saved Quiz',
+    publication_state: 'published',
+    starts_at: null,
+    ends_at: null,
+    closes_at: null,
+    asset_id: 'v1',
+    description: 'Watch',
+    comments: []
+  };
+  savedAssignment.definition_revision = await definitionRevision(savedAssignment);
+  const savedCourse = {
+    id: 'class-saved',
+    title: 'Saved Class',
+    timezone: 'UTC',
+    deadline_time: '23:59',
+    publication_state: 'published',
+    starts_at: null,
+    ends_at: null,
+    revision: 1,
+    units: [{id: 'u1', title: 'U1', publication_state: 'published', starts_at: null, ends_at: null, items: [savedAssignment]}]
+  };
+  let online = true;
+  let rev = 1;
+  const commits = [];
+  const adapter = createClassesAdapter({
+    store,
+    namespace,
+    gate: {acquire: async () => true, release() {}, snapshot: () => ({active: true})},
+    online: () => online,
+    autosave: true,
+    now: () => 5000,
+    prepareSave: async rec => ({class_id: rec.class_id, base_revision: rec.revision, save_id: 'save-' + commits.length, action: 'save', active: 1, teacher_bytes: new Uint8Array([1]), student_bytes: null}),
+    transport: {
+      readRevisions: async () => [{class_id: 'class-saved', revision: rev, active: 1, student_revision: 0}],
+      readClass: async () => ({class_id: 'class-saved', revision: rev, active: 1, student_revision: 0, course: structuredClone(savedCourse)}),
+      commitClass: async payload => {
+        commits.push(payload);
+        rev += 1;
+        return {revision: rev, active: 1, student_revision: 0, accepted_at: 5000};
+      }
+    }
+  });
+  await adapter.load();
+  const target = {accountId: 'teacher-1', classId: 'class-saved', unitId: 'u1', itemId: 'saved-a1', kind: 'assignment'};
+  const quiz = {
+    type: 'quiz',
+    written_response_enabled: false,
+    questions: [{id: 'q1', timestamp_ms: 2000, type: 'multiple_choice', question: 'Pick sign', choices: ['A', 'B'], correct_choice: 0}]
+  };
+
+  // Offline blocks protected write.
+  online = false;
+  await assert.rejects(
+    () => adapter.patchInstructionalContent(target, {assessment: quiz}, {verifyParticipation: async () => [{id: 'saved-a1', retained: false, authorized: [], started: []}]}),
+    err => err.code === 'PROTECTED_WRITE_DISABLED'
+  );
+
+  // Online unlocked saves in place and commits via autosave.
+  online = true;
+  const inPlace = await adapter.patchInstructionalContent(target, {assessment: quiz}, {
+    verifyParticipation: async () => [{id: 'saved-a1', retained: false, authorized: ['s1'], started: []}]
+  });
+  assert.equal(inPlace.replaced, false);
+  assert.equal(inPlace.unchanged, false);
+  assert.equal(commits.length, 1);
+
+  // Unchanged appendComment replay returns unchanged without committing.
+  const firstComment = {id: 'c-1', timestamp: 1, parent_comment_id: null, comment_kind: 'text', body: 'Note', asset_id: null, status: 'published', created_at: 5000};
+  await adapter.patchInstructionalContent(target, {appendComment: firstComment}, {
+    verifyParticipation: async () => [{id: 'saved-a1', retained: false, authorized: ['s1'], started: []}]
+  });
+  const replay = await adapter.patchInstructionalContent(target, {appendComment: firstComment}, {
+    verifyParticipation: async () => [{id: 'saved-a1', retained: false, authorized: ['s1'], started: []}]
+  });
+  assert.equal(replay.unchanged, true);
+  assert.equal(commits.length, 2);
+
+  // Participation started -> declined throws ASSIGNMENT_LOCKED; stale after confirm throws STALE_SESSION; confirmed creates replacement.
+  await assert.rejects(
+    () => adapter.patchInstructionalContent(target, {description: 'Updated'}, {
+      verifyParticipation: async () => [{id: 'saved-a1', retained: true, authorized: ['s1'], started: ['s1']}],
+      onReplacementRequired: async () => false
+    }),
+    err => err.code === 'ASSIGNMENT_LOCKED'
+  );
+  let active = true;
+  await assert.rejects(
+    () => adapter.patchInstructionalContent(target, {description: 'Updated'}, {
+      isActive: () => active,
+      verifyParticipation: async () => [{id: 'saved-a1', retained: true, authorized: ['s1'], started: ['s1']}],
+      onReplacementRequired: async () => { active = false; return true; }
+    }),
+    err => err.code === 'STALE_SESSION'
+  );
+  const replaced = await adapter.patchInstructionalContent(target, {description: 'Updated'}, {
+    verifyParticipation: async () => [{id: 'saved-a1', retained: true, authorized: ['s1'], started: ['s1']}],
+    onReplacementRequired: async () => true,
+    allocateReplacementId: () => 'replacement-v2'
+  });
+  assert.equal(replaced.replaced, true);
+  assert.equal(replaced.item.id, 'replacement-v2');
+  assert.equal(replaced.item.publication_state, 'draft');
+  assert.equal(replaced.item.predecessor_id, 'saved-a1');
+  assert.equal(replaced.originalItem.close_origin, 'manual_close');
+  assert.equal(commits.length, 3);
+  await adapter.close();
+});
+
+test('mountAuthoring exercises video checkpoint add, view, edit and delete in studio-authoring-editor', async () => {
+  const makeEl = fakeDom();
+  const prevDoc = globalThis.document;
+  globalThis.document = {createElement: tag => makeEl(tag)};
+  try {
+    const controls = new Map();
+    const list = Object.assign(makeEl('ol'), {
+      querySelectorAll() { return this.children.map(r => r.button).filter(Boolean); }
+    });
+    const empty = makeEl('p');
+    const rowTemplate = {
+      content: {
+        cloneNode() {
+          const button = makeEl('button'), body = makeEl('div'), li = makeEl('li');
+          li.button = button;
+          li._map = new Map([['[data-authoring-select]', button], ['[data-authoring-body]', body]]);
+          button.closest = () => li;
+          return li;
+        }
+      }
+    };
+    const root = {
+      hidden: true,
+      inert: true,
+      querySelector(sel) {
+        if (sel === '[data-authoring-list]') return list;
+        if (sel === '[data-authoring-empty]') return empty;
+        if (sel === '[data-authoring-row]') return rowTemplate;
+        if (sel === '[data-authoring-assessment-quiz]') return null;
+        if (!controls.has(sel)) {
+          const el = makeEl(sel.includes('correct') ? 'select' : 'div');
+          if (sel === '[data-authoring-player]') el.currentTime = 7;
+          controls.set(sel, el);
+        }
+        return controls.get(sel);
+      }
+    };
+
+    let item = {id: 'a1', type: 'assignment', publication_state: 'draft', asset_id: 'vid-1', description: 'Watch', comments: []};
+    let editorValue = {body: '', rich_text: []};
+    let editorCallbacks = null;
+    const session = await mountAuthoring(root, {
+      source: {accountId: 'teacher-1', workspace: 'classes', documentId: 'c1', nodeId: 'a1'},
+      canEdit: () => true,
+      locks: {request: (name, _opts, cb) => cb({name})},
+      backLabel: '← Back to Classes',
+      breadcrumb: 'ASL 101 / U1 / Quiz',
+      item,
+      actions: {back: () => session.dispose()},
+      editor: {
+        getItem: () => item,
+        savePatch: async patch => { item = {...item, ...patch}; return item; },
+        canDelete: () => true,
+        createEditor: opts => {
+          editorCallbacks = opts;
+          return {
+            element: makeEl('div'),
+            editor: {focus() {}},
+            set(v) { editorValue = {body: v?.body || '', rich_text: v?.rich_text || []}; },
+            read: () => editorValue,
+            isValid: () => true,
+            setDisabled() {},
+            hasPending: () => false
+          };
+        },
+        renderRichText: (target, instr) => { target.textContent = instr.body || ''; }
+      }
+    });
+
+    // Select video prompt, open Add editor, enable quiz checkpoint, save.
+    list.children[0].button.dispatchEvent(new Event('click'));
+    controls.get('[data-authoring-text]').dispatchEvent(new Event('click'));
+    const toggle = controls.get('[data-question-toggle]');
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change'));
+    assert.equal(editorCallbacks.canAttach(), false);
+    const choices = controls.get('[data-question-choices]');
+    choices.value = 'Wave\nNod';
+    choices.dispatchEvent(new Event('input'));
+    controls.get('[data-question-correct]').value = '0';
+    editorValue = {body: 'Which sign?', rich_text: []};
+    controls.get('[data-authoring-save]').dispatchEvent(new Event('click'));
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(item.comments.length, 1);
+    assert.equal(item.comments[0].comment_kind, 'question');
+    assert.equal(item.comments[0].question.correct_choice, 0);
+
+    // Edit the checkpoint.
+    controls.get('[data-authoring-edit]').dispatchEvent(new Event('click'));
+    editorValue = {body: 'Updated checkpoint?', rich_text: []};
+    choices.value = 'Wave\nNod\nPoint';
+    choices.dispatchEvent(new Event('input'));
+    controls.get('[data-question-correct]').value = '2';
+    controls.get('[data-authoring-save]').dispatchEvent(new Event('click'));
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(item.comments[0].body, 'Updated checkpoint?');
+    assert.equal(item.comments[0].question.correct_choice, 2);
+
+    // Delete the checkpoint.
+    controls.get('[data-authoring-delete]').dispatchEvent(new Event('click'));
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(item.comments.length, 0);
+    session.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('bindStudioAuthoringCallout keeps Edit in Studio visible and disabled with accessible reason in read-only mode and on ownership loss', async () => {
+  const makeEl = fakeDom();
+  const makeCallout = () => {
+    const callout = makeEl('section');
+    const p = makeEl('p');
+    const btn = makeEl('button');
+    callout._map = new Map([['p', p], ['[data-edit-studio]', btn]]);
+    callout.remove = () => { callout.removed = true; };
+    return {callout, p, btn};
+  };
+  const makeDialog = () => Object.assign(makeEl('dialog'), {closed: false, close() { this.closed = true; }});
+
+  let editable = false;
+  let launched = 0;
+  const item = {id: 'l1', type: 'lesson', title: 'Lesson 1'};
+  const unit = {id: 'u1', title: 'Unit 1', content_items: [item]};
+  const course = {id: 'c1', title: 'ASL 101', units: [unit]};
+
+  // Read-only: Edit in Studio is visible and disabled with accessible reason; clicking does nothing.
+  const ro = makeCallout();
+  const roDialog = makeDialog();
+  const syncRo = bindStudioAuthoringCallout({
+    callout: ro.callout,
+    kind: 'lesson',
+    item,
+    unit,
+    course,
+    renameOnly: false,
+    canEdit: () => editable,
+    onEditInStudio: () => { launched++; },
+    editInStudioDisabledReason: () => editable ? '' : 'This Classes tab is read-only.',
+    dialog: roDialog
+  });
+  assert.equal(ro.btn.disabled, true);
+  assert.equal(ro.btn.title, 'This Classes tab is read-only.');
+  assert.equal(ro.btn['aria-description'], 'This Classes tab is read-only.');
+  ro.btn.onclick();
+  assert.equal(launched, 0);
+
+  // Editable -> ownership loss disables launcher; restoring edit enables and launches.
+  editable = true;
+  syncRo();
+  assert.equal(ro.btn.disabled, false);
+  ro.btn.onclick();
+  assert.equal(launched, 1);
+  assert.equal(roDialog.closed, true);
+
+  // Assignment copy and ineligible (linked / renameOnly) removal.
+  const assignCallout = makeCallout();
+  bindStudioAuthoringCallout({
+    callout: assignCallout.callout,
+    kind: 'assignment',
+    item: {id: 'a1', type: 'assignment', title: 'A1'},
+    unit,
+    course,
+    renameOnly: false,
+    canEdit: () => false,
+    onEditInStudio: null,
+    editInStudioDisabledReason: 'Read-only workspace',
+    dialog: makeDialog()
+  });
+  assert.match(assignCallout.p.textContent, /quiz checkpoints/);
+  assert.equal(assignCallout.btn.disabled, true);
+
+  const linkedCallout = makeCallout();
+  bindStudioAuthoringCallout({
+    callout: linkedCallout.callout,
+    kind: 'lesson',
+    item: {id: 'l2', type: 'lesson', library_id: 'lib-1'},
+    unit,
+    course,
+    renameOnly: false,
+    canEdit: () => true,
+    onEditInStudio: () => {},
+    editInStudioDisabledReason: null,
+    dialog: makeDialog()
+  });
+  assert.equal(linkedCallout.callout.removed, true);
+
+  // launchClassesAuthoringSource works without save/launch when mount is provided.
+  let mounted = 0;
+  await launchClassesAuthoringSource(
+    {accountId: 'teacher-1', kind: 'lesson', classId: 'c1', unitId: 'u1', itemId: 'l1'},
+    {
+      current: () => ({accountId: 'teacher-1', editable: true, dashboard: {classes_teaching: [course]}, classStates: {c1: {revision: 1}}}),
+      online: () => true,
+      mount: async () => { mounted++; return {mounted: true}; }
+    }
+  );
+  assert.equal(mounted, 1);
 });

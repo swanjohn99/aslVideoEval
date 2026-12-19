@@ -39,7 +39,7 @@ export function composeNodeSections({kind,item,course,unit,renameOnly=false,clas
   }
   return sections;
 }
-function bindStudioAuthoringCallout({callout,kind,item,unit,course,renameOnly,canEdit,onEditInStudio,editInStudioDisabledReason,dialog}){
+export function bindStudioAuthoringCallout({callout,kind,item,unit,course,renameOnly,canEdit,onEditInStudio,editInStudioDisabledReason,dialog}){
   const eligible=(kind==='lesson'||kind==='assignment')&&item&&!renameOnly&&!isLinkedLibraryItem(item)&&!isLinkedLibraryItem(unit)&&!isLinkedLibraryItem(course);
   if(!eligible||(!onEditInStudio&&!editInStudioDisabledReason)){
     callout.remove();

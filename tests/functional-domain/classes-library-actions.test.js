@@ -22,12 +22,12 @@ test('Classes actions authorize each export and recheck ownership before opening
       if(id==='account-menu-host')return null;
       if(!fields.has(id))fields.set(id,element());
       return fields.get(id);
-    },createElement:element,querySelector:selector=>selector==='[data-authoring]'?element():null,querySelectorAll:()=>[],addEventListener(){}},
+    },createElement:element,querySelector:selector=>selector==='[data-authoring]'?element():null,querySelectorAll:selector=>selector==='dialog.classes-node-editor[open]'?[{dispatchEvent(){}}]:[],addEventListener(){}},
     location:{search:'',origin:'https://example.invalid'},
     window:{addEventListener:(name,fn)=>{listeners[name]=fn;}},
     prompt:()=>course.title,alert(){},
     fixture:{nodes,element,course,studio,request:async()=>({account_id:account,writes_available:true}),
-      adapter:({onChange})=>({load:()=>onChange(state),librarySource:()=>course,close(){}}),
+      adapter:({onChange})=>({load:()=>{fixture.onChange=onChange;onChange(state);},librarySource:()=>course,close(){}}),
       catalog:({authorize,canExport})=>({
         async save(entry){
           if(!canExport()||!await authorize(true))throw Error('denied');
@@ -57,6 +57,7 @@ test('Classes actions authorize each export and recheck ownership before opening
     return source?{shortCircuit:true,url:'data:text/javascript,'+encodeURIComponent(source)}:next(url,context);
   }});
   t.after(()=>hooks.deregister());
+  await import('../../web/studio-connectivity.js');
   await import('../../web/classes-data/preview.js');
   await settle();
   const error=()=>fields.get('error').textContent;
@@ -77,6 +78,7 @@ test('Classes actions authorize each export and recheck ownership before opening
   assert.equal(error(),'denied');
   assert.equal(exports.length,3);
   state.editable=false;
+  fixture.onChange(state);
   edit.onclick();
   await settle();
   assert.match(error(),/read-only/);
