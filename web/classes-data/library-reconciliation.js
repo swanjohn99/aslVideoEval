@@ -34,11 +34,12 @@ async function readSavedLibraries(accountId,revision){
   return libraries;
 }
 
+const effectiveRevision=(meta,revision)=>Math.max(Number.isSafeInteger(meta?.library_revision)&&meta.library_revision>=0?meta.library_revision:-1,revision);
+
 // Called only by the Classes editor-lock holder, using its existing class controller.
 export async function reconcileLibraryChanges({revision,meta,records,activity={},accountId,controller,setMeta,canWrite=()=>true,loadLibraries,participation=readParticipation,now=Date.now()}){
   if(!Number.isSafeInteger(revision)||revision<0||!canWrite())return;
-  const knownRevision=Number.isSafeInteger(meta?.library_revision)&&meta.library_revision>=0?meta.library_revision:-1;
-  const targetRevision=Math.max(knownRevision,revision);
+  const targetRevision=effectiveRevision(meta,revision);
   const deferred={...(meta.library_deferred||{})},warnings={};
   for(const id of Object.keys(deferred))if(!records[id])delete deferred[id];
   if(revision<=(meta.last_checked_library_revision??meta.library_revision??-1)&&!Object.keys(deferred).length)return;

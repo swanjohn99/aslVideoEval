@@ -138,8 +138,8 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       await doc(rec);
       next.set(id,rec);
     }
-    if(closed)throw fail('Library workspace closed.','CLOSED');
     if(manifest.library_revision<readerRevision)return list();
+    if(closed)throw fail('Library workspace closed.','CLOSED');
     readerSnapshot=next;
     readerRevision=manifest.library_revision;
     return list();
@@ -194,7 +194,8 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
   async function mutate(entry,deleted){
     return locked(async()=>{
       if(entry.library_type!==type||!validRevision(entry.revision))throw Error('Invalid Library edit');
-      const current=await storage.readClass(entry.id);
+      const {classes,meta}=await storage.readAll();
+      const current=classes[entry.id]||null;
       if(current?.outbox&&current.attempted!==false)throw fail('Retry or resolve the pending Library change first.','SAVE_PENDING');
       if((current?.revision??0)!==entry.revision)throw fail('Library entry changed. Refresh before editing.','LOCAL_CHANGED');
       if(deleted&&!current)return {status:'clean',record:null};
@@ -203,10 +204,10 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       const accepted=current?.outbox?current.accepted_bytes:current?.bytes;
       const before=accepted?await decode(accepted):null;
       const visible=({tags,favorite,revision,updated_at,...content})=>canonicalJson(content);
-      const baseLibraryRevision=Math.max(knownLibraryRevision((await storage.readAll()).meta),0);
-      const box={id:entry.id,type,revision:entry.revision,base_library_revision:baseLibraryRevision,
+      const box={id:entry.id,type,revision:entry.revision,
         protectedContentChanged:Boolean(current?.outbox?.protectedContentChanged||protectedContentChanged(before,deleted?null:entry)),
-        propagate:deleted||!before||visible(before)!==visible(entry),save_id:saveId(),deleted,bytes:deleted?null:bytes,release_id:releaseId};
+        propagate:deleted||!before||visible(before)!==visible(entry),save_id:saveId(),deleted,bytes:deleted?null:bytes,release_id:releaseId,
+        base_library_revision:Math.max(knownLibraryRevision(meta),0)};
       check();
       const rec=await storage.updateClass(entry.id,()=>({id:entry.id,type,revision:entry.revision,bytes,deleted,status:'pending',attempted:false,accepted_bytes:current?.outbox?current.accepted_bytes:current?.bytes??null,outbox:box}));
       void reportSave(rec.id,'queued','Saving '+entry.title+'…');
@@ -221,52 +222,54 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
    */
   async function refresh({flush=true,manifest:providedManifest}={}){
     if(isReadOnly())return refreshReader(providedManifest);
-    if(!online())return list();
-    await verify();
-    if(flush){
-      await locked(async()=>{
-        for(const rec of await records())if(rec.outbox&&rec.status==='pending')await commit(rec);
-      });
-    }
-    const manifest=providedManifest||await transport.manifest(type);
-    const ids=manifestEntries(manifest,type);
-    const before=await storage.readAll();
-    if(manifest.library_revision<knownLibraryRevision(before.meta))return list();
-    const downloaded=new Map();
-    for(const row of manifest.entries){
-      const current=before.classes[row.entry_id];
-      if(current?.outbox||(current&&current.revision>=row.revision))continue;
-      const saved=await readSavedEntry(transport,type,row);
-      await doc(saved);
-      downloaded.set(row.entry_id,saved);
-    }
-    return locked(async()=>{
-      const snapshot=await storage.readAll();
-      if(manifest.library_revision<knownLibraryRevision(snapshot.meta))return list();
+    return (async()=>{
+      if(!online())return list();
+      await verify();
+      if(flush){
+        await locked(async()=>{
+          for(const rec of await records())if(rec.outbox&&rec.status==='pending')await commit(rec);
+        });
+      }
+      const manifest=providedManifest||await transport.manifest(type);
+      const ids=manifestEntries(manifest,type);
+      const before=await storage.readAll();
+      if(manifest.library_revision<knownLibraryRevision(before.meta))return list();
+      const downloaded=new Map();
       for(const row of manifest.entries){
-        const current=snapshot.classes[row.entry_id];
-        if(current?.outbox||(current&&current.revision>row.revision))continue;
-        if(current?.revision===row.revision){
-          if(validRevision(current.min_delete_revision)){
-            check();
-            await storage.updateClass(row.entry_id,cur=>cur?.outbox||cur?.revision!==row.revision?cur:
-              {id:cur.id,type:cur.type,revision:cur.revision,bytes:cur.bytes,status:'clean',outbox:null});
+        const current=before.classes[row.entry_id];
+        if(current?.outbox||(current&&current.revision>=row.revision))continue;
+        const saved=await readSavedEntry(transport,type,row);
+        await doc(saved);
+        downloaded.set(row.entry_id,saved);
+      }
+      return locked(async()=>{
+        const snapshot=await storage.readAll();
+        if(manifest.library_revision<knownLibraryRevision(snapshot.meta))return list();
+        for(const row of manifest.entries){
+          const current=snapshot.classes[row.entry_id];
+          if(current?.outbox||(current&&current.revision>row.revision))continue;
+          if(current?.revision===row.revision){
+            if(validRevision(current.min_delete_revision)){
+              check();
+              await storage.updateClass(row.entry_id,cur=>cur?.outbox||cur?.revision!==row.revision?cur:
+                {id:cur.id,type:cur.type,revision:cur.revision,bytes:cur.bytes,status:'clean',outbox:null});
+            }
+            continue;
           }
-          continue;
+          const saved=downloaded.get(row.entry_id);
+          if(!saved)continue;
+          check();
+          await storage.updateClass(row.entry_id,cur=>cur?.outbox||(cur&&cur.revision>saved.revision)?cur:{...saved,status:'clean',outbox:null});
         }
-        const saved=downloaded.get(row.entry_id);
-        if(!saved)continue;
+        for(const rec of await records())if(!ids.has(rec.id)&&!rec.outbox&&!protectedByRevision(rec,manifest.library_revision)){
+          check();
+          await storage.updateClass(rec.id,cur=>cur?.outbox||protectedByRevision(cur,manifest.library_revision)?cur:null);
+        }
         check();
-        await storage.updateClass(row.entry_id,cur=>cur?.outbox||(cur&&cur.revision>saved.revision)?cur:{...saved,status:'clean',outbox:null});
-      }
-      for(const rec of await records())if(!ids.has(rec.id)&&!rec.outbox&&!protectedByRevision(rec,manifest.library_revision)){
-        check();
-        await storage.updateClass(rec.id,cur=>cur?.outbox||protectedByRevision(cur,manifest.library_revision)?cur:null);
-      }
-      check();
-      await storage.updateMeta(meta=>({...meta,library_revision:Math.max(knownLibraryRevision(meta),manifest.library_revision)}));
-      return list();
-    });
+        await storage.updateMeta(meta=>({...meta,library_revision:Math.max(knownLibraryRevision(meta),manifest.library_revision)}));
+        return list();
+      });
+    })();
   }
   // Explicitly discard only a terminal conflict/rejection, never an ambiguous save.
   async function discard(id){
