@@ -147,6 +147,13 @@ export async function loadTeacherLibraryEntry(database,ownerId,entryId){
   };
 }
 
+function matchingCreateReceipt(existing,{ownerId,entryId,libraryType,revision,saveId}){
+  if(!existing||existing.owner_id!==ownerId||existing.library_type!==libraryType||existing.revision!==revision||existing.last_save_id!==saveId){
+    return null;
+  }
+  return {entry_id:entryId,library_type:existing.library_type,revision:existing.revision,save_id:saveId,updated_at:existing.updated_at};
+}
+
 export async function saveTeacherLibraryEntry(database,ownerId,entryId,{library_type,base_revision,save_id,data},now=Date.now()){
   if(!validId(ownerId)||!validId(entryId)||!validId(save_id)||!LIBRARY_TYPES.includes(library_type)||
     !Number.isSafeInteger(base_revision)||base_revision<0||base_revision>=Number.MAX_SAFE_INTEGER||
@@ -186,9 +193,8 @@ export async function saveTeacherLibraryEntry(database,ownerId,entryId,{library_
       const existing=await db.prepare(
         'SELECT owner_id,library_type,revision,last_save_id,updated_at FROM library_blobs WHERE entry_id=?'
       ).bind(entryId).first();
-      if(existing&&existing.owner_id===ownerId&&existing.revision===revision&&existing.last_save_id===save_id){
-        return {entry_id:entryId,library_type:existing.library_type,revision:existing.revision,save_id,updated_at:existing.updated_at};
-      }
+      const replay=matchingCreateReceipt(existing,{ownerId,entryId,libraryType:library_type,revision,saveId:save_id});
+      if(replay)return replay;
       if(existing||String(error).includes('WORKSPACE_CHANGED')||String(error).includes('UNIQUE'))throw changed();
       throw error;
     }
