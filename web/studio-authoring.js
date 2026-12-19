@@ -1,5 +1,6 @@
 import {createActiveAppSession} from './active-app-session.js';
 import {composerModeLabels} from './studio-composer-labels.js';
+import {authoringInstructionRows, authoringItemInstructions} from './studio-authoring-instructions.js';
 
 const sessions = new WeakSet();
 
@@ -73,8 +74,9 @@ function bindControls(root, options, active, signal) {
   field('back').focus();
 }
 
-function bindInstructionList(root, {instructions, actions}, active, signal) {
-  if (instructions === undefined) return;
+function bindInstructionList(root, {instructions, item, actions}, active, signal) {
+  const rows = instructions ?? (item !== undefined ? authoringInstructionRows(authoringItemInstructions(item)) : undefined);
+  if (rows === undefined) return;
   const list = root.querySelector('[data-authoring-list]');
   const empty = root.querySelector('[data-authoring-empty]');
   const template = root.querySelector('[data-authoring-row]');
@@ -83,9 +85,9 @@ function bindInstructionList(root, {instructions, actions}, active, signal) {
     empty.hidden = true;
   }, {once:true});
   list.replaceChildren();
-  empty.hidden = instructions.length !== 0;
+  empty.hidden = rows.length !== 0;
   const select = actions.select;
-  for (const {id,label,preview} of instructions) {
+  for (const {id,label,preview} of rows) {
     const row = template.content.cloneNode(true);
     const button = row.querySelector('[data-authoring-select]');
     button.dataset.authoringId = id;

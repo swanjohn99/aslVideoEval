@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "browser": "chromium",
+  "paths": ["web/studio-authoring.js", "web/studio-authoring-instructions.js"],
+  "reason": "Adapt an owned lesson or assignment into ordered prompt and study-comment rows for Authoring and drop old rows and selection when switching source items without loading Evaluation.",
+  "name": "Authoring adapts owned items and drops old rows and selection when switching source items",
+  "message": "RED-GREEN: mounting with an owned item populates its prompt and study-comment rows"
+}
