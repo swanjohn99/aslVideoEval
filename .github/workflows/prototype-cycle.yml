@@ -6,9 +6,6 @@ on:
         type: choice
         required: true
         options: [initialize, freeze, refresh]
-      expected_sha:
-        description: Exact accepted prototype SHA (freeze and refresh)
-        type: string
 permissions:
   contents: write
   actions: write

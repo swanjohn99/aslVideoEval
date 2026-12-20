@@ -92,8 +92,15 @@ Apply main-only environment policies and scoped credentials to staging and
 production too; there are no repository-secret fallbacks in the new workflows.
 
 Initialize `prototype` only after #521 and #522 are merged. The owner-triggered
-cycle operation captures latest main, preserves existing prototype work, and
-requires a frozen accepted SHA plus an integrated main commit before refresh.
+`Owner prototype cycle` workflow exposes only the `operation` input
+(`initialize`, `freeze`, `refresh`), with no manual SHA entry (#536): `freeze`
+reads the current remote `prototype` head, atomically verifies it while creating
+`prototype-accepted/<sha>`, and reports the captured SHA in the run summary;
+`refresh` derives `accepted_sha` exclusively from the owner-reviewed
+`docs/prototype-integration.json` on captured `main` (never falling back to the
+current `prototype` head), requires the matching frozen tag plus an integrated
+`main` commit with passing `PR acceptance`, and dispatches
+`deploy-prototype.yml` with the verified internal `expected_sha`.
 Do not archive/reset a moving branch. Refresh uses GitHub's atomic
 `updateRefs` mutation with `beforeOid` guards for prototype, main and archive;
 only the explicitly owner-triggered refresh permits the archived prototype

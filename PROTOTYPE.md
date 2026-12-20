@@ -20,6 +20,11 @@ cycle refresh. See [deployment and recovery](docs/prototype-deployment.md).
 
 Before refresh, commit an owner-reviewed `docs/prototype-integration.json` on
 main with `owner`, `accepted_sha`, `integrated_sha` and `unresolved_work: []`.
-The accepted SHA must have been frozen by the owner workflow; the integrated
-revision must be on main with passing PR acceptance. Selected production
-changes are ported through a main-based development PR, never prototype-to-main.
+Run the `Owner prototype cycle` workflow on `main` using only the `operation`
+input (`initialize`, `freeze`, or `refresh` — no manual SHA entry): `freeze`
+captures the current remote `prototype` head SHA and reports it in the run
+summary; `refresh` reads `accepted_sha` exclusively from
+`docs/prototype-integration.json`, requires the matching frozen tag and passing
+PR acceptance on `main`, and requests redeployment with the verified internal
+SHA. Selected production changes are ported through a main-based development PR,
+never prototype-to-main.

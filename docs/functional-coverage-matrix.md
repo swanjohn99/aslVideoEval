@@ -28,6 +28,7 @@ granted in the same conversation. See [agreed matrix](prototype-deployment.md).
 | Builds separated from credentials; three deployment-only environments | `tests/deployment-isolation.test.js`, `tests/deployment-policy.test.js`; Static analysis fixtures / browserless baseline | Base assertion RED, candidate GREEN |
 | Wrong targets/public bucket/bindings; stale deployment requests | `tests/prototype-target.test.js`, `tests/deployment-controls.test.js` | Local verified; live privileged rollout pending credentials |
 | Archive failure, pending work, concurrent push, exact-main redeployment | `tests/prototype-cycle.test.js`; Static analysis fixtures | Controlled API fixture verified; owner cycle after merge pending |
+| SHA-free owner cycle (`#536`, owner agreement Dec 20, 2026 "confirmed"): `operation`-only workflow input, `freeze` auto-capture/summary/concurrent-move rejection, `refresh` exclusive `docs/prototype-integration.json` SHA derivation and failure paths | `tests/prototype-cycle-auto-sha.test.js`; Static analysis fixtures | Controlled API/YAML fixtures verified locally (base RED, candidate GREEN); live GitHub Actions dispatch pending merge |
 | Prominent source/time banner at desktop/mobile widths; keyboard access retained | `tests/prototype-banner-browser.test.js`; mandatory Studio browser job | Native Chromium verified locally |
 | Google sign-in and disposable save/reload | Separate owner-authorized live verification | Pending dedicated OAuth/deployment credentials; no acceptance claim |
 
