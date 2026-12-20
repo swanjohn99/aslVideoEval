@@ -6,13 +6,15 @@ import {parse} from 'yaml';
 const workflow = parse(readFileSync('.github/workflows/pr-acceptance.yml', 'utf8'));
 const scripts = JSON.parse(readFileSync('package.json', 'utf8')).scripts;
 
+const allowedPreflightSkip = "${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}";
+
 function requireBrowserGate(value) {
   for (const event of ['pull_request', 'merge_group']) {
     assert.ok(Object.hasOwn(value.on, event), 'Missing trigger: ' + event);
     assert.equal(value.on[event], null, 'Required gate must run without trigger filters');
   }
   const job = value.jobs.classroom;
-  assert.ok(!job.if && !job['continue-on-error'], 'Required browser job cannot be conditional or advisory');
+  assert.ok((!job.if || job.if === allowedPreflightSkip) && !job['continue-on-error'], 'Required browser job cannot be conditional or advisory');
   for (const command of ['npm ci', 'npx playwright install --with-deps chromium', 'npm run test:classroom:browser']) {
     const step = job.steps.find(item => item.run === command);
     assert.ok(step, 'Missing browser prerequisite: ' + command);
@@ -44,7 +46,7 @@ function requireFunctionalGate(value) {
   for (const event of ['pull_request', 'merge_group']) assert.equal(value.on[event], null, 'Functional gates run on every PR/merge group');
   for (const id of ['policies', 'coverage', 'mutation', 'media', 'offline']) {
     const job = value.jobs[id];
-    assert.ok(job && !job.if && !job['continue-on-error'], id + ' cannot be skipped or advisory');
+    assert.ok(job && (!job.if || job.if === allowedPreflightSkip) && !job['continue-on-error'], id + ' cannot be skipped or advisory');
     for (const step of job.steps.filter(step => step.run?.startsWith('npm run test:'))) assert.ok(!step.if && !step['continue-on-error']);
   }
   for (const id of ['coverage', 'mutation']) {

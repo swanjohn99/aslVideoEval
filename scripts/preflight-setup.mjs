@@ -48,29 +48,24 @@ function playwright(...args) {
   execFileSync(process.execPath, ['node_modules/playwright/cli.js', ...args], {stdio: 'inherit'});
 }
 
-async function verifyBrowsers(system) {
-  const {chromium, firefox, webkit} = await import('playwright');
+async function verifyChromium() {
+  const {chromium} = await import('playwright');
   const probes = [
-    ['chromium', chromium, {}],
-    ['chromium', chromium, {executablePath: chromium.executablePath()}],
-    ['firefox', firefox, {}],
-    ['webkit', webkit, {}],
-    ['chrome', chromium, {channel: 'chrome'}]
+    ['chromium', {}],
+    ['full Chromium', {executablePath: chromium.executablePath()}]
   ];
-  const attempted = new Set();
-  for (const [name, engine, options] of probes) {
-    const label = options.executablePath ? 'full Chromium' : name;
+  let installAttempted = false;
+  const install = () => {
+    installAttempted = true;
+    playwright('install', '--no-remove', 'chromium');
+  };
+  for (const [label, options] of probes) {
     const probe = async () => {
-      const browser = await engine.launch({headless: true, timeout: 20000, ...options});
+      const browser = await chromium.launch({headless: true, timeout: 20000, ...options});
       await browser.close();
     };
-    const install = () => {
-      attempted.add(name);
-      playwright('install', '--no-remove', name);
-    };
     try {
-      const permitted = !attempted.has(name) && (name !== 'chrome' || system);
-      await ensureBrowser(probe, permitted ? install : undefined);
+      await ensureBrowser(probe, installAttempted ? undefined : install);
       console.log('PASS', label);
     } catch (error) {
       const lines = error.message.split('\n');
@@ -100,8 +95,8 @@ async function main(args) {
     console.log('Prototype setup complete; no browser binaries or system packages requested.');
     return;
   }
-  if (system && process.platform === 'linux') playwright('install-deps', 'chromium', 'firefox', 'webkit');
-  await verifyBrowsers(system);
+  if (system && process.platform === 'linux') playwright('install-deps', 'chromium');
+  await verifyChromium();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

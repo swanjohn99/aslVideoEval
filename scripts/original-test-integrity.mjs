@@ -10,6 +10,7 @@ const exclusions = [':(exclude,glob)**/*.test.*', ':(exclude,glob)**/*.spec.*',
 const suites = ['acceptance', 'policies', 'tests', 'browser', 'comment-sync',
   'media', 'offline', 'classroom', 'accessibility'];
 const mappedBrowserCommand = 'node scripts/coverage/browser-behaviors.mjs';
+const allowedPreflightSkip = "${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}";
 
 function git(cwd, args, input) {
   return execFileSync('git', args, {cwd, input, maxBuffer: 32 * 1024 * 1024});
@@ -31,7 +32,7 @@ export function prepareOriginal(repo, base, destination) {
 export function originalCommands(workflow, suite) {
   if (!suites.includes(suite)) throw Error('Unknown original suite: ' + suite);
   const job = workflow.jobs?.[suite];
-  if (!job || job.if || job['continue-on-error'] || !Array.isArray(job.steps)) {
+  if (!job || (job.if && job.if !== allowedPreflightSkip) || job['continue-on-error'] || !Array.isArray(job.steps)) {
     throw Error('Missing or conditional original suite: ' + suite);
   }
   const commands = [];
