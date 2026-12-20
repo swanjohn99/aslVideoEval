@@ -40,14 +40,14 @@ Cloudflare identity before any D1 write, and does not check out experimental
 source. All four unused links rotate in one D1 batch, preserving users/work and
 existing sessions. Account/token writes are parameterized and transactional.
 
-The public artifact contains authenticated ciphertext only. Use built-in Web
-Crypto AES-GCM and PBKDF2-HMAC-SHA-256 with 600,000 iterations, random salt and
-nonce. The passphrase lives in a protected environment secret and is never
-embedded in HTML, logs, command arguments or workflow outputs. HTML/client assets
-are embedded at generation so opening the downloaded file needs no external
-scripts or network connection. A person with both file and passphrase can use
-an unused, unexpired link; clearing cookies or logout ends browser access sooner
-than 180 days. Artifact expiration and session expiration are independent.
+The artifact is a standalone offline HTML file containing the four ten-minute
+single-use links, with no external scripts or network calls (`connect-src 'none'`).
+Because the owner is making the repository private (confirmed December 20, 2026),
+no passphrase is required to open `prototype-logins.html`; `generatePrototypeLogins`
+verifies `repository.private === true` before writing any links so unencrypted
+artifacts are never published on a public repository. Clearing cookies or logout
+ends browser access sooner than 180 days. Artifact expiration and session
+expiration are independent.
 
 Token links use the exact prototype origin and URL fragment, rather than query
 parameters. The prototype page removes the fragment before making any request
@@ -57,13 +57,13 @@ expiration and atomic consumption. No URL parameter chooses an arbitrary user.
 
 ## Setup and acceptance
 
-After review/merge, set a long private `PROTOTYPE_LOGIN_ARTIFACT_PASSPHRASE` in
-the prototype GitHub environment and the dedicated `CLOUDFLARE_API_TOKEN`.
-Do not paste either value into chat. Run **Generate prototype sign-in links**
-from main; open `prototype-logins.html`, unlock it and use each account in its
-own Chrome profile. Bookmark the ordinary prototype homepage in those profiles.
-Rerun the workflow if unused links expire. Generation does not extend cookies
-until the new link is opened. No Google OAuth client is required in link mode.
+After review/merge (with the repository set to private), configure the dedicated
+`CLOUDFLARE_API_TOKEN` in the prototype GitHub environment. Run **Generate
+prototype sign-in links** from main; open `prototype-logins.html` in Chrome and
+use each account in its own Chrome profile. Bookmark the ordinary prototype
+homepage in those profiles. Rerun the workflow if unused links expire.
+Generation does not extend cookies until the new link is opened. No Google OAuth
+client or passphrase secret is required in link mode.
 
 Code completion, hosted acceptance, deployment and owner live sign-in remain
 separate evidence. The workflow must first exist on reviewed main. No existing
