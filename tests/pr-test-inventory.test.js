@@ -88,7 +88,8 @@ test('PR acceptance depends directly on every mandatory job and build', () => {
   assert.ok(workflow.jobs['red-green'].steps.some(step => step.run?.includes('git show "$BASE_SHA:scripts/red-green.mjs"')));
   assert.ok(workflow.jobs.browser.steps.some(step => step.run === 'node --test tests/red-green/*.test.js'));
   const offline = workflow.jobs.offline.steps.map(step => step.run);
-  const install = offline.indexOf('npx playwright install --with-deps chromium firefox webkit');
+  assert.deepEqual(offline.filter(command => command?.startsWith('npx playwright install')), ['npx playwright install --with-deps chromium']);
+  const install = offline.indexOf('npx playwright install --with-deps chromium');
   assert.ok(install >= 0 && install < offline.indexOf('npm run test:sync:browser'));
   const gate = workflow.jobs.gate;
   assert.equal(gate.name, 'PR acceptance');
