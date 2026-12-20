@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <title>ClipResponse Prototype Sign-In</title>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      font-family: system-ui, -apple-system, sans-serif;
+      line-height: 1.5;
+      background: #f4f6f9;
+      color: #1d2733;
+    }
+    .prototype-card {
+      width: min(100%, 560px);
+      background: #ffffff;
+      border: 1px solid #c5cfd9;
+      border-radius: 10px;
+      padding: 28px;
+      box-sizing: border-box;
+    }
+    .prototype-card h1 { margin: 0 0 12px; font-size: 1.5rem; }
+    .prototype-submit {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      padding: 10px 20px;
+      border-radius: 6px;
+      border: none;
+      background: #174d76;
+      color: #ffffff;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .prototype-submit:disabled { opacity: 0.6; cursor: not-allowed; }
+    .prototype-submit:focus-visible { outline: 3px solid #805920; outline-offset: 2px; }
+    .prototype-alert { color: #9b2020; font-weight: 600; }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <main class="prototype-card">
+    <h1>ClipResponse Prototype Sign-In</h1>
+    <p id="instructions">Confirm below to complete one-time sign-in in this Chrome profile. Your session stays active for up to 180 days unless you sign out or clear cookies.</p>
+    <p id="status" role="status" aria-live="polite" hidden></p>
+    <p id="error" class="prototype-alert" role="alert" hidden></p>
+    <button id="sign-in-button" class="prototype-submit" type="button">Sign in to Prototype</button>
+  </main>
+  <script>
+    (() => {
+      const rawHash = window.location.hash || '';
+      const candidate = rawHash.startsWith('#') ? rawHash.slice(1).trim() : '';
+      if (rawHash) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+      const token = /^[a-f0-9]{64}$/.test(candidate) ? candidate : '';
+      const button = document.getElementById('sign-in-button');
+      const status = document.getElementById('status');
+      const error = document.getElementById('error');
+
+      function showError(message) {
+        error.textContent = message;
+        error.hidden = false;
+        status.hidden = true;
+      }
+
+      if (!token) {
+        button.disabled = true;
+        showError('This sign-in link is missing a valid token. Open a fresh link from prototype-logins.html.');
+        return;
+      }
+
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        error.hidden = true;
+        status.textContent = 'Signing in...';
+        status.hidden = false;
+        try {
+          const response = await fetch('/api/auth/prototype-login', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({token}),
+          });
+          if (!response.ok) {
+            const payload = await response.json().catch(() => ({}));
+            showError(payload.error || 'This sign-in link is invalid, expired, or already used. Run the GitHub workflow again.');
+            return;
+          }
+          status.textContent = 'Signed in. Opening Studio...';
+          window.location.replace('/studio');
+        } catch {
+          button.disabled = false;
+          showError('Could not complete sign-in. Check your connection and try again.');
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

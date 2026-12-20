@@ -2,13 +2,18 @@ import {readFile, writeFile} from 'node:fs/promises';
 import {releaseManifest} from './lifecycle-release.mjs';
 import {assertPrototype} from './prototype-target.mjs';
 
+const prototypeLinkMode = process.env.CLOUDFLARE_WORKER_NAME === 'clipresponse-prototype'
+  && process.env.PROTOTYPE_LOGIN_LINKS_ENABLED === '1';
+const googleClientId = process.env.GOOGLE_CLIENT_ID || '';
 const required = {
   REPLACE_WITH_NEW_D1_DATABASE_ID: process.env.CLOUDFLARE_D1_DATABASE_ID,
   REPLACE_WITH_APP_ORIGIN: process.env.CLIPRESPONSE_APP_ORIGIN,
-  REPLACE_WITH_GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
+  ...(prototypeLinkMode ? {} : {REPLACE_WITH_GOOGLE_CLIENT_ID: googleClientId}),
 };
-for (const secret of ['GOOGLE_CLIENT_SECRET']) {
-  if (!process.env[secret]) throw new Error(`Deployment is missing the ${secret} GitHub Actions secret.`);
+if (!prototypeLinkMode) {
+  for (const secret of ['GOOGLE_CLIENT_SECRET']) {
+    if (!process.env[secret]) throw new Error(`Deployment is missing the ${secret} GitHub Actions secret.`);
+  }
 }
 for (const [placeholder, value] of Object.entries(required)) {
   if (!value) throw new Error(`Deployment configuration is missing ${placeholder}. Set the matching GitHub Actions variable or secret.`);
@@ -17,12 +22,15 @@ const origin = new URL(process.env.CLIPRESPONSE_APP_ORIGIN);
 if (origin.protocol !== 'https:' || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) {
   throw new Error('CLIPRESPONSE_APP_ORIGIN must be an HTTPS origin with no path, query, credentials, or fragment.');
 }
-if (!/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(process.env.GOOGLE_CLIENT_ID)) {
+if ((!prototypeLinkMode || googleClientId) && !/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(googleClientId)) {
   throw new Error('GOOGLE_CLIENT_ID must be a Google OAuth web client ID ending in .apps.googleusercontent.com.');
 }
 let config = await readFile('wrangler.jsonc', 'utf8');
-for (const [placeholder, value] of Object.entries(required)) config = config.replace(placeholder, () => JSON.stringify(value).slice(1, -1));
+for (const [placeholder, value] of Object.entries({...required, REPLACE_WITH_GOOGLE_CLIENT_ID: googleClientId})) {
+  config = config.replace(placeholder, () => JSON.stringify(value).slice(1, -1));
+}
 const resolved = JSON.parse(config);
+if (prototypeLinkMode) resolved.vars.PROTOTYPE_LOGIN_LINKS_ENABLED = '1';
 const manifest=JSON.parse(await readFile('dist/lifecycle-release.json','utf8'));
 if(manifest.release_id!==(await releaseManifest()).release_id)throw new Error('Rebuild the complete client/Worker before preparing deployment.');
 resolved.vars.LIFECYCLE_RELEASE_ID=manifest.release_id;
