@@ -447,6 +447,6 @@ Use the real Node entry point with disposable Git and simulated GitHub responses
 
 | Risk | Required outcome | Evidence |
 | --- | --- | --- |
-| Unstarted cycle behind main | Guard the old head, fast-forward without force, verify before exact deployment | Planned |
-| Divergence, frozen work, open PR or concurrent movement | Refuse unsafe updates or deployment | Planned |
-| Missing or malformed integration record | Explain refresh prerequisites without falling back to sync | Planned |
+| Unstarted cycle behind main | Guard the old head, fast-forward without force, verify before exact deployment | Local RED then GREEN, hosted verification pending |
+| Divergence, frozen work, open PR or concurrent movement | Refuse unsafe updates or deployment | Local RED then GREEN, hosted verification pending |
+| Missing or malformed integration record | Explain refresh prerequisites without falling back to sync | Local RED then GREEN, hosted verification pending |
