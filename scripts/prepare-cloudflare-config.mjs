@@ -1,5 +1,6 @@
 import {readFile, writeFile} from 'node:fs/promises';
 import {releaseManifest} from './lifecycle-release.mjs';
+import {assertPrototype} from './prototype-target.mjs';
 
 const required = {
   REPLACE_WITH_NEW_D1_DATABASE_ID: process.env.CLOUDFLARE_D1_DATABASE_ID,
@@ -42,4 +43,5 @@ if (resolved.name === 'clipresponse-staging') {
     throw new Error('Staging APP_ORIGIN must use the clipresponse-staging workers.dev hostname.');
   }
 }
+if (resolved.name === 'clipresponse-prototype') assertPrototype(resolved, process.env.CLOUDFLARE_ACCOUNT_ID);
 await writeFile('.wrangler.deploy.jsonc', JSON.stringify(resolved, null, 2) + '\n');

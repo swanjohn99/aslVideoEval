@@ -16,6 +16,22 @@ Consider permissions, persistence, cancellation, recovery, concurrency and acces
 
 ## Commands and CI scope
 
+### Isolated prototype deployment and cycle (#522)
+
+Owner agreement: December 19, 2026 implementation conversation (“aprrove”);
+specific permission to edit `tests/deployment-policy.test.js` was separately
+granted in the same conversation. See [agreed matrix](prototype-deployment.md).
+
+| Scenario | Evidence | State |
+| --- | --- | --- |
+| Reject nested tooling, hooks, actions, dependencies, policy and transitive build imports | `tests/deployment-controls.test.js`; mandatory Static analysis fixtures | Local verified |
+| Builds separated from credentials; three deployment-only environments | `tests/deployment-isolation.test.js`, `tests/deployment-policy.test.js`; Static analysis fixtures / browserless baseline | Base assertion RED, candidate GREEN |
+| Wrong targets/public bucket/bindings; stale deployment requests | `tests/prototype-target.test.js`, `tests/deployment-controls.test.js` | Local verified; live privileged rollout pending credentials |
+| Archive failure, pending work, concurrent push, exact-main redeployment | `tests/prototype-cycle.test.js`; Static analysis fixtures | Controlled API fixture verified; owner cycle after merge pending |
+| Prominent source/time banner at desktop/mobile widths; keyboard access retained | `tests/prototype-banner-browser.test.js`; mandatory Studio browser job | Native Chromium verified locally |
+| Google sign-in and disposable save/reload | Separate owner-authorized live verification | Pending dedicated OAuth/deployment credentials; no acceptance claim |
+
+
 - **B**: `npm run test:baseline` in **Browserless acceptance**, every PR and merge group.
 - **C**: `npm run test:all` in **Classes and instructional content tests**, every PR and merge group, plus manual runs (initial baseline was path-filtered).
 - **S**: **Studio comment synchronization**, every PR and merge group, plus manual runs (initial baseline was path-filtered).
@@ -382,3 +398,29 @@ Plan and owner decisions: [Concurrent additive Library copies](shared-library-in
 - **Teacher Response Library & folder import/export:** Excluded from #491; Teacher Response Library retains its unique-title validation in `web/response-library-adapter.js`, and folder import/export retains `web/shared-library-operations.js`.
 - **Cross-engine multi-tab copy tests:** Multi-tab live copy journeys target mandatory Chromium (`Classes and Library browser regressions`), relying on existing three-engine IndexedDB/Web Locks recovery (`npm run test:sync:browser`) for Firefox/WebKit storage durability unless an engine-specific defect appears.
 - **Screen-reader output:** Keyboard focus, labels, and dialog preservation are verified in Chromium (`#500`, `#501`); full assistive-technology narration remains manual.
+
+
+### Prototype preflight infrastructure (#521)
+
+Owner agreement: December 19, 2026 implementation conversation. No application UI/business-rule coverage is introduced by this policy change. Mandatory PR selection: Static analysis fixtures, `node --test tests/prototype-preflight.test.js tests/prototype-preflight-workflow.test.js`.
+
+| Risk / agreed scenario | Evidence | State |
+| --- | --- | --- |
+| Exact local branch and consistent push identity only; PR, merge group, detached and override attempts | Context selection table | Local fixture verified |
+| Fresh, cached, partial and stale locked dependencies; failed install is explicit | Isolated Git repo and fake npm/Playwright process capture | Local fixture verified; real platform/install smoke pending |
+| Browser launch/download or lifecycle hooks in prototype | Original setup assertion RED; identical test GREEN, direct argv and control validation | Local fixture verified; hosted prototype execution pending |
+| Weakened production acceptance or direct prototype-to-main PR | Existing PR gate failure cases retained; actual gate script rejects direct prototype main PR; changed control fixture rejected | Local targeted fixture verified; full hosted acceptance pending |
+
+### Prototype opt-in hosted validation (#527)
+
+Owner agreement: December 19, 2026 chat confirmation recorded in [#527](https://github.com/swanjohn99/aslVideoEval/issues/527). Scope is `prototype` only; no application UI/business-rule changes or existing test edits. Mandatory PR selection: Static analysis fixtures, `node --test tests/prototype-preflight.test.js tests/prototype-preflight-workflow.test.js tests/prototype-preflight-opt-in.test.js`.
+
+| Risk / agreed scenario | Evidence | State |
+| --- | --- | --- |
+| PC/VM push without trailer, single or multiple commits | Actual job-level `if:` evaluation in `tests/prototype-preflight-opt-in.test.js` (`prototype-preflight job-level if gates all steps including policy verification on exact tip trailer`) and deployment workflow independence assertion | Workflow fixture verified; hosted `prototype` run history pending merge to `prototype` |
+| Exact `Prototype-Validation: hosted` trailer on tip commit | Actual job-level `if:` evaluation across LF, CRLF, standalone, and multi-trailer tip commits in `tests/prototype-preflight-opt-in.test.js` | Workflow fixture verified; hosted `prototype` run history pending merge to `prototype` |
+| Trailer only on non-tip commit | Actual job-level `if:` evaluation rejecting `commits` inspection and requiring `head_commit.message` in `tests/prototype-preflight-opt-in.test.js` | Workflow fixture verified |
+| Malformed or substring trailer (e.g. `Prototype-Validation: hosted-no`) | Actual job-level `if:` evaluation across suffix, prefix, whitespace, spacing, and inline-prose cases in `tests/prototype-preflight-opt-in.test.js` | Workflow fixture verified |
+| Main merged into `prototype` (merge commit without trailer) | Actual job-level `if:` evaluation for `Merge branch 'main' into prototype` in `tests/prototype-preflight-opt-in.test.js` | Workflow fixture verified |
+| Newer push cancels a requested run | Concurrency (`group: prototype-preflight`, `cancel-in-progress: true`) assertion in `tests/prototype-preflight-opt-in.test.js` | Workflow fixture verified; live cancellation run history pending on `prototype` |
+| Skipped or absent run reported as "not validated", never a pass | `AGENTS.md` and `docs/testing-strategy.md` (`gh run list --workflow prototype-preflight.yml --commit <sha>`) verified by `tests/prototype-preflight-opt-in.test.js` | Documentation and test verified |

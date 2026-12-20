@@ -1,0 +1,47 @@
+name: Prototype preflight
+on:
+  push:
+    branches: [prototype]
+permissions:
+  contents: read
+concurrency:
+  group: prototype-preflight
+  cancel-in-progress: true
+jobs:
+  prototype:
+    name: Browser-free prototype checks
+    # Opt-in only for runtime-less connector pushes with an exact tip trailer line.
+    if: "contains(format('\n{0}\n', github.event.head_commit.message), '\nPrototype-Validation: hosted\n') || contains(format('\n{0}\n', github.event.head_commit.message), '\nPrototype-Validation: hosted\r\n')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Verify candidate controls using the main branch policy
+        run: |
+          git show origin/main:scripts/prototype-policy.mjs > "$RUNNER_TEMP/prototype-policy.mjs"
+          node "$RUNNER_TEMP/prototype-policy.mjs" --verify
+      - name: Run the shared browser-free preflight
+        # Invoke the approved entry directly, bypassing candidate npm lifecycle hooks.
+        run: |
+          export npm_execpath="$(command -v npm)"
+          set -o pipefail
+          node scripts/preflight.mjs | tee "$RUNNER_TEMP/prototype-preflight.log"
+      - name: Publish timings
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f "$RUNNER_TEMP/prototype-preflight.log" ]; then
+            cat "$RUNNER_TEMP/prototype-preflight.log" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: prototype-preflight
+          path: test-results/preflight
+          if-no-files-found: warn

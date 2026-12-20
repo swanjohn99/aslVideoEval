@@ -15,11 +15,13 @@ function checkCommand(command, visited = new Set()) {
   }
 }
 
-for (const [file, target] of [['deploy-pages', 'production'], ['deploy-staging', 'staging']]) {
+for (const [file, target] of [['deploy-pages', 'production'], ['deploy-staging', 'staging'], ['deploy-prototype', 'prototype']]) {
   const workflow = parse(readFileSync('.github/workflows/' + file + '.yml', 'utf8'));
   const {deploy} = workflow.jobs;
   test(target + ' deploy runs independently of test suites', () => {
-    assert.equal(deploy.needs, undefined);
+    assert.deepEqual(deploy.needs, target === 'prototype' ? ['select','build'] : 'build');
+    assert.equal(workflow.jobs.build.uses, './.github/workflows/deployment-build.yml');
+    assert.ok(!workflow.jobs.build.secrets, 'Build must not inherit deployment secrets');
     for (const job of Object.values(workflow.jobs)) {
       for (const step of job.steps ?? []) checkCommand(step.run ?? '');
     }
@@ -34,12 +36,12 @@ for (const [file, target] of [['deploy-pages', 'production'], ['deploy-staging',
       const step = deploy.steps[index];
       assert.ok(!step['continue-on-error'] && !step.if, 'Required rollout step: ' + command);
       if (mode === 'verify') {
-        const migrations = deploy.steps.filter(s => s.with?.command?.startsWith('d1 migrations apply '));
+        const migrations = deploy.steps.filter(s => /\bd1 migrations apply /.test(s.run || s.with?.command || ''));
         assert.ok(migrations.length, 'Missing remote migrations');
         for (const migration of migrations) {
           const position = deploy.steps.indexOf(migration);
           assert.ok(previous < position && position < index);
-          assert.match(migration.with.command, /\s--remote\b/);
+          assert.match(migration.run || migration.with.command, /\s--remote\b/);
           assert.ok(!migration['continue-on-error'] && !migration.if);
         }
       }
