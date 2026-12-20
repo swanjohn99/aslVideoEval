@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "paths": ["cloudflare/personal-worker.js", "cloudflare/prototype-login.js", "web/prototype-login.html", "migrations-personal/0105_prototype_login_tokens.sql"],
+  "reason": "Add explicitly enabled prototype-only one-time authentication for owner-provisioned accounts, reusing normal sessions with a 180-day lifetime.",
+  "name": "prototype login links issue a single-use 180-day session",
+  "message": "RED-GREEN: prototype exposes the confirmed one-time sign-in page",
+  "browser": "none"
+}
