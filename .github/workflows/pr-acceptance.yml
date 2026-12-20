@@ -85,6 +85,7 @@ jobs:
       - run: node --test tests/browser-launch.test.js
       - run: node --test tests/prototype-preflight.test.js tests/prototype-preflight-workflow.test.js
       - run: node --test tests/deployment-isolation.test.js tests/deployment-controls.test.js tests/prototype-target.test.js tests/prototype-cycle.test.js
+      - run: node --test tests/prototype-login-workflow.test.js
       - run: node --test tests/protected-code-audit.test.js tests/original-test-integrity.test.js tests/original-mapped-browser.test.js tests/original-workflow-compatibility.test.js tests/original-test-exceptions.test.js tests/test-integrity-report.test.js
   policies:
     name: Functional policies and authorization
@@ -263,6 +264,7 @@ jobs:
         run: node --test tests/classes-offline-navigation-browser.test.js tests/classes-editor-html-browser.test.js
       - run: node --test tests/module-journeys-browser.test.js
       - run: node --test tests/prototype-banner-browser.test.js
+      - run: node --test tests/prototype-login-artifact-browser.test.js
       - name: Test image worker and shared attachment integration
         run: node --test tests/image-optimization-worker.test.js tests/image-attachment-integration.test.js tests/attachment-failure-policy.test.js
       - name: Test shared instructional content and assessment contracts

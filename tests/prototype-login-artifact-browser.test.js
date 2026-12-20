@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp, writeFile, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {chromium} from 'playwright';
+import {launchBrowser} from '../scripts/browser-launch.cjs';
+import {renderLoginArtifact} from '../scripts/prototype-login-artifact.mjs';
+
+test('encrypted HTML unlocks four sign-in links offline and rejects wrong passphrases and tampering', async t=>{
+  const passphrase='synthetic artifact passphrase for tests';
+  const accounts=['Teacher','Student 1','Student 2','Student 3'].map((name,index)=>({name,
+    url:'https://clipresponse-prototype.michelle-boruah.workers.dev/prototype-login#'+String(index+1).repeat(64)}));
+  const html=await renderLoginArtifact({accounts,expiresAt:Date.now()+600000},passphrase);
+  for(const secret of [passphrase,...accounts.map(account=>account.url)])assert.ok(!html.includes(secret));
+  await assert.rejects(renderLoginArtifact({},'short'),/at least 20/);
+  const dir=await mkdtemp(join(tmpdir(),'prototype-artifact-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=join(dir,'prototype-logins.html');
+  await writeFile(file,html);
+  const browser=await launchBrowser(chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  const network=[];
+  page.on('request',request=>{if(/^https?:/.test(request.url()))network.push(request.url());});
+  await page.goto(pathToFileURL(file).href);
+  await page.getByLabel('Private passphrase').fill('incorrect passphrase');
+  await page.getByRole('button',{name:'Unlock sign-in links'}).click();
+  await page.getByRole('alert').waitFor({state:'visible'});
+  assert.equal(await page.getByRole('link').count(),0);
+  await page.getByLabel('Private passphrase').fill(passphrase);
+  await page.getByRole('button',{name:'Unlock sign-in links'}).click();
+  await page.getByRole('link',{name:'Sign in as Teacher'}).waitFor();
+  assert.deepEqual(await page.getByRole('link').evaluateAll(links=>links.map(link=>link.href)),accounts.map(account=>account.url));
+  assert.deepEqual(network,[]);
+  const tampered=html.replace(/("ciphertext":")([A-Za-z])/,(_,prefix,letter)=>prefix+(letter==='A'?'B':'A'));
+  await writeFile(file,tampered);
+  await page.reload();
+  await page.getByLabel('Private passphrase').fill(passphrase);
+  await page.getByRole('button',{name:'Unlock sign-in links'}).click();
+  await page.getByRole('alert').waitFor({state:'visible'});
+  assert.equal(await page.getByRole('link').count(),0);
+});
