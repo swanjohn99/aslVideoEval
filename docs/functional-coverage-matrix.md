@@ -408,3 +408,17 @@ Owner agreement: December 19, 2026 implementation conversation. No application U
 | Fresh, cached, partial and stale locked dependencies; failed install is explicit | Isolated Git repo and fake npm/Playwright process capture | Local fixture verified; real platform/install smoke pending |
 | Browser launch/download or lifecycle hooks in prototype | Original setup assertion RED; identical test GREEN, direct argv and control validation | Local fixture verified; hosted prototype execution pending |
 | Weakened production acceptance or direct prototype-to-main PR | Existing PR gate failure cases retained; actual gate script rejects direct prototype main PR; changed control fixture rejected | Local targeted fixture verified; full hosted acceptance pending |
+
+### Prototype opt-in hosted validation (#527)
+
+Owner agreement: December 19, 2026 chat confirmation recorded in [#527](https://github.com/swanjohn99/aslVideoEval/issues/527). Scope is `prototype` only; no application UI/business-rule changes or existing test edits. Mandatory PR selection: Static analysis fixtures, `node --test tests/prototype-preflight.test.js tests/prototype-preflight-workflow.test.js tests/prototype-preflight-opt-in.test.js`.
+
+| Risk / agreed scenario | Evidence | State |
+| --- | --- | --- |
+| PC/VM push without trailer, single or multiple commits | Actual job-level `if:` evaluation in `tests/prototype-preflight-opt-in.test.js` (`prototype-preflight job-level if gates all steps including policy verification on exact tip trailer`) and deployment workflow independence assertion | Workflow fixture verified; hosted `prototype` run history pending merge to `prototype` |
+| Exact `Prototype-Validation: hosted` trailer on tip commit | Actual job-level `if:` evaluation across LF, CRLF, standalone, and multi-trailer tip commits in `tests/prototype-preflight-opt-in.test.js` | Workflow fixture verified; hosted `prototype` run history pending merge to `prototype` |
+| Trailer only on non-tip commit | Actual job-level `if:` evaluation rejecting `commits` inspection and requiring `head_commit.message` in `tests/prototype-preflight-opt-in.test.js` | Workflow fixture verified |
+| Malformed or substring trailer (e.g. `Prototype-Validation: hosted-no`) | Actual job-level `if:` evaluation across suffix, prefix, whitespace, spacing, and inline-prose cases in `tests/prototype-preflight-opt-in.test.js` | Workflow fixture verified |
+| Main merged into `prototype` (merge commit without trailer) | Actual job-level `if:` evaluation for `Merge branch 'main' into prototype` in `tests/prototype-preflight-opt-in.test.js` | Workflow fixture verified |
+| Newer push cancels a requested run | Concurrency (`group: prototype-preflight`, `cancel-in-progress: true`) assertion in `tests/prototype-preflight-opt-in.test.js` | Workflow fixture verified; live cancellation run history pending on `prototype` |
+| Skipped or absent run reported as "not validated", never a pass | `AGENTS.md` and `docs/testing-strategy.md` (`gh run list --workflow prototype-preflight.yml --commit <sha>`) verified by `tests/prototype-preflight-opt-in.test.js` | Documentation and test verified |
