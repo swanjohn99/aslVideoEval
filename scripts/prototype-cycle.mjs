@@ -53,6 +53,21 @@ export async function graphqlUpdate(updates, {githubApi = github, fetchImpl = fe
   }
 }
 
+function readIntegrationRecord() {
+  const guidance = 'Refresh requires an owner-reviewed docs/prototype-integration.json on main. ' +
+    'See PROTOTYPE.md for the required fields. For an untouched branch behind main, choose sync.';
+  let record;
+  try {
+    record = JSON.parse(readFileSync('docs/prototype-integration.json', 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+    throw Error(guidance, {cause:error});
+  }
+  if (!validSha(record?.accepted_sha) || !validSha(record.integrated_sha) ||
+      !Array.isArray(record.unresolved_work) || !record.owner) throw Error(guidance);
+  return record;
+}
+
 async function main() {
   if (process.env.GITHUB_REF !== 'refs/heads/main' || process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch')
     throw Error('Cycle management is owner-triggered on main only.');
@@ -67,12 +82,31 @@ async function main() {
   const expected = event.inputs.expected_sha;
   const tag = async name => (await github('git/ref/tags/' + name)).object.sha;
   const createTag = async (name, value) => github('git/refs', {method:'POST', body:JSON.stringify({ref:'refs/tags/' + name,sha:value})});
+  const requireNoOutgoingPR = async () => {
+    const prs = await github('pulls?state=open&head=' + repository.owner.login + ':prototype&per_page=100');
+    if (prs.length) throw Error('Prototype has an open pull request. Resolve outstanding work first.');
+  };
   if (mode === 'initialize') {
     // An existing branch causes the atomic create to fail; never reset it here.
     await graphqlUpdate([
       {name:'refs/heads/main',beforeOid:captured,afterOid:captured},
       {name:'refs/tags/prototype-base/' + captured,beforeOid:zero,afterOid:captured},
       {name:'refs/heads/prototype',beforeOid:zero,afterOid:captured}
+    ]);
+  } else if (mode === 'sync') {
+    const current = await head('prototype');
+    if (!validSha(current)) throw Error('Invalid prototype head.');
+    const comparison = await github('compare/' + current + '...' + captured);
+    if (!['ahead', 'identical'].includes(comparison.status))
+      throw Error('Cannot fast-forward prototype. Review unique work before continuing.');
+    const accepted = await github('git/matching-refs/tags/prototype-accepted/' + current);
+    if (accepted.length) throw Error('Prototype is frozen. Complete integration and use refresh.');
+    await requireNoOutgoingPR();
+    const incoming = await github('pulls?state=open&base=prototype&per_page=1');
+    if (incoming.length) throw Error('Resolve the open pull request targeting prototype before sync.');
+    await graphqlUpdate([
+      {name:'refs/heads/main', beforeOid:captured, afterOid:captured},
+      {name:'refs/heads/prototype', beforeOid:current, afterOid:captured, force:false}
     ]);
   } else if (mode === 'freeze') {
     if (!validSha(expected)) throw Error('An exact accepted prototype SHA is required.');
@@ -83,7 +117,7 @@ async function main() {
     if (await tag('prototype-accepted/' + expected) !== expected) throw Error('Frozen SHA verification failed.');
     return;
   } else if (mode === 'refresh') {
-    const record = JSON.parse(readFileSync('docs/prototype-integration.json', 'utf8'));
+    const record = readIntegrationRecord();
     if (record.accepted_sha !== expected || record.owner !== actor) throw Error('Main must contain the owner-reviewed integration record for this accepted SHA.');
     const api = {
       head, tag, createTag, update:graphqlUpdate,
@@ -93,16 +127,14 @@ async function main() {
         const checks = await github('commits/' + integrated + '/check-runs?per_page=100');
         const gate = checks.check_runs.filter(check => check.name === 'PR acceptance').sort((a,b) => b.id-a.id)[0];
         if (!gate || gate.app?.slug !== 'github-actions' || gate.conclusion !== 'success') throw Error('Integrated revision has no passing PR acceptance check.');
-        // Any open PR from prototype represents unresolved work; do not reset it.
-        const prs = await github('pulls?state=open&head=' + repository.owner.login + ':prototype&per_page=100');
-        if (prs.length) throw Error('Prototype has an open pull request; resolve outstanding work first.');
+        await requireNoOutgoingPR();
       },
       redeploy:async () => {}
     };
     await archiveAndRefresh({expected, main:captured, integrated:record.integrated_sha,
       outstanding:record.unresolved_work, frozen:await tag('prototype-accepted/' + expected),
       archive:'prototype-archive/' + process.env.GITHUB_RUN_ID + '-' + process.env.GITHUB_RUN_ATTEMPT + '-' + expected, api});
-  } else throw Error('Select initialize, freeze or refresh.');
+  } else throw Error('Select initialize, sync, freeze or refresh.');
   if (await head('prototype') !== captured) throw Error('Prototype no longer equals captured main; no deployment requested.');
   await github('actions/workflows/deploy-prototype.yml/dispatches', {method:'POST',body:JSON.stringify({ref:'main',inputs:{expected_sha:captured}})});
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\nPrototype now equals captured main `' + captured + '`. Explicit deployment requested; verify the isolated deployment run before calling the site available.\n');

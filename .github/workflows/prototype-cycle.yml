@@ -5,7 +5,8 @@ on:
       operation:
         type: choice
         required: true
-        options: [initialize, freeze, refresh]
+        description: Use sync to catch up with main or refresh after reviewed integration
+        options: [initialize, sync, freeze, refresh]
       expected_sha:
         description: Exact accepted prototype SHA (freeze and refresh)
         type: string

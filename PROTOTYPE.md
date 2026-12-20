@@ -23,3 +23,15 @@ main with `owner`, `accepted_sha`, `integrated_sha` and `unresolved_work: []`.
 The accepted SHA must have been frozen by the owner workflow; the integrated
 revision must be on main with passing PR acceptance. Selected production
 changes are ported through a main-based development PR, never prototype-to-main.
+
+### Catch up before starting work
+
+In Actions → Owner prototype cycle → Run workflow, select `main`, choose
+`sync` and leave the SHA field blank. This advances an unfrozen prototype
+that has no commits outside main and no open pull requests to or from it.
+An already current branch can request deployment again. Verify the separate
+Deploy isolated prototype run before using the site.
+
+If prototype has unique commits, review and preserve them. For accepted
+work, follow the freeze, integration and refresh process above. A missing
+record never causes refresh to switch to sync automatically.

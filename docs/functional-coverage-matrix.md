@@ -438,3 +438,15 @@ Owner agreement: December 19, 2026 implementation conversation and confirmation 
 | Owner/main restriction and missing credentials | `tests/prototype-login-workflow.test.js` and `tests/prototype-login-generator.test.js` — owner/main gating, missing/invalid credentials, and target verification failure reject before D1 mutation or artifact write | Automated verified |
 | Wrong host, disabled flag, staging, production and cross-origin POST | `tests/functional-authorization/prototype-login-links.test.js` — 404 on staging/production/wrong host/disabled flag, 403 on missing/cross-origin `Origin` | Automated verified |
 | Chrome profiles and fragment-bearing navigation | `tests/prototype-login-journey-browser.test.js` — native Chromium verifies fragment stripped before POST, explicit click required, independent sessions across separate contexts | Automated verified; live 4-profile owner walkthrough pending merge and workflow run |
+
+## Owner prototype cycle — [failed refresh](https://github.com/swanjohn99/aslVideoEval/actions/runs/50682942012)
+
+The owner selected the workflow fix in chat after discussion of a separate fast-forward sync. Leave the live branch alone.
+Use the real Node entry point with disposable Git and simulated GitHub responses in
+`tests/prototype-sync.test.js`. These are repository operations without browser UI.
+
+| Risk | Required outcome | Evidence |
+| --- | --- | --- |
+| Unstarted cycle behind main | Guard the old head, fast-forward without force, verify before exact deployment | Local RED then GREEN, hosted verification pending |
+| Divergence, frozen work, open PR or concurrent movement | Refuse unsafe updates or deployment | Local RED then GREEN, hosted verification pending |
+| Missing or malformed integration record | Explain refresh prerequisites without falling back to sync | Local RED then GREEN, hosted verification pending |
