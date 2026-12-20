@@ -32,18 +32,6 @@ function withReleaseHeader(response, env) {
   return new Response(response.body, {status: response.status, statusText: response.statusText, headers});
 }
 function publicUser(user) { return user && {id: user.id, email: user.email, display_name: user.display_name,studio_view:user.studio_view,onboarding_pending:Boolean(user.onboarding_pending),...submissionDefaults(user)}; }
-async function handleOptionalAuthRoute(req, env, path) {
-  if (path === '/api/auth/prototype-login') return handlePrototypeLogin(req, env);
-  if (path === '/api/auth/test-session') return handleStagingTestAuth(req, env);
-  return null;
-}
-function handleApiOrPrototype(request, env, pathname) {
-  if (pathname.startsWith('/api/') || pathname.startsWith('/media/')) return handleApi(request, env, pathname);
-  if (['/prototype-login', '/prototype-login/', '/prototype-login.html'].includes(pathname)) {
-    return handlePrototypeLoginPage(request, env).then(res => res || new Response('Not found', {status: 404, headers: {'Cache-Control': 'no-store'}}));
-  }
-  return null;
-}
 async function handleApi(req, env, path) {
   if (!env.DB) return json({error: 'D1 binding DB is not configured. Apply the personal-account migrations and bind a D1 database.'}, 503);
   try {
@@ -248,4 +236,16 @@ export default {
   },
   async scheduled(_event, env, ctx) { ctx.waitUntil(scheduledCleanup(env)); },
 };
+async function handleOptionalAuthRoute(req, env, path) {
+  if (path === '/api/auth/prototype-login') return handlePrototypeLogin(req, env);
+  if (path === '/api/auth/test-session') return handleStagingTestAuth(req, env);
+  return null;
+}
+function handleApiOrPrototype(request, env, pathname) {
+  if (pathname.startsWith('/api/') || pathname.startsWith('/media/')) return handleApi(request, env, pathname);
+  if (['/prototype-login', '/prototype-login/', '/prototype-login.html'].includes(pathname)) {
+    return handlePrototypeLoginPage(request, env).then(res => res || new Response('Not found', {status: 404, headers: {'Cache-Control': 'no-store'}}));
+  }
+  return null;
+}
 
