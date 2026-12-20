@@ -18,7 +18,25 @@ In PowerShell 7, set the existing staging test secret without echoing it:
 $env:STAGING_TEST_AUTH_SECRET = Read-Host "Staging test secret" -MaskInput
 ```
 
-In Bash or Zsh:
+### macOS Keychain
+
+On each Mac, open **Keychain Access**, select **login**, and create a new
+password item with **Command-N**. Use `aslVideoEval-staging-test-auth` for the
+**Keychain Item Name**, your Mac username (shown by `id -un`) for the
+**Account Name**, and the existing staging secret for **Password**.
+
+`npm run test:staging` and its headed and debug variants read this item when
+`STAGING_TEST_AUTH_SECRET` is unset or empty. On the first run, macOS may ask
+for your Mac password. Choose **Always Allow** for `/usr/bin/security` so
+later runs can read the item while the login keychain is unlocked. This also
+allows other scripts running as your Mac user to retrieve this item through
+`/usr/bin/security`. If you edit or recreate the item, macOS may ask again.
+
+### Shell environment
+
+Use an explicit environment variable for the manual browser shortcuts and
+the destructive stress suite. You can also use it to supply the credential
+for the role tests on any platform. In Bash or Zsh:
 
 ```sh
 printf 'Staging test secret: '
@@ -29,8 +47,8 @@ echo
 
 Use the value already configured on the staging Worker and in GitHub Actions.
 Do not paste it into source, command arguments, reports or chat. If lost,
-coordinate rotation on both systems. No credentials are persisted by these
-scripts. Remove the environment variable after use.
+coordinate rotation on both systems. Remove the environment variable after use
+if you set it in your shell.
 
 ## Commands
 
