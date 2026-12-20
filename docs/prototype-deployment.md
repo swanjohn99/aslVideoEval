@@ -105,10 +105,26 @@ compatible archived release explicitly. Code rollback never reverses schema
 migrations or restores data. A separate authorized migration/reset is required
 when the archived code cannot read the retained schema.
 
-Live verification remains pending until dedicated credentials, consent test
-accounts and this PR's merged main workflows are available. Record deployment
-run, source SHA, release ID, Google sign-in and disposable save/reload evidence
-here before describing the prototype as available.
+## Live verification evidence (December 20, 2026)
+
+Prototype initialization, deployment, and sign-in are verified live (link-only
+sign-in mode replaced the prototype Google OAuth requirement via PR #531 and
+PR #533; see [prototype-login-artifact.md](prototype-login-artifact.md)):
+
+- **Initialized `prototype` branch & base tag:** `a73a3344d60da6cffffa14a1cccbe31534c3ce5b`
+  (`refs/tags/prototype-base/a73a3344d60da6cffffa14a1cccbe31534c3ce5b`),
+  via [Owner prototype cycle run 50662527443](https://github.com/swanjohn99/aslVideoEval/actions/runs/50662527443).
+- **Live deployment:** [Deploy isolated prototype run 50662557509](https://github.com/swanjohn99/aslVideoEval/actions/runs/50662557509)
+  (succeeded, source SHA `a73a3344d60da6cffffa14a1cccbe31534c3ce5b`).
+- **Verified live release & auth status:** `https://clipresponse-prototype.michelle-boruah.workers.dev/api/auth/status`
+  returned `HTTP 200` with `X-ClipResponse-Release: 606b3d5daf145d39a03b673ee02ec47fb8484fb6ccdbdd8a56f2a5849b9c22a1`
+  and `{"user":null,"google_configured":false,"microsoft_configured":false,"prototype_login_links_configured":true}`.
+- **Sign-in links & owner live sign-in:** Generated via
+  [Generate prototype sign-in links run 50663704181](https://github.com/swanjohn99/aslVideoEval/actions/runs/50663704181);
+  owner confirmed live sign-in to `https://clipresponse-prototype.michelle-boruah.workers.dev`
+  on December 20, 2026.
+- **Completed tickets:** #521 (PR #524), #522 (PR #526, #530, #531, #533),
+  #523 (PR #525), and #527 (PR #529) — all closed.
 
 Validation: deployment-isolation assertions fail against unchanged main and
 pass with the implementation; focused policy/API/real-Git fixtures and native
@@ -118,4 +134,4 @@ was attempted on committed `d6a86467`; baseline and functional policies passed,
 but unchanged LF-only playback marker assertions and browser classification
 hashes fail in the Windows CRLF checkout. The run was stopped after recording
 these failures, before final race fixes; no existing tests or browser hashes
-were edited. CI Node 22/Linux must validate the final PR head and actual base.
+were edited. CI Node 22/Linux validated the merged PR heads and actual bases.
