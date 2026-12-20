@@ -1,12 +1,17 @@
 // Interpret a small set of CI commands as argv. Never evaluate workflow shell text.
 export function argumentsFor(command, base) {
-  const npm = /^npm run ((?:test|quality|check):[\w:-]+)( -- "\$BASE")?$/.exec(command);
+  const npm = /^npm run ((?:test|quality|check|build):[\w:-]+)( -- "\$BASE")?$/.exec(command);
   if (npm) return [process.env.npm_execpath, 'run', '--silent', npm[1], ...(npm[2] ? ['--', base] : [])];
+  if (command === 'node scripts/red-green.mjs "$BASE"') return ['scripts/red-green.mjs', base];
   if (command === 'node scripts/coverage/browser-behaviors.mjs' ||
       /^node --test( tests\/[\w./*-]+\.test\.[cm]?js)+$/.test(command)) {
     return command.split(' ').slice(1);
   }
   throw Error('Unsupported preflight command: ' + command);
+}
+
+export function requiredJobs(workflow) {
+  return workflow.jobs.gate.needs.filter(name => name !== 'verify-preflight');
 }
 
 function steps(job) {
@@ -31,9 +36,13 @@ export function originalPlan(workflow, originalCommands) {
 export function plan(workflow, originalCommands) {
   const {jobs} = workflow;
   const result = originalPlan(workflow, originalCommands);
-  for (const name of jobs.gate.needs) {
-    if (result.has(name) || ['original-tests', 'build', 'red-green'].includes(name)) continue;
-    if (!['lint-architecture', 'static', 'fixtures', 'coverage', 'mutation'].includes(name)) {
+  for (const name of requiredJobs(workflow)) {
+    if (result.has(name) || name === 'original-tests') continue;
+    if (name === 'red-green') {
+      result.set(name, ['node scripts/red-green.mjs "$BASE"']);
+      continue;
+    }
+    if (!['lint-architecture', 'static', 'fixtures', 'coverage', 'mutation', 'build'].includes(name)) {
       throw Error('Unmapped mandatory job: ' + name);
     }
     result.set(name, steps(jobs[name]));

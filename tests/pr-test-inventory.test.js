@@ -5,6 +5,7 @@ import {parse} from 'yaml';
 import {spawnSync} from 'node:child_process';
 
 const required = ["acceptance","lint-architecture","static","fixtures","policies","coverage","mutation","media","offline","classroom","accessibility","tests","browser","comment-sync","build","original-tests","red-green"];
+const allowedPreflightSkip = "${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}";
 const workflowPath = '.github/workflows/pr-acceptance.yml';
 const manual = new Map();
 const scripts = JSON.parse(readFileSync('package.json', 'utf8')).scripts;
@@ -40,8 +41,8 @@ function selection(workflow, selected) {
     assert.equal(workflow.on[event], null, workflow.name + ' must run on every ' + event);
   }
   for (const [id, job] of Object.entries(workflow.jobs)) {
-    if (id === 'gate') continue;
-    assert.ok(!job.if && !job['continue-on-error'], workflow.name + ' contains an advisory or conditional job');
+    if (id === 'gate' || id === 'verify-preflight') continue;
+    assert.ok((!job.if || job.if === allowedPreflightSkip) && !job['continue-on-error'], workflow.name + ' contains an advisory or conditional job');
     for (const step of job.steps ?? []) {
       if (!step.run) continue;
       if (/\b(?:node\s+--test|npm run (?:test:|quality:|build:|check:))/.test(step.run)) {
@@ -79,7 +80,8 @@ test('inventory rejects missing tests, stale exceptions, filtered triggers and a
 
 test('PR acceptance depends directly on every mandatory job and build', () => {
   const workflow = parse(readFileSync(workflowPath, 'utf8'));
-  assert.deepEqual(Object.keys(workflow.jobs).filter(id => id !== 'gate').sort(), [...required].sort());
+  assert.deepEqual(Object.keys(workflow.jobs).filter(id => id !== 'gate' && id !== 'verify-preflight').sort(), [...required].sort());
+  assert.ok(workflow.jobs['verify-preflight'] && !workflow.jobs['verify-preflight'].if && !workflow.jobs['verify-preflight']['continue-on-error']);
   const original = workflow.jobs['original-tests'];
   assert.deepEqual(original.strategy.matrix.suite, ['acceptance', 'policies', 'tests', 'browser', 'comment-sync', 'media', 'offline', 'classroom', 'accessibility']);
   assert.equal(original.strategy['fail-fast'], false);
@@ -95,24 +97,30 @@ test('PR acceptance depends directly on every mandatory job and build', () => {
   assert.equal(gate.name, 'PR acceptance');
   assert.equal(gate.if, '${{ always() }}');
   assert.ok(!gate['continue-on-error']);
-  assert.deepEqual([...gate.needs].sort(), [...required].sort());
-  assert.deepEqual(gate.steps[0].env, {PR_JOB_RESULTS: '${{ toJSON(needs) }}'});
+  assert.deepEqual([...gate.needs].sort(), ['verify-preflight', ...required].sort());
+  assert.deepEqual(gate.steps[0].env, {
+    PR_JOB_RESULTS: '${{ toJSON(needs) }}',
+    PREFLIGHT_VERIFIED: '${{ needs.verify-preflight.outputs.skip_heavy }}'
+  });
   assert.equal(gate.steps.length, 1);
   assert.ok(!gate.steps[0].if && !gate.steps[0]['continue-on-error']);
   assert.ok(workflow.jobs.build.steps.some(step => step.run === 'npm run build:cloudflare'));
   assert.deepEqual(workflow.jobs.static.strategy.matrix.tool, ['complexity', 'types', 'duplication', 'dead-code', 'html', 'css', 'workflow', 'dependencies']);
-  for (const id of required) assert.ok(!workflow.jobs[id].needs, id + ' must run independently');
+  for (const id of required) assert.deepEqual(workflow.jobs[id].needs, ['verify-preflight'], id + ' must depend only on verify-preflight');
 });
 
 test('the actual gate command fails for failed, cancelled, skipped, missing and unexpected results', () => {
   const workflow = parse(readFileSync(workflowPath, 'utf8'));
   const script = workflow.jobs.gate.steps[0].run.match(/^node --input-type=module <<'NODE'\n([\s\S]+)\nNODE\s*$/)?.[1];
   assert.ok(script, 'Expected executable gate script');
-  const success = Object.fromEntries(required.map(id => [id, {result: 'success'}]));
-  const run = value => spawnSync(process.execPath, ['--input-type=module', '-e', script], {
-    env: {...process.env, PR_JOB_RESULTS: JSON.stringify(value)}, encoding: 'utf8'
+  const success = {'verify-preflight': {result: 'success'}, ...Object.fromEntries(required.map(id => [id, {result: 'success'}]))};
+  const run = (value, extra = {}) => spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    env: {...process.env, PR_JOB_RESULTS: JSON.stringify(value), PREFLIGHT_VERIFIED: 'false', ...extra}, encoding: 'utf8'
   });
   assert.equal(run(success).status, 0);
+  const skipped = {'verify-preflight': {result: 'success'}, ...Object.fromEntries(required.map(id => [id, {result: 'skipped'}]))};
+  assert.equal(run(skipped, {PREFLIGHT_VERIFIED: 'true'}).status, 0);
+  assert.equal(run({...skipped, 'verify-preflight': {result: 'failure'}}, {PREFLIGHT_VERIFIED: 'true'}).status, 1);
   for (const result of ['failure', 'cancelled', 'skipped', 'neutral']) {
     for (const id of required) assert.equal(run({...success, [id]: {result}}).status, 1, id + ': ' + result);
   }
