@@ -1,14 +1,14 @@
 [
   {
     "file": "web/app.js",
-    "sha256": "211733999580993d294feef0504b5307ca50ad2d431705694d7eab81c5474bbe",
-    "lines": [3, 2731, 5200, 5205, 5206, 5207, 5208, 5209, 5210, 5211, 5212],
-    "reason": "Standalone Studio browser entrypoint wiring (static import, 1-line delegation to patchLibraryEntryContent inside saveLibraryEntryContent, and legacy Classes direct-edit URL guard in loadLmsContext); web/app.js binds top-level browser DOM/window globals and cannot be imported in Node c8, while all extracted patch logic has Node coverage.",
+    "sha256": "0c66b15e183f49bee504b9340dd7532bca450c0cde971255ec762d24f7f7303a",
+    "lines": [211, 212, 213, 214, 215, 216, 5018, 5019, 5020, 5021, 5022, 5023, 5024, 5025, 5026, 5027, 5028, 5029, 5030, 5031, 5087],
+    "reason": "Standalone Studio browser entrypoint wiring for retiring legacy Library and Classes direct-edit URLs in loadLmsContext; web/app.js binds top-level browser DOM/window globals and cannot be imported in Node c8, while all Library authoring and patch logic has Node coverage.",
     "tests": [
       {
-        "file": "tests/functional-sync/browser/library-instructional-patch-browser.test.js",
-        "name": "Library Studio editor persists patched blob lesson instructions across reload",
-        "behavior": "Opens a blob Library lesson in Studio via Edit in Studio, saves a new instructional comment through web/app.js saveLibraryEntryContent and patchLibraryEntryContent, and verifies the persisted instruction survives reload."
+        "file": "tests/functional-sync/browser/library-embedded-authoring.test.js",
+        "name": "All four instructional Libraries use embedded Authoring, guard read-only tabs, preserve context, and retire direct Studio Library edit URLs",
+        "behavior": "Navigates to legacy /studio?view=teaching&library_entry=... URLs with and without edit=1 in Chromium and verifies web/app.js strips Library edit parameters and stays in ordinary Evaluation browsing without acquiring a Library lock."
       },
       {
         "file": "tests/functional-sync/browser/authoring-quizzes-cutover.test.js",

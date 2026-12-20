@@ -1096,13 +1096,14 @@ test('PR 2 external callers wire bindStudioLink, preflight mode switches, modal 
   assert.match(preview, /bindStudioLink\(document\.querySelector\('\.portal-topbar a\.brand'\)/);
 
   assert.match(libraryPage, /onStatus:\s*reportStudioStatus/);
-  assert.match(libraryPage, /canNavigateExistingStudioTab/);
-  assert.match(libraryPage, /onOpenStudio:\s*openLibraryItemInStudio/);
+  assert.doesNotMatch(libraryPage, /canNavigateExistingStudioTab/);
+  assert.doesNotMatch(libraryPage, /openLibraryItemInStudio/);
+  assert.match(libraryPage, /onOpenStudio:\s*openLibraryAuthoring/);
   assert.match(libraryPage, /openStudioTab\('\/studio\?view=teaching'/);
   assert.match(libraryPage, /bindStudioLink\(document\.querySelector\('#teaching-library-page \.library-brand'\)/);
 
-  assert.match(classLibraryUi, /from '\.\/studio-tab\.js'/);
-  assert.match(classLibraryUi, /openStudioTab\(url,/);
+  assert.doesNotMatch(classLibraryUi, /from '\.\/studio-tab\.js'/);
+  assert.doesNotMatch(classLibraryUi, /openStudioTab\(url,/);
   assert.doesNotMatch(classLibraryUi, /location\.assign\(url\)/);
 
   assert.match(app, /closest\?\.\('\.library-brand'\)[\s\S]*sharedResponseLibrary\?\.close\(\)/);

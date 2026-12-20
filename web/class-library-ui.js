@@ -2,8 +2,8 @@ import {cloneHtmlTemplate,button,el} from './classes-data/views/controls.js';
 import {exportBranchToLibrary,validateLibraryEntry} from '../shared/classes-data/library-model.js';
 import {EXPECTED_RESPONSE_FORMAT_OPTIONS} from '../shared/classes-data/instructional-content.js';
 import {libraryStudioUrl} from './classes-data/library-catalog.js';
+import {libraryStudioDisabledReason} from './classes-data/library-authoring-source.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
-import {openStudioTab} from './studio-tab.js';
 
 // All tree operations work on an independent Library document, not a class.
 const directLink=node=>node?.reuse_mode==='copy'||node?.source?.mode==='copy'?false:node?.reuse_mode==='link'||node?.source?.mode==='link'||Boolean(node?.library_id);
@@ -78,7 +78,7 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
   }
   return validateLibraryEntry(next);
 }
-function treeControls(entry,host,{mutate,busy,catalog,accountId,act,workspace,onOpenStudio=null,onStatus=null}){
+function treeControls(entry,host,{mutate,busy,catalog,act,workspace,onOpenStudio=null,onStatus=null}){
   const notifyStudio=message=>onStatus?.(message);
   const readOnly=()=>workspace.isReadOnly?.()===true;
   const add=(parent,kind)=>button('+ '+kind,()=>{
@@ -103,19 +103,28 @@ function treeControls(entry,host,{mutate,busy,catalog,accountId,act,workspace,on
   const edit=(node,actions)=>{
     const url=libraryStudioUrl(entry,node);
     if(url){
+      const disabled=readOnly()||busy;
+      const reason=disabled?libraryStudioDisabledReason({readOnly:readOnly(),blocked:busy&&!readOnly()}):'';
       const action=button('Edit in Studio',async()=>{
-        if(busy||action.disabled||readOnly())return;
+        if(busy||action.disabled||readOnly()||typeof onOpenStudio!=='function')return;
         action.disabled=true;
         try{
-          if(typeof onOpenStudio==='function')await onOpenStudio(url,{entry,node});
-          else await openStudioTab(url,{accountId,allowSameTabFallback:true,onStatus:notifyStudio});
+          await onOpenStudio({entry,node,returnFocus:action});
         }catch(error){
           notifyStudio(error?.message||'Could not open Studio.');
         }finally{
-          if(action.isConnected)action.disabled=navigator.onLine===false;
+          if(action.isConnected){
+            const stillDisabled=readOnly()||busy;
+            action.disabled=stillDisabled;
+            const nextReason=stillDisabled?libraryStudioDisabledReason({readOnly:readOnly(),blocked:busy&&!readOnly()}):'';
+            if(nextReason){action.title=nextReason;action.setAttribute('aria-description',nextReason);}
+            else{action.title='';action.removeAttribute?.('aria-description');}
+          }
         }
       });
-      action.disabled=navigator.onLine===false;actions.append(action);
+      action.disabled=disabled;
+      if(reason){action.title=reason;action.setAttribute('aria-description',reason);}
+      actions.append(action);
     }
   };
   const reuse=(node,actions)=>{
@@ -181,7 +190,7 @@ function renderOutline(entry,host){
   }
   if(!(entry.units||entry.items||[]).length)host.append(outlineItem('No units in this template.'));
 }
-export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=null,workspace,deletionImpact,catalog:libraryCatalog,type='class',accountId,selectedEntryId=null}={}){
+export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=null,workspace,deletionImpact,catalog:libraryCatalog,type='class',selectedEntryId=null}={}){
   if(!workspace)throw Error('An account-scoped Library workspace is required.');
   const page=cloneHtmlTemplate('class-library-browser-template');
   host.append(page);
@@ -232,7 +241,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       details.open=expanded.has(entry.id);
       details.ontoggle=()=>{if(details.open)expanded.add(entry.id);else expanded.delete(entry.id);};
       if(workspace&&!picker){
-        treeControls(entry,field('outline'),{catalog:catalogService,accountId,workspace,act,busy:controlsDisabled(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},mutate:async command=>{
+        treeControls(entry,field('outline'),{catalog:catalogService,workspace,act,busy:controlsDisabled(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},mutate:async command=>{
           const change=async()=>{
           if(reader())throw Error('This Library tab is read-only.');
           const next=editLibraryTree(entry,command);
@@ -296,11 +305,16 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       if(workspace){await localCatalog();render();await workspace.refresh();await localCatalog();status.textContent=pendingSummary()||catalog.length+' cached class templates.';return;}
     });
   }
+  async function syncLocal(){
+    if(closed||!workspace)return;
+    await localCatalog();
+    render();
+  }
   get('refresh').onclick=()=>void refreshWithReleaseCheck(refresh);
   get('close').onclick=()=>{if(!busy){closed=true;onClose();}};
   search.oninput=render;
   void refresh();
-  return {isBusy:()=>busy,refresh};
+  return {isBusy:()=>busy,refresh,syncLocal};
 }
 export function openLibraryPicker({catalog,type,onChoose}){
   const dialog=document.createElement('dialog');dialog.className='unit-library-dialog';

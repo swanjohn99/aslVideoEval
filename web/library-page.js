@@ -14,13 +14,35 @@ import {mountAccountMenu} from './account-menu.js';
 import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 import {libraryType,libraryUrl} from './library-route.js';
 import {createStandaloneResponseRequest} from './response-library-adapter.js';
-import {bindStudioLink,canNavigateExistingStudioTab,openStudioTab} from './studio-tab.js';
+import {bindStudioLink,openStudioTab} from './studio-tab.js';
+import {mountAuthoring} from './studio-authoring.js';
+import {createAuthoringMediaClient} from './studio-authoring-media.js';
+import {loadLibraryAuthoringTarget,saveLibraryAuthoringPatch} from './classes-data/library-authoring-source.js';
 
 const type=libraryType(location.search);
 const storage=new CloudflareStorage();
 storage.view='teaching';
 const $=id=>document.getElementById(id);
-let workspace,session,identity,catalog;
+let workspace,session,identity,catalog,libraryBrowser=null;
+const authoring={session:null,controller:null,media:null};
+function getAuthoringMedia(){
+  if(authoring.media?.user?.id===identity?.id)return authoring.media;
+  authoring.media?.dispose();
+  authoring.media=identity?.id?createAuthoringMediaClient({accountId:identity.id}):null;
+  return authoring.media;
+}
+function disposeAuthoringMedia(){
+  authoring.media?.dispose();
+  authoring.media=null;
+}
+function closeEmbeddedAuthoring(){
+  const controller=authoring.controller;
+  const activeSession=authoring.session;
+  authoring.controller=null;
+  authoring.session=null;
+  controller?.abort();
+  activeSession?.dispose();
+}
 function notify(message,error=false){
   const status=$('message');status.textContent=message;status.classList.toggle('error',error);
   status.hidden=!message;
@@ -39,7 +61,7 @@ async function authorize(write=true){
   let allowed=false;
   await refreshWithReleaseCheck(async()=>{
     const status=await getAccountStatus();
-    if(status.user?.id!==identity.id){location.reload();return;}
+    if(status.user?.id!==identity.id){closeEmbeddedAuthoring();disposeAuthoringMedia();location.reload();return;}
     if(!write){allowed=true;return;}
     const response=await fetch('/api/lifecycle/capabilities',{credentials:'same-origin',cache:'no-store'});
     if(!response.ok)return;
@@ -57,7 +79,7 @@ async function boot(user=null){
   storage.setUser(identity);
   account.setUser(identity,{teacher:true});
   if(type!=='response'){
-    session=createActiveAppSession({prefix:libraryLockPrefix(blobType),onChange:s=>{if(s.state==='lost')location.reload();}});
+    session=createActiveAppSession({prefix:libraryLockPrefix(blobType),onChange:s=>{if(s.state==='lost'){closeEmbeddedAuthoring();disposeAuthoringMedia();location.reload();}}});
     const start=async acquired=>{
       const owns=()=>acquired&&session.snapshot().active&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id));
       catalog=createLibraryCatalog({accountId:identity.id,authorize,onSaved:()=>syncLibraryClasses(identity.id),
@@ -68,9 +90,9 @@ async function boot(user=null){
       window.addEventListener('online',resume);
       if(!offline){try{localStorage.setItem(marker,String(identity.id));}catch{}void registerLibraryOffline();}
       window.addEventListener('storage',event=>{
-        if(event.key===marker&&event.newValue!==String(identity.id))location.reload();
+        if(event.key===marker&&event.newValue!==String(identity.id)){closeEmbeddedAuthoring();disposeAuthoringMedia();location.reload();}
       });
-      window.addEventListener('pagehide',()=>{catalog.close();session.release();},{once:true});
+      window.addEventListener('pagehide',()=>{closeEmbeddedAuthoring();disposeAuthoringMedia();catalog.close();session.release();},{once:true});
       window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
       await mount();
     };
@@ -82,35 +104,66 @@ async function boot(user=null){
   }
   await mount();
 }
-async function openLibraryItemInStudio(url){
-  if(!session?.snapshot().active)throw Error('This Library tab is read-only.');
-  const accountId=identity?.id||null;
-  if(!await canNavigateExistingStudioTab(url,{accountId,onStatus:reportStudioStatus}))return false;
-  if(!session?.snapshot().active)throw Error('This Library tab is read-only.');
-  catalog?.close();
-  session?.release();
-  const host=$('teaching-library-host');
-  const notice=document.createElement('section');
-  notice.className='clipresponse-single-tab-notice';
-  notice.setAttribute('role','status');
-  const message=document.createElement('p');
-  message.textContent='Editing this item in Studio. Resume this Library after you finish editing in Studio.';
-  const resume=document.createElement('button');
-  resume.type='button';
-  resume.textContent='Resume Library';
-  resume.onclick=()=>location.reload();
-  notice.append(message,resume);
-  host.replaceChildren(notice);
-  await openStudioTab(url,{accountId,allowSameTabFallback:true,onStatus:reportStudioStatus});
-  return true;
+async function openLibraryAuthoring(target){
+  const canEdit=()=>Boolean(session?.snapshot().active&&!workspace?.isReadOnly?.());
+  if(!canEdit())throw Error('This Library tab is read-only.');
+  const entryId=target?.entry?.id;
+  const nodeId=target?.node?.id||entryId;
+  const resolved=await loadLibraryAuthoringTarget({accountId:identity.id,workspace,entryId,nodeId,canEdit});
+  const root=document.querySelector('[data-authoring]');
+  if(!root)throw Error('Embedded authoring view is unavailable.');
+  closeEmbeddedAuthoring();
+  const parentController=new AbortController();
+  authoring.controller=parentController;
+  const parentRegions=[document.querySelector('main.cloud-main')].filter(Boolean);
+  let currentItem=resolved.node;
+  const mounted=await mountAuthoring(root,{
+    source:resolved.source,
+    item:resolved.node,
+    canEdit,
+    parentSignal:parentController.signal,
+    parentRegions,
+    returnFocus:target?.returnFocus||null,
+    historyWindow:window,
+    backLabel:'← Back to '+blobType[0].toUpperCase()+blobType.slice(1)+' Library',
+    breadcrumb:resolved.breadcrumb,
+    editor:{
+      getItem:()=>currentItem,
+      savePatch:async(patch,{active})=>{
+        const result=await saveLibraryAuthoringPatch({
+          accountId:identity.id,
+          workspace,
+          entryId:resolved.source.documentId,
+          nodeId:resolved.source.nodeId,
+          patch,
+          isActive:active
+        });
+        currentItem=result.item;
+        void libraryBrowser?.syncLocal?.();
+        return result.item;
+      },
+      media:getAuthoringMedia(),
+      canDelete:canEdit
+    },
+    actions:{
+      back:()=>closeEmbeddedAuthoring()
+    }
+  });
+  if(!mounted){
+    if(authoring.controller===parentController)authoring.controller=null;
+    throw Error('This item is already open for authoring in another tab.');
+  }
+  authoring.session=mounted;
+  return mounted;
 }
 async function mount(){
   if(type!=='response'){
     document.title=blobType[0].toUpperCase()+blobType.slice(1)+' Library · ClipResponse';
     const host=$('teaching-library-host');
-    const browser=mountClassLibrary(host,{workspace,catalog,type:blobType,selectedEntryId:new URLSearchParams(location.search).get('entry'),accountId:identity.id,deletionImpact:catalog.cachedDeletionImpact,onOpenStudio:openLibraryItemInStudio,onClose:()=>location.assign('/classes')});
-    window.addEventListener('online',()=>void refreshWithReleaseCheck(browser.refresh));
-    window.addEventListener('focus',()=>void refreshWithReleaseCheck(browser.refresh));
+    const browser=mountClassLibrary(host,{workspace,catalog,type:blobType,selectedEntryId:new URLSearchParams(location.search).get('entry'),accountId:identity.id,deletionImpact:catalog.cachedDeletionImpact,onOpenStudio:openLibraryAuthoring,onClose:()=>location.assign('/classes')});
+    libraryBrowser=browser;
+    window.addEventListener('online',()=>{if(!authoring.session)void refreshWithReleaseCheck(browser.refresh);});
+    window.addEventListener('focus',()=>{if(!authoring.session)void refreshWithReleaseCheck(browser.refresh);});
     const toolbar=host.querySelector('.teaching-library-toolbar');
     toolbar.prepend($('account-menu-host'));
     for(const [kind,label] of [['class','Class Library'],['composition','Unit Library'],['unit','Lesson Library'],['assignment','Assignment Library'],['response','Teacher Response Library']]){
