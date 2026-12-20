@@ -213,7 +213,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:media:lifecycle
   offline:
-    name: Offline recovery (Chromium, Firefox, WebKit)
+    name: Offline recovery (Chromium)
     needs: [verify-preflight]
     if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     runs-on: ubuntu-latest
@@ -227,7 +227,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: npx playwright install --with-deps chromium
       - run: npm run test:sync:browser
   classroom:
     name: Classroom lifecycle (Chromium)

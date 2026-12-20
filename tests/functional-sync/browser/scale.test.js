@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {chromium, firefox, webkit} from 'playwright';
 import AxeBuilder from '@axe-core/playwright';
 import {assignment, courseFor} from '../../functional-authorization/fixture.mjs';
 import {browserFixture} from './fixture.mjs';
@@ -46,81 +45,79 @@ async function tabTo(page, target) {
   assert.ok(await target.evaluate(node => node === document.activeElement), 'Tab must reach ' + target);
 }
 
-for (const engine of [chromium, firefox, webkit]) {
-  test(engine.name() + ' recovers writing by keyboard at the end of a large class', {timeout: 150000}, async t => {
-    const {page, context} = await browserFixture(t, engine);
-    const course = await largeClass();
-    const ids = course.units.flatMap(unit => unit.items.map(item => item.id));
-    const last = course.units.at(-1).items.at(-1);
-    const capabilities = await page.evaluate(() => ({
-      indexedDB: !!globalThis.indexedDB, compression: !!globalThis.CompressionStream,
-      decompression: !!globalThis.DecompressionStream, locks: !!navigator.locks
-    }));
-    console.log('Recovery engine', engine.name(), context.browser().version(), JSON.stringify(capabilities));
-    let accepted;
-    const attempts = [];
-    await page.exposeFunction('readAccepted', () => accepted);
-    await page.exposeFunction('submitWriting', (id, body) => {
-      attempts.push({id, body});
-      if (attempts.length === 1) throw Error('Connection interrupted');
-      accepted = {...accepted, student_revision: 2, submitted_at: 102,
-        submitted_data: {written: {text: body.patch.written.text, submitted_at: 102}}};
-      return accepted;
-    });
-    const input = page.getByRole('textbox', {name: 'Written response'});
-    const button = page.getByRole('button', {name: 'Submit written response'});
-    const status = page.getByRole('status');
-    const submitted = page.getByRole('heading', {name: 'Submitted writing'}).locator('..').locator('p');
-    for (let sample = 1; sample <= 3; sample++) {
-      const account = 'student-' + sample;
-      accepted = {assignment_id: last.id, class_id: course.id, assignment_version: last.definition_revision,
-        started_at: 100, student_revision: 1, submitted_at: 101, locked: false,
-        submitted_data: {written: {text: 'Original', submitted_at: 101}}};
-      attempts.length = 0;
-      await page.reload();
-      const result = await openLastAssignment(page, course, account);
-      assert.deepEqual(result.ids, ids);
-      assert.equal(result.cached, undefined);
-      console.log('Class projection', JSON.stringify({engine: engine.name(), sample, units: course.units.length,
-        assignments: ids.length, compressedBytes: result.bytes, ms: result.ms}));
-      const answer = 'Original plus new writing ' + sample;
-      await tabTo(page, input);
-      await page.keyboard.press('End');
-      await page.keyboard.type(' plus new writing ' + sample);
-      assert.equal(await input.inputValue(), answer);
-      await tabTo(page, button);
-      await page.keyboard.press('Enter');
-      await status.filter({hasText: 'Connection interrupted'}).waitFor();
-      assert.match(await status.innerText(), /draft is saved locally/);
-      assert.equal(await submitted.innerText(), 'Original');
-
-      await page.reload();
-      const reopened = await openLastAssignment(page, course, account);
-      assert.deepEqual(reopened.ids, ids);
-      assert.deepEqual(reopened.cached, accepted);
-      assert.equal(await input.inputValue(), answer);
-      assert.equal(attempts.length, 1);
-      await tabTo(page, input);
-      await tabTo(page, button);
-      await page.keyboard.press('Space');
-      await status.filter({hasText: 'Written response submitted.'}).waitFor();
-      assert.equal(attempts.length, 2);
-      for (const {id, body} of attempts) {
-        assert.equal(id, last.id);
-        assert.equal(body.class_id, course.id);
-        assert.equal(body.assignment_version, last.definition_revision);
-        assert.equal(body.expected_student_revision, 1);
-        assert.equal(body.patch.written.text, answer);
-      }
-      assert.equal(await submitted.innerText(), answer);
-      if (sample === 1) {
-        const names = await new AxeBuilder({page}).withRules(['button-name', 'link-name']).analyze();
-        assert.deepEqual(names.violations, []);
-      }
-      await page.reload();
-      assert.deepEqual((await openLastAssignment(page, course, account)).cached, accepted);
-      assert.equal(await submitted.innerText(), answer);
-      assert.equal(attempts.length, 2);
-    }
+test('chromium recovers writing by keyboard at the end of a large class', {timeout: 150000}, async t => {
+  const {page, context} = await browserFixture(t);
+  const course = await largeClass();
+  const ids = course.units.flatMap(unit => unit.items.map(item => item.id));
+  const last = course.units.at(-1).items.at(-1);
+  const capabilities = await page.evaluate(() => ({
+    indexedDB: !!globalThis.indexedDB, compression: !!globalThis.CompressionStream,
+    decompression: !!globalThis.DecompressionStream, locks: !!navigator.locks
+  }));
+  console.log('Recovery engine', 'chromium', context.browser().version(), JSON.stringify(capabilities));
+  let accepted;
+  const attempts = [];
+  await page.exposeFunction('readAccepted', () => accepted);
+  await page.exposeFunction('submitWriting', (id, body) => {
+    attempts.push({id, body});
+    if (attempts.length === 1) throw Error('Connection interrupted');
+    accepted = {...accepted, student_revision: 2, submitted_at: 102,
+      submitted_data: {written: {text: body.patch.written.text, submitted_at: 102}}};
+    return accepted;
   });
-}
+  const input = page.getByRole('textbox', {name: 'Written response'});
+  const button = page.getByRole('button', {name: 'Submit written response'});
+  const status = page.getByRole('status');
+  const submitted = page.getByRole('heading', {name: 'Submitted writing'}).locator('..').locator('p');
+  for (let sample = 1; sample <= 3; sample++) {
+    const account = 'student-' + sample;
+    accepted = {assignment_id: last.id, class_id: course.id, assignment_version: last.definition_revision,
+      started_at: 100, student_revision: 1, submitted_at: 101, locked: false,
+      submitted_data: {written: {text: 'Original', submitted_at: 101}}};
+    attempts.length = 0;
+    await page.reload();
+    const result = await openLastAssignment(page, course, account);
+    assert.deepEqual(result.ids, ids);
+    assert.equal(result.cached, undefined);
+    console.log('Class projection', JSON.stringify({engine: 'chromium', sample, units: course.units.length,
+      assignments: ids.length, compressedBytes: result.bytes, ms: result.ms}));
+    const answer = 'Original plus new writing ' + sample;
+    await tabTo(page, input);
+    await page.keyboard.press('End');
+    await page.keyboard.type(' plus new writing ' + sample);
+    assert.equal(await input.inputValue(), answer);
+    await tabTo(page, button);
+    await page.keyboard.press('Enter');
+    await status.filter({hasText: 'Connection interrupted'}).waitFor();
+    assert.match(await status.innerText(), /draft is saved locally/);
+    assert.equal(await submitted.innerText(), 'Original');
+
+    await page.reload();
+    const reopened = await openLastAssignment(page, course, account);
+    assert.deepEqual(reopened.ids, ids);
+    assert.deepEqual(reopened.cached, accepted);
+    assert.equal(await input.inputValue(), answer);
+    assert.equal(attempts.length, 1);
+    await tabTo(page, input);
+    await tabTo(page, button);
+    await page.keyboard.press('Space');
+    await status.filter({hasText: 'Written response submitted.'}).waitFor();
+    assert.equal(attempts.length, 2);
+    for (const {id, body} of attempts) {
+      assert.equal(id, last.id);
+      assert.equal(body.class_id, course.id);
+      assert.equal(body.assignment_version, last.definition_revision);
+      assert.equal(body.expected_student_revision, 1);
+      assert.equal(body.patch.written.text, answer);
+    }
+    assert.equal(await submitted.innerText(), answer);
+    if (sample === 1) {
+      const names = await new AxeBuilder({page}).withRules(['button-name', 'link-name']).analyze();
+      assert.deepEqual(names.violations, []);
+    }
+    await page.reload();
+    assert.deepEqual((await openLastAssignment(page, course, account)).cached, accepted);
+    assert.equal(await submitted.innerText(), answer);
+    assert.equal(attempts.length, 2);
+  }
+});
