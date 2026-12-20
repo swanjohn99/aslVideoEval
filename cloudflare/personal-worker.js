@@ -73,7 +73,9 @@ async function handleApi(req, env, path) {
       return new Response(null, {status: 204, headers: {'Set-Cookie': sessionCookie('', 0), 'Cache-Control': 'no-store'}});
     }
     const optionalAuth = await handleOptionalAuthRoute(req, env, path);
-    if (optionalAuth) return optionalAuth;
+    if (optionalAuth) {
+      return optionalAuth;
+    }
     if (path.startsWith('/api/auth/')) throw new HttpError('Use Google or Microsoft to sign in.', 404);
     if (!user) throw new HttpError('Sign in is required.', 401);
     const invitation=await classInvitationRoute(req,env,user,path);
