@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {classroomBrowser} from '../../helpers/classroom-browser.mjs';
 
-test('Library embedded Authoring persists patched blob lesson instructions across reload', {timeout: 180000}, async t => {
+test('Library Studio editor persists patched blob lesson instructions across reload', {timeout: 180000}, async t => {
   const {session} = await classroomBrowser(t);
   const {context, page} = await session('teacher');
   await page.goto('/library?type=lesson');
