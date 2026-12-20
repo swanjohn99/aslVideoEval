@@ -2,7 +2,7 @@
   {
     "file": "web/app.js",
     "sha256": "0c66b15e183f49bee504b9340dd7532bca450c0cde971255ec762d24f7f7303a",
-    "lines": [211, 212, 213, 214, 215, 216, 5018, 5019, 5020, 5021, 5022, 5023, 5024, 5025, 5026, 5027, 5028, 5029, 5030, 5031, 5087],
+    "lines": [211, 212, 213, 214, 215, 216, 262, 1055, 2461, 2468, 2510, 2564, 2572, 2705, 2725, 4055, 5018, 5019, 5020, 5021, 5022, 5023, 5024, 5025, 5026, 5027, 5028, 5029, 5030, 5031, 5032, 5087, 5088, 5089, 5116, 5197, 5308, 5310, 5342, 5343, 5353, 5960, 6067, 6081, 6132],
     "reason": "Standalone Studio browser entrypoint wiring for retiring legacy Library and Classes direct-edit URLs in loadLmsContext; web/app.js binds top-level browser DOM/window globals and cannot be imported in Node c8, while all Library authoring and patch logic has Node coverage.",
     "tests": [
       {

@@ -11,9 +11,12 @@ async function acceptPrompt(page, trigger, text) {
 }
 
 async function waitLibraryReady(page) {
-  await page.locator('[data-manager-note]').waitFor();
-  await page.waitForFunction(() => document.querySelector('[data-manager-note]')?.textContent.includes('Create or expand'));
-  await page.waitForFunction(() => document.querySelector('[data-refresh]') && !document.querySelector('[data-refresh]').disabled);
+  await page.locator('#teaching-library-host [data-manager-note]').waitFor();
+  await page.waitForFunction(() => document.querySelector('#teaching-library-host [data-manager-note]')?.textContent.includes('Create or expand'));
+  await page.waitForFunction(() => {
+    const btn = document.querySelector('#teaching-library-host [data-refresh]');
+    return Boolean(btn && !btn.disabled);
+  });
 }
 
 async function waitEntrySynced(page, blobType, expectedCount) {
