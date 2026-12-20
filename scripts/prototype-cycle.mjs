@@ -27,15 +27,30 @@ export async function archiveAndRefresh({expected, main, integrated, outstanding
   return {archive, accepted:expected, main};
 }
 
-async function graphqlUpdate(updates) {
-  const repository = await github('');
-  const response = await fetch('https://api.github.com/graphql', {
-    method:'POST', headers:{Authorization:'Bearer ' + process.env.GH_TOKEN, 'Content-Type':'application/json'},
+export async function graphqlUpdate(updates, {githubApi = github, fetchImpl = fetch, env = process.env} = {}) {
+  const isProtectedMainGuard = ref => ref.name === 'refs/heads/main' && ref.beforeOid === ref.afterOid;
+  const mainGuards = updates.filter(isProtectedMainGuard);
+  const refUpdates = updates.filter(ref => !isProtectedMainGuard(ref));
+  for (const guard of mainGuards) {
+    if ((await githubApi('git/ref/heads/main')).object.sha !== guard.beforeOid)
+      throw Error('Main advanced; rerun the current main workflow.');
+  }
+  const repository = await githubApi('');
+  const response = await fetchImpl('https://api.github.com/graphql', {
+    method:'POST',
+    headers:{Authorization:'Bearer ' + env.GH_TOKEN, 'Content-Type':'application/json', 'User-Agent':'aslVideoEval-prototype-cycle'},
     body:JSON.stringify({query:'mutation($input:UpdateRefsInput!){updateRefs(input:$input){clientMutationId}}',
-      variables:{input:{repositoryId:repository.node_id, refUpdates:updates}}}), signal:AbortSignal.timeout(20000)
+      variables:{input:{repositoryId:repository.node_id, refUpdates}}}), signal:AbortSignal.timeout(20000)
   });
-  const data = await response.json();
-  if (!response.ok || data.errors?.length || !data.data?.updateRefs) throw Error('Atomic ref update failed; inspect preserved archive and branch before retrying.');
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.errors?.length || !data.data?.updateRefs) {
+    const detail = data.errors?.map(error => error.message).filter(Boolean).join('; ') || ('HTTP ' + response.status);
+    throw Error('Atomic ref update failed (' + detail + '); inspect preserved archive and branch before retrying.');
+  }
+  for (const guard of mainGuards) {
+    if ((await githubApi('git/ref/heads/main')).object.sha !== guard.afterOid)
+      throw Error('Main advanced during ref update; rerun the current main workflow.');
+  }
 }
 
 async function main() {
