@@ -6,8 +6,38 @@ on:
 permissions:
   contents: read
 jobs:
+  verify-preflight:
+    name: Verify preflight receipt
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      skip_heavy: ${{ steps.verify.outputs.skip_heavy }}
+      reason: ${{ steps.verify.outputs.reason }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - id: verify
+        name: Check preflight receipt
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'HEAD^' }}
+        run: |
+          VERIFIER="$RUNNER_TEMP/preflight-receipt.mjs"
+          if git rev-parse --verify "$BASE^{commit}" >/dev/null 2>&1 && git cat-file -e "$BASE:scripts/preflight-receipt.mjs" 2>/dev/null; then
+            git show "$BASE:scripts/preflight-receipt.mjs" > "$VERIFIER"
+          else
+            cp scripts/preflight-receipt.mjs "$VERIFIER"
+          fi
+          node "$VERIFIER" verify
   acceptance:
     name: Browserless acceptance
+    needs: [verify-preflight]
+    if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -22,6 +52,8 @@ jobs:
       - run: npm run test:baseline
   lint-architecture:
     name: Lint and architecture
+    needs: [verify-preflight]
+    if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -39,6 +71,8 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'HEAD^' }}
   static:
     name: Static analysis (${{ matrix.tool }})
+    needs: [verify-preflight]
+    if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -70,6 +104,8 @@ jobs:
           if-no-files-found: error
   fixtures:
     name: Static analysis fixtures
+    needs: [verify-preflight]
+    if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -90,6 +126,8 @@ jobs:
       - run: node --test tests/protected-code-audit.test.js tests/original-test-integrity.test.js tests/original-mapped-browser.test.js tests/original-workflow-compatibility.test.js tests/original-test-exceptions.test.js tests/test-integrity-report.test.js
   policies:
     name: Functional policies and authorization
+    needs: [verify-preflight]
+    if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -104,6 +142,8 @@ jobs:
       - run: npm run test:functional
   coverage:
     name: Functional coverage
+    needs: [verify-preflight]
+    if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -132,6 +172,8 @@ jobs:
           if-no-files-found: error
   mutation:
     name: Critical policy mutations
+    needs: [verify-preflight]
+    if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -155,6 +197,8 @@ jobs:
           if-no-files-found: error
   media:
     name: Media lifecycle (Chromium)
+    needs: [verify-preflight]
+    if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -170,6 +214,8 @@ jobs:
       - run: npm run test:media:lifecycle
   offline:
     name: Offline recovery (Chromium, Firefox, WebKit)
+    needs: [verify-preflight]
+    if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -185,6 +231,8 @@ jobs:
       - run: npm run test:sync:browser
   classroom:
     name: Classroom lifecycle (Chromium)
+    needs: [verify-preflight]
+    if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -202,6 +250,8 @@ jobs:
         run: npm run test:classroom:browser
   accessibility:
     name: Accessibility (Chromium)
+    needs: [verify-preflight]
+    if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -216,6 +266,8 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:quality:accessibility
   tests:
+    needs: [verify-preflight]
+    if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -235,6 +287,8 @@ jobs:
         run: node --test tests/lifecycle-routes.test.js tests/video-cache-playback.test.js tests/cloudflare-media-transport.test.js
   browser:
     name: Classes and Library browser regressions
+    needs: [verify-preflight]
+    if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -278,6 +332,8 @@ jobs:
       - name: Run accumulated regression proofs and red-green harness
         run: node --test tests/red-green/*.test.js
   comment-sync:
+    needs: [verify-preflight]
+    if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -293,6 +349,8 @@ jobs:
       - run: node --test tests/browser-media-store.test.js tests/local-blob-dedup.test.js tests/upload-manager.test.js tests/media-app-integration.test.js tests/playback-manager.test.js tests/cloud-cache-storage.test.js tests/local-video-retention.test.js
   build:
     name: Cloudflare build
+    needs: [verify-preflight]
+    if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -307,6 +365,8 @@ jobs:
       - run: npm run build:cloudflare
   original-tests:
     name: Original tests (${{ matrix.suite }})
+    needs: [verify-preflight]
+    if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     permissions:
       contents: read
       pull-requests: read
@@ -371,6 +431,8 @@ jobs:
         run: node scripts/original-test-integrity.mjs run "$ORIGINAL_SUITE"
   red-green:
     name: Red-green regression evidence
+    needs: [verify-preflight]
+    if: ${{ needs.verify-preflight.outputs.skip_heavy != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -398,12 +460,13 @@ jobs:
     name: PR acceptance
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [acceptance, lint-architecture, static, fixtures, policies, coverage, mutation, media, offline, classroom, accessibility, tests, browser, comment-sync, build, original-tests, red-green]
+    needs: [verify-preflight, acceptance, lint-architecture, static, fixtures, policies, coverage, mutation, media, offline, classroom, accessibility, tests, browser, comment-sync, build, original-tests, red-green]
     if: ${{ always() }}
     steps:
       - name: Require every acceptance job to succeed
         env:
           PR_JOB_RESULTS: ${{ toJSON(needs) }}
+          PREFLIGHT_VERIFIED: ${{ needs.verify-preflight.outputs.skip_heavy }}
         run: |
           node --input-type=module <<'NODE'
           const expected = ["acceptance","lint-architecture","static","fixtures","policies","coverage","mutation","media","offline","classroom","accessibility","tests","browser","comment-sync","build","original-tests","red-green"];
@@ -416,8 +479,21 @@ jobs:
               process.exit(1);
             }
           }
+          if (results["verify-preflight"] && results["verify-preflight"].result !== "success") {
+            console.error("Preflight verifier failed:", JSON.stringify(results["verify-preflight"]));
+            process.exit(1);
+          }
+          if (process.env.PREFLIGHT_VERIFIED === "true") {
+            if (results["verify-preflight"]?.result !== "success") {
+              console.error("Preflight verifier result missing:", JSON.stringify(results));
+              process.exit(1);
+            }
+            console.log("Verified full local/VM preflight receipt; heavy hosted jobs skipped.");
+            process.exit(0);
+          }
+          const unexpected = Object.keys(results).filter(id => id !== "verify-preflight" && !expected.includes(id));
           const failures = expected.filter(id => results[id]?.result !== "success");
-          if (Object.keys(results).length !== expected.length || failures.length) {
+          if (unexpected.length || failures.length) {
             console.error("PR acceptance failed:", JSON.stringify(results));
             process.exitCode = 1;
           } else {

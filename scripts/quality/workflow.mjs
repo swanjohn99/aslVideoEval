@@ -5,15 +5,21 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const config=JSON.parse(readFileSync(new URL('../../config/quality/workflow.json',import.meta.url)));
+const targets={
+  'linux:x64':{os:'linux',arch:'amd64',ext:'tar.gz',exe:'actionlint',sha:'sha256'},
+  'win32:x64':{os:'windows',arch:'amd64',ext:'zip',exe:'actionlint.exe',sha:'windowsSha256'},
+  'darwin:arm64':{os:'darwin',arch:'arm64',ext:'tar.gz',exe:'actionlint',sha:'darwinArm64Sha256'},
+  'darwin:x64':{os:'darwin',arch:'amd64',ext:'tar.gz',exe:'actionlint',sha:'darwinAmd64Sha256'}
+};
 export function binary() {
-  if(!['linux','win32'].includes(process.platform)||process.arch!=='x64') throw Error('Pinned actionlint bootstrap requires Linux or Windows amd64');
-  const windows=process.platform==='win32', extension=windows?'zip':'tar.gz', executable=windows?'actionlint.exe':'actionlint';
-  const dir=join(tmpdir(),'quality-actionlint-'+config.version+'-'+process.platform), path=join(dir,executable);
+  const target=targets[process.platform+':'+process.arch];
+  if(!target) throw Error('Pinned actionlint bootstrap requires Linux amd64, Windows amd64, or macOS arm64/amd64');
+  const dir=join(tmpdir(),'quality-actionlint-'+config.version+'-'+process.platform+'-'+process.arch), path=join(dir,target.exe);
   mkdirSync(dir,{recursive:true});
   if(!existsSync(path)) {
-    const archive=execFileSync('curl',['-fsSL','--max-time','60',`https://github.com/rhysd/actionlint/releases/download/v${config.version}/actionlint_${config.version}_${windows?'windows':'linux'}_amd64.${extension}`],{maxBuffer:8*1024*1024});
-    if(createHash('sha256').update(archive).digest('hex')!==(windows?config.windowsSha256:config.sha256)) throw Error('actionlint checksum mismatch');
-    const file=join(dir,'archive.'+extension);writeFileSync(file,archive);execFileSync('tar',['-xf',file,'-C',dir,executable]);
+    const archive=execFileSync('curl',['-fsSL','--max-time','60',`https://github.com/rhysd/actionlint/releases/download/v${config.version}/actionlint_${config.version}_${target.os}_${target.arch}.${target.ext}`],{maxBuffer:8*1024*1024});
+    if(createHash('sha256').update(archive).digest('hex')!==config[target.sha]) throw Error('actionlint checksum mismatch');
+    const file=join(dir,'archive.'+target.ext);writeFileSync(file,archive);execFileSync('tar',['-xf',file,'-C',dir,target.exe]);
   }
   if(!execFileSync(path,['-version'],{encoding:'utf8'}).replaceAll('\r\n','\n').startsWith(config.version+'\n')) throw Error('Unexpected actionlint version');
   return path;
