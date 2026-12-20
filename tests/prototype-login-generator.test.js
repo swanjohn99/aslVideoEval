@@ -14,12 +14,11 @@ function validEnv(outputPath) {
     GH_TOKEN: 'synthetic-gh-token',
     CLOUDFLARE_API_TOKEN: 'synthetic-cf-token',
     CLOUDFLARE_ACCOUNT_ID: prototypeTarget.account,
-    PROTOTYPE_LOGIN_ARTIFACT_PASSPHRASE: 'synthetic-passphrase-at-least-20-chars',
     PROTOTYPE_LOGIN_ARTIFACT_OUTPUT: outputPath,
   };
 }
 
-test('generatePrototypeLogins enforces owner/main gating, credentials, and target verification before D1 writes', async t => {
+test('generatePrototypeLogins enforces owner/main/private-repo gating, credentials, and target verification before D1 writes', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'prototype-gen-'));
   t.after(() => rm(dir, {recursive: true, force: true}));
   const outputPath = join(dir, 'prototype-logins.html');
@@ -27,7 +26,7 @@ test('generatePrototypeLogins enforces owner/main gating, credentials, and targe
   const d1Calls = [];
   const writeCalls = [];
   const baseDeps = {
-    githubApi: async () => ({owner: {login: 'repo-owner'}}),
+    githubApi: async () => ({owner: {login: 'repo-owner'}, private: true}),
     verifyTarget: async () => {},
     queryD1: async (sql, params) => { d1Calls.push({sql, params}); return []; },
     writeOutput: async (path, html) => { writeCalls.push({path, html}); },
@@ -40,7 +39,6 @@ test('generatePrototypeLogins enforces owner/main gating, credentials, and targe
     [{GH_TOKEN: ''}, /actor and token/],
     [{CLOUDFLARE_API_TOKEN: ''}, /Cloudflare credentials/],
     [{CLOUDFLARE_ACCOUNT_ID: 'wrong-account'}, /Cloudflare credentials/],
-    [{PROTOTYPE_LOGIN_ARTIFACT_PASSPHRASE: 'too-short'}, /at least 20/],
     [{PROTOTYPE_LOGIN_ARTIFACT_OUTPUT: ''}, /ARTIFACT_OUTPUT/],
     [{GITHUB_ACTOR: 'collaborator'}, /Only the repository owner/],
   ];
@@ -56,6 +54,15 @@ test('generatePrototypeLogins enforces owner/main gating, credentials, and targe
     generatePrototypeLogins({
       ...baseDeps,
       env: validEnv(outputPath),
+      githubApi: async () => ({owner: {login: 'repo-owner'}, private: false}),
+    }),
+    /private repository/
+  );
+
+  await assert.rejects(
+    generatePrototypeLogins({
+      ...baseDeps,
+      env: validEnv(outputPath),
       verifyTarget: async () => { throw Error('Wrong target'); },
     }),
     /Wrong target/
@@ -63,11 +70,11 @@ test('generatePrototypeLogins enforces owner/main gating, credentials, and targe
   assert.equal(d1Calls.length, 0);
   assert.equal(writeCalls.length, 0);
 
-  // Happy path: verifyTarget runs before queryD1, and output HTML never leaks raw tokens/passphrase.
+  // Happy path: verifyTarget runs before queryD1, and output HTML includes the four prototype links.
   const order = [];
   const result = await generatePrototypeLogins({
     env: validEnv(outputPath),
-    githubApi: async () => { order.push('github'); return {owner: {login: 'repo-owner'}}; },
+    githubApi: async () => { order.push('github'); return {owner: {login: 'repo-owner'}, private: true}; },
     verifyTarget: async () => { order.push('verify'); },
     queryD1: async () => { order.push('d1'); return []; },
     now: () => 1700000000000,
@@ -77,8 +84,7 @@ test('generatePrototypeLogins enforces owner/main gating, credentials, and targe
   assert.equal(result.expiresAt, 1700000600000);
   assert.deepEqual(order.slice(0, 3), ['github', 'verify', 'd1']);
   const html = await readFile(outputPath, 'utf8');
-  assert.ok(!html.includes('d'.repeat(64)));
-  assert.ok(!html.includes('synthetic-passphrase-at-least-20-chars'));
+  assert.ok(html.includes(`${prototypeTarget.origin}/prototype-login#${'d'.repeat(64)}`));
 });
 
 test('executeD1Query sends parameterized D1 requests and fails closed on API errors', async () => {

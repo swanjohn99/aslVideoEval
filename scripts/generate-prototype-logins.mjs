@@ -96,9 +96,6 @@ export async function generatePrototypeLogins({
   if (!env.CLOUDFLARE_API_TOKEN || env.CLOUDFLARE_ACCOUNT_ID !== prototypeTarget.account) {
     throw Error('Dedicated prototype Cloudflare credentials are required.');
   }
-  if (typeof env.PROTOTYPE_LOGIN_ARTIFACT_PASSPHRASE !== 'string' || env.PROTOTYPE_LOGIN_ARTIFACT_PASSPHRASE.length < 20) {
-    throw Error('Configure a private artifact passphrase of at least 20 characters.');
-  }
   if (!env.PROTOTYPE_LOGIN_ARTIFACT_OUTPUT) {
     throw Error('PROTOTYPE_LOGIN_ARTIFACT_OUTPUT is required.');
   }
@@ -106,6 +103,9 @@ export async function generatePrototypeLogins({
   const repository = await githubApi('');
   if (env.GITHUB_ACTOR !== repository?.owner?.login) {
     throw Error('Only the repository owner can generate prototype sign-in links.');
+  }
+  if (repository?.private !== true) {
+    throw Error('Unencrypted prototype sign-in artifacts require a private repository.');
   }
 
   await verifyTarget(prototypeTargetConfig(), env.CLOUDFLARE_ACCOUNT_ID);
@@ -130,7 +130,7 @@ export async function generatePrototypeLogins({
       url: `${prototypeTarget.origin}/prototype-login#${entry.token}`,
     })),
   };
-  const html = await renderLoginArtifact(payload, env.PROTOTYPE_LOGIN_ARTIFACT_PASSPHRASE);
+  const html = await renderLoginArtifact(payload);
   await writeOutput(env.PROTOTYPE_LOGIN_ARTIFACT_OUTPUT, html);
   return {expiresAt, outputPath: env.PROTOTYPE_LOGIN_ARTIFACT_OUTPUT, accountCount: issued.length};
 }

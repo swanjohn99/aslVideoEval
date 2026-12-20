@@ -13,8 +13,6 @@ import {
 import worker from '../../cloudflare/personal-worker.js';
 import {prototypeTarget} from '../../scripts/prototype-target.mjs';
 
-const PASSPHRASE = 'synthetic-functional-test-passphrase-2026';
-
 async function runGeneration(app, {now, outputPath, tokens = []}) {
   let index = 0;
   return generatePrototypeLogins({
@@ -25,10 +23,9 @@ async function runGeneration(app, {now, outputPath, tokens = []}) {
       GH_TOKEN: 'synthetic-gh-token',
       CLOUDFLARE_API_TOKEN: 'synthetic-cf-token',
       CLOUDFLARE_ACCOUNT_ID: prototypeTarget.account,
-      PROTOTYPE_LOGIN_ARTIFACT_PASSPHRASE: PASSPHRASE,
       PROTOTYPE_LOGIN_ARTIFACT_OUTPUT: outputPath,
     },
-    githubApi: async () => ({owner: {login: 'owner-user'}}),
+    githubApi: async () => ({owner: {login: 'owner-user'}, private: true}),
     verifyTarget: async () => {},
     queryD1: async (sql, params) => app.db.prepare(sql).bind(...params).run(),
     now: () => now,
@@ -79,8 +76,7 @@ test('prototype link generation creates four persistent accounts, preserves edit
   const secondTokens = [];
   await runGeneration(app, {now: t0 + 1000, outputPath, tokens: secondTokens});
   const html = await readFile(outputPath, 'utf8');
-  assert.ok(!html.includes(PASSPHRASE));
-  for (const entry of secondTokens) assert.ok(!html.includes(entry.token));
+  for (const entry of secondTokens) assert.ok(html.includes(`${PROTOTYPE_LOGIN_ORIGIN}/prototype-login#${entry.token}`));
 
   const teacherAfter = await app.db.prepare('SELECT studio_view FROM users WHERE id=?').bind('prototype-teacher').first();
   assert.equal(teacherAfter.studio_view, 'participating');

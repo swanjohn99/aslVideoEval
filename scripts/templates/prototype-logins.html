@@ -11,11 +11,7 @@
     body { max-width: 720px; margin: 40px auto; padding: 0 20px; }
     main { background: white; border: 1px solid #aab6c4; border-radius: 12px; padding: 24px; }
     h1 { font-size: 1.7rem; }
-    label { display: block; font-weight: 600; margin-bottom: 8px; }
-    input, button, a { font: inherit; box-sizing: border-box; min-height: 44px; padding: 10px 14px; border-radius: 6px; }
-    input { display: block; width: 100%; border: 1px solid #68788d; margin-bottom: 16px; }
-    button, a { background: #174d76; color: white; border: 1px solid #174d76; cursor: pointer; }
-    a { display: block; text-decoration: none; }
+    a { font: inherit; box-sizing: border-box; min-height: 44px; padding: 10px 14px; border-radius: 6px; background: #174d76; color: white; border: 1px solid #174d76; display: block; text-decoration: none; }
     :focus-visible { outline: 3px solid #805920; outline-offset: 3px; }
     ul { list-style: none; padding: 0; }
     li { margin: 12px 0; }
@@ -26,12 +22,6 @@
 <body>
   <main>
     <h1>Prototype sign-in links</h1>
-    <p>Download this HTML file and open it in Chrome. Unlocking happens on your device.</p>
-    <form id="unlock-form">
-      <label for="passphrase">Private passphrase</label>
-      <input id="passphrase" type="password" autocomplete="current-password" required>
-      <button type="submit">Unlock sign-in links</button>
-    </form>
     <p id="error" role="alert" hidden></p>
     <section id="unlocked" aria-label="Four prototype accounts" hidden>
       <p>Use a separate Chrome profile for each account. Each link works once and expires 10 minutes after generation. Signing in lasts up to 180 days.</p>
@@ -40,7 +30,7 @@
     </section>
     <template id="account-template"><li><a target="_blank" rel="noopener noreferrer"></a></li></template>
   </main>
-  <script id="encrypted-payload" type="application/json">ENCRYPTED_PAYLOAD</script>
+  <script id="login-payload" type="application/json">LOGIN_PAYLOAD</script>
   <script>/* ARTIFACT_CLIENT */</script>
 </body>
 </html>
