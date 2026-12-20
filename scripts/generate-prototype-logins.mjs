@@ -104,9 +104,6 @@ export async function generatePrototypeLogins({
   if (env.GITHUB_ACTOR !== repository?.owner?.login) {
     throw Error('Only the repository owner can generate prototype sign-in links.');
   }
-  if (repository?.private !== true) {
-    throw Error('Unencrypted prototype sign-in artifacts require a private repository.');
-  }
 
   await verifyTarget(prototypeTargetConfig(), env.CLOUDFLARE_ACCOUNT_ID);
 

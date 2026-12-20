@@ -42,10 +42,10 @@ existing sessions. Account/token writes are parameterized and transactional.
 
 The artifact is a standalone offline HTML file containing the four ten-minute
 single-use links, with no external scripts or network calls (`connect-src 'none'`).
-Because the owner is making the repository private (confirmed December 20, 2026),
-no passphrase is required to open `prototype-logins.html`; `generatePrototypeLogins`
-verifies `repository.private === true` before writing any links so unencrypted
-artifacts are never published on a public repository. Clearing cookies or logout
+Per explicit owner decisions on December 20, 2026, no passphrase and no
+private-repository gate are enforced on `generatePrototypeLogins` (owner-only
+`workflow_dispatch` on `main`, dedicated prototype target verification, and
+ten-minute single-use link expiration remain enforced). Clearing cookies or logout
 ends browser access sooner than 180 days. Artifact expiration and session
 expiration are independent.
 
@@ -57,7 +57,7 @@ expiration and atomic consumption. No URL parameter chooses an arbitrary user.
 
 ## Setup and acceptance
 
-After review/merge (with the repository set to private), configure the dedicated
+After review/merge, configure the dedicated
 `CLOUDFLARE_API_TOKEN` in the prototype GitHub environment. Run **Generate
 prototype sign-in links** from main; open `prototype-logins.html` in Chrome and
 use each account in its own Chrome profile. Bookmark the ordinary prototype

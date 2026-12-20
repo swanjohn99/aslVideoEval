@@ -18,7 +18,7 @@ function validEnv(outputPath) {
   };
 }
 
-test('generatePrototypeLogins enforces owner/main/private-repo gating, credentials, and target verification before D1 writes', async t => {
+test('generatePrototypeLogins enforces owner/main gating, credentials, and target verification before D1 writes', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'prototype-gen-'));
   t.after(() => rm(dir, {recursive: true, force: true}));
   const outputPath = join(dir, 'prototype-logins.html');
@@ -49,15 +49,6 @@ test('generatePrototypeLogins enforces owner/main/private-repo gating, credentia
       pattern
     );
   }
-
-  await assert.rejects(
-    generatePrototypeLogins({
-      ...baseDeps,
-      env: validEnv(outputPath),
-      githubApi: async () => ({owner: {login: 'repo-owner'}, private: false}),
-    }),
-    /private repository/
-  );
 
   await assert.rejects(
     generatePrototypeLogins({
