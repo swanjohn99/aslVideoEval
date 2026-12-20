@@ -5,7 +5,12 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {personalCloudflareFixture} from '../helpers/personal-cloudflare.mjs';
 import {PROTOTYPE_ACCOUNTS, generatePrototypeLogins} from '../../scripts/generate-prototype-logins.mjs';
-import {PROTOTYPE_LOGIN_ORIGIN, PROTOTYPE_SESSION_MAX_AGE_SECONDS} from '../../cloudflare/prototype-login.js';
+import {
+  PROTOTYPE_LOGIN_ORIGIN,
+  PROTOTYPE_SESSION_MAX_AGE_SECONDS,
+  handlePrototypeLogin,
+} from '../../cloudflare/prototype-login.js';
+import worker from '../../cloudflare/personal-worker.js';
 import {prototypeTarget} from '../../scripts/prototype-target.mjs';
 
 const PASSPHRASE = 'synthetic-functional-test-passphrase-2026';
@@ -171,4 +176,77 @@ test('prototype link endpoints stay disabled on staging, production, wrong host,
     })).status, 404);
     assert.equal((await app.ok('/api/auth/status')).prototype_login_links_configured, false);
   }
+});
+
+test('direct worker invocation covers all prototype login routes, error branches, and disabled fallbacks', async () => {
+  const token = 'e'.repeat(64);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+  const tokenHash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+  const tokens = new Map([[tokenHash, {user_id: 'prototype-teacher', expires_at: Date.now() + 600000}]]);
+  const users = new Map([['prototype-teacher', {id: 'prototype-teacher', email: 't@example.invalid', display_name: 'Teacher', studio_view: 'teaching'}]]);
+  const sessions = [];
+  const fakeDb = {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            async first() {
+              if (sql.includes('DELETE FROM prototype_login_tokens')) {
+                const row = tokens.get(args[0]);
+                if (!row || row.expires_at <= args[1]) return null;
+                tokens.delete(args[0]);
+                return {user_id: row.user_id};
+              }
+              if (sql.includes('FROM users WHERE id=?')) return users.get(args[0]) || null;
+              return null;
+            },
+            async run() {
+              if (sql.includes('INSERT INTO sessions')) sessions.push({id: args[0], user_id: args[1], expires_at: args[2]});
+              return {success: true};
+            },
+          };
+        },
+      };
+    },
+    async batch(statements) {
+      return Promise.all(statements.map(statement => statement.run()));
+    },
+  };
+  const env = {
+    DB: fakeDb,
+    APP_ORIGIN: PROTOTYPE_LOGIN_ORIGIN,
+    PROTOTYPE_LOGIN_LINKS_ENABLED: '1',
+    ASSETS: {fetch: async () => new Response('<html>prototype</html>', {status: 200, headers: {'Content-Type': 'text/html'}})},
+  };
+
+  // Page GET, method rejection, and disabled 404.
+  const pageRes = await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/prototype-login`), env);
+  assert.equal(pageRes.status, 200);
+  assert.equal(pageRes.headers.get('Referrer-Policy'), 'no-referrer');
+  assert.equal((await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/prototype-login`, {method: 'POST'}), env)).status, 405);
+  assert.equal((await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/prototype-login`), {...env, PROTOTYPE_LOGIN_LINKS_ENABLED: '0'})).status, 404);
+
+  // Status endpoint and disabled fallback routes (including test-session -> 404).
+  const statusRes = await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/api/auth/status`), env);
+  assert.equal((await statusRes.json()).prototype_login_links_configured, true);
+  assert.equal((await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/api/auth/test-session`), env)).status, 404);
+  assert.equal((await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/api/auth/prototype-login`, {method: 'POST', headers: {Origin: PROTOTYPE_LOGIN_ORIGIN}, body: JSON.stringify({token})}), {...env, PROTOTYPE_LOGIN_LINKS_ENABLED: '0'})).status, 404);
+
+  // Error paths: method, origin, missing DB, invalid JSON, invalid token syntax.
+  assert.equal((await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/api/auth/prototype-login`, {method: 'GET'}), env)).status, 405);
+  assert.equal((await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/api/auth/prototype-login`, {method: 'POST', body: JSON.stringify({token})}), env)).status, 403);
+  assert.equal((await handlePrototypeLogin(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/api/auth/prototype-login`, {method: 'POST', headers: {Origin: PROTOTYPE_LOGIN_ORIGIN}, body: JSON.stringify({token})}), {...env, DB: null})).status, 503);
+  assert.equal((await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/api/auth/prototype-login`, {method: 'POST', headers: {Origin: PROTOTYPE_LOGIN_ORIGIN}, body: '{bad'}), env)).status, 400);
+  assert.equal((await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/api/auth/prototype-login`, {method: 'POST', headers: {Origin: PROTOTYPE_LOGIN_ORIGIN}, body: JSON.stringify({token: 'short'})}), env)).status, 401);
+
+  // Valid exchange + replay rejection + missing user row rejection.
+  const okRes = await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/api/auth/prototype-login`, {method: 'POST', headers: {Origin: PROTOTYPE_LOGIN_ORIGIN}, body: JSON.stringify({token})}), env);
+  assert.equal(okRes.status, 200);
+  assert.equal(sessions.length, 1);
+  assert.equal((await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/api/auth/prototype-login`, {method: 'POST', headers: {Origin: PROTOTYPE_LOGIN_ORIGIN}, body: JSON.stringify({token})}), env)).status, 401);
+
+  const orphanToken = 'f'.repeat(64);
+  const orphanHash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(orphanToken))), b => b.toString(16).padStart(2, '0')).join('');
+  tokens.set(orphanHash, {user_id: 'missing-user', expires_at: Date.now() + 600000});
+  assert.equal((await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/api/auth/prototype-login`, {method: 'POST', headers: {Origin: PROTOTYPE_LOGIN_ORIGIN}, body: JSON.stringify({token: orphanToken})}), env)).status, 401);
 });
