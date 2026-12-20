@@ -12,8 +12,8 @@ retain their existing authentication and session durations.
 The implementation request approves the preceding sign-in proposal: encrypted
 local HTML, four separate Chrome profiles, short-lived single-use links and
 normal persistent server sessions. The extended acceptance matrix below was
-sent to the owner for explicit confirmation before application implementation.
-Status: awaiting the response to the scenario confirmation question.
+presented to the owner and confirmed on December 19, 2026 ("can you finish it ?").
+Status: confirmed.
 
 | Scenario / failure risk | Expected outcome | Evidence / mandatory selection |
 | --- | --- | --- |

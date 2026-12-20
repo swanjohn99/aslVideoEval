@@ -8,6 +8,7 @@ import {handleLms, HttpError, scheduledCleanup, serveMedia} from './lms.js';
 import {handleGoogleAuth} from './google-auth.js';
 import {handleMicrosoftAuth} from './microsoft-auth.js';
 import {handleStagingTestAuth} from './staging-test-auth.js';
+import {handlePrototypeLogin, handlePrototypeLoginPage, isPrototypeLoginEnabled} from './prototype-login.js';
 import {applications, appPermission, appFromPath, routeApplication, safeNext} from './app-auth.js';
 import {actorFor, deleteSession, sessionCookie} from './session.js';
 import {CONTENT_LIFECYCLE_CONTRACTS} from '../shared/lifecycle-contracts.js';
@@ -31,6 +32,18 @@ function withReleaseHeader(response, env) {
   return new Response(response.body, {status: response.status, statusText: response.statusText, headers});
 }
 function publicUser(user) { return user && {id: user.id, email: user.email, display_name: user.display_name,studio_view:user.studio_view,onboarding_pending:Boolean(user.onboarding_pending),...submissionDefaults(user)}; }
+async function handleOptionalAuthRoute(req, env, path) {
+  if (path === '/api/auth/prototype-login') return handlePrototypeLogin(req, env);
+  if (path === '/api/auth/test-session') return handleStagingTestAuth(req, env);
+  return null;
+}
+function handleApiOrPrototype(request, env, pathname) {
+  if (pathname.startsWith('/api/') || pathname.startsWith('/media/')) return handleApi(request, env, pathname);
+  if (['/prototype-login', '/prototype-login/', '/prototype-login.html'].includes(pathname)) {
+    return handlePrototypeLoginPage(request, env).then(res => res || new Response('Not found', {status: 404, headers: {'Cache-Control': 'no-store'}}));
+  }
+  return null;
+}
 async function handleApi(req, env, path) {
   if (!env.DB) return json({error: 'D1 binding DB is not configured. Apply the personal-account migrations and bind a D1 database.'}, 503);
   try {
@@ -61,7 +74,7 @@ async function handleApi(req, env, path) {
       for (const id of Object.keys(applications)) result[id] = {role: await appPermission(env.DB, user, id)};
       return json({apps: result});
     }
-    if (path === '/api/auth/status' && req.method === 'GET') return json({user: publicUser(user), google_configured: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.APP_ORIGIN), microsoft_configured: Boolean(env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET && env.APP_ORIGIN)});
+    if (path === '/api/auth/status' && req.method === 'GET') return json({user: publicUser(user), google_configured: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.APP_ORIGIN), microsoft_configured: Boolean(env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET && env.APP_ORIGIN), prototype_login_links_configured: isPrototypeLoginEnabled(req, env)});
     if (path === '/api/auth/submission-defaults' && ['POST','PUT'].includes(req.method)) {
       if (!user) throw new HttpError('Sign in is required.',401);
       try{return json(await persistSubmissionDefaults(env.DB,user,await req.json(),req.method==='POST'));}
@@ -71,10 +84,8 @@ async function handleApi(req, env, path) {
       await deleteSession(req, env.DB);
       return new Response(null, {status: 204, headers: {'Set-Cookie': sessionCookie('', 0), 'Cache-Control': 'no-store'}});
     }
-    if (path === '/api/auth/test-session') {
-      const testAuth = await handleStagingTestAuth(req, env);
-      if (testAuth) return testAuth;
-    }
+    const optionalAuth = await handleOptionalAuthRoute(req, env, path);
+    if (optionalAuth) return optionalAuth;
     if (path.startsWith('/api/auth/')) throw new HttpError('Use Google or Microsoft to sign in.', 404);
     if (!user) throw new HttpError('Sign in is required.', 401);
     const invitation=await classInvitationRoute(req,env,user,path);
@@ -148,7 +159,8 @@ async function handleRequest(request, env) {
     try { return await routeApplication(request, env, env.DB, await actorFor(request, env.DB)); }
     catch (error) { lifecycleLog('lifecycle.gateway.failed',{code:lifecycleErrorCode(error)}); return json({error: 'The application is temporarily unavailable.'}, 503); }
   }
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/media/')) return handleApi(request, env, url.pathname);
+  const directResponse = handleApiOrPrototype(request, env, url.pathname);
+  if (directResponse) return directResponse;
   if (['/invite','/invite/','/class-invitation.html'].includes(url.pathname)) {
     if(!env.DB)return json({error:'Database unavailable.'},503);
     if(!['GET','HEAD'].includes(request.method))return json({error:'Method not allowed.'},405);
