@@ -1,0 +1,13 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "web/app.js",
+    "web/class-library-ui.js",
+    "web/classes-data/library-authoring-source.js",
+    "web/library-page.js"
+  ],
+  "reason": "Connect all four instructional Libraries (Class, Unit, Lesson, Assignment) to embedded Studio Authoring with parent-lock retention, accessible read-only disabled reasons, offline-capable launching, and retirement of standalone Library edit routes and lock handoff.",
+  "name": "Library Edit in Studio launches embedded authoring context, exposes accessible read-only reason, persists via workspace.save, and retires standalone Library edit routes",
+  "message": "RED-GREEN: Library Edit in Studio must expose an accessible read-only disabled reason",
+  "browser": "none"
+}

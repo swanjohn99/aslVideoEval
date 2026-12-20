@@ -37,13 +37,12 @@ test('new OAuth accounts require onboarding without overwriting returning users 
 
 test('no-class welcome uses the same panel in both modes, based on membership rather than assignments', () => {
   const helper = app.slice(app.indexOf('function emptyClassesMode()'), app.indexOf('function syncWrittenReviewPanel()', app.indexOf('function emptyClassesMode()')));
-  const getMode = new Function('cloudStorage', 'lmsDashboard', 'isLmsTeacher', 'isLmsStudent', 'studioLibraryEntry', 'studioDraftTarget', helper + '\nreturn emptyClassesMode();');
+  const getMode = new Function('cloudStorage', 'lmsDashboard', 'isLmsTeacher', 'isLmsStudent', 'studioDraftTarget', helper + '\nreturn emptyClassesMode();');
   const teaching = {classes_teaching: [{units: []}], classes_participating: []};
   const participating = {classes_teaching: [], classes_participating: [{units: []}]};
   assert.equal(getMode(true, teaching, false, true), 'student');
   assert.equal(getMode(true, participating, true, false), 'teacher');
-  assert.equal(getMode(true, participating, true, false, {id:'library'}, null), null);
-  assert.equal(getMode(true, participating, true, false, null, {id:'draft'}), null);
+  assert.equal(getMode(true, participating, true, false, {id:'draft'}), null);
   assert.equal(getMode(true, teaching, true, false), null);
   assert.equal(getMode(true, participating, false, true), null);
   assert.equal(getMode(true, null, false, true), null);

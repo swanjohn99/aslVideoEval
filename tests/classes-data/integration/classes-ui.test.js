@@ -288,7 +288,7 @@ test('Classes provides Edit in Studio for lessons and assignments and delegates 
     studioTemplate.indexOf('data-quick-bar') < studioTemplate.indexOf('data-comments'),
     'Right-panel Add comment/instructions action should appear above the comments list'
   );
-  assert.match(app,/!context\.assignment\?\.class_blobs&&!studioLibraryEntry/);
+  assert.match(app,/!context\.assignment\?\.class_blobs&&!studioDraftTarget/);
 });
 
 test('Classes lock-safe delete preserves locked assignments and ancestors, replace closes predecessor and creates draft v2, and UI warns on unpublish',()=>{

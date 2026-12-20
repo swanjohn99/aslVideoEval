@@ -60,10 +60,11 @@ test('Teaching Library reuses Classes assessment editor and Studio edit mode wir
   assert.match(libraryJs,/classes-edit-in-studio/);
   assert.match(libraryHtml,/href="\/classes\.css"/);
   assert.match(appJs,/requestedLibraryEntryId = studioStartupParams\.get\('library_entry'\)/);
-  assert.match(appJs,/backLabel: 'Back to Library'/);
-  assert.match(appJs,/onSaveLibraryComments/);
+  assert.match(appJs,/legacyLibraryEditUrl/);
+  assert.doesNotMatch(appJs,/backLabel: 'Back to Library'/);
+  assert.doesNotMatch(appJs,/onSaveLibraryComments/);
   assert.match(libraryJs,/clipresponse:teaching-library:sync/);
-  assert.match(appJs,/clipresponse:teaching-library:sync/);
+  assert.doesNotMatch(appJs,/clipresponse:teaching-library:sync/);
   assert.match(discussionJs,/isLibraryEntry/);
   assert.match(discussionJs,/onSaveLibraryComments/);
   assert.doesNotMatch(discussionJs,/onSavePrompt/);

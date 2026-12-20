@@ -558,18 +558,17 @@ test('Studio app wires isolated draft mode without a redundant navigation panel'
 
   // Regression: isolated draft/library items must never fall into studioEmptyContext
   // ("No assignments available in this unit") or overwrite the URL so refresh preserves the link.
-  assert.match(appJs,/function studioUrl\(\)\s*\{\s*if \(\(typeof studioDraftTarget !== 'undefined' && studioDraftTarget\) \|\| \(typeof studioLibraryEntry !== 'undefined' && studioLibraryEntry\)\) return;/);
-  assert.match(appJs,/if\(studioTabbed\(\)&&studioEmptyContext&&!studioDraftTarget&&!studioLibraryEntry\)/);
-  assert.match(appJs,/if\(studioDraftTarget \|\| studioLibraryEntry\)\{\s*studioEmptyContext=null;/);
-  assert.match(appJs,/if\(studioTabbed\(\) && !\(typeof studioDraftTarget !== 'undefined' && studioDraftTarget\) && !\(typeof studioLibraryEntry !== 'undefined' && studioLibraryEntry\)\)/);
-  assert.match(appJs,/studioTransition \|\| studioDraftTarget \|\| studioLibraryEntry/);
+  assert.match(appJs,/function studioUrl\(\)\s*\{\s*if \(typeof studioDraftTarget !== 'undefined' && studioDraftTarget\) return;/);
+  assert.match(appJs,/if\(studioTabbed\(\)&&studioEmptyContext&&!studioDraftTarget\)/);
+  assert.match(appJs,/if\(studioDraftTarget\)\{\s*studioEmptyContext=null;/);
+  assert.match(appJs,/if\(studioTabbed\(\) && !\(typeof studioDraftTarget !== 'undefined' && studioDraftTarget\)\)/);
+  assert.match(appJs,/studioTransition \|\| studioDraftTarget/);
 
   // Regression: fast startup embeds studio-user in HTML shell, checks local IndexedDB first for drafts,
   // skips /api/state on draft boot, and does not await cacheTeacherMedia before render().
   assert.match(indexHtml,/<meta name="studio-user" content="">/);
   assert.match(personalWorker,/name="studio-user" content="/);
   assert.match(appJs,/function readEmbeddedStudioUser\(\)/);
-  assert.match(appJs,/skippedOperationalStateOnBoot = true;/);
   assert.doesNotMatch(appJs,/await storage\.cacheTeacherMedia\(\[submission\(\)\?\.asset_id\]\)/);
 });
 

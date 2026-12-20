@@ -393,16 +393,16 @@ test('caller save path performs zero workspace saves on rejected lookup and pres
   assert.deepEqual(saved.document.tags,['core']);
 });
 
-test('web/app.js saveLibraryEntryContent delegates blob patching before workspace.save and preserves legacy API branch',()=>{
-  const app=readFileSync(new URL('../../web/app.js',import.meta.url),'utf8');
-  assert.match(app,/import \{patchLibraryEntryContent\} from '\.\/classes-data\/library-instructional-patch\.js';/);
-  const start=app.indexOf('async function saveLibraryEntryContent(patch)');
+test('library-authoring-source delegates blob patching before workspace.save and web/app.js retires studioBlobLibrary',()=>{
+  const adapter=readFileSync(new URL('../../web/classes-data/library-authoring-source.js',import.meta.url),'utf8');
+  assert.match(adapter,/import \{patchLibraryEntryContent\} from '\.\/library-instructional-patch\.js';/);
+  const start=adapter.indexOf('export async function saveLibraryAuthoringPatch(');
   assert.ok(start!==-1);
-  const body=app.slice(start,start+2400);
-  const patchPos=body.indexOf('patchLibraryEntryContent(studioBlobDocument,patch,{nodeId:requestedLibraryNode})');
-  const savePos=body.indexOf('studioBlobLibrary.save(next)');
-  const getPos=body.indexOf('studioBlobLibrary.get(next.id)');
-  const legacyPos=body.indexOf("'/api/teaching-library/'");
+  const body=adapter.slice(start,start+2400);
+  const patchPos=body.indexOf('patchLibraryEntryContent(entry, patch, {nodeId, now})');
+  const savePos=body.indexOf('workspace.save(next)');
+  const getPos=body.indexOf('workspace.get(entryId)',savePos);
   assert.ok(patchPos!==-1&&savePos>patchPos&&getPos>savePos);
-  assert.ok(legacyPos>getPos);
+  const app=readFileSync(new URL('../../web/app.js',import.meta.url),'utf8');
+  assert.doesNotMatch(app,/studioBlobLibrary|openBlobLibrary|saveLibraryEntryContent/);
 });
