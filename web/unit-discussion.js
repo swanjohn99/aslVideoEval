@@ -1,5 +1,6 @@
 import {composerModeLabels} from './studio-composer-labels.js';
 export {composerModeLabels};
+import {bindQuestionCheckpointControls} from './studio-question-controls.js';
 import {createCommentController} from './classes-data/comment-controller.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
 import {mountTeacherEvaluation} from './teacher-studio-evaluation.js?v=20261211-shared-evaluation';
@@ -261,9 +262,10 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   const say = (text, error = false) => {status.textContent = text; status.classList.toggle('error', error);};
   const teacherEvaluation=mountTeacherEvaluation(root,{player,storage,notify:say,chooseLibrary:chooseFeedbackLibrary,saveLibrary:saveFeedbackLibrary,getShortcuts:getFeedbackShortcuts,allowAuthoring:isTeacher});
 
+  const questionControls = bindQuestionCheckpointControls(root);
   const legacyBody = $('#unit-comment-body');
   const composerEditor = createCommentEditor({
-    storage,canAttach:()=>isBlobLesson(selected)&&!$('[data-question-toggle]').checked,
+    storage,canAttach:()=>isBlobLesson(selected)&&!questionControls.isChecked(),
     onError: message=>say(message,true),
     onChange: value=>{
       const entryDraft=draft();if(!entryDraft)return;
@@ -607,11 +609,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     $('[data-save-draft]').disabled = posting || emptyDraft || !isBlobLesson(selected) || participationBlocked();
     $('[data-save-draft]').hidden = !isBlobLesson(selected);
     const showQuestionComposer = canAuthorQuizCheckpoint();
-    $('[data-question-box]').hidden = !showQuestionComposer;
-    if (!showQuestionComposer) {
-      $('[data-question-toggle]').checked = false;
-      $('[data-question-fields]').hidden = true;
-    }
+    questionControls.setVisible(showQuestionComposer);
     $('#unit-comment-body').readOnly = posting || !!(selected && readPending(selected));
     composerEditor.setDisabled(!options.text || posting || !!(selected && readPending(selected)) || participationBlocked());
     $('[data-video-selected]').textContent = attached ? attached.name || 'Recorded video' : '';
@@ -2051,7 +2049,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     if(target&&entryDraft.instruction&&instructionsLocked(target))throw Error(instructionLockMessage);
     if(autoPublish && isTeacher && target && isBlobLesson(target) && !isLibraryEntry(target) && storage.mediaSession?.commentQueueAvailable){
       if(!composerEditor.isValid())throw Error('Finish inserting files or correct the formatting first.');
-      if($('[data-question-toggle]').checked&&commentAttachments(entryDraft.rich_text).length)throw Error('Remove attachments before creating a quiz checkpoint.');
+      if(questionControls.isChecked()&&commentAttachments(entryDraft.rich_text).length)throw Error('Remove attachments before creating a quiz checkpoint.');
       const record=buildCommentRecord(target,entryDraft,'published',true);
       const destination={id:target.id,class_id:target.class_id,is_assignment:!!target.is_assignment,
         publication_state:target.publication_state,locked:!!target.locked,student_started:!!target.student_started};
@@ -2063,7 +2061,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         }
         if(!destroyed&&selected?.id===target.id){
           $('#unit-comment-body').value='';composerEditor.set({});replyTarget=null;closeComposer();updateReplyBanner();
-          $('[data-question-toggle]').checked=false;$('[data-question-fields]').hidden=true;$('[data-question-choices]').value='';
+          questionControls.reset();
           say('Video comment saved locally. Synchronizing in background…');
           renderPendingVideoComments(storage.mediaSession.snapshot());
         }
@@ -2280,9 +2278,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       await task;
       if (!destroyed && selected?.id === target.id) {
         $('#unit-comment-body').value = '';composerEditor.set({});
-        $('[data-question-toggle]').checked = false;
-        $('[data-question-fields]').hidden = true;
-        $('[data-question-choices]').value = '';
+        questionControls.reset();
         const showNewInstruction = record.instruction && record.standalone && composerOpen && $('.unit-watch').classList.contains('composer-standalone');
         replyTarget = null;
         updateReplyBanner();
@@ -2321,35 +2317,6 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     }
   }
 
-  function syncQuestionChoicesSelect() {
-    const rawLines = ($('[data-question-choices]').value || '').split('\n').map(s => s.trim()).filter(Boolean);
-    const select = $('[data-question-correct]');
-    const prev = select.value;
-    select.replaceChildren();
-    if (!rawLines.length) {
-      const opt = document.createElement('option');
-      opt.value = '';
-      opt.textContent = 'Open-ended (no auto-graded key)';
-      select.append(opt);
-      select.disabled = true;
-      return;
-    }
-    select.disabled = false;
-    rawLines.forEach((choice, idx) => {
-      const opt = document.createElement('option');
-      opt.value = String(idx);
-      opt.textContent = `${idx + 1}. ${choice}`;
-      select.append(opt);
-    });
-    if ([...select.options].some(o => o.value === prev)) select.value = prev;
-  }
-
-  $('[data-question-toggle]').onchange = event => {
-    $('[data-question-fields]').hidden = !event.target.checked;
-    if (event.target.checked) syncQuestionChoicesSelect();
-  };
-  $('[data-question-choices]').oninput = () => syncQuestionChoicesSelect();
-
   function buildCommentRecord(target,entryDraft,statusValue,hasNewVideo=false) {
     if (!entryDraft.captured) $('[data-capture]').click();
     const autoReplyTarget = !entryDraft.standalone && !entryDraft.parentId && !entryDraft.instruction && isTeacher && !replyTarget && focusedComment && !focusedComment.is_teacher && !focusedComment.is_prompt
@@ -2360,17 +2327,15 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
       ? focusedComment.id
       : null);
 
-    const isQuizQuestion = Boolean(!effectiveReplyTarget && canAuthorQuizCheckpoint() && $('[data-question-toggle]')?.checked);
-    let questionPayload = null;
-    if (isQuizQuestion) {
-      const choices = ($('[data-question-choices]').value || '').split('\n').map(s => s.trim()).filter(Boolean);
-      const correctRaw = $('[data-question-correct]').value;
-      questionPayload = {
-        prompt: entryDraft.body.trim() || 'Question',
-        choices,
-        ...(choices.length && correctRaw !== '' ? {correct_choice: Number(correctRaw)} : {})
-      };
-    }
+    const isQuizQuestion = Boolean(!effectiveReplyTarget && canAuthorQuizCheckpoint() && questionControls.isChecked());
+    const questionPayload = isQuizQuestion
+      ? questionControls.readPayload({
+          prompt: entryDraft.body,
+          hasAttachments: commentAttachments(entryDraft.rich_text).length > 0,
+          isReply: Boolean(effectiveReplyTarget),
+          canAuthor: canAuthorQuizCheckpoint()
+        })
+      : null;
 
     return {
       targetId: commentVideoId(target),
@@ -2409,7 +2374,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     if(existing){void postPending(target,existing);return;}
     if(entryDraft?.instruction&&instructionsLocked()){say(instructionLockMessage,true);return;}
     if(!composerEditor.isValid()||(!entryDraft?.body.trim()&&!entryDraft?.file)||!draftAllowed(entryDraft,composerOptions()))return;
-    if($('[data-question-toggle]').checked&&commentAttachments(entryDraft.rich_text).length){say('Remove attachments before creating a quiz checkpoint.',true);return;}
+    if(questionControls.isChecked()&&commentAttachments(entryDraft.rich_text).length){say('Remove attachments before creating a quiz checkpoint.',true);return;}
     const record=buildCommentRecord(target,entryDraft,statusValue);
     try { persistPending(target, record); }
     catch (error) { say('Could not save the comment locally: ' + error.message, true); return; }

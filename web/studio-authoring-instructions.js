@@ -51,6 +51,7 @@ function studyCommentInstruction(comment, seen) {
     ...(Number.isFinite(comment.timestamp) ? {timestamp: comment.timestamp} : {}),
     ...(nonEmpty(comment.parent_comment_id) ? {parent_comment_id: nonEmpty(comment.parent_comment_id)} : {}),
     ...(nonEmpty(comment.comment_kind) ? {comment_kind: nonEmpty(comment.comment_kind)} : {}),
+    ...(comment.question && typeof comment.question === 'object' ? {question: structuredClone(comment.question)} : {}),
     ...(Number.isFinite(comment.created_at) ? {created_at: comment.created_at} : {})
   };
 }
@@ -81,7 +82,9 @@ export function authoringItemInstructions(item) {
 export function authoringInstructionRows(items) {
   return items.map((item,index) => ({
     id:item.id,
-    label:`${item.asset_id ? 'Video' : 'Text'} instruction ${index + 1}`,
+    label:item.comment_kind === 'question'
+      ? `Quiz checkpoint ${index + 1}`
+      : `${item.asset_id ? 'Video' : 'Text'} instruction ${index + 1}`,
     preview:commentPreview(item)
   }));
 }

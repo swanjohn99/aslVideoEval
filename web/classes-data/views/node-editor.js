@@ -39,14 +39,42 @@ export function composeNodeSections({kind,item,course,unit,renameOnly=false,clas
   }
   return sections;
 }
-export function openNodeEditor({kind,item,course,unit,renameOnly=false,classOptions,assignmentAccessOptions=null,lockedActivity=null,canEdit,onDone,onEditInStudio}){
+export function bindStudioAuthoringCallout({callout,kind,item,unit,course,renameOnly,canEdit,onEditInStudio,editInStudioDisabledReason,dialog}){
+  const eligible=(kind==='lesson'||kind==='assignment')&&item&&!renameOnly&&!isLinkedLibraryItem(item)&&!isLinkedLibraryItem(unit)&&!isLinkedLibraryItem(course);
+  if(!eligible||(!onEditInStudio&&!editInStudioDisabledReason)){
+    callout.remove();
+    return ()=>{};
+  }
+  callout.querySelector('p').textContent=kind==='assignment'
+    ? 'Instruction text, video upload/recording, and timestamped quiz checkpoints are edited in Studio.'
+    : 'Instruction text, video upload/recording, and timed comments are edited in Studio.';
+  const studioBtn=callout.querySelector('[data-edit-studio]');
+  const sync=()=>{
+    const rawReason=typeof editInStudioDisabledReason==='function'?editInStudioDisabledReason():(editInStudioDisabledReason||'');
+    const reason=rawReason||(!canEdit()?'This Classes tab is read-only. Use the active Classes editor tab to edit in Studio.':'');
+    const disabled=Boolean(reason)||!onEditInStudio;
+    studioBtn.disabled=disabled;
+    if(disabled&&reason){
+      studioBtn.title=reason;
+      studioBtn.setAttribute('aria-description',reason);
+    }else{
+      studioBtn.removeAttribute('title');
+      studioBtn.removeAttribute('aria-description');
+    }
+  };
+  studioBtn.onclick=()=>{sync();if(studioBtn.disabled||!canEdit())return;dialog.close();onEditInStudio();};
+  sync();
+  return sync;
+}
+
+export function openNodeEditor({kind,item,course,unit,renameOnly=false,classOptions,assignmentAccessOptions=null,lockedActivity=null,canEdit,onDone,onEditInStudio,editInStudioDisabledReason=null}){
   const dialog=cloneHtmlTemplate('classes-node-editor-template'),form=dialog.querySelector('form'),body=dialog.querySelector('.class-settings-body'),msg=body.querySelector('[role="alert"]');
   const headingText=(renameOnly?'Rename ':item?'Edit ':'Create ')+kind;
   dialog.setAttribute('aria-label',headingText);
   dialog.querySelector('.eyebrow').textContent=kind.toUpperCase();
   dialog.querySelector('h2').textContent=headingText;
   const title=body.querySelector('[data-name]');title.value=item?.title||'';
-  title.readOnly=kind!=='class'&&Boolean(isLinkedLibraryItem(item)||isLinkedLibraryItem(unit)||isLinkedLibraryItem(course));
+  title.readOnly=!canEdit()||(kind!=='class'&&Boolean(isLinkedLibraryItem(item)||isLinkedLibraryItem(unit)||isLinkedLibraryItem(course)));
   body.querySelector('[data-name-label]').textContent=kind[0].toUpperCase()+kind.slice(1)+' name';
   if(!item||renameOnly)body.querySelector('[data-editor-section="details"] h3').remove();
   const sections=composeNodeSections({kind,item,course,unit,renameOnly,classOptions});
@@ -67,10 +95,7 @@ export function openNodeEditor({kind,item,course,unit,renameOnly=false,classOpti
     manageBtn.onclick=()=>assignmentAccessOptions.onOpenAccess?.(updateSummary);
     callout.before(accessCallout);
   }
-  if((kind==='lesson'||kind==='assignment')&&item&&!renameOnly&&onEditInStudio&&!isLinkedLibraryItem(item)&&!isLinkedLibraryItem(unit)&&!isLinkedLibraryItem(course)){
-    callout.querySelector('p').textContent=kind==='assignment'?'Instruction text, video upload/recording, and timestamped quiz checkpoints are edited in Studio.':'Instruction text, video upload/recording, and timed comments are edited in Studio.';
-    callout.querySelector('[data-edit-studio]').onclick=()=>{dialog.close();onEditInStudio();};
-  }else callout.remove();
+  const syncStudioLauncher=bindStudioAuthoringCallout({callout,kind,item,unit,course,renameOnly,canEdit,onEditInStudio,editInStudioDisabledReason,dialog});
   const save=dialog.querySelector('[data-save]'),cancel=dialog.querySelector('[data-cancel]'),close=dialog.querySelector('[data-close]');
   save.textContent=item?'Done':'Create '+kind;
   cancel.onclick=close.onclick=()=>dialog.close();
@@ -78,7 +103,8 @@ export function openNodeEditor({kind,item,course,unit,renameOnly=false,classOpti
   document.body.append(dialog);
   dialog.onclose=()=>dialog.remove();
   let saving=false;
-  const updateSave=()=>{save.disabled=saving||sections.some(part=>part.valid&&!part.valid());};
+  const updateSave=()=>{save.disabled=saving||!canEdit()||sections.some(part=>part.valid&&!part.valid());};
+  dialog.addEventListener('classes-edit-access-change',()=>{syncStudioLauncher();updateSave();});
   form.addEventListener('schedule-validity-change',updateSave);updateSave();
   dialog.addEventListener('cancel',e=>{if(saving)e.preventDefault();});
   form.onsubmit=async e=>{

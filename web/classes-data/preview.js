@@ -11,15 +11,15 @@ import {sortBrowserItems,teacherGraceWarnings,teacherClassBoundary} from '../cla
 import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,jumpToClassYear,decorateTeacherContentRow} from '../class-browser.js';
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
 import {classesOutlineSchedule} from '../schedule-summary.js';
-import {openNodeEditor,studioEditUrl,isLinkedLibraryItem} from './views/node-editor.js';
-import {launchClassesAuthoringSource,resolveClassesAuthoringSource,supportsEmbeddedClassesAuthoring} from './classes-authoring-source.js';
+import {openNodeEditor,isLinkedLibraryItem} from './views/node-editor.js';
+import {launchClassesAuthoringSource,resolveClassesAuthoringSource,studioDisabledReason,supportsEmbeddedClassesAuthoring} from './classes-authoring-source.js';
 import {mountAuthoring} from '../studio-authoring.js';
 import {createAuthoringMediaClient} from '../studio-authoring-media.js';
 import {openStudentAccessDialog} from './views/student-access-dialog.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 import {mountBackgroundActivity} from '../background-activity-ui.js';
 import {mountAccountMenu,signOutAccount} from '../account-menu.js';
-import {bindStudioLink,openStudioTab} from '../studio-tab.js';
+import {bindStudioLink} from '../studio-tab.js';
 import {startStudentClasses} from './student-classes-view.js';
 import {cloneHtmlTemplate} from './views/controls.js';
 import {classMatchSignature,renderSignature} from '../classes-render-reconcile.js';
@@ -58,7 +58,6 @@ const libraries=()=>libraryCatalog||(libraryCatalog=createLibraryCatalog({accoun
   }}));
 let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefValue=null;
 let authoringSession=null,authoringParentController=null,authoringMedia=null;
-const embeddedAuthoringEnabled=()=>new URLSearchParams(location.search).get('authoring')==='embedded';
 function getAuthoringMedia(){
   if(authoringMedia&&authoringMedia.user?.id===account)return authoringMedia;
   authoringMedia?.dispose();
@@ -180,6 +179,9 @@ function scheduleTeacherBoundary(){
 function receive(s){
   latest=s;
   if(authoringSession&&!canEdit())closeEmbeddedAuthoring();
+  for(const dialog of document.querySelectorAll?.('dialog.classes-node-editor[open]')||[]){
+    dialog.dispatchEvent(new Event('classes-edit-access-change'));
+  }
   renderOfflineReadiness();$('dashboard').hidden=!s.dashboard;renderControls();refreshOrganizer();
   scheduleTeacherBoundary();
 }
@@ -404,7 +406,7 @@ function downloadOutline(course){
 function nameControl(kind,item,open,enabled,branch=false){
   const n=cloneHtmlTemplate('hierarchy-teacher-name-template'),title=n.querySelector('[data-title]'),rename=n.querySelector('[data-rename]');
   n.className=branch?'accordion-name':'content-outline-name';n.prepend(contentKindIcon(kind));
-  title.className=branch?'secondary accordion-name-button':'content-title';title.textContent=item.title||item.name;title.onclick=open;title.disabled=!enabled;
+  title.className=branch?'secondary accordion-name-button':'content-title';title.textContent=item.title||item.name;title.onclick=open;title.disabled=!enabled&&branch;
   title.title=enabled?'Edit '+kind:'Read-only '+kind;title.setAttribute('aria-label',(enabled?'Edit ':'Read-only ')+kind+' '+(item.title||item.name));
   rename.onclick=()=>editDialog({kind,item,renameOnly:true});rename.disabled=!enabled;rename.setAttribute('aria-label','Rename '+item.title);return n;
 }
@@ -463,7 +465,7 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
   authoringParentController=parentController;
   const parentRegions=[document.querySelector('.portal-topbar'),document.querySelector('main.cloud-main')].filter(Boolean);
   const breadcrumb=[resolved.course.title,resolved.unit.title,resolved.item.title].filter(Boolean).join(' / ');
-  const target={accountId:resolved.source.accountId,kind:resolved.kind,classId:resolved.course.id,unitId:resolved.unit.id,itemId:resolved.item.id};
+  let currentTarget={accountId:resolved.source.accountId,kind:resolved.kind,classId:resolved.course.id,unitId:resolved.unit.id,itemId:resolved.item.id};
   const session=await mountAuthoring(root,{
     source:resolved.source,
     item:resolved.item,
@@ -475,9 +477,19 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
     backLabel:'← Back to Classes',
     breadcrumb,
     editor:{
-      getItem:()=>resolveClassesAuthoringSource({accountId:account,editable:canEdit(),dashboard:latest?.dashboard,classStates:latest?.classStates},target).item,
+      getItem:()=>resolveClassesAuthoringSource({accountId:account,editable:canEdit(),dashboard:latest?.dashboard,classStates:latest?.classStates},currentTarget).item,
       savePatch:async (patch,{active})=>{
-        const result=await adapter.patchInstructionalContent(target,patch,{isActive:active});
+        const result=await adapter.patchInstructionalContent(currentTarget,patch,{
+          isActive:active,
+          onReplacementRequired:({item:lockedItem,participation})=>{
+            const count=Array.isArray(participation?.started)?participation.started.length:0;
+            const startedText=count>0?`${count} student${count===1?'':'s'} have`:'Students have';
+            return confirm(`${startedText} already started "${lockedItem.title}". Saving these protected changes will close this version to new submissions and create a new draft replacement starting with All students access. Continue?`);
+          }
+        });
+        if(result.replaced&&result.item?.id){
+          currentTarget={...currentTarget,itemId:result.item.id};
+        }
         return result.item;
       },
       media:getAuthoringMedia(),
@@ -498,17 +510,26 @@ function openInStudio({kind,item,unit,course,returnFocus}){
   return launchClassesAuthoringSource({accountId:account,kind,classId:course.id,unitId:unit.id,itemId:item.id},{
     current:()=>({accountId:account,editable:canEdit(),dashboard:latest?.dashboard,classStates:latest?.classStates}),
     online:()=>navigator.onLine!==false,
-    save:id=>serverAction(()=>adapter.save(id),{saving:true}),
-    urlFor:studioEditUrl,
+    save:null,
+    launch:null,
     mount:resolved=>openEmbeddedAuthoring(resolved,returnFocus),
-    shouldMount:resolved=>embeddedAuthoringEnabled()||(supportsEmbeddedClassesAuthoring(resolved)&&Boolean(document.querySelector('[data-authoring]'))),
-    launch:(url,accountId)=>openStudioTab(url,{accountId,onStatus:reportStudioStatus})
+    shouldMount:supportsEmbeddedClassesAuthoring
   });
+}
+function makeContentStudioButton({item,unit,course,cs,enabled}){
+  const studioBtn=button('Edit in Studio',()=>run(()=>openInStudio({kind:item.kind,item,unit,course,returnFocus:studioBtn})),'secondary classes-edit-in-studio',!enabled);
+  studioBtn.setAttribute('aria-label','Edit '+(item.title||item.name)+' in Studio');
+  const reason=!enabled?studioDisabledReason({editable:canEdit(),course,state:cs}):'';
+  if(reason){
+    studioBtn.title=reason;
+    studioBtn.setAttribute('aria-description',reason);
+  }
+  return studioBtn;
 }
 function contentRow(item,unit,course,enabled,match,graceCount=0){
   const group=cloneHtmlTemplate('hierarchy-content-row-template'),row=group.firstElementChild;
   const cs=classState(course.id);
-  const open=()=>{if(enabled)editDialog({kind:item.kind,item,unit,course});};
+  const open=()=>editDialog({kind:item.kind,item,unit,course});
   const name=nameControl(item.kind,item,open,enabled);
   const act=item.kind==='assignment'?assignmentActivityFor(course.id,item.id):null;
   const isLockedAssignment=Boolean(act&&act.students_started>0);
@@ -539,9 +560,7 @@ function contentRow(item,unit,course,enabled,match,graceCount=0){
   decorateTeacherContentRow(row,item,name,open);
   const actions=row.querySelector('.hierarchy-row-actions');
   if(actions&&!isLinkedLibraryItem(item)&&!isLinkedLibraryItem(unit)&&!isLinkedLibraryItem(course)){
-    const studioBtn=button('Edit in Studio',()=>run(()=>openInStudio({kind:item.kind,item,unit,course,returnFocus:studioBtn})),'secondary classes-edit-in-studio',!enabled);
-    studioBtn.setAttribute('aria-label','Edit '+(item.title||item.name)+' in Studio');
-    actions.prepend(studioBtn);
+    actions.prepend(makeContentStudioButton({item,unit,course,cs,enabled}));
   }
   for(const b of row.querySelectorAll('.hierarchy-row-actions button'))if(!enabled)b.disabled=true;
   const linkedAncestor=isLinkedLibraryItem(course)?course:isLinkedLibraryItem(unit)?unit:null;
@@ -648,8 +667,16 @@ function renderRows(){
   const status=$('class-search-status'),label=query()?results.length+' matching classes':'';
   if(status.textContent!==label)status.textContent=label;
 }
+function canOpenReadOnlyInspect(kind,item,renameOnly){
+  return Boolean(item&&!renameOnly&&(kind==='lesson'||kind==='assignment'));
+}
+function buildEditInStudioOption({kind,item,unit,course,renameOnly,returnFocus}){
+  if(!canOpenReadOnlyInspect(kind,item,renameOnly)||!unit||!course)return undefined;
+  if(isLinkedLibraryItem(item)||isLinkedLibraryItem(unit)||isLinkedLibraryItem(course))return undefined;
+  return ()=>run(()=>openInStudio({kind,item,unit,course,returnFocus}));
+}
 function editDialog({kind,item,unit,parent,course,renameOnly=false}){
-  if(!canEdit())return;
+  if(!canEdit()&&!canOpenReadOnlyInspect(kind,item,renameOnly))return;
   const returnFocus=activeFocusElement();
   const cs=kind==='class'&&item?classState(item.id):kind==='assignment'&&course?classState(course.id):null;
   const classOptions=kind==='class'&&item?{
@@ -670,11 +697,10 @@ function editDialog({kind,item,unit,parent,course,renameOnly=false}){
     }
   }:undefined;
   const lockedActivity=kind==='assignment'&&item&&course?assignmentActivityFor(course.id,item.id):null;
-  const onEditInStudio=(kind==='lesson'||kind==='assignment')&&item&&unit&&course&&!renameOnly&&!isLinkedLibraryItem(item)&&!isLinkedLibraryItem(unit)&&!isLinkedLibraryItem(course)
-    ? ()=>run(()=>openInStudio({kind,item,unit,course,returnFocus}))
-    : undefined;
+  const onEditInStudio=buildEditInStudioOption({kind,item,unit,course,renameOnly,returnFocus});
+  const editInStudioDisabledReason=()=>studioDisabledReason({editable:canEdit(),course,state:classState(course?.id)});
   if(kind==='assignment'&&!unit)unit=course?.units?.find(u=>(u.items||u.content_items||[]).some(i=>i.id===item?.id));
-  openNodeEditor({kind,item,course,unit,renameOnly,classOptions,assignmentAccessOptions,lockedActivity,canEdit,onEditInStudio,onDone:async ({name,patch})=>{
+  openNodeEditor({kind,item,course,unit,renameOnly,classOptions,assignmentAccessOptions,lockedActivity,canEdit,onEditInStudio,editInStudioDisabledReason,onDone:async ({name,patch})=>{
     if(!canEdit())throw Error('This workspace is read-only.');
     if(kind==='class'&&findCurrentClassNameMatch(courses(),name,{excludeId:item?.id,lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
     if(!item){

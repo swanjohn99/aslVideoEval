@@ -257,7 +257,8 @@ test('Classes provides Edit in Studio for lessons and assignments and delegates 
   const studioHtml=readFileSync(new URL('../../../web/index.html',import.meta.url),'utf8');
   const studioTemplate=studioHtml.match(/<template id="studio-discussion-template">([\s\S]*?)<\/template>/)?.[1];
   assert.ok(studioTemplate,'Studio discussion template exists');
-  assert.match(entry,/studioEditUrl/);
+  assert.match(entry,/launchClassesAuthoringSource/);
+  assert.match(entry,/mountAuthoring/);
   assert.match(entry,/!isLinkedLibraryItem\(item\)/);
   assert.match(entry,/button\('Edit in Studio'/);
   assert.match(entry,/onEditInStudio/);

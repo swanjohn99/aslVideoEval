@@ -763,7 +763,8 @@ test('Edit in Studio callers, Studio entrypoint, and pending-work guards wire up
   const quiz = readFileSync(new URL('../web/quiz-student.js', import.meta.url), 'utf8');
   const recorder = readFileSync(new URL('../web/student-recorder.js', import.meta.url), 'utf8');
 
-  assert.match(preview, /openStudioTab\(url,/);
+  assert.match(preview, /bindStudioLink\(/);
+  assert.match(preview, /mountAuthoring\(/);
   assert.match(studentClasses, /openStudioTab\(url,\s*\{[\s\S]*accountId/);
   assert.match(library, /openStudioTab\(url,\s*\{accountId:/);
   assert.match(library, /hasPendingWork:/);

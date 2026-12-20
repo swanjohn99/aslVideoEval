@@ -44,5 +44,12 @@ export async function launchClassesAuthoringSource(target,{current,online,save,l
 }
 
 export function supportsEmbeddedClassesAuthoring(resolved){
-  return resolved?.kind==='lesson';
+  return resolved?.kind==='lesson'||resolved?.kind==='assignment';
+}
+
+export function studioDisabledReason({editable,course,state}){
+  if(!editable)return 'This Classes tab is read-only. Use the active Classes editor tab to edit in Studio.';
+  if(course?.read_only||course?.archived_at)return 'Archived or ended classes are read-only.';
+  if(state&&(state.conflict||state.rejected||state.pending||state.sending))return 'Resolve the save issue for this class before editing in Studio.';
+  return '';
 }

@@ -16,18 +16,18 @@ test('Classes actions authorize each export and recheck ownership before opening
   const unit={id:'u',title:'Unit',items:[lesson],content_items:[lesson]};
   const course={id:'c',title:'Class',units:[unit]};
   const state={editable:true,dashboard:{classes_teaching:[course]},classStates:{c:{revision:1,status:'clean'}}};
-  let account='teacher',closed=false;
+  let account='teacher',closed=false,onAdapterChange=null;
   Object.assign(globalThis,{
     document:{getElementById(id){
       if(id==='account-menu-host')return null;
       if(!fields.has(id))fields.set(id,element());
       return fields.get(id);
-    },createElement:element,querySelector:()=>null,addEventListener(){}},
+    },createElement:element,querySelector:selector=>selector==='[data-authoring]'?element():null,querySelectorAll:selector=>selector==='dialog.classes-node-editor[open]'?[{dispatchEvent(){}}]:[],addEventListener(){}},
     location:{search:'',origin:'https://example.invalid'},
     window:{addEventListener:(name,fn)=>{listeners[name]=fn;}},
     prompt:()=>course.title,alert(){},
     fixture:{nodes,element,course,studio,request:async()=>({account_id:account,writes_available:true}),
-      adapter:({onChange})=>({load:()=>onChange(state),librarySource:()=>course,close(){}}),
+      adapter:({onChange})=>({load:()=>{onAdapterChange=onChange;onChange(state);},librarySource:()=>course,close(){}}),
       catalog:({authorize,canExport})=>({
         async save(entry){
           if(!canExport()||!await authorize(true))throw Error('denied');
@@ -45,8 +45,10 @@ test('Classes actions authorize each export and recheck ownership before opening
     'class-browser.js':'export const browserSortHeader=null,contentKindIcon=fixture.element,decorateMenuIcons=()=>{},renderBrowserRows=(host,rows,render)=>rows.forEach(render),jumpToClassYear=null,decorateTeacherContentRow=()=>{};',
     'cloud-portal-order.js':'export const searchTeachingClasses=()=>[{course:fixture.course,units:new Map()}],branchExpanded=()=>true,setBranchExpanded=null,findCurrentClassNameMatch=null;',
     'controls.js':'export const cloneHtmlTemplate=fixture.element;',
-    'node-editor.js':'export const openNodeEditor=null,studioEditUrl=()=>"/studio",isLinkedLibraryItem=()=>false;',
-    'studio-tab.js':'export const bindStudioLink=()=>{},openStudioTab=url=>fixture.studio.push(url);',
+    'node-editor.js':'export const openNodeEditor=null,isLinkedLibraryItem=()=>false;',
+    'studio-tab.js':'export const bindStudioLink=()=>{};',
+    'studio-authoring.js':'export const mountAuthoring=async(root,options)=>{fixture.studio.push(options.source.nodeId);return {active:()=>true,dispose(){}};};',
+    'studio-authoring-media.js':'export const createAuthoringMediaClient=()=>({user:{id:"teacher"},dispose(){}});',
     'background-activity-ui.js':'export function mountBackgroundActivity(){}',
     'offline-shell.js':'export function registerClassesOffline(){}'
   };
@@ -55,6 +57,7 @@ test('Classes actions authorize each export and recheck ownership before opening
     return source?{shortCircuit:true,url:'data:text/javascript,'+encodeURIComponent(source)}:next(url,context);
   }});
   t.after(()=>hooks.deregister());
+  await import('../../web/studio-connectivity.js');
   await import('../../web/classes-data/preview.js');
   await settle();
   const error=()=>fields.get('error').textContent;
@@ -68,13 +71,14 @@ test('Classes actions authorize each export and recheck ownership before opening
     assert.equal(error(),'');
   }
   assert.deepEqual(exports,['class','unit','lesson']);
-  assert.deepEqual(studio,['/studio']);
+  assert.deepEqual(studio,['l']);
   account='other';
   save.onclick();
   await settle();
   assert.equal(error(),'denied');
   assert.equal(exports.length,3);
   state.editable=false;
+  onAdapterChange(state);
   edit.onclick();
   await settle();
   assert.match(error(),/read-only/);
