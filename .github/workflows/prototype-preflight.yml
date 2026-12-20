@@ -10,6 +10,8 @@ concurrency:
 jobs:
   prototype:
     name: Browser-free prototype checks
+    # Opt-in only for runtime-less connector pushes with an exact tip trailer line.
+    if: "contains(format('\n{0}\n', github.event.head_commit.message), '\nPrototype-Validation: hosted\n') || contains(format('\n{0}\n', github.event.head_commit.message), '\nPrototype-Validation: hosted\r\n')"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
