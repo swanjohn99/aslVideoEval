@@ -226,10 +226,12 @@ test('direct worker invocation covers all prototype login routes, error branches
   assert.equal((await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/prototype-login`, {method: 'POST'}), env)).status, 405);
   assert.equal((await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/prototype-login`), {...env, PROTOTYPE_LOGIN_LINKS_ENABLED: '0'})).status, 404);
 
-  // Status endpoint and disabled fallback routes (including test-session -> 404).
+  // Status endpoint and disabled fallback routes (including test-session, unknown auth, and non-API page).
   const statusRes = await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/api/auth/status`), env);
   assert.equal((await statusRes.json()).prototype_login_links_configured, true);
   assert.equal((await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/api/auth/test-session`), env)).status, 404);
+  assert.equal((await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/api/auth/unknown`), env)).status, 404);
+  assert.equal((await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/login`), env)).status, 200);
   assert.equal((await worker.fetch(new Request(`${PROTOTYPE_LOGIN_ORIGIN}/api/auth/prototype-login`, {method: 'POST', headers: {Origin: PROTOTYPE_LOGIN_ORIGIN}, body: JSON.stringify({token})}), {...env, PROTOTYPE_LOGIN_LINKS_ENABLED: '0'})).status, 404);
 
   // Error paths: method, origin, missing DB, invalid JSON, invalid token syntax.
