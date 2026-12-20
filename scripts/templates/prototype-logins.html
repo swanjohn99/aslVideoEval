@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Prototype sign-in links</title>
+  <style>
+    :root { font: 16px/1.5 system-ui, sans-serif; color: #202b3b; background: #f5f7fa; }
+    body { max-width: 720px; margin: 40px auto; padding: 0 20px; }
+    main { background: white; border: 1px solid #aab6c4; border-radius: 12px; padding: 24px; }
+    h1 { font-size: 1.7rem; }
+    a { font: inherit; box-sizing: border-box; min-height: 44px; padding: 10px 14px; border-radius: 6px; background: #174d76; color: white; border: 1px solid #174d76; display: block; text-decoration: none; }
+    :focus-visible { outline: 3px solid #805920; outline-offset: 3px; }
+    ul { list-style: none; padding: 0; }
+    li { margin: 12px 0; }
+    [role="alert"] { color: #9b2020; }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Prototype sign-in links</h1>
+    <p id="error" role="alert" hidden></p>
+    <section id="unlocked" aria-label="Four prototype accounts" hidden>
+      <p>Use a separate Chrome profile for each account. Each link works once and expires 10 minutes after generation. Signing in lasts up to 180 days.</p>
+      <p id="expiry"></p>
+      <ul id="accounts"></ul>
+    </section>
+    <template id="account-template"><li><a target="_blank" rel="noopener noreferrer"></a></li></template>
+  </main>
+  <script id="login-payload" type="application/json">LOGIN_PAYLOAD</script>
+  <script>/* ARTIFACT_CLIENT */</script>
+</body>
+</html>

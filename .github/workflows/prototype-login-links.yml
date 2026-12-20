@@ -1,0 +1,48 @@
+name: Generate prototype sign-in links
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: still-cloudflare-prototype
+  cancel-in-progress: false
+jobs:
+  generate:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: prototype
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Verify the independent credential boundary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/deployment-policy.mjs environment prototype
+      - name: Generate sign-in artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          PROTOTYPE_LOGIN_ARTIFACT_OUTPUT: ${{ runner.temp }}/prototype-logins.html
+        run: node scripts/generate-prototype-logins.mjs
+      - name: Publish standalone HTML
+        id: artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: ${{ runner.temp }}/prototype-logins.html
+          archive: false
+          retention-days: 1
+          if-no-files-found: error
+      - name: Link to the HTML artifact
+        env:
+          ARTIFACT_URL: ${{ steps.artifact.outputs.artifact-url }}
+        run: |
+          test -n "$ARTIFACT_URL"
+          printf '\n[Download prototype-logins.html (no ZIP)](%s)\n\nOpen in Chrome and use each link in its own profile. Links expire ten minutes after generation. Existing sessions are unchanged.\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"

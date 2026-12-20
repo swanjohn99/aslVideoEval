@@ -424,3 +424,17 @@ Owner agreement: December 19, 2026 chat confirmation recorded in [#527](https://
 | Main merged into `prototype` (merge commit without trailer) | Actual job-level `if:` evaluation for `Merge branch 'main' into prototype` in `tests/prototype-preflight-opt-in.test.js` | Workflow fixture verified |
 | Newer push cancels a requested run | Concurrency (`group: prototype-preflight`, `cancel-in-progress: true`) assertion in `tests/prototype-preflight-opt-in.test.js` | Workflow fixture verified; live cancellation run history pending on `prototype` |
 | Skipped or absent run reported as "not validated", never a pass | `AGENTS.md` and `docs/testing-strategy.md` (`gh run list --workflow prototype-preflight.yml --commit <sha>`) verified by `tests/prototype-preflight-opt-in.test.js` | Documentation and test verified |
+
+### Prototype sign-in artifact (#522 follow-up)
+
+Owner agreement: December 19, 2026 implementation conversation and confirmation recorded in [prototype-login-artifact.md](prototype-login-artifact.md). Mandatory PR selection: Red-green regression evidence (`tests/red-green/prototype-login-links.test.js`), Functional policies and authorization (`tests/functional-authorization/prototype-login-links.test.js`), Static analysis fixtures (`tests/prototype-login-workflow.test.js`, `tests/prototype-login-generator.test.js`), and Classes and Library browser regressions (`tests/prototype-login-artifact-browser.test.js`, `tests/prototype-login-journey-browser.test.js`).
+
+| Risk / agreed scenario | Evidence | State |
+| --- | --- | --- |
+| Four persistent accounts and repeat generation | `tests/functional-authorization/prototype-login-links.test.js` — stable IDs, 1 Teaching + 3 Participating defaults on creation only, customized `studio_view` and active sessions preserved on regeneration | Automated verified |
+| Valid link and browser confirmation | `tests/red-green/prototype-login-links.test.js` (RED-GREEN proof) and `tests/prototype-login-journey-browser.test.js` — `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=15552000`, 180-day session expiry, normal logout | Automated verified |
+| Expiry, replay, parallel exchange and regeneration | `tests/functional-authorization/prototype-login-links.test.js` — expired token rejected, parallel `Promise.all` yields exactly one 200 and one 401, obsolete unused links rejected | Automated verified |
+| Standalone offline HTML artifact and expiry validation | `tests/prototype-login-artifact-browser.test.js` — native Chromium offline link rendering, invalid destination/expired link rejection, zero network requests | Automated verified |
+| Owner/main/private-repo restriction and missing credentials | `tests/prototype-login-workflow.test.js` and `tests/prototype-login-generator.test.js` — owner/main/private-repo gating, missing/invalid credentials, and target verification failure reject before D1 mutation or artifact write | Automated verified |
+| Wrong host, disabled flag, staging, production and cross-origin POST | `tests/functional-authorization/prototype-login-links.test.js` — 404 on staging/production/wrong host/disabled flag, 403 on missing/cross-origin `Origin` | Automated verified |
+| Chrome profiles and fragment-bearing navigation | `tests/prototype-login-journey-browser.test.js` — native Chromium verifies fragment stripped before POST, explicit click required, independent sessions across separate contexts | Automated verified; live 4-profile owner walkthrough pending merge and workflow run |

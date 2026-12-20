@@ -139,7 +139,9 @@ if(mode==='prepare'){
     if(mode==='activate'||environment==='production')acceptance=await ownerAcceptance(manifest);
     if(environment==='prototype'){
       const auth=await fetch(origin.origin+'/api/auth/status',{cache:'no-store',signal:AbortSignal.timeout(15000)});
-      if(!auth.ok||(await auth.json()).google_configured!==true)throw new Error('Prototype Google sign-in configuration is unavailable; keep maintenance enabled.');
+      const authStatus=auth.ok?await auth.json():null;
+      const linkModeOk=config.vars.PROTOTYPE_LOGIN_LINKS_ENABLED==='1'&&authStatus?.prototype_login_links_configured===true;
+      if(!authStatus||(authStatus.google_configured!==true&&!linkModeOk))throw new Error('Prototype sign-in configuration is unavailable; keep maintenance enabled.');
       await currentPrototype();
     }
     const enable=()=>execute(`DROP TRIGGER IF EXISTS lifecycle_initialization_hold; UPDATE lifecycle_policy SET writes_available=1,updated_at=${Date.now()} WHERE singleton=1`);
