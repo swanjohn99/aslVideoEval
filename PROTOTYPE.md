@@ -5,11 +5,11 @@ and [#522](https://github.com/swanjohn99/aslVideoEval/issues/522).
 
 Keep this single handover current on prototype; update only changed fields, using short notes and links instead of Git history or logs. The owner cycle workflow records the initial main SHA in its summary and immutable `prototype-base/<main-SHA>` tag. Copy that exact SHA here before exploratory changes.
 
-- Issue / current objective: #470 — share regular Studio UI across embedded teacher workspaces and prevent editing in read-only tabs.
+- Issue / current objective: #470 — share regular Studio UI across embedded teacher workspaces and prevent editing in read-only tabs. #548 — keep shared feedback usable while saves and video synchronization run.
 - Initial main SHA: a73a3344d60da6cffffa14a1cccbe31534c3ce5b
 - Last synced main SHA: b0209160fc618a2d6026ffb26337eac583f56462
-- Entry points: web/studio-authoring.js, web/studio-authoring-shell.js, web/unit-discussion.js, web/templates/studio-*.html.
-- Existing implementation / reuse: Evaluation, Edit and Read-only mount the same discussion controller, instructions, composer, timeline and teacher feedback panel. Embedded workspaces use parent saves and omit student threads and breadcrumbs.
+- Entry points: web/studio-authoring.js, web/studio-authoring-shell.js, web/unit-discussion.js, web/teacher-studio-evaluation.js, web/templates/studio-*.html.
+- Existing implementation / reuse: Evaluation, Edit and Read-only mount the same discussion controller, instructions, composer, timeline and teacher feedback panel. Embedded workspaces use parent saves and omit student threads and breadcrumbs. Feedback Close stages changes in the existing draft map while in-flight results stay tied to their original video and entry.
 - Temporary `PROTOTYPE(#issue):` shortcuts: None yet.
 - Remaining work / blockers: #547 View in Studio stays enabled in saved-only rows. Edit and View share Back below the prototype banner. Read-only Classes, Libraries and Studio use amber headers and a lock label. Verify visual parity, recording, offline recovery, multiple tabs and assignment replacement in deployed workspaces before porting.
 - Accepted prototype SHA: Not frozen.
