@@ -297,8 +297,8 @@ function wireQuizPanelListeners(els, handlers, signal) {
 export function bindAssessmentQuizPanel(root, {
   getItem = null,
   getPlayerSeconds = () => Number(0),
-  canEdit = () => true,
-  active = () => true,
+  canEdit = () => Boolean(true),
+  active = () => Boolean(true),
   signal = null,
   onSavePatch = null,
   onRefreshItem = null,
@@ -357,7 +357,7 @@ export function bindAssessmentQuizPanel(root, {
   }
 
   async function commitQuestions(nextQuestions, writtenEnabled, statusText) {
-    if (!active() || signal?.aborted || saving) return;
+    if (!active() || !canEdit() || signal?.aborted || saving) return;
     onError('');
     let built;
     try {

@@ -36,9 +36,9 @@ export function bindStudioShell(root, options, active, signal) {
   const status = root.querySelector('[data-authoring-status]');
   const stage = root.querySelector('#unit-discussion');
   const styles = document.querySelectorAll('link[data-studio-style]');
-  for (const style of styles) style.media = 'all';
+  for (const style of styles) style.setAttribute('media', 'all');
   signal.addEventListener('abort', () => {
-    for (const style of styles) style.media = 'not all';
+    for (const style of styles) style.setAttribute('media', 'not all');
   }, {once:true});
   root.querySelector('#authoring-title').textContent = readOnly ? 'Studio · Read-only' : 'Studio · Edit';
   moveAccountActions(root, signal);
@@ -112,7 +112,7 @@ export function bindStudioShell(root, options, active, signal) {
     dialog.showModal();
   };
   const discussion = mountUnitDiscussion(stage, {
-    entry, mode, canWrite, isTeacher:true, userId:source.accountId, storage:editor.media,
+    entry, mode, canWrite, onItemUpdated:null, isTeacher:true, userId:source.accountId, storage:editor.media,
     chooseFeedbackLibrary:responses?.choose, saveFeedbackLibrary:responses?.save,
     onInstructionAction(row, actions) {
       const question = row.comment_kind === 'question';

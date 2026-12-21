@@ -23,6 +23,7 @@ import {RELEASE_ID} from './release-id.js';
 import {saveComposerDraft, loadComposerDraft, clearComposerDraft, hasUnsavedComposerDraft} from './studio-draft-state.js';
 import {summarizeAssignmentNotice} from '../shared/classes-data/instructional-content.js';
 
+/** @type {CloudflareStorage | undefined} */
 let defaultStorage;
 const drafts = new Map();
 const postingTasks = new Map();
@@ -140,7 +141,7 @@ export function shouldStoreTeacherCommentInItem({item, studentThreads = [], isDr
   return Boolean(isDraftIsolated || item.publication_state === 'draft');
 }
 
-export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite = () => true, onInstructionAction = null, isTeacher, userId, storage = (defaultStorage ??= new CloudflareStorage()), onItemUpdated, onSaveLibraryContent = null, onSaveLibraryComments = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null, onNavigateBack = null, onReviewCounts = null, chooseFeedbackLibrary = null, saveFeedbackLibrary = null, getFeedbackShortcuts = () => DEFAULT_KEYS}) {
+export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite = () => Boolean(true), onInstructionAction = null, isTeacher, userId, storage = (defaultStorage ??= new CloudflareStorage()), onItemUpdated, onSaveLibraryContent = null, onSaveLibraryComments = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null, onNavigateBack = null, onReviewCounts = null, chooseFeedbackLibrary = null, saveFeedbackLibrary = null, getFeedbackShortcuts = () => DEFAULT_KEYS}) {
   const embedded = mode === 'edit' || mode === 'read-only';
   const readOnly = mode === 'read-only';
   if (embedded && (!isTeacher || !entry?.id || (!readOnly && !onSaveLibraryComments))) throw Error('Missing instructional workspace.');
@@ -2122,7 +2123,7 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
   $('[data-preview-feedback]').onclick = () => {
     const localId = draft()?.localId;
     const labels = composerModeLabels({isStudyMaterial: isInstructionAuthoringMode(), hasVideo: composerHasVideo()});
-    if (localId) openVideoPopup({assetId: localId, storage, title: labels.previewTitle, isUploader: true});
+    if (localId) openVideoPopup({file:null,src:null,onUse:null,assetId: localId, storage, title: labels.previewTitle, isUploader: true});
   };
   $('[data-remove-feedback]').onclick = () => {
     const entryDraft = draft();
@@ -2454,7 +2455,7 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
         statusLabel.textContent=failed?'Synchronization needs attention: '+(workerError||publication.error||job.error||'Retry'):
           job.status==='synced'?'Publishing comment…':'Synchronizing video…';
         const play=document.createElement('button');play.type='button';play.className='quiet small';play.textContent='Play local video';
-        play.onclick=()=>openVideoPopup({assetId:'local:'+job.mediaId,storage,title:'Pending video comment'});
+        play.onclick=()=>openVideoPopup({file:null,src:null,onUse:null,assetId:'local:'+job.mediaId,storage,title:'Pending video comment'});
         tile.append(label,body,statusLabel,play);
         if(failed){const retry=document.createElement('button');retry.type='button';retry.className='quiet small';retry.textContent='Retry';retry.onclick=()=>void storage.mediaSession.retryComment(job.id).catch(e=>say(e.message,true));tile.append(retry);}
         pendingPanel.append(tile);

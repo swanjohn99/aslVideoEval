@@ -211,7 +211,7 @@ export function buildEditInstructionPatch(item, targetId, {body = '', rich_text}
 
 // Replace a video on either the opening prompt or a study comment while
 // preserving video_replaced_at and existing comment timestamps/text.
-export function buildReplaceVideoPatch(item, targetId, {assetId, now = Date.now()} = {}) {
+export function buildReplaceVideoPatch(item, targetId, {assetId = null, now = Date.now()} = {}) {
   const id = nonEmpty(targetId);
   const nextAssetId = nonEmpty(assetId);
   if (!nextAssetId) throw mutationError('INVALID_REQUEST', 'Video asset ID is required.');
