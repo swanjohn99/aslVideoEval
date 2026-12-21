@@ -1,10 +1,9 @@
-import {mountBackgroundActivity} from './background-activity-ui.js';
+import {mountBackgroundActivity,libraryWritesAvailable} from './background-activity-ui.js';
 import {syncLibraryClasses} from './classes-data/library-background-sync.js';
 import {libraryLockPrefix} from './classes-data/library-workspace.js';
 import {createActiveAppSession,mountActiveAppNotice} from './active-app-session.js';
 import {registerLibraryOffline} from './classes-data/offline-shell.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
-import {assertContentLifecycleCapabilities} from './lifecycle-contracts.js';
 import {mountClassLibrary} from './class-library-ui.js';
 import {createLibraryCatalog} from './classes-data/library-catalog.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261127-extra-options';
@@ -53,10 +52,7 @@ async function authorize(write=true){
     const status=await getAccountStatus();
     if(status.user?.id!==identity.id){closeEmbeddedAuthoring();location.reload();return;}
     if(!write){allowed=true;return;}
-    const response=await fetch('/api/lifecycle/capabilities',{credentials:'same-origin',cache:'no-store'});
-    if(!response.ok)return;
-    const caps=await response.json();assertContentLifecycleCapabilities(caps);
-    allowed=caps.writes_available===true;
+    allowed=await libraryWritesAvailable();
   });
   return allowed;
 }

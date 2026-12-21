@@ -5,6 +5,13 @@ import {LIBRARY_TYPES} from '../shared/classes-data/library-model.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
 import {assertContentLifecycleCapabilities} from './lifecycle-contracts.js';
 
+export async function libraryWritesAvailable(){
+  const response=await fetch('/api/lifecycle/capabilities',{credentials:'same-origin',cache:'no-store'});
+  if(!response.ok)return false;
+  const caps=await response.json();assertContentLifecycleCapabilities(caps);
+  return caps.writes_available===true;
+}
+
 async function resumeLibraryCopies(accountId,type=null,id=null){
   if(globalThis.navigator?.onLine===false)return;
   const authorize=async()=>{
@@ -12,10 +19,7 @@ async function resumeLibraryCopies(accountId,type=null,id=null){
     await refreshWithReleaseCheck(async()=>{
       const auth=await fetch('/api/auth/status',{credentials:'same-origin',cache:'no-store'});
       if(!auth.ok||String((await auth.json()).user?.id)!==String(accountId))return;
-      const response=await fetch('/api/lifecycle/capabilities',{credentials:'same-origin',cache:'no-store'});
-      if(!response.ok)return;
-      const caps=await response.json();assertContentLifecycleCapabilities(caps);
-      allowed=caps.writes_available===true;
+      allowed=await libraryWritesAvailable();
     });
     return allowed;
   };

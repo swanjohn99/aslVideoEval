@@ -70,6 +70,8 @@ async function readSavedEntry(transport,type,row){
 const defaultAuthorize=async()=>true;
 /** @type {() => boolean} */
 const defaultCanWrite=()=>true;
+/** @type {() => boolean} */
+const defaultCanAddCopy=()=>false;
 /** @type {(message: object) => void} */
 const defaultOnSaved=()=>{};
 
@@ -83,7 +85,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
   storage=createIndexedClassStorage(namespace,globalThis.indexedDB,{recordStore:'libraryEntries'}),
   transport=createLibraryTransport(),encode=entry=>inWorker({operation:'encodeLibraryEntry',entry}),
   decode=bytes=>inWorker({operation:'decodeLibraryEntry',bytes}),online=()=>globalThis.navigator?.onLine!==false,
-  authorize=defaultAuthorize,canWrite=defaultCanWrite,canAddCopy=()=>false,onSaved=defaultOnSaved,saveId=()=>crypto.randomUUID(),releaseId=RELEASE_ID}={}){
+  authorize=defaultAuthorize,canWrite=defaultCanWrite,canAddCopy=defaultCanAddCopy,onSaved=defaultOnSaved,saveId=()=>crypto.randomUUID(),releaseId=RELEASE_ID}={}){
   namespaceKey(namespace);
   const knownLibraryRevision=meta=>validRevision(meta?.library_revision)?meta.library_revision:-1;
   const currentBaseRevision=async()=>Math.max(knownLibraryRevision((await storage.readAll()).meta),0);
@@ -114,7 +116,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
   channel?.addEventListener('message',event=>receiveCopy(event.data));
   const notify=(copyId=null)=>{
     const message=copyId?{type:'library-copy',library_type:type,id:copyId}:{type:'library-updated',library_type:type};
-    try{channel?.postMessage(message);}catch{}
+    try{channel?.postMessage(message);}catch{ /* Cross-tab delivery is best effort. */ }
     if(copyId)receiveCopy(message);
   };
   async function doc(record){
