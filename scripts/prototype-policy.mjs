@@ -42,6 +42,11 @@ export function verifyControls(cwd = process.cwd()) {
   const untracked = git(cwd, 'ls-files', '--others', '--exclude-standard', '--', ...controls);
   if (changed || untracked) throw Error('Protected prototype control changed; restore reviewed controls or merge latest main: ' + [changed,untracked].filter(Boolean).join(', '));
   const manifest = JSON.parse(readFileSync(resolve(cwd, 'package.json'), 'utf8'));
+  const reviewed = JSON.parse(git(cwd,'show',base+':package.json'));
+  const start = 'prototype:start';
+  if (reviewed.scripts?.[start] !== manifest.scripts?.[start] ||
+      ['pre','post'].some(prefix => Object.hasOwn(manifest.scripts, prefix+start)))
+    throw Error('Protected prototype startup command changed.');
   for (const [name, command] of [
     ['preflight','node scripts/preflight.mjs'],
     ['preflight:setup','node scripts/preflight-setup.mjs']
@@ -83,5 +88,14 @@ export function prototypeCommands(base, files) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   if (process.argv.length !== 3 || process.argv[2] !== '--verify') throw Error('Usage: prototype-policy.mjs --verify');
   if (currentMode() !== 'prototype') throw Error('Not a verified prototype push or checkout');
-  verifyControls();
+  const base = verifyControls();
+  git(process.cwd(),'merge-base','--is-ancestor',base,'HEAD');
+  if (process.env.GITHUB_ACTIONS) {
+    const tip = git(process.cwd(),'rev-parse','HEAD');
+    const previous = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8')).before;
+    if (!/^[a-f0-9]{40}$/.test(previous) || git(process.cwd(),'tag','--list','prototype-accepted/'+previous) ||
+        git(process.cwd(),'rev-parse','origin/prototype') !== tip ||
+        git(process.cwd(),'tag','--list','prototype-accepted/'+tip))
+      throw Error('Prototype push is stale or frozen.');
+  }
 }
