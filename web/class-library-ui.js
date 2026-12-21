@@ -81,11 +81,15 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
 function treeControls(entry,host,{mutate,busy,catalog,act,workspace,onOpenStudio=null,onStatus=null}){
   const notifyStudio=message=>onStatus?.(message);
   const readOnly=()=>workspace.isReadOnly?.()===true;
-  const add=(parent,kind)=>button('+ '+kind,()=>{
+  const editButton=(label,action,style)=>button(label,event=>{
+    if(busy||readOnly())return;
+    return action(event);
+  },style);
+  const add=(parent,kind)=>editButton('+ '+kind,()=>{
     const title=prompt('New '+kind+' name');
     if(title!==null&&title.trim())mutate({type:'add',id:parent.id,kind,title});
   });
-  const rename=node=>button('Rename',()=>{
+  const rename=node=>editButton('Rename',()=>{
     const title=prompt('Rename Library item',node.title);
     if(title!==null&&title.trim()&&title.trim()!==node.title)mutate({type:'rename',id:node.id,title});
   });
@@ -105,7 +109,7 @@ function treeControls(entry,host,{mutate,busy,catalog,act,workspace,onOpenStudio
     if(url){
       const disabled=readOnly()||busy;
       const reason=disabled?libraryStudioDisabledReason({readOnly:readOnly(),blocked:busy&&!readOnly()}):'';
-      const action=button('Edit in Studio',async()=>{
+      const action=editButton('Edit in Studio',async()=>{
         if(busy||action.disabled||readOnly()||typeof onOpenStudio!=='function')return;
         action.disabled=true;
         try{
@@ -129,32 +133,32 @@ function treeControls(entry,host,{mutate,busy,catalog,act,workspace,onOpenStudio
   };
   const reuse=(node,actions)=>{
     const kinds=(node.library_type==='class')?['unit']:Array.isArray(node.items)?['lesson','assignment']:[];
-    for(const kind of kinds)actions.append(button('Add '+kind+' from Library',()=>openLibraryPicker({catalog,type:kind,onChoose:async(child,mode)=>{await mutate({type:'insert',id:node.id,child,mode});}})));
+    for(const kind of kinds)actions.append(editButton('Add '+kind+' from Library',()=>openLibraryPicker({catalog,type:kind,onChoose:async(child,mode)=>{await mutate({type:'insert',id:node.id,child,mode});}})));
   };
   const walk=(parent,target)=>{
     for(const [index,node] of children(parent).entries()){
       const linked=directLink(node),li=el('li'),label=el('span','',node.title+(linked?' · Linked':''));
       const row=el('div','hierarchy-row-actions');li.append(label,row);
       if(!linked){
-        row.append(rename(node),button('Duplicate',()=>mutate({type:'duplicate',id:node.id})));format(node,row);edit(node,row);reuse(node,row);
-        row.append(button('Add to Library',()=>void act(async()=>{
+        row.append(rename(node),editButton('Duplicate',()=>mutate({type:'duplicate',id:node.id})));format(node,row);edit(node,row);reuse(node,row);
+        row.append(editButton('Add to Library',()=>void act(async()=>{
           const kind=node.type||(node.items?'unit':null);
           if(readOnly())throw Error('This Library tab is read-only.');
           await catalog.save(exportBranchToLibrary(node,kind));
         })));
       }else{
         const link=el('a','button secondary','Open source');link.href='/library?'+new URLSearchParams({type:node.type||'unit',entry:node.library_id});row.append(link);
-        row.append(button('Detach',()=>void act(async()=>{
+        row.append(editButton('Detach',()=>void act(async()=>{
           const kind=node.type||'unit';await catalog.entries(kind);
           const resolved=await source(node).get(node.library_id);
           if(!resolved)throw Error('Library source no longer exists.');
           await mutate({type:'detach',id:node.id,resolved});
         })));
       }
-      const up=button('↑',()=>mutate({type:'move',id:node.id,direction:-1})),down=button('↓',()=>mutate({type:'move',id:node.id,direction:1}));
+      const up=editButton('↑',()=>mutate({type:'move',id:node.id,direction:-1})),down=editButton('↓',()=>mutate({type:'move',id:node.id,direction:1}));
       up.setAttribute('aria-label','Move '+node.title+' up');down.setAttribute('aria-label','Move '+node.title+' down');
       up.disabled=index===0;down.disabled=index===children(parent).length-1;
-      row.append(up,down,button(linked?'Remove link':'Delete',()=>{
+      row.append(up,down,editButton(linked?'Remove link':'Delete',()=>{
         if(confirm('Remove '+node.title+' from this template?'))mutate({type:'remove',id:node.id});
       },'secondary danger'));
       if(!linked&&Array.isArray(node.items)){
@@ -167,14 +171,17 @@ function treeControls(entry,host,{mutate,busy,catalog,act,workspace,onOpenStudio
   const root=el('li'),actions=el('div','hierarchy-row-actions');
   if(entry.library_type==='class')actions.append(add(entry,'unit'));
   if(entry.library_type==='unit')actions.append(add(entry,'lesson'),add(entry,'assignment'));
-  actions.append(button(entry.favorite?'★ Favorite':'☆ Favorite',()=>mutate({type:'favorite',id:entry.id,value:!entry.favorite})),button('Edit tags',()=>{
+  actions.append(editButton(entry.favorite?'★ Favorite':'☆ Favorite',()=>mutate({type:'favorite',id:entry.id,value:!entry.favorite})),editButton('Edit tags',()=>{
     const value=prompt('Tags, comma separated',entry.tags.join(', '));
     if(value!==null)mutate({type:'tags',id:entry.id,tags:[...new Set(value.split(',').map(s=>s.trim()).filter(Boolean))]});
   }));
   if(entry.tags.length)actions.append(el('span','',entry.tags.join(', ')));
-  actions.append(button('Duplicate',()=>void act(async()=>{const duplicate=exportBranchToLibrary({...entry,title:entry.title+' copy'},entry.library_type,{tags:entry.tags,favorite:entry.favorite});await workspace.save(duplicate);})));
+  actions.append(editButton('Duplicate',()=>void act(async()=>{const duplicate=exportBranchToLibrary({...entry,title:entry.title+' copy'},entry.library_type,{tags:entry.tags,favorite:entry.favorite});await workspace.save(duplicate);})));
   edit(entry,actions);reuse(entry,actions);format(entry,actions);root.append(actions);host.append(root);walk(entry,host);
-  if(busy||readOnly())for(const control of host.querySelectorAll('button,select'))control.disabled=true;
+  if(busy||readOnly())for(const control of host.querySelectorAll('button,select')){
+    control.disabled=true;
+    if(readOnly()&&!control.title)control.title='Editing is unavailable in this read-only Library tab.';
+  }
 }
 
 function outlineItem(label){
@@ -218,6 +225,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   favoriteFilter.setAttribute('aria-pressed','false');get('refresh').after(favoriteFilter);
   if(manager()){
     const create=button('+ Create '+type,()=>void act(async()=>{
+      if(!manager())return;
       const title=prompt('New '+type+' name');
       if(title===null||!title.trim())return;
       const entry=exportBranchToLibrary({title,...(type==='class'?{units:[]}:type==='unit'?{items:[]}:{comments:[]})},type);

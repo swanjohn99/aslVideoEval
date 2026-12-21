@@ -68,6 +68,7 @@ export function bindStudioAuthoringCallout({callout,kind,item,unit,course,rename
 }
 
 export function openNodeEditor({kind,item,course,unit,renameOnly=false,classOptions,assignmentAccessOptions=null,lockedActivity=null,canEdit,onDone,onEditInStudio,editInStudioDisabledReason=null}){
+  if(!canEdit())return;
   const dialog=cloneHtmlTemplate('classes-node-editor-template'),form=dialog.querySelector('form'),body=dialog.querySelector('.class-settings-body'),msg=body.querySelector('[role="alert"]');
   const headingText=(renameOnly?'Rename ':item?'Edit ':'Create ')+kind;
   dialog.setAttribute('aria-label',headingText);

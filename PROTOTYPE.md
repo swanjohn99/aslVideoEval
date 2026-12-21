@@ -5,11 +5,11 @@ and [#522](https://github.com/swanjohn99/aslVideoEval/issues/522).
 
 Keep this single handover current on prototype; update only changed fields, using short notes and links instead of Git history or logs. The owner cycle workflow records the initial main SHA in its summary and immutable `prototype-base/<main-SHA>` tag. Copy that exact SHA here before exploratory changes.
 
-- Issue / current objective: #470 — share regular Studio UI across embedded teacher workspaces.
+- Issue / current objective: #470 — share regular Studio UI across embedded teacher workspaces and prevent editing in read-only tabs.
 - Initial main SHA: a73a3344d60da6cffffa14a1cccbe31534c3ce5b
 - Last synced main SHA: b0209160fc618a2d6026ffb26337eac583f56462
 - Entry points: See [CODEMAP.md](CODEMAP.md); web/studio-authoring-shell.js, web/studio-transport.js and web/templates/studio-*.html.
-- Existing implementation / reuse: Studio stage, transport, composer, cards, panel, styles and layout. Parent saves unchanged.
+- Existing implementation / reuse: Studio stage, transport, composer, cards, panel, styles and layout. Reuse Classes and Library edit permissions for controls and dialogs. Parent saves unchanged.
 - Temporary `PROTOTYPE(#issue):` shortcuts: None yet.
 - Remaining work / blockers: Full workspace and deployed review pending.
 - Accepted prototype SHA: Not frozen.
