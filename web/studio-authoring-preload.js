@@ -53,7 +53,7 @@ export function scheduleAuthoringPreload({
     idleId = win.requestIdleCallback(run, {timeout: fallbackDelayMs});
   } else {
     timerId = (win?.setTimeout || setTimeout)(run, fallbackDelayMs);
-    timerId?.unref?.();
+    if (typeof timerId !== 'number') Object(timerId).unref?.();
   }
   return cleanup;
 }

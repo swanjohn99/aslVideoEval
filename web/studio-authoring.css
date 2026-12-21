@@ -1,161 +1,24 @@
 [data-authoring]:not([hidden]) {
-  position: fixed;
-  inset: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: clamp(12px, 2vw, 28px);
-  background: var(--ui-bg);
-  color: var(--ui-text);
-  overflow-wrap: anywhere;
+  position:fixed; inset:0; display:flex; flex-direction:column;
+  background:var(--ui-bg); color:var(--ui-text); overflow:auto; overflow-wrap:anywhere;
 }
-
-[data-authoring] [hidden] { display: none; }
-
-.authoring-header,
-.authoring-actions,
-.authoring-viewer-head,
-.authoring-viewer-actions,
-.authoring-editor-head,
-.authoring-editor-actions,
-.authoring-pending-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
+[data-authoring] [hidden], [data-authoring] > p:empty {display:none!important}
+[data-authoring] .authoring-header {flex-wrap:wrap}
+.authoring-header h1 {font-size:1rem}
+.authoring-header p {margin:0; font-size:.85rem}
+[data-authoring] .unit-watch {overflow:auto; min-height:0}
+[data-authoring] .unit-watch:has([data-authoring-player][hidden]) > :is(.unit-player,.unit-timeline,.unit-controls,.unit-markers) {display:none!important}
+[data-authoring] .unit-watch > :is(.unit-stage-composer,.unit-focused-text,.authoring-quiz,.authoring-pending) {flex:none; max-height:none}
+[data-authoring] .unit-comment.selected {border-color:var(--ui-selected-border)}
+[data-authoring] .unit-comment header button {text-align:left}
+[data-authoring] [data-authoring-error] {color:var(--ui-danger)}
+[data-authoring] :is(.authoring-viewer-head,.authoring-viewer-actions,.authoring-pending-row) {display:flex; flex-wrap:wrap; align-items:center; gap:8px}
+[data-authoring] .authoring-viewer-head {justify-content:space-between}
+[data-authoring] .authoring-quiz {padding:12px; border-top:1px solid var(--line)}
+@media(max-width:800px) {
+  [data-authoring] .workspace {flex:none}
+  [data-authoring] .unit-comments {min-height:240px}
 }
-
-.authoring-header {
-  padding-bottom: 12px;
-  border-bottom: 3px solid var(--ui-instruction-accent);
-}
-
-.authoring-header h1,
-.authoring-workspace h2 {
-  margin: 0;
-  font-size: 1.25rem;
-}
-
-.authoring-header p { margin: 4px 0 0; }
-[data-authoring-error] { color: var(--ui-danger); }
-
-[data-authoring] button {
-  min-height: 42px;
-  font-size: 1rem;
-}
-
-[data-authoring] :focus-visible {
-  outline: 3px solid var(--ui-selected-border);
-  outline-offset: 3px;
-}
-
-.authoring-workspace {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(18rem, 1fr);
-  gap: 16px;
-}
-
-.authoring-stage {
-  display: grid;
-  gap: 12px;
-  align-content: start;
-}
-
-.authoring-workspace aside,
-.authoring-viewer,
-.authoring-editor,
-.authoring-quiz,
-.authoring-pending,
-[data-authoring] [data-authoring-quiz] {
-  padding: 16px;
-  border: 1px solid var(--ui-line);
-  border-radius: 12px;
-  background: var(--ui-panel);
-}
-
-.authoring-viewer-head,
-.authoring-editor-head {
-  justify-content: space-between;
-  margin-bottom: 10px;
-}
-
-.authoring-viewer-body {
-  line-height: 1.5;
-}
-
-.authoring-timestamp {
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--ui-line);
-  font-size: 0.875rem;
-}
-
-[data-authoring-player] {
-  display: block;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  max-height: 60vh;
-  background: var(--ui-media-surface);
-  border-radius: 12px;
-}
-
-[data-authoring] [data-authoring-list] {
-  display: grid;
-  gap: 10px;
-  padding-left: 0;
-  list-style: none;
-}
-
-[data-authoring] [data-authoring-list] li {
-  display: grid;
-  gap: 6px;
-  padding: 10px;
-  border: 1px solid var(--ui-line);
-  border-radius: 10px;
-}
-
-[data-authoring] [data-authoring-list] li.is-selected {
-  border-color: var(--ui-selected-border);
-}
-
-[data-authoring] .studio-rich-comment-editor {
-  display: grid;
-  gap: 8px;
-}
-
-[data-authoring] .studio-rich-comment-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-
-[data-authoring] .studio-rich-comment-input {
-  min-height: 96px;
-  padding: 10px 12px;
-  border: 1px solid var(--ui-line);
-  border-radius: 8px;
-  background: var(--ui-bg);
-  color: var(--ui-text);
-  line-height: 1.5;
-}
-
-[data-authoring] .studio-comment-attachment {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 2px 4px;
-  padding: 2px 6px;
-  border: 1px solid var(--ui-line);
-  border-radius: 6px;
-}
-
-[data-authoring] .studio-comment-image {
-  display: block;
-  max-width: 100%;
-  max-height: 240px;
-  border-radius: 6px;
-}
-
 [data-authoring] [data-authoring-pending-list] {
   display: grid;
   gap: 8px;
@@ -175,7 +38,3 @@
 [data-authoring] .authoring-quiz-row-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 [data-authoring] .authoring-quiz-form { display: grid; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ui-line); }
 [data-authoring] .authoring-quiz-time-row { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
-
-@media (max-width: 760px) {
-  .authoring-workspace { grid-template-columns: minmax(0, 1fr); }
-}

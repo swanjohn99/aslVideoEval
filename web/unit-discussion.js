@@ -1,3 +1,4 @@
+import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {composerModeLabels} from './studio-composer-labels.js';
 export {composerModeLabels};
 import {bindQuestionCheckpointControls} from './studio-question-controls.js';
@@ -6,7 +7,7 @@ import {refreshWithReleaseCheck} from './release-guard.js';
 import {mountTeacherEvaluation} from './teacher-studio-evaluation.js?v=20261211-shared-evaluation';
 import {publicVideoFeedback} from '../shared/classes-data/video-feedback.js';
 import {DEFAULT_KEYS} from './core.js';
-import {attachPlaybackSpeedControls} from './playback-speed.js';
+import {appendStudioMarkers, time, bindStudioTransport, updateStudioTimeline, updateStudioPlayback} from './studio-transport.js';
 import {bindStudioVideoAspect,syncStudioPositionButtons} from './studio-layout.js?v=20261208-studio-layout';
 import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
@@ -26,11 +27,6 @@ const defaultStorage = new CloudflareStorage();
 const drafts = new Map();
 const postingTasks = new Map();
 let playbackSpeed = 1;
-
-const time = seconds => {
-  const value = Math.max(0, Math.floor(Number(seconds) || 0));
-  return [Math.floor(value / 60), value % 60].map(part => String(part).padStart(2, '0')).join(':');
-};
 
 const formatShortDate = value => {
   if (!value) return '';
@@ -207,6 +203,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
   const $ = selector => children.map(node => node.matches(selector) ? node : node.querySelector(selector)).find(Boolean);
   let destroyed = false;
   const player = $('video'), status = $('.unit-status'), range = $('.unit-timeline input');
+  player.preload = 'metadata';
   const unbindStudioAspect = bindStudioVideoAspect(player, $('.unit-player'));
   syncStudioPositionButtons(root, root.closest('.workspace')?.dataset.studioPanelSide || 'right');
   const overlay = $('[data-reply-overlay]'), overlayVideo = $('[data-overlay-video]'), overlayTitle = $('[data-overlay-title]');
@@ -572,11 +569,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     }
     updateTimeline();
   };
-  const updatePlayback = () => {
-    const button = $('[data-play]');
-    button.textContent = player.paused ? '▶' : '❚❚';
-    button.setAttribute('aria-label', player.paused ? 'Play video' : 'Pause video');
-  };
+  const updatePlayback = () => updateStudioPlayback($, player);
 
   function updateTimeline() {
     if (destroyed) return;
@@ -592,9 +585,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         hideQuizCheckpoint();
       }
     }
-    $('[data-current]').textContent = time(player.currentTime);
-    $('[data-duration]').textContent = time(duration);
-    range.max = duration || 1; range.value = player.currentTime || 0;
+    updateStudioTimeline($, player, range, duration);
     updatePlayback();
     $('[data-composer-timestamp]').hidden = !composerHasVideo();
     $('[data-capture]').textContent = `Capture ${time(draft()?.captured ? draft().timestamp : player.currentTime)}`;
@@ -1107,18 +1098,7 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
         }
       }
     }
-    for (const item of items) {
-      const marker = document.createElement('button');
-      marker.type = 'button';
-      marker.className = 'unit-marker';
-      marker.textContent = '●';
-      marker.title = `${time(item.timestamp)} · ${item.author_name}: ${item.body}`;
-      marker.setAttribute('aria-label', marker.title);
-      marker.dataset.timestamp = item.timestamp;
-      marker.style.left = `${Math.min(100, (item.timestamp / duration) * 100)}%`;
-      marker.onclick = () => seek(item.timestamp);
-      markers.append(marker);
-    }
+    appendStudioMarkers(markers, items, duration, seek);
   }
 
   function syncAssignmentNotice() {
@@ -1988,24 +1968,17 @@ export function mountUnitDiscussion(root, {entry, isTeacher, userId, storage = d
     if (player.paused) startStagePlayback();
     else player.pause();
   };
-  $('[data-back]').onclick = () => seek((player.currentTime || 0) - 0.1);
-  $('[data-forward]').onclick = () => seek((player.currentTime || 0) + 0.1);
   $('[data-feedback]').onclick = event => {
     if(event.currentTarget.disabled)return;
     if(canEvaluateVideo()){openTeacherEvaluation(true);return;}
     if(isTeacher&&hasStageVideo()&&focusedComment){say('Timed teacher feedback is unavailable for this video.',true);return;}
     openComposer({focus: true, instruction: isTeacher && isInstructionVideo() && usesStudyComments(selected, blobState)});
   };
-  player.ondblclick = () => $('[data-fullscreen]').click();
-  range.oninput = () => seek(Number(range.value));
-  attachPlaybackSpeedControls(player, {
-    container: $('[data-speed]'),
+  attachPlaybackSpeedControls(player, bindStudioTransport($, player, range, seek, {
     initialRate: playbackSpeed,
     onChange: rate => { playbackSpeed = rate; },
-    fullscreenButton: $('[data-fullscreen]'),
-    fullscreenTarget: $('.unit-player'),
     onFullscreenError: error => say(error.message, true)
-  });
+  }));
 
   $('[data-fixed-add-instruction]').onclick = () => openComposer({standalone:true,instruction:true});
   function refreshDiscussion() {

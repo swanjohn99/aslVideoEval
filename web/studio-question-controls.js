@@ -295,13 +295,13 @@ function wireQuizPanelListeners(els, handlers, signal) {
 }
 
 export function bindAssessmentQuizPanel(root, {
-  getItem,
-  getPlayerSeconds = () => 0,
+  getItem = null,
+  getPlayerSeconds = () => Number(0),
   canEdit = () => true,
   active = () => true,
   signal = null,
-  onSavePatch,
-  onRefreshItem,
+  onSavePatch = null,
+  onRefreshItem = null,
   onError = () => {},
   onStatus = () => {}
 } = {}) {

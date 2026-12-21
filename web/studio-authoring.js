@@ -1,3 +1,4 @@
+import {bindStudioShell} from './studio-authoring-shell.js';
 import {createActiveAppSession} from './active-app-session.js';
 import {composerModeLabels} from './studio-composer-labels.js';
 
@@ -15,7 +16,7 @@ export async function isAuthoringLocked(source, locks = globalThis.navigator?.lo
   return locks.request(AUTHORING_LOCK_PREFIX + authoringKey(source), {ifAvailable: true}, lock => !lock);
 }
 
-function backNotice({recording, saving, dirty} = {}) {
+function backNotice({recording = false, saving = false, dirty = false} = {}) {
   if (recording) return 'Finish or cancel the recording before going back.';
   if (saving) return 'Please wait until saving finishes before going back.';
   if (dirty) return 'Save or discard your draft before going back.';
@@ -63,12 +64,14 @@ function bindControls(root, options, active, signal) {
   const requestBack = bindBack(options, status, active, signal);
   field('breadcrumb').textContent = breadcrumb;
   field('back').textContent = backLabel;
-  field('text').textContent = labels.openButton;
-  field('record').textContent = labels.recordButton;
-  field('upload').textContent = labels.uploadButton;
+  for (const [name, label] of Object.entries({text:labels.openButton, record:labels.recordButton, upload:labels.uploadButton})) {
+    const control = field(name);
+    if (control) control.textContent = label;
+  }
   for (const name of ['back', 'text', 'record', 'upload']) {
     const button = field(name);
     const action = actions[name];
+    if (!button) continue;
     button.disabled = typeof action !== 'function';
     if (!button.disabled) button.addEventListener('click', () => {
       if (name === 'back') requestBack();
@@ -77,6 +80,7 @@ function bindControls(root, options, active, signal) {
   }
   root.hidden = root.inert = false;
   field('back').focus();
+  if (root.ownerDocument && root.querySelector('#unit-discussion')) bindStudioShell(root, options, signal);
 }
 
 function renderInstructionRows(root, instructions, select, active, signal) {
@@ -96,6 +100,14 @@ function renderInstructionRows(root, instructions, select, active, signal) {
     if (!button.disabled) button.addEventListener('click', () => {
       if (active()) select({id,signal,active});
     }, {signal});
+    const card = root.querySelector('#studio-comment-card-template')?.content?.cloneNode(true);
+    if (card) {
+      card.querySelector('article').classList.add('is-instruction');
+      card.querySelector('header').append(button);
+      const entry = row.querySelector('li');
+      card.querySelector('p').append(row.querySelector('[data-authoring-body]'));
+      entry.append(card);
+    }
     list.append(row);
   }
 }
@@ -205,6 +217,9 @@ export async function mountAuthoring(root, options) {
     suspendParent(root, mergedOptions, controller.signal);
     renderRef.current = bindInstructionList(root, {...mergedOptions, instructions}, active, controller.signal);
     bindControls(root, mergedOptions, active, controller.signal);
+    if (root.ownerDocument && boundEditor && instructions?.length) {
+      boundEditor.actions.select({id:instructions[0].id, initial:true});
+    }
     return {active, dispose};
   } catch (error) {
     dispose();

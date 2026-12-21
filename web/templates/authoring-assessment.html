@@ -1,0 +1,59 @@
+</div></div>
+    <section class="authoring-quiz" data-authoring-assessment-quiz aria-label="Assignment quiz" hidden>
+      <div class="authoring-viewer-head">
+        <h2>Assignment quiz</h2>
+        <button type="button" class="secondary" data-authoring-quiz-add>Add quiz question</button>
+      </div>
+      <label class="authoring-quiz-check">
+        <input type="checkbox" data-authoring-quiz-written>
+        <span>Allow written response alongside quiz</span>
+      </label>
+      <p data-authoring-quiz-empty hidden>No quiz questions yet.</p>
+      <ol class="authoring-quiz-list" data-authoring-quiz-list></ol>
+      <template data-authoring-quiz-row>
+        <li class="authoring-quiz-row">
+          <div class="authoring-quiz-row-main">
+            <strong data-authoring-quiz-row-prompt></strong>
+            <span class="authoring-timestamp" data-authoring-quiz-row-time></span>
+            <span data-authoring-quiz-row-meta></span>
+          </div>
+          <div class="authoring-viewer-actions">
+            <button type="button" class="secondary small" data-authoring-quiz-row-edit>Edit</button>
+            <button type="button" class="secondary small" data-authoring-quiz-row-delete>Delete</button>
+          </div>
+        </li>
+      </template>
+      <div class="authoring-quiz-form" data-authoring-quiz-form hidden>
+        <h3 data-authoring-quiz-form-heading>Add quiz question</h3>
+        <label>Question prompt<textarea rows="2" data-authoring-quiz-prompt></textarea></label>
+        <div class="authoring-quiz-time-row">
+          <label>Timestamp (seconds)<input type="number" min="0" step="1" value="0" data-authoring-quiz-seconds></label>
+          <button type="button" class="secondary small" data-authoring-quiz-capture>Use player time</button>
+        </div>
+        <label>Question type<select data-authoring-quiz-type>
+          <option value="multiple_choice">Multiple choice</option>
+          <option value="written_response">Written response</option>
+        </select></label>
+        <div data-authoring-quiz-choice-fields>
+          <label>Choices (one per line)<textarea rows="3" data-authoring-quiz-choices placeholder="Option A&#10;Option B"></textarea></label>
+          <label>Correct choice<select data-authoring-quiz-correct></select></label>
+        </div>
+        <div class="authoring-editor-actions">
+          <button type="button" class="primary" data-authoring-quiz-save>Save question</button>
+          <button type="button" class="secondary" data-authoring-quiz-cancel>Cancel</button>
+        </div>
+      </div>
+    </section>
+    <section class="authoring-pending" data-authoring-pending aria-label="Pending video uploads" hidden>
+      <h2>Video uploads</h2>
+      <ul data-authoring-pending-list></ul>
+      <template data-authoring-pending-row>
+        <li class="authoring-pending-row">
+          <span data-authoring-pending-label></span>
+          <span data-authoring-pending-status></span>
+          <button type="button" class="secondary small" data-authoring-pending-retry hidden>Retry</button>
+          <button type="button" class="secondary small" data-authoring-pending-cancel hidden>Cancel</button>
+        </li>
+      </template>
+    </section>
+</div>

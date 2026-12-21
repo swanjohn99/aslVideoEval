@@ -1,3 +1,5 @@
+import {appendStudioMarkers} from './studio-transport.js';
+import {studentTimedCommentVideo} from './studio-discussion-order.js';
 import {composerModeLabels} from './studio-composer-labels.js';
 import {createCommentEditor, ensureCommentAttachmentsReady, renderCommentRichText} from './studio-comment-rich-text.js';
 import {authoringInstructionRows, authoringItemInstructions} from './studio-authoring-instructions.js';
@@ -160,6 +162,7 @@ export function bindAuthoringEditor(root, {
     player.removeAttribute?.('src');
     player.load?.();
     player.hidden = true;
+    if (player.dataset) delete player.dataset.mediaAssetId;
   };
   const currentInstructions = () => authoringItemInstructions(currentItem);
   const currentInstruction = id => currentInstructions().find(entry => entry.id === id) || null;
@@ -170,28 +173,46 @@ export function bindAuthoringEditor(root, {
     for (const button of list.querySelectorAll('[data-authoring-select]')) {
       const isSelected = Boolean(selectedId && button.dataset.authoringId === selectedId);
       button.setAttribute('aria-current', isSelected ? 'true' : 'false');
-      button.closest?.('li')?.classList?.toggle('is-selected', isSelected);
+      button.closest?.('.unit-comment')?.classList?.toggle('selected', isSelected);
     }
   }
 
-  function bindSelectedPlayer(instruction) {
+  function refreshMarkers() {
+    const markers = root.querySelector('.unit-markers');
+    if (!markers?.replaceChildren) return;
+    markers.replaceChildren();
+    const selected = currentInstruction(selectedId);
+    if (!selected?.asset_id || !Number.isFinite(player?.duration) || !player.duration) return;
+    const items = currentInstructions().filter(entry => {
+      if (!('timestamp' in entry) || entry.timestamp == null) return false;
+      const target = studentTimedCommentVideo(entry, currentItem.comments || [], currentItem);
+      return selected.is_prompt ? target === null : target?.id === selected.id;
+    });
+    appendStudioMarkers(markers, items, player.duration, seconds => {
+      if (active()) player.currentTime = seconds;
+    });
+  }
+
+  function bindSelectedPlayer(instruction, initial) {
     if (!instruction.asset_id || !player) {
       clearPlayer();
       return;
     }
     player.hidden = false;
+    refreshMarkers();
     if (!media?.bindPlayer) return;
     const expectedId = instruction.id;
     const reportPlaybackError = error => {
       if (!signal.aborted && active() && selectedId === expectedId) showError(error.message);
     };
     void media.bindPlayer(player, instruction.asset_id, {
-      userInitiated: true,
+      userInitiated: !initial,
+      deferDownload: Boolean(initial),
       onError: reportPlaybackError
     }).catch(reportPlaybackError);
   }
 
-  function renderSelectedViewer() {
+  function renderSelectedViewer(initial = false) {
     const instruction = selectedId ? currentInstruction(selectedId) : null;
     if (!instruction) {
       if (viewer) viewer.hidden = true;
@@ -204,7 +225,7 @@ export function bindAuthoringEditor(root, {
     if (viewer) viewer.hidden = false;
     if (viewerHeading) viewerHeading.textContent = row?.label || 'Instruction';
     if (viewerTimestamp) {
-      const formatted = formatAuthoringTimestamp(instruction.timestamp);
+      const formatted = formatAuthoringTimestamp('timestamp' in instruction ? instruction.timestamp : null);
       viewerTimestamp.textContent = formatted ? `At ${formatted}` : '';
       viewerTimestamp.hidden = !formatted;
     }
@@ -216,7 +237,7 @@ export function bindAuthoringEditor(root, {
     if (editBtn) editBtn.hidden = !(canEditInstruction(instruction) || canEditQuizCheckpoint(instruction, {locked}));
     if (replaceVideoBtn) replaceVideoBtn.hidden = !canReplaceInstructionVideo(instruction);
     if (deleteBtn) deleteBtn.hidden = !(canDeleteInstruction(instruction, {canDelete: canDelete()}) || canDeleteQuizCheckpoint(instruction, {canDelete: canDelete(), locked}));
-    bindSelectedPlayer(instruction);
+    bindSelectedPlayer(instruction, initial);
     updateListHighlight();
   }
 
@@ -280,7 +301,7 @@ export function bindAuthoringEditor(root, {
   }
 
   function openAddTextEditor() {
-    if (!active() || saving) return;
+    if (!active() || saving || editorMode) return;
     showError('');
     const selected = selectedId ? currentInstruction(selectedId) : null;
     const {timestamp, parentCommentId} = capturePlayerTimestamp(player, selected);
@@ -338,11 +359,11 @@ export function bindAuthoringEditor(root, {
     editorMode = {
       kind: editingCheckpoint ? 'edit-checkpoint' : 'edit',
       targetId: instruction.id,
-      timestamp: instruction.timestamp ?? null
+      timestamp: 'timestamp' in instruction ? instruction.timestamp ?? null : null
     };
     prepareEditControls(instruction, editingCheckpoint);
     const ce = ensureCommentEditor();
-    ce?.set?.(editingCheckpoint ? {body: instruction.question?.prompt || instruction.body || ''} : instruction);
+    ce?.set?.(editingCheckpoint && 'question' in instruction ? {body: instruction.question?.prompt || instruction.body || ''} : instruction);
     dirty = false;
     if (retryBtn) retryBtn.hidden = true;
     if (editorBox) editorBox.hidden = false;
@@ -621,6 +642,7 @@ export function bindAuthoringEditor(root, {
   }
 
   function handleAbort() {
+    root.querySelector('.unit-markers')?.replaceChildren?.();
     closeEditor();
     assessmentQuiz.reset();
     clearPlayer();
@@ -633,13 +655,15 @@ export function bindAuthoringEditor(root, {
     previewDialog?.close?.();
     previewDialog = null;
     if (recording && typeof document !== 'undefined') {
-      for (const dialog of document.querySelectorAll('dialog.unified-record-dialog[open]')) dialog.close();
+      for (const dialog of document.querySelectorAll('dialog.unified-record-dialog[open]')) if (dialog instanceof HTMLDialogElement) dialog.close();
     }
     recording = false;
     saving = false;
   }
 
+  player?.addEventListener?.('durationchange', refreshMarkers, {signal});
   bindEvents();
+  if (player) player.hidden = true;
   assessmentQuiz.refresh(currentItem);
 
   return {
@@ -652,11 +676,11 @@ export function bindAuthoringEditor(root, {
       text: openAddTextEditor,
       record: startRecording,
       upload: () => startUpload('add', null),
-      select: ({id}) => {
+      select: ({id, initial}) => {
         if (!active() || signal.aborted) return;
         selectedId = id;
         showError('');
-        renderSelectedViewer();
+        renderSelectedViewer(initial);
       }
     }
   };

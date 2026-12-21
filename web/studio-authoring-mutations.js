@@ -249,7 +249,7 @@ function resolvedAssetId(result) {
 }
 
 // Await a durable media session job and commit its instruction patch idempotently.
-export async function finalizeAuthoringVideoJob(job, {media, getItem, savePatch, active = () => true, signal = null, now = () => Date.now()} = {}) {
+export async function finalizeAuthoringVideoJob(job, {media = null, getItem = null, savePatch = null, active = () => true, signal = null, now = () => Date.now()} = {}) {
   if (!media?.awaitVideoSynced) throw mutationError('UNAVAILABLE', 'Media upload service is unavailable.');
   const synced = await media.awaitVideoSynced(job.jobId);
   if (signal?.aborted || !active()) return {aborted: true, item: null};
