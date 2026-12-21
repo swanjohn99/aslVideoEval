@@ -11,7 +11,7 @@ Keep this single handover current on prototype; update only changed fields, usin
 - Entry points: See [CODEMAP.md](CODEMAP.md); web/studio-authoring-shell.js, web/studio-transport.js and web/templates/studio-*.html.
 - Existing implementation / reuse: Studio stage, transport, composer, cards, panel, styles and layout. Reuse Classes and Library edit permissions for controls and dialogs. Parent saves unchanged.
 - Temporary `PROTOTYPE(#issue):` shortcuts: None yet.
-- Remaining work / blockers: Full workspace and deployed review pending.
+- Remaining work / blockers: Full workspace and deployed review pending. Read-only editing dropdowns disabled; View in Studio label is a disabled placeholder for #547.
 - Accepted prototype SHA: Not frozen.
 
 Existing rollout, release verification and storage

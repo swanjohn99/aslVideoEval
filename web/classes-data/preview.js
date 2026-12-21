@@ -521,9 +521,10 @@ function openInStudio({kind,item,unit,course,returnFocus}){
   });
 }
 function makeContentStudioButton({item,unit,course,cs,enabled}){
-  const studioBtn=button('Edit in Studio',()=>run(()=>openInStudio({kind:item.kind,item,unit,course,returnFocus:studioBtn})),'secondary classes-edit-in-studio',!enabled);
-  studioBtn.setAttribute('aria-label','Edit '+(item.title||item.name)+' in Studio');
-  const reason=!enabled?studioDisabledReason({editable:canEdit(),course,state:cs}):'';
+  const reader=latest?.readOnly===true;
+  const studioBtn=button(reader?'View in Studio':'Edit in Studio',()=>run(()=>openInStudio({kind:item.kind,item,unit,course,returnFocus:studioBtn})),'secondary classes-edit-in-studio',reader||!enabled);
+  studioBtn.setAttribute('aria-label',(reader?'View ':'Edit ')+(item.title||item.name)+' in Studio');
+  const reason=reader?'Viewing in Studio is not available yet.':!enabled?studioDisabledReason({editable:canEdit(),course,state:cs}):'';
   if(reason){
     studioBtn.title=reason;
     studioBtn.setAttribute('aria-description',reason);
@@ -654,7 +655,7 @@ function renderClass(match){
   }
   if(latest.readOnly){
     for(const control of card.querySelectorAll('button:disabled')){
-      control.title=control.title?readOnlyHint+' '+control.title:readOnlyHint;
+      if(!control.classList.contains('classes-edit-in-studio'))control.title=control.title?readOnlyHint+' '+control.title:readOnlyHint;
     }
   }
   return card;
@@ -668,11 +669,24 @@ function renderRows(){
     const c=match.course;
     return classMatchSignature(match,{searching,expanded:branchExpanded(openClasses,searchClasses,c.id,searching,match.units.size>0),
       unitExpanded:(u,m)=>branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size),
-      context:[account,sort,canEdit(),busy,navigator.onLine!==false,classState(c.id),latest?.assignmentActivity?.[c.id]||null,latest?.assignmentAccess?.[c.id]||null,organizer.rowRenderContext(c),teacherGraceWarnings(c,renderNow)]});
+      context:[account,sort,canEdit(),latest.readOnly,busy,navigator.onLine!==false,classState(c.id),latest?.assignmentActivity?.[c.id]||null,latest?.assignmentAccess?.[c.id]||null,organizer.rowRenderContext(c),teacherGraceWarnings(c,renderNow)]});
   };
   renderBrowserRows(host,results,renderClass,{preserveScheduleLabels:true,scope:account,signatureFor,
     renderHeader:()=>browserSortHeader(organizer,'classes'),headerKey:renderSignature(sort),
     emptyMessage:query()?'No matching classes.':'No classes in this view. Create a class or clear filters.'});
+  if(latest.readOnly){
+    for(const menu of host.querySelectorAll('.teaching-class .row-menu')){
+      const summary=menu.querySelector(':scope > summary');
+      if(summary.getAttribute('aria-disabled')==='true')continue;
+      summary.setAttribute('aria-disabled','true');
+      summary.setAttribute('tabindex','-1');
+      const title=summary.getAttribute('title');
+      summary.setAttribute('title',title?readOnlyHint+' '+title:readOnlyHint);
+      summary.addEventListener('click',event=>event.preventDefault());
+      menu.removeAttribute('open');
+      menu.querySelector(':scope > .row-menu-options').setAttribute('inert','');
+    }
+  }
   for(const card of host.querySelectorAll('.teaching-class')){const title=card.querySelector('.class-accordion-row .accordion-name-button'),full=card.querySelector('.hierarchy-full-title');if(title&&full){const hidden=title.clientWidth===0||title.scrollWidth<=title.clientWidth;if(full.hidden!==hidden)full.hidden=hidden;}}
   const status=$('class-search-status'),label=query()?results.length+' matching classes':'';
   if(status.textContent!==label)status.textContent=label;

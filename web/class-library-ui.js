@@ -108,8 +108,8 @@ function treeControls(entry,host,{mutate,busy,catalog,act,workspace,onOpenStudio
     const url=libraryStudioUrl(entry,node);
     if(url){
       const disabled=readOnly()||busy;
-      const reason=disabled?libraryStudioDisabledReason({readOnly:readOnly(),blocked:busy&&!readOnly()}):'';
-      const action=editButton('Edit in Studio',async()=>{
+      const reason=readOnly()?'Viewing in Studio is not available yet.':disabled?libraryStudioDisabledReason({readOnly:readOnly(),blocked:busy&&!readOnly()}):'';
+      const action=editButton(readOnly()?'View in Studio':'Edit in Studio',async()=>{
         if(busy||action.disabled||readOnly()||typeof onOpenStudio!=='function')return;
         action.disabled=true;
         try{
@@ -120,7 +120,8 @@ function treeControls(entry,host,{mutate,busy,catalog,act,workspace,onOpenStudio
           if(action.isConnected){
             const stillDisabled=readOnly()||busy;
             action.disabled=stillDisabled;
-            const nextReason=stillDisabled?libraryStudioDisabledReason({readOnly:readOnly(),blocked:busy&&!readOnly()}):'';
+            action.textContent=readOnly()?'View in Studio':'Edit in Studio';
+            const nextReason=readOnly()?'Viewing in Studio is not available yet.':stillDisabled?libraryStudioDisabledReason({readOnly:readOnly(),blocked:busy&&!readOnly()}):'';
             if(nextReason){action.title=nextReason;action.setAttribute('aria-description',nextReason);}
             else{action.title='';action.removeAttribute?.('aria-description');}
           }

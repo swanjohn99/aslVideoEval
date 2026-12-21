@@ -80,6 +80,7 @@ body.cloud-classes-mode.classes-preview .browser-expanded-row>.browser-end-cell{
   .classes-preview .classes-deadline-stat:nth-child(2){border-left:0;border-top:1px solid #d0dce8;padding-left:0;padding-top:8px}
 }
 
+body.cloud-classes-mode.classes-preview .row-menu>summary[aria-disabled=true]{opacity:.55;cursor:not-allowed}
 /* Node names are edit actions; only the adjacent chevron expands children. */
 body.cloud-classes-mode.classes-preview :is(.accordion-name-button,.content-title):not(:disabled){color:#174d76;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 body.cloud-classes-mode.classes-preview :is(.accordion-name-button,.content-title):disabled{opacity:1;cursor:not-allowed;color:#616b77;text-decoration:none}
