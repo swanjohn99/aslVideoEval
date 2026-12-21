@@ -5,6 +5,11 @@ import {assembleHtmlPages} from './html-partials.mjs';
 await mkdir('dist', {recursive: true});
 await cp('web', 'dist', {recursive: true});
 await assembleHtmlPages({outputRoot:'dist'});
+// The Worker returns 404 for this page outside prototype. Keep it out of
+// the ordinary release asset list, including when reusing a prototype dist.
+if (process.env.PROTOTYPE_BUILD !== '1') {
+  await rm('dist/prototype-login.html', {force: true});
+}
 await rm('dist/templates', {recursive:true, force:true});
 // The cloud entry starts with the current layout; standalone review is unchanged.
 const studioHtmlPath = 'dist/index.html';
