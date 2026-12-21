@@ -2702,6 +2702,71 @@ function renderAssignmentDiscussion(context) {
   });
   if(typeof studioLiveSync!=='undefined')studioLiveSync?.targetChanged?.();
 }
+function isTeacherEvaluationBusy() {
+  return Boolean(
+    unitDiscussion?.hasPendingWork?.() ||
+    teacherFeedbackOpen ||
+    teacherFeedbackTransition ||
+    teacherRecorderActive ||
+    feedbackDraft ||
+    savedCount < editCount
+  );
+}
+function applyTeacherEvaluationPlan(plan, isBusy) {
+  if (plan.action === 'update-in-place') {
+    if (plan.kind === 'lesson') {
+      selectedUnitLesson = plan.lesson;
+      unitDiscussionContext = plan.context;
+    }
+    if (!unitDiscussion.updateEntry?.(plan.entry) && !isBusy) {
+      if (plan.kind === 'lesson') renderUnitDiscussion();
+      else if (plan.context) renderAssignmentDiscussion({...plan.context, assignment: plan.entry});
+    }
+    return;
+  }
+  if (plan.action === 'defer-removed') {
+    notify(plan.notice, true);
+    return;
+  }
+  if (plan.action === 'clear-removed') {
+    if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
+    selectedUnitLesson = null;
+    unitDiscussionContext = null;
+    lmsClassId = plan.fallbackContext.classId;
+    setStudioEmpty(plan.kind, plan.fallbackContext);
+    notify(plan.notice, true);
+  }
+}
+function applyAcceptedTeacherUpdate(teacherData) {
+  if (!teacherData || studioDraftTarget || studioTransition) return;
+  lmsDashboard = {...(lmsDashboard || {}), content_lifecycle_active: true, class_blobs_teacher: true, classes_teaching: teacherData.classes_teaching};
+  lmsClassTree = {classes: teacherData.classes_teaching};
+  unitLessons = teacherData.unit_lessons || [];
+  if (state) {
+    state = {
+      ...state,
+      unit_lessons: teacherData.unit_lessons || [],
+      assignments: teacherData.assignments || [],
+      videos: [...(teacherData.videos || []), ...((state.videos || []).filter(v => !v.class_blobs))]
+    };
+  }
+  const isBusy = isTeacherEvaluationBusy();
+  const plan = reconcileEvaluationTeacherUpdate({
+    teacherData,
+    current: {
+      studioKind,
+      classId: lmsClassId || studioContext().classId || null,
+      lessonId: selectedUnitLesson?.id || null,
+      assignmentId: state?.session?.assignment_id || null,
+      hasUnitContext: Boolean(unitDiscussionContext),
+      hasDiscussion: Boolean(unitDiscussion && state && !$('unit-discussion').hidden),
+      busy: isBusy
+    }
+  });
+  applyTeacherEvaluationPlan(plan, isBusy);
+  renderProgress();
+  renderTeacherClassPath();
+}
 storage.onTeacherClassUpdated = () => {
   if (!isLmsTeacher || studioTransition) return;
   if (studioDraftTarget) {
@@ -2722,61 +2787,7 @@ storage.onTeacherClassUpdated = () => {
     }).catch(() => {});
     return;
   }
-  void storage.loadTeacherClassBlobs({sync: false}).then(teacherData => {
-    if (!teacherData || studioDraftTarget || studioTransition) return;
-    lmsDashboard = {...(lmsDashboard || {}), content_lifecycle_active: true, class_blobs_teacher: true, classes_teaching: teacherData.classes_teaching};
-    lmsClassTree = {classes: teacherData.classes_teaching};
-    unitLessons = teacherData.unit_lessons || [];
-    if (state) {
-      state = {
-        ...state,
-        unit_lessons: teacherData.unit_lessons || [],
-        assignments: teacherData.assignments || [],
-        videos: [...(teacherData.videos || []), ...((state.videos || []).filter(v => !v.class_blobs))]
-      };
-    }
-    const isBusy = Boolean(
-      unitDiscussion?.hasPendingWork?.() ||
-      teacherFeedbackOpen ||
-      teacherFeedbackTransition ||
-      teacherRecorderActive ||
-      feedbackDraft ||
-      savedCount < editCount
-    );
-    const plan = reconcileEvaluationTeacherUpdate({
-      teacherData,
-      current: {
-        studioKind,
-        classId: lmsClassId || studioContext().classId || null,
-        lessonId: selectedUnitLesson?.id || null,
-        assignmentId: state?.session?.assignment_id || null,
-        hasUnitContext: Boolean(unitDiscussionContext),
-        hasDiscussion: Boolean(unitDiscussion && state && !$('unit-discussion').hidden),
-        busy: isBusy
-      }
-    });
-    if (plan.action === 'update-in-place') {
-      if (plan.kind === 'lesson') {
-        selectedUnitLesson = plan.lesson;
-        unitDiscussionContext = plan.context;
-      }
-      if (!unitDiscussion.updateEntry?.(plan.entry) && !isBusy) {
-        if (plan.kind === 'lesson') renderUnitDiscussion();
-        else if (plan.context) renderAssignmentDiscussion({...plan.context, assignment: plan.entry});
-      }
-    } else if (plan.action === 'defer-removed') {
-      notify(plan.notice, true);
-    } else if (plan.action === 'clear-removed') {
-      if (unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
-      selectedUnitLesson = null;
-      unitDiscussionContext = null;
-      lmsClassId = plan.fallbackContext.classId;
-      setStudioEmpty(plan.kind, plan.fallbackContext);
-      notify(plan.notice, true);
-    }
-    renderProgress();
-    renderTeacherClassPath();
-  }).catch(() => {});
+  void storage.loadTeacherClassBlobs({sync: false}).then(applyAcceptedTeacherUpdate).catch(() => {});
 };
 function syncEditedDraftItem(saved) {
   const updated = saved?.item;
@@ -6114,11 +6125,15 @@ async function refreshLmsNavigation({activeOnly = false, localOnly=false, maxAge
     return;
   }
 }
+function hasDestructiveRefreshBlocker(reason) {
+  if (reason === 'manual') return false;
+  if (currentDialog() || unitDiscussion?.hasPendingWork?.()) return true;
+  return Boolean(isLmsStudent && document.activeElement?.matches?.('textarea,input:not([type=range]),[contenteditable=true]'));
+}
 async function refreshCloudWorkspace({reason = 'manual',localOnly=false} = {}) {
   if (archiveViewing || !cloudStorage || (!localOnly&&studioConnectivity.isOffline()) || !state || studioTransition || studioDraftTarget || refreshingCloudWorkspace || document.hidden || busy || renderTask || publishingReviews.size ||
       feedbackDraft || teacherFeedbackOpen || teacherFeedbackTransition || savedCount < editCount || teacherRecorderActive) return false;
-  const blockDestructiveRefresh = reason !== 'manual' && (currentDialog() || unitDiscussion?.hasPendingWork?.() ||
-    (isLmsStudent && document.activeElement?.matches?.('textarea,input:not([type=range]),[contenteditable=true]')));
+  const blockDestructiveRefresh = hasDestructiveRefreshBlocker(reason);
   const isPassive = reason === 'focus' || reason === 'visibility';
   if (!localOnly && isPassive && typeof studioLiveSync !== 'undefined' && studioLiveSync?.handlesPassiveSync?.()) {
     void studioLiveSync.trigger(reason);

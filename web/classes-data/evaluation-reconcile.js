@@ -34,79 +34,70 @@ function resolveFallbackContext(classes, currentClassId) {
   };
 }
 
+function removalPlan({kind, label, busy, fallbackContext}) {
+  if (busy) {
+    return {
+      action: 'defer-removed',
+      kind,
+      fallbackContext,
+      notice: `This ${label} was removed or unpublished. Finish or discard your unsaved work before leaving.`
+    };
+  }
+  return {
+    action: 'clear-removed',
+    kind,
+    fallbackContext,
+    notice: `This ${label} is no longer published or available in Evaluation.`
+  };
+}
+
+function reconcileLessonTarget(classes, lessons, current, fallbackContext) {
+  const lesson = current.lessonId ? lessons.find(item => item?.id === current.lessonId) || null : null;
+  const course = lesson ? classes.find(item => item?.id === lesson.class_id) || null : null;
+  const unit = course ? (course.units || []).find(item => item?.id === lesson.unit_id) || null : null;
+  if (lesson && course && unit) {
+    return {action: 'update-in-place', kind: 'lesson', entry: lesson, lesson, context: {course, unit}};
+  }
+  return removalPlan({kind: 'lessons', label: 'lesson', busy: current.busy, fallbackContext});
+}
+
+function reconcileAssignmentTarget(classes, current, fallbackContext) {
+  const found = findPublishedAssignmentInClasses(classes, current.assignmentId);
+  if (found?.assignment) {
+    return {
+      action: 'update-in-place',
+      kind: 'assignment',
+      entry: buildEvaluationAssignmentEntry(found.assignment),
+      context: {course: found.course, unit: found.unit}
+    };
+  }
+  return removalPlan({kind: 'assignments', label: 'assignment', busy: current.busy, fallbackContext});
+}
+
 /** @param {{teacherData?: any, current?: any}} [options] */
 export function reconcileEvaluationTeacherUpdate({teacherData, current = {}} = {}) {
   const classes = Array.isArray(teacherData?.classes_teaching) ? teacherData.classes_teaching : [];
   const lessons = Array.isArray(teacherData?.unit_lessons) ? teacherData.unit_lessons : [];
   const fallbackContext = resolveFallbackContext(classes, current.classId);
-  const classStillPresent = !current.classId || classes.some(course => course?.id === current.classId);
 
   if (!current.hasDiscussion) {
-    if (!classStillPresent && !current.busy) {
-      return {
-        action: 'clear-removed',
+    const classRemoved = Boolean(current.classId) && !classes.some(course => course?.id === current.classId);
+    if (classRemoved && !current.busy) {
+      return removalPlan({
         kind: current.studioKind === 'lessons' ? 'lessons' : 'assignments',
-        fallbackContext,
-        notice: 'This class is no longer published or available in Evaluation.'
-      };
+        label: 'class',
+        busy: false,
+        fallbackContext
+      });
     }
     return {action: 'refresh-list', fallbackContext};
   }
 
   if (current.studioKind === 'lessons' || current.hasUnitContext) {
-    const lesson = current.lessonId ? lessons.find(item => item?.id === current.lessonId) || null : null;
-    const course = lesson ? classes.find(item => item?.id === lesson.class_id) || null : null;
-    const unit = course ? (course.units || []).find(item => item?.id === lesson.unit_id) || null : null;
-    if (lesson && course && unit) {
-      return {
-        action: 'update-in-place',
-        kind: 'lesson',
-        entry: lesson,
-        lesson,
-        context: {course, unit}
-      };
-    }
-    if (current.busy) {
-      return {
-        action: 'defer-removed',
-        kind: 'lessons',
-        fallbackContext,
-        notice: 'This lesson was removed or unpublished. Finish or discard your unsaved work before leaving.'
-      };
-    }
-    return {
-      action: 'clear-removed',
-      kind: 'lessons',
-      fallbackContext,
-      notice: 'This lesson is no longer published or available in Evaluation.'
-    };
+    return reconcileLessonTarget(classes, lessons, current, fallbackContext);
   }
-
   if (current.assignmentId) {
-    const found = findPublishedAssignmentInClasses(classes, current.assignmentId);
-    if (found?.assignment) {
-      return {
-        action: 'update-in-place',
-        kind: 'assignment',
-        entry: buildEvaluationAssignmentEntry(found.assignment),
-        context: {course: found.course, unit: found.unit}
-      };
-    }
-    if (current.busy) {
-      return {
-        action: 'defer-removed',
-        kind: 'assignments',
-        fallbackContext,
-        notice: 'This assignment was removed or unpublished. Finish or discard your unsaved work before leaving.'
-      };
-    }
-    return {
-      action: 'clear-removed',
-      kind: 'assignments',
-      fallbackContext,
-      notice: 'This assignment is no longer published or available in Evaluation.'
-    };
+    return reconcileAssignmentTarget(classes, current, fallbackContext);
   }
-
   return {action: 'refresh-list', fallbackContext};
 }

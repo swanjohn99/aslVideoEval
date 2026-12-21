@@ -1,8 +1,8 @@
 [
   {
     "file": "web/app.js",
-    "sha256": "963a64f15783124f959acde01043cff82435a085983334716d66cf7861f14171",
-    "lines": [57, 2729, 2734, 2738, 2739, 2740, 2741, 2742, 2743, 2744, 2745, 2746, 2747, 2748, 2749, 2750, 2751, 2752, 2753, 2754, 2755, 2756, 2757, 2758, 2759, 2760, 2761, 2762, 2763, 2764, 2765, 2766, 2767, 2768, 2769, 2770, 2771, 2772, 2773, 2774, 2775, 2776, 2777, 2778, 5478, 6120, 6121, 6350],
+    "sha256": "b61ef1110f7be1843fcb031595fc12ed1fe358254addaca4553a64ea10d450f6",
+    "lines": [57, 2705, 2706, 2707, 2708, 2709, 2710, 2711, 2712, 2713, 2714, 2715, 2716, 2717, 2718, 2719, 2720, 2721, 2722, 2723, 2724, 2725, 2726, 2727, 2728, 2729, 2730, 2731, 2732, 2733, 2734, 2735, 2736, 2737, 2738, 2739, 2740, 2741, 2742, 2743, 2744, 2745, 2746, 2747, 2748, 2749, 2750, 2751, 2752, 2753, 2754, 2755, 2756, 2757, 2758, 2759, 2760, 2761, 2762, 2763, 2764, 2765, 2766, 2767, 2768, 2769, 2790, 6128, 6129, 6130, 6131, 6132, 6136],
     "reason": "Standalone Studio browser entrypoint wiring delegating storage.onTeacherClassUpdated to web/classes-data/evaluation-reconcile.js and guarding teacher pending work in refreshCloudWorkspace; web/app.js binds top-level browser DOM/window globals and cannot be imported in Node c8, while all reconciliation logic in web/classes-data/evaluation-reconcile.js has 100% Node coverage.",
     "tests": [
       {
