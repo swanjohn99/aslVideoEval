@@ -4,6 +4,7 @@ import {buildEditCheckpointPatch, buildReplaceVideoPatch} from './studio-authori
 import {bindAssessmentQuizPanel, bindQuestionCheckpointControls} from './studio-question-controls.js';
 import {authoringItemInstructions} from './studio-authoring-instructions.js';
 import {workspaceResponses} from './studio-workspace-responses.js';
+import {studioMediaIntents} from './studio-media-intents.js';
 
 function instructionEntry(item, source, locked) {
   const ids = new Set(authoringItemInstructions(item).map(row => row.id));
@@ -61,14 +62,58 @@ export function bindStudioShell(root, options, active, signal) {
   };
   const responses = readOnly ? null : workspaceResponses(editor.media, canWrite, status);
   let replacing = false;
+  const mediaIntents=readOnly?null:studioMediaIntents(editor.media.mediaSession,['instructions',source]);
+  const retryMedia=document.createElement('button');
+  retryMedia.type='button';retryMedia.textContent='Retry pending video';retryMedia.hidden=true;
+  status.after(retryMedia);
+  signal.addEventListener('abort',()=>retryMedia.remove(),{once:true});
+  let recovering=false;
   const updateInstruction = async patch => {
-    if (!patch || !canWrite() || isLocked?.()) return;
+    if (!patch || !canWrite() || isLocked?.()) throw Error('Instructions are no longer editable. The pending video is retained.');
     await save(patch);
     if (signal.aborted) return;
     const next = instructionEntry(item, source, isLocked?.());
     entry.comments = next.comments;
     discussion.updateEntry({...next, id:entry.id});
   };
+  async function resumeMedia(reviewChanges=false){
+    if(!mediaIntents||recovering||!canWrite())return;
+    recovering=true;
+    try{
+      const pending=await mediaIntents.pending();
+      if(!canWrite())return;
+      retryMedia.hidden=!pending.length;
+      for(const row of pending){
+        status.textContent='Video saved locally. Synchronizing… You may go Back and reopen this item to resume.';
+        const assetId=await mediaIntents.resolve(row,{retry:reviewChanges});
+        if(!canWrite())return;
+        const intent=row.studioIntent,latest=editor.getItem();
+        const existing=latest.comments?.find(comment=>comment.id===(intent.record?.commentId||intent.rowId));
+        if(existing?.asset_id!==assetId){
+          if(JSON.stringify(latest)!==JSON.stringify(intent.base)){
+            if(!reviewChanges)throw Error('Instructions changed. Pending video retained on this device. Use Retry pending video to review.');
+            if(!intent.record&&!existing)throw Error('The original instruction was removed. The pending video remains on this device.');
+            if(!confirm('Apply the pending video to this original item using its current instructions?'))return;
+            item=latest;
+          }
+          if(intent.record){
+            const record=intent.record;
+            const comment={id:record.commentId,timestamp:record.timestamp,parent_comment_id:record.parentCommentId||null,
+              body:record.body||'Video comment',rich_text:record.rich_text||[],asset_id:assetId,
+              comment_kind:record.commentKind||'video',...(record.question?{question:record.question}:{}),
+              status:record.status,created_at:record.createdAt};
+            await updateInstruction({comments:[...(latest.comments||[]),comment]});
+          }else await updateInstruction(buildReplaceVideoPatch(latest,intent.rowId,{assetId}).patch);
+        }
+        await mediaIntents.complete(row);
+        if(!canWrite())return;
+        retryMedia.hidden=true;status.textContent='Video saved.';
+      }
+    }catch(error){if(canWrite()){status.textContent=error.message;retryMedia.hidden=false;}}
+    finally{recovering=false;}
+  }
+  retryMedia.onclick=()=>void resumeMedia(true);
+  if(mediaIntents)void resumeMedia();
   const replaceVideo = row => {
     const input = document.createElement('input');
     input.type = 'file';
@@ -80,12 +125,10 @@ export function bindStudioShell(root, options, active, signal) {
       replacing = true;
       status.textContent = 'Uploading replacement…';
       try {
-        const receipt = await editor.media.saveVideo(file, {kind:'reference', filename:file.name});
-        const result = receipt.job_id ? await editor.media.mediaSession.awaitSynced(receipt.job_id) : receipt;
-        if (!canWrite()) return;
-        const assetId = result.asset_id || result.asset?.id;
-        await updateInstruction(buildReplaceVideoPatch(item, row.id, {assetId}).patch);
-        status.textContent = 'Video replaced.';
+        if((await mediaIntents.pending()).length)throw Error('Finish or retry the pending video replacement first.');
+        await mediaIntents.enqueue(file,{title:item.title,rowId:row.id,base:structuredClone(editor.getItem())});
+        replacing=false;
+        void resumeMedia();
       } catch (error) { status.textContent = error.message; }
       finally { replacing = false; }
     };
@@ -102,19 +145,40 @@ export function bindStudioShell(root, options, active, signal) {
     const prompt = dialog.querySelector('[data-prompt]');
     prompt.value = row.question?.prompt || row.body;
     dialog.querySelector('p').textContent = '';
-    dialog.querySelector('[data-cancel]').onclick = () => dialog.close();
+    const original=JSON.stringify({prompt:prompt.value,choices:row.question?.choices||[],correct:row.question?.correct_choice??''});
+    let questionSaving=false;
+    const dismiss=()=>{
+      if(questionSaving){dialog.querySelector('p').textContent='Saving question… Please wait before closing.';return;}
+      const payload=controls.readPayload({prompt:prompt.value});
+      if(JSON.stringify({prompt:prompt.value,choices:payload.choices,correct:payload.correct_choice??''})!==original&&!confirm('Discard unsaved question changes?'))return;
+      dialog.close();
+    };
+    dialog.querySelector('[data-cancel]').onclick=dismiss;
+    dialog.oncancel=event=>{event.preventDefault();dismiss();};
     dialog.querySelector('[data-save]').onclick = async () => {
+      if(questionSaving)return;
+      const fields=[...dialog.querySelectorAll('button,input,textarea,select')].map(node=>[node,node.disabled]);
       try {
         const payload = controls.readPayload({prompt:prompt.value});
+        questionSaving=true;
+        for(const [node] of fields)node.disabled=true;
+        dialog.querySelector('p').textContent='Saving question… Please wait before closing.';
         await updateInstruction(buildEditCheckpointPatch(item, row.id, payload).patch);
         dialog.close();
       } catch (error) { dialog.querySelector('p').textContent = error.message; }
+      finally{questionSaving=false;for(const [node,disabled] of fields)node.disabled=disabled;}
     };
     dialog.showModal();
   };
   const discussion = mountUnitDiscussion(stage, {
     entry, mode, canWrite, onItemUpdated:null, isTeacher:true, userId:source.accountId, storage:editor.media,
     chooseFeedbackLibrary:responses?.choose, saveFeedbackLibrary:responses?.save,
+    onQueueInstructionVideo:readOnly?null:async(file,record)=>{
+      if(!canWrite()||isLocked?.())throw Error('Instructions are locked.');
+      if((await mediaIntents.pending()).length)throw Error('Finish or retry the pending instruction video first.');
+      await mediaIntents.enqueue(file,{title:item.title,record,base:structuredClone(editor.getItem())});
+      void resumeMedia();
+    },
     onInstructionAction(row, actions) {
       const question = row.comment_kind === 'question';
       if (!question && !row.asset_id) return;

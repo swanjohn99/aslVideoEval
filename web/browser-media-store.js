@@ -375,7 +375,8 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
             saved.updatedAt = now();
             const record = previous || {key:targetKey,owner:account,target:targetName(target),createdAt:now()};
             record.localRevision = localRevision;
-            record.attachments = {...(record.attachments || {}),[attachment]:{mediaId,jobId:String(requestId),destination}};
+            record.attachments = {...(record.attachments || {}),[attachment]:{mediaId,jobId:String(requestId),destination,
+              ...(mutation.studioIntent?{studioIntent:structuredClone(mutation.studioIntent)}:{})}};
             record.updatedAt = now();
             const job = {key,id:String(requestId),clientRequestId:String(requestId),owner:account,
               mediaId,destination,filename:mutation.filename || destination.filename || null,

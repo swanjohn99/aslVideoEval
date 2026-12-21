@@ -2,6 +2,7 @@ import {makeFeedback,clock,uid,DEFAULT_KEYS} from './core.js';
 import {clearMediaPlayer,requestMediaPlayerPlay} from './media-session.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
 import {recordStudentSubmission} from './student-recorder.js';
+import {studioMediaIntents} from './studio-media-intents.js';
 
 // Shared by editable and read-only Teacher Studio evaluation timelines.
 export function renderEvaluationMarkers(list,entries,{selectedId=null,unsavedIds=new Set(),onSelect}={}){
@@ -53,6 +54,9 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   let recording=false,removeClipButton=null,uploadTarget=null;
   let context=null,item=null,busy=false,original='',destroyed=false,renderedEditable=null;
   const pending=new Map();
+  let mediaDrafts=null,durableSnapshot=null,recoveringContext=null,activeOperation=null;
+  const retryVideo=root.ownerDocument.createElement('button');retryVideo.type='button';
+  retryVideo.textContent='Retry pending feedback video';retryVideo.hidden=true;status.after(retryVideo);
   let lastTime=player.currentTime||0, pausedAt=null;
   const handoff=createFeedbackHandoff({main:player,feedback:preview,
     resolveSource:id=>storage.cachedPlaybackUrl(id),
@@ -70,6 +74,55 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     if(hasContent(item)||context.entries.some(e=>e.id===item.id))pending.set(item.id,structuredClone(item));
     else pending.delete(item.id);
   }
+  function localDrafts(){
+    const drafts=new Map(pending);
+    if(changed())drafts.set(item.id,structuredClone(item));
+    return [...drafts.values()];
+  }
+  const recoverable=()=>durableSnapshot!==null&&JSON.stringify(localDrafts())===durableSnapshot;
+  async function rememberDrafts(){
+    if(!mediaDrafts)return;
+    const journal=mediaDrafts,current=context,drafts=localDrafts(),base=current.entries;
+    const previous=await journal.state();
+    await journal.saveState({...previous,drafts,base});
+    if(context===current)durableSnapshot=JSON.stringify(drafts);
+  }
+  async function recoverVideos(current,retry=false){
+    if(!mediaDrafts||recoveringContext===current||busy||!canEdit())return;
+    const journal=mediaDrafts;
+    recoveringContext=current;
+    try{
+      const saved=await journal.state(),rows=await journal.pending();
+      if(destroyed||context!==current||!canEdit())return;
+      const latest=rows.at(-1)?.studioIntent;
+      const drafts=saved.drafts||latest?.drafts||[];
+      const base=saved.base||latest?.base;
+      if(base&&JSON.stringify(base)!==JSON.stringify(context.entries)){
+        if(!retry)throw Error('Feedback changed. Pending video retained on this device. Use Retry pending feedback video to review.');
+        if(!confirm('Feedback changed. Restore the saved local draft and attach its video for review? Use Done to save only after reviewing the current feedback.'))return;
+        await journal.saveState({...saved,drafts,base:current.entries});
+      }
+      if(!changed()&&!pending.size){
+        for(const draft of drafts)pending.set(draft.id,draft);
+        if(item&&pending.has(item.id))select(pending.get(item.id));
+        else renderTimeline();
+        durableSnapshot=JSON.stringify(localDrafts());
+      }
+      if(!rows.length)return;
+      busy=true;activeOperation=current;updateEditorControls();retryVideo.hidden=false;
+      for(const row of rows){
+        const operation={current,target:row.studioIntent.target};
+        await attach(operation,{file:{name:row.studioIntent.filename},row,journal,retry});
+        if(destroyed||context!==current)return;
+      }
+      retryVideo.hidden=true;
+    }catch(error){if(!destroyed&&context===current){report(error.message,true);retryVideo.hidden=false;}}
+    finally{
+      recoveringContext=null;
+      if(activeOperation===current){busy=false;activeOperation=null;updateEditorControls();}
+    }
+  }
+  retryVideo.onclick=()=>void recoverVideos(context,true);
   function select(entry,automatic=false){
     item=structuredClone(entry);original=snapshot();render(automatic);
   }
@@ -150,7 +203,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     }
     preview.hidden=!asset;$('feedback-clip-empty').hidden=!!asset||!editable;
   }
-  function hasPendingWork(){return busy||changed()||pending.size>0;}
+  function hasPendingWork(){return !recoverable()&&(busy||changed()||pending.size>0);}
   function create(){
     if(busy||!canEdit())return;
     stage();pausedAt=null;handoff.cancel();player.pause();panel.hidden=false;
@@ -165,8 +218,8 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   }
   function close(force=false){
     if(!context)return true;
-    if(!force&&(busy||((changed()||pending.size)&&!confirm('Discard unsaved feedback?'))))return false;
-    hide();context=null;pending.clear();pausedAt=null;lastTime=0;list.replaceChildren();list.hidden=true;return true;
+    if(!force&&!recoverable()&&(busy||((changed()||pending.size)&&!confirm('Discard unsaved feedback?'))))return false;
+    hide();context=null;pending.clear();mediaDrafts=null;durableSnapshot=null;activeOperation=null;busy=false;pausedAt=null;lastTime=0;list.replaceChildren();list.hidden=true;return true;
   }
   async function resume(){
     hide();lastTime=player.currentTime;
@@ -175,14 +228,16 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   async function run(action){
     if(!canMutate()||!item)return;
     const operation={current:context,target:item};
-    busy=true;updateEditorControls();
+    busy=true;activeOperation=operation;updateEditorControls();
     try{await action(operation);}
     catch(error){if(!destroyed&&context===operation.current)report(error.message,true);}
     finally{
-      busy=false;
-      if(!destroyed){
-        if(item&&renderedEditable!==canEdit())render();
-        else updateEditorControls();
+      if(activeOperation===operation){
+        busy=false;activeOperation=null;
+        if(!destroyed){
+          if(item&&renderedEditable!==canEdit())render();
+          else updateEditorControls();
+        }
       }
     }
   }
@@ -198,24 +253,35 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     if(item?.id!==entry.id)renderTimeline();
     else if(remove){item=null;original='';render();}
     else select(entry);
+    await rememberDrafts();
     report(remove?'Feedback removed.':status==='draft'?'Feedback saved as draft.':'Feedback published.');
     return selectionStayed;
   }
-  function queueClip({current},file){
+  async function queueClip({current,target},file){
     if(destroyed||context!==current||!canEdit())throw Error('The selected video changed or is locked.');
-    return storage.saveVideo(file,{kind:'reference',filename:file.name||'feedback.webm'});
+    if(!mediaDrafts)return {saved:await storage.saveVideo(file,{kind:'reference',filename:file.name||'feedback.webm'})};
+    const journal=mediaDrafts;
+    const drafts=localDrafts(),base=structuredClone(current.entries);
+    const row=await journal.enqueue(file,{title:current.title,target:structuredClone(target),filename:file.name,drafts,base});
+    if(context===current){durableSnapshot=JSON.stringify(drafts);retryVideo.hidden=false;}
+    return {row,journal};
   }
-  async function attach({current,target},{file,saved}){
+  async function attach({current,target},{file,saved,row,journal,retry=false}){
     if(destroyed||context!==current)return;
-    report('Synchronizing feedback video…');
-    const synced=saved.job_id?await storage.mediaSession.awaitSynced(saved.job_id):null;
-    const asset=synced?.asset_id||synced?.asset?.id||synced?.receipt?.asset_id||saved.id;
+    report(row?'Video saved locally. Synchronizing… Reopen this video to resume.':'Synchronizing feedback video…');
+    const synced=!row&&saved.job_id?await storage.mediaSession.awaitSynced(saved.job_id):null;
+    const asset=row?await journal.resolve(row,{retry}):synced?.asset_id||synced?.asset?.id||synced?.receipt?.asset_id||saved.id;
     if(!asset||String(asset).startsWith('local:'))throw Error('The feedback video has not synchronized.');
     if(destroyed||context!==current)return;
     if(!canEdit())throw Error('The selected video changed or is locked.');
     const clips=[{id:uid(),asset_id:asset,title:file.name||'Teacher response',library_id:null}];
     if(item?.id===target.id){item.clips=clips;render();}
     else{pending.set(target.id,{...target,clips});renderTimeline();}
+    if(journal){
+      await journal.complete(row,{drafts:localDrafts(),base:current.entries});
+      if(context!==current)return;
+      durableSnapshot=JSON.stringify(localDrafts());retryVideo.hidden=true;
+    }
     report('Feedback video attached.');
   }
   async function done(operation){
@@ -247,7 +313,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     const chosen=file.files[0],target=uploadTarget;file.value='';uploadTarget=null;
     if(chosen&&item===target)void run(async operation=>{
       report('Preparing feedback video…');
-      await attach(operation,{file:chosen,saved:await queueClip(operation,chosen)});
+      await attach(operation,{file:chosen,...await queueClip(operation,chosen)});
     });
   };
   $('editor-record').onclick=()=>{
@@ -257,7 +323,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
       try{
         await new Promise((resolve,reject)=>{
           void recordStudentSubmission({submitLabel:'Save',onClose:resolve,onSubmit:async file=>{
-            queued={file,saved:await queueClip(operation,file)};
+            queued={file,...await queueClip(operation,file)};
           }}).catch(reject);
         });
       }
@@ -337,7 +403,12 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   return {
     open(next,{createNew=false,entryId=null,show=true}={}){
       if(destroyed||busy||(createNew&&(!allowAuthoring||!next.canEdit())))return false;
-      if(context?.key!==next.key){if(!close())return false;context=next;lastTime=player.currentTime||0;}
+      if(context?.key!==next.key){
+        if(!close())return false;
+        context=next;lastTime=player.currentTime||0;
+        mediaDrafts=allowAuthoring&&storage.mediaSession?.userId?studioMediaIntents(storage.mediaSession,['feedback',context.key]):null;
+        if(mediaDrafts)void recoverVideos(context);
+      }
       else if(!canEdit()||(!changed()&&!pending.size))refreshContext(next);
       if(!show){renderTimeline();return true;}
       stage();panel.hidden=false;status.textContent='';status.hidden=true;

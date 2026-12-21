@@ -221,7 +221,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   if(workspace&&!picker)get('manager-note').textContent=reader()
     ?'Read-only tab. Browse saved content; close the other editor and reload this tab to edit.'
     :'Create or expand an entry to manage reusable content. Linked children are edited at their source.';
-  let catalog=[],busy=false,closed=false;
+  let catalog=[],busy=false,refreshing=false,closed=false;
   const expanded=new Set(selectedEntryId?[selectedEntryId]:[]);
   let favoritesOnly=false;
   const favoriteFilter=button('Favorites only',()=>{favoritesOnly=!favoritesOnly;favoriteFilter.setAttribute('aria-pressed',String(favoritesOnly));render();});
@@ -302,20 +302,27 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       const button=document.createElement('button');button.textContent='Discard local change: '+rec.id;button.disabled=busy;
       button.onclick=()=>void act(async()=>{if(confirm('Discard this local change and reload the saved entry?')){await workspace.discard(rec.id);await localCatalog();status.textContent=pendingSummary();}});entries.append(button);
     }
-    get('refresh').disabled=busy;
+    get('refresh').disabled=busy||refreshing;
     const create=page.querySelector('[data-create-template]');if(create)create.disabled=controlsDisabled();
     get('close').disabled=busy;
   }
   async function act(fn){
     if(busy||closed)return;
-    busy=true;status.textContent='';render();
+    busy=true;status.textContent='Saving Library changes… Please wait before closing.';render();
     try{await fn();if(workspace)await localCatalog();}catch(error){status.textContent=error.message||'Class Library request failed.';}
     finally{busy=false;render();}
   }
-  function refresh(){
-    return act(async()=>{
-      if(workspace){await localCatalog();render();await workspace.refresh();await localCatalog();status.textContent=pendingSummary()||catalog.length+' cached class templates.';return;}
-    });
+  async function refresh(){
+    if(busy||refreshing||closed)return;
+    refreshing=true;status.textContent='Refreshing Library…';render();
+    try{
+      await localCatalog();render();
+      await workspace.refresh();
+      if(closed)return;
+      await localCatalog();
+      if(!closed)status.textContent=pendingSummary()||catalog.length+' cached templates.';
+    }catch(error){if(!closed)status.textContent=error.message||'Could not refresh Library. Retry Refresh.';}
+    finally{refreshing=false;render();}
   }
   async function syncLocal(){
     if(closed||!workspace)return;
@@ -323,15 +330,19 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     render();
   }
   get('refresh').onclick=()=>void refreshWithReleaseCheck(refresh);
-  get('close').onclick=()=>{if(!busy){closed=true;onClose();}};
+  function close(){
+    if(busy){status.textContent='Saving Library changes… Please wait before closing.';return false;}
+    closed=true;onClose();return true;
+  }
+  get('close').onclick=close;
   search.oninput=render;
   void refresh();
-  return {isBusy:()=>busy,refresh,syncLocal};
+  return {isBusy:()=>busy,refresh,syncLocal,close};
 }
 export function openLibraryPicker({catalog,type,onChoose}){
   const dialog=document.createElement('dialog');dialog.className='unit-library-dialog';
   document.body.append(dialog);
   const browser=mountClassLibrary(dialog,{type,workspace:catalog.workspace(type),catalog,onChoose,onClose:()=>dialog.close()});
-  dialog.addEventListener('cancel',e=>{if(browser.isBusy())e.preventDefault();});
+  dialog.addEventListener('cancel',e=>{e.preventDefault();browser.close();});
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();
 }

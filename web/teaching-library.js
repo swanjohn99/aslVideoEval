@@ -446,13 +446,13 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const cancel=document.createElement('button');cancel.type='button';cancel.className='secondary';cancel.textContent='Cancel';
     const sync=()=>{save.disabled=saving||!input.value.trim()||input.value.trim()===item.title;input.disabled=saving;cancel.disabled=saving;};
     input.oninput=()=>{renameDraft.value=input.value;sync();};
-    cancel.onclick=()=>{renameDraft=null;render();[...$('teaching-library-rows').querySelectorAll('[data-entry-id]')].find(el=>el.dataset.entryId===item.id)?.querySelector('.library-rename-trigger')?.focus({preventScroll:true});};
-    input.onkeydown=event=>{if(event.key==='Escape'&&!saving){event.preventDefault();cancel.click();}};
+    cancel.onclick=()=>{if(saving)return;if(input.value!==item.title&&!confirm('Discard the unsaved entry name?'))return;renameDraft=null;render();[...$('teaching-library-rows').querySelectorAll('[data-entry-id]')].find(el=>el.dataset.entryId===item.id)?.querySelector('.library-rename-trigger')?.focus({preventScroll:true});};
+    form.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();if(saving)notify('Saving entry name… Please wait before closing.');else cancel.click();}};
     form.onsubmit=async event=>{
       event.preventDefault();if(saving||save.disabled)return;
       const title=input.value.trim(),target=rowTarget(item,false);
       if(duplicate(title,item.id)){notify(duplicateTitleError(),true);input.focus();return;}
-      saving=true;sync();updateEditorState();
+      saving=true;sync();updateEditorState();notify('Saving entry name… Please wait before closing.');
       try{
         const local=pending.find(row=>row.id===item.id);
         if(local){local.title=title;persist();}

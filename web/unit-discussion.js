@@ -141,7 +141,7 @@ export function shouldStoreTeacherCommentInItem({item, studentThreads = [], isDr
   return Boolean(isDraftIsolated || item.publication_state === 'draft');
 }
 
-export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite = () => Boolean(true), onInstructionAction = null, isTeacher, userId, storage = (defaultStorage ??= new CloudflareStorage()), onItemUpdated, onSaveLibraryContent = null, onSaveLibraryComments = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null, onNavigateBack = null, onReviewCounts = null, chooseFeedbackLibrary = null, saveFeedbackLibrary = null, getFeedbackShortcuts = () => DEFAULT_KEYS}) {
+export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite = () => Boolean(true), onInstructionAction = null, isTeacher, userId, storage = (defaultStorage ??= new CloudflareStorage()), onItemUpdated, onSaveLibraryContent = null, onSaveLibraryComments = null, onQueueInstructionVideo = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null, onNavigateBack = null, onReviewCounts = null, chooseFeedbackLibrary = null, saveFeedbackLibrary = null, getFeedbackShortcuts = () => DEFAULT_KEYS}) {
   const embedded = mode === 'edit' || mode === 'read-only';
   const readOnly = mode === 'read-only';
   if (embedded && (!isTeacher || !entry?.id || (!readOnly && !onSaveLibraryComments))) throw Error('Missing instructional workspace.');
@@ -841,6 +841,7 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
       focusedComment?.id===target.id&&focusedComment?.asset_id===target.asset_id;
     const context={
       key:JSON.stringify([classId,itemId,target.id,target.asset_id]),
+      title:selected.title,
       canView:()=>currentTarget()&&Boolean(blobState)&&hasStageVideo(),
       canEdit:()=>currentTarget()&&canEvaluateVideo(),
       entries:evaluationEntries(target),
@@ -2064,7 +2065,7 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
     const target = selected && draftKey(selected) === id ? selected : null;
     if(!isTeacher&&target&&(!composerOptions().video||participationBlocked()))throw Error('Video comments are unavailable.');
     if(target&&entryDraft.instruction&&instructionsLocked(target))throw Error(instructionLockMessage);
-    if(autoPublish && isTeacher && target && isBlobLesson(target) && !usesInstructionSnapshot(target) && storage.mediaSession?.commentQueueAvailable){
+    if(autoPublish && isTeacher && target && isBlobLesson(target) && (embedded&&onQueueInstructionVideo || !usesInstructionSnapshot(target)&&storage.mediaSession?.commentQueueAvailable)){
       if(!composerEditor.isValid())throw Error('Finish inserting files or correct the formatting first.');
       if(questionControls.isChecked()&&commentAttachments(entryDraft.rich_text).length)throw Error('Remove attachments before creating a quiz checkpoint.');
       const record=buildCommentRecord(target,entryDraft,'published',true);
@@ -2072,7 +2073,8 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
         publication_state:target.publication_state,locked:!!target.locked,student_started:!!target.student_started};
       posting=true;updateTimeline();
       try{
-        await storage.mediaSession.enqueueComment(file,{target:destination,record,isDraftIsolated});
+        if(embedded)await onQueueInstructionVideo(file,record);
+        else await storage.mediaSession.enqueueComment(file,{target:destination,record,isDraftIsolated});
         if(commentDrafts.get(id)?.commentId===record.commentId){
           commentDrafts.delete(id);clearComposerDraft(localStorage,userId,record.targetId);
         }
@@ -2106,9 +2108,10 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
     const id = draftKey(selected);
     const labels = composerModeLabels({isStudyMaterial: isInstructionAuthoringMode(), hasVideo: composerHasVideo()});
     commentRecordingActive = true;
-    void recordStudentSubmission({title: labels.recordTitle, onSubmit: file => saveCommentFile(file, id, {autoPublish: true})})
-      .catch(error => say(error.message, true))
-      .finally(() => { commentRecordingActive = false; });
+    void recordStudentSubmission({title: labels.recordTitle,
+      onClose:()=>{commentRecordingActive=false;},
+      onSubmit: file => saveCommentFile(file, id, {autoPublish: true})})
+      .catch(error => {commentRecordingActive=false;say(error.message, true);});
   };
   $('[data-record-feedback]').onclick = startCommentRecording;
   $('[data-upload-feedback]').onclick = () => { if (selected && !posting && composerOptions().video && !participationBlocked()) { captureForVideo(); $('[data-comment-file]').click(); } };
@@ -2316,13 +2319,7 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
         persistPending(target,{...record,paused:true});
         say('Your comment is saved on this device. Contact your teacher before retrying.',true);
       }else if (error?.uploadFailed) {
-        if (readPending(target)?.commentId === record.commentId) localStorage.removeItem(pendingKey(target));
-        const entryDraft = commentDrafts.get(key);
-        if (entryDraft && entryDraft.jobId === record.jobId) {
-          entryDraft.file = null; entryDraft.localId = null; entryDraft.jobId = null; entryDraft.assetId = null;
-          persistComposerDraft(target, entryDraft);
-        }
-        if (!destroyed) say('Video upload failed: ' + error.message, true);
+        if (!destroyed) say('Video retained on this device. Retry synchronization from Activity, then reopen this item. '+error.message,true);
       } else {
         if (error?.status === 409 && !destroyed && selected?.id === target.id) {
           void loadComments({force: true});
@@ -2408,11 +2405,16 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
     else void retryQueuedEdits({attachmentsOnly:true});
   };
   window.addEventListener('still-media-cache-changed',retryAttachments);
+  const composerNeedsAttention=()=>{
+    const current=draft(),saved=selected&&readPending(selected);
+    return hasUnsavedComposerDraft(current)&&!(saved&&saved.commentId===current?.commentId);
+  };
+  const postingNeedsAttention=()=>posting&&postingTasks.size===0;
   const onBeforeUnload = event => {
     persistComposerDraft();
     if (
-      hasUnsavedComposerDraft(draft()) ||
-      posting ||
+      composerNeedsAttention() ||
+      postingNeedsAttention() ||
       checkpointSubmitting ||
       reviewsSaving.size > 0 ||
       commentRecordingActive ||
@@ -2480,14 +2482,14 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
     refreshShortcutLabels(){syncFeedbackButton();syncParticipationControls();},
     hasPendingWork(){
       return Boolean(
-        posting ||
+        postingNeedsAttention() ||
         checkpointSubmitting ||
         reviewsSaving.size > 0 ||
         commentRecordingActive ||
         teacherEvaluation?.isRecording?.() ||
         teacherEvaluation?.hasPendingWork?.() ||
         editingKey ||
-        (composerOpen && hasUnsavedComposerDraft(draft()))
+        (composerOpen && composerNeedsAttention())
       );
     },
     updateEntry(next) {
