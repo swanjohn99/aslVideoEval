@@ -54,7 +54,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   let recording=false,removeClipButton=null,uploadTarget=null;
   let context=null,item=null,busy=false,original='',destroyed=false,renderedEditable=null;
   const pending=new Map();
-  let mediaDrafts=null,durableSnapshot=null,recoveringContext=null,activeOperation=null;
+  let mediaDrafts=null,durableSnapshot=null,recoveringContext=null,activeOperation=null,mediaWaiting=false;
   const retryVideo=root.ownerDocument.createElement('button');retryVideo.type='button';
   retryVideo.textContent='Retry pending feedback video';retryVideo.hidden=true;status.after(retryVideo);
   let lastTime=player.currentTime||0, pausedAt=null;
@@ -109,7 +109,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
         durableSnapshot=JSON.stringify(localDrafts());
       }
       if(!rows.length)return;
-      busy=true;activeOperation=current;updateEditorControls();retryVideo.hidden=false;
+      busy=true;mediaWaiting=true;activeOperation=current;updateEditorControls();retryVideo.hidden=false;
       for(const row of rows){
         const operation={current,target:row.studioIntent.target};
         await attach(operation,{file:{name:row.studioIntent.filename},row,journal,retry});
@@ -119,7 +119,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     }catch(error){if(!destroyed&&context===current){report(error.message,true);retryVideo.hidden=false;}}
     finally{
       recoveringContext=null;
-      if(activeOperation===current){busy=false;activeOperation=null;updateEditorControls();}
+      if(activeOperation===current){busy=false;mediaWaiting=false;activeOperation=null;updateEditorControls();}
     }
   }
   retryVideo.onclick=()=>void recoverVideos(context,true);
@@ -203,7 +203,10 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     }
     preview.hidden=!asset;$('feedback-clip-empty').hidden=!!asset||!editable;
   }
-  function hasPendingWork(){return !recoverable()&&(busy||changed()||pending.size>0);}
+  function hasPendingWork(){
+    if(busy&&!mediaWaiting)return true;
+    return !recoverable()&&(busy||changed()||pending.size>0);
+  }
   function create(){
     if(busy||!canEdit())return;
     stage();pausedAt=null;handoff.cancel();player.pause();panel.hidden=false;
@@ -218,8 +221,10 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   }
   function close(force=false){
     if(!context)return true;
-    if(!force&&!recoverable()&&(busy||((changed()||pending.size)&&!confirm('Discard unsaved feedback?'))))return false;
-    hide();context=null;pending.clear();mediaDrafts=null;durableSnapshot=null;activeOperation=null;busy=false;pausedAt=null;lastTime=0;list.replaceChildren();list.hidden=true;return true;
+    if(!force&&hasPendingWork()){
+      if(busy||!confirm('Discard unsaved feedback?'))return false;
+    }
+    hide();context=null;pending.clear();mediaDrafts=null;durableSnapshot=null;activeOperation=null;busy=false;mediaWaiting=false;pausedAt=null;lastTime=0;list.replaceChildren();list.hidden=true;return true;
   }
   async function resume(){
     hide();lastTime=player.currentTime;
@@ -228,12 +233,12 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   async function run(action){
     if(!canMutate()||!item)return;
     const operation={current:context,target:item};
-    busy=true;activeOperation=operation;updateEditorControls();
+    busy=true;mediaWaiting=false;activeOperation=operation;updateEditorControls();
     try{await action(operation);}
     catch(error){if(!destroyed&&context===operation.current)report(error.message,true);}
     finally{
       if(activeOperation===operation){
-        busy=false;activeOperation=null;
+        busy=false;mediaWaiting=false;activeOperation=null;
         if(!destroyed){
           if(item&&renderedEditable!==canEdit())render();
           else updateEditorControls();
@@ -263,7 +268,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     const journal=mediaDrafts;
     const drafts=localDrafts(),base=structuredClone(current.entries);
     const row=await journal.enqueue(file,{title:current.title,target:structuredClone(target),filename:file.name,drafts,base});
-    if(context===current){durableSnapshot=JSON.stringify(drafts);retryVideo.hidden=false;}
+    if(context===current){durableSnapshot=JSON.stringify(drafts);mediaWaiting=true;retryVideo.hidden=false;}
     return {row,journal};
   }
   async function attach({current,target},{file,saved,row,journal,retry=false}){
