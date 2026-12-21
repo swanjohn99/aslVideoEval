@@ -55,6 +55,7 @@
     "test:media:lifecycle": "node --test tests/media-functional/*.test.js",
     "acceptance:functional": "node scripts/functional-acceptance.mjs",
     "test:sync:browser": "node --test tests/functional-sync/browser/*.test.js",
+    "prototype:start": "node scripts/prototype-session.mjs",
     "preflight": "node scripts/preflight.mjs",
     "preflight:setup": "node scripts/preflight-setup.mjs"
   },

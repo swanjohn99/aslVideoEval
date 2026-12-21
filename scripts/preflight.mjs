@@ -55,7 +55,9 @@ function run(name, ...parameters) {
   check(name, process.execPath, [process.env.npm_execpath, 'run', '--silent', name, '--', ...parameters]);
 }
 
-function reduced() {
+async function reduced() {
+  const session = process.env.GITHUB_ACTIONS ? null : await import('./prototype-session.mjs');
+  const candidate = session?.beginChecks();
   verifyControls();
   const major = Number(process.versions.node.split('.')[0]);
   if (major < 22) throw Error('Install Node 22 and npm before running preflight.');
@@ -67,6 +69,7 @@ function reduced() {
   }
   console.log('Prototype checks (excluding dependency setup): ' + Math.round(performance.now()-started) + ' ms');
   if (failures.length) process.exitCode = 1;
+  else session?.recordPass(candidate);
 }
 
 function execute(groups, cwd, results) {
@@ -153,7 +156,7 @@ async function full() {
 }
 
 if (prototype) {
-  reduced();
+  await reduced();
 } else {
   check('whitespace', 'git', ['diff', '--check', base, '--']);
   run('html:check');

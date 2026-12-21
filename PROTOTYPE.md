@@ -35,3 +35,42 @@ Deploy isolated prototype run before using the site.
 If prototype has unique commits, review and preserve them. For accepted
 work, follow the freeze, integration and refresh process above. A missing
 record never causes refresh to switch to sync automatically.
+
+### Session startup
+
+On a PC or VM, run `npm run prototype:start` before editing in every session on
+the exact local `prototype` branch. Configure that command as the session
+startup step in managed prototype workspaces. For the first rollout, use
+Owner prototype cycle → sync if the command is missing on an untouched branch.
+Use Node 22 and Git 2.38+ with complete history. No npm install is needed.
+For private GitHub access, expose a read-only pull request token through
+`GH_TOKEN` or `GITHUB_TOKEN`. Git uses its usual credentials.
+
+Start clean. Startup checks freeze tags and open PRs, fetches both tips,
+incorporates remote prototype first, then main, and verifies both again.
+Fast-forwards and clean merges stay local until publication. On conflicts,
+preserve all work, resolve manually and rerun startup. A successful earlier
+merge can remain local. Never reset, force push or use the session command
+to replace the owner's freeze, integration or refresh steps.
+
+Commit your changes, run `npm run preflight`, then `git push origin prototype`.
+If either remote tip changes, rerun startup and preflight. Start again after
+each push before further work. The session and successful candidate are
+recorded under Git's private directory. The installed pre-push hook acts only
+on updates targeting prototype. It rejects an unchecked HEAD, changed tips,
+open PRs and frozen work. Existing hooks are preserved. If a hook manager is
+in use, integrate the complete shell block from the `hook` constant in
+`scripts/prototype-session.mjs` with an independent copy of the pre-push
+input before retrying. To uninstall a standalone guard, remove only its own
+unchanged pre-push file. These local safeguards cannot intercept direct
+filesystem edits, bypassed hooks or remote writes outside this checkout.
+
+For connector-only sessions, read the two live branch SHAs, check the
+`prototype-accepted/<prototype SHA>` tag and incoming/outgoing open PRs, and
+compare main as base with prototype as head. Require zero commits behind
+before editing. If behind, use the owner sync above for untouched work or
+the local startup path for divergence. Stop if any check is unavailable or
+the branch is frozen. Repeat the checks before publication. If either SHA
+changed, resynchronize and rebuild against the new tip. Use an expected-head
+non-force update and the hosted validation trailer. Verify the hosted job
+for that exact SHA separately from deployment.
