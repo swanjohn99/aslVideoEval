@@ -94,7 +94,7 @@
     </section>
     <section id="studio-empty-content" class="studio-empty-content" role="status" hidden></section>
     <section id="unit-discussion" class="unit-discussion" aria-label="Unit video discussion" hidden></section>
-    <aside id="feedback-panel" class="feedback-panel" hidden>
+<!-- html-partial: studio-feedback.html -->    <aside id="feedback-panel" class="feedback-panel" hidden>
       <div id="feedback-resize-handle" class="feedback-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize video and feedback panels" aria-valuemin="240" aria-valuemax="720" aria-valuenow="300" tabindex="0"></div>
       <button id="close-feedback" type="button" class="feedback-close-button" aria-label="Close feedback panel" hidden><span aria-hidden="true">×</span> Close</button>
       <div id="no-feedback" class="empty-panel">Choose Add feedback to comment at the current video time, or select a timestamp below the seeker.</div>
@@ -112,7 +112,7 @@
         <details class="private-details"><summary>Private instructor note</summary><textarea id="private-note" rows="2" aria-label="Private instructor note"></textarea><small>Not included in student feedback.</small></details>
         <div class="row"><button id="done-feedback" type="button" class="primary" hidden>Done</button><button id="feedback-save-library" class="small" type="button" hidden>Save to Library</button><button id="remove-feedback" class="quiet danger">Remove Feedback</button></div>
       </div>
-    </aside>
+    </aside><!-- /html-partial -->
   </main>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <div id="busy" class="busy" role="status" hidden><div class="spinner"></div><h2 id="busy-label">Saving your clip…</h2><p>Your current review is preserved.</p></div>
@@ -243,7 +243,7 @@
     <div class="unit-player video-shell">
     <video data-authoring-player playsinline preload="none" aria-label="Lesson video">
     </video><!-- /html-partial -->
-    <div class="unit-video-warning" data-video-warning role="alert" hidden>
+<!-- html-partial: studio-warning.html -->    <div class="unit-video-warning" data-video-warning role="alert" hidden>
     <div class="unit-video-warning-card">
     <span class="eyebrow">ASSIGNMENT RESTRICTIONS</span>
     <ul class="unit-video-warning-list" data-video-warning-list>
@@ -268,12 +268,12 @@
     <div class="unit-checkpoint-actions">
     <button type="button" class="primary small" data-checkpoint-submit>Submit answer</button>
     </div>
-    </section>
+    </section><!-- /html-partial -->
 <!-- html-partial: studio-timeline.html -->    <div class="unit-timeline">
     <span data-current>00:00</span>
     <input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline">
     <span data-duration>00:00</span><!-- /html-partial -->
-    <div class="timeline-markers" data-evaluation-markers aria-label="Feedback sections" hidden></div>
+<!-- html-partial: studio-markers.html -->    <div class="timeline-markers" data-evaluation-markers aria-label="Feedback sections" hidden></div><!-- /html-partial -->
 <!-- html-partial: studio-transport.html -->    </div>
     <div class="unit-controls transport">
     <div class="playback-main">
@@ -289,11 +289,11 @@
     </div>
     <div class="unit-markers" data-markers>
     </div><!-- /html-partial -->
-    <section class="unit-lesson-description unit-focused-text" data-focused-text hidden>
+<!-- html-partial: studio-focused.html -->    <section class="unit-lesson-description unit-focused-text" data-focused-text hidden>
     <h2 data-focused-text-heading hidden></h2>
     <div data-focused-text-body>
     </div>
-    </section>
+    </section><!-- /html-partial -->
 <!-- html-partial: studio-composer.html -->    <form data-form data-authoring-editor id="unit-stage-composer" class="unit-stage-composer" hidden>
     <div class="unit-composer-header">
     <div class="unit-composer-title-wrap">
@@ -330,7 +330,7 @@
     <button type="button" class="quiet small" data-record-feedback data-authoring-record>Record video</button>
     <button type="button" class="quiet small" data-upload-feedback data-authoring-upload>Upload video</button>
     <input type="file" accept="video/*" data-comment-file data-authoring-file hidden><!-- /html-partial -->
-    <span class="unit-video-selected" data-video-selected>
+<!-- html-partial: studio-submit.html -->    <span class="unit-video-selected" data-video-selected>
     </span>
     <button type="button" class="quiet small" data-preview-feedback hidden>Preview</button>
     <button type="button" class="quiet small" data-remove-feedback hidden>Remove</button>
@@ -341,7 +341,7 @@
     </div>
     </div>
     </form>
-    </div>
+    </div><!-- /html-partial -->
 <!-- html-partial: studio-panel.html -->    <aside class="unit-comments feedback-panel" id="unit-comments-panel">
     <header class="unit-comments-header">
     <div class="unit-comments-head-top">
@@ -361,7 +361,7 @@
     </div>
     </div>
     </header><!-- /html-partial -->
-    <p class="unit-status" role="status" aria-live="polite">
+<!-- html-partial: studio-comments.html -->    <p class="unit-status" role="status" aria-live="polite">
     </p>
     <div class="unit-quick-bar" data-quick-bar>
     <button type="button" class="primary small" data-open-composer aria-expanded="false" aria-controls="unit-stage-composer">+ Add comment</button>
@@ -378,7 +378,7 @@
     </video>
     </div>
     </div>
-    </aside>
+    </aside><!-- /html-partial -->
   </template>
   <template id="studio-content-card-template">
     <button type="button" class="teacher-content-button" aria-controls="unit-comments-panel">

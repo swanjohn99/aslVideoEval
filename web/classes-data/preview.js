@@ -15,7 +15,7 @@ import {openNodeEditor,isLinkedLibraryItem} from './views/node-editor.js';
 import {launchClassesAuthoringSource,resolveClassesAuthoringSource,studioDisabledReason,supportsEmbeddedClassesAuthoring} from './classes-authoring-source.js';
 import {mountAuthoring} from '../studio-authoring.js';
 import {scheduleAuthoringPreload} from '../studio-authoring-preload.js';
-import {createAuthoringMediaClient} from '../studio-authoring-media.js';
+import {CloudflareStorage} from '../cloudflare-storage.js';
 import {openStudentAccessDialog} from './views/student-access-dialog.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 import {mountBackgroundActivity} from '../background-activity-ui.js';
@@ -61,12 +61,14 @@ let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,
 let authoringSession=null,authoringParentController=null,authoringMedia=null,cancelAuthoringPreload=null;
 function getAuthoringMedia(){
   if(authoringMedia&&authoringMedia.user?.id===account)return authoringMedia;
-  authoringMedia?.dispose();
-  authoringMedia=account?createAuthoringMediaClient({accountId:account}):null;
+  disposeAuthoringMedia();
+  authoringMedia=new CloudflareStorage();
+  authoringMedia.view='teaching';
+  authoringMedia.setUser({id:account});
   return authoringMedia;
 }
 function disposeAuthoringMedia(){
-  authoringMedia?.dispose();
+  authoringMedia?.setUser(null);
   authoringMedia=null;
 }
 function closeEmbeddedAuthoring(){
@@ -182,7 +184,7 @@ function scheduleTeacherBoundary(){
 }
 function receive(s){
   latest=s;
-  if(authoringSession&&!canEdit())closeEmbeddedAuthoring();
+  if(authoringSession&&!authoringSession.readOnly&&!canEdit())closeEmbeddedAuthoring();
   for(const dialog of document.querySelectorAll?.('dialog.classes-node-editor[open]')||[]){
     dialog.dispatchEvent(new Event('classes-edit-access-change'));
   }
@@ -468,7 +470,6 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
   const parentController=new AbortController();
   authoringParentController=parentController;
   const parentRegions=[document.querySelector('.portal-topbar'),document.querySelector('main.cloud-main')].filter(Boolean);
-  const breadcrumb=[resolved.course.title,resolved.unit.title,resolved.item.title].filter(Boolean).join(' / ');
   let currentTarget={accountId:resolved.source.accountId,kind:resolved.kind,classId:resolved.course.id,unitId:resolved.unit.id,itemId:resolved.item.id};
   const session=await mountAuthoring(root,{
     source:resolved.source,
@@ -479,7 +480,8 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
     returnFocus,
     historyWindow:window,
     backLabel:'← Back to Classes',
-    breadcrumb,
+    readOnly:resolved.readOnly,
+    isLocked:()=>Number(assignmentActivityFor(currentTarget.classId,currentTarget.itemId)?.students_started||0)>0,
     editor:{
       getItem:()=>resolveClassesAuthoringSource({accountId:account,editable:canEdit(),dashboard:latest?.dashboard,classStates:latest?.classStates},currentTarget).item,
       savePatch:async (patch,{active})=>{
@@ -512,7 +514,7 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
 }
 function openInStudio({kind,item,unit,course,returnFocus}){
   return launchClassesAuthoringSource({accountId:account,kind,classId:course.id,unitId:unit.id,itemId:item.id},{
-    current:()=>({accountId:account,editable:canEdit(),dashboard:latest?.dashboard,classStates:latest?.classStates}),
+    current:()=>({accountId:account,editable:canEdit(),readOnly:latest?.readOnly===true,dashboard:latest?.dashboard,classStates:latest?.classStates}),
     online:()=>navigator.onLine!==false,
     save:null,
     launch:null,
@@ -522,9 +524,9 @@ function openInStudio({kind,item,unit,course,returnFocus}){
 }
 function makeContentStudioButton({item,unit,course,cs,enabled}){
   const reader=latest?.readOnly===true;
-  const studioBtn=button(reader?'View in Studio':'Edit in Studio',()=>run(()=>openInStudio({kind:item.kind,item,unit,course,returnFocus:studioBtn})),'secondary classes-edit-in-studio',reader||!enabled);
+  const studioBtn=button(reader?'View in Studio':'Edit in Studio',()=>run(()=>openInStudio({kind:item.kind,item,unit,course,returnFocus:studioBtn})),'secondary classes-edit-in-studio',!reader&&!enabled);
   studioBtn.setAttribute('aria-label',(reader?'View ':'Edit ')+(item.title||item.name)+' in Studio');
-  const reason=reader?'Viewing in Studio is not available yet.':!enabled?studioDisabledReason({editable:canEdit(),course,state:cs}):'';
+  const reason=!reader&&!enabled?studioDisabledReason({editable:canEdit(),course,state:cs}):'';
   if(reason){
     studioBtn.title=reason;
     studioBtn.setAttribute('aria-description',reason);

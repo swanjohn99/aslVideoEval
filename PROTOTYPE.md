@@ -8,10 +8,10 @@ Keep this single handover current on prototype; update only changed fields, usin
 - Issue / current objective: #470 — share regular Studio UI across embedded teacher workspaces and prevent editing in read-only tabs.
 - Initial main SHA: a73a3344d60da6cffffa14a1cccbe31534c3ce5b
 - Last synced main SHA: b0209160fc618a2d6026ffb26337eac583f56462
-- Entry points: See [CODEMAP.md](CODEMAP.md); web/studio-authoring-shell.js, web/studio-transport.js and web/templates/studio-*.html.
-- Existing implementation / reuse: Studio stage, transport, composer, cards, panel, styles and layout. Reuse Classes and Library edit permissions for controls and dialogs. Parent saves unchanged.
+- Entry points: web/studio-authoring.js, web/studio-authoring-shell.js, web/unit-discussion.js, web/templates/studio-*.html.
+- Existing implementation / reuse: Evaluation, Edit and Read-only mount the same discussion controller, instructions, composer, timeline and teacher feedback panel. Embedded workspaces use parent saves and omit student threads and breadcrumbs.
 - Temporary `PROTOTYPE(#issue):` shortcuts: None yet.
-- Remaining work / blockers: Full workspace and deployed review pending. Read-only editing dropdowns disabled; View in Studio label is a disabled placeholder for #547.
+- Remaining work / blockers: #547 enabled. Verify visual parity, recording, offline recovery, multiple tabs and assignment replacement in deployed workspaces before porting.
 - Accepted prototype SHA: Not frozen.
 
 Existing rollout, release verification and storage

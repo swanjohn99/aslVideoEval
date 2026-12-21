@@ -107,10 +107,10 @@ function treeControls(entry,host,{mutate,busy,catalog,act,workspace,onOpenStudio
   const edit=(node,actions)=>{
     const url=libraryStudioUrl(entry,node);
     if(url){
-      const disabled=readOnly()||busy;
-      const reason=readOnly()?'Viewing in Studio is not available yet.':disabled?libraryStudioDisabledReason({readOnly:readOnly(),blocked:busy&&!readOnly()}):'';
-      const action=editButton(readOnly()?'View in Studio':'Edit in Studio',async()=>{
-        if(busy||action.disabled||readOnly()||typeof onOpenStudio!=='function')return;
+      const disabled=busy;
+      const reason=disabled?libraryStudioDisabledReason({readOnly:readOnly(),blocked:busy&&!readOnly()}):'';
+      const action=button(readOnly()?'View in Studio':'Edit in Studio',async()=>{
+        if(busy||action.disabled||typeof onOpenStudio!=='function')return;
         action.disabled=true;
         try{
           await onOpenStudio({entry,node,returnFocus:action});
@@ -118,15 +118,16 @@ function treeControls(entry,host,{mutate,busy,catalog,act,workspace,onOpenStudio
           notifyStudio(error?.message||'Could not open Studio.');
         }finally{
           if(action.isConnected){
-            const stillDisabled=readOnly()||busy;
+            const stillDisabled=busy;
             action.disabled=stillDisabled;
             action.textContent=readOnly()?'View in Studio':'Edit in Studio';
-            const nextReason=readOnly()?'Viewing in Studio is not available yet.':stillDisabled?libraryStudioDisabledReason({readOnly:readOnly(),blocked:busy&&!readOnly()}):'';
+            const nextReason=stillDisabled?libraryStudioDisabledReason({readOnly:readOnly(),blocked:busy&&!readOnly()}):'';
             if(nextReason){action.title=nextReason;action.setAttribute('aria-description',nextReason);}
             else{action.title='';action.removeAttribute?.('aria-description');}
           }
         }
       });
+      action.dataset.studioOpen='true';
       action.disabled=disabled;
       if(reason){action.title=reason;action.setAttribute('aria-description',reason);}
       actions.append(action);
@@ -180,6 +181,7 @@ function treeControls(entry,host,{mutate,busy,catalog,act,workspace,onOpenStudio
   actions.append(editButton('Duplicate',()=>void act(async()=>{const duplicate=exportBranchToLibrary({...entry,title:entry.title+' copy'},entry.library_type,{tags:entry.tags,favorite:entry.favorite});await workspace.save(duplicate);})));
   edit(entry,actions);reuse(entry,actions);format(entry,actions);root.append(actions);host.append(root);walk(entry,host);
   if(busy||readOnly())for(const control of host.querySelectorAll('button,select')){
+    if(control.dataset.studioOpen)continue;
     control.disabled=true;
     if(readOnly()&&!control.title)control.title='Editing is unavailable in this read-only Library tab.';
   }
@@ -250,7 +252,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       details.open=expanded.has(entry.id);
       details.ontoggle=()=>{if(details.open)expanded.add(entry.id);else expanded.delete(entry.id);};
       if(workspace&&!picker){
-        treeControls(entry,field('outline'),{catalog:catalogService,workspace,act,busy:controlsDisabled(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},mutate:async command=>{
+        treeControls(entry,field('outline'),{catalog:catalogService,workspace,act,busy:busy||(!reader()&&blocked(entry.id)),onOpenStudio,onStatus:message=>{status.textContent=message;},mutate:async command=>{
           const change=async()=>{
           if(reader())throw Error('This Library tab is read-only.');
           const next=editLibraryTree(entry,command);
@@ -288,7 +290,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
         if(!confirm('Delete template "'+entry.title+'"? Independent classes are not deleted.\n\n'+warning))return;
         if(workspace){await workspace.remove(entry);await localCatalog();status.textContent=pendingSummary()||'Template deleted.';return;}
       });
-      for(const b of card.querySelectorAll('button'))b.disabled=b.disabled||controlsDisabled(entry.id);
+      for(const b of card.querySelectorAll('button'))if(!b.dataset.studioOpen)b.disabled=b.disabled||controlsDisabled(entry.id);
       entries.append(card);
     }
     if(!entries.childElementCount){

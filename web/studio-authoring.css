@@ -3,28 +3,23 @@
   background:var(--ui-bg); color:var(--ui-text); overflow:auto; overflow-wrap:anywhere;
 }
 [data-authoring] [hidden], [data-authoring] > p:empty {display:none!important}
-[data-authoring] .authoring-header {flex-wrap:wrap}
+[data-authoring] .authoring-header {display:flex; align-items:center; gap:12px; flex-wrap:wrap}
+[data-authoring] #authoring-title {margin-right:auto}
+[data-authoring] .workspace {flex:1; min-height:0; width:100%}
+[data-authoring] [data-checkpoint-editor] textarea {display:block; min-width:min(24rem,65vw)}
+[data-authoring] [data-checkpoint-editor] button {margin-top:12px}
 .authoring-header h1 {font-size:1rem}
 .authoring-header p {margin:0; font-size:.85rem}
 [data-authoring] .unit-watch {overflow:auto; min-height:0}
 [data-authoring] .unit-watch:has([data-authoring-player][hidden]) > :is(.unit-player,.unit-timeline,.unit-controls,.unit-markers) {display:none!important}
-[data-authoring] .unit-watch > :is(.unit-stage-composer,.unit-focused-text,.authoring-quiz,.authoring-pending) {flex:none; max-height:none}
-[data-authoring] .unit-comment.selected {border-color:var(--ui-selected-border)}
-[data-authoring] .unit-comment header button {text-align:left}
+[data-authoring] .unit-watch > :is(.unit-stage-composer,.unit-focused-text,.authoring-quiz) {flex:none; max-height:none}
 [data-authoring] [data-authoring-error] {color:var(--ui-danger)}
-[data-authoring] :is(.authoring-viewer-head,.authoring-viewer-actions,.authoring-pending-row) {display:flex; flex-wrap:wrap; align-items:center; gap:8px}
+[data-authoring] :is(.authoring-viewer-head,.authoring-viewer-actions) {display:flex; flex-wrap:wrap; align-items:center; gap:8px}
 [data-authoring] .authoring-viewer-head {justify-content:space-between}
 [data-authoring] .authoring-quiz {padding:12px; border-top:1px solid var(--line)}
 @media(max-width:800px) {
   [data-authoring] .workspace {flex:none}
   [data-authoring] .unit-comments {min-height:240px}
-}
-[data-authoring] [data-authoring-pending-list] {
-  display: grid;
-  gap: 8px;
-  padding-left: 0;
-  list-style: none;
-  margin: 10px 0 0;
 }
 
 [data-authoring] [data-authoring-quiz] { margin-top: 12px; }

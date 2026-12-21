@@ -3,12 +3,12 @@ import {isLinkedLibraryItem,studioEditUrl} from './views/node-editor.js';
 const unavailable=()=>Error('This item is no longer available for editing in Studio.');
 
 function resolveClass(current,target){
-  if(!current.editable||!target.accountId||current.accountId!==target.accountId)
+  if((!current.editable&&!current.readOnly)||!target.accountId||current.accountId!==target.accountId)
     throw Error('This workspace is read-only.');
   const course=current.dashboard?.classes_teaching?.find(value=>value.id===target.classId);
   const state=current.classStates?.[target.classId];
-  if(!course||!state||course.read_only||course.archived_at||state.marked_for_deletion)throw unavailable();
-  if(state.conflict||state.rejected)throw Error('Resolve the save issue for this class before editing in Studio.');
+  if(!course||!state||(!current.readOnly&&(course.read_only||course.archived_at))||state.marked_for_deletion)throw unavailable();
+  if(!current.readOnly&&(state.conflict||state.rejected))throw Error('Resolve the save issue for this class before editing in Studio.');
   return {course,state};
 }
 
@@ -21,7 +21,7 @@ export function resolveClassesAuthoringSource(current,target){
   const item=unit?.content_items?.find(value=>value.id===itemId);
   if(!item||item.type!==kind||!['lesson','assignment'].includes(kind))throw unavailable();
   if([course,unit,item].some(isLinkedLibraryItem))throw unavailable();
-  return {kind,course,unit,item,state,source:{
+  return {kind,course,unit,item,state,readOnly:current.readOnly===true,source:{
     accountId:current.accountId,workspace:'classes',documentId:course.id,nodeId:item.id
   }};
 }

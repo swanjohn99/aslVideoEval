@@ -1,7 +1,7 @@
-</div></div>
     <section class="authoring-quiz" data-authoring-assessment-quiz aria-label="Assignment quiz" hidden>
       <div class="authoring-viewer-head">
         <h2>Assignment quiz</h2>
+        <button type="button" class="secondary" data-quiz-preview>Preview quiz</button>
         <button type="button" class="secondary" data-authoring-quiz-add>Add quiz question</button>
       </div>
       <label class="authoring-quiz-check">
@@ -44,16 +44,10 @@
         </div>
       </div>
     </section>
-    <section class="authoring-pending" data-authoring-pending aria-label="Pending video uploads" hidden>
-      <h2>Video uploads</h2>
-      <ul data-authoring-pending-list></ul>
-      <template data-authoring-pending-row>
-        <li class="authoring-pending-row">
-          <span data-authoring-pending-label></span>
-          <span data-authoring-pending-status></span>
-          <button type="button" class="secondary small" data-authoring-pending-retry hidden>Retry</button>
-          <button type="button" class="secondary small" data-authoring-pending-cancel hidden>Cancel</button>
-        </li>
-      </template>
-    </section>
-</div>
+    <dialog data-checkpoint-editor aria-label="Edit checkpoint">
+      <label>Question<textarea data-prompt></textarea></label>
+      <div data-fields></div>
+      <p role="alert"></p>
+      <button type="button" data-cancel>Cancel</button>
+      <button type="button" data-save>Save question</button>
+    </dialog>
