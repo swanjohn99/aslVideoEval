@@ -214,6 +214,25 @@ export function bindStudioShell(root, options, active, signal) {
   });
   quiz.refresh(item);
   const dialog = stage.querySelector('[data-checkpoint-editor]');
+  if(!readOnly&&options.actions?.addToLibrary){
+    const copy=document.createElement('button');
+    copy.type='button';copy.className='secondary';copy.textContent='Add to Library';
+    root.querySelector('.authoring-header').append(copy);
+    signal.addEventListener('abort',()=>copy.remove(),{once:true});
+    copy.onclick=async()=>{
+      if(!canWrite()||copy.disabled)return;
+      if(saving||replacing||quiz.isSaving()||dialog.open||discussion.hasPendingWork()||quiz.isDirty()||responses?.busy()){
+        report('Finish the current instruction edit before copying. You do not need to save the parent workspace.');
+        return;
+      }
+      copy.disabled=true;
+      try{
+        const result=await options.actions.addToLibrary();
+        report(result.status==='saved'?'Copy saved to Library.':result.status==='pending'?'Copy saved locally; sync pending. See Activity.':'Copy needs attention. See Activity.');
+      }catch(error){report(error.message);}
+      finally{copy.disabled=false;}
+    };
+  }
   stage.querySelector('[data-quiz-preview]').onclick = () => {
     const questions = item.assessment?.questions || [];
     if (!questions.length) return report('Add a quiz question first.');

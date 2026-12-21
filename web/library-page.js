@@ -138,6 +138,7 @@ async function openLibraryAuthoring(target){
       canDelete:canEdit
     },
     actions:{
+      addToLibrary:entryId!==nodeId?()=>catalog.addCopy(currentItem,resolved.kind):null,
       back:()=>closeEmbeddedAuthoring()
     }
   });

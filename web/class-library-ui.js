@@ -146,7 +146,8 @@ function treeControls(entry,host,{mutate,busy,catalog,act,workspace,onOpenStudio
         row.append(editButton('Add to Library',()=>void act(async()=>{
           const kind=node.type||(node.items?'unit':null);
           if(readOnly())throw Error('This Library tab is read-only.');
-          await catalog.save(exportBranchToLibrary(node,kind));
+          const result=await catalog.addCopy(node,kind);
+          onStatus?.(result.status==='saved'?'Copy saved to Library.':result.status==='pending'?'Copy saved locally; sync pending. See Activity.':'Copy needs attention. See Activity.');
         })));
       }else{
         const link=el('a','button secondary','Open source');link.href='/library?'+new URLSearchParams({type:node.type||'unit',entry:node.library_id});row.append(link);
@@ -240,15 +241,22 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   async function localCatalog(){catalog=await workspace.list();pending.clear();if(!readOnly())for(const rec of await workspace.records())if(rec.outbox)pending.set(rec.id,rec);}
   const blocked=id=>pending.has(id)&&pending.get(id).attempted!==false;
   function pendingSummary(){return [...pending.values()].map(rec=>rec.status==='pending'?'Saved locally; sync pending.':rec.status+': '+(rec.error||'Review required.')).join(' ');}
-  function render(){
+  function render(copyId=null){
     if(closed)return;
     page.querySelector('.teaching-library-toolbar').toggleAttribute('data-read-only',reader());
     const term=search.value.trim().toLocaleLowerCase();
-    entries.replaceChildren();
+    const oldCards=new Map([...entries.querySelectorAll(':scope > [data-library-entry-id]')].map(card=>[card.dataset.libraryEntryId,card]));
+    const visible=[];
+    if(!copyId)entries.replaceChildren();
+    else for(const child of [...entries.children])if(!child.dataset.libraryEntryId)child.remove();
     for(const entry of catalog.filter(x=>(!favoritesOnly||x.favorite)&&(x.title+' '+x.tags.join(' ')).toLocaleLowerCase().includes(term))){
+      if(copyId&&entry.id!==copyId&&oldCards.has(entry.id)){
+        visible.push(oldCards.get(entry.id));continue;
+      }
       const card=cloneHtmlTemplate('class-library-entry-template');
+      card.dataset.libraryEntryId=entry.id;
       const field=part=>card.querySelector('[data-'+part+']');
-      field('title').textContent=entry.title;
+      field('title').textContent=entry.title+(pending.get(entry.id)?.outbox?.addCopy?' · '+(pending.get(entry.id).status==='pending'?'Sync pending':'Needs attention'):'');
       const details=card.querySelector('details');
       details.open=expanded.has(entry.id);
       details.ontoggle=()=>{if(details.open)expanded.add(entry.id);else expanded.delete(entry.id);};
@@ -267,11 +275,11 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       field('copy').hidden=field('link').hidden=!picker;
       field('rename').hidden=field('delete').hidden=!manager();
       field('copy').onclick=()=>void act(async()=>{
-        if(await onChoose(entry,'copy')!==false){closed=true;onClose();}
+        if(await onChoose(entry,'copy')!==false){closed=true;unwatchCopies?.();onClose();}
       });
       field('link').disabled=entry.revision<1||pending.has(entry.id);
       field('link').title=entry.revision<1?'Save online before linking':'Follows source updates while active';
-      field('link').onclick=()=>void act(async()=>{if(await onChoose(entry,'link')!==false){closed=true;onClose();}});
+      field('link').onclick=()=>void act(async()=>{if(await onChoose(entry,'link')!==false){closed=true;unwatchCopies?.();onClose();}});
       field('rename').onclick=()=>void act(async()=>{
         if(reader())throw Error('This Library tab is read-only.');
         const title=prompt('Rename '+type,entry.title);
@@ -292,7 +300,13 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
         if(workspace){await workspace.remove(entry);await localCatalog();status.textContent=pendingSummary()||'Template deleted.';return;}
       });
       for(const b of card.querySelectorAll('button'))if(!b.dataset.studioOpen)b.disabled=b.disabled||controlsDisabled(entry.id);
-      entries.append(card);
+      visible.push(card);
+    }
+    // A background addition keeps existing card nodes (and their controls) in
+    // place. Only the affected card is inserted/replaced in sorted order.
+    if(copyId)for(const card of oldCards.values())if(!visible.includes(card))card.remove();
+    for(const [index,card] of visible.entries()){
+      if(entries.children[index]!==card)entries.insertBefore(card,entries.children[index]||null);
     }
     if(!entries.childElementCount){
       const empty=document.createElement('p');empty.textContent=emptyMessage(term);
@@ -329,10 +343,22 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     await localCatalog();
     render();
   }
+  let copyUpdates=Promise.resolve();
+  const unwatchCopies=workspace.watchCopies?.(id=>{
+    copyUpdates=copyUpdates.catch(()=>{}).then(async()=>{
+      if(closed)return;
+      await localCatalog();
+      if(closed)return;
+      if(!busy&&!refreshing){
+        render(id);
+        status.textContent=pendingSummary()||catalog.length+' cached templates.';
+      }
+    });
+  });
   get('refresh').onclick=()=>void refreshWithReleaseCheck(refresh);
   function close(){
     if(busy){status.textContent='Saving Library changes… Please wait before closing.';return false;}
-    closed=true;onClose();return true;
+    closed=true;unwatchCopies?.();onClose();return true;
   }
   get('close').onclick=close;
   search.oninput=render;

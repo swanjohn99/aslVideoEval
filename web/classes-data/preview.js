@@ -1,5 +1,4 @@
 import {createLibraryCatalog} from './library-catalog.js';
-import {exportBranchToLibrary} from '../../shared/classes-data/library-model.js';
 import {openLibraryPicker} from '../class-library-ui.js';
 import {createClassStore,teacherClassNamespace} from './workspace-store.js';
 import {createClassesAdapter} from './classes-adapter.js';
@@ -52,11 +51,18 @@ const accountMenu=$('account-menu-host')?mountAccountMenu($('account-menu-host')
 }):null;
 const periods=new Set(['current','past','future','archived','draft','inactive']);
 let libraryCatalog;
-const libraries=()=>libraryCatalog||(libraryCatalog=createLibraryCatalog({accountId:account,canExport:canEdit,
+const libraries=()=>libraryCatalog||(libraryCatalog=createLibraryCatalog({accountId:account,canExport:()=>Boolean(writes&&latest?.editable),
   authorize:async write=>{
     const status=await readStatusOrRedirect();
     return status?.account_id===account&&(!write||status.writes_available===true);
   }}));
+async function reportLibraryCopy(source,kind,options={}){
+  const result=await libraries().addCopy(source,kind,options);
+  if(result.status==='saved')notice('Copy saved to '+kind+' Library.');
+  else if(result.status==='pending')notice('Copy saved locally; sync pending. See Activity.');
+  else throw Error(result.error?.message||'Library copy needs attention. See Activity.');
+  return result;
+}
 let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefValue=null;
 let authoringSession=null,authoringParentController=null,authoringMedia=null,cancelAuthoringPreload=null;
 function getAuthoringMedia(){
@@ -385,8 +391,7 @@ function options(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,cou
       const title=prompt('Name of reusable class template',source.title);
       if(title===null)return;
       if(!title.trim())throw Error('Template title is required.');
-      await libraries().save(exportBranchToLibrary({...source,title:title.trim()},'class'));
-      alert('Class template saved to Class Library.');
+      await reportLibraryCopy(source,'class',{title:title.trim()});
     },!canCopy],
     ['Download class outline',()=>downloadOutline(item),false]
   );
@@ -394,7 +399,7 @@ function options(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,cou
     const owner=course||courses().find(c=>c.units.some(u=>u.id===item.id));
     const source=adapter.librarySource(owner.id);
     const node=source.units.find(u=>u.id===item.id)||source.units.flatMap(u=>u.items).find(i=>i.id===item.id);
-    await libraries().save(exportBranchToLibrary(node,kind));
+    await reportLibraryCopy(node,kind);
   },!enabled||isLinkedLibraryItem(item)]);
   if(isLinkedLibraryItem(item))choices.push(['Detach',()=>command({type:'detach',target_id:item.id}),!enabled]);
   choices.push(['Delete '+kind,()=>{
@@ -503,6 +508,10 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
       canDelete:()=>Boolean(canEdit()&&account===resolved.source.accountId)
     },
     actions:{
+      addToLibrary:()=> {
+        const node=adapter.librarySource(currentTarget.classId).units.flatMap(u=>u.items).find(i=>i.id===currentTarget.itemId);
+        return reportLibraryCopy(node,currentTarget.kind);
+      },
       back:()=>closeEmbeddedAuthoring()
     }
   });
@@ -582,7 +591,7 @@ function contentRow(item,unit,course,enabled,match,graceCount=0){
     more.append(button(isLinkedLibraryItem(item)?'Detach':'Add to Library',()=>run(async()=>{
       if(!canEdit())return;
       if(isLinkedLibraryItem(item))await command({type:'detach',target_id:item.id});
-      else{const source=adapter.librarySource(course.id).units.flatMap(u=>u.items).find(i=>i.id===item.id);await libraries().save(exportBranchToLibrary(source,item.kind));}
+      else{const source=adapter.librarySource(course.id).units.flatMap(u=>u.items).find(i=>i.id===item.id);await reportLibraryCopy(source,item.kind);}
     }),'secondary',!enabled));
   }
   if(more){

@@ -1,5 +1,30 @@
 import {activitySummary,mediaActivities,watchActivities,reportActivity} from './background-activity.js';
 
+import {createLibraryWorkspace} from './classes-data/library-workspace.js';
+import {LIBRARY_TYPES} from '../shared/classes-data/library-model.js';
+import {refreshWithReleaseCheck} from './release-guard.js';
+import {assertContentLifecycleCapabilities} from './lifecycle-contracts.js';
+
+async function resumeLibraryCopies(accountId,type=null,id=null){
+  if(globalThis.navigator?.onLine===false)return;
+  const authorize=async()=>{
+    let allowed=false;
+    await refreshWithReleaseCheck(async()=>{
+      const auth=await fetch('/api/auth/status',{credentials:'same-origin',cache:'no-store'});
+      if(!auth.ok||String((await auth.json()).user?.id)!==String(accountId))return;
+      const response=await fetch('/api/lifecycle/capabilities',{credentials:'same-origin',cache:'no-store'});
+      if(!response.ok)return;
+      const caps=await response.json();assertContentLifecycleCapabilities(caps);
+      allowed=caps.writes_available===true;
+    });
+    return allowed;
+  };
+  for(const kind of type?[type]:LIBRARY_TYPES){
+    const workspace=createLibraryWorkspace({accountId,type:kind,authorize,canWrite:()=>false});
+    try{await workspace.resumeCopies(id);}finally{workspace.close();}
+  }
+}
+
 export function mountBackgroundActivity(host,{session,connectivity,accountId=session?.userId}){
   if(!accountId||!host)return ()=>{};
   const doc=host.ownerDocument;
@@ -21,8 +46,9 @@ export function mountBackgroundActivity(host,{session,connectivity,accountId=ses
       retry.onclick=async()=>{
         if(closed||busy.has(row.id))return;
         busy.add(row.id);actionError='';render();
-        try{await (row.retry==='comment'?session.retryComment(row.jobId):session.retry(row.jobId));}
-        catch{actionError='Could not restart this task. Reopen Studio and try again.';}
+        try{if(row.retry==='library-copy')await resumeLibraryCopies(accountId,row.libraryType,row.jobId);
+          else await (row.retry==='comment'?session.retryComment(row.jobId):session.retry(row.jobId));}
+        catch{actionError='Could not restart this task. Connect and try again.';}
         finally{busy.delete(row.id);if(!closed)render();}
       };
       article.append(retry);
@@ -66,12 +92,15 @@ export function mountBackgroundActivity(host,{session,connectivity,accountId=ses
   doc.addEventListener('click',outside);
   host.addEventListener('keydown',escape);
   host.hidden=false;
+  const resumeCopies=()=>void resumeLibraryCopies(accountId).catch(console.warn);
+  globalThis.window?.addEventListener('online',resumeCopies);
+  resumeCopies();
   const unsub=session?.subscribe(value=>{snapshot=value;render();});
   const unsubConnection=connectivity?.subscribe(value=>{offline=value;render();});
   const unsubReports=watchActivities(accountId,value=>{reported=value;render();});
   const onFocusOut=()=>queueMicrotask(()=>{if(!closed&&!list.contains(doc.activeElement))render();});
   list.addEventListener('focusout',onFocusOut);
-  return ()=>{closed=true;unsub?.();unsubConnection?.();unsubReports();close();host.hidden=true;
+  return ()=>{closed=true;globalThis.window?.removeEventListener('online',resumeCopies);unsub?.();unsubConnection?.();unsubReports();close();host.hidden=true;
     button.removeEventListener('click',toggle);closeButton.removeEventListener('click',closeFromButton);doc.removeEventListener('click',outside);host.removeEventListener('keydown',escape);list.removeEventListener('focusout',onFocusOut);
     list.replaceChildren();completed.replaceChildren();};
 }

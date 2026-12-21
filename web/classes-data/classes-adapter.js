@@ -860,7 +860,7 @@ export function createClassesAdapter({
     librarySource(classId){
       requireEdit();
       const rec=records[classId];
-      if(!rec?.working||rec.marked_for_deletion||rec.outbox)throw workspaceError('INVALID_STATE','Class is unavailable or has a pending save.');
+      if(!rec?.working||rec.marked_for_deletion)throw workspaceError('INVALID_STATE','Class is unavailable.');
       return structuredClone(rec.working);
     },
     refresh:options=>serial(()=>fresh(options)),
