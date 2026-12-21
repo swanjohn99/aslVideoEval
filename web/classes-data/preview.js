@@ -566,10 +566,11 @@ function contentRow(item,unit,course,enabled,match,graceCount=0){
   // The shared decorator moves the real status and date controls, not clones.
   decorateTeacherContentRow(row,item,name,open);
   const actions=row.querySelector('.hierarchy-row-actions');
+  if(!enabled)for(const control of row.querySelectorAll('.hierarchy-row-actions button'))control.disabled=true;
+  // View in Studio has its own permission and stays available in saved-only tabs.
   if(actions&&!isLinkedLibraryItem(item)&&!isLinkedLibraryItem(unit)&&!isLinkedLibraryItem(course)){
     actions.prepend(makeContentStudioButton({item,unit,course,cs,enabled}));
   }
-  for(const b of row.querySelectorAll('.hierarchy-row-actions button'))if(!enabled)b.disabled=true;
   const linkedAncestor=isLinkedLibraryItem(course)?course:isLinkedLibraryItem(unit)?unit:null;
   if(isLinkedLibraryItem(item)||linkedAncestor){
     const source=linkedAncestor||item;

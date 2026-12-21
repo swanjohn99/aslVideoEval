@@ -94,6 +94,17 @@ export async function mountAuthoring(root, options) {
     const back = root.querySelector('[data-authoring-back]');
     status.textContent = '';
     back.textContent = options.backLabel;
+    const banner = root.ownerDocument.querySelector('body > aside[aria-label="Prototype environment"]');
+    if (banner) {
+      const fit = () => root.style.top = banner.getBoundingClientRect().height + 'px';
+      const observer = new ResizeObserver(fit);
+      observer.observe(banner);
+      fit();
+      signal.addEventListener('abort', () => {
+        observer.disconnect();
+        root.style.removeProperty('top');
+      }, {once:true});
+    }
     root.hidden = root.inert = false;
     const pendingWork = bindStudioShell(root, options, active, signal);
     const requestBack = bindBack({...options, pendingWork}, status, active, signal);

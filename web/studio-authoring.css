@@ -3,7 +3,14 @@
   background:var(--ui-bg); color:var(--ui-text); overflow:auto; overflow-wrap:anywhere;
 }
 [data-authoring] [hidden], [data-authoring] > p:empty {display:none!important}
-[data-authoring] .authoring-header {display:flex; align-items:center; gap:12px; flex-wrap:wrap}
+[data-authoring] .authoring-header {
+  display:flex; flex:none; align-items:center; gap:12px; flex-wrap:wrap;
+  position:sticky; top:0; z-index:2; background:var(--ui-bg);
+}
+[data-authoring] .authoring-header [data-authoring-back] {
+  display:inline-flex; align-items:center; min-height:44px; padding:8px 16px;
+  font-weight:600; white-space:nowrap;
+}
 [data-authoring] #authoring-title {margin-right:auto}
 [data-authoring] .workspace {flex:1; min-height:0; width:100%}
 [data-authoring] [data-checkpoint-editor] textarea {display:block; min-width:min(24rem,65vw)}

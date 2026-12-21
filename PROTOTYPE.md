@@ -11,7 +11,7 @@ Keep this single handover current on prototype; update only changed fields, usin
 - Entry points: web/studio-authoring.js, web/studio-authoring-shell.js, web/unit-discussion.js, web/templates/studio-*.html.
 - Existing implementation / reuse: Evaluation, Edit and Read-only mount the same discussion controller, instructions, composer, timeline and teacher feedback panel. Embedded workspaces use parent saves and omit student threads and breadcrumbs.
 - Temporary `PROTOTYPE(#issue):` shortcuts: None yet.
-- Remaining work / blockers: #547 enabled. Verify visual parity, recording, offline recovery, multiple tabs and assignment replacement in deployed workspaces before porting.
+- Remaining work / blockers: #547 View in Studio stays enabled in saved-only rows. Edit and View share Back below the prototype banner. Verify visual parity, recording, offline recovery, multiple tabs and assignment replacement in deployed workspaces before porting.
 - Accepted prototype SHA: Not frozen.
 
 Existing rollout, release verification and storage
