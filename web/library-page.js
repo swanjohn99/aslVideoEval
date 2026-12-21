@@ -16,6 +16,7 @@ import {libraryType,libraryUrl} from './library-route.js';
 import {createStandaloneResponseRequest} from './response-library-adapter.js';
 import {bindStudioLink,openStudioTab} from './studio-tab.js';
 import {mountAuthoring} from './studio-authoring.js';
+import {scheduleAuthoringPreload} from './studio-authoring-preload.js';
 import {createAuthoringMediaClient} from './studio-authoring-media.js';
 import {loadLibraryAuthoringTarget,saveLibraryAuthoringPatch} from './classes-data/library-authoring-source.js';
 
@@ -24,7 +25,7 @@ const storage=new CloudflareStorage();
 storage.view='teaching';
 const $=id=>document.getElementById(id);
 let workspace,session,identity,catalog,libraryBrowser=null;
-const authoring={session:null,controller:null,media:null};
+const authoring={session:null,controller:null,media:null,cancelPreload:null};
 function getAuthoringMedia(){
   if(authoring.media?.user?.id===identity?.id)return authoring.media;
   authoring.media?.dispose();
@@ -92,9 +93,11 @@ async function boot(user=null){
       window.addEventListener('storage',event=>{
         if(event.key===marker&&event.newValue!==String(identity.id)){closeEmbeddedAuthoring();disposeAuthoringMedia();location.reload();}
       });
-      window.addEventListener('pagehide',()=>{closeEmbeddedAuthoring();disposeAuthoringMedia();catalog.close();session.release();},{once:true});
+      window.addEventListener('pagehide',()=>{authoring.cancelPreload?.();closeEmbeddedAuthoring();disposeAuthoringMedia();catalog.close();session.release();},{once:true});
       window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
       await mount();
+      authoring.cancelPreload?.();
+      authoring.cancelPreload=scheduleAuthoringPreload({enabled:owns(),win:window});
     };
     const acquired=await session.acquire(identity.id);
     if(acquired||session.snapshot().state==='blocked')return start(acquired);

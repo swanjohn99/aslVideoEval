@@ -1,0 +1,19 @@
+{
+  "id": "evaluation-reconcile-offline-rollout",
+  "kind": "behavioral",
+  "summary": "Reconcile accepted Evaluation updates for lessons and assignments safely and preload side-effect-free Authoring modules after parent readiness (#514)",
+  "paths": [
+    "web/classes-data/evaluation-reconcile.js",
+    "web/studio-authoring-preload.js",
+    "web/app.js",
+    "web/studio-authoring.js",
+    "web/classes-data/preview.js",
+    "web/library-page.js"
+  ],
+  "runner": "node",
+  "test": "tests/red-green/evaluation-reconcile-offline-rollout.test.js",
+  "testName": "reconcileEvaluationTeacherUpdate handles accepted assignment updates and removals safely while preloadAuthoringModules stays side-effect-free",
+  "expectFailureOnBase": {
+    "message": "RED-GREEN: web/classes-data/evaluation-reconcile.js and preloadAuthoringModules must exist and reconcile Evaluation updates safely"
+  }
+}

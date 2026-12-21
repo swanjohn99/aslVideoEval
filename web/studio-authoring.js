@@ -126,6 +126,8 @@ function mergePendingWork(parentPending, editorPending) {
   };
 }
 
+export {preloadAuthoringModules, scheduleAuthoringPreload} from './studio-authoring-preload.js';
+
 async function resolveInstructions({instructions, item}) {
   if (instructions !== undefined || item === undefined) return instructions;
   const {authoringInstructionRows, authoringItemInstructions} = await import('./studio-authoring-instructions.js');

@@ -1,42 +1,14 @@
 [
   {
     "file": "web/app.js",
-    "sha256": "0c66b15e183f49bee504b9340dd7532bca450c0cde971255ec762d24f7f7303a",
-    "lines": [211, 212, 213, 214, 215, 216, 262, 1055, 2461, 2468, 2510, 2564, 2572, 2705, 2725, 4055, 5018, 5019, 5020, 5021, 5022, 5023, 5024, 5025, 5026, 5027, 5028, 5029, 5030, 5031, 5032, 5087, 5088, 5089, 5116, 5197, 5308, 5310, 5342, 5343, 5353, 5960, 6067, 6081, 6132],
-    "reason": "Standalone Studio browser entrypoint wiring for retiring legacy Library and Classes direct-edit URLs in loadLmsContext; web/app.js binds top-level browser DOM/window globals and cannot be imported in Node c8, while all Library authoring and patch logic has Node coverage.",
+    "sha256": "963a64f15783124f959acde01043cff82435a085983334716d66cf7861f14171",
+    "lines": [57, 2729, 2734, 2738, 2739, 2740, 2741, 2742, 2743, 2744, 2745, 2746, 2747, 2748, 2749, 2750, 2751, 2752, 2753, 2754, 2755, 2756, 2757, 2758, 2759, 2760, 2761, 2762, 2763, 2764, 2765, 2766, 2767, 2768, 2769, 2770, 2771, 2772, 2773, 2774, 2775, 2776, 2777, 2778, 5478, 6120, 6121, 6350],
+    "reason": "Standalone Studio browser entrypoint wiring delegating storage.onTeacherClassUpdated to web/classes-data/evaluation-reconcile.js and guarding teacher pending work in refreshCloudWorkspace; web/app.js binds top-level browser DOM/window globals and cannot be imported in Node c8, while all reconciliation logic in web/classes-data/evaluation-reconcile.js has 100% Node coverage.",
     "tests": [
       {
-        "file": "tests/functional-sync/browser/library-embedded-authoring.test.js",
-        "name": "All four instructional Libraries use embedded Authoring, guard read-only tabs, preserve context, and retire direct Studio Library edit URLs",
-        "behavior": "Navigates to legacy /studio?view=teaching&library_entry=... URLs with and without edit=1 in Chromium and verifies web/app.js strips Library edit parameters and stays in ordinary Evaluation browsing without acquiring a Library lock."
-      },
-      {
-        "file": "tests/functional-sync/browser/authoring-quizzes-cutover.test.js",
-        "name": "Classes cutover: both launchers, assignment quiz/checkpoint round trips, read-only guards, concurrent Evaluation, and student view",
-        "behavior": "Navigates to legacy /studio?...&edit=1&from=classes in Chromium and verifies web/app.js strips edit/from and stays in ordinary published Evaluation browsing without entering isolated Classes draft mode."
-      }
-    ]
-  },
-  {
-    "file": "web/classes-data/preview.js",
-    "sha256": "6e10bb09417ba0af56f549f2b27b1badca789d0d8be8cff779fb140f790ba46b",
-    "lines": [482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493, 670, 671, 672, 673, 674, 675, 676, 677, 679, 700, 701, 703],
-    "reason": "Classes browser DOM entrypoint wiring for embedded Authoring (openEmbeddedAuthoring adapter save/replacement callbacks, disabled launcher tooltip/aria-description attributes, and editDialog read-only inspection/Studio launcher wiring); all launcher, adapter, mutations, media client, editor, quiz, and lock logic has Node coverage.",
-    "tests": [
-      {
-        "file": "tests/functional-sync/browser/classes-embedded-authoring.test.js",
-        "name": "Staged Classes embedded Authoring launches from row and node editor with zero transition requests, guards read-only tab and ownership loss, and restores state on both Back paths",
-        "behavior": "Exercises both real Classes Edit in Studio launch controls in Chromium under ?authoring=embedded, traces transition requests, verifies second read-only tab and both Back paths."
-      },
-      {
-        "file": "tests/functional-sync/browser/authoring-rich-text-video.test.js",
-        "name": "Classes embedded Authoring supports rich-text CRUD, player selection, controlled recording, denied permission, upload cancellation, Back guards, and zero Evaluation requests",
-        "behavior": "Exercises default /classes lesson launch into embedded Authoring in Chromium, verifying rich-text add/edit/cancel/delete, video upload and player selection, controlled recording, denied permission, Back guards, repeated entry, and zero Evaluation requests."
-      },
-      {
-        "file": "tests/functional-sync/browser/authoring-quizzes-cutover.test.js",
-        "name": "Classes cutover: both launchers, assignment quiz/checkpoint round trips, read-only guards, concurrent Evaluation, and student view",
-        "behavior": "Exercises both real Classes launchers for assignments, quiz checkpoint and ordinary quiz round trips, read-only Classes keeping both launchers visible and disabled with accessible reasons, direct edit URL blocking, concurrent Evaluation, and student view."
+        "file": "tests/functional-sync/browser/evaluation-reconcile-offline-rollout.test.js",
+        "name": "Evaluation reconciles accepted Classes updates in place without disrupting active review, handles removal safely, and coexists with all five editable parents",
+        "behavior": "Opens Evaluation alongside Classes in Chromium, edits and saves an assignment in Classes Authoring, verifies accepted updates reconcile in place without disrupting unsaved Evaluation work, verifies unaccepted working edits do not leak, and verifies unpublishing while busy defers removal with a notice."
       }
     ]
   },

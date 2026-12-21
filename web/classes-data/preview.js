@@ -14,6 +14,7 @@ import {classesOutlineSchedule} from '../schedule-summary.js';
 import {openNodeEditor,isLinkedLibraryItem} from './views/node-editor.js';
 import {launchClassesAuthoringSource,resolveClassesAuthoringSource,studioDisabledReason,supportsEmbeddedClassesAuthoring} from './classes-authoring-source.js';
 import {mountAuthoring} from '../studio-authoring.js';
+import {scheduleAuthoringPreload} from '../studio-authoring-preload.js';
 import {createAuthoringMediaClient} from '../studio-authoring-media.js';
 import {openStudentAccessDialog} from './views/student-access-dialog.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
@@ -57,7 +58,7 @@ const libraries=()=>libraryCatalog||(libraryCatalog=createLibraryCatalog({accoun
     return status?.account_id===account&&(!write||status.writes_available===true);
   }}));
 let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefValue=null;
-let authoringSession=null,authoringParentController=null,authoringMedia=null;
+let authoringSession=null,authoringParentController=null,authoringMedia=null,cancelAuthoringPreload=null;
 function getAuthoringMedia(){
   if(authoringMedia&&authoringMedia.user?.id===account)return authoringMedia;
   authoringMedia?.dispose();
@@ -801,6 +802,8 @@ async function start(){
     onError:e=>error(e.message)
   });
   await adapter.load({beforeFresh});
+  cancelAuthoringPreload?.();
+  cancelAuthoringPreload=scheduleAuthoringPreload({enabled:canEdit(),win:window});
 }
 $('add-class').onclick=()=>editDialog({kind:'class'});
 $('add-class-from-library').onclick=()=>run(()=>openLibraryPicker({catalog:libraries(),type:'class',onChoose:async (entry,mode)=>{
@@ -838,7 +841,7 @@ window.addEventListener('online',()=>{
 window.addEventListener('beforeunload',e=>{
   if(!studentMode&&(latest?.dirty||latest?.pending)){e.preventDefault();e.returnValue='';}
 });
-window.addEventListener('pagehide',()=>{if(!studentMode){closeEmbeddedAuthoring();disposeAuthoringMedia();clearTimeout(teacherBoundaryTimer);organizer.dispose();libraryCatalog?.close();adapter?.close();}});
+window.addEventListener('pagehide',()=>{if(!studentMode){cancelAuthoringPreload?.();closeEmbeddedAuthoring();disposeAuthoringMedia();clearTimeout(teacherBoundaryTimer);organizer.dispose();libraryCatalog?.close();adapter?.close();}});
 decorateMenuIcons(document.querySelector('.portal-topbar'));
 bindStudioLink($('classes-back'),{preserveTarget:true,allowSameTabFallback:false,getAccountId:()=>account||null,onStatus:reportStudioStatus});
 bindStudioLink(document.querySelector('.portal-topbar a.brand'),{getUrl:()=>$('classes-back')?.getAttribute('href')||'/studio',preserveTarget:true,allowSameTabFallback:false,getAccountId:()=>account||null,onStatus:reportStudioStatus});
