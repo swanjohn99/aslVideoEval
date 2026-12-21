@@ -151,6 +151,7 @@ function renderOfflineReadiness(){
     : 'Offline workspace not ready yet. Open this page online to cache its assets.';
 }
 function renderControls(){
+  document.querySelector('.portal-topbar')?.toggleAttribute('data-read-only',latest?.readOnly===true);
   renderSaveStatus();
   const offline=navigator.onLine===false;
   const editableNow=Boolean(writes&&latest&&!latest.readOnly);

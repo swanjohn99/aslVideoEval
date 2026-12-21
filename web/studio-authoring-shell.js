@@ -40,7 +40,8 @@ export function bindStudioShell(root, options, active, signal) {
   signal.addEventListener('abort', () => {
     for (const style of styles) style.setAttribute('media', 'not all');
   }, {once:true});
-  root.querySelector('#authoring-title').textContent = readOnly ? 'Studio · Read-only' : 'Studio · Edit';
+  root.querySelector('.authoring-header').toggleAttribute('data-read-only',Boolean(readOnly));
+  root.querySelector('#authoring-title').textContent = readOnly ? 'Studio' : 'Studio · Edit';
   moveAccountActions(root, signal);
   let item = options.item;
   let saving = false;

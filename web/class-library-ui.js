@@ -242,6 +242,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   function pendingSummary(){return [...pending.values()].map(rec=>rec.status==='pending'?'Saved locally; sync pending.':rec.status+': '+(rec.error||'Review required.')).join(' ');}
   function render(){
     if(closed)return;
+    page.querySelector('.teaching-library-toolbar').toggleAttribute('data-read-only',reader());
     const term=search.value.trim().toLocaleLowerCase();
     entries.replaceChildren();
     for(const entry of catalog.filter(x=>(!favoritesOnly||x.favorite)&&(x.title+' '+x.tags.join(' ')).toLocaleLowerCase().includes(term))){

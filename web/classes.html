@@ -12,6 +12,7 @@
 <body class="cloud-portal cloud-classes-mode classes-preview">
 <header class="portal-topbar">
 <a class="brand" href="/" aria-label="VisiblyEd ClipResponse home"><span class="brand-mark" aria-hidden="true"><b>s.</b><i></i><i></i><i></i></span><span>VisiblyEd<span class="brand-caption">CLIPRESPONSE</span></span></a>
+<span class="workspace-read-only-label" title="This tab is read-only. Use the editable workspace to make changes. You can browse and compare saved content here."><span aria-hidden="true">🔒</span> Read-only</span>
 <div id="classes-header-controls" class="classes-toolbar">
 <div class="classes-title"><h1>Classes</h1></div>
 <label class="class-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search selected classes, units, lessons and assignments</span><input id="class-search" type="search" placeholder="Search classes, units, lessons…" autocomplete="off"></label>
@@ -31,6 +32,7 @@
   <div>
     <h1 id="authoring-title">Studio</h1>
   </div>
+  <span class="workspace-read-only-label" title="This tab is read-only. Use the editable workspace to make changes. You can browse and compare saved content here."><span aria-hidden="true">🔒</span> Read-only</span>
 </header>
 <p role="status" data-authoring-status></p>
 <p data-authoring-loading hidden>Loading instructions…</p>
@@ -651,7 +653,7 @@
 <template id="organizer-sort-header-template"><div class="browser-sort-header" role="group"><button type="button" class="quiet" data-sort="name">Name</button><span class="browser-sort-students">Students</span><button type="button" class="quiet" data-sort="date">Schedule</button><button type="button" class="quiet" data-sort="status">Status</button><span class="browser-sort-actions">Actions</span></div></template><!-- /html-partial -->
 <!-- html-partial: class-library-browser.html --><template id="class-library-browser-template">
   <section class="classes-section" aria-label="Class Library">
-    <header class="teaching-library-toolbar"><h1>Class Library</h1><button data-close type="button" class="secondary" aria-label="Close Class Library">×</button></header>
+    <header class="teaching-library-toolbar"><h1>Class Library</h1><span class="workspace-read-only-label" title="This tab is read-only. Use the editable workspace to make changes. You can browse and compare saved content here."><span aria-hidden="true">🔒</span> Read-only</span><button data-close type="button" class="secondary" aria-label="Close Class Library">×</button></header>
     <p class="form-note">Reusable class outlines contain teaching material, not student work or class administration.</p>
     <label>Search templates <input data-search type="search" placeholder="Search class titles"></label>
     <button data-refresh type="button" class="secondary">Refresh</button>
