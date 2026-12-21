@@ -34,6 +34,7 @@ function resolveFallbackContext(classes, currentClassId) {
   };
 }
 
+/** @param {{teacherData?: any, current?: any}} [options] */
 export function reconcileEvaluationTeacherUpdate({teacherData, current = {}} = {}) {
   const classes = Array.isArray(teacherData?.classes_teaching) ? teacherData.classes_teaching : [];
   const lessons = Array.isArray(teacherData?.unit_lessons) ? teacherData.unit_lessons : [];
