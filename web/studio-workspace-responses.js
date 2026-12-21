@@ -6,8 +6,9 @@ import {flattenLessonText} from './assignment-lesson.js';
 const pickers = new WeakMap();
 
 export function workspaceResponses(storage, canWrite, status) {
-  const dialog = document.getElementById('shared-response-library-dialog');
-  if (!(dialog instanceof HTMLDialogElement)) throw Error('Missing response library dialog.');
+  const element = document.getElementById('shared-response-library-dialog');
+  if (!(element instanceof HTMLDialogElement)) throw Error('Missing response library dialog.');
+  const dialog = element;
   const notify = message => { status.textContent = message; };
   function open(initial, choose) {
     if (!canWrite()) return;
