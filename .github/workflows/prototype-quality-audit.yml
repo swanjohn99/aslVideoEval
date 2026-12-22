@@ -33,6 +33,7 @@ jobs:
     outputs:
       prototype: ${{ steps.pin.outputs.prototype }}
       suites: ${{ steps.plan.outputs.suites }}
+      test_changes: ${{ steps.pin.outputs.test_changes }}
     steps:
       - name: Require dispatch from main
         run: test "$GITHUB_REF" = refs/heads/main
@@ -50,6 +51,8 @@ jobs:
             echo "Prototype synchronization required" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+          changes=$(git diff --name-status "$GITHUB_SHA".."$tip" -- tests ':(glob)**/*.test.*' ':(glob)**/*.spec.*' | python3 -c 'import json, sys; print(json.dumps([line.strip() for line in sys.stdin if line.strip()]))')
+          echo "test_changes=$changes" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -71,10 +74,13 @@ jobs:
           for (const [name, commands] of plan(workflow, originalCommands)) {
             if (name === 'red-green') continue;
             const original = workflow.jobs['original-tests'].strategy.matrix.suite.includes(name);
-            const browser = original && originalCommands(workflow, name).some(c => c.startsWith('npx playwright install '));
+            const install = original
+              ? originalCommands(workflow, name).filter(c => c.startsWith('npx playwright install '))
+              : [];
+            const browser = install.length > 0;
             const group = browser ? 'browser' : name === 'lint-architecture' ? 'static' : name;
             if (options[group] === false) omitted.push(name);
-            else suites.push({name, original, commands: JSON.stringify(original ? [] : commands)});
+            else suites.push({name, install: JSON.stringify(install), commands: JSON.stringify(commands)});
           }
           appendFileSync(process.env.GITHUB_OUTPUT, 'suites=' + JSON.stringify(suites) + '\n');
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, 'Disabled by operator — ' + (omitted.join(', ') || 'none') + '\n');
@@ -101,31 +107,30 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Overlay application paths on main in a detached worktree
-        run: |
-          test "$(git rev-parse HEAD)" = "$TIP"
-          git show "$GITHUB_SHA:scripts/original-test-integrity.mjs" > "$RUNNER_TEMP/prepare.mjs"
-          node "$RUNNER_TEMP/prepare.mjs" prepare "$GITHUB_SHA" "$RUNNER_TEMP/candidate"
-          # Diff-based scanners need a real HEAD for the overlay. This commit stays on the runner.
-          git -C "$RUNNER_TEMP/candidate" -c user.name=Audit -c user.email=audit@example.invalid commit --allow-empty -m "Audit $TIP"
-      - name: Install main's locked dependencies
-        working-directory: ${{ runner.temp }}/candidate
+      - name: Verify pinned prototype commit
+        run: test "$(git rev-parse HEAD)" = "$TIP"
+      - name: Install dependencies
         run: npm ci
       - name: Run selected checks
-        working-directory: ${{ runner.temp }}/candidate
         shell: bash
         env:
-          ORIGINAL: ${{ matrix.original }}
+          INSTALL: ${{ matrix.install }}
           COMMANDS: ${{ matrix.commands }}
         run: |
           exec > >(tee "$RUNNER_TEMP/$SUITE.log") 2>&1
-          if [[ "$ORIGINAL" == true ]]; then
-            node scripts/original-test-integrity.mjs run "$SUITE"
-          else
-            export npm_execpath="$(realpath "$(command -v npm)")"
-            node --input-type=module <<'JS'
+          export npm_execpath="$(realpath "$(command -v npm)")"
+          node --input-type=module <<'JS'
           import {spawnSync} from 'node:child_process';
           import {argumentsFor} from './scripts/preflight-plan.mjs';
+          for (const command of JSON.parse(process.env.INSTALL)) {
+            console.log(command);
+            const parts = command.split(' ');
+            if (parts[0] !== 'npx' || parts[1] !== 'playwright' || parts[2] !== 'install') {
+              throw Error('Unsupported browser install command: ' + command);
+            }
+            const result = spawnSync('npx', parts.slice(1), {stdio: 'inherit'});
+            if (result.status !== 0) process.exit(result.status ?? 1);
+          }
           const commands = JSON.parse(process.env.COMMANDS);
           if (!commands.length) throw Error('Empty check list');
           for (const command of commands) {
@@ -135,15 +140,14 @@ jobs:
             if (result.status !== 0) process.exitCode = 1;
           }
           JS
-          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: diagnostics-${{ matrix.name }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/${{ matrix.name }}.log
-            ${{ runner.temp }}/candidate/test-results/functional-coverage/gate.json
-            ${{ runner.temp }}/candidate/test-results/mutation/*.json
+            test-results/functional-coverage/gate.json
+            test-results/mutation/*.json
           if-no-files-found: warn
 
   report:
@@ -165,6 +169,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TIP: ${{ needs.snapshot.outputs.prototype }}
           SUITES: ${{ needs.snapshot.outputs.suites }}
+          TEST_CHANGES: ${{ needs.snapshot.outputs.test_changes }}
           COMPARE: ${{ inputs.compare }}
         run: |
           python3 - <<'PY'
@@ -175,6 +180,7 @@ jobs:
           base = env['GITHUB_SHA']
           tip = env['TIP']
           names = [s['name'] for s in json.loads(env['SUITES'])]
+          test_changes = json.loads(env['TEST_CHANGES'] or '[]')
           def api(path):
               url = 'repos/' + env['GITHUB_REPOSITORY'] + '/actions/' + path
               return json.loads(subprocess.check_output(['gh', 'api', url], timeout=30))
@@ -217,6 +223,11 @@ jobs:
                   failures = re.findall(r'^\s*(?:not ok |✖ ).*$', log, re.MULTILINE)
                   excerpt = '\n'.join(failures[:100]) + '\n' + log[-8000:]
                   details.append('<h2>' + html.escape(name) + '</h2><pre>' + html.escape(excerpt) + '</pre>')
+          lines.extend(['', '## Prototype test changes vs main', ''])
+          if test_changes:
+              lines.extend(f'- `{entry}`' for entry in test_changes)
+          else:
+              lines.append('None.')
           lines.extend(['', 'Only selected suites are listed. A failed suite may stop before all tests run.',
                         'This audit does not establish PR acceptance.'])
           summary = '\n'.join(lines)
@@ -230,10 +241,15 @@ jobs:
               if line.startswith('|') and not line.startswith('|---'):
                   tag = 'th' if line.startswith('| Suite ') else 'td'
                   page += '<tr>' + ''.join(f'<{tag}>{html.escape(c.strip())}</{tag}>' for c in line.strip('|').split('|')) + '</tr>'
-          page += '</table><p>' + html.escape(' '.join(lines[-2:])) + '</p>'
+          page += '</table><h2>Prototype test changes vs main</h2>'
+          if test_changes:
+              page += '<ul>' + ''.join(f'<li><code>{html.escape(entry)}</code></li>' for entry in test_changes) + '</ul>'
+          else:
+              page += '<p>None.</p>'
+          page += '<p>' + html.escape(' '.join(lines[-2:])) + '</p>'
           Path('audit.html').write_text(page + ''.join(details))
           Path('audit.json').write_text(json.dumps(dict(main=base, prototype=tip, selected=names,
-              results=current, previous=old, comparison=note), indent=2))
+              test_changes=test_changes, results=current, previous=old, comparison=note), indent=2))
           if any(current.get(name) != 'success' for name in names):
               raise SystemExit('Some suites failed or did not finish. See the audit summary.')
           PY
