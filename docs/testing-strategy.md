@@ -126,6 +126,12 @@ The trusted policy checks tracked/untracked control changes against origin/main 
 
 For the exploration cycle, keep PROTOTYPE.md at the repository root on prototype: issue link, original main SHA, last synced main SHA, reviewed existing implementations/reuse, explicitly temporary shortcuts, remaining work, and frozen accepted SHA. Use PROTOTYPE(#issue): markers and issue-linked commits. Preserve accepted work before recreating/resetting prototype, and implement the production port from current main rather than merging the prototype branch. Initial permanent-branch creation is coordinated with #522 only after both workflow changes are merged.
 
+### Prototype quality audit
+
+Prototype verification is split into two stages: fast browser-free `Prototype preflight` during active development, and the manual `Prototype Quality Audit` workflow (`.github/workflows/prototype-quality-audit.yml`) once the owner is satisfied with the prototype.
+
+Dispatched manually from `main`, `Prototype Quality Audit` verifies that `main` is an ancestor of `origin/prototype`, derives the suite plan from `main`'s `pr-acceptance.yml` (excluding `red-green`), and runs each selected suite directly on the `prototype` checkout using `prototype`'s own test suite and `main`'s SHA as the diff base for static analysis and coverage. The audit summary and `audit.html` / `audit.json` artifacts also list any added, modified, or deleted test files between `main` and `prototype`. When failures appear, the owner reviews them with the agent to decide whether to fix the application code or explicitly approve updating the affected tests on `prototype`. The audit does not establish PR acceptance; the eventual `main`-based integration PR still runs the complete `PR acceptance` gate (including `Original tests`, `ORIGINAL-TEST-EXCEPTION` for modified existing tests, and `red-green`).
+
 
 ### Prototype connector publishing and diagnostics
 
