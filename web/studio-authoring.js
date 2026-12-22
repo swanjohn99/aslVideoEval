@@ -25,6 +25,7 @@ function bindBack({historyWindow, pendingWork, actions}, status, active, signal)
   const enter = () => history.pushState({authoring:true}, '');
   enter();
   historyWindow.addEventListener('popstate', () => {
+    if (history.state?.authoring === true) return;
     navigating = false;
     if (blocked()) enter();
     else exit();
@@ -82,8 +83,8 @@ export async function mountAuthoring(root, options) {
   sessions.add(root);
   parentSignal?.addEventListener('abort', dispose, {once:true, signal});
   try {
-    const [acquired, {bindStudioShell}] = await Promise.all([
-      readOnly || session.acquire(key), import('./studio-authoring-shell.js')
+    const [acquired, shell] = await Promise.all([
+      readOnly || session.acquire(key), options.editor ? import('./studio-authoring-shell.js') : null
     ]);
     if (!acquired || !active()) {
       dispose();
@@ -94,7 +95,7 @@ export async function mountAuthoring(root, options) {
     const back = root.querySelector('[data-authoring-back]');
     status.textContent = '';
     back.textContent = options.backLabel;
-    const banner = root.ownerDocument.querySelector('body > aside[aria-label="Prototype environment"]');
+    const banner = root.ownerDocument?.querySelector?.('body > aside[aria-label="Prototype environment"]');
     if (banner) {
       const fit = () => root.style.top = banner.getBoundingClientRect().height + 'px';
       const observer = new ResizeObserver(fit);
@@ -106,9 +107,9 @@ export async function mountAuthoring(root, options) {
       }, {once:true});
     }
     root.hidden = root.inert = false;
-    const pendingWork = bindStudioShell(root, options, active, signal);
+    const pendingWork = shell ? shell.bindStudioShell(root, options, active, signal) : options.pendingWork;
     const requestBack = bindBack({...options, pendingWork}, status, active, signal);
-    back.addEventListener('click', requestBack, {signal});
+    if (typeof options.actions?.back === 'function') back.addEventListener('click', requestBack, {signal});
     back.focus();
     return {active, dispose, readOnly};
   } catch (error) {

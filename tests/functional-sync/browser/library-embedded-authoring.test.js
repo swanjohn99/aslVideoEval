@@ -39,17 +39,16 @@ async function editAndVerifyAuthoring({page, context, editButton, label, instruc
     const authoring = page.locator('section[data-authoring]');
     await authoring.waitFor({state: 'visible'});
     assert.equal(context.pages().length, pagesBefore, `${label}: must not open a new tab`);
-    assert.equal(await authoring.locator('[data-authoring-breadcrumb]').textContent(), expectedBreadcrumb);
     assert.equal(await authoring.locator('[data-authoring-back]').textContent(), expectedBackLabel);
     assert.equal(transitionRequests.length, 0, `${label}: entering Authoring must make zero extra auth/Library document requests`);
 
     // Add and save an instruction.
-    await authoring.locator('[data-authoring-text]').click();
+    await authoring.getByRole('button', {name: '+ Add instruction'}).click();
     const editor = authoring.locator('[data-authoring-editor]');
     await editor.waitFor({state: 'visible'});
     await editor.locator('[contenteditable="true"]').fill(instructionText);
-    await authoring.locator('[data-authoring-save]').click();
-    await authoring.locator('[data-authoring-list]').getByText(instructionText).waitFor({state: 'visible'});
+    await editor.locator('[data-submit]').click();
+    await authoring.locator('[data-comments]').getByText(instructionText).waitFor({state: 'visible'});
 
     // Return via labeled Back button and verify zero reload / extra pages.
     await authoring.locator('[data-authoring-back]').click();
@@ -60,7 +59,7 @@ async function editAndVerifyAuthoring({page, context, editButton, label, instruc
     transitionRequests.length = 0;
     await editButton.click();
     await authoring.waitFor({state: 'visible'});
-    await authoring.locator('[data-authoring-list]').getByText(instructionText).waitFor({state: 'visible'});
+    await authoring.locator('[data-comments]').getByText(instructionText).waitFor({state: 'visible'});
     assert.equal(transitionRequests.length, 0, `${label}: re-entering Authoring must make zero extra auth/Library document requests`);
 
     await page.goBack();
@@ -77,20 +76,23 @@ async function verifyReadOnlyReader({context, url, entryTitle, rootLabel}) {
   await reader.getByText(entryTitle, {exact: true}).first().waitFor();
   await reader.getByText(entryTitle, {exact: true}).first().click();
 
-  const readerEditButtons = reader.getByRole('button', {name: 'Edit in Studio', exact: true});
-  const count = await readerEditButtons.count();
-  assert.ok(count >= 1, `${rootLabel}: read-only tab must keep Edit in Studio visible`);
+  assert.equal(await reader.locator('.teaching-library-toolbar[data-read-only]').count(), 1, `${rootLabel}: read-only toolbar must be marked data-read-only`);
+  assert.equal(await reader.getByRole('button', {name: 'Edit in Studio', exact: true}).count(), 0, `${rootLabel}: read-only tab must reserve Edit in Studio for editable mode`);
+  const readerViewButtons = reader.getByRole('button', {name: 'View in Studio', exact: true});
+  const count = await readerViewButtons.count();
+  assert.ok(count >= 1, `${rootLabel}: read-only tab must keep View in Studio visible`);
   for (let i = 0; i < count; i++) {
-    const btn = readerEditButtons.nth(i);
-    assert.equal(await btn.isDisabled(), true, `${rootLabel}: Edit in Studio must be disabled in read-only tab`);
-    const desc = await btn.getAttribute('aria-description');
-    const title = await btn.getAttribute('title');
-    assert.ok(desc && /read-only/i.test(desc), `${rootLabel}: must expose accessible aria-description`);
-    assert.ok(title && /read-only/i.test(title), `${rootLabel}: must expose title reason`);
+    assert.equal(await readerViewButtons.nth(i).isEnabled(), true, `${rootLabel}: View in Studio must stay enabled in read-only tab`);
   }
+  assert.equal(await reader.locator('article button:not([data-studio-open]):not([disabled]):not([hidden])').count(), 0, `${rootLabel}: non-Studio edit controls must stay disabled`);
 
-  // Clicking disabled button must not activate Authoring; browsing/search continues working.
-  assert.equal(await reader.locator('section[data-authoring]').isVisible(), false);
+  // Clicking View in Studio opens read-only Studio and returns cleanly; browsing/search continues working.
+  await readerViewButtons.first().click();
+  const roAuthoring = reader.locator('section[data-authoring]');
+  await roAuthoring.waitFor({state: 'visible'});
+  assert.equal(await roAuthoring.locator('.authoring-header[data-read-only]').count(), 1, `${rootLabel}: read-only Studio header must be marked data-read-only`);
+  await roAuthoring.locator('[data-authoring-back]').click();
+  await roAuthoring.waitFor({state: 'hidden'});
   await reader.locator('[data-search]').fill('no-such-template-xyz');
   assert.equal(await reader.getByText(entryTitle, {exact: true}).count(), 0);
   await reader.locator('[data-search]').fill(entryTitle);

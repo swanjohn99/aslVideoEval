@@ -85,7 +85,9 @@ test('Evaluation coexists with five editors and a reader recovers an offline del
     await reader.locator('[data-manager-note]').filter({hasText: 'Read-only tab'}).waitFor();
     await reader.locator('[data-refresh]:enabled').waitFor();
     await reader.getByText(title, {exact: true}).click();
-    assert.equal(await reader.getByRole('button', {name: 'Edit in Studio', exact: true}).isDisabled(), true);
+    assert.equal(await reader.getByRole('button', {name: 'Edit in Studio', exact: true}).count(), 0);
+    assert.equal(await reader.getByRole('button', {name: 'View in Studio', exact: true}).isEnabled(), true);
+    assert.equal(await reader.locator('article button:not([data-studio-open]):not([disabled]):not([hidden])').count(), 0);
     assert.deepEqual(await assignmentStorage(reader, user.id), pending);
 
     await editor.close();
@@ -100,6 +102,7 @@ test('Evaluation coexists with five editors and a reader recovers an offline del
     assert.deepEqual(writes, [], 'a reader must not flush after its editor closes');
     await reader.reload();
     await reader.locator('[data-create-template]:enabled').waitFor();
+    await reader.locator('[data-refresh]:enabled').waitFor();
     assert.deepEqual(writes, [['DELETE', record.outbox.save_id]]);
     assert.deepEqual((await assignmentStorage(reader, user.id)).classes, {});
     assert.equal(await reader.getByText(title, {exact: true}).count(), 0);

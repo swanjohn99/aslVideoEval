@@ -224,8 +224,8 @@
   <dialog id="server-dialog"><div class="dialog-heading"><h2 id="server-heading">Connection</h2><button data-close class="icon-button" aria-label="Close connection status">×</button></div><p id="server-status" role="status" aria-live="polite">Checking connection…</p><p id="server-address" class="muted"></p><p id="browser-limits" class="muted" hidden>Automatic conversion, cleanup, physical library deletion, and native folder opening are unavailable in browser-folder mode.</p><div class="row"><button id="storage-reconnect" hidden>Reconnect video folder</button><button id="storage-library" hidden>Set up/change library folder</button></div></dialog>
   <dialog id="controller-dialog"><div class="dialog-heading"><h2>Controller settings</h2><button data-close class="icon-button" aria-label="Close setup">×</button></div><p id="pad-detail">Connect your controller, then press a button with this app focused.</p><div class="controller-layout"><label>Button labels<select id="pad-labels"><option value="positions">Physical positions</option><option value="xbox">Xbox labels</option><option value="playstation">PlayStation labels</option></select></label><label>Recording countdown<select id="countdown-setting"><option value="0">No countdown</option><option value="3">3 seconds</option><option value="5">5 seconds</option><option value="10">10 seconds</option></select></label></div><div id="pad-bindings" class="pad-bindings"></div><details><summary>Customize keyboard shortcuts</summary><div id="shortcut-bindings" class="pad-bindings"></div></details><p class="muted">Direction pad moves focus in menus. Triggers seek during playback. Put the controller down while signing. Device compatibility needs testing with your own controller.</p><div class="dialog-footer"><button id="reset-pad">Reset controls</button><button data-close class="primary">Back to review</button></div></dialog>
   <!-- Inert component templates: parse stable markup once. -->
-  <template id="studio-discussion-template">
-<!-- html-partial: studio-stage.html -->    <div class="unit-watch review-stage">
+  <!-- html-partial: studio-discussion.html -->  <template id="studio-discussion-template">
+    <div class="unit-watch review-stage">
     <header class="stage-heading unit-stage-heading">
     <div class="unit-title-group">
     <span class="unit-header-meta" data-eyebrow>LESSON</span>
@@ -242,8 +242,8 @@
     </div>
     <div class="unit-player video-shell">
     <video data-authoring-player playsinline preload="none" aria-label="Lesson video">
-    </video><!-- /html-partial -->
-<!-- html-partial: studio-warning.html -->    <div class="unit-video-warning" data-video-warning role="alert" hidden>
+    </video>
+    <div class="unit-video-warning" data-video-warning role="alert" hidden>
     <div class="unit-video-warning-card">
     <span class="eyebrow">ASSIGNMENT RESTRICTIONS</span>
     <ul class="unit-video-warning-list" data-video-warning-list>
@@ -268,13 +268,13 @@
     <div class="unit-checkpoint-actions">
     <button type="button" class="primary small" data-checkpoint-submit>Submit answer</button>
     </div>
-    </section><!-- /html-partial -->
-<!-- html-partial: studio-timeline.html -->    <div class="unit-timeline">
+    </section>
+    <div class="unit-timeline">
     <span data-current>00:00</span>
     <input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline">
-    <span data-duration>00:00</span><!-- /html-partial -->
-<!-- html-partial: studio-markers.html -->    <div class="timeline-markers" data-evaluation-markers aria-label="Feedback sections" hidden></div><!-- /html-partial -->
-<!-- html-partial: studio-transport.html -->    </div>
+    <span data-duration>00:00</span>
+    <div class="timeline-markers" data-evaluation-markers aria-label="Feedback sections" hidden></div>
+    </div>
     <div class="unit-controls transport">
     <div class="playback-main">
     <button class="icon-button" type="button" data-back aria-label="Seek backward 0.1 seconds">‹</button>
@@ -288,13 +288,13 @@
     </div>
     </div>
     <div class="unit-markers" data-markers>
-    </div><!-- /html-partial -->
-<!-- html-partial: studio-focused.html -->    <section class="unit-lesson-description unit-focused-text" data-focused-text hidden>
+    </div>
+    <section class="unit-lesson-description unit-focused-text" data-focused-text hidden>
     <h2 data-focused-text-heading hidden></h2>
     <div data-focused-text-body>
     </div>
-    </section><!-- /html-partial -->
-<!-- html-partial: studio-composer.html -->    <form data-form data-authoring-editor id="unit-stage-composer" class="unit-stage-composer" hidden>
+    </section>
+    <form data-form data-authoring-editor id="unit-stage-composer" class="unit-stage-composer" hidden>
     <div class="unit-composer-header">
     <div class="unit-composer-title-wrap">
     <label for="unit-comment-body" data-composer-heading data-authoring-editor-heading>Add a comment</label>
@@ -312,25 +312,25 @@
     </span>
     </div>
     <textarea id="unit-comment-body" rows="7" maxlength="2000" placeholder="Share what you noticed…">
-    </textarea><!-- /html-partial -->
-    <!-- html-partial: studio-question.html --><div class="unit-question-box" data-question-box data-authoring-quiz hidden>
-<label class="unit-question-toggle-label">
-<input type="checkbox" data-question-toggle> Add as timestamped quiz checkpoint</label>
-<div class="unit-question-fields" data-question-fields hidden>
-<label>Choices (one per line; leave blank for open-ended)<textarea rows="3" data-question-choices placeholder="Option A&#10;Option B">
-</textarea>
-</label>
-<label>Correct choice<select data-question-correct>
-</select>
-</label>
-</div>
-</div><!-- /html-partial -->
-<!-- html-partial: studio-record.html -->    <div class="unit-composer-footer">
+    </textarea>
+    <div class="unit-question-box" data-question-box data-authoring-quiz hidden>
+    <label class="unit-question-toggle-label">
+    <input type="checkbox" data-question-toggle> Add as timestamped quiz checkpoint</label>
+    <div class="unit-question-fields" data-question-fields hidden>
+    <label>Choices (one per line; leave blank for open-ended)<textarea rows="3" data-question-choices placeholder="Option A&#10;Option B">
+    </textarea>
+    </label>
+    <label>Correct choice<select data-question-correct>
+    </select>
+    </label>
+    </div>
+    </div>
+    <div class="unit-composer-footer">
     <div class="unit-video-compose">
     <button type="button" class="quiet small" data-record-feedback data-authoring-record>Record video</button>
     <button type="button" class="quiet small" data-upload-feedback data-authoring-upload>Upload video</button>
-    <input type="file" accept="video/*" data-comment-file data-authoring-file hidden><!-- /html-partial -->
-<!-- html-partial: studio-submit.html -->    <span class="unit-video-selected" data-video-selected>
+    <input type="file" accept="video/*" data-comment-file data-authoring-file hidden>
+    <span class="unit-video-selected" data-video-selected>
     </span>
     <button type="button" class="quiet small" data-preview-feedback hidden>Preview</button>
     <button type="button" class="quiet small" data-remove-feedback hidden>Remove</button>
@@ -341,8 +341,8 @@
     </div>
     </div>
     </form>
-    </div><!-- /html-partial -->
-<!-- html-partial: studio-panel.html -->    <aside class="unit-comments feedback-panel" id="unit-comments-panel">
+    </div>
+    <aside class="unit-comments feedback-panel" id="unit-comments-panel">
     <header class="unit-comments-header">
     <div class="unit-comments-head-top">
     <h2 data-discussion-heading>Discussion</h2>
@@ -360,8 +360,8 @@
     <button type="button" class="quiet small unit-add-instruction unit-fixed-add-instruction" data-fixed-add-instruction data-authoring-text aria-controls="unit-stage-composer" hidden>+ Add instruction</button>
     </div>
     </div>
-    </header><!-- /html-partial -->
-<!-- html-partial: studio-comments.html -->    <p class="unit-status" role="status" aria-live="polite">
+    </header>
+    <p class="unit-status" role="status" aria-live="polite">
     </p>
     <div class="unit-quick-bar" data-quick-bar>
     <button type="button" class="primary small" data-open-composer aria-expanded="false" aria-controls="unit-stage-composer">+ Add comment</button>
@@ -378,8 +378,8 @@
     </video>
     </div>
     </div>
-    </aside><!-- /html-partial -->
-  </template>
+    </aside>
+  </template><!-- /html-partial -->
   <template id="studio-content-card-template">
     <button type="button" class="teacher-content-button" aria-controls="unit-comments-panel">
       <span class="teacher-content-names"><span class="teacher-content-class"></span><span class="teacher-content-title"></span><span class="teacher-content-review-count" hidden></span><span class="teacher-content-deadline" hidden></span></span>

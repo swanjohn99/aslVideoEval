@@ -295,18 +295,29 @@ test('bindAssessmentQuizPanel handles add, edit, cancel, delete, written toggle 
   panel.refresh({id: 'l1', type: 'lesson'});
   assert.equal(section.hidden, true);
 
-  // Shown on assignments; open form, capture player time, cancel discards cleanly.
-  panel.refresh(currentItem);
-  assert.equal(section.hidden, false);
-  map.get('[data-authoring-quiz-add]').dispatchEvent(new Event('click'));
-  assert.equal(map.get('[data-authoring-quiz-form]').hidden, false);
-  assert.equal(map.get('[data-authoring-quiz-seconds]').value, '9');
-  map.get('[data-authoring-quiz-prompt]').value = 'Draft to cancel';
-  map.get('[data-authoring-quiz-prompt]').dispatchEvent(new Event('input'));
-  assert.equal(panel.isDirty(), true);
-  map.get('[data-authoring-quiz-cancel]').dispatchEvent(new Event('click'));
-  assert.equal(panel.isDirty(), false);
-  assert.equal(currentItem.assessment, undefined);
+  // Shown on assignments; open form, capture player time, cancel confirms discard cleanly.
+  const prevConfirm = globalThis.confirm;
+  const confirmCalls = [];
+  globalThis.confirm = msg => { confirmCalls.push(msg); return confirmCalls.length > 1; };
+  try {
+    panel.refresh(currentItem);
+    assert.equal(section.hidden, false);
+    map.get('[data-authoring-quiz-add]').dispatchEvent(new Event('click'));
+    assert.equal(map.get('[data-authoring-quiz-form]').hidden, false);
+    assert.equal(map.get('[data-authoring-quiz-seconds]').value, '9');
+    map.get('[data-authoring-quiz-prompt]').value = 'Draft to cancel';
+    map.get('[data-authoring-quiz-prompt]').dispatchEvent(new Event('input'));
+    assert.equal(panel.isDirty(), true);
+    map.get('[data-authoring-quiz-cancel]').dispatchEvent(new Event('click'));
+    assert.equal(panel.isDirty(), true, 'Declining discard confirmation keeps quiz draft open');
+    map.get('[data-authoring-quiz-cancel]').dispatchEvent(new Event('click'));
+    assert.equal(panel.isDirty(), false);
+    assert.equal(currentItem.assessment, undefined);
+    assert.equal(confirmCalls.length, 2);
+  } finally {
+    if (prevConfirm === undefined) delete globalThis.confirm;
+    else globalThis.confirm = prevConfirm;
+  }
 
   // Add and save a valid multiple-choice question.
   map.get('[data-authoring-quiz-add]').dispatchEvent(new Event('click'));
@@ -543,114 +554,6 @@ test('Classes adapter fresh participation checks allow unlocked in-place saves a
   assert.equal(replaced.originalItem.close_origin, 'manual_close');
   assert.equal(commits.length, 3);
   await adapter.close();
-});
-
-test('mountAuthoring exercises video checkpoint add, view, edit and delete in studio-authoring-editor', async () => {
-  const makeEl = fakeDom();
-  const prevDoc = globalThis.document;
-  globalThis.document = {createElement: tag => makeEl(tag)};
-  try {
-    const controls = new Map();
-    const list = Object.assign(makeEl('ol'), {
-      querySelectorAll() { return this.children.map(r => r.button).filter(Boolean); }
-    });
-    const empty = makeEl('p');
-    const rowTemplate = {
-      content: {
-        cloneNode() {
-          const button = makeEl('button'), body = makeEl('div'), li = makeEl('li');
-          li.button = button;
-          li._map = new Map([['[data-authoring-select]', button], ['[data-authoring-body]', body]]);
-          button.closest = () => li;
-          return li;
-        }
-      }
-    };
-    const root = {
-      hidden: true,
-      inert: true,
-      querySelector(sel) {
-        if (sel === '[data-authoring-list]') return list;
-        if (sel === '[data-authoring-empty]') return empty;
-        if (sel === '[data-authoring-row]') return rowTemplate;
-        if (sel === '[data-authoring-assessment-quiz]') return null;
-        if (!controls.has(sel)) {
-          const el = makeEl(sel.includes('correct') ? 'select' : 'div');
-          if (sel === '[data-authoring-player]') el.currentTime = 7;
-          controls.set(sel, el);
-        }
-        return controls.get(sel);
-      }
-    };
-
-    let item = {id: 'a1', type: 'assignment', publication_state: 'draft', asset_id: 'vid-1', description: 'Watch', comments: []};
-    let editorValue = {body: '', rich_text: []};
-    let editorCallbacks = null;
-    const session = await mountAuthoring(root, {
-      source: {accountId: 'teacher-1', workspace: 'classes', documentId: 'c1', nodeId: 'a1'},
-      canEdit: () => true,
-      locks: {request: (name, _opts, cb) => cb({name})},
-      backLabel: '← Back to Classes',
-      breadcrumb: 'ASL 101 / U1 / Quiz',
-      item,
-      actions: {back: () => session.dispose()},
-      editor: {
-        getItem: () => item,
-        savePatch: async patch => { item = {...item, ...patch}; return item; },
-        canDelete: () => true,
-        createEditor: opts => {
-          editorCallbacks = opts;
-          return {
-            element: makeEl('div'),
-            editor: {focus() {}},
-            set(v) { editorValue = {body: v?.body || '', rich_text: v?.rich_text || []}; },
-            read: () => editorValue,
-            isValid: () => true,
-            setDisabled() {},
-            hasPending: () => false
-          };
-        },
-        renderRichText: (target, instr) => { target.textContent = instr.body || ''; }
-      }
-    });
-
-    // Select video prompt, open Add editor, enable quiz checkpoint, save.
-    list.children[0].button.dispatchEvent(new Event('click'));
-    controls.get('[data-authoring-text]').dispatchEvent(new Event('click'));
-    const toggle = controls.get('[data-question-toggle]');
-    toggle.checked = true;
-    toggle.dispatchEvent(new Event('change'));
-    assert.equal(editorCallbacks.canAttach(), false);
-    const choices = controls.get('[data-question-choices]');
-    choices.value = 'Wave\nNod';
-    choices.dispatchEvent(new Event('input'));
-    controls.get('[data-question-correct]').value = '0';
-    editorValue = {body: 'Which sign?', rich_text: []};
-    controls.get('[data-authoring-save]').dispatchEvent(new Event('click'));
-    await new Promise(r => setTimeout(r, 15));
-    assert.equal(item.comments.length, 1);
-    assert.equal(item.comments[0].comment_kind, 'question');
-    assert.equal(item.comments[0].question.correct_choice, 0);
-
-    // Edit the checkpoint.
-    controls.get('[data-authoring-edit]').dispatchEvent(new Event('click'));
-    editorValue = {body: 'Updated checkpoint?', rich_text: []};
-    choices.value = 'Wave\nNod\nPoint';
-    choices.dispatchEvent(new Event('input'));
-    controls.get('[data-question-correct]').value = '2';
-    controls.get('[data-authoring-save]').dispatchEvent(new Event('click'));
-    await new Promise(r => setTimeout(r, 15));
-    assert.equal(item.comments[0].body, 'Updated checkpoint?');
-    assert.equal(item.comments[0].question.correct_choice, 2);
-
-    // Delete the checkpoint.
-    controls.get('[data-authoring-delete]').dispatchEvent(new Event('click'));
-    await new Promise(r => setTimeout(r, 15));
-    assert.equal(item.comments.length, 0);
-    session.dispose();
-  } finally {
-    globalThis.document = prevDoc;
-  }
 });
 
 test('bindStudioAuthoringCallout keeps Edit in Studio visible and disabled with accessible reason in read-only mode and on ownership loss', async () => {

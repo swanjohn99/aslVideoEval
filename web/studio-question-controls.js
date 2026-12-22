@@ -366,16 +366,22 @@ export function bindAssessmentQuizPanel(root, {
     populateQuizForm(els, existing, defaultSec, syncTypeFields, syncChoices);
   }
 
-  async function commitQuestions(nextQuestions, writtenEnabled, statusText) {
-    if (!active() || !canEdit() || signal?.aborted || saving) return;
-    onError('');
-    let built;
+  function tryBuildQuizPatch(nextQuestions, writtenEnabled) {
     try {
-      built = buildQuizAssessmentPatch(getItem(), {written_response_enabled: Boolean(writtenEnabled), questions: nextQuestions});
+      return buildQuizAssessmentPatch(getItem(), {written_response_enabled: Boolean(writtenEnabled), questions: nextQuestions});
     } catch (error) {
       onError(error.message);
-      return;
+      return null;
     }
+  }
+
+  const canCommitQuiz = () => Boolean(active() && canEdit() && !signal?.aborted && !saving);
+
+  async function commitQuestions(nextQuestions, writtenEnabled, statusText) {
+    if (!canCommitQuiz()) return;
+    onError('');
+    const built = tryBuildQuizPatch(nextQuestions, writtenEnabled);
+    if (!built) return;
     if (built.unchanged || !built.patch) { closeForm(); return; }
     setBusy(true);
     onStatus('Saving quiz… Please wait before closing.');

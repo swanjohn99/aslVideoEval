@@ -341,6 +341,10 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
 
   // Use an existing immutable media record without copying or rewriting its Blob.
   // Job, target attachment, and pins become visible in ONE committed transaction.
+  const attachmentEntry = (mediaId, jobId, destination, mutation) => ({
+    mediaId, jobId, destination,
+    ...(mutation.studioIntent ? {studioIntent: structuredClone(mutation.studioIntent)} : {})
+  });
   function acceptMedia({mediaId, destination, target, mutation, owner} = {}) {
     if (!mediaId || !destination || !target || !mutation) throw new TypeError('Media acceptance requires media, destination, target and mutation.');
     const account = ownerOf(owner ?? target.accountId);
@@ -375,8 +379,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
             saved.updatedAt = now();
             const record = previous || {key:targetKey,owner:account,target:targetName(target),createdAt:now()};
             record.localRevision = localRevision;
-            record.attachments = {...(record.attachments || {}),[attachment]:{mediaId,jobId:String(requestId),destination,
-              ...(mutation.studioIntent?{studioIntent:structuredClone(mutation.studioIntent)}:{})}};
+            record.attachments = {...(record.attachments || {}),[attachment]:attachmentEntry(mediaId,String(requestId),destination,mutation)};
             record.updatedAt = now();
             const job = {key,id:String(requestId),clientRequestId:String(requestId),owner:account,
               mediaId,destination,filename:mutation.filename || destination.filename || null,

@@ -67,6 +67,16 @@ export function bindStudioAuthoringCallout({callout,kind,item,unit,course,rename
   return sync;
 }
 
+function mountAccessCallout(callout, assignmentAccessOptions) {
+  const accessCallout=cloneHtmlTemplate('node-editor-access-callout-template');
+  const summaryEl=accessCallout.querySelector('[data-access-summary]');
+  const manageBtn=accessCallout.querySelector('[data-manage-access]');
+  const updateSummary=text=>{if(typeof text==='string')summaryEl.textContent=text;};
+  updateSummary(assignmentAccessOptions.summaryText?.()||'All students');
+  manageBtn.onclick=()=>assignmentAccessOptions.onOpenAccess?.(updateSummary);
+  callout.before(accessCallout);
+}
+
 export function openNodeEditor({kind,item,course,unit,renameOnly=false,classOptions,assignmentAccessOptions=null,lockedActivity=null,canEdit,onDone,onEditInStudio,editInStudioDisabledReason=null}){
   if(!canEdit())return;
   const dialog=cloneHtmlTemplate('classes-node-editor-template'),form=dialog.querySelector('form'),body=dialog.querySelector('.class-settings-body'),msg=body.querySelector('[role="alert"]');
@@ -87,15 +97,7 @@ export function openNodeEditor({kind,item,course,unit,renameOnly=false,classOpti
   }else banner.remove();
   const callout=body.querySelector('[data-editor-section="studio-authoring"]');
   callout.before(...sections.map(s=>s.element));
-  if(kind==='assignment'&&item&&!renameOnly&&assignmentAccessOptions){
-    const accessCallout=cloneHtmlTemplate('node-editor-access-callout-template');
-    const summaryEl=accessCallout.querySelector('[data-access-summary]');
-    const manageBtn=accessCallout.querySelector('[data-manage-access]');
-    const updateSummary=text=>{if(typeof text==='string')summaryEl.textContent=text;};
-    updateSummary(assignmentAccessOptions.summaryText?.()||'All students');
-    manageBtn.onclick=()=>assignmentAccessOptions.onOpenAccess?.(updateSummary);
-    callout.before(accessCallout);
-  }
+  if(kind==='assignment'&&item&&!renameOnly&&assignmentAccessOptions)mountAccessCallout(callout,assignmentAccessOptions);
   const syncStudioLauncher=bindStudioAuthoringCallout({callout,kind,item,unit,course,renameOnly,canEdit,onEditInStudio,editInStudioDisabledReason,dialog});
   const save=dialog.querySelector('[data-save]'),cancel=dialog.querySelector('[data-cancel]'),close=dialog.querySelector('[data-close]');
   save.textContent=item?'Done':'Create '+kind;

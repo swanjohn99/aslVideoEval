@@ -44,10 +44,10 @@ test('Evaluation reconciles accepted Classes updates in place without disrupting
   const authoring = classesPage.locator('[data-authoring]');
   await classesPage.getByRole('button', {name: 'Edit Signed introduction in Studio', exact: true}).click();
   await authoring.waitFor({state: 'visible'});
-  await authoring.locator('[data-authoring-text]').click();
-  await authoring.locator('[data-authoring-editor-host] [contenteditable="true"]').fill('Accepted instruction v2 from Classes');
-  await authoring.locator('[data-authoring-save]').click();
-  await authoring.locator('[data-authoring-status]').filter({hasText: 'Instructions saved.'}).waitFor();
+  await authoring.getByRole('button', {name: '+ Add instruction'}).click();
+  await authoring.locator('[data-authoring-editor] [contenteditable="true"]').fill('Accepted instruction v2 from Classes');
+  await authoring.locator('[data-authoring-editor] [data-submit]').click();
+  await authoring.locator('[data-comments]').getByText('Accepted instruction v2 from Classes').waitFor({state: 'visible'});
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
   await classesPage.getByText('All changes saved', {exact: true}).waitFor();
@@ -67,10 +67,10 @@ test('Evaluation reconciles accepted Classes updates in place without disrupting
   });
   await classesPage.getByRole('button', {name: 'Edit Signed introduction in Studio', exact: true}).click();
   await authoring.waitFor({state: 'visible'});
-  await authoring.locator('[data-authoring-text]').click();
-  await authoring.locator('[data-authoring-editor-host] [contenteditable="true"]').fill('Unaccepted working draft secret');
-  await authoring.locator('[data-authoring-save]').click();
-  await authoring.locator('[data-authoring-retry]').waitFor({state: 'visible'});
+  await authoring.getByRole('button', {name: '+ Add instruction'}).click();
+  await authoring.locator('[data-authoring-editor] [contenteditable="true"]').fill('Unaccepted working draft secret');
+  await authoring.locator('[data-authoring-editor] [data-submit]').click();
+  await authoring.locator('.unit-status').filter({hasText: /Offline simulated|503|could not|failed/i}).waitFor({state: 'visible'});
   await authoring.locator('[data-authoring-cancel]').click();
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
@@ -171,10 +171,10 @@ test('Embedded Authoring measures cold/warm startup, zero transition requests, r
   await context.setOffline(true);
   await lessonEditBtn.click();
   await authoring.waitFor({state: 'visible'});
-  await authoring.locator('[data-authoring-text]').click();
-  await authoring.locator('[data-authoring-editor-host] [contenteditable="true"]').fill('Authored while offline and recovered');
-  await authoring.locator('[data-authoring-save]').click();
-  await authoring.locator('[data-authoring-status]').filter({hasText: 'Instructions saved.'}).waitFor();
+  await authoring.getByRole('button', {name: '+ Add instruction'}).click();
+  await authoring.locator('[data-authoring-editor] [contenteditable="true"]').fill('Authored while offline and recovered');
+  await authoring.locator('[data-authoring-editor] [data-submit]').click();
+  await authoring.locator('[data-comments]').getByText('Authored while offline and recovered').waitFor({state: 'visible'});
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
 
@@ -205,7 +205,7 @@ test('Embedded Authoring measures cold/warm startup, zero transition requests, r
   await expandSignedIntro(page);
   await page.getByRole('button', {name: 'Edit Offline Ready Lesson in Studio', exact: true}).click();
   await authoring.waitFor({state: 'visible'});
-  await authoring.locator('[data-authoring-list]').getByText('Authored while offline and recovered').waitFor();
+  await authoring.locator('[data-comments]').getByText('Authored while offline and recovered').waitFor();
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
 });

@@ -62,7 +62,7 @@ export function bindStudioShell(root, options, active, signal) {
   };
   const responses = readOnly ? null : workspaceResponses(editor.media, canWrite, status);
   let replacing = false;
-  const mediaIntents=readOnly?null:studioMediaIntents(editor.media.mediaSession,['instructions',source]);
+  const mediaIntents=readOnly||!editor.media?.mediaSession?.userId?null:studioMediaIntents(editor.media.mediaSession,['instructions',source]);
   const retryMedia=document.createElement('button');
   retryMedia.type='button';retryMedia.textContent='Retry pending video';retryMedia.hidden=true;
   status.after(retryMedia);
@@ -76,6 +76,30 @@ export function bindStudioShell(root, options, active, signal) {
     entry.comments = next.comments;
     discussion.updateEntry({...next, id:entry.id});
   };
+  async function applyPendingMediaIntent(intent, assetId, reviewChanges) {
+    const latest = editor.getItem();
+    const existing = latest.comments?.find(comment => comment.id === (intent.record?.commentId || intent.rowId));
+    if (existing?.asset_id === assetId) return true;
+    if (JSON.stringify(latest) !== JSON.stringify(intent.base)) {
+      if (!reviewChanges) throw Error('Instructions changed. Pending video retained on this device. Use Retry pending video to review.');
+      if (!intent.record && !existing) throw Error('The original instruction was removed. The pending video remains on this device.');
+      if (!confirm('Apply the pending video to this original item using its current instructions?')) return false;
+      item = latest;
+    }
+    if (!intent.record) {
+      await updateInstruction(buildReplaceVideoPatch(latest, intent.rowId, {assetId}).patch);
+      return true;
+    }
+    const record = intent.record;
+    const comment = {
+      id: record.commentId, timestamp: record.timestamp, parent_comment_id: record.parentCommentId || null,
+      body: record.body || 'Video comment', rich_text: record.rich_text || [], asset_id: assetId,
+      comment_kind: record.commentKind || 'video', ...(record.question ? {question: record.question} : {}),
+      status: record.status, created_at: record.createdAt
+    };
+    await updateInstruction({comments: [...(latest.comments || []), comment]});
+    return true;
+  }
   async function resumeMedia(reviewChanges=false){
     if(!mediaIntents||recovering||!canWrite())return;
     recovering=true;
@@ -87,24 +111,7 @@ export function bindStudioShell(root, options, active, signal) {
         status.textContent='Video saved locally. Synchronizing… You may go Back and reopen this item to resume.';
         const assetId=await mediaIntents.resolve(row,{retry:reviewChanges});
         if(!canWrite())return;
-        const intent=row.studioIntent,latest=editor.getItem();
-        const existing=latest.comments?.find(comment=>comment.id===(intent.record?.commentId||intent.rowId));
-        if(existing?.asset_id!==assetId){
-          if(JSON.stringify(latest)!==JSON.stringify(intent.base)){
-            if(!reviewChanges)throw Error('Instructions changed. Pending video retained on this device. Use Retry pending video to review.');
-            if(!intent.record&&!existing)throw Error('The original instruction was removed. The pending video remains on this device.');
-            if(!confirm('Apply the pending video to this original item using its current instructions?'))return;
-            item=latest;
-          }
-          if(intent.record){
-            const record=intent.record;
-            const comment={id:record.commentId,timestamp:record.timestamp,parent_comment_id:record.parentCommentId||null,
-              body:record.body||'Video comment',rich_text:record.rich_text||[],asset_id:assetId,
-              comment_kind:record.commentKind||'video',...(record.question?{question:record.question}:{}),
-              status:record.status,created_at:record.createdAt};
-            await updateInstruction({comments:[...(latest.comments||[]),comment]});
-          }else await updateInstruction(buildReplaceVideoPatch(latest,intent.rowId,{assetId}).patch);
-        }
+        if(!await applyPendingMediaIntent(row.studioIntent,assetId,reviewChanges))return;
         await mediaIntents.complete(row);
         if(!canWrite())return;
         retryMedia.hidden=true;status.textContent='Video saved.';
@@ -210,7 +217,7 @@ export function bindStudioShell(root, options, active, signal) {
   const quiz = bindAssessmentQuizPanel(root, {
     getItem:() => item, getPlayerSeconds:() => player.currentTime || 0,
     canEdit:() => canWrite() && !entry.locked, active, signal,
-    onSavePatch:save, onError:report, onStatus:report
+    onSavePatch:save, onRefreshItem:updated => quiz.refresh(updated), onError:report, onStatus:report
   });
   quiz.refresh(item);
   const dialog = stage.querySelector('[data-checkpoint-editor]');

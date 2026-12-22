@@ -171,6 +171,38 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
   }
   const reportSave=(id,status,message)=>globalThis.indexedDB&&reportActivity(accountId,{
     id:'library-save:'+id,title:'Library save',status,message});
+  async function finishCommit(rec,box,receipt,additive,reportCopy){
+    const knownRev=knownLibraryRevision((await storage.readAll()).meta);
+    const baseRev=validRevision(box.base_library_revision)?box.base_library_revision:Math.max(knownRev,0);
+    const commitRev=validRevision(receipt.library_revision)?receipt.library_revision:Math.max(knownRev,baseRev+1);
+    const next=await storage.updateClass(rec.id,current=>{
+      if(current?.outbox?.save_id!==box.save_id)throw fail('Local Library changed.','LOCAL_CHANGED');
+      return box.deleted?null:{id:rec.id,type,revision:receipt.revision,bytes:rec.bytes,status:'clean',outbox:null,min_delete_revision:commitRev+1};
+    });
+    try{await storage.updateMeta(meta=>({...meta,library_revision:Math.max(knownLibraryRevision(meta),commitRev)}));}
+    catch(error){if(!additive)throw error;console.warn('Library copy saved; revision watermark will refresh:',error);}
+    notify(additive?rec.id:null);
+    if(additive)await reportCopy('success','Copy saved to the Library.');
+    else void reportSave(rec.id,'success','Library changes saved.');
+    if(box.propagate!==false){
+      const message={type:'library-saved',libraryEntryId:rec.id,libraryType:type,
+        revision:receipt.revision,protectedContentChanged:box.protectedContentChanged};
+      try{changes?.postMessage(message);}catch{ /* Save succeeded. Cross-tab notification is best effort. */ }
+      void Promise.resolve().then(()=>onSaved(message)).catch(()=>{});
+    }
+    return {status:'saved',record:next};
+  }
+  async function handleCommitError(rec,box,additive,reportCopy,error){
+    // A released editor cannot change the durable outbox, even after a lost response.
+    if(closed||(!additive&&isReadOnly()))return {status:'pending',record:rec,error};
+    const status=saveFailureStatus(error);
+    const next=await storage.updateClass(rec.id,current=>current?.outbox?.save_id===box.save_id?
+      {...current,status,error:error.message}:current);
+    const activity=status==='pending'?'waiting':'error';
+    if(additive)await reportCopy(activity,error.message);
+    else void reportSave(rec.id,activity,error.message);
+    notify(additive?rec.id:null);return {status,record:next,error};
+  }
   async function commit(rec){
     if(!rec?.outbox||!online())return {status:'pending',record:rec};
     if(['conflict','rejected'].includes(rec.status))return {status:rec.status,record:rec};
@@ -194,35 +226,9 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
         (box.deleted?receipt.deleted!==true:receipt.revision!==box.revision+1||receipt.library_type!==type))
         throw Error('Library save acknowledgment did not match the frozen request');
       checkCommit();
-      const knownRev=knownLibraryRevision((await storage.readAll()).meta);
-      const baseRev=validRevision(box.base_library_revision)?box.base_library_revision:Math.max(knownRev,0);
-      const commitRev=validRevision(receipt.library_revision)?receipt.library_revision:Math.max(knownRev,baseRev+1);
-      const next=await storage.updateClass(rec.id,current=>{
-        if(current?.outbox?.save_id!==box.save_id)throw fail('Local Library changed.','LOCAL_CHANGED');
-        return box.deleted?null:{id:rec.id,type,revision:receipt.revision,bytes:rec.bytes,status:'clean',outbox:null,min_delete_revision:commitRev+1};
-      });
-      try{await storage.updateMeta(meta=>({...meta,library_revision:Math.max(knownLibraryRevision(meta),commitRev)}));}
-      catch(error){if(!additive)throw error;console.warn('Library copy saved; revision watermark will refresh:',error);}
-      notify(additive?rec.id:null);
-      if(additive)await reportCopy('success','Copy saved to the Library.');
-      else void reportSave(rec.id,'success','Library changes saved.');
-      if(box.propagate!==false){
-        const message={type:'library-saved',libraryEntryId:rec.id,libraryType:type,
-          revision:receipt.revision,protectedContentChanged:box.protectedContentChanged};
-        try{changes?.postMessage(message);}catch{ /* Save succeeded. Cross-tab notification is best effort. */ }
-        void Promise.resolve().then(()=>onSaved(message)).catch(()=>{});
-      }
-      return {status:'saved',record:next};
+      return finishCommit(rec,box,receipt,additive,reportCopy);
     }catch(error){
-      // A released editor cannot change the durable outbox, even after a lost response.
-      if(closed||(!additive&&isReadOnly()))return {status:'pending',record:rec,error};
-      const status=saveFailureStatus(error);
-      const next=await storage.updateClass(rec.id,current=>current?.outbox?.save_id===box.save_id?
-        {...current,status,error:error.message}:current);
-      const activity=status==='pending'?'waiting':'error';
-      if(additive)await reportCopy(activity,error.message);
-      else void reportSave(rec.id,activity,error.message);
-      notify(additive?rec.id:null);return {status,record:next,error};
+      return handleCommitError(rec,box,additive,reportCopy,error);
     }
   }
   async function verifyCopyAccount(){
@@ -260,11 +266,12 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       }
     });
   }
+  const hasPendingOutbox=current=>Boolean(current?.outbox&&(current.outbox.addCopy||current.attempted!==false));
   async function mutate(entry,deleted){
     return locked(async()=>{
       if(entry.library_type!==type||!validRevision(entry.revision))throw Error('Invalid Library edit');
       const current=await storage.readClass(entry.id);
-      if(current?.outbox&&(current.outbox.addCopy||current.attempted!==false))throw fail('Retry or resolve the pending Library change first.','SAVE_PENDING');
+      if(hasPendingOutbox(current))throw fail('Retry or resolve the pending Library change first.','SAVE_PENDING');
       if((current?.revision??0)!==entry.revision)throw fail('Library entry changed. Refresh before editing.','LOCAL_CHANGED');
       if(deleted&&!current)return {status:'clean',record:null};
       if(deleted&&entry.revision===0){check();await storage.updateClass(entry.id,()=>null);notify();return {status:'saved',record:null};}

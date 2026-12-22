@@ -248,6 +248,18 @@ function resolvedAssetId(result) {
   return nonEmpty(result?.asset_id || result?.assetId || result?.asset?.id || result?.receipt?.asset_id || result?.receipt?.asset?.id);
 }
 
+function buildVideoJobPatch(job, currentItem, assetId, timestamp) {
+  if (job.mode === 'replace') return buildReplaceVideoPatch(currentItem, job.targetId, {assetId, now: timestamp});
+  return buildAddInstructionPatch(currentItem, {
+    id: job.commentId,
+    asset_id: assetId,
+    body: job.body,
+    rich_text: job.rich_text,
+    timestamp: job.timestamp,
+    parent_comment_id: job.parentCommentId
+  }, {now: timestamp});
+}
+
 // Await a durable media session job and commit its instruction patch idempotently.
 export async function finalizeAuthoringVideoJob(job, {media = null, getItem = null, savePatch = null, active = () => true, signal = null, now = () => Date.now()} = {}) {
   if (!media?.awaitVideoSynced) throw mutationError('UNAVAILABLE', 'Media upload service is unavailable.');
@@ -256,16 +268,7 @@ export async function finalizeAuthoringVideoJob(job, {media = null, getItem = nu
   const assetId = resolvedAssetId(synced);
   if (!assetId) throw mutationError('UPLOAD_FAILED', 'Video upload did not confirm a server asset.');
   const currentItem = getItem();
-  const built = job.mode === 'replace'
-    ? buildReplaceVideoPatch(currentItem, job.targetId, {assetId, now: now()})
-    : buildAddInstructionPatch(currentItem, {
-        id: job.commentId,
-        asset_id: assetId,
-        body: job.body,
-        rich_text: job.rich_text,
-        timestamp: job.timestamp,
-        parent_comment_id: job.parentCommentId
-      }, {now: now()});
+  const built = buildVideoJobPatch(job, currentItem, assetId, now());
   if (built.unchanged || !built.patch) return {aborted: false, unchanged: true, assetId, item: currentItem};
   if (signal?.aborted || !active()) return {aborted: true, item: null};
   const item = await savePatch(built.patch, {signal, active});
