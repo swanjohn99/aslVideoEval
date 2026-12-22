@@ -1,37 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mountAuthoring} from '../../web/studio-authoring.js';
 import {libraryNode} from '../../web/classes-data/library-catalog.js';
 import {instantiateFromLibrary} from '../../shared/classes-data/library-model.js';
-
-function fakeShell() {
-  const controls = new Map();
-  const makeControl = () => Object.assign(new EventTarget(), {
-    focus() {},
-    dataset: {},
-    setAttribute(name, value) { this[name] = value; }
-  });
-  const list = {rows: [], replaceChildren() { this.rows = []; }, append(row) { this.rows.push(row); }};
-  const empty = {hidden: true};
-  const template = {
-    content: {
-      cloneNode() {
-        const button = makeControl(), body = {};
-        return {button, body, querySelector(key) { return key.includes('-select') ? button : body; }};
-      }
-    }
-  };
-  const root = {
-    querySelector(key) {
-      if (key.includes('-list')) return list;
-      if (key.includes('-empty')) return empty;
-      if (key.includes('-row')) return template;
-      if (!controls.has(key)) controls.set(key, makeControl());
-      return controls.get(key);
-    }
-  };
-  return {root, list, empty};
-}
 
 test('Authoring item adapter maps prompts, study comments, drafts, copies and excludes unrelated records', async () => {
   const {authoringItemInstructions, authoringInstructionRows} = await import('../../web/studio-authoring-instructions.js');

@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {launchClassesAuthoringSource} from '../../web/classes-data/classes-authoring-source.js';
-import {mountAuthoring} from '../../web/studio-authoring.js';
 
 function fakeDashboard() {
   const lesson = {id: 'lesson-1', type: 'lesson', title: 'Lesson 1', publication_state: 'draft', comments: []};

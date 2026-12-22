@@ -26,7 +26,7 @@ async function waitEntrySynced(page, blobType, expectedCount) {
   }, {t: blobType, count: expectedCount});
 }
 
-async function editAndVerifyAuthoring({page, context, editButton, label, instructionText, expectedBreadcrumb, expectedBackLabel}) {
+async function editAndVerifyAuthoring({page, context, editButton, label, instructionText, expectedBackLabel}) {
   const pagesBefore = context.pages().length;
   const transitionRequests = [];
   const onRequest = req => {

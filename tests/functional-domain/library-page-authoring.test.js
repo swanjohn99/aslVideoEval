@@ -170,8 +170,6 @@ test('mountClassLibrary covers Edit in Studio success, error, fallback error, bl
 test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal, syncLocal, contention, listeners, and ownership loss', async t => {
   const listeners = new Map();
   let reloads = 0;
-  let mediaCreated = 0;
-  let mediaDisposed = 0;
   let authoringDisposed = 0;
   let authoringMounted = null;
   let nextMountResult = 'ok';
@@ -250,13 +248,6 @@ test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal
       savePatch: async payload => {
         savedPatches.push(payload);
         return {item: {id: payload.nodeId, title: 'L1', comments: [{id: 'c-1', body: 'Saved'}]}};
-      },
-      createMedia: ({accountId}) => {
-        mediaCreated++;
-        return {
-          user: {id: accountId},
-          dispose: () => { mediaDisposed++; }
-        };
       },
       mountAuthoring: async (root, config) => {
         if (nextMountResult === 'null') return null;

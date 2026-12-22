@@ -23,7 +23,6 @@ import {applyInstructionalPatch} from '../../web/classes-data/classes-instructio
 import {patchLibraryEntryContent} from '../../web/classes-data/library-instructional-patch.js';
 import {launchClassesAuthoringSource, studioDisabledReason} from '../../web/classes-data/classes-authoring-source.js';
 import {teacherClassBoundary} from '../../web/class-organization.js';
-import {mountAuthoring} from '../../web/studio-authoring.js';
 import {bindStudioAuthoringCallout} from '../../web/classes-data/views/node-editor.js';
 import {createClassesAdapter} from '../../web/classes-data/classes-adapter.js';
 import {createClassStore, createMemoryClassStorage, teacherClassNamespace} from '../../web/classes-data/workspace-store.js';

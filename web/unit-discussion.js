@@ -233,7 +233,7 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
   root.replaceChildren(cloneTemplate('studio-discussion-template'));
 
   if (isTeacher && onSaveLibraryContent) {
-    mountLibraryReplaceControl(root, {storage, onSaveLibraryContent, choose, getSelected: () => selected, isDestroyed: () => destroyed, say});
+    mountLibraryReplaceControl(root, {storage, onSaveLibraryContent, choose, getSelected: () => selected, isDestroyed: () => destroyed, say: (msg, err) => say(msg, err)});
   }
 
   // Keep async upload completion bound to this mount, even after navigation.
