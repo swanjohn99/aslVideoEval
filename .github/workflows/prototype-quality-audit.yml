@@ -1,0 +1,247 @@
+name: Prototype Quality Audit
+on:
+  workflow_dispatch:
+    inputs:
+      browser:
+        description: Include Chromium suites
+        type: boolean
+        default: true
+      coverage:
+        description: Measure functional coverage
+        type: boolean
+        default: true
+      mutation:
+        description: Run critical policy mutations
+        type: boolean
+        default: true
+      static:
+        description: Include lint, architecture and static analysis
+        type: boolean
+        default: true
+      compare:
+        description: Compare suites with the previous completed audit
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      prototype: ${{ steps.pin.outputs.prototype }}
+      suites: ${{ steps.plan.outputs.suites }}
+    steps:
+      - name: Require dispatch from main
+        run: test "$GITHUB_REF" = refs/heads/main
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: pin
+        run: |
+          tip=$(git rev-parse --verify 'refs/remotes/origin/prototype^{commit}')
+          echo "prototype=$tip" >> "$GITHUB_OUTPUT"
+          echo "Main $GITHUB_SHA · Prototype $tip" >> "$GITHUB_STEP_SUMMARY"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "$tip"; then
+            echo "::error::Prototype synchronization required. Sync main into prototype before auditing."
+            echo "Prototype synchronization required" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - id: plan
+        name: Select checks from main's PR workflow
+        env:
+          OPTIONS: ${{ toJSON(inputs) }}
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync, appendFileSync} from 'node:fs';
+          import {parse} from 'yaml';
+          import {plan} from './scripts/preflight-plan.mjs';
+          import {originalCommands} from './scripts/original-test-integrity.mjs';
+          const workflow = parse(readFileSync('.github/workflows/pr-acceptance.yml', 'utf8'));
+          const options = JSON.parse(process.env.OPTIONS);
+          const suites = [];
+          const omitted = [];
+          for (const [name, commands] of plan(workflow, originalCommands)) {
+            if (name === 'red-green') continue;
+            const original = workflow.jobs['original-tests'].strategy.matrix.suite.includes(name);
+            const browser = original && originalCommands(workflow, name).some(c => c.startsWith('npx playwright install '));
+            const group = browser ? 'browser' : name === 'lint-architecture' ? 'static' : name;
+            if (options[group] === false) omitted.push(name);
+            else suites.push({name, original, commands: JSON.stringify(original ? [] : commands)});
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, 'suites=' + JSON.stringify(suites) + '\n');
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, 'Disabled by operator — ' + (omitted.join(', ') || 'none') + '\n');
+          JS
+
+  audit:
+    name: Audit / ${{ matrix.name }}
+    needs: snapshot
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.snapshot.outputs.suites) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SUITE: ${{ matrix.name }}
+      TIP: ${{ needs.snapshot.outputs.prototype }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.snapshot.outputs.prototype }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Overlay application paths on main in a detached worktree
+        run: |
+          test "$(git rev-parse HEAD)" = "$TIP"
+          git show "$GITHUB_SHA:scripts/original-test-integrity.mjs" > "$RUNNER_TEMP/prepare.mjs"
+          node "$RUNNER_TEMP/prepare.mjs" prepare "$GITHUB_SHA" "$RUNNER_TEMP/candidate"
+          # Diff-based scanners need a real HEAD for the overlay. This commit stays on the runner.
+          git -C "$RUNNER_TEMP/candidate" -c user.name=Audit -c user.email=audit@example.invalid commit --allow-empty -m "Audit $TIP"
+      - name: Install main's locked dependencies
+        working-directory: ${{ runner.temp }}/candidate
+        run: npm ci
+      - name: Run selected checks
+        working-directory: ${{ runner.temp }}/candidate
+        shell: bash
+        env:
+          ORIGINAL: ${{ matrix.original }}
+          COMMANDS: ${{ matrix.commands }}
+        run: |
+          exec > >(tee "$RUNNER_TEMP/$SUITE.log") 2>&1
+          if [[ "$ORIGINAL" == true ]]; then
+            node scripts/original-test-integrity.mjs run "$SUITE"
+          else
+            export npm_execpath="$(realpath "$(command -v npm)")"
+            node --input-type=module <<'JS'
+          import {spawnSync} from 'node:child_process';
+          import {argumentsFor} from './scripts/preflight-plan.mjs';
+          const commands = JSON.parse(process.env.COMMANDS);
+          if (!commands.length) throw Error('Empty check list');
+          for (const command of commands) {
+            console.log(command);
+            const args = argumentsFor(command, process.env.GITHUB_SHA);
+            const result = spawnSync(process.execPath, args, {stdio: 'inherit'});
+            if (result.status !== 0) process.exitCode = 1;
+          }
+          JS
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diagnostics-${{ matrix.name }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/${{ matrix.name }}.log
+            ${{ runner.temp }}/candidate/test-results/functional-coverage/gate.json
+            ${{ runner.temp }}/candidate/test-results/mutation/*.json
+          if-no-files-found: warn
+
+  report:
+    needs: [snapshot, audit]
+    if: always() && needs.snapshot.result == 'success'
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: diagnostics-*-${{ github.run_attempt }}
+          path: logs
+          merge-multiple: true
+      - name: Summarize completed, failed and missing suites
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TIP: ${{ needs.snapshot.outputs.prototype }}
+          SUITES: ${{ needs.snapshot.outputs.suites }}
+          COMPARE: ${{ inputs.compare }}
+        run: |
+          python3 - <<'PY'
+          import html, json, os, re, subprocess
+          from pathlib import Path
+          env = os.environ
+          run = int(env['GITHUB_RUN_ID'])
+          base = env['GITHUB_SHA']
+          tip = env['TIP']
+          names = [s['name'] for s in json.loads(env['SUITES'])]
+          def api(path):
+              url = 'repos/' + env['GITHUB_REPOSITORY'] + '/actions/' + path
+              return json.loads(subprocess.check_output(['gh', 'api', url], timeout=30))
+
+          def jobs(number):
+              items = api(f'runs/{number}/jobs?per_page=100')['jobs']
+              return {j['name'][8:]: j['conclusion'] or 'incomplete'
+                      for j in items if j['name'].startswith('Audit / ')}
+
+          current = jobs(run)
+          old = {}
+          note = 'Comparison disabled'
+          if env['COMPARE'] == 'true':
+              note = 'No earlier completed audit with suite results'
+              try:
+                  runs = api('workflows/prototype-quality-audit.yml/runs?branch=main&event=workflow_dispatch&status=completed&per_page=30')
+                  for previous in runs['workflow_runs']:
+                      if previous['run_number'] >= int(env['GITHUB_RUN_NUMBER']):
+                          continue
+                      old = jobs(previous['id'])
+                      if old:
+                          note = 'Compared with ' + previous['html_url']
+                          if previous['head_sha'] != base:
+                              note += ' (main baseline changed)'
+                          break
+              except (subprocess.SubprocessError, ValueError, KeyError):
+                  note = 'Previous audit unavailable'
+
+          lines = ['# Prototype quality audit', '', f'Main `{base}` · Prototype `{tip}`', '', note, '',
+                   '| Suite | Previous | Current | Change |', '|---|---|---|---|']
+          details = []
+          for name in names:
+              before, now = old.get(name, '—'), current.get(name, 'missing')
+              change = {('success', 'failure'): 'New failure', ('failure', 'success'): 'Resolved',
+                        ('failure', 'failure'): 'Still failing'}.get((before, now), '—')
+              lines.append(f'| {name} | {before} | {now} | {change} |')
+              if now != 'success':
+                  path = Path('logs', name + '.log')
+                  log = path.read_text(errors='replace') if path.exists() else 'No test log. See job setup and runner logs.'
+                  failures = re.findall(r'^\s*(?:not ok |✖ ).*$', log, re.MULTILINE)
+                  excerpt = '\n'.join(failures[:100]) + '\n' + log[-8000:]
+                  details.append('<h2>' + html.escape(name) + '</h2><pre>' + html.escape(excerpt) + '</pre>')
+          lines.extend(['', 'Only selected suites are listed. A failed suite may stop before all tests run.',
+                        'This audit does not establish PR acceptance.'])
+          summary = '\n'.join(lines)
+          with open(env['GITHUB_STEP_SUMMARY'], 'a') as out:
+              print(summary, file=out)
+          page = '<!doctype html><meta charset="utf-8"><title>Prototype quality audit</title>'
+          page += '<style>body{margin:3em;font:16px system-ui}pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}</style>'
+          page += '<style>table{border-collapse:collapse}td,th{padding:.5em 1em;border-bottom:1px solid #ccd;text-align:left}th{background:#edf3fa}</style>'
+          page += '<h1>Prototype quality audit</h1><p>' + html.escape(lines[2] + ' · ' + note) + '</p><table>'
+          for line in lines:
+              if line.startswith('|') and not line.startswith('|---'):
+                  tag = 'th' if line.startswith('| Suite ') else 'td'
+                  page += '<tr>' + ''.join(f'<{tag}>{html.escape(c.strip())}</{tag}>' for c in line.strip('|').split('|')) + '</tr>'
+          page += '</table><p>' + html.escape(' '.join(lines[-2:])) + '</p>'
+          Path('audit.html').write_text(page + ''.join(details))
+          Path('audit.json').write_text(json.dumps(dict(main=base, prototype=tip, selected=names,
+              results=current, previous=old, comparison=note), indent=2))
+          if any(current.get(name) != 'success' for name in names):
+              raise SystemExit('Some suites failed or did not finish. See the audit summary.')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prototype-quality-audit-${{ github.run_attempt }}
+          path: |
+            audit.html
+            audit.json
+          if-no-files-found: error
