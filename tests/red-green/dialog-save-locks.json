@@ -5,6 +5,7 @@
     "web/class-organizer-ui.js",
     "web/classes-data/views/node-editor.js",
     "web/classes-data/views/student-access-dialog.js",
+    "web/studio-authoring.js",
     "web/submission-settings.js",
     "web/teaching-library.js",
     "web/unified-recorder.js"

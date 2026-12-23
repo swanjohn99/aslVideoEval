@@ -36,6 +36,7 @@ function bindBack({historyWindow, pendingWork, actions}, status, active, signal)
   const enter = () => history.pushState({authoring:true}, '');
   enter();
   historyWindow.addEventListener('popstate', () => {
+    if (history.state?.authoring === true) return;
     navigating = false;
     if (blocked()) enter();
     else exit();

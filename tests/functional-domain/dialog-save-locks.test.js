@@ -681,3 +681,47 @@ test('recordCameraVideo intercepts Back popstate, consumes history on cleanup, a
   assert.ok(historyCalls.some(c => c[0] === 'back'));
   void recordBtn; void closeBtn; void statusEl;
 });
+
+test('mountAuthoring ignores nested popstate while history.state.authoring is true', async t => {
+  const prevDoc = globalThis.document;
+  const popListeners = [];
+  let historyState = {parent: true};
+  let backCalls = 0;
+  const root = makeEl('section');
+  root.ownerDocument = {defaultView: {scrollX: 0, scrollY: 0, scrollTo() {}}};
+  globalThis.document = {
+    createElement: tag => makeEl(tag),
+    getElementById: id => ({content: {firstElementChild: {cloneNode: () => makeEl(id)}}})
+  };
+  t.after(() => {
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+  });
+  const historyWindow = {
+    history: {
+      get state() { return historyState; },
+      pushState(next) { historyState = next; },
+      replaceState(next) { historyState = next; },
+      back() { historyState = {parent: true}; }
+    },
+    addEventListener(type, fn) { if (type === 'popstate') popListeners.push(fn); }
+  };
+  const {mountAuthoring} = await import('../../web/studio-authoring.js?nested-pop=1');
+  const session = await mountAuthoring(root, {
+    source: {accountId: 't-1', workspace: 'library', documentId: 'l-1', nodeId: 'l-1'},
+    item: {id: 'l-1', title: 'Lesson 1', comments: []},
+    readOnly: true,
+    canEdit: () => false,
+    historyWindow,
+    backLabel: '← Back',
+    breadcrumb: 'Lesson 1',
+    actions: {back() { backCalls++; }}
+  });
+  assert.equal(historyState?.authoring, true);
+  for (const fn of popListeners) fn();
+  assert.equal(backCalls, 0);
+  assert.equal(session.active(), true);
+  historyState = {parent: true};
+  for (const fn of popListeners) fn();
+  assert.equal(backCalls, 1);
+  session.dispose();
+});
