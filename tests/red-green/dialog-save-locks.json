@@ -1,0 +1,16 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/class-organizer-ui.js",
+    "web/classes-data/views/node-editor.js",
+    "web/classes-data/views/student-access-dialog.js",
+    "web/studio-authoring.js",
+    "web/submission-settings.js",
+    "web/teaching-library.js",
+    "web/unified-recorder.js"
+  ],
+  "reason": "Guard dialogs, inline rename, tag picker, and recorder against closing while saving or losing unsaved edits, including Back-button interception during recording (#549)",
+  "name": "openNodeEditor returns early when canEdit is false",
+  "message": "RED-GREEN: openNodeEditor must not open a dialog when canEdit returns false"
+}

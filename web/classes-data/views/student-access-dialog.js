@@ -142,6 +142,7 @@ export function openStudentAccessDialog({
   let state=null;
   let loading=false;
   let mutating=false;
+  let closed=false;
   let bannerNotice='';
 
   const setError=message=>{
@@ -338,6 +339,7 @@ export function openStudentAccessDialog({
     renderState();
     try{
       const next=await task();
+      setError('');
       if(next&&typeof next==='object'){
         state=next;
         onUpdated?.(next);
@@ -423,11 +425,14 @@ export function openStudentAccessDialog({
   deniedSearch.oninput=renderState;
   grantedSearch.oninput=renderState;
 
-  const close=()=>dialog.close();
+  const close=()=>{
+    if(mutating){setError('Saving student access… Please wait before closing.');return;}
+    dialog.close();
+  };
   $('[data-close]').onclick=close;
   $('[data-footer-close]').onclick=close;
-  dialog.addEventListener('cancel',e=>{if(mutating)e.preventDefault();});
-  dialog.onclose=()=>dialog.remove();
+  dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
+  dialog.onclose=()=>{closed=true;dialog.remove();};
 
   document.body.append(dialog);
   renderState();
@@ -439,12 +444,14 @@ export function openStudentAccessDialog({
     renderState();
     Promise.resolve().then(()=>loadAccess()).then(
       loaded=>{
+        if(closed)return;
         loading=false;
         state=loaded||null;
         onUpdated?.(state);
         renderState();
       },
       error=>{
+        if(closed)return;
         loading=false;
         setError(error?.message||'Could not load student access.');
         renderState();
