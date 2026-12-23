@@ -77,19 +77,16 @@ async function verifyReadOnlyReader({context, url, entryTitle, rootLabel}) {
   await reader.getByText(entryTitle, {exact: true}).first().waitFor();
   await reader.getByText(entryTitle, {exact: true}).first().click();
 
-  const readerEditButtons = reader.getByRole('button', {name: 'Edit in Studio', exact: true});
-  const count = await readerEditButtons.count();
-  assert.ok(count >= 1, `${rootLabel}: read-only tab must keep Edit in Studio visible`);
+  assert.equal(await reader.getByRole('button', {name: 'Edit in Studio', exact: true}).count(), 0, `${rootLabel}: read-only tab must not show Edit in Studio`);
+  const readerViewButtons = reader.getByRole('button', {name: 'View in Studio', exact: true});
+  const count = await readerViewButtons.count();
+  assert.ok(count >= 1, `${rootLabel}: read-only tab must show View in Studio`);
   for (let i = 0; i < count; i++) {
-    const btn = readerEditButtons.nth(i);
-    assert.equal(await btn.isDisabled(), true, `${rootLabel}: Edit in Studio must be disabled in read-only tab`);
-    const desc = await btn.getAttribute('aria-description');
-    const title = await btn.getAttribute('title');
-    assert.ok(desc && /read-only/i.test(desc), `${rootLabel}: must expose accessible aria-description`);
-    assert.ok(title && /read-only/i.test(title), `${rootLabel}: must expose title reason`);
+    const btn = readerViewButtons.nth(i);
+    assert.equal(await btn.isDisabled(), false, `${rootLabel}: View in Studio must be enabled in read-only tab`);
   }
 
-  // Clicking disabled button must not activate Authoring; browsing/search continues working.
+  // Search and browsing continue working in read-only mode.
   assert.equal(await reader.locator('section[data-authoring]').isVisible(), false);
   await reader.locator('[data-search]').fill('no-such-template-xyz');
   assert.equal(await reader.getByText(entryTitle, {exact: true}).count(), 0);

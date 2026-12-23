@@ -85,7 +85,8 @@ test('Evaluation coexists with five editors and a reader recovers an offline del
     await reader.locator('[data-manager-note]').filter({hasText: 'Read-only tab'}).waitFor();
     await reader.locator('[data-refresh]:enabled').waitFor();
     await reader.getByText(title, {exact: true}).click();
-    assert.equal(await reader.getByRole('button', {name: 'Edit in Studio', exact: true}).isDisabled(), true);
+    assert.equal(await reader.getByRole('button', {name: 'Edit in Studio', exact: true}).count(), 0);
+    assert.equal(await reader.getByRole('button', {name: 'View in Studio', exact: true}).isEnabled(), true);
     assert.deepEqual(await assignmentStorage(reader, user.id), pending);
 
     await editor.close();

@@ -55,8 +55,9 @@ function bindBack({historyWindow, pendingWork, actions}, status, active, signal)
 }
 
 function bindControls(root, options, active, signal) {
-  const {actions, backLabel, breadcrumb} = options;
+  const {actions, backLabel, breadcrumb, readOnly = false} = options;
   const field = name => root.querySelector('[data-authoring-' + name + ']');
+  root.querySelector('.authoring-header')?.toggleAttribute?.('data-read-only', Boolean(readOnly));
   const labels = composerModeLabels({isStudyMaterial:true});
   const status = field('status');
   status.textContent = '';
@@ -159,27 +160,27 @@ function suspendParent(root, {parentRegions, returnFocus}, signal) {
 // The parent supplies only authorized actions and stays responsible for its own lock.
 // Async actions must recheck active() at the mutation boundary after any await.
 export async function mountAuthoring(root, options) {
-  const {source, canEdit, locks, parentSignal} = options;
-  if (parentSignal?.aborted || sessions.has(root) || !canEdit()) return null;
+  const {source, canEdit, locks, parentSignal, readOnly = false} = options;
+  if (parentSignal?.aborted || sessions.has(root) || (!readOnly && !canEdit())) return null;
   const key = authoringKey(source);
   const controller = new AbortController();
   const session = createActiveAppSession({locks, prefix:AUTHORING_LOCK_PREFIX,
     onChange:state => { if (state.state === 'lost') dispose(); }});
-  const active = () => !controller.signal.aborted && session.snapshot().active && canEdit();
+  const active = () => !controller.signal.aborted && (readOnly || (session.snapshot().active && canEdit()));
   function dispose() {
     if (controller.signal.aborted) return;
     root.hidden = root.inert = true;
     controller.abort();
     sessions.delete(root);
-    session.release();
+    if (!readOnly) session.release();
   }
   sessions.add(root);
   parentSignal?.addEventListener("abort", dispose, {once:true, signal:controller.signal});
   try {
     const [acquired, instructions, bindEditor] = await Promise.all([
-      session.acquire(key),
+      readOnly ? true : session.acquire(key),
       resolveInstructions(options),
-      loadEditorBinder(options)
+      readOnly ? null : loadEditorBinder(options)
     ]);
     if (!acquired || !active()) {
       dispose();

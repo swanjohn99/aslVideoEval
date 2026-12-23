@@ -118,24 +118,27 @@ test('mountClassLibrary covers Edit in Studio success, error, fallback error, bl
   await blockedBtn.onclick();
   assert.equal(launched.length, 1);
 
-  // 4. Read-only mode keeps Edit in Studio disabled with read-only reason and restores attributes in finally.
+  // 4. Read-only mode shows enabled View in Studio (dataset.studioOpen) without Edit in Studio.
   records = [];
   readOnly = true;
   await browser.syncLocal();
-  const roBtn = getEditBtn();
-  assert.equal(roBtn.disabled, true);
-  assert.match(roBtn.title, /read-only/i);
-  assert.match(roBtn.getAttribute('aria-description') || '', /read-only/i);
+  const roBtn = page.querySelector('[data-entries]').children[0]
+    .querySelector('[data-outline]').querySelectorAll('button')
+    .find(node => node.textContent === 'View in Studio');
+  assert.ok(roBtn);
+  assert.equal(getEditBtn(), undefined);
+  assert.equal(roBtn.disabled, false);
+  assert.equal(roBtn.dataset.studioOpen, 'true');
 
-  // Flip readOnly during an in-flight editable launch to cover the finally disabled-reason path.
+  // Flip readOnly during an in-flight editable launch: finally leaves View/Studio enabled with cleared reason.
   readOnly = false;
   await browser.syncLocal();
   const liveBtn = getEditBtn();
   launchImpl = async () => { readOnly = true; };
   await liveBtn.onclick();
-  assert.equal(liveBtn.disabled, true);
-  assert.match(liveBtn.title, /read-only/i);
-  assert.match(liveBtn.getAttribute('aria-description') || '', /read-only/i);
+  assert.equal(liveBtn.disabled, false);
+  assert.equal(liveBtn.title, '');
+  assert.equal(liveBtn.getAttribute('aria-description'), null);
 
   // 5. syncLocal no-ops after closing.
   readOnly = false;
