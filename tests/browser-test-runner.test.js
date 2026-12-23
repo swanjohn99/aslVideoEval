@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {globSync, readFileSync} from 'node:fs';
 import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -163,4 +164,43 @@ test('runBrowserCli lists suites without launching and propagates options and no
     {encoding: 'utf8', env: {...process.env, FORCE_FAIL: '1'}}
   );
   assert.notEqual(fail.status, 0);
+});
+
+test('manual browser scripts never bypass the shared launcher module', () => {
+  const files = globSync('tests/classes-data/manual/**/*.{js,mjs,cjs}').map(file => file.replaceAll('\\', '/'));
+  assert.ok(files.length >= 4);
+  const bypass = source => /\.\s*launch(?:PersistentContext)?\s*\(/.test(source);
+  assert.ok(bypass(['chromium', 'launch({})'].join('.')));
+  assert.deepEqual(files.filter(file => bypass(readFileSync(file, 'utf8'))), []);
+});
+
+test('shared launcher supports slowMo, PWDEBUG, conflict rejection and OS-aware executable discovery', async () => {
+  const {getSlowMo, isDebugMode, launchBrowser, resolveChromiumExecutable} = await import('../scripts/browser-launch.cjs');
+  const engine = {launch: options => options};
+  const options = {args: ['--use-fake-device-for-media-stream'], executablePath: 'custom'};
+  assert.deepEqual(await launchBrowser(engine, options, {PWDEBUG: '1'}), {...options, headless: false});
+  assert.deepEqual(await launchBrowser(engine, options, {HEADED: '1', BROWSER_SLOW_MO: '500'}), {...options, headless: false, slowMo: 500});
+  assert.equal(getSlowMo({}), 0);
+  assert.equal(getSlowMo({BROWSER_SLOW_MO: '0'}), 0);
+  assert.equal(getSlowMo({BROWSER_SLOW_MO: '250'}), 250);
+  assert.equal(isDebugMode({}), false);
+  assert.equal(isDebugMode({PWDEBUG: '1'}), true);
+  await assert.rejects(async () => launchBrowser(engine, options, {HEADED: '0', PWDEBUG: '1'}), /PWDEBUG/);
+  for (const BROWSER_SLOW_MO of ['', '-1', '1.5', 'fast']) {
+    assert.throws(() => getSlowMo({BROWSER_SLOW_MO}), /BROWSER_SLOW_MO/);
+  }
+  const missingExec = {executablePath: () => '/missing/bundled'};
+  assert.equal(
+    resolveChromiumExecutable(missingExec, {}, 'darwin', p => p === '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  );
+  assert.equal(
+    resolveChromiumExecutable(missingExec, {}, 'win32', p => p === 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'),
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+  );
+  assert.equal(
+    resolveChromiumExecutable({executablePath: () => '/bundled/chromium'}, {}, 'linux', p => p === '/bundled/chromium'),
+    undefined
+  );
+  assert.throws(() => resolveChromiumExecutable(missingExec, {ASL_TEST_BROWSER: '/missing/custom'}, 'linux', () => false), /ASL_TEST_BROWSER/);
 });
