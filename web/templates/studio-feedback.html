@@ -1,0 +1,19 @@
+    <aside id="feedback-panel" class="feedback-panel" hidden>
+      <div id="feedback-resize-handle" class="feedback-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize video and feedback panels" aria-valuemin="240" aria-valuemax="720" aria-valuenow="300" tabindex="0"></div>
+      <button id="close-feedback" type="button" class="feedback-close-button" aria-label="Close feedback panel" hidden><span aria-hidden="true">×</span> Close</button>
+      <div id="no-feedback" class="empty-panel">Choose Add feedback to comment at the current video time, or select a timestamp below the seeker.</div>
+      <div id="feedback-editor" hidden>
+        <div class="feedback-timestamp"><label for="feedback-start">Feedback at</label> <input id="feedback-start" type="number" min="0" step="0.01" aria-label="Feedback timestamp in seconds" title="Feedback timestamp (seconds)" style="width:6rem;max-width:100%;padding:0.25rem 0.4rem;font-size:0.8rem"></div>
+        <div id="feedback-clip-edit-controls"><div class="row"><button id="editor-upload" class="small">Upload</button><button id="editor-record" class="small primary">Record</button><button id="editor-library" class="small">Add from Library</button></div></div>
+        <div id="feedback-clip-preview" class="feedback-clip-preview" aria-label="Teacher feedback video preview">
+          <video id="feedback-clip-video" controls playsinline preload="metadata" aria-label="Attached teacher feedback clip" hidden></video>
+          <p id="feedback-clip-empty" class="muted">No video clip attached. Record, upload, or choose a library clip below.</p>
+        </div>
+        <div id="attached-clips"></div>
+        <div id="feedback-text-editor"><label id="feedback-note-editor">Text feedback <span class="optional">optional</span><textarea id="feedback-note" rows="3"></textarea></label></div>
+        <p id="feedback-note-display" class="student-feedback-text" hidden></p>
+        <div id="published-feedback-text" hidden><label>Text feedback <span class="optional">read-only</span><textarea id="published-feedback-note" rows="3" readonly aria-label="Published text feedback (read-only)" placeholder="No text feedback for this timestamp."></textarea></label></div>
+        <details class="private-details"><summary>Private instructor note</summary><textarea id="private-note" rows="2" aria-label="Private instructor note"></textarea><small>Not included in student feedback.</small></details>
+        <div class="row"><button id="done-feedback" type="button" class="primary" hidden>Done</button><button id="feedback-save-library" class="small" type="button" hidden>Save to Library</button><button id="remove-feedback" class="quiet danger">Remove Feedback</button></div>
+      </div>
+    </aside>

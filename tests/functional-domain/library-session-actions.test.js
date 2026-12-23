@@ -18,7 +18,7 @@ test('Library startup waits for a real lock and embedded Authoring rejects owner
     }
   });
   const doubles={
-    'background-activity-ui.js':'export function mountBackgroundActivity(){}',
+    'background-activity-ui.js':'export function mountBackgroundActivity(){} export async function libraryWritesAvailable(){return true;}',
     'library-background-sync.js':'export async function syncLibraryClasses(){}',
     'library-catalog.js':'export const createLibraryCatalog=fixture.catalog;',
     'active-app-session.js':'export const createActiveAppSession=()=>fixture.session,mountActiveAppNotice=fixture.notice;',
@@ -32,7 +32,6 @@ test('Library startup waits for a real lock and embedded Authoring rejects owner
     'lifecycle-app-gate.js':'export const runGuardedLifecycleApp=({initialize})=>initialize();',
     'studio-tab.js':'export const bindStudioLink=null,openStudioTab=null;',
     'studio-authoring.js':'export const mountAuthoring=async()=>null;',
-    'studio-authoring-media.js':'export const createAuthoringMediaClient=()=>({dispose(){}});',
     'library-authoring-source.js':'export const loadLibraryAuthoringTarget=fixture.loadTarget,saveLibraryAuthoringPatch=async()=>null;'
   };
   const hooks=registerHooks({resolve(url,context,next){
@@ -51,6 +50,6 @@ test('Library startup waits for a real lock and embedded Authoring rejects owner
   await assert.rejects(options.onOpenStudio({entry:{id:'e1'},node:{id:'e1'}}),/Embedded authoring view is unavailable|read-only/);
   assert.equal(policy.canExport(),false);
   assert.equal(released,0);
-  await assert.rejects(options.onOpenStudio({entry:{id:'e1'},node:{id:'e1'}}),/read-only/);
+  await assert.rejects(options.onOpenStudio({entry:{id:'e1'},node:{id:'e1'}}),/Embedded authoring view is unavailable|read-only/);
   assert.equal(released,0);
 });

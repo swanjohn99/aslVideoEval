@@ -1,0 +1,21 @@
+{
+  "kind": "refactor",
+  "paths": [
+    "web/classes.css",
+    "web/classes.html",
+    "web/cloud-portal.css",
+    "web/index.html",
+    "web/library.html",
+    "web/studio-authoring.css",
+    "web/templates/authoring-assessment.html",
+    "web/templates/authoring-styles.html",
+    "web/templates/class-library-browser.html",
+    "web/templates/studio-authoring.html",
+    "web/templates/studio-card.html",
+    "web/templates/studio-discussion.html",
+    "web/templates/studio-divider.html",
+    "web/templates/studio-feedback.html",
+    "web/templates/studio-question.html"
+  ],
+  "reason": "Consolidate Studio and authoring HTML fragments into balanced shared partials and sync generated HTML pages and stylesheets with zero behavioral change of their own."
+}

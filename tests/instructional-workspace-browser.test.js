@@ -68,7 +68,8 @@ test('native tabs enforce independent Classes and Library ownership and preserve
   await assertDisabled(duplicateClasses.locator('#add-class'));
   await duplicateClasses.getByRole('button',{name:'Expand to show units for Functional ASL'}).click();
   await duplicateClasses.getByRole('button',{name:'Expand to show lessons and assignments for Introductions'}).click();
-  await assertDisabled(duplicateClasses.getByRole('button',{name:'Edit Signed introduction in Studio',exact:true}));
+  assert.equal(await duplicateClasses.getByRole('button',{name:'Edit Signed introduction in Studio',exact:true}).count(),0);
+  assert.equal(await duplicateClasses.getByRole('button',{name:'View Signed introduction in Studio',exact:true}).isEnabled(),true);
   assert.equal(await duplicateClasses.locator('#refresh').isEnabled(),true);
   assert.equal(await duplicateClasses.locator('#save').isVisible(),false);
   assert.equal(await duplicateClasses.locator('#discard-reload').isVisible(),false);
@@ -77,8 +78,11 @@ test('native tabs enforce independent Classes and Library ownership and preserve
     await waitLibrary(reader,type,true);
     await reader.getByText(savedTitle(type),{exact:true}).first().click();
     assert.equal(await reader.locator('article details[open]').count(),1);
-    assert.equal(await reader.locator('article button:not([disabled]):not([hidden])').count(),0);
-    if(type==='lesson'||type==='assignment')await assertDisabled(reader.getByRole('button',{name:'Edit in Studio',exact:true}));
+    assert.equal(await reader.locator('article button:not([data-studio-open]):not([disabled]):not([hidden])').count(),0);
+    if(type==='lesson'||type==='assignment'){
+      assert.equal(await reader.getByRole('button',{name:'Edit in Studio',exact:true}).count(),0);
+      assert.equal(await reader.getByRole('button',{name:'View in Studio',exact:true}).isEnabled(),true);
+    }
     await reader.locator('[data-search]').fill('not present');
     assert.equal(await reader.getByText(savedTitle(type),{exact:true}).count(),0);
     await reader.locator('[data-search]').fill('Saved');

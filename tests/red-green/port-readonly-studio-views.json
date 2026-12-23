@@ -1,0 +1,19 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/class-library-ui.js",
+    "web/class-organizer-ui.js",
+    "web/classes-data/classes-authoring-source.js",
+    "web/classes-data/library-authoring-source.js",
+    "web/classes-data/preview.js",
+    "web/classes-data/views/node-editor.js",
+    "web/classes-data/views/student-access-dialog.js",
+    "web/library-page.js",
+    "web/submission-settings.js",
+    "web/teaching-library.js"
+  ],
+  "reason": "Allow read-only Classes and Library tabs to open View in Studio without acquiring an edit lock (#470)",
+  "name": "Read-only authoring mounts without an edit lock",
+  "message": "RED-GREEN: read-only authoring opens without an edit lock"
+}

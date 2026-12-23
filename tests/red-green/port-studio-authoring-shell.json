@@ -1,0 +1,21 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/studio-authoring-editor.js",
+    "web/studio-authoring-lock.js",
+    "web/studio-authoring-media.js",
+    "web/studio-authoring-mutations.js",
+    "web/studio-authoring-preload.js",
+    "web/studio-authoring-shell.js",
+    "web/studio-authoring.js",
+    "web/studio-layout.js",
+    "web/studio-question-controls.js",
+    "web/studio-transport.js",
+    "web/studio-workspace-responses.js",
+    "web/unit-discussion.js"
+  ],
+  "reason": "Offset embedded Studio authoring below the prototype environment banner and guard shell cleanup (#550)",
+  "name": "Embedded authoring offsets itself below the prototype environment banner",
+  "message": "RED-GREEN: mountAuthoring offsets embedded Studio below prototype banner"
+}

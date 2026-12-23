@@ -30,7 +30,7 @@ test('Library deletion preview reads only active saved classes for this teacher 
     },
   });
   const doubles = {
-    'background-activity-ui.js': 'export function mountBackgroundActivity(){}',
+    'background-activity-ui.js': 'export function mountBackgroundActivity(){} export async function libraryWritesAvailable(){return true;}',
     'library-background-sync.js': 'export async function syncLibraryClasses(){}',
     'library-workspace.js': 'export const libraryLockPrefix=()=>"", createLibraryWorkspace=()=>({});',
     'workspace-store.js': `export * from '${new URL('../../web/classes-data/workspace-store.js?real', import.meta.url)}'; export const createIndexedClassStorage=globalThis.openClasses;`,

@@ -18,10 +18,24 @@ class Element {
     this.textContent = '';
   }
   append(...nodes) { this.children.push(...nodes); }
+  insertBefore(node, ref) {
+    const i = this.children.indexOf(node);
+    if (i >= 0) this.children.splice(i, 1);
+    const at = ref ? this.children.indexOf(ref) : -1;
+    if (at < 0) this.children.push(node);
+    else this.children.splice(at, 0, node);
+  }
   after(node) { this.append(node); }
   setAttribute(name, value) { this.attrs.set(name, String(value)); }
   getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; }
   removeAttribute(name) { this.attrs.delete(name); }
+  toggleAttribute(name, force) {
+    const on = force === undefined ? !this.attrs.has(name) : Boolean(force);
+    if (on) this.attrs.set(name, '');
+    else this.attrs.delete(name);
+    return on;
+  }
+  hasAttribute(name) { return this.attrs.has(name); }
   replaceChildren(...nodes) { this.children = nodes; }
   querySelector(selector) {
     if (!this.fields.has(selector)) this.fields.set(selector, new Element(selector));
@@ -118,24 +132,31 @@ test('mountClassLibrary covers Edit in Studio success, error, fallback error, bl
   await blockedBtn.onclick();
   assert.equal(launched.length, 1);
 
-  // 4. Read-only mode keeps Edit in Studio disabled with read-only reason and restores attributes in finally.
+  // 4. Read-only mode renders enabled View in Studio without read-only disabled reason and marks toolbar data-read-only.
   records = [];
   readOnly = true;
   await browser.syncLocal();
-  const roBtn = getEditBtn();
-  assert.equal(roBtn.disabled, true);
-  assert.match(roBtn.title, /read-only/i);
-  assert.match(roBtn.getAttribute('aria-description') || '', /read-only/i);
+  assert.equal(page.querySelector('.teaching-library-toolbar').hasAttribute('data-read-only'), true);
+  assert.equal(getEditBtn(), undefined);
+  const getViewBtn = () => page.querySelector('[data-entries]').children[0]
+    .querySelector('[data-outline]').querySelectorAll('button')
+    .find(node => node.textContent === 'View in Studio');
+  const roBtn = getViewBtn();
+  assert.equal(roBtn.disabled, false);
+  assert.equal(roBtn.dataset.studioOpen, 'true');
+  assert.equal(roBtn.title, '');
+  assert.equal(roBtn.getAttribute('aria-description'), null);
 
-  // Flip readOnly during an in-flight editable launch to cover the finally disabled-reason path.
+  // Flip readOnly during an in-flight editable launch to cover the finally read-only transition.
   readOnly = false;
   await browser.syncLocal();
   const liveBtn = getEditBtn();
   launchImpl = async () => { readOnly = true; };
   await liveBtn.onclick();
-  assert.equal(liveBtn.disabled, true);
-  assert.match(liveBtn.title, /read-only/i);
-  assert.match(liveBtn.getAttribute('aria-description') || '', /read-only/i);
+  assert.equal(liveBtn.textContent, 'View in Studio');
+  assert.equal(liveBtn.disabled, false);
+  assert.equal(liveBtn.title, '');
+  assert.equal(liveBtn.getAttribute('aria-description'), null);
 
   // 5. syncLocal no-ops after closing.
   readOnly = false;
@@ -149,8 +170,6 @@ test('mountClassLibrary covers Edit in Studio success, error, fallback error, bl
 test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal, syncLocal, contention, listeners, and ownership loss', async t => {
   const listeners = new Map();
   let reloads = 0;
-  let mediaCreated = 0;
-  let mediaDisposed = 0;
   let authoringDisposed = 0;
   let authoringMounted = null;
   let nextMountResult = 'ok';
@@ -230,13 +249,6 @@ test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal
         savedPatches.push(payload);
         return {item: {id: payload.nodeId, title: 'L1', comments: [{id: 'c-1', body: 'Saved'}]}};
       },
-      createMedia: ({accountId}) => {
-        mediaCreated++;
-        return {
-          user: {id: accountId},
-          dispose: () => { mediaDisposed++; }
-        };
-      },
       mountAuthoring: async (root, config) => {
         if (nextMountResult === 'null') return null;
         authoringMounted = {
@@ -250,7 +262,7 @@ test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal
   });
 
   const doubles = {
-    'background-activity-ui.js': 'export function mountBackgroundActivity(){}',
+    'background-activity-ui.js': 'export function mountBackgroundActivity(){} export async function libraryWritesAvailable(){return true;}',
     'library-background-sync.js': 'export async function syncLibraryClasses(){}',
     'library-catalog.js': 'export const createLibraryCatalog=libPageFixture.catalog;',
     'active-app-session.js': 'export const createActiveAppSession=libPageFixture.session,mountActiveAppNotice=null;',
@@ -264,7 +276,6 @@ test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal
     'lifecycle-app-gate.js': 'export const runGuardedLifecycleApp=({initialize})=>initialize();',
     'studio-tab.js': 'export const bindStudioLink=null,openStudioTab=null;',
     'studio-authoring.js': 'export const mountAuthoring=libPageFixture.mountAuthoring;',
-    'studio-authoring-media.js': 'export const createAuthoringMediaClient=libPageFixture.createMedia;',
     'library-authoring-source.js': 'export const loadLibraryAuthoringTarget=libPageFixture.loadTarget,saveLibraryAuthoringPatch=libPageFixture.savePatch;'
   };
   const hooks = registerHooks({resolve(url, context, next) {
@@ -283,15 +294,14 @@ test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal
     () => options.onOpenStudio({entry: {id: 'e-1'}}),
     /already open for authoring in another tab/
   );
-  assert.equal(mediaCreated, 1);
 
-  // Happy path mounts, reuses same media client, patches via saveLibraryAuthoringPatch, syncs local list.
+  // Happy path mounts, patches via saveLibraryAuthoringPatch, syncs local list.
   nextMountResult = 'ok';
   const session = await options.onOpenStudio({entry: {id: 'e-1'}, node: {id: 'e-1'}, returnFocus: host});
   assert.equal(session, authoringMounted);
-  assert.equal(mediaCreated, 1);
   assert.equal(authoringMounted.config.backLabel, '← Back to Lesson Library');
-  assert.equal(authoringMounted.config.breadcrumb, 'L1');
+  assert.equal(authoringMounted.config.readOnly, false);
+  assert.ok(authoringMounted.config.editor.media);
   assert.deepEqual(authoringMounted.config.parentRegions, [mainRegion]);
   assert.equal(authoringMounted.config.editor.getItem().id, 'e-1');
 
@@ -315,34 +325,29 @@ test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal
   await settle();
   assert.equal(refreshCount, 2);
 
-  // Lost ownership callback disposes authoring + media and reloads.
+  // Lost ownership callback disposes authoring and reloads.
   await options.onOpenStudio({entry: {id: 'e-1'}});
   sessionChange({state: 'lost'});
   assert.equal(authoringDisposed, 2);
-  assert.equal(mediaDisposed, 1);
   assert.equal(reloads, 1);
 
-  // storage account switch event disposes authoring + media and reloads.
+  // storage account switch event disposes authoring and reloads.
   await options.onOpenStudio({entry: {id: 'e-1'}});
-  assert.equal(mediaCreated, 2);
   for (const fn of listeners.get('storage') || []) fn({key: 'clipresponse:library-offline-account', newValue: 'other'});
   assert.equal(authoringDisposed, 3);
-  assert.equal(mediaDisposed, 2);
   assert.equal(reloads, 2);
 
-  // authorize account mismatch disposes authoring + media and reloads.
+  // authorize account mismatch disposes authoring and reloads.
   await options.onOpenStudio({entry: {id: 'e-1'}});
   accountUserId = 'other-user';
   assert.equal(await policy.authorize(false), false);
   assert.equal(authoringDisposed, 4);
-  assert.equal(mediaDisposed, 3);
   assert.equal(reloads, 3);
 
-  // pagehide disposes authoring + media and releases parent lock.
+  // pagehide disposes authoring and releases parent lock.
   await options.onOpenStudio({entry: {id: 'e-1'}});
   for (const fn of listeners.get('pagehide') || []) fn();
   assert.equal(authoringDisposed, 5);
-  assert.equal(mediaDisposed, 4);
   assert.equal(catalogClosed, 1);
   assert.equal(sessionReleased, 1);
 });

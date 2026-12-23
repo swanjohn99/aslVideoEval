@@ -41,13 +41,13 @@ async function assertNotBlocked(workspace, entryId) {
 }
 
 /**
- * @param {{accountId?: string, workspace?: any, entryId?: string, nodeId?: string, canEdit?: () => boolean}} [options]
+ * @param {{accountId?: string, workspace?: any, entryId?: string, nodeId?: string, readOnly?: boolean, canEdit?: () => boolean}} [options]
  */
-export async function loadLibraryAuthoringTarget({accountId, workspace, entryId, nodeId = entryId, canEdit = () => true} = {}) {
-  assertEditable({workspace, canEdit});
+export async function loadLibraryAuthoringTarget({accountId, workspace, entryId, nodeId = entryId, readOnly = false, canEdit = () => true} = {}) {
+  if (!readOnly) assertEditable({workspace, canEdit});
   if (!entryId) throw Error('Library entry no longer exists.');
   const entry = await workspace.get(entryId);
-  assertEditable({workspace, canEdit});
+  if (!readOnly) assertEditable({workspace, canEdit});
   if (!entry) throw Error('Library entry no longer exists.');
   const resolved = resolveLibraryAuthoringSource({accountId, entry, nodeId});
   return {

@@ -1,0 +1,15 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/background-activity-ui.js",
+    "web/background-activity.js",
+    "web/classes-data/classes-adapter.js",
+    "web/classes-data/library-catalog.js",
+    "web/classes-data/library-workspace.js",
+    "web/classes-data/teacher-studio-store.js"
+  ],
+  "reason": "Preserve independent library-copy retry metadata for durable background copy recovery (#497)",
+  "name": "Background activity preserves library-copy retry metadata",
+  "message": "RED-GREEN: activityRow preserves library-copy retry metadata"
+}

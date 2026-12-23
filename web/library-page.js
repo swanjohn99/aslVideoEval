@@ -1,10 +1,9 @@
-import {mountBackgroundActivity} from './background-activity-ui.js';
+import {mountBackgroundActivity,libraryWritesAvailable} from './background-activity-ui.js';
 import {syncLibraryClasses} from './classes-data/library-background-sync.js';
 import {libraryLockPrefix} from './classes-data/library-workspace.js';
 import {createActiveAppSession,mountActiveAppNotice} from './active-app-session.js';
 import {registerLibraryOffline} from './classes-data/offline-shell.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
-import {assertContentLifecycleCapabilities} from './lifecycle-contracts.js';
 import {mountClassLibrary} from './class-library-ui.js';
 import {createLibraryCatalog} from './classes-data/library-catalog.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261127-extra-options';
@@ -17,7 +16,6 @@ import {createStandaloneResponseRequest} from './response-library-adapter.js';
 import {bindStudioLink,openStudioTab} from './studio-tab.js';
 import {mountAuthoring} from './studio-authoring.js';
 import {scheduleAuthoringPreload} from './studio-authoring-preload.js';
-import {createAuthoringMediaClient} from './studio-authoring-media.js';
 import {loadLibraryAuthoringTarget,saveLibraryAuthoringPatch} from './classes-data/library-authoring-source.js';
 
 const type=libraryType(location.search);
@@ -25,17 +23,7 @@ const storage=new CloudflareStorage();
 storage.view='teaching';
 const $=id=>document.getElementById(id);
 let workspace,session,identity,catalog,libraryBrowser=null;
-const authoring={session:null,controller:null,media:null,cancelPreload:null};
-function getAuthoringMedia(){
-  if(authoring.media?.user?.id===identity?.id)return authoring.media;
-  authoring.media?.dispose();
-  authoring.media=identity?.id?createAuthoringMediaClient({accountId:identity.id}):null;
-  return authoring.media;
-}
-function disposeAuthoringMedia(){
-  authoring.media?.dispose();
-  authoring.media=null;
-}
+const authoring={session:null,controller:null,cancelPreload:null};
 function closeEmbeddedAuthoring(){
   const controller=authoring.controller;
   const activeSession=authoring.session;
@@ -62,12 +50,9 @@ async function authorize(write=true){
   let allowed=false;
   await refreshWithReleaseCheck(async()=>{
     const status=await getAccountStatus();
-    if(status.user?.id!==identity.id){closeEmbeddedAuthoring();disposeAuthoringMedia();location.reload();return;}
+    if(status.user?.id!==identity.id){closeEmbeddedAuthoring();location.reload();return;}
     if(!write){allowed=true;return;}
-    const response=await fetch('/api/lifecycle/capabilities',{credentials:'same-origin',cache:'no-store'});
-    if(!response.ok)return;
-    const caps=await response.json();assertContentLifecycleCapabilities(caps);
-    allowed=caps.writes_available===true;
+    allowed=await libraryWritesAvailable();
   });
   return allowed;
 }
@@ -80,7 +65,7 @@ async function boot(user=null){
   storage.setUser(identity);
   account.setUser(identity,{teacher:true});
   if(type!=='response'){
-    session=createActiveAppSession({prefix:libraryLockPrefix(blobType),onChange:s=>{if(s.state==='lost'){closeEmbeddedAuthoring();disposeAuthoringMedia();location.reload();}}});
+    session=createActiveAppSession({prefix:libraryLockPrefix(blobType),onChange:s=>{if(s.state==='lost'){closeEmbeddedAuthoring();location.reload();}}});
     const start=async acquired=>{
       const owns=()=>acquired&&session.snapshot().active&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id));
       catalog=createLibraryCatalog({accountId:identity.id,authorize,onSaved:()=>syncLibraryClasses(identity.id),
@@ -91,9 +76,9 @@ async function boot(user=null){
       window.addEventListener('online',resume);
       if(!offline){try{localStorage.setItem(marker,String(identity.id));}catch{}void registerLibraryOffline();}
       window.addEventListener('storage',event=>{
-        if(event.key===marker&&event.newValue!==String(identity.id)){closeEmbeddedAuthoring();disposeAuthoringMedia();location.reload();}
+        if(event.key===marker&&event.newValue!==String(identity.id)){closeEmbeddedAuthoring();location.reload();}
       });
-      window.addEventListener('pagehide',()=>{authoring.cancelPreload?.();closeEmbeddedAuthoring();disposeAuthoringMedia();catalog.close();session.release();},{once:true});
+      window.addEventListener('pagehide',()=>{authoring.cancelPreload?.();closeEmbeddedAuthoring();catalog.close();session.release();},{once:true});
       window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
       await mount();
       authoring.cancelPreload?.();
@@ -109,10 +94,10 @@ async function boot(user=null){
 }
 async function openLibraryAuthoring(target){
   const canEdit=()=>Boolean(session?.snapshot().active&&!workspace?.isReadOnly?.());
-  if(!canEdit())throw Error('This Library tab is read-only.');
+  const readOnly=workspace.isReadOnly();
   const entryId=target?.entry?.id;
   const nodeId=target?.node?.id||entryId;
-  const resolved=await loadLibraryAuthoringTarget({accountId:identity.id,workspace,entryId,nodeId,canEdit});
+  const resolved=await loadLibraryAuthoringTarget({accountId:identity.id,workspace,entryId,nodeId,readOnly,canEdit});
   const root=document.querySelector('[data-authoring]');
   if(!root)throw Error('Embedded authoring view is unavailable.');
   closeEmbeddedAuthoring();
@@ -129,7 +114,7 @@ async function openLibraryAuthoring(target){
     returnFocus:target?.returnFocus||null,
     historyWindow:window,
     backLabel:'← Back to '+blobType[0].toUpperCase()+blobType.slice(1)+' Library',
-    breadcrumb:resolved.breadcrumb,
+    readOnly,
     editor:{
       getItem:()=>currentItem,
       savePatch:async(patch,{active})=>{
@@ -145,10 +130,11 @@ async function openLibraryAuthoring(target){
         void libraryBrowser?.syncLocal?.();
         return result.item;
       },
-      media:getAuthoringMedia(),
+      media:storage,
       canDelete:canEdit
     },
     actions:{
+      addToLibrary:entryId!==nodeId?()=>catalog.addCopy(currentItem,resolved.kind):null,
       back:()=>closeEmbeddedAuthoring()
     }
   });

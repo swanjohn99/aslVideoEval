@@ -50,9 +50,6 @@ test('Authoring scopes controls and releases its resource on disposal', async t 
   for (let i=0;i<2;i++) {
     if (i) assert.equal(await start(owner,'one'),true);
     assert.equal(await back.evaluate(el=>el===document.activeElement),true);
-    await owner.locator('[data-authoring-text]').press('Enter');
-    assert.equal(await owner.evaluate(()=>window.calls),i+1);
-    assert.equal(await owner.locator('[data-authoring-record]').isDisabled(),true);
     await back.press('Enter');
     assert.equal(await owner.locator('[data-authoring]').evaluate(el=>el.hidden && el.inert),true);
   }

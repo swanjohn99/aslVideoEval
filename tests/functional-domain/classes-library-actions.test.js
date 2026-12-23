@@ -29,9 +29,10 @@ test('Classes actions authorize each export and recheck ownership before opening
     fixture:{nodes,element,course,studio,request:async()=>({account_id:account,writes_available:true}),
       adapter:({onChange})=>({load:()=>{onAdapterChange=onChange;onChange(state);},librarySource:()=>course,close(){}}),
       catalog:({authorize,canExport})=>({
-        async save(entry){
+        async addCopy(source,type){
           if(!canExport()||!await authorize(true))throw Error('denied');
-          exports.push(entry.library_type);
+          exports.push(type);
+          return {status:'saved'};
         },
         close(){closed=true;}
       })}
@@ -48,7 +49,7 @@ test('Classes actions authorize each export and recheck ownership before opening
     'node-editor.js':'export const openNodeEditor=null,isLinkedLibraryItem=()=>false;',
     'studio-tab.js':'export const bindStudioLink=()=>{};',
     'studio-authoring.js':'export const mountAuthoring=async(root,options)=>{fixture.studio.push(options.source.nodeId);return {active:()=>true,dispose(){}};};',
-    'studio-authoring-media.js':'export const createAuthoringMediaClient=()=>({user:{id:"teacher"},dispose(){}});',
+    'cloudflare-storage.js':'export class CloudflareStorage {setUser(){}}',
     'background-activity-ui.js':'export function mountBackgroundActivity(){}',
     'offline-shell.js':'export function registerClassesOffline(){}'
   };

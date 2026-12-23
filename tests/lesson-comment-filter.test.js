@@ -32,9 +32,9 @@ test('assignment discussion uses a fixed accessible instructions header and a se
   const css=readFileSync(new URL('../web/unit-lesson-view.css',import.meta.url),'utf8');
   const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8').replace(/>\s+</g,'><');
   assert.match(html,/<header class="unit-comments-header">.*?data-refresh[^>]*>↻ Refresh<\/button>.*?data-panel-side-toggle.*?data-instructions-toggle aria-expanded="false" aria-controls="unit-assignment-instructions".*?<\/header>/);
-  assert.match(src,/\$\('\[data-discussion-heading\]'\)\.hidden = assignmentDiscussion/);
+  assert.match(src,/\$\('\[data-discussion-heading\]'\)\.hidden = embedded \|\| assignmentDiscussion/);
   assert.match(src,/submissionsHeading\.textContent = isTeacher \? 'Student Submissions' : 'Your responses'/);
-  assert.match(src,/list\.insertBefore\(submissionsHeading, quickBar\)/);
+  assert.match(src,/maybeInsertDiscussionHeading\(list, submissionsHeading, quickBar\)/);
   assert.match(src,/instructionGroup\.hidden = !open/);
   assert.match(html,/<div class="unit-instructions-actions" data-assignment-instructions-heading hidden><h2>.*?<\/h2><button[^>]*data-fixed-add-instruction[^>]*>\+ Add instruction<\/button><\/div><\/div><\/header>/);
   assert.match(css,/\.assignment-instructions-header \.unit-instructions-actions\{[^}]*display:flex;[^}]*flex-wrap:wrap;[^}]*align-items:center;[^}]*max-width:100%/);
@@ -129,7 +129,7 @@ test('future participation tooltip uses effective start rather than leaf start',
   const src=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
   assert.match(src,/openBtn\.disabled=Boolean\(quickMessage\);stageBtn\.disabled=Boolean\(stageMessage\)/);
   assert.match(src,/quickBar\.tabIndex=0/);
-  assert.match(src,/if \(!commentVideoId\(selected\) \|\| participationBlocked\(\) \|\| noComments/);
+  assert.match(src,/return Boolean\(commentVideoId\(selected\) && !participationBlocked\(\) && !noComments/);
   assert.match(src,/clearTimeout\(participationTimer\)/);
 });
 
@@ -204,7 +204,7 @@ test('student timestamped comments stay disabled during assignment lock loading 
   assert.ok(src.includes('stageBtn.disabled=Boolean(stageMessage)'));
   assert.ok(src.includes('const stageLocked=!isTeacher&&(evaluationLocked()||studioParticipationEnd(selected)!==null);'));
   assert.ok(src.includes("(stageLocked?'🔒 ':'')+labels.stageButton;"));
-  assert.ok(src.includes('if(event.currentTarget.disabled)return;'));
+  assert.ok(src.includes('if(!writable()||event.currentTarget.disabled)return;'));
 });
 
 test('student timed links resolve the annotated video instead of the currently selected video',()=>{

@@ -1,0 +1,14 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/browser-media-store.js",
+    "web/cloudflare-storage.js",
+    "web/studio-media-intents.js",
+    "web/teacher-studio-evaluation.js",
+    "web/unified-recorder.js"
+  ],
+  "reason": "Persist studioIntent in the same IndexedDB transaction as media acceptance for evaluation feedback recovery (#548, #549)",
+  "name": "Media acceptance persists studioIntent atomically on the draft attachment",
+  "message": "RED-GREEN: acceptMedia preserves studioIntent on durable attachment"
+}

@@ -1,5 +1,4 @@
 import {createLibraryCatalog} from './library-catalog.js';
-import {exportBranchToLibrary} from '../../shared/classes-data/library-model.js';
 import {openLibraryPicker} from '../class-library-ui.js';
 import {createClassStore,teacherClassNamespace} from './workspace-store.js';
 import {createClassesAdapter} from './classes-adapter.js';
@@ -15,7 +14,7 @@ import {openNodeEditor,isLinkedLibraryItem} from './views/node-editor.js';
 import {launchClassesAuthoringSource,resolveClassesAuthoringSource,studioDisabledReason,supportsEmbeddedClassesAuthoring} from './classes-authoring-source.js';
 import {mountAuthoring} from '../studio-authoring.js';
 import {scheduleAuthoringPreload} from '../studio-authoring-preload.js';
-import {createAuthoringMediaClient} from '../studio-authoring-media.js';
+import {CloudflareStorage} from '../cloudflare-storage.js';
 import {openStudentAccessDialog} from './views/student-access-dialog.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 import {mountBackgroundActivity} from '../background-activity-ui.js';
@@ -52,21 +51,30 @@ const accountMenu=$('account-menu-host')?mountAccountMenu($('account-menu-host')
 }):null;
 const periods=new Set(['current','past','future','archived','draft','inactive']);
 let libraryCatalog;
-const libraries=()=>libraryCatalog||(libraryCatalog=createLibraryCatalog({accountId:account,canExport:canEdit,
+const libraries=()=>libraryCatalog||(libraryCatalog=createLibraryCatalog({accountId:account,canExport:()=>Boolean(writes&&latest?.editable),
   authorize:async write=>{
     const status=await readStatusOrRedirect();
     return status?.account_id===account&&(!write||status.writes_available===true);
   }}));
+async function reportLibraryCopy(source,kind,options={}){
+  const result=await libraries().addCopy(source,kind,options);
+  if(result.status==='saved')notice('Copy saved to '+kind+' Library.');
+  else if(result.status==='pending')notice('Copy saved locally; sync pending. See Activity.');
+  else throw Error(result.error?.message||'Library copy needs attention. See Activity.');
+  return result;
+}
 let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefValue=null;
 let authoringSession=null,authoringParentController=null,authoringMedia=null,cancelAuthoringPreload=null;
 function getAuthoringMedia(){
   if(authoringMedia&&authoringMedia.user?.id===account)return authoringMedia;
-  authoringMedia?.dispose();
-  authoringMedia=account?createAuthoringMediaClient({accountId:account}):null;
+  disposeAuthoringMedia();
+  authoringMedia=new CloudflareStorage();
+  authoringMedia.view='teaching';
+  authoringMedia.setUser({id:account});
   return authoringMedia;
 }
 function disposeAuthoringMedia(){
-  authoringMedia?.dispose();
+  authoringMedia?.setUser(null);
   authoringMedia=null;
 }
 function closeEmbeddedAuthoring(){
@@ -78,6 +86,7 @@ function closeEmbeddedAuthoring(){
 const openClasses=new Set(),openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
 let renderNow=Date.now(),teacherBoundaryTimer=null;
 const query=()=>$('class-search').value.trim();
+const readOnlyHint='Editing is unavailable in this read-only Classes tab.';
 const canEdit=()=>Boolean(writes&&latest?.editable&&!busy);
 const courses=()=>latest?.dashboard?.classes_teaching||[];
 const classState=id=>latest?.classStates?.[id]||null;
@@ -147,28 +156,32 @@ function renderOfflineReadiness(){
     ? 'Ready for offline workspace editing (page and assets cached).'
     : 'Offline workspace not ready yet. Open this page online to cache its assets.';
 }
+function workspaceNoticeText(){
+  if(studioStatusMessage)return studioStatusMessage;
+  if(!latest)return null;
+  if(!latest.dashboard&&latest.status==='offline')return 'Offline with no cached local workspace yet. Open Classes online once to sync.';
+  const suffix=!writes?' · Experiment writes disabled':latest.readOnly?' · Read-only tab':'';
+  return 'Workspace: '+latest.status+(latest.dirtyCount?` · ${latest.dirtyCount} unsaved`:'')+suffix;
+}
 function renderControls(){
+  document.querySelector('.portal-topbar')?.toggleAttribute('data-read-only',latest?.readOnly===true);
   renderSaveStatus();
   const offline=navigator.onLine===false;
   const editableNow=Boolean(writes&&latest&&!latest.readOnly);
   const showSave=editableNow&&(offline||latest.saveableCount>0);
   const showDiscard=editableNow&&(offline||latest.canDiscard);
-  $('add-class').disabled=!canEdit();
-  $('add-class-from-library').disabled=!canEdit();
+  for(const control of [$('add-class'),$('add-class-from-library')]){
+    control.disabled=!canEdit();
+    control.title=latest?.readOnly?readOnlyHint:'';
+  }
   $('save').hidden=!showSave;
   $('save').disabled=!showSave||busy||!(latest?.saveableCount>0)||offline;
   $('refresh').disabled=busy||!latest?.dashboard;
   $('discard-reload').hidden=!showDiscard;
   $('discard-reload').disabled=!showDiscard||busy||!latest?.canDiscard||offline;
   $('correct').hidden=!writes||!(latest?.rejectedCount>0);
-  if(studioStatusMessage){
-    notice(studioStatusMessage);
-  }else if(latest){
-    const emptyOffline=!latest.dashboard&&latest.status==='offline';
-    notice(emptyOffline
-      ? 'Offline with no cached local workspace yet. Open Classes online once to sync.'
-      : 'Workspace: '+latest.status+(latest.dirtyCount?` · ${latest.dirtyCount} unsaved`:'')+(!writes?' · Experiment writes disabled':latest.readOnly?' · Read-only tab':''));
-  }
+  const message=workspaceNoticeText();
+  if(message!==null)notice(message);
 }
 function scheduleTeacherBoundary(){
   clearTimeout(teacherBoundaryTimer);teacherBoundaryTimer=null;
@@ -179,7 +192,7 @@ function scheduleTeacherBoundary(){
 }
 function receive(s){
   latest=s;
-  if(authoringSession&&!canEdit())closeEmbeddedAuthoring();
+  if(authoringSession&&!authoringSession.readOnly&&!canEdit())closeEmbeddedAuthoring();
   for(const dialog of document.querySelectorAll?.('dialog.classes-node-editor[open]')||[]){
     dialog.dispatchEvent(new Event('classes-edit-access-change'));
   }
@@ -191,7 +204,7 @@ function menu(label,choices,cls=''){
   const d=cloneHtmlTemplate('hierarchy-menu-template'),summary=d.querySelector('summary'),options=d.querySelector('.row-menu-options');
   if(cls)d.classList.add(cls);summary.textContent=label;
   for(const [text,fn,disabled,reason] of choices){
-    const action=cloneHtmlTemplate('hierarchy-menu-action-template');action.textContent=text;action.disabled=Boolean(disabled);action.onclick=()=>{d.open=false;run(fn);};
+    const action=cloneHtmlTemplate('hierarchy-menu-action-template');action.textContent=text;action.disabled=Boolean(disabled);action.onclick=()=>{if(disabled)return;d.open=false;run(fn);};
     if(reason)action.title=reason;
     options.append(action);
     if(reason)options.append(el('p','form-note',reason));
@@ -379,8 +392,7 @@ function options(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,cou
       const title=prompt('Name of reusable class template',source.title);
       if(title===null)return;
       if(!title.trim())throw Error('Template title is required.');
-      await libraries().save(exportBranchToLibrary({...source,title:title.trim()},'class'));
-      alert('Class template saved to Class Library.');
+      await reportLibraryCopy(source,'class',{title:title.trim()});
     },!canCopy],
     ['Download class outline',()=>downloadOutline(item),false]
   );
@@ -388,7 +400,7 @@ function options(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,cou
     const owner=course||courses().find(c=>c.units.some(u=>u.id===item.id));
     const source=adapter.librarySource(owner.id);
     const node=source.units.find(u=>u.id===item.id)||source.units.flatMap(u=>u.items).find(i=>i.id===item.id);
-    await libraries().save(exportBranchToLibrary(node,kind));
+    await reportLibraryCopy(node,kind);
   },!enabled||isLinkedLibraryItem(item)]);
   if(isLinkedLibraryItem(item))choices.push(['Detach',()=>command({type:'detach',target_id:item.id}),!enabled]);
   choices.push(['Delete '+kind,()=>{
@@ -407,7 +419,7 @@ function downloadOutline(course){
 function nameControl(kind,item,open,enabled,branch=false){
   const n=cloneHtmlTemplate('hierarchy-teacher-name-template'),title=n.querySelector('[data-title]'),rename=n.querySelector('[data-rename]');
   n.className=branch?'accordion-name':'content-outline-name';n.prepend(contentKindIcon(kind));
-  title.className=branch?'secondary accordion-name-button':'content-title';title.textContent=item.title||item.name;title.onclick=open;title.disabled=!enabled&&branch;
+  title.className=branch?'secondary accordion-name-button':'content-title';title.textContent=item.title||item.name;title.onclick=open;title.disabled=!enabled;
   title.title=enabled?'Edit '+kind:'Read-only '+kind;title.setAttribute('aria-label',(enabled?'Edit ':'Read-only ')+kind+' '+(item.title||item.name));
   rename.onclick=()=>editDialog({kind,item,renameOnly:true});rename.disabled=!enabled;rename.setAttribute('aria-label','Rename '+item.title);return n;
 }
@@ -465,7 +477,6 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
   const parentController=new AbortController();
   authoringParentController=parentController;
   const parentRegions=[document.querySelector('.portal-topbar'),document.querySelector('main.cloud-main')].filter(Boolean);
-  const breadcrumb=[resolved.course.title,resolved.unit.title,resolved.item.title].filter(Boolean).join(' / ');
   let currentTarget={accountId:resolved.source.accountId,kind:resolved.kind,classId:resolved.course.id,unitId:resolved.unit.id,itemId:resolved.item.id};
   const session=await mountAuthoring(root,{
     source:resolved.source,
@@ -476,7 +487,8 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
     returnFocus,
     historyWindow:window,
     backLabel:'← Back to Classes',
-    breadcrumb,
+    readOnly:resolved.readOnly,
+    isLocked:()=>Number(assignmentActivityFor(currentTarget.classId,currentTarget.itemId)?.students_started||0)>0,
     editor:{
       getItem:()=>resolveClassesAuthoringSource({accountId:account,editable:canEdit(),dashboard:latest?.dashboard,classStates:latest?.classStates},currentTarget).item,
       savePatch:async (patch,{active})=>{
@@ -497,6 +509,10 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
       canDelete:()=>Boolean(canEdit()&&account===resolved.source.accountId)
     },
     actions:{
+      addToLibrary:()=> {
+        const node=adapter.librarySource(currentTarget.classId).units.flatMap(u=>u.items).find(i=>i.id===currentTarget.itemId);
+        return reportLibraryCopy(node,currentTarget.kind);
+      },
       back:()=>closeEmbeddedAuthoring()
     }
   });
@@ -509,7 +525,7 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
 }
 function openInStudio({kind,item,unit,course,returnFocus}){
   return launchClassesAuthoringSource({accountId:account,kind,classId:course.id,unitId:unit.id,itemId:item.id},{
-    current:()=>({accountId:account,editable:canEdit(),dashboard:latest?.dashboard,classStates:latest?.classStates}),
+    current:()=>({accountId:account,editable:canEdit(),readOnly:latest?.readOnly===true,dashboard:latest?.dashboard,classStates:latest?.classStates}),
     online:()=>navigator.onLine!==false,
     save:null,
     launch:null,
@@ -518,9 +534,10 @@ function openInStudio({kind,item,unit,course,returnFocus}){
   });
 }
 function makeContentStudioButton({item,unit,course,cs,enabled}){
-  const studioBtn=button('Edit in Studio',()=>run(()=>openInStudio({kind:item.kind,item,unit,course,returnFocus:studioBtn})),'secondary classes-edit-in-studio',!enabled);
-  studioBtn.setAttribute('aria-label','Edit '+(item.title||item.name)+' in Studio');
-  const reason=!enabled?studioDisabledReason({editable:canEdit(),course,state:cs}):'';
+  const reader=latest?.readOnly===true;
+  const studioBtn=button(reader?'View in Studio':'Edit in Studio',()=>run(()=>openInStudio({kind:item.kind,item,unit,course,returnFocus:studioBtn})),'secondary classes-edit-in-studio',!reader&&!enabled);
+  studioBtn.setAttribute('aria-label',(reader?'View ':'Edit ')+(item.title||item.name)+' in Studio');
+  const reason=!reader&&!enabled?studioDisabledReason({editable:canEdit(),course,state:cs}):'';
   if(reason){
     studioBtn.title=reason;
     studioBtn.setAttribute('aria-description',reason);
@@ -560,10 +577,11 @@ function contentRow(item,unit,course,enabled,match,graceCount=0){
   // The shared decorator moves the real status and date controls, not clones.
   decorateTeacherContentRow(row,item,name,open);
   const actions=row.querySelector('.hierarchy-row-actions');
+  if(!enabled)for(const control of row.querySelectorAll('.hierarchy-row-actions button'))control.disabled=true;
+  // View in Studio has its own permission and stays available in saved-only tabs.
   if(actions&&!isLinkedLibraryItem(item)&&!isLinkedLibraryItem(unit)&&!isLinkedLibraryItem(course)){
     actions.prepend(makeContentStudioButton({item,unit,course,cs,enabled}));
   }
-  for(const b of row.querySelectorAll('.hierarchy-row-actions button'))if(!enabled)b.disabled=true;
   const linkedAncestor=isLinkedLibraryItem(course)?course:isLinkedLibraryItem(unit)?unit:null;
   if(isLinkedLibraryItem(item)||linkedAncestor){
     const source=linkedAncestor||item;
@@ -572,8 +590,9 @@ function contentRow(item,unit,course,enabled,match,graceCount=0){
   const more=row.querySelector('.browser-actions .row-menu-options');
   if(more&&!linkedAncestor){
     more.append(button(isLinkedLibraryItem(item)?'Detach':'Add to Library',()=>run(async()=>{
+      if(!canEdit())return;
       if(isLinkedLibraryItem(item))await command({type:'detach',target_id:item.id});
-      else{const source=adapter.librarySource(course.id).units.flatMap(u=>u.items).find(i=>i.id===item.id);await libraries().save(exportBranchToLibrary(source,item.kind));}
+      else{const source=adapter.librarySource(course.id).units.flatMap(u=>u.items).find(i=>i.id===item.id);await reportLibraryCopy(source,item.kind);}
     }),'secondary',!enabled));
   }
   if(more){
@@ -619,6 +638,26 @@ function renderClassAlert(c,cs){
   }
   return box;
 }
+function renderExpandedClassUnits({course:c,match,searching,enabled,unitCounts,openIds}){
+  const panel=cloneHtmlTemplate('hierarchy-class-panel-template'),units=panel.querySelector('.teaching-units');panel.id='class-panel-'+c.id;
+  const fullTitle=el('div','hierarchy-full-title',c.title);fullTitle.hidden=true;panel.prepend(fullTitle);
+  const activeSort=organizer.sortFor('classes');
+  for(const u of sortBrowserItems(c.units,activeSort,'units')){
+    const m=match.units.get(u.id),open=branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size),box=cloneHtmlTemplate('hierarchy-unit-card-template');
+    const toggleUnit=()=>{setBranchExpanded(openUnits,searchUnits,u.id,searching,!open);renderRows();};
+    const ur=branchRow('unit',u,c,open,toggleUnit,enabled,false,null,enabled,unitCounts.get(u.id)||0);marked(ur,m?.title);box.append(ur);
+    if(open){const contents=cloneHtmlTemplate('hierarchy-unit-panel-template'),list=contents.querySelector('.ordered-teaching-content');contents.id='unit-panel-'+u.id;for(const item of sortBrowserItems(u.content_items,activeSort,'content'))list.append(contentRow(item,u,c,enabled,m,openIds.has(item.id)?1:0));if(!u.content_items.length)list.append(el('p','empty-card','No lessons or assignments yet. Use the buttons above to add content.'));box.append(contents);}
+    units.append(box);
+  }
+  if(!c.units.length)units.append(el('p','empty-card','No units yet. Add a unit to organize lessons and assignments.'));
+  return panel;
+}
+function applyReadOnlyHints(card){
+  if(!latest.readOnly)return;
+  for(const control of card.querySelectorAll('button:disabled')){
+    if(!control.classList.contains('classes-edit-in-studio'))control.title=control.title?readOnlyHint+' '+control.title:readOnlyHint;
+  }
+}
 function renderClass(match){
   const c=match.course,searching=!!query(),expanded=branchExpanded(openClasses,searchClasses,c.id,searching,match.units.size>0);
   const warnings=teacherGraceWarnings(c,renderNow),unitCounts=new Map(),openIds=new Set();
@@ -634,20 +673,8 @@ function renderClass(match){
   if(alert)card.append(alert);
   const toggle=()=>{setBranchExpanded(openClasses,searchClasses,c.id,searching,!expanded);renderRows();};
   const row=branchRow('class',c,c,expanded,toggle,enabled,canEdit(),cs,canDeleteClass,warnings.length);marked(row,match.title);card.append(row);
-  if(expanded){
-    const panel=cloneHtmlTemplate('hierarchy-class-panel-template'),units=panel.querySelector('.teaching-units');panel.id='class-panel-'+c.id;
-    const fullTitle=el('div','hierarchy-full-title',c.title);fullTitle.hidden=true;panel.prepend(fullTitle);
-    const activeSort=organizer.sortFor('classes');
-    for(const u of sortBrowserItems(c.units,activeSort,'units')){
-      const m=match.units.get(u.id),open=branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size),box=cloneHtmlTemplate('hierarchy-unit-card-template');
-      const toggleUnit=()=>{setBranchExpanded(openUnits,searchUnits,u.id,searching,!open);renderRows();};
-      const ur=branchRow('unit',u,c,open,toggleUnit,enabled,false,null,enabled,unitCounts.get(u.id)||0);marked(ur,m?.title);box.append(ur);
-      if(open){const contents=cloneHtmlTemplate('hierarchy-unit-panel-template'),list=contents.querySelector('.ordered-teaching-content');contents.id='unit-panel-'+u.id;for(const item of sortBrowserItems(u.content_items,activeSort,'content'))list.append(contentRow(item,u,c,enabled,m,openIds.has(item.id)?1:0));if(!u.content_items.length)list.append(el('p','empty-card','No lessons or assignments yet. Use the buttons above to add content.'));box.append(contents);}
-      units.append(box);
-    }
-    if(!c.units.length)units.append(el('p','empty-card','No units yet. Add a unit to organize lessons and assignments.'));
-    card.append(panel);
-  }
+  if(expanded)card.append(renderExpandedClassUnits({course:c,match,searching,enabled,unitCounts,openIds}));
+  applyReadOnlyHints(card);
   return card;
 }
 function renderRows(){
@@ -659,44 +686,61 @@ function renderRows(){
     const c=match.course;
     return classMatchSignature(match,{searching,expanded:branchExpanded(openClasses,searchClasses,c.id,searching,match.units.size>0),
       unitExpanded:(u,m)=>branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size),
-      context:[account,sort,canEdit(),busy,navigator.onLine!==false,classState(c.id),latest?.assignmentActivity?.[c.id]||null,latest?.assignmentAccess?.[c.id]||null,organizer.rowRenderContext(c),teacherGraceWarnings(c,renderNow)]});
+      context:[account,sort,canEdit(),latest.readOnly,busy,navigator.onLine!==false,classState(c.id),latest?.assignmentActivity?.[c.id]||null,latest?.assignmentAccess?.[c.id]||null,organizer.rowRenderContext(c),teacherGraceWarnings(c,renderNow)]});
   };
   renderBrowserRows(host,results,renderClass,{preserveScheduleLabels:true,scope:account,signatureFor,
     renderHeader:()=>browserSortHeader(organizer,'classes'),headerKey:renderSignature(sort),
     emptyMessage:query()?'No matching classes.':'No classes in this view. Create a class or clear filters.'});
+  if(latest.readOnly){
+    for(const menu of host.querySelectorAll('.teaching-class .row-menu')){
+      const summary=menu.querySelector(':scope > summary');
+      if(summary.getAttribute('aria-disabled')==='true')continue;
+      summary.setAttribute('aria-disabled','true');
+      summary.setAttribute('tabindex','-1');
+      const title=summary.getAttribute('title');
+      summary.setAttribute('title',title?readOnlyHint+' '+title:readOnlyHint);
+      summary.addEventListener('click',event=>event.preventDefault());
+      menu.removeAttribute('open');
+      menu.querySelector(':scope > .row-menu-options').setAttribute('inert','');
+    }
+  }
   for(const card of host.querySelectorAll('.teaching-class')){const title=card.querySelector('.class-accordion-row .accordion-name-button'),full=card.querySelector('.hierarchy-full-title');if(title&&full){const hidden=title.clientWidth===0||title.scrollWidth<=title.clientWidth;if(full.hidden!==hidden)full.hidden=hidden;}}
   const status=$('class-search-status'),label=query()?results.length+' matching classes':'';
   if(status.textContent!==label)status.textContent=label;
 }
-function canOpenReadOnlyInspect(kind,item,renameOnly){
+function isStudioContent(kind,item,renameOnly){
   return Boolean(item&&!renameOnly&&(kind==='lesson'||kind==='assignment'));
 }
 function buildEditInStudioOption({kind,item,unit,course,renameOnly,returnFocus}){
-  if(!canOpenReadOnlyInspect(kind,item,renameOnly)||!unit||!course)return undefined;
+  if(!isStudioContent(kind,item,renameOnly)||!unit||!course)return undefined;
   if(isLinkedLibraryItem(item)||isLinkedLibraryItem(unit)||isLinkedLibraryItem(course))return undefined;
   return ()=>run(()=>openInStudio({kind,item,unit,course,returnFocus}));
 }
-function editDialog({kind,item,unit,parent,course,renameOnly=false}){
-  if(!canEdit()&&!canOpenReadOnlyInspect(kind,item,renameOnly))return;
-  const returnFocus=activeFocusElement();
-  const cs=kind==='class'&&item?classState(item.id):kind==='assignment'&&course?classState(course.id):null;
-  const classOptions=kind==='class'&&item?{
+function classDialogOptions(kind,item,cs){
+  if(kind!=='class'||!item)return undefined;
+  return {
     saved:(cs?.revision??0)>=1,
     memberCount:cs?.memberCount??0,
-    onOpenAccess:onState=>{
-      openClassAccess(item,{onState});
-    }
-  }:undefined;
-  const assignmentAccessOptions=kind==='assignment'&&item&&course&&!renameOnly?{
+    onOpenAccess:onState=>{openClassAccess(item,{onState});}
+  };
+}
+function assignmentDialogOptions(kind,item,course,renameOnly){
+  if(kind!=='assignment'||!item||!course||renameOnly)return undefined;
+  return {
     summaryText:()=>assignmentAccessLabel(course,item,classState(course.id)).text,
     onOpenAccess:updateSummary=>{
       openAssignmentAccess(item,course,{
-        onState:()=>{
-          updateSummary?.(assignmentAccessLabel(course,item,classState(course.id)).text);
-        }
+        onState:()=>{updateSummary?.(assignmentAccessLabel(course,item,classState(course.id)).text);}
       });
     }
-  }:undefined;
+  };
+}
+function editDialog({kind,item,unit,parent,course,renameOnly=false}){
+  if(!canEdit()||course?.read_only||course?.archived_at)return;
+  const returnFocus=activeFocusElement();
+  const cs=kind==='class'&&item?classState(item.id):kind==='assignment'&&course?classState(course.id):null;
+  const classOptions=classDialogOptions(kind,item,cs);
+  const assignmentAccessOptions=assignmentDialogOptions(kind,item,course,renameOnly);
   const lockedActivity=kind==='assignment'&&item&&course?assignmentActivityFor(course.id,item.id):null;
   const onEditInStudio=buildEditInStudioOption({kind,item,unit,course,renameOnly,returnFocus});
   const editInStudioDisabledReason=()=>studioDisabledReason({editable:canEdit(),course,state:classState(course?.id)});
@@ -806,7 +850,7 @@ async function start(){
   cancelAuthoringPreload=scheduleAuthoringPreload({enabled:canEdit(),win:window});
 }
 $('add-class').onclick=()=>editDialog({kind:'class'});
-$('add-class-from-library').onclick=()=>run(()=>openLibraryPicker({catalog:libraries(),type:'class',onChoose:async (entry,mode)=>{
+$('add-class-from-library').onclick=()=>canEdit()&&run(()=>openLibraryPicker({catalog:libraries(),type:'class',onChoose:async (entry,mode)=>{
   if(!canEdit())throw Error('Workspace is read-only.');
   const title=prompt('Name of new class',entry.title);
   if(title===null)return false;
