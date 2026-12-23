@@ -24,7 +24,7 @@ function parseApproval(body) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.keys(value).sort().join(',') !== 'base,head,paths,reason' ||
       !shaPattern.test(value.head) || !shaPattern.test(value.base) ||
-      !Array.isArray(value.paths) || !value.paths.length || value.paths.length > 10 ||
+      !Array.isArray(value.paths) || !value.paths.length || value.paths.length > 30 ||
       value.paths.some(path => typeof path !== 'string' || !testPath.test(path) ||
         path.split('/').some(segment => segment === '.' || segment === '..')) ||
       new Set(value.paths).size !== value.paths.length ||
