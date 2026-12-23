@@ -1,7 +1,7 @@
 import {createLibraryWorkspace,libraryLockPrefix} from './library-workspace.js';
 import {createActiveAppSession} from '../active-app-session.js';
 import {createIndexedClassStorage,teacherClassNamespace} from './workspace-store.js';
-import {LIBRARY_TYPES,computeDeletionImpact,instantiateFromLibrary,validateLibraryEntry} from '../../shared/classes-data/library-model.js';
+import {LIBRARY_TYPES,computeDeletionImpact,instantiateFromLibrary,validateLibraryEntry,prepareLibraryCopy} from '../../shared/classes-data/library-model.js';
 
 // Account-scoped caches share the same codec and durable save pipeline in every surface.
 /**
@@ -11,7 +11,7 @@ export function createLibraryCatalog({accountId,authorize,canWrite=()=>false,can
   const workspaces=new Map();
   const workspace=type=>{
     if(!LIBRARY_TYPES.includes(type))throw Error('Invalid Library type');
-    if(!workspaces.has(type))workspaces.set(type,createLibraryWorkspace({accountId,type,authorize,canWrite:()=>canWrite(type),onSaved}));
+    if(!workspaces.has(type))workspaces.set(type,createLibraryWorkspace({accountId,type,authorize,canWrite:()=>canWrite(type),canAddCopy:canExport,onSaved}));
     return workspaces.get(type);
   };
   // Export is a separate destination edit: acquire its existing gate without disturbing a live editor.
@@ -59,6 +59,11 @@ export function createLibraryCatalog({accountId,authorize,canWrite=()=>false,can
     }finally{classes.close();}
   }
   return {workspace,entries,save,dependencies,cachedDeletionImpact,
+    addCopy(source,type,options={}){
+      if(!canExport())throw Error('This workspace is read-only.');
+      const entry=prepareLibraryCopy(source,type,options);
+      return workspace(type).addCopy(entry);
+    },
     async instantiate(entry,options={}){
       if(options.mode==='link'&&entry.revision<1)throw Error('Save this Library entry online before linking it.');
       return instantiateFromLibrary(entry,{...options,librariesById:await dependencies(entry)});
