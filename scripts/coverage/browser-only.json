@@ -37,5 +37,31 @@
         "behavior": "Mounts standalone Studio Evaluation and student views concurrently with Classes Authoring in Chromium, verifying unit-discussion loads cleanly with the shared studio-question-controls.js wiring."
       }
     ]
+  },
+  {
+    "file": "web/class-organizer-ui.js",
+    "sha256": "6dd7ab85194931395c9088e47333e14f833212c6a4be1319c381cd24e56b1c44",
+    "lines": [87],
+    "reason": "Native form control lookup for the Classes date filter. The Chromium proof mounts the real form after both accessible names change.",
+    "tests": [
+      {
+        "file": "tests/red-green/schedule-date-control-selectors.test.js",
+        "name": "Calendar navigation and organizer date validation use stable controls",
+        "behavior": "Opens the date filter, checks starting focus, rejects an inverted date range and saves the intended endpoints after the range becomes valid."
+      }
+    ]
+  },
+  {
+    "file": "web/schedule-calendar.js",
+    "sha256": "ddb6cf79936e704a8e48d7c3d411c483a8867d5e57a0e1877b23fb348d164cd4",
+    "lines": [27, 65, 68],
+    "reason": "Native DOM button lookup, directional click binding and focus restoration for the schedule calendar.",
+    "tests": [
+      {
+        "file": "tests/red-green/schedule-date-control-selectors.test.js",
+        "name": "Calendar navigation and organizer date validation use stable controls",
+        "behavior": "Navigates forward and backward with altered labels, icons and wrappers, checks focus on both controls, and verifies Escape restores focus to the opener."
+      }
+    ]
   }
 ]
