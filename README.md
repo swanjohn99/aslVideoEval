@@ -54,6 +54,34 @@ Open `http://localhost:8787` — it automatically signs in as `teacher@local.tes
 - `npm run dev -- --no-auto-login` — keep `GET /` on the signed-out landing page
 - `/__dev/login?as=student` (or `teacher`, `new`, custom slug; optional `&view=teaching|participating&tz=...&deadline=...&next=...`) — switch accounts or test settings directly, or use the quick-login panel on `/login`
 
+### Manual visible-browser testing
+
+Install Chromium once after `npm ci`:
+
+```sh
+npx playwright install chromium
+```
+
+(On Linux, use `npx playwright install --with-deps chromium` and run from a graphical session.)
+
+`npm run test:browser` and its `--headed`, `--slow-mo`, and `--debug` flags are manual developer conveniences, completely independent of headless CI and the `PR acceptance` gate. The same commands work on Windows PowerShell, macOS (zsh/bash), and Linux:
+
+```sh
+npm run test:browser -- --list
+npm run test:browser -- --suite=library-teaching --headed
+npm run test:browser -- --suite=classroom --headed --slow-mo=500
+npm run test:browser -- --target=local --debug
+npm run test:browser -- --target=staging --headed
+npm run test:browser -- --target=prototype --headed
+```
+
+- `--slow-mo=500` (or `--slow-mo 500`) slows actions in milliseconds; `--debug` opens Playwright Inspector (implies visible browser).
+- `--target=staging` runs only non-destructive role checks using `STAGING_TEST_AUTH_SECRET` (or macOS Keychain). List available suites with `--target=staging --list`.
+- `--target=prototype` runs only non-destructive role checks using `PROTOTYPE_LOGINS_FILE` (pointing to a fresh downloaded `prototype-logins.html` artifact) or `PROTOTYPE_TEACHER_LOGIN_URL` + `PROTOTYPE_STUDENT_LOGIN_URL`. List available suites with `--target=prototype --list`.
+- Return to headless default by omitting `--headed`/`--debug` (and clearing `HEADED`, `BROWSER_SLOW_MO`, or `PWDEBUG` if you exported them).
+
+See [docs/testing-strategy.md](docs/testing-strategy.md#headless-and-visible-browser-tests) for the full suite table and timeout notes, and [docs/local-staging-browser-tests.md](docs/local-staging-browser-tests.md) for staging and prototype credential setup.
+
 ## Browser-folder studio
 
 The static studio uses the checked-in `web/runtime-config.js`, which selects browser-folder storage. Serve the `web/` directory from HTTPS or localhost, then open it in current Chrome or Edge. Choose a video folder and, optionally, a reusable library folder.
