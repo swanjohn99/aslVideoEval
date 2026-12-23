@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {classroomBrowser} from '../helpers/classroom-browser.mjs';
 import {createPublishedAssignment} from '../classroom-functional/support.mjs';
 
-const message='RED-GREEN: Classes export cannot write into a busy Library';
+const message='RED-GREEN: Classes independent copy saves into an open Class Library without displacing its editor lock';
 test('Classes export cannot write into a busy Library',{timeout:120000},async t=>{
   const {session}=await classroomBrowser(t);
   const teacher=await session('teacher');
@@ -19,19 +19,13 @@ test('Classes export cannot write into a busy Library',{timeout:120000},async t=
   };
   const initial=await manifest();
   await classes.locator('.class-accordion-row summary[aria-label="All actions for Functional ASL"]').click();
-  let saved;
-  const alerted=new Promise(resolve=>{saved=resolve;});
-  classes.on('dialog',async dialog=>{
-    if(dialog.type()==='prompt')await dialog.accept('Conflicting export');
-    else{
-      const text=dialog.message();
-      await dialog.accept();saved(text);
-    }
+  classes.once('dialog',async dialog=>{
+    await dialog.accept('Independent export');
   });
   await classes.getByRole('button',{name:'Save to Class Library',exact:true}).click();
-  const error=classes.locator('#error');
-  const result=await Promise.race([alerted,error.waitFor({state:'visible'}).then(()=>error.innerText())]);
-  assert.match(result,/Close the other editor for this Library/,message);
-  assert.deepEqual(await manifest(),initial,message);
+  await library.getByText('Independent export',{exact:true}).first().waitFor({timeout:20000});
+  assert.equal(await classes.locator('#error').textContent(),'');
+  const after=await manifest();
+  assert.equal(after.entries.length,initial.entries.length+1,message);
   assert.equal(await library.getByRole('button',{name:'+ Create class',exact:true}).isEnabled(),true,message);
 });

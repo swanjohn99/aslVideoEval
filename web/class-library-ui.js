@@ -140,7 +140,8 @@ function treeControls(entry,host,{mutate,busy,catalog,act,workspace,onOpenStudio
         row.append(button('Add to Library',()=>void act(async()=>{
           const kind=node.type||(node.items?'unit':null);
           if(readOnly())throw Error('This Library tab is read-only.');
-          await catalog.save(exportBranchToLibrary(node,kind));
+          const result=await catalog.addCopy(node,kind);
+          onStatus?.(result.status==='saved'?'Copy saved to Library.':result.status==='pending'?'Copy saved locally; sync pending. See Activity.':'Copy needs attention. See Activity.');
         })));
       }else{
         const link=el('a','button secondary','Open source');link.href='/library?'+new URLSearchParams({type:node.type||'unit',entry:node.library_id});row.append(link);
@@ -229,59 +230,83 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   async function localCatalog(){catalog=await workspace.list();pending.clear();if(!readOnly())for(const rec of await workspace.records())if(rec.outbox)pending.set(rec.id,rec);}
   const blocked=id=>pending.has(id)&&pending.get(id).attempted!==false;
   function pendingSummary(){return [...pending.values()].map(rec=>rec.status==='pending'?'Saved locally; sync pending.':rec.status+': '+(rec.error||'Review required.')).join(' ');}
-  function render(){
+  function entryTitleText(entry){
+    const rec=pending.get(entry.id);
+    return entry.title+(rec?.outbox?.addCopy?' · '+(rec.status==='pending'?'Sync pending':'Needs attention'):'');
+  }
+  function reconcileLibraryCards(visible,oldCards,copyId){
+    // A background addition keeps existing card nodes (and their controls) in
+    // place. Only the affected card is inserted/replaced in sorted order.
+    if(!copyId){entries.append(...visible);return;}
+    for(const card of oldCards.values())if(!visible.includes(card))card.remove();
+    for(const [index,card] of visible.entries()){
+      if(entries.children[index]!==card)entries.insertBefore(card,entries.children[index]||null);
+    }
+  }
+  function renderCard(entry){
+    const card=cloneHtmlTemplate('class-library-entry-template');
+    card.dataset.libraryEntryId=entry.id;
+    const field=part=>card.querySelector('[data-'+part+']');
+    field('title').textContent=entryTitleText(entry);
+    const details=card.querySelector('details');
+    details.open=expanded.has(entry.id);
+    details.ontoggle=()=>{if(details.open)expanded.add(entry.id);else expanded.delete(entry.id);};
+    if(workspace&&!picker){
+      treeControls(entry,field('outline'),{catalog:catalogService,workspace,act,busy:controlsDisabled(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},mutate:async command=>{
+        const change=async()=>{
+        if(reader())throw Error('This Library tab is read-only.');
+        const next=editLibraryTree(entry,command);
+        await workspace.save(next);expanded.add(entry.id);await localCatalog();
+        status.textContent=pendingSummary()||'Template updated.';
+        };
+        if(busy)return change();
+        return act(change);
+      }});
+    }else renderOutline(entry,field('outline'));
+    field('copy').hidden=field('link').hidden=!picker;
+    field('rename').hidden=field('delete').hidden=!manager();
+    field('copy').onclick=()=>void act(async()=>{
+      if(await onChoose(entry,'copy')!==false){closed=true;unwatchCopies?.();onClose();}
+    });
+    field('link').disabled=entry.revision<1||pending.has(entry.id);
+    field('link').title=entry.revision<1?'Save online before linking':'Follows source updates while active';
+    field('link').onclick=()=>void act(async()=>{if(await onChoose(entry,'link')!==false){closed=true;unwatchCopies?.();onClose();}});
+    field('rename').onclick=()=>void act(async()=>{
+      if(reader())throw Error('This Library tab is read-only.');
+      const title=prompt('Rename '+type,entry.title);
+      if(title===null)return;
+      if(!title.trim())throw Error('Template title is required.');
+      if(workspace){await workspace.save({...entry,title:title.trim()});await localCatalog();status.textContent=pendingSummary()||'Template renamed.';return;}
+    });
+    field('delete').onclick=()=>void act(async()=>{
+      if(reader())throw Error('This Library tab is read-only.');
+      let warning='Deletion impact is unavailable; open Teacher Classes to refresh its local cache first.';
+      if(deletionImpact){
+        try{
+          const impact=await deletionImpact(entry.id);
+          warning='Cached saved classes: '+impact.class_count+' affected active classes, '+impact.assignment_occurrence_count+' affected assignment occurrences. Counts may be stale if Teacher Classes has not refreshed.';
+        }catch{/* Never imply that an unavailable cache contains zero affected classes. */}
+      }
+      if(!confirm('Delete template "'+entry.title+'"? Independent classes are not deleted.\n\n'+warning))return;
+      if(workspace){await workspace.remove(entry);await localCatalog();status.textContent=pendingSummary()||'Template deleted.';return;}
+    });
+    for(const b of card.querySelectorAll('button'))b.disabled=b.disabled||controlsDisabled(entry.id);
+    return card;
+  }
+  function render(copyId=null){
     if(closed)return;
     const term=search.value.trim().toLocaleLowerCase();
-    entries.replaceChildren();
+    const oldCards=new Map([...entries.querySelectorAll(':scope > [data-library-entry-id]')].map(card=>[card.dataset.libraryEntryId,card]));
+    const visible=[];
+    if(!copyId)entries.replaceChildren();
+    else for(const child of [...entries.children])if(!child.dataset.libraryEntryId)child.remove();
     for(const entry of catalog.filter(x=>(!favoritesOnly||x.favorite)&&(x.title+' '+x.tags.join(' ')).toLocaleLowerCase().includes(term))){
-      const card=cloneHtmlTemplate('class-library-entry-template');
-      const field=part=>card.querySelector('[data-'+part+']');
-      field('title').textContent=entry.title;
-      const details=card.querySelector('details');
-      details.open=expanded.has(entry.id);
-      details.ontoggle=()=>{if(details.open)expanded.add(entry.id);else expanded.delete(entry.id);};
-      if(workspace&&!picker){
-        treeControls(entry,field('outline'),{catalog:catalogService,workspace,act,busy:controlsDisabled(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},mutate:async command=>{
-          const change=async()=>{
-          if(reader())throw Error('This Library tab is read-only.');
-          const next=editLibraryTree(entry,command);
-          await workspace.save(next);expanded.add(entry.id);await localCatalog();
-          status.textContent=pendingSummary()||'Template updated.';
-          };
-          if(busy)return change();
-          return act(change);
-        }});
-      }else renderOutline(entry,field('outline'));
-      field('copy').hidden=field('link').hidden=!picker;
-      field('rename').hidden=field('delete').hidden=!manager();
-      field('copy').onclick=()=>void act(async()=>{
-        if(await onChoose(entry,'copy')!==false){closed=true;onClose();}
-      });
-      field('link').disabled=entry.revision<1||pending.has(entry.id);
-      field('link').title=entry.revision<1?'Save online before linking':'Follows source updates while active';
-      field('link').onclick=()=>void act(async()=>{if(await onChoose(entry,'link')!==false){closed=true;onClose();}});
-      field('rename').onclick=()=>void act(async()=>{
-        if(reader())throw Error('This Library tab is read-only.');
-        const title=prompt('Rename '+type,entry.title);
-        if(title===null)return;
-        if(!title.trim())throw Error('Template title is required.');
-        if(workspace){await workspace.save({...entry,title:title.trim()});await localCatalog();status.textContent=pendingSummary()||'Template renamed.';return;}
-      });
-      field('delete').onclick=()=>void act(async()=>{
-        if(reader())throw Error('This Library tab is read-only.');
-        let warning='Deletion impact is unavailable; open Teacher Classes to refresh its local cache first.';
-        if(deletionImpact){
-          try{
-            const impact=await deletionImpact(entry.id);
-            warning='Cached saved classes: '+impact.class_count+' affected active classes, '+impact.assignment_occurrence_count+' affected assignment occurrences. Counts may be stale if Teacher Classes has not refreshed.';
-          }catch{/* Never imply that an unavailable cache contains zero affected classes. */}
-        }
-        if(!confirm('Delete template "'+entry.title+'"? Independent classes are not deleted.\n\n'+warning))return;
-        if(workspace){await workspace.remove(entry);await localCatalog();status.textContent=pendingSummary()||'Template deleted.';return;}
-      });
-      for(const b of card.querySelectorAll('button'))b.disabled=b.disabled||controlsDisabled(entry.id);
-      entries.append(card);
+      if(copyId&&entry.id!==copyId&&oldCards.has(entry.id)){
+        visible.push(oldCards.get(entry.id));continue;
+      }
+      visible.push(renderCard(entry));
     }
+    reconcileLibraryCards(visible,oldCards,copyId);
     if(!entries.childElementCount){
       const empty=document.createElement('p');empty.textContent=emptyMessage(term);
       entries.append(empty);
@@ -310,8 +335,20 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     await localCatalog();
     render();
   }
+  let copyUpdates=Promise.resolve();
+  const unwatchCopies=workspace.watchCopies?.(id=>{
+    copyUpdates=copyUpdates.catch(()=>{}).then(async()=>{
+      if(closed)return;
+      await localCatalog();
+      if(closed)return;
+      if(!busy){
+        render(id);
+        status.textContent=pendingSummary()||catalog.length+' cached templates.';
+      }
+    });
+  });
   get('refresh').onclick=()=>void refreshWithReleaseCheck(refresh);
-  get('close').onclick=()=>{if(!busy){closed=true;onClose();}};
+  get('close').onclick=()=>{if(!busy){closed=true;unwatchCopies?.();onClose();}};
   search.oninput=render;
   void refresh();
   return {isBusy:()=>busy,refresh,syncLocal};

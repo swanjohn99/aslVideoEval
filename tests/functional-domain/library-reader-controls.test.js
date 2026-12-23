@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {setImmediate as settle} from 'node:timers/promises';
 import {mountClassLibrary} from '../../web/class-library-ui.js';
 import {createLibraryCatalog,libraryNode} from '../../web/classes-data/library-catalog.js';
+import {exportBranchToLibrary} from '../../shared/classes-data/library-model.js';
 
 class Element {
   constructor(tag){this.tag=tag;}
@@ -36,7 +37,7 @@ test('reader callbacks reject stale edit actions while owners can export a child
     save:value=>writes.push(value)};
   const host=new Element('main');
   const mount=async()=>{
-    mountClassLibrary(host,{workspace,type:'unit',catalog:{save:value=>writes.push(value)},onOpenStudio:()=>writes.push('studio')});
+    mountClassLibrary(host,{workspace,type:'unit',catalog:{addCopy:async(node,kind)=>{writes.push(exportBranchToLibrary(node,kind));return {status:'saved'};}},onOpenStudio:()=>writes.push('studio')});
     await settle();
     return host.children.at(-1);
   };

@@ -1,6 +1,14 @@
 // Account-scoped reporting for independent browser producers. The task owner,
  // not this history, controls execution and recovery.
+import {assertContentLifecycleCapabilities} from './lifecycle-contracts.js';
+
 export const ACTIVITY_TTL = 24 * 60 * 60 * 1000;
+export async function libraryWritesAvailable(){
+  const response=await fetch('/api/lifecycle/capabilities',{credentials:'same-origin',cache:'no-store'});
+  if(!response.ok)return false;
+  const caps=await response.json();assertContentLifecycleCapabilities(caps);
+  return caps.writes_available===true;
+}
 const states = new Set(['queued','processing','waiting','warning','error','success','dismissed']);
 const terminal = status => status === 'success' || status === 'dismissed';
 const channelName = 'clipresponse-background-activity';
@@ -27,6 +35,7 @@ export function activityRow(accountId,event,now=Date.now()){
   return {accountId:String(accountId),id:String(event.id),status:event.status,
     title:String(event.title||'Background task').slice(0,200),
     message:String(event.message||'').slice(0,500),updatedAt:now,
+    ...(event.retry==='library-copy'?{retry:event.retry,jobId:String(event.jobId),libraryType:String(event.libraryType)}:{}),
     ...(Number.isFinite(event.progress)?{progress:Math.max(0,Math.min(100,event.progress))}:{})};
 }
 export async function reportActivity(accountId,event){

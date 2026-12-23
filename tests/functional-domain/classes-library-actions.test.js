@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {setImmediate as settle} from 'node:timers/promises';
+import {exportBranchToLibrary} from '../../shared/classes-data/library-model.js';
 
 test('Classes actions authorize each export and recheck ownership before opening Studio',async t=>{
   const nodes=[],fields=new Map(),listeners={},exports=[],studio=[];
@@ -29,9 +30,12 @@ test('Classes actions authorize each export and recheck ownership before opening
     fixture:{nodes,element,course,studio,request:async()=>({account_id:account,writes_available:true}),
       adapter:({onChange})=>({load:()=>{onAdapterChange=onChange;onChange(state);},librarySource:()=>course,close(){}}),
       catalog:({authorize,canExport})=>({
-        async save(entry){
-          if(!canExport()||!await authorize(true))throw Error('denied');
+        async addCopy(source,type,options={}){
+          if(!canExport())throw Error('denied');
+          const entry=exportBranchToLibrary(options.title?{...source,title:options.title}:source,type);
+          if(!await authorize(true))throw Error('denied');
           exports.push(entry.library_type);
+          return {status:'saved'};
         },
         close(){closed=true;}
       })}
