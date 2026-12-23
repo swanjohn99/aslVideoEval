@@ -50,14 +50,12 @@ test('background-activity-ui covers libraryWritesAvailable, online resume, and r
   const prevFetch = globalThis.fetch;
   const prevIndexedDB = globalThis.indexedDB;
   const prevWindow = globalThis.window;
-  const prevNavigator = globalThis.navigator;
   const prevBroadcast = globalThis.BroadcastChannel;
 
   const fakeDb = new FakeIndexedDB();
   const baseOpen = fakeDb.open.bind(fakeDb);
   fakeDb.open = (name, version) => {
     const req = baseOpen(name, version);
-    const orig = () => req.onsuccess;
     Object.defineProperty(req, 'onsuccess', {
       configurable: true,
       get() { return this._os; },
@@ -406,7 +404,6 @@ test('recovers regressed obligations in library-model, contracts, workspace-stor
   assert.equal(roLoaded.node.id, 'l1');
 
   // workspace-store.js line 192 & classes-adapter.js lines 661-662 (unprotected lesson patch vs protected assignment patch)
-  const fakeDb = new FakeIndexedDB();
   const {createClassStore} = await import('../../web/classes-data/workspace-store.js');
   const ns = teacherClassNamespace({origin: 'https://app.test', accountId: 't1'});
   const store = createClassStore(ns, {storage: createMemoryClassStorage()});
