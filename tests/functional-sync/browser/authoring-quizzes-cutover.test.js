@@ -116,30 +116,27 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
 
-  // 4. Read-only Classes tab: both launchers visible and disabled with accessible reason, direct edit URL blocked, saved-only browsing works.
+  // 4. Read-only Classes tab: View in Studio opens read-only Studio, edit dialogs and action menus stay disabled.
   const readerPage = await teacher.context.newPage();
   await readerPage.goto('/classes?view=teaching&authoring=embedded');
   await readerPage.waitForFunction(() => document.querySelector('#notice')?.textContent?.includes('Read-only tab'));
+  assert.equal(await readerPage.locator('.portal-topbar[data-read-only]').count(), 1, 'Read-only Classes header must be marked data-read-only');
   assert.equal(await readerPage.locator('[data-authoring]').isVisible(), false, 'Direct ?authoring=embedded URL must not activate Authoring in read-only tab');
   await expandSignedIntro(readerPage);
 
-  const readerRowBtn = readerPage.getByRole('button', {name: 'Edit Signed introduction in Studio', exact: true});
+  assert.equal(await readerPage.getByRole('button', {name: 'Edit Signed introduction in Studio', exact: true}).count(), 0);
+  const readerRowBtn = readerPage.getByRole('button', {name: 'View Signed introduction in Studio', exact: true});
   await readerRowBtn.waitFor({state: 'visible'});
-  assert.equal(await readerRowBtn.isDisabled(), true, 'Row Edit in Studio button must be disabled in read-only Classes');
-  const rowReason = await readerRowBtn.getAttribute('aria-description');
-  assert.ok(rowReason && /read-only/i.test(rowReason), 'Row Edit in Studio must expose an accessible disabled reason');
+  assert.equal(await readerRowBtn.isEnabled(), true, 'Row View in Studio button must stay enabled in read-only Classes');
+  assert.equal(await readerPage.getByRole('button', {name: 'Read-only assignment Signed introduction', exact: true}).isDisabled(), true, 'Read-only assignment title button must not open edit dialog');
+  assert.equal(await readerPage.locator('.teaching-class .row-menu > summary[aria-disabled="true"]').count() > 0, true, 'Row menus must be disabled in read-only Classes');
 
-  // Open node editor in read-only tab to verify the second launcher is also visible and disabled with an accessible reason.
-  await readerPage.getByRole('button', {name: 'Read-only assignment Signed introduction', exact: true}).click();
-  const readerDialog = readerPage.getByRole('dialog');
-  const readerDialogStudioBtn = readerDialog.locator('[data-edit-studio]');
-  await readerDialogStudioBtn.waitFor({state: 'visible'});
-  assert.equal(await readerDialogStudioBtn.isDisabled(), true, 'Node-editor Edit in Studio must be disabled in read-only Classes');
-  const dialogReason = await readerDialogStudioBtn.getAttribute('aria-description');
-  assert.ok(dialogReason && /read-only/i.test(dialogReason), 'Node-editor Edit in Studio must expose an accessible disabled reason');
-  assert.equal(await readerDialog.locator('[data-save]').isDisabled(), true);
-  await readerDialog.locator('[data-close]').click();
-  await readerDialog.waitFor({state: 'detached'});
+  await readerRowBtn.click();
+  const roAuthoring = readerPage.locator('[data-authoring]');
+  await roAuthoring.waitFor({state: 'visible'});
+  assert.equal(await roAuthoring.locator('.authoring-header[data-read-only]').count(), 1, 'Read-only Studio header must be marked data-read-only');
+  await roAuthoring.locator('[data-authoring-back]').click();
+  await roAuthoring.waitFor({state: 'hidden'});
   await readerPage.close();
 
   // 5. Direct legacy /studio?...&edit=1&from=classes URL does not activate isolated Classes draft editing; ordinary Evaluation works concurrently.
