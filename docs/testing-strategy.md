@@ -187,7 +187,7 @@ Run npm run acceptance:functional -- BASE for the three new browserless jobs tog
 
 Use Node 22 and npm at the repository root. Run `npm ci` and `npx playwright install chromium`. On Linux install system dependencies too with `npx playwright install --with-deps chromium`. The browser suites use Playwright Chromium (with automatic OS-aware Chrome/Chromium fallback in `scripts/browser-launch.cjs`, or explicit `ASL_TEST_BROWSER`). Slide Recorder starts its own server on port 4173 and its aggregate installs its nested lockfile.
 
-All wrapped browser npm scripts and `npm run test:browser` share one pure-Node CLI runner (`scripts/browser-test-runner.mjs`), so the exact same commands work on **Windows PowerShell**, **macOS (zsh/bash)**, and **Linux**. Use a graphical session on Linux.
+All `--headed`, `--headless`, `--slow-mo`, and `--debug` flags are manual developer conveniences exposed through `npm run test:browser` (`scripts/browser-test-runner.mjs`), completely independent of the PR acceptance gate. GitHub Actions and the individual `test:*` package scripts remain untouched literal commands running headless by default; those scripts still honor `HEADED=1`, `BROWSER_SLOW_MO`, and `PWDEBUG=1` via `scripts/browser-launch.cjs` when run directly. The exact same `npm run test:browser` commands work on **Windows PowerShell**, **macOS (zsh/bash)**, and **Linux**. Use a graphical session on Linux.
 
 | Mode / option | CLI flag | Environment equivalent |
 | --- | --- | --- |
@@ -202,8 +202,8 @@ All wrapped browser npm scripts and `npm run test:browser` share one pure-Node C
 Common commands (identical on Windows PowerShell, macOS, and Linux):
 
 ```sh
-npm run test:library:browser -- --headed
-npm run test:classroom:browser -- --headed --slow-mo=500
+npm run test:browser -- --suite=library-teaching --headed
+npm run test:browser -- --suite=classroom --headed --slow-mo=500
 npm run test:browser -- --list
 npm run test:browser -- --target=local --debug
 npm run test:browser -- --target=staging --list
@@ -221,15 +221,15 @@ For `--target=staging` and `--target=prototype` credential setup (including macO
 
 | Suite / target | Command | Supported target |
 | --- | --- | --- |
-| Classroom and accessibility | `npm run test:classroom:browser` and `npm run test:quality:accessibility` | `local` only |
-| Media and offline recovery | `npm run test:media:lifecycle` and `npm run test:sync:browser` | `local` only |
-| Studio ownership and content tabs | `npm run test:studio-tab:browser` and `npm run test:browser -- --suite=studio-tabs` | `local` only |
-| Shared and teaching Libraries | `npm run test:library:shared` and `npm run test:library:browser` | `local` only |
+| Classroom and accessibility | `npm run test:browser -- --suite=classroom,accessibility` (CI: `npm run test:classroom:browser` and `npm run test:quality:accessibility`) | `local` only |
+| Media and offline recovery | `npm run test:browser -- --suite=media,sync` (CI: `npm run test:media:lifecycle` and `npm run test:sync:browser`) | `local` only |
+| Studio ownership and content tabs | `npm run test:browser -- --suite=studio-tab,studio-tabs` | `local` only |
+| Shared and teaching Libraries | `npm run test:browser -- --suite=library-shared,library-teaching` | `local` only |
 | Instructional workspace ownership | `npm run test:browser -- --suite=instructional-workspace` | `local` only |
 | Classes reload and editors | `npm run test:browser -- --suite=classes-editors` | `local` only |
 | Module journeys and prototype UI | `npm run test:browser -- --suite=module-journeys,prototype-ui` | `local` only |
 | Fingerprint and image workers | `npm run test:browser -- --suite=workers-attachments` | `local` only |
-| Caption layout | `npm run test:captions` | `local` only |
+| Caption layout | `npm run test:browser -- --suite=captions` (CI: `npm run test:captions`) | `local` only |
 | Slide Recorder and extension | `npm run test:recorder` (or `--suite=recorder-e2e` for Playwright only) | `local` only |
 | Regression proofs | `npm run test:browser -- --suite=red-green` | `local` only |
 | Non-destructive staging role smoke | `npm run test:browser -- --target=staging` | `staging` |

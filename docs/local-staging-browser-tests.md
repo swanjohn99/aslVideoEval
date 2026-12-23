@@ -54,7 +54,7 @@ if you set it in your shell.
 
 | Command | Behavior |
 | --- | --- |
-| `npm run test:browser -- --target=staging` | Same non-destructive staging role checks via the shared runner (headless) |
+| `npm run test:browser -- --target=staging` | Manual convenience: same non-destructive staging role checks via `scripts/browser-test-runner.mjs` (headless, independent of PR acceptance) |
 | `npm run test:browser -- --target=staging --headed` | Same checks, visible Chromium (`--slow-mo=<ms>` and `--debug` supported) |
 | `npm run test:browser -- --target=prototype --headed` | Non-destructive deployed prototype teacher/student smoke check |
 | `npm run test:staging` | Automated non-destructive role/session checks, headless |
