@@ -23,6 +23,17 @@ export function renderEvaluationMarkers(list,entries,{selectedId=null,unsavedIds
   if(focused)[...list.children].find(button=>button.dataset.feedbackId===focused)?.focus({preventScroll:true});
 }
 
+function selectRecoveredSnapshot(saved,rows){
+  let best=Array.isArray(saved?.drafts)?{drafts:saved.drafts,base:saved.base,revision:Number(saved.draftRevision)||0}:{drafts:[],base:undefined,revision:-1};
+  for(const row of rows){
+    const intent=row.studioIntent;
+    if(!Array.isArray(intent?.drafts))continue;
+    const revision=Number(intent.draftRevision)||0;
+    if(revision>=best.revision)best={drafts:intent.drafts,base:intent.base,revision};
+  }
+  return best;
+}
+
 // Reuse the original Evaluation panel markup without mounting its retired
 // single-submission app.js event handlers or duplicate document IDs.
 export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary,saveLibrary,getShortcuts=()=>DEFAULT_KEYS,allowAuthoring=true}){
@@ -54,7 +65,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   let recording=false,removeClipButton=null,uploadTarget=null;
   let context=null,item=null,busy=false,original='',destroyed=false,renderedEditable=null;
   const pending=new Map();
-  let mediaDrafts=null,durableSnapshot=null,recoveringContext=null,activeOperation=null,mediaWaiting=false;
+  let mediaDrafts=null,durableSnapshot=null,draftRevision=0,activeOperation=null,mediaWaiting=false;
   const retryVideo=root.ownerDocument.createElement('button');retryVideo.type='button';
   retryVideo.textContent='Retry pending feedback video';retryVideo.hidden=true;status.after(retryVideo);
   let lastTime=player.currentTime||0, pausedAt=null;
@@ -84,17 +95,18 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     if(!mediaDrafts)return;
     const journal=mediaDrafts,current=context,drafts=localDrafts(),base=current.entries;
     const previous=await journal.state();
-    await journal.saveState({...previous,drafts,base});
-    if(context===current)durableSnapshot=JSON.stringify(drafts);
+    const nextRevision=Math.max(draftRevision,Number(previous.draftRevision)||0)+1;
+    await journal.saveState({...previous,drafts,base,draftRevision:nextRevision});
+    if(context===current){draftRevision=nextRevision;durableSnapshot=JSON.stringify(drafts);}
   }
   async function restoreRecoveredDrafts(current,journal,saved,rows,retry){
-    const latest=rows.at(-1)?.studioIntent;
-    const drafts=saved.drafts||latest?.drafts||[];
-    const base=saved.base||latest?.base;
+    const {drafts,base,revision}=selectRecoveredSnapshot(saved,rows);
+    draftRevision=Math.max(draftRevision,revision,Number(saved?.draftRevision)||0);
     if(base&&JSON.stringify(base)!==JSON.stringify(context.entries)){
       if(!retry)throw Error('Feedback changed. Pending video retained on this device. Use Retry pending feedback video to review.');
       if(!confirm('Feedback changed. Restore the saved local draft and attach its video for review? Use Done to save only after reviewing the current feedback.'))return false;
-      await journal.saveState({...saved,drafts,base:current.entries});
+      draftRevision+=1;
+      await journal.saveState({...saved,drafts,base:current.entries,draftRevision});
     }
     if(!changed()&&!pending.size){
       for(const draft of drafts)pending.set(draft.id,draft);
@@ -105,25 +117,23 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     return true;
   }
   async function recoverVideos(current,retry=false){
-    if(!mediaDrafts||recoveringContext===current||busy||!canEdit())return;
-    const journal=mediaDrafts;
-    recoveringContext=current;
+    if(!mediaDrafts||busy||!canEdit())return;
+    const journal=mediaDrafts,operation={current,recovery:true};
+    busy=true;mediaWaiting=true;activeOperation=operation;updateEditorControls();
     try{
       const saved=await journal.state(),rows=await journal.pending();
       if(destroyed||context!==current||!canEdit())return;
       if(!await restoreRecoveredDrafts(current,journal,saved,rows,retry))return;
       if(!rows.length)return;
-      busy=true;mediaWaiting=true;activeOperation=current;updateEditorControls();retryVideo.hidden=false;
+      retryVideo.hidden=false;
       for(const row of rows){
-        const operation={current,target:row.studioIntent.target};
-        await attach(operation,{file:{name:row.studioIntent.filename},row,journal,retry});
+        await attach({current,target:row.studioIntent.target},{file:{name:row.studioIntent.filename},row,journal,retry});
         if(destroyed||context!==current)return;
       }
       retryVideo.hidden=true;
     }catch(error){if(!destroyed&&context===current){report(error.message,true);retryVideo.hidden=false;}}
     finally{
-      recoveringContext=null;
-      if(activeOperation===current){busy=false;mediaWaiting=false;activeOperation=null;updateEditorControls();}
+      if(activeOperation===operation){busy=false;mediaWaiting=false;activeOperation=null;if(!destroyed)updateEditorControls();}
     }
   }
   retryVideo.onclick=()=>void recoverVideos(context,true);
@@ -209,6 +219,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   }
   function hasPendingWork(){
     if(busy&&!mediaWaiting)return true;
+    if(mediaWaiting&&(recoverable()||(!changed()&&!pending.size)))return false;
     return !recoverable()&&(busy||changed()||pending.size>0);
   }
   function create(){
@@ -228,7 +239,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     if(!force&&hasPendingWork()){
       if(busy||!confirm('Discard unsaved feedback?'))return false;
     }
-    hide();context=null;pending.clear();mediaDrafts=null;durableSnapshot=null;activeOperation=null;busy=false;mediaWaiting=false;pausedAt=null;lastTime=0;list.replaceChildren();list.hidden=true;return true;
+    hide();context=null;pending.clear();mediaDrafts=null;durableSnapshot=null;draftRevision=0;activeOperation=null;busy=false;mediaWaiting=false;pausedAt=null;lastTime=0;list.replaceChildren();list.hidden=true;return true;
   }
   async function resume(){
     hide();lastTime=player.currentTime;
@@ -270,8 +281,8 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     if(destroyed||context!==current||!canEdit())throw Error('The selected video changed or is locked.');
     if(!mediaDrafts)return {saved:await storage.saveVideo(file,{kind:'reference',filename:file.name||'feedback.webm'})};
     const journal=mediaDrafts;
-    const drafts=localDrafts(),base=structuredClone(current.entries);
-    const row=await journal.enqueue(file,{title:current.title,target:structuredClone(target),filename:file.name,drafts,base});
+    const drafts=localDrafts(),base=structuredClone(current.entries),nextRevision=++draftRevision;
+    const row=await journal.enqueue(file,{title:current.title,target:structuredClone(target),filename:file.name,drafts,base,draftRevision:nextRevision});
     if(context===current){durableSnapshot=JSON.stringify(drafts);mediaWaiting=true;retryVideo.hidden=false;}
     return {row,journal};
   }
@@ -291,7 +302,8 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     if(item?.id===target.id){item.clips=clips;render();}
     else{pending.set(target.id,{...target,clips});renderTimeline();}
     if(journal){
-      await journal.complete(row,{drafts:localDrafts(),base:current.entries});
+      const nextRevision=++draftRevision;
+      await journal.complete(row,{drafts:localDrafts(),base:current.entries,draftRevision:nextRevision});
       if(context!==current)return;
       durableSnapshot=JSON.stringify(localDrafts());retryVideo.hidden=true;
     }
@@ -300,7 +312,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   async function done(operation){
     if(!canEdit())throw Error('The selected video changed or is locked.');
     if(!hasContent(item)&&!context.entries.some(e=>e.id===item.id)){
-      pending.delete(item.id);item=null;original='';
+      pending.delete(item.id);item=null;original='';await rememberDrafts();
     }else if(hasContent(item)){
       if(changed()||pending.has(item.id)||!context.entries.some(e=>e.id===item.id)){
         const selectionStayed=await persist(operation,item.status==='published'?'published':'draft');
@@ -317,7 +329,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   $('private-note').oninput=()=>{if(!canMutate()||!item)return;item.private_note=$('private-note').value;renderTimeline();};
   $('done-feedback').onclick=()=>void run(done);
   publish.onclick=()=>void run(operation=>persist(operation,'published'));
-  $('remove-feedback').onclick=()=>{if(canMutate()&&item&&confirm('Remove this feedback item? Library clips stay available.'))void run(async operation=>{if(context.entries.some(e=>e.id===item.id))await persist(operation,item.status,true);else{pending.delete(item.id);item=null;original='';render();}});};
+  $('remove-feedback').onclick=()=>{if(canMutate()&&item&&confirm('Remove this feedback item? Library clips stay available.'))void run(async operation=>{if(context.entries.some(e=>e.id===item.id))await persist(operation,item.status,true);else{pending.delete(item.id);item=null;original='';render();await rememberDrafts();}});};
   $('editor-upload').onclick=()=>{
     if(!canMutate()||!item)return;
     uploadTarget=item;file.click();
@@ -416,24 +428,26 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   function activateContext(next){
     if(context?.key===next.key){
       if(!canEdit()||(!changed()&&!pending.size))refreshContext(next);
-      return true;
+      return {ok:true,activated:false};
     }
-    if(!close())return false;
+    if(!close())return {ok:false,activated:false};
     context=next;lastTime=player.currentTime||0;
     mediaDrafts=allowAuthoring&&storage.mediaSession?.userId?studioMediaIntents(storage.mediaSession,['feedback',context.key]):null;
-    if(mediaDrafts)void recoverVideos(context);
-    return true;
+    return {ok:true,activated:true};
   }
   return {
     open(next,{createNew=false,entryId=null,show=true}={}){
       if(destroyed||busy||(createNew&&(!allowAuthoring||!next.canEdit())))return false;
-      if(!activateContext(next))return false;
-      if(!show){renderTimeline();return true;}
-      stage();panel.hidden=false;status.textContent='';status.hidden=true;
-      if(createNew){if(!canEdit())return false;create();}
-      else if(entries().length){const all=entries();select(all.find(e=>e.id===entryId)||all[0]);}
-      else{item=null;original='';render();}
-      return true;
+      const {ok,activated}=activateContext(next);
+      if(!ok)return false;
+      if(!show){renderTimeline();if(activated&&mediaDrafts)void recoverVideos(context);return true;}
+      try{
+        stage();panel.hidden=false;status.textContent='';status.hidden=true;
+        if(createNew){if(!canEdit())return false;create();}
+        else if(entries().length){const all=entries();select(all.find(e=>e.id===entryId)||all[0]);}
+        else{item=null;original='';render();}
+        return true;
+      }finally{if(activated&&mediaDrafts)void recoverVideos(context);}
     },
     close,hasPendingWork,isRecording(){return recording;},renderTimeline,
     destroy(){destroyed=true;close(true);handoff.destroy();player.removeEventListener('timeupdate',onTimeUpdate);player.removeEventListener('seeking',onSeeking);player.removeEventListener('play',syncPausedMarker);player.removeEventListener('pause',syncPausedMarker);root.ownerDocument.removeEventListener('keydown',shortcut,true);panel.remove();}

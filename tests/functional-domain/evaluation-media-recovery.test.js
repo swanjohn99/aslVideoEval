@@ -280,6 +280,8 @@ test('teacher-studio-evaluation covers mediaDrafts queueing, recovery conflict/r
   };
 
   assert.equal(evalApi.open(ctx), true);
+  for (let i = 0; i < 100 && byId('editor-library').disabled; i++) await new Promise(r => setTimeout(r, 5));
+  assert.equal(byId('editor-library').disabled, false);
   assert.equal(byId('feedback-note').value, 'Initial');
   // Line 201: clip_subtitle different from note renders muted subtitle element.
   assert.equal(byId('attached-clips').children.some(c => /Clip subtitle: Subtitle note/.test(c.textContent)), true);
@@ -307,6 +309,7 @@ test('teacher-studio-evaluation covers mediaDrafts queueing, recovery conflict/r
 
   // Close with unsaved changes respects confirm(false) then confirm(true).
   assert.equal(evalApi.open(ctx), true);
+  for (let i = 0; i < 100 && byId('done-feedback').disabled; i++) await new Promise(r => setTimeout(r, 5));
   byId('feedback-note').value = 'Unsaved edit';
   byId('feedback-note').oninput();
   assert.equal(evalApi.hasPendingWork(), true);
@@ -384,6 +387,7 @@ test('teacher-studio-evaluation covers mediaDrafts queueing, recovery conflict/r
   let releaseSync;
   mediaSession.awaitSynced = () => new Promise(r => { releaseSync = r; });
   assert.equal(evalApi.open(ctx), true);
+  for (let i = 0; i < 100 && byId('editor-upload').disabled; i++) await new Promise(r => setTimeout(r, 5));
   byId('editor-upload').onclick();
   fileInput.files = [new File([new Uint8Array([4, 5])], 'late.webm', {type: 'video/webm'})];
   fileInput.onchange();
@@ -468,8 +472,325 @@ test('teacher-studio-evaluation editor-record queues clip locally and attaches a
   const panel = root.querySelector('.unit-comments').children.at(-1);
   const byId = id => [...panel.fields.values()].find(n => n.id === 'studio-evaluation-' + id);
   assert.equal(api.open({key: 'ctx-r', title: 'Rec', entries: [], canView: () => true, canEdit: () => true, seek: () => true, save: async e => [e]}, {createNew: true}), true);
+  for (let i = 0; i < 100 && byId('editor-record').disabled; i++) await new Promise(r => setTimeout(r, 5));
   byId('editor-record').onclick();
   for (let i = 0; i < 100 && !notices.some(n => /attached/.test(n.msg)); i++) await new Promise(r => setTimeout(r, 10));
   assert.ok(notices.some(n => /attached/.test(n.msg)), JSON.stringify(notices));
   api.destroy();
+});
+
+function createEvaluationHarness(t, mediaSessionOverrides = {}) {
+  const prevDoc = globalThis.document;
+  const prevConfirm = globalThis.confirm;
+  const prevRAF = globalThis.requestAnimationFrame;
+  const prevIndexedDB = globalThis.indexedDB;
+  const fakeDb = new FakeIndexedDB();
+  globalThis.indexedDB = fakeDb;
+  globalThis.requestAnimationFrame = fn => fn();
+  let confirmReply = true;
+  globalThis.confirm = () => confirmReply;
+  const doc = Object.assign(new EventTarget(), {
+    activeElement: null,
+    createElement: tag => { const el = new FakeEl(tag); el.ownerDocument = doc; return el; },
+    getElementById: id => id === 'feedback-panel' ? tpl : null
+  });
+  const tpl = new FakeEl('section', 'feedback-panel');
+  tpl.ownerDocument = doc;
+  for (const id of [
+    'feedback-clip-video', 'feedback-resize-handle', 'close-feedback', 'feedback-start',
+    'feedback-text-editor', 'feedback-clip-edit-controls', 'feedback-clip-preview',
+    'private-note', 'feedback-note', 'editor-record', 'editor-upload', 'remove-feedback',
+    'done-feedback', 'attached-clips', 'feedback-note-display', 'published-feedback-text',
+    'feedback-clip-empty', 'editor-library', 'feedback-save-library', 'no-feedback',
+    'feedback-editor', 'published-feedback-note'
+  ]) {
+    const el = new FakeEl('div', id);
+    el.ownerDocument = doc;
+    tpl.fields.set(id, el);
+  }
+  globalThis.document = doc;
+  t.after(() => {
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevConfirm === undefined) delete globalThis.confirm; else globalThis.confirm = prevConfirm;
+    if (prevRAF === undefined) delete globalThis.requestAnimationFrame; else globalThis.requestAnimationFrame = prevRAF;
+    if (prevIndexedDB === undefined) delete globalThis.indexedDB; else globalThis.indexedDB = prevIndexedDB;
+  });
+  const store = createBrowserMediaStore({indexedDB: fakeDb, accountId: 'teacher-p1'});
+  const notices = [];
+  const mediaSession = {
+    userId: 'teacher-p1',
+    ready: Promise.resolve(),
+    submissionJournal: store,
+    saveLocal: ({blob, context}) => store.saveLocal({blob, owner: 'teacher-p1', metadata: context}),
+    acceptMedia: payload => store.acceptMedia({...payload, owner: 'teacher-p1'}),
+    retry: async () => {},
+    awaitSynced: async () => ({asset_id: 'srv-p1-1'}),
+    ...mediaSessionOverrides
+  };
+  const root = new FakeEl('div');
+  root.ownerDocument = doc;
+  const player = Object.assign(new FakeEl('video'), {paused: true, currentTime: 2, duration: 60, seeking: false});
+  const evalApi = mountTeacherEvaluation(root, {
+    player,
+    storage: {mediaSession, cachedPlaybackUrl: () => '', bindPlayer: async () => {}},
+    notify: (msg, err) => notices.push({msg, err})
+  });
+  const panel = root.querySelector('.unit-comments').children.at(-1);
+  const byId = id => [...panel.fields.values()].find(n => n.id === 'studio-evaluation-' + id);
+  const fileInput = panel.children.find(c => c.type === 'file');
+  const waitUntil = async (fn, msg) => {
+    for (let i = 0; i < 150 && !fn(); i++) await new Promise(r => setTimeout(r, 10));
+    assert.ok(fn(), msg);
+  };
+  return {store, mediaSession, notices, evalApi, root, panel, byId, fileInput, player, waitUntil, setConfirm: v => { confirmReply = v; }};
+}
+
+test('P1 #1: newer draft recorded during offline media acceptance beats older empty saved.drafts on reload', async t => {
+  let online = true;
+  let syncedId = 'srv-first-clip';
+  const h = createEvaluationHarness(t, {
+    awaitSynced: async () => {
+      if (!online) throw Error('Offline');
+      return {asset_id: syncedId};
+    }
+  });
+  let serverEntries = [];
+  const makeCtx = () => ({
+    key: 'ctx-rev',
+    title: 'Rev test',
+    entries: structuredClone(serverEntries),
+    canView: () => true,
+    canEdit: () => true,
+    seek: () => true,
+    save: async (entry, remove) => {
+      if (remove) serverEntries = serverEntries.filter(e => e.id !== entry.id);
+      else serverEntries = [...serverEntries.filter(e => e.id !== entry.id), structuredClone(entry)];
+      return structuredClone(serverEntries);
+    }
+  });
+
+  // 1. Save feedback containing a video (writes saved.drafts = [] with lower draftRevision).
+  assert.equal(h.evalApi.open(makeCtx(), {createNew: true}), true);
+  await h.waitUntil(() => !h.byId('done-feedback').disabled, 'initial recovery unlocked');
+  h.byId('feedback-note').value = 'First saved note';
+  h.byId('feedback-note').oninput();
+  h.byId('editor-upload').onclick();
+  h.fileInput.files = [new File([new Uint8Array([1, 2])], 'clip1.webm', {type: 'video/webm'})];
+  h.fileInput.onchange();
+  await h.waitUntil(() => h.notices.some(n => /attached/.test(n.msg)), 'first clip attached');
+  h.byId('done-feedback').onclick();
+  await h.waitUntil(() => h.notices.some(n => /saved as draft/.test(n.msg)), 'first feedback saved');
+  assert.equal(h.evalApi.close(), true);
+
+  // 2. Reopen, edit text again, and attach another video while offline.
+  assert.equal(h.evalApi.open(makeCtx()), true);
+  await h.waitUntil(() => !h.byId('feedback-note').readOnly, 'reopen unlocked');
+  h.byId('feedback-note').value = 'Newer edited note';
+  h.byId('feedback-note').oninput();
+  online = false;
+  h.byId('editor-upload').onclick();
+  h.fileInput.files = [new File([new Uint8Array([3, 4])], 'clip2.webm', {type: 'video/webm'})];
+  h.fileInput.onchange();
+  await h.waitUntil(() => h.notices.some(n => /Offline/.test(n.msg)), 'offline upload surfaced');
+
+  // Verify saved.drafts is still empty (older revision) while pending intent has newer edited draft.
+  const identity = {accountId: 'teacher-p1', kind: 'studio-media', id: JSON.stringify(['feedback', 'ctx-rev'])};
+  const record = await h.store.getDraft(identity, 'teacher-p1');
+  assert.deepEqual(record.studentDraft.drafts, []);
+  const pendingRow = Object.values(record.attachments).find(a => a.studioIntent && !record.studentDraft.completed?.includes(a.jobId));
+  assert.ok(pendingRow.studioIntent.draftRevision > record.studentDraft.draftRevision);
+  assert.equal(pendingRow.studioIntent.drafts[0].note, 'Newer edited note');
+
+  // 3. Leave Studio and reopen online: newer edited draft MUST be restored and preserved.
+  assert.equal(h.evalApi.close(), true);
+  online = true;
+  syncedId = 'srv-second-clip';
+  const beforeAttach = h.notices.filter(n => /attached/.test(n.msg)).length;
+  assert.equal(h.evalApi.open(makeCtx()), true);
+  await h.waitUntil(() => h.notices.filter(n => /attached/.test(n.msg)).length > beforeAttach, 'pending clip recovered');
+  assert.equal(h.byId('feedback-note').value, 'Newer edited note');
+  h.evalApi.destroy();
+});
+
+test('P1 #1: newer saved.drafts wins over stale pending intent and handles missing saved.drafts', async t => {
+  const h = createEvaluationHarness(t);
+  const identity = {accountId: 'teacher-p1', kind: 'studio-media', id: JSON.stringify(['feedback', 'ctx-stale'])};
+  const local = await h.store.saveLocal({blob: new Blob(['v'], {type: 'video/webm'}), owner: 'teacher-p1'});
+  await h.store.acceptMedia({
+    mediaId: local.media.id,
+    target: identity,
+    owner: 'teacher-p1',
+    destination: {kind: 'reference', filename: 'old.webm'},
+    mutation: {
+      client_request_id: 'stale-job-1',
+      attachment_token: 'stale-tok-1',
+      filename: 'old.webm',
+      studioIntent: {
+        title: 'Stale',
+        filename: 'old.webm',
+        draftRevision: 1,
+        target: {id: 'e-stale', start: 1, end: 1, note: 'Old draft', private_note: '', status: 'draft', clips: []},
+        drafts: [{id: 'e-stale', start: 1, end: 1, note: 'Old draft', private_note: '', status: 'draft', clips: []}],
+        base: []
+      }
+    }
+  });
+  await h.store.saveDraft(identity, {drafts: [], base: [], draftRevision: 5});
+  const ctx = {key: 'ctx-stale', title: 'Stale', entries: [], canView: () => true, canEdit: () => true, seek: () => true, save: async e => [e]};
+  assert.equal(h.evalApi.open(ctx), true);
+  await h.waitUntil(() => h.notices.some(n => /attached/.test(n.msg)), 'recovery finished');
+  assert.equal(h.byId('feedback-note').value, '');
+  // Verify saved.drafts === undefined falls back cleanly to pending row drafts (revision -1 < 0).
+  const id2 = {accountId: 'teacher-p1', kind: 'studio-media', id: JSON.stringify(['feedback', 'ctx-nosaved'])};
+  const local2 = await h.store.saveLocal({blob: new Blob(['v2'], {type: 'video/webm'}), owner: 'teacher-p1'});
+  await h.store.acceptMedia({
+    mediaId: local2.media.id,
+    target: id2,
+    owner: 'teacher-p1',
+    destination: {kind: 'reference', filename: 'only-row.webm'},
+    mutation: {
+      client_request_id: 'nosaved-job-1',
+      attachment_token: 'nosaved-tok-1',
+      filename: 'only-row.webm',
+      studioIntent: {
+        title: 'NoSaved',
+        filename: 'only-row.webm',
+        target: {id: 'e-ns', start: 1, end: 1, note: 'Row only', private_note: '', status: 'draft', clips: []},
+        drafts: [{id: 'e-ns', start: 1, end: 1, note: 'Row only', private_note: '', status: 'draft', clips: []}],
+        base: []
+      }
+    }
+  });
+  // Also ensure a non-array intent.drafts is ignored cleanly.
+  const local3 = await h.store.saveLocal({blob: new Blob(['v3'], {type: 'video/webm'}), owner: 'teacher-p1'});
+  await h.store.acceptMedia({
+    mediaId: local3.media.id,
+    target: id2,
+    owner: 'teacher-p1',
+    destination: {kind: 'reference', filename: 'nodrafts.webm'},
+    mutation: {
+      client_request_id: 'nosaved-job-2',
+      attachment_token: 'nosaved-tok-2',
+      filename: 'nodrafts.webm',
+      studioIntent: {
+        title: 'NoSaved',
+        filename: 'nodrafts.webm',
+        target: {id: 'e-ns', start: 1, end: 1, note: 'Row only', private_note: '', status: 'draft', clips: []},
+        base: []
+      }
+    }
+  });
+  assert.equal(h.evalApi.close(true), true);
+  assert.equal(h.evalApi.open({...ctx, key: 'ctx-nosaved', title: 'NoSaved'}), true);
+  const markerList = h.root.querySelector('[data-evaluation-markers]');
+  await h.waitUntil(() => markerList.children.some(m => /Row only/.test(m.title)), 'row-only draft restored to timeline');
+  markerList.children[0].onclick();
+  assert.equal(h.byId('feedback-note').value, 'Row only');
+  h.evalApi.destroy();
+});
+
+test('P1 #2: explicitly removing unsaved feedback and clearing blank unsaved feedback persist to journal', async t => {
+  const h = createEvaluationHarness(t);
+  const ctx = {
+    key: 'ctx-remove',
+    title: 'Remove test',
+    entries: [],
+    canView: () => true,
+    canEdit: () => true,
+    seek: () => true,
+    save: async e => [e]
+  };
+  assert.equal(h.evalApi.open(ctx, {createNew: true}), true);
+  await h.waitUntil(() => !h.byId('editor-upload').disabled, 'initial recovery unlocked');
+  h.byId('editor-upload').onclick();
+  h.fileInput.files = [new File([new Uint8Array([7, 8])], 'unsaved.webm', {type: 'video/webm'})];
+  h.fileInput.onchange();
+  await h.waitUntil(() => h.notices.some(n => /attached/.test(n.msg)), 'unsaved clip attached');
+
+  // Remove the unsaved feedback entry and verify durable state is cleared.
+  h.byId('remove-feedback').onclick();
+  await h.waitUntil(() => h.byId('feedback-editor').hidden === true && !h.byId('done-feedback').disabled, 'unsaved feedback removed');
+  const identity = {accountId: 'teacher-p1', kind: 'studio-media', id: JSON.stringify(['feedback', 'ctx-remove'])};
+  const afterRemove = await h.store.getDraft(identity, 'teacher-p1');
+  assert.deepEqual(afterRemove.studentDraft.drafts, []);
+
+  assert.equal(h.evalApi.close(), true);
+  assert.equal(h.evalApi.open(ctx), true);
+  await h.waitUntil(() => !h.byId('editor-upload').disabled, 'reopen unlocked');
+  assert.equal(h.byId('feedback-editor').hidden, true);
+  assert.equal(h.byId('no-feedback').hidden, false);
+
+  // Also cover done() on a blank unsaved feedback item updating the durable journal.
+  assert.equal(h.evalApi.open(ctx, {createNew: true}), true);
+  h.byId('done-feedback').onclick();
+  await h.waitUntil(() => !h.byId('done-feedback').disabled && h.panel.hidden === true, 'blank done completed');
+  const afterDone = await h.store.getDraft(identity, 'teacher-p1');
+  assert.deepEqual(afterDone.studentDraft.drafts, []);
+  h.evalApi.destroy();
+});
+
+test('P1 #3: recovery locks mutations before async IndexedDB reads while keeping Close and playback accessible', async t => {
+  let releaseDraftRead;
+  let draftReadStarted = false;
+  const h = createEvaluationHarness(t);
+  const origGetDraft = h.store.getDraft.bind(h.store);
+  let blockReads = true;
+  h.store.getDraft = async (...args) => {
+    if (blockReads) {
+      draftReadStarted = true;
+      await new Promise(r => { releaseDraftRead = r; });
+    }
+    return origGetDraft(...args);
+  };
+  const ctx = {
+    key: 'ctx-guard',
+    title: 'Guard test',
+    entries: [{id: 'e-g', start: 2, end: 2, note: 'Original', private_note: '', status: 'draft', clips: []}],
+    canView: () => true,
+    canEdit: () => true,
+    seek: () => true,
+    save: async () => { throw Error('should not save while recovery holds guard'); }
+  };
+
+  assert.equal(h.evalApi.open(ctx), true);
+  await h.waitUntil(() => draftReadStarted, 'getDraft started');
+  // While IndexedDB read is still pending, mutation controls MUST already be locked.
+  assert.equal(h.byId('feedback-note').readOnly, true);
+  assert.equal(h.byId('done-feedback').disabled, true);
+  assert.equal(h.byId('editor-upload').disabled, true);
+  assert.equal(h.byId('remove-feedback').disabled, true);
+
+  // Attempting edits/saves during recovery is blocked.
+  h.byId('feedback-note').value = 'Attempted edit';
+  h.byId('feedback-note').oninput();
+  h.byId('done-feedback').onclick();
+  assert.equal(h.byId('feedback-note').value, 'Attempted edit');
+  assert.equal(h.notices.length, 0);
+
+  // Playback and Close remain accessible during recovery reads.
+  await h.player.play();
+  assert.equal(h.evalApi.hasPendingWork(), false);
+  h.byId('close-feedback').onclick();
+  assert.equal(h.panel.hidden, true);
+  assert.equal(h.evalApi.close(), true);
+
+  // Release the old read after closing: it must not clobber a new context's recovery guard.
+  const staleRelease = releaseDraftRead;
+  let releaseSecondRead;
+  h.store.getDraft = async (...args) => {
+    if (blockReads && args[0].id.includes('ctx-guard-2')) {
+      await new Promise(r => { releaseSecondRead = r; });
+    }
+    return origGetDraft(...args);
+  };
+  assert.equal(h.evalApi.open({...ctx, key: 'ctx-guard-2'}), true);
+  await h.waitUntil(() => typeof releaseSecondRead === 'function', 'second read started');
+  staleRelease();
+  await new Promise(r => setTimeout(r, 20));
+  // Still locked because second context's recovery operation is active.
+  assert.equal(h.byId('done-feedback').disabled, true);
+  blockReads = false;
+  releaseSecondRead();
+  await h.waitUntil(() => !h.byId('done-feedback').disabled, 'second recovery unlocked cleanly');
+  h.evalApi.destroy();
 });
