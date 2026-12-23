@@ -15,4 +15,4 @@ Start with the relevant row and follow imports/callers only as needed. These are
 
 For HTML changes, start with the source partial in [web/templates](web/templates) if applicable; [html-partials.mjs](scripts/html-partials.mjs) identifies the assembled pages and checks their consistency. Do not create runtime markup duplicates.
 
-For cross-client/server data or policy, follow the applicable modules in [shared/classes-data](shared/classes-data) and the relevant [business rules](docs/business-rules.md). For a production port follow [AGENTS.md](AGENTS.md), not the exploration exception.
+For cross-client/server data or policy, follow the applicable modules in [shared/classes-data](shared/classes-data) and the relevant [business rules](docs/business-rules.md). For a production port follow [AGENTS.md](AGENTS.md) and [docs/main-workflow.md](docs/main-workflow.md), not the exploration exception.
