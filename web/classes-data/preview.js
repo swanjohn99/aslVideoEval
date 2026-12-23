@@ -207,13 +207,13 @@ function menu(label,choices,cls=''){
 }
 function addMenu(kind,parent,enabled){
   const control=menu('+'+kind[0].toUpperCase()+kind.slice(1)+' ⌄',[
-  ['Create new '+kind,()=>editDialog({kind,parent}),!enabled,undefined,'create-'+kind],
-  ['Add from '+kind+' Library',()=>openLibraryPicker({catalog:libraries(),type:kind,onChoose:async(entry,mode)=>{
-    const course=kind==='unit'?parent:courses().find(c=>c.units.some(u=>u.id===parent.id));
-    const entity=await libraries().instantiate(entry,{mode,parentCourseId:course.id,parentOccurrenceId:parent.id});
-    await command({type:'insert_from_library',target_id:parent.id,entity});
-  }}),!enabled||isLinkedLibraryItem(parent)]
-],'hierarchy-add-menu');
+    ['Create new '+kind,()=>editDialog({kind,parent,item:undefined,unit:undefined,course:undefined}),!enabled,undefined,'create-'+kind],
+    ['Add from '+kind+' Library',()=>openLibraryPicker({catalog:libraries(),type:kind,onChoose:async(entry,mode)=>{
+      const course=kind==='unit'?parent:courses().find(c=>c.units.some(u=>u.id===parent.id));
+      const entity=await libraries().instantiate(entry,{mode,parentCourseId:course.id,parentOccurrenceId:parent.id});
+      await command({type:'insert_from_library',target_id:parent.id,entity});
+    }}),!enabled||isLinkedLibraryItem(parent)]
+  ],'hierarchy-add-menu');
   control.setAttribute('data-testid','add-'+kind+'-menu');
   return control;
 }
