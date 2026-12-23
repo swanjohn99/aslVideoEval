@@ -223,7 +223,7 @@ test('teacher-studio-evaluation covers mediaDrafts queueing, recovery conflict/r
 
   // Done persists draft and remembers durableSnapshot; close succeeds.
   byId('done-feedback').onclick();
-  await new Promise(r => setTimeout(r, 30));
+  for (let i = 0; i < 100 && !notices.some(n => /saved as draft/.test(n.msg)); i++) await new Promise(r => setTimeout(r, 10));
   assert.ok(notices.some(n => /saved as draft/.test(n.msg)));
 
   // Close with unsaved changes respects confirm(false) then confirm(true).
@@ -262,20 +262,21 @@ test('teacher-studio-evaluation covers mediaDrafts queueing, recovery conflict/r
     entries: [{id: 'e-2', start: 2, end: 2, note: 'Server changed', private_note: '', status: 'draft', clips: []}]
   };
   evalApi.open(ctx2);
-  await new Promise(r => setTimeout(r, 30));
+  for (let i = 0; i < 100 && !notices.some(n => /Feedback changed/.test(n.msg)); i++) await new Promise(r => setTimeout(r, 10));
   assert.ok(notices.some(n => /Feedback changed/.test(n.msg)));
   const retryBtn = panel.children.find(c => c.textContent === 'Retry pending feedback video');
   assert.equal(retryBtn.hidden, false);
   confirmReply = true;
   syncedAsset = 'srv-recovered-2';
+  const attachedCount = notices.filter(n => /attached/.test(n.msg)).length;
   retryBtn.onclick();
-  await new Promise(r => setTimeout(r, 40));
-  assert.ok(notices.some(n => /attached/.test(n.msg)));
+  for (let i = 0; i < 100 && notices.filter(n => /attached/.test(n.msg)).length <= attachedCount; i++) await new Promise(r => setTimeout(r, 10));
+  assert.ok(notices.filter(n => /attached/.test(n.msg)).length > attachedCount);
 
   // Publish & remove.
   const publishBtn = panel.children.find(c => c.textContent === 'Publish');
   publishBtn.onclick();
-  await new Promise(r => setTimeout(r, 20));
+  for (let i = 0; i < 100 && !notices.some(n => /published/.test(n.msg)); i++) await new Promise(r => setTimeout(r, 10));
   assert.ok(notices.some(n => /published/.test(n.msg)));
 
   // Line 102: open with show=false while pending video triggers restoreRecoveredDrafts else renderTimeline().
@@ -307,7 +308,8 @@ test('teacher-studio-evaluation covers mediaDrafts queueing, recovery conflict/r
   byId('editor-upload').onclick();
   fileInput.files = [new File([new Uint8Array([4, 5])], 'late.webm', {type: 'video/webm'})];
   fileInput.onchange();
-  await new Promise(r => setTimeout(r, 20));
+  for (let i = 0; i < 100 && !releaseSync; i++) await new Promise(r => setTimeout(r, 10));
+  assert.equal(typeof releaseSync, 'function');
   byId('close-feedback').onclick();
   releaseSync({asset_id: 'srv-late-attach'});
   await new Promise(r => setTimeout(r, 30));

@@ -208,11 +208,10 @@ test('background-activity-ui covers libraryWritesAvailable, online resume, and r
   });
 
   const dispose = mountBackgroundActivity(host, {accountId: 'teacher-1'});
-  await new Promise(r => setTimeout(r, 20));
+  const list = host.querySelector('[data-activity-list]');
+  for (let i = 0; i < 100 && !list.children[0]?.children.some(c => c.textContent === 'Retry'); i++) await new Promise(r => setTimeout(r, 10));
   windowEvents.dispatchEvent(new Event('online'));
   await new Promise(r => setTimeout(r, 20));
-
-  const list = host.querySelector('[data-activity-list]');
   const retryBtn = list.children[0]?.children.find(c => c.textContent === 'Retry');
   assert.ok(retryBtn, 'Expected Retry button for library-copy activity');
   // Seed a pending library-copy record in the library-lesson workspace store so
@@ -431,7 +430,11 @@ test('recovers regressed obligations in library-model, contracts, workspace-stor
       saveClass: async (id, body) => ({class_id: id, revision: 2, save_id: body.save_id})
     },
     online: () => false,
-    canEdit: () => true
+    gate: {
+      acquire: async () => true,
+      snapshot: () => ({active: true, state: 'active'}),
+      release() {}
+    }
   });
   await adapter.load();
   const lessonPatch = await adapter.patchInstructionalContent(
