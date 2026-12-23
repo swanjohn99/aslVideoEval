@@ -1,5 +1,7 @@
 # Permanent prototype workspace
 
+See [docs/prototype-workflow.md](docs/prototype-workflow.md) for the full `prototype` branch workflow, preflight, and cycle rules.
+
 Infrastructure: [#521](https://github.com/swanjohn99/aslVideoEval/issues/521)
 and [#522](https://github.com/swanjohn99/aslVideoEval/issues/522).
 

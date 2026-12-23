@@ -24,7 +24,7 @@ Use this checklist for the exact open PR head and actual target base, not an old
 | Normal candidate acceptance | Mandatory workflow job groups; all direct dependencies must succeed | Full run, exact head/base, final `PR acceptance` |
 | Original behavioral tests | Mandatory nine-suite matrix, base-owned runner, base test files/fixtures/commands/dependencies and candidate runtime overlay | Original job outcomes and overlay scope; approved substitutions only |
 | New behavioral proofs | Mandatory red-green job with declared runtime path scope, base-owned runner, fresh committed worktrees and structured named assertion verification | RED intended failure and GREEN same test pass; review scope and rationale |
-| Existing-test edit permission | Explicit AGENTS.md instruction, plus advisory protected-diff inspection | Owner permission before edit; do not infer permission from a passing run |
+| Existing-test edit permission | Explicit AGENTS.md / docs/testing-strategy.md instruction, plus advisory protected-diff inspection | Owner permission before edit; do not infer permission from a passing run |
 | Intentional incompatible test change | Exact-head/base owner PR comment, only existing modified eligible test files; both lanes still pass | Review exact diff, approval identity, reason and paths; all jobs rerun; check revocation |
 | Protected control/test changes | Default-branch advisory audit; does not independently block a merge | Browser-viewable HTML, complete diffs, runner evidence, review rows |
 | Branch protection | External GitHub administrator configuration | Verify required check source, current-base requirement, no bypass and failed-PR blocking in repository settings |
