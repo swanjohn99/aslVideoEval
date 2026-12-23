@@ -16,6 +16,19 @@ Consider permissions, persistence, cancellation, recovery, concurrency and acces
 
 ## Commands and CI scope
 
+### Centralized GUI browser mode and target selection (#557)
+
+Owner agreement: December 22, 2026 implementation conversation (approved risk-based testing matrix, both `PROTOTYPE_*_LOGIN_URL` and `PROTOTYPE_LOGINS_FILE`, `slowMo: 0` default for `--headed` with legacy 250 ms preserved for `npm run test:staging:headed`, and keeping `--headed`/`npm run test:browser` completely independent of the PR acceptance gate). Zero existing automated test files are modified (`tests/browser-launch.test.js`, `tests/pr-test-inventory.test.js`, `tests/quality-automation.test.js`, `tests/instructional-workspace-browser.test.js`, and `tests/classes-data/browser/staging-browser-auth.test.js` all remain untouched); all new checks live in standalone `tests/browser-test-runner.test.js` and `tests/prototype-browser-auth.test.js`.
+
+| Scenario | Evidence | State |
+| --- | --- | --- |
+| CLI/env option parsing (`--headed`, `--headless`, `--slow-mo=<ms>` / `--slow-mo <ms>`, `--debug`, `HEADED`, `BROWSER_SLOW_MO`, `PWDEBUG`), conflict rejection, and OS-aware executable discovery | `tests/browser-test-runner.test.js`, `tests/browser-launch.test.js`; `Static analysis fixtures` | Implemented |
+| Option forwarding and exit-code propagation to child `node --test` processes | `tests/browser-test-runner.test.js` (real spawned child process); `Static analysis fixtures` | Implemented |
+| Target separation (`local`, `staging`, `prototype`), `--list`, incompatible target rejection, and exclusion of destructive `staging-stress.mjs` | `tests/browser-test-runner.test.js`; `Static analysis fixtures` | Implemented |
+| Bypass prevention across isolated and manual suites while keeping PR-acceptance scripts and existing tests untouched | `tests/browser-launch.test.js`, `tests/browser-test-runner.test.js`, `tests/quality-automation.test.js`, `tests/pr-test-inventory.test.js`; `Browserless acceptance` & `Static analysis fixtures` | Implemented |
+| Deployed prototype auth origin pinning, HTML artifact parsing, `studio_view` validation, secret redaction, and logout cleanup | `tests/prototype-browser-auth.test.js`; `Static analysis fixtures` | Implemented (live prototype smoke run requires fresh 10-minute artifact) |
+| Visible desktop Chromium execution | Local Windows headed check; CI headless `PR acceptance` | macOS desktop headed execution pending local Mac verification |
+
 ### Isolated prototype deployment and cycle (#522)
 
 Owner agreement: December 19, 2026 implementation conversation (“aprrove”);

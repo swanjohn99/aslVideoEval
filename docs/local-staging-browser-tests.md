@@ -54,12 +54,37 @@ if you set it in your shell.
 
 | Command | Behavior |
 | --- | --- |
+| `npm run test:browser -- --target=staging` | Manual convenience: same non-destructive staging role checks via `scripts/browser-test-runner.mjs` (headless, independent of PR acceptance) |
+| `npm run test:browser -- --target=staging --headed` | Same checks, visible Chromium (`--slow-mo=<ms>` and `--debug` supported) |
+| `npm run test:browser -- --target=prototype --headed` | Non-destructive deployed prototype teacher/student smoke check |
 | `npm run test:staging` | Automated non-destructive role/session checks, headless |
-| `npm run test:staging:headed` | Same checks, visible Chromium with 250 ms operation delay |
+| `npm run test:staging:headed` | Same checks, visible Chromium with legacy 250 ms operation delay |
 | `npm run test:staging:debug` | Same checks, visible Chromium with inspector pause after each role opens |
 | `npm run staging:teacher` | Open the staging test teacher Classes page |
 | `npm run staging:student` | Open the staging test student Classes page |
 | `npm run staging:both` | Open both roles in independent browser contexts |
+
+## Deployed prototype smoke check
+
+The prototype smoke suite (`tests/classes-data/manual/prototype-roles.mjs`) is non-destructive and verifies teacher/student sign-in, Classes sync, expected `studio_view`, session isolation, and logout. It never accepts login URLs on the command line.
+
+Prototype login links are single-use and expire 10 minutes after generation. Download a fresh `prototype-logins.html` artifact from the **Generate prototype sign-in links** GitHub workflow, then supply credentials via **either**:
+
+1. **Local artifact file path (recommended):**
+   - PowerShell: `$env:PROTOTYPE_LOGINS_FILE = 'C:\path\to\prototype-logins.html'`
+   - macOS / Linux: `export PROTOTYPE_LOGINS_FILE=/path/to/prototype-logins.html`
+2. **Per-role environment variables (overrides matching file entries):**
+   - `PROTOTYPE_TEACHER_LOGIN_URL`
+   - `PROTOTYPE_STUDENT_LOGIN_URL`
+
+Then run:
+
+```sh
+npm run test:browser -- --target=prototype --list
+npm run test:browser -- --target=prototype --headed
+```
+
+Security guarantees: the helper pins `https://clipresponse-prototype.michelle-boruah.workers.dev/prototype-login`, verifies the URL fragment token is stripped before sign-in, validates the account's persisted `studio_view` (`teaching` for teacher, `participating` for student), redacts `#<64-hex>` fragments from error messages and logs, and logs out its created sessions in `finally`. Clear the environment variables after running if you set them manually.
 
 For manual browsers, press Enter in the terminal to attempt logout and close
 the browser. Sessions expire after one hour and are not refreshed automatically.

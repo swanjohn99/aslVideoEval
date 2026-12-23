@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
-import {authenticateStaging, browserMode, logoutStaging, origin, stagingSecret} from './staging-browser-auth.mjs';
+import {authenticateStaging, launchStagingBrowser, logoutStaging, origin, stagingSecret} from './staging-browser-auth.mjs';
 
 const secret = stagingSecret();
-const mode = browserMode();
-const browser = await chromium.launch(mode.launch);
+const launched = launchStagingBrowser(chromium);
+const browser = await launched.browserPromise;
+const mode = {debug: launched.debug};
 const contexts = [];
 const errors = [];
 

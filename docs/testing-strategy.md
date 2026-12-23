@@ -226,34 +226,61 @@ Run npm run acceptance:functional -- BASE for the three new browserless jobs tog
 
 ## Headless and visible browser tests
 
-Use Node 22 and npm at the repository root. Run `npm ci` and `npx playwright install chromium`. On Linux install system dependencies too with `npx playwright install --with-deps chromium`. The browser suites use Playwright Chromium. Slide Recorder starts its own server on port 4173 and its aggregate installs its nested lockfile.
+Use Node 22 and npm at the repository root. Run `npm ci` and `npx playwright install chromium`. On Linux install system dependencies too with `npx playwright install --with-deps chromium`. The browser suites use Playwright Chromium (with automatic OS-aware Chrome/Chromium fallback in `scripts/browser-launch.cjs`, or explicit `ASL_TEST_BROWSER`). Slide Recorder starts its own server on port 4173 and its aggregate installs its nested lockfile.
 
-Run any command below unchanged for headless execution. For a visible desktop session, set the variable once in the same terminal before running the commands. Use a graphical session on Linux.
+All `--headed`, `--headless`, `--slow-mo`, and `--debug` flags are manual developer conveniences exposed through `npm run test:browser` (`scripts/browser-test-runner.mjs`), completely independent of the PR acceptance gate. GitHub Actions and the individual `test:*` package scripts remain untouched literal commands running headless by default; those scripts still honor `HEADED=1`, `BROWSER_SLOW_MO`, and `PWDEBUG=1` via `scripts/browser-launch.cjs` when run directly. The exact same `npm run test:browser` commands work on **Windows PowerShell**, **macOS (zsh/bash)**, and **Linux**. Use a graphical session on Linux.
 
-| Shell | Visible | Return to headless |
+| Mode / option | CLI flag | Environment equivalent |
 | --- | --- | --- |
-| Windows PowerShell | `$env:HEADED = '1'` | `$env:HEADED = '0'` |
-| macOS or Linux (zsh or bash) | `export HEADED=1` | `unset HEADED` |
+| Headless (default / CI) | `--headless` | `HEADED=0` (or unset) |
+| Visible Chromium (`slowMo: 0` default) | `--headed` | `HEADED=1` |
+| Slow down actions (milliseconds) | `--slow-mo=500` or `--slow-mo 500` | `BROWSER_SLOW_MO=500` |
+| Playwright Inspector (implies visible) | `--debug` | `PWDEBUG=1` |
+| Target environment (`test:browser`) | `--target=local\|staging\|prototype` | `CLIPRESPONSE_BROWSER_TARGET` |
+| List runnable suites for a target | `--list` | — |
+| Filter suites (`test:browser`) | `--suite=classroom,sync` | — |
 
-Unset or `0` means headless. Only `1` requests visible windows. Invalid values and launch failures fail the command. The mode changes only browser visibility. Both modes run the same assertions without manual interaction, remote credentials or staging fixtures.
+Common commands (identical on Windows PowerShell, macOS, and Linux):
 
-| Coverage | Command |
-| --- | --- |
-| Classroom and accessibility | `npm run test:classroom:browser` and `npm run test:quality:accessibility` |
-| Media and offline recovery | `npm run test:media:lifecycle` and `npm run test:sync:browser` |
-| Studio ownership and content tabs | `node --test tests/studio-tab-browser.test.js tests/studio-tabs-browser.test.js` |
-| Shared and teaching Libraries | `npm run test:library:shared` and `npm run test:library:browser` |
-| Classes reload and editors | `node --test tests/classes-offline-navigation-browser.test.js tests/classes-editor-html-browser.test.js` |
-| Fingerprint and image workers | `node --test tests/media-fingerprint-runtime.test.js tests/image-optimization-worker.test.js tests/image-attachment-integration.test.js tests/attachment-failure-policy.test.js` |
-| Caption layout | `npm run test:captions` |
-| Slide Recorder and extension | `npm run test:recorder` |
-| Classified behaviors and regression proofs | `node scripts/coverage/browser-behaviors.mjs` and `node --test "tests/red-green/*.test.js"` |
+```sh
+npm run test:browser -- --suite=library-teaching --headed
+npm run test:browser -- --suite=classroom --headed --slow-mo=500
+npm run test:browser -- --list
+npm run test:browser -- --target=local --debug
+npm run test:browser -- --target=staging --list
+npm run test:browser -- --target=staging --headed
+npm run test:browser -- --target=prototype --headed
+```
 
-The recorder command covers Vitest under `slide-recorder/src`, Node launcher tests under `slide-recorder/scripts`, Node extension tests under `extension` and Playwright under `slide-recorder/e2e`. The latter simulates extension messages and media streams. It does not exercise physical devices or an installed extension. Live scripts in `tests/classes-data/manual` and the UI capture utility remain outside acceptance. Use `node --test tests/browser-launch.test.js tests/pr-test-inventory.test.js` to check the launcher and workflow without installing browsers.
+Returning to default headless behavior: omit `--headed`/`--debug` (and if you previously exported environment variables, run `$env:HEADED = '0'; Remove-Item Env:BROWSER_SLOW_MO, Env:PWDEBUG -ErrorAction SilentlyContinue` in PowerShell or `unset HEADED BROWSER_SLOW_MO PWDEBUG` in zsh/bash).
+
+Conflicting options (`--headed --headless`, `--headless --debug`), invalid `--slow-mo` values, and incompatible targets (such as `--target=staging` on a local-only suite) fail immediately before launching a browser. The runner never infers a deployment from the Git branch or `--headed`, never silently skips, never falls back to another environment, and never reports success with zero tests.
+
+Note on timeouts: several suites set `node:test` timeouts (60s–180s) and `page.setDefaultTimeout` (15s–20s). Large `--slow-mo` delays or extended pauses in `--debug` (Playwright Inspector) can exceed those timeouts; use smaller `--slow-mo` values (e.g. `100`–`500`) or target a single suite with `--suite=<name>`.
+
+For `--target=staging` and `--target=prototype` credential setup (including macOS Keychain support and single-use prototype login artifacts), see [Local staging and prototype browser tests](local-staging-browser-tests.md).
+
+| Suite / target | Command | Supported target |
+| --- | --- | --- |
+| Classroom and accessibility | `npm run test:browser -- --suite=classroom,accessibility` (CI: `npm run test:classroom:browser` and `npm run test:quality:accessibility`) | `local` only |
+| Media and offline recovery | `npm run test:browser -- --suite=media,sync` (CI: `npm run test:media:lifecycle` and `npm run test:sync:browser`) | `local` only |
+| Studio ownership and content tabs | `npm run test:browser -- --suite=studio-tab,studio-tabs` | `local` only |
+| Shared and teaching Libraries | `npm run test:browser -- --suite=library-shared,library-teaching` | `local` only |
+| Instructional workspace ownership | `npm run test:browser -- --suite=instructional-workspace` | `local` only |
+| Classes reload and editors | `npm run test:browser -- --suite=classes-editors` | `local` only |
+| Module journeys and prototype UI | `npm run test:browser -- --suite=module-journeys,prototype-ui` | `local` only |
+| Fingerprint and image workers | `npm run test:browser -- --suite=workers-attachments` | `local` only |
+| Caption layout | `npm run test:browser -- --suite=captions` (CI: `npm run test:captions`) | `local` only |
+| Slide Recorder and extension | `npm run test:recorder` (or `--suite=recorder-e2e` for Playwright only) | `local` only |
+| Regression proofs | `npm run test:browser -- --suite=red-green` | `local` only |
+| Non-destructive staging role smoke | `npm run test:browser -- --target=staging` | `staging` |
+| Non-destructive prototype role smoke | `npm run test:browser -- --target=prototype` | `prototype` |
+
+The recorder command covers Vitest under `slide-recorder/src`, Node launcher tests under `slide-recorder/scripts`, Node extension tests under `extension` and Playwright under `slide-recorder/e2e`. The latter simulates extension messages and media streams. It does not exercise physical devices or an installed extension. Destructive staging stress (`npm run test:classes:staging`) remains manual and excluded from `--target=staging`. Use `node --test tests/browser-launch.test.js tests/browser-test-runner.test.js tests/prototype-browser-auth.test.js tests/pr-test-inventory.test.js` to check the launcher, runner, auth helper and workflow without installing browsers.
 
 ## Instructional workspace ownership regression plan
 
-The native suite `tests/instructional-workspace-browser.test.js` is selected by the unconditional **Classes and Library browser regressions** job. It uses the existing isolated local Worker fixture and real Chromium pages. Run the same suite locally with `node --test tests/instructional-workspace-browser.test.js`, setting `PW_HEADED=1` in the environment for visible Chromium. No path filters, skips or live-environment exceptions. Native browser coverage collection is separate infrastructure work; do not imitate the DOM to obtain Node-only coverage. Hosted acceptance and the remaining scenarios require verification. The local browser fixture explicitly installs the production-generated Library offline service worker and waits for its actual cache and control before disconnecting. This does not change the staging registration policy.
+The native suite `tests/instructional-workspace-browser.test.js` is selected by the unconditional **Classes and Library browser regressions** job. It uses the existing isolated local Worker fixture and real Chromium pages. Run the same suite locally with `npm run test:browser -- --suite=instructional-workspace --headed` (or `node --test tests/instructional-workspace-browser.test.js` with `HEADED=1`) for visible Chromium. No path filters, skips or live-environment exceptions. Native browser coverage collection is separate infrastructure work; do not imitate the DOM to obtain Node-only coverage. Hosted acceptance and the remaining scenarios require verification. The local browser fixture explicitly installs the production-generated Library offline service worker and waits for its actual cache and control before disconnecting. This does not change the staging registration policy.
 
 Use isolated synthetic accounts and a local fixture server or controlled transport, real production workspace controllers and UI entry points, native Web Locks and IndexedDB. Open actual pages via `context.newPage()` in one Chromium browser context and the same origin, not simulated lock objects or separate browser contexts. Reuse existing browser fixtures and executable resolution where practical; allow a documented visible local option using the same assertions (default headless in CI). Do not depend on the deferred repository-wide browser launcher migration, a deployment or an external login.
 
