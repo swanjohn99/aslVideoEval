@@ -697,8 +697,10 @@ test('Teacher Studio standalone composer replaces the stage and does not inherit
   assert.match(src,/if \(standalone\) player\.pause\(\)/);
   assert.match(src,/classList\.remove\('composer-open', 'composer-standalone'\)/);
   assert.match(src,/composerHasVideo = \(\) => !draft\(\)\?\.standalone && hasStageVideo\(\)/);
-  assert.match(src,/timestamp: composerHasVideo\(\) \? entryDraft\.timestamp : null/);
-  assert.match(src,/parentCommentId = entryDraft\.parentId \|\| \(!entryDraft\.standalone &&/);
+  assert.match(src,/function resolveCommentTimestamp\(entryDraft, isQuizQuestion\) \{\s*if \(composerHasVideo\(\)\) return entryDraft\.timestamp;\s*return isQuizQuestion \? Math\.floor\(player\.currentTime \|\| 0\) : null;/);
+  assert.match(src,/timestamp: resolveCommentTimestamp\(entryDraft, isQuizQuestion\)/);
+  assert.match(src,/function resolveCommentParentId\(entryDraft, effectiveReplyTarget, isQuizQuestion\) \{\s*if \(entryDraft\.parentId\) return entryDraft\.parentId;\s*if \(\(!entryDraft\.standalone \|\| isQuizQuestion\) && !effectiveReplyTarget/);
+  assert.match(src,/parentCommentId = resolveCommentParentId\(entryDraft, effectiveReplyTarget, isQuizQuestion\)/);
   assert.match(src,/effectiveReplyTarget = isTeacher && !entryDraft\.standalone/);
   assert.match(css,/\.unit-watch\.composer-standalone>:is\([^\n]*\.unit-player[^\n]*\)\{\s*display:none!important/);
   const {saveComposerDraft,loadComposerDraft}=await import('../../../web/studio-draft-state.js');
