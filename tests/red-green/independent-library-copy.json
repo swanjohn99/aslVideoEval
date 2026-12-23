@@ -1,0 +1,17 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/background-activity.js",
+    "web/background-activity-ui.js",
+    "web/class-library-ui.js",
+    "web/classes-data/classes-adapter.js",
+    "web/classes-data/library-catalog.js",
+    "web/classes-data/library-workspace.js",
+    "web/classes-data/preview.js",
+    "web/library-page.js"
+  ],
+  "reason": "Allow authorized editable sources to queue independent insert-only Library copies without displacing an active destination editor lock (#497, #499, #501)",
+  "name": "Independent Library copy queues and syncs without holding the destination editor lock",
+  "message": "RED-GREEN: createLibraryWorkspace exposes addCopy for independent Library copies"
+}

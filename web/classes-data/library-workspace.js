@@ -217,6 +217,22 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       notify();return {status,record:next,error};
     }
   }
+  function broadcastSaved(entryId,revision,protectedContentChanged){
+    const message={type:'library-saved',libraryEntryId:entryId,libraryType:type,revision,protectedContentChanged};
+    try{changes?.postMessage(message);}catch{ /* Save succeeded. Cross-tab notification is best effort. */ }
+    void Promise.resolve().then(()=>onSaved(message)).catch(()=>{});
+  }
+  function markCopyAttempted(rec,box){
+    return storage.updateClass(rec.id,current=>{
+      if(current?.outbox?.save_id!==box.save_id)throw fail('Local Library changed.','LOCAL_CHANGED');
+      return {...current,attempted:true};
+    });
+  }
+  function assertCopyReceipt(receipt,rec,box){
+    if(receipt.entry_id!==rec.id||receipt.save_id!==box.save_id||receipt.revision!==1||receipt.library_type!==type){
+      throw Error('Library save acknowledgment did not match the frozen request');
+    }
+  }
   async function finishCopyCommit(rec,box,receipt,reportCopy){
     const knownRev=knownLibraryRevision((await storage.readAll()).meta);
     const baseRev=validRevision(box.base_library_revision)?box.base_library_revision:Math.max(knownRev,0);
@@ -229,12 +245,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     catch(error){console.warn('Library copy saved; revision watermark will refresh:',error);}
     notify(rec.id);
     await reportCopy('success','Copy saved to the Library.');
-    if(box.propagate!==false){
-      const message={type:'library-saved',libraryEntryId:rec.id,libraryType:type,
-        revision:receipt.revision,protectedContentChanged:box.protectedContentChanged};
-      try{changes?.postMessage(message);}catch{ /* Save succeeded. Cross-tab notification is best effort. */ }
-      void Promise.resolve().then(()=>onSaved(message)).catch(()=>{});
-    }
+    if(box.propagate!==false)broadcastSaved(rec.id,receipt.revision,box.protectedContentChanged);
     return {status:'saved',record:next};
   }
   async function commitCopy(rec){
@@ -247,13 +258,9 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     try{
       if(closed)throw fail('Library workspace closed.','CLOSED');
       await verifyCopyAccount();
-      await storage.updateClass(rec.id,current=>{
-        if(current?.outbox?.save_id!==box.save_id)throw fail('Local Library changed.','LOCAL_CHANGED');
-        return {...current,attempted:true};
-      });
+      await markCopyAttempted(rec,box);
       const receipt=await transport.commit(box);
-      if(receipt.entry_id!==rec.id||receipt.save_id!==box.save_id||receipt.revision!==1||receipt.library_type!==type)
-        throw Error('Library save acknowledgment did not match the frozen request');
+      assertCopyReceipt(receipt,rec,box);
       if(closed)throw fail('Library workspace closed.','CLOSED');
       return finishCopyCommit(rec,box,receipt,reportCopy);
     }catch(error){
