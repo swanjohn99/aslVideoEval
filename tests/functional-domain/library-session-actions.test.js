@@ -51,6 +51,6 @@ test('Library startup waits for a real lock and embedded Authoring rejects owner
   await assert.rejects(options.onOpenStudio({entry:{id:'e1'},node:{id:'e1'}}),/Embedded authoring view is unavailable|read-only/);
   assert.equal(policy.canExport(),false);
   assert.equal(released,0);
-  await assert.rejects(options.onOpenStudio({entry:{id:'e1'},node:{id:'e1'}}),/read-only/);
+  await assert.rejects(options.onOpenStudio({entry:{id:'e1'},node:{id:'e1'}}),/Embedded authoring view is unavailable|read-only/);
   assert.equal(released,0);
 });

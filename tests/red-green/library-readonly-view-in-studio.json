@@ -1,0 +1,18 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/class-library-ui.js",
+    "web/classes-data/library-authoring-source.js",
+    "web/classes.html",
+    "web/cloud-portal.css",
+    "web/library-page.js",
+    "web/library.html",
+    "web/studio-authoring.js",
+    "web/templates/class-library-browser.html",
+    "web/templates/studio-authoring.html"
+  ],
+  "reason": "Allow read-only Library tabs to open View in Studio with amber headers and locked authoring controls without acquiring an edit lock (#547, #470)",
+  "name": "Read-only Library target loads and mounts Studio without edit ownership",
+  "message": "RED-GREEN: loadLibraryAuthoringTarget must allow readOnly: true without edit ownership"
+}

@@ -81,15 +81,11 @@ test('Library Edit in Studio launches embedded authoring context, exposes access
   const readerPage = host.children.at(-1);
   const readerEditBtn = readerPage.querySelector('[data-entries]').children[0]
     .querySelector('[data-outline]').querySelectorAll('button')
-    .find(node => node.textContent === 'Edit in Studio');
+    .find(node => node.textContent === 'View in Studio');
 
-  assert.equal(readerEditBtn.disabled, true);
-  assert.match(
-    readerEditBtn.getAttribute('aria-description') || '',
-    /read-only/i,
-    'RED-GREEN: Library Edit in Studio must expose an accessible read-only disabled reason'
-  );
-  assert.match(readerEditBtn.title || '', /read-only/i);
+  assert.ok(readerEditBtn, 'RED-GREEN: read-only Library must expose View in Studio');
+  assert.equal(readerEditBtn.disabled, false);
+  assert.equal(readerEditBtn.dataset.studioOpen, 'true');
 
   // Editable Library invokes onOpenStudio with structured {entry, node, returnFocus} rather than a Studio popup URL.
   readOnly = false;

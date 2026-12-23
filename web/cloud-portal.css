@@ -556,3 +556,24 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .cloud-portal .lesson-edit-schedule>summary{cursor:pointer;font-weight:650;padding:12px 0}
 .cloud-portal .lesson-edit-schedule .shared-schedule-fields{padding-bottom:12px}
 .cloud-portal #create-lesson-dialog{width:min(440px,calc(100vw - 28px))}
+
+/* Shared read-only workspace header for Classes, Libraries and embedded Studio. */
+.cloud-portal :is(.portal-topbar,.teaching-library-toolbar,.authoring-header)[data-read-only] {
+  background:#fff3cd;
+  border-bottom:1px solid #d6b65c;
+}
+.workspace-read-only-label {
+  display:none;
+}
+[data-read-only] > .workspace-read-only-label {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  flex:none;
+  color:#624700;
+  font-weight:700;
+  white-space:nowrap;
+  padding:6px 10px;
+  border:1px solid #d6b65c;
+  border-radius:6px;
+}

@@ -25,7 +25,9 @@ test('duplicate Library tab browses accepted entries without edit controls',{tim
   await reader.getByText('Accepted reader proof',{exact:true}).first().waitFor();
   assert.equal(await reader.getByRole('button',{name:'+ Create lesson',exact:true}).count(),0,message);
   await reader.getByText('Accepted reader proof',{exact:true}).first().click();
-  assert.equal(await reader.getByRole('button',{name:'Edit in Studio',exact:true}).isDisabled(),true,message);
+  assert.equal(await reader.getByRole('button',{name:'Edit in Studio',exact:true}).count(),0,message);
+  assert.equal(await reader.getByRole('button',{name:'View in Studio',exact:true}).isEnabled(),true,message);
+  assert.equal(await reader.locator('article button:not([data-studio-open]):not([disabled]):not([hidden])').count(),0,message);
   await reader.locator('[data-search]').fill('no match');
   assert.equal(await reader.getByText('Accepted reader proof',{exact:true}).count(),0,message);
   await reader.locator('[data-search]').fill('Accepted reader proof');
