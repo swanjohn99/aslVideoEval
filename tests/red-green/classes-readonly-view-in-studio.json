@@ -1,0 +1,12 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/classes-data/classes-authoring-source.js",
+    "web/classes-data/preview.js",
+    "web/classes.css"
+  ],
+  "reason": "Allow read-only Classes tabs to open View in Studio with amber headers and disabled action menus without edit ownership (#547, #470)",
+  "name": "Read-only Classes source resolves without editable flag",
+  "message": "RED-GREEN: resolveClassesAuthoringSource must allow readOnly: true without editable: true"
+}
