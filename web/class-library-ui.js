@@ -212,7 +212,12 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   const reader=()=>!picker&&readOnly();
   const manager=()=>!picker&&!reader();
   const controlsDisabled=id=>busy||reader()||blocked(id);
-  const emptyMessage=term=>busy?'Loading templates…':term?'No matching templates.':reader()?'No saved entries.':'No saved entries. Create one or add teaching material from Classes.';
+  const emptyMessage=term=>{
+    if(busy)return 'Loading templates…';
+    if(term)return 'No matching templates.';
+    if(reader())return 'No saved entries.';
+    return 'No saved entries. Create one or add teaching material from Classes.';
+  };
   get('picker-note').hidden=!picker;get('manager-note').hidden=picker;
   if(workspace&&!picker)get('manager-note').textContent=reader()
     ?'Read-only tab. Browse saved content; close the other editor and reload this tab to edit.'

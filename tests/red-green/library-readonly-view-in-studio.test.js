@@ -16,7 +16,7 @@ test('Read-only Library target loads and mounts Studio without edit ownership', 
       canEdit: () => false
     });
   } catch (error) {
-    assert.fail(`${message}: ${error.message}`);
+    assert.fail(`${message}\n${error.message}`);
   }
   assert.equal(loaded.node.id, 'l-ro', message);
   assert.equal(loaded.kind, 'lesson', message);

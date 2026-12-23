@@ -108,7 +108,8 @@ async function openLibraryAuthoring(target){
   const canEdit=()=>Boolean(session?.snapshot().active&&!workspace?.isReadOnly?.());
   const readOnly=!canEdit();
   const entryId=target?.entry?.id;
-  const nodeId=target?.node?.id||entryId;
+  const node=target?.node;
+  const nodeId=node?.id||entryId;
   const resolved=await loadLibraryAuthoringTarget({accountId:identity.id,workspace,entryId,nodeId,readOnly,canEdit});
   const root=document.querySelector('[data-authoring]');
   if(!root)throw Error('Embedded authoring view is unavailable.');

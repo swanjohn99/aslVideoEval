@@ -61,7 +61,6 @@ test('loadLibraryAuthoringTarget allows readOnly without edit ownership and stil
   assert.equal(loaded.node.id, 'l-1');
   assert.match(libraryStudioDisabledReason({readOnly: true}), /read-only/i);
   assert.match(libraryStudioDisabledReason({readOnly: false, blocked: true}), /pending/i);
-  assert.equal(libraryStudioDisabledReason({}), '');
   await assert.rejects(
     () => loadLibraryAuthoringTarget({
       accountId: 't-1',
@@ -183,6 +182,18 @@ test('mountClassLibrary sets pending disabled reason in finally when entry becom
   assert.equal(editBtn.disabled, true);
   assert.match(editBtn.title, /pending/i);
   assert.match(editBtn.getAttribute('aria-description') || '', /pending/i);
+  const hostOk = new FakeEl('main');
+  mountClassLibrary(hostOk, {
+    workspace: {isReadOnly: () => false, list: async () => [entry], records: async () => [], refresh: async () => {}},
+    type: 'unit',
+    catalog: {},
+    onOpenStudio: async () => {}
+  });
+  await settle();
+  const okBtn = hostOk.children.at(-1).querySelector('[data-entries]').children[0].querySelector('[data-outline]').querySelectorAll('button').find(b => b.textContent === 'Edit in Studio');
+  await okBtn.onclick();
+  assert.equal(okBtn.disabled, false);
+  assert.equal(okBtn.title, '');
 });
 
 test('mountAuthoring readOnly mounts without acquiring edit lock, toggles data-read-only, and disposes cleanly', async () => {
@@ -246,7 +257,7 @@ test('library-page.js openLibraryAuthoring passes readOnly=true and null editor 
     'studio-authoring.js': 'export const mountAuthoring=async(root,opts)=>{fixture.captureMount(opts);return {active:()=>true,dispose(){}};};',
     'studio-authoring-preload.js': 'export const scheduleAuthoringPreload=()=>()=>{};',
     'studio-authoring-media.js': 'export const createAuthoringMediaClient=()=>({dispose(){}});',
-    'library-authoring-source.js': 'export const loadLibraryAuthoringTarget=async()=>({kind:"lesson",node:{id:"l-1",title:"L"},source:{accountId:"t-1",workspace:"library",documentId:"u-1",nodeId:"l-1"},breadcrumb:"U / L"}),saveLibraryAuthoringPatch=async()=>null;'
+    'library-authoring-source.js': 'export const loadLibraryAuthoringTarget=async({entryId}={})=>{if(entryId==="missing")throw Error("Library entry no longer exists.");return {kind:"lesson",node:{id:"l-1",title:"L"},source:{accountId:"t-1",workspace:"library",documentId:"u-1",nodeId:"l-1"},breadcrumb:"U / L"};},saveLibraryAuthoringPatch=async()=>null;'
   };
   const hooks = registerHooks({
     resolve(url, ctx, next) {
@@ -268,6 +279,7 @@ test('library-page.js openLibraryAuthoring passes readOnly=true and null editor 
   assert.equal(capturedMount.readOnly, true);
   assert.equal(capturedMount.editor, null);
   assert.equal(capturedMount.actions.addToLibrary, null);
-  await capturedOpenStudio(null);
+  await capturedOpenStudio({entry: {id: 'u-1'}, node: {id: 'l-1'}});
   assert.equal(capturedMount.readOnly, true);
+  await assert.rejects(() => capturedOpenStudio({entry: {id: 'missing'}}), /no longer exists/);
 });
