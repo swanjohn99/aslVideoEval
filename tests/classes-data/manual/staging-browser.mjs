@@ -1,5 +1,6 @@
 import {chromium} from 'playwright';
 import {createInterface} from 'node:readline/promises';
+import browserLaunch from '../../../scripts/browser-launch.cjs';
 import {authenticateStaging, logoutStaging, origin, stagingSecret} from './staging-browser-auth.mjs';
 
 const [selection, ...extra] = process.argv.slice(2);
@@ -7,7 +8,7 @@ if (extra.length || !['teacher', 'student', 'both'].includes(selection)) {
   throw new Error('Choose teacher, student, or both.');
 }
 const secret = stagingSecret();
-const browser = await chromium.launch({headless: false});
+const browser = await browserLaunch.launchBrowser(chromium, {}, {...process.env, HEADED: process.env.HEADED ?? '1'});
 const contexts = [];
 const terminal = createInterface({input: process.stdin, output: process.stdout});
 try {

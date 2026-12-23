@@ -2,17 +2,16 @@
 // Authenticates via the staging-only test-session endpoint, then performs all
 // setup, edits, deletions, and assertions through the rendered UI.
 import assert from 'node:assert/strict';
-import {existsSync} from 'node:fs';
 import {chromium} from 'playwright';
 import {stagingGroups} from './staging-dates.mjs';
-import {authenticateStaging, browserMode, logoutStaging, origin, stagingSecret} from './staging-browser-auth.mjs';
+import {authenticateStaging, launchStagingBrowser, logoutStaging, origin, stagingSecret} from './staging-browser-auth.mjs';
 
 const secret=stagingSecret();
-const mode=browserMode();
-const chrome='C:/Program Files/Google/Chrome/Application/chrome.exe';
 const groups=stagingGroups(Date.now());
 const prefix='Manual Classes stress';
-const browser=await chromium.launch({...mode.launch,...(process.platform==='win32'&&existsSync(chrome)?{executablePath:chrome}:{})});
+const launched=launchStagingBrowser(chromium);
+const mode={debug:launched.debug};
+const browser=await launched.browserPromise;
 const context=await browser.newContext({acceptDownloads:false});
 const page=await context.newPage();
 const api=[],pageErrors=[];

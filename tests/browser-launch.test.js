@@ -6,26 +6,54 @@ import {parse} from 'yaml';
 const read = path => readFileSync(path, 'utf8');
 const workflow = parse(read('.github/workflows/pr-acceptance.yml'));
 
-test('isolated browser tests always use the shared launch policy', () => {
+test('isolated and manual browser tests always use the shared launch policy', () => {
   const files = globSync(['tests/**/*.{js,mjs,cjs}', 'slide-recorder/e2e/**/*.ts',
     'slide-recorder/playwright.config.ts', 'scripts/test-*.cjs', 'extension/*.test.js'])
-    .map(file => file.replaceAll('\\', '/')).filter(file => !file.startsWith('tests/classes-data/manual/'));
-  const bypass = (source, config = false) => /\.\s*launch(?:PersistentContext)?\s*\(/.test(source) || config && /\bheadless\s*:\s*(true|false)/.test(source);
+    .map(file => file.replaceAll('\\', '/'));
+  const bypass = (source, config = false) =>
+    /\.\s*launch(?:PersistentContext)?\s*\(/.test(source) ||
+    /\bPW_HEADED\b/.test(source) ||
+    config && /\bheadless\s*:\s*(true|false)/.test(source);
   assert.ok(bypass('engine.launch({})'));
+  assert.ok(bypass('process.env.PW_HEADED'));
   assert.ok(bypass('headless: false', true));
   assert.deepEqual(files.filter(file => file !== 'tests/browser-launch.test.js' && bypass(read(file), file.endsWith('playwright.config.ts'))), []);
 });
 
-test('shared launcher defaults to headless, preserves arguments and propagates errors', async () => {
-  const {launchBrowser} = await import('../scripts/browser-launch.cjs');
+test('shared launcher defaults to headless, supports slowMo/debug/executable discovery and propagates errors', async () => {
+  const {getSlowMo, isDebugMode, launchBrowser, resolveChromiumExecutable} = await import('../scripts/browser-launch.cjs');
   const engine = {launch: options => options};
   const options = {args: ['--use-fake-device-for-media-stream'], executablePath: 'custom'};
-  for (const [env, headless] of [[{}, true], [{HEADED: '0'}, true], [{HEADED: '1'}, false]]) {
+  for (const [env, headless] of [[{}, true], [{HEADED: '0'}, true], [{HEADED: '1'}, false], [{PWDEBUG: '1'}, false]]) {
     assert.deepEqual(await launchBrowser(engine, options, env), {...options, headless});
   }
+  assert.deepEqual(await launchBrowser(engine, options, {HEADED: '1', BROWSER_SLOW_MO: '500'}), {...options, headless: false, slowMo: 500});
+  assert.equal(getSlowMo({}), 0);
+  assert.equal(getSlowMo({BROWSER_SLOW_MO: '0'}), 0);
+  assert.equal(getSlowMo({BROWSER_SLOW_MO: '250'}), 250);
+  assert.equal(isDebugMode({}), false);
+  assert.equal(isDebugMode({PWDEBUG: '1'}), true);
   for (const HEADED of ['', 'true', '2']) {
     await assert.rejects(async () => launchBrowser(engine, options, {HEADED}), /HEADED/);
   }
+  await assert.rejects(async () => launchBrowser(engine, options, {HEADED: '0', PWDEBUG: '1'}), /PWDEBUG/);
+  for (const BROWSER_SLOW_MO of ['', '-1', '1.5', 'fast']) {
+    assert.throws(() => getSlowMo({BROWSER_SLOW_MO}), /BROWSER_SLOW_MO/);
+  }
+  const missingExec = {executablePath: () => '/missing/bundled'};
+  assert.equal(
+    resolveChromiumExecutable(missingExec, {}, 'darwin', p => p === '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  );
+  assert.equal(
+    resolveChromiumExecutable(missingExec, {}, 'win32', p => p === 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'),
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+  );
+  assert.equal(
+    resolveChromiumExecutable({executablePath: () => '/bundled/chromium'}, {}, 'linux', p => p === '/bundled/chromium'),
+    undefined
+  );
+  assert.throws(() => resolveChromiumExecutable(missingExec, {ASL_TEST_BROWSER: '/missing/custom'}, 'linux', () => false), /ASL_TEST_BROWSER/);
   await assert.rejects(async () => launchBrowser({launch: async () => {throw Error('missing browser');}}), /missing browser/);
 });
 

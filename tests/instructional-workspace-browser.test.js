@@ -50,7 +50,7 @@ async function assertDisabled(locator){
 }
 
 test('native tabs enforce independent Classes and Library ownership and preserve accepted content',{timeout:360000},async t=>{
-  const {session}=await classroomBrowser(t,{headless:process.env.PW_HEADED!=='1',offlineShells:true});
+  const {session}=await classroomBrowser(t,{offlineShells:true});
   const teacher=await session('teacher');
   const {context,page:classes}=teacher;
   await createPublishedAssignment(teacher);

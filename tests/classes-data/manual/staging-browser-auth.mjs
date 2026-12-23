@@ -1,4 +1,7 @@
 import {STAGING_TEST_AUTH_ORIGIN as origin} from '../../../cloudflare/staging-test-auth.js';
+import browserLaunch from '../../../scripts/browser-launch.cjs';
+
+const {getSlowMo, isDebugMode, isHeadless, launchBrowser} = browserLaunch;
 
 export {origin};
 
@@ -17,6 +20,34 @@ export function browserMode(args = process.argv.slice(2)) {
   return {
     launch: {headless: args.length === 0, slowMo: args.length === 0 ? 0 : 250},
     debug: args.includes('--debug'),
+  };
+}
+
+export function resolveStagingLaunch(args = process.argv.slice(2), env = process.env) {
+  const mode = browserMode(args);
+  const childEnv = {...env};
+  const hasCliFlag = args.length > 0;
+  if (hasCliFlag && childEnv.HEADED === undefined) {
+    childEnv.HEADED = '1';
+  }
+  if (args.includes('--debug') && childEnv.PWDEBUG === undefined) {
+    childEnv.PWDEBUG = '1';
+  }
+  const slowMo = childEnv.BROWSER_SLOW_MO !== undefined ? getSlowMo(childEnv) : mode.launch.slowMo;
+  const debug = args.includes('--debug') || isDebugMode(childEnv);
+  isHeadless(childEnv);
+  return {
+    env: childEnv,
+    options: slowMo > 0 ? {slowMo} : {},
+    debug,
+  };
+}
+
+export function launchStagingBrowser(engine, args = process.argv.slice(2), env = process.env) {
+  const resolved = resolveStagingLaunch(args, env);
+  return {
+    debug: resolved.debug,
+    browserPromise: launchBrowser(engine, resolved.options, resolved.env),
   };
 }
 

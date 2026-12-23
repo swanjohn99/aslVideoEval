@@ -16,7 +16,7 @@ const files = ['js', 'mjs', 'cjs'].flatMap(ext => globSync('tests/**/*.test.' + 
 // Do not infer coverage from comments, deployment jobs, or advisory steps.
 function collect(command, selected, seen = new Set(), scope = '.') {
   for (const part of command.split(/&&|;|\n/)) {
-    if (/\bnode\s+--test\b/.test(part)) {
+    if (/\bnode\s+--test\b/.test(part) || /\bnode\s+scripts\/browser-test-runner\.mjs\b[\s\S]*\s--node-test\b/.test(part)) {
       for (const [pattern] of part.matchAll(/tests\/[\w./*-]+\.test\.(?:js|mjs|cjs)\b/g)) {
         for (const file of globSync(pattern, {cwd: scope})) {
           selected.add((scope === '.' ? file : scope + '/' + file).replaceAll('\\', '/'));

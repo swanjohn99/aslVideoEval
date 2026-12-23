@@ -16,6 +16,19 @@ Consider permissions, persistence, cancellation, recovery, concurrency and acces
 
 ## Commands and CI scope
 
+### Centralized GUI browser mode and target selection (#557)
+
+Owner agreement: December 22, 2026 implementation conversation (approved risk-based testing matrix, both `PROTOTYPE_*_LOGIN_URL` and `PROTOTYPE_LOGINS_FILE`, `slowMo: 0` default for `--headed` with legacy 250 ms preserved for `npm run test:staging:headed`, and explicit permission to edit `tests/browser-launch.test.js`, `tests/pr-test-inventory.test.js`, and `tests/instructional-workspace-browser.test.js`).
+
+| Scenario | Evidence | State |
+| --- | --- | --- |
+| CLI/env option parsing (`--headed`, `--headless`, `--slow-mo=<ms>` / `--slow-mo <ms>`, `--debug`, `HEADED`, `BROWSER_SLOW_MO`, `PWDEBUG`) and conflict rejection | `tests/browser-test-runner.test.js`, `tests/browser-launch.test.js`; `Static analysis fixtures` | Implemented |
+| Option forwarding and exit-code propagation to child `node --test` processes | `tests/browser-test-runner.test.js` (real spawned child process); `Static analysis fixtures` | Implemented |
+| Target separation (`local`, `staging`, `prototype`), `--list`, incompatible target rejection, and exclusion of destructive `staging-stress.mjs` | `tests/browser-test-runner.test.js`; `Static analysis fixtures` | Implemented |
+| Bypass prevention across isolated and manual suites (including removing `PW_HEADED` and `tests/classes-data/manual/` exclusion) | `tests/browser-launch.test.js`, `tests/pr-test-inventory.test.js`; `Static analysis fixtures` | Implemented |
+| Deployed prototype auth origin pinning, HTML artifact parsing, `studio_view` validation, secret redaction, and logout cleanup | `tests/prototype-browser-auth.test.js`; `Static analysis fixtures` | Implemented (live prototype smoke run requires fresh 10-minute artifact) |
+| Visible desktop Chromium execution | Local Windows headed check; CI headless `PR acceptance` | macOS desktop headed execution pending local Mac verification |
+
 ### Isolated prototype deployment and cycle (#522)
 
 Owner agreement: December 19, 2026 implementation conversation (“aprrove”);
