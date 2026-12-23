@@ -31,8 +31,9 @@ test('Classes actions authorize each export and recheck ownership before opening
       adapter:({onChange})=>({load:()=>{onAdapterChange=onChange;onChange(state);},librarySource:()=>course,close(){}}),
       catalog:({authorize,canExport})=>({
         async addCopy(source,type,options={}){
-          if(!canExport()||!await authorize(true))throw Error('denied');
+          if(!canExport())throw Error('denied');
           const entry=exportBranchToLibrary(options.title?{...source,title:options.title}:source,type);
+          if(!await authorize(true))throw Error('denied');
           exports.push(entry.library_type);
           return {status:'saved'};
         },
