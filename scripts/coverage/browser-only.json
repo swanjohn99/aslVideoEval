@@ -13,19 +13,6 @@
     ]
   },
   {
-    "file": "web/classes-data/views/node-editor.js",
-    "sha256": "886424d6e7ebe1b6a63fde48eee40d3df91a45b5742668b9575aa5d01d4a8e5c",
-    "lines": [77, 98, 106, 107],
-    "reason": "openNodeEditor modal dialog DOM wiring (title readOnly, bindStudioAuthoringCallout binding, save disable state, and classes-edit-access-change listener); all bindStudioAuthoringCallout logic is covered in Node while openNodeEditor modal DOM is verified in Chromium.",
-    "tests": [
-      {
-        "file": "tests/functional-sync/browser/authoring-quizzes-cutover.test.js",
-        "name": "Classes cutover: both launchers, assignment quiz/checkpoint round trips, read-only guards, concurrent Evaluation, and student view",
-        "behavior": "Opens the real node-editor dialog in both editable and read-only Classes tabs in Chromium, verifying [data-edit-studio] launches embedded Authoring when editable and stays visible and disabled with an accessible reason when read-only."
-      }
-    ]
-  },
-  {
     "file": "web/unit-discussion.js",
     "sha256": "0c14e76fa74ba318423c2b114f0449178ce34c1bf6285963a44b1016446579f8",
     "lines": [265, 268, 612, 2052, 2064, 2281, 2330, 2331, 2332, 2333, 2334, 2335, 2336, 2337, 2338, 2377],
