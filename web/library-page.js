@@ -106,10 +106,10 @@ async function boot(user=null){
 }
 async function openLibraryAuthoring(target){
   const canEdit=()=>Boolean(session?.snapshot().active&&!workspace?.isReadOnly?.());
-  if(!canEdit())throw Error('This Library tab is read-only.');
+  const readOnly=!canEdit();
   const entryId=target?.entry?.id;
   const nodeId=target?.node?.id||entryId;
-  const resolved=await loadLibraryAuthoringTarget({accountId:identity.id,workspace,entryId,nodeId,canEdit});
+  const resolved=await loadLibraryAuthoringTarget({accountId:identity.id,workspace,entryId,nodeId,readOnly,canEdit});
   const root=document.querySelector('[data-authoring]');
   if(!root)throw Error('Embedded authoring view is unavailable.');
   closeEmbeddedAuthoring();
@@ -117,9 +117,28 @@ async function openLibraryAuthoring(target){
   authoring.controller=parentController;
   const parentRegions=[document.querySelector('main.cloud-main')].filter(Boolean);
   let currentItem=resolved.node;
+  const editor={
+    getItem:()=>currentItem,
+    savePatch:async(patch,{active})=>{
+      const result=await saveLibraryAuthoringPatch({
+        accountId:identity.id,
+        workspace,
+        entryId:resolved.source.documentId,
+        nodeId:resolved.source.nodeId,
+        patch,
+        isActive:active
+      });
+      currentItem=result.item;
+      void libraryBrowser?.syncLocal?.();
+      return result.item;
+    },
+    media:readOnly?null:getAuthoringMedia(),
+    canDelete:canEdit
+  };
   const mounted=await mountAuthoring(root,{
     source:resolved.source,
     item:resolved.node,
+    readOnly,
     canEdit,
     parentSignal:parentController.signal,
     parentRegions,
@@ -127,26 +146,9 @@ async function openLibraryAuthoring(target){
     historyWindow:window,
     backLabel:'← Back to '+blobType[0].toUpperCase()+blobType.slice(1)+' Library',
     breadcrumb:resolved.breadcrumb,
-    editor:{
-      getItem:()=>currentItem,
-      savePatch:async(patch,{active})=>{
-        const result=await saveLibraryAuthoringPatch({
-          accountId:identity.id,
-          workspace,
-          entryId:resolved.source.documentId,
-          nodeId:resolved.source.nodeId,
-          patch,
-          isActive:active
-        });
-        currentItem=result.item;
-        void libraryBrowser?.syncLocal?.();
-        return result.item;
-      },
-      media:getAuthoringMedia(),
-      canDelete:canEdit
-    },
+    editor:readOnly?null:editor,
     actions:{
-      addToLibrary:entryId!==nodeId?()=>catalog.addCopy(currentItem,resolved.kind):null,
+      addToLibrary:!readOnly&&entryId!==nodeId?()=>catalog.addCopy(currentItem,resolved.kind):null,
       back:()=>closeEmbeddedAuthoring()
     }
   });

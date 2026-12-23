@@ -11,9 +11,12 @@ class Element {
   fields=new Map();
   value='';
   dataset={};
+  attrs=new Map();
   append(...nodes){this.children.push(...nodes);}
   after(node){this.append(node);}
-  setAttribute(){}
+  setAttribute(name,value){this.attrs.set(name,String(value));}
+  toggleAttribute(name,force){const on=force===undefined?!this.attrs.has(name):Boolean(force);if(on)this.attrs.set(name,'');else this.attrs.delete(name);return on;}
+  hasAttribute(name){return this.attrs.has(name);}
   replaceChildren(...nodes){this.children=nodes;}
   querySelector(selector){
     if(!this.fields.has(selector))this.fields.set(selector,new Element(selector));
@@ -31,13 +34,13 @@ test('reader callbacks reject stale edit actions while owners can export a child
   t.after(()=>delete globalThis.document);
   const child={id:'l',type:'lesson',title:'Lesson'};
   const entry={library_type:'unit',id:'u',title:'Unit',revision:1,tags:[],items:[child]};
-  const writes=[];
+  const writes=[],studioOpens=[];
   let reader=true;
   const workspace={isReadOnly:()=>reader,list:async()=>[entry],records:async()=>[],refresh:async()=>{},
     save:value=>writes.push(value)};
   const host=new Element('main');
   const mount=async()=>{
-    mountClassLibrary(host,{workspace,type:'unit',catalog:{addCopy:async(node,kind)=>{writes.push(exportBranchToLibrary(node,kind));return {status:'saved'};}},onOpenStudio:()=>writes.push('studio')});
+    mountClassLibrary(host,{workspace,type:'unit',catalog:{addCopy:async(node,kind)=>{writes.push(exportBranchToLibrary(node,kind));return {status:'saved'};}},onOpenStudio:()=>studioOpens.push('studio')});
     await settle();
     return host.children.at(-1);
   };
@@ -45,8 +48,12 @@ test('reader callbacks reject stale edit actions while owners can export a child
   const card=page=>page.querySelector('[data-entries]').children[0];
   const action=(page,label)=>card(page).querySelector('[data-outline]').querySelectorAll('button').find(node=>node.textContent===label);
   assert.match(page.querySelector('[data-manager-note]').textContent,/Read-only/);
-  assert.equal(action(page,'Edit in Studio').disabled,true);
-  await action(page,'Edit in Studio').onclick();
+  assert.equal(page.querySelector('.teaching-library-toolbar').hasAttribute('data-read-only'),true);
+  assert.equal(action(page,'Edit in Studio'),undefined);
+  assert.equal(action(page,'View in Studio').disabled,false);
+  assert.equal(action(page,'View in Studio').dataset.studioOpen,'true');
+  await action(page,'View in Studio').onclick();
+  assert.deepEqual(studioOpens,['studio']);
   for(const control of [card(page).querySelector('[data-rename]'),card(page).querySelector('[data-delete]'),action(page,'☆ Favorite'),action(page,'Add to Library')]){
     control.onclick();
     await settle();
@@ -59,6 +66,7 @@ test('reader callbacks reject stale edit actions while owners can export a child
   assert.equal(card(page).textContent,'No matching templates.');
   reader=false;
   const editor=await mount();
+  assert.equal(editor.querySelector('.teaching-library-toolbar').hasAttribute('data-read-only'),false);
   action(editor,'Add to Library').onclick();
   await settle();
   assert.deepEqual(writes.map(item=>[item.library_type,item.title]),[['lesson','Lesson']]);
