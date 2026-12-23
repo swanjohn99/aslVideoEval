@@ -84,7 +84,7 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
       if(!years.childElementCount)years.remove();
       const rangeButton=periods.querySelector('[data-organizer-focus="date-range"]');
       const pop=periods.querySelector('.organizer-date-popover'),form=pop.querySelector('form');
-      const from=form.querySelector('[aria-label="From"]'),to=form.querySelector('[aria-label="To"]'),note=form.querySelector('[role="status"]');
+      const from=form.querySelector('[name="from"]'),to=form.querySelector('[name="to"]'),note=form.querySelector('[role="status"]');
       const cancel=form.querySelector('[data-cancel]'),apply=form.querySelector('[type="submit"]');
       rangeButton.onclick=()=>{
         if(metadataBusy||!beforeChange())return;
