@@ -14,6 +14,15 @@ Use this row format when extending the register; it is a template, not an implem
 
 Consider permissions, persistence, cancellation, recovery, concurrency and accessibility where applicable, as well as normal journeys and business rules. Link material exclusions and owner-accepted deferrals from the feature plan. Update rows at PR review with actual assertions, execution results and unresolved risks. A planned scenario or source-text match is not verified evidence; a partial assertion must remain partial. Reuse existing rows when the same scenario already exists rather than duplicating coverage claims. There is no browser coverage percentage or arbitrary test-count requirement; existing coverage/mutation gates and original-test protections remain unchanged.
 
+### Stable selector lint policy ([#564](https://github.com/swanjohn99/aslVideoEval/issues/564))
+
+The owner approved the tooling scenarios in the implementation conversation on 2026-12-23. No application behavior changes. Browser journeys, persistence and authorization are outside this configuration change.
+
+| Scenario | Expected result | Evidence | Selection and limits |
+|---|---|---|---|
+| Functional actions and application wiring | Reject direct label-dependent actions and production label lookups. Allow stable controls, copy and accessible-name assertions. | First two ESLint cases in `tests/quality-ui-selectors.test.js` | Static analysis fixtures via `npm run test:quality`. Local RED and GREEN verified. Indirect expressions need review. |
+| Existing violations | Accept an unchanged finding and reject an additional occurrence. | Same file, isolated Git comparison through the quality CLI | Same fixture job and existing lint job. Local RED and GREEN verified. |
+
 ## Commands and CI scope
 
 ### Centralized GUI browser mode and target selection (#557)

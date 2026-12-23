@@ -20,6 +20,12 @@ Confirm the actual branch/ref and its tip first, then read only the guides that 
 - **Protect data, access control, and student work:** Preserve server-enforced authorization, atomic saves, conflict detection, and accepted student work. Never run destructive deployments, data resets, or replacement of populated resources without explicit task-specific authorization.
 - **Git and check integrity:** Never force-push, rewrite history, push a detached HEAD, change remotes or global Git config, or bypass hooks or failing checks.
 
+## Stable UI controls
+
+- Preserve DOM structure, IDs, functional classes, data attributes and event bindings during cosmetic edits wherever practical. Explain necessary structural changes in the PR. Apply the same convention to templates and dynamically rendered controls.
+- Wire controls through stable IDs or functional `data-*` attributes. For functional actions, reuse those hooks or add a language-independent `data-testid` with Playwright `getByTestId()` when needed. Scope repeated controls to the intended entity. Keep test IDs out of business logic.
+- Choose the locator in the RED test and verify the intended outcome in GREEN. Avoid label, glyph, styling and position dependencies. Keep explicit copy and accessibility checks. See [selector guidance](docs/testing-strategy.md#stable-ui-selectors).
+
 ## Shared engineering principles
 
 - **Simplest sufficient solution:** Satisfy confirmed requirements simply first; add complexity only for a concrete need, observed failure, or measured limit. Reuse existing code and data; avoid speculative abstractions, extra tables, version history, hashes, recovery systems, or compatibility layers. Explain any material tradeoff before adding extra guarantees beyond agreed scope.
