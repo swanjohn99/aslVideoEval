@@ -196,22 +196,27 @@ function marked(node,yes){if(yes)node.classList.add('class-search-match');}
 function menu(label,choices,cls=''){
   const d=cloneHtmlTemplate('hierarchy-menu-template'),summary=d.querySelector('summary'),options=d.querySelector('.row-menu-options');
   if(cls)d.classList.add(cls);summary.textContent=label;
-  for(const [text,fn,disabled,reason] of choices){
+  for(const [text,fn,disabled,reason,testId] of choices){
     const action=cloneHtmlTemplate('hierarchy-menu-action-template');action.textContent=text;action.disabled=Boolean(disabled);action.onclick=()=>{d.open=false;run(fn);};
+    if(testId)action.setAttribute('data-testid',testId);
     if(reason)action.title=reason;
     options.append(action);
     if(reason)options.append(el('p','form-note',reason));
   }
   return d;
 }
-function addMenu(kind,parent,enabled){return menu('+'+kind[0].toUpperCase()+kind.slice(1)+' ⌄',[
-  ['Create new '+kind,()=>editDialog({kind,parent}),!enabled],
+function addMenu(kind,parent,enabled){
+  const control=menu('+'+kind[0].toUpperCase()+kind.slice(1)+' ⌄',[
+  ['Create new '+kind,()=>editDialog({kind,parent}),!enabled,undefined,'create-'+kind],
   ['Add from '+kind+' Library',()=>openLibraryPicker({catalog:libraries(),type:kind,onChoose:async(entry,mode)=>{
     const course=kind==='unit'?parent:courses().find(c=>c.units.some(u=>u.id===parent.id));
     const entity=await libraries().instantiate(entry,{mode,parentCourseId:course.id,parentOccurrenceId:parent.id});
     await command({type:'insert_from_library',target_id:parent.id,entity});
   }}),!enabled||isLinkedLibraryItem(parent)]
-],'hierarchy-add-menu');}
+],'hierarchy-add-menu');
+  control.setAttribute('data-testid','add-'+kind+'-menu');
+  return control;
+}
 function assignmentActivityFor(courseId,assignmentId){
   const entry=latest?.assignmentActivity?.[courseId]?.[assignmentId];
   return {
@@ -255,7 +260,7 @@ function lifecycle(kind,item,course,enabled,unit=null,graceCount=0){
   date.title=[schedule.detail,schedule.explanation].filter(Boolean).join('\n');
   date.setAttribute('aria-label','Edit schedule for '+item.title+', currently '+schedule.detail+(schedule.explanation?'. '+schedule.explanation:''));
   const status=menu(item.publication_state==='published'?'Published ▾':'Draft ▾',[
-    ['Publish',()=>command({type:'lifecycle',target_id:item.id,operation:'publish'}),!enabled||item.publication_state==='published'],
+    ['Publish',()=>command({type:'lifecycle',target_id:item.id,operation:'publish'}),!enabled||item.publication_state==='published',undefined,'publish-node'],
     ['Draft',()=>{if(!confirmUnpublishIfLocked(kind,item,course))return;return command({type:'lifecycle',target_id:item.id,operation:'draft'});},!enabled||item.publication_state==='draft']
   ],'publication-status-menu');
   const target=status.querySelector('summary');target.className='browser-status-target';target.dataset.publicationState=item.publication_state;target.setAttribute('aria-label','Publication options for '+item.title+', currently '+item.publication_state);
@@ -538,6 +543,7 @@ function makeContentStudioButton({item,unit,course,cs,enabled}){
 }
 function contentRow(item,unit,course,enabled,match,graceCount=0){
   const group=cloneHtmlTemplate('hierarchy-content-row-template'),row=group.firstElementChild;
+  row.dataset.contentId=item.id;
   const cs=classState(course.id);
   const open=()=>editDialog({kind:item.kind,item,unit,course});
   const name=nameControl(item.kind,item,open,enabled);

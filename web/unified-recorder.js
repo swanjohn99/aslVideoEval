@@ -201,6 +201,7 @@ export async function recordCameraVideo({
     }
   });
   const cancelButton=button('Close',close);
+  cancelButton.setAttribute('data-testid','close-recorder');
   noAudio.addEventListener('change',()=>{
     if (phase==='camera' && !closed) void openCamera();
   });

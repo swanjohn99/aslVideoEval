@@ -63,5 +63,31 @@
         "behavior": "Navigates forward and backward with altered labels, icons and wrappers, checks focus on both controls, and verifies Escape restores focus to the opener."
       }
     ]
+  },
+  {
+    "file": "web/student-recorder.js",
+    "sha256": "1890a80caf52808c1969ab5dd29b441ff00fb4def8f60453c31e40eddb9c9902",
+    "lines": [29, 39],
+    "reason": "Stable hooks on the native video preview dialog accept and close buttons. The Node coverage suite never opens the modal.",
+    "tests": [
+      {
+        "file": "tests/functional-sync/browser/authoring-rich-text-video.test.js",
+        "name": "Classes embedded Authoring supports rich-text CRUD, player selection, controlled recording, denied permission, upload cancellation, Back guards, and zero Evaluation requests",
+        "behavior": "Cancels an upload preview and verifies there is no new instruction, then accepts the preview and verifies the video is saved and playable."
+      }
+    ]
+  },
+  {
+    "file": "web/unified-recorder.js",
+    "sha256": "8ef6c5e35a9d2182d3434f07e20baa05059b95b499ffb0dda9352c17662d1eb5",
+    "lines": [204],
+    "reason": "Stable hook on the native camera recorder dialog close button. The Node coverage suite does not open the dialog or drive a MediaStream.",
+    "tests": [
+      {
+        "file": "tests/functional-sync/browser/authoring-rich-text-video.test.js",
+        "name": "Classes embedded Authoring supports rich-text CRUD, player selection, controlled recording, denied permission, upload cancellation, Back guards, and zero Evaluation requests",
+        "behavior": "Closes the recorder after camera denial and after camera setup, verifying the dialog closes and camera tracks stop."
+      }
+    ]
   }
 ]

@@ -70,28 +70,50 @@ async function editAndVerifyAuthoring({page, context, editButton, label, instruc
   }
 }
 
-async function verifyReadOnlyReader({context, url, entryTitle, rootLabel}) {
+function studioButton(entry) {
+  return entry.locator('[data-studio-open]');
+}
+
+async function libraryEntry(page, title) {
+  const entry = page.locator('[data-entries] [data-library-entry-id]');
+  const id = await entry.getAttribute('data-library-entry-id');
+  const target = page.locator(`[data-library-entry-id="${id}"]`);
+  assert.equal(await target.locator('[data-title]').textContent(), title);
+  return target;
+}
+
+async function verifyReadOnlyReader({context, url, entryTitle, rootLabel, verifyView = false}) {
   const reader = await context.newPage();
   await reader.goto(url);
   await reader.waitForFunction(() => document.querySelector('[data-manager-note]')?.textContent.includes('Read-only tab'));
-  await reader.getByText(entryTitle, {exact: true}).first().waitFor();
-  await reader.getByText(entryTitle, {exact: true}).first().click();
+  const entry = await libraryEntry(reader, entryTitle);
+  await entry.locator('[data-title]').click();
 
   assert.equal(await reader.getByRole('button', {name: 'Edit in Studio', exact: true}).count(), 0, `${rootLabel}: read-only tab must not show Edit in Studio`);
-  const readerViewButtons = reader.getByRole('button', {name: 'View in Studio', exact: true});
+  const readerViewButtons = studioButton(entry);
   const count = await readerViewButtons.count();
   assert.ok(count >= 1, `${rootLabel}: read-only tab must show View in Studio`);
-  for (let i = 0; i < count; i++) {
-    const btn = readerViewButtons.nth(i);
+  for (const btn of await readerViewButtons.all()) {
+    assert.equal(await btn.textContent(), 'View in Studio');
     assert.equal(await btn.isDisabled(), false, `${rootLabel}: View in Studio must be enabled in read-only tab`);
   }
 
   // Search and browsing continue working in read-only mode.
-  assert.equal(await reader.locator('section[data-authoring]').isVisible(), false);
+  const authoring = reader.locator('section[data-authoring]');
+  assert.equal(await authoring.isVisible(), false);
+  if (verifyView) {
+    await readerViewButtons.click();
+    await authoring.waitFor();
+    await authoring.locator('.authoring-header[data-read-only]').waitFor();
+    assert.equal(await authoring.locator('[data-authoring-breadcrumb]').textContent(), entryTitle);
+    assert.equal(await authoring.locator('[data-authoring-text]').isDisabled(), true);
+    await authoring.locator('[data-authoring-back]').click();
+    await authoring.waitFor({state: 'hidden'});
+  }
   await reader.locator('[data-search]').fill('no-such-template-xyz');
-  assert.equal(await reader.getByText(entryTitle, {exact: true}).count(), 0);
+  assert.equal(await entry.count(), 0);
   await reader.locator('[data-search]').fill(entryTitle);
-  await reader.getByText(entryTitle, {exact: true}).first().waitFor();
+  await entry.waitFor();
   await reader.close();
 }
 
@@ -102,16 +124,17 @@ test('All four instructional Libraries use embedded Authoring, guard read-only t
   // 1. Direct Lesson Library root
   await page.goto('/library?type=lesson');
   await waitLibraryReady(page);
-  await acceptPrompt(page, page.getByRole('button', {name: '+ Create lesson', exact: true}), 'Direct Lesson Root');
+  await acceptPrompt(page, page.locator('[data-create-template]'), 'Direct Lesson Root');
   await waitEntrySynced(page, 'lesson', 1);
-  await page.getByText('Direct Lesson Root', {exact: true}).first().waitFor();
-  const lessonEdit = page.getByRole('button', {name: 'Edit in Studio', exact: true});
+  const lessonEntry = await libraryEntry(page, 'Direct Lesson Root');
+  const lessonEdit = studioButton(lessonEntry);
+  const lessonId = await lessonEntry.getAttribute('data-library-entry-id');
   await lessonEdit.waitFor({state: 'visible'});
 
   // Preserve search and favorites filter across embedded Authoring round trip.
-  await page.getByRole('button', {name: '☆ Favorite', exact: true}).click();
+  await lessonEntry.getByTestId('favorite-library-entry').click();
   await waitLibraryReady(page);
-  await page.getByRole('button', {name: 'Favorites only', exact: true}).click();
+  await page.getByTestId('filter-library-favorites').click();
   await page.locator('[data-search]').fill('Direct Lesson');
   await editAndVerifyAuthoring({
     page,
@@ -123,19 +146,19 @@ test('All four instructional Libraries use embedded Authoring, guard read-only t
     expectedBackLabel: '← Back to Lesson Library'
   });
   assert.equal(await page.locator('[data-search]').inputValue(), 'Direct Lesson');
-  assert.equal(await page.getByRole('button', {name: 'Favorites only', exact: true}).getAttribute('aria-pressed'), 'true');
-  await verifyReadOnlyReader({context, url: '/library?type=lesson', entryTitle: 'Direct Lesson Root', rootLabel: 'Lesson Library'});
+  assert.equal(await page.getByTestId('filter-library-favorites').getAttribute('aria-pressed'), 'true');
+  await verifyReadOnlyReader({context, url: '/library?type=lesson', entryTitle: 'Direct Lesson Root', rootLabel: 'Lesson Library', verifyView: true});
 
   // 2. Direct Assignment Library root
   await page.goto('/library?type=assignment');
   await waitLibraryReady(page);
-  await acceptPrompt(page, page.getByRole('button', {name: '+ Create assignment', exact: true}), 'Direct Assignment Root');
+  await acceptPrompt(page, page.locator('[data-create-template]'), 'Direct Assignment Root');
   await waitEntrySynced(page, 'assignment', 1);
-  await page.getByText('Direct Assignment Root', {exact: true}).first().waitFor();
+  const assignmentEntry = await libraryEntry(page, 'Direct Assignment Root');
   await editAndVerifyAuthoring({
     page,
     context,
-    editButton: page.getByRole('button', {name: 'Edit in Studio', exact: true}),
+    editButton: studioButton(assignmentEntry),
     label: 'Assignment Library',
     instructionText: 'Direct assignment prompt saved inline.',
     expectedBreadcrumb: 'Direct Assignment Root',
@@ -146,15 +169,15 @@ test('All four instructional Libraries use embedded Authoring, guard read-only t
   // 3. Unit Library root with nested owned lesson, linked lesson (read-only), detached copy (editable), and picker return
   await page.goto('/library?type=unit');
   await waitLibraryReady(page);
-  await acceptPrompt(page, page.getByRole('button', {name: '+ Create unit', exact: true}), 'Owned Unit Root');
+  await acceptPrompt(page, page.locator('[data-create-template]'), 'Owned Unit Root');
   await waitEntrySynced(page, 'unit', 1);
-  await page.getByText('Owned Unit Root', {exact: true}).first().waitFor();
-  await acceptPrompt(page, page.getByRole('button', {name: '+ lesson', exact: true}), 'Unit Nested Lesson');
+  const unitEntry = await libraryEntry(page, 'Owned Unit Root');
+  await acceptPrompt(page, unitEntry.getByTestId('add-library-lesson'), 'Unit Nested Lesson');
   await waitLibraryReady(page);
   await editAndVerifyAuthoring({
     page,
     context,
-    editButton: page.getByRole('button', {name: 'Edit in Studio', exact: true}),
+    editButton: studioButton(unitEntry),
     label: 'Unit Library nested lesson',
     instructionText: 'Nested unit lesson prompt.',
     expectedBreadcrumb: 'Owned Unit Root / Unit Nested Lesson',
@@ -162,35 +185,48 @@ test('All four instructional Libraries use embedded Authoring, guard read-only t
   });
 
   // Picker path must expose copy/link only (no Edit in Studio) and return cleanly to parent context.
-  await page.getByRole('button', {name: 'Add lesson from Library', exact: true}).click();
+  await unitEntry.getByTestId('reuse-library-lesson').click();
   const picker = page.locator('dialog.unit-library-dialog');
   await picker.waitFor({state: 'visible'});
   assert.equal(await picker.getByRole('button', {name: 'Edit in Studio', exact: true}).count(), 0);
-  await picker.getByRole('button', {name: 'Add as Link', exact: true}).click();
+  await picker.locator('[data-link]').click();
   await picker.waitFor({state: 'hidden'});
   await waitLibraryReady(page);
   await page.getByText('Direct Lesson Root · Linked', {exact: true}).waitFor();
   // Detach turns the linked occurrence into an independent copy that can be edited in embedded Authoring.
-  await page.getByRole('button', {name: 'Detach', exact: true}).click();
+  const linkedNode = unitEntry.locator('[data-library-node-id]').filter({
+    has: page.locator(`a[href="/library?type=lesson&entry=${lessonId}"]`)
+  });
+  assert.equal(await studioButton(linkedNode).count(), 0, 'Linked lessons are edited at the source');
+  const linkedId = await linkedNode.getAttribute('data-library-node-id');
+  const detachedNode = unitEntry.locator(`[data-library-node-id="${linkedId}"]`);
+  await detachedNode.getByTestId('detach-library-node').click();
   await waitLibraryReady(page);
-  const detachedButtons = page.getByRole('button', {name: 'Edit in Studio', exact: true});
+  const detachedButtons = studioButton(unitEntry);
   assert.equal(await detachedButtons.count(), 2, 'Detached copy must be editable alongside owned nested lesson');
+  await studioButton(detachedNode).click();
+  const authoring = page.locator('section[data-authoring]');
+  await authoring.waitFor();
+  assert.equal(await authoring.locator('[data-authoring-breadcrumb]').textContent(), 'Owned Unit Root / Direct Lesson Root');
+  assert.equal(await authoring.locator('[data-authoring-text]').isEnabled(), true);
+  await authoring.locator('[data-authoring-back]').click();
+  await authoring.waitFor({state: 'hidden'});
   await verifyReadOnlyReader({context, url: '/library?type=unit', entryTitle: 'Owned Unit Root', rootLabel: 'Unit Library'});
 
   // 4. Class Library root with nested unit and assignment
   await page.goto('/library?type=class');
   await waitLibraryReady(page);
-  await acceptPrompt(page, page.getByRole('button', {name: '+ Create class', exact: true}), 'Owned Class Root');
+  await acceptPrompt(page, page.locator('[data-create-template]'), 'Owned Class Root');
   await waitEntrySynced(page, 'class', 1);
-  await page.getByText('Owned Class Root', {exact: true}).first().waitFor();
-  await acceptPrompt(page, page.getByRole('button', {name: '+ unit', exact: true}), 'Class Unit');
+  const courseEntry = await libraryEntry(page, 'Owned Class Root');
+  await acceptPrompt(page, courseEntry.getByTestId('add-library-unit'), 'Class Unit');
   await waitLibraryReady(page);
-  await acceptPrompt(page, page.getByRole('button', {name: '+ assignment', exact: true}), 'Class Assignment');
+  await acceptPrompt(page, courseEntry.getByTestId('add-library-assignment'), 'Class Assignment');
   await waitLibraryReady(page);
   await editAndVerifyAuthoring({
     page,
     context,
-    editButton: page.getByRole('button', {name: 'Edit in Studio', exact: true}),
+    editButton: studioButton(courseEntry),
     label: 'Class Library nested assignment',
     instructionText: 'Nested class assignment prompt.',
     expectedBreadcrumb: 'Owned Class Root / Class Unit / Class Assignment',
@@ -223,7 +259,7 @@ test('All four instructional Libraries use embedded Authoring, guard read-only t
   await studioTab.close();
 
   // 7. Ownership loss / account change disposes open embedded Authoring immediately.
-  await page.getByRole('button', {name: 'Edit in Studio', exact: true}).click();
+  await studioButton(courseEntry).click();
   await page.locator('section[data-authoring]').waitFor({state: 'visible'});
   await page.evaluate(() => {
     window.dispatchEvent(new StorageEvent('storage', {

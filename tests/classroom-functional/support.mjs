@@ -1,36 +1,84 @@
-export async function createPublishedAssignment(teacher) {
-  const page = teacher.page;
-  await page.goto('/classes');
-  await page.getByRole('button', {name: 'Create class', exact: true}).click();
-  await page.getByRole('dialog').locator('[data-name]').fill('Functional ASL');
-  await page.getByRole('dialog').getByRole('button', {name: 'Create class', exact: true}).click();
-  await page.getByRole('button', {name: 'Expand to show units for Functional ASL'}).click();
-  await page.getByText('+Unit ⌄', {exact: true}).click();
-  await page.getByRole('button', {name: 'Create new unit', exact: true}).click();
-  await page.getByRole('dialog').locator('[data-name]').fill('Introductions');
-  await page.getByRole('dialog').getByRole('button', {name: 'Create unit', exact: true}).click();
-  await page.getByRole('button', {name: 'Expand to show lessons and assignments for Introductions'}).click();
-  await page.getByText('+Assignment ⌄', {exact: true}).click();
-  await page.getByRole('button', {name: 'Create new assignment', exact: true}).click();
-  await page.getByRole('dialog').locator('[data-name]').fill('Signed introduction');
-  await page.getByRole('dialog').getByRole('button', {name: 'Create assignment', exact: true}).click();
-  await page.getByRole('dialog').waitFor({state: 'detached'});
+import assert from 'node:assert/strict';
+
+export function classRow(page, id) {
+  return page.locator(`[data-accordion-id="${id}"]`);
+}
+
+export function contentRow(page, id) {
+  return page.locator(`[data-content-id="${id}"]`);
+}
+
+async function submitNewNode(page, name) {
+  const editor = page.locator('dialog.classes-node-editor[open]');
+  await editor.locator('[data-name]').fill(name);
+  await editor.locator('[data-save]').click();
+  await editor.waitFor({state: 'detached'});
   await page.getByText('All changes saved', {exact: true}).waitFor();
-  await page.getByRole('button', {name: 'All', exact: true}).click();
-  for (const title of ['Functional ASL', 'Introductions', 'Signed introduction']) {
-    await page.getByLabel('Publication options for ' + title + ', currently draft', {exact: true}).click();
-    await page.getByRole('button', {name: 'Publish', exact: true}).click();
-    await page.getByLabel('Publication options for ' + title + ', currently published', {exact: true}).waitFor();
-    await page.getByText('All changes saved', {exact: true}).waitFor();
+}
+
+export async function addClassChild(page, parent, kind, name) {
+  const menu = parent.getByTestId(`add-${kind}-menu`);
+  assert.equal(await menu.count(), 1, `The selected parent must expose its add-${kind} control`);
+  await menu.locator('summary').click();
+  await menu.getByTestId(`create-${kind}`).click();
+  await submitNewNode(page, name);
+}
+
+export async function createClassContent(page, {className, unitName, kind, itemName, publish = false}) {
+  await page.goto('/classes');
+  await page.locator('#add-class').click();
+  await submitNewNode(page, className);
+
+  const newClass = page.locator('.class-accordion-row[data-accordion-id]');
+  const classId = await newClass.getAttribute('data-accordion-id');
+  const course = classRow(page, classId);
+  assert.equal(await course.locator('[data-title]').textContent(), className);
+  await course.locator('[data-class-focus-key]').click();
+  await addClassChild(page, course, 'unit', unitName);
+
+  const newUnit = page.locator(`[id="class-panel-${classId}"] .unit-accordion-row[data-accordion-id]`);
+  const unitId = await newUnit.getAttribute('data-accordion-id');
+  const unit = classRow(page, unitId);
+  assert.equal(await unit.locator('[data-title]').textContent(), unitName);
+  await unit.locator('[data-class-focus-key]').click();
+  await addClassChild(page, unit, kind, itemName);
+
+  const newItem = page.locator(`[id="unit-panel-${unitId}"] [data-content-id]`);
+  const itemId = await newItem.getAttribute('data-content-id');
+  const item = contentRow(page, itemId);
+  assert.equal(await item.locator('[data-title]').textContent(), itemName);
+  if (publish) {
+    await page.locator('[data-organizer-focus="all"]').click();
+    for (const row of [course, unit, item]) {
+      await row.locator('[data-publication-state="draft"]').click();
+      await row.getByTestId('publish-node').click();
+      await row.locator('[data-publication-state="published"]').waitFor();
+      await page.getByText('All changes saved', {exact: true}).waitFor();
+    }
   }
-  const classId = await page.locator('.class-accordion-row').getAttribute('data-accordion-id');
-  return page.evaluate(async classId => {
+  return {classId, unitId, itemId};
+}
+
+export async function createPublishedAssignment(teacher) {
+  const {classId, unitId, itemId} = await createClassContent(teacher.page, {
+    className: 'Functional ASL',
+    unitName: 'Introductions',
+    kind: 'assignment',
+    itemName: 'Signed introduction',
+    publish: true
+  });
+  const persisted = await teacher.page.evaluate(async classId => {
     const {decodeClass} = await import('/classes-data/workspace-compression-worker.js');
     const response = await fetch('/api/classes-data/teacher/classes/' + classId);
     if (!response.ok) throw Error('Teacher class read failed: ' + response.status);
-    const course = await decodeClass(new Uint8Array(await response.arrayBuffer()));
-    return {classId, unitId: course.units[0].id, assignmentId: course.units[0].items[0].id};
+    return decodeClass(new Uint8Array(await response.arrayBuffer()));
   }, classId);
+  const unit = persisted.units.find(entry => entry.id === unitId);
+  const assignment = unit?.items.find(entry => entry.id === itemId);
+  assert.equal(assignment?.title, 'Signed introduction');
+  assert.deepEqual([persisted.publication_state, unit?.publication_state, assignment?.publication_state],
+    ['published', 'published', 'published']);
+  return {classId, unitId, assignmentId: itemId};
 }
 
 export function studioPath({classId, unitId, assignmentId}, view) {

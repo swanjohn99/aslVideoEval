@@ -26,6 +26,7 @@ export function openVideoPopup({file, src, assetId, storage, title = 'Video feed
   if (onUse) {
     const use = document.createElement('button');
     use.type = 'button'; use.className = 'primary'; use.textContent = 'Use video';
+    use.setAttribute('data-testid', 'accept-video-preview');
     use.onclick = async () => {
       use.disabled = true;
       try {await onUse(file); dialog.close();}
@@ -35,6 +36,7 @@ export function openVideoPopup({file, src, assetId, storage, title = 'Video feed
   }
   const close = document.createElement('button');
   close.type = 'button'; close.textContent = onUse ? 'Cancel' : 'Close';
+  close.setAttribute('data-testid', 'close-video-preview');
   close.onclick = () => dialog.close();
   controls.append(close);
   dialog.addEventListener('close', () => {
