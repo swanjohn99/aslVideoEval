@@ -2,6 +2,7 @@ import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {formatStatus} from './browser-test-output.mjs';
+import {assertMediaModeAllowed, parseMediaMode, resolveMediaMode} from './browser-media-mode.mjs';
 import browserLaunch from './browser-launch.cjs';
 
 const {isHeadless, getSlowMo} = browserLaunch;
@@ -13,7 +14,11 @@ export const SUITES = Object.freeze([
     name: 'classroom',
     targets: Object.freeze(['local']),
     runner: 'node-test',
-    files: Object.freeze(['tests/classroom-lifecycle-browser.test.js', 'tests/classroom-functional-browser.test.js']),
+    files: Object.freeze([
+      'tests/classroom-lifecycle-browser.test.js',
+      'tests/classroom-functional-browser.test.js',
+      'tests/studio-media-journey-browser.test.js',
+    ]),
     description: 'Isolated classroom lifecycle and functional Studio flows',
   }),
   Object.freeze({
@@ -246,6 +251,15 @@ function applyFlagOption(parsed, argv, index) {
     parsed.target = parseTarget(consumed.value);
     return consumed.nextIndex;
   }
+  if (flag === '--media') {
+    const consumed = consumeOptionValue(argv, index, value, '--media');
+    const mode = parseMediaMode(consumed.value);
+    if (parsed.media !== undefined && parsed.media !== mode) {
+      throw new Error('Conflicting --media options: --media=' + parsed.media + ' and --media=' + mode + '.');
+    }
+    parsed.media = mode;
+    return consumed.nextIndex;
+  }
   if (flag === '--suite') {
     const consumed = consumeOptionValue(argv, index, value, '--suite');
     const names = consumed.value.split(',').map(item => item.trim()).filter(Boolean);
@@ -288,7 +302,7 @@ export function parseBrowserCliArgs(argv = process.argv.slice(2)) {
   return parsed;
 }
 
-export function buildChildEnv(parsed, baseEnv = process.env) {
+export function buildChildEnv(parsed, baseEnv = process.env, io) {
   const env = {...baseEnv};
   if (parsed.debug) {
     env.PWDEBUG = '1';
@@ -308,6 +322,14 @@ export function buildChildEnv(parsed, baseEnv = process.env) {
     getSlowMo(env);
   }
   env.CLIPRESPONSE_BROWSER_TARGET = parsed.target;
+  const mediaMode = parsed.media ?? resolveMediaMode(env);
+  assertMediaModeAllowed({mode: mediaMode, target: parsed.target, headless: isHeadless(env), env, io});
+  if (parsed.media !== undefined || env.CLIPRESPONSE_MEDIA_MODE !== undefined) {
+    env.CLIPRESPONSE_MEDIA_MODE = mediaMode;
+  }
+  if (mediaMode === 'camera') {
+    env.CLIPRESPONSE_DISABLE_VISUAL_SCREENSHOTS = '1';
+  }
   return env;
 }
 
@@ -394,13 +416,14 @@ export function runBrowserCli(argv = process.argv.slice(2), deps = {}) {
     log(formatSuiteList(parsed.target, plan));
     return 0;
   }
-  const env = buildChildEnv(parsed, baseEnv);
+  const env = buildChildEnv(parsed, baseEnv, deps.io);
+  const mediaLabel = parsed.media ? ', media=' + parsed.media : '';
   for (const [index, suite] of plan.entries()) {
     const started = performance.now();
     if (parsed.verbose) {
-      log(formatStatus('START', '[' + (index + 1) + '/' + plan.length + '] ' + suite.name + ' (target=' + parsed.target + ')'));
+      log(formatStatus('START', '[' + (index + 1) + '/' + plan.length + '] ' + suite.name + ' (target=' + parsed.target + mediaLabel + ')'));
     } else if (parsed.aggregate) {
-      log('Running browser suite "' + suite.name + '" (target=' + parsed.target + ')...');
+      log('Running browser suite "' + suite.name + '" (target=' + parsed.target + mediaLabel + ')...');
     }
     const result = spawn(suite, env, parsed.verbose);
     if (parsed.verbose) {
