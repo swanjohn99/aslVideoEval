@@ -16,7 +16,7 @@ import {createStudentStudioStore} from './classes-data/student-studio-store.js';
 import {createStudentResponseStore} from './classes-data/student-response-store.js';
 import {createTeacherStudioStore} from './classes-data/teacher-studio-store.js';
 import {projectStudentStudioData,projectTeacherStudioData,findTeacherStudioDraftTarget} from './classes-data/student-studio-projection.js';
-import {isAuthoringLocked} from './studio-authoring.js';
+import {isAuthoringLocked} from './studio-authoring-lock.js';
 
 export async function probeVideo(blob) {
   // MediaRecorder WebM files can report Infinity in an HTMLVideoElement.

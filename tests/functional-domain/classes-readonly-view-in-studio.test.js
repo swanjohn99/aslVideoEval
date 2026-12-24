@@ -250,7 +250,7 @@ test('preview.js read-only Classes tab wires amber header, View in Studio, disab
     'node-editor.js': 'export const openNodeEditor=opts=>{fixture.captureDialog(opts);},isLinkedLibraryItem=()=>false;',
     'studio-tab.js': 'export const bindStudioLink=()=>{};',
     'studio-authoring.js': 'export const mountAuthoring=fixture.mountAuthoring;',
-    'studio-authoring-media.js': 'export const createAuthoringMediaClient=()=>({user:{id:"t-1"},dispose(){}});',
+    'cloudflare-storage.js': 'export class CloudflareStorage {setUser(){}}',
     'background-activity-ui.js': 'export function mountBackgroundActivity(){}',
     'offline-shell.js': 'export function registerClassesOffline(){}'
   };

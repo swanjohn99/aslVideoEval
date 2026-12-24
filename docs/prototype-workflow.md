@@ -19,7 +19,27 @@ If the branch is unknown, detached, a pull request, or anything other than the e
 ## Prototype exploration
 
 - Use the single permanent `prototype` branch for exploratory pre-release work only. Start each cycle from latest main after the previous accepted work has been ported, and only reset/recreate the branch with the owner's authorization and no unpreserved work. Record the initial main SHA in `PROTOTYPE.md`. Require verified inclusion of remote main and prototype at startup and publication. If either advances, rerun startup and preflight; resolve conflicts without discarding prototype changes.
-- Inspect existing implementations and reuse them before adding equivalents. Use issue-linked commits, searchable `PROTOTYPE(#issue):` markers for temporary code, and a short `PROTOTYPE.md` with the issue, objective, base and sync SHAs, entry points, reuse decisions, shortcuts, gaps and eventual accepted SHA; update only changed fields, not Git history or logs. Freeze an accepted version by SHA. Port only selected changes into a fresh main-based development branch, using all normal planning, RED–GREEN, original-test and PR acceptance requirements ([main-workflow.md](main-workflow.md) and [testing-strategy.md](testing-strategy.md)). Never open a direct prototype-to-main PR.
+- Inspect existing implementations and reuse them before adding equivalents. Use issue-linked commits, searchable `PROTOTYPE(#issue):` markers for temporary code, and a short `PROTOTYPE.md` with the issue, objective, base and sync SHAs, entry points, reuse decisions, shortcuts, gaps and eventual accepted SHA; update only changed fields, not Git history or logs. Freeze an accepted version by SHA. Port only selected changes into a fresh main-based development branch, using all normal planning, RED–GREEN, original-test and PR acceptance requirements ([main-workflow.md](main-workflow.md) and [testing-strategy.md](testing-strategy.md)), or the [Validated Prototype Integration (VPI)](#validated-prototype-integration-vpi) path once the frozen `prototype` SHA has passed `Prototype Quality Audit`. Never open a direct prototype-to-main PR.
 - On the exact local `prototype` branch, `npm run preflight` automatically performs locked root dependency setup and runs the reviewed browser-free list; PC/VM pushes do not run hosted CI on `prototype`. Hosted `Prototype preflight` (including `prototype-policy.mjs --verify` and the same reviewed browser-free list) is opt-in only for runtime-less connector sessions that add an exact `Prototype-Validation: hosted` trailer line on the tip commit; a skipped or absent run is not validated, never a pass. Do not add browser, functional-suite, coverage, mutation, browser downloads, system setup or deployment commands to it. Change the check policy, workflow, scanner settings or pinned test selection through a normal reviewed main PR, then merge main into prototype. Do not put any checks in deployment workflows.
 - When satisfied with exploratory work on `prototype`, the owner can manually dispatch `Prototype Quality Audit` from `main` to run the detailed `main` PR suite list (excluding `red-green`) directly against the `prototype` checkout and its tests, using `main` as the diff base and listing any `main..prototype` test changes in the report. Review audit failures with the owner before deciding whether to fix code or update tests on `prototype` (existing-test edits still require explicit owner approval). The audit is pre-integration verification, not a substitute for `PR acceptance`.
 - The prototype exception is only for inexpensive exploration, not a substitute for production acceptance. Other branches, PRs, merge groups, detached/unknown contexts retain normal full preflight; existing local `--quick` is only edit-time feedback, never PR evidence. See [prototype preflight](testing-strategy.md#prototype-preflight).
+
+## Validated Prototype Integration (VPI)
+
+Use this path when porting an accepted, SHA-frozen `prototype` version that has passed `Prototype Quality Audit` into a fresh `main`-based integration branch (never a direct `prototype`-to-`main` PR). The 30-file `ORIGINAL-TEST-EXCEPTION` cap in `scripts/original-test-exceptions.mjs` remains unchanged.
+
+| Requirement | Normal development PR | Validated prototype integration PR |
+| --- | --- | --- |
+| RED–GREEN | Mandatory | Reuse verified prototype evidence where available |
+| Implementation | New development | Direct transfer of validated code |
+| Tests | Write and approve | Transfer validated tests |
+| Existing test modifications | Owner approval | Consolidated, scope-bound owner approval |
+| Coverage requirements | Unchanged | Unchanged |
+| Code quality requirements | Unchanged | Unchanged |
+| Main PR acceptance gate | Mandatory | Mandatory |
+| Additional development | As required | Only for demonstrable integration gaps |
+
+- Transfer validated runtime code and tests directly from the accepted `prototype` SHA instead of re-implementing features piecemeal.
+- Obtain one consolidated, scope-bound owner approval listing all existing test files to modify (within the 30-file cap) and post the exact `ORIGINAL-TEST-EXCEPTION` comment (`base`, `head`, `paths`, `reason`) on the PR.
+- Restrict additional edits to demonstrable integration gaps against newer `main` commits (for example, new lint rules, recently added tests, or behavior merged to `main` after `prototype` was cut).
+- All `main` coverage, code quality, red-green, and `PR acceptance` gates remain mandatory and unchanged.

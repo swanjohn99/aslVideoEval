@@ -77,8 +77,8 @@ test('Classes embedded Authoring supports rich-text CRUD, player selection, cont
   assert.equal(await page.evaluate(() => window.__mediaRequests), 0, 'Camera/mic must not be requested on mount');
 
   // 2. Keyboard entry, rich-text add, dirty Back guard (both Back button and browser Back), and Save.
-  await root.locator('[data-authoring-text]').click();
-  const editorInput = root.locator('[data-authoring-editor-host] [contenteditable="true"]');
+  await root.locator('[data-add-instruction]:visible').click();
+  const editorInput = root.locator('[data-authoring-editor] [contenteditable="true"]');
   await editorInput.waitFor();
   await page.keyboard.type('Sign hello with a clear palm orientation.');
 
@@ -89,24 +89,27 @@ test('Classes embedded Authoring supports rich-text CRUD, player selection, cont
   await root.locator('[data-authoring-status]').filter({hasText: /Save or discard your draft/}).waitFor();
   assert.equal(await root.evaluate(el => el.hidden), false);
 
-  await root.locator('[data-authoring-save]').click();
-  await root.locator('[data-authoring-status]').filter({hasText: 'Instructions saved.'}).waitFor();
-  assert.equal(await root.locator('[data-authoring-list] > li').count(), 1);
-  assert.match(await root.locator('[data-authoring-viewer-body]').textContent(), /Sign hello with a clear palm orientation\./);
+  await root.locator('[data-authoring-editor] [data-submit]').click();
+  const cards = root.locator('[data-comments] .unit-comment');
+  await cards.filter({hasText: 'Sign hello with a clear palm orientation.'}).first().waitFor({state: 'visible'});
+  assert.equal(await cards.count(), 1);
 
   // 3. Edit + Cancel preserves original text; Edit + Save updates text cleanly.
-  await root.locator('[data-authoring-edit]').click();
-  await editorInput.fill('Unsaved edit to cancel');
-  await root.locator('[data-authoring-cancel]').click();
-  assert.match(await root.locator('[data-authoring-viewer-body]').textContent(), /Sign hello with a clear palm orientation\./);
+  await cards.first().locator('[data-comment-edit]').click();
+  const inlineEditor = root.locator('[data-focused-text-body] [contenteditable="true"]');
+  await inlineEditor.waitFor();
+  await inlineEditor.fill('Unsaved edit to cancel');
+  await root.locator('[data-focused-text-body] [data-comment-edit-cancel]').click();
+  await cards.filter({hasText: 'Sign hello with a clear palm orientation.'}).first().waitFor({state: 'visible'});
 
-  await root.locator('[data-authoring-edit]').click();
-  await editorInput.fill('Updated greeting guidance.');
-  await root.locator('[data-authoring-save]').click();
-  await root.locator('[data-authoring-status]').filter({hasText: 'Instructions saved.'}).waitFor();
-  assert.match(await root.locator('[data-authoring-viewer-body]').textContent(), /Updated greeting guidance\./);
+  await cards.first().locator('[data-comment-edit]').click();
+  await inlineEditor.waitFor();
+  await inlineEditor.fill('Updated greeting guidance.');
+  await root.locator('[data-focused-text-body] [data-comment-edit-save]').click();
+  await cards.filter({hasText: 'Updated greeting guidance.'}).first().waitFor({state: 'visible'});
 
   // 4. Denied camera permission shows error and releases recording state cleanly.
+  await root.locator('[data-add-instruction]:visible').click();
   await page.evaluate(() => { window.__denyCamera = true; });
   await root.locator('[data-authoring-record]').click();
   const recordDialog = page.locator('dialog.unified-record-dialog');
@@ -121,7 +124,6 @@ test('Classes embedded Authoring supports rich-text CRUD, player selection, cont
   await root.locator('[data-authoring-record]').click();
   await recordDialog.waitFor();
   await recordDialog.getByText(/Position yourself/).waitFor();
-  // Verify Back is blocked while recording is open (via direct click on back button or programmatic check).
   const blockedDuringRecording = await page.evaluate(() => {
     const btn = document.querySelector('[data-authoring-back]');
     btn.click();
@@ -139,33 +141,34 @@ test('Classes embedded Authoring supports rich-text CRUD, player selection, cont
   await previewDialog.waitFor();
   await previewDialog.getByRole('button', {name: 'Cancel', exact: true}).click();
   await previewDialog.waitFor({state: 'detached'});
-  assert.equal(await root.locator('[data-authoring-list] > li').count(), 1);
+  assert.equal(await cards.count(), 1);
 
   // 7. Upload video instruction, verify player selection, and switch back to text clearing player.
   await root.locator('[data-authoring-file]').setInputFiles(clip);
   await previewDialog.waitFor();
   await previewDialog.getByRole('button', {name: 'Use video', exact: true}).click();
   await previewDialog.waitFor({state: 'detached'});
-  await root.locator('[data-authoring-status]').filter({hasText: 'Instruction video saved.'}).waitFor({timeout: 60000});
-  assert.equal(await root.locator('[data-authoring-list] > li').count(), 2);
+  await cards.filter({hasText: /Replace video/}).first().waitFor({timeout: 60000});
+  assert.equal(await cards.count(), 2);
+  await cards.filter({hasText: /Replace video/}).first().click();
   assert.equal(await root.locator('[data-authoring-player]').isVisible(), true);
 
   // Switch to the text instruction and verify player is hidden and cleared.
-  await root.locator('[data-authoring-list] [data-authoring-select]').first().click();
+  await cards.filter({hasText: 'Updated greeting guidance.'}).first().click();
   assert.equal(await root.locator('[data-authoring-player]').isVisible(), false);
   assert.equal(await root.locator('[data-authoring-player]').getAttribute('src'), null);
 
   // 8. Delete the text instruction and verify only the video instruction remains.
-  await root.locator('[data-authoring-delete]').click();
-  await root.locator('[data-authoring-status]').filter({hasText: 'Instruction deleted.'}).waitFor();
-  assert.equal(await root.locator('[data-authoring-list] > li').count(), 1);
+  await cards.filter({hasText: 'Updated greeting guidance.'}).first().locator('[data-comment-delete]').click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-authoring] [data-comments] .unit-comment').length === 1);
 
   // 9. Exit via Back and re-enter (repeated entry) verifying saved instruction persists.
   await backBtn.click();
   await backBtn.waitFor({state: 'hidden'});
   await editLessonBtn.click();
   await backBtn.waitFor();
-  assert.equal(await root.locator('[data-authoring-list] > li').count(), 1);
+  await cards.first().waitFor();
+  assert.equal(await cards.count(), 1);
   await backBtn.click();
   await backBtn.waitFor({state: 'hidden'});
 

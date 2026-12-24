@@ -14,7 +14,7 @@ import {openNodeEditor,isLinkedLibraryItem} from './views/node-editor.js';
 import {launchClassesAuthoringSource,resolveClassesAuthoringSource,studioDisabledReason,supportsEmbeddedClassesAuthoring} from './classes-authoring-source.js';
 import {mountAuthoring} from '../studio-authoring.js';
 import {scheduleAuthoringPreload} from '../studio-authoring-preload.js';
-import {createAuthoringMediaClient} from '../studio-authoring-media.js';
+import {CloudflareStorage} from '../cloudflare-storage.js';
 import {openStudentAccessDialog} from './views/student-access-dialog.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 import {mountBackgroundActivity} from '../background-activity-ui.js';
@@ -67,12 +67,14 @@ let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,
 let authoringSession=null,authoringParentController=null,authoringMedia=null,cancelAuthoringPreload=null;
 function getAuthoringMedia(){
   if(authoringMedia&&authoringMedia.user?.id===account)return authoringMedia;
-  authoringMedia?.dispose();
-  authoringMedia=account?createAuthoringMediaClient({accountId:account}):null;
+  disposeAuthoringMedia();
+  authoringMedia=new CloudflareStorage();
+  authoringMedia.view='teaching';
+  authoringMedia.setUser({id:account});
   return authoringMedia;
 }
 function disposeAuthoringMedia(){
-  authoringMedia?.dispose();
+  authoringMedia?.setUser(null);
   authoringMedia=null;
 }
 function closeEmbeddedAuthoring(){
@@ -505,6 +507,7 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
     source:resolved.source,
     item:resolved.item,
     readOnly,
+    isLocked:()=>Number(assignmentActivityFor(currentTarget.classId,currentTarget.itemId)?.students_started||0)>0,
     canEdit:()=>Boolean(canEdit()&&account===resolved.source.accountId),
     parentSignal:parentController.signal,
     parentRegions,

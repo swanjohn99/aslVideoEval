@@ -65,7 +65,8 @@ test('Teaching Library reuses Classes assessment editor and Studio edit mode wir
   assert.doesNotMatch(appJs,/onSaveLibraryComments/);
   assert.match(libraryJs,/clipresponse:teaching-library:sync/);
   assert.doesNotMatch(appJs,/clipresponse:teaching-library:sync/);
-  assert.match(discussionJs,/isLibraryEntry/);
+  assert.match(discussionJs,/usesInstructionSnapshot/);
+  assert.match(discussionJs,/is_library_entry/);
   assert.match(discussionJs,/onSaveLibraryComments/);
   assert.doesNotMatch(discussionJs,/onSavePrompt/);
 });

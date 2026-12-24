@@ -36,7 +36,7 @@ export function syncStudioPositionButtons(root, side) {
 }
 
 // A single controller lives on the workspace, not on a mounted assignment.
-export function mountStudioLayout(workspace) {
+export function mountStudioLayout(workspace, signal) {
   if (!workspace) return;
   const handle = workspace.querySelector('#studio-panel-divider');
   if (!handle) return;
@@ -71,25 +71,26 @@ export function mountStudioLayout(workspace) {
     workspace.classList.remove('studio-panel-resizing');
     save();
   };
-  workspace.addEventListener('click', event => {
+  const listen = (target, type, callback) => target.addEventListener(type, callback, {signal});
+  listen(workspace, 'click', event => {
     const button = event.target.closest?.('[data-studio-panel-side]');
     if (!button || !workspace.contains(button) || !workspace.classList.contains('teacher-right-navigation')) return;
     prefs.side = button.dataset.studioPanelSide === 'left' ? 'left' : 'right';
     apply(); save();
   });
-  handle.addEventListener('pointerdown', event => {
+  listen(handle, 'pointerdown', event => {
     if (event.button !== 0 || drag) return;
     event.preventDefault();
     drag = {id:event.pointerId, x:event.clientX, width:currentWidth(), side:prefs.side};
     handle.setPointerCapture(event.pointerId);
     workspace.classList.add('studio-panel-resizing');
   });
-  handle.addEventListener('pointermove', event => {
+  listen(handle, 'pointermove', event => {
     if (!drag || event.pointerId !== drag.id) return;
     setWidth(studioDragWidth(drag.side, drag.width, event.clientX - drag.x));
   });
-  for (const type of ['pointerup','pointercancel','lostpointercapture']) handle.addEventListener(type,finish);
-  handle.addEventListener('keydown', event => {
+  for (const type of ['pointerup','pointercancel','lostpointercapture']) listen(handle, type,finish);
+  listen(handle, 'keydown', event => {
     if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
     event.preventDefault();
     const {min,max} = studioWidthLimits(workspace.clientWidth);
@@ -97,10 +98,11 @@ export function mountStudioLayout(workspace) {
       : studioDragWidth(prefs.side,currentWidth(),event.key === 'ArrowLeft' ? -24 : 24));
     save();
   });
-  handle.addEventListener('dblclick', () => {
+  listen(handle, 'dblclick', () => {
     prefs.share = DEFAULT_STUDIO_LAYOUT.share; apply(); save();
   });
-  window.addEventListener('resize', apply);
+  listen(window, 'resize', apply);
+  signal?.addEventListener('abort', () => workspace.classList.remove('studio-panel-resizing'), {once:true});
   apply();
 }
 

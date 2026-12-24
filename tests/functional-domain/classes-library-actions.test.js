@@ -52,7 +52,7 @@ test('Classes actions authorize each export and recheck ownership before opening
     'node-editor.js':'export const openNodeEditor=null,isLinkedLibraryItem=()=>false;',
     'studio-tab.js':'export const bindStudioLink=()=>{};',
     'studio-authoring.js':'export const mountAuthoring=async(root,options)=>{fixture.studio.push(options.source.nodeId);return {active:()=>true,dispose(){}};};',
-    'studio-authoring-media.js':'export const createAuthoringMediaClient=()=>({user:{id:"teacher"},dispose(){}});',
+    'cloudflare-storage.js':'export class CloudflareStorage {setUser(){}}',
     'background-activity-ui.js':'export function mountBackgroundActivity(){}',
     'offline-shell.js':'export function registerClassesOffline(){}'
   };

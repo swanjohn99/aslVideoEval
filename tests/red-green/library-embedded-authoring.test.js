@@ -18,9 +18,23 @@ class Element {
     this.textContent = '';
   }
   append(...nodes) { this.children.push(...nodes); }
+  insertBefore(node, ref) {
+    const i = this.children.indexOf(node);
+    if (i >= 0) this.children.splice(i, 1);
+    const at = ref ? this.children.indexOf(ref) : -1;
+    if (at < 0) this.children.push(node);
+    else this.children.splice(at, 0, node);
+  }
   after(node) { this.append(node); }
   setAttribute(name, value) { this.attrs.set(name, String(value)); }
   getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; }
+  toggleAttribute(name, force) {
+    const on = force === undefined ? !this.attrs.has(name) : Boolean(force);
+    if (on) this.attrs.set(name, '');
+    else this.attrs.delete(name);
+    return on;
+  }
+  hasAttribute(name) { return this.attrs.has(name); }
   replaceChildren(...nodes) { this.children = nodes; }
   querySelector(selector) {
     if (!this.fields.has(selector)) this.fields.set(selector, new Element(selector));
@@ -79,13 +93,15 @@ test('Library Edit in Studio launches embedded authoring context, exposes access
   });
   await settle();
   const readerPage = host.children.at(-1);
-  const readerEditBtn = readerPage.querySelector('[data-entries]').children[0]
-    .querySelector('[data-outline]').querySelectorAll('button')
-    .find(node => node.textContent === 'View in Studio');
-
-  assert.ok(readerEditBtn, 'RED-GREEN: read-only Library must expose View in Studio');
-  assert.equal(readerEditBtn.disabled, false);
-  assert.equal(readerEditBtn.dataset.studioOpen, 'true');
+  assert.equal(readerPage.querySelector('.teaching-library-toolbar').hasAttribute('data-read-only'), true);
+  const readerButtons = readerPage.querySelector('[data-entries]').children[0]
+    .querySelector('[data-outline]').querySelectorAll('button');
+  assert.equal(readerButtons.find(node => node.textContent === 'Edit in Studio'), undefined);
+  const readerViewBtn = readerButtons.find(node => node.textContent === 'View in Studio');
+  assert.equal(readerViewBtn.disabled, false);
+  assert.equal(readerViewBtn.dataset.studioOpen, 'true');
+  assert.equal(readerViewBtn.getAttribute('aria-description'), null);
+  assert.equal(readerViewBtn.title, '');
 
   // Editable Library invokes onOpenStudio with structured {entry, node, returnFocus} rather than a Studio popup URL.
   readOnly = false;
