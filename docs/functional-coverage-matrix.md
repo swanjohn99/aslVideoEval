@@ -1,29 +1,45 @@
 # Functional coverage matrix
 
-This inventory maps every top-level confirmed rule and the seven nested splitting rules in [business-rules.md](business-rules.md), at integration baseline `83f461c40a274fa8c60091bada3d035b0f682008`. Rule identifiers are section names and bullet ordinals; links point to the canonical statement. A row is **partial** unless its complete outcome has been verified. A passing suite does not certify every sentence of a rule. Manual review and source-text assertions are not execution evidence.
+This inventory maps every top-level confirmed rule and the seven nested splitting rules in [business-rules.md](business-rules.md), at integration baseline `83f461c40a274fa8c60091bada3d035b0f682008`. Rule identifiers are section names and bullet ordinals; links point to the canonical statement. A row is **partial** unless its complete outcome has been verified. A passing suite does not certify every sentence of a rule. Track human verdicts separately from automated execution. A source-text assertion cannot establish runtime behavior.
 
 ## Feature-planning scenario register (current procedure)
 
 For each new feature or intentional behavioral/business-rule change, follow the [risk-based feature planning procedure](testing-strategy.md#risk-based-feature-planning-current-operating-procedure). Before application implementation, record the proposed test matrix in the feature issue or linked plan and discuss the scenarios and expected outcomes with the owner. After agreement, record the agreed scenarios here in the relevant rule rows or a clearly identified feature-specific subsection, linking the plan and owner agreement. Do not claim owner agreement, execution or coverage that has not occurred.
 
-Use this row format when extending the register; it is a template, not an implemented scenario:
+Use the [test type definitions](testing-strategy.md#automated-hybrid-and-manual-tests) for each new or revised scenario. The following row is a template. Use the same scenario ID for both parts of a hybrid test. Mark an inapplicable column with a dash.
 
-| Feature / scenario ID / linked rule | Risk, role and expected outcome | Selected layer / rationale | Test path and named assertion (existing or planned) | Mandatory PR job / command / evidence link | Status / residual gap |
+| Scenario ID, rule and role | Type | Risk and expected outcome | Automated evidence | Manual evidence | Status and residual gap |
 | --- | --- | --- | --- | --- | --- |
-| Link agreed plan and rule | Failure risk and observable result | Unit / integration / native browser | Exact path/name when known | Existing selector; add exact head/base run when verified | Proposed / agreed / partial / verified / deferred |
+| Link the agreed plan and rule | Automated / hybrid / manual | What could fail and what the user should observe | Layer, test path, named assertion, mandatory job and exact head/base result | Link to the procedure and verdict below | Proposed / agreed / partial / verified / deferred |
 
 Consider permissions, persistence, cancellation, recovery, concurrency and accessibility where applicable, as well as normal journeys and business rules. Link material exclusions and owner-accepted deferrals from the feature plan. Update rows at PR review with actual assertions, execution results and unresolved risks. A planned scenario or source-text match is not verified evidence; a partial assertion must remain partial. Reuse existing rows when the same scenario already exists rather than duplicating coverage claims. There is no browser coverage percentage or arbitrary test-count requirement; existing coverage/mutation gates and original-test protections remain unchanged.
 
+### Manual review evidence
+
+Keep an on-demand register for manual tests and the human part of hybrid scenarios. Record the scenario ID, role, setup, steps, expected outcome and explicit pass/fail criteria. Link a procedure if it already exists. Update the entry with the revision, environment, date, reviewer, observation, verdict and supporting evidence or issue comment. Include timestamps for video and screenshots where helpful.
+
+- **Pending** means nobody has recorded a verdict. **Incomplete** means the run or evidence could not support a decision.
+- **Pass** means the reviewer observed the expected outcome. **Fail** means the reviewer observed a mismatch. Document the mismatch and link any defect.
+- Mark a hybrid scenario **verified** only when the automated checks and the linked manual review both pass for the claimed outcome. Keep it **partial** while either part is outstanding. A manual verdict cannot satisfy an automated requirement. Pending or failed manual checks remain visible here and do not block routine PR acceptance.
+
 ### Manual Studio recordings ([#570](https://github.com/swanjohn99/aslVideoEval/issues/570))
 
-Owner direction in the #570 conversation limits recording to the [manual workflow](testing-strategy.md#manual-video-review-570). The three isolated journeys in `scripts/video-review/journeys.mjs` are manual/visual only. No existing automated assertion moves out of PR acceptance.
+The [owner’s testing policy](https://github.com/swanjohn99/aslVideoEval/issues/570#issuecomment-8020363505) applies to the following examples. Existing automated checks remain mandatory. The table distinguishes their scope from the visual checks in the register below.
 
-| Journey and role | What the reviewer checks | Evidence and limits |
-| --- | --- | --- |
-| Feedback · teacher | The marker returns from 15 s to 5 s and opens the saved note. | Manual/visual. Draft marker only. Publication and role isolation remain separate automated checks. |
-| Quiz · student | The standard clip pauses at 5 s and 10 s, displays the corresponding question and resumes after each answer. | Manual/visual. Two separate review intervals. |
-| Offline · student | After submitting offline, reconnecting and reloading Studio, the recovered clip advances from 30 s. | Manual/visual. Reload occurs after synchronization. Offline reload, teacher recovery and lost acknowledgements remain separate gaps. |
-| Recording tools | Explicit dispatch, upload on failure, correctly timed SRT intervals, failure captions and truncation rejection. | `tests/functional-domain/manual-video-review.test.js` runs through `test:functional` without recording or starting a browser. |
+| Scenario | Type | Automated evidence and selection | Manual evidence and gap |
+| --- | --- | --- | --- |
+| Recording tools | Automated | `tests/functional-domain/manual-video-review.test.js` checks dispatch, upload on failure, timed captions and truncation through `test:functional`. | — |
+| Feedback marker | Hybrid | `tests/classroom-functional-browser.test.js` reopens feedback at zero and checks private notes and role isolation in Classroom lifecycle. | F1 checks the visible nonzero return. Automated nonzero persistence remains open. |
+| Quiz checkpoints | Hybrid | `tests/functional-sync/browser/authoring-quizzes-cutover.test.js` checks authoring, cancellation and answer-key visibility in Offline recovery. | Q1 checks student playback. The authoring test alone cannot demonstrate pause and resume. |
+| Recovered student video playback | Manual | — | O1 covers playback after reconnect and reload. Reload before reconnect, teacher recovery and lost acknowledgements remain separate gaps. |
+
+**On-demand procedure.** Follow [Manual video review](testing-strategy.md#manual-video-review-570) with synthetic accounts and the standard MP4. Choose the journey below or run `all`. The [Ubuntu capture](https://github.com/swanjohn99/aslVideoEval/actions/runs/51603720661) at `004544c0` produced the following recording intervals. For a new run use its own index. If footage has expired or is missing, rerun before judging the scenario.
+
+| ID, journey and role | Recording interval | Pass if observed | Fail if observed | Human verdict |
+| --- | --- | --- | --- | --- |
+| F1 · feedback · teacher | 00:03.824–00:08.067 | With the player at 15 s, selecting the 5 s marker returns the clip to 5 s and opens the matching handshape note. | The clip stays at 15 s, jumps to the wrong time or shows the wrong or missing note. | Pending |
+| Q1 · quiz · student | 00:02.114–00:09.240 and 00:10.440–00:16.341 | At both 5 s and 10 s the matching question appears, playback waits for submission and then resumes. | A question is missing or out of order, playback advances before submission or stays paused afterward. | Pending |
+| O1 · offline · student | 00:05.969–00:11.476 | After offline submission, reconnect and reload, the standard clip visibly advances from 30 s. | The wrong clip appears, the player is blank or the displayed time freezes. | Pending |
 
 ### Synthetic MP4 playback ([#570](https://github.com/swanjohn99/aslVideoEval/issues/570))
 
