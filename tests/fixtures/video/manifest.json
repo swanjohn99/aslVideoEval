@@ -1,0 +1,11 @@
+{
+  "short": {
+    "seconds": 10,
+    "width": 160,
+    "height": 120,
+    "fps": 5,
+    "mime": "video/mp4",
+    "bytes": 23989,
+    "sha256": "8d5698736631c5f0f30e637d7b9d4d01c614a0448a70aee746c7d65384845dac"
+  }
+}

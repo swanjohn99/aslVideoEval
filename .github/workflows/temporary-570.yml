@@ -17,13 +17,14 @@ jobs:
           node-version: '22'
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - name: Generate short clip with Playwright
-        run: node tests/fixtures/video/generate.mjs short
+      - name: Generate both long clips with Playwright
+        run: node tests/fixtures/video/generate.mjs remaining
       - uses: actions/upload-artifact@v4
         with:
-          name: synthetic-570-short
+          name: synthetic-570-remaining
           path: |
-            tests/fixtures/video/short.mp4
+            tests/fixtures/video/standard.mp4
+            tests/fixtures/video/alternate.mp4
             tests/fixtures/video/manifest.json
           if-no-files-found: error
           retention-days: 3
