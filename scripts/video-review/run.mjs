@@ -7,8 +7,9 @@ import {journeys, prepare} from './journeys.mjs';
 import {publish, stamp} from './render.mjs';
 
 import {phaseFive, preparePhaseFive, roles} from './phase-five.mjs';
+import {phaseSix,preparePhaseSix} from './phase-six.mjs';
 import {recorder, prepareRecorder} from './recorder.mjs';
-const available = {...journeys, ...phaseFive, recorder};
+const available = {...journeys, ...phaseFive, ...phaseSix, recorder};
 const selected = process.argv[2] || 'all';
 if (selected !== 'all' && !Object.hasOwn(available, selected)) throw Error('Unknown review journey');
 await mkdir('test-results', {recursive: true});
@@ -37,7 +38,7 @@ async function index() {
 }
 
 async function record(row, setup, raw) {
-  const viewport = {width: 1440, height: 1000};
+  const viewport = setup.viewport || {width: 1440, height: 1000};
   const context = await setup.browser.newContext({storageState: setup.storageState, viewport,
     recordVideo: {dir: raw, size: viewport}});
   if (setup.initialize) await setup.initialize(context);
@@ -81,7 +82,7 @@ async function run(row) {
   row.status = 'Setup failed';
   try {
     const test = {after: fn => cleanup.unshift(fn)};
-    const setup = await (row.name === 'recorder' ? prepareRecorder(test) : Object.hasOwn(phaseFive, row.name) ? preparePhaseFive(test, row.name) : prepare(test, row.name));
+    const setup = await (Object.hasOwn(phaseSix,row.name) ? preparePhaseSix(test,row.name) : row.name === 'recorder' ? prepareRecorder(test) : Object.hasOwn(phaseFive, row.name) ? preparePhaseFive(test, row.name) : prepare(test, row.name));
     row.status = 'Capture failed';
     await record(row, setup, raw);
   } catch (error) {

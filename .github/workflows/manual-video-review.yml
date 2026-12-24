@@ -17,6 +17,10 @@ on:
           - replacement
           - correction
           - recorder
+          - caption-desktop
+          - caption-mobile
+          - studio-desktop
+          - studio-mobile
 
 permissions:
   contents: read
