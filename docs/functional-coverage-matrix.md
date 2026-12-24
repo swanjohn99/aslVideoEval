@@ -123,6 +123,17 @@ Both Chromium tests run through `test:sync:browser` in Offline recovery. They us
 | Former student reads their own response and returned clip | Automated | `tests/red-green/596-retained-feedback.test.js` submits an MP4, publishes a correction and removes enrollment. Chromium verifies unchanged personal discussion, HTTP 200 and exact bytes for both clips. The original discussion and returned clip requests each failed with 403. Browser regressions and focused RED–GREEN replay select this proof. | Covers authenticated requests after removal. Discoverability in the UI remains unverified. |
 | Retained reads stay private and read-only | Automated | Functional policies selects `tests/functional-authorization/retained-feedback.test.js`. Real SQLite routes restrict thread and revision reads to the owner, omit broadcasts, drafts and private notes, and reject writes. Media checks exclude other students, hidden clips and missing live references. Removing the assignment response also denies retained access. | Membership removal preserves personal work. Assignment access deletion remains a separate operation. |
 
+### Phase 9 automatic student downloads (#570)
+
+The Phase 6 readiness test requests a cache fill directly. This journey exercises Studio's automatic download and readiness controls through the UI. Mandatory Offline recovery discovers `tests/functional-sync/browser/student-prefetch.test.js` via `test:sync:browser`.
+
+| Scenario | Type | Assertion evidence | Limits |
+| --- | --- | --- | --- |
+| Manual-only preference and partial download | Automated | The teacher adds two instructions in Authoring. Studio opens with the student's saved manual-only setting, requests neither MP4 and keeps the badge hidden. The student enables automatic downloads in Settings. While the second real transfer is held, IndexedDB contains only the first clip and the badge stays hidden. | The starting preference is seeded with the production settings function. This checks download eligibility and partial readiness, not network retry. |
+| Complete cache and offline playback | Automated | After release the badge reports two files. The test compares both cached SHA-256 digests with accepted media and fixture bytes, reloads Studio online without another media download, disconnects Chromium and seeks to 30 seconds in the 120-second clip. Decoded dimensions and advancing playback are required. | The Studio shell loads online. This does not establish offline startup. |
+
+PRs use the short and standard MP4 fixtures. An opt-in local run with `CLIPRESPONSE_MEDIA_MODE=record node --test tests/functional-sync/browser/student-prefetch.test.js` substitutes #573 simulated capture for the first clip and compares it with the teacher's accepted bytes. The second clip stays fixed for the 30-second seek. Physical camera behavior remains separate.
+
 ### Opt-in recording and physical camera journeys ([#573](https://github.com/swanjohn99/aslVideoEval/issues/573))
 
 The owner approved the Phase 1 scope in the #573 implementation conversation. Routine PR acceptance runs `tests/media-functional/studio-media-journey.test.js` in default `upload` mode via `test:media:lifecycle` and `tests/browser-media-mode.test.js` via `test:quality`. Recording variants (`--media=record` and `--media=camera`) are strictly opt-in diagnostics outside PR acceptance, preflight, prototype validation, and deployment. Existing mandatory `tests/media-functional/lifecycle-browser.test.js` recorder coverage remains unchanged.
