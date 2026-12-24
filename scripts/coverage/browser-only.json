@@ -3,6 +3,7 @@
     "file": "web/app.js",
     "sha256": "4de951117e1a306e71e26d1e89835691b989e6b35bb477d77ae08540c7d454ae",
     "lines": [
+      56,
       57,
       2705,
       2706,
@@ -76,9 +77,9 @@
       6131,
       6132,
       6136,
-      6149
+      6150
     ],
-    "reason": "Standalone Studio browser entrypoint wiring delegating storage.onTeacherClassUpdated to web/classes-data/evaluation-reconcile.js and guarding teacher pending work in refreshCloudWorkspace; web/app.js binds top-level browser DOM/window globals and cannot be imported in Node c8, while all reconciliation logic in web/classes-data/evaluation-reconcile.js has 100% Node coverage. The refresh call at line 6149 wires the Node-tested workspaceSyncMaxAge policy to the native Studio lifecycle.",
+    "reason": "Standalone Studio browser entrypoint wiring delegating storage.onTeacherClassUpdated to web/classes-data/evaluation-reconcile.js and guarding teacher pending work in refreshCloudWorkspace; web/app.js binds top-level browser DOM/window globals and cannot be imported in Node c8, while all reconciliation logic in web/classes-data/evaluation-reconcile.js has 100% Node coverage. The import at line 56 and refresh call at line 6150 wires the Node-tested workspaceSyncMaxAge policy to the native Studio lifecycle.",
     "tests": [
       {
         "file": "tests/functional-sync/browser/evaluation-reconcile-offline-rollout.test.js",
