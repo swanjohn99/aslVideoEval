@@ -989,9 +989,9 @@ function loadBroadcast(db,lessonId,classId,ownThreadOnly,includeTeacher){
   ).bind(lessonId,classId).first();
 }
 
-async function canReadVideoRow(db,userId,row,cacheKey){
+async function canReadVideoRow(db,userId,row,cacheKey,returnedFeedback){
   if(row.teacher_id===userId)return true;
-  const reader=row.scope==='reply'&&row.student_id===userId?authorizeThreadReader:authorizeLessonReader;
+  const reader=returnedFeedback?authorizeThreadReader:authorizeLessonReader;
   try{
     const access=await reader(db,userId,row.class_id,row.lesson_id,{cacheKey});
     const privateThread=access.assignment||access.commentsPrivate||Boolean(row.comments_private);
@@ -1040,8 +1040,12 @@ export async function canReadCommentVideo(database,userId,asset,{allowExpired=fa
     const teacherData=row.scope==='reply'?teacherThreadData(raw):null;
     const comments=filterVisibleComments(teacherData?teacherData.replies:raw,{isAuthor:false});
     const evaluationClip=teacherData&&row.student_id===userId&&visibleEvaluations(teacherData.evaluations,false).some(e=>e.feedback.some(f=>f.clips.some(c=>c.asset_id===asset.id)));
-    if(!evaluationClip&&!comments.some(comment=>comment.asset_id===asset.id||comment.feedback?.some(f=>f.clips.some(c=>c.asset_id===asset.id))))continue;
-    if(await canReadVideoRow(db,userId,row,cacheKey))return true;
+    const comment=comments.find(item=>item.asset_id===asset.id||item.feedback?.some(f=>f.clips.some(c=>c.asset_id===asset.id)));
+    if(!evaluationClip&&!comment)continue;
+    // Only identified feedback in the viewer's own thread can outlive enrollment.
+    // Unidentified legacy media still needs normal lesson access.
+    const returnedFeedback=evaluationClip||(teacherData&&row.student_id===userId&&validId(comment.id));
+    if(await canReadVideoRow(db,userId,row,cacheKey,returnedFeedback))return true;
   }
   return false;
 }
