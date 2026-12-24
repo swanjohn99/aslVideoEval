@@ -67,7 +67,18 @@ export function bindStudioAuthoringCallout({callout,kind,item,unit,course,rename
   return sync;
 }
 
+function mountAccessCallout(callout, assignmentAccessOptions) {
+  const accessCallout=cloneHtmlTemplate('node-editor-access-callout-template');
+  const summaryEl=accessCallout.querySelector('[data-access-summary]');
+  const manageBtn=accessCallout.querySelector('[data-manage-access]');
+  const updateSummary=text=>{if(typeof text==='string')summaryEl.textContent=text;};
+  updateSummary(assignmentAccessOptions.summaryText?.()||'All students');
+  manageBtn.onclick=()=>assignmentAccessOptions.onOpenAccess?.(updateSummary);
+  callout.before(accessCallout);
+}
+
 export function openNodeEditor({kind,item,course,unit,renameOnly=false,classOptions,assignmentAccessOptions=null,lockedActivity=null,canEdit,onDone,onEditInStudio,editInStudioDisabledReason=null}){
+  if(!canEdit())return;
   const dialog=cloneHtmlTemplate('classes-node-editor-template'),form=dialog.querySelector('form'),body=dialog.querySelector('.class-settings-body'),msg=body.querySelector('[role="alert"]');
   const headingText=(renameOnly?'Rename ':item?'Edit ':'Create ')+kind;
   dialog.setAttribute('aria-label',headingText);
@@ -86,19 +97,19 @@ export function openNodeEditor({kind,item,course,unit,renameOnly=false,classOpti
   }else banner.remove();
   const callout=body.querySelector('[data-editor-section="studio-authoring"]');
   callout.before(...sections.map(s=>s.element));
-  if(kind==='assignment'&&item&&!renameOnly&&assignmentAccessOptions){
-    const accessCallout=cloneHtmlTemplate('node-editor-access-callout-template');
-    const summaryEl=accessCallout.querySelector('[data-access-summary]');
-    const manageBtn=accessCallout.querySelector('[data-manage-access]');
-    const updateSummary=text=>{if(typeof text==='string')summaryEl.textContent=text;};
-    updateSummary(assignmentAccessOptions.summaryText?.()||'All students');
-    manageBtn.onclick=()=>assignmentAccessOptions.onOpenAccess?.(updateSummary);
-    callout.before(accessCallout);
-  }
+  if(kind==='assignment'&&item&&!renameOnly&&assignmentAccessOptions)mountAccessCallout(callout,assignmentAccessOptions);
   const syncStudioLauncher=bindStudioAuthoringCallout({callout,kind,item,unit,course,renameOnly,canEdit,onEditInStudio,editInStudioDisabledReason,dialog});
   const save=dialog.querySelector('[data-save]'),cancel=dialog.querySelector('[data-cancel]'),close=dialog.querySelector('[data-close]');
   save.textContent=item?'Done':'Create '+kind;
-  cancel.onclick=close.onclick=()=>dialog.close();
+  const values=()=>JSON.stringify([...body.querySelectorAll('input,select,textarea')].map(control=>[control.value,control.checked]));
+  const originalValues=values();
+  const dismiss=()=>{
+    if(saving){msg.textContent='Saving changes… Please wait before closing.';return;}
+    const changed=values()!==originalValues;
+    if(changed&&!confirm('Discard unsaved changes?'))return;
+    dialog.close();
+  };
+  cancel.onclick=close.onclick=dismiss;
   close.setAttribute('aria-label','Close '+headingText);
   document.body.append(dialog);
   dialog.onclose=()=>dialog.remove();
@@ -106,17 +117,20 @@ export function openNodeEditor({kind,item,course,unit,renameOnly=false,classOpti
   const updateSave=()=>{save.disabled=saving||!canEdit()||sections.some(part=>part.valid&&!part.valid());};
   dialog.addEventListener('classes-edit-access-change',()=>{syncStudioLauncher();updateSave();});
   form.addEventListener('schedule-validity-change',updateSave);updateSave();
-  dialog.addEventListener('cancel',e=>{if(saving)e.preventDefault();});
+  dialog.addEventListener('cancel',e=>{e.preventDefault();dismiss();});
   form.onsubmit=async e=>{
     e.preventDefault();if(!canEdit()||save.disabled)return;
     const name=title.value.trim();if(!name){msg.textContent='Name is required.';return;}
-    saving=true;save.disabled=cancel.disabled=close.disabled=true;msg.textContent='';
+    saving=true;save.disabled=cancel.disabled=close.disabled=true;msg.textContent='Saving changes… Please wait before closing.';
+    const controls=[...body.querySelectorAll('input,select,textarea,button')].map(control=>[control,control.disabled]);
+    for(const [control] of controls)control.disabled=true;
     try{
       const patch={};if(item&&name!==item.title)patch.title=name;
       for(const part of sections)Object.assign(patch,part.changedPatch());
       if(await onDone({name,patch})!==false)dialog.close();
+      else msg.textContent='Changes were not saved. Review and retry.';
     }catch(e){msg.textContent=e.message;}
-    finally{saving=false;cancel.disabled=close.disabled=false;updateSave();}
+    finally{saving=false;for(const [control,disabled] of controls)control.disabled=disabled;cancel.disabled=close.disabled=false;updateSave();}
   };
   dialog.showModal();
   title.focus();
