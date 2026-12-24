@@ -2556,7 +2556,7 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
     }
   }
   function shouldRefocusReplacedComment(nextFocused) {
-    if (!embedded || focusedComment.asset_id === nextFocused.asset_id) return false;
+    if (focusedComment.asset_id === nextFocused.asset_id) return false;
     void focusCommentOnStage(nextFocused);
     return true;
   }

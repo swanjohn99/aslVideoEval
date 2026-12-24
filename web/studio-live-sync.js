@@ -1,3 +1,7 @@
+export function workspaceSyncMaxAge(reason,cooldown) {
+  return reason==='focus'||reason==='visibility'?cooldown:0;
+}
+
 export const DEFAULT_POLL_SECONDS = 30;
 export const MAX_POLL_SECONDS = 240;
 export const DEFAULT_IDLE_MS = 10 * 60 * 1000;

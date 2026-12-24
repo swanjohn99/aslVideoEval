@@ -2,7 +2,8 @@
   "kind": "behavior",
   "paths": [
     "web/app.js",
-    "web/unit-discussion.js"
+    "web/unit-discussion.js",
+    "web/studio-live-sync.js"
   ],
   "reason": "Refresh a cached student assignment after replacement and rebind the selected instruction video without weakening media authorization.",
   "name": "student reopening a replaced instruction refreshes and plays the accepted video",

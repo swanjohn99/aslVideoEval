@@ -53,7 +53,7 @@ import {studioConnectivity} from './studio-connectivity.js';
 import {installMediaFreshnessGate} from './media-freshness.js';
 import {collectStudentPrefetchAssets, createStudentMediaPrefetch} from './student-media-prefetch.js';
 import {checkStudentOfflineReadiness} from './student-offline-readiness.js';
-import {createStudioLiveSync} from './studio-live-sync.js';
+import {createStudioLiveSync,workspaceSyncMaxAge} from './studio-live-sync.js';
 import {reconcileEvaluationTeacherUpdate} from './classes-data/evaluation-reconcile.js';
 
 const storage = mode === 'cloudflare' ? new CloudflareStorage() : new BrowserStorage();
@@ -6147,7 +6147,7 @@ async function refreshCloudWorkspace({reason = 'manual',localOnly=false} = {}) {
   refreshingCloudWorkspace = true;
   try {
     const treeBefore=JSON.stringify(lmsClassTree);
-    await refreshLmsNavigation({activeOnly: isPassive,localOnly,maxAgeMs:(isPassive||reason==='startup')?FOCUS_SYNC_COOLDOWN_MS:0,syncResponses:reason!=='sync'});
+    await refreshLmsNavigation({activeOnly: isPassive,localOnly,maxAgeMs:workspaceSyncMaxAge(reason,FOCUS_SYNC_COOLDOWN_MS),syncResponses:reason!=='sync'});
     if(archiveViewing||studioTransition)return;
     const assignmentAccessRemoved = Boolean(hadPrevAssignment && prevAssignmentId && !lmsAssignmentContext(prevAssignmentId));
     const fresh = await storage.loadWorkspace();
