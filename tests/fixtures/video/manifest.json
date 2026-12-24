@@ -1,0 +1,29 @@
+{
+  "short": {
+    "seconds": 10,
+    "width": 160,
+    "height": 120,
+    "fps": 5,
+    "mime": "video/mp4",
+    "bytes": 23989,
+    "sha256": "8d5698736631c5f0f30e637d7b9d4d01c614a0448a70aee746c7d65384845dac"
+  },
+  "standard": {
+    "seconds": 120,
+    "width": 160,
+    "height": 120,
+    "fps": 5,
+    "mime": "video/mp4",
+    "bytes": 339317,
+    "sha256": "6aaf8899bec5db4eeb80381af60431b95da8f5f6407888a64d7f5539a7a4a1ab"
+  },
+  "alternate": {
+    "seconds": 120,
+    "width": 160,
+    "height": 120,
+    "fps": 5,
+    "mime": "video/mp4",
+    "bytes": 346325,
+    "sha256": "6f139be5d057b795b1e4428d3b70393319af8f8f4c5f7581ef57920bafd4d3a1"
+  }
+}

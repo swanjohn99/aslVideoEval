@@ -14,6 +14,16 @@ Use this row format when extending the register; it is a template, not an implem
 
 Consider permissions, persistence, cancellation, recovery, concurrency and accessibility where applicable, as well as normal journeys and business rules. Link material exclusions and owner-accepted deferrals from the feature plan. Update rows at PR review with actual assertions, execution results and unresolved risks. A planned scenario or source-text match is not verified evidence; a partial assertion must remain partial. Reuse existing rows when the same scenario already exists rather than duplicating coverage claims. There is no browser coverage percentage or arbitrary test-count requirement; existing coverage/mutation gates and original-test protections remain unchanged.
 
+### Synthetic MP4 playback ([#570](https://github.com/swanjohn99/aslVideoEval/issues/570))
+
+The owner approved the fixture matrix in the #570 implementation conversation. The [short generation run](https://github.com/swanjohn99/aslVideoEval/actions/runs/51504267344) produced a 23,989-byte clip. After the [Ubuntu short probe](https://github.com/swanjohn99/aslVideoEval/actions/runs/51505700035/job/159174870959) passed on Chromium 156.0.8078.4 at `d0339b88`, the [second generation run](https://github.com/swanjohn99/aslVideoEval/actions/runs/51505957534) produced standard (339,317 bytes) and alternate (346,325 bytes). The temporary workflow is separate from PR acceptance.
+
+| Risk and expected result | Evidence | Selection and status |
+| --- | --- | --- |
+| Corrupt media, stalled playback or a seek presenting the wrong second | `tests/media-functional/mp4-fixtures.test.js` — Chromium plays the synthetic MP4s and presents the expected frame after each seek. Check the manifest, dimensions, duration, advancing playback, seek completion and decoded marker. | Media lifecycle (Chromium) via `npm run test:media:lifecycle`. All seven seeks passed locally on macOS Chromium 156.0.8078.4 at 5.5 s on each clip and 30.5 and 90.5 s on both longer clips. One local suite run took 7.80 s versus 7.88 s before the fixture test. See [PR #584](https://github.com/swanjohn99/aslVideoEval/pull/584) for hosted results by revision. |
+
+Application upload, authorization, checkpoint interaction and offline recovery are separate journeys. A fixture pass provides no evidence for those outcomes.
+
 ### Stable selector lint policy ([#564](https://github.com/swanjohn99/aslVideoEval/issues/564))
 
 The owner approved the tooling scenarios in the implementation conversation on 2026-12-23. No application behavior changes. Browser journeys, persistence and authorization are outside this configuration change.
