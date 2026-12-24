@@ -236,6 +236,16 @@ Use Node 22 as in CI. Run npm ci and resolve the actual base with git merge-base
 
 Run npm run acceptance:functional -- BASE for the three new browserless jobs together. For local browser checks run `npx playwright install chromium`. npm run build:cloudflare includes the recorder build. CI uploads reports from test-results even on test failure when available. Missing evidence fails the job. The workflow configuration does not establish repository protection settings. See [PR acceptance enforcement](pr-acceptance-enforcement.md) for the required repository configuration and verification.
 
+## Manual video review (#570)
+
+In GitHub Actions choose **Manual video review → Run workflow**. Select the branch and choose `feedback`, `quiz`, `offline` or `all`. The [workflow](../.github/workflows/manual-video-review.yml) runs only on dispatch. It uses isolated synthetic accounts and the committed standard MP4. No staging credentials are needed.
+
+Download the artifact from the run summary within seven days. Extract it and open `index.md`. Keep each WebM and its same-name SRT together. Load the SRT in your video player and jump to the listed **recording time**. The timestamp visible inside the lesson is the **clip time**. Watch the transitions inside each red interval. The border and instructions remain visible with subtitles off.
+
+Record the run URL, revision, role, interval and your verdict in the issue. A successful script means the evidence was collected. Human review remains pending until someone checks it. If a journey fails, read the last caption and the summary. Missing footage or captions makes the evidence incomplete. Fix the underlying problem and run that journey again.
+
+For local review on macOS or Ubuntu, use Node 22, the existing browser setup, FFmpeg with libvpx and drawtext, ffprobe, and Arial Bold on macOS or DejaVu Sans Bold on Ubuntu. Run `node scripts/video-review/run.mjs all` or substitute one journey. Results go under `test-results/review-*/`. Only the recorded Studio role appears in each file. Classroom creation, sign-in and quiz preparation happen before recording. The runner uses source-timed step messages and the shared verbose status formatter. It omits raw browser exceptions, URLs and console output from subtitles.
+
 ## Headless and visible browser tests
 
 Use Node 22 and npm at the repository root. Run `npm ci` and `npx playwright install chromium`. On Linux install system dependencies too with `npx playwright install --with-deps chromium`. The browser suites use Playwright Chromium (with automatic OS-aware Chrome/Chromium fallback in `scripts/browser-launch.cjs`, or explicit `ASL_TEST_BROWSER`). Slide Recorder starts its own server on port 4173 and its aggregate installs its nested lockfile.
