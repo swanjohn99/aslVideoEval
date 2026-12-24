@@ -240,12 +240,13 @@ Run npm run acceptance:functional -- BASE for the three new browserless jobs tog
 
 Use Node 22 and npm at the repository root. Run `npm ci` and `npx playwright install chromium`. On Linux install system dependencies too with `npx playwright install --with-deps chromium`. The browser suites use Playwright Chromium (with automatic OS-aware Chrome/Chromium fallback in `scripts/browser-launch.cjs`, or explicit `ASL_TEST_BROWSER`). Slide Recorder starts its own server on port 4173 and its aggregate installs its nested lockfile.
 
-All `--headed`, `--headless`, `--slow-mo`, and `--debug` flags are manual developer conveniences exposed through `npm run test:browser` (`scripts/browser-test-runner.mjs`), completely independent of the PR acceptance gate. GitHub Actions and the individual `test:*` package scripts remain untouched literal commands running headless by default; those scripts still honor `HEADED=1`, `BROWSER_SLOW_MO`, and `PWDEBUG=1` via `scripts/browser-launch.cjs` when run directly. The exact same `npm run test:browser` commands work on **Windows PowerShell**, **macOS (zsh/bash)**, and **Linux**. Use a graphical session on Linux.
+All `--head` (alias `--headed`), `--headless`, `--verbose`, `--slow-mo`, and `--debug` flags are manual developer conveniences exposed through `npm run test:browser` (`scripts/browser-test-runner.mjs`), completely independent of the PR acceptance gate. GitHub Actions and the direct browser-test package scripts use their standard headless commands. The direct scripts still honor `HEADED=1`, `BROWSER_SLOW_MO`, and `PWDEBUG=1` via `scripts/browser-launch.cjs` when run directly. The exact same `npm run test:browser` commands work on **Windows PowerShell**, **macOS (zsh/bash)**, and **Linux**. Use a graphical session on Linux.
 
 | Mode / option | CLI flag | Environment equivalent |
 | --- | --- | --- |
 | Headless (default / CI) | `--headless` | `HEADED=0` (or unset) |
-| Visible Chromium (`slowMo: 0` default) | `--headed` | `HEADED=1` |
+| Visible Chromium (`slowMo: 0` default) | `--head` or `--headed` | `HEADED=1` |
+| Detailed append-only reporting | `--verbose` | — |
 | Slow down actions (milliseconds) | `--slow-mo=500` or `--slow-mo 500` | `BROWSER_SLOW_MO=500` |
 | Playwright Inspector (implies visible) | `--debug` | `PWDEBUG=1` |
 | Target environment (`test:browser`) | `--target=local\|staging\|prototype` | `CLIPRESPONSE_BROWSER_TARGET` |
@@ -255,7 +256,10 @@ All `--headed`, `--headless`, `--slow-mo`, and `--debug` flags are manual develo
 Common commands (identical on Windows PowerShell, macOS, and Linux):
 
 ```sh
-npm run test:browser -- --suite=library-teaching --headed
+npm run test:browser -- --suite=library-teaching
+npm run test:browser -- --suite=library-teaching --head
+npm run test:browser -- --suite=library-teaching --verbose
+npm run test:browser -- --suite=library-teaching --head --verbose
 npm run test:browser -- --suite=classroom --headed --slow-mo=500
 npm run test:browser -- --list
 npm run test:browser -- --target=local --debug
@@ -263,6 +267,10 @@ npm run test:browser -- --target=staging --list
 npm run test:browser -- --target=staging --headed
 npm run test:browser -- --target=prototype --headed
 ```
+
+Omit `--verbose` for the runner’s standard output. Verbose mode shows suite and test starts, progress, outcomes, durations, and failure details as the underlying runner emits them. Node 22 may buffer events from later files while an earlier file is running. The recorder also shows explicit Playwright `test.step` steps. Standalone scripts report their start, elapsed time and exit outcome, alongside their existing output.
+
+Tests discovered by the existing Node file patterns or Playwright config inherit this reporting. Use `node scripts/browser-test-runner.mjs --node-test <paths...> --verbose` for an isolated Node suite, or register a new named suite in the shared runner’s normal suite configuration so it appears under `npm run test:browser -- --list`. Use the shared recorder Playwright config for new recorder tests.
 
 Returning to default headless behavior: omit `--headed`/`--debug` (and if you previously exported environment variables, run `$env:HEADED = '0'; Remove-Item Env:BROWSER_SLOW_MO, Env:PWDEBUG -ErrorAction SilentlyContinue` in PowerShell or `unset HEADED BROWSER_SLOW_MO PWDEBUG` in zsh/bash).
 

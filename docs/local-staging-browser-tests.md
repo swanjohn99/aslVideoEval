@@ -56,7 +56,8 @@ if you set it in your shell.
 | --- | --- |
 | `npm run test:browser -- --target=staging` | Manual convenience: same non-destructive staging role checks via `scripts/browser-test-runner.mjs` (headless, independent of PR acceptance) |
 | `npm run test:browser -- --target=staging --headed` | Same checks, visible Chromium (`--slow-mo=<ms>` and `--debug` supported) |
-| `npm run test:browser -- --target=prototype --headed` | Non-destructive deployed prototype teacher/student smoke check |
+| `npm run test:browser -- --target=staging --verbose` | Non-destructive staging role checks with live suite reporting |
+| `npm run test:browser -- --target=prototype --head --verbose` | Visible deployed prototype role checks with live suite reporting |
 | `npm run test:staging` | Automated non-destructive role/session checks, headless |
 | `npm run test:staging:headed` | Same checks, visible Chromium with legacy 250 ms operation delay |
 | `npm run test:staging:debug` | Same checks, visible Chromium with inspector pause after each role opens |

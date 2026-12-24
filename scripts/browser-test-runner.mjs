@@ -1,6 +1,7 @@
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {formatStatus} from './browser-test-output.mjs';
 import browserLaunch from './browser-launch.cjs';
 
 const {isHeadless, getSlowMo} = browserLaunch;
@@ -203,10 +204,15 @@ function assertNoConflict(parsed) {
 
 function applyFlagOption(parsed, argv, index) {
   const {flag, value} = splitOption(argv[index]);
-  if (flag === '--headed') {
-    if (value !== undefined) throw new Error('--headed does not accept a value.');
+  if (flag === '--head' || flag === '--headed') {
+    if (value !== undefined) throw new Error(flag + ' does not accept a value.');
     if (parsed.headed === false) throw new Error('--headed cannot be combined with --headless.');
     parsed.headed = true;
+    return index;
+  }
+  if (flag === '--verbose') {
+    if (value !== undefined) throw new Error('--verbose does not accept a value.');
+    parsed.verbose = true;
     return index;
   }
   if (flag === '--headless') {
@@ -353,15 +359,24 @@ export function formatSuiteList(target, plan) {
   return lines.join('\n');
 }
 
-function defaultSpawn(suite, env) {
+function defaultSpawn(suite, env, verbose) {
   const childEnv = {...env};
   if (suite.runner === 'node-test') {
     delete childEnv.NODE_TEST_CONTEXT;
     delete childEnv.NODE_V8_COVERAGE;
-    return spawnSync(process.execPath, ['--test', ...suite.files], {stdio: 'inherit', env: childEnv});
+    const reporter = new URL('./browser-node-reporter.mjs', import.meta.url).href;
+    const testArgs = verbose ? ['--test', '--test-reporter=' + reporter] : ['--test'];
+    return spawnSync(process.execPath, [...testArgs, ...suite.files], {stdio: 'inherit', env: childEnv});
   }
   if (suite.runner === 'script') {
     return spawnSync(process.execPath, [...suite.args], {stdio: 'inherit', env: childEnv});
+  }
+  if (suite.runner !== 'npm') throw new Error('Unknown browser suite runner: ' + suite.runner);
+  if (verbose) {
+    childEnv.ASL_BROWSER_VERBOSE = '1';
+    // Playwright's list reporter appends lines when terminal cursor updates are disabled.
+    childEnv.PLAYWRIGHT_FORCE_TTY = '0';
+    if (process.stdout.hasColors?.() && childEnv.FORCE_COLOR === undefined) childEnv.FORCE_COLOR = '1';
   }
   if (childEnv.npm_execpath) {
     return spawnSync(process.execPath, [childEnv.npm_execpath, ...suite.args], {stdio: 'inherit', env: childEnv});
@@ -380,11 +395,24 @@ export function runBrowserCli(argv = process.argv.slice(2), deps = {}) {
     return 0;
   }
   const env = buildChildEnv(parsed, baseEnv);
-  for (const suite of plan) {
-    if (parsed.aggregate) {
+  for (const [index, suite] of plan.entries()) {
+    const started = performance.now();
+    if (parsed.verbose) {
+      log(formatStatus('START', '[' + (index + 1) + '/' + plan.length + '] ' + suite.name + ' (target=' + parsed.target + ')'));
+    } else if (parsed.aggregate) {
       log('Running browser suite "' + suite.name + '" (target=' + parsed.target + ')...');
     }
-    const result = spawn(suite, env);
+    const result = spawn(suite, env, parsed.verbose);
+    if (parsed.verbose) {
+      const passed = result.status === 0;
+      const exit = result.error?.message ?? result.signal ?? ('exit ' + (result.status ?? 1));
+      const description = suite.name + (passed ? '' : ' (' + exit + ')');
+      log(formatStatus(passed ? 'PASS' : 'FAIL', description, performance.now() - started));
+      if (!passed || index + 1 === plan.length) {
+        log('Browser suites: ' + (index + Number(passed)) + ' passed, ' + Number(!passed) +
+          ' failed, ' + (plan.length - index - 1) + ' not run.');
+      }
+    }
     if (result.error) throw result.error;
     if (result.status !== 0) return result.status ?? 1;
   }
