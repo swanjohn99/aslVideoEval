@@ -1170,9 +1170,21 @@ async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,n
   return {classRevision:row.class_revision,assignment:matchedItem.type==='assignment'?matchedItem:null};
 }
 
+async function studentThreadForSave(db,lessonId,studentId,assignment){
+  const questionIds=new Set((assignment?.comments??[])
+    .filter(c=>validId(c.id)&&c.comment_kind==='question'&&c.status!=='draft'&&c.timestamp!=null&&Number.isFinite(Number(c.timestamp)))
+    .map(c=>c.id));
+  const existing=await db.prepare(
+    'SELECT class_id,student_revision,last_student_request_id'+(questionIds.size?',student_comments_data':'')+
+    ' FROM lesson_student_comment_blobs WHERE lesson_id=? AND student_id=?'
+  ).bind(lessonId,studentId).first();
+  return {existing,questionIds};
+}
+
 // The player treats each published reply to a timed question as its answer.
 // A whole-thread save may reorder comments, but must preserve that reply.
-async function protectCheckpointAnswers(questionIds,stored,comments){
+async function protectCheckpointAnswers(questionIds,existing,comments){
+  if(!questionIds.size)return;
   const locked=()=>err('CHECKPOINT_LOCKED','This quiz checkpoint has already been submitted and locked.',409);
   const isAnswer=c=>c.status!=='draft'&&questionIds.has(c.parent_comment_id);
   const answers=new Map();
@@ -1186,7 +1198,7 @@ async function protectCheckpointAnswers(questionIds,stored,comments){
   for(const answer of answers.values()){
     if(idCounts.get(answer.id)>1)throw locked();
   }
-  for(const prior of await gunzipJson(stored,[])){
+  for(const prior of await gunzipJson(existing?.student_comments_data,[])){
     if(!isAnswer(prior))continue;
     const next=answers.get(prior.parent_comment_id);
     if(!next||canonicalJson(next)!==canonicalJson(prior))throw locked();
@@ -1211,13 +1223,7 @@ export async function saveStudentLessonComments(
   const validated=validateCommentArray(comments,{requireTarget:false});
   const attachmentIds=await validateCommentAttachments(db,studentId,validated);
 
-  const questionIds=new Set((assignment?.comments??[])
-    .filter(c=>validId(c.id)&&c.comment_kind==='question'&&c.status!=='draft'&&c.timestamp!=null&&Number.isFinite(Number(c.timestamp)))
-    .map(c=>c.id));
-  const existing=await db.prepare(
-    'SELECT class_id,student_revision,last_student_request_id'+(questionIds.size?',student_comments_data':'')+
-    ' FROM lesson_student_comment_blobs WHERE lesson_id=? AND student_id=?'
-  ).bind(lessonId,studentId).first();
+  const {existing,questionIds}=await studentThreadForSave(db,lessonId,studentId,assignment);
   if(existing&&existing.class_id!==class_id)throw err('FORBIDDEN','This comment thread does not belong to this class.',403);
   if(existing&&existing.last_student_request_id===client_request_id){
     return {lesson_id:lessonId,student_id:studentId,student_revision:existing.student_revision,replayed:true};
@@ -1229,7 +1235,7 @@ export async function saveStudentLessonComments(
       student_revision:currentRev
     });
   }
-  if(questionIds.size)await protectCheckpointAnswers(questionIds,existing?.student_comments_data,validated);
+  await protectCheckpointAnswers(questionIds,existing,validated);
   const compressed=await gzipJson(validated);
   const refs=await mediaReferenceSet(validated);
   const published=await publishedCommentMetadata(validated);
