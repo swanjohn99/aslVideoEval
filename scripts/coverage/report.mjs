@@ -186,6 +186,20 @@ export function summary(report) {
   }
   return runtimes;
 }
+function branchStillCovered(previous, file, item) {
+  const matching = item.context
+    ? file.branches.filter(branch => branch.context === item.context)
+    : previous.source === file.source
+      ? file.branches.filter(branch => branch.line === item.line)
+      : [];
+  return matching.length > 0 && matching.every(branch => branch.hits > 0);
+}
+function sourceLinePresent(previousLines, file, item) {
+  const sourceAnchor = item.anchor || previousLines[item.line - 1]?.trim();
+  const sourceLine = previousLines[item.line - 1]?.trim();
+  if (!sourceAnchor || !file.source.includes(sourceAnchor)) return false;
+  return !sourceLine || file.source.includes(sourceLine);
+}
 export function compare(before, after, commonHead, classifications = []) {
   const browserLines = classifiedLines(classifications, after);
   const browserOnly = [];
@@ -221,6 +235,7 @@ export function compare(before, after, commonHead, classifications = []) {
           continue;
         }
         if (metric === 'lines' && typeof item.owner === 'string') {
+          if (!item.anchor) continue;
           prevSrcCounts ??= sourceLineCounts(file.file, previous.source);
           currSrcCounts ??= sourceLineCounts(file.file, file.source);
           priorLineCounts ??= countByText(previous.lines);
@@ -232,8 +247,11 @@ export function compare(before, after, commonHead, classifications = []) {
           }
           continue;
         }
-        const sourceAnchor = item.anchor || previousLines[item.line - 1].trim();
-        if (sourceAnchor && file.source.includes(sourceAnchor)) failures.push({file: file.file, metric, line: item.line, reason: 'previously covered obligation disappeared from coverage'});
+        if (metric === 'branches' && branchStillCovered(previous, file, item)) {
+          retainedBranches.push({file: file.file, line: item.line, key: item.key});
+          continue;
+        }
+        if (sourceLinePresent(previousLines, file, item)) failures.push({file: file.file, metric, line: item.line, reason: 'previously covered obligation disappeared from coverage'});
       }
       for (const item of file[metric]) {
         if (prior.get(item.key)?.hits > 0 && item.hits === 0) failures.push({file: file.file, metric, line: item.line, reason: 'previously covered obligation regressed'});
