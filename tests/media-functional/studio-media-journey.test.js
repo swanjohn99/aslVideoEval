@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {classroomBrowser, jsonResponse} from './helpers/classroom-browser.mjs';
-import {createPublishedAssignment, studioPath} from './classroom-functional/support.mjs';
-import {items, player, tile} from './helpers/studio-video.mjs';
+import {classroomBrowser, jsonResponse} from '../helpers/classroom-browser.mjs';
+import {createPublishedAssignment, studioPath} from '../classroom-functional/support.mjs';
+import {items, player, tile} from '../helpers/studio-video.mjs';
 import {
   acquireStudentSubmission,
   acquireTeacherInstruction,
   activeMediaConfig,
   verifyAcceptedMediaPlayback,
-} from './helpers/media-acquisition.mjs';
+} from '../helpers/media-acquisition.mjs';
 
 const TIMEOUT = 180000;
 

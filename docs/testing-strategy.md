@@ -290,9 +290,9 @@ npm run test:browser -- --suite=library-teaching --head
 npm run test:browser -- --suite=library-teaching --verbose
 npm run test:browser -- --suite=library-teaching --head --verbose
 npm run test:browser -- --suite=classroom --headed --slow-mo=500
-npm run test:browser -- --suite=classroom --media=record --verbose
-npm run test:browser -- --suite=classroom --media=record --head --verbose
-npm run test:browser -- --suite=classroom --media=camera --headed --verbose
+npm run test:browser -- --suite=media --media=record --verbose
+npm run test:browser -- --suite=media --media=record --head --verbose
+npm run test:browser -- --suite=media --media=camera --headed --verbose
 npm run test:browser -- --list
 npm run test:browser -- --target=local --debug
 npm run test:browser -- --target=staging --list

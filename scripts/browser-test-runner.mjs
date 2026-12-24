@@ -14,11 +14,7 @@ export const SUITES = Object.freeze([
     name: 'classroom',
     targets: Object.freeze(['local']),
     runner: 'node-test',
-    files: Object.freeze([
-      'tests/classroom-lifecycle-browser.test.js',
-      'tests/classroom-functional-browser.test.js',
-      'tests/studio-media-journey-browser.test.js',
-    ]),
+    files: Object.freeze(['tests/classroom-lifecycle-browser.test.js', 'tests/classroom-functional-browser.test.js']),
     description: 'Isolated classroom lifecycle and functional Studio flows',
   }),
   Object.freeze({
