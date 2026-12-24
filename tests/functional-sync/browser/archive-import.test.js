@@ -59,7 +59,7 @@ test('native archive import binds the original account and reopens a completed p
     viewer=account;
     await page.evaluate(async account=>{
       const dialog=document.querySelector('#studio-archive-preview');
-      if(dialog.open)dialog.close();
+      if(dialog.open)await new Promise(resolve=>{dialog.addEventListener('close',resolve,{once:true});dialog.close();});
       window.archiveAccount=account;
       dialog.showModal();
       await window.archiveView.openPicker();
