@@ -487,3 +487,20 @@ Use the real Node entry point with disposable Git and simulated GitHub responses
 | Unstarted cycle behind main | Guard the old head, fast-forward without force, verify before exact deployment | Local RED then GREEN, hosted verification pending |
 | Divergence, frozen work, open PR or concurrent movement | Refuse unsafe updates or deployment | Local RED then GREEN, hosted verification pending |
 | Missing or malformed integration record | Explain refresh prerequisites without falling back to sync | Local RED then GREEN, hosted verification pending |
+
+## Git checkout consistency (#580)
+
+The owner approved this plan in the implementation chat on December 23, 2026.
+Three Node tests in `tests/line-endings.test.js` run through `test:quality` in the
+mandatory fixtures job and full local preflight. The existing complexity test
+covers identity stability but cannot detect a misconfigured checkout.
+
+| Risk | Expected outcome | Evidence |
+| --- | --- | --- |
+| Platform-dependent source and hash inputs | LF with autocrlf true and false, unchanged media and empty migration | Missing policy RED then sample GREEN. Full checkout comparison runs in fixtures. |
+| CRLF hidden by staging or checkout conversion | Reject CRLF index and mixed worktree with offending paths | Isolated Git test passed |
+| False rejection of exceptions | Allow binary data, -text and intentional CRLF checkout | Isolated Git test passed |
+
+See [Windows migration and verification](line-endings.md). Native Windows execution
+remains separate from Linux Git simulation. No application, permissions, storage,
+concurrency or UI behavior changes require browser coverage.
