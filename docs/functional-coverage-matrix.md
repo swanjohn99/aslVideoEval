@@ -14,6 +14,17 @@ Use this row format when extending the register; it is a template, not an implem
 
 Consider permissions, persistence, cancellation, recovery, concurrency and accessibility where applicable, as well as normal journeys and business rules. Link material exclusions and owner-accepted deferrals from the feature plan. Update rows at PR review with actual assertions, execution results and unresolved risks. A planned scenario or source-text match is not verified evidence; a partial assertion must remain partial. Reuse existing rows when the same scenario already exists rather than duplicating coverage claims. There is no browser coverage percentage or arbitrary test-count requirement; existing coverage/mutation gates and original-test protections remain unchanged.
 
+### Manual Studio recordings ([#570](https://github.com/swanjohn99/aslVideoEval/issues/570))
+
+Owner direction in the #570 conversation limits recording to the [manual workflow](testing-strategy.md#manual-video-review-570). The three isolated journeys in `scripts/video-review/journeys.mjs` are manual/visual only. No existing automated assertion moves out of PR acceptance.
+
+| Journey and role | What the reviewer checks | Evidence and limits |
+| --- | --- | --- |
+| Feedback · teacher | The marker returns from 15 s to 5 s and opens the saved note. | Manual/visual. Draft marker only. Publication and role isolation remain separate automated checks. |
+| Quiz · student | The standard clip pauses at 5 s and 10 s, displays the corresponding question and resumes after each answer. | Manual/visual. Two separate review intervals. |
+| Offline · student | After submitting offline, reconnecting and reloading Studio, the recovered clip advances from 30 s. | Manual/visual. Reload occurs after synchronization. Offline reload, teacher recovery and lost acknowledgements remain separate gaps. |
+| Recording tools | Explicit dispatch, upload on failure, correctly timed SRT intervals, failure captions and truncation rejection. | `tests/functional-domain/manual-video-review.test.js` runs through `test:functional` without recording or starting a browser. |
+
 ### Synthetic MP4 playback ([#570](https://github.com/swanjohn99/aslVideoEval/issues/570))
 
 The owner approved the fixture matrix in the #570 implementation conversation. The [short generation run](https://github.com/swanjohn99/aslVideoEval/actions/runs/51504267344) produced a 23,989-byte clip. After the [Ubuntu short probe](https://github.com/swanjohn99/aslVideoEval/actions/runs/51505700035/job/159174870959) passed on Chromium 156.0.8078.4 at `d0339b88`, the [second generation run](https://github.com/swanjohn99/aslVideoEval/actions/runs/51505957534) produced standard (339,317 bytes) and alternate (346,325 bytes). The temporary workflow is separate from PR acceptance.

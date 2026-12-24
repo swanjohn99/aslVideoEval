@@ -1,0 +1,65 @@
+name: Manual video review
+run-name: Manual video review · ${{ inputs.journey }} · ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      journey:
+        description: Choose the synthetic Studio journey to record
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - feedback
+          - quiz
+          - offline
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    name: Record Studio journeys
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Install review video tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+      - name: Record and caption isolated journeys
+        env:
+          JOURNEY: ${{ inputs.journey }}
+        run: node scripts/video-review/run.mjs "$JOURNEY"
+      - name: Upload review evidence
+        if: always()
+        id: evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/review-*/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Summarize review intervals and missing evidence
+        if: always()
+        env:
+          ARTIFACT: ${{ steps.evidence.outputs.artifact-url }}
+        run: |
+          indexes=(test-results/review-*/index.md)
+          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" ]]; then
+            echo "[Download recordings and subtitles]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
+            cat "${indexes[0]}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Review evidence incomplete. Check setup, recording and upload logs." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
