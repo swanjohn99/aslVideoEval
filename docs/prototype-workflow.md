@@ -43,3 +43,11 @@ Use this path when porting an accepted, SHA-frozen `prototype` version that has 
 - Obtain one consolidated, scope-bound owner approval listing all existing test files to modify (within the 30-file cap) and post the exact `ORIGINAL-TEST-EXCEPTION` comment (`base`, `head`, `paths`, `reason`) on the PR.
 - Restrict additional edits to demonstrable integration gaps against newer `main` commits (for example, new lint rules, recently added tests, or behavior merged to `main` after `prototype` was cut).
 - All `main` coverage, code quality, red-green, and `PR acceptance` gates remain mandatory and unchanged.
+
+### Final audit and handoff (#579)
+
+1. Fetch both tips and merge current main into prototype immediately before the final audit. Resolve conflicts and run prototype preflight. Use the owner sync operation only for a fast-forward. Repeat the audit if either revision changes before acceptance.
+2. Record the audited main SHA, accepted prototype SHA and audit run in the integration plan. Pin the port to that exact prototype SHA. Use owner freeze for a long port. Refresh can create the acceptance tag later only if the branch still matches.
+3. On a clean, committed main-based integration branch after fetching main, run `npm run vpi:check`. This includes lesson and assignment Chromium tests. Run both after selector edits. Run full preflight before pushing. Only full preflight can issue a receipt.
+4. For approved existing-test changes run `npm run pr:exception -- --reason "explain the changed expectations"`. Review the generated paths against the agreed scope. Only the owner posts the approval. Regenerate after either SHA moves or post `ORIGINAL-TEST-EXCEPTION REVOKE` to replay unchanged originals.
+5. After merge, check outstanding work and close or resolve PRs in both directions. Use [owner refresh](../PROTOTYPE.md) with the passing PR head. Verify the archive, refreshed tip and deployment. Update the handover base on prototype before new work. Review merged port and fix branches individually before deleting any. Never prune unmerged work.

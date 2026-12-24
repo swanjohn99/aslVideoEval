@@ -13,11 +13,12 @@ import {buildReceipt, checkLocalGuards, formatReceiptBlock, sha256File} from './
 const args = process.argv.slice(2);
 const prototype = currentMode() === 'prototype';
 const quick = args.includes('--quick');
-const targets = args.filter(arg => arg !== '--quick');
+const vpi = args.includes('--vpi');
+const targets = args.filter(arg => arg !== '--quick' && arg !== '--vpi');
 const [target = 'origin/main'] = targets;
-if (targets.length > 1 || target.startsWith('-') || (prototype && target !== 'origin/main') ||
-    (quick && !prototype && (process.env.GITHUB_ACTIONS || process.env.GITHUB_EVENT_NAME || process.env.CI))) {
-  console.error('Usage: npm run preflight -- [--quick] [target-ref]');
+if ((vpi && (quick || prototype)) || targets.length > 1 || target.startsWith('-') || (prototype && target !== 'origin/main') ||
+    ((quick || vpi) && !prototype && (process.env.GITHUB_ACTIONS || process.env.GITHUB_EVENT_NAME || process.env.CI))) {
+  console.error('Usage: npm run preflight -- [--quick|--vpi] [target-ref]');
   process.exit(2);
 }
 
@@ -126,6 +127,19 @@ async function full() {
   } catch (error) {
     failures.push('classifications');
     console.error(error.message, 'Review browser-only evidence with the owner. No hashes changed.');
+  }
+  if (vpi) {
+    check('inventory', process.execPath, ['--test', 'tests/pr-test-inventory.test.js']);
+    for (const tool of ['lint', 'architecture', ...source.jobs.static.strategy.matrix.tool]) {
+      run('quality:' + tool, base);
+    }
+    check('red-green', process.execPath, ['scripts/red-green.mjs', base]);
+    run('test:coverage', base);
+    check('authoring-chromium', process.execPath, ['--test',
+      'tests/functional-sync/browser/authoring-rich-text-video.test.js',
+      'tests/functional-sync/browser/authoring-quizzes-cutover.test.js']);
+    console.log('Focused VPI checks only. Run full preflight before pushing. No receipt emitted.');
+    return;
   }
   const results = {};
   const groups = plan(source, originalCommands);

@@ -15,12 +15,12 @@ export async function archiveAndRefresh({expected, main, integrated, outstanding
   if (await api.head('prototype') !== expected) throw Error('Prototype moved before archival.');
   await api.createTag(archive, expected);
   if (await api.tag(archive) !== expected) throw Error('Archive verification failed; prototype preserved.');
-  // GitHub updateRefs checks every beforeOid and applies the changes atomically.
-  // This also detects main advancing, or the archive being altered/deleted.
+  // Compare prototype and both tags atomically. Protected main is checked before and after.
   await api.update([
     {name:'refs/tags/' + archive, beforeOid:expected, afterOid:expected},
     {name:'refs/heads/main', beforeOid:main, afterOid:main},
-    {name:'refs/heads/prototype', beforeOid:expected, afterOid:main, force:true}
+    {name:'refs/heads/prototype', beforeOid:expected, afterOid:main, force:true},
+    {name:'refs/tags/prototype-accepted/' + expected, beforeOid:expected, afterOid:expected}
   ]);
   if (await api.head('prototype') !== main) throw Error('Prototype changed after refresh; do not deploy this candidate.');
   await api.redeploy(main);
@@ -68,6 +68,64 @@ function readIntegrationRecord() {
   return record;
 }
 
+export async function directRefresh(inputs, main, api) {
+  const {expected_sha:expected, integrated_sha:integrated} = inputs;
+  if (!validSha(expected) || !validSha(integrated) || inputs.no_unresolved_work !== 'true')
+    throw Error('Supply exact accepted and integrated SHAs and confirm no unresolved work.');
+  await api.integration(integrated, main);
+  if (await api.open('outgoing') || await api.open('incoming'))
+    throw Error('Resolve all PRs from or targeting prototype before refresh.');
+  if (await api.head('prototype') !== expected) throw Error('Prototype moved before freeze.');
+  if (await api.accepted() === null) await api.freeze(expected);
+  const frozen = await api.accepted();
+  if (frozen !== expected) throw Error('Accepted tag does not match prototype.');
+  return {integrated, frozen, outstanding:[]};
+}
+
+async function refresh({event, actor, captured, head, tag, createTag, freeze}) {
+  const expected = event.inputs.expected_sha;
+  const acceptedName = 'prototype-accepted/' + expected;
+  const open = async direction => {
+    const filter = direction === 'incoming' ? 'base=prototype' : 'head=' + actor + ':prototype';
+    const pulls = await github('pulls?state=open&' + filter + '&per_page=1');
+    if (!Array.isArray(pulls)) throw Error('Cannot verify open pull requests.');
+    return pulls.length > 0;
+  };
+  const api = {
+    head, tag, createTag, update:graphqlUpdate, freeze, open,
+    accepted:async () => {
+      const matches = await github('git/matching-refs/tags/' + acceptedName);
+      if (Array.isArray(matches) && matches.length === 0) return null;
+      return tag(acceptedName);
+    },
+    integration:async (integrated, latest) => {
+      const comparison = await github('compare/' + integrated + '...' + latest);
+      if (!['ahead','identical'].includes(comparison.status)) throw Error('Integration commit is not on captured main.');
+      const checks = await github('commits/' + integrated + '/check-runs?per_page=100');
+      const gate = checks.check_runs.filter(check => check.name === 'PR acceptance').sort((a,b) => b.id-a.id)[0];
+      if (!gate || gate.app?.slug !== 'github-actions' || gate.conclusion !== 'success') throw Error('Integrated revision has no passing PR acceptance check.');
+    },
+    redeploy:async () => {}
+  };
+  let evidence;
+  if (event.inputs.integrated_sha) {
+    evidence = await directRefresh(event.inputs, captured, api);
+  } else {
+    const record = readIntegrationRecord();
+    if (record.accepted_sha !== expected || record.owner !== actor)
+      throw Error('Main must contain the owner-reviewed integration record for this accepted SHA.');
+    if (await open('incoming') || await open('outgoing')) throw Error('Resolve open prototype PRs first.');
+    evidence = {integrated:record.integrated_sha,outstanding:record.unresolved_work,frozen:await tag(acceptedName)};
+  }
+  const result = await archiveAndRefresh({expected,main:captured,...evidence,
+    archive:'prototype-archive/' + process.env.GITHUB_RUN_ID + '-' + process.env.GITHUB_RUN_ATTEMPT + '-' + expected, api});
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+    '## Prototype refresh', 'Owner: ' + actor, 'Accepted: ' + expected, 'Integrated: ' + evidence.integrated,
+    'No unresolved work confirmed by ' + (event.inputs.integrated_sha ? 'owner dispatch' : 'reviewed record'),
+    'Archive: ' + result.archive, ''
+  ].join('\n\n'));
+}
+
 async function main() {
   if (process.env.GITHUB_REF !== 'refs/heads/main' || process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch')
     throw Error('Cycle management is owner-triggered on main only.');
@@ -86,6 +144,10 @@ async function main() {
     const prs = await github('pulls?state=open&head=' + repository.owner.login + ':prototype&per_page=100');
     if (prs.length) throw Error('Prototype has an open pull request. Resolve outstanding work first.');
   };
+  const freeze = sha => graphqlUpdate([
+    {name:'refs/heads/prototype',beforeOid:sha,afterOid:sha},
+    {name:'refs/tags/prototype-accepted/' + sha,beforeOid:zero,afterOid:sha}
+  ]);
   if (mode === 'initialize') {
     // An existing branch causes the atomic create to fail; never reset it here.
     await graphqlUpdate([
@@ -110,30 +172,11 @@ async function main() {
     ]);
   } else if (mode === 'freeze') {
     if (!validSha(expected)) throw Error('An exact accepted prototype SHA is required.');
-    await graphqlUpdate([
-      {name:'refs/heads/prototype',beforeOid:expected,afterOid:expected},
-      {name:'refs/tags/prototype-accepted/' + expected,beforeOid:zero,afterOid:expected}
-    ]);
+    await freeze(expected);
     if (await tag('prototype-accepted/' + expected) !== expected) throw Error('Frozen SHA verification failed.');
     return;
   } else if (mode === 'refresh') {
-    const record = readIntegrationRecord();
-    if (record.accepted_sha !== expected || record.owner !== actor) throw Error('Main must contain the owner-reviewed integration record for this accepted SHA.');
-    const api = {
-      head, tag, createTag, update:graphqlUpdate,
-      integration:async (integrated, latest) => {
-        const comparison = await github('compare/' + integrated + '...' + latest);
-        if (!['ahead','identical'].includes(comparison.status)) throw Error('Integration commit is not on captured main.');
-        const checks = await github('commits/' + integrated + '/check-runs?per_page=100');
-        const gate = checks.check_runs.filter(check => check.name === 'PR acceptance').sort((a,b) => b.id-a.id)[0];
-        if (!gate || gate.app?.slug !== 'github-actions' || gate.conclusion !== 'success') throw Error('Integrated revision has no passing PR acceptance check.');
-        await requireNoOutgoingPR();
-      },
-      redeploy:async () => {}
-    };
-    await archiveAndRefresh({expected, main:captured, integrated:record.integrated_sha,
-      outstanding:record.unresolved_work, frozen:await tag('prototype-accepted/' + expected),
-      archive:'prototype-archive/' + process.env.GITHUB_RUN_ID + '-' + process.env.GITHUB_RUN_ATTEMPT + '-' + expected, api});
+    await refresh({event, actor, captured, head, tag, createTag, freeze});
   } else throw Error('Select initialize, sync, freeze or refresh.');
   if (await head('prototype') !== captured) throw Error('Prototype no longer equals captured main; no deployment requested.');
   await github('actions/workflows/deploy-prototype.yml/dispatches', {method:'POST',body:JSON.stringify({ref:'main',inputs:{expected_sha:captured}})});

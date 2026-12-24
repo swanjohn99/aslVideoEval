@@ -20,11 +20,13 @@ No exploration has started. Existing rollout, release verification and storage
 are reused. No application data reset is authorized by ordinary deployment or
 cycle refresh. See [deployment and recovery](docs/prototype-deployment.md).
 
-Before refresh, commit an owner-reviewed `docs/prototype-integration.json` on
-main with `owner`, `accepted_sha`, `integrated_sha` and `unresolved_work: []`.
-The accepted SHA must have been frozen by the owner workflow; the integrated
-revision must be on main with passing PR acceptance. Selected production
-changes are ported through a main-based development PR, never prototype-to-main.
+For refresh, enter the exact accepted prototype SHA in `expected_sha` and the
+merged integration PR head in `integrated_sha`. Confirm all work is resolved.
+The owner workflow checks ancestry, PR acceptance and open PRs in both
+directions, freezes an untagged matching head, verifies an archive and then
+updates prototype. A previously reviewed `docs/prototype-integration.json`
+on main remains usable with a frozen head and blank `integrated_sha`.
+Never open a direct prototype-to-main PR.
 
 ### Catch up before starting work
 
