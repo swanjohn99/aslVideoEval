@@ -120,11 +120,11 @@ test('current Classes editor opens embedded Authoring and persists teacher instr
   };
   await openEmbedded();
   const authoring=page.locator('[data-authoring]');
-  await authoring.locator('[data-authoring-text]').click();
+  await authoring.locator('[data-fixed-add-instruction]').click();
   const text='Practice the introduction before responding.';
-  await authoring.locator('[contenteditable="true"]').fill(text);
-  await authoring.locator('[data-authoring-save]').click();
-  await authoring.locator('[data-authoring-list]').getByText(text).waitFor({state:'visible'});
+  await authoring.locator('[data-authoring-editor] [contenteditable="true"]').fill(text);
+  await authoring.locator('[data-authoring-editor] [data-submit]').click();
+  await authoring.locator('[data-comments]').getByText(text).waitFor({state:'visible'});
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state:'hidden'});
 
@@ -132,10 +132,11 @@ test('current Classes editor opens embedded Authoring and persists teacher instr
   await page.getByRole('button',{name:'Expand to show units for Functional ASL'}).click();
   await page.getByRole('button',{name:'Expand to show lessons and assignments for Introductions'}).click();
   await openEmbedded();
-  await authoring.locator('[data-authoring-list]').getByText(text).waitFor({state:'visible'});
+  await authoring.locator('[data-comments]').getByText(text).waitFor({state:'visible'});
+  await authoring.locator('[data-fixed-add-instruction]').click();
   await authoring.locator('[data-authoring-file]').setInputFiles(await syntheticVideo(page));
   await page.getByRole('dialog').getByRole('button',{name:'Use video',exact:true}).click();
-  await authoring.locator('[data-authoring-list] button').filter({hasText:/^Video instruction/}).first().waitFor({timeout:120000});
+  await authoring.locator('[data-comments] .unit-comment').filter({hasText:/Replace video/}).first().waitFor({timeout:120000});
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state:'hidden'});
 
@@ -143,5 +144,5 @@ test('current Classes editor opens embedded Authoring and persists teacher instr
   await page.getByRole('button',{name:'Expand to show units for Functional ASL'}).click();
   await page.getByRole('button',{name:'Expand to show lessons and assignments for Introductions'}).click();
   await openEmbedded();
-  await authoring.locator('[data-authoring-list] button').filter({hasText:/^Video instruction/}).first().waitFor({timeout:120000});
+  await authoring.locator('[data-comments] .unit-comment').filter({hasText:/Replace video/}).first().waitFor({timeout:120000});
 });

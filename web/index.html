@@ -42,7 +42,7 @@
       <div class="studio-startup-main"><p id="studio-startup-message" role="status">Opening Studio…</p><a id="studio-startup-retry" href="" hidden>Retry</a></div>
       <aside class="studio-startup-side" aria-hidden="true"><div class="studio-startup-tabs">Refresh · Lesson · Assignment · Left · Right</div><div class="studio-startup-placeholder"></div><div class="studio-startup-placeholder"></div><div class="studio-startup-placeholder"></div></aside>
     </section>
-    <div id="studio-panel-divider" role="separator" aria-label="Resize discussion panel" aria-orientation="vertical" aria-controls="video-list-panel unit-discussion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="35" tabindex="0" title="Drag to resize; double-click to reset"></div>
+<!-- html-partial: studio-divider.html -->    <div id="studio-panel-divider" role="separator" aria-label="Resize discussion panel" aria-orientation="vertical" aria-controls="unit-discussion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="35" tabindex="0" title="Drag to resize; double-click to reset"></div><!-- /html-partial -->
     <section id="teacher-empty-classes" class="teacher-empty-classes" hidden aria-label="Getting started with classes"><p></p></section>
     <section id="submission-view" class="submission-view" hidden aria-label="Submit evaluated videos"><div class="submission-view-heading"><div><span class="eyebrow">ASSIGNMENT SUBMISSIONS</span><h1>Submission</h1><p id="submission-view-breadcrumb" class="muted"></p></div><div class="submission-view-actions"><button id="submission-review" class="quiet">Back to review</button><button id="submit-all" class="primary">Submit all</button></div></div><p id="submission-view-note" class="muted">Evaluated videos saved in this assignment’s Chrome cache are ready to submit.</p><div id="submission-view-list" class="submission-view-list"></div></section>
     <aside id="video-list-panel" class="video-list-panel" aria-label="Video details">
@@ -94,7 +94,7 @@
     </section>
     <section id="studio-empty-content" class="studio-empty-content" role="status" hidden></section>
     <section id="unit-discussion" class="unit-discussion" aria-label="Unit video discussion" hidden></section>
-    <aside id="feedback-panel" class="feedback-panel" hidden>
+<!-- html-partial: studio-feedback.html -->    <aside id="feedback-panel" class="feedback-panel" hidden>
       <div id="feedback-resize-handle" class="feedback-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize video and feedback panels" aria-valuemin="240" aria-valuemax="720" aria-valuenow="300" tabindex="0"></div>
       <button id="close-feedback" type="button" class="feedback-close-button" aria-label="Close feedback panel" hidden><span aria-hidden="true">×</span> Close</button>
       <div id="no-feedback" class="empty-panel">Choose Add feedback to comment at the current video time, or select a timestamp below the seeker.</div>
@@ -112,7 +112,7 @@
         <details class="private-details"><summary>Private instructor note</summary><textarea id="private-note" rows="2" aria-label="Private instructor note"></textarea><small>Not included in student feedback.</small></details>
         <div class="row"><button id="done-feedback" type="button" class="primary" hidden>Done</button><button id="feedback-save-library" class="small" type="button" hidden>Save to Library</button><button id="remove-feedback" class="quiet danger">Remove Feedback</button></div>
       </div>
-    </aside>
+    </aside><!-- /html-partial -->
   </main>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <div id="busy" class="busy" role="status" hidden><div class="spinner"></div><h2 id="busy-label">Saving your clip…</h2><p>Your current review is preserved.</p></div>
@@ -224,7 +224,7 @@
   <dialog id="server-dialog"><div class="dialog-heading"><h2 id="server-heading">Connection</h2><button data-close class="icon-button" aria-label="Close connection status">×</button></div><p id="server-status" role="status" aria-live="polite">Checking connection…</p><p id="server-address" class="muted"></p><p id="browser-limits" class="muted" hidden>Automatic conversion, cleanup, physical library deletion, and native folder opening are unavailable in browser-folder mode.</p><div class="row"><button id="storage-reconnect" hidden>Reconnect video folder</button><button id="storage-library" hidden>Set up/change library folder</button></div></dialog>
   <dialog id="controller-dialog"><div class="dialog-heading"><h2>Controller settings</h2><button data-close class="icon-button" aria-label="Close setup">×</button></div><p id="pad-detail">Connect your controller, then press a button with this app focused.</p><div class="controller-layout"><label>Button labels<select id="pad-labels"><option value="positions">Physical positions</option><option value="xbox">Xbox labels</option><option value="playstation">PlayStation labels</option></select></label><label>Recording countdown<select id="countdown-setting"><option value="0">No countdown</option><option value="3">3 seconds</option><option value="5">5 seconds</option><option value="10">10 seconds</option></select></label></div><div id="pad-bindings" class="pad-bindings"></div><details><summary>Customize keyboard shortcuts</summary><div id="shortcut-bindings" class="pad-bindings"></div></details><p class="muted">Direction pad moves focus in menus. Triggers seek during playback. Put the controller down while signing. Device compatibility needs testing with your own controller.</p><div class="dialog-footer"><button id="reset-pad">Reset controls</button><button data-close class="primary">Back to review</button></div></dialog>
   <!-- Inert component templates: parse stable markup once. -->
-  <template id="studio-discussion-template">
+  <!-- html-partial: studio-discussion.html -->  <template id="studio-discussion-template">
     <div class="unit-watch review-stage">
     <header class="stage-heading unit-stage-heading">
     <div class="unit-title-group">
@@ -241,7 +241,7 @@
     <div class="unit-assignment-notice" data-assignment-notice role="note" hidden>
     </div>
     <div class="unit-player video-shell">
-    <video playsinline preload="metadata" aria-label="Lesson video">
+    <video data-authoring-player playsinline preload="none" aria-label="Lesson video">
     </video>
     <div class="unit-video-warning" data-video-warning role="alert" hidden>
     <div class="unit-video-warning-card">
@@ -294,42 +294,42 @@
     <div data-focused-text-body>
     </div>
     </section>
-    <form data-form id="unit-stage-composer" class="unit-stage-composer" hidden>
+    <form data-form data-authoring-editor id="unit-stage-composer" class="unit-stage-composer" hidden>
     <div class="unit-composer-header">
     <div class="unit-composer-title-wrap">
-    <label for="unit-comment-body" data-composer-heading>Add a comment</label>
+    <label for="unit-comment-body" data-composer-heading data-authoring-editor-heading>Add a comment</label>
     <div class="unit-reply-banner" data-reply-banner hidden>
     <span data-reply-label>
     </span>
     <button type="button" class="unit-text-button" data-cancel-reply>Cancel reply</button>
     </div>
     </div>
-    <button type="button" class="quiet small" data-close-composer>Close</button>
+    <button type="button" class="quiet small" data-close-composer data-authoring-cancel>Close</button>
     </div>
     <div class="unit-composer-timestamp" data-composer-timestamp hidden>
-    <button type="button" class="quiet small" data-capture>Capture 00:00</button>
-    <span class="unit-captured" data-captured>
+    <button type="button" class="quiet small" data-capture data-authoring-clear-timestamp>Capture 00:00</button>
+    <span class="unit-captured" data-captured data-authoring-editor-timestamp>
     </span>
     </div>
     <textarea id="unit-comment-body" rows="7" maxlength="2000" placeholder="Share what you noticed…">
     </textarea>
-    <!-- html-partial: studio-question.html --><div class="unit-question-box" data-question-box data-authoring-quiz hidden>
-<label class="unit-question-toggle-label">
-<input type="checkbox" data-question-toggle> Add as timestamped quiz checkpoint</label>
-<div class="unit-question-fields" data-question-fields hidden>
-<label>Choices (one per line; leave blank for open-ended)<textarea rows="3" data-question-choices placeholder="Option A&#10;Option B">
-</textarea>
-</label>
-<label>Correct choice<select data-question-correct>
-</select>
-</label>
-</div>
-</div><!-- /html-partial -->
+    <div class="unit-question-box" data-question-box data-authoring-quiz hidden>
+    <label class="unit-question-toggle-label">
+    <input type="checkbox" data-question-toggle> Add as timestamped quiz checkpoint</label>
+    <div class="unit-question-fields" data-question-fields hidden>
+    <label>Choices (one per line; leave blank for open-ended)<textarea rows="3" data-question-choices placeholder="Option A&#10;Option B">
+    </textarea>
+    </label>
+    <label>Correct choice<select data-question-correct>
+    </select>
+    </label>
+    </div>
+    </div>
     <div class="unit-composer-footer">
     <div class="unit-video-compose">
-    <button type="button" class="quiet small" data-record-feedback>Record video</button>
-    <button type="button" class="quiet small" data-upload-feedback>Upload video</button>
-    <input type="file" accept="video/*" data-comment-file hidden>
+    <button type="button" class="quiet small" data-record-feedback data-authoring-record>Record video</button>
+    <button type="button" class="quiet small" data-upload-feedback data-authoring-upload>Upload video</button>
+    <input type="file" accept="video/*" data-comment-file data-authoring-file hidden>
     <span class="unit-video-selected" data-video-selected>
     </span>
     <button type="button" class="quiet small" data-preview-feedback hidden>Preview</button>
@@ -357,7 +357,7 @@
     <span data-instructions-chevron aria-hidden="true">▸</span> <span data-instructions-label>Teacher instructions</span>
     </button>
     </h2>
-    <button type="button" class="quiet small unit-add-instruction unit-fixed-add-instruction" data-fixed-add-instruction aria-controls="unit-stage-composer" hidden>+ Add instruction</button>
+    <button type="button" class="quiet small unit-add-instruction unit-fixed-add-instruction" data-fixed-add-instruction data-authoring-text aria-controls="unit-stage-composer" hidden>+ Add instruction</button>
     </div>
     </div>
     </header>
@@ -379,16 +379,16 @@
     </div>
     </div>
     </aside>
-  </template>
+  </template><!-- /html-partial -->
   <template id="studio-content-card-template">
     <button type="button" class="teacher-content-button" aria-controls="unit-comments-panel">
       <span class="teacher-content-names"><span class="teacher-content-class"></span><span class="teacher-content-title"></span><span class="teacher-content-review-count" hidden></span><span class="teacher-content-deadline" hidden></span></span>
       <span class="teacher-content-chevron" aria-hidden="true"></span>
     </button>
   </template>
-  <template id="studio-comment-card-template">
+<!-- html-partial: studio-card.html -->  <template id="studio-comment-card-template">
     <article class="unit-comment"><header></header><p></p><footer><span class="unit-comment-actions"></span></footer></article>
-  </template>
+  </template><!-- /html-partial -->
   <template id="studio-review-group-template">
     <section class="unit-student-review"><header class="unit-student-review-heading"><strong></strong><span></span></header><button type="button" class="quiet small unit-review-done"></button></section>
   </template>

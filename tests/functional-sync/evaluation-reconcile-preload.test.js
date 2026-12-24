@@ -210,7 +210,7 @@ test('preloadAuthoringModules memoizes side-effect-free imports and scheduleAuth
   assert.equal(first, second, 'default preload must memoize into a single promise');
   const loaded = await first;
   assert.equal(typeof loaded.instructions.authoringInstructionRows, 'function');
-  assert.equal(typeof loaded.editor.bindAuthoringEditor, 'function');
+  assert.equal(typeof loaded.editor.bindStudioShell, 'function');
 
   // Custom loaders path
   const custom = await preloadAuthoringModules({
@@ -311,9 +311,13 @@ test('Classes and Library offline service workers include the complete Authoring
       '/studio-authoring.js',
       '/studio-authoring.css',
       '/studio-authoring-instructions.js',
-      '/studio-authoring-editor.js',
-      '/studio-authoring-media.js',
+      '/studio-authoring-shell.js',
+      '/studio-authoring-lock.js',
       '/studio-authoring-mutations.js',
+      '/studio-transport.js',
+      '/studio-workspace-responses.js',
+      '/studio-media-intents.js',
+      '/unit-discussion.js',
       '/studio-question-controls.js',
       '/studio-comment-rich-text.js',
       '/studio-composer-labels.js',
@@ -326,9 +330,7 @@ test('Classes and Library offline service workers include the complete Authoring
       '/shared/classes-data/instructional-content.js'
     ];
     const forbiddenEvaluationAssets = [
-      '/app.js',
-      '/unit-discussion.js',
-      '/teacher-studio-evaluation.js'
+      '/app.js'
     ];
 
     const cacheBefore = {};
@@ -348,7 +350,7 @@ test('Classes and Library offline service workers include the complete Authoring
     }
 
     // Simulate a release upgrade modifying a lazy Authoring module -> both SW cache keys must rotate
-    const editorPath = join(root, 'studio-authoring-editor.js');
+    const editorPath = join(root, 'studio-authoring-shell.js');
     const editorSrc = await readFile(editorPath, 'utf8');
     await writeFile(editorPath, editorSrc + '\n// release-upgrade-514\n');
     await buildClassesOffline(root);

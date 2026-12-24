@@ -186,12 +186,19 @@ export function summary(report) {
   }
   return runtimes;
 }
-function branchStillCovered(previous, file, item) {
-  const matching = item.context
-    ? file.branches.filter(branch => branch.context === item.context)
-    : previous.source === file.source
-      ? file.branches.filter(branch => branch.line === item.line)
-      : [];
+function branchStillCovered(previous, previousLines, file, item) {
+  let matching = [];
+  if (item.context) {
+    matching = file.branches.filter(branch => branch.context === item.context);
+  } else if (previous.source === file.source) {
+    matching = file.branches.filter(branch => branch.line === item.line);
+  } else {
+    const sourceLine = previousLines[item.line - 1]?.trim();
+    if (sourceLine) {
+      const currentLines = file.source.split('\n');
+      matching = file.branches.filter(branch => branch.anchor === item.anchor && currentLines[branch.line - 1]?.trim() === sourceLine);
+    }
+  }
   return matching.length > 0 && matching.every(branch => branch.hits > 0);
 }
 function sourceLinePresent(previousLines, file, item) {
@@ -247,7 +254,7 @@ export function compare(before, after, commonHead, classifications = []) {
           }
           continue;
         }
-        if (metric === 'branches' && branchStillCovered(previous, file, item)) {
+        if (metric === 'branches' && branchStillCovered(previous, previousLines, file, item)) {
           retainedBranches.push({file: file.file, line: item.line, key: item.key});
           continue;
         }

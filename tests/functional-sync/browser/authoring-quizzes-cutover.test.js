@@ -40,29 +40,34 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   assert.equal(popups, 0, 'Row launcher must not open a new tab');
 
   // Upload an instruction video so we can attach a timestamped video quiz checkpoint.
+  await authoring.locator('[data-fixed-add-instruction]').click();
   await authoring.locator('[data-authoring-file]').setInputFiles(await syntheticVideo(page));
   await page.getByRole('dialog').getByRole('button', {name: 'Use video', exact: true}).click();
-  const videoRow = authoring.locator('[data-authoring-list] button').filter({hasText: /^Video instruction/}).first();
+  const videoRow = authoring.locator('[data-comments] .unit-comment').filter({hasText: /Replace video/}).first();
   await videoRow.waitFor({timeout: 120000});
   await videoRow.click();
 
   // 2. Video quiz checkpoint add + cancel round trip (zero-based correct choice).
-  await authoring.locator('[data-authoring-text]').click();
+  await authoring.locator('[data-fixed-add-instruction]').click();
   const checkpointBox = authoring.locator('[data-question-box]');
   await checkpointBox.waitFor({state: 'visible'});
   await authoring.locator('[data-question-toggle]').check();
-  await authoring.locator('[data-authoring-editor-host] [contenteditable="true"]').fill('Which sign opens the greeting?');
+  await authoring.locator('[data-authoring-editor] [contenteditable="true"]').fill('Which sign opens the greeting?');
   await authoring.locator('[data-question-choices]').fill('Wave\nBow');
   await authoring.locator('[data-question-correct]').selectOption('0');
-  await authoring.locator('[data-authoring-save]').click();
-  await authoring.locator('[data-authoring-status]').filter({hasText: 'Instructions saved.'}).waitFor();
-  await authoring.locator('[data-authoring-list] button').filter({hasText: /^Quiz checkpoint/}).first().waitFor();
+  await authoring.locator('[data-authoring-editor] [data-submit]').click();
+  const quizRow = authoring.locator('[data-comments] .unit-comment').filter({hasText: 'Which sign opens the greeting?'}).first();
+  await quizRow.waitFor({state: 'visible'});
 
   // Cancel a checkpoint edit without persisting.
-  await authoring.locator('[data-authoring-edit]').click();
-  await authoring.locator('[data-authoring-editor-host] [contenteditable="true"]').fill('Canceled checkpoint text');
-  await authoring.locator('[data-authoring-cancel]').click();
-  assert.match(await authoring.locator('[data-authoring-viewer-body]').textContent(), /Which sign opens the greeting\?/);
+  await quizRow.locator('[data-instruction-action="edit-question"]').click();
+  const cpDialog = authoring.locator('dialog[data-checkpoint-editor]');
+  await cpDialog.waitFor({state: 'visible'});
+  await cpDialog.locator('[data-prompt]').fill('Canceled checkpoint text');
+  page.once('dialog', d => d.accept());
+  await cpDialog.locator('[data-cancel]').click();
+  await cpDialog.waitFor({state: 'hidden'});
+  await quizRow.waitFor({state: 'visible'});
 
   // 3. Reload /classes and verify video checkpoint persistence via the second launcher (node editor [data-edit-studio]).
   await authoring.locator('[data-authoring-back]').click();
@@ -74,7 +79,7 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   await nodeDialog.locator('[data-edit-studio]').click();
   await authoring.waitFor({state: 'visible'});
   assert.equal(popups, 0, 'Node-editor launcher must not open a new tab');
-  await authoring.locator('[data-authoring-list] button').filter({hasText: /^Quiz checkpoint/}).first().waitFor();
+  await authoring.locator('[data-comments] .unit-comment').filter({hasText: 'Which sign opens the greeting?'}).first().waitFor();
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
 
@@ -102,6 +107,7 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   // Edit + cancel leaves saved prompt intact.
   await quizSection.locator('[data-authoring-quiz-row-edit]').first().click();
   await quizSection.locator('[data-authoring-quiz-prompt]').fill('Discarded quiz prompt');
+  page.once('dialog', d => d.accept());
   await quizSection.locator('[data-authoring-quiz-cancel]').click();
   await quizSection.locator('[data-authoring-quiz-list]').getByText('What is the first sign?').waitFor();
 

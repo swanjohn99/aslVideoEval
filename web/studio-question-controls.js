@@ -279,7 +279,7 @@ function wireQuizPanelListeners(els, handlers, signal) {
   const opts = signal ? {signal} : undefined;
   const bindings = [
     [els.addBtn, 'click', () => handlers.openForm(null)],
-    [els.cancelBtn, 'click', handlers.closeForm],
+    [els.cancelBtn, 'click', handlers.cancelForm],
     [els.saveBtn, 'click', () => { void handlers.saveQuestionForm(); }],
     [els.captureBtn, 'click', handlers.captureTime],
     [els.typeEl, 'change', handlers.onTypeChange],
@@ -295,13 +295,13 @@ function wireQuizPanelListeners(els, handlers, signal) {
 }
 
 export function bindAssessmentQuizPanel(root, {
-  getItem,
-  getPlayerSeconds = () => 0,
-  canEdit = () => true,
-  active = () => true,
+  getItem = null,
+  getPlayerSeconds = () => Number(0),
+  canEdit = () => Boolean(true),
+  active = () => Boolean(true),
   signal = null,
-  onSavePatch,
-  onRefreshItem,
+  onSavePatch = null,
+  onRefreshItem = null,
   onError = () => {},
   onStatus = () => {}
 } = {}) {
@@ -326,10 +326,12 @@ export function bindAssessmentQuizPanel(root, {
   const setBusy = busy => {
     saving = busy;
     const locked = busy || disabled || !canEdit();
-    for (const control of [els.addBtn, els.writtenCheckbox, els.saveBtn, els.captureBtn]) {
+    for (const control of [els.addBtn, els.writtenCheckbox, els.saveBtn, els.captureBtn,
+      els.promptEl, els.secondsEl, els.typeEl, els.choicesEl]) {
       if (control) control.disabled = locked;
     }
     if (els.cancelBtn) els.cancelBtn.disabled = busy;
+    if (els.correctEl) els.correctEl.disabled = locked || !parseQuestionChoices(els.choicesEl?.value).length;
     for (const btn of els.listEl?.querySelectorAll?.('button') || []) btn.disabled = locked;
   };
 
@@ -344,6 +346,14 @@ export function bindAssessmentQuizPanel(root, {
     syncTypeFields();
     onError('');
   }
+  function cancelForm(){
+    if(saving){onStatus('Saving quiz… Please wait before closing.');return;}
+    if(dirty&&!confirm('Discard unsaved quiz changes?'))return;
+    closeForm();
+  }
+  els.formEl?.addEventListener('keydown',event=>{
+    if(event.key==='Escape'){event.preventDefault();event.stopPropagation();cancelForm();}
+  },signal?{signal}:undefined);
 
   function openForm(existing = null) {
     if (!active() || saving || !canEdit()) return;
@@ -356,19 +366,25 @@ export function bindAssessmentQuizPanel(root, {
     populateQuizForm(els, existing, defaultSec, syncTypeFields, syncChoices);
   }
 
-  async function commitQuestions(nextQuestions, writtenEnabled, statusText) {
-    if (!active() || signal?.aborted || saving) return;
-    onError('');
-    let built;
+  function tryBuildQuizPatch(nextQuestions, writtenEnabled) {
     try {
-      built = buildQuizAssessmentPatch(getItem(), {written_response_enabled: Boolean(writtenEnabled), questions: nextQuestions});
+      return buildQuizAssessmentPatch(getItem(), {written_response_enabled: Boolean(writtenEnabled), questions: nextQuestions});
     } catch (error) {
       onError(error.message);
-      return;
+      return null;
     }
+  }
+
+  const canCommitQuiz = () => Boolean(active() && canEdit() && !signal?.aborted && !saving);
+
+  async function commitQuestions(nextQuestions, writtenEnabled, statusText) {
+    if (!canCommitQuiz()) return;
+    onError('');
+    const built = tryBuildQuizPatch(nextQuestions, writtenEnabled);
+    if (!built) return;
     if (built.unchanged || !built.patch) { closeForm(); return; }
     setBusy(true);
-    onStatus('Saving quiz…');
+    onStatus('Saving quiz… Please wait before closing.');
     try {
       const updated = (await onSavePatch(built.patch)) || getItem();
       if (signal?.aborted || !active()) return;
@@ -439,7 +455,7 @@ export function bindAssessmentQuizPanel(root, {
 
   wireQuizPanelListeners(els, {
     openForm,
-    closeForm,
+    cancelForm,
     saveQuestionForm,
     captureTime: () => {
       if (!els.secondsEl) return;
