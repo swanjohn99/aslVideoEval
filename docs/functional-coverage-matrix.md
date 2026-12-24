@@ -26,12 +26,15 @@ Keep an on-demand register for manual tests and the human part of hybrid scenari
 
 The [owner’s testing policy](https://github.com/swanjohn99/aslVideoEval/issues/570#issuecomment-8020363505) applies to the following examples. Existing automated checks remain mandatory. The table distinguishes their scope from the visual checks in the register below.
 
+Phase 4 adds [video-journeys.test.js](../tests/functional-sync/browser/video-journeys.test.js) to mandatory Chromium Offline recovery through the existing `test:sync:browser` glob. It runs without recording. The owner requested these P0 journeys in the #570 implementation discussion and chose to track the server lock defect separately. All three hybrid rows remain **partial** pending human review.
+
 | Scenario | Type | Automated evidence and selection | Manual evidence and gap |
 | --- | --- | --- | --- |
 | Recording tools | Automated | `tests/functional-domain/manual-video-review.test.js` checks dispatch, upload on failure, timed captions and truncation through `test:functional`. | — |
-| Feedback marker | Hybrid | `tests/classroom-functional-browser.test.js` reopens feedback at zero and checks private notes and role isolation in Classroom lifecycle. | F1 checks the visible nonzero return. Automated nonzero persistence remains open. |
-| Quiz checkpoints | Hybrid | `tests/functional-sync/browser/authoring-quizzes-cutover.test.js` checks authoring, cancellation and answer-key visibility in Offline recovery. | Q1 checks student playback. The authoring test alone cannot demonstrate pause and resume. |
-| Recovered student video playback | Manual | — | O1 covers playback after reconnect and reload. Reload before reconnect, teacher recovery and lost acknowledgements remain separate gaps. |
+| Feedback marker | Hybrid | Classroom lifecycle retains the zero-time check. The new suite checks accepted MP4 bytes, 5 s and 30 s marker seeks and notes after reload, draft privacy, selective publication, read-only student access and classmate denial. | F1 checks the visible return to the intended note. |
+| Quiz checkpoints | Hybrid | Offline recovery retains authoring, cancellation and key isolation in `authoring-quizzes-cutover.test.js`. The new suite checks stored times, student projection, native pause and resume in order, persisted answers and skipping completed prompts after reload. | Q1 checks visible timing. The server accepted an answer replacement in a separate probe ([#587](https://github.com/swanjohn99/aslVideoEval/issues/587)). Playback cannot prove the lock. |
+| Recovered student video playback | Hybrid | The new suite interrupts an offline upload with a failed Studio reload, reopens after reconnect, loses a successful save acknowledgement and retries. It checks pending state, request identity, one revision and reference, exact bytes and playback from 30 s. | O1 checks visible playback after recovery. Studio has no offline shell, so the page itself only reopens online. |
+| Recovered teacher instruction | Automated | The new suite reopens pending work after an offline Classes reload, reconnects and checks the class save, one published reference, exact bytes and playback from 90 s as an enrolled student. | No visual verdict claimed for teacher recovery. |
 
 **On-demand procedure.** Follow [Manual video review](testing-strategy.md#manual-video-review-570) with synthetic accounts and the standard MP4. Choose the journey below or run `all`. The [Ubuntu capture](https://github.com/swanjohn99/aslVideoEval/actions/runs/51603720661) at `004544c0` produced the following recording intervals. For a new run use its own index. If footage has expired or is missing, rerun before judging the scenario.
 
