@@ -67,6 +67,31 @@ Dispatch the named journey on the candidate branch using the existing Manual vid
 
 Synthetic labels cannot demonstrate unobstructed signing, hands or facial expressions. A successful export or capture leaves these manual verdicts pending.
 
+### Phase 6 captions, responsive review and MP4 storage
+
+The owner requested the next #570 phase after #590 and approved extending the manual runner and workflow in the implementation conversation. This covers the P2 caption/layout and focused archive/readiness/deduplication cases. Existing caption, accessibility, archive, grant and recorder suites remain selected.
+
+| Scenario | Type | New automated evidence and selection | Remaining review or gap |
+| --- | --- | --- | --- |
+| Caption wrapping and keyboard controls | Hybrid | `caption-responsive.test.js` in mandatory Offline recovery renders the production caption CSS at 1440 px and 390 px. It checks sentence, unspaced and newline bounds and keyboard activation/focus. | C1/C2 remain pending. This is an isolated CSS specimen, independent of Studio subtitle visibility. |
+| Published Studio feedback on small screens | Hybrid | `feedback-keyboard.test.js` in Offline recovery opens the published marker by keyboard, checks the matching note and read-only access at both widths. | V1/V2 remain pending for clipping, readability, scrolling and blocked controls. |
+| Student offline readiness | Automated | `p2-media.test.js` in Offline recovery uploads a real MP4, caches it through CloudflareStorage with a server-issued grant and checks readiness offline. Controlled expiry and local revocation state clear readiness. | Retain existing server authorization and grant tests. This test does not perform a live membership-revocation transaction. |
+| MP4 deduplication | Automated | `mp4-dedup.test.js` in Offline recovery uses native IndexedDB and real standard/alternate clips. Identical files share a blob, different bytes and accounts stay separate, and a reopened store returns exact bytes. | Server storage deduplication remains covered separately by existing suites. |
+| MP4 archive round trip | Automated | `tests/functional-domain/mp4-archive.test.js` runs in Functional policies. Real clips round-trip through the archive writer/reader with signed manifest and completion verification. Each logical ID is authorized independently, matching bytes share archive offsets, and different bytes stay distinct. | This is client format evidence. Full archive acquisition/completion revocation races and the account-bound import UI remain the separate archive gaps already listed below. |
+
+The four browser files above live under `tests/functional-sync/browser/` and use existing mandatory discovery. The archive test uses the Functional policies glob. No application changes or new RED–GREEN declaration are required for these coverage additions.
+
+Dispatch one of these journeys through Manual video review. Each has a WebM, timed SRT and red review intervals. Desktop is 1440 × 1000. Mobile is 390 × 844. Use the run index for exact intervals and record revision, environment, reviewer, date, observations and verdict. A capture pass leaves the human verdict pending.
+
+| ID and journey | Procedure | Pass | Fail | Verdict |
+| --- | --- | --- | --- | --- |
+| C1 · caption-desktop | Review the caption CSS specimen over the standard synthetic clip, with sentence, unspaced text and explicit newlines. Use keyboard caption controls. | Text is legible, wraps within the video and leaves controls usable. Focus is visible. | Unreadable, clipped or overflowing text, hidden focus or obstructed controls. | Pending |
+| C2 · caption-mobile | Repeat C1 at phone width. | Same expectations at 390 px. | Same failures at phone width. | Pending |
+| V1 · studio-desktop | Open the published 30 s feedback marker by keyboard. Play the Library correction and scroll to the read-only note. | Matching note and correction remain readable and controls can be reached without clipping. | Wrong note, clipped text, frozen video or blocked controls. | Pending |
+| V2 · studio-mobile | Repeat V1 at phone width. | Same expectations with scrolling at 390 px. | Clipping or inaccessible controls after scrolling. | Pending |
+
+The synthetic timestamp clip cannot establish whether hands or facial expressions are obstructed. Appropriate synthetic signing footage and physical camera scenarios remain deferred. Large, multipart and corrupt-media cases remain separate from this focused MP4 round trip.
+
 ### Synthetic MP4 playback ([#570](https://github.com/swanjohn99/aslVideoEval/issues/570))
 
 The owner approved the fixture matrix in the #570 implementation conversation. The [short generation run](https://github.com/swanjohn99/aslVideoEval/actions/runs/51504267344) produced a 23,989-byte clip. After the [Ubuntu short probe](https://github.com/swanjohn99/aslVideoEval/actions/runs/51505700035/job/159174870959) passed on Chromium 156.0.8078.4 at `d0339b88`, the [second generation run](https://github.com/swanjohn99/aslVideoEval/actions/runs/51505957534) produced standard (339,317 bytes) and alternate (346,325 bytes). The temporary workflow is separate from PR acceptance.
