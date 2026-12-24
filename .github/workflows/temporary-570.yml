@@ -1,0 +1,29 @@
+name: Temporary synthetic fixture generation 570
+on:
+  push:
+    branches: [tmp/570-generate]
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Generate short clip with Playwright
+        run: node tests/fixtures/video/generate.mjs short
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-570-short
+          path: |
+            tests/fixtures/video/short.mp4
+            tests/fixtures/video/manifest.json
+          if-no-files-found: error
+          retention-days: 3
