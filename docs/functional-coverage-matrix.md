@@ -25,6 +25,17 @@ The owner approved the tooling scenarios in the implementation conversation on 2
 
 ## Commands and CI scope
 
+### Live browser test reporting (#568)
+
+The repository owner approved the fixture plan in the ticket implementation conversation.
+
+| Risk and expected result | Evidence | Status |
+| --- | --- | --- |
+| Changing reporting leaves browser visibility, discovery, outcomes and process status consistent across all four flag combinations | `tests/browser-verbose.test.js`, Static analysis fixtures | Local RED and GREEN |
+| Test start reaches the terminal before a blocked fixture can finish | `tests/browser-verbose.test.js`, Static analysis fixtures | Local RED and GREEN |
+| Standalone script diagnostics and nonzero exit codes are preserved | `tests/browser-verbose.test.js`, Static analysis fixtures | Local RED and GREEN |
+| Recorder step reporting and staging/prototype routing use their existing configuration | Isolated runner checks and existing authentication tests | Local verification |
+
 ### Centralized GUI browser mode and target selection (#557)
 
 Owner agreement: December 22, 2026 implementation conversation (approved risk-based testing matrix, both `PROTOTYPE_*_LOGIN_URL` and `PROTOTYPE_LOGINS_FILE`, `slowMo: 0` default for `--headed` with legacy 250 ms preserved for `npm run test:staging:headed`, and keeping `--headed`/`npm run test:browser` completely independent of the PR acceptance gate). Zero existing automated test files are modified (`tests/browser-launch.test.js`, `tests/pr-test-inventory.test.js`, `tests/quality-automation.test.js`, `tests/instructional-workspace-browser.test.js`, and `tests/classes-data/browser/staging-browser-auth.test.js` all remain untouched); all new checks live in standalone `tests/browser-test-runner.test.js` and `tests/prototype-browser-auth.test.js`.
