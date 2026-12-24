@@ -1,4 +1,5 @@
-import {launchBrowser} from '../../scripts/browser-launch.cjs';
+import {isHeadless, launchBrowser} from '../../scripts/browser-launch.cjs';
+import {assertMediaModeAllowed, mediaBrowserLaunchConfig} from '../../scripts/browser-media-mode.mjs';
 import {cp, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -30,12 +31,30 @@ export async function classroomBrowser(t, {offlineShells = false} = {}) {
   });
   const offlineWorkerRoot = offlineShells ? await buildOfflineFixture(stateDir) : undefined;
   app = await startLocalDevServer({port: 0, stateDir, autoLogin: false, timezone: 'UTC', offlineWorkerRoot});
+  const mediaConfig = mediaBrowserLaunchConfig(process.env);
+  if (mediaConfig.mode === 'camera') {
+    assertMediaModeAllowed({
+      mode: mediaConfig.mode,
+      target: process.env.CLIPRESPONSE_BROWSER_TARGET || 'local',
+      headless: isHeadless(process.env),
+      env: process.env,
+    });
+  }
   const installed = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
   const executablePath = !existsSync(chromium.executablePath()) && process.platform === 'win32' && existsSync(installed)
     ? installed : undefined;
-  browser = await launchBrowser(chromium, executablePath ? {executablePath} : {});
+  const launchOptions = {
+    ...(executablePath ? {executablePath} : {}),
+    ...(mediaConfig.launchArgs.length ? {args: mediaConfig.launchArgs} : {}),
+  };
+  browser = await launchBrowser(chromium, launchOptions);
   async function session(account, storageState) {
-    const context = await browser.newContext({baseURL: app.url, storageState, viewport: {width: 1440, height: 1000}});
+    const context = await browser.newContext({
+      baseURL: app.url,
+      storageState,
+      viewport: {width: 1440, height: 1000},
+      ...(mediaConfig.contextPermissions.length ? {permissions: mediaConfig.contextPermissions} : {}),
+    });
     contexts.add(context);
     const page = await context.newPage();
     page.setDefaultTimeout(15000);

@@ -278,6 +278,7 @@ All `--head` (alias `--headed`), `--headless`, `--verbose`, `--slow-mo`, and `--
 | Slow down actions (milliseconds) | `--slow-mo=500` or `--slow-mo 500` | `BROWSER_SLOW_MO=500` |
 | Playwright Inspector (implies visible) | `--debug` | `PWDEBUG=1` |
 | Target environment (`test:browser`) | `--target=local\|staging\|prototype` | `CLIPRESPONSE_BROWSER_TARGET` |
+| Media acquisition mode (`test:browser`) | `--media=upload\|record\|camera` | `CLIPRESPONSE_MEDIA_MODE` |
 | List runnable suites for a target | `--list` | — |
 | Filter suites (`test:browser`) | `--suite=classroom,sync` | — |
 
@@ -289,6 +290,9 @@ npm run test:browser -- --suite=library-teaching --head
 npm run test:browser -- --suite=library-teaching --verbose
 npm run test:browser -- --suite=library-teaching --head --verbose
 npm run test:browser -- --suite=classroom --headed --slow-mo=500
+npm run test:browser -- --suite=media --media=record --verbose
+npm run test:browser -- --suite=media --media=record --head --verbose
+npm run test:browser -- --suite=media --media=camera --headed --verbose
 npm run test:browser -- --list
 npm run test:browser -- --target=local --debug
 npm run test:browser -- --target=staging --list
@@ -307,6 +311,19 @@ Conflicting options (`--headed --headless`, `--headless --debug`), invalid `--sl
 Note on timeouts: several suites set `node:test` timeouts (60s–180s) and `page.setDefaultTimeout` (15s–20s). Large `--slow-mo` delays or extended pauses in `--debug` (Playwright Inspector) can exceed those timeouts; use smaller `--slow-mo` values (e.g. `100`–`500`) or target a single suite with `--suite=<name>`.
 
 For `--target=staging` and `--target=prototype` credential setup (including macOS Keychain support and single-use prototype login artifacts), see [Local staging and prototype browser tests](local-staging-browser-tests.md).
+
+### Opt-in recording and physical camera modes (#573)
+
+Video-dependent Studio journeys default to `--media=upload` (fast committed MP4 fixtures in PR acceptance and preflight). Recording variants are strictly opt-in and never run in routine PR acceptance, local preflight, prototype validation, or deployment:
+
+- `--media=record` launches Chromium with `--use-fake-device-for-media-stream` and `--use-fake-ui-for-media-stream` (and auto-granted camera/microphone permissions) on `--target=local` only. Works headlessly or with `--head`/`--headed`, independently of `--verbose`. Simulated camera frames do **not** verify physical camera hardware or OS permission prompts.
+- `--media=camera` is strictly human-initiated on a local interactive workstation (`--headed` or `--debug`, `--target=local`, interactive TTY, outside CI/cloud workspaces). It passes **no** fake-device or auto-grant flags, never falls back to simulated capture, sets `CLIPRESPONSE_DISABLE_VISUAL_SCREENSHOTS=1` so live webcam frames are never written to disk, and uses a 60-second prompt wait for real browser/OS prompts.
+
+**Physical-camera operator checklist** (standalone walkthrough: `HEADED=1 node tests/media-functional/manual/physical-camera-walkthrough.mjs`):
+
+1. Confirm you are on a local interactive machine with a non-sensitive test scene; only isolated synthetic local accounts and a temporary local dev server are used (never staging or production).
+2. When Chromium (and macOS/OS privacy settings) prompts for **Camera & Microphone** access (the shared recorder requests `audio: true` by default unless audio is disabled), click **Allow** to verify real capture, preview, upload, fresh-session seek/playback, and hardware track release (`readyState: "ended"`), or click **Block** to verify the actionable `Camera unavailable` denial state.
+3. Confirm the camera indicator turns off immediately on Stop/Close and record the manual observation and verdict separately in [functional-coverage-matrix.md](functional-coverage-matrix.md#opt-in-recording-and-physical-camera-journeys-573).
 
 | Suite / target | Command | Supported target |
 | --- | --- | --- |
