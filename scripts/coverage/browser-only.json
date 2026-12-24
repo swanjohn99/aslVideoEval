@@ -1,8 +1,9 @@
 [
   {
     "file": "web/app.js",
-    "sha256": "b61ef1110f7be1843fcb031595fc12ed1fe358254addaca4553a64ea10d450f6",
+    "sha256": "4de951117e1a306e71e26d1e89835691b989e6b35bb477d77ae08540c7d454ae",
     "lines": [
+      56,
       57,
       2705,
       2706,
@@ -75,20 +76,26 @@
       6130,
       6131,
       6132,
-      6136
+      6136,
+      6150
     ],
-    "reason": "Standalone Studio browser entrypoint wiring delegating storage.onTeacherClassUpdated to web/classes-data/evaluation-reconcile.js and guarding teacher pending work in refreshCloudWorkspace; web/app.js binds top-level browser DOM/window globals and cannot be imported in Node c8, while all reconciliation logic in web/classes-data/evaluation-reconcile.js has 100% Node coverage.",
+    "reason": "Standalone Studio browser entrypoint wiring delegating storage.onTeacherClassUpdated to web/classes-data/evaluation-reconcile.js and guarding teacher pending work in refreshCloudWorkspace; web/app.js binds top-level browser DOM/window globals and cannot be imported in Node c8, while all reconciliation logic in web/classes-data/evaluation-reconcile.js has 100% Node coverage. The import at line 56 and refresh call at line 6150 wires the Node-tested workspaceSyncMaxAge policy to the native Studio lifecycle.",
     "tests": [
       {
         "file": "tests/functional-sync/browser/evaluation-reconcile-offline-rollout.test.js",
         "name": "Evaluation reconciles accepted Classes updates in place without disrupting active review, handles removal safely, and coexists with all five editable parents",
         "behavior": "Opens Evaluation alongside Classes in Chromium, edits and saves an assignment in Classes Authoring, verifies accepted updates reconcile in place without disrupting unsaved Evaluation work, verifies unaccepted working edits do not leak, and verifies unpublishing while busy defers removal with a notice."
+      },
+      {
+        "file": "tests/red-green/590-replaced-instruction.test.js",
+        "name": "student reopening a replaced instruction refreshes and plays the accepted video",
+        "behavior": "Selects cached A before the real replacement class response arrives, then verifies accepted B binds, seeks and plays in standalone Student Studio. Node separately tests refresh-age policy."
       }
     ]
   },
   {
     "file": "web/unit-discussion.js",
-    "sha256": "72fcfd6f7d01a712bedb804d967006b61906afb54da9aa08b69f46bcd13245ba",
+    "sha256": "bbeecfa00ae950fbb1d7d2ea46118ddbc184e218979b0ef176af8955d3b6ed21",
     "lines": [
       144,
       145,
@@ -400,6 +407,11 @@
         "file": "tests/functional-sync/browser/authoring-quizzes-cutover.test.js",
         "name": "Classes cutover: both launchers, assignment quiz/checkpoint round trips, read-only guards, concurrent Evaluation, and student view",
         "behavior": "Mounts standalone Studio Evaluation and student views concurrently with Classes Authoring in Chromium, verifying unit-discussion instruction/feedback guards, checkpoint authoring, and playback controls."
+      },
+      {
+        "file": "tests/red-green/590-replaced-instruction.test.js",
+        "name": "student reopening a replaced instruction refreshes and plays the accepted video",
+        "behavior": "Selects cached A before the real replacement class response arrives, then verifies accepted B binds, seeks and plays in standalone Student Studio. Node separately tests refresh-age policy."
       }
     ]
   },
