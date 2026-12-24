@@ -6,14 +6,17 @@ import {formatStatus} from '../browser-test-output.mjs';
 import {journeys, prepare} from './journeys.mjs';
 import {publish, stamp} from './render.mjs';
 
+import {phaseFive, preparePhaseFive, roles} from './phase-five.mjs';
+import {recorder, prepareRecorder} from './recorder.mjs';
+const available = {...journeys, ...phaseFive, recorder};
 const selected = process.argv[2] || 'all';
-if (selected !== 'all' && !Object.hasOwn(journeys, selected)) throw Error('Unknown review journey');
+if (selected !== 'all' && !Object.hasOwn(available, selected)) throw Error('Unknown review journey');
 await mkdir('test-results', {recursive: true});
 const directory = await mkdtemp('test-results/review-');
 console.log('Review output', directory);
-const names = selected === 'all' ? Object.keys(journeys) : [selected];
+const names = selected === 'all' ? Object.keys(available) : [selected];
 const rows = names.map(name => ({
-  name, file: name + (name === 'feedback' ? '-teacher' : '-student'), status: 'Pending'
+  name, file: name + ('-' + (roles[name] || (name === 'feedback' || name === 'recorder' ? 'teacher' : 'student'))), status: 'Pending'
 }));
 
 async function index() {
@@ -24,7 +27,7 @@ async function index() {
       lines.push('- **' + row.file + '.webm** · ' + stamp(cue.start) + ' – ' + stamp(cue.end) + ' · ' + cue.text);
     }
   }
-  lines.push('', '## Capture results', '', '| Journey and role | Script | Video and subtitles |', '| --- | --- | --- |');
+  lines.push('', 'If present, also open recorder-export.mp4. It is the recorder output with synthetic inputs. The session video alone cannot verify that export.', '', '## Capture results', '', '| Journey and role | Script | Video and subtitles |', '| --- | --- | --- |');
   for (const row of rows) {
     const files = row.media ? row.file + '.webm + ' + row.file + '.srt · ' + row.media.bytes +
       ' bytes · ' + stamp(row.media.length) : 'Incomplete · ' + (row.problem || 'Pending');
@@ -37,6 +40,7 @@ async function record(row, setup, raw) {
   const viewport = {width: 1440, height: 1000};
   const context = await setup.browser.newContext({storageState: setup.storageState, viewport,
     recordVideo: {dir: raw, size: viewport}});
+  if (setup.initialize) await setup.initialize(context);
   const events = [];
   const page = await context.newPage();
   const origin = performance.now();
@@ -53,7 +57,7 @@ async function record(row, setup, raw) {
     step('START ' + row.file + ' · Open Studio');
     await page.goto(setup.url);
     await hold(1300);
-    await journeys[row.name](page, step);
+    await available[row.name](page, step, {...setup, directory});
     if (unexpectedPage) throw Error('Unexpected page');
     row.status = 'PASS';
   } catch (error) {
@@ -76,7 +80,8 @@ async function run(row) {
   console.log(formatStatus('START', row.file));
   row.status = 'Setup failed';
   try {
-    const setup = await prepare({after: fn => cleanup.push(fn)}, row.name);
+    const test = {after: fn => cleanup.unshift(fn)};
+    const setup = await (row.name === 'recorder' ? prepareRecorder(test) : Object.hasOwn(phaseFive, row.name) ? preparePhaseFive(test, row.name) : prepare(test, row.name));
     row.status = 'Capture failed';
     await record(row, setup, raw);
   } catch (error) {

@@ -46,6 +46,27 @@ Phase 4 adds [video-journeys.test.js](../tests/functional-sync/browser/video-jou
 | Q1 · quiz · student | 00:02.114–00:09.240 and 00:10.440–00:16.341 | At both 5 s and 10 s the matching question appears, playback waits for submission and then resumes. | A question is missing or out of order, playback advances before submission or stays paused afterward. | Pending |
 | O1 · offline · student | 00:05.969–00:11.476 | After offline submission, reconnect and reload, the standard clip visibly advances from 30 s. | The wrong clip appears, the player is blank or the displayed time freezes. | Pending |
 
+### Phase 5 video replacement, Library reuse and recorder review
+
+The owner requested the P1 journeys in #570 and approved extending the manual runner and dispatch workflow in the implementation conversation. The new `tests/functional-sync/browser/studio-video.test.js` runs through the mandatory Offline recovery glob. Shared setup in `tests/helpers/studio-video.mjs` uses real UI uploads, the local Worker and isolated accounts.
+
+| Scenario | Type | Automated evidence | Manual check and status |
+| --- | --- | --- | --- |
+| Editable instruction replacement | Hybrid | Cancel B preserves A's reference and exact bytes. Accept B retains the comment identity and reopens its 120 s native clip for teacher and student. | R1 remains pending. Same-student-session reopening after replacement remains under investigation in [#590](https://github.com/swanjohn99/aslVideoEval/issues/590). |
+| Instruction Library reuse | Automated | Add the uploaded instruction to Assignment Library, instantiate Link and Copy through the picker, publish both and open them as the student. Check reference, exact bytes, duration and seek. | No visual verdict claimed for linked/copied playback. |
+| Teacher Response Library correction | Hybrid | Save a correction in the Library, reuse it at a second marker, Done and reopen. Check private draft and media denial, selected publication, Library identity and student playback. | L1 remains pending. |
+| Slide Recorder export | Hybrid | Retain `slide-recorder/e2e/shell.spec.ts` for permission counts, geometry and controls. | S1 remains pending. Controlled streams provide composition evidence. Physical camera and actual extension capture remain separate gaps. |
+
+Dispatch the named journey on the candidate branch using the existing Manual video review workflow. Each recording has timed SRT cues and a red boundary during these checks. Use the run's index for intervals and record the reviewer, revision, environment, date, observations and verdict.
+
+| ID and journey | Role and procedure | Pass | Fail | Verdict |
+| --- | --- | --- | --- | --- |
+| R1 · replacement | Teacher reopens the instruction at 30 s before replacement, after cancellation and after confirmation. Automated checks cover the enrolled student. | Standard A remains after cancellation. Alternate B appears at the same time after confirmation and reload. | Wrong label, blank playback or stale clip. | Pending |
+| L1 · correction | Student reopens the 30 s published marker and plays the saved Teacher Response Library correction. | The Alternate correction plays with the matching note. | Wrong clip, missing note or frozen playback. | Pending |
+| S1 · recorder | Teacher records labeled synthetic camera and slides, switches to Page only, pauses, resumes and stops. Review both the captioned session and `recorder-export.mp4`. | Export has legible labels, intended composition and transition, with no dock or other controls inside the output. | Cropped labels, wrong composition, frozen output or controls in the export. | Pending |
+
+Synthetic labels cannot demonstrate unobstructed signing, hands or facial expressions. A successful export or capture leaves these manual verdicts pending.
+
 ### Synthetic MP4 playback ([#570](https://github.com/swanjohn99/aslVideoEval/issues/570))
 
 The owner approved the fixture matrix in the #570 implementation conversation. The [short generation run](https://github.com/swanjohn99/aslVideoEval/actions/runs/51504267344) produced a 23,989-byte clip. After the [Ubuntu short probe](https://github.com/swanjohn99/aslVideoEval/actions/runs/51505700035/job/159174870959) passed on Chromium 156.0.8078.4 at `d0339b88`, the [second generation run](https://github.com/swanjohn99/aslVideoEval/actions/runs/51505957534) produced standard (339,317 bytes) and alternate (346,325 bytes). The temporary workflow is separate from PR acceptance.
