@@ -504,3 +504,15 @@ covers identity stability but cannot detect a misconfigured checkout.
 See [Windows migration and verification](line-endings.md). Native Windows execution
 remains separate from Linux Git simulation. No application, permissions, storage,
 concurrency or UI behavior changes require browser coverage.
+
+
+### VPI tooling (#579)
+
+Owner approved the ten scenarios and safeguards in the implementation discussion.
+Mandatory `test:quality` selects `tests/vpi-tools.test.js` for direct refresh,
+draft generation, linked dependency preservation and leaked worker failure.
+The original exception suite checks stale revisions and revocation. Existing
+cycle tests exercise archive and concurrent-update failures. Hosted acceptance,
+native Windows junctions and live owner dispatch are distinct from local
+controlled fixtures. The focused check exercises lesson and assignment editing
+through the existing Chromium tests without granting a preflight receipt.

@@ -1,6 +1,7 @@
+import {removeSnapshot} from '../remove-snapshot.mjs';
 import ts from 'typescript';
 import {boundaries} from './module-scope.mjs';
-import {readFileSync, readdirSync, mkdtempSync, rmSync, symlinkSync} from 'node:fs';
+import {readFileSync, readdirSync, mkdtempSync, symlinkSync} from 'node:fs';
 import {resolve, relative, dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {execFileSync} from 'node:child_process';
@@ -54,14 +55,14 @@ export function run(base='HEAD',root=process.cwd()) {
   const sha=git('rev-parse','--verify',base+'^{commit}').toString().trim();
   const temp=mkdtempSync(resolve(tmpdir(),'quality-types-'));
   try {
-    execFileSync('tar',['-x','-C',temp],{input:git('archive',sha)});
+    execFileSync('tar',['-x','-C',temp],{input:git('-c', 'core.autocrlf=false', 'archive',sha)});
     symlinkSync(resolve(root,'node_modules'),resolve(temp,'node_modules'),process.platform === 'win32' ? 'junction' : 'dir');
     const before=scan(temp),after=scan(root);
     const renames=new Map(git('diff','--name-status','--find-renames',sha).toString().trim().split('\n').filter(l=>l.startsWith('R')).map(l=>l.split('\t').slice(1)));
     const result=compare(before.findings,after.findings,renames);
     console.log(JSON.stringify({tool:'typescript',version:ts.version,base:sha,scope:after.scope,...result},null,2));
     return result.added.length ? 1 : 0;
-  } finally {rmSync(temp,{recursive:true,force:true});}
+  } finally {removeSnapshot(temp);}
 }
 if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
   try {process.exitCode=run(process.argv[2]);} catch(error) {console.error('Type scanner failed:',error.message);process.exitCode=2;}

@@ -10,6 +10,13 @@ on:
       expected_sha:
         description: Exact accepted prototype SHA (freeze and refresh)
         type: string
+      integrated_sha:
+        description: Refresh with the exact merged PR head that passed PR acceptance (blank uses reviewed record)
+        type: string
+      no_unresolved_work:
+        description: I confirm all accepted work is integrated and no work remains outstanding
+        type: boolean
+        default: false
 permissions:
   contents: write
   actions: write

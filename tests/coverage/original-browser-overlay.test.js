@@ -1,7 +1,8 @@
+import {removeSnapshot} from '../../scripts/remove-snapshot.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {copyFileSync, mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync, rmSync} from 'node:fs';
+import {copyFileSync, mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {sourceHash, validateClassifications} from '../../scripts/coverage/browser-only.mjs';
@@ -19,7 +20,7 @@ const proof = {
 
 function createOverlayFixture(t, candidateSource) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'original-browser-overlay-'));
-  t.after(() => rmSync(root, {recursive: true, force: true}));
+  t.after(() => removeSnapshot(root, target));
   const repo = join(root, 'repo');
   const target = join(root, 'original');
   mkdirSync(repo);
@@ -37,6 +38,7 @@ function createOverlayFixture(t, candidateSource) {
     'scripts/coverage/refactor.mjs',
     'scripts/coverage/report.mjs',
     'scripts/coverage/run.mjs',
+    'scripts/remove-snapshot.mjs',
     'scripts/coverage/scope.mjs',
     'scripts/quality/module-scope.mjs'
   ]) {

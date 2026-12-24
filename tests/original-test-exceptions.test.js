@@ -20,10 +20,10 @@ test('only the owner can approve exact base/head; latest owner comment controls 
   assert.equal(selectApproval([comment(approval, {user: {id: 42, type: 'Bot'}})], context), null);
   assert.equal(selectApproval([comment(approval, {author_association: 'MEMBER'})], context), null);
   assert.deepEqual(selectApproval([comment()], context), {...approval, commentId: 1});
-  assert.equal(selectApproval([comment()], {...context, head: 'c'.repeat(40)}), null);
-  assert.equal(selectApproval([comment()], {...context, base: 'd'.repeat(40)}), null);
+  assert.throws(() => selectApproval([comment()], {...context, head: 'c'.repeat(40)}), /Stale ORIGINAL-TEST-EXCEPTION/);
+  assert.throws(() => selectApproval([comment()], {...context, base: 'd'.repeat(40)}), /Stale ORIGINAL-TEST-EXCEPTION/);
   assert.equal(selectApproval([comment(), comment(approval, {id: 2, body: 'ORIGINAL-TEST-EXCEPTION REVOKE'})], context), null);
-  assert.equal(selectApproval([comment(), comment({...approval, head: 'c'.repeat(40)}, {id: 2})], context), null);
+  assert.throws(() => selectApproval([comment(), comment({...approval, head: 'c'.repeat(40)}, {id: 2})], context), /Stale ORIGINAL-TEST-EXCEPTION/);
 });
 
 test('approval rejects wildcards, traversal, helpers, workflow changes, duplicate paths and missing reasons', () => {

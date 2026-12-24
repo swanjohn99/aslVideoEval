@@ -45,7 +45,9 @@ export function selectApproval(comments, {ownerId, head, base}) {
   const latest = matching.reduce((a, b) => a.id > b.id ? a : b);
   if (latest.body === marker + 'REVOKE') return null;
   const value = parseApproval(latest.body);
-  if (value.head !== head || value.base !== base) return null;
+  if (value.head !== head || value.base !== base)
+    throw Error('Stale ORIGINAL-TEST-EXCEPTION: expected base ' + base + ' head ' + head +
+      ', received base ' + value.base + ' head ' + value.head + '. Regenerate with npm run pr:exception or REVOKE.');
   return {...value, commentId: latest.id};
 }
 
@@ -61,6 +63,16 @@ function validatePath(repo, base, candidate, path) {
       patch.split('\n').some(line => line.startsWith('+') && !line.startsWith('+++ ') && skipMarker.test(line.slice(1)))) {
     throw Error('Exception cannot introduce skip/todo/only markers or replace binary tests: ' + path);
   }
+}
+
+export function draftException(repo, base, reason) {
+  const head = git(repo, ['rev-parse', 'HEAD']);
+  git(repo, ['merge-base', '--is-ancestor', base, head]);
+  const paths = git(repo, ['diff', '--no-renames', '--diff-filter=M', '--name-only', '-z', base, head, '--', 'tests/'])
+    .split('\0').filter(path => testPath.test(path)).sort();
+  const draft = parseApproval(marker + JSON.stringify({base, head, paths, reason}));
+  for (const path of paths) validatePath(repo, base, head, path);
+  return draft;
 }
 
 export function applyApproval(repo, base, destination, approval) {

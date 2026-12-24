@@ -1,5 +1,6 @@
+import {removeSnapshot} from '../remove-snapshot.mjs';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync, rmSync, symlinkSync, existsSync} from 'node:fs';
+import {mkdtempSync, symlinkSync, existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -70,7 +71,7 @@ export function run(base = 'HEAD', cwd = process.cwd()) {
   const sha = git('rev-parse', '--verify', base + '^{commit}').trim();
   const snapshot = mkdtempSync(join(tmpdir(), 'architecture-base-'));
   try {
-    execFileSync('tar', ['-x', '-C', snapshot], {input: execFileSync('git', ['archive', sha], {cwd, maxBuffer: options.maxBuffer})});
+    execFileSync('tar', ['-x', '-C', snapshot], {input: execFileSync('git', ['-c', 'core.autocrlf=false', 'archive', sha], {cwd, maxBuffer: options.maxBuffer})});
     symlinkSync(join(root, 'node_modules'), join(snapshot, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
     const before = scan(snapshot);
     const after = scan(cwd);
@@ -84,7 +85,7 @@ export function run(base = 'HEAD', cwd = process.cwd()) {
     const report = {...compare(before.findings, after.findings, renames), scope: {base: sha, modules: after.modules}};
     console.log(JSON.stringify(report, null, 2));
     return report.added.length || after.findings.some(item => item.rule === 'worker-does-not-import-browser') ? 1 : 0;
-  } finally { rmSync(snapshot, {recursive: true, force: true}); }
+  } finally { removeSnapshot(snapshot); }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

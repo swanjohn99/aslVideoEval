@@ -93,9 +93,11 @@ production too; there are no repository-secret fallbacks in the new workflows.
 
 Initialize `prototype` only after #521 and #522 are merged. The owner-triggered
 cycle operation captures latest main, preserves existing prototype work, and
-requires a frozen accepted SHA plus an integrated main commit before refresh.
+verifies the integrated commit and freezes the exact accepted SHA during
+owner-confirmed refresh if needed. See [refresh inputs](../PROTOTYPE.md).
 Do not archive/reset a moving branch. Refresh uses GitHub's atomic
-`updateRefs` mutation with `beforeOid` guards for prototype, main and archive;
+`updateRefs` mutation with `beforeOid` guards for prototype and both tags.
+Protected main is checked immediately before and after the mutation and
 only the explicitly owner-triggered refresh permits the archived prototype
 ref's non-fast-forward update. Normal development never force-pushes. See
 [GitHub's transaction contract](https://docs.github.com/en/graphql/reference/git#updaterefs).
