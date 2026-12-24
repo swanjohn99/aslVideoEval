@@ -12,6 +12,7 @@
     "web/studio-authoring-editor.js",
     "web/studio-authoring-lock.js",
     "web/studio-authoring-media.js",
+    "web/studio-authoring-mutations.js",
     "web/studio-authoring-preload.js",
     "web/studio-authoring-shell.js",
     "web/studio-authoring.css",

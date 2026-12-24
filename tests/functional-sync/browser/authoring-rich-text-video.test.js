@@ -77,7 +77,7 @@ test('Classes embedded Authoring supports rich-text CRUD, player selection, cont
   assert.equal(await page.evaluate(() => window.__mediaRequests), 0, 'Camera/mic must not be requested on mount');
 
   // 2. Keyboard entry, rich-text add, dirty Back guard (both Back button and browser Back), and Save.
-  await root.locator('[data-fixed-add-instruction]').click();
+  await root.locator('[data-add-instruction]:visible').click();
   const editorInput = root.locator('[data-authoring-editor] [contenteditable="true"]');
   await editorInput.waitFor();
   await page.keyboard.type('Sign hello with a clear palm orientation.');
@@ -109,7 +109,7 @@ test('Classes embedded Authoring supports rich-text CRUD, player selection, cont
   await cards.filter({hasText: 'Updated greeting guidance.'}).first().waitFor({state: 'visible'});
 
   // 4. Denied camera permission shows error and releases recording state cleanly.
-  await root.locator('[data-fixed-add-instruction]').click();
+  await root.locator('[data-add-instruction]:visible').click();
   await page.evaluate(() => { window.__denyCamera = true; });
   await root.locator('[data-authoring-record]').click();
   const recordDialog = page.locator('dialog.unified-record-dialog');

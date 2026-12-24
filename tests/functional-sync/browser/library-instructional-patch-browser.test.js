@@ -28,7 +28,7 @@ test('Library Studio editor persists patched blob lesson instructions across rel
   assert.equal(context.pages().length, pagesBefore, 'Edit in Studio must open embedded Authoring without a popup');
 
   const text = 'Sign clearly for the lesson prompt.';
-  await authoring.locator('[data-fixed-add-instruction]').click();
+  await authoring.locator('[data-add-instruction]:visible').click();
   const editorBox = authoring.locator('[data-authoring-editor]');
   await editorBox.waitFor({state: 'visible'});
   await editorBox.locator('[contenteditable="true"]').fill(text);

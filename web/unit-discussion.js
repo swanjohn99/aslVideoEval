@@ -1376,6 +1376,7 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
     const addInstruction = () => {
       const add = document.createElement('button');
       add.type = 'button'; add.className = 'quiet small unit-add-instruction';
+      add.dataset.addInstruction = '';
       add.textContent = '+ Add instruction';
       add.onclick = () => openComposer({standalone:true,instruction:true});
       return add;

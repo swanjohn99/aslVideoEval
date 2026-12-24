@@ -43,7 +43,7 @@ async function editAndVerifyAuthoring({page, context, editButton, label, instruc
     assert.equal(transitionRequests.length, 0, `${label}: entering Authoring must make zero extra auth/Library document requests`);
 
     // Add and save an instruction.
-    await authoring.locator('[data-fixed-add-instruction]').click();
+    await authoring.locator('[data-add-instruction]:visible').click();
     const editor = authoring.locator('[data-authoring-editor]');
     await editor.waitFor({state: 'visible'});
     await editor.locator('[contenteditable="true"]').fill(instructionText);

@@ -4,7 +4,7 @@ import {AUTHORING_LOCK_PREFIX, authoringKey} from './studio-authoring-lock.js';
 export {AUTHORING_LOCK_PREFIX, authoringKey, isAuthoringLocked} from './studio-authoring-lock.js';
 
 const sessions = new WeakSet();
-function backNotice({recording, saving, dirty} = {}) {
+function backNotice({recording = false, saving = false, dirty = false} = {}) {
   if (recording) return 'Finish or cancel the recording before going back.';
   if (saving) return 'Please wait until saving finishes before going back.';
   if (dirty) return 'Save or discard your draft before going back.';

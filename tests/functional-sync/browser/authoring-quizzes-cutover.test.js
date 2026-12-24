@@ -40,7 +40,7 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   assert.equal(popups, 0, 'Row launcher must not open a new tab');
 
   // Upload an instruction video so we can attach a timestamped video quiz checkpoint.
-  await authoring.locator('[data-fixed-add-instruction]').click();
+  await authoring.locator('[data-add-instruction]:visible').click();
   await authoring.locator('[data-authoring-file]').setInputFiles(await syntheticVideo(page));
   await page.getByRole('dialog').getByRole('button', {name: 'Use video', exact: true}).click();
   const videoRow = authoring.locator('[data-comments] .unit-comment').filter({hasText: /Replace video/}).first();
@@ -48,7 +48,7 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   await videoRow.click();
 
   // 2. Video quiz checkpoint add + cancel round trip (zero-based correct choice).
-  await authoring.locator('[data-fixed-add-instruction]').click();
+  await authoring.locator('[data-add-instruction]:visible').click();
   const checkpointBox = authoring.locator('[data-question-box]');
   await checkpointBox.waitFor({state: 'visible'});
   await authoring.locator('[data-question-toggle]').check();
