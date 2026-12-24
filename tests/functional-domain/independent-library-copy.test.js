@@ -636,7 +636,7 @@ test('preview.js reportLibraryCopy pending/error statuses and embedded authoring
     'node-editor.js': 'export const openNodeEditor=null,isLinkedLibraryItem=()=>false;',
     'studio-tab.js': 'export const bindStudioLink=()=>{};',
     'studio-authoring.js': 'export const mountAuthoring=async(root,options)=>{fixture.captureActions(options.actions);return {active:()=>true,dispose(){}};};',
-    'studio-authoring-media.js': 'export const createAuthoringMediaClient=()=>({user:{id:"teacher"},dispose(){}});',
+    'cloudflare-storage.js': 'export class CloudflareStorage{setUser(){}}',
     'background-activity-ui.js': 'export function mountBackgroundActivity(){}',
     'offline-shell.js': 'export function registerClassesOffline(){}'
   };
@@ -702,7 +702,6 @@ test('library-page.js authorize(true) delegates to libraryWritesAvailable', asyn
     'studio-tab.js': 'export const bindStudioLink=()=>{},openStudioTab=()=>{};',
     'studio-authoring.js': 'export const mountAuthoring=async()=>null;',
     'studio-authoring-preload.js': 'export const scheduleAuthoringPreload=()=>()=>{};',
-    'studio-authoring-media.js': 'export const createAuthoringMediaClient=()=>({dispose(){}});',
     'library-authoring-source.js': 'export const loadLibraryAuthoringTarget=async()=>null,saveLibraryAuthoringPatch=async()=>null;'
   };
   const hooks = registerHooks({

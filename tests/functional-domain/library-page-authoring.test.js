@@ -152,8 +152,6 @@ test('mountClassLibrary covers Edit in Studio success, error, fallback error, bl
 test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal, syncLocal, contention, listeners, and ownership loss', async t => {
   const listeners = new Map();
   let reloads = 0;
-  let mediaCreated = 0;
-  let mediaDisposed = 0;
   let authoringDisposed = 0;
   let authoringMounted = null;
   let nextMountResult = 'ok';
@@ -233,13 +231,6 @@ test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal
         savedPatches.push(payload);
         return {item: {id: payload.nodeId, title: 'L1', comments: [{id: 'c-1', body: 'Saved'}]}};
       },
-      createMedia: ({accountId}) => {
-        mediaCreated++;
-        return {
-          user: {id: accountId},
-          dispose: () => { mediaDisposed++; }
-        };
-      },
       mountAuthoring: async (root, config) => {
         if (nextMountResult === 'null') return null;
         authoringMounted = {
@@ -267,7 +258,6 @@ test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal
     'lifecycle-app-gate.js': 'export const runGuardedLifecycleApp=({initialize})=>initialize();',
     'studio-tab.js': 'export const bindStudioLink=null,openStudioTab=null;',
     'studio-authoring.js': 'export const mountAuthoring=libPageFixture.mountAuthoring;',
-    'studio-authoring-media.js': 'export const createAuthoringMediaClient=libPageFixture.createMedia;',
     'library-authoring-source.js': 'export const loadLibraryAuthoringTarget=libPageFixture.loadTarget,saveLibraryAuthoringPatch=libPageFixture.savePatch;'
   };
   const hooks = registerHooks({resolve(url, context, next) {
@@ -286,15 +276,14 @@ test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal
     () => options.onOpenStudio({entry: {id: 'e-1'}}),
     /already open for authoring in another tab/
   );
-  assert.equal(mediaCreated, 1);
 
-  // Happy path mounts, reuses same media client, patches via saveLibraryAuthoringPatch, syncs local list.
+  // Happy path mounts, patches via saveLibraryAuthoringPatch, syncs local list.
   nextMountResult = 'ok';
   const session = await options.onOpenStudio({entry: {id: 'e-1'}, node: {id: 'e-1'}, returnFocus: host});
   assert.equal(session, authoringMounted);
-  assert.equal(mediaCreated, 1);
   assert.equal(authoringMounted.config.backLabel, '← Back to Lesson Library');
   assert.equal(authoringMounted.config.breadcrumb, 'L1');
+  assert.ok(authoringMounted.config.editor.media);
   assert.deepEqual(authoringMounted.config.parentRegions, [mainRegion]);
   assert.equal(authoringMounted.config.editor.getItem().id, 'e-1');
 
@@ -318,34 +307,29 @@ test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal
   await settle();
   assert.equal(refreshCount, 2);
 
-  // Lost ownership callback disposes authoring + media and reloads.
+  // Lost ownership callback disposes authoring and reloads.
   await options.onOpenStudio({entry: {id: 'e-1'}});
   sessionChange({state: 'lost'});
   assert.equal(authoringDisposed, 2);
-  assert.equal(mediaDisposed, 1);
   assert.equal(reloads, 1);
 
-  // storage account switch event disposes authoring + media and reloads.
+  // storage account switch event disposes authoring and reloads.
   await options.onOpenStudio({entry: {id: 'e-1'}});
-  assert.equal(mediaCreated, 2);
   for (const fn of listeners.get('storage') || []) fn({key: 'clipresponse:library-offline-account', newValue: 'other'});
   assert.equal(authoringDisposed, 3);
-  assert.equal(mediaDisposed, 2);
   assert.equal(reloads, 2);
 
-  // authorize account mismatch disposes authoring + media and reloads.
+  // authorize account mismatch disposes authoring and reloads.
   await options.onOpenStudio({entry: {id: 'e-1'}});
   accountUserId = 'other-user';
   assert.equal(await policy.authorize(false), false);
   assert.equal(authoringDisposed, 4);
-  assert.equal(mediaDisposed, 3);
   assert.equal(reloads, 3);
 
-  // pagehide disposes authoring + media and releases parent lock.
+  // pagehide disposes authoring and releases parent lock.
   await options.onOpenStudio({entry: {id: 'e-1'}});
   for (const fn of listeners.get('pagehide') || []) fn();
   assert.equal(authoringDisposed, 5);
-  assert.equal(mediaDisposed, 4);
   assert.equal(catalogClosed, 1);
   assert.equal(sessionReleased, 1);
 });

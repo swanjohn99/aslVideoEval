@@ -25,14 +25,14 @@ test('a stale editor loses its actions even after receiving the resource lock', 
     return controls.get(selector);
   }};
   const button = name => root.querySelector('[data-authoring-'+name+']');
-  let allowed = false, writes = 0, signal;
+  let allowed = false, backCalls = 0, signal;
   const locks = {request:async (name,options,callback) => {
     assert.equal(options.ifAvailable,true);
     assert.match(name,/^clipresponse:studio:authoring:v1:/);
     await callback({name});
   }};
-  const config = {source,canEdit:()=>allowed,locks,backLabel:'Back',breadcrumb:'Lesson',
-    actions:{back:()=>session.dispose(),text:context=>{signal=context.signal; writes++;}}};
+  const config = {source,canEdit:()=>allowed,locks,backLabel:'Back',
+    actions:{back:context=>{signal=context.signal; backCalls++; session.dispose();}}};
   assert.equal(await mountAuthoring(root,config),null);
   allowed = true;
   assert.equal(await mountAuthoring(root,{...config,locks:{}}),null);
@@ -40,12 +40,11 @@ test('a stale editor loses its actions even after receiving the resource lock', 
   button('back').focus = () => {};
   const session = await mountAuthoring(root,config);
   assert.equal(await mountAuthoring(root,config),null);
-  button('text').dispatchEvent(new Event('click'));
-  assert.equal(writes,1);
+  assert.equal(session.active(),true);
   allowed = false;
-  button('text').dispatchEvent(new Event('click'));
-  assert.equal(writes,1);
+  assert.equal(session.active(),false);
   button('back').dispatchEvent(new Event('click'));
+  assert.equal(backCalls,1);
   session.dispose();
   assert.equal(signal.aborted,true);
   assert.equal(session.active(),false);
