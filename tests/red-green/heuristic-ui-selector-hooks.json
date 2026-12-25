@@ -1,0 +1,9 @@
+{
+  "kind": "refactor",
+  "paths": [
+    "web/account-menu.js",
+    "web/classes-data/views/student-access-dialog.js",
+    "web/studio-authoring-shell.js"
+  ],
+  "reason": "Expose stable entity-ID and test hooks on student access dialog rows (data-student-id via shared createStudentRow helper), Studio Add to Library button (add-to-library), and account menu role switch button (switch-account-role). Existing handlers, accessible names, and DOM structure are preserved."
+}

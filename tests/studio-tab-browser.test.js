@@ -302,7 +302,7 @@ test('Chromium single-tab coordination handles cold launch, reuse, refresh hando
   // Attempt account-menu mode switch while Studio is busy -> no PUT request sent.
   const eventsBeforeModeBlock = await classesPage.evaluate(() => window.__statusEvents.length);
   await classesPage.click('.account-menu summary');
-  await classesPage.locator('.account-menu-panel button', {hasText: 'Switch to'}).click();
+  await classesPage.locator('.account-menu-panel').getByTestId('switch-account-role').click();
   await classesPage.waitForFunction(count => window.__statusEvents.length > count, eventsBeforeModeBlock);
   assert.equal(await classesPage.evaluate(() => window.__statusEvents.at(-1)?.isError), true);
   assert.equal(state.modeUpdates.length, modeUpdatesBeforeBusy, 'busy Studio must prevent PUT /api/lms/studio-view');
@@ -310,7 +310,7 @@ test('Chromium single-tab coordination handles cold launch, reuse, refresh hando
   // 7. Clear busy flag -> account-menu mode switch succeeds, mutates preference, and navigates existing Studio tab.
   await studioPage.evaluate(() => window.__setBusy(false));
   await classesPage.click('.account-menu summary');
-  await classesPage.locator('.account-menu-panel button', {hasText: 'Switch to'}).click();
+  await classesPage.locator('.account-menu-panel').getByTestId('switch-account-role').click();
   await studioPage.waitForFunction(
     prev => new URL(location.href).searchParams.get('view') === 'participating' && window.__studioStarted === true && window.__bootId !== prev,
     studentBootId
@@ -389,7 +389,7 @@ test('Chromium single-tab coordination handles cold launch, reuse, refresh hando
     const {held} = await navigator.locks.query();
     return !held.some(lock => lock.name === 'clipresponse:active-app:v1:account-1');
   });
-  await duplicateStudio.locator('.clipresponse-single-tab-notice button', {hasText: 'Retry'}).click();
+  await duplicateStudio.locator('.clipresponse-single-tab-notice button').click();
   await duplicateStudio.waitForFunction(() => window.__studioStarted === true);
   assert.equal(await duplicateStudio.evaluate(() => window.name), 'clipresponse-studio');
 
