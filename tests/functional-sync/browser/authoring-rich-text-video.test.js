@@ -132,9 +132,10 @@ test('Classes embedded Authoring supports rich-text CRUD, player selection, cont
   await previewDialog.waitFor();
   await previewDialog.getByTestId('accept-video-preview').click();
   await previewDialog.waitFor({state: 'detached'});
-  await cards.filter({hasText: /Replace video/}).first().waitFor({timeout: 60000});
+  const videoCard = cards.filter({has: page.locator('[data-instruction-action="replace-video"]')}).first();
+  await videoCard.waitFor({timeout: 60000});
   assert.equal(await cards.count(), 2);
-  await cards.filter({hasText: /Replace video/}).first().click();
+  await videoCard.click();
   assert.equal(await root.locator('[data-authoring-player]').isVisible(), true);
 
   // Switch to the text instruction and verify player is hidden and cleared.

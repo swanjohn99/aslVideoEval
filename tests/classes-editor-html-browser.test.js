@@ -91,7 +91,7 @@ test('native editor templates preserve roster safeguards, independent form state
     await organizer.load('teacher','teaching',[]);
     const stableToolbar=control('draft')===originalToolbar;control('inactive').click();
     control('date-range').click();
-    const pop=organizerHost.querySelector('.organizer-date-popover'),from=pop.querySelector('[aria-label="From"]'),to=pop.querySelector('[aria-label="To"]'),apply=pop.querySelector('[type="submit"]');
+    const pop=organizerHost.querySelector('.organizer-date-popover'),from=pop.querySelector('[name="from"]'),to=pop.querySelector('[name="to"]'),apply=pop.querySelector('[type="submit"]');
     from.value='2027-02-01';to.value='2027-01-01';to.dispatchEvent(new Event('input'));
     const invalidDisabled=apply.disabled;to.value='2027-03-01';to.dispatchEvent(new Event('input'));apply.click();
     const rangeApplied=!!control('clear-date');control('clear-date').click();
@@ -153,7 +153,7 @@ test('native editor templates preserve roster safeguards, independent form state
     const initialModeChecked=assignDialog.querySelector('[data-mode-radio="all"]').checked;
     assignDialog.querySelector('[data-mode-radio="selected"]').click();
     await tick();
-    assignDialog.querySelector('[data-granted-list] [aria-label*="Bella Chen"]').click();
+    assignDialog.querySelector('[data-granted-list] [data-student-id="s-bella"] [data-action]').click();
     await tick();
     const confirmModal1=document.querySelector('.student-access-confirm-dialog');
     const warningText=confirmModal1.querySelector('[data-confirm-warning]').textContent;
@@ -161,7 +161,7 @@ test('native editor templates preserve roster safeguards, independent form state
     await tick();
     const canceledStayed=assignDialog.querySelectorAll('[data-granted-list] .student-access-row').length===2;
 
-    assignDialog.querySelector('[data-granted-list] [aria-label*="Bella Chen"]').click();
+    assignDialog.querySelector('[data-granted-list] [data-student-id="s-bella"] [data-action]').click();
     await tick();
     document.querySelector('.student-access-confirm-dialog [data-confirm-ok]').click();
     await tick();
@@ -173,7 +173,7 @@ test('native editor templates preserve roster safeguards, independent form state
     const noMatchDenied=assignDialog.querySelector('[data-denied-list]').textContent;
     deniedSearch.value='';deniedSearch.dispatchEvent(new Event('input'));
 
-    assignDialog.querySelector('[data-denied-list] [aria-label*="Bella Chen"]').click();
+    assignDialog.querySelector('[data-denied-list] [data-student-id="s-bella"] [data-action]').click();
     await tick();
     const confirmOnGrant=Boolean(document.querySelector('.student-access-confirm-dialog'));
     const afterGrantGranted=assignDialog.querySelector('[data-granted-count]').textContent;
@@ -210,10 +210,10 @@ test('native editor templates preserve roster safeguards, independent form state
       copyInvitation:async()=>{}
     });
     await tick();
-    classDialog.querySelector('[data-denied-list] [aria-label*="Cara Diaz"]').click();
+    classDialog.querySelector('[data-denied-list] [data-student-id="s-cara"] [data-action]').click();
     await tick();
     const restoredCount=classDialog.querySelector('[data-granted-count]').textContent;
-    classDialog.querySelector('[data-granted-list] [aria-label*="Alex Rivera"]').click();
+    classDialog.querySelector('[data-granted-list] [data-student-id="s-alex"] [data-action]').click();
     await tick();
     document.querySelector('.student-access-confirm-dialog [data-confirm-ok]').click();
     await tick();

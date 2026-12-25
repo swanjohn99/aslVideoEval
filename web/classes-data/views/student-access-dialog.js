@@ -201,6 +201,7 @@ export function openStudentAccessDialog({
       }else{
         for(const member of filteredDenied){
           const row=cloneHtmlTemplate('student-access-row-template');
+          row.dataset.studentId=member.user_id;
           const idText=memberIdentityText(member);
           row.querySelector('[data-name]').textContent=idText.primary;
           const emailNode=row.querySelector('[data-email]');
@@ -226,6 +227,7 @@ export function openStudentAccessDialog({
       }else{
         for(const member of filteredGranted){
           const row=cloneHtmlTemplate('student-access-row-template');
+          row.dataset.studentId=member.user_id;
           const idText=memberIdentityText(member);
           row.querySelector('[data-name]').textContent=idText.primary;
           const emailNode=row.querySelector('[data-email]');
@@ -273,6 +275,7 @@ export function openStudentAccessDialog({
     }else{
       for(const member of filteredDenied){
         const row=cloneHtmlTemplate('student-access-row-template');
+        row.dataset.studentId=member.user_id;
         const idText=memberIdentityText(member);
         row.querySelector('[data-name]').textContent=idText.primary;
         const emailNode=row.querySelector('[data-email]');
@@ -298,6 +301,7 @@ export function openStudentAccessDialog({
     }else{
       for(const member of filteredGranted){
         const row=cloneHtmlTemplate('student-access-row-template');
+        row.dataset.studentId=member.user_id;
         const idText=memberIdentityText(member);
         row.querySelector('[data-name]').textContent=idText.primary;
         const emailNode=row.querySelector('[data-email]');

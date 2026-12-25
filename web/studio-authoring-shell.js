@@ -224,7 +224,7 @@ export function bindStudioShell(root, options, active, signal) {
   const dialog = stage.querySelector('[data-checkpoint-editor]');
   if(!readOnly&&options.actions?.addToLibrary){
     const copy=document.createElement('button');
-    copy.type='button';copy.className='secondary';copy.textContent='Add to Library';
+    copy.type='button';copy.className='secondary';copy.textContent='Add to Library';copy.setAttribute('data-testid','add-to-library');
     root.querySelector('.authoring-header').append(copy);
     signal.addEventListener('abort',()=>copy.remove(),{once:true});
     copy.onclick=async()=>{
