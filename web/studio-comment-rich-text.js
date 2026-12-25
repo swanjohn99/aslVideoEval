@@ -116,6 +116,7 @@ export function renderCommentRichText(container,item,options={}){
   }catch{}
   container.textContent=String(item?.body||'');
 }
+/** @param {{onChange?: (value: any) => void, onError?: (message: string) => void, onPendingChange?: (pending: boolean) => void, storage?: any, canAttach?: () => boolean}} [options] */
 export function createCommentEditor({onChange=()=>{},onError=()=>{},onPendingChange=()=>{},storage,canAttach=()=>true}={}){
   const element=document.createElement('div');element.className='studio-rich-comment-editor';
   const toolbar=document.createElement('div');toolbar.className='studio-rich-comment-toolbar';
