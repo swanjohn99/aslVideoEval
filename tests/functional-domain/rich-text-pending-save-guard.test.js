@@ -470,7 +470,13 @@ test('createTeachingLibrary blocks saveEntry, updates status, guards input, and 
   assert.equal(errEl.hidden, true);
   assert.equal(saveBtn.disabled, false);
 
-  // Closing while preparing prompts discard confirmation.
+  // Clicking Save now flushes and persists the completed entry.
+  saveBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(saveRequests, 1);
+
+  // Reopen via New entry and close while preparing prompts discard confirmation.
+  globalThis.document.getElementById('teaching-library-new-entry').click();
   descEl.dispatchEvent({
     type: 'drop',
     preventDefault() {},
