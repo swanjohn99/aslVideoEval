@@ -43,12 +43,43 @@ export function timeline(events, elapsed, recorded) {
   return {length, cues, srt};
 }
 
+export const VIDEO_EXTENSION = '.mp4';
+
+export function createStepRecorder(file) {
+  const events = [];
+  const origin = performance.now();
+  const elapsed = () => Math.round(performance.now() - origin);
+  const step = (text, review = false) => {
+    const start = Math.max(elapsed(), (events.at(-1)?.start ?? -1) + 1);
+    console.log(file, stamp(start), text);
+    events.push({text, review, start});
+  };
+  return {events, elapsed, step};
+}
+
+export async function writeReviewIndex(directory, {title, intro, footer = [], columnLabel, rows}) {
+  const lines = [title, '', 'Revision ' + (process.env.GITHUB_SHA || 'local'), '', intro, ''];
+  for (const row of rows) {
+    for (const cue of row.media?.intervals || []) {
+      lines.push('- **' + row.file + VIDEO_EXTENSION + '** · ' + stamp(cue.start) + ' – ' + stamp(cue.end) + ' · ' + cue.text);
+    }
+  }
+  lines.push(...footer, '', '## Capture results', '', '| ' + columnLabel + ' | Script | Video and subtitles |', '| --- | --- | --- |');
+  for (const row of rows) {
+    const files = row.media
+      ? row.file + VIDEO_EXTENSION + ' + ' + row.file + '.srt · ' + row.media.bytes + ' bytes · ' + stamp(row.media.length)
+      : 'Incomplete · ' + (row.problem || 'Pending');
+    lines.push('| ' + row.file + ' | ' + row.status + ' | ' + files + ' |');
+  }
+  await writeFile(join(directory, 'index.md'), lines.join('\n') + '\n');
+}
+
 export async function publish(raw, directory, name, events, elapsed) {
   const {length, cues, srt} = timeline(events, elapsed, duration(raw));
-  const video = join(directory, name + '.webm');
+  const video = join(directory, name + VIDEO_EXTENSION);
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-xerror', '-y', '-i', raw,
-    '-t', String(length / 1000), '-an', '-vf', overlay(cues), '-c:v', 'libvpx-vp9', '-deadline', 'realtime',
-    '-cpu-used', '5', '-b:v', '0', '-crf', '28', video]);
+    '-t', String(length / 1000), '-an', '-vf', overlay(cues), '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+    '-preset', 'veryfast', '-crf', '24', '-movflags', '+faststart', video]);
   if (Math.abs(duration(video) - length) > 150) throw Error('Incomplete encoded video');
   await writeFile(join(directory, name + '.srt'), srt);
   return {length, bytes: (await stat(video)).size, intervals: cues.filter(cue => cue.review)};
