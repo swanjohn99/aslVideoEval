@@ -1,0 +1,23 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/class-browser.js",
+    "web/class-library-ui.js",
+    "web/class-organizer-ui.js",
+    "web/classes-data/hierarchy-ui.js",
+    "web/classes-data/library-classes-controller.js",
+    "web/classes-data/preview.js",
+    "web/classes-data/views/node-editor.js",
+    "web/classes-workspace.css",
+    "web/classes.html",
+    "web/library-page.js",
+    "web/library.html",
+    "web/teaching-library.css",
+    "web/templates/class-library-browser.html",
+    "web/templates/node-editor.html"
+  ],
+  "reason": "Unify the four instructional Libraries with the Classes organizer UI, shared hierarchy panels, and controller, and align Teacher Response Library header navigation (#608).",
+  "name": "Instructional Libraries share Classes hierarchy UI and controller modules",
+  "message": "RED-GREEN: Instructional Libraries must use shared hierarchy-ui and library-classes-controller modules with unified Classes shell"
+}
