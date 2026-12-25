@@ -1,0 +1,21 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "cloudflare/personal-worker.js",
+    "shared/help-center.js",
+    "web/account-menu.js",
+    "web/classes.html",
+    "web/help-content.json",
+    "web/help-offline-sw.js",
+    "web/help.css",
+    "web/help.html",
+    "web/help.js",
+    "web/index.html",
+    "web/library.html",
+    "web/templates/background-activity.html"
+  ],
+  "reason": "Add an offline-capable Help Center opened in a new tab from the shared account menu and contextual offline/sync indicators without disturbing unsaved work.",
+  "name": "Account menu opens offline-capable Help Center in a new tab without losing unsaved work",
+  "message": "RED-GREEN: Account menu exposes Help & Documentation and opens offline-capable Help Center in a new tab",
+  "browser": "chromium"
+}

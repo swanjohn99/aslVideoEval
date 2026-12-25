@@ -1,0 +1,26 @@
+---
+id: library-links-and-copies
+title: Library links versus copies
+roles: teacher
+order: 7
+summary: Choose between linking an item to a Library or making an independent copy, and learn how ClipResponse protects started student work when a linked Library item changes.
+---
+
+## Choosing Link versus Copy {#link-vs-copy}
+
+When you add a class, unit, lesson, or assignment from a Library, choose whether to **Link** or **Copy**:
+
+- **Link**: Keeps the class occurrence connected to the Library entry. Edit instructional content in the Library rather than inside Classes. Class-specific settings (publication, schedules, grace periods, student access, recording restrictions, and attempt limits) stay independent in each class.
+- **Copy**: Creates a standalone class item that you can edit directly inside Classes. Later Library edits do not affect copies.
+
+## What travels with Library entries {#what-travels}
+
+Library entries store instructional material (titles, text instructions, videos, attachments, and quiz questions). Student work, class discussions, schedules, publication status, student access lists, and recording restrictions stay with the class. For Assignment Library entries, only the expected response format travels as a default.
+
+## Protecting started assignments when linked content changes {#splitting-locked-assignments}
+
+If students have already started a linked assignment in an active class and you edit its protected instructional content (instructions, images, videos, or quiz questions) in the Library:
+
+- ClipResponse converts the original assignment into an independent copy restricted to the students who already started, preserving their snapshot, submissions, and feedback.
+- If the assignment is still open and authorized students have not started yet, ClipResponse creates a linked sibling replacement for those not-started students.
+- Once a class's end date has passed, linked assignments no longer sync or split from Library edits.
