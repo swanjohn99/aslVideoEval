@@ -68,23 +68,31 @@ function readIntegrationRecord() {
   return record;
 }
 
-export async function directRefresh(inputs, main, api) {
-  const {expected_sha:expected, integrated_sha:integrated} = inputs;
-  if (!validSha(expected) || !validSha(integrated) || inputs.no_unresolved_work !== 'true')
+async function resolveDirectShas(inputs, main, api) {
+  const rawExpected = typeof inputs.expected_sha === 'string' ? inputs.expected_sha.trim() : '';
+  const rawIntegrated = typeof inputs.integrated_sha === 'string' ? inputs.integrated_sha.trim() : '';
+  const expected = rawExpected || await api.head('prototype');
+  const integrated = rawIntegrated || (api.defaultIntegrated ? await api.defaultIntegrated(main) : main);
+  if (!validSha(expected) || !validSha(integrated))
     throw Error('Supply exact accepted and integrated SHAs and confirm no unresolved work.');
+  return {expected, integrated};
+}
+
+export async function directRefresh(inputs, main, api) {
+  if (inputs.no_unresolved_work !== 'true')
+    throw Error('Supply exact accepted and integrated SHAs and confirm no unresolved work.');
+  const {expected, integrated} = await resolveDirectShas(inputs, main, api);
   await api.integration(integrated, main);
   if (await api.open('outgoing') || await api.open('incoming'))
     throw Error('Resolve all PRs from or targeting prototype before refresh.');
   if (await api.head('prototype') !== expected) throw Error('Prototype moved before freeze.');
-  if (await api.accepted() === null) await api.freeze(expected);
-  const frozen = await api.accepted();
+  if (await api.accepted(expected) === null) await api.freeze(expected);
+  const frozen = await api.accepted(expected);
   if (frozen !== expected) throw Error('Accepted tag does not match prototype.');
-  return {integrated, frozen, outstanding:[]};
+  return {expected, integrated, frozen, outstanding:[]};
 }
 
 async function refresh({event, actor, captured, head, tag, createTag, freeze}) {
-  const expected = event.inputs.expected_sha;
-  const acceptedName = 'prototype-accepted/' + expected;
   const open = async direction => {
     const filter = direction === 'incoming' ? 'base=prototype' : 'head=' + actor + ':prototype';
     const pulls = await github('pulls?state=open&' + filter + '&per_page=1');
@@ -93,10 +101,18 @@ async function refresh({event, actor, captured, head, tag, createTag, freeze}) {
   };
   const api = {
     head, tag, createTag, update:graphqlUpdate, freeze, open,
-    accepted:async () => {
-      const matches = await github('git/matching-refs/tags/' + acceptedName);
+    accepted:async sha => {
+      const name = 'prototype-accepted/' + sha;
+      const matches = await github('git/matching-refs/tags/' + name);
       if (Array.isArray(matches) && matches.length === 0) return null;
-      return tag(acceptedName);
+      return tag(name);
+    },
+    defaultIntegrated:async latest => {
+      const pulls = await github('commits/' + latest + '/pulls');
+      const pr = Array.isArray(pulls)
+        ? pulls.find(item => item.merged_at && item.base?.ref === 'main' && validSha(item.head?.sha))
+        : null;
+      return pr ? pr.head.sha : latest;
     },
     integration:async (integrated, latest) => {
       const comparison = await github('compare/' + integrated + '...' + latest);
@@ -107,21 +123,24 @@ async function refresh({event, actor, captured, head, tag, createTag, freeze}) {
     },
     redeploy:async () => {}
   };
+  const direct = Boolean(event.inputs.integrated_sha || event.inputs.no_unresolved_work === 'true');
+  let expected = event.inputs.expected_sha;
   let evidence;
-  if (event.inputs.integrated_sha) {
+  if (direct) {
     evidence = await directRefresh(event.inputs, captured, api);
+    expected = evidence.expected;
   } else {
     const record = readIntegrationRecord();
     if (record.accepted_sha !== expected || record.owner !== actor)
       throw Error('Main must contain the owner-reviewed integration record for this accepted SHA.');
     if (await open('incoming') || await open('outgoing')) throw Error('Resolve open prototype PRs first.');
-    evidence = {integrated:record.integrated_sha,outstanding:record.unresolved_work,frozen:await tag(acceptedName)};
+    evidence = {integrated:record.integrated_sha,outstanding:record.unresolved_work,frozen:await tag('prototype-accepted/' + expected)};
   }
   const result = await archiveAndRefresh({expected,main:captured,...evidence,
     archive:'prototype-archive/' + process.env.GITHUB_RUN_ID + '-' + process.env.GITHUB_RUN_ATTEMPT + '-' + expected, api});
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
     '## Prototype refresh', 'Owner: ' + actor, 'Accepted: ' + expected, 'Integrated: ' + evidence.integrated,
-    'No unresolved work confirmed by ' + (event.inputs.integrated_sha ? 'owner dispatch' : 'reviewed record'),
+    'No unresolved work confirmed by ' + (direct ? 'owner dispatch' : 'reviewed record'),
     'Archive: ' + result.archive, ''
   ].join('\n\n'));
 }
