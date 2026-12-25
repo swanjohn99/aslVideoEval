@@ -4,6 +4,7 @@ import {EXPECTED_RESPONSE_FORMAT_OPTIONS} from '../shared/classes-data/instructi
 import {libraryStudioUrl} from './classes-data/library-catalog.js';
 import {libraryStudioDisabledReason} from './classes-data/library-authoring-source.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
+import {exportLibraryZip,previewLibraryZip,importLibraryZip} from './teaching-library-transfer.js';
 
 // All tree operations work on an independent Library document, not a class.
 const directLink=node=>node?.reuse_mode==='copy'||node?.source?.mode==='copy'?false:node?.reuse_mode==='link'||node?.source?.mode==='link'||Boolean(node?.library_id);
@@ -196,12 +197,39 @@ function renderOutline(entry,host){
   }
   if(!(entry.units||entry.items||[]).length)host.append(outlineItem('No units in this template.'));
 }
-export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=null,workspace,deletionImpact,catalog:libraryCatalog,type='class',selectedEntryId=null}={}){
+async function resolveEntryForExport(entry,catalogService){
+  if(!catalogService?.dependencies||(entry.library_type!=='class'&&entry.library_type!=='unit'))return entry;
+  const deps=await catalogService.dependencies(entry);
+  const expandItem=node=>{
+    if(directLink(node)&&node.library_id){
+      const target=deps.get(node.library_id);
+      if(!target)throw Error('Linked Library entry '+node.library_id+' is unavailable.');
+      return {...target,type:node.type||(target.library_type==='assignment'?'assignment':'lesson'),title:node.title||target.title};
+    }
+    return node;
+  };
+  const expandUnit=node=>{
+    const source=directLink(node)&&node.library_id?deps.get(node.library_id):node;
+    if(!source)throw Error('Linked Library unit '+node.library_id+' is unavailable.');
+    return {...source,title:node.title||source.title,items:(source.items||[]).map(expandItem)};
+  };
+  if(entry.library_type==='class'){
+    return exportBranchToLibrary({...entry,units:(entry.units||[]).map(expandUnit)},'class',{tags:entry.tags,favorite:entry.favorite});
+  }
+  return exportBranchToLibrary({...entry,items:(entry.items||[]).map(expandItem)},'unit',{tags:entry.tags,favorite:entry.favorite});
+}
+
+/**
+ * @param {any} host
+ * @param {{onChoose?: any, onClose?: () => void, onOpenStudio?: any, workspace?: any, deletionImpact?: any, catalog?: any, storage?: any, type?: string, selectedEntryId?: any, accountId?: any}} [options]
+ */
+export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=null,workspace,deletionImpact,catalog:libraryCatalog,storage=null,type='class',selectedEntryId=null}={}){
   if(!workspace)throw Error('An account-scoped Library workspace is required.');
   const page=cloneHtmlTemplate('class-library-browser-template');
   host.append(page);
   const get=part=>page.querySelector('[data-'+part+']');
   const search=get('search'),status=get('status'),entries=get('entries');
+  const exportButton=get('library-export'),importButton=get('library-import'),importInput=get('library-import-file');
   const catalogService=libraryCatalog;
   const heading=type[0].toUpperCase()+type.slice(1)+' Library';
   page.querySelector('h1').textContent=heading;page.setAttribute('aria-label',heading);
@@ -303,6 +331,12 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     for(const b of card.querySelectorAll('button'))if(!b.dataset?.studioOpen)b.disabled=b.disabled||controlsDisabled(entry.id);
     return card;
   }
+  function updateTransferControls(){
+    const canExportZip=!picker&&Boolean(storage);
+    const canImportZip=manager()&&Boolean(storage);
+    if(exportButton){exportButton.hidden=!canExportZip;exportButton.disabled=busy||!canExportZip;}
+    if(importButton){importButton.hidden=!canImportZip;importButton.disabled=busy||!canImportZip;}
+  }
   function render(copyId=null){
     if(closed)return;
     const term=search.value.trim().toLocaleLowerCase();
@@ -328,6 +362,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     }
     get('refresh').disabled=busy;
     const create=page.querySelector('[data-create-template]');if(create)create.disabled=controlsDisabled();
+    updateTransferControls();
     get('close').disabled=busy;
   }
   async function act(fn){
@@ -335,6 +370,43 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     busy=true;status.textContent='';render();
     try{await fn();if(workspace)await localCatalog();}catch(error){status.textContent=error.message||'Class Library request failed.';}
     finally{busy=false;render();}
+  }
+  function exportZip(){
+    return act(async()=>{
+      if(!storage)throw Error('Export is unavailable.');
+      if(!catalog.length){status.textContent='There are no saved entries to export.';return;}
+      const result=await exportLibraryZip(structuredClone(catalog),{
+        libraryType:type,storage,
+        prepareEntry:entry=>resolveEntryForExport(entry,catalogService),
+        onProgress:(index,total)=>{status.textContent='Exporting '+index+' of '+total+'…';}
+      });
+      status.textContent='Exported '+result.entries+' entries, '+result.videos+' videos, and '+result.attachments+' attachments.';
+    });
+  }
+  function importZip(file){
+    if(!file)return;
+    return act(async()=>{
+      if(reader())throw Error('This Library tab is read-only.');
+      if(!storage)throw Error('Import is unavailable.');
+      status.textContent='Reading library archive…';
+      const preview=await previewLibraryZip(file,{libraryType:type});
+      if(!preview.entries.length){status.textContent='Nothing to import.';return;}
+      if(!confirm('Import '+preview.entries.length+' entries into '+heading+'?\n'+preview.videos+' videos; '+preview.attachments+' attachments.')){
+        status.textContent='Import canceled.';return;
+      }
+      const imported=await importLibraryZip(file,{
+        libraryType:type,storage,
+        onProgress:(index,total)=>{status.textContent='Importing '+index+' of '+total+'…';}
+      });
+      let savedCount=0;
+      for(const raw of imported.entries){
+        const prepared=exportBranchToLibrary(raw,type,{tags:raw.tags,favorite:raw.favorite});
+        await workspace.save(prepared);
+        savedCount++;
+      }
+      await localCatalog();
+      status.textContent=pendingSummary()||'Imported '+savedCount+' entries.';
+    });
   }
   function refresh(){
     return act(async()=>{
@@ -359,6 +431,14 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     });
   });
   get('refresh').onclick=()=>void refreshWithReleaseCheck(refresh);
+  if(exportButton)exportButton.onclick=()=>void exportZip();
+  if(importButton&&importInput){
+    importButton.onclick=()=>{if(!busy&&manager())importInput.click();};
+    importInput.onchange=event=>{
+      const file=event.target.files?.[0]||null;event.target.value='';
+      if(file)void importZip(file);
+    };
+  }
   get('close').onclick=()=>{if(!busy){closed=true;unwatchCopies?.();onClose();}};
   search.oninput=render;
   void refresh();

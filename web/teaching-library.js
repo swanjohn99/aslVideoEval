@@ -12,7 +12,7 @@ import {probeVideo} from './cloudflare-storage.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {createTeachingDescriptionEditor,hasTeachingDescription} from './teaching-description.js?v=20261123-rich-descriptions';
 import {rankLibraryEntries,libraryDescriptionText,libraryTagCounts} from './shared-library-operations.js';
-import {exportTeachingLibraryFolder,previewTeachingLibraryFolder} from './teaching-library-transfer.js';
+import {exportLibraryZip,previewLibraryZip,importLibraryZip} from './teaching-library-transfer.js';
 import {openStudioTab} from './studio-tab.js';
 
 const $ = id => document.getElementById(id);
@@ -57,7 +57,16 @@ export function assessmentForLibraryEntry(item){
   };
 }
 
-export function createTeachingLibrary({request, storage, notify, onChoose, onOpen, onClose, pendingNamespace='teaching', canChoose=()=>true}) {
+export function createTeachingLibrary({request, storage, notify, onChoose, onOpen, onClose, pendingNamespace='teaching', canChoose=()=>true, readOnly=()=>false}) {
+  const isReadOnly = () => typeof readOnly === 'function' ? Boolean(readOnly()) : Boolean(readOnly);
+  const syncTransferButtons = () => {
+    const importButton = /** @type {HTMLButtonElement} */ ($('teaching-library-import'));
+    const exportButton = /** @type {HTMLButtonElement} */ ($('teaching-library-export'));
+    const ro = isReadOnly();
+    importButton.hidden = ro;
+    importButton.disabled = saving || ro;
+    exportButton.disabled = saving;
+  };
   const librarySyncChannel = pendingNamespace === 'teaching' && typeof globalThis.BroadcastChannel === 'function'
     ? new globalThis.BroadcastChannel('clipresponse:teaching-library:sync')
     : null;
@@ -323,8 +332,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-description').contentEditable=String(!saving);
     for(const button of document.querySelectorAll('[data-teaching-format]'))button.disabled=saving;
     $('teaching-library-insert-image').disabled=saving;
-    $('teaching-library-import').disabled=saving;
-    $('teaching-library-export').disabled=saving;
+    syncTransferButtons();
     $('teaching-library-save').disabled=saving || togglingFavorites.size>0 || (!dirty()&&!editor.needs_review) || !isValid || !!match;
     $('teaching-library-rename').disabled=saving;
     $('teaching-library-edit').disabled=saving;
@@ -618,7 +626,6 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   }
   async function exportFolder(){
     if(saving)return;
-    if(!window.showDirectoryPicker){notify('Export library folders using desktop Chrome or Edge.',true);return;}
     const type=currentType;
     // Capture saved entries before the picker; unsaved editor changes are excluded.
     const items=structuredClone(entries().filter(item=>item.library_type===type&&!item.job_id&&item.readiness!=='pending'));
@@ -626,12 +633,11 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     saving=true;updateEditorState();
     const status=$('teaching-library-transfer-status');
     try{
-      const directory=await window.showDirectoryPicker({id:'clipresponse-library-export',mode:'readwrite'});
-      const result=await exportTeachingLibraryFolder(items,{
-        libraryType:type,directory,videoBlob:id=>storage.videoBlob(id),
+      const result=await exportLibraryZip(items,{
+        libraryType:type,storage,
         onProgress:(index,total)=>{status.textContent='Exporting '+index+' of '+total+'…';}
       });
-      status.textContent='Exported '+result.entries+' entries and '+result.videos+' videos.';
+      status.textContent='Exported '+result.entries+' entries, '+result.videos+' videos, and '+result.attachments+' attachments.';
       notify(status.textContent);
     }catch(error){
       status.textContent=error.name==='AbortError'?'Export canceled.':'Export incomplete: '+error.message;
@@ -639,52 +645,53 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     }finally{saving=false;render();}
   }
   async function importFolder(files){
-    if(saving||!files.length)return;
+    const file=files?.[0];
+    if(saving||!file)return;
+    if(isReadOnly()){notify('Import is unavailable in read-only mode.',true);return;}
     if(!confirmDiscard())return;
     saving=true;updateEditorState();
     const type=currentType,status=$('teaching-library-transfer-status');
-    let imported=0;
+    let imported=0,skipped=0;
     const failures=[];
     try{
-      status.textContent='Reading library folder…';
+      status.textContent='Reading library archive…';
       // Refresh before matching titles; a failed refresh must not silently use stale data.
       const result=await request('/api/teaching-library');
       serverEntries=result.entries||[];
-      const preview=await previewTeachingLibraryFolder(files,entries(),{libraryType:type});
-      const details=preview.skipped.concat(preview.warnings).slice(0,5)
-        .map(item=>item.title+': '+item.reason).join('\n');
-      if(!preview.records.length){
-        status.textContent='Nothing to import. '+preview.skipped.length+' entries skipped.';
-        notify(status.textContent+(details?' '+details:''),true);return;
+      const preview=await previewLibraryZip(file,{libraryType:type});
+      if(!preview.entries.length){
+        status.textContent='Nothing to import.';
+        notify(status.textContent,true);return;
       }
-      if(!window.confirm('Import '+preview.records.length+' entries into '+titleFor(type)+'?\n'+
-        preview.skipped.length+' skipped; '+preview.warnings.length+' media warnings.\n'+details)){
+      if(!window.confirm('Import '+preview.entries.length+' entries into '+titleFor(type)+'?\n'+
+        preview.videos+' videos; '+preview.attachments+' attachments.')){
         status.textContent='Import canceled.';return;
       }
-      const staged=new Map();
-      for(const [index,record] of preview.records.entries()){
-        status.textContent='Importing '+(index+1)+' of '+preview.records.length+'…';
+      const existingTitles=new Set(entries().filter(e=>e.library_type===type).map(e=>String(e.title||'').trim().toLocaleLowerCase()));
+      const translated=await importLibraryZip(file,{
+        libraryType:type,storage,
+        uploadVideo:async videoFile=>{
+          const media=await probeVideo(videoFile);
+          if(!(media.duration>0&&media.width>0&&media.height>0))throw new Error('Video has no usable media.');
+          const saved=await storage.saveVideo(videoFile,{kind:'reference',filename:videoFile.name});
+          return {asset_id:null,local_id:saved.id,job_id:saved.job_id};
+        },
+        onProgress:(index,total)=>{status.textContent='Importing '+index+' of '+total+'…';}
+      });
+      for(const record of translated.entries){
+        const title=String(record?.title||'').trim();
+        const key=title.toLocaleLowerCase();
+        if(!title||existingTitles.has(key)){skipped++;continue;}
+        existingTitles.add(key);
         try{
-          const item={...record,id:crypto.randomUUID(),library_type:type,added:true,created_at:Date.now(),updated_at:Date.now()};
-          if(!item.asset_id&&item.media_file){
-            let saved=staged.get(item.media_file);
-            if(!saved){
-              const file=preview.media.get(item.media_file);
-              const media=await probeVideo(file);
-              if(!(media.duration>0&&media.width>0&&media.height>0))throw new Error('Video has no usable media.');
-              saved=await storage.saveVideo(file,{kind:'reference',filename:file.name});
-              staged.set(item.media_file,saved);
-            }
-            Object.assign(item,{local_id:saved.id,job_id:saved.job_id});
-          }
-          delete item.media_file;delete item.importAction;
+          const item={...record,id:crypto.randomUUID(),title,library_type:type,added:true,created_at:Date.now(),updated_at:Date.now()};
           if(item.job_id){pending.push(item);persist();void synchronize(item);}
           else{await saveOnServer(item);serverEntries.push(item);}
           imported++;
-        }catch(error){failures.push(record.title+': '+error.message);}
+        }catch(error){failures.push(title+': '+error.message);}
       }
       clearEditor({confirmChanges:false});
-      status.textContent='Imported '+imported+' entries; '+preview.skipped.length+' skipped; '+failures.length+' failed.'+
+      status.textContent='Imported '+imported+' entries; '+skipped+' skipped; '+failures.length+' failed.'+
         (pending.some(item=>item.library_type===type)?' Videos are syncing.':'');
       notify(status.textContent+(failures.length?' '+failures.slice(0,3).join(' · '):''),!!failures.length);
     }catch(error){status.textContent='Import failed: '+error.message;notify(status.textContent,true);}
@@ -1080,7 +1087,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   $('teaching-library-favorites').addEventListener('click',()=>{favoritesOnly=!favoritesOnly;render();});
   $('teaching-library-clear-filters').addEventListener('click',()=>{favoritesOnly=false;selectedTags.clear();$('teaching-library-search').value='';render();});
   $('teaching-library-export').addEventListener('click',event=>{event.currentTarget.closest('details').open=false;void exportFolder();});
-  $('teaching-library-import').addEventListener('click',event=>{event.currentTarget.closest('details').open=false;$('teaching-library-import-files').click();});
+  $('teaching-library-import').addEventListener('click',event=>{event.currentTarget.closest('details').open=false;if(!isReadOnly())$('teaching-library-import-files').click();});
   $('teaching-library-import-files').addEventListener('change',event=>{
     const files=[...event.target.files];event.target.value='';void importFolder(files);
   });
