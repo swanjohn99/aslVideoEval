@@ -1,0 +1,10 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "cloudflare/response-comment-blobs.js"
+  ],
+  "reason": "Preserve read-only access to the removed student’s own assignment thread and returned feedback without restoring class access.",
+  "name": "removing enrollment preserves the student response and published video feedback",
+  "message": "RED-GREEN: removed student retains own thread and returned video",
+  "browser": "chromium"
+}
