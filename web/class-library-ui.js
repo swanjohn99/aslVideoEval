@@ -1,6 +1,5 @@
 import {cloneHtmlTemplate,button,el} from './classes-data/views/controls.js';
-import {openNodeEditor} from './classes-data/views/node-editor.js';
-import {createRowMenu,createAddNodeMenu,createLinkedSourceBadge,createTagPopoverEditor} from './classes-data/hierarchy-ui.js';
+import {openNodeEditor,createRowMenu,createAddNodeMenu,createLinkedSourceBadge,createTagPopoverEditor} from './classes-data/hierarchy-ui.js';
 import {contentKindIcon} from './class-browser.js';
 import {exportBranchToLibrary,validateLibraryEntry} from '../shared/classes-data/library-model.js';
 import {EXPECTED_RESPONSE_FORMAT_OPTIONS} from '../shared/classes-data/instructional-content.js';

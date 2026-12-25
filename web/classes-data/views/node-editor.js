@@ -83,7 +83,7 @@ function mountAccessCallout(callout, assignmentAccessOptions) {
   callout.before(accessCallout);
 }
 
-export function openNodeEditor({kind,item,course,unit,renameOnly=false,mode='classes',classOptions,assignmentAccessOptions=null,lockedActivity=null,canEdit,onDone,onEditInStudio,editInStudioDisabledReason=null}){
+export function openNodeEditor({kind,item=null,course=null,unit=null,renameOnly=false,mode='classes',classOptions=undefined,assignmentAccessOptions=null,lockedActivity=null,canEdit,onDone,onEditInStudio=null,editInStudioDisabledReason=null}){
   if(!canEdit())return;
   const dialog=cloneHtmlTemplate('classes-node-editor-template'),form=dialog.querySelector('form'),body=dialog.querySelector('.class-settings-body'),msg=body.querySelector('[role="alert"]');
   const headingText=(renameOnly?'Rename ':item?'Edit ':'Create ')+kind;

@@ -1,8 +1,11 @@
 // Shared hierarchy UI primitives for Classes and the 4 instructional Libraries.
 import {cloneHtmlTemplate,el} from './views/controls.js';
+import {openNodeEditor} from './views/node-editor.js';
 import {contentKindIcon,decorateMenuIcons} from '../class-browser.js';
 import {createTagPicker,tagPickerElements,bindTagPicker,renderTagPickerControls,positionTagPopover} from '../collection-tags.js';
 import {sameTag} from '../collection-tag-model.js';
+
+export {openNodeEditor};
 
 const hasTemplate=id=>typeof document!=='undefined'&&Boolean(document.getElementById?.(id));
 
@@ -63,9 +66,9 @@ export function createNodeNameControl({
   onRename=null,
   enabled=true,
   branch=false,
-  openTitle,
-  openAriaLabel,
-  renameAriaLabel,
+  openTitle='',
+  openAriaLabel='',
+  renameAriaLabel='',
   showRename=true
 }){
   if(hasTemplate('hierarchy-teacher-name-template')){
