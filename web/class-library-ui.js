@@ -1,5 +1,5 @@
 import {cloneHtmlTemplate,button,el} from './classes-data/views/controls.js';
-import {openNodeEditor,createRowMenu,createAddNodeMenu,createLinkedSourceBadge,createTagPopoverEditor} from './classes-data/hierarchy-ui.js';
+import {openNodeEditor,createRowMenu,createAddNodeMenu,createLinkedSourceBadge,createTagPopoverEditor,hasHtmlTemplate as hasTemplate} from './classes-data/hierarchy-ui.js';
 import {contentKindIcon} from './class-browser.js';
 import {exportBranchToLibrary,validateLibraryEntry} from '../shared/classes-data/library-model.js';
 import {EXPECTED_RESPONSE_FORMAT_OPTIONS} from '../shared/classes-data/instructional-content.js';
@@ -8,13 +8,6 @@ import {libraryStudioDisabledReason} from './classes-data/library-authoring-sour
 import {refreshWithReleaseCheck} from './release-guard.js';
 import {exportLibraryZip,previewLibraryZip,importLibraryZip} from './teaching-library-transfer.js';
 
-const hasTemplate=(id,selector=null)=>{
-  if(typeof document==='undefined')return false;
-  const tpl=/** @type {HTMLTemplateElement|null} */(document.getElementById?.(id));
-  const root=tpl?.content?.firstElementChild;
-  if(!root)return false;
-  return selector?Boolean(root.querySelector?.(selector)):true;
-};
 function openLibraryNodeDialog({kind,item=null,renameOnly=false,canEdit,onEditInStudio=null,onDone}){
   if(!canEdit())return null;
   if(hasTemplate('classes-node-editor-template','[data-name]')){

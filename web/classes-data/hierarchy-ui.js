@@ -7,13 +7,14 @@ import {sameTag} from '../collection-tag-model.js';
 
 export {openNodeEditor};
 
-const realTemplate=(id,selector=null)=>{
+export const hasHtmlTemplate=(id,selector=null)=>{
   if(typeof document==='undefined')return false;
   const tpl=/** @type {HTMLTemplateElement|null} */(document.getElementById?.(id));
   const root=tpl?.content?.firstElementChild;
   if(!root)return false;
   return selector?Boolean(root.querySelector?.(selector)):true;
 };
+const realTemplate=hasHtmlTemplate;
 
 export function createRowMenu(label,choices,{cls='',run=fn=>fn(),decorate=true}={}){
   let d,summary,options;

@@ -652,7 +652,7 @@ test('mountClassLibrary covers manager node editor dialog, tags, picker outline,
     resolve(url, ctx, next) {
       if (ctx.parentURL?.includes('/class-library-ui.js') && url.endsWith('hierarchy-ui.js')) {
         const src = `
-          export {createRowMenu, createAddNodeMenu, createNodeNameControl, createLinkedSourceBadge} from '${new URL('../../web/classes-data/hierarchy-ui.js', import.meta.url)}';
+          export {createRowMenu, createAddNodeMenu, createNodeNameControl, createLinkedSourceBadge, hasHtmlTemplate} from '${new URL('../../web/classes-data/hierarchy-ui.js', import.meta.url)}';
           export const openNodeEditor = opts => globalThis.__cluiTest.openNodeEditor(opts);
           export const createTagPopoverEditor = opts => globalThis.__cluiTest.tagPopover(opts);
         `;
