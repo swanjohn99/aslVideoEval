@@ -7,11 +7,18 @@ import {sameTag} from '../collection-tag-model.js';
 
 export {openNodeEditor};
 
-const hasTemplate=id=>typeof document!=='undefined'&&Boolean(document.getElementById?.(id));
+const realTemplate=(id,selector=null)=>{
+  if(typeof document==='undefined')return false;
+  const tpl=document.getElementById?.(id);
+  const root=tpl?.content?.firstElementChild;
+  if(!root)return false;
+  return selector?Boolean(root.querySelector?.(selector)):true;
+};
 
 export function createRowMenu(label,choices,{cls='',run=fn=>fn(),decorate=true}={}){
   let d,summary,options;
-  if(hasTemplate('hierarchy-menu-template')){
+  const useTemplate=realTemplate('hierarchy-menu-template','.row-menu-options');
+  if(useTemplate){
     d=cloneHtmlTemplate('hierarchy-menu-template');
     summary=d.querySelector('summary');
     options=d.querySelector('.row-menu-options');
@@ -21,13 +28,14 @@ export function createRowMenu(label,choices,{cls='',run=fn=>fn(),decorate=true}=
     options=el('div','row-menu-options');
     d.append(summary,options);
   }
-  if(cls)d.classList.add(cls);
+  if(cls){if(d.classList)d.classList.add(cls);else d.className=(d.className?d.className+' ':'')+cls;}
   summary.textContent=label;
+  const useActionTemplate=realTemplate('hierarchy-menu-action-template')&&useTemplate;
   for(const [text,fn,disabled,reason,testId] of choices){
-    const action=hasTemplate('hierarchy-menu-action-template')
+    const action=useActionTemplate
       ? cloneHtmlTemplate('hierarchy-menu-action-template')
       : el('button','secondary');
-    if(!hasTemplate('hierarchy-menu-action-template'))action.type='button';
+    if(!useActionTemplate)action.type='button';
     action.textContent=text;
     action.disabled=Boolean(disabled);
     action.onclick=()=>{if(disabled)return;d.open=false;run(fn);};
@@ -36,7 +44,7 @@ export function createRowMenu(label,choices,{cls='',run=fn=>fn(),decorate=true}=
     options.append(action);
     if(reason)options.append(el('p','form-note',reason));
   }
-  if(decorate&&hasTemplate('hierarchy-menu-icon-edit-template'))decorateMenuIcons(d);
+  if(decorate&&useTemplate&&realTemplate('hierarchy-menu-icon-edit-template'))decorateMenuIcons(d);
   return d;
 }
 
@@ -71,12 +79,12 @@ export function createNodeNameControl({
   renameAriaLabel='',
   showRename=true
 }){
-  if(hasTemplate('hierarchy-teacher-name-template')){
+  if(realTemplate('hierarchy-teacher-name-template','[data-title]')){
     const n=cloneHtmlTemplate('hierarchy-teacher-name-template');
     const title=n.querySelector('[data-title]');
     const rename=n.querySelector('[data-rename]');
     n.className=branch?'accordion-name':'content-outline-name';
-    if(hasTemplate('hierarchy-icon-'+(kind==='class'||kind==='unit'||kind==='lesson'?kind:'assignment')+'-template')){
+    if(realTemplate('hierarchy-icon-'+(kind==='class'||kind==='unit'||kind==='lesson'?kind:'assignment')+'-template')){
       n.prepend(contentKindIcon(kind));
     }
     title.className=branch?'secondary accordion-name-button':'content-title';
@@ -97,6 +105,9 @@ export function createNodeNameControl({
   const wrap=el('div',branch?'accordion-name':'content-outline-name');
   const title=el('button',branch?'secondary accordion-name-button':'content-title',titleText);
   title.type='button';title.setAttribute('data-title','');title.onclick=onOpen;
+  title.disabled=!enabled&&!branch;
+  title.title=openTitle||(enabled?'Edit '+kind:'Read-only '+kind);
+  title.setAttribute('aria-label',openAriaLabel||((enabled?'Edit ':'Read-only ')+kind+' '+titleText));
   wrap.append(title);
   if(showRename&&onRename){
     const rename=el('button','quiet rename-trigger','✎');
@@ -126,7 +137,7 @@ export function createTagPopoverEditor({prefix='library-entry-tags',noun='entry'
     });
   };
   const ensure=()=>{
-    if(root||!hasTemplate('collection-tag-picker-template'))return Boolean(root);
+    if(root||!realTemplate('collection-tag-picker-template','[data-tag-part="existing-tags"]'))return Boolean(root);
     root=createTagPicker(prefix,{noun});
     elements=tagPickerElements(root,prefix);
     document.body.append(root);

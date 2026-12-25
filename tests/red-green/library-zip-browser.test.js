@@ -336,6 +336,7 @@ test('Class/Lesson libraries support ZIP export and import, and read-only mode a
     await editablePage.goto(`${baseUrl}/${type}/editable`);
     await editablePage.waitForFunction(() => window.ready);
 
+    await editablePage.locator('.class-library-more-menu > summary').click();
     const exportBtn = editablePage.locator('[data-library-export]');
     const importBtn = editablePage.locator('[data-library-import]');
     assert.equal(await exportBtn.count(), 1, 'RED-GREEN: Class/Lesson libraries expose ZIP export and import controls');
@@ -365,6 +366,7 @@ test('Class/Lesson libraries support ZIP export and import, and read-only mode a
     readerPage.on('pageerror', error => readerErrors.push(error.message));
     await readerPage.goto(`${baseUrl}/${type}/readonly`);
     await readerPage.waitForFunction(() => window.ready);
+    await readerPage.locator('.class-library-more-menu > summary').click();
 
     assert.equal(await readerPage.locator('[data-library-export]').isVisible(), true, `${type} read-only export visible`);
     assert.equal(await readerPage.locator('[data-library-export]').isDisabled(), false, `${type} read-only export enabled`);

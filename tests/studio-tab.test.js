@@ -1099,8 +1099,7 @@ test('PR 2 external callers wire bindStudioLink, preflight mode switches, modal 
   assert.doesNotMatch(libraryPage, /canNavigateExistingStudioTab/);
   assert.doesNotMatch(libraryPage, /openLibraryItemInStudio/);
   assert.match(libraryPage, /onOpenStudio:\s*openLibraryAuthoring/);
-  assert.match(libraryPage, /openStudioTab\('\/studio\?view=teaching'/);
-  assert.match(libraryPage, /bindStudioLink\(document\.querySelector\('#teaching-library-page \.library-brand'\)/);
+  assert.match(libraryPage, /location\.assign\('\/classes'\)/);
 
   assert.doesNotMatch(classLibraryUi, /from '\.\/studio-tab\.js'/);
   assert.doesNotMatch(classLibraryUi, /openStudioTab\(url,/);

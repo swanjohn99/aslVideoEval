@@ -31,7 +31,7 @@ export function composeNodeSections({kind,item,course,unit,renameOnly=false,clas
   if(!item||renameOnly)return [];
   if(mode==='library'){
     if(kind==='assignment'&&!item.quiz){
-      return [(factories.assessment||createAssessmentEditor)(item,{inheritedResponseMode:item.expected_response_format??null})];
+      return [(factories.assessment||createAssessmentEditor)(item,{libraryMode:true})];
     }
     return [];
   }

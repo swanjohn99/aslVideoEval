@@ -152,10 +152,12 @@ async function openLibraryAuthoring(target){
 async function mount(){
   if(type!=='response'){
     document.title=blobType[0].toUpperCase()+blobType.slice(1)+' Library · ClipResponse';
-    const main=document.querySelector('main.cloud-main');
+    const main=document.querySelector?.('main.cloud-main');
     const selectedEntryId=new URLSearchParams(location.search).get('entry');
-    if(main&&document.getElementById('organizer-status-toolbar-template')&&document.getElementById('hierarchy-class-card-template')){
-      const browser=mountLibraryClassesView({
+    const organizerTpl=document.getElementById('organizer-status-toolbar-template')?.content?.firstElementChild;
+    let browser;
+    if(main&&organizerTpl?.querySelector?.('.organizer-tabs')&&document.getElementById('hierarchy-class-card-template')){
+      browser=mountLibraryClassesView({
         main,
         accountHost:$('account-menu-host'),
         activityHost:$('background-activity'),
@@ -169,20 +171,18 @@ async function mount(){
         deletionImpact:catalog.cachedDeletionImpact,
         onOpenStudio:openLibraryAuthoring
       });
-      libraryBrowser=browser;
-      window.addEventListener('online',()=>{if(!authoring.session)void refreshWithReleaseCheck(browser.refresh);});
-      window.addEventListener('focus',()=>{if(!authoring.session)void refreshWithReleaseCheck(browser.refresh);});
       window.addEventListener('pagehide',()=>browser.dispose(),{once:true});
-      return;
+    }else{
+      const host=$('teaching-library-host');
+      browser=mountClassLibrary(host,{workspace,catalog,storage,type:blobType,selectedEntryId,accountId:identity.id,deletionImpact:catalog.cachedDeletionImpact,onOpenStudio:openLibraryAuthoring,onClose:()=>location.assign('/classes')});
+      const toolbar=host.querySelector('.teaching-library-toolbar');
+      toolbar?.prepend($('account-menu-host'));
+      notify('');
     }
-    const host=$('teaching-library-host');
-    const browser=mountClassLibrary(host,{workspace,catalog,storage,type:blobType,selectedEntryId,accountId:identity.id,deletionImpact:catalog.cachedDeletionImpact,onOpenStudio:openLibraryAuthoring,onClose:()=>location.assign('/classes')});
     libraryBrowser=browser;
     window.addEventListener('online',()=>{if(!authoring.session)void refreshWithReleaseCheck(browser.refresh);});
     window.addEventListener('focus',()=>{if(!authoring.session)void refreshWithReleaseCheck(browser.refresh);});
-    const toolbar=host.querySelector('.teaching-library-toolbar');
-    toolbar?.prepend($('account-menu-host'));
-    notify('');return;
+    return;
   }
   const response=type==='response';
   const library=createTeachingLibrary({
@@ -221,7 +221,7 @@ async function mount(){
   const moreSummary=header?.querySelector('.library-extra-menu > summary');
   if(moreSummary)moreSummary.textContent='More..';
   document.title=$('teaching-library-heading').textContent+' · ClipResponse';
-  // Provide the same navigation links and refresh action as the other libraries.
+  // Provide normal links so any of the libraries can be opened in a new tab.
   const menu=$('teaching-library-import').parentElement;
   const navEntries=[
     ['/classes','Classes'],

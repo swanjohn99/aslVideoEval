@@ -245,6 +245,7 @@ test('library-page.js openLibraryAuthoring passes readOnly=true and null editor 
     'offline-shell.js': 'export function registerLibraryOffline(){}',
     'release-guard.js': 'export const refreshWithReleaseCheck=fn=>fn();',
     'class-library-ui.js': 'export const mountClassLibrary=(host,opts)=>{fixture.captureOpenStudio(opts.onOpenStudio);return {refresh:async()=>{},syncLocal:async()=>{}};};',
+    'library-classes-controller.js': 'export const mountLibraryClassesView=opts=>{fixture.captureOpenStudio(opts.onOpenStudio);return {refresh:async()=>{},syncLocal:async()=>{},dispose(){}};};',
     'library-catalog.js': 'export const createLibraryCatalog=()=>({workspace:()=>({isReadOnly:()=>true}),cachedDeletionImpact:async()=>null,close(){}});',
     'teaching-library.js': 'export const createTeachingLibrary=()=>({});',
     'cloudflare-storage.js': 'export class CloudflareStorage{setUser(){} request(){}}',

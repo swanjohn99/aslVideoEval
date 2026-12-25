@@ -8,9 +8,15 @@ import {libraryStudioDisabledReason} from './classes-data/library-authoring-sour
 import {refreshWithReleaseCheck} from './release-guard.js';
 import {exportLibraryZip,previewLibraryZip,importLibraryZip} from './teaching-library-transfer.js';
 
-const hasTemplate=id=>typeof document!=='undefined'&&Boolean(document.getElementById?.(id));
+const hasTemplate=(id,selector=null)=>{
+  if(typeof document==='undefined')return false;
+  const root=document.getElementById?.(id)?.content?.firstElementChild;
+  if(!root)return false;
+  return selector?Boolean(root.querySelector?.(selector)):true;
+};
 function openLibraryNodeDialog({kind,item=null,renameOnly=false,canEdit,onEditInStudio=null,onDone}){
-  if(hasTemplate('classes-node-editor-template')){
+  if(!canEdit())return null;
+  if(hasTemplate('classes-node-editor-template','[data-name]')){
     return openNodeEditor({
       kind,
       item,
@@ -23,8 +29,9 @@ function openLibraryNodeDialog({kind,item=null,renameOnly=false,canEdit,onEditIn
   }
   const promptLabel=renameOnly||item?('Rename '+kind):('New '+kind+' name');
   const title=prompt(promptLabel,item?.title||'');
-  if(title===null||!title.trim())return null;
+  if(title===null)return null;
   const trimmed=title.trim();
+  if(!trimmed&&!renameOnly)return null;
   if(item&&trimmed===item.title)return null;
   return onDone({name:trimmed,patch:item?{title:trimmed}:{}});
 }
@@ -56,12 +63,8 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
     case 'patch':{
       const fields=command.fields||{};
       if(Object.hasOwn(fields,'title'))node.title=String(fields.title||'').trim();
-      if(kind==='assignment'&&!node.quiz){
-        if(Object.hasOwn(fields,'assessment')){
-          node.assessment=structuredClone(fields.assessment);
-          if(fields.assessment?.response_mode)node.expected_response_format=fields.assessment.response_mode;
-        }
-        if(Object.hasOwn(fields,'expected_response_format'))node.expected_response_format=fields.expected_response_format;
+      if(kind==='assignment'&&!node.quiz&&Object.hasOwn(fields,'expected_response_format')){
+        node.expected_response_format=fields.expected_response_format;
       }
       break;
     }
@@ -449,7 +452,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     const titleEl=field('title');
     titleEl.textContent=entryTitleText(entry);
     const nameHost=card.querySelector('.class-library-entry-name');
-    if(nameHost&&hasTemplate('hierarchy-icon-'+(type==='class'||type==='unit'||type==='lesson'?type:'assignment')+'-template')){
+    if(typeof nameHost?.prepend==='function'&&hasTemplate('hierarchy-icon-'+(type==='class'||type==='unit'||type==='lesson'?type:'assignment')+'-template','svg')){
       nameHost.prepend(contentKindIcon(type));
     }
     const toggleBtn=field('entry-toggle');
@@ -505,21 +508,26 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     });
     field('link').disabled=entry.revision<1||pending.has(entry.id);
     field('link').title=entry.revision<1?'Save online before linking':'Follows source updates while active';
-    field('link').onclick=()=>void act(async()=>{if(await onChoose(entry,'link')!==false){closed=true;tagPopover.dispose();unwatchCopies?.();onClose();}});
-    field('rename').onclick=()=>void openLibraryNodeDialog({
-      kind:type,
-      item:entry,
-      renameOnly:true,
-      canEdit:()=>!controlsDisabled(entry.id),
-      onDone:async({name})=>{
-        await act(async()=>{
-          if(reader())throw Error('This Library tab is read-only.');
-          if(!name)throw Error('Template title is required.');
-          if(workspace){await workspace.save({...entry,title:name});await localCatalog();status.textContent=pendingSummary()||'Template renamed.';}
-        });
-        return true;
-      }
+    field('link').onclick=()=>void act(async()=>{
+      if(await onChoose(entry,'link')!==false){closed=true;tagPopover.dispose();unwatchCopies?.();onClose();}
     });
+    field('rename').onclick=()=>{
+      if(reader()){void act(async()=>{throw Error('This Library tab is read-only.');});return;}
+      void openLibraryNodeDialog({
+        kind:type,
+        item:entry,
+        renameOnly:true,
+        canEdit:()=>!controlsDisabled(entry.id),
+        onDone:async({name})=>{
+          await act(async()=>{
+            if(reader())throw Error('This Library tab is read-only.');
+            if(!name)throw Error('Template title is required.');
+            if(workspace){await workspace.save({...entry,title:name});await localCatalog();status.textContent=pendingSummary()||'Template renamed.';}
+          });
+          return true;
+        }
+      });
+    };
     field('delete').onclick=()=>void act(async()=>{
       if(reader())throw Error('This Library tab is read-only.');
       let warning='Deletion impact is unavailable; open Teacher Classes to refresh its local cache first.';

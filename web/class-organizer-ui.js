@@ -19,7 +19,9 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     courses=inactiveOnly?nextCourses.filter(c=>c.student_organization?.active===false):nextCourses;
     const remote=await operations.getOrganization();
     labels=remote.labels;memberships=remote.memberships;favorites=resolveFavorites(remote);
-    selection=organizerSelection(inactiveOnly?{...selection,statuses:['inactive'],range:account===nextAccount&&selection.statuses.includes('inactive')?selection.range:'all'}:unsynced?selection:remote.selection,labels,view);
+    const rawSelection=inactiveOnly?{...selection,statuses:['inactive'],range:account===nextAccount&&selection.statuses.includes('inactive')?selection.range:'all'}:unsynced?selection:remote.selection;
+    selection=organizerSelection(hideStatuses?{...rawSelection,statuses:[]}:rawSelection,labels,view);
+    if(hideStatuses)selection={...selection,statuses:[]};
     render();
   }
   function save(){
@@ -37,7 +39,7 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
       }
     });
   }
-  function change(patch){if(metadataBusy||!beforeChange())return false;activePicker?.();jumpYear='all';selection=organizerSelection({...selection,...patch,...(inactiveOnly?{statuses:['inactive']}: {})},labels,view);save();render();onChange();return true;}
+  function change(patch){if(metadataBusy||!beforeChange())return false;activePicker?.();jumpYear='all';selection=organizerSelection({...selection,...patch,...(inactiveOnly?{statuses:['inactive']}:hideStatuses?{statuses:[]}:{})},labels,view);if(hideStatuses)selection={...selection,statuses:[]};save();render();onChange();return true;}
   const toggle=(values,value)=>values.includes(value)?values.filter(v=>v!==value):[...values,value];
   function render(){
     const relevantYears=selection.statuses.includes('inactive')?relevantClassYears(organizedClasses(courses,selection,memberships,Date.now(),favorites,order)):[];

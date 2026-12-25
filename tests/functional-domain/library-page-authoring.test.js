@@ -251,6 +251,7 @@ test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal
     'offline-shell.js': 'export function registerLibraryOffline(){}',
     'release-guard.js': 'export const refreshWithReleaseCheck=fn=>fn();',
     'class-library-ui.js': 'export const mountClassLibrary=libPageFixture.mount;',
+    'library-classes-controller.js': 'export const mountLibraryClassesView=libPageFixture.mount;',
     'teaching-library.js?v=20261127-extra-options': 'export const createTeachingLibrary=null;',
     'cloudflare-storage.js': 'export class CloudflareStorage {setUser(){}}',
     'submission-settings.js': 'export const getAccountStatus=libPageFixture.getAccountStatus;',

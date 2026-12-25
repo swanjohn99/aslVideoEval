@@ -226,19 +226,21 @@ test('preview.js read-only Classes tab wires amber header, View in Studio, disab
       adapter: ({onChange}) => ({
         load: () => { onAdapterChange = onChange; onChange(state); },
         librarySource: () => course,
+        edit: async () => {},
         close() {}
       }),
       mountAuthoring: async (root, opts) => {
         mountedCalls.push(opts);
         return {active: () => true, dispose() { disposedCount++; }};
       },
-      catalog: () => ({addCopy: async () => ({status: 'saved'}), close() {}})
+      catalog: () => ({addCopy: async () => ({status: 'saved'}), instantiate: async e => e, close() {}})
     }
   });
 
   const doubles = {
     'library-catalog.js': 'export const createLibraryCatalog=fixture.catalog;',
     'library-picker.js': 'export const openLibraryPicker=opts=>{fixture.capturePicker(opts);};',
+    'class-library-ui.js': 'export const openLibraryPicker=opts=>{fixture.capturePicker(opts);};',
     'classes-adapter.js': 'export const createClassesAdapter=fixture.adapter;',
     'preview-transport.js': 'export const request=fixture.request,createPreviewTransport=()=>({}),prepareClassSave=null;',
     'workspace-store.js': 'export const teacherClassNamespace=()=>({}),createClassStore=()=>({});',
@@ -246,7 +248,7 @@ test('preview.js read-only Classes tab wires amber header, View in Studio, disab
     'class-browser.js': 'export const browserSortHeader=null,contentKindIcon=()=>fixture.el("span"),decorateMenuIcons=()=>{},renderBrowserRows=(host,rows,render,opts)=>rows.forEach(r=>{opts?.signatureFor?.(r);render(r);}),jumpToClassYear=null,decorateTeacherContentRow=()=>{},sortBrowserItems=items=>items;',
     'student-access-dialog.js': 'export const openStudentAccessDialog=opts=>{opts.onUpdated?.({});};',
     'cloud-portal-order.js': 'export const searchTeachingClasses=()=>fixture.getCourses().map(c=>({course:c,units:new Map()})),branchExpanded=()=>true,setBranchExpanded=()=>{},findCurrentClassNameMatch=()=>false,classMatchSignature=()=>"",renderSignature=()=>"";',
-    'controls.js': 'export const cloneHtmlTemplate=tag=>fixture.el(tag);',
+    'controls.js': 'export const cloneHtmlTemplate=tag=>fixture.el(tag),el=(tag,cls,text)=>{const n=fixture.el(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;},button=(t,fn)=>{const b=el("button","",t);b.onclick=fn;return b;};',
     'node-editor.js': 'export const openNodeEditor=opts=>{fixture.captureDialog(opts);},isLinkedLibraryItem=()=>false;',
     'studio-tab.js': 'export const bindStudioLink=()=>{};',
     'studio-authoring.js': 'export const mountAuthoring=fixture.mountAuthoring;',
@@ -256,7 +258,7 @@ test('preview.js read-only Classes tab wires amber header, View in Studio, disab
   };
   const hooks = registerHooks({
     resolve(url, ctx, next) {
-      const src = ctx.parentURL?.includes('/classes-data/preview.js') && doubles[url.split('/').at(-1).split('?')[0]];
+      const src = (ctx.parentURL?.includes('/classes-data/preview.js') || ctx.parentURL?.includes('/classes-data/hierarchy-ui.js')) && doubles[url.split('/').at(-1).split('?')[0]];
       return src ? {shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(src)} : next(url, ctx);
     }
   });
@@ -373,6 +375,23 @@ test('preview.js read-only Classes tab wires amber header, View in Studio, disab
   if (renameBtn) {
     renameBtn.onclick();
     await settle();
+  }
+  const graceTask = {id: 'a-g', type: 'assignment', kind: 'assignment', title: 'Open Task', publication_state: 'published', ends_at: 1000, closes_at: Date.now() + 86400000};
+  const graceCourse = {
+    id: 'c-grace', title: 'Ended Class', publication_state: 'published', ends_at: 1000, timezone: 'UTC',
+    units: [{id: 'u-g', title: 'UG', publication_state: 'published', items: [graceTask], content_items: [graceTask]}]
+  };
+  renderedCourses = [...renderedCourses, graceCourse];
+  state = {...state, dashboard: {classes_teaching: renderedCourses}, classStates: {...state.classStates, 'c-grace': {revision: 1, status: 'clean'}}};
+  onAdapterChange(state);
+  await settle();
+  listeners.pagehide?.();
+  const addFromLibBtn = nodes.filter(n => n.textContent === 'Add from unit Library').at(-1);
+  if (addFromLibBtn) {
+    addFromLibBtn.onclick();
+    await settle();
+    assert.ok(pickers.length >= 1);
+    await pickers.at(-1).onChoose({id: 'u-lib', library_type: 'unit', title: 'Lib Unit'}, 'copy');
   }
   listeners.pagehide?.();
 });
