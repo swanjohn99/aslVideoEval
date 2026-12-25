@@ -11,7 +11,7 @@ test('Classes export cannot write into a busy Library',{timeout:120000},async t=
   const {context,page:classes}=teacher;
   const library=await context.newPage();
   await library.goto('/library?type=class');
-  await library.getByRole('button',{name:'+ Create class',exact:true}).waitFor();
+  await library.locator('[data-create-template]').waitFor();
   const manifest=async()=>{
     const response=await context.request.get('/api/classes-data/teacher/library/revisions?type=class');
     assert.equal(response.ok(),true);
@@ -27,5 +27,5 @@ test('Classes export cannot write into a busy Library',{timeout:120000},async t=
   assert.equal(await classes.locator('#error').textContent(),'');
   const after=await manifest();
   assert.equal(after.entries.length,initial.entries.length+1,message);
-  assert.equal(await library.getByRole('button',{name:'+ Create class',exact:true}).isEnabled(),true,message);
+  assert.equal(await library.locator('[data-create-template]').isEnabled(),true,message);
 });

@@ -38,6 +38,7 @@ test('Library deletion preview reads only active saved classes for this teacher 
     'offline-shell.js': 'export function registerLibraryOffline(){}',
     'release-guard.js': 'export const refreshWithReleaseCheck=fn=>fn();',
     'class-library-ui.js': 'export const mountClassLibrary=globalThis.mountLibrary;',
+    'library-classes-controller.js': 'export const mountLibraryClassesView=globalThis.mountLibrary;',
     'teaching-library.js?v=20261127-extra-options': 'export const createTeachingLibrary=null;',
     'cloudflare-storage.js': 'export class CloudflareStorage {setUser(){}}',
     'submission-settings.js': 'export const getAccountStatus=()=>({user:{id:"teacher"}});',

@@ -6,7 +6,7 @@ import {cloneHtmlTemplate} from './classes-data/views/controls.js';
 import {renderSignature} from './classes-render-reconcile.js';
 
 const button=(text,click)=>{const node=cloneHtmlTemplate('organizer-filter-button-template');node.textContent=text;node.onclick=click;return node;};
-export function createClassOrganizer({host,operations,onChange,onClearSearch=()=>{},beforeChange=()=>true,onError,inactiveOnly=false,onJump=()=>{},publishedLabel=null}) {
+export function createClassOrganizer({host,operations,onChange,onClearSearch=()=>{},beforeChange=()=>true,onError,inactiveOnly=false,hideStatuses=false,onJump=()=>{},publishedLabel=null}) {
   let account=null,view='teaching',labels=[],memberships=[],favorites=[],selection=organizerSelection(null,[],view),courses=[],order='desc',jumpYear='all';
   let saving=Promise.resolve(),unsynced=false,syncError=false,version=0,metadataBusy=false,activePicker=null,tagResize=null;
   let renderedSignature=null,renderedChildren=[];
@@ -19,7 +19,9 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     courses=inactiveOnly?nextCourses.filter(c=>c.student_organization?.active===false):nextCourses;
     const remote=await operations.getOrganization();
     labels=remote.labels;memberships=remote.memberships;favorites=resolveFavorites(remote);
-    selection=organizerSelection(inactiveOnly?{...selection,statuses:['inactive'],range:account===nextAccount&&selection.statuses.includes('inactive')?selection.range:'all'}:unsynced?selection:remote.selection,labels,view);
+    const rawSelection=inactiveOnly?{...selection,statuses:['inactive'],range:account===nextAccount&&selection.statuses.includes('inactive')?selection.range:'all'}:unsynced?selection:remote.selection;
+    selection=organizerSelection(hideStatuses?{...rawSelection,statuses:[]}:rawSelection,labels,view);
+    if(hideStatuses)selection={...selection,statuses:[]};
     render();
   }
   function save(){
@@ -37,8 +39,10 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
       }
     });
   }
-  function change(patch){if(metadataBusy||!beforeChange())return false;activePicker?.();jumpYear='all';selection=organizerSelection({...selection,...patch,...(inactiveOnly?{statuses:['inactive']}: {})},labels,view);save();render();onChange();return true;}
+  function change(patch){if(metadataBusy||!beforeChange())return false;activePicker?.();jumpYear='all';selection=organizerSelection({...selection,...patch,...(inactiveOnly?{statuses:['inactive']}:hideStatuses?{statuses:[]}:{})},labels,view);if(hideStatuses)selection={...selection,statuses:[]};save();render();onChange();return true;}
   const toggle=(values,value)=>values.includes(value)?values.filter(v=>v!==value):[...values,value];
+  const showStatusTabs=()=>!inactiveOnly&&!hideStatuses;
+  const markFavoriteFilter=btn=>{if(hideStatuses)btn.setAttribute('data-testid','filter-library-favorites');};
   function render(){
     const relevantYears=selection.statuses.includes('inactive')?relevantClassYears(organizedClasses(courses,selection,memberships,Date.now(),favorites,order)):[];
     if(!relevantYears.includes(jumpYear))jumpYear='all';
@@ -53,8 +57,9 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
       node.textContent=text;node.onclick=action;node.dataset.organizerFocus=key;node.setAttribute('aria-pressed',String(pressed));return node;
     }
     function filter(text,pressed,key,action){return bindFilter(cloneHtmlTemplate('organizer-filter-button-template'),text,pressed,key,action);}
-    bindFilter(toolbar.querySelector('[data-organizer-focus="favorite"]'),'☆ Favorites',selection.favoritesOnly,'favorite',()=>change({favoritesOnly:!selection.favoritesOnly}));
-    if(inactiveOnly)group.remove();
+    const favBtn=bindFilter(toolbar.querySelector('[data-organizer-focus="favorite"]'),'☆ Favorites',selection.favoritesOnly,'favorite',()=>change({favoritesOnly:!selection.favoritesOnly}));
+    markFavoriteFilter(favBtn);
+    if(!showStatusTabs())group.remove();
     else{
       bindFilter(group.querySelector('[data-organizer-focus="all"]'),'All',!selection.statuses.length,'all',()=>change({statuses:[]}));
       if(view!=='teaching')group.querySelector('[data-organizer-focus="draft"]').remove();

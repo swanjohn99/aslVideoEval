@@ -357,3 +357,51 @@ body.cloud-classes-mode.classes-student-mode .student-browser .browser-sort-head
   body.cloud-classes-mode.classes-student-mode .classes-student-outline>.browser-secondary-metadata{grid-column:1/-1;grid-row:4}
   body.cloud-classes-mode.classes-student-mode .student-browser .browser-sort-header{grid-template-columns:minmax(0,1fr) auto auto}
 }
+
+/* Instructional Libraries (Class, Unit, Lesson, Assignment) use the exact Classes UI
+   and controller, hiding only schedule, status, and student-access columns. */
+body.cloud-classes-mode.classes-preview.library-mode .browser-sort-header{
+  grid-template-columns:minmax(180px,1fr) var(--browser-action-width,300px);
+}
+body.cloud-classes-mode.classes-preview.library-mode .browser-outline-row{
+  grid-template-columns:32px minmax(180px,1fr) var(--browser-action-width,300px);
+}
+body.cloud-classes-mode.classes-preview.library-mode .browser-outline-row>.hierarchy-row-actions{
+  grid-column:3;grid-row:1;
+}
+body.cloud-classes-mode.classes-preview.library-mode .browser-outline-row>.browser-secondary-metadata{
+  grid-column:2/4;
+}
+body.cloud-classes-mode.classes-preview.library-mode .teacher-content-outline{
+  grid-template-columns:minmax(180px,1fr) var(--browser-action-width,300px);
+}
+body.cloud-classes-mode.classes-preview.library-mode .teacher-content-outline>.hierarchy-row-actions{
+  grid-column:2;grid-row:1;
+}
+body.cloud-classes-mode.classes-preview.library-mode :is(.browser-students-cell,.browser-end-cell,.browser-status-cell,.browser-sort-students){
+  display:none!important;
+}
+dialog.unit-library-dialog{
+  width:min(1040px,calc(100vw - 24px));
+  max-height:90dvh;
+  padding:0;
+  border:1px solid #cbd9e5;
+  border-radius:12px;
+  background:#f4f7fb;
+  color:#17324d;
+  overflow:auto;
+}
+@media(max-width:700px){
+  body.cloud-classes-mode.classes-preview.library-mode .browser-outline-row{
+    grid-template-columns:32px minmax(0,1fr);
+  }
+  body.cloud-classes-mode.classes-preview.library-mode .browser-outline-row>.hierarchy-row-actions{
+    grid-column:2;grid-row:3;justify-content:flex-start;
+  }
+  body.cloud-classes-mode.classes-preview.library-mode .teacher-content-outline{
+    grid-template-columns:minmax(0,1fr);padding-left:8px;
+  }
+  body.cloud-classes-mode.classes-preview.library-mode .teacher-content-outline>.hierarchy-row-actions{
+    grid-column:1;grid-row:2;justify-content:flex-start;
+  }
+}

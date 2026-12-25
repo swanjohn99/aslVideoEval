@@ -9,12 +9,13 @@ const button=(text,action,cls='secondary')=>{const node=el('button',cls,text);no
 export function browserResults(courses,query,tagNames=()=>[],allowedPeriods=periods,{preserveClassOrder=true}={}){
   return searchTeachingClasses(orderClassesNewestFirst(courses,{preserveClassOrder}),allowedPeriods,query);
 }
-export function browserSortHeader(organizer,level){
+export function browserSortHeader(organizer,level,{libraryMode=false}={}){
   const row=cloneHtmlTemplate('organizer-sort-header-template');row.setAttribute('aria-label','Sort '+level);
   const selected=organizer.sortFor(level);
   for(const [key,label] of [['name','Name'],['date',level==='content'?'Due / end':level==='classes'?'Schedule':'End date'],['status','Status']]){
-    const active=selected.key===key;
     const control=row.querySelector('[data-sort="'+key+'"]');
+    if(libraryMode&&key!=='name'){control?.remove();continue;}
+    const active=selected.key===key;
     control.textContent=label+(active?(selected.direction==='asc'?' ↑':' ↓'):'');control.onclick=()=>organizer.setSort(level,key);
     control.setAttribute('aria-label',(level==='classes'&&key==='date'?'Sort by end date':label)+(active?', '+(selected.direction==='asc'?'ascending':'descending'):''));
     control.setAttribute('aria-pressed',String(active));
@@ -133,11 +134,11 @@ export function studentOutlineCells(row,{name,schedule,status,actions,metadata=n
 }
 
 // Content rows use the same live status disclosure and action menu as their parents.
-export function decorateTeacherContentRow(row,item,name,open){
+export function decorateTeacherContentRow(row,item,name,open,{allowWithoutLifecycle=false}={}){
   const lifecycle=row.querySelector('.content-lifecycle-controls');
-  if(!lifecycle)return;
-  const date=lifecycle.querySelector('.schedule-date-button');
-  const status=lifecycle.querySelector('.publication-status-menu');
+  if(!lifecycle&&!allowWithoutLifecycle)return;
+  const date=lifecycle?.querySelector('.schedule-date-button')||null;
+  const status=lifecycle?.querySelector('.publication-status-menu')||null;
   const actions=cloneHtmlTemplate('hierarchy-actions-template');
   const badge=row.querySelector('.content-badge');if(badge)name.append(badge);
   const edit=button('Edit',open);edit.classList.add('primary');actions.append(edit);
@@ -148,7 +149,7 @@ export function decorateTeacherContentRow(row,item,name,open){
   const end=browserScheduleCell(date);
   const statusCell=cloneHtmlTemplate('hierarchy-status-cell-template');if(status)statusCell.append(status);
   browserActionMenu(actions,lifecycle,item);
-  lifecycle.remove();
+  lifecycle?.remove();
   row.classList.add('teacher-content-outline');
   row.prepend(name,studentsCell,end,statusCell,actions);
 }

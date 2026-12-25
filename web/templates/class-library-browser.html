@@ -1,25 +1,56 @@
 <template id="class-library-browser-template">
-  <section class="classes-section" aria-label="Class Library">
-    <header class="teaching-library-toolbar"><h1>Class Library</h1><span class="workspace-read-only-label" title="This tab is read-only. Use the editable workspace to make changes. You can browse and compare saved content here."><span aria-hidden="true">🔒</span> Read-only</span><button data-close type="button" class="secondary" aria-label="Close Class Library">×</button></header>
-    <p class="form-note">Reusable class outlines contain teaching material, not student work or class administration.</p>
-    <label>Search templates <input data-search type="search" placeholder="Search class titles"></label>
-    <button data-refresh type="button" class="secondary">Refresh</button>
-    <button data-library-export type="button" class="secondary" hidden>Export library (.zip)</button>
-    <button data-library-import type="button" class="secondary" hidden>Import library (.zip)</button>
-    <input data-library-import-file type="file" accept=".zip,application/zip" hidden>
-    <p data-status role="status" aria-live="polite"></p><div data-entries></div>
-    <p data-picker-note class="form-note" hidden>Copy creates an independent draft with fresh dates and student access. Link follows the original while active; edit shared content at its source.</p>
-    <p data-manager-note class="form-note" hidden>Save an existing class from its More options menu in Classes. You can rename or delete saved templates here.</p>
+  <section class="classes-section class-library-browser" aria-label="Class Library">
+    <header class="portal-topbar teaching-library-toolbar class-library-topbar">
+      <a class="brand class-library-brand" href="/" aria-label="VisiblyEd ClipResponse home"><span class="brand-mark" aria-hidden="true"><b>s.</b><i></i><i></i><i></i></span><span>VisiblyEd<span class="brand-caption">CLIPRESPONSE</span></span></a>
+      <span class="workspace-read-only-label" title="This tab is read-only. Use the editable workspace to make changes. You can browse and compare saved content here."><span aria-hidden="true">🔒</span> Read-only</span>
+      <div class="classes-toolbar class-library-toolbar-controls">
+        <div class="classes-title"><h1>Class Library</h1></div>
+        <label class="class-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search templates</span><input data-search type="search" placeholder="Search class titles" autocomplete="off"></label>
+        <span class="class-library-create-slot" data-create-slot></span>
+        <details class="teaching-menu class-library-more-menu">
+          <summary aria-label="More library tools">More..</summary>
+          <nav aria-label="Library tools">
+            <div class="class-library-nav-links" data-library-nav></div>
+            <button data-refresh type="button" class="secondary">Refresh</button>
+            <button data-library-export type="button" class="secondary" hidden>Export library (.zip)</button>
+            <button data-library-import type="button" class="secondary" hidden>Import library (.zip)</button>
+          </nav>
+        </details>
+        <input data-library-import-file type="file" accept=".zip,application/zip" hidden>
+      </div>
+      <nav class="account-actions class-library-account-slot" data-account-slot aria-label="Account"></nav>
+      <button data-close type="button" class="secondary class-library-close" aria-label="Close Class Library" title="Back to Classes">×</button>
+    </header>
+    <div class="class-library-main">
+      <nav class="class-library-tabs" data-library-tabs aria-label="Instructional libraries" hidden></nav>
+      <div class="class-period-filters class-library-filters" data-library-filters role="group" aria-label="Filter library entries"></div>
+      <div class="class-library-status-bar">
+        <p data-status class="class-library-status" role="status" aria-live="polite"></p>
+        <p data-picker-note class="form-note" hidden>Copy creates an independent draft with fresh dates and student access. Link follows the original while active; edit shared content at its source.</p>
+        <p data-manager-note class="form-note" hidden>Save an existing class from its More options menu in Classes. You can rename or delete saved templates here.</p>
+      </div>
+      <div data-entries class="class-grid class-library-grid"></div>
+    </div>
   </section>
 </template>
 <template id="class-library-entry-template">
-  <article class="cloud-class teaching-class">
-    <details><summary data-title></summary><ul data-outline></ul></details>
-    <div class="hierarchy-row-actions">
-      <button data-copy type="button" class="primary" hidden>Add as Copy</button>
-      <button data-link type="button" class="secondary" hidden>Add as Link</button>
-      <button data-rename type="button" class="secondary" hidden>Rename</button>
-      <button data-delete type="button" class="secondary danger" hidden>Delete</button>
+  <article class="cloud-class teaching-class class-library-card">
+    <div class="class-accordion-row class-library-entry-row">
+      <button type="button" class="secondary accordion-toggle" data-entry-toggle aria-expanded="false" aria-label="Expand template">▸</button>
+      <div class="accordion-name class-library-entry-name">
+        <button type="button" class="accordion-name-button" data-title></button>
+        <div class="library-tag-row class-library-entry-tags" data-entry-tags></div>
+      </div>
+      <div class="class-library-entry-meta" data-entry-meta></div>
+      <div class="hierarchy-row-actions class-library-entry-actions">
+        <button data-copy type="button" class="primary" hidden>Add as Copy</button>
+        <button data-link type="button" class="secondary" hidden>Add as Link</button>
+        <button data-rename type="button" class="secondary" hidden>Rename</button>
+        <button data-delete type="button" class="secondary danger" hidden>Delete</button>
+      </div>
+    </div>
+    <div class="class-expanded-panel class-library-expanded" data-entry-panel hidden>
+      <ul data-outline class="class-library-outline"></ul>
     </div>
   </article>
 </template>

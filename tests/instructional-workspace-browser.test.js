@@ -5,13 +5,13 @@ import {createPublishedAssignment} from './classroom-functional/support.mjs';
 
 const types=['class','unit','lesson','assignment'];
 const pathFor=type=>'/library?type='+type;
-const createButton=(page,type)=>page.getByRole('button',{name:'+ Create '+type,exact:true});
+const createButton=(page)=>page.locator('[data-create-template]');
 const savedTitle=type=>'Saved '+type+' template';
 async function waitLibrary(page,type,reader=false){
   await page.locator('[data-manager-note]').waitFor();
   await page.waitForFunction(reader=>document.querySelector('[data-manager-note]').textContent.includes(reader?'Read-only tab':'Create or expand'),reader);
   await page.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
-  assert.equal(await createButton(page,type).count(),reader?0:1);
+  assert.equal(await createButton(page).isDisabled(),reader);
 }
 async function openPage(context,path){
   const page=await context.newPage();
@@ -19,14 +19,20 @@ async function openPage(context,path){
   await page.goto(path);
   return page;
 }
-async function promptAction(page,button,value){
-  const dialog=page.waitForEvent('dialog');
-  const click=button.click();
-  await (await dialog).accept(value);
-  await click;
+async function modalAction(page,button,value){
+  await button.click();
+  const dialog=page.locator('dialog.classes-node-editor[open]');
+  await dialog.locator('[data-name]').fill(value);
+  await dialog.locator('[data-save]').click();
+  await dialog.waitFor({state:'detached'});
+}
+async function refreshLibrary(page){
+  await page.locator('.teaching-menu > summary').click();
+  await page.locator('[data-refresh]').click();
+  await page.locator('.teaching-menu > summary').click();
 }
 async function createEntry(page,type,title){
-  await promptAction(page,createButton(page,type),title);
+  await modalAction(page,createButton(page),title);
   await page.getByText(title,{exact:true}).first().waitFor();
   await page.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
 }
@@ -76,9 +82,12 @@ test('native tabs enforce independent Classes and Library ownership and preserve
   for(const type of types){
     const reader=await openPage(context,pathFor(type));
     await waitLibrary(reader,type,true);
-    await reader.getByText(savedTitle(type),{exact:true}).first().click();
-    assert.equal(await reader.locator('article details[open]').count(),1);
-    assert.equal(await reader.locator('article button:not([data-studio-open]):not([disabled]):not([hidden])').count(),0);
+    const toggle=reader.locator('article > .accordion-row > .accordion-toggle');
+    if(await toggle.count()){
+      await toggle.click();
+      assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+    }
+    assert.equal(await reader.locator('article button:not([data-studio-open]):not(.accordion-toggle):not([disabled]):not([hidden])').count(),0);
     if(type==='lesson'||type==='assignment'){
       assert.equal(await reader.getByRole('button',{name:'Edit in Studio',exact:true}).count(),0);
       assert.equal(await reader.getByRole('button',{name:'View in Studio',exact:true}).isEnabled(),true);
@@ -87,10 +96,10 @@ test('native tabs enforce independent Classes and Library ownership and preserve
     assert.equal(await reader.getByText(savedTitle(type),{exact:true}).count(),0);
     await reader.locator('[data-search]').fill('Saved');
     await reader.getByText(savedTitle(type),{exact:true}).first().waitFor();
-    await reader.locator('[data-refresh]').click();
+    await refreshLibrary(reader);
     await waitLibrary(reader,type,true);
     readers.set(type,reader);
-    assert.equal(await createButton(editors.get(type),type).isEnabled(),true);
+    assert.equal(await createButton(editors.get(type)).isEnabled(),true);
   }
   const editor=editors.get('lesson'),reader=readers.get('lesson');
   // Staging registers this worker automatically; the local fixture explicitly
@@ -126,13 +135,13 @@ test('native tabs enforce independent Classes and Library ownership and preserve
   }
   await context.setOffline(true);
   try{
-    await promptAction(editor,editor.locator('article [data-rename]'),'Unsaved local lesson');
+    await modalAction(editor,editor.locator('article [data-rename]'),'Unsaved local lesson');
     await editor.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
-    assert.equal(await editor.getByText('Unsaved local lesson',{exact:true}).first().isVisible(),true,await editor.locator('#teaching-library-host .classes-section > p[data-status]').innerText());
+    assert.equal(await editor.getByText('Unsaved local lesson',{exact:true}).first().isVisible(),true,await editor.locator('#teaching-library-host [data-status]').innerText());
     await createEntry(editor,'lesson','Unsaved new lesson');
     const pending=await libraryStorage(editor,'lesson',user.id);
     assert.equal(Object.values(pending.classes).filter(record=>record.outbox).length,2);
-    await reader.locator('[data-refresh]').click();
+    await refreshLibrary(reader);
     await waitLibrary(reader,'lesson',true);
     await reader.getByText(savedTitle('lesson'),{exact:true}).first().waitFor();
     assert.equal(await reader.getByText('Unsaved local lesson',{exact:true}).count(),0);
@@ -140,7 +149,7 @@ test('native tabs enforce independent Classes and Library ownership and preserve
     assert.deepEqual(await libraryStorage(reader,'lesson',user.id),pending);
   }finally{await context.setOffline(false);}
   await acceptedCount(editor,'lesson',2);
-  await reader.locator('[data-refresh]').click();
+  await refreshLibrary(reader);
   await reader.getByText('Unsaved local lesson',{exact:true}).first().waitFor();
   await waitLibrary(reader,'lesson',true);
   assert.deepEqual(writes,[]);
