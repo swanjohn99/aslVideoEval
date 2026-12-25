@@ -57,7 +57,15 @@ export function assessmentForLibraryEntry(item){
   };
 }
 
-export function createTeachingLibrary({request, storage, notify, onChoose, onOpen, onClose, pendingNamespace='teaching', canChoose=()=>true}) {
+export function createTeachingLibrary({request, storage, notify, onChoose, onOpen, onClose, pendingNamespace='teaching', canChoose=()=>true, readOnly=()=>false}) {
+  const isReadOnly = () => typeof readOnly === 'function' ? Boolean(readOnly()) : Boolean(readOnly);
+  const syncTransferButtons = () => {
+    const importButton = $('teaching-library-import');
+    const ro = isReadOnly();
+    importButton.hidden = ro;
+    importButton.disabled = saving || ro;
+    $('teaching-library-export').disabled = saving;
+  };
   const librarySyncChannel = pendingNamespace === 'teaching' && typeof globalThis.BroadcastChannel === 'function'
     ? new globalThis.BroadcastChannel('clipresponse:teaching-library:sync')
     : null;
@@ -323,8 +331,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-description').contentEditable=String(!saving);
     for(const button of document.querySelectorAll('[data-teaching-format]'))button.disabled=saving;
     $('teaching-library-insert-image').disabled=saving;
-    $('teaching-library-import').disabled=saving;
-    $('teaching-library-export').disabled=saving;
+    syncTransferButtons();
     $('teaching-library-save').disabled=saving || togglingFavorites.size>0 || (!dirty()&&!editor.needs_review) || !isValid || !!match;
     $('teaching-library-rename').disabled=saving;
     $('teaching-library-edit').disabled=saving;
@@ -639,6 +646,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   async function importFolder(files){
     const file=files?.[0];
     if(saving||!file)return;
+    if(isReadOnly()){notify('Import is unavailable in read-only mode.',true);return;}
     if(!confirmDiscard())return;
     saving=true;updateEditorState();
     const type=currentType,status=$('teaching-library-transfer-status');
@@ -1078,7 +1086,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   $('teaching-library-favorites').addEventListener('click',()=>{favoritesOnly=!favoritesOnly;render();});
   $('teaching-library-clear-filters').addEventListener('click',()=>{favoritesOnly=false;selectedTags.clear();$('teaching-library-search').value='';render();});
   $('teaching-library-export').addEventListener('click',event=>{event.currentTarget.closest('details').open=false;void exportFolder();});
-  $('teaching-library-import').addEventListener('click',event=>{event.currentTarget.closest('details').open=false;$('teaching-library-import-files').click();});
+  $('teaching-library-import').addEventListener('click',event=>{event.currentTarget.closest('details').open=false;if(!isReadOnly())$('teaching-library-import-files').click();});
   $('teaching-library-import-files').addEventListener('change',event=>{
     const files=[...event.target.files];event.target.value='';void importFolder(files);
   });
