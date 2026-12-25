@@ -25,16 +25,23 @@ export function studioEditUrl({kind,item,unit,course}){
   return '/studio?'+query.toString();
 }
 
+function composeLibraryNodeSections(kind,item,factories){
+  return kind==='assignment'&&!item.quiz?[(factories.assessment||createAssessmentEditor)(item,{libraryMode:true})]:[];
+}
+function resolveInheritedResponseMode(item){
+  return item.expected_response_format??(item.response_mode_override===null?item.assessment?.response_mode:null);
+}
 // Composition is deliberately ordered from the base node to its specialization.
 // Dependency injection is limited to the view factories for DOM-free tests.
-export function composeNodeSections({kind,item,course,unit,renameOnly=false,classOptions},factories={}){
+export function composeNodeSections({kind,item,course,unit,renameOnly=false,classOptions,mode='classes'},factories={}){
   if(!item||renameOnly)return [];
+  if(mode==='library')return composeLibraryNodeSections(kind,item,factories);
   const classSettings=kind==='class'?(factories.classSettings||createClassSettingsSection)(item,classOptions):null;
   const schedule=(factories.schedule||createScheduleSection)(kind,item,course,kind==='class'?(classSettings||{}):{unit});
   const sections=[schedule];
   if(classSettings){sections.push(classSettings);classSettings.element?.addEventListener?.('input',()=>schedule.refresh?.());classSettings.element?.addEventListener?.('change',()=>schedule.refresh?.());}
   if(kind==='assignment'){
-    sections.push((factories.assessment||createAssessmentEditor)(item,{inheritedResponseMode:item.expected_response_format??(item.response_mode_override===null?item.assessment?.response_mode:null)}));
+    sections.push((factories.assessment||createAssessmentEditor)(item,{inheritedResponseMode:resolveInheritedResponseMode(item)}));
     sections.push(schedule.assignmentDeadline);
   }
   return sections;
@@ -51,7 +58,7 @@ export function bindStudioAuthoringCallout({callout,kind,item,unit,course,rename
   const studioBtn=callout.querySelector('[data-edit-studio]');
   const sync=()=>{
     const rawReason=typeof editInStudioDisabledReason==='function'?editInStudioDisabledReason():(editInStudioDisabledReason||'');
-    const reason=rawReason||(!canEdit()?'This Classes tab is read-only. Use the active Classes editor tab to edit in Studio.':'');
+    const reason=rawReason||(!canEdit()?'This workspace tab is read-only. Use the active editor tab to edit in Studio.':'');
     const disabled=Boolean(reason)||!onEditInStudio;
     studioBtn.disabled=disabled;
     if(disabled&&reason){
@@ -77,7 +84,17 @@ function mountAccessCallout(callout, assignmentAccessOptions) {
   callout.before(accessCallout);
 }
 
-export function openNodeEditor({kind,item,course,unit,renameOnly=false,classOptions,assignmentAccessOptions=null,lockedActivity=null,canEdit,onDone,onEditInStudio,editInStudioDisabledReason=null}){
+function configureClassesAssignmentExtras({body,callout,mode,kind,item,renameOnly,lockedActivity,assignmentAccessOptions}){
+  const banner=body.querySelector('.classes-lock-banner');
+  const started=Number(lockedActivity?.students_started||0);
+  if(mode!=='library'&&kind==='assignment'&&item&&!renameOnly&&started>0){
+    const submitted=Number(lockedActivity.students_submitted||0);
+    banner.querySelector('strong').textContent=`Students have started this assignment (${started} started · ${submitted} submitted).`;
+  }else banner.remove();
+  if(mode!=='library'&&kind==='assignment'&&item&&!renameOnly&&assignmentAccessOptions)mountAccessCallout(callout,assignmentAccessOptions);
+}
+
+export function openNodeEditor({kind,item=null,course=null,unit=null,renameOnly=false,mode='classes',classOptions=undefined,assignmentAccessOptions=null,lockedActivity=null,canEdit,onDone,onEditInStudio=null,editInStudioDisabledReason=null}){
   if(!canEdit())return;
   const dialog=cloneHtmlTemplate('classes-node-editor-template'),form=dialog.querySelector('form'),body=dialog.querySelector('.class-settings-body'),msg=body.querySelector('[role="alert"]');
   const headingText=(renameOnly?'Rename ':item?'Edit ':'Create ')+kind;
@@ -88,16 +105,10 @@ export function openNodeEditor({kind,item,course,unit,renameOnly=false,classOpti
   title.readOnly=!canEdit()||(kind!=='class'&&Boolean(isLinkedLibraryItem(item)||isLinkedLibraryItem(unit)||isLinkedLibraryItem(course)));
   body.querySelector('[data-name-label]').textContent=kind[0].toUpperCase()+kind.slice(1)+' name';
   if(!item||renameOnly)body.querySelector('[data-editor-section="details"] h3').remove();
-  const sections=composeNodeSections({kind,item,course,unit,renameOnly,classOptions});
-  const banner=body.querySelector('.classes-lock-banner');
-  if(kind==='assignment'&&item&&!renameOnly&&Number(lockedActivity?.students_started||0)>0){
-    const started=Number(lockedActivity.students_started);
-    const submitted=Number(lockedActivity.students_submitted||0);
-    banner.querySelector('strong').textContent=`Students have started this assignment (${started} started · ${submitted} submitted).`;
-  }else banner.remove();
+  const sections=composeNodeSections({kind,item,course,unit,renameOnly,classOptions,mode});
   const callout=body.querySelector('[data-editor-section="studio-authoring"]');
   callout.before(...sections.map(s=>s.element));
-  if(kind==='assignment'&&item&&!renameOnly&&assignmentAccessOptions)mountAccessCallout(callout,assignmentAccessOptions);
+  configureClassesAssignmentExtras({body,callout,mode,kind,item,renameOnly,lockedActivity,assignmentAccessOptions});
   const syncStudioLauncher=bindStudioAuthoringCallout({callout,kind,item,unit,course,renameOnly,canEdit,onEditInStudio,editInStudioDisabledReason,dialog});
   const save=dialog.querySelector('[data-save]'),cancel=dialog.querySelector('[data-cancel]'),close=dialog.querySelector('[data-close]');
   save.textContent=item?'Done':'Create '+kind;

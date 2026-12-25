@@ -389,28 +389,169 @@
   <article class="unit-library-card"><h3></h3><p></p><div><button type="button" class="primary" data-insert>Add to class</button><button type="button" class="secondary" data-edit>Edit</button><button type="button" class="quiet danger" data-delete>Delete</button></div></article>
 </template>
 <template id="unit-library-child-template"><label class="unit-library-child"><input type="checkbox"><span></span></label></template><!-- /html-partial -->
+<!-- html-partial: node-editor.html --><template id="classes-node-editor-template">
+  <dialog class="class-settings-dialog classes-node-editor">
+    <form>
+      <header class="class-settings-head"><div><p class="eyebrow"></p><h2></h2></div><button type="button" class="quiet" data-close>×</button></header>
+      <div class="class-settings-body">
+        <div class="classes-lock-banner" role="note"><strong></strong><p>Title and schedule updates save on this version. Changing protected assignment settings will close this version to new submissions and create a new draft replacement starting with All students access.</p></div>
+        <section class="class-settings-section" data-editor-section="details"><h3>Details</h3><label><span data-name-label>Name</span><input data-name required maxlength="200"></label></section>
+        <section class="class-settings-section classes-studio-callout" data-editor-section="studio-authoring"><h3>Studio content</h3><p></p><button type="button" class="secondary" data-edit-studio>Edit in Studio</button></section>
+        <p class="form-note" role="alert"></p>
+      </div>
+      <footer class="class-settings-footer"><button type="button" class="secondary" data-cancel>Cancel</button><button type="submit" class="primary" data-save>Done</button></footer>
+    </form>
+  </dialog>
+</template>
+<template id="node-editor-access-callout-template">
+  <section class="class-settings-section classes-access-callout" data-editor-section="student-access">
+    <h3>Student access</h3>
+    <div class="classes-access-callout-row">
+      <div class="classes-access-callout-copy">
+        <strong data-access-summary></strong>
+        <p class="form-note" data-access-note>Choose which students in this class can view and submit this assignment.</p>
+      </div>
+      <button type="button" class="secondary" data-manage-access>Manage student access…</button>
+    </div>
+  </section>
+</template><!-- /html-partial -->
+<!-- html-partial: classes-hierarchy.html --><template id="hierarchy-class-card-template"><article class="cloud-class teaching-class"></article></template>
+<template id="hierarchy-unit-card-template"><section class="teaching-unit"></section></template>
+<template id="hierarchy-class-panel-template"><div class="class-expanded-panel"><div class="teaching-units"></div></div></template>
+<template id="hierarchy-unit-panel-template"><div class="unit-expanded-panel"><div class="ordered-teaching-content"></div></div></template>
+<template id="hierarchy-branch-row-template"><div class="accordion-row"><button type="button" class="accordion-toggle"><span class="chevron" aria-hidden="true">›</span></button><div class="accordion-name"></div><div class="class-row-metadata"></div><div class="hierarchy-row-actions"></div></div></template>
+<template id="hierarchy-content-row-template"><div class="ordered-content-group"><div class="ordered-content-row"><div class="content-outline-name"></div></div></div></template>
+<template id="hierarchy-teacher-name-template"><div class="content-outline-name"><button type="button" class="content-title" data-title></button><button type="button" class="rename-trigger" data-rename>✎</button></div></template>
+<template id="hierarchy-student-name-template"><div class="accordion-name"><button type="button" class="secondary accordion-name-button classes-student-title"></button></div></template>
+<template id="hierarchy-student-item-title-template"><span class="classes-student-item-title"></span></template>
+<template id="hierarchy-actions-template"><div class="hierarchy-row-actions"></div></template>
+<template id="hierarchy-menu-template"><details class="row-menu"><summary></summary><div class="row-menu-options"></div></details></template>
+<template id="hierarchy-menu-action-template"><button type="button" class="secondary"></button></template>
+<template id="hierarchy-lifecycle-template"><div class="content-lifecycle-controls schedule-controls compact-lifecycle"><button type="button" class="schedule-date-button browser-text-target classes-outline-date"><span class="classes-outline-date-range"></span><span class="classes-outline-inheritance"></span></button><div class="lifecycle-primary-actions"></div></div></template>
+<template id="hierarchy-end-cell-template"><div class="browser-end-cell"></div></template>
+<template id="hierarchy-status-cell-template"><div class="browser-status-cell"></div></template>
+<template id="hierarchy-students-cell-template"><div class="browser-students-cell"></div></template>
+<template id="hierarchy-students-empty-template"><span class="classes-students-empty" aria-hidden="true">—</span></template>
+<template id="hierarchy-badge-template"><span class="classes-class-badge"></span></template>
+<template id="hierarchy-activity-template"><div class="classes-activity-row"><span class="classes-activity-meta"></span></div></template>
+<template id="hierarchy-student-status-template"><span class="classes-student-status"></span></template>
+<template id="hierarchy-student-date-template"><span class="classes-student-date"></span></template>
+<template id="hierarchy-published-template"><span class="content-badge">Published</span></template>
+<template id="hierarchy-class-alert-template"><div class="classes-class-alert" role="alert"><span></span><div class="classes-class-alert-actions"></div></div></template>
+<template id="hierarchy-icon-class-template"><span class="content-kind content-kind-class" title="Class" role="img" aria-label="Class"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 10 12 5 2 10l10 5 10-5v6 M6 12v5c3.5 3 8.5 3 12 0v-5"></path></svg></span></template>
+<template id="hierarchy-icon-unit-template"><span class="content-kind content-kind-unit" title="Unit" role="img" aria-label="Unit"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 2 10 5-10 5L2 7l10-5Z m-10 10 10 5 10-5 M2 17l10 5 10-5"></path></svg></span></template>
+<template id="hierarchy-icon-lesson-template"><span class="content-kind content-kind-lesson" title="Lesson" role="img" aria-label="Lesson"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 7v14 M3 4c4-1 7 0 9 3 2-3 5-4 9-3v15c-4-1-7 0-9 2-2-2-5-3-9-2z"></path></svg></span></template>
+<template id="hierarchy-icon-assignment-template"><span class="content-kind content-kind-assignment" title="Assignment" role="img" aria-label="Assignment"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M9.5 12a2.5 2.5 0 1 1 4 2c-.9.6-1.5 1-1.5 2 M12 19h.01"></path></svg></span></template>
+<template id="hierarchy-icon-users-template"><svg class="classes-access-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg></template>
+<template id="hierarchy-icon-lock-template"><svg class="classes-activity-lock-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="18" height="11" x="3" y="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></template>
+<template id="hierarchy-menu-icon-edit-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 20h9 M16 4l4 4 M4 16l12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1z"></path></svg></template>
+<template id="hierarchy-menu-icon-clock-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 7v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0"></path></svg></template>
+<template id="hierarchy-menu-icon-link-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2 M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2"></path></svg></template>
+<template id="hierarchy-menu-icon-copy-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 7H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2 M9 2h10a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"></path></svg></template>
+<template id="hierarchy-menu-icon-download-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v12m-5-5 5 5 5-5 M4 16v4h16v-4"></path></svg></template>
+<template id="hierarchy-menu-icon-publish-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 20V4m-6 6 6-6 6 6 M4 20h16"></path></svg></template>
+<template id="hierarchy-menu-icon-all-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m3 12 4 4L17 6 m-5 12 2 2 8-8"></path></svg></template>
+<template id="hierarchy-menu-icon-draft-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 3h10l4 4v14H5z M14 3v5h5 M8 12h8 M8 16h6"></path></svg></template>
+<template id="hierarchy-menu-icon-close-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 11h12a2 2 0 0 1 2 2v7H4v-7a2 2 0 0 1 2-2z M8 11V7a4 4 0 0 1 8 0v4"></path></svg></template>
+<template id="hierarchy-menu-icon-delete-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7"></path></svg></template>
+<template id="hierarchy-menu-icon-calendar-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4"></path></svg></template>
+<template id="hierarchy-menu-icon-library-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h4v16H4z M10 4h4v16h-4z M16 5l4-1 4 15-4 1z"></path></svg></template>
+<template id="hierarchy-menu-icon-plus-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14 M5 12h14"></path></svg></template>
+<template id="hierarchy-menu-icon-eye-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0"></path></svg></template>
+<template id="hierarchy-menu-icon-hide-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 3l18 18 M10 5c7-1 12 7 12 7s-2 3-5 5 M6 6c-2 2-4 6-4 6s4 7 10 7l2-.2"></path></svg></template>
+<template id="hierarchy-menu-icon-lessons-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v16 M3 4c4-1 7 0 9 2 2-2 5-3 9-2v15c-4-1-7 0-9 2-2-2-5-3-9-2z"></path></svg></template>
+<template id="hierarchy-menu-icon-video-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 5h13v14H3z M16 10l5-4v12l-5-4"></path></svg></template>
+<template id="hierarchy-menu-icon-import-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v12m-5-5 5 5 5-5 M4 17v4h16v-4"></path></svg></template>
+<template id="hierarchy-menu-icon-tag-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 3h8l10 10-8 8L3 11z M7 7h.01"></path></svg></template>
+<template id="hierarchy-menu-icon-users-template"><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75"></path></svg></template><!-- /html-partial -->
+<!-- html-partial: classes-organizer.html --><template id="organizer-status-toolbar-template">
+  <div class="organizer-toolbar teaching-library-tag-filters">
+    <button type="button" class="secondary" data-organizer-focus="favorite">☆ Favorites</button>
+    <div class="organizer-tabs" role="group" aria-label="Class status">
+      <button type="button" class="secondary" data-organizer-focus="all">All</button>
+      <button type="button" class="secondary" data-organizer-focus="draft">Draft</button>
+      <button type="button" class="secondary" data-organizer-focus="published">Published</button>
+      <button type="button" class="secondary" data-organizer-focus="inactive">Inactive</button>
+    </div>
+    <button type="button" data-retry-sync>Retry sync</button>
+  </div>
+</template>
+<template id="organizer-date-toolbar-template">
+  <div class="organizer-semesters organizer-date-toolbar" role="group" aria-label="Class date navigation and sorting">
+    <div class="organizer-year-buttons" role="group" aria-label="Jump to end year (does not filter)"></div>
+    <button type="button" class="secondary" data-organizer-focus="date-range" aria-haspopup="dialog" aria-expanded="false">Enter date range</button>
+    <div class="library-tag-popover organizer-date-popover" popover="auto" role="dialog" aria-label="Filter by class end date">
+      <form>
+        <strong>Filter by class end date</strong>
+        <p class="form-note">Show classes with a scheduled end date within this period.</p>
+        <div class="organizer-date-fields"><label>From<input type="date" required aria-label="From" name="from"></label><label>To<input type="date" required aria-label="To" name="to"></label></div>
+        <p class="form-note" role="status"></p>
+        <div class="library-tag-popover-footer"><button type="button" class="secondary" data-cancel>Cancel</button><button type="submit" class="primary">Apply filter</button></div>
+      </form>
+    </div>
+  </div>
+</template>
+<template id="organizer-active-date-template"><div class="organizer-active-date"><button type="button" class="secondary" data-organizer-focus="clear-date"></button></div></template>
+<template id="organizer-tag-heading-template"><div class="organizer-tag-heading"><button type="button" class="secondary" data-organizer-focus="tags-disclosure"></button><button type="button" class="quiet" data-clear-tags>Clear tags</button><button type="button" class="quiet" data-reset>Clear filters</button></div></template>
+<template id="organizer-tags-template"><div class="organizer-toolbar teaching-library-tag-filters" role="group" aria-label="Filter by tags"></div></template>
+<template id="organizer-filter-button-template"><button type="button" class="secondary"></button></template>
+<template id="organizer-tag-associations-template"><div class="class-organization-scope library-tag-row class-label-associations"></div></template>
+<template id="organizer-tag-scope-template"><div class="class-organization-scope"></div></template>
+<template id="organizer-favorite-template"><button type="button" class="secondary teaching-library-favorite">☆</button></template>
+<template id="organizer-sort-header-template"><div class="browser-sort-header" role="group"><button type="button" class="quiet" data-sort="name">Name</button><span class="browser-sort-students">Students</span><button type="button" class="quiet" data-sort="date">Schedule</button><button type="button" class="quiet" data-sort="status">Status</button><span class="browser-sort-actions">Actions</span></div></template><!-- /html-partial -->
   <!-- html-partial: class-library-browser.html --><template id="class-library-browser-template">
-  <section class="classes-section" aria-label="Class Library">
-    <header class="teaching-library-toolbar"><h1>Class Library</h1><span class="workspace-read-only-label" title="This tab is read-only. Use the editable workspace to make changes. You can browse and compare saved content here."><span aria-hidden="true">🔒</span> Read-only</span><button data-close type="button" class="secondary" aria-label="Close Class Library">×</button></header>
-    <p class="form-note">Reusable class outlines contain teaching material, not student work or class administration.</p>
-    <label>Search templates <input data-search type="search" placeholder="Search class titles"></label>
-    <button data-refresh type="button" class="secondary">Refresh</button>
-    <button data-library-export type="button" class="secondary" hidden>Export library (.zip)</button>
-    <button data-library-import type="button" class="secondary" hidden>Import library (.zip)</button>
-    <input data-library-import-file type="file" accept=".zip,application/zip" hidden>
-    <p data-status role="status" aria-live="polite"></p><div data-entries></div>
-    <p data-picker-note class="form-note" hidden>Copy creates an independent draft with fresh dates and student access. Link follows the original while active; edit shared content at its source.</p>
-    <p data-manager-note class="form-note" hidden>Save an existing class from its More options menu in Classes. You can rename or delete saved templates here.</p>
+  <section class="classes-section class-library-browser" aria-label="Class Library">
+    <header class="portal-topbar teaching-library-toolbar class-library-topbar">
+      <a class="brand class-library-brand" href="/" aria-label="VisiblyEd ClipResponse home"><span class="brand-mark" aria-hidden="true"><b>s.</b><i></i><i></i><i></i></span><span>VisiblyEd<span class="brand-caption">CLIPRESPONSE</span></span></a>
+      <span class="workspace-read-only-label" title="This tab is read-only. Use the editable workspace to make changes. You can browse and compare saved content here."><span aria-hidden="true">🔒</span> Read-only</span>
+      <div class="classes-toolbar class-library-toolbar-controls">
+        <div class="classes-title"><h1>Class Library</h1></div>
+        <label class="class-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search templates</span><input data-search type="search" placeholder="Search class titles" autocomplete="off"></label>
+        <span class="class-library-create-slot" data-create-slot></span>
+        <details class="teaching-menu class-library-more-menu">
+          <summary aria-label="More library tools">More..</summary>
+          <nav aria-label="Library tools">
+            <div class="class-library-nav-links" data-library-nav></div>
+            <button data-refresh type="button" class="secondary">Refresh</button>
+            <button data-library-export type="button" class="secondary" hidden>Export library (.zip)</button>
+            <button data-library-import type="button" class="secondary" hidden>Import library (.zip)</button>
+          </nav>
+        </details>
+        <input data-library-import-file type="file" accept=".zip,application/zip" hidden>
+      </div>
+      <nav class="account-actions class-library-account-slot" data-account-slot aria-label="Account"></nav>
+      <button data-close type="button" class="secondary class-library-close" aria-label="Close Class Library" title="Back to Classes">×</button>
+    </header>
+    <div class="class-library-main">
+      <nav class="class-library-tabs" data-library-tabs aria-label="Instructional libraries" hidden></nav>
+      <div class="class-period-filters class-library-filters" data-library-filters role="group" aria-label="Filter library entries"></div>
+      <div class="class-library-status-bar">
+        <p data-status class="class-library-status" role="status" aria-live="polite"></p>
+        <p data-picker-note class="form-note" hidden>Copy creates an independent draft with fresh dates and student access. Link follows the original while active; edit shared content at its source.</p>
+        <p data-manager-note class="form-note" hidden>Save an existing class from its More options menu in Classes. You can rename or delete saved templates here.</p>
+      </div>
+      <div data-entries class="class-grid class-library-grid"></div>
+    </div>
   </section>
 </template>
 <template id="class-library-entry-template">
-  <article class="cloud-class teaching-class">
-    <details><summary data-title></summary><ul data-outline></ul></details>
-    <div class="hierarchy-row-actions">
-      <button data-copy type="button" class="primary" hidden>Add as Copy</button>
-      <button data-link type="button" class="secondary" hidden>Add as Link</button>
-      <button data-rename type="button" class="secondary" hidden>Rename</button>
-      <button data-delete type="button" class="secondary danger" hidden>Delete</button>
+  <article class="cloud-class teaching-class class-library-card">
+    <div class="class-accordion-row class-library-entry-row">
+      <button type="button" class="secondary accordion-toggle" data-entry-toggle aria-expanded="false" aria-label="Expand template">▸</button>
+      <div class="accordion-name class-library-entry-name">
+        <button type="button" class="accordion-name-button" data-title></button>
+        <div class="library-tag-row class-library-entry-tags" data-entry-tags></div>
+      </div>
+      <div class="class-library-entry-meta" data-entry-meta></div>
+      <div class="hierarchy-row-actions class-library-entry-actions">
+        <button data-copy type="button" class="primary" hidden>Add as Copy</button>
+        <button data-link type="button" class="secondary" hidden>Add as Link</button>
+        <button data-rename type="button" class="secondary" hidden>Rename</button>
+        <button data-delete type="button" class="secondary danger" hidden>Delete</button>
+      </div>
+    </div>
+    <div class="class-expanded-panel class-library-expanded" data-entry-panel hidden>
+      <ul data-outline class="class-library-outline"></ul>
     </div>
   </article>
 </template><!-- /html-partial -->

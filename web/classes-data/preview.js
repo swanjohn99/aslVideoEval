@@ -7,10 +7,11 @@ import {registerClassesOffline} from './offline-shell.js';
 import {refreshWithReleaseCheck} from '../release-guard.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
 import {sortBrowserItems,teacherGraceWarnings,teacherClassBoundary} from '../class-organization.js';
-import {browserSortHeader,contentKindIcon,decorateMenuIcons,renderBrowserRows,jumpToClassYear,decorateTeacherContentRow} from '../class-browser.js';
+import {browserSortHeader,decorateMenuIcons,renderBrowserRows,jumpToClassYear,decorateTeacherContentRow} from '../class-browser.js';
 import {searchTeachingClasses,branchExpanded,setBranchExpanded,findCurrentClassNameMatch} from '../cloud-portal-order.js';
 import {classesOutlineSchedule} from '../schedule-summary.js';
 import {openNodeEditor,isLinkedLibraryItem} from './views/node-editor.js';
+import {createRowMenu,createAddNodeMenu,createNodeNameControl,createLinkedSourceBadge} from './hierarchy-ui.js';
 import {launchClassesAuthoringSource,resolveClassesAuthoringSource,studioDisabledReason,supportsEmbeddedClassesAuthoring} from './classes-authoring-source.js';
 import {mountAuthoring} from '../studio-authoring.js';
 import {scheduleAuthoringPreload} from '../studio-authoring-preload.js';
@@ -201,28 +202,21 @@ function receive(s){
 }
 function marked(node,yes){if(yes)node.classList.add('class-search-match');}
 function menu(label,choices,cls=''){
-  const d=cloneHtmlTemplate('hierarchy-menu-template'),summary=d.querySelector('summary'),options=d.querySelector('.row-menu-options');
-  if(cls)d.classList.add(cls);summary.textContent=label;
-  for(const [text,fn,disabled,reason,testId] of choices){
-    const action=cloneHtmlTemplate('hierarchy-menu-action-template');action.textContent=text;action.disabled=Boolean(disabled);action.onclick=()=>{if(disabled)return;d.open=false;run(fn);};
-    if(testId)action.setAttribute('data-testid',testId);
-    if(reason)action.title=reason;
-    options.append(action);
-    if(reason)options.append(el('p','form-note',reason));
-  }
-  return d;
+  return createRowMenu(label,choices,{cls,run,decorate:false});
 }
 function addMenu(kind,parent,enabled){
-  const control=menu('+'+kind[0].toUpperCase()+kind.slice(1)+' ⌄',[
-    ['Create new '+kind,()=>editDialog({kind,parent,item:undefined,unit:undefined,course:undefined}),!enabled,undefined,'create-'+kind],
-    ['Add from '+kind+' Library',()=>openLibraryPicker({catalog:libraries(),type:kind,onChoose:async(entry,mode)=>{
+  return createAddNodeMenu({
+    kind,
+    disabled:!enabled,
+    reuseDisabled:!enabled||isLinkedLibraryItem(parent),
+    onCreate:()=>editDialog({kind,parent,item:undefined,unit:undefined,course:undefined}),
+    onReuse:()=>openLibraryPicker({catalog:libraries(),type:kind,onChoose:async(entry,mode)=>{
       const course=kind==='unit'?parent:courses().find(c=>c.units.some(u=>u.id===parent.id));
       const entity=await libraries().instantiate(entry,{mode,parentCourseId:course.id,parentOccurrenceId:parent.id});
       await command({type:'insert_from_library',target_id:parent.id,entity});
-    }}),!enabled||isLinkedLibraryItem(parent)]
-  ],'hierarchy-add-menu');
-  control.setAttribute('data-testid','add-'+kind+'-menu');
-  return control;
+    }}),
+    run
+  });
 }
 function assignmentActivityFor(courseId,assignmentId){
   const entry=latest?.assignmentActivity?.[courseId]?.[assignmentId];
@@ -422,11 +416,14 @@ function downloadOutline(course){
   const url=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/plain'})),a=el('a');a.href=url;a.download='class-outline.txt';a.click();URL.revokeObjectURL(url);
 }
 function nameControl(kind,item,open,enabled,branch=false){
-  const n=cloneHtmlTemplate('hierarchy-teacher-name-template'),title=n.querySelector('[data-title]'),rename=n.querySelector('[data-rename]');
-  n.className=branch?'accordion-name':'content-outline-name';n.prepend(contentKindIcon(kind));
-  title.className=branch?'secondary accordion-name-button':'content-title';title.textContent=item.title||item.name;title.onclick=open;title.disabled=!enabled;
-  title.title=enabled?'Edit '+kind:'Read-only '+kind;title.setAttribute('aria-label',(enabled?'Edit ':'Read-only ')+kind+' '+(item.title||item.name));
-  rename.onclick=()=>editDialog({kind,item,renameOnly:true});rename.disabled=!enabled;rename.setAttribute('aria-label','Rename '+item.title);return n;
+  return createNodeNameControl({
+    kind,
+    title:item.title||item.name,
+    onOpen:open,
+    onRename:()=>editDialog({kind,item,renameOnly:true}),
+    enabled,
+    branch
+  });
 }
 function classStatusBadge(cs){
   if(!cs||cs.status==='clean')return null;
@@ -452,7 +449,7 @@ function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=n
   expander.setAttribute('aria-label',expander.title+' for '+item.title);
   const open=()=>{if(enabled)editDialog({kind,item,course});};
   const name=nameControl(kind,item,open,enabled,true);
-  if(isLinkedLibraryItem(item)){const badge=el('a','button secondary','Linked · Open source');badge.href='/library?'+new URLSearchParams({type:kind,entry:item.library_id});name.append(badge);}
+  if(isLinkedLibraryItem(item))name.append(createLinkedSourceBadge({kind,libraryId:item.library_id}));
   row.querySelector('.accordion-name').replaceWith(name);
   const actions=row.querySelector('.hierarchy-row-actions');actions.append(button('Edit',open,'primary',!enabled));
   if(kind==='class'){

@@ -547,10 +547,16 @@ test('mountClassLibrary covers watchCopies incremental reconciliation, pending b
   await settle(); await settle();
   assert.equal(entriesEl.children.length, 1);
 
-  // Exercise details.ontoggle, rename, and delete callbacks.
-  const details = firstCard.querySelector('details');
-  details.open = true; details.ontoggle();
-  details.open = false; details.ontoggle();
+  // Exercise expand/collapse toggle, rename, and delete callbacks.
+  const toggleBtn = firstCard.querySelector('[data-entry-toggle]');
+  if (toggleBtn) {
+    toggleBtn.onclick();
+    toggleBtn.onclick();
+  } else {
+    const details = firstCard.querySelector('details');
+    details.open = true; details.ontoggle();
+    details.open = false; details.ontoggle();
+  }
   promptReply = '  ';
   firstCard.querySelector('[data-rename]').onclick();
   await settle();
@@ -691,6 +697,7 @@ test('library-page.js authorize(true) delegates to libraryWritesAvailable', asyn
     'offline-shell.js': 'export function registerLibraryOffline(){}',
     'release-guard.js': 'export const refreshWithReleaseCheck=fn=>fn();',
     'class-library-ui.js': 'export const mountClassLibrary=()=>({refresh:async()=>{},syncLocal:async()=>{}});',
+    'library-classes-controller.js': 'export const mountLibraryClassesView=()=>({refresh:async()=>{},syncLocal:async()=>{},dispose(){}});',
     'library-catalog.js': 'export const createLibraryCatalog=opts=>{fixture.captureAuth(opts.authorize);return {workspace:()=>({}),cachedDeletionImpact:async()=>null,close(){}};};',
     'teaching-library.js': 'export const createTeachingLibrary=()=>({});',
     'cloudflare-storage.js': 'export class CloudflareStorage{setUser(){} request(){}}',

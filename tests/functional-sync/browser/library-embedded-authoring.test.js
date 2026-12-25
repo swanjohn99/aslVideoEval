@@ -2,19 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {classroomBrowser} from '../../helpers/classroom-browser.mjs';
 
-async function acceptPrompt(page, trigger, text) {
-  const dialogPromise = page.waitForEvent('dialog');
-  const clickPromise = trigger.click();
-  const dialog = await dialogPromise;
-  await dialog.accept(text);
-  await clickPromise;
+async function createInModal(page, trigger, text) {
+  await trigger.click();
+  const dialog = page.locator('dialog.classes-node-editor[open]');
+  await dialog.locator('[data-name]').fill(text);
+  await dialog.locator('[data-save]').click();
+  await dialog.waitFor({state: 'detached'});
 }
 
 async function waitLibraryReady(page) {
   await page.locator('#teaching-library-host [data-manager-note]').waitFor();
   await page.waitForFunction(() => document.querySelector('#teaching-library-host [data-manager-note]')?.textContent.includes('Create or expand'));
   await page.waitForFunction(() => {
-    const btn = document.querySelector('#teaching-library-host [data-refresh]');
+    const btn = document.querySelector('[data-refresh]');
     return Boolean(btn && !btn.disabled);
   });
 }
@@ -77,7 +77,7 @@ async function libraryEntry(page, title) {
   const entry = page.locator('[data-entries] [data-library-entry-id]');
   const id = await entry.getAttribute('data-library-entry-id');
   const target = page.locator(`[data-library-entry-id="${id}"]`);
-  assert.equal(await target.locator('[data-title]').textContent(), title);
+  assert.equal(await target.locator('[data-title]').first().textContent(), title);
   return target;
 }
 
@@ -86,7 +86,13 @@ async function verifyReadOnlyReader({context, url, entryTitle, rootLabel}) {
   await reader.goto(url);
   await reader.waitForFunction(() => document.querySelector('[data-manager-note]')?.textContent.includes('Read-only tab'));
   const entry = await libraryEntry(reader, entryTitle);
-  await entry.locator('[data-title]').click();
+  const rootToggle = entry.locator(':scope > .accordion-row > .accordion-toggle');
+  if (await rootToggle.count()) {
+    await rootToggle.click();
+    for (const unitToggle of await entry.locator('.teaching-unit > .accordion-row > .accordion-toggle').all()) {
+      await unitToggle.click();
+    }
+  }
 
   assert.equal(await reader.locator('.teaching-library-toolbar[data-read-only]').count(), 1, `${rootLabel}: read-only toolbar must be marked data-read-only`);
   assert.equal(await reader.getByRole('button', {name: 'Edit in Studio', exact: true}).count(), 0, `${rootLabel}: read-only tab must reserve Edit in Studio for editable mode`);
@@ -97,7 +103,7 @@ async function verifyReadOnlyReader({context, url, entryTitle, rootLabel}) {
     assert.equal(await btn.textContent(), 'View in Studio');
     assert.equal(await btn.isEnabled(), true, `${rootLabel}: View in Studio must stay enabled in read-only tab`);
   }
-  assert.equal(await reader.locator('article button:not([data-studio-open]):not([disabled]):not([hidden])').count(), 0, `${rootLabel}: non-Studio edit controls must stay disabled`);
+  assert.equal(await reader.locator('article button:not([data-studio-open]):not(.accordion-toggle):not([disabled]):not([hidden])').count(), 0, `${rootLabel}: non-Studio edit controls must stay disabled`);
 
   // Clicking View in Studio opens read-only Studio and returns cleanly; browsing/search continues working.
   await readerViewButtons.first().click();
@@ -120,7 +126,7 @@ test('All four instructional Libraries use embedded Authoring, guard read-only t
   // 1. Direct Lesson Library root
   await page.goto('/library?type=lesson');
   await waitLibraryReady(page);
-  await acceptPrompt(page, page.locator('[data-create-template]'), 'Direct Lesson Root');
+  await createInModal(page, page.locator('[data-create-template]'), 'Direct Lesson Root');
   await waitEntrySynced(page, 'lesson', 1);
   const lessonEntry = await libraryEntry(page, 'Direct Lesson Root');
   const lessonEdit = studioButton(lessonEntry);
@@ -148,7 +154,7 @@ test('All four instructional Libraries use embedded Authoring, guard read-only t
   // 2. Direct Assignment Library root
   await page.goto('/library?type=assignment');
   await waitLibraryReady(page);
-  await acceptPrompt(page, page.locator('[data-create-template]'), 'Direct Assignment Root');
+  await createInModal(page, page.locator('[data-create-template]'), 'Direct Assignment Root');
   await waitEntrySynced(page, 'assignment', 1);
   const assignmentEntry = await libraryEntry(page, 'Direct Assignment Root');
   await editAndVerifyAuthoring({
@@ -165,10 +171,11 @@ test('All four instructional Libraries use embedded Authoring, guard read-only t
   // 3. Unit Library root with nested owned lesson, linked lesson (read-only), detached copy (editable), and picker return
   await page.goto('/library?type=unit');
   await waitLibraryReady(page);
-  await acceptPrompt(page, page.locator('[data-create-template]'), 'Owned Unit Root');
+  await createInModal(page, page.locator('[data-create-template]'), 'Owned Unit Root');
   await waitEntrySynced(page, 'unit', 1);
   const unitEntry = await libraryEntry(page, 'Owned Unit Root');
-  await acceptPrompt(page, unitEntry.getByTestId('add-library-lesson'), 'Unit Nested Lesson');
+  await unitEntry.getByTestId('add-lesson-menu').locator('summary').click();
+  await createInModal(page, unitEntry.getByTestId('add-library-lesson'), 'Unit Nested Lesson');
   await waitLibraryReady(page);
   await editAndVerifyAuthoring({
     page,
@@ -181,6 +188,7 @@ test('All four instructional Libraries use embedded Authoring, guard read-only t
   });
 
   // Picker path must expose copy/link only (no Edit in Studio) and return cleanly to parent context.
+  await unitEntry.getByTestId('add-lesson-menu').locator('summary').click();
   await unitEntry.getByTestId('reuse-library-lesson').click();
   const picker = page.locator('dialog.unit-library-dialog');
   await picker.waitFor({state: 'visible'});
@@ -188,7 +196,8 @@ test('All four instructional Libraries use embedded Authoring, guard read-only t
   await picker.locator('[data-link]').click();
   await picker.waitFor({state: 'hidden'});
   await waitLibraryReady(page);
-  await page.getByText('Direct Lesson Root · Linked', {exact: true}).waitFor();
+  await unitEntry.getByText('Direct Lesson Root', {exact: true}).waitFor();
+  await unitEntry.getByRole('link', {name: 'Linked · Open source', exact: true}).waitFor();
   // Detach turns the linked occurrence into an independent copy that can be edited in embedded Authoring.
   const linkedNode = unitEntry.locator('[data-library-node-id]').filter({
     has: page.locator(`a[href="/library?type=lesson&entry=${lessonId}"]`)
@@ -196,6 +205,7 @@ test('All four instructional Libraries use embedded Authoring, guard read-only t
   assert.equal(await studioButton(linkedNode).count(), 0, 'Linked lessons are edited at the source');
   const linkedId = await linkedNode.getAttribute('data-library-node-id');
   const detachedNode = unitEntry.locator(`[data-library-node-id="${linkedId}"]`);
+  await detachedNode.locator('.browser-actions > summary').click();
   await detachedNode.getByTestId('detach-library-node').click();
   await waitLibraryReady(page);
   const detachedButtons = studioButton(unitEntry);
@@ -212,12 +222,14 @@ test('All four instructional Libraries use embedded Authoring, guard read-only t
   // 4. Class Library root with nested unit and assignment
   await page.goto('/library?type=class');
   await waitLibraryReady(page);
-  await acceptPrompt(page, page.locator('[data-create-template]'), 'Owned Class Root');
+  await createInModal(page, page.locator('[data-create-template]'), 'Owned Class Root');
   await waitEntrySynced(page, 'class', 1);
   const courseEntry = await libraryEntry(page, 'Owned Class Root');
-  await acceptPrompt(page, courseEntry.getByTestId('add-library-unit'), 'Class Unit');
+  await courseEntry.getByTestId('add-unit-menu').locator('summary').click();
+  await createInModal(page, courseEntry.getByTestId('add-library-unit'), 'Class Unit');
   await waitLibraryReady(page);
-  await acceptPrompt(page, courseEntry.getByTestId('add-library-assignment'), 'Class Assignment');
+  await courseEntry.getByTestId('add-assignment-menu').locator('summary').click();
+  await createInModal(page, courseEntry.getByTestId('add-library-assignment'), 'Class Assignment');
   await waitLibraryReady(page);
   await editAndVerifyAuthoring({
     page,

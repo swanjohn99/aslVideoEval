@@ -57,9 +57,12 @@ test('Evaluation coexists with five editors and a reader recovers an offline del
 
     const editor = editors.get('assignment');
     const title = 'Independent assignment';
-    editor.once('dialog', dialog => dialog.accept(title));
     await editor.locator('[data-create-template]').click();
-    await editor.locator('article [data-delete]:enabled').waitFor();
+    const createDialog = editor.locator('dialog.classes-node-editor[open]');
+    await createDialog.locator('[data-name]').fill(title);
+    await createDialog.locator('[data-save]').click();
+    await createDialog.waitFor({state: 'detached'});
+    await editor.locator('article [data-delete]').waitFor({state: 'attached'});
     const reader = await open(context, '/library?type=assignment');
     await reader.locator('[data-manager-note]').filter({hasText: 'Read-only tab'}).waitFor();
     await reader.getByText(title, {exact: true}).waitFor();
@@ -75,6 +78,7 @@ test('Evaluation coexists with five editors and a reader recovers an offline del
     });
     await context.setOffline(true);
     editor.once('dialog', dialog => dialog.accept());
+    await editor.locator('article .browser-actions > summary').click();
     await editor.locator('article [data-delete]').click();
     await editor.getByText('Saved locally; sync pending.', {exact: true}).waitFor();
     const pending = await assignmentStorage(reader, user.id);
@@ -83,8 +87,9 @@ test('Evaluation coexists with five editors and a reader recovers an offline del
     assert.ok(record.outbox.save_id);
     await reader.reload();
     await reader.locator('[data-manager-note]').filter({hasText: 'Read-only tab'}).waitFor();
+    await reader.locator('.teaching-menu > summary').click();
     await reader.locator('[data-refresh]:enabled').waitFor();
-    await reader.getByText(title, {exact: true}).click();
+    await reader.locator('.teaching-menu > summary').click();
     assert.equal(await reader.getByRole('button', {name: 'Edit in Studio', exact: true}).count(), 0);
     assert.equal(await reader.getByRole('button', {name: 'View in Studio', exact: true}).isEnabled(), true);
     assert.deepEqual(await assignmentStorage(reader, user.id), pending);
@@ -93,9 +98,10 @@ test('Evaluation coexists with five editors and a reader recovers an offline del
     const refreshed = reader.waitForResponse(response =>
       response.url().includes('/teacher/library/revisions?type=assignment') && response.ok());
     await context.setOffline(false);
+    await reader.locator('.teaching-menu > summary').click();
     await reader.locator('[data-refresh]').click();
     await refreshed;
-    await reader.locator('[data-refresh]:enabled').waitFor();
+    await reader.locator('[data-refresh]:enabled').waitFor({state: 'attached'});
     await reader.getByText(title, {exact: true}).waitFor();
     assert.deepEqual(await assignmentStorage(reader, user.id), pending);
     assert.deepEqual(writes, [], 'a reader must not flush after its editor closes');

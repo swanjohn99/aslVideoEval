@@ -10,11 +10,12 @@ test('Library Studio editor persists patched blob lesson instructions across rel
   await page.waitForFunction(() => document.querySelector('[data-manager-note]').textContent.includes('Create or expand'));
   await page.waitForFunction(() => !document.querySelector('[data-refresh]').disabled);
 
-  const createBtn = page.getByRole('button', {name: '+ Create lesson', exact: true});
-  const dialog = page.waitForEvent('dialog');
-  const createClick = createBtn.click();
-  await (await dialog).accept('Studio Patch Lesson');
-  await createClick;
+  const createBtn = page.locator('[data-create-template]');
+  await createBtn.click();
+  const createDialog = page.locator('dialog.classes-node-editor[open]');
+  await createDialog.locator('[data-name]').fill('Studio Patch Lesson');
+  await createDialog.locator('[data-save]').click();
+  await createDialog.waitFor({state: 'detached'});
   await page.getByText('Studio Patch Lesson', {exact: true}).first().waitFor();
   await page.waitForFunction(() => !document.querySelector('[data-refresh]').disabled);
 
@@ -39,7 +40,6 @@ test('Library Studio editor persists patched blob lesson instructions across rel
 
   await page.reload();
   await page.getByText('Studio Patch Lesson', {exact: true}).first().waitFor();
-  await page.getByText('Studio Patch Lesson', {exact: true}).first().click();
   await page.getByRole('button', {name: 'Edit in Studio', exact: true}).click();
   await authoring.waitFor({state: 'visible'});
   await authoring.locator('[data-comments]').getByText(text).waitFor({state: 'visible'});
