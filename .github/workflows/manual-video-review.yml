@@ -40,6 +40,16 @@ on:
         type: boolean
         required: false
         default: true
+      slow_mo:
+        description: Slow down browser actions in milliseconds (0 for normal speed; large values may hit timeouts)
+        type: choice
+        required: false
+        default: '0'
+        options:
+          - '0'
+          - '100'
+          - '250'
+          - '500'
 
 permissions:
   contents: read
@@ -68,11 +78,13 @@ jobs:
         env:
           JOURNEY: ${{ inputs.journey }}
           CONTINUE_ON_FAILURE: ${{ inputs.continue_on_failure }}
+          BROWSER_SLOW_MO: ${{ inputs.slow_mo }}
         run: node scripts/video-review/run.mjs "$JOURNEY"
       - name: Run all local browser suites (optional)
         if: ${{ always() && inputs.run_all_browser_suites == true }}
         env:
           CONTINUE_ON_FAILURE: ${{ inputs.continue_on_failure }}
+          BROWSER_SLOW_MO: ${{ inputs.slow_mo }}
         run: |
           out_dirs=(test-results/review-*)
           log_dir="${out_dirs[0]:-test-results/review-suites}"
@@ -136,6 +148,7 @@ jobs:
         env:
           PROTOTYPE_LOGIN_ARTIFACT_PATH: ${{ runner.temp }}/prototype-logins.html
           CONTINUE_ON_FAILURE: ${{ inputs.continue_on_failure }}
+          BROWSER_SLOW_MO: ${{ inputs.slow_mo }}
         run: node scripts/video-review/live-target.mjs prototype
       - name: Remove temporary prototype sign-in artifact
         if: always()
@@ -187,6 +200,7 @@ jobs:
         env:
           STAGING_TEST_AUTH_SECRET: ${{ secrets.STAGING_TEST_AUTH_SECRET }}
           CONTINUE_ON_FAILURE: ${{ inputs.continue_on_failure }}
+          BROWSER_SLOW_MO: ${{ inputs.slow_mo }}
         run: node scripts/video-review/live-target.mjs staging
       - name: Upload review evidence
         if: always()
