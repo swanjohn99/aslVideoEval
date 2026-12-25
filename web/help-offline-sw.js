@@ -37,15 +37,18 @@ export async function handleHelpFetch(request, {cachesApi = globalThis.caches, f
   return response;
 }
 
-if (typeof self !== 'undefined' && typeof self.addEventListener === 'function') {
-  self.addEventListener('install', event => {
-    event.waitUntil(installHelpCache().then(() => self.skipWaiting()));
+export function bindHelpServiceWorker(scope = globalThis.self, options = {}) {
+  if (!scope || typeof scope.addEventListener !== 'function') return;
+  scope.addEventListener('install', event => {
+    event.waitUntil(installHelpCache(options.cachesApi).then(() => scope.skipWaiting?.()));
   });
-  self.addEventListener('activate', event => {
-    event.waitUntil(cleanOldHelpCaches().then(() => self.clients.claim()));
+  scope.addEventListener('activate', event => {
+    event.waitUntil(cleanOldHelpCaches(options.cachesApi).then(() => scope.clients?.claim?.()));
   });
-  self.addEventListener('fetch', event => {
+  scope.addEventListener('fetch', event => {
     if (event.request.method !== 'GET') return;
-    event.respondWith(handleHelpFetch(event.request));
+    event.respondWith(handleHelpFetch(event.request, options));
   });
 }
+
+if (typeof self !== 'undefined' && typeof self.addEventListener === 'function') bindHelpServiceWorker(self);

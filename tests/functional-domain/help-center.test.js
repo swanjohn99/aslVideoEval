@@ -20,6 +20,7 @@ import {initHelpPage, registerHelpOfflineWorker} from '../../web/help.js';
 import {
   HELP_CACHE_ASSETS,
   HELP_CACHE_NAME,
+  bindHelpServiceWorker,
   cleanOldHelpCaches,
   handleHelpFetch,
   installHelpCache
@@ -338,6 +339,27 @@ test('Help offline service worker caches assets, cleans old versions, and serves
   );
   assert.equal(miss.body, 'json');
   assert.equal(store.get(HELP_CACHE_NAME).get('/help-content.json').body, 'json');
+
+  bindHelpServiceWorker(null);
+  const handlers = new Map();
+  let skipped = false;
+  let claimed = false;
+  bindHelpServiceWorker({
+    addEventListener(name, fn) { handlers.set(name, fn); },
+    skipWaiting() { skipped = true; },
+    clients: {claim() { claimed = true; }}
+  }, {cachesApi, fetcher: async () => ({ok: true})});
+  const waited = [];
+  handlers.get('install')({waitUntil(p) { waited.push(p); }});
+  handlers.get('activate')({waitUntil(p) { waited.push(p); }});
+  await Promise.all(waited);
+  assert.equal(skipped, true);
+  assert.equal(claimed, true);
+  let responded = null;
+  handlers.get('fetch')({request: {method: 'POST', url: 'https://example.com/help'}, respondWith(p) { responded = p; }});
+  assert.equal(responded, null);
+  handlers.get('fetch')({request: {method: 'GET', url: 'https://example.com/help'}, respondWith(p) { responded = p; }});
+  assert.equal((await responded).url, '/help');
 });
 
 test('mountAccountMenu renders Help & Documentation for both roles and registers /help SW', () => {
