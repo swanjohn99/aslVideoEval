@@ -67,7 +67,7 @@ for (const [fault, message] of [['quota', 'Storage quota exceeded'], ['abort', '
     const status = page.getByRole('status');
     await writing.fill('Second answer');
     await interruptReceipt(page, fault);
-    await page.getByRole('button', {name: 'Submit written response'}).click();
+    await page.locator('[data-written-submit="true"]').click();
     await status.filter({hasText: message}).waitFor();
     assert.match(await status.innerText(), /Your draft is saved locally/);
     assert.equal(await writing.inputValue(), 'Second answer');

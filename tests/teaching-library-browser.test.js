@@ -7,7 +7,7 @@ import {existsSync} from 'node:fs';
 import {resolve,extname} from 'node:path';
 import {chromium} from 'playwright';
 import {classroomBrowser} from './helpers/classroom-browser.mjs';
-import {createPublishedAssignment, syntheticVideo} from './classroom-functional/support.mjs';
+import {classRow, contentRow, createPublishedAssignment, syntheticVideo} from './classroom-functional/support.mjs';
 
 async function launchChromium(){
   try{return await launchBrowser(chromium);}
@@ -112,7 +112,7 @@ test('current Teacher Response Library supports filtering, persisted favorites, 
   assert.deepEqual(await page.evaluate(()=>window.selectedEntries),['video-12']);
   await dialog.waitFor({state:'hidden'});
   await page.evaluate(()=>window.library.open('response',{select:true}));
-  await page.locator('[data-entry-id="video-13"]').getByRole('button',{name:'Select',exact:true}).click();
+  await page.locator('[data-entry-id="video-13"] .library-select-entry').click();
   assert.deepEqual(await page.evaluate(()=>window.selectedEntries),['video-12','video-13']);
   assert.deepEqual(await page.evaluate(()=>window.previewRequests),['asset-12'],'direct selection does not fetch video');
   await dialog.waitFor({state:'hidden'});
@@ -122,10 +122,14 @@ test('current Teacher Response Library supports filtering, persisted favorites, 
 test('current Classes editor opens embedded Authoring and persists teacher instructional content', {timeout:180000},async t=>{
   const {session}=await classroomBrowser(t);
   const teacher=await session('teacher');
-  await createPublishedAssignment(teacher);
+  const ids=await createPublishedAssignment(teacher);
   const page=teacher.page;
+  const expandSignedIntro=async()=>{
+    await classRow(page,ids.classId).locator('[data-class-focus-key]').click();
+    await classRow(page,ids.unitId).locator('[data-class-focus-key]').click();
+  };
   const openEmbedded=async()=>{
-    await page.getByRole('button',{name:'Edit Signed introduction in Studio',exact:true}).click();
+    await contentRow(page,ids.assignmentId).locator('.classes-edit-in-studio').click();
     await page.locator('[data-authoring]').waitFor({state:'visible'});
   };
   await openEmbedded();
@@ -139,20 +143,18 @@ test('current Classes editor opens embedded Authoring and persists teacher instr
   await authoring.waitFor({state:'hidden'});
 
   await page.reload();
-  await page.getByRole('button',{name:'Expand to show units for Functional ASL'}).click();
-  await page.getByRole('button',{name:'Expand to show lessons and assignments for Introductions'}).click();
+  await expandSignedIntro();
   await openEmbedded();
   await authoring.locator('[data-comments]').getByText(text).waitFor({state:'visible'});
   await authoring.locator('[data-add-instruction]:visible').click();
   await authoring.locator('[data-authoring-file]').setInputFiles(await syntheticVideo(page));
-  await page.getByRole('dialog').getByRole('button',{name:'Use video',exact:true}).click();
+  await page.locator('dialog.student-record-dialog').getByTestId('accept-video-preview').click();
   await authoring.locator('[data-comments] .unit-comment').filter({hasText:/Replace video/}).first().waitFor({timeout:120000});
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state:'hidden'});
 
   await page.reload();
-  await page.getByRole('button',{name:'Expand to show units for Functional ASL'}).click();
-  await page.getByRole('button',{name:'Expand to show lessons and assignments for Introductions'}).click();
+  await expandSignedIntro();
   await openEmbedded();
   await authoring.locator('[data-comments] .unit-comment').filter({hasText:/Replace video/}).first().waitFor({timeout:120000});
 });

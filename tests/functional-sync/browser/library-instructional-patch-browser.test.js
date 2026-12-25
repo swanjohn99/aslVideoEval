@@ -40,7 +40,7 @@ test('Library Studio editor persists patched blob lesson instructions across rel
 
   await page.reload();
   await page.getByText('Studio Patch Lesson', {exact: true}).first().waitFor();
-  await page.getByRole('button', {name: 'Edit in Studio', exact: true}).click();
+  await page.locator('[data-studio-open]').first().click();
   await authoring.waitFor({state: 'visible'});
   await authoring.locator('[data-comments]').getByText(text).waitFor({state: 'visible'});
 });

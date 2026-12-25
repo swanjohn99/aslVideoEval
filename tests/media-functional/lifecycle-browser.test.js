@@ -11,10 +11,10 @@ async function openRecorder(page, {failSave = false} = {}) {
   }, failSave);
 }
 async function recordAndStop(page) {
-  await page.getByRole('button', {name: 'Record', exact: true}).click();
+  await page.getByTestId('recorder-record').click();
   await page.waitForFunction(() => window.mediaProbe.recorders.at(-1)?.fixtureChunks > 0);
   assert.equal(await page.evaluate(() => window.mediaProbe.intervals.size), 1, 'the real recorder owns an active elapsed timer');
-  await page.getByRole('button', {name: 'Stop', exact: true}).click();
+  await page.getByTestId('recorder-record').click();
   await page.getByRole('status').filter({hasText: 'Recording ready'}).waitFor();
 }
 async function playAndSeek(page, selector) {
@@ -48,21 +48,21 @@ test('native recorder preserves a failed-save clip, previews and seeks it, and r
   assert.ok(current.tracks.length && current.tracks.every(state => state === 'ended'));
   assert.equal(current.intervals, 0);
   assert.equal(current.urls, 1);
-  await page.getByRole('button', {name: 'Save', exact: true}).click();
+  await page.getByTestId('recorder-save').click();
   await page.getByRole('status').filter({hasText: 'Save failed: Simulated save failure'}).waitFor();
   assert.equal((await resources(page)).urls, 1, 'failed save retains the preview bytes');
-  await page.getByRole('button', {name: 'Save', exact: true}).click();
+  await page.getByTestId('recorder-save').click();
   await page.locator('dialog.unified-record-dialog').waitFor({state: 'detached'});
   assert.deepEqual(await page.evaluate(() => ({same: window.mediaProbe.submitted[0] === window.mediaProbe.submitted[1], bytes: window.mediaProbe.submitted[1].size > 0})), {same: true, bytes: true});
   assert.deepEqual(await resources(page), {tracks: ['ended'], urls: 0, intervals: 0, unload: 0, closed: 1});
   await openRecorder(page);
   await recordAndStop(page);
   const oldUrl = await page.evaluate(() => [...window.mediaProbe.urls][0]);
-  await page.getByRole('button', {name: 'Record again', exact: true}).click();
+  await page.getByTestId('recorder-retake').click();
   await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => button.textContent === 'Record' && !button.disabled));
   assert.equal(await page.evaluate(url => window.mediaProbe.revoked.filter(value => value === url).length, oldUrl), 1);
   await recordAndStop(page);
-  await page.getByRole('button', {name: 'Close', exact: true}).click();
+  await page.getByTestId('close-recorder').click();
   await page.locator('dialog.unified-record-dialog').waitFor({state: 'detached'});
   current = await resources(page);
   assert.ok(current.tracks.every(state => state === 'ended'));
@@ -77,17 +77,17 @@ test('camera denial can recover, and closing during pending permission or active
   const denied = await mediaBrowser(t, {failFirstCamera: true});
   await openRecorder(denied.page);
   await denied.page.getByRole('status').filter({hasText: 'Camera unavailable'}).waitFor();
-  await denied.page.getByRole('button', {name: 'Record again', exact: true}).click();
+  await denied.page.getByTestId('recorder-retake').click();
   await denied.page.waitForFunction(() => window.mediaProbe.streams.length === 1);
-  await denied.page.getByRole('button', {name: 'Record', exact: true}).click();
+  await denied.page.getByTestId('recorder-record').click();
   await denied.page.getByRole('button', {name: 'Stop', exact: true}).waitFor();
-  await denied.page.getByRole('button', {name: 'Close', exact: true}).click();
+  await denied.page.getByTestId('close-recorder').click();
   await denied.page.locator('dialog.unified-record-dialog').waitFor({state: 'detached'});
   assert.deepEqual(await resources(denied.page), {tracks: ['ended'], urls: 0, intervals: 0, unload: 0, closed: 1});
   const held = await mediaBrowser(t, {holdCamera: true});
   await held.page.evaluate(() => {void import('/unified-recorder.js').then(({recordCameraVideo}) => recordCameraVideo({countdownSeconds: 0, defaultNoAudio: true, onSubmit: () => {throw Error('closed capture must not submit');}, onClose: () => {window.mediaProbe.closed++;}}));});
   await held.page.waitForFunction(() => typeof window.mediaProbe.releaseCamera === 'function');
-  await held.page.getByRole('button', {name: 'Close', exact: true}).click();
+  await held.page.getByTestId('close-recorder').click();
   await held.page.locator('dialog.unified-record-dialog').waitFor({state: 'detached'});
   // The permission promise must be released, but evaluation must not wait
   // for an asynchronous browser callback or return an unserializable value.
@@ -120,7 +120,7 @@ test('native cached playback retries, seeks, clears on navigation, recovers from
     probe.mount();
     await probe.player.load({id: 'valid', version: 'v1', size: probe.clip.size}).catch(() => {});
   });
-  await page.getByRole('button', {name: 'Retry', exact: true}).click();
+  await page.locator('.cached-player-retry').click();
   await page.waitForFunction(() => window.mediaProbe.player.state === 'ready');
   const seek = await playAndSeek(page, '#playback');
   assert.ok(Math.abs(seek.time - seek.target) < 0.15);

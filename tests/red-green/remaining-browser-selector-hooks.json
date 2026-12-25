@@ -1,0 +1,8 @@
+{
+  "kind": "refactor",
+  "paths": [
+    "web/classes-data/preview.js",
+    "web/unified-recorder.js"
+  ],
+  "reason": "Expose stable test hooks on existing unified camera recorder action buttons (Record/Stop, Record again, Save) and the Classes publication menu Draft action. Existing handlers, accessible names, and DOM structure are preserved while the migrated browser suites verify the same behavior through stable hooks."
+}

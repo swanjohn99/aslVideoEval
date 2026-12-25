@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {classroomBrowser} from './helpers/classroom-browser.mjs';
-import {createPublishedAssignment} from './classroom-functional/support.mjs';
+import {classRow, createPublishedAssignment} from './classroom-functional/support.mjs';
 
 const types=['class','unit','lesson','assignment'];
 const pathFor=type=>'/library?type='+type;
@@ -59,7 +59,7 @@ test('native tabs enforce independent Classes and Library ownership and preserve
   const {session}=await classroomBrowser(t,{headless:process.env.PW_HEADED!=='1',offlineShells:true});
   const teacher=await session('teacher');
   const {context,page:classes}=teacher;
-  await createPublishedAssignment(teacher);
+  const ids=await createPublishedAssignment(teacher);
   const {user}=await (await context.request.get('/api/auth/status')).json();
   const editors=new Map(),readers=new Map();
   for(const type of types){
@@ -72,8 +72,8 @@ test('native tabs enforce independent Classes and Library ownership and preserve
   const duplicateClasses=await openPage(context,'/classes?view=teaching');
   await duplicateClasses.waitForFunction(()=>document.querySelector('#notice').textContent.includes('Read-only tab'));
   await assertDisabled(duplicateClasses.locator('#add-class'));
-  await duplicateClasses.getByRole('button',{name:'Expand to show units for Functional ASL'}).click();
-  await duplicateClasses.getByRole('button',{name:'Expand to show lessons and assignments for Introductions'}).click();
+  await classRow(duplicateClasses,ids.classId).locator('[data-class-focus-key]').click();
+  await classRow(duplicateClasses,ids.unitId).locator('[data-class-focus-key]').click();
   assert.equal(await duplicateClasses.getByRole('button',{name:'Edit Signed introduction in Studio',exact:true}).count(),0);
   assert.equal(await duplicateClasses.getByRole('button',{name:'View Signed introduction in Studio',exact:true}).isEnabled(),true);
   assert.equal(await duplicateClasses.locator('#refresh').isEnabled(),true);
