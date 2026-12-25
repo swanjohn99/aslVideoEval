@@ -151,17 +151,48 @@ async function openLibraryAuthoring(target){
 }
 async function mount(){
   if(type!=='response'){
+    document.body?.classList?.add('instructional-library-route');
     document.title=blobType[0].toUpperCase()+blobType.slice(1)+' Library · ClipResponse';
     const host=$('teaching-library-host');
     const browser=mountClassLibrary(host,{workspace,catalog,storage,type:blobType,selectedEntryId:new URLSearchParams(location.search).get('entry'),accountId:identity.id,deletionImpact:catalog.cachedDeletionImpact,onOpenStudio:openLibraryAuthoring,onClose:()=>location.assign('/classes')});
     libraryBrowser=browser;
     window.addEventListener('online',()=>{if(!authoring.session)void refreshWithReleaseCheck(browser.refresh);});
     window.addEventListener('focus',()=>{if(!authoring.session)void refreshWithReleaseCheck(browser.refresh);});
-    const toolbar=host.querySelector('.teaching-library-toolbar');
-    toolbar.prepend($('account-menu-host'));
-    for(const [kind,label] of [['class','Class Library'],['composition','Unit Library'],['unit','Lesson Library'],['assignment','Assignment Library'],['response','Teacher Response Library']]){
-      if(kind===type)continue;
-      const link=document.createElement('a');link.className='button secondary';link.href=libraryUrl(kind);link.textContent=label;toolbar.append(link);
+    const accountSlot=host.querySelector('[data-account-slot]');
+    const activity=$('background-activity');
+    const accountHost=$('account-menu-host');
+    if(accountSlot){
+      if(activity)accountSlot.append(activity);
+      if(accountHost)accountSlot.append(accountHost);
+    }else{
+      const toolbar=host.querySelector('.teaching-library-toolbar');
+      toolbar?.prepend(accountHost);
+    }
+    const tabsHost=host.querySelector('[data-library-tabs]');
+    const instructionalTabs=[['class','Class Library'],['composition','Unit Library'],['unit','Lesson Library'],['assignment','Assignment Library']];
+    if(tabsHost){
+      tabsHost.hidden=false;
+      for(const [kind,label] of instructionalTabs){
+        const link=document.createElement('a');
+        link.className='class-library-tab'+(kind===type?' is-active':'');
+        link.href=libraryUrl(kind);
+        link.textContent=label;
+        if(kind===type)link.setAttribute('aria-current','page');
+        tabsHost.append(link);
+      }
+    }
+    const navHost=host.querySelector('[data-library-nav]');
+    const moreLinks=[['/classes','Classes'],['/slide-recorder/','Slide Recorder'],[libraryUrl('response'),'Teacher Response Library']];
+    if(navHost){
+      for(const [href,label] of moreLinks){
+        const link=document.createElement('a');link.href=href;link.textContent=label;navHost.append(link);
+      }
+    }else{
+      const toolbar=host.querySelector('.teaching-library-toolbar');
+      for(const [kind,label] of [...instructionalTabs,['response','Teacher Response Library']]){
+        if(kind===type)continue;
+        const link=document.createElement('a');link.className='button secondary';link.href=libraryUrl(kind);link.textContent=label;toolbar?.append(link);
+      }
     }
     notify('');return;
   }

@@ -142,65 +142,108 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
     const kinds=(node.library_type==='class')?['unit']:Array.isArray(node.items)?['lesson','assignment']:[];
     for(const kind of kinds)actions.append(editButton('Add '+kind+' from Library',()=>openLibraryPicker({catalog,type:kind,onChoose:async(child,mode)=>{await mutate({type:'insert',id:node.id,child,mode});}}),undefined,'reuse-library-'+kind));
   };
+  const makeRowMenu=(items)=>{
+    const menu=el('details','row-menu');
+    const summary=el('summary','','More options');
+    const panel=el('div','row-menu-options');
+    for(const item of items)if(item)panel.append(item);
+    menu.append(summary,panel);
+    return menu;
+  };
+  const kindBadge=kind=>{
+    const text=kind==='unit'?'Unit':kind==='assignment'?'Assignment':'Lesson';
+    return el('span','class-library-kind-pill class-library-kind-'+kind,text);
+  };
   const walk=(parent,target)=>{
     for(const [index,node] of children(parent).entries()){
-      const linked=directLink(node),li=el('li'),label=el('span','',node.title+(linked?' · Linked':''));
-      const row=el('div','hierarchy-row-actions');li.append(label,row);
+      const linked=directLink(node);
+      const isUnit=Array.isArray(node.items)||(!node.type&&parent.library_type==='class');
+      const nodeKind=isUnit?'unit':(node.type==='assignment'?'assignment':'lesson');
+      const li=el('li',isUnit?'teaching-unit class-library-unit':'ordered-content-row class-library-item');
       li.setAttribute('data-library-node-id',node.id);
+      const header=isUnit?el('div','unit-accordion-row class-library-unit-row'):li;
+      const titleGroup=el('div','class-library-node-title');
+      titleGroup.append(kindBadge(nodeKind),el('span','class-library-node-name',node.title));
+      if(linked)titleGroup.append(el('span','class-library-linked-pill','Linked'));
+      const row=el('div','hierarchy-row-actions class-library-node-actions');
+      header.append(titleGroup,row);
+      const up=editButton('↑ Move up',()=>mutate({type:'move',id:node.id,direction:-1}),'secondary');
+      const down=editButton('↓ Move down',()=>mutate({type:'move',id:node.id,direction:1}),'secondary');
+      up.setAttribute('aria-label','Move '+node.title+' up');down.setAttribute('aria-label','Move '+node.title+' down');
+      up.disabled=index===0;down.disabled=index===children(parent).length-1;
+      const removeBtn=editButton(linked?'Remove link':'Delete',()=>{
+        if(confirm('Remove '+node.title+' from this template?'))mutate({type:'remove',id:node.id});
+      },'secondary danger');
       if(!linked){
-        row.append(rename(node),editButton('Duplicate',()=>mutate({type:'duplicate',id:node.id})));format(node,row);edit(node,row);reuse(node,row);
-        row.append(editButton('Add to Library',()=>void act(async()=>{
+        const menuItems=[rename(node),editButton('Duplicate',()=>mutate({type:'duplicate',id:node.id}),'secondary')];
+        if(isUnit){
+          row.append(add(node,'lesson'),add(node,'assignment'));
+          const reuseHost=el('div','class-library-menu-group');reuse(node,reuseHost);
+          menuItems.push(...reuseHost.childNodes);
+        }else{
+          format(node,row);
+          edit(node,row);
+        }
+        menuItems.push(editButton('Add to Library',()=>void act(async()=>{
           const kind=node.type||(node.items?'unit':null);
           const result=await catalog.addCopy(node,kind);
           onStatus?.(result.status==='saved'?'Copy saved to Library.':result.status==='pending'?'Copy saved locally; sync pending. See Activity.':'Copy needs attention. See Activity.');
-        })));
+        }),'secondary'),up,down,removeBtn);
+        row.append(makeRowMenu(menuItems));
       }else{
-        const link=el('a','button secondary','Open source');link.href='/library?'+new URLSearchParams({type:node.type||'unit',entry:node.library_id});row.append(link);
-        row.append(editButton('Detach',()=>void act(async()=>{
+        const link=el('a','button secondary','Open source');link.href='/library?'+new URLSearchParams({type:node.type||'unit',entry:node.library_id});
+        row.append(link,editButton('Detach',()=>void act(async()=>{
           const kind=node.type||'unit';await catalog.entries(kind);
           const resolved=await source(node).get(node.library_id);
           if(!resolved)throw Error('Library source no longer exists.');
           await mutate({type:'detach',id:node.id,resolved});
-        }),undefined,'detach-library-node'));
+        }),'secondary','detach-library-node'),makeRowMenu([up,down,removeBtn]));
       }
-      const up=editButton('↑',()=>mutate({type:'move',id:node.id,direction:-1})),down=editButton('↓',()=>mutate({type:'move',id:node.id,direction:1}));
-      up.setAttribute('aria-label','Move '+node.title+' up');down.setAttribute('aria-label','Move '+node.title+' down');
-      up.disabled=index===0;down.disabled=index===children(parent).length-1;
-      row.append(up,down,editButton(linked?'Remove link':'Delete',()=>{
-        if(confirm('Remove '+node.title+' from this template?'))mutate({type:'remove',id:node.id});
-      },'secondary danger'));
-      if(!linked&&Array.isArray(node.items)){
-        row.append(add(node,'lesson'),add(node,'assignment'));
-        const list=el('ul');walk(node,list);li.append(list);
+      if(isUnit){
+        li.append(header);
+        if(!linked&&Array.isArray(node.items)){
+          const expandedPanel=el('div','unit-expanded-panel class-library-unit-body');
+          const list=el('ul','class-library-items');
+          walk(node,list);
+          if(!list.childElementCount)list.append(el('li','class-library-empty-child','No lessons or assignments in this unit yet.'));
+          expandedPanel.append(list);
+          li.append(expandedPanel);
+        }
       }
       target.append(li);
     }
   };
-  const root=el('li'),actions=el('div','hierarchy-row-actions');
+  const root=el('li','class-library-root-bar'),actions=el('div','hierarchy-row-actions class-library-root-actions');
   if(entry.library_type==='class')actions.append(add(entry,'unit'));
   if(entry.library_type==='unit')actions.append(add(entry,'lesson'),add(entry,'assignment'));
-  actions.append(editButton(entry.favorite?'★ Favorite':'☆ Favorite',()=>mutate({type:'favorite',id:entry.id,value:!entry.favorite}),undefined,'favorite-library-entry'),editButton('Edit tags',()=>{
+  reuse(entry,actions);
+  edit(entry,actions);
+  format(entry,actions);
+  actions.append(editButton(entry.favorite?'★ Favorite':'☆ Favorite',()=>mutate({type:'favorite',id:entry.id,value:!entry.favorite}),'secondary','favorite-library-entry'),editButton('Edit tags',()=>{
     const value=prompt('Tags, comma separated',entry.tags.join(', '));
     if(value!==null)mutate({type:'tags',id:entry.id,tags:[...new Set(value.split(',').map(s=>s.trim()).filter(Boolean))]});
-  }));
-  if(entry.tags.length)actions.append(el('span','',entry.tags.join(', ')));
-  actions.append(editButton('Duplicate',()=>void act(async()=>{const duplicate=exportBranchToLibrary({...entry,title:entry.title+' copy'},entry.library_type,{tags:entry.tags,favorite:entry.favorite});await workspace.save(duplicate);})));
-  edit(entry,actions);reuse(entry,actions);format(entry,actions);root.append(actions);host.append(root);walk(entry,host);
+  },'secondary'),editButton('Duplicate',()=>void act(async()=>{const duplicate=exportBranchToLibrary({...entry,title:entry.title+' copy'},entry.library_type,{tags:entry.tags,favorite:entry.favorite});await workspace.save(duplicate);}),'secondary'));
+  root.append(actions);host.append(root);walk(entry,host);
   if(busy||readOnly())for(const control of host.querySelectorAll('button,select'))if(!control.dataset?.studioOpen)control.disabled=true;
 }
 
-function outlineItem(label){
-  const li=document.createElement('li');li.textContent=label;return li;
+function outlineItem(label,className='class-library-outline-item'){
+  const li=document.createElement('li');li.className=className;li.textContent=label;return li;
 }
 function renderOutline(entry,host){
   for(const unit of entry.units||entry.items||[]){
-    const li=outlineItem(unit.title+(unit.library_id?' (linked unit)':''));
-    const list=document.createElement('ul');
-    for(const item of unit.items||[])list.append(outlineItem((item.type==='assignment'?'Assignment: ':'Lesson: ')+item.title+(item.library_id?' (linked)':'')));
+    const isUnit=Array.isArray(unit.items)||entry.library_type==='class';
+    const prefix=isUnit?'Unit: ':(unit.type==='assignment'?'Assignment: ':'Lesson: ');
+    const li=outlineItem(prefix+unit.title+(unit.library_id?' (linked)':''),isUnit?'teaching-unit class-library-preview-unit':'ordered-content-row class-library-preview-item');
+    const list=document.createElement('ul');list.className='class-library-items';
+    for(const item of unit.items||[])list.append(outlineItem((item.type==='assignment'?'Assignment: ':'Lesson: ')+item.title+(item.library_id?' (linked)':''),'ordered-content-row class-library-preview-item'));
     if(list.childElementCount)li.append(list);
     host.append(li);
   }
-  if(!(entry.units||entry.items||[]).length)host.append(outlineItem('No units in this template.'));
+  if(!(entry.units||entry.items||[]).length){
+    const empty=entry.library_type==='class'?'No units in this template.':entry.library_type==='unit'?'No items in this unit.':'Open in Studio to view or edit content.';
+    host.append(outlineItem(empty,'class-library-empty-child'));
+  }
 }
 async function resolveEntryForExport(entry,catalogService){
   if(!catalogService?.dependencies||(entry.library_type!=='class'&&entry.library_type!=='unit'))return entry;
@@ -238,16 +281,18 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   const catalogService=libraryCatalog;
   const heading=type[0].toUpperCase()+type.slice(1)+' Library';
   page.querySelector('h1').textContent=heading;page.setAttribute('aria-label',heading);
-  get('close').textContent='Close';get('close').setAttribute('aria-label','Close '+heading);
-  search.placeholder='Search titles or tags';
   const picker=typeof onChoose==='function';
+  if(page.classList)page.classList.toggle('is-picker',picker);
+  get('close').textContent=picker?'Close':'×';
+  get('close').setAttribute('aria-label','Close '+heading);
+  search.placeholder='Search titles or tags…';
   const readOnly=()=>workspace.isReadOnly?.()===true;
   const reader=()=>!picker&&readOnly();
   const manager=()=>!picker&&!reader();
   const controlsDisabled=id=>busy||reader()||blocked(id);
   const emptyMessage=term=>{
     if(busy)return 'Loading templates…';
-    if(term)return 'No matching templates.';
+    if(term||favoritesOnly||activeTag)return 'No matching templates.';
     if(reader())return 'No saved entries.';
     return 'No saved entries. Create one or add teaching material from Classes.';
   };
@@ -258,9 +303,12 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   let catalog=[],busy=false,closed=false;
   const expanded=new Set(selectedEntryId?[selectedEntryId]:[]);
   let favoritesOnly=false;
-  const favoriteFilter=button('Favorites only',()=>{favoritesOnly=!favoritesOnly;favoriteFilter.setAttribute('aria-pressed',String(favoritesOnly));render();});
+  let activeTag='';
+  const filtersHost=get('library-filters');
+  const favoriteFilter=button('☆ Favorites',()=>{favoritesOnly=!favoritesOnly;render();},'secondary');
   favoriteFilter.setAttribute('data-testid','filter-library-favorites');
-  favoriteFilter.setAttribute('aria-pressed','false');get('refresh').after(favoriteFilter);
+  favoriteFilter.setAttribute('aria-pressed','false');
+  if(!filtersHost)get('refresh').after(favoriteFilter);
   if(manager()){
     const create=button('+ Create '+type,()=>void act(async()=>{
       const title=prompt('New '+type+' name');
@@ -268,7 +316,10 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       const entry=exportBranchToLibrary({title,...(type==='class'?{units:[]}:type==='unit'?{items:[]}:{comments:[]})},type);
       await workspace.save(entry);expanded.add(entry.id);await localCatalog();status.textContent=pendingSummary()||'Template created.';
     }),'primary');
-    create.dataset.createTemplate='';get('refresh').after(create);
+    create.dataset.createTemplate='';
+    const createSlot=get('create-slot');
+    if(createSlot)createSlot.append(create);
+    else get('refresh').after(create);
   }
   const pending=new Map();
   async function localCatalog(){catalog=await workspace.list();pending.clear();if(!readOnly())for(const rec of await workspace.records())if(rec.outbox)pending.set(rec.id,rec);}
@@ -277,6 +328,41 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   function entryTitleText(entry){
     const rec=pending.get(entry.id);
     return entry.title+(rec?.outbox?.addCopy?' · '+(rec.status==='pending'?'Sync pending':'Needs attention'):'');
+  }
+  function entrySummaryText(entry){
+    if(entry.library_type==='class'){
+      const units=(entry.units||[]).length;
+      const items=(entry.units||[]).reduce((sum,unit)=>sum+(unit.items?.length||0),0);
+      return units+' '+(units===1?'unit':'units')+(items?' · '+items+' '+(items===1?'item':'items'):'');
+    }
+    if(entry.library_type==='unit'){
+      const items=(entry.items||[]).length;
+      return items+' '+(items===1?'item':'items');
+    }
+    if(entry.library_type==='assignment'){
+      if(entry.quiz)return 'Assignment · Quiz';
+      const fmt=EXPECTED_RESPONSE_FORMAT_OPTIONS.find(([val])=>val===(entry.expected_response_format||'choice'))?.[1];
+      return fmt?'Assignment · '+fmt:'Assignment';
+    }
+    return 'Lesson';
+  }
+  function renderFilters(){
+    favoriteFilter.setAttribute('aria-pressed',String(favoritesOnly));
+    favoriteFilter.textContent=favoritesOnly?'★ Favorites':'☆ Favorites';
+    if(!filtersHost)return;
+    const tagCounts=new Map();
+    for(const entry of catalog){
+      for(const tag of entry.tags||[])tagCounts.set(tag,(tagCounts.get(tag)||0)+1);
+    }
+    if(activeTag&&!tagCounts.has(activeTag))activeTag='';
+    const allBtn=button('All ('+catalog.length+')',()=>{favoritesOnly=false;activeTag='';render();},'secondary');
+    allBtn.setAttribute('aria-pressed',String(!favoritesOnly&&!activeTag));
+    filtersHost.replaceChildren(allBtn,favoriteFilter);
+    for(const [tag,count] of [...tagCounts.entries()].sort((a,b)=>a[0].localeCompare(b[0]))){
+      const pill=button(tag+' ('+count+')',()=>{activeTag=activeTag===tag?'':tag;render();},'secondary');
+      pill.setAttribute('aria-pressed',String(activeTag===tag));
+      filtersHost.append(pill);
+    }
   }
   function reconcileLibraryCards(visible,oldCards,copyId){
     // A background addition keeps existing card nodes (and their controls) in
@@ -291,10 +377,42 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     const card=cloneHtmlTemplate('class-library-entry-template');
     card.dataset.libraryEntryId=entry.id;
     const field=part=>card.querySelector('[data-'+part+']');
-    field('title').textContent=entryTitleText(entry);
+    const titleEl=field('title');
+    titleEl.textContent=entryTitleText(entry);
+    const toggleBtn=field('entry-toggle');
+    const panel=field('entry-panel');
     const details=card.querySelector('details');
-    details.open=expanded.has(entry.id);
-    details.ontoggle=()=>{if(details.open)expanded.add(entry.id);else expanded.delete(entry.id);};
+    if(toggleBtn&&panel){
+      const applyOpen=open=>{
+        panel.hidden=!open;
+        toggleBtn.textContent=open?'▾':'▸';
+        toggleBtn.setAttribute('aria-expanded',String(open));
+        toggleBtn.setAttribute('aria-label',(open?'Collapse ':'Expand ')+entry.title);
+      };
+      applyOpen(expanded.has(entry.id));
+      const toggle=()=>{
+        const next=!expanded.has(entry.id);
+        if(next)expanded.add(entry.id);else expanded.delete(entry.id);
+        applyOpen(next);
+      };
+      toggleBtn.onclick=toggle;
+      titleEl.onclick=toggle;
+    }else if(details){
+      details.open=expanded.has(entry.id);
+      details.ontoggle=()=>{if(details.open)expanded.add(entry.id);else expanded.delete(entry.id);};
+    }
+    const tagsHost=field('entry-tags');
+    if(tagsHost){
+      tagsHost.replaceChildren();
+      for(const tag of entry.tags||[])tagsHost.append(el('span','library-tag-chip',tag));
+      tagsHost.hidden=!(entry.tags&&entry.tags.length);
+    }
+    const metaHost=field('entry-meta');
+    if(metaHost){
+      metaHost.replaceChildren();
+      if(entry.favorite)metaHost.append(el('span','class-library-fav-badge','★'));
+      metaHost.append(el('span','class-library-summary-text',entrySummaryText(entry)));
+    }
     if(workspace&&!picker){
       treeControls(entry,field('outline'),{catalog:catalogService,workspace,act,busy:controlsDisabled(entry.id),isBlocked:()=>controlsDisabled(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},mutate:async command=>{
         const change=async()=>{
@@ -334,7 +452,11 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       if(!confirm('Delete template "'+entry.title+'"? Independent classes are not deleted.\n\n'+warning))return;
       if(workspace){await workspace.remove(entry);await localCatalog();status.textContent=pendingSummary()||'Template deleted.';return;}
     });
-    for(const b of card.querySelectorAll('button'))if(!b.dataset?.studioOpen)b.disabled=b.disabled||controlsDisabled(entry.id);
+    for(const b of card.querySelectorAll('button')){
+      if(!b.dataset?.studioOpen&&!b.hasAttribute?.('data-entry-toggle')&&!b.hasAttribute?.('data-title')){
+        b.disabled=b.disabled||controlsDisabled(entry.id);
+      }
+    }
     return card;
   }
   function updateTransferControls(){
@@ -347,11 +469,12 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     if(closed)return;
     const term=search.value.trim().toLocaleLowerCase();
     page.querySelector('.teaching-library-toolbar')?.toggleAttribute?.('data-read-only',reader());
+    renderFilters();
     const oldCards=new Map([...entries.querySelectorAll(':scope > [data-library-entry-id]')].map(card=>[card.dataset.libraryEntryId,card]));
     const visible=[];
     if(!copyId)entries.replaceChildren();
     else for(const child of [...entries.children])if(!child.dataset.libraryEntryId)child.remove();
-    for(const entry of catalog.filter(x=>(!favoritesOnly||x.favorite)&&(x.title+' '+x.tags.join(' ')).toLocaleLowerCase().includes(term))){
+    for(const entry of catalog.filter(x=>(!favoritesOnly||x.favorite)&&(!activeTag||(x.tags||[]).includes(activeTag))&&(x.title+' '+x.tags.join(' ')).toLocaleLowerCase().includes(term))){
       if(copyId&&entry.id!==copyId&&oldCards.has(entry.id)){
         visible.push(oldCards.get(entry.id));continue;
       }
@@ -359,7 +482,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     }
     reconcileLibraryCards(visible,oldCards,copyId);
     if(!entries.childElementCount){
-      const empty=document.createElement('p');empty.textContent=emptyMessage(term);
+      const empty=document.createElement('p');empty.className='empty-card class-library-empty';empty.textContent=emptyMessage(term);
       entries.append(empty);
     }
     if(manager())for(const rec of pending.values())if(['conflict','rejected'].includes(rec.status)){

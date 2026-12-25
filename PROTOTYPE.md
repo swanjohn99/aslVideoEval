@@ -7,16 +7,16 @@ and [#522](https://github.com/swanjohn99/aslVideoEval/issues/522).
 
 Keep this single handover current on prototype; update only changed fields, using short notes and links instead of Git history or logs. The owner cycle workflow records the initial main SHA in its summary and immutable `prototype-base/<main-SHA>` tag. Copy that exact SHA here before exploratory changes.
 
-- Issue / current objective: Not started.
-- Initial main SHA: Pending owner cycle initialization.
-- Last synced main SHA: Set at cycle start; update after sync.
-- Entry points: See [CODEMAP.md](CODEMAP.md); list cycle-specific files here.
-- Existing implementation / reuse: None yet.
-- Temporary `PROTOTYPE(#issue):` shortcuts: None yet.
-- Remaining work / blockers: Owner cycle initialization and deployment verification.
+- Issue / current objective: Redesign the 4 instructional libraries (Class, Unit, Lesson, Assignment) to match the Classes workspace UI; leave Teacher Response Library unchanged.
+- Initial main SHA: `a0b5b1898c3909e11c42e8aa073b9ff9a35c75b5`
+- Last synced main SHA: `a0b5b1898c3909e11c42e8aa073b9ff9a35c75b5`
+- Entry points: [class-library-browser.html](web/templates/class-library-browser.html), [class-library-ui.js](web/class-library-ui.js), [library-page.js](web/library-page.js), [classes-workspace.css](web/classes-workspace.css), plus synced HTML snapshots (`web/library.html`, `web/classes.html`, `web/index.html`).
+- Existing implementation / reuse: Reused Classes topbar (`.portal-topbar`, `.classes-toolbar`, `.teaching-menu`), filter pills (`.class-period-filters`), accordion cards (`.cloud-class`, `.class-accordion-row`, `.teaching-unit`, `.ordered-content-row`, `.row-menu`), and shared light palette ([ui-palette.css](web/ui-palette.css)). Preserved all `data-*` and `data-testid` hooks and mock-DOM fallbacks.
+- Temporary `PROTOTYPE(#issue):` shortcuts: Create/Rename/Edit tags still use `prompt()` to keep existing test hooks compatible during exploration; can be upgraded to inline inputs/tag popover in a follow-up.
+- Remaining work / blockers: Owner visual review of all 4 instructional libraries (Class, Unit, Lesson, Assignment) and picker dialog; browser verification deferred to integration.
 - Accepted prototype SHA: Not frozen.
 
-No exploration has started. Existing rollout, release verification and storage
+Existing rollout, release verification and storage
 are reused. No application data reset is authorized by ordinary deployment or
 cycle refresh. See [deployment and recovery](docs/prototype-deployment.md).
 
