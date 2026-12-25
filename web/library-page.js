@@ -15,7 +15,6 @@ import {mountAccountMenu} from './account-menu.js';
 import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 import {libraryType,libraryUrl} from './library-route.js';
 import {createStandaloneResponseRequest} from './response-library-adapter.js';
-import {bindStudioLink,openStudioTab} from './studio-tab.js';
 import {mountAuthoring} from './studio-authoring.js';
 import {scheduleAuthoringPreload} from './studio-authoring-preload.js';
 import {loadLibraryAuthoringTarget,saveLibraryAuthoringPatch} from './classes-data/library-authoring-source.js';
@@ -194,36 +193,68 @@ async function mount(){
     notify,
     onClose:({selectingEntry})=>{
       if(selectingEntry)return;
-      if(response){
-        void openStudioTab('/studio?view=teaching',{accountId:identity?.id||null,preserveTarget:true,allowSameTabFallback:false,onStatus:reportStudioStatus});
-        return;
-      }
       location.assign('/classes');
     }
   });
   library.setUser();
   library.open(type,{navigate:false});
-  bindStudioLink(document.querySelector('#teaching-library-page .library-brand'),{
-    url:'/studio?view=teaching',
-    preserveTarget:true,
-    allowSameTabFallback:false,
-    getAccountId:()=>identity?.id||null,
-    onStatus:reportStudioStatus
-  });
+  const header=document.querySelector('#teaching-library-page .teaching-library-header');
+  const accountSlot=header?.querySelector('.library-account-slot');
+  const activity=$('background-activity');
+  if(accountSlot&&activity)accountSlot.prepend(activity);
+  const brand=header?.querySelector('.library-brand');
+  if(brand&&!brand.querySelector('.brand-caption')){
+    const label=document.createElement('span');
+    label.textContent='VisiblyEd';
+    const caption=document.createElement('span');
+    caption.className='brand-caption';
+    caption.textContent='CLIPRESPONSE';
+    label.append(caption);
+    const mark=brand.querySelector('.library-brand-mark');
+    brand.replaceChildren(...(mark?[mark,label]:[label]));
+  }
+  const closeBtn=$('teaching-library-close');
+  if(closeBtn){
+    closeBtn.setAttribute('aria-label','Close '+$('teaching-library-heading').textContent+' and return to Classes');
+    closeBtn.title='Return to Classes';
+  }
+  const moreSummary=header?.querySelector('.library-extra-menu > summary');
+  if(moreSummary)moreSummary.textContent='More..';
   document.title=$('teaching-library-heading').textContent+' · ClipResponse';
-  // Provide normal links so any of the libraries can be opened in a new tab.
+  // Provide the same navigation links and refresh action as the other libraries.
   const menu=$('teaching-library-import').parentElement;
-  for(const [kind,label] of [['class','Class Library'],['unit','Lesson Library'],['assignment','Assignment Library'],['response','Teacher Response Library'],['composition','Unit Library']]){
-    if(kind===type)continue;
-    const link=document.createElement('a');link.href=libraryUrl(kind);link.textContent=label;
-    link.className='button secondary';
+  const navEntries=[
+    ['/classes','Classes'],
+    ['/slide-recorder/','Slide Recorder'],
+    ['class','Class Library'],
+    ['composition','Unit Library'],
+    ['unit','Lesson Library'],
+    ['assignment','Assignment Library'],
+    ['response','Teacher Response Library']
+  ];
+  const navLinks=[];
+  for(const [target,label] of navEntries){
+    if(target===type)continue;
+    const link=document.createElement('a');
+    link.href=target.startsWith('/')?target:libraryUrl(target);
+    link.textContent=label;
     link.addEventListener('click',event=>{
       if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return;
       event.preventDefault();
       if(library.close({selectingEntry:true}))location.assign(link.href);
     });
-    menu.prepend(link);
+    navLinks.push(link);
   }
+  const importBtn=$('teaching-library-import');
+  for(const link of navLinks)menu.insertBefore(link,importBtn);
+  const refreshBtn=document.createElement('button');
+  refreshBtn.type='button';refreshBtn.className='secondary';refreshBtn.textContent='Refresh workspace';
+  refreshBtn.onclick=()=>{
+    const details=menu.closest('details');if(details)details.open=false;
+    void refreshWithReleaseCheck(()=>library.refresh());
+  };
+  const note=menu.querySelector('.form-note');
+  if(note)menu.insertBefore(refreshBtn,note);else menu.append(refreshBtn);
   window.addEventListener('focus',()=>void library.refresh());
   notify('');
 }

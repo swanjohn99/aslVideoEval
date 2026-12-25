@@ -245,6 +245,7 @@ export function mountLibraryClassesView({
     renderRows();
   }
 
+  const pluralType=(kind,count)=>count===1?kind:(kind==='class'?'classes':kind+'s');
   function renderControls(){
     ui.header.toggleAttribute('data-read-only',readOnly());
     ui.createBtn.disabled=!canEdit();
@@ -254,7 +255,7 @@ export function mountLibraryClassesView({
     if(!ui.noticeEl.textContent){
       setNotice(readOnly()
         ?'Read-only tab. Browse saved content; close the other editor and reload this tab to edit.'
-        :pendingSummary()||`${entries.length} saved ${type}${entries.length===1?'':'s'} in ${heading}.`);
+        :pendingSummary()||`${entries.length} saved ${pluralType(type,entries.length)} in ${heading}.`);
     }
   }
 
@@ -530,9 +531,9 @@ export function mountLibraryClassesView({
       signatureFor:computeSignature,
       renderHeader:()=>browserSortHeader(organizer,'classes',{libraryMode:true}),
       headerKey:renderSignature(sort),
-      emptyMessage:term?`No matching ${type}s.`:`No saved ${type}s yet. Create one or add teaching material from Classes.`
+      emptyMessage:term?`No matching ${pluralType(type,0)}.`:`No saved ${pluralType(type,0)} yet. Create one or add teaching material from Classes.`
     });
-    const label=term?`${results.length} matching ${type}${results.length===1?'':'s'}`:'';
+    const label=term?`${results.length} matching ${pluralType(type,results.length)}`:'';
     if(ui.searchStatus.textContent!==label)ui.searchStatus.textContent=label;
   }
 
@@ -541,7 +542,7 @@ export function mountLibraryClassesView({
       await localCatalog();
       await workspace.refresh();
       await localCatalog();
-      setNotice(pendingSummary()||`${entries.length} saved ${type}${entries.length===1?'':'s'} in ${heading}.`);
+      setNotice(pendingSummary()||`${entries.length} saved ${pluralType(type,entries.length)} in ${heading}.`);
     });
   }
   async function syncLocal(){
