@@ -1,11 +1,20 @@
 name: Manual video review
-run-name: Manual video review · ${{ inputs.journey }} · ${{ github.ref_name }}
+run-name: Manual video review · ${{ inputs.target }} · ${{ inputs.journey }} · ${{ github.ref_name }}
 
 on:
   workflow_dispatch:
     inputs:
+      target:
+        description: Target environment (isolated runner app, deployed prototype, or deployed staging)
+        type: choice
+        required: true
+        default: isolated
+        options:
+          - isolated
+          - prototype
+          - staging
       journey:
-        description: Choose the synthetic Studio journey to record
+        description: Synthetic Studio journey to record (used when target is isolated)
         type: choice
         required: true
         default: all
@@ -21,15 +30,26 @@ on:
           - caption-mobile
           - studio-desktop
           - studio-mobile
+      run_all_browser_suites:
+        description: Also run all local browser suites via npm run test:browser (isolated target only)
+        type: boolean
+        required: false
+        default: false
+      continue_on_failure:
+        description: Continue running remaining journeys/suites after a failure and upload all recordings
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: read
 
 jobs:
   review:
-    name: Record Studio journeys
+    name: Record Studio journeys (isolated)
+    if: ${{ inputs.target == 'isolated' || inputs.target == '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,13 +67,27 @@ jobs:
       - name: Record and caption isolated journeys
         env:
           JOURNEY: ${{ inputs.journey }}
+          CONTINUE_ON_FAILURE: ${{ inputs.continue_on_failure }}
         run: node scripts/video-review/run.mjs "$JOURNEY"
+      - name: Run all local browser suites (optional)
+        if: ${{ always() && inputs.run_all_browser_suites == true }}
+        env:
+          CONTINUE_ON_FAILURE: ${{ inputs.continue_on_failure }}
+        run: |
+          out_dirs=(test-results/review-*)
+          log_dir="${out_dirs[0]:-test-results/review-suites}"
+          mkdir -p "$log_dir"
+          args=(--verbose)
+          if [[ "$CONTINUE_ON_FAILURE" != "false" && "$CONTINUE_ON_FAILURE" != "0" ]]; then
+            args+=(--continue-on-failure)
+          fi
+          npm run test:browser -- "${args[@]}" | tee "$log_dir/browser-suites.log"
       - name: Upload review evidence
         if: always()
         id: evidence
         uses: actions/upload-artifact@v4
         with:
-          name: video-review-${{ github.run_id }}-${{ github.run_attempt }}
+          name: video-review-isolated-${{ github.run_id }}-${{ github.run_attempt }}
           path: test-results/review-*/
           if-no-files-found: error
           retention-days: 7
@@ -65,9 +99,115 @@ jobs:
         run: |
           indexes=(test-results/review-*/index.md)
           if [[ -n "$ARTIFACT" && -f "${indexes[0]}" ]]; then
-            echo "[Download recordings and subtitles]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
+            echo "[Download MP4 recordings and SRT subtitles]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
             cat "${indexes[0]}" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Review evidence incomplete. Check setup, recording and upload logs." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+  review-prototype:
+    name: Record non-destructive role check (prototype)
+    if: ${{ inputs.target == 'prototype' && github.actor == github.repository_owner }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: prototype
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Install review video tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+      - name: Generate temporary prototype sign-in artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          PROTOTYPE_LOGIN_ARTIFACT_OUTPUT: ${{ runner.temp }}/prototype-logins.html
+        run: node scripts/generate-prototype-logins.mjs
+      - name: Record prototype role verification
+        env:
+          PROTOTYPE_LOGIN_ARTIFACT_PATH: ${{ runner.temp }}/prototype-logins.html
+          CONTINUE_ON_FAILURE: ${{ inputs.continue_on_failure }}
+        run: node scripts/video-review/live-target.mjs prototype
+      - name: Remove temporary prototype sign-in artifact
+        if: always()
+        run: rm -f "${{ runner.temp }}/prototype-logins.html"
+      - name: Upload review evidence
+        if: always()
+        id: evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-review-prototype-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/review-prototype-*/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Summarize prototype review evidence
+        if: always()
+        env:
+          ARTIFACT: ${{ steps.evidence.outputs.artifact-url }}
+        run: |
+          indexes=(test-results/review-prototype-*/index.md)
+          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" ]]; then
+            echo "[Download MP4 recordings and SRT subtitles]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
+            cat "${indexes[0]}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Prototype review evidence incomplete. Check setup, recording and upload logs." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+  review-staging:
+    name: Record non-destructive role check (staging)
+    if: ${{ inputs.target == 'staging' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Install review video tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+      - name: Record staging role verification
+        env:
+          STAGING_TEST_AUTH_SECRET: ${{ secrets.STAGING_TEST_AUTH_SECRET }}
+          CONTINUE_ON_FAILURE: ${{ inputs.continue_on_failure }}
+        run: node scripts/video-review/live-target.mjs staging
+      - name: Upload review evidence
+        if: always()
+        id: evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-review-staging-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/review-staging-*/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Summarize staging review evidence
+        if: always()
+        env:
+          ARTIFACT: ${{ steps.evidence.outputs.artifact-url }}
+        run: |
+          indexes=(test-results/review-staging-*/index.md)
+          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" ]]; then
+            echo "[Download MP4 recordings and SRT subtitles]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
+            cat "${indexes[0]}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Staging review evidence incomplete. Check setup, recording and upload logs." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi

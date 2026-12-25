@@ -1,10 +1,10 @@
-import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as hold} from 'node:timers/promises';
 import {formatStatus} from '../browser-test-output.mjs';
 import {journeys, prepare} from './journeys.mjs';
-import {publish, stamp} from './render.mjs';
+import {createStepRecorder, publish, writeReviewIndex} from './render.mjs';
 
 import {phaseFive, preparePhaseFive, roles} from './phase-five.mjs';
 import {phaseSix,preparePhaseSix} from './phase-six.mjs';
@@ -20,21 +20,16 @@ const rows = names.map(name => ({
   name, file: name + ('-' + (roles[name] || (name === 'feedback' || name === 'recorder' ? 'teacher' : 'student'))), status: 'Pending'
 }));
 
+const continueOnFailure = !['0', 'false'].includes(String(process.env.CONTINUE_ON_FAILURE ?? 'true').toLowerCase());
+
 async function index() {
-  const lines = ['# Manual review required', '', 'Revision ' + (process.env.GITHUB_SHA || 'local'),
-    '', 'Open each WebM with the matching SRT. Record a human verdict separately against this revision.', ''];
-  for (const row of rows) {
-    for (const cue of row.media?.intervals || []) {
-      lines.push('- **' + row.file + '.webm** · ' + stamp(cue.start) + ' – ' + stamp(cue.end) + ' · ' + cue.text);
-    }
-  }
-  lines.push('', 'If present, also open recorder-export.mp4. It is the recorder output with synthetic inputs. The session video alone cannot verify that export.', '', '## Capture results', '', '| Journey and role | Script | Video and subtitles |', '| --- | --- | --- |');
-  for (const row of rows) {
-    const files = row.media ? row.file + '.webm + ' + row.file + '.srt · ' + row.media.bytes +
-      ' bytes · ' + stamp(row.media.length) : 'Incomplete · ' + (row.problem || 'Pending');
-    lines.push('| ' + row.file + ' | ' + row.status + ' | ' + files + ' |');
-  }
-  await writeFile(join(directory, 'index.md'), lines.join('\n') + '\n');
+  await writeReviewIndex(directory, {
+    title: '# Manual review required',
+    intro: 'Open each MP4 with the matching SRT. Record a human verdict separately against this revision.',
+    footer: ['', 'If present, also open recorder-export.mp4. It is the recorder output with synthetic inputs. The session video alone cannot verify that export.'],
+    columnLabel: 'Journey and role',
+    rows,
+  });
 }
 
 async function record(row, setup, raw) {
@@ -42,15 +37,8 @@ async function record(row, setup, raw) {
   const context = await setup.browser.newContext({storageState: setup.storageState, viewport,
     recordVideo: {dir: raw, size: viewport}});
   if (setup.initialize) await setup.initialize(context);
-  const events = [];
+  const {events, elapsed, step} = createStepRecorder(row.file);
   const page = await context.newPage();
-  const origin = performance.now();
-  const elapsed = () => Math.round(performance.now() - origin);
-  const step = (text, review = false) => {
-    const start = Math.max(elapsed(), (events.at(-1)?.start ?? -1) + 1);
-    console.log(row.file, stamp(start), text);
-    events.push({text, review, start});
-  };
   page.setDefaultTimeout(15000);
   let unexpectedPage = false;
   context.on('page', () => {unexpectedPage = true;});
@@ -100,4 +88,5 @@ await index();
 for (const row of rows) {
   await run(row);
   await index();
+  if (!continueOnFailure && row.status !== 'PASS') break;
 }
