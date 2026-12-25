@@ -1,0 +1,14 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "web/class-organizer-ui.js",
+    "web/classes.html",
+    "web/schedule-calendar.js",
+    "web/templates/classes-organizer.html",
+    "web/templates/schedule-calendar.html"
+  ],
+  "reason": "Calendar month navigation and organizer date range validation should work when the controls have different accessible names. The proof also checks the default names and calendar focus behavior.",
+  "name": "Calendar navigation and organizer date validation use stable controls",
+  "message": "RED-GREEN: schedule controls must mount with renamed accessible labels",
+  "browser": "chromium"
+}
