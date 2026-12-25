@@ -59,6 +59,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   const report=(message,error=false)=>{status.textContent=message;status.hidden=false;status.classList.toggle('error',error);notify(message,error);};
   const list=root.querySelector('[data-evaluation-markers]');
   const publish=root.ownerDocument.createElement('button');publish.type='button';publish.className='primary small';publish.textContent='Publish';
+  publish.setAttribute('data-testid','publish-evaluation');
   $('done-feedback').after(publish);
   const file=root.ownerDocument.createElement('input');file.type='file';file.accept='video/*,.mov,.mkv,.avi';file.hidden=true;
   panel.prepend(file);

@@ -1,0 +1,11 @@
+{
+  "kind": "refactor",
+  "paths": [
+    "web/class-library-ui.js",
+    "web/classes-data/preview.js",
+    "web/student-recorder.js",
+    "web/teacher-studio-evaluation.js",
+    "web/unified-recorder.js"
+  ],
+  "reason": "Expose identities and stable DOM hooks on existing Library and Classes rows, creation and publication actions, recorder controls, and evaluation actions. The existing handlers, permission checks, accessible labels, and element structure are preserved. The affected Chromium suites verify the same behavior through the new hooks while original-test replay still exercises the existing UI."
+}

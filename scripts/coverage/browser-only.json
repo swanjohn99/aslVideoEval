@@ -762,5 +762,31 @@
         "behavior": "Mounts Studio Evaluation alongside Classes in Chromium, verifying student-response panel selection, review updates, and in-place reconciliation."
       }
     ]
+  },
+  {
+    "file": "web/schedule-calendar.js",
+    "sha256": "ddb6cf79936e704a8e48d7c3d411c483a8867d5e57a0e1877b23fb348d164cd4",
+    "lines": [27, 65, 68],
+    "reason": "Native DOM button lookup, directional click binding and focus restoration for the schedule calendar.",
+    "tests": [
+      {
+        "file": "tests/red-green/schedule-date-control-selectors.test.js",
+        "name": "Calendar navigation and organizer date validation use stable controls",
+        "behavior": "Navigates forward and backward with altered labels, icons and wrappers, checks focus on both controls, and verifies Escape restores focus to the opener."
+      }
+    ]
+  },
+  {
+    "file": "web/student-recorder.js",
+    "sha256": "1890a80caf52808c1969ab5dd29b441ff00fb4def8f60453c31e40eddb9c9902",
+    "lines": [29, 39],
+    "reason": "Stable hooks on the native video preview dialog accept and close buttons. The Node coverage suite never opens the modal.",
+    "tests": [
+      {
+        "file": "tests/functional-sync/browser/authoring-rich-text-video.test.js",
+        "name": "Classes embedded Authoring supports rich-text CRUD, player selection, controlled recording, denied permission, upload cancellation, Back guards, and zero Evaluation requests",
+        "behavior": "Cancels an upload preview and verifies there is no new instruction, then accepts the preview and verifies the video is saved and playable."
+      }
+    ]
   }
 ]
