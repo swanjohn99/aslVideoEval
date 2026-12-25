@@ -296,7 +296,7 @@ function renderOutline(entry,host){
     host.append(outlineItem(empty,'class-library-empty-child'));
   }
 }
-async function resolveEntryForExport(entry,catalogService){
+export async function resolveEntryForExport(entry,catalogService){
   if(!catalogService?.dependencies||(entry.library_type!=='class'&&entry.library_type!=='unit'))return entry;
   const deps=await catalogService.dependencies(entry);
   const expandItem=node=>{

@@ -9,7 +9,7 @@ import {browserSortHeader,decorateMenuIcons,renderBrowserRows,decorateTeacherCon
 import {searchTeachingClasses,branchExpanded,setBranchExpanded} from '../cloud-portal-order.js';
 import {classMatchSignature,renderSignature} from '../classes-render-reconcile.js';
 import {organizerData} from './render-model.js';
-import {editLibraryTree,openLibraryPicker} from '../class-library-ui.js';
+import {editLibraryTree,openLibraryPicker,resolveEntryForExport} from '../class-library-ui.js';
 import {exportBranchToLibrary} from '../../shared/classes-data/library-model.js';
 import {libraryStudioUrl} from './library-catalog.js';
 import {libraryStudioDisabledReason} from './library-authoring-source.js';
@@ -150,28 +150,6 @@ function normalizeEntryAsCourse(entry,type){
     base.units=[];
   }
   return base;
-}
-
-async function resolveEntryForExport(entry,catalogService){
-  if(!catalogService?.dependencies||(entry.library_type!=='class'&&entry.library_type!=='unit'))return entry;
-  const deps=await catalogService.dependencies(entry);
-  const expandItem=node=>{
-    if(directLink(node)&&node.library_id){
-      const target=deps.get(node.library_id);
-      if(!target)throw Error('Linked Library entry '+node.library_id+' is unavailable.');
-      return {...target,type:node.type||(target.library_type==='assignment'?'assignment':'lesson'),title:node.title||target.title};
-    }
-    return node;
-  };
-  const expandUnit=node=>{
-    const source=directLink(node)&&node.library_id?deps.get(node.library_id):node;
-    if(!source)throw Error('Linked Library unit '+node.library_id+' is unavailable.');
-    return {...source,title:node.title||source.title,items:(source.items||[]).map(expandItem)};
-  };
-  if(entry.library_type==='class'){
-    return exportBranchToLibrary({...entry,units:(entry.units||[]).map(expandUnit)},'class',{tags:entry.tags,favorite:entry.favorite});
-  }
-  return exportBranchToLibrary({...entry,items:(entry.items||[]).map(expandItem)},'unit',{tags:entry.tags,favorite:entry.favorite});
 }
 
 export function mountLibraryClassesView({
@@ -329,7 +307,8 @@ export function mountLibraryClassesView({
       try{await onOpenStudio({entry,node,returnFocus:studioBtn});}
       catch(e){setError(e?.message||'Could not open Studio.');}
       finally{if(studioBtn.isConnected)studioBtn.disabled=!readOnly()&&!canEdit(entry.id);}
-    },'secondary classes-edit-in-studio',disabled);
+    },'secondary classes-edit-in-studio');
+    studioBtn.disabled=disabled;
     studioBtn.dataset.studioOpen='true';
     studioBtn.setAttribute('aria-label',(isReader?'View ':'Edit ')+node.title+' in Studio');
     if(reason){studioBtn.title=reason;studioBtn.setAttribute('aria-description',reason);}
@@ -359,7 +338,7 @@ export function mountLibraryClassesView({
       try{
         const impact=await deletionImpact(entry.id);
         warning=`Cached saved classes: ${impact.class_count} affected active classes, ${impact.assignment_occurrence_count} affected assignment occurrences.`;
-      }catch{}
+      }catch{/* Deletion impact cache may be unavailable before Teacher Classes syncs. */}
     }
     if(!confirm(`Delete template "${entry.title}"? Independent classes are not deleted.\n\n${warning}`))return;
     await workspace.remove(entry);
@@ -467,7 +446,8 @@ export function mountLibraryClassesView({
     }
     row.querySelector('.accordion-name').replaceWith(name);
     const actions=row.querySelector('.hierarchy-row-actions');
-    actions.append(button('Edit',open,'primary',!enabled||linked));
+    const editBtn=button('Edit',open,'primary');editBtn.disabled=!enabled||linked;
+    actions.append(editBtn);
     if(kind==='class'&&!linked)actions.append(makeAddChildMenu(entry,node,'unit',enabled));
     if(kind==='unit'&&!linked)actions.append(makeAddChildMenu(entry,node,'assignment',enabled),makeAddChildMenu(entry,node,'lesson',enabled));
     actions.append(makeMoreMenu({entry,node,kind,isRoot,index,siblingCount,enabled}));
@@ -531,26 +511,28 @@ export function mountLibraryClassesView({
 
   function renderRows(){
     if(!organizerReady||closed)return;
-    const searching=!!query(),sort=organizer.sortFor('classes');
-    const results=searchTeachingClasses(organizer.classes(),ALL_PERIODS,query(),c=>c.tag_names||[]);
-    const signatureFor=match=>{
-      const c=match.course;
+    const term=query(),searching=Boolean(term),sort=organizer.sortFor('classes');
+    const results=searchTeachingClasses(organizer.classes(),ALL_PERIODS,term,item=>item.tag_names||[]);
+    const computeSignature=match=>{
+      const entryCourse=match.course;
+      const isExpanded=branchExpanded(openClasses,searchClasses,entryCourse.id,searching,match.units.size>0);
+      const ctx=[accountId,type,sort,canEdit(entryCourse.id),readOnly(),busy,organizer.rowRenderContext(entryCourse),entryCourse._libraryEntry?.revision??0];
       return classMatchSignature(match,{
         searching,
-        expanded:branchExpanded(openClasses,searchClasses,c.id,searching,match.units.size>0),
-        unitExpanded:(u,m)=>branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size),
-        context:[accountId,sort,canEdit(c.id),readOnly(),busy,organizer.rowRenderContext(c),c._libraryEntry?.revision??0]
+        expanded:isExpanded,
+        unitExpanded:(unitNode,unitMatch)=>branchExpanded(openUnits,searchUnits,unitNode.id,searching,Boolean(unitMatch?.items.size)),
+        context:ctx
       });
     };
     renderBrowserRows(ui.grid,results,renderEntryCard,{
       preserveScheduleLabels:false,
       scope:accountId,
-      signatureFor,
+      signatureFor:computeSignature,
       renderHeader:()=>browserSortHeader(organizer,'classes',{libraryMode:true}),
       headerKey:renderSignature(sort),
-      emptyMessage:query()?`No matching ${type}s.`:`No saved ${type}s yet. Create one or add teaching material from Classes.`
+      emptyMessage:term?`No matching ${type}s.`:`No saved ${type}s yet. Create one or add teaching material from Classes.`
     });
-    const label=query()?`${results.length} matching ${type}${results.length===1?'':'s'}`:'';
+    const label=term?`${results.length} matching ${type}${results.length===1?'':'s'}`:'';
     if(ui.searchStatus.textContent!==label)ui.searchStatus.textContent=label;
   }
 
@@ -599,7 +581,10 @@ export function mountLibraryClassesView({
     });
   };
   ui.searchInput.oninput=()=>{searchClasses.clear();searchUnits.clear();renderRows();};
-  document.addEventListener('click',e=>{for(const d of document.querySelectorAll('.row-menu[open]'))if(!d.contains(e.target))d.open=false;});
+  document.addEventListener('click',e=>{
+    const target=e.target instanceof Node?e.target:null;
+    for(const d of document.querySelectorAll('.row-menu[open]'))if(!target||!d.contains(target))d.removeAttribute('open');
+  });
 
   let copyUpdates=Promise.resolve();
   const unwatchCopies=workspace.watchCopies?.(()=>{
