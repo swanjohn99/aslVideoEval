@@ -171,7 +171,7 @@ async function mount(){
     const tabsHost=host.querySelector('[data-library-tabs]');
     const instructionalTabs=[['class','Class Library'],['composition','Unit Library'],['unit','Lesson Library'],['assignment','Assignment Library']];
     if(tabsHost){
-      tabsHost.hidden=false;
+      tabsHost.removeAttribute('hidden');
       for(const [kind,label] of instructionalTabs){
         const link=document.createElement('a');
         link.className='class-library-tab'+(kind===type?' is-active':'');
