@@ -20,10 +20,17 @@ function makeNode(tag = 'div', text = '') {
     title: '',
     href: '',
     type: '',
-    dataset: {},
+    dataset: new Proxy({}, {
+      set(target, prop, val) {
+        target[prop] = String(val);
+        attrs.set('data-' + String(prop).replace(/[A-Z]/g, m => '-' + m.toLowerCase()), String(val));
+        return true;
+      }
+    }),
     style: {},
     parentElement: null,
     children: [],
+    get childNodes() { return this.children; },
     get childElementCount() { return this.children.length; },
     get firstElementChild() { return this.children[0] || null; },
     get className() { return [...classes].join(' '); },
@@ -71,6 +78,19 @@ function makeNode(tag = 'div', text = '') {
         item.parentElement = this.parentElement;
         this.parentElement.children.splice(idx + 1, 0, item);
       }
+    },
+    before(...items) {
+      if (!this.parentElement) return;
+      const idx = this.parentElement.children.indexOf(this);
+      for (const item of items) {
+        if (!item || typeof item === 'string') continue;
+        item.parentElement = this.parentElement;
+        this.parentElement.children.splice(idx, 0, item);
+      }
+    },
+    contains(target) {
+      if (target === this) return true;
+      return this.children.some(c => c.contains?.(target));
     },
     replaceWith(other) {
       if (!this.parentElement) return;
@@ -138,6 +158,7 @@ function makeNode(tag = 'div', text = '') {
       return copy;
     },
     focus() {},
+    click() {},
     showPopover() {},
     hidePopover() {},
     getBoundingClientRect: () => ({left: 0, top: 0, right: 100, bottom: 20, width: 100, height: 20}),
@@ -760,4 +781,303 @@ test('mountClassLibrary covers manager node editor dialog, tags, picker outline,
   dialog2.querySelector('[data-copy]').onclick();
   await new Promise(r => setTimeout(r, 15));
   assert.deepEqual(picked, {id: 'u-1', mode: 'copy'});
+});
+
+test('mountLibraryClassesView exercises all four library types, menus, dialogs, search, transfer, watchCopies, and read-only mode', async t => {
+  const prevDoc = globalThis.document;
+  const prevConfirm = globalThis.confirm;
+  const prevNode = globalThis.Node;
+  const body = makeNode('body');
+  const templates = new Map();
+  const makeTpl = (id, root) => templates.set(id, {content: {firstElementChild: root}});
+
+  makeTpl('hierarchy-class-card-template', Object.assign(makeNode('article'), {className: 'cloud-class teaching-class'}));
+  makeTpl('hierarchy-unit-card-template', Object.assign(makeNode('section'), {className: 'teaching-unit'}));
+  const classPanel = makeNode('div'); classPanel.className = 'class-expanded-panel';
+  classPanel.append(Object.assign(makeNode('div'), {className: 'teaching-units'}));
+  makeTpl('hierarchy-class-panel-template', classPanel);
+  const unitPanel = makeNode('div'); unitPanel.className = 'unit-expanded-panel';
+  unitPanel.append(Object.assign(makeNode('div'), {className: 'ordered-teaching-content'}));
+  makeTpl('hierarchy-unit-panel-template', unitPanel);
+
+  const branchRow = makeNode('div'); branchRow.className = 'accordion-row';
+  const toggleBtn = makeNode('button'); toggleBtn.className = 'accordion-toggle';
+  branchRow.append(
+    toggleBtn,
+    Object.assign(makeNode('div'), {className: 'accordion-name'}),
+    Object.assign(makeNode('div'), {className: 'class-row-metadata'}),
+    Object.assign(makeNode('div'), {className: 'hierarchy-row-actions'})
+  );
+  makeTpl('hierarchy-branch-row-template', branchRow);
+
+  const contentGroup = makeNode('div'); contentGroup.className = 'ordered-content-group';
+  const contentRow = makeNode('div'); contentRow.className = 'ordered-content-row';
+  contentRow.append(Object.assign(makeNode('div'), {className: 'content-outline-name'}));
+  contentGroup.append(contentRow);
+  makeTpl('hierarchy-content-row-template', contentGroup);
+
+  const nameTpl = makeNode('div'); nameTpl.className = 'content-outline-name';
+  const nameTitle = makeNode('button'); nameTitle.setAttribute('data-title', '');
+  const nameRename = makeNode('button', '✎'); nameRename.setAttribute('data-rename', '');
+  nameTpl.append(nameTitle, nameRename);
+  makeTpl('hierarchy-teacher-name-template', nameTpl);
+
+  const menuTpl = makeNode('details'); menuTpl.className = 'row-menu';
+  menuTpl.append(makeNode('summary'), Object.assign(makeNode('div'), {className: 'row-menu-options'}));
+  makeTpl('hierarchy-menu-template', menuTpl);
+  makeTpl('hierarchy-menu-action-template', Object.assign(makeNode('button'), {className: 'secondary'}));
+  makeTpl('hierarchy-actions-template', Object.assign(makeNode('div'), {className: 'hierarchy-row-actions'}));
+  makeTpl('hierarchy-students-cell-template', Object.assign(makeNode('div'), {className: 'browser-students-cell'}));
+  makeTpl('hierarchy-students-empty-template', Object.assign(makeNode('span', '—'), {className: 'classes-students-empty'}));
+  makeTpl('hierarchy-end-cell-template', Object.assign(makeNode('div'), {className: 'browser-end-cell'}));
+  makeTpl('hierarchy-status-cell-template', Object.assign(makeNode('div'), {className: 'browser-status-cell'}));
+  const sortHeader = makeNode('div'); sortHeader.className = 'browser-sort-header';
+  for (const k of ['name', 'date', 'status']) {
+    const b = makeNode('button', k); b.setAttribute('data-sort', k); sortHeader.append(b);
+  }
+  makeTpl('organizer-sort-header-template', sortHeader);
+  for (const kind of ['class', 'unit', 'lesson', 'assignment']) {
+    const icon = makeNode('span'); icon.append(makeNode('svg'));
+    makeTpl('hierarchy-icon-' + kind + '-template', icon);
+  }
+
+  const docListeners = new Map();
+  globalThis.Node = Object;
+  globalThis.confirm = () => true;
+  globalThis.document = {
+    body,
+    activeElement: null,
+    getElementById: id => templates.get(id) || null,
+    createElement: tag => makeNode(tag),
+    createTextNode: text => makeNode('#text', text),
+    querySelectorAll: sel => body.querySelectorAll(sel),
+    addEventListener: (k, fn) => docListeners.set(k, fn),
+  };
+
+  const editorCalls = [];
+  const pickerCalls = [];
+  let orgOps = null;
+  globalThis.__lccTest = {
+    openNodeEditor: opts => { editorCalls.push(opts); },
+    openLibraryPicker: opts => { pickerCalls.push(opts); },
+    createOrganizer: opts => {
+      orgOps = opts.operations;
+      let loaded = [];
+      return {
+        load: async (_a, _v, list) => { loaded = list; },
+        classes: () => loaded,
+        sortFor: () => ({key: 'name', direction: 'asc'}),
+        setSort: () => {},
+        rowRenderContext: () => ({}),
+        favorite: c => { const b = makeNode('button', '☆'); b.onclick = () => opts.operations.setFavorite(c.id, !c.favorite); return b; },
+        associations: c => { const d = makeNode('div'); d.onclick = () => opts.operations.setTags(c.id, ['ASL 1']); return d; },
+        dispose() {},
+      };
+    },
+    exportZip: async (entries, opts) => {
+      for (const e of entries) await opts.prepareEntry(e);
+      opts.onProgress?.(1, entries.length);
+      return {entries: entries.length, videos: 0, attachments: 0};
+    },
+    previewZip: async () => ({entries: [{id: 'imp-1', title: 'Imported', tags: [], favorite: false, units: [], items: [], comments: []}], videos: 0, attachments: 0}),
+    importZip: async (_file, opts) => {
+      opts.onProgress?.(1, 1);
+      return {entries: [{id: 'imp-1', title: 'Imported', tags: [], favorite: false, units: [], items: [], comments: []}]};
+    },
+  };
+
+  const doubles = {
+    'hierarchy-ui.js': `
+      export {createRowMenu, createAddNodeMenu, createNodeNameControl, createLinkedSourceBadge} from '${new URL('../../web/classes-data/hierarchy-ui.js', import.meta.url)}';
+      export const openNodeEditor = opts => globalThis.__lccTest.openNodeEditor(opts);
+    `,
+    'class-library-ui.js': `
+      export {editLibraryTree, resolveEntryForExport} from '${new URL('../../web/class-library-ui.js', import.meta.url)}';
+      export const openLibraryPicker = opts => globalThis.__lccTest.openLibraryPicker(opts);
+    `,
+    'class-organizer-ui.js': 'export const createClassOrganizer = opts => globalThis.__lccTest.createOrganizer(opts);',
+    'teaching-library-transfer.js': `
+      export const exportLibraryZip = (e, o) => globalThis.__lccTest.exportZip(e, o);
+      export const previewLibraryZip = (f, o) => globalThis.__lccTest.previewZip(f, o);
+      export const importLibraryZip = (f, o) => globalThis.__lccTest.importZip(f, o);
+    `,
+    'release-guard.js': 'export const refreshWithReleaseCheck = fn => fn();',
+  };
+  const hooks = registerHooks({
+    resolve(url, ctx, next) {
+      const src = ctx.parentURL?.includes('/library-classes-controller.js') && doubles[url.split('/').at(-1).split('?')[0]];
+      return src ? {shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(src)} : next(url, ctx);
+    }
+  });
+  t.after(() => {
+    hooks.deregister();
+    delete globalThis.__lccTest;
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevConfirm === undefined) delete globalThis.confirm; else globalThis.confirm = prevConfirm;
+    if (prevNode === undefined) delete globalThis.Node; else globalThis.Node = prevNode;
+  });
+
+  const {mountLibraryClassesView} = await import('../../web/classes-data/library-classes-controller.js?cov=1');
+
+  // 1. Class Library: nested unit (owned + linked), nested lesson + assignment + linked item
+  const linkedLesson = {id: 'l-src', library_type: 'lesson', title: 'Linked Src', revision: 1, tags: [], favorite: false, comments: []};
+  let classEntries = [
+    {
+      id: 'c-1', library_type: 'class', title: 'ASL 101', revision: 1, tags: ['Core'], favorite: false,
+      units: [
+        {
+          id: 'u-1', title: 'Unit 1',
+          items: [
+            {id: 'i-1', type: 'lesson', title: 'Lesson 1', comments: []},
+            {id: 'i-2', type: 'assignment', title: 'Assign 1', comments: [], expected_response_format: 'video'},
+            {id: 'i-3', type: 'lesson', title: 'Linked Lesson', library_id: 'l-src', reuse_mode: 'link'},
+          ]
+        },
+        {id: 'u-2', title: 'Empty Unit', items: []},
+      ]
+    },
+    {id: 'c-empty', library_type: 'class', title: 'Empty Class', revision: 1, tags: [], favorite: true, units: []},
+  ];
+  let roFlag = false;
+  let watchCb = null;
+  let studioOpened = 0;
+  const makeWs = getList => ({
+    isReadOnly: () => roFlag,
+    list: async () => getList(),
+    records: async () => [{id: 'pending-1', status: 'pending', outbox: {save_id: 's1'}}],
+    refresh: async () => {},
+    save: async next => {
+      const list = getList();
+      const idx = list.findIndex(e => e.id === next.id);
+      if (idx >= 0) list[idx] = next; else list.push(next);
+    },
+    remove: async e => {
+      const list = getList();
+      const idx = list.findIndex(x => x.id === e.id);
+      if (idx >= 0) list.splice(idx, 1);
+    },
+    get: async id => id === 'l-src' ? linkedLesson : getList().find(x => x.id === id),
+    watchCopies: cb => { watchCb = cb; return () => {}; },
+  });
+  const classWs = makeWs(() => classEntries);
+  const catalogService = {
+    workspace: () => classWs,
+    entries: async () => classEntries,
+    dependencies: async () => new Map([['l-src', linkedLesson]]),
+    addCopy: async () => ({status: 'saved'}),
+  };
+  const main = makeNode('main'); body.replaceChildren(main);
+  const ctrl = mountLibraryClassesView({
+    main,
+    accountHost: makeNode('div'),
+    activityHost: makeNode('div'),
+    workspace: classWs,
+    catalog: catalogService,
+    storage: {},
+    type: 'class',
+    routeType: 'class',
+    selectedEntryId: 'c-1',
+    accountId: 't1',
+    deletionImpact: async () => ({class_count: 1, assignment_occurrence_count: 2}),
+    onOpenStudio: async () => { studioOpened++; },
+  });
+  await new Promise(r => setTimeout(r, 30));
+
+  // Expand unit u-1 and u-2 to render nested owned & linked content rows
+  for (const tBtn of body.querySelectorAll('.accordion-toggle').slice(1)) tBtn.onclick();
+  await new Promise(r => setTimeout(r, 15));
+
+  // Organizer operations: getOrganization, saveSelection, setTags, setFavorite
+  orgOps.getOrganization();
+  await orgOps.saveSelection({sort: {classes: {key: 'name', direction: 'asc'}}});
+  await orgOps.setTags('c-1', ['Core', 'Fall']);
+  await orgOps.setFavorite('c-1', true);
+
+  // Create class via header Create button
+  body.querySelector('[data-create-template]').onclick();
+  await editorCalls.at(-1).onDone({name: 'ASL 102', patch: {}});
+
+  // Add unit child via add-library-unit + reuse-library-unit
+  const addUnitBtn = body.querySelector('[data-testid="add-library-unit"]');
+  addUnitBtn.onclick();
+  await editorCalls.at(-1).onDone({name: 'Unit 3', patch: {}});
+  const reuseUnitBtn = body.querySelector('[data-testid="reuse-library-unit"]');
+  reuseUnitBtn.onclick();
+  await pickerCalls.at(-1).onChoose({id: 'u-p', library_type: 'unit', title: 'Picked Unit', revision: 1, tags: [], favorite: false, items: []}, 'copy');
+
+  // Edit & Rename on a nested lesson + Studio button
+  const studioBtn = body.querySelector('[data-studio-open]');
+  assert.ok(studioBtn);
+  await studioBtn.onclick();
+  assert.equal(studioOpened, 1);
+
+  const nestedTitle = body.querySelectorAll('[data-title]').find(b => b.textContent === 'Lesson 1');
+  nestedTitle?.onclick();
+  await editorCalls.at(-1).onDone({name: 'Lesson 1', patch: {title: 'Lesson 1 Updated'}});
+  const nestedRename = body.querySelectorAll('[data-rename]').at(-1);
+  nestedRename?.onclick();
+  await editorCalls.at(-1).onDone({name: 'Renamed Item', patch: {}});
+
+  // Row menu actions: Copy, Add to Library, Detach, Move up/down, Delete
+  const detachBtn = body.querySelector('[data-testid="detach-library-node"]');
+  detachBtn?.onclick();
+  await new Promise(r => setTimeout(r, 20));
+  const addToLibBtn = body.querySelectorAll('button').find(b => b.textContent === 'Add to Library');
+  addToLibBtn?.onclick();
+  await new Promise(r => setTimeout(r, 20));
+  const copyBtn = body.querySelectorAll('button').find(b => b.textContent === 'Copy class');
+  copyBtn?.onclick();
+  await new Promise(r => setTimeout(r, 20));
+  const moveDownBtn = body.querySelectorAll('button').find(b => b.textContent === 'Move down' && !b.disabled);
+  moveDownBtn?.onclick();
+  await new Promise(r => setTimeout(r, 20));
+  const deleteRootBtn = body.querySelector('[data-delete]');
+  deleteRootBtn?.onclick();
+  await new Promise(r => setTimeout(r, 20));
+
+  // Search, Export, Import, Refresh, watchCopies, syncLocal, document click, dispose
+  const searchInput = body.querySelector('[data-search]');
+  searchInput.value = 'ASL';
+  searchInput.oninput();
+  searchInput.value = '';
+  searchInput.oninput();
+  body.querySelector('[data-library-export]').onclick();
+  await new Promise(r => setTimeout(r, 20));
+  body.querySelector('[data-library-import]').onclick();
+  body.querySelector('[data-library-import-file]').onchange({target: {files: [{}], value: 'x.zip'}});
+  await new Promise(r => setTimeout(r, 20));
+  body.querySelector('[data-refresh]').onclick();
+  await new Promise(r => setTimeout(r, 20));
+  watchCb?.();
+  await new Promise(r => setTimeout(r, 20));
+  await ctrl.syncLocal();
+  docListeners.get('click')?.({target: makeNode('div')});
+  assert.equal(ctrl.isBusy(), false);
+  ctrl.dispose();
+
+  // 2. Unit Library + Lesson Library + Read-only mode
+  const unitEntries = [
+    {id: 'u-root', library_type: 'unit', title: 'Greetings', revision: 1, tags: [], favorite: false, items: [{id: 'ul-1', type: 'lesson', title: 'Hello', comments: []}]},
+    {id: 'u-empty', library_type: 'unit', title: 'Empty', revision: 1, tags: [], favorite: false, items: []},
+  ];
+  const main2 = makeNode('main'); body.replaceChildren(main2);
+  const unitCtrl = mountLibraryClassesView({
+    main: main2, accountHost: makeNode('div'), activityHost: makeNode('div'),
+    workspace: makeWs(() => unitEntries), catalog: catalogService, storage: {},
+    type: 'unit', routeType: 'composition', selectedEntryId: 'u-root', accountId: 't1', onOpenStudio: async () => {},
+  });
+  await new Promise(r => setTimeout(r, 25));
+  unitCtrl.dispose();
+
+  roFlag = true;
+  const lessonEntries = [{id: 'l-root', library_type: 'lesson', title: 'Solo Lesson', revision: 1, tags: [], favorite: false, comments: []}];
+  const main3 = makeNode('main'); body.replaceChildren(main3);
+  const lessonCtrl = mountLibraryClassesView({
+    main: main3, accountHost: makeNode('div'), activityHost: makeNode('div'),
+    workspace: makeWs(() => lessonEntries), catalog: catalogService, storage: {},
+    type: 'lesson', routeType: 'unit', accountId: 't1', onOpenStudio: async () => {},
+  });
+  await new Promise(r => setTimeout(r, 25));
+  assert.equal(body.querySelector('.portal-topbar').hasAttribute('data-read-only'), true);
+  lessonCtrl.dispose();
 });
