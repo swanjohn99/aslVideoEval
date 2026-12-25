@@ -152,7 +152,7 @@ test('post-Start dock controls layout, recording, and exit without entering the 
   expect(geometry.slidesWidth).toBeCloseTo(0.5, 4);
   expect(geometry.cameraWidth).toBeCloseTo(0.5, 4);
   expect(geometry.adjoining).toBe(true);
-  await controls.locator('[data-layout="100"]').click();
+  await controls.locator('button.layout-dock-button[aria-keyshortcuts$="+4"]').click();
   await expect(page.locator('[data-recorder-composition]')).toHaveAttribute('data-slides-fraction', '1');
   await expect(controls.getByRole('button', { name: 'Page only' })).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as Window & { __requests?: string[] }).__requests)).toContain('layout-changed');
