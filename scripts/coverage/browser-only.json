@@ -764,19 +764,6 @@
     ]
   },
   {
-    "file": "web/class-organizer-ui.js",
-    "sha256": "dc7665e9ad9746ce2da9c480c912c89b6b2d4e186aea55419346336adf9fe4c9",
-    "lines": [87],
-    "reason": "Native form control lookup for the Classes date filter. The Chromium proof mounts the real form after both accessible names change.",
-    "tests": [
-      {
-        "file": "tests/red-green/schedule-date-control-selectors.test.js",
-        "name": "Calendar navigation and organizer date validation use stable controls",
-        "behavior": "Opens the date filter, checks starting focus, rejects an inverted date range and saves the intended endpoints after the range becomes valid."
-      }
-    ]
-  },
-  {
     "file": "web/schedule-calendar.js",
     "sha256": "ddb6cf79936e704a8e48d7c3d411c483a8867d5e57a0e1877b23fb348d164cd4",
     "lines": [27, 65, 68],
