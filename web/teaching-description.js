@@ -179,16 +179,24 @@ export function bindRichTextToolbar({editor,imageInput,formatButtons=[],imageBut
   });
 }
 
-export function createTeachingDescriptionEditor({editor, imageInput, onChange, notify, toolbar, storage}) {
+export function createTeachingDescriptionEditor({editor, imageInput, onChange, notify, toolbar, storage, onPendingChange}) {
   if(toolbar)bindRichTextToolbar({editor,imageInput,...toolbar});
   let currentId=null, saved=null, uploadInProgress=false, selectionEpoch=0, preparation=new AbortController();
-  const cancelPreparation=()=>{preparation.abort();preparation=new AbortController();uploadInProgress=false;};
+  const setPending=next=>{
+    const pending=Boolean(next);
+    if(uploadInProgress===pending)return;
+    uploadInProgress=pending;
+    onPendingChange?.(pending);
+  };
+  const cancelPreparation=()=>{preparation.abort();preparation=new AbortController();setPending(false);};
+  const cancelPending=()=>{selectionEpoch++;cancelPreparation();};
   const decodeForEditor=nodes=>decode(nodes,{storage,editing:true,editor,notify});
   const value=()=>encode(editor.childNodes);
   function flush() {
-    if(!currentId || uploadInProgress || editor.contentEditable==='false')return;
-    try {onChange(currentId,value());}
-    catch(error){notify(error.message,true);}
+    if(uploadInProgress)return false;
+    if(!currentId || editor.contentEditable==='false')return true;
+    try {onChange(currentId,value());return true;}
+    catch(error){notify(error.message,true);return false;}
   }
   function select(id,description) {
     if(id===currentId)return;
@@ -257,7 +265,7 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
     if(uploadInProgress){notify('Finish preparing the current files first.',true);return;}
     if(!storage?.saveAttachment){notify('File attachments require cloud storage.',true);return;}
     const signal=preparation.signal;
-    uploadInProgress=true;clearTimeout(saved);
+    setPending(true);clearTimeout(saved);
     try{
       for(const file of files){
         if(epoch!==selectionEpoch||!mayAttach()||signal.aborted)return;
@@ -273,7 +281,7 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
       }
     }finally{
       if(epoch===selectionEpoch&&signal===preparation.signal){
-        uploadInProgress=false;
+        setPending(false);
         editor.dispatchEvent(new Event('input',{bubbles:true}));
         clearTimeout(saved);flush();
       }
@@ -312,5 +320,5 @@ export function createTeachingDescriptionEditor({editor, imageInput, onChange, n
     const files=[...imageInput.files||[]];imageInput.value='';
     if(files.length)void insertImages(files);
   });
-  return {select,get,flush,restore,insertImages};
+  return {select,get,flush,restore,insertImages,hasPending:()=>uploadInProgress,cancelPending};
 }

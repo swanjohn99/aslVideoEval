@@ -1,0 +1,14 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "web/teaching-description.js",
+    "web/lesson-content-editor.js",
+    "web/teaching-library.js",
+    "web/studio-comment-rich-text.js",
+    "web/unit-discussion.js"
+  ],
+  "reason": "Host save, publish, and copy-to-library actions must block with visible accessible feedback while rich-text attachments are being prepared, preserve explicit discard/cancel without cross-editor insertion, and restore save availability after settlement.",
+  "name": "Lesson Save to Library blocks while rich-text attachment preparation is pending and saves complete content once ready",
+  "message": "RED-GREEN: Save to Library blocks incomplete save while attachment preparation is pending",
+  "browser": "chromium"
+}

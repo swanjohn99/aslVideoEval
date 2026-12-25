@@ -84,7 +84,8 @@ export function createLessonContentEditor({
   const title=f('title'),desc=f('description'),video=f('video-preview');
   attachPlaybackSpeedControls(video);
   const imageInput=f('image-file'),status=f('media-status');
-  let selectedId=null,mediaToken=0,mediaValue=null,disabled=false,selectionVersion=0,mediaBusy=false;
+  if(status&&!status.getAttribute('role')){status.setAttribute('role','status');status.setAttribute('aria-live','polite');}
+  let selectedId=null,mediaToken=0,mediaValue=null,disabled=false,selectionVersion=0,mediaBusy=false,previousAttachmentStatus=null;
   function report(error){const message=error?.message||String(error);status.textContent=message;notify(message,true);}
   function active(version,id){return version===selectionVersion&&id===selectedId&&isOpen();}
   async function acceptFile(file,version,id){
@@ -107,7 +108,17 @@ export function createLessonContentEditor({
     toolbar:{formatButtons:root.querySelectorAll('[data-unit-format]'),
       commandFor:button=>button.dataset.unitFormat,imageButton:f('insert-image'),
       canEdit:()=>!!selectedId&&!disabled},
-    onChange:(id,value)=>{if(id===selectedId&&!disabled)onDescription?.(id,value);}
+    onChange:(id,value)=>{if(id===selectedId&&!disabled)onDescription?.(id,value);},
+    onPendingChange:pending=>{
+      if(pending){
+        if(status.textContent!=='Preparing attachments…')previousAttachmentStatus=status.textContent;
+        status.textContent='Preparing attachments…';
+      }else if(status.textContent==='Preparing attachments…'){
+        status.textContent=previousAttachmentStatus??'';
+        previousAttachmentStatus=null;
+      }
+      updateControls();
+    }
   });
   title.addEventListener('input',()=>{if(selectedId&&!disabled)onTitle?.(title.value);});
   f('clear-description').onclick=()=>{
@@ -119,7 +130,14 @@ export function createLessonContentEditor({
   f('remove-video').onclick=()=>{if(selectedId&&!disabled)onRemoveVideo?.();};
   f('from-unit').onclick=()=>{if(selectedId&&!disabled&&!mediaBusy)void Promise.resolve().then(()=>onLibrary?.('unit')).catch(report);};
   f('from-assignment').onclick=()=>{if(selectedId&&!disabled&&!mediaBusy)void Promise.resolve().then(()=>onLibrary?.('assignment')).catch(report);};
-  f('save-library').onclick=()=>{if(selectedId&&!mediaBusy){editor.flush();void Promise.resolve().then(()=>onSaveLibrary?.()).catch(report);}};
+  f('save-library').onclick=()=>{
+    if(!selectedId||mediaBusy)return;
+    if(editor.hasPending()||!editor.flush()){
+      report(new Error('Files are still being prepared. Finish preparation before saving.'));
+      return;
+    }
+    void Promise.resolve().then(()=>onSaveLibrary?.()).catch(report);
+  };
   // Keep the file picker in the trusted click; validate after selection.
   f('upload').onclick=()=>{if(selectedId&&!disabled&&!mediaBusy)f('video-file').click();};
   f('video-file').addEventListener('change',event=>{
@@ -152,6 +170,11 @@ export function createLessonContentEditor({
       if(token===mediaToken)status.textContent='Video preview unavailable: '+error.message;
     });
   }
+  function syncSaveLibraryButton(has){
+    const busy=mediaBusy||editor.hasPending();
+    f('save-library').disabled=!has||busy;
+    f('save-library').setAttribute('aria-busy',String(busy));
+  }
   function updateControls(){
     const has=!!selectedId;
     title.disabled=!has;
@@ -164,15 +187,15 @@ export function createLessonContentEditor({
       !(mediaValue?.localId||mediaValue?.assetId||mediaValue?.pendingJobId);
     for(const key of ['insert-image','clear-description','image-file'])
       f(key).disabled=!has||disabled;
-    f('save-library').disabled=!has||mediaBusy;
+    syncSaveLibraryButton(has);
     desc.contentEditable=String(has&&!disabled);
     desc.setAttribute('aria-readonly',String(disabled));
     for(const button of root.querySelectorAll('[data-unit-format]'))button.disabled=!has||disabled;
   }
   function select(item){
     const id=item?.id||null;
-    if(id!==selectedId){selectionVersion++;mediaBusy=false;editor.select(id,item?.description||[]);selectedId=id;}
-    else if(id&&!desc.contains(document.activeElement))editor.restore(id,item.description||[]);
+    if(id!==selectedId){previousAttachmentStatus=null;selectionVersion++;mediaBusy=false;editor.select(id,item?.description||[]);selectedId=id;}
+    else if(id&&!desc.contains(document.activeElement)&&!editor.hasPending())editor.restore(id,item.description||[]);
     title.value=item?.title||'';
     showMedia(item||null);
     updateControls();
@@ -182,6 +205,8 @@ export function createLessonContentEditor({
   function setLibraryImportVisible(visible){
     f(libraryKind==='unit'?'from-unit':'from-assignment').hidden=!visible;
   }
-  return {select,refreshMedia,showMedia,stopPreview,setLocked,setLibraryImportVisible,isMediaBusy:()=>mediaBusy,flush:()=>editor.flush(),
+  return {select,refreshMedia,showMedia,stopPreview,setLocked,setLibraryImportVisible,
+    isMediaBusy:()=>mediaBusy,hasPendingAttachments:()=>editor.hasPending(),
+    isBusy:()=>mediaBusy||editor.hasPending(),flush:()=>editor.flush(),
     restoreDescription:(id,value)=>editor.restore(id,value),editor,getDescription:()=>editor.get()};
 }

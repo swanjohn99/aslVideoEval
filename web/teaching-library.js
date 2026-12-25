@@ -219,6 +219,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   };
   const confirmDiscard = () => {
     if(saving)return false;
+    if(descriptionEditor.hasPending())return window.confirm('Discard unsaved changes?');
     descriptionEditor.flush();
     return !dirty() || window.confirm('Discard unsaved changes?');
   };
@@ -314,9 +315,10 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     if(previewLayout)previewLayout.hidden=isStudio;
     $('teaching-library-record').hidden=isStudio;
     $('teaching-library-upload').hidden=isStudio;
+    const busySaving=saving || descriptionEditor.hasPending();
     const match=duplicate(editor.title,editor.id);
     const isValid=complete(editor) && editor.title.trim().length<=200 && (currentType!=='assignment'||!assessmentError);
-    studioCalloutBtn.disabled=saving || !isValid || !!match;
+    studioCalloutBtn.disabled=busySaving || !isValid || !!match;
     const hint=$('teaching-library-title-help');
     hint.hidden=!match;
     $('teaching-library-title-warning').textContent=match ? duplicateTitleError() : '';
@@ -333,7 +335,8 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     for(const button of document.querySelectorAll('[data-teaching-format]'))button.disabled=saving;
     $('teaching-library-insert-image').disabled=saving;
     syncTransferButtons();
-    $('teaching-library-save').disabled=saving || togglingFavorites.size>0 || (!dirty()&&!editor.needs_review) || !isValid || !!match;
+    $('teaching-library-save').disabled=busySaving || togglingFavorites.size>0 || (!dirty()&&!editor.needs_review) || !isValid || !!match;
+    $('teaching-library-save').setAttribute('aria-busy',String(busySaving));
     $('teaching-library-rename').disabled=saving;
     $('teaching-library-edit').disabled=saving;
     $('teaching-library-new-entry').disabled=saving;
@@ -346,12 +349,14 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-title').size=Math.max(1,Math.min(200,Array.from(editor.title||'').length+1));
     $('teaching-library-editor-favorite').disabled=saving||togglingFavorites.has(selectedId);
     $('teaching-library-duplicate').disabled=saving;
-    $('teaching-library-sync-status').textContent=dirty()
-      ? 'Unsaved changes'
-      : !selectedId ? 'New entry · Nothing saved'
-      : editor.job_id ? 'Saved locally · Video syncing to R2'
-      : 'Saved';
+    $('teaching-library-sync-status').textContent=editorSyncStatusText();
 
+  };
+  const editorSyncStatusText = () => {
+    if(descriptionEditor.hasPending())return 'Preparing attachments…';
+    if(dirty())return 'Unsaved changes';
+    if(!selectedId)return 'New entry · Nothing saved';
+    return editor.job_id ? 'Saved locally · Video syncing to R2' : 'Saved';
   };
   const saveOnServer = item => request('/api/teaching-library', {
     method: 'POST', body: JSON.stringify({
@@ -800,13 +805,18 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const match=duplicate(editor.title,editor.id);
     if(match)void preview(match);
   }
+  function syncDescriptionForSave() {
+    if(studioAuthored())return true;
+    if(descriptionEditor.hasPending()||!descriptionEditor.flush()){
+      showTitleError('Files are still being prepared. Finish preparation before saving.');
+      return false;
+    }
+    try {editor.description=descriptionEditor.get();return true;}
+    catch(error){showTitleError(error.message);return false;}
+  }
   async function saveEntry({keepOpen=false}={}) {
     if(saving||togglingFavorites.size)return null;
-    if(!studioAuthored()){
-      descriptionEditor.flush();
-      try {editor.description=descriptionEditor.get();}
-      catch(error){showTitleError(error.message);return null;}
-    }
+    if(!syncDescriptionForSave())return null;
     editor.title=$('teaching-library-title').value.trim();
     if(!editorOpen)return null;
     const asNew=!selectedId;
@@ -909,7 +919,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const reason=saving?'Wait for the current save to finish.'
       :!item?.id?'Save the entry before selecting it.'
       :!choosing?'Open the library from a lesson, assignment, or feedback editor to select an entry.'
-      :draft&&dirty()?'Save or discard your changes before selecting this entry.'
+      :draft&&(dirty()||descriptionEditor.hasPending())?'Save or discard your changes before selecting this entry.'
       :choosing&&currentType!=='response'&&(!item?.content_revision_id||item.job_id)?'Wait for the Library entry to finish saving.':!isSelectable(item)?'This entry cannot be used in the current editor.':'';
     button.disabled=!!reason;
     button.title=reason||'Select this entry';
@@ -1050,6 +1060,12 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       commandFor:button=>button.dataset.teachingFormat,imageButton:$('teaching-library-insert-image'),
       canEdit:()=>editorOpen&&!saving},
     notify,
+    onPendingChange:isPending=>{
+      if(!isPending&&$('teaching-library-validation-error').textContent.includes('still being prepared')){
+        $('teaching-library-validation-error').hidden=true;
+      }
+      updateEditorState();
+    },
     onChange:(id,description)=>{
       if(id!==editor.editorKey)return;
       editor.description=description;
@@ -1060,6 +1076,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
   // flushes after a debounce, but button readiness must not lag behind input.
   $('teaching-library-description').addEventListener('input',()=>{
     if(saving)return;
+    if(descriptionEditor.hasPending()){updateEditorState();return;}
     try {
       editor.description=descriptionEditor.get();
       updateEditorState();
@@ -1131,5 +1148,5 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     }
     pending=readPending();pendingBaseline=structuredClone(pending);resume();void refresh();
   }
-  return {open,close,saveFromEditor,setUser,refresh,hasPendingWork:()=>Boolean(saving||(editorOpen&&dirty()))};
+  return {open,close,saveFromEditor,setUser,refresh,hasPendingWork:()=>Boolean(saving||(editorOpen&&(dirty()||descriptionEditor.hasPending())))};
 }

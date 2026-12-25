@@ -685,3 +685,14 @@ cycle tests exercise archive and concurrent-update failures. Hosted acceptance,
 native Windows junctions and live owner dispatch are distinct from local
 controlled fixtures. The focused check exercises lesson and assignment editing
 through the existing Chromium tests without granting a preflight receipt.
+
+### Rich-text pending attachment save guards (#367)
+
+Scope defined by owner issue [#367](https://github.com/swanjohn99/aslVideoEval/issues/367) and [Host pending-state contract](rich-text-attachments.md#host-pending-state-contract-367). Mandatory PR selection: Red-green regression evidence (`tests/red-green/367-block-host-save-pending-attachments.test.js`), Functional policies and authorization (`tests/functional-domain/rich-text-pending-save-guard.test.js`), and Offline recovery in Chromium (`tests/functional-sync/browser/rich-text-pending-save-hosts.test.js`).
+
+| Risk / scenario | Expected outcome | Layer & evidence | State |
+| --- | --- | --- | --- |
+| Save to Library during delayed picture preparation (`lesson-content-editor.js`) | `save-library` is disabled with visible accessible status (`Preparing attachments…`), forced invocation blocks without calling `onSaveLibrary` and reports error, and save succeeds with the prepared attachment once preparation finishes | Red-green Chromium (`tests/red-green/367-block-host-save-pending-attachments.test.js`) + Unit (`tests/functional-domain/rich-text-pending-save-guard.test.js`) | Verified |
+| Explicit discard/cancel, editor switch, and failure recovery | Clear description / Cancel / switching to another lesson cancels in-flight preparation without inserting into the new editor and restores save availability after success, failure, or cancellation | Native Chromium (`tests/functional-sync/browser/rich-text-pending-save-hosts.test.js`) + Unit (`tests/functional-domain/rich-text-pending-save-guard.test.js`) | Verified |
+| Teaching Library editor Save, Cancel, `hasPendingWork` (`teaching-library.js`) | Library Save disables with `Preparing attachments…` status, `hasPendingWork()` is true during preparation, Cancel prompts/discards cleanly, and Save succeeds with complete content after preparation finishes | Native Chromium (`tests/functional-sync/browser/rich-text-pending-save-hosts.test.js`) + Unit (`tests/functional-domain/rich-text-pending-save-guard.test.js`) | Verified |
+| Studio comment composer & inline edit (`studio-comment-rich-text.js`, `unit-discussion.js`) | Composer Publish/Save Draft and inline edit Save block with visible accessible status while preparing, `hasPendingWork()` blocks Studio copy-to-library/navigation during preparation, Cancel aborts in-flight work, and save availability restores after settlement | Native Chromium (`tests/functional-sync/browser/rich-text-pending-save-hosts.test.js`) + Unit (`tests/functional-domain/rich-text-pending-save-guard.test.js`) | Verified |

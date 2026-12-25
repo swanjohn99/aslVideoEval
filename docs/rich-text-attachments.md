@@ -77,3 +77,18 @@ Studio uses the consolidated comment editor. Classes and Libraries retain their 
 Validate filename and known byte signatures before accepting direct PUT or canonical reuse; enforce 10 MiB for pictures and 50 MiB for other attachments. Reject GIF, APNG and SVG; check PNG chunk headers before image data. This is format policy, not a full file decoder or malware scanner. Canonical candidates are checked in R2 before a new reference is created; no additional D1 schema. Existing stored content is not rewritten. Unknown binary file types remain downloadable only.
 
 Keep permanent failure metadata on the existing account-scoped attachment media record (not a second queue). Do not retry permanent 4xx errors except transient 408/425/429; pause 401 until a new signed-in session. Missing local bytes and invalid file records require replacement. Preserve local bytes and references; report failures with a stable activity ID and actionable replacement guidance. Network and server failures remain retryable. Preparation reports errors and notices through Activity, but never resumes into a different editor; reselect the original when preparation was interrupted before staging. No automatic replacement or unsafe replay. The current Activity UI is in Studio; Classes/Library still show contextual messages.
+
+## Host pending-state contract (#367)
+
+Both rich-text editors (`createTeachingDescriptionEditor` in `web/teaching-description.js` and `createCommentEditor` in `web/studio-comment-rich-text.js`) share one attachment-preparation pending contract without adding a second upload pipeline:
+
+- `hasPending()`: returns `true` while any picture/file preparation through `storage.saveAttachment` is in progress, and `false` once preparation finishes, fails, or is cancelled.
+- `onPendingChange(pending)`: optional callback invoked whenever `hasPending()` transitions between `false` and `true`, including on completion, failure, editor switch, restore, disable, or explicit cancellation.
+- `cancelPending()`: increments the editor epoch, aborts the active preparation `AbortController`, and clears the pending state so late completions never insert into another or discarded editor.
+- `flush()` (on `createTeachingDescriptionEditor`): returns `false` when preparation is pending (or serialization fails) and `true` otherwise; callers must never treat a skipped flush as a completed save.
+
+Every host that saves, publishes, or copies rich-text content to a Library (`createLessonContentEditor` Save to Library, `createTeachingLibrary` Save / Edit in Studio / Select / Close / `hasPendingWork`, and Studio `unit-discussion.js` Publish / Save Draft / Inline Comment Save / `hasPendingWork`, which also guards `studio-authoring-shell.js` Add to Library and navigation) must:
+
+1. Disable or block save/publish/copy-to-library actions while `hasPending()` is `true` and show visible accessible status/alert feedback (e.g. `Preparing attachments…` in a `role="status"` region and `Files are still being prepared. Finish preparation before saving.` when blocked).
+2. Preserve explicit discard, clear, cancel, and editor-switch actions by cancelling in-flight preparation without inserting into a different editor.
+3. Restore save availability automatically after preparation succeeds, fails, or is cancelled.
