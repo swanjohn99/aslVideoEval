@@ -2483,14 +2483,17 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
       }
     }
     if(existing){void postPending(target,existing);return;}
-    if(entryDraft?.instruction&&instructionsLocked()){say(instructionLockMessage,true);return;}
-    if(composerEditor.hasPending()){say('Files are still being prepared. Finish preparation before saving.',true);return;}
-    if(!composerEditor.isValid()||(!entryDraft?.body.trim()&&!entryDraft?.file)||!draftAllowed(entryDraft,composerOptions()))return;
+    if(!composerDraftReady(entryDraft))return;
     if(questionControls.isChecked()&&commentAttachments(entryDraft.rich_text).length){say('Remove attachments before creating a quiz checkpoint.',true);return;}
     const record=buildCommentRecord(target,entryDraft,statusValue);
     try { persistPending(target, record); }
     catch (error) { say('Could not save the comment locally: ' + error.message, true); return; }
     void postPending(target, record);
+  }
+  function composerDraftReady(entryDraft){
+    if(entryDraft?.instruction&&instructionsLocked()){say(instructionLockMessage,true);return false;}
+    if(composerEditor.hasPending()){say('Files are still being prepared. Finish preparation before saving.',true);return false;}
+    return composerEditor.isValid()&&Boolean(entryDraft?.body.trim()||entryDraft?.file)&&draftAllowed(entryDraft,composerOptions());
   }
 
   const retryPending = () => { if(selected)void loadComments({force:true}); const pending = selected && readPending(selected); if (pending) void postPending(selected, pending); else void retryQueuedEdits(); };

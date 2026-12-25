@@ -170,9 +170,13 @@ export function createLessonContentEditor({
       if(token===mediaToken)status.textContent='Video preview unavailable: '+error.message;
     });
   }
+  function syncSaveLibraryButton(has){
+    const busy=mediaBusy||editor.hasPending();
+    f('save-library').disabled=!has||busy;
+    f('save-library').setAttribute('aria-busy',String(busy));
+  }
   function updateControls(){
     const has=!!selectedId;
-    const pendingAttachments=editor.hasPending();
     title.disabled=!has;
     title.readOnly=disabled;
     title.setAttribute('aria-readonly',String(disabled));
@@ -183,8 +187,7 @@ export function createLessonContentEditor({
       !(mediaValue?.localId||mediaValue?.assetId||mediaValue?.pendingJobId);
     for(const key of ['insert-image','clear-description','image-file'])
       f(key).disabled=!has||disabled;
-    f('save-library').disabled=!has||mediaBusy||pendingAttachments;
-    f('save-library').setAttribute('aria-busy',String(mediaBusy||pendingAttachments));
+    syncSaveLibraryButton(has);
     desc.contentEditable=String(has&&!disabled);
     desc.setAttribute('aria-readonly',String(disabled));
     for(const button of root.querySelectorAll('[data-unit-format]'))button.disabled=!has||disabled;
