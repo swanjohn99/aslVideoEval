@@ -1,30 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {classroomBrowser, jsonResponse} from './helpers/classroom-browser.mjs';
-import {createPublishedAssignment} from './classroom-functional/support.mjs';
+import {addClassChild, classRow, contentRow, createPublishedAssignment} from './classroom-functional/support.mjs';
 
 async function mixedUnit(t, view) {
   const {app, session} = await classroomBrowser(t);
   const teacher = await session('teacher');
   const {page} = teacher;
   const ids = await createPublishedAssignment(teacher);
-  await page.getByText('+Lesson ⌄', {exact:true}).click();
-  await page.getByRole('button', {name:'Create new lesson', exact:true}).click();
-  const dialog = page.getByRole('dialog');
-  await dialog.locator('[data-name]').fill('Greetings');
-  await dialog.getByRole('button', {name:'Create lesson', exact:true}).click();
-  await dialog.waitFor({state:'detached'});
-  await page.getByText('All changes saved', {exact:true}).waitFor();
-  await page.getByLabel('Publication options for Greetings, currently draft').click();
-  await page.getByRole('button', {name:'Publish', exact:true}).click();
+  await addClassChild(page, classRow(page, ids.unitId), 'lesson', 'Greetings');
+  const lessonId = await page.locator(`[id="unit-panel-${ids.unitId}"] [data-content-id]:not([data-content-id="${ids.assignmentId}"])`).getAttribute('data-content-id');
+  const lessonRow = contentRow(page, lessonId);
+  await lessonRow.locator('[data-publication-state="draft"]').click();
+  await lessonRow.getByTestId('publish-node').click();
   await page.getByLabel('Publication options for Greetings, currently published').waitFor();
   await page.getByText('All changes saved', {exact:true}).waitFor();
-  const lessonId = await page.evaluate(async ({classId, assignmentId}) => {
-    const {decodeClass} = await import('/classes-data/workspace-compression-worker.js');
-    const response = await fetch('/api/classes-data/teacher/classes/' + classId);
-    const course = await decodeClass(new Uint8Array(await response.arrayBuffer()));
-    return course.units[0].items.find(item => item.id !== assignmentId).id;
-  }, ids);
   let target = page;
   if (view === 'participating') {
     target = (await session('student')).page;

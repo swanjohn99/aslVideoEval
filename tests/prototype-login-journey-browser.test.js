@@ -82,7 +82,7 @@ test('prototype sign-in strips URL fragment, requires explicit confirmation, and
   assert.equal(teacherPosts.length, 0);
 
   const teacherLoginDone = teacherPage.waitForResponse(res => res.url().endsWith('/api/auth/prototype-login'));
-  await teacherPage.getByRole('button', {name: 'Sign in to Prototype'}).click();
+  await teacherPage.locator('#sign-in-button').click();
   assert.equal((await teacherLoginDone).status(), 200);
   await teacherPage.waitForURL(`${PROTOTYPE_LOGIN_ORIGIN}/studio`);
   assert.equal(teacherPosts.length, 1);
@@ -93,7 +93,7 @@ test('prototype sign-in strips URL fragment, requires explicit confirmation, and
   assert.equal(studentPage.url(), `${PROTOTYPE_LOGIN_ORIGIN}/prototype-login`);
   assert.equal(studentPosts.length, 0);
   const studentLoginDone = studentPage.waitForResponse(res => res.url().endsWith('/api/auth/prototype-login'));
-  await studentPage.getByRole('button', {name: 'Sign in to Prototype'}).click();
+  await studentPage.locator('#sign-in-button').click();
   assert.equal((await studentLoginDone).status(), 200);
   await studentPage.waitForURL(`${PROTOTYPE_LOGIN_ORIGIN}/studio`);
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {classroomBrowser} from '../../helpers/classroom-browser.mjs';
-import {createPublishedAssignment, studioPath} from '../../classroom-functional/support.mjs';
+import {addClassChild, classRow, contentRow, createPublishedAssignment, studioPath} from '../../classroom-functional/support.mjs';
 
 async function enrollStudent(teacher, student, classId) {
   const invRes = await teacher.context.request.get('/api/classes-data/teacher/classes/' + encodeURIComponent(classId) + '/invitation');
@@ -14,9 +14,9 @@ async function enrollStudent(teacher, student, classId) {
   assert.equal(joinRes.status(), 200, await joinRes.text());
 }
 
-async function expandSignedIntro(page) {
-  await page.getByRole('button', {name: 'Expand to show units for Functional ASL'}).click();
-  await page.getByRole('button', {name: 'Expand to show lessons and assignments for Introductions'}).click();
+async function expandSignedIntro(page, ids) {
+  await classRow(page, ids.classId).locator('[data-class-focus-key]').click();
+  await classRow(page, ids.unitId).locator('[data-class-focus-key]').click();
 }
 
 test('Evaluation reconciles accepted Classes updates in place without disrupting active review, handles removal safely, and coexists with all five editable parents', {timeout: 240000}, async t => {
@@ -42,7 +42,8 @@ test('Evaluation reconciles accepted Classes updates in place without disrupting
 
   // Edit the assignment in Classes embedded Authoring and save (accepted update).
   const authoring = classesPage.locator('[data-authoring]');
-  await classesPage.getByRole('button', {name: 'Edit Signed introduction in Studio', exact: true}).click();
+  const assignmentEditBtn = contentRow(classesPage, ids.assignmentId).locator('.classes-edit-in-studio');
+  await assignmentEditBtn.click();
   await authoring.waitFor({state: 'visible'});
   await authoring.locator('[data-add-instruction]:visible').click();
   await authoring.locator('[data-authoring-editor] [contenteditable="true"]').fill('Accepted instruction v2 from Classes');
@@ -65,7 +66,7 @@ test('Evaluation reconciles accepted Classes updates in place without disrupting
     }
     return route.continue();
   });
-  await classesPage.getByRole('button', {name: 'Edit Signed introduction in Studio', exact: true}).click();
+  await assignmentEditBtn.click();
   await authoring.waitFor({state: 'visible'});
   await authoring.locator('[data-add-instruction]:visible').click();
   await authoring.locator('[data-authoring-editor] [contenteditable="true"]').fill('Unaccepted working draft secret');
@@ -86,9 +87,9 @@ test('Evaluation reconciles accepted Classes updates in place without disrupting
   await classesPage.getByText('All changes saved', {exact: true}).waitFor({timeout: 15000});
 
   // Move assignment to Draft (unpublish) while Evaluation still has unsaved work -> must defer removal and warn.
-  const assignmentRow = classesPage.locator('.ordered-content-row').filter({hasText: 'Signed introduction'}).first();
-  await assignmentRow.getByText('Published ▾', {exact: true}).click();
-  await assignmentRow.getByRole('button', {name: 'Draft', exact: true}).click();
+  const assignmentRow = contentRow(classesPage, ids.assignmentId);
+  await assignmentRow.locator('[data-publication-state="published"]').click();
+  await assignmentRow.getByTestId('draft-node').click();
   await classesPage.getByText('All changes saved', {exact: true}).waitFor();
   await evalPage.waitForFunction(() => /removed or unpublished/i.test(document.body.textContent || ''), {timeout: 15000});
   assert.match(await evalComposer.textContent(), /Unsaved evaluation reply draft/, 'Busy Evaluation must preserve unsaved work when item is unpublished');
@@ -119,18 +120,14 @@ test('Embedded Authoring measures cold/warm startup, zero transition requests, r
 
   // Create a class with a published lesson so we can test offline authoring without assignment participation checks.
   const ids = await createPublishedAssignment(teacher);
-  await page.getByText('+Lesson ⌄', {exact: true}).click();
-  await page.getByRole('button', {name: 'Create new lesson', exact: true}).click();
-  await page.getByRole('dialog').locator('[data-name]').fill('Offline Ready Lesson');
-  await page.getByRole('dialog').getByRole('button', {name: 'Create lesson', exact: true}).click();
-  await page.getByRole('dialog').waitFor({state: 'detached'});
-  await page.getByText('All changes saved', {exact: true}).waitFor();
+  await addClassChild(page, classRow(page, ids.unitId), 'lesson', 'Offline Ready Lesson');
+  const lessonId = await page.locator(`[id="unit-panel-${ids.unitId}"] [data-content-id]:not([data-content-id="${ids.assignmentId}"])`).getAttribute('data-content-id');
 
   // Measure parent startup separately from first and repeated embedded Authoring opens.
   const parentStart = Date.now();
   await page.reload();
-  await expandSignedIntro(page);
-  const lessonEditBtn = page.getByRole('button', {name: 'Edit Offline Ready Lesson in Studio', exact: true});
+  await expandSignedIntro(page, ids);
+  const lessonEditBtn = contentRow(page, lessonId).locator('.classes-edit-in-studio');
   await lessonEditBtn.waitFor({state: 'visible'});
   const parentStartupMs = Date.now() - parentStart;
 
@@ -202,8 +199,8 @@ test('Embedded Authoring measures cold/warm startup, zero transition requests, r
 
   // Reload and verify the offline-authored instruction persisted cleanly.
   await page.reload();
-  await expandSignedIntro(page);
-  await page.getByRole('button', {name: 'Edit Offline Ready Lesson in Studio', exact: true}).click();
+  await expandSignedIntro(page, ids);
+  await contentRow(page, lessonId).locator('.classes-edit-in-studio').click();
   await authoring.waitFor({state: 'visible'});
   await authoring.locator('[data-comments]').getByText('Authored while offline and recovered').waitFor();
   await authoring.locator('[data-authoring-back]').click();

@@ -61,7 +61,7 @@ test('student outline crosses opening, due and exclusive grace cutoff in a diffe
     document.body.append(editor.assignmentDeadline.element);
   }, {start, due});
   const label = page.locator('.classes-student-status');
-  await page.getByText('Signing', {exact:true}).first().click();
+  await page.locator('button.classes-student-title').first().click();
   await page.locator('button.classes-student-title').filter({hasText:'Unit'}).click();
   assert.match(await page.locator('.classes-student-content-row').innerText(), /Mar 8, 2025 \(due\)/);
   assert.match(await page.locator('[data-cutoff]').innerText(), /Mar 9, 2025/);
@@ -70,10 +70,10 @@ test('student outline crosses opening, due and exclusive grace cutoff in a diffe
     if (delta) await page.clock.fastForward(delta);
     assert.equal(await label.innerText(), expected);
     await page.evaluate(() => window.openAssignment());
-    const submit = page.getByRole('button', {name:'Submit written response'});
+    const submit = page.locator('[data-written-submit="true"]');
     assert.equal(await submit.isEnabled(), instant >= start && instant < final);
     if (instant === start) {
-      await page.getByLabel('Written response', {exact:true}).fill('Accepted answer');
+      await submit.locator('..').locator('textarea').fill('Accepted answer');
       await submit.click();
       await page.getByText('Written response submitted.', {exact:true}).waitFor();
     }

@@ -186,6 +186,7 @@ export async function recordCameraVideo({
       },
     });
   });
+  start.setAttribute('data-testid','recorder-record');
   const pause=button('Pause',()=>{
     if (continuousRecordingOnly) return;
     if (phase === 'recording') capture.pause();
@@ -202,6 +203,7 @@ export async function recordCameraVideo({
     preview.pause(); preview.removeAttribute('src'); preview.load();
     phase='camera'; render(); await openCamera();
   });
+  retake.setAttribute('data-testid','recorder-retake');
   const submit=button('Save',async()=>{
     if (!file || phase !== 'preview') return;
     phase='saving';render();status.textContent='Saving your recording…';
@@ -215,6 +217,7 @@ export async function recordCameraVideo({
       render();onError(error);
     }
   });
+  submit.setAttribute('data-testid','recorder-save');
   const cancelButton=button('Close',close);
   cancelButton.setAttribute('data-testid','close-recorder');
   noAudio.addEventListener('change',()=>{

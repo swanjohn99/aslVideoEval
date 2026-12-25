@@ -11,13 +11,13 @@ test('prototype banner visibly identifies exact source and time at desktop and m
   const sha = 'a'.repeat(40), time = '2026-12-19T23:00:00.000Z';
   for (const width of [1280,375]) {
     await page.setViewportSize({width,height:800});
-    await page.setContent(prototypeBanner('<!doctype html><html><body><main><button>Open Classes</button></main></body></html>',sha,time));
+    await page.setContent(prototypeBanner('<!doctype html><html><body><main><button id="open-classes">Open Classes</button></main></body></html>',sha,time));
     const banner = page.getByRole('complementary', {name:'Prototype environment'});
     assert.equal(await banner.isVisible(),true);
     assert.match(await banner.textContent(),new RegExp(sha));
     assert.ok((await banner.textContent()).includes(time));
     assert.ok((await banner.boundingBox()).height >= 40);
-    await page.getByRole('button',{name:'Open Classes'}).focus();
-    assert.equal(await page.getByRole('button',{name:'Open Classes'}).evaluate(node => node === document.activeElement),true);
+    await page.locator('#open-classes').focus();
+    assert.equal(await page.locator('#open-classes').evaluate(node => node === document.activeElement),true);
   }
 });

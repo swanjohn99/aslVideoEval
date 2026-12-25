@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {classroomBrowser} from '../../helpers/classroom-browser.mjs';
-import {createPublishedAssignment, studioPath, syntheticVideo} from '../../classroom-functional/support.mjs';
+import {addClassChild, classRow, contentRow, createPublishedAssignment, studioPath, syntheticVideo} from '../../classroom-functional/support.mjs';
 
 async function enrollStudent(teacher, student, classId) {
   const invRes = await teacher.context.request.get('/api/classes-data/teacher/classes/' + encodeURIComponent(classId) + '/invitation');
@@ -14,9 +14,9 @@ async function enrollStudent(teacher, student, classId) {
   assert.equal(joinRes.status(), 200, await joinRes.text());
 }
 
-async function expandSignedIntro(page) {
-  await page.getByRole('button', {name: 'Expand to show units for Functional ASL'}).click();
-  await page.getByRole('button', {name: 'Expand to show lessons and assignments for Introductions'}).click();
+async function expandSignedIntro(page, ids) {
+  await classRow(page, ids.classId).locator('[data-class-focus-key]').click();
+  await classRow(page, ids.unitId).locator('[data-class-focus-key]').click();
 }
 
 test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, read-only guards, concurrent Evaluation, and student view', {timeout: 180000}, async t => {
@@ -34,7 +34,7 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
 
   // 1. Both real Classes launchers open embedded Authoring for assignments in the same document.
   const authoring = page.locator('[data-authoring]');
-  const rowBtn = page.getByRole('button', {name: 'Edit Signed introduction in Studio', exact: true});
+  const rowBtn = contentRow(page, ids.assignmentId).locator('.classes-edit-in-studio');
   await rowBtn.click();
   await authoring.waitFor({state: 'visible'});
   assert.equal(popups, 0, 'Row launcher must not open a new tab');
@@ -42,7 +42,7 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   // Upload an instruction video so we can attach a timestamped video quiz checkpoint.
   await authoring.locator('[data-add-instruction]:visible').click();
   await authoring.locator('[data-authoring-file]').setInputFiles(await syntheticVideo(page));
-  await page.getByRole('dialog').getByRole('button', {name: 'Use video', exact: true}).click();
+  await page.locator('dialog.student-record-dialog').getByTestId('accept-video-preview').click();
   const videoRow = authoring.locator('[data-comments] .unit-comment').filter({hasText: /Replace video/}).first();
   await videoRow.waitFor({timeout: 120000});
   await videoRow.click();
@@ -73,9 +73,9 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
   await page.reload();
-  await expandSignedIntro(page);
-  await page.getByRole('button', {name: 'Edit assignment Signed introduction', exact: true}).click();
-  const nodeDialog = page.getByRole('dialog');
+  await expandSignedIntro(page, ids);
+  await contentRow(page, ids.assignmentId).locator('[data-title]').click();
+  const nodeDialog = page.locator('dialog.classes-node-editor[open]');
   await nodeDialog.locator('[data-edit-studio]').click();
   await authoring.waitFor({state: 'visible'});
   assert.equal(popups, 0, 'Node-editor launcher must not open a new tab');
@@ -84,14 +84,10 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   await authoring.waitFor({state: 'hidden'});
 
   // 4. Ordinary assignment quiz add, cancel edit, save, and reload round trip on a draft assignment.
-  await page.getByText('+Assignment ⌄', {exact: true}).click();
-  await page.getByRole('button', {name: 'Create new assignment', exact: true}).click();
-  await page.getByRole('dialog').locator('[data-name]').fill('Draft Quiz');
-  await page.getByRole('dialog').getByRole('button', {name: 'Create assignment', exact: true}).click();
-  await page.getByRole('dialog').waitFor({state: 'detached'});
-  await page.getByText('All changes saved', {exact: true}).waitFor();
+  await addClassChild(page, classRow(page, ids.unitId), 'assignment', 'Draft Quiz');
+  const draftQuizId = await page.locator(`[id="unit-panel-${ids.unitId}"] [data-content-id]:not([data-content-id="${ids.assignmentId}"])`).getAttribute('data-content-id');
 
-  await page.getByRole('button', {name: 'Edit Draft Quiz in Studio', exact: true}).click();
+  await contentRow(page, draftQuizId).locator('.classes-edit-in-studio').click();
   await authoring.waitFor({state: 'visible'});
   const quizSection = authoring.locator('[data-authoring-assessment-quiz]');
   await quizSection.waitFor({state: 'visible'});
@@ -115,8 +111,8 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   await authoring.waitFor({state: 'hidden'});
 
   await page.reload();
-  await expandSignedIntro(page);
-  await page.getByRole('button', {name: 'Edit Draft Quiz in Studio', exact: true}).click();
+  await expandSignedIntro(page, ids);
+  await contentRow(page, draftQuizId).locator('.classes-edit-in-studio').click();
   await authoring.waitFor({state: 'visible'});
   await quizSection.locator('[data-authoring-quiz-list]').getByText('What is the first sign?').waitFor();
   await authoring.locator('[data-authoring-back]').click();
@@ -128,11 +124,12 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   await readerPage.waitForFunction(() => document.querySelector('#notice')?.textContent?.includes('Read-only tab'));
   assert.equal(await readerPage.locator('.portal-topbar[data-read-only]').count(), 1, 'Read-only Classes header must be marked data-read-only');
   assert.equal(await readerPage.locator('[data-authoring]').isVisible(), false, 'Direct ?authoring=embedded URL must not activate Authoring in read-only tab');
-  await expandSignedIntro(readerPage);
+  await expandSignedIntro(readerPage, ids);
 
   assert.equal(await readerPage.getByRole('button', {name: 'Edit Signed introduction in Studio', exact: true}).count(), 0);
-  const readerRowBtn = readerPage.getByRole('button', {name: 'View Signed introduction in Studio', exact: true});
+  const readerRowBtn = contentRow(readerPage, ids.assignmentId).locator('.classes-edit-in-studio');
   await readerRowBtn.waitFor({state: 'visible'});
+  assert.equal(await readerRowBtn.getAttribute('aria-label'), 'View Signed introduction in Studio');
   assert.equal(await readerRowBtn.isEnabled(), true, 'Row View in Studio button must stay enabled in read-only Classes');
   assert.equal(await readerPage.getByRole('button', {name: 'Read-only assignment Signed introduction', exact: true}).isDisabled(), true, 'Read-only assignment title button must not open edit dialog');
   assert.equal(await readerPage.locator('.teaching-class .row-menu > summary[aria-disabled="true"]').count() > 0, true, 'Row menus must be disabled in read-only Classes');

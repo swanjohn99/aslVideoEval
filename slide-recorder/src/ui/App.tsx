@@ -359,6 +359,7 @@ export function App() {
                 <button
                   key={item.value}
                   className="dock-button layout-dock-button"
+                  data-layout={item.value}
                   type="button"
                   aria-pressed={layout === item.value}
                   aria-keyshortcuts={layoutKeys(index + 1).join('+')}

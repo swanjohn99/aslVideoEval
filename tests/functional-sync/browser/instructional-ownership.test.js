@@ -122,7 +122,7 @@ test('switching synthetic identities isolates Classes ownership and saved drafts
     await page.locator('#add-class').click();
     const dialog = page.getByRole('dialog');
     await dialog.locator('[data-name]').fill('Private first account');
-    await dialog.getByRole('button', {name: 'Create class', exact: true}).click();
+    await dialog.locator('[data-save]').click();
     await dialog.waitFor({state: 'detached'});
     await page.getByText('All changes saved', {exact: true}).waitFor();
     const firstClass = page.getByRole('button', {name: 'Expand to show units for Private first account'});
