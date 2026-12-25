@@ -788,18 +788,5 @@
         "behavior": "Cancels an upload preview and verifies there is no new instruction, then accepts the preview and verifies the video is saved and playable."
       }
     ]
-  },
-  {
-    "file": "web/unified-recorder.js",
-    "sha256": "ab9304a08bd2ffa9cb5a863951917cf4410d1c8d9934f0c5c0de197da843f7c0",
-    "lines": [219],
-    "reason": "Stable hook on the native camera recorder dialog close button. The Node coverage suite does not open the dialog or drive a MediaStream.",
-    "tests": [
-      {
-        "file": "tests/functional-sync/browser/authoring-rich-text-video.test.js",
-        "name": "Classes embedded Authoring supports rich-text CRUD, player selection, controlled recording, denied permission, upload cancellation, Back guards, and zero Evaluation requests",
-        "behavior": "Closes the recorder after camera denial and after camera setup, verifying the dialog closes and camera tracks stop."
-      }
-    ]
   }
 ]
