@@ -8,7 +8,7 @@ test('manual video review exposes slow_mo choice input and forwards BROWSER_SLOW
   const slowMo = workflow.on.workflow_dispatch.inputs.slow_mo;
   assert.equal(slowMo.type, 'choice');
   assert.equal(slowMo.default, '0');
-  assert.deepEqual(slowMo.options, ['0', '100', '250', '500']);
+  assert.deepEqual(slowMo.options, ['0', '100', '250', '500', '1000', '1500', '2000']);
 
   const expectedEnv = '${{ inputs.slow_mo }}';
   const reviewRun = workflow.jobs.review.steps.find(step => step.run?.includes('video-review/run.mjs'));
