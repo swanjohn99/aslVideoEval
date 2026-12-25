@@ -198,6 +198,9 @@ function assertNoConflict(parsed) {
   if (modes !== 1) {
     throw new Error('Specify exactly one runner mode: --aggregate, --node-test <files...>, or --script <path>.');
   }
+  if (parsed.continueOnFailure && (!parsed.aggregate || parsed.target !== 'local')) {
+    throw new Error('--continue-on-failure requires a local aggregate run (npm run test:browser).');
+  }
   if (parsed.aggregate === false && parsed.suites.length > 0) {
     throw new Error('--suite can only be used with --aggregate (npm run test:browser).');
   }
@@ -209,6 +212,11 @@ function applyFlagOption(parsed, argv, index) {
     if (value !== undefined) throw new Error(flag + ' does not accept a value.');
     if (parsed.headed === false) throw new Error('--headed cannot be combined with --headless.');
     parsed.headed = true;
+    return index;
+  }
+  if (flag === '--continue-on-failure') {
+    if (value !== undefined) throw new Error('--continue-on-failure does not accept a value.');
+    parsed.continueOnFailure = true;
     return index;
   }
   if (flag === '--verbose') {
@@ -414,6 +422,8 @@ export function runBrowserCli(argv = process.argv.slice(2), deps = {}) {
   }
   const env = buildChildEnv(parsed, baseEnv, deps.io);
   const mediaLabel = parsed.media ? ', media=' + parsed.media : '';
+  let firstFailure = 0;
+  let failures = 0;
   for (const [index, suite] of plan.entries()) {
     const started = performance.now();
     if (parsed.verbose) {
@@ -422,20 +432,26 @@ export function runBrowserCli(argv = process.argv.slice(2), deps = {}) {
       log('Running browser suite "' + suite.name + '" (target=' + parsed.target + mediaLabel + ')...');
     }
     const result = spawn(suite, env, parsed.verbose);
-    if (parsed.verbose) {
-      const passed = result.status === 0;
+    const interrupted = result.error || result.signal || result.status == null;
+    const failed = Boolean(interrupted) || result.status !== 0;
+    if (failed) {
+      failures++;
+      firstFailure ||= result.status || 1;
+    }
+    const stop = interrupted || (failed && !parsed.continueOnFailure);
+    if (parsed.verbose || parsed.continueOnFailure) {
       const exit = result.error?.message ?? result.signal ?? ('exit ' + (result.status ?? 1));
-      const description = suite.name + (passed ? '' : ' (' + exit + ')');
-      log(formatStatus(passed ? 'PASS' : 'FAIL', description, performance.now() - started));
-      if (!passed || index + 1 === plan.length) {
-        log('Browser suites: ' + (index + Number(passed)) + ' passed, ' + Number(!passed) +
+      const description = suite.name + (failed ? ' (' + exit + ')' : '');
+      log(formatStatus(failed ? 'FAIL' : 'PASS', description, performance.now() - started));
+      if (stop || index + 1 === plan.length) {
+        log('Browser suites: ' + (index + 1 - failures) + ' passed, ' + failures +
           ' failed, ' + (plan.length - index - 1) + ' not run.');
       }
     }
     if (result.error) throw result.error;
-    if (result.status !== 0) return result.status ?? 1;
+    if (stop) break;
   }
-  return 0;
+  return firstFailure;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

@@ -143,6 +143,14 @@ Mandatory Offline recovery selects `tests/functional-sync/browser/personal-archi
 | Export your work from Classes | Automated | Chromium downloads a .clipresponse file through the fallback download path. The archive reader verifies completion, the assignment and the student's response. Only the 30-second feedback entry appears. Both media permissions and downloads return 200 and both archived MP4s match the original bytes. | The production metadata handler runs with the authenticated test identity, a synthetic archive secret and the local classroom D1 database. Permission checks and media reads use the local Worker and R2. Teacher instructional export stays disabled. |
 | Enrollment removed during overwrite | Automated | The teacher removes the student after media transfer and before finalization. The server denies completion with 404. The dialog reports the error, the destination accepts another exclusive writer and the prior archive digest remains unchanged. | The test supplies a real OPFS file handle in place of the native save dialog. OS picker interaction and deployed storage remain unverified. |
 
+### Phase 11 local browser runner (#570)
+
+The owner approved an opt-in local runner extension in the #570 implementation conversation. The manual recording workflow already attempts subsequent journeys after ordinary journey failures.
+
+| Scenario | Type | Assertion evidence and selection | Limits |
+| --- | --- | --- | --- |
+| Continue selected suites after a failure | Automated | Functional policies selects `tests/functional-domain/browser-continue.test.js`. It checks default early exit, suite order, first failing status, combined counts in standard and verbose modes, success, listing, option validation and stopping on launch errors or signals. | Controlled child results isolate runner decisions. Local process checks also exercised a failing script followed by a passing Node suite. PR commands and individual test behavior are unchanged. |
+
 ### Opt-in recording and physical camera journeys ([#573](https://github.com/swanjohn99/aslVideoEval/issues/573))
 
 The owner approved the Phase 1 scope in the #573 implementation conversation. Routine PR acceptance runs `tests/media-functional/studio-media-journey.test.js` in default `upload` mode via `test:media:lifecycle` and `tests/browser-media-mode.test.js` via `test:quality`. Recording variants (`--media=record` and `--media=camera`) are strictly opt-in diagnostics outside PR acceptance, preflight, prototype validation, and deployment. Existing mandatory `tests/media-functional/lifecycle-browser.test.js` recorder coverage remains unchanged.
