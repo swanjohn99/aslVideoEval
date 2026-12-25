@@ -480,6 +480,26 @@ export function mountLibraryClassesView({
     return row;
   }
 
+  function renderItemsPanel(entry,items,enabled){
+    const contents=cloneHtmlTemplate('hierarchy-unit-panel-template');
+    const itemsHost=contents.querySelector('.ordered-teaching-content');
+    for(const [iIdx,item] of items.entries()){
+      itemsHost.append(renderContentRow({entry,item,isRoot:false,index:iIdx,siblingCount:items.length,enabled}));
+    }
+    if(!items.length)itemsHost.append(el('p','empty-card','No lessons or assignments yet. Use the buttons above to add content.'));
+    return contents;
+  }
+
+  function renderUnitCard({entry,course,unit,match,searching,enabled,index,siblingCount}){
+    const uOpen=branchExpanded(openUnits,searchUnits,unit.id,searching,!!match?.items.size);
+    const box=cloneHtmlTemplate('hierarchy-unit-card-template');
+    box.setAttribute('data-library-node-id',unit.id);
+    const toggleUnit=()=>{setBranchExpanded(openUnits,searchUnits,unit.id,searching,!uOpen);renderRows();};
+    box.append(renderBranchRow({entry,node:unit,course,kind:'unit',isRoot:false,expanded:uOpen,toggle:toggleUnit,enabled,index,siblingCount}));
+    if(uOpen&&!directLink(unit))box.append(renderItemsPanel(entry,unit.content_items||[],enabled));
+    return box;
+  }
+
   function renderEntryCard(match){
     const c=match.course,entry=c._libraryEntry,searching=!!query();
     const enabled=canEdit(entry.id);
@@ -492,44 +512,19 @@ export function mountLibraryClassesView({
     const expanded=branchExpanded(openClasses,searchClasses,entry.id,searching,match.units.size>0);
     const toggle=()=>{setBranchExpanded(openClasses,searchClasses,entry.id,searching,!expanded);renderRows();};
     card.append(renderBranchRow({entry,node:entry,course:c,kind:type,isRoot:true,expanded,toggle,enabled}));
-    if(expanded){
-      const panel=cloneHtmlTemplate('hierarchy-class-panel-template');
-      const unitsHost=panel.querySelector('.teaching-units');
-      if(type==='class'){
-        const activeSort=organizer.sortFor('classes');
-        const list=sortBrowserItems(c.units||[],activeSort,'units');
-        for(const [idx,u] of list.entries()){
-          const m=match.units.get(u.id);
-          const uOpen=branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size);
-          const box=cloneHtmlTemplate('hierarchy-unit-card-template');
-          box.setAttribute('data-library-node-id',u.id);
-          const toggleUnit=()=>{setBranchExpanded(openUnits,searchUnits,u.id,searching,!uOpen);renderRows();};
-          box.append(renderBranchRow({entry,node:u,course:c,kind:'unit',isRoot:false,expanded:uOpen,toggle:toggleUnit,enabled,index:idx,siblingCount:list.length}));
-          if(uOpen&&!directLink(u)){
-            const contents=cloneHtmlTemplate('hierarchy-unit-panel-template');
-            const itemsHost=contents.querySelector('.ordered-teaching-content');
-            const items=u.content_items||[];
-            for(const [iIdx,item] of items.entries()){
-              itemsHost.append(renderContentRow({entry,item,isRoot:false,index:iIdx,siblingCount:items.length,enabled}));
-            }
-            if(!items.length)itemsHost.append(el('p','empty-card','No lessons or assignments yet. Use the buttons above to add content.'));
-            box.append(contents);
-          }
-          unitsHost.append(box);
-        }
-        if(!list.length)unitsHost.append(el('p','empty-card','No units yet. Add a unit to organize lessons and assignments.'));
-      }else{
-        const contents=cloneHtmlTemplate('hierarchy-unit-panel-template');
-        const itemsHost=contents.querySelector('.ordered-teaching-content');
-        const items=c.content_items||[];
-        for(const [iIdx,item] of items.entries()){
-          itemsHost.append(renderContentRow({entry,item,isRoot:false,index:iIdx,siblingCount:items.length,enabled}));
-        }
-        if(!items.length)itemsHost.append(el('p','empty-card','No lessons or assignments yet. Use the buttons above to add content.'));
-        unitsHost.append(contents);
+    if(!expanded)return card;
+    const panel=cloneHtmlTemplate('hierarchy-class-panel-template');
+    const unitsHost=panel.querySelector('.teaching-units');
+    if(type==='class'){
+      const list=sortBrowserItems(c.units||[],organizer.sortFor('classes'),'units');
+      for(const [idx,u] of list.entries()){
+        unitsHost.append(renderUnitCard({entry,course:c,unit:u,match:match.units.get(u.id),searching,enabled,index:idx,siblingCount:list.length}));
       }
-      card.append(panel);
+      if(!list.length)unitsHost.append(el('p','empty-card','No units yet. Add a unit to organize lessons and assignments.'));
+    }else{
+      unitsHost.append(renderItemsPanel(entry,c.content_items||[],enabled));
     }
+    card.append(panel);
     return card;
   }
 

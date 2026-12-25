@@ -163,6 +163,10 @@ function makeNode(tag = 'div', text = '') {
     hidePopover() {},
     getBoundingClientRect: () => ({left: 0, top: 0, right: 100, bottom: 20, width: 100, height: 20}),
   };
+  if (tag === 'dialog') {
+    node.showModal = () => { node.open = true; };
+    node.close = () => { node.open = false; node.onclose?.(); node.dispatch('close'); };
+  }
   return node;
 }
 
@@ -200,6 +204,58 @@ test('composeNodeSections in library mode returns assessment editor only for non
     composeNodeSections({kind: 'unit', item: {id: 'u1'}, mode: 'library'}, factories),
     []
   );
+});
+
+test('openNodeEditor renders locked-activity banner for started assignments in classes mode', async t => {
+  const prevDoc = globalThis.document;
+  const body = makeNode('body');
+  const dialog = makeNode('dialog');
+  const form = makeNode('form');
+  const content = makeNode('div'); content.className = 'class-settings-body';
+  const alertEl = makeNode('p'); alertEl.setAttribute('role', 'alert');
+  const detailsSec = makeNode('section'); detailsSec.setAttribute('data-editor-section', 'details');
+  detailsSec.append(makeNode('h3', 'Details'));
+  const nameInput = makeNode('input'); nameInput.setAttribute('data-name', '');
+  const nameLabel = makeNode('span', 'Name'); nameLabel.setAttribute('data-name-label', '');
+  const banner = makeNode('div'); banner.className = 'classes-lock-banner'; banner.append(makeNode('strong'));
+  const callout = makeNode('section'); callout.setAttribute('data-editor-section', 'studio-authoring');
+  callout.append(makeNode('p'), Object.assign(makeNode('button'), {dataset: {editStudio: ''}}));
+  content.append(alertEl, detailsSec, nameLabel, nameInput, banner, callout);
+  const save = makeNode('button', 'Done'); save.setAttribute('data-save', '');
+  const cancel = makeNode('button', 'Cancel'); cancel.setAttribute('data-cancel', '');
+  const close = makeNode('button', '×'); close.setAttribute('data-close', '');
+  form.append(Object.assign(makeNode('span'), {className: 'eyebrow'}), makeNode('h2'), content, save, cancel, close);
+  dialog.append(form);
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; dialog.onclose?.(); };
+  const templates = new Map([['classes-node-editor-template', {content: {firstElementChild: dialog}}]]);
+  globalThis.document = {body, getElementById: id => templates.get(id) || null, createElement: tag => makeNode(tag)};
+  const doubles = {
+    'assessment-editor.js': 'export const createAssessmentEditor=()=>({element:globalThis.document.createElement("div"),changedPatch:()=>({})});',
+    'schedule-section.js': 'export const createScheduleSection=()=>({element:globalThis.document.createElement("div"),assignmentDeadline:{element:globalThis.document.createElement("div"),changedPatch:()=>({})},changedPatch:()=>({})});',
+    'class-settings-section.js': 'export const createClassSettingsSection=()=>({element:globalThis.document.createElement("div"),changedPatch:()=>({})});',
+  };
+  const hooks = registerHooks({
+    resolve(url, ctx, next) {
+      const src = ctx.parentURL?.includes('/views/node-editor.js') && doubles[url.split('/').at(-1).split('?')[0]];
+      return src ? {shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(src)} : next(url, ctx);
+    }
+  });
+  t.after(() => {
+    hooks.deregister();
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+  });
+  const {openNodeEditor} = await import('../../web/classes-data/views/node-editor.js?lock-cov=1');
+  const opened = openNodeEditor({
+    kind: 'assignment',
+    item: {id: 'a1', title: 'Started Task'},
+    mode: 'classes',
+    lockedActivity: {students_started: 2, students_submitted: 1},
+    canEdit: () => true,
+    onDone: async () => true,
+  });
+  assert.match(opened.querySelector('.classes-lock-banner strong').textContent, /2 started · 1 submitted/);
+  opened.close();
 });
 
 test('editLibraryTree handles patch, format, add, insert, detach, move, duplicate, remove, and resolveEntryForExport', async () => {

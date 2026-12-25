@@ -68,6 +68,24 @@ export function createAddNodeMenu({
   return control;
 }
 
+function configureNameTitle(title,{kind,titleText,onOpen,enabled,branch,openTitle,openAriaLabel}){
+  const stateLabel=enabled?'Edit ':'Read-only ';
+  title.className=branch?'secondary accordion-name-button':'content-title';
+  title.textContent=titleText;
+  title.onclick=onOpen;
+  title.disabled=!enabled&&!branch;
+  title.title=openTitle||(stateLabel+kind);
+  title.setAttribute('aria-label',openAriaLabel||(stateLabel+kind+' '+titleText));
+}
+
+function configureRenameButton(wrap,rename,{showRename,onRename,enabled,renameAriaLabel,titleText}){
+  if(!showRename||!onRename){rename?.remove();return;}
+  const btn=rename||el('button','quiet rename-trigger','✎');
+  if(!rename){btn.type='button';wrap.append(btn);}
+  btn.onclick=onRename;btn.disabled=!enabled;
+  btn.setAttribute('aria-label',renameAriaLabel||('Rename '+titleText));
+}
+
 export function createNodeNameControl({
   kind,
   title:titleText,
@@ -80,42 +98,19 @@ export function createNodeNameControl({
   renameAriaLabel='',
   showRename=true
 }){
-  if(realTemplate('hierarchy-teacher-name-template','[data-title]')){
-    const n=cloneHtmlTemplate('hierarchy-teacher-name-template');
-    const title=n.querySelector('[data-title]');
-    const rename=n.querySelector('[data-rename]');
-    n.className=branch?'accordion-name':'content-outline-name';
-    if(realTemplate('hierarchy-icon-'+(kind==='class'||kind==='unit'||kind==='lesson'?kind:'assignment')+'-template')){
-      n.prepend(contentKindIcon(kind));
-    }
-    title.className=branch?'secondary accordion-name-button':'content-title';
-    title.textContent=titleText;
-    title.onclick=onOpen;
-    title.disabled=!enabled&&!branch;
-    title.title=openTitle||(enabled?'Edit '+kind:'Read-only '+kind);
-    title.setAttribute('aria-label',openAriaLabel||((enabled?'Edit ':'Read-only ')+kind+' '+titleText));
-    if(showRename&&onRename){
-      rename.onclick=onRename;
-      rename.disabled=!enabled;
-      rename.setAttribute('aria-label',renameAriaLabel||('Rename '+titleText));
-    }else{
-      rename.remove();
-    }
-    return n;
+  const iconKind=kind==='class'||kind==='unit'||kind==='lesson'?kind:'assignment';
+  const cls=branch?'accordion-name':'content-outline-name';
+  const useTemplate=realTemplate('hierarchy-teacher-name-template','[data-title]');
+  const wrap=useTemplate?cloneHtmlTemplate('hierarchy-teacher-name-template'):el('div',cls);
+  const title=useTemplate?wrap.querySelector('[data-title]'):el('button','',titleText);
+  if(useTemplate){
+    wrap.className=cls;
+    if(realTemplate('hierarchy-icon-'+iconKind+'-template'))wrap.prepend(contentKindIcon(kind));
+  }else{
+    title.type='button';title.setAttribute('data-title','');wrap.append(title);
   }
-  const wrap=el('div',branch?'accordion-name':'content-outline-name');
-  const title=el('button',branch?'secondary accordion-name-button':'content-title',titleText);
-  title.type='button';title.setAttribute('data-title','');title.onclick=onOpen;
-  title.disabled=!enabled&&!branch;
-  title.title=openTitle||(enabled?'Edit '+kind:'Read-only '+kind);
-  title.setAttribute('aria-label',openAriaLabel||((enabled?'Edit ':'Read-only ')+kind+' '+titleText));
-  wrap.append(title);
-  if(showRename&&onRename){
-    const rename=el('button','quiet rename-trigger','✎');
-    rename.type='button';rename.disabled=!enabled;rename.onclick=onRename;
-    rename.setAttribute('aria-label',renameAriaLabel||('Rename '+titleText));
-    wrap.append(rename);
-  }
+  configureNameTitle(title,{kind,titleText,onOpen,enabled,branch,openTitle,openAriaLabel});
+  configureRenameButton(wrap,useTemplate?wrap.querySelector('[data-rename]'):null,{showRename,onRename,enabled,renameAriaLabel,titleText});
   return wrap;
 }
 
