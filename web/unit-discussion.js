@@ -302,6 +302,11 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
   const composerEditor = createCommentEditor({
     storage,canAttach:()=>isBlobLesson(selected)&&!questionControls.isChecked(),
     onError: message=>say(message,true),
+    onPendingChange: isPending=>{
+      if(isPending)say('Preparing attachments…');
+      else if(status.textContent==='Preparing attachments…')say('');
+      updateTimeline();
+    },
     onChange: value=>{
       const entryDraft=draft();if(!entryDraft)return;
       Object.assign(entryDraft,value);legacyBody.value=value.body;
@@ -935,7 +940,7 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
     try{return JSON.parse(localStorage.getItem(editDraftKey(item))||'null');}catch{return null;}
   }
   const fingerprint=item=>JSON.stringify([item?.body||'',item?.rich_text||null]);
-  let editingKey=null;
+  let editingKey=null,activeEditEditor=null;
   function projectedComment(item){
     const local=canEditComment(item)?getEditDraft(item):null;
     return local?.queued&&local.original===fingerprint(item)?{...item,...local.value}:item;
@@ -1005,17 +1010,22 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
     const original=fingerprint(item),local=getEditDraft(item);
     const assignmentVersion=isTeacher?undefined:selected.definition_revision;
     if(local&&local.original!==original)say('This comment changed since the local edit. Review the current version before saving.',true);
-    const editor=createCommentEditor({storage,onError:message=>say(message,true),onChange:value=>{
-      try{localStorage.setItem(key,JSON.stringify({original,value,assignmentVersion}));}
-      catch{say('Unable to preserve this edit locally.',true);}
-    }});
-    editor.set(local?.original===original?local.value:item);
     const actions=document.createElement('div');actions.className='studio-rich-comment-toolbar';
     const cancel=document.createElement('button'),save=document.createElement('button');
     cancel.type=save.type='button';cancel.className='quiet small';save.className='primary small';
     cancel.dataset.commentEditCancel='';save.dataset.commentEditSave='';
     cancel.textContent='Cancel';save.textContent='Save changes';
-    cancel.onclick=()=>{try{localStorage.removeItem(key);}catch{}showFocusedCommentText(container,item);renderComments();};
+    const editor=createCommentEditor({storage,onError:message=>say(message,true),onPendingChange:isPending=>{
+      save.disabled=isPending;save.setAttribute('aria-busy',String(isPending));
+      if(isPending)say('Preparing attachments…');
+      else if(status.textContent==='Preparing attachments…')say('');
+    },onChange:value=>{
+      try{localStorage.setItem(key,JSON.stringify({original,value,assignmentVersion}));}
+      catch{say('Unable to preserve this edit locally.',true);}
+    }});
+    activeEditEditor=editor;
+    editor.set(local?.original===original?local.value:item);
+    cancel.onclick=()=>{editor.cancelPending();if(activeEditEditor===editor)activeEditEditor=null;try{localStorage.removeItem(key);}catch{/* ignore storage removal error */}showFocusedCommentText(container,item);renderComments();};
     save.onclick=async()=>{
       if(posting||selected?.id!==targetId||focusedComment?.id!==item.id||!canEditComment(item))return;
       let value;try{if(!editor.isValid())throw Error('Finish inserting files or correct the formatting first.');value=editor.read();if(!value.body&&!item.asset_id)throw Error('Enter some text.');}
@@ -1025,6 +1035,7 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
       const record={original,value,queued:true,assignmentVersion};
       try{localStorage.setItem(key,JSON.stringify(record));}
       catch(error){say('Could not save the edit locally: '+error.message,true);return;}
+      if(activeEditEditor===editor)activeEditEditor=null;
       editingKey=null;
       showFocusedCommentText(container,item);renderComments();
       say('Edit saved locally.');
@@ -2473,6 +2484,7 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
     }
     if(existing){void postPending(target,existing);return;}
     if(entryDraft?.instruction&&instructionsLocked()){say(instructionLockMessage,true);return;}
+    if(composerEditor.hasPending()){say('Files are still being prepared. Finish preparation before saving.',true);return;}
     if(!composerEditor.isValid()||(!entryDraft?.body.trim()&&!entryDraft?.file)||!draftAllowed(entryDraft,composerOptions()))return;
     if(questionControls.isChecked()&&commentAttachments(entryDraft.rich_text).length){say('Remove attachments before creating a quiz checkpoint.',true);return;}
     const record=buildCommentRecord(target,entryDraft,statusValue);
@@ -2491,7 +2503,7 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
   window.addEventListener('still-media-cache-changed',retryAttachments);
   const composerNeedsAttention=()=>{
     const current=draft(),saved=selected&&readPending(selected);
-    return hasUnsavedComposerDraft(current)&&!(saved&&saved.commentId===current?.commentId);
+    return composerEditor.hasPending()||(hasUnsavedComposerDraft(current)&&!(saved&&saved.commentId===current?.commentId));
   };
   const postingNeedsAttention=()=>posting&&postingTasks.size===0;
   const onBeforeUnload = event => {
@@ -2691,6 +2703,9 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
     player,
     destroy() {
       persistComposerDraft();
+      composerEditor.cancelPending();
+      activeEditEditor?.cancelPending();
+      activeEditEditor=null;
       destroyed = true;
       clearTimeout(participationTimer);
       unsubscribeMedia?.();

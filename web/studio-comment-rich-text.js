@@ -116,14 +116,21 @@ export function renderCommentRichText(container,item,options={}){
   }catch{}
   container.textContent=String(item?.body||'');
 }
-export function createCommentEditor({onChange=()=>{},onError=()=>{},storage,canAttach=()=>true}={}){
+export function createCommentEditor({onChange=()=>{},onError=()=>{},onPendingChange=()=>{},storage,canAttach=()=>true}={}){
   const element=document.createElement('div');element.className='studio-rich-comment-editor';
   const toolbar=document.createElement('div');toolbar.className='studio-rich-comment-toolbar';
   const editor=document.createElement('div');editor.className='studio-rich-comment-input';
   editor.contentEditable='true';editor.setAttribute('role','textbox');editor.setAttribute('aria-multiline','true');editor.setAttribute('aria-label','Formatted comment');
   let valid=true, pending=0, epoch=0;
   let disabled=false,preparation=new AbortController();
-  const cancelPreparation=()=>{preparation.abort();preparation=new AbortController();pending=0;};
+  const setPending=next=>{
+    const wasPending=pending>0;
+    pending=Math.max(0,next);
+    const isPending=pending>0;
+    if(wasPending!==isPending)onPendingChange(isPending);
+  };
+  const cancelPreparation=()=>{preparation.abort();preparation=new AbortController();setPending(0);};
+  const cancelPending=()=>{epoch++;cancelPreparation();};
   function read(){
     const rich_text=normalizeCommentRichText(nodesFromDom(editor));
     const body=commentPlainText(rich_text).trim();if(body.length>5000)throw Error('Comment exceeds 5000 characters.');
@@ -153,7 +160,7 @@ export function createCommentEditor({onChange=()=>{},onError=()=>{},storage,canA
     if(!storage||disabled||!canAttach()){onError('Attachments are not available here.');return;}
     if(pending){onError('Finish preparing the current files first.');return;}
     const signal=preparation.signal;
-    pending++;
+    setPending(pending+1);
     changed();
     try{
       for(const file of files){
@@ -170,7 +177,7 @@ export function createCommentEditor({onChange=()=>{},onError=()=>{},storage,canA
           changed();
         }catch(error){if(atEpoch===epoch&&!signal.aborted)onError(error.message);}
       }
-    }finally{if(atEpoch===epoch&&signal===preparation.signal){pending--;changed();}}
+    }finally{if(atEpoch===epoch&&signal===preparation.signal){setPending(pending-1);changed();}}
   }
   if(storage){
     const fileInput=document.createElement('input');fileInput.type='file';fileInput.multiple=true;fileInput.hidden=true;
@@ -186,7 +193,7 @@ export function createCommentEditor({onChange=()=>{},onError=()=>{},storage,canA
   editor.addEventListener('dragover',event=>{if([...event.dataTransfer?.types||[]].includes('Files'))event.preventDefault();});
   editor.addEventListener('drop',event=>{event.preventDefault();if(!disabled)void insertFiles([...event.dataTransfer?.files||[]]);});
   element.append(toolbar,editor);
-  return {element,editor,read,isValid:()=>valid&&!pending,hasPending:()=>pending>0,set(item){epoch++;cancelPreparation();renderCommentRichText(editor,item,options);valid=true;},setDisabled(value){if(value&&!disabled){epoch++;cancelPreparation();}disabled=value;editor.contentEditable=String(!disabled);for(const b of toolbar.children)b.disabled=disabled;}};
+  return {element,editor,read,isValid:()=>valid&&!pending,hasPending:()=>pending>0,cancelPending,set(item){epoch++;cancelPreparation();renderCommentRichText(editor,item,options);valid=true;},setDisabled(value){if(value&&!disabled){epoch++;cancelPreparation();}disabled=value;editor.contentEditable=String(!disabled);for(const b of toolbar.children)b.disabled=disabled;}};
 }
 
 // Do not commit a document pointing at a newly staged file before R2 confirms it.
