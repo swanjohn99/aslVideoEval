@@ -275,6 +275,7 @@ All `--head` (alias `--headed`), `--headless`, `--verbose`, `--slow-mo`, and `--
 | Headless (default / CI) | `--headless` | `HEADED=0` (or unset) |
 | Visible Chromium (`slowMo: 0` default) | `--head` or `--headed` | `HEADED=1` |
 | Detailed append-only reporting | `--verbose` | — |
+| Continue local suites after a failed suite | `--continue-on-failure` | — |
 | Slow down actions (milliseconds) | `--slow-mo=500` or `--slow-mo 500` | `BROWSER_SLOW_MO=500` |
 | Playwright Inspector (implies visible) | `--debug` | `PWDEBUG=1` |
 | Target environment (`test:browser`) | `--target=local\|staging\|prototype` | `CLIPRESPONSE_BROWSER_TARGET` |
@@ -288,6 +289,7 @@ Common commands (identical on Windows PowerShell, macOS, and Linux):
 npm run test:browser -- --suite=library-teaching
 npm run test:browser -- --suite=library-teaching --head
 npm run test:browser -- --suite=library-teaching --verbose
+npm run test:browser -- --suite=captions,media,accessibility --continue-on-failure --verbose
 npm run test:browser -- --suite=library-teaching --head --verbose
 npm run test:browser -- --suite=classroom --headed --slow-mo=500
 npm run test:browser -- --suite=media --media=record --verbose
@@ -299,6 +301,10 @@ npm run test:browser -- --target=staging --list
 npm run test:browser -- --target=staging --headed
 npm run test:browser -- --target=prototype --headed
 ```
+
+By default the runner stops at the first failed suite. Add `--continue-on-failure` to a local `npm run test:browser` command to run the remaining selected suites in order. It prints each suite’s outcome and one final count of passed, failed and unrun suites, even without `--verbose`. The process returns the first failing suite’s exit code after ordinary failures. Launch errors and child termination by signal still stop the run. The flag applies between suites only. It does not retry tests, change individual suite behavior or enable recording. Single commands (`--node-test`, `--script`) and nonlocal targets reject it.
+
+See [browser acceptance timings](browser-acceptance-timing.md) for the #570 measurements of repeated browser work and independent replay.
 
 Omit `--verbose` for the runner’s standard output. Verbose mode shows suite and test starts, progress, outcomes, durations, and failure details as the underlying runner emits them. Node 22 may buffer events from later files while an earlier file is running. The recorder also shows explicit Playwright `test.step` steps. Standalone scripts report their start, elapsed time and exit outcome, alongside their existing output.
 
