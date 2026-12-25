@@ -219,6 +219,13 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       }
     })();
   }
+  async function resolveCommitRecord(rec){
+    if(rec.outbox.deleted||!resolveMedia)return rec;
+    const prepared=await prepareOutboxMedia(rec);
+    if(prepared.ready)return prepared.record;
+    scheduleMediaFlush(rec.id);
+    return null;
+  }
   async function commit(rec){
     if(!rec?.outbox||!online())return {status:'pending',record:rec};
     if(['conflict','rejected'].includes(rec.status))return {status:rec.status,record:rec};
@@ -227,15 +234,10 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     // idempotency token/bytes must be retried after successful release preflight.
     try{
       check();
-      if(!box.deleted&&resolveMedia){
-        const prepared=await prepareOutboxMedia(rec);
-        if(!prepared.ready){
-          scheduleMediaFlush(rec.id);
-          return {status:'pending',record:rec};
-        }
-        rec=prepared.record;
-        box=rec.outbox;
-      }
+      const readyRec=await resolveCommitRecord(rec);
+      if(!readyRec)return {status:'pending',record:rec};
+      rec=readyRec;
+      box=rec.outbox;
       await storage.updateClass(rec.id,current=>{
         if(current?.outbox?.save_id!==box.save_id)throw fail('Local Library changed.','LOCAL_CHANGED');
         return {...current,attempted:true};
@@ -379,6 +381,15 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       }
     })();
   }
+  async function dispatchMutatedSave(rec,box,backgroundCommit){
+    if(!online())return {status:'pending',record:rec};
+    if(backgroundCommit){
+      scheduleBackgroundCommit(rec.id,box.save_id);
+      return {status:'pending',record:rec};
+    }
+    try{await verify();}catch(error){return {status:'pending',record:rec,error};}
+    return commit(rec);
+  }
   async function mutate(entry,deleted,{backgroundCommit=false}={}){
     return locked(async()=>{
       if(entry.library_type!==type||!validRevision(entry.revision))throw Error('Invalid Library edit');
@@ -399,13 +410,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       const rec=await storage.updateClass(entry.id,()=>({id:entry.id,type,revision:entry.revision,bytes,deleted,status:'pending',attempted:false,accepted_bytes:current?.outbox?current.accepted_bytes:current?.bytes??null,outbox:box}));
       void reportSave(rec.id,'queued','Saving '+entry.title+'…');
       notify();
-      if(!online())return {status:'pending',record:rec};
-      if(backgroundCommit){
-        scheduleBackgroundCommit(rec.id,box.save_id);
-        return {status:'pending',record:rec};
-      }
-      try{await verify();}catch(error){return {status:'pending',record:rec,error};}
-      return commit(rec);
+      return dispatchMutatedSave(rec,box,backgroundCommit);
     });
   }
   /**

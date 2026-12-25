@@ -44,11 +44,20 @@ export function rewriteLocalVideoIds(value, replacements) {
   return out;
 }
 
+function extractCandidateId(value) {
+  if (typeof value === 'string') return value;
+  if (!value || typeof value !== 'object') return null;
+  for (const source of [value, value.asset, value.receipt, value.receipt?.asset, value.result, value.result?.asset]) {
+    if (!source || typeof source !== 'object') continue;
+    const candidate = source.asset_id ?? source.assetId ?? source.id;
+    if (typeof candidate === 'string' && candidate) return candidate;
+  }
+  return null;
+}
+
 function confirmedAssetId(value) {
-  const id = typeof value === 'string'
-    ? value
-    : value?.asset_id || value?.assetId || value?.asset?.id || value?.receipt?.asset_id || value?.receipt?.asset?.id || value?.result?.asset_id || value?.result?.asset?.id || null;
-  return typeof id === 'string' && id && !id.startsWith('local:') ? id : null;
+  const id = extractCandidateId(value);
+  return id && !id.startsWith('local:') ? id : null;
 }
 
 async function resolveVideoId(localId, {storage, session, owner, jobs, wait}) {
@@ -99,37 +108,45 @@ async function waitForAttachmentSync(attId, {storage, session, owner}) {
   }
 }
 
+async function resolveLocalVideos(localVideos, ctx) {
+  const replacements = new Map();
+  if (!localVideos.size) return replacements;
+  const jobs = ctx.session.store?.listJobs && ctx.owner ? await ctx.session.store.listJobs(ctx.owner) : [];
+  for (const localId of localVideos) {
+    const serverAssetId = await resolveVideoId(localId, {...ctx, jobs});
+    if (!serverAssetId) return null;
+    replacements.set(localId, serverAssetId);
+  }
+  return replacements;
+}
+
+async function resolvePendingAttachments(attachments, ctx) {
+  if (!attachments.size || !ctx.session.store?.getMedia || !ctx.owner) return true;
+  for (const attId of attachments) {
+    const rec = await ctx.session.store.getMedia(attId, ctx.owner);
+    if (rec?.kind !== 'attachment-upload' || rec.status === 'synced') continue;
+    if (rec.metadata?.attachmentFailure) {
+      throw Object.assign(new Error(rec.metadata.attachmentFailure.message || 'Attachment upload failed.'), {status: 422});
+    }
+    if (!ctx.wait) return false;
+    const synced = await waitForAttachmentSync(attId, ctx);
+    if (!synced) return false;
+  }
+  return true;
+}
+
 export function createLibraryMediaResolver({storage} = {}) {
   return async function resolveMedia(entry, {wait = false} = {}) {
     const {localVideos, attachments} = collectLocalMediaRefs(entry);
-    if (!localVideos.size && !attachments.size) {
-      return {ready: true, changed: false, entry};
-    }
+    if (!localVideos.size && !attachments.size) return {ready: true, changed: false, entry};
     const session = storage?.mediaSession || null;
     const owner = storage?.user?.id ?? null;
-    if (!session) {
-      return localVideos.size ? {ready: false, changed: false, entry} : {ready: true, changed: false, entry};
-    }
+    if (!session) return {ready: localVideos.size === 0, changed: false, entry};
     await session.ready;
-    const jobs = session.store?.listJobs && owner ? await session.store.listJobs(owner) : [];
-    const replacements = new Map();
-    for (const localId of localVideos) {
-      const serverAssetId = await resolveVideoId(localId, {storage, session, owner, jobs, wait});
-      if (!serverAssetId) return {ready: false, changed: false, entry};
-      replacements.set(localId, serverAssetId);
-    }
-    if (session.store?.getMedia && owner) {
-      for (const attId of attachments) {
-        const rec = await session.store.getMedia(attId, owner);
-        if (rec?.kind !== 'attachment-upload' || rec.status === 'synced') continue;
-        if (rec.metadata?.attachmentFailure) {
-          throw Object.assign(new Error(rec.metadata.attachmentFailure.message || 'Attachment upload failed.'), {status: 422});
-        }
-        if (!wait) return {ready: false, changed: false, entry};
-        const synced = await waitForAttachmentSync(attId, {storage, session, owner});
-        if (!synced) return {ready: false, changed: false, entry};
-      }
-    }
+    const ctx = {storage, session, owner, wait};
+    const replacements = await resolveLocalVideos(localVideos, ctx);
+    if (!replacements) return {ready: false, changed: false, entry};
+    if (!await resolvePendingAttachments(attachments, ctx)) return {ready: false, changed: false, entry};
     if (!replacements.size) return {ready: true, changed: false, entry};
     return {ready: true, changed: true, entry: rewriteLocalVideoIds(entry, replacements)};
   };
