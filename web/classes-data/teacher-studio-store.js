@@ -8,7 +8,7 @@ import {createClassStore,createIndexedClassStorage,teacherClassNamespace,workspa
 import {createClassBlobController} from './class-blob-controller.js';
 import {readTeacherRevisionScope} from './teacher-revision-sync.js';
 import {applyInstructionalPatch,assertInstructionalPatchAllowed} from './classes-instructional-patch.js';
-import {isAuthoringLocked} from '../studio-authoring.js';
+import {isAuthoringLocked} from '../studio-authoring-lock.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 import {definitionRevision} from '../../shared/classes-data/model.js';
 import {RELEASE_ID} from '../release-id.js';

@@ -88,7 +88,7 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
       const cancel=form.querySelector('[data-cancel]'),apply=form.querySelector('[type="submit"]');
       rangeButton.onclick=()=>{
         if(metadataBusy||!beforeChange())return;
-        activePicker?.();
+        if(activePicker&&activePicker()===false)return;
         from.value=selection.from;to.value=selection.to;note.textContent='';validate();
         positionTagPopover(pop,rangeButton);from.focus({preventScroll:true});
       };
@@ -141,7 +141,7 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
   function assigned(course){return labels.filter(label=>memberships.some(m=>m.label_id===label.id&&m.class_id===course.id));}
   function openTagPicker(course,anchor){
     if(metadataBusy||!beforeChange())return;
-    activePicker?.();
+    if(activePicker&&activePicker()===false)return;
     const original=assigned(course);
     let draft=original.map(l=>l.name),busy=false;
     const scope=cloneHtmlTemplate('organizer-tag-scope-template');
@@ -152,14 +152,21 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
       renderTagPickerControls(controls,{known:labels.map(l=>l.name),draft,disabled:busy,changed:JSON.stringify(draft)!==JSON.stringify(original.map(l=>l.name)),onChange:tags=>{draft=tags;draw();}});
       controls.cancel.disabled=busy;
     }
-    function close(){if(busy)return;if(pop.matches(':popover-open'))pop.hidePopover();scope.remove();activePicker=null;if(anchor.isConnected)anchor.focus({preventScroll:true});}
-    activePicker=close;
+    function close(discard=false){
+      if(busy){note.textContent='Saving tags… Please wait before closing.';return false;}
+      if(discard&&JSON.stringify(draft)!==JSON.stringify(original.map(l=>l.name))&&!confirm('Discard unsaved tag changes?'))return false;
+      if(pop.matches(':popover-open'))pop.hidePopover();
+      scope.remove();activePicker=null;
+      if(anchor.isConnected)anchor.focus({preventScroll:true});
+      return true;
+    }
+    activePicker=()=>close(true);
     function add(raw){try{draft=addTagValues(draft,raw);input.value='';note.textContent='';draw();}catch(error){note.textContent=error.message;}}
-    pop.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();close();}};
-    bindTagPicker(controls,{onAdd:add,onCancel:close,onSave:()=>void saveTags()});
+    pop.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();close(true);}};
+    bindTagPicker(controls,{onAdd:add,onCancel:()=>close(true),onSave:()=>void saveTags()});
     async function saveTags(){
       if(busy||metadataBusy||!beforeChange())return;
-      busy=metadataBusy=true;draw();
+      busy=metadataBusy=true;draw();note.textContent='Saving tags… Please wait before closing.';
       try{await operations.setTags(course.id,[...draft]);busy=false;close();await reloadLabels();}
       catch(error){note.textContent=error.message;onError(error.message);}
       finally{busy=metadataBusy=false;if(scope.isConnected)draw();else onChange();}

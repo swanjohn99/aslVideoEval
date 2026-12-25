@@ -53,16 +53,21 @@ export function openSubmissionSettingsDialog({timezone='',deadline='',universal=
   const zones=[...new Set(['UTC','America/New_York','America/Chicago','America/Denver','America/Los_Angeles','America/Phoenix','Pacific/Honolulu','Asia/Kolkata',...(Intl.supportedValuesOf?.('timeZone')||[]),...(timezone?[timezone]:[])])].sort();
   zone.replaceChildren(new Option('Select timezone',''),...zones.map(value=>new Option(value.replaceAll('_',' '),value)));
   zone.value=timezone;time.value=deadline;
-  cancel.onclick=()=>dialog.close();
-  dialog.oncancel=event=>{if(save.disabled)event.preventDefault();};
+  const dismiss=()=>{
+    if(save.disabled){note.textContent='Saving settings… Please wait before closing.';return;}
+    if((zone.value!==timezone||time.value!==deadline)&&!confirm('Discard unsaved submission settings?'))return;
+    dialog.close();
+  };
+  cancel.onclick=dismiss;
+  dialog.oncancel=event=>{event.preventDefault();dismiss();};
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
   form.onsubmit=async event=>{
     event.preventDefault();
     if(save.disabled||!zone.value||!time.value)return;
-    save.disabled=cancel.disabled=true;note.textContent='';
+    save.disabled=cancel.disabled=true;zone.disabled=time.disabled=true;note.textContent='Saving settings… Please wait before closing.';
     try{await onSave(zone.value,time.value);dialog.close();}
     catch(error){note.textContent=error.message;}
-    finally{save.disabled=cancel.disabled=false;}
+    finally{save.disabled=cancel.disabled=false;zone.disabled=time.disabled=false;}
   };
   document.body.append(dialog);dialog.showModal();
 }

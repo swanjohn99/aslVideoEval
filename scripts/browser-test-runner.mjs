@@ -1,6 +1,8 @@
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {formatStatus} from './browser-test-output.mjs';
+import {assertMediaModeAllowed, parseMediaMode, resolveMediaMode} from './browser-media-mode.mjs';
 import browserLaunch from './browser-launch.cjs';
 
 const {isHeadless, getSlowMo} = browserLaunch;
@@ -196,6 +198,9 @@ function assertNoConflict(parsed) {
   if (modes !== 1) {
     throw new Error('Specify exactly one runner mode: --aggregate, --node-test <files...>, or --script <path>.');
   }
+  if (parsed.continueOnFailure && (!parsed.aggregate || parsed.target !== 'local')) {
+    throw new Error('--continue-on-failure requires a local aggregate run (npm run test:browser).');
+  }
   if (parsed.aggregate === false && parsed.suites.length > 0) {
     throw new Error('--suite can only be used with --aggregate (npm run test:browser).');
   }
@@ -203,10 +208,20 @@ function assertNoConflict(parsed) {
 
 function applyFlagOption(parsed, argv, index) {
   const {flag, value} = splitOption(argv[index]);
-  if (flag === '--headed') {
-    if (value !== undefined) throw new Error('--headed does not accept a value.');
+  if (flag === '--head' || flag === '--headed') {
+    if (value !== undefined) throw new Error(flag + ' does not accept a value.');
     if (parsed.headed === false) throw new Error('--headed cannot be combined with --headless.');
     parsed.headed = true;
+    return index;
+  }
+  if (flag === '--continue-on-failure') {
+    if (value !== undefined) throw new Error('--continue-on-failure does not accept a value.');
+    parsed.continueOnFailure = true;
+    return index;
+  }
+  if (flag === '--verbose') {
+    if (value !== undefined) throw new Error('--verbose does not accept a value.');
+    parsed.verbose = true;
     return index;
   }
   if (flag === '--headless') {
@@ -238,6 +253,15 @@ function applyFlagOption(parsed, argv, index) {
   if (flag === '--target') {
     const consumed = consumeOptionValue(argv, index, value, '--target');
     parsed.target = parseTarget(consumed.value);
+    return consumed.nextIndex;
+  }
+  if (flag === '--media') {
+    const consumed = consumeOptionValue(argv, index, value, '--media');
+    const mode = parseMediaMode(consumed.value);
+    if (parsed.media !== undefined && parsed.media !== mode) {
+      throw new Error('Conflicting --media options: --media=' + parsed.media + ' and --media=' + mode + '.');
+    }
+    parsed.media = mode;
     return consumed.nextIndex;
   }
   if (flag === '--suite') {
@@ -282,7 +306,7 @@ export function parseBrowserCliArgs(argv = process.argv.slice(2)) {
   return parsed;
 }
 
-export function buildChildEnv(parsed, baseEnv = process.env) {
+export function buildChildEnv(parsed, baseEnv = process.env, io) {
   const env = {...baseEnv};
   if (parsed.debug) {
     env.PWDEBUG = '1';
@@ -302,6 +326,14 @@ export function buildChildEnv(parsed, baseEnv = process.env) {
     getSlowMo(env);
   }
   env.CLIPRESPONSE_BROWSER_TARGET = parsed.target;
+  const mediaMode = parsed.media ?? resolveMediaMode(env);
+  assertMediaModeAllowed({mode: mediaMode, target: parsed.target, headless: isHeadless(env), env, io});
+  if (parsed.media !== undefined || env.CLIPRESPONSE_MEDIA_MODE !== undefined) {
+    env.CLIPRESPONSE_MEDIA_MODE = mediaMode;
+  }
+  if (mediaMode === 'camera') {
+    env.CLIPRESPONSE_DISABLE_VISUAL_SCREENSHOTS = '1';
+  }
   return env;
 }
 
@@ -353,15 +385,24 @@ export function formatSuiteList(target, plan) {
   return lines.join('\n');
 }
 
-function defaultSpawn(suite, env) {
+function defaultSpawn(suite, env, verbose) {
   const childEnv = {...env};
   if (suite.runner === 'node-test') {
     delete childEnv.NODE_TEST_CONTEXT;
     delete childEnv.NODE_V8_COVERAGE;
-    return spawnSync(process.execPath, ['--test', ...suite.files], {stdio: 'inherit', env: childEnv});
+    const reporter = new URL('./browser-node-reporter.mjs', import.meta.url).href;
+    const testArgs = verbose ? ['--test', '--test-reporter=' + reporter] : ['--test'];
+    return spawnSync(process.execPath, [...testArgs, ...suite.files], {stdio: 'inherit', env: childEnv});
   }
   if (suite.runner === 'script') {
     return spawnSync(process.execPath, [...suite.args], {stdio: 'inherit', env: childEnv});
+  }
+  if (suite.runner !== 'npm') throw new Error('Unknown browser suite runner: ' + suite.runner);
+  if (verbose) {
+    childEnv.ASL_BROWSER_VERBOSE = '1';
+    // Playwright's list reporter appends lines when terminal cursor updates are disabled.
+    childEnv.PLAYWRIGHT_FORCE_TTY = '0';
+    if (process.stdout.hasColors?.() && childEnv.FORCE_COLOR === undefined) childEnv.FORCE_COLOR = '1';
   }
   if (childEnv.npm_execpath) {
     return spawnSync(process.execPath, [childEnv.npm_execpath, ...suite.args], {stdio: 'inherit', env: childEnv});
@@ -379,16 +420,38 @@ export function runBrowserCli(argv = process.argv.slice(2), deps = {}) {
     log(formatSuiteList(parsed.target, plan));
     return 0;
   }
-  const env = buildChildEnv(parsed, baseEnv);
-  for (const suite of plan) {
-    if (parsed.aggregate) {
-      log('Running browser suite "' + suite.name + '" (target=' + parsed.target + ')...');
+  const env = buildChildEnv(parsed, baseEnv, deps.io);
+  const mediaLabel = parsed.media ? ', media=' + parsed.media : '';
+  let firstFailure = 0;
+  let failures = 0;
+  for (const [index, suite] of plan.entries()) {
+    const started = performance.now();
+    if (parsed.verbose) {
+      log(formatStatus('START', '[' + (index + 1) + '/' + plan.length + '] ' + suite.name + ' (target=' + parsed.target + mediaLabel + ')'));
+    } else if (parsed.aggregate) {
+      log('Running browser suite "' + suite.name + '" (target=' + parsed.target + mediaLabel + ')...');
     }
-    const result = spawn(suite, env);
+    const result = spawn(suite, env, parsed.verbose);
+    const interrupted = result.error || result.signal || result.status == null;
+    const failed = Boolean(interrupted) || result.status !== 0;
+    if (failed) {
+      failures++;
+      firstFailure ||= result.status || 1;
+    }
+    const stop = interrupted || (failed && !parsed.continueOnFailure);
+    if (parsed.verbose || parsed.continueOnFailure) {
+      const exit = result.error?.message ?? result.signal ?? ('exit ' + (result.status ?? 1));
+      const description = suite.name + (failed ? ' (' + exit + ')' : '');
+      log(formatStatus(failed ? 'FAIL' : 'PASS', description, performance.now() - started));
+      if (stop || index + 1 === plan.length) {
+        log('Browser suites: ' + (index + 1 - failures) + ' passed, ' + failures +
+          ' failed, ' + (plan.length - index - 1) + ' not run.');
+      }
+    }
     if (result.error) throw result.error;
-    if (result.status !== 0) return result.status ?? 1;
+    if (stop) break;
   }
-  return 0;
+  return firstFailure;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

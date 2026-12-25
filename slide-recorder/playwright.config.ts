@@ -6,7 +6,9 @@ const slowMo = getSlowMo();
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
-  reporter: 'list',
+  reporter: process.env.ASL_BROWSER_VERBOSE === '1'
+    ? [['../scripts/browser-playwright-reporter.mjs'], ['list', { printSteps: true }]]
+    : 'list',
   use: {
     baseURL: 'http://127.0.0.1:4173',
     channel: 'chromium',

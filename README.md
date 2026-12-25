@@ -64,11 +64,12 @@ npx playwright install chromium
 
 (On Linux, use `npx playwright install --with-deps chromium` and run from a graphical session.)
 
-`npm run test:browser` and its `--headed`, `--slow-mo`, and `--debug` flags are manual developer conveniences, completely independent of headless CI and the `PR acceptance` gate. The same commands work on Windows PowerShell, macOS (zsh/bash), and Linux:
+`npm run test:browser` and its `--head` (or `--headed`), `--verbose`, `--slow-mo`, and `--debug` flags are manual developer conveniences, completely independent of headless CI and the `PR acceptance` gate. The same commands work on Windows PowerShell, macOS (zsh/bash), and Linux:
 
 ```sh
 npm run test:browser -- --list
-npm run test:browser -- --suite=library-teaching --headed
+npm run test:browser -- --suite=library-teaching --verbose
+npm run test:browser -- --suite=library-teaching --head --verbose
 npm run test:browser -- --suite=classroom --headed --slow-mo=500
 npm run test:browser -- --target=local --debug
 npm run test:browser -- --target=staging --headed

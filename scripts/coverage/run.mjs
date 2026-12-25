@@ -1,6 +1,7 @@
+import {removeSnapshot} from '../remove-snapshot.mjs';
 import {requireModuleCoverage} from '../quality/module-scope.mjs';
 import {spawnSync, execFileSync} from 'node:child_process';
-import {mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, symlinkSync, rmSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, symlinkSync} from 'node:fs';
 import {resolve, join, relative, dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -64,7 +65,7 @@ export function run(base = 'origin/main', output = resolve(ownRoot, 'test-result
   const disposable = mkdtempSync(join(tempRoot, 'functional-coverage-base-'));
   if (dirname(disposable) !== tempRoot) throw Error('Refusing cleanup outside the disposable base directory');
   try {
-    execFileSync('tar', ['-x', '-C', disposable], {input: git('archive', sha)});
+    execFileSync('tar', ['-x', '-C', disposable], {input: git('-c', 'core.autocrlf=false', 'archive', sha)});
     symlinkSync(resolve(ownRoot, 'node_modules'), resolve(disposable, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
     const selected = planSelection(disposable, ownRoot);
     const tests = selected.commonTests;
@@ -85,7 +86,7 @@ export function run(base = 'origin/main', output = resolve(ownRoot, 'test-result
     console.log(JSON.stringify({base: sha, output, baseSummary: summary(before), headSummary: summary(after), supplementalHeadSummary: summary(supplemental), ...result}, null, 2));
     return result.failures.length ? 1 : 0;
   } finally {
-    rmSync(disposable, {recursive: true, force: true});
+    removeSnapshot(disposable);
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

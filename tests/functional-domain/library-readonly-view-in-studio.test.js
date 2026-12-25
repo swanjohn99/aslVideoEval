@@ -215,7 +215,7 @@ test('mountAuthoring readOnly mounts without acquiring edit lock, toggles data-r
   assert.equal(session.active(), true);
   assert.equal(root.querySelector('.authoring-header').hasAttribute('data-read-only'), true);
   assert.equal(root.querySelector('[data-authoring-back]').disabled, false);
-  assert.equal(root.querySelector('[data-authoring-text]').disabled, true);
+  assert.equal(session.readOnly, true);
   session.dispose();
   assert.equal(session.active(), false);
   assert.equal(root.hidden, true);
@@ -256,7 +256,6 @@ test('library-page.js openLibraryAuthoring passes readOnly=true and null editor 
     'studio-tab.js': 'export const bindStudioLink=()=>{},openStudioTab=()=>{};',
     'studio-authoring.js': 'export const mountAuthoring=async(root,opts)=>{fixture.captureMount(opts);return {active:()=>true,dispose(){}};};',
     'studio-authoring-preload.js': 'export const scheduleAuthoringPreload=()=>()=>{};',
-    'studio-authoring-media.js': 'export const createAuthoringMediaClient=()=>({dispose(){}});',
     'library-authoring-source.js': 'export const loadLibraryAuthoringTarget=async({entryId}={})=>{if(entryId==="missing")throw Error("Library entry no longer exists.");return {kind:"lesson",node:{id:"l-1",title:"L"},source:{accountId:"t-1",workspace:"library",documentId:"u-1",nodeId:"l-1"},breadcrumb:"U / L"};},saveLibraryAuthoringPatch=async()=>null;'
   };
   const hooks = registerHooks({

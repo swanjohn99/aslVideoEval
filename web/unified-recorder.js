@@ -58,6 +58,15 @@ export async function recordCameraVideo({
   };
   let stream = null, url = null, file = null, closed = false;
   let elapsedTimer = null, phase = 'camera', cameraGeneration = 0;
+  const historyWindow=globalThis.window;
+  const historyId=globalThis.crypto?.randomUUID?.()||String(Date.now());
+  const parentState=historyWindow?.history.state;
+  const enterHistory=()=>historyWindow?.history.pushState({...parentState,recorder:historyId},'');
+  const onHistoryBack=event=>{
+    event.stopImmediatePropagation();
+    close();
+    if(!closed)enterHistory();
+  };
   const beforeUnload = event => {
     if (['countdown','recording','paused','stopping','processing','preview','saving'].includes(phase)) {
       event.preventDefault(); event.returnValue = '';
@@ -134,13 +143,19 @@ export async function recordCameraVideo({
     if (closed) return;
     closed=true; cameraGeneration++; countdown.cancel(); stopElapsed();
     globalThis.removeEventListener?.('beforeunload', beforeUnload);
+    historyWindow?.removeEventListener('popstate',onHistoryBack,true);
+    if(historyWindow?.history.state?.recorder===historyId){
+      // Consume only the recorder's entry, preserving its parent's Back handler.
+      historyWindow.addEventListener('popstate',event=>event.stopImmediatePropagation(),{once:true,capture:true});
+      historyWindow.history.back();
+    }
     capture.dispose(); stopTracks(); preview.pause();
     preview.removeAttribute('src'); preview.load();
     if (url) URL.revokeObjectURL(url);
     dialog.remove(); onClose();
   };
   const close = () => {
-    if (phase === 'saving') return;
+    if (phase === 'saving') {status.textContent='Saving your recording… Please wait before closing.';return;}
     if (['countdown','recording','paused','stopping','processing','preview'].includes(phase) &&
         !confirm('Discard this recording?')) return;
     dialog.close();
@@ -207,6 +222,8 @@ export async function recordCameraVideo({
   });
   dialog.append(heading,status,stage,settings,controls);
   document.body.append(dialog);dialog.showModal();
+  enterHistory();
+  historyWindow?.addEventListener('popstate',onHistoryBack,true);
   async function openCamera() {
     const token=++cameraGeneration;
     stopTracks();start.disabled=true;status.textContent='Requesting camera access…';

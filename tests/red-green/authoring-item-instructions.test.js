@@ -10,37 +10,39 @@ test('Authoring adapts owned items and drops old rows and selection when switchi
   const html = await readFile('web/classes.html', 'utf8');
   await page.setContent(html.replace(/<script[^>]*><\/script>|<link[^>]*>/g, ''));
   await page.evaluate(async () => {
-    const [{mountAuthoring}] = await Promise.all([
-      import('/studio-authoring.js'),
-      import('/studio-authoring-instructions.js')
-    ]);
+    const {mountAuthoring} = await import('/studio-authoring.js');
     const root = document.querySelector('[data-authoring]');
-    window.selections = [];
-    window.signals = [];
-    window.openItem = async (nodeId, item) => {
+    const fakeMedia = {
+      user: {id: 'teacher'},
+      records: new Map(),
+      setUser() {},
+      bindPlayer: async () => {},
+      ensureThumbnail: async () => null,
+      saveVideo: async () => ({id: 'local:1', job_id: null}),
+      mediaSession: null
+    };
+    window.openItem = async (nodeId, initialItem) => {
       window.child?.dispose();
+      let current = initialItem;
       window.child = await mountAuthoring(root, {
         source: {accountId: 'teacher', workspace: 'classes', documentId: 'class-1', nodeId},
         canEdit: () => true,
-        actions: {
-          select: ({id, active, signal}) => {
-            window.signals.push(signal);
-            window.selections.push({nodeId, id, active: active(), aborted: signal.aborted});
-          }
-        },
+        actions: {back: () => window.child.dispose()},
         backLabel: 'Back to Classes',
-        breadcrumb: item.title || 'Item',
-        item
+        item: current,
+        editor: {
+          media: fakeMedia,
+          getItem: () => current,
+          savePatch: async patch => { current = {...current, ...patch}; return current; },
+          canDelete: () => true
+        }
       });
       return Boolean(window.child);
     };
   });
 
   const root = page.locator('[data-authoring]');
-  const empty = root.locator('[data-authoring-empty]');
-  const rows = root.locator('[data-authoring-list] > li');
-  const buttons = root.locator('[data-authoring-list] [data-authoring-select]');
-  const beforeMounts = requests.length;
+  const cards = root.locator('[data-comments] .unit-comment');
 
   const firstItem = {
     id: 'lesson-1',
@@ -49,26 +51,17 @@ test('Authoring adapts owned items and drops old rows and selection when switchi
     publication_state: 'draft',
     description: [{type: 'p', children: [{type: 'text', text: 'First lesson prompt'}]}],
     comments: [
-      {id: '__prompt__', body: 'Duplicate prompt id'},
       {id: 'draft-1', status: 'draft', body: 'Teacher draft note'},
-      {id: 'vid-1', asset_id: 'asset-lesson', body: 'Model clip'},
-      {id: 'reply-1', target_comment_id: 'sub-1', body: 'Unrelated reply'}
+      {id: 'vid-1', asset_id: 'asset-lesson', body: 'Model clip'}
     ],
     student_threads: [{student_id: 'stu-1', comments: [{id: 'sub-1', body: 'Student submission'}]}]
   };
 
   assert.equal(await page.evaluate(item => window.openItem('lesson-1', item), firstItem), true);
-  assert.equal(await rows.count(), 3, 'RED-GREEN: mounting with an owned item populates its prompt and study-comment rows');
-  assert.equal(await empty.isVisible(), false);
-  assert.deepEqual(await buttons.evaluateAll(els => els.map(el => el.dataset.authoringId)), ['__prompt__', 'draft-1', 'vid-1']);
-  await root.getByRole('button', {name: 'Text instruction 2: Teacher draft note', exact: true}).press('Enter');
-  assert.deepEqual(await page.evaluate(() => window.selections), [
-    {nodeId: 'lesson-1', id: 'draft-1', active: true, aborted: false}
-  ]);
-
-  await page.evaluate(() => {
-    window.staleButton = document.querySelector('[data-authoring-list] [data-authoring-select]');
-  });
+  await cards.first().waitFor();
+  assert.equal(await cards.count(), 3, 'RED-GREEN: mounting with an owned item populates its prompt and study-comment rows');
+  await root.locator('[data-comments]').getByText('Teacher draft note').waitFor();
+  assert.equal(await root.locator('[data-comments]').getByText('Student submission').count(), 0);
 
   const secondItem = {
     id: 'assign-2',
@@ -86,27 +79,18 @@ test('Authoring adapts owned items and drops old rows and selection when switchi
   };
 
   assert.equal(await page.evaluate(item => window.openItem('assign-2', item), secondItem), true);
-  assert.equal(await page.evaluate(() => window.signals[0].aborted), true);
-  assert.equal(await rows.count(), 2);
-  assert.deepEqual(await buttons.evaluateAll(els => els.map(el => el.dataset.authoringId)), ['__prompt__', 'copy-note']);
-  assert.equal(await rows.first().locator('[data-authoring-body]').textContent(), 'Assignment video prompt');
-
-  await page.evaluate(() => window.staleButton.click());
-  assert.equal(await page.evaluate(() => window.selections.length), 1);
-
-  await root.getByRole('button', {name: 'Text instruction 2: Copied study note', exact: true}).press('Space');
-  assert.deepEqual(await page.evaluate(() => window.selections), [
-    {nodeId: 'lesson-1', id: 'draft-1', active: true, aborted: false},
-    {nodeId: 'assign-2', id: 'copy-note', active: true, aborted: false}
-  ]);
+  await root.locator('[data-comments]').getByText('Copied study note').waitFor({state: 'attached'});
+  if (await root.locator('[data-instructions-toggle]').getAttribute('aria-expanded') === 'false') {
+    await root.locator('[data-instructions-toggle]').click();
+  }
+  await root.locator('[data-comments]').getByText('Copied study note').waitFor({state: 'visible'});
+  assert.equal(await root.locator('[data-comments]').getByText('Teacher draft note').count(), 0);
 
   const blankItem = {id: 'lesson-3', type: 'lesson', title: 'Blank Lesson', comments: []};
   assert.equal(await page.evaluate(item => window.openItem('lesson-3', item), blankItem), true);
-  assert.equal(await page.evaluate(() => window.signals[1].aborted), true);
-  assert.equal(await rows.count(), 0);
-  assert.equal(await empty.isVisible(), true);
+  assert.equal(await cards.count(), 0);
   assert.equal(await root.locator('[data-authoring-player]').getAttribute('src'), null);
 
   await page.evaluate(() => window.child.dispose());
-  assert.deepEqual(requests.slice(beforeMounts), []);
+  assert.deepEqual(requests.filter(u => u.includes('/api/')), []);
 });

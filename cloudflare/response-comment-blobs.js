@@ -7,6 +7,7 @@ import {normalizeCommentRichText,commentPlainText,commentAttachments,publishedCo
 // - lesson_student_comment_blobs (student_comments_data | teacher_replies_data)
 // See docs/student-response-and-lesson-comment-blobs.md.
 import {readBounded} from '../shared/classes-data/workspace-binary-limits.js';
+import {canonicalJson} from '../shared/classes-data/contracts.js';
 import {isPublished} from '../shared/classes-data/model.js';
 import {participationWindow,scheduleStatus} from '../shared/classes-data/scheduling.js';
 import {hasStudentAssignmentAccess} from './class-blobs.js';
@@ -961,6 +962,46 @@ export async function authorizeLessonReader(db,userId,classId,lessonId,{cacheKey
   throw err('FORBIDDEN','You do not have access to this lesson.',403);
 }
 
+// This fallback authorizes only the student's own assignment thread. Never
+// use it for lesson content, broadcast comments, other students or writes.
+async function authorizeThreadReader(db,userId,classId,lessonId,options){
+  try{
+    return await authorizeLessonReader(db,userId,classId,lessonId,options);
+  }catch(error){
+    if(error?.status!==403)throw error;
+    const retained=await db.prepare(`
+      SELECT b.teacher_id FROM class_blob_invitation_removals r
+      JOIN class_blobs b ON b.class_id=r.class_id AND b.marked_for_deletion=0
+      JOIN assignment_response_blobs a ON a.class_id=r.class_id AND a.student_id=r.user_id
+      JOIN lesson_student_comment_blobs s ON s.class_id=a.class_id AND s.lesson_id=a.assignment_id AND s.student_id=a.student_id
+      WHERE r.class_id=? AND r.user_id=? AND a.assignment_id=?
+        AND NOT EXISTS (SELECT 1 FROM class_blob_memberships m WHERE m.class_id=r.class_id AND m.user_id=r.user_id)
+    `).bind(classId,userId,lessonId).first();
+    if(!retained)throw error;
+    return {isTeacher:false,assignment:true,teacherId:retained.teacher_id,ownThreadOnly:true};
+  }
+}
+
+function loadBroadcast(db,lessonId,classId,ownThreadOnly,includeTeacher){
+  if(ownThreadOnly)return null;
+  return db.prepare(
+    'SELECT teacher_id,revision,comments_private,updated_at'+(includeTeacher?',teacher_comments_data':'')+' FROM lesson_teacher_comment_blobs WHERE lesson_id=? AND class_id=?'
+  ).bind(lessonId,classId).first();
+}
+
+async function canReadVideoRow(db,userId,row,cacheKey,returnedFeedback){
+  if(row.teacher_id===userId)return true;
+  const reader=returnedFeedback?authorizeThreadReader:authorizeLessonReader;
+  try{
+    const access=await reader(db,userId,row.class_id,row.lesson_id,{cacheKey});
+    const privateThread=access.assignment||access.commentsPrivate||Boolean(row.comments_private);
+    return row.scope==='teacher'||!privateThread||row.student_id===userId;
+  }catch(error){
+    if(error?.status!==403)throw error;
+    return false;
+  }
+}
+
 // The normal asset index contains class/library media, not discussion videos.
 // On an index miss, inspect only threads authored by the asset owner in classes
 // the viewer can read. Existing compressed comments need no migration or re-save.
@@ -989,22 +1030,22 @@ export async function canReadCommentVideo(database,userId,asset,{allowExpired=fa
            COALESCE(t.comments_private,0),'reply',s.teacher_replies_data
     FROM lesson_student_comment_blobs s
     JOIN class_blobs b ON b.class_id=s.class_id AND b.marked_for_deletion=0
-    JOIN class_blob_memberships m ON m.class_id=b.class_id AND m.user_id=?
+    LEFT JOIN class_blob_memberships m ON m.class_id=b.class_id AND m.user_id=?
     LEFT JOIN lesson_teacher_comment_blobs t ON t.class_id=s.class_id AND t.lesson_id=s.lesson_id
-    WHERE (? OR EXISTS(SELECT 1 FROM media_references live WHERE live.asset_id=? AND live.source_type='lesson_teacher_reply' AND live.source_id=json_array(s.lesson_id,s.student_id) AND live.retired_at IS NULL AND (live.expires_at IS NULL OR live.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER)))) AND b.teacher_id=? AND b.student_data IS NOT NULL AND s.teacher_replies_data IS NOT NULL
-  `).bind(userId,allowExpired?1:0,asset.id,asset.owner_id,userId,userId,allowExpired?1:0,asset.id,asset.owner_id,userId,allowExpired?1:0,asset.id,asset.owner_id).all()).results||[];
+    WHERE (? OR EXISTS(SELECT 1 FROM media_references live WHERE live.asset_id=? AND live.source_type='lesson_teacher_reply' AND live.source_id=json_array(s.lesson_id,s.student_id) AND live.retired_at IS NULL AND (live.expires_at IS NULL OR live.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER)))) AND b.teacher_id=? AND s.teacher_replies_data IS NOT NULL
+      AND ((m.user_id IS NOT NULL AND b.student_data IS NOT NULL) OR s.student_id=?)
+  `).bind(userId,allowExpired?1:0,asset.id,asset.owner_id,userId,userId,allowExpired?1:0,asset.id,asset.owner_id,userId,allowExpired?1:0,asset.id,asset.owner_id,userId).all()).results||[];
   for(const row of candidates){
     const raw=await gunzipJson(row.data,[]);
     const teacherData=row.scope==='reply'?teacherThreadData(raw):null;
     const comments=filterVisibleComments(teacherData?teacherData.replies:raw,{isAuthor:false});
     const evaluationClip=teacherData&&row.student_id===userId&&visibleEvaluations(teacherData.evaluations,false).some(e=>e.feedback.some(f=>f.clips.some(c=>c.asset_id===asset.id)));
-    if(!evaluationClip&&!comments.some(comment=>comment.asset_id===asset.id||comment.feedback?.some(f=>f.clips.some(c=>c.asset_id===asset.id))))continue;
-    if(row.teacher_id===userId)return true;
-    try{
-      const access=await authorizeLessonReader(db,userId,row.class_id,row.lesson_id,{cacheKey});
-      const privateThread=access.assignment||access.commentsPrivate||Boolean(row.comments_private);
-      if(row.scope==='teacher'||!privateThread||row.student_id===userId)return true;
-    }catch(error){if(error?.status!==403)throw error;}
+    const comment=comments.find(item=>item.asset_id===asset.id||item.feedback?.some(f=>f.clips.some(c=>c.asset_id===asset.id)));
+    if(!evaluationClip&&!comment)continue;
+    // Only identified feedback in the viewer's own thread can outlive enrollment.
+    // Unidentified legacy media still needs normal lesson access.
+    const returnedFeedback=evaluationClip||(teacherData&&row.student_id===userId&&validId(comment.id));
+    if(await canReadVideoRow(db,userId,row,cacheKey,returnedFeedback))return true;
   }
   return false;
 }
@@ -1022,11 +1063,9 @@ export async function loadLessonCommentRevisions(database,userId,lessonId,classI
   }
   const cacheKey=database?.[RAW_DB]||database;
   const db=primary(database);
-  const {isTeacher,assignment,commentsPrivate:itemCommentsPrivate}=await authorizeLessonReader(db,userId,classId,lessonId,{cacheKey});
+  const {isTeacher,assignment,ownThreadOnly,commentsPrivate:itemCommentsPrivate}=await authorizeThreadReader(db,userId,classId,lessonId,{cacheKey});
 
-  const teacherMeta=await db.prepare(
-    'SELECT teacher_id,revision,comments_private,updated_at FROM lesson_teacher_comment_blobs WHERE lesson_id=? AND class_id=?'
-  ).bind(lessonId,classId).first();
+  const teacherMeta=await loadBroadcast(db,lessonId,classId,ownThreadOnly,false);
   const commentsPrivate=Boolean(assignment||forcePrivate||itemCommentsPrivate||teacherMeta?.comments_private);
 
   // Privacy is purely a read-scope check on the exact same storage layout.
@@ -1065,12 +1104,10 @@ export async function loadLessonComments(database,userId,lessonId,classId,{force
   }
   const cacheKey=database?.[RAW_DB]||database;
   const db=primary(database);
-  const {isTeacher,assignment,commentsPrivate:itemCommentsPrivate,teacherId:classTeacherId}=await authorizeLessonReader(db,userId,classId,lessonId,{cacheKey});
+  const {isTeacher,assignment,ownThreadOnly,commentsPrivate:itemCommentsPrivate,teacherId:classTeacherId}=await authorizeThreadReader(db,userId,classId,lessonId,{cacheKey});
 
   if(studentIds!==null&&(!Array.isArray(studentIds)||studentIds.length>50||studentIds.some(id=>!validId(id))))throw err('INVALID_REQUEST','Invalid student thread selection.',400);
-  const teacherRow=await db.prepare(
-    'SELECT teacher_id,revision,comments_private,updated_at'+(includeTeacher?',teacher_comments_data':'')+' FROM lesson_teacher_comment_blobs WHERE lesson_id=? AND class_id=?'
-  ).bind(lessonId,classId).first();
+  const teacherRow=await loadBroadcast(db,lessonId,classId,ownThreadOnly,includeTeacher);
   const commentsPrivate=Boolean(assignment||forcePrivate||itemCommentsPrivate||teacherRow?.comments_private);
 
   // Restrict rows in SQL, not after loading compressed private documents.
@@ -1169,6 +1206,41 @@ async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,n
   return {classRevision:row.class_revision,assignment:matchedItem.type==='assignment'?matchedItem:null};
 }
 
+async function studentThreadForSave(db,lessonId,studentId,assignment){
+  const questionIds=new Set((assignment?.comments??[])
+    .filter(c=>validId(c.id)&&c.comment_kind==='question'&&c.status!=='draft'&&c.timestamp!=null&&Number.isFinite(Number(c.timestamp)))
+    .map(c=>c.id));
+  const existing=await db.prepare(
+    'SELECT class_id,student_revision,last_student_request_id'+(questionIds.size?',student_comments_data':'')+
+    ' FROM lesson_student_comment_blobs WHERE lesson_id=? AND student_id=?'
+  ).bind(lessonId,studentId).first();
+  return {existing,questionIds};
+}
+
+// The player treats each published reply to a timed question as its answer.
+// A whole-thread save may reorder comments, but must preserve that reply.
+async function protectCheckpointAnswers(questionIds,existing,comments){
+  if(!questionIds.size)return;
+  const locked=()=>err('CHECKPOINT_LOCKED','This quiz checkpoint has already been submitted and locked.',409);
+  const isAnswer=c=>c.status!=='draft'&&questionIds.has(c.parent_comment_id);
+  const answers=new Map();
+  const idCounts=new Map();
+  for(const comment of comments){
+    idCounts.set(comment.id,(idCounts.get(comment.id)??0)+1);
+    if(!isAnswer(comment))continue;
+    if(answers.has(comment.parent_comment_id))throw locked();
+    answers.set(comment.parent_comment_id,comment);
+  }
+  for(const answer of answers.values()){
+    if(idCounts.get(answer.id)>1)throw locked();
+  }
+  for(const prior of await gunzipJson(existing?.student_comments_data,[])){
+    if(!isAnswer(prior))continue;
+    const next=answers.get(prior.parent_comment_id);
+    if(!next||canonicalJson(next)!==canonicalJson(prior))throw locked();
+  }
+}
+
 export async function saveStudentLessonComments(
   database,
   studentId,
@@ -1187,9 +1259,7 @@ export async function saveStudentLessonComments(
   const validated=validateCommentArray(comments,{requireTarget:false});
   const attachmentIds=await validateCommentAttachments(db,studentId,validated);
 
-  const existing=await db.prepare(
-    'SELECT class_id,student_revision,last_student_request_id FROM lesson_student_comment_blobs WHERE lesson_id=? AND student_id=?'
-  ).bind(lessonId,studentId).first();
+  const {existing,questionIds}=await studentThreadForSave(db,lessonId,studentId,assignment);
   if(existing&&existing.class_id!==class_id)throw err('FORBIDDEN','This comment thread does not belong to this class.',403);
   if(existing&&existing.last_student_request_id===client_request_id){
     return {lesson_id:lessonId,student_id:studentId,student_revision:existing.student_revision,replayed:true};
@@ -1201,6 +1271,7 @@ export async function saveStudentLessonComments(
       student_revision:currentRev
     });
   }
+  await protectCheckpointAnswers(questionIds,existing,validated);
   const compressed=await gzipJson(validated);
   const refs=await mediaReferenceSet(validated);
   const published=await publishedCommentMetadata(validated);

@@ -1,0 +1,25 @@
+# Keep source, documentation, scripts and generated text identical across platforms.
+* text=auto eol=lf
+
+# Preserve media, archives, fonts and binary fixtures byte for byte.
+*.[jJ][pP][gG] -text
+*.jpeg -text
+*.png -text
+*.gif -text
+*.webp -text
+*.ico -text
+*.[mM][pP]4 -text
+*.[wW][eE][bB][mM] -text
+*.mov -text
+*.mp3 -text
+*.wav -text
+*.pdf -text
+*.zip -text
+*.gz -text
+*.tar -text
+*.woff -text
+*.woff2 -text
+*.ttf -text
+*.otf -text
+*.wasm -text
+*.bin -text

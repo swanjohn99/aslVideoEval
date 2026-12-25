@@ -5,13 +5,13 @@ let preloadPromise = null;
 export function preloadAuthoringModules(loaders = null) {
   if (loaders) {
     const loadInstructions = loaders.loadInstructions || (() => import('./studio-authoring-instructions.js'));
-    const loadEditor = loaders.loadEditor || (() => import('./studio-authoring-editor.js'));
+    const loadEditor = loaders.loadEditor || (() => import('./studio-authoring-shell.js'));
     return Promise.all([loadInstructions(), loadEditor()]).then(([instructions, editor]) => ({instructions, editor}));
   }
   if (!preloadPromise) {
     preloadPromise = Promise.all([
       import('./studio-authoring-instructions.js'),
-      import('./studio-authoring-editor.js')
+      import('./studio-authoring-shell.js')
     ]).then(([instructions, editor]) => ({instructions, editor})).catch(error => {
       preloadPromise = null;
       throw error;
@@ -53,7 +53,7 @@ export function scheduleAuthoringPreload({
     idleId = win.requestIdleCallback(run, {timeout: fallbackDelayMs});
   } else {
     timerId = (win?.setTimeout || setTimeout)(run, fallbackDelayMs);
-    timerId?.unref?.();
+    if (typeof timerId !== 'number') Object(timerId).unref?.();
   }
   return cleanup;
 }

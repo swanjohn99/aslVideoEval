@@ -9,12 +9,28 @@ This document is the authoritative testing guide, combined with the shared safeg
 - **Branch restrictions always apply.** On the exact `prototype` branch, [prototype-workflow.md](prototype-workflow.md) takes precedence and stops after lightweight preflight unless the owner explicitly requests extra testing or a production port. On every other branch (including `main`, feature branches, PRs, merge groups, detached HEAD, and unknown branches), all rules below apply alongside [main-workflow.md](main-workflow.md).
 - **Owner approval always applies.** A test task never waives the requirement to obtain explicit, scope-specific owner permission before editing any existing test, fixture, mock, helper, snapshot, or expected result, on any branch.
 
+### Automated, hybrid and manual tests
+
+Classify each scenario by **who can judge the expected outcome**, regardless of who starts the run. Follow the [owner’s policy for #570](https://github.com/swanjohn99/aslVideoEval/issues/570#issuecomment-8020363505) across the repository. Keep a valid scenario even when no meaningful automated assertion is available. Never invent a weak assertion to qualify it for CI.
+
+| Type | How to verify the outcome | Routine PR and merge-group acceptance |
+| --- | --- | --- |
+| Automated | A reliable assertion detects the relevant failure. Record the named test, its suite and the execution result. | Mandatory selection and execution. |
+| Hybrid | Keep the reliable assertions and document a separate manual check for the part that needs judgment. Track both results under the same scenario. | Only the automated checks are mandatory. Run the manual companion on demand. |
+| Manual | A reviewer follows a reproducible procedure and judges the outcome against explicit pass and fail criteria. No automated assertion is required. | Run on demand, outside routine acceptance. No recording, review or human sign-off is required by the PR gate. |
+
+For example, a test can verify that a saved feedback marker reopens the correct note. A reviewer can check whether the visible clip returns to the intended frame as the note opens. Together these form a hybrid scenario. A script can drive the manual steps and capture evidence without deciding the visual outcome.
+
+**Document each manual check** in the [coverage matrix](functional-coverage-matrix.md#manual-review-evidence) or link its procedure there. Specify the role, prerequisites, safe test data, steps or dispatch command, expected behavior, and what counts as a pass or failure. Use recordings or screenshots where useful. Record the revision, environment, reviewer, date, observations, verdict and evidence link when available. Missing evidence or an unfinished run leaves the review incomplete. A successful recording alone leaves the verdict pending.
+
+Keep manual procedures and capture scripts outside automated test discovery. Do not rename or omit an automated test to evade selection, downgrade a failure to manual review, or replace required RED–GREEN, original-test, coverage or mutation evidence with human judgment. Existing tests and acceptance controls retain their approval requirements.
+
 ### Risk-based testing during feature planning
 
-- Before implementing a new feature or behavioral/business-rule change, review the applicable rules, existing implementation, this guide and [functional coverage matrix](functional-coverage-matrix.md). Propose a testing matrix in the feature plan (issue or linked plan): user journeys, expected outcomes, affected rules, failure risks, selected test layer, existing evidence/gaps and mandatory PR selection.
+- Before implementing a new feature or behavioral/business-rule change, review the applicable rules, existing implementation, this guide and [functional coverage matrix](functional-coverage-matrix.md). Propose a testing matrix in the feature plan (issue or linked plan): user journeys, expected outcomes, affected rules, failure risks, test type, selected layer, existing evidence and gaps, mandatory PR selection for automated checks and on-demand procedures for manual checks.
 - Discuss that matrix with the repository owner as part of planning. Consider permissions, persistence, cancellation, recovery, concurrency and accessibility wherever applicable; explain material exclusions and residual risks. Obtain the owner's agreement on scenarios and expected behavior before application implementation. Record agreement and its source in the plan; do not infer it from silence or a green CI run. If scope or expected behavior materially changes, update the plan and seek agreement on the affected scenarios before proceeding.
 - Choose focused unit tests for deterministic rules, integration tests for real storage/API/controller boundaries, and native browser tests for important user journeys and behavior dependent on the browser. A simulated DOM, source-text assertion or mocked browser primitive is not native browser evidence. Reuse existing suites, fixtures and discovery; use synthetic data and isolated environments. Select the smallest sufficient set of tests justified by risk; there is no required browser coverage percentage or arbitrary test count. Existing coverage, mutation and integrity gates still apply.
-- Record the agreed scenarios and their eventual assertion evidence in the existing functional coverage matrix, keeping planned, partial, verified and deferred gaps distinct. Follow the red-green convention below, prefer separate new test files, and verify each is selected and executed by mandatory PR acceptance. Owner agreement on scenarios is not permission to edit existing tests or an original-test exception.
+- Record the agreed scenarios and their automated results and manual verdicts in the existing functional coverage matrix, keeping planned, partial, verified and deferred gaps distinct. Follow the red-green convention below. Prefer separate new files for automated tests and verify that mandatory PR acceptance selects and runs every new automated test, including the automated part of a hybrid scenario. Owner agreement on scenarios is not permission to edit existing tests or an original-test exception.
 
 ### Stable UI selectors
 
@@ -37,7 +53,7 @@ Preserve DOM structure and existing hooks during cosmetic changes to templates a
 ### Original test integrity
 
 - **Before making any changes to existing tests, obtain the repository owner's explicit permission.** Stop before editing, adding cases to an existing test file, deleting, renaming, moving, reformatting or otherwise changing an existing test, fixture, mock, helper, snapshot or expected result. Explain the affected files, proposed changes, why they are necessary, and the impact on existing assertions; wait for approval of that specific scope. A general implementation, fix, merge or CI repair request is not permission to edit existing tests. New tests in separate new files are allowed under the normal TDD rules. This instruction overrides general commit/push authorization and applies even if all tests are failing. Permission to edit does not waive the independent original-test gate or its separate owner-approved exception protocol.
-- Original behavioral suites run on the exact PR/merge-group candidate application with tests, fixtures, scripts, workflow selection and locked dependencies from the actual target base, in a disposable workspace. Both the original and normal candidate lanes must pass. Add new tests to the candidate lane; never edit original tests to bypass a failure.
+- Original behavioral suites run on the exact PR/merge-group candidate application with tests, fixtures, scripts, workflow selection and locked dependencies from the actual target base, in a disposable workspace. Both the original and normal candidate lanes must pass. Add new automated tests to the candidate lane; never edit original tests to bypass a failure.
 - Do not weaken original-test selection, overlay scope, dependency isolation, or the final gate. Intentional incompatible business-rule changes or changes requiring new dependencies need explicit owner review. The only original-test exception is the owner-authored, exact-head/base PR comment documented in the testing strategy below; agents must never post, edit, revoke or manufacture this approval on the owner's behalf. Do not invent an exemption or bypass the gate. Changes to acceptance control files require owner review; the advisory protected-code report remains enabled.
 - The protected-code audit distinguishes new test files, additions to existing tests, potential weakening, deletions/moves, fixtures/helpers, tooling and guidance. Prefer separate new test files where practical. Additions to existing tests require prior permission and remain reviewable; do not treat textual classification as proof of behavioral equivalence or an approval. Existing mandatory original/candidate lanes remain unchanged.
 
@@ -91,18 +107,20 @@ Prefer focused tests at the lowest layer that can actually demonstrate the outco
 
 Use the feature issue or its linked plan for the proposed and agreed matrix; the following is a reusable template, not a mandatory separate document:
 
-| Scenario / rule / role | Risk and priority | Expected observable result | Layer and rationale | Existing assertion or proposed test path | Mandatory PR job / command | Status / gap |
+| Scenario / rule / role | Risk and priority | Expected observable result | Type and rationale | Automated layer, assertion and PR job | Manual steps and decision criteria | Status / gap |
 | --- | --- | --- | --- | --- | --- | --- |
-| Stable scenario ID; link rule | Impact and failure mode | Success, denial or recovery outcome | Unit / integration / native browser | Exact test name/path when known | Existing job and selector | Proposed / agreed / partial / verified / deferred |
+| Stable scenario ID; link rule | Impact and failure mode | Success, denial or recovery outcome | Automated / hybrid / manual | Test path, name and selector if applicable | Procedure or link, pass and fail conditions if applicable | Proposed / agreed / partial / verified / deferred |
 
-Record owner agreement and its source, date or revision, relevant exclusions and accepted residual risks alongside the table. Mirror agreed scenarios in the existing functional coverage matrix (link the plan; add or extend the relevant rule/scenario rows). Keep planned rows clearly distinct from implemented and verified evidence. At PR review, record the actual assertion name and file, workflow/job/command, exact head/base run link and remaining gaps. A configured job, planned test or passing unrelated suite does not prove a scenario. Do not mark untested/deferred risks verified.
+Record owner agreement and its source, date or revision, relevant exclusions and accepted residual risks alongside the table. Mirror agreed scenarios in the existing functional coverage matrix (link the plan; add or extend the relevant rule/scenario rows). Keep planned rows clearly distinct from implemented and verified evidence. For automated checks, record the assertion name and file, job, command and exact head/base evidence at PR review. For manual checks, track the verdict separately and keep any unreviewed outcome visible as a gap. A configured job, planned test or passing unrelated suite does not prove a scenario. Do not mark untested/deferred risks verified.
 
 ### 4. Add tests using the existing framework and PR discovery
+
+The discovery steps apply to automated tests, including automated checks in hybrid scenarios. Use the [manual review register](functional-coverage-matrix.md#manual-review-evidence) for on-demand checks.
 
 1. Prefer new standalone files; obtain explicit scope-specific owner permission before editing any existing test, fixture, mock, helper, snapshot or expectation. Reuse existing fixtures without changing them; use isolated synthetic accounts/storage and controlled time or transports.
 2. Choose an existing mandatory suite. For example, new Node policy, authorization and synchronization files in `tests/functional-domain/*.test.js`, `tests/functional-authorization/*.test.js` and `tests/functional-sync/*.test.js` are selected by `npm run test:functional` (Functional policies and authorization). Classes integration files under `tests/classes-data/integration/*.test.js` are selected through `test:classes-data` / `test:all`. Native Chromium recovery files in `tests/functional-sync/browser/*.test.js` are selected by `npm run test:sync:browser`; native media files in `tests/media-functional/*.test.js` by `npm run test:media:lifecycle`. Classroom, accessibility and Classes/Library browser jobs include explicit file selectors; check the actual commands and installed browsers rather than relying on filenames.
 3. If the appropriate existing suite does not select the file, propose the minimal explicit selector or supported glob in its existing mandatory npm script or workflow, subject to owner review of acceptance-control changes. Do not add path filters, optional/conditional steps, skip markers, live-environment exceptions or a new framework just to accommodate a test. Keep browser installation out of browserless jobs.
-4. Verify discovery with the existing `tests/pr-test-inventory.test.js` (selected by `npm run test:quality` in Static analysis fixtures). It inventories root `tests/**/*.test.js|mjs|cjs` and resolves literal Node test paths/globs and npm run chains from unconditional PR/merge-group steps. It is a selection check, not proof of execution or adequate assertions; inspect the actual hosted suite result. New tests outside that inventory still require verified mandatory execution; do not assume discovery. Preserve existing exceptions unchanged.
+4. Verify discovery with the existing `tests/pr-test-inventory.test.js` (selected by `npm run test:quality` in Static analysis fixtures). It inventories root `tests/**/*.test.js|mjs|cjs` and resolves literal Node test paths/globs and npm run chains from unconditional PR/merge-group steps. It is a selection check, not proof of execution or adequate assertions; inspect the actual hosted suite result. New automated tests outside that inventory still require verified mandatory execution. Check their actual selectors. Preserve existing exceptions unchanged.
 5. For behavioral changes, follow the [red-green convention](#test-driven-development-and-red-green-verification--phase-4): write the new test before application edits, capture its expected RED assertion, add the new `tests/red-green/<id>.json` declaration and same-name standalone `.test.js` with exact paths/name/message, obtain GREEN using identical proof bytes, and run full PR acceptance. The focused runner supports Node and Chromium; use additional ordinary suites for other browser engines or complementary cases. Do not fake RED, reuse historical declarations or weaken assertions. Documentation-only changes with no runtime diff require no behavioral declaration.
 6. Verify the exact candidate/base hosted run: the selected mandatory job actually ran and passed the test, the inventory passed, red-green and original-test lanes passed as applicable, and final `PR acceptance` passed. Prefer local preflight when available. Keep the existing [test-integrity operating checklist](pr-acceptance-enforcement.md), protected-code audit, original-test gate, owner-only exception and coverage/mutation protections intact. Scenario approval is distinct from permission to edit existing tests, change enforcement or grant an original-test exception.
 
@@ -152,7 +170,7 @@ Shared setup final local verification: clean npm ci; npm run acceptance -- 83f46
 
 ## Running the combined checks
 
-GitHub Actions is the authoritative PR acceptance environment. Use local checks first where possible. However, no developer-local runtime is required for merging. All isolated test workflows run on every PR and merge group. The inventory fixture checks that each test file is selected by an unconditional workflow or explicitly listed as a live-environment exception. There are currently no live exceptions in the automated test inventory. The consolidated `PR acceptance checks` workflow runs all former mandatory jobs concurrently, adds the standalone Cloudflare build (including Slide Recorder), and finishes with a stable `PR acceptance` check that fails unless every direct dependency succeeds. No duplicate PR workflows run. No deployment or remote test is part of acceptance.
+GitHub Actions is the authoritative PR acceptance environment. Use local checks first where possible. However, no developer-local runtime is required for merging. Every PR and merge group requires automated acceptance under the [preflight rules](#local-preflight). The inventory fixture checks that each inventoried automated test file is selected by an unconditional workflow or explicitly listed as a live-environment exception. On-demand manual checks do not count toward this requirement. There are currently no live exceptions in the automated test inventory. The consolidated `PR acceptance checks` workflow runs all former mandatory jobs concurrently, adds the standalone Cloudflare build (including Slide Recorder), and finishes with a stable `PR acceptance` check that fails unless every direct dependency succeeds. No duplicate PR workflows run. No deployment or remote test is part of acceptance.
 
 ### Prototype preflight
 
@@ -236,33 +254,61 @@ Use Node 22 as in CI. Run npm ci and resolve the actual base with git merge-base
 
 Run npm run acceptance:functional -- BASE for the three new browserless jobs together. For local browser checks run `npx playwright install chromium`. npm run build:cloudflare includes the recorder build. CI uploads reports from test-results even on test failure when available. Missing evidence fails the job. The workflow configuration does not establish repository protection settings. See [PR acceptance enforcement](pr-acceptance-enforcement.md) for the required repository configuration and verification.
 
+## Manual video review (#570)
+
+In GitHub Actions choose **Manual video review → Run workflow**. Select the branch and choose `feedback`, `quiz`, `offline`, `replacement`, `correction`, `recorder`, `caption-desktop`, `caption-mobile`, `studio-desktop`, `studio-mobile` or `all`. The [workflow](../.github/workflows/manual-video-review.yml) runs only on dispatch. Studio journeys use isolated synthetic accounts and the committed standard and alternate MP4s. Caption journeys show an isolated specimen using production CSS. Studio layout journeys open published feedback at desktop and phone widths. The recorder uses labeled canvas streams and a controlled extension transport. It produces a separate `recorder-export.mp4` for composition review. This does not establish physical camera, actual extension arrangement or signing visibility. No staging credentials are needed.
+
+Download the artifact from the run summary within seven days. Extract it and open `index.md`. Keep each WebM and its same-name SRT together. Load the SRT in your video player and jump to the listed **recording time**. The timestamp visible inside the lesson is the **clip time**. Watch the transitions inside each red interval. The border and instructions remain visible with subtitles off.
+
+Record the run URL, revision, role, interval, reviewer, date, observation and verdict in the issue. Link the result from the [manual review register](functional-coverage-matrix.md#manual-review-evidence). A successful script means the evidence was collected. Human review remains pending until someone checks it. If a journey fails, read the last caption and the summary. Missing footage or captions makes the evidence incomplete. Fix the underlying problem and run that journey again.
+
+For local review on macOS or Ubuntu, use Node 22, the existing browser setup, FFmpeg with libvpx and drawtext, ffprobe, and Arial Bold on macOS or DejaVu Sans Bold on Ubuntu. Run `node scripts/video-review/run.mjs all` or substitute one journey. Results go under `test-results/review-*/`. Only the recorded role appears in each session file. Install locked recorder dependencies with `npm ci --prefix slide-recorder` before running the recorder journey. Classroom creation, sign-in and quiz preparation happen before recording. The runner uses source-timed step messages and the shared verbose status formatter. It omits raw browser exceptions, URLs and console output from subtitles.
+
 ## Headless and visible browser tests
 
 Use Node 22 and npm at the repository root. Run `npm ci` and `npx playwright install chromium`. On Linux install system dependencies too with `npx playwright install --with-deps chromium`. The browser suites use Playwright Chromium (with automatic OS-aware Chrome/Chromium fallback in `scripts/browser-launch.cjs`, or explicit `ASL_TEST_BROWSER`). Slide Recorder starts its own server on port 4173 and its aggregate installs its nested lockfile.
 
-All `--headed`, `--headless`, `--slow-mo`, and `--debug` flags are manual developer conveniences exposed through `npm run test:browser` (`scripts/browser-test-runner.mjs`), completely independent of the PR acceptance gate. GitHub Actions and the individual `test:*` package scripts remain untouched literal commands running headless by default; those scripts still honor `HEADED=1`, `BROWSER_SLOW_MO`, and `PWDEBUG=1` via `scripts/browser-launch.cjs` when run directly. The exact same `npm run test:browser` commands work on **Windows PowerShell**, **macOS (zsh/bash)**, and **Linux**. Use a graphical session on Linux.
+All `--head` (alias `--headed`), `--headless`, `--verbose`, `--slow-mo`, and `--debug` flags are manual developer conveniences exposed through `npm run test:browser` (`scripts/browser-test-runner.mjs`), completely independent of the PR acceptance gate. GitHub Actions and the direct browser-test package scripts use their standard headless commands. The direct scripts still honor `HEADED=1`, `BROWSER_SLOW_MO`, and `PWDEBUG=1` via `scripts/browser-launch.cjs` when run directly. The exact same `npm run test:browser` commands work on **Windows PowerShell**, **macOS (zsh/bash)**, and **Linux**. Use a graphical session on Linux.
 
 | Mode / option | CLI flag | Environment equivalent |
 | --- | --- | --- |
 | Headless (default / CI) | `--headless` | `HEADED=0` (or unset) |
-| Visible Chromium (`slowMo: 0` default) | `--headed` | `HEADED=1` |
+| Visible Chromium (`slowMo: 0` default) | `--head` or `--headed` | `HEADED=1` |
+| Detailed append-only reporting | `--verbose` | — |
+| Continue local suites after a failed suite | `--continue-on-failure` | — |
 | Slow down actions (milliseconds) | `--slow-mo=500` or `--slow-mo 500` | `BROWSER_SLOW_MO=500` |
 | Playwright Inspector (implies visible) | `--debug` | `PWDEBUG=1` |
 | Target environment (`test:browser`) | `--target=local\|staging\|prototype` | `CLIPRESPONSE_BROWSER_TARGET` |
+| Media acquisition mode (`test:browser`) | `--media=upload\|record\|camera` | `CLIPRESPONSE_MEDIA_MODE` |
 | List runnable suites for a target | `--list` | — |
 | Filter suites (`test:browser`) | `--suite=classroom,sync` | — |
 
 Common commands (identical on Windows PowerShell, macOS, and Linux):
 
 ```sh
-npm run test:browser -- --suite=library-teaching --headed
+npm run test:browser -- --suite=library-teaching
+npm run test:browser -- --suite=library-teaching --head
+npm run test:browser -- --suite=library-teaching --verbose
+npm run test:browser -- --suite=captions,media,accessibility --continue-on-failure --verbose
+npm run test:browser -- --suite=library-teaching --head --verbose
 npm run test:browser -- --suite=classroom --headed --slow-mo=500
+npm run test:browser -- --suite=media --media=record --verbose
+npm run test:browser -- --suite=media --media=record --head --verbose
+npm run test:browser -- --suite=media --media=camera --headed --verbose
 npm run test:browser -- --list
 npm run test:browser -- --target=local --debug
 npm run test:browser -- --target=staging --list
 npm run test:browser -- --target=staging --headed
 npm run test:browser -- --target=prototype --headed
 ```
+
+By default the runner stops at the first failed suite. Add `--continue-on-failure` to a local `npm run test:browser` command to run the remaining selected suites in order. It prints each suite’s outcome and one final count of passed, failed and unrun suites, even without `--verbose`. The process returns the first failing suite’s exit code after ordinary failures. Launch errors and child termination by signal still stop the run. The flag applies between suites only. It does not retry tests, change individual suite behavior or enable recording. Single commands (`--node-test`, `--script`) and nonlocal targets reject it.
+
+See [browser acceptance timings](browser-acceptance-timing.md) for the #570 measurements of repeated browser work and independent replay.
+
+Omit `--verbose` for the runner’s standard output. Verbose mode shows suite and test starts, progress, outcomes, durations, and failure details as the underlying runner emits them. Node 22 may buffer events from later files while an earlier file is running. The recorder also shows explicit Playwright `test.step` steps. Standalone scripts report their start, elapsed time and exit outcome, alongside their existing output.
+
+Tests discovered by the existing Node file patterns or Playwright config inherit this reporting. Use `node scripts/browser-test-runner.mjs --node-test <paths...> --verbose` for an isolated Node suite, or register a new named suite in the shared runner’s normal suite configuration so it appears under `npm run test:browser -- --list`. Use the shared recorder Playwright config for new recorder tests.
 
 Returning to default headless behavior: omit `--headed`/`--debug` (and if you previously exported environment variables, run `$env:HEADED = '0'; Remove-Item Env:BROWSER_SLOW_MO, Env:PWDEBUG -ErrorAction SilentlyContinue` in PowerShell or `unset HEADED BROWSER_SLOW_MO PWDEBUG` in zsh/bash).
 
@@ -271,6 +317,19 @@ Conflicting options (`--headed --headless`, `--headless --debug`), invalid `--sl
 Note on timeouts: several suites set `node:test` timeouts (60s–180s) and `page.setDefaultTimeout` (15s–20s). Large `--slow-mo` delays or extended pauses in `--debug` (Playwright Inspector) can exceed those timeouts; use smaller `--slow-mo` values (e.g. `100`–`500`) or target a single suite with `--suite=<name>`.
 
 For `--target=staging` and `--target=prototype` credential setup (including macOS Keychain support and single-use prototype login artifacts), see [Local staging and prototype browser tests](local-staging-browser-tests.md).
+
+### Opt-in recording and physical camera modes (#573)
+
+Video-dependent Studio journeys default to `--media=upload` (fast committed MP4 fixtures in PR acceptance and preflight). Recording variants are strictly opt-in and never run in routine PR acceptance, local preflight, prototype validation, or deployment:
+
+- `--media=record` launches Chromium with `--use-fake-device-for-media-stream` and `--use-fake-ui-for-media-stream` (and auto-granted camera/microphone permissions) on `--target=local` only. Works headlessly or with `--head`/`--headed`, independently of `--verbose`. Simulated camera frames do **not** verify physical camera hardware or OS permission prompts.
+- `--media=camera` is strictly human-initiated on a local interactive workstation (`--headed` or `--debug`, `--target=local`, interactive TTY, outside CI/cloud workspaces). It passes **no** fake-device or auto-grant flags, never falls back to simulated capture, sets `CLIPRESPONSE_DISABLE_VISUAL_SCREENSHOTS=1` so live webcam frames are never written to disk, and uses a 60-second prompt wait for real browser/OS prompts.
+
+**Physical-camera operator checklist** (standalone walkthrough: `HEADED=1 node tests/media-functional/manual/physical-camera-walkthrough.mjs`):
+
+1. Confirm you are on a local interactive machine with a non-sensitive test scene; only isolated synthetic local accounts and a temporary local dev server are used (never staging or production).
+2. When Chromium (and macOS/OS privacy settings) prompts for **Camera & Microphone** access (the shared recorder requests `audio: true` by default unless audio is disabled), click **Allow** to verify real capture, preview, upload, fresh-session seek/playback, and hardware track release (`readyState: "ended"`), or click **Block** to verify the actionable `Camera unavailable` denial state.
+3. Confirm the camera indicator turns off immediately on Stop/Close and record the manual observation and verdict separately in [functional-coverage-matrix.md](functional-coverage-matrix.md#opt-in-recording-and-physical-camera-journeys-573).
 
 | Suite / target | Command | Supported target |
 | --- | --- | --- |

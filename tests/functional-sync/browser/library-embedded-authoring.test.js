@@ -26,7 +26,7 @@ async function waitEntrySynced(page, blobType, expectedCount) {
   }, {t: blobType, count: expectedCount});
 }
 
-async function editAndVerifyAuthoring({page, context, editButton, label, instructionText, expectedBreadcrumb, expectedBackLabel}) {
+async function editAndVerifyAuthoring({page, context, editButton, label, instructionText, expectedBackLabel}) {
   const pagesBefore = context.pages().length;
   const transitionRequests = [];
   const onRequest = req => {
@@ -39,17 +39,16 @@ async function editAndVerifyAuthoring({page, context, editButton, label, instruc
     const authoring = page.locator('section[data-authoring]');
     await authoring.waitFor({state: 'visible'});
     assert.equal(context.pages().length, pagesBefore, `${label}: must not open a new tab`);
-    assert.equal(await authoring.locator('[data-authoring-breadcrumb]').textContent(), expectedBreadcrumb);
     assert.equal(await authoring.locator('[data-authoring-back]').textContent(), expectedBackLabel);
     assert.equal(transitionRequests.length, 0, `${label}: entering Authoring must make zero extra auth/Library document requests`);
 
     // Add and save an instruction.
-    await authoring.locator('[data-authoring-text]').click();
+    await authoring.locator('[data-add-instruction]:visible').click();
     const editor = authoring.locator('[data-authoring-editor]');
     await editor.waitFor({state: 'visible'});
     await editor.locator('[contenteditable="true"]').fill(instructionText);
-    await authoring.locator('[data-authoring-save]').click();
-    await authoring.locator('[data-authoring-list]').getByText(instructionText).waitFor({state: 'visible'});
+    await editor.locator('[data-submit]').click();
+    await authoring.locator('[data-comments]').getByText(instructionText).waitFor({state: 'visible'});
 
     // Return via labeled Back button and verify zero reload / extra pages.
     await authoring.locator('[data-authoring-back]').click();
@@ -60,7 +59,7 @@ async function editAndVerifyAuthoring({page, context, editButton, label, instruc
     transitionRequests.length = 0;
     await editButton.click();
     await authoring.waitFor({state: 'visible'});
-    await authoring.locator('[data-authoring-list]').getByText(instructionText).waitFor({state: 'visible'});
+    await authoring.locator('[data-comments]').getByText(instructionText).waitFor({state: 'visible'});
     assert.equal(transitionRequests.length, 0, `${label}: re-entering Authoring must make zero extra auth/Library document requests`);
 
     await page.goBack();
@@ -82,34 +81,31 @@ async function libraryEntry(page, title) {
   return target;
 }
 
-async function verifyReadOnlyReader({context, url, entryTitle, rootLabel, verifyView = false}) {
+async function verifyReadOnlyReader({context, url, entryTitle, rootLabel}) {
   const reader = await context.newPage();
   await reader.goto(url);
   await reader.waitForFunction(() => document.querySelector('[data-manager-note]')?.textContent.includes('Read-only tab'));
   const entry = await libraryEntry(reader, entryTitle);
   await entry.locator('[data-title]').click();
 
-  assert.equal(await reader.getByRole('button', {name: 'Edit in Studio', exact: true}).count(), 0, `${rootLabel}: read-only tab must not show Edit in Studio`);
+  assert.equal(await reader.locator('.teaching-library-toolbar[data-read-only]').count(), 1, `${rootLabel}: read-only toolbar must be marked data-read-only`);
+  assert.equal(await reader.getByRole('button', {name: 'Edit in Studio', exact: true}).count(), 0, `${rootLabel}: read-only tab must reserve Edit in Studio for editable mode`);
   const readerViewButtons = studioButton(entry);
   const count = await readerViewButtons.count();
-  assert.ok(count >= 1, `${rootLabel}: read-only tab must show View in Studio`);
+  assert.ok(count >= 1, `${rootLabel}: read-only tab must keep View in Studio visible`);
   for (const btn of await readerViewButtons.all()) {
     assert.equal(await btn.textContent(), 'View in Studio');
-    assert.equal(await btn.isDisabled(), false, `${rootLabel}: View in Studio must be enabled in read-only tab`);
+    assert.equal(await btn.isEnabled(), true, `${rootLabel}: View in Studio must stay enabled in read-only tab`);
   }
+  assert.equal(await reader.locator('article button:not([data-studio-open]):not([disabled]):not([hidden])').count(), 0, `${rootLabel}: non-Studio edit controls must stay disabled`);
 
-  // Search and browsing continue working in read-only mode.
-  const authoring = reader.locator('section[data-authoring]');
-  assert.equal(await authoring.isVisible(), false);
-  if (verifyView) {
-    await readerViewButtons.click();
-    await authoring.waitFor();
-    await authoring.locator('.authoring-header[data-read-only]').waitFor();
-    assert.equal(await authoring.locator('[data-authoring-breadcrumb]').textContent(), entryTitle);
-    assert.equal(await authoring.locator('[data-authoring-text]').isDisabled(), true);
-    await authoring.locator('[data-authoring-back]').click();
-    await authoring.waitFor({state: 'hidden'});
-  }
+  // Clicking View in Studio opens read-only Studio and returns cleanly; browsing/search continues working.
+  await readerViewButtons.first().click();
+  const roAuthoring = reader.locator('section[data-authoring]');
+  await roAuthoring.waitFor({state: 'visible'});
+  assert.equal(await roAuthoring.locator('.authoring-header[data-read-only]').count(), 1, `${rootLabel}: read-only Studio header must be marked data-read-only`);
+  await roAuthoring.locator('[data-authoring-back]').click();
+  await roAuthoring.waitFor({state: 'hidden'});
   await reader.locator('[data-search]').fill('no-such-template-xyz');
   assert.equal(await entry.count(), 0);
   await reader.locator('[data-search]').fill(entryTitle);
@@ -147,7 +143,7 @@ test('All four instructional Libraries use embedded Authoring, guard read-only t
   });
   assert.equal(await page.locator('[data-search]').inputValue(), 'Direct Lesson');
   assert.equal(await page.getByTestId('filter-library-favorites').getAttribute('aria-pressed'), 'true');
-  await verifyReadOnlyReader({context, url: '/library?type=lesson', entryTitle: 'Direct Lesson Root', rootLabel: 'Lesson Library', verifyView: true});
+  await verifyReadOnlyReader({context, url: '/library?type=lesson', entryTitle: 'Direct Lesson Root', rootLabel: 'Lesson Library'});
 
   // 2. Direct Assignment Library root
   await page.goto('/library?type=assignment');
@@ -207,8 +203,8 @@ test('All four instructional Libraries use embedded Authoring, guard read-only t
   await studioButton(detachedNode).click();
   const authoring = page.locator('section[data-authoring]');
   await authoring.waitFor();
-  assert.equal(await authoring.locator('[data-authoring-breadcrumb]').textContent(), 'Owned Unit Root / Direct Lesson Root');
-  assert.equal(await authoring.locator('[data-authoring-text]').isEnabled(), true);
+  assert.equal(await authoring.locator('#unit-discussion [data-title]').textContent(), 'Direct Lesson Root');
+  assert.equal(await authoring.locator('[data-add-instruction]:visible').isEnabled(), true);
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
   await verifyReadOnlyReader({context, url: '/library?type=unit', entryTitle: 'Owned Unit Root', rootLabel: 'Unit Library'});

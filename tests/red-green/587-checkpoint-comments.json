@@ -1,0 +1,10 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "cloudflare/response-comment-blobs.js"
+  ],
+  "reason": "Prevent whole-thread student saves from changing or removing accepted video checkpoint answers (#587).",
+  "name": "student thread saves preserve submitted assignment checkpoint answers",
+  "message": "RED-GREEN: student thread saves preserve submitted assignment checkpoint answers",
+  "browser": "none"
+}

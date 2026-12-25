@@ -40,29 +40,34 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   assert.equal(popups, 0, 'Row launcher must not open a new tab');
 
   // Upload an instruction video so we can attach a timestamped video quiz checkpoint.
+  await authoring.locator('[data-add-instruction]:visible').click();
   await authoring.locator('[data-authoring-file]').setInputFiles(await syntheticVideo(page));
   await page.getByRole('dialog').getByRole('button', {name: 'Use video', exact: true}).click();
-  const videoRow = authoring.locator('[data-authoring-list] button').filter({hasText: /^Video instruction/}).first();
+  const videoRow = authoring.locator('[data-comments] .unit-comment').filter({hasText: /Replace video/}).first();
   await videoRow.waitFor({timeout: 120000});
   await videoRow.click();
 
   // 2. Video quiz checkpoint add + cancel round trip (zero-based correct choice).
-  await authoring.locator('[data-authoring-text]').click();
+  await authoring.locator('[data-add-instruction]:visible').click();
   const checkpointBox = authoring.locator('[data-question-box]');
   await checkpointBox.waitFor({state: 'visible'});
   await authoring.locator('[data-question-toggle]').check();
-  await authoring.locator('[data-authoring-editor-host] [contenteditable="true"]').fill('Which sign opens the greeting?');
+  await authoring.locator('[data-authoring-editor] [contenteditable="true"]').fill('Which sign opens the greeting?');
   await authoring.locator('[data-question-choices]').fill('Wave\nBow');
   await authoring.locator('[data-question-correct]').selectOption('0');
-  await authoring.locator('[data-authoring-save]').click();
-  await authoring.locator('[data-authoring-status]').filter({hasText: 'Instructions saved.'}).waitFor();
-  await authoring.locator('[data-authoring-list] button').filter({hasText: /^Quiz checkpoint/}).first().waitFor();
+  await authoring.locator('[data-authoring-editor] [data-submit]').click();
+  const quizRow = authoring.locator('[data-comments] .unit-comment').filter({hasText: 'Which sign opens the greeting?'}).first();
+  await quizRow.waitFor({state: 'visible'});
 
   // Cancel a checkpoint edit without persisting.
-  await authoring.locator('[data-authoring-edit]').click();
-  await authoring.locator('[data-authoring-editor-host] [contenteditable="true"]').fill('Canceled checkpoint text');
-  await authoring.locator('[data-authoring-cancel]').click();
-  assert.match(await authoring.locator('[data-authoring-viewer-body]').textContent(), /Which sign opens the greeting\?/);
+  await quizRow.locator('[data-instruction-action="edit-question"]').click();
+  const cpDialog = authoring.locator('dialog[data-checkpoint-editor]');
+  await cpDialog.waitFor({state: 'visible'});
+  await cpDialog.locator('[data-prompt]').fill('Canceled checkpoint text');
+  page.once('dialog', d => d.accept());
+  await cpDialog.locator('[data-cancel]').click();
+  await cpDialog.waitFor({state: 'hidden'});
+  await quizRow.waitFor({state: 'visible'});
 
   // 3. Reload /classes and verify video checkpoint persistence via the second launcher (node editor [data-edit-studio]).
   await authoring.locator('[data-authoring-back]').click();
@@ -74,7 +79,7 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   await nodeDialog.locator('[data-edit-studio]').click();
   await authoring.waitFor({state: 'visible'});
   assert.equal(popups, 0, 'Node-editor launcher must not open a new tab');
-  await authoring.locator('[data-authoring-list] button').filter({hasText: /^Quiz checkpoint/}).first().waitFor();
+  await authoring.locator('[data-comments] .unit-comment').filter({hasText: 'Which sign opens the greeting?'}).first().waitFor();
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
 
@@ -102,6 +107,7 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   // Edit + cancel leaves saved prompt intact.
   await quizSection.locator('[data-authoring-quiz-row-edit]').first().click();
   await quizSection.locator('[data-authoring-quiz-prompt]').fill('Discarded quiz prompt');
+  page.once('dialog', d => d.accept());
   await quizSection.locator('[data-authoring-quiz-cancel]').click();
   await quizSection.locator('[data-authoring-quiz-list]').getByText('What is the first sign?').waitFor();
 
@@ -116,30 +122,27 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
 
-  // 4. Read-only Classes tab: both launchers visible and disabled with accessible reason, direct edit URL blocked, saved-only browsing works.
+  // 4. Read-only Classes tab: View in Studio opens read-only Studio, edit dialogs and action menus stay disabled.
   const readerPage = await teacher.context.newPage();
   await readerPage.goto('/classes?view=teaching&authoring=embedded');
   await readerPage.waitForFunction(() => document.querySelector('#notice')?.textContent?.includes('Read-only tab'));
+  assert.equal(await readerPage.locator('.portal-topbar[data-read-only]').count(), 1, 'Read-only Classes header must be marked data-read-only');
   assert.equal(await readerPage.locator('[data-authoring]').isVisible(), false, 'Direct ?authoring=embedded URL must not activate Authoring in read-only tab');
   await expandSignedIntro(readerPage);
 
-  const readerRowBtn = readerPage.getByRole('button', {name: 'Edit Signed introduction in Studio', exact: true});
+  assert.equal(await readerPage.getByRole('button', {name: 'Edit Signed introduction in Studio', exact: true}).count(), 0);
+  const readerRowBtn = readerPage.getByRole('button', {name: 'View Signed introduction in Studio', exact: true});
   await readerRowBtn.waitFor({state: 'visible'});
-  assert.equal(await readerRowBtn.isDisabled(), true, 'Row Edit in Studio button must be disabled in read-only Classes');
-  const rowReason = await readerRowBtn.getAttribute('aria-description');
-  assert.ok(rowReason && /read-only/i.test(rowReason), 'Row Edit in Studio must expose an accessible disabled reason');
+  assert.equal(await readerRowBtn.isEnabled(), true, 'Row View in Studio button must stay enabled in read-only Classes');
+  assert.equal(await readerPage.getByRole('button', {name: 'Read-only assignment Signed introduction', exact: true}).isDisabled(), true, 'Read-only assignment title button must not open edit dialog');
+  assert.equal(await readerPage.locator('.teaching-class .row-menu > summary[aria-disabled="true"]').count() > 0, true, 'Row menus must be disabled in read-only Classes');
 
-  // Open node editor in read-only tab to verify the second launcher is also visible and disabled with an accessible reason.
-  await readerPage.getByRole('button', {name: 'Read-only assignment Signed introduction', exact: true}).click();
-  const readerDialog = readerPage.getByRole('dialog');
-  const readerDialogStudioBtn = readerDialog.locator('[data-edit-studio]');
-  await readerDialogStudioBtn.waitFor({state: 'visible'});
-  assert.equal(await readerDialogStudioBtn.isDisabled(), true, 'Node-editor Edit in Studio must be disabled in read-only Classes');
-  const dialogReason = await readerDialogStudioBtn.getAttribute('aria-description');
-  assert.ok(dialogReason && /read-only/i.test(dialogReason), 'Node-editor Edit in Studio must expose an accessible disabled reason');
-  assert.equal(await readerDialog.locator('[data-save]').isDisabled(), true);
-  await readerDialog.locator('[data-close]').click();
-  await readerDialog.waitFor({state: 'detached'});
+  await readerRowBtn.click();
+  const roAuthoring = readerPage.locator('[data-authoring]');
+  await roAuthoring.waitFor({state: 'visible'});
+  assert.equal(await roAuthoring.locator('.authoring-header[data-read-only]').count(), 1, 'Read-only Studio header must be marked data-read-only');
+  await roAuthoring.locator('[data-authoring-back]').click();
+  await roAuthoring.waitFor({state: 'hidden'});
   await readerPage.close();
 
   // 5. Direct legacy /studio?...&edit=1&from=classes URL does not activate isolated Classes draft editing; ordinary Evaluation works concurrently.

@@ -1,18 +1,176 @@
 # Functional coverage matrix
 
-This inventory maps every top-level confirmed rule and the seven nested splitting rules in [business-rules.md](business-rules.md), at integration baseline `83f461c40a274fa8c60091bada3d035b0f682008`. Rule identifiers are section names and bullet ordinals; links point to the canonical statement. A row is **partial** unless its complete outcome has been verified. A passing suite does not certify every sentence of a rule. Manual review and source-text assertions are not execution evidence.
+This inventory maps every top-level confirmed rule and the seven nested splitting rules in [business-rules.md](business-rules.md), at integration baseline `83f461c40a274fa8c60091bada3d035b0f682008`. Rule identifiers are section names and bullet ordinals; links point to the canonical statement. A row is **partial** unless its complete outcome has been verified. A passing suite does not certify every sentence of a rule. Track human verdicts separately from automated execution. A source-text assertion cannot establish runtime behavior.
 
 ## Feature-planning scenario register (current procedure)
 
 For each new feature or intentional behavioral/business-rule change, follow the [risk-based feature planning procedure](testing-strategy.md#risk-based-feature-planning-current-operating-procedure). Before application implementation, record the proposed test matrix in the feature issue or linked plan and discuss the scenarios and expected outcomes with the owner. After agreement, record the agreed scenarios here in the relevant rule rows or a clearly identified feature-specific subsection, linking the plan and owner agreement. Do not claim owner agreement, execution or coverage that has not occurred.
 
-Use this row format when extending the register; it is a template, not an implemented scenario:
+Use the [test type definitions](testing-strategy.md#automated-hybrid-and-manual-tests) for each new or revised scenario. The following row is a template. Use the same scenario ID for both parts of a hybrid test. Mark an inapplicable column with a dash.
 
-| Feature / scenario ID / linked rule | Risk, role and expected outcome | Selected layer / rationale | Test path and named assertion (existing or planned) | Mandatory PR job / command / evidence link | Status / residual gap |
+| Scenario ID, rule and role | Type | Risk and expected outcome | Automated evidence | Manual evidence | Status and residual gap |
 | --- | --- | --- | --- | --- | --- |
-| Link agreed plan and rule | Failure risk and observable result | Unit / integration / native browser | Exact path/name when known | Existing selector; add exact head/base run when verified | Proposed / agreed / partial / verified / deferred |
+| Link the agreed plan and rule | Automated / hybrid / manual | What could fail and what the user should observe | Layer, test path, named assertion, mandatory job and exact head/base result | Link to the procedure and verdict below | Proposed / agreed / partial / verified / deferred |
 
 Consider permissions, persistence, cancellation, recovery, concurrency and accessibility where applicable, as well as normal journeys and business rules. Link material exclusions and owner-accepted deferrals from the feature plan. Update rows at PR review with actual assertions, execution results and unresolved risks. A planned scenario or source-text match is not verified evidence; a partial assertion must remain partial. Reuse existing rows when the same scenario already exists rather than duplicating coverage claims. There is no browser coverage percentage or arbitrary test-count requirement; existing coverage/mutation gates and original-test protections remain unchanged.
+
+### Manual review evidence
+
+Keep an on-demand register for manual tests and the human part of hybrid scenarios. Record the scenario ID, role, setup, steps, expected outcome and explicit pass/fail criteria. Link a procedure if it already exists. Update the entry with the revision, environment, date, reviewer, observation, verdict and supporting evidence or issue comment. Include timestamps for video and screenshots where helpful.
+
+- **Pending** means nobody has recorded a verdict. **Incomplete** means the run or evidence could not support a decision.
+- **Pass** means the reviewer observed the expected outcome. **Fail** means the reviewer observed a mismatch. Document the mismatch and link any defect.
+- Mark a hybrid scenario **verified** only when the automated checks and the linked manual review both pass for the claimed outcome. Keep it **partial** while either part is outstanding. A manual verdict cannot satisfy an automated requirement. Pending or failed manual checks remain visible here and do not block routine PR acceptance.
+
+### Manual Studio recordings ([#570](https://github.com/swanjohn99/aslVideoEval/issues/570))
+
+The [owner’s testing policy](https://github.com/swanjohn99/aslVideoEval/issues/570#issuecomment-8020363505) applies to the following examples. Existing automated checks remain mandatory. The table distinguishes their scope from the visual checks in the register below.
+
+Phase 4 adds [video-journeys.test.js](../tests/functional-sync/browser/video-journeys.test.js) to mandatory Chromium Offline recovery through the existing `test:sync:browser` glob. It runs without recording. The owner requested these P0 journeys in the #570 implementation discussion and chose to track the server lock defect separately. All three hybrid rows remain **partial** pending human review.
+
+| Scenario | Type | Automated evidence and selection | Manual evidence and gap |
+| --- | --- | --- | --- |
+| Recording tools | Automated | `tests/functional-domain/manual-video-review.test.js` checks dispatch, upload on failure, timed captions and truncation through `test:functional`. | — |
+| Feedback marker | Hybrid | Classroom lifecycle retains the zero-time check. The new suite checks accepted MP4 bytes, 5 s and 30 s marker seeks and notes after reload, draft privacy, selective publication, read-only student access and classmate denial. | F1 checks the visible return to the intended note. |
+| Quiz checkpoints | Hybrid | Offline recovery retains authoring, cancellation and key isolation in `authoring-quizzes-cutover.test.js`. The new suite checks stored times, student projection, native pause and resume in order, persisted answers and skipping completed prompts after reload. | Q1 checks visible timing. The separate #587 Worker checks below verify the answer lock. |
+| Recovered student video playback | Hybrid | The new suite interrupts an offline upload with a failed Studio reload, reopens after reconnect, loses a successful save acknowledgement and retries. It checks pending state, request identity, one revision and reference, exact bytes and playback from 30 s. | O1 checks visible playback after recovery. Studio has no offline shell, so the page itself only reopens online. |
+| Recovered teacher instruction | Automated | The new suite reopens pending work after an offline Classes reload, reconnects and checks the class save, one published reference, exact bytes and playback from 90 s as an enrolled student. | No visual verdict claimed for teacher recovery. |
+
+**[Checkpoint answer lock #587](https://github.com/swanjohn99/aslVideoEval/issues/587) · Automated.** The owner requested a separate RED–GREEN fix for the existing [submission rule](business-rules.md#L115) before #570 Phase 5. The browser regression job runs the Node proof in `tests/red-green/587-checkpoint-comments.test.js` against the Worker route and isolated SQLite storage. On `cf3bab21` replacement returned 200. The same proof now gets 409 and checks unchanged saved bytes for replacement, removal and duplicate variants. It also checks stale revisions, retries, later answers, draft publication and ordinary edits. The functional suite runs `tests/functional-authorization/checkpoint-thread.test.js` for competing first submissions, a zero-second checkpoint and editable replies outside published checkpoints. Both passed locally. Q1 still requires visual review.
+
+**On-demand procedure.** Follow [Manual video review](testing-strategy.md#manual-video-review-570) with synthetic accounts and the standard MP4. Choose the journey below or run `all`. The [Ubuntu capture](https://github.com/swanjohn99/aslVideoEval/actions/runs/51603720661) at `004544c0` produced the following recording intervals. For a new run use its own index. If footage has expired or is missing, rerun before judging the scenario.
+
+| ID, journey and role | Recording interval | Pass if observed | Fail if observed | Human verdict |
+| --- | --- | --- | --- | --- |
+| F1 · feedback · teacher | 00:03.824–00:08.067 | With the player at 15 s, selecting the 5 s marker returns the clip to 5 s and opens the matching handshape note. | The clip stays at 15 s, jumps to the wrong time or shows the wrong or missing note. | Pending |
+| Q1 · quiz · student | 00:02.114–00:09.240 and 00:10.440–00:16.341 | At both 5 s and 10 s the matching question appears, playback waits for submission and then resumes. | A question is missing or out of order, playback advances before submission or stays paused afterward. | Pending |
+| O1 · offline · student | 00:05.969–00:11.476 | After offline submission, reconnect and reload, the standard clip visibly advances from 30 s. | The wrong clip appears, the player is blank or the displayed time freezes. | Pending |
+
+### Phase 5 video replacement, Library reuse and recorder review
+
+The owner requested the P1 journeys in #570 and approved extending the manual runner and dispatch workflow in the implementation conversation. The new `tests/functional-sync/browser/studio-video.test.js` runs through the mandatory Offline recovery glob. Shared setup in `tests/helpers/studio-video.mjs` uses real UI uploads, the local Worker and isolated accounts.
+
+| Scenario | Type | Automated evidence | Manual check and status |
+| --- | --- | --- | --- |
+| Editable instruction replacement | Hybrid | Cancel B preserves A's reference and exact bytes. Accept B retains the comment identity and reopens its 120 s native clip for teacher and student. | R1 remains pending. The owner requested a separate fix for same-student-session reopening in [#590](https://github.com/swanjohn99/aslVideoEval/issues/590). The Chromium RED–GREEN proof in `tests/red-green/590-replaced-instruction.test.js` selects cached A while the real updated class response is pending, then requires B to bind, seek and play. It checks cancellation and exact accepted B bytes. Cached startup, authorization and existing work guards remain. Local RED on 08fd5cf2 failed the named replacement-playback assertion. GREEN binds B and advances native playback. The owner explicitly approved the two browser source hash renewals and new proof mappings in the #590 implementation conversation. `tests/functional-sync/startup-refresh-age.test.js` covers immediate startup and passive cooldown policy. The mandatory browser regression job discovers the new proof. |
+| Instruction Library reuse | Automated | Add the uploaded instruction to Assignment Library, instantiate Link and Copy through the picker, publish both and open them as the student. Check reference, exact bytes, duration and seek. | No visual verdict claimed for linked/copied playback. |
+| Teacher Response Library correction | Hybrid | Save a correction in the Library, reuse it at a second marker, Done and reopen. Check private draft and media denial, selected publication, Library identity and student playback. | L1 remains pending. |
+| Slide Recorder export | Hybrid | Retain `slide-recorder/e2e/shell.spec.ts` for permission counts, geometry and controls. | S1 remains pending. Controlled streams provide composition evidence. Physical camera and actual extension capture remain separate gaps. |
+
+Dispatch the named journey on the candidate branch using the existing Manual video review workflow. Each recording has timed SRT cues and a red boundary during these checks. Use the run's index for intervals and record the reviewer, revision, environment, date, observations and verdict.
+
+| ID and journey | Role and procedure | Pass | Fail | Verdict |
+| --- | --- | --- | --- | --- |
+| R1 · replacement | Teacher reopens the instruction at 30 s before replacement, after cancellation and after confirmation. Automated checks cover the enrolled student. | Standard A remains after cancellation. Alternate B appears at the same time after confirmation and reload. | Wrong label, blank playback or stale clip. | Pending |
+| L1 · correction | Student reopens the 30 s published marker and plays the saved Teacher Response Library correction. | The Alternate correction plays with the matching note. | Wrong clip, missing note or frozen playback. | Pending |
+| S1 · recorder | Teacher records labeled synthetic camera and slides, switches to Page only, pauses, resumes and stops. Review both the captioned session and `recorder-export.mp4`. | Export has legible labels, intended composition and transition, with no dock or other controls inside the output. | Cropped labels, wrong composition, frozen output or controls in the export. | Pending |
+
+Synthetic labels cannot demonstrate unobstructed signing, hands or facial expressions. A successful export or capture leaves these manual verdicts pending.
+
+### Phase 6 captions, responsive review and MP4 storage
+
+The owner requested the next #570 phase after #590 and approved extending the manual runner and workflow in the implementation conversation. This covers the P2 caption/layout and focused archive/readiness/deduplication cases. Existing caption, accessibility, archive, grant and recorder suites remain selected.
+
+| Scenario | Type | New automated evidence and selection | Remaining review or gap |
+| --- | --- | --- | --- |
+| Caption wrapping and keyboard controls | Hybrid | `caption-responsive.test.js` in mandatory Offline recovery renders the production caption CSS at 1440 px and 390 px. It checks sentence, unspaced and newline bounds and keyboard activation/focus. | C1/C2 remain pending. This is an isolated CSS specimen, independent of Studio subtitle visibility. |
+| Published Studio feedback on small screens | Hybrid | `feedback-keyboard.test.js` in Offline recovery opens the published marker by keyboard, checks the matching note and read-only access at both widths. | V1/V2 remain pending for clipping, readability, scrolling and blocked controls. |
+| Student offline readiness | Automated | `p2-media.test.js` in Offline recovery uploads a real MP4, caches it through CloudflareStorage with a server-issued grant and checks readiness offline. Controlled expiry and local revocation state clear readiness. | Retain existing server authorization and grant tests. Phase 7 below adds the live membership-revocation transaction. |
+| MP4 deduplication | Automated | `mp4-dedup.test.js` in Offline recovery uses native IndexedDB and real standard/alternate clips. Identical files share a blob, different bytes and accounts stay separate, and a reopened store returns exact bytes. | Server storage deduplication remains covered separately by existing suites. |
+| MP4 archive round trip | Automated | `tests/functional-domain/mp4-archive.test.js` runs in Functional policies. Real clips round-trip through the archive writer/reader with signed manifest and completion verification. Each logical ID is authorized independently, matching bytes share archive offsets, and different bytes stay distinct. | This is client format evidence. Phase 7 below adds membership/completion races and account-bound native import. Phase 10 covers a browser download and failed overwrite with local services. |
+
+The four browser files above live under `tests/functional-sync/browser/` and use existing mandatory discovery. The archive test uses the Functional policies glob. No application changes or new RED–GREEN declaration are required for these coverage additions.
+
+Dispatch one of these journeys through Manual video review. Each has a WebM, timed SRT and red review intervals. Desktop is 1440 × 1000. Mobile is 390 × 844. Use the run index for exact intervals and record revision, environment, reviewer, date, observations and verdict. A capture pass leaves the human verdict pending.
+
+| ID and journey | Procedure | Pass | Fail | Verdict |
+| --- | --- | --- | --- | --- |
+| C1 · caption-desktop | Review the caption CSS specimen over the standard synthetic clip, with sentence, unspaced text and explicit newlines. Use keyboard caption controls. | Text is legible, wraps within the video and leaves controls usable. Focus is visible. | Unreadable, clipped or overflowing text, hidden focus or obstructed controls. | Pending |
+| C2 · caption-mobile | Repeat C1 at phone width. | Same expectations at 390 px. | Same failures at phone width. | Pending |
+| V1 · studio-desktop | Open the published 30 s feedback marker by keyboard. Play the Library correction and scroll to the read-only note. | Matching note and correction remain readable and controls can be reached without clipping. | Wrong note, clipped text, frozen video or blocked controls. | Pending |
+| V2 · studio-mobile | Repeat V1 at phone width. | Same expectations with scrolling at 390 px. | Clipping or inaccessible controls after scrolling. | Pending |
+
+The synthetic timestamp clip cannot establish whether hands or facial expressions are obstructed. Appropriate synthetic signing footage and physical camera scenarios remain deferred. Large, multipart and corrupt-media cases remain separate from this focused MP4 round trip.
+
+### Phase 7 membership revocation and personal archive import
+
+The owner requested the next #570 phase after #593. This coverage-only phase targets the remaining live membership and archive completion/import boundaries. It reuses existing rules for permanent personal-work retention, membership at acquisition/completion and original-account archive access. No deployment or teacher-content export flag changes are involved.
+
+| Scenario | Type | Assertion evidence and mandatory selection | Limits |
+| --- | --- | --- | --- |
+| Membership removed between archive acquisition and completion | Automated | `tests/functional-authorization/archive-membership.test.js` acquires a personal-work manifest, completes one archive, removes membership through the teacher route, rejects new acquisition and stale completion, verifies the completed archive for its owner and rejects another account. Durable accepted-work snapshots remain identical. Functional policies selects this file. | Real class route and SQLite fixture. No live staging data. |
+| Class changed during archive export | Automated | The same suite updates the class after acquisition. Completion returns ARCHIVE_CLASS_CHANGED, a newly acquired manifest completes and accepted student work is preserved. | Existing assignment-access revision race remains covered by `assignment-student-access.test.js`. |
+| Real live-cache revocation after reconnect | Automated | `tests/functional-sync/browser/membership-revocation.test.js` uploads and caches a real instruction MP4 with a server grant, plays offline, removes enrollment through the authenticated teacher endpoint and reconnects. Actual permission denial evicts cached instruction bytes and clears readiness. Accepted personal work still reads identically. Offline recovery selects this file. | Personal-work retention is checked with an accepted written response. Returned-video feedback retention is not newly verified by this test. |
+| Account-bound local archive import and playback | Automated | `tests/functional-sync/browser/archive-import.test.js` mounts the production archive view and imports an acquired/completed personal archive. A real standard MP4 plays and seeks locally after membership removal, with no further metadata requests. A second account cannot list or import it, and the original account's record remains. Offline recovery selects this file. | Browser metadata requests use the real class route handler backed by isolated SQLite and supplied synthetic authenticated identities. Media bytes and their owned asset record are seeded. This does not prove real R2 download or sign-in integration for archive export. |
+
+The new `tests/helpers/archive-boundary.mjs` reuses the existing authorization fixture. It configures a test-only archive secret and leaves instructional export disabled. Native import exercises the actual archive reader, IndexedDB store and read-only UI. Existing archive-format and media-permission tests remain selected. All four new tests passed locally. No RED–GREEN declaration is needed without an application diff.
+
+Human verdicts for the earlier recordings remain pending. Signing-visibility footage, physical devices, large/multipart/corrupt media and instructional-export legal approval remain separate work. Full live archive download/save-picker interaction is not claimed by this native component test.
+
+### Phase 8 pending uploads and standalone recordings (#570)
+
+Both Chromium tests run through `test:sync:browser` in Offline recovery. They use existing synthetic MP4 fixtures. Neither requires camera capture or manual review.
+
+| Scenario | Type | Assertion evidence | Limits |
+| --- | --- | --- | --- |
+| Account changes with a pending upload | Automated | `pending-media-account.test.js` queues an offline MP4 through CloudflareStorage, signs out of storage and reloads under a second account. That account cannot list the job or read it or its blob by ID. The original account recovers one IndexedDB job offline with matching ID, owner, size and SHA-256 digest. | Exercises the storage account boundary and synthetic logins. Upload completion and the sign-out UI are outside this test. |
+| Standalone recorder interrupted before catalog completion | Automated | `recorder-opfs.test.js` writes two MP4s to native OPFS. After reload the production catalog preserves the ready entry and marks the unfinished entry interrupted. Chromium downloads its exact bytes. Explicit removal and another reload leave only the ready recording, also downloaded byte for byte. | The standalone catalog is local to the origin and has no account model. Files are finalized before interruption. Partial MP4 repair and device failure remain unverified. |
+
+### Retained feedback after enrollment removal ([#596](https://github.com/swanjohn99/aslVideoEval/issues/596))
+
+| Scenario | Type | Assertion evidence and selection | Limits |
+| --- | --- | --- | --- |
+| Former student reads their own response and returned clip | Automated | `tests/red-green/596-retained-feedback.test.js` submits an MP4, publishes a correction and removes enrollment. Chromium verifies unchanged personal discussion, HTTP 200 and exact bytes for both clips. The original discussion and returned clip requests each failed with 403. Browser regressions and focused RED–GREEN replay select this proof. | Covers authenticated requests after removal. Discoverability in the UI remains unverified. |
+| Retained reads stay private and read-only | Automated | Functional policies selects `tests/functional-authorization/retained-feedback.test.js`. Real SQLite routes restrict thread and revision reads to the owner, omit broadcasts, drafts and private notes, and reject writes. Media checks exclude other students, hidden clips and missing live references. Removing the assignment response also denies retained access. | Membership removal preserves personal work. Assignment access deletion remains a separate operation. |
+
+### Phase 9 automatic student downloads (#570)
+
+The Phase 6 readiness test requests a cache fill directly. This journey exercises Studio's automatic download and readiness controls through the UI. Mandatory Offline recovery discovers `tests/functional-sync/browser/student-prefetch.test.js` via `test:sync:browser`.
+
+| Scenario | Type | Assertion evidence | Limits |
+| --- | --- | --- | --- |
+| Manual-only preference and partial download | Automated | The teacher adds two instructions in Authoring. Studio opens with the student's saved manual-only setting, requests neither MP4 and keeps the badge hidden. The student enables automatic downloads in Settings. While the second real transfer is held, IndexedDB contains only the first clip and the badge stays hidden. | The starting preference is seeded with the production settings function. This checks download eligibility and partial readiness, not network retry. |
+| Complete cache and offline playback | Automated | After release the badge reports two files. The test compares both cached SHA-256 digests with accepted media and fixture bytes, reloads Studio online without another media download, disconnects Chromium and seeks to 30 seconds in the 120-second clip. Decoded dimensions and advancing playback are required. | The Studio shell loads online. This does not establish offline startup. |
+
+PRs use the short and standard MP4 fixtures. An opt-in local run with `CLIPRESPONSE_MEDIA_MODE=record node --test tests/functional-sync/browser/student-prefetch.test.js` substitutes #573 simulated capture for the first clip and compares it with the teacher's accepted bytes. The second clip stays fixed for the 30-second seek. Physical camera behavior remains separate.
+
+### Phase 10 personal video archive export (#570)
+
+Mandatory Offline recovery selects `tests/functional-sync/browser/personal-archive-export.test.js` through `test:sync:browser`. The student submits a standard MP4 in Studio. The teacher uses the alternate clip for a draft at five seconds and a published correction at 30 seconds.
+
+| Scenario | Type | Assertion evidence | Limits |
+| --- | --- | --- | --- |
+| Export your work from Classes | Automated | Chromium downloads a .clipresponse file through the fallback download path. The archive reader verifies completion, the assignment and the student's response. Only the 30-second feedback entry appears. Both media permissions and downloads return 200 and both archived MP4s match the original bytes. | The production metadata handler runs with the authenticated test identity, a synthetic archive secret and the local classroom D1 database. Permission checks and media reads use the local Worker and R2. Teacher instructional export stays disabled. |
+| Enrollment removed during overwrite | Automated | The teacher removes the student after media transfer and before finalization. The server denies completion with 404. The dialog reports the error, the destination accepts another exclusive writer and the prior archive digest remains unchanged. | The test supplies a real OPFS file handle in place of the native save dialog. OS picker interaction and deployed storage remain unverified. |
+
+### Phase 11 local browser runner (#570)
+
+The owner approved an opt-in local runner extension in the #570 implementation conversation. The manual recording workflow already attempts subsequent journeys after ordinary journey failures.
+
+| Scenario | Type | Assertion evidence and selection | Limits |
+| --- | --- | --- | --- |
+| Continue selected suites after a failure | Automated | Functional policies selects `tests/functional-domain/browser-continue.test.js`. It checks default early exit, suite order, first failing status, combined counts in standard and verbose modes, success, listing, option validation and stopping on launch errors or signals. | Controlled child results isolate runner decisions. Local process checks also exercised a failing script followed by a passing Node suite. PR commands and individual test behavior are unchanged. |
+
+### Opt-in recording and physical camera journeys ([#573](https://github.com/swanjohn99/aslVideoEval/issues/573))
+
+The owner approved the Phase 1 scope in the #573 implementation conversation. Routine PR acceptance runs `tests/media-functional/studio-media-journey.test.js` in default `upload` mode via `test:media:lifecycle` and `tests/browser-media-mode.test.js` via `test:quality`. Recording variants (`--media=record` and `--media=camera`) are strictly opt-in diagnostics outside PR acceptance, preflight, prototype validation, and deployment. Existing mandatory `tests/media-functional/lifecycle-browser.test.js` recorder coverage remains unchanged.
+
+| Scenario | Type | Automated evidence and selection | Manual / opt-in evidence and gap |
+| --- | --- | --- | --- |
+| CLI media-mode selection and safety guards | Automated | `tests/browser-media-mode.test.js` (selected in `test:quality`) checks default `upload` invariance, opt-in `--media=record`, `--head`/`--verbose` independence, invalid/conflicting flag rejection, CI/cloud/non-TTY/headless/target guards for `--media=camera`, zero fake flags in `camera` mode, and absence of recording variants in PR workflows/scripts. | — |
+| Student video submission (upload & opt-in recording) | Automated (upload default) / Opt-in diagnostic (`--media=record`) | `tests/media-functional/studio-media-journey.test.js` (selected in `test:media:lifecycle`) exercises real Studio submission, server-accepted `asset_id`, classmate HTTP 403 isolation, and fresh-session native seek/playback (`upload` in PR acceptance; same test runs real `unified-recorder.js` under `--media=record`). | Simulated fake-camera frames do not establish physical camera or OS permission behavior. |
+| Teacher instruction video (upload & opt-in recording) | Automated (upload default) / Opt-in diagnostic (`--media=record`) | `tests/media-functional/studio-media-journey.test.js` (selected in `test:media:lifecycle`) exercises embedded Authoring video addition, workspace persistence, and fresh-session student native seek/playback (`upload` in PR acceptance; real `unified-recorder.js` under `--media=record`). | Simulated fake-camera frames do not establish physical camera or OS permission behavior. |
+| Physical camera hardware walkthrough | Manual | — (refuses CI/headless/non-TTY/non-local invocation; never falls back to simulated capture). | Run `HEADED=1 node tests/media-functional/manual/physical-camera-walkthrough.mjs` locally per [testing-strategy.md](testing-strategy.md#opt-in-recording-and-physical-camera-modes-573). Verdict remains **Pending** until an operator records a walkthrough run on the target revision. |
+
+### Synthetic MP4 playback ([#570](https://github.com/swanjohn99/aslVideoEval/issues/570))
+
+The owner approved the fixture matrix in the #570 implementation conversation. The [short generation run](https://github.com/swanjohn99/aslVideoEval/actions/runs/51504267344) produced a 23,989-byte clip. After the [Ubuntu short probe](https://github.com/swanjohn99/aslVideoEval/actions/runs/51505700035/job/159174870959) passed on Chromium 156.0.8078.4 at `d0339b88`, the [second generation run](https://github.com/swanjohn99/aslVideoEval/actions/runs/51505957534) produced standard (339,317 bytes) and alternate (346,325 bytes). The temporary workflow is separate from PR acceptance.
+
+| Risk and expected result | Evidence | Selection and status |
+| --- | --- | --- |
+| Corrupt media, stalled playback or a seek presenting the wrong second | `tests/media-functional/mp4-fixtures.test.js` — Chromium plays the synthetic MP4s and presents the expected frame after each seek. Check the manifest, dimensions, duration, advancing playback, seek completion and decoded marker. | Media lifecycle (Chromium) via `npm run test:media:lifecycle`. All seven seeks passed locally on macOS Chromium 156.0.8078.4 at 5.5 s on each clip and 30.5 and 90.5 s on both longer clips. One local suite run took 7.80 s versus 7.88 s before the fixture test. See [PR #584](https://github.com/swanjohn99/aslVideoEval/pull/584) for hosted results by revision. |
+
+Application upload, authorization, checkpoint interaction and offline recovery are separate journeys. A fixture pass provides no evidence for those outcomes.
 
 ### Stable selector lint policy ([#564](https://github.com/swanjohn99/aslVideoEval/issues/564))
 
@@ -24,6 +182,17 @@ The owner approved the tooling scenarios in the implementation conversation on 2
 | Existing violations | Accept an unchanged finding and reject an additional occurrence. | Same file, isolated Git comparison through the quality CLI | Same fixture job and existing lint job. Local RED and GREEN verified. |
 
 ## Commands and CI scope
+
+### Live browser test reporting (#568)
+
+The repository owner approved the fixture plan in the ticket implementation conversation.
+
+| Risk and expected result | Evidence | Status |
+| --- | --- | --- |
+| Changing reporting leaves browser visibility, discovery, outcomes and process status consistent across all four flag combinations | `tests/browser-verbose.test.js`, Static analysis fixtures | Local RED and GREEN |
+| Test start reaches the terminal before a blocked fixture can finish | `tests/browser-verbose.test.js`, Static analysis fixtures | Local RED and GREEN |
+| Standalone script diagnostics and nonzero exit codes are preserved | `tests/browser-verbose.test.js`, Static analysis fixtures | Local RED and GREEN |
+| Recorder step reporting and staging/prototype routing use their existing configuration | Isolated runner checks and existing authentication tests | Local verification |
 
 ### Centralized GUI browser mode and target selection (#557)
 
@@ -140,7 +309,7 @@ The tables below cite concrete inspected assertions. Repeated references describ
 | [2. Teachers can find archived classes by title before opening their contents.](business-rules.md#L65) | No inspected behavioral assertion mapped for this rule; source-text checks and related section tests are insufficient. | **Unverified**. Archive completion membership race, browser import, search presentation, live-cache expiry and physical byte acquisition need distinct tests. Archive rollout remains subject to legal review. |
 | [3. Archive search follows the existing Classes search behavior and presentation, consistent with the similar search in Library. Re…](business-rules.md#L66) | No inspected behavioral assertion mapped for this rule; source-text checks and related section tests are insufficient. | **Unverified**. Archive completion membership race, browser import, search presentation, live-cache expiry and physical byte acquisition need distinct tests. Archive rollout remains subject to legal review. |
 | [4. Keep accepted student work attached to its assignment version, including for historical replacement versions, with visibility a…](business-rules.md#L67) | No inspected behavioral assertion mapped for this rule; source-text checks and related section tests are insufficient. | **Unverified**. Archive completion membership race, browser import, search presentation, live-cache expiry and physical byte acquisition need distinct tests. Archive rollout remains subject to legal review. |
-| [5. Students can view previously downloaded class material offline until they reconnect. Recheck access on reconnect. When enrollme…](business-rules.md#L68) | No inspected behavioral assertion mapped for this rule; source-text checks and related section tests are insufficient. | **Unverified**. Archive completion membership race, browser import, search presentation, live-cache expiry and physical byte acquisition need distinct tests. Archive rollout remains subject to legal review. |
+| [5. Students can view previously downloaded class material offline until they reconnect. Recheck access on reconnect. When enrollme…](business-rules.md#L68) | Phase 7 verifies offline playback and instruction revocation on reconnect. #596 above verifies retained personal video and feedback access. | **Partial automated**. Phase 10 covers local archive export. Deployed download and post-removal UI navigation remain unverified. |
 | [6. Student class archives (rollout subject to legal review). Export your work creates an immutable, read-only snapshot of eligible…](business-rules.md#L69) | B: class-archive.test.js — “archive projection denies instruction by default and excludes other students and private records”; “archive signature and completion seal bind the original account”; “archive round trip verifies every logical permission, deduplicates bytes and rejects tampering”. Membership HTTP races remain unverified. | **Partial automated**. Archive completion membership race, browser import, search presentation, live-cache expiry and physical byte acquisition need distinct tests. Archive rollout remains subject to legal review. |
 
 ### Teacher saves
@@ -188,7 +357,7 @@ The tables below cite concrete inspected assertions. Repeated references describ
 | [13. In Teacher Studio, adding instructions or comments from the right-hand thread opens a standalone editor in place of the current…](business-rules.md#L107) | No inspected behavioral assertion mapped for this rule; source-text checks and related section tests are insufficient. | **Unverified**. This is partial shared-model evidence; see the detailed UI, quiz, attachment and privacy gaps below. Source-markup checks do not establish rendered behavior. |
 | [14. Both teachers and students can attach timestamped comments to videos—allowing teachers to record lessons with timestamped notes…](business-rules.md#L108) | No inspected behavioral assertion mapped for this rule; source-text checks and related section tests are insufficient. | **Unverified**. This is partial shared-model evidence; see the detailed UI, quiz, attachment and privacy gaps below. Source-markup checks do not establish rendered behavior. |
 | [15. In Teacher Studio, timed evaluation is separate from ordinary timestamped comments. Add feedback pauses the active video and op…](business-rules.md#L109) | C: teacher-feedback-timestamp.test.js — timestamp navigation preserves unsaved drafts; Student evaluation shares selection/playback without registering authoring actions. Markup assertions remain source-only. | **Partial automated**. This is partial shared-model evidence; see the detailed UI, quiz, attachment and privacy gaps below. Source-markup checks do not establish rendered behavior. |
-| [16. Assignment video quizzes are represented as timestamped question comments on their instructional video: playback pauses at each…](business-rules.md#L110) | C: quiz-core.test.js — earliest unanswered question including same-timestamp questions; seeking cannot jump unanswered checkpoint. B: quiz checkpoint integration locks submitted answer and marks completion. | **Partial automated**. This is partial shared-model evidence; see the detailed UI, quiz, attachment and privacy gaps below. Source-markup checks do not establish rendered behavior. |
+| [16. Assignment video quizzes are represented as timestamped question comments on their instructional video: playback pauses at each…](business-rules.md#L110) | C: quiz-core.test.js — earliest unanswered question including same-timestamp questions; seeking cannot jump unanswered checkpoint. B: quiz checkpoint integration locks submitted answer and marks completion. The #587 Worker tests above cover whole-thread saves separately. | **Partial automated**. This is partial shared-model evidence; see the detailed UI, quiz, attachment and privacy gaps below. Source-markup checks do not establish rendered behavior. |
 | [17. Following Universal Design for Learning (UDL), expected response format (Video response only, Written response only, Video and…](business-rules.md#L111) | No inspected behavioral assertion mapped for this rule; source-text checks and related section tests are insufficient. | **Unverified**. This is partial shared-model evidence; see the detailed UI, quiz, attachment and privacy gaps below. Source-markup checks do not establish rendered behavior. |
 | [18. Expected response format (Classes / Assignment Library) and video recording restrictions (Classes) are configured outside the S…](business-rules.md#L112) | No inspected behavioral assertion mapped for this rule; source-text checks and related section tests are insufficient. | **Unverified**. This is partial shared-model evidence; see the detailed UI, quiz, attachment and privacy gaps below. Source-markup checks do not establish rendered behavior. |
 | [19. Correct quiz answers and private evaluation material must not be included in student-facing content before authorized release.…](business-rules.md#L113) | B: response-and-comment-blobs.test.js — unified comment projection strips quiz keys; draft feedback does not invalidate locked response while publication does. | **Partial automated**. This is partial shared-model evidence; see the detailed UI, quiz, attachment and privacy gaps below. Source-markup checks do not establish rendered behavior. |
@@ -225,7 +394,7 @@ The tables below cite concrete inspected assertions. Repeated references describ
 | [4. Students join a published class by opening its invitation link, signing in (or completing onboarding), and completing enrollmen…](business-rules.md#L138) | B: classes-route.test.js — enrollment and existing membership behavior; W baseline joins a synthetic student through rendered invitation controls. Concurrent browser enrollment remains separate. | **Partial automated**. Concurrent enrollment, all disabled copy states, restore UI and browser roster readback require additional evidence. |
 | [5. Moving a class to draft hides its content from students on reconnect but preserves its invitation code, all accepted membership…](business-rules.md#L139) | No inspected behavioral assertion mapped for this rule; source-text checks and related section tests are insufficient. | **Unverified**. Concurrent enrollment, all disabled copy states, restore UI and browser roster readback require additional evidence. |
 | [6. Class rows display the current number of enrolled students next to the schedule; clicking it (or Student access in the class me…](business-rules.md#L140) | No inspected behavioral assertion mapped for this rule; source-text checks and related section tests are insufficient. | **Unverified**. Concurrent enrollment, all disabled copy states, restore UI and browser roster readback require additional evidence. |
-| [7. Removing a student from a class requires explicit confirmation, immediately revokes class access, prevents that account from re…](business-rules.md#L141) | B: classes-route.test.js — removed students cannot enroll again and existing member counts persist. Teacher confirmation UI remains unverified. | **Partial automated**. Concurrent enrollment, all disabled copy states, restore UI and browser roster readback require additional evidence. |
+| [7. Removing a student from a class requires explicit confirmation, immediately revokes class access, prevents that account from re…](business-rules.md#L141) | B: classes-route.test.js — removed students cannot enroll again and existing member counts persist. #596 above verifies retained video feedback and continued write denial. Teacher confirmation UI remains unverified. | **Partial automated**. Concurrent enrollment, all disabled copy states, restore UI and browser roster readback require additional evidence. |
 | [8. Teachers can restore a previously removed student's class access from the No access / Removed column without confirmation; rest…](business-rules.md#L142) | No inspected behavioral assertion mapped for this rule; source-text checks and related section tests are insufficient. | **Unverified**. Concurrent enrollment, all disabled copy states, restore UI and browser roster readback require additional evidence. |
 
 ### Automatic synchronization in Studio and Classes
@@ -254,15 +423,15 @@ The tables below cite concrete inspected assertions. Repeated references describ
 
 | Rule | Inspected assertion / layer and CI | Status and remaining gap |
 | --- | --- | --- |
-| [1. The content-addressed media rollout is an explicitly approved clean-slate cutover: pre-cutover application data, stored media,…](business-rules.md#L164) | No inspected behavioral assertion mapped for this rule; source-text checks and related section tests are insufficient. | **Unverified**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or browser OPFS durability. No destructive rollout is authorized. |
-| [2. Canonical physical cleanup runs daily after the last retained usage or unfinished-work protection has been released and the sep…](business-rules.md#L165) | C: media-deletion-service.test.js — shared references protect bytes, last removal starts seven days and history survives; failed deletion claim remains retryable. Remote daily execution remains unverified. | **Partial automated**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or browser OPFS durability. No destructive rollout is authorized. |
-| [3. Identical files may share one underlying stored copy. When an authorized user reuses identical media, avoid redundant file tran…](business-rules.md#L167) | No inspected behavioral assertion mapped for this rule; source-text checks and related section tests are insufficient. | **Unverified**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or browser OPFS durability. No destructive rollout is authorized. |
-| [4. Videos, PDFs, images, documents and other attachments receive equivalent retained-usage protection, upload recovery, expiration…](business-rules.md#L168) | C: media-deletion-service.test.js — PDF PUT recovers exact bytes after D1 failure; video reservations transfer protection on source save. All destination media types remain partial. | **Partial automated**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or browser OPFS durability. No destructive rollout is authorized. |
-| [5. Removing a class, Library item, comment, response, feedback clip or other media usage, or allowing its retention period to expi…](business-rules.md#L169) | C: media-deletion-service.test.js — last retained reference controls eligibility, historical metadata survives physical deletion. | **Partial automated**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or browser OPFS durability. No destructive rollout is authorized. |
-| [6. Continued physical availability for another usage does not restore access to an expired, deleted or unauthorized usage. Preserv…](business-rules.md#L170) | C: media-deletion-service.test.js — retention blocks remote bytes before maintenance and preserves authorized cached copies after physical retirement. | **Partial automated**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or browser OPFS durability. No destructive rollout is authorized. |
-| [7. When a deliberate retention-policy extension makes an expired usage's deadline future or indefinite, restore its remote access…](business-rules.md#L171) | C: media-deletion-service.test.js — revision-guarded retention extensions restore only ready usages and survive deletion races. | **Partial automated**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or browser OPFS durability. No destructive rollout is authorized. |
-| [8. Video preview thumbnails are disposable previews stored only on the user's device and isolated by signed-in account. Generate t…](business-rules.md#L172) | C: local-thumbnails.test.js — thumbnails persist, restore cache-only, isolate accounts and revoke active URLs. | **Partial automated**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or browser OPFS durability. No destructive rollout is authorized. |
-| [9. On a user's device, identical cached or queued files for the same signed-in account may share one local stored copy to avoid re…](business-rules.md#L173) | S: local-blob-dedup.test.js — identical fingerprints remain separate between accounts and failed promotion preserves staged bytes. Real OPFS browser recovery remains unverified. | **Partial automated**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or browser OPFS durability. No destructive rollout is authorized. |
+| [1. The content-addressed media rollout is an explicitly approved clean-slate cutover: pre-cutover application data, stored media,…](business-rules.md#L164) | No inspected behavioral assertion mapped for this rule; source-text checks and related section tests are insufficient. | **Unverified**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or storage under device failure. No destructive rollout is authorized. |
+| [2. Canonical physical cleanup runs daily after the last retained usage or unfinished-work protection has been released and the sep…](business-rules.md#L165) | C: media-deletion-service.test.js — shared references protect bytes, last removal starts seven days and history survives; failed deletion claim remains retryable. Remote daily execution remains unverified. | **Partial automated**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or storage under device failure. No destructive rollout is authorized. |
+| [3. Identical files may share one underlying stored copy. When an authorized user reuses identical media, avoid redundant file tran…](business-rules.md#L167) | No inspected behavioral assertion mapped for this rule; source-text checks and related section tests are insufficient. | **Unverified**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or storage under device failure. No destructive rollout is authorized. |
+| [4. Videos, PDFs, images, documents and other attachments receive equivalent retained-usage protection, upload recovery, expiration…](business-rules.md#L168) | C: media-deletion-service.test.js — PDF PUT recovers exact bytes after D1 failure; video reservations transfer protection on source save. All destination media types remain partial. | **Partial automated**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or storage under device failure. No destructive rollout is authorized. |
+| [5. Removing a class, Library item, comment, response, feedback clip or other media usage, or allowing its retention period to expi…](business-rules.md#L169) | C: media-deletion-service.test.js — last retained reference controls eligibility, historical metadata survives physical deletion. | **Partial automated**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or storage under device failure. No destructive rollout is authorized. |
+| [6. Continued physical availability for another usage does not restore access to an expired, deleted or unauthorized usage. Preserv…](business-rules.md#L170) | C: media-deletion-service.test.js — retention blocks remote bytes before maintenance and preserves authorized cached copies after physical retirement. | **Partial automated**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or storage under device failure. No destructive rollout is authorized. |
+| [7. When a deliberate retention-policy extension makes an expired usage's deadline future or indefinite, restore its remote access…](business-rules.md#L171) | C: media-deletion-service.test.js — revision-guarded retention extensions restore only ready usages and survive deletion races. | **Partial automated**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or storage under device failure. No destructive rollout is authorized. |
+| [8. Video preview thumbnails are disposable previews stored only on the user's device and isolated by signed-in account. Generate t…](business-rules.md#L172) | C: local-thumbnails.test.js — thumbnails persist, restore cache-only, isolate accounts and revoke active URLs. | **Partial automated**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or storage under device failure. No destructive rollout is authorized. |
+| [9. On a user's device, identical cached or queued files for the same signed-in account may share one local stored copy to avoid re…](business-rules.md#L173) | S: local-blob-dedup.test.js — identical fingerprints remain separate between accounts and failed promotion preserves staged bytes. Phase 8 verifies pending MP4 isolation and recovery in native IndexedDB. | **Partial automated**. Simulated media/storage boundaries do not certify daily remote execution, all destination-type acceptance checks or storage under device failure. No destructive rollout is authorized. |
 
 ### Background activity
 
@@ -302,8 +471,8 @@ These checks run on pull requests and merge groups. The rule inventory above rec
 | --- | --- | --- | --- |
 | P0 | Written teacher feedback for class-blob assignments | Product and Studio browser | The current classroom editor excludes this path. Once supported, author and publish through rendered controls, then reopen as the author and a classmate to verify privacy. |
 | P0 | Repeated linked Library refresh after a split | Worker integration | Compare original accepted snapshots, work bytes and permissions after a subsequent refresh. |
-| P1 | Archive acquisition/completion membership race and account-bound local import | Unassigned / local Worker and browser | Revoke between phases; reject completion; completed archive opens only for original account without live sync. |
-| P1 | Offline media/grant expiry, reconnect revocation and OPFS account isolation | O follow-up / browser | Play authorized cached bytes, expire grant with controlled time, revoke online, preserve pending work for original account. |
+| P1 | Archive acquisition/completion membership race and account-bound local import | Phase 7 automated tests above / isolated SQLite route and native browser | Membership and class revision races, owner isolation and local playback verified locally without live sync. |
+| P1 | Offline media, grant expiry, reconnect revocation and pending uploads | Phase 6–8 browser coverage above | Cached playback, controlled expiry, reconnect revocation, IndexedDB account isolation and standalone OPFS recovery verified locally. See #596 above for retained response and published feedback checks. |
 | P1 | Full accessibility, keyboard and feedback/dialog states | Unassigned / Chromium and manual usability review | Broader axe findings resolved before promotion; focus order, labels and target size assessed in both roles. |
 | P2 | Every Studio navigation entrypoint and busy owner, release reload window and Activity popup | Unassigned / browser | Preserve unsaved contexts, playback and scroll; verify actual network calls and both role screens. |
 | P2 | Legacy instructional migration retry cannot resurrect deletion | Unassigned / isolated integration | Existing identity preserved and migration retry after deletion leaves entry deleted. |
@@ -476,3 +645,32 @@ Use the real Node entry point with disposable Git and simulated GitHub responses
 | Unstarted cycle behind main | Guard the old head, fast-forward without force, verify before exact deployment | Local RED then GREEN, hosted verification pending |
 | Divergence, frozen work, open PR or concurrent movement | Refuse unsafe updates or deployment | Local RED then GREEN, hosted verification pending |
 | Missing or malformed integration record | Explain refresh prerequisites without falling back to sync | Local RED then GREEN, hosted verification pending |
+
+## Git checkout consistency (#580)
+
+The owner approved this plan in the implementation chat on December 23, 2026.
+Three Node tests in `tests/line-endings.test.js` run through `test:quality` in the
+mandatory fixtures job and full local preflight. The existing complexity test
+covers identity stability but cannot detect a misconfigured checkout.
+
+| Risk | Expected outcome | Evidence |
+| --- | --- | --- |
+| Platform-dependent source and hash inputs | LF with autocrlf true and false, unchanged media and empty migration | Missing policy RED then sample GREEN. Full checkout comparison runs in fixtures. |
+| CRLF hidden by staging or checkout conversion | Reject CRLF index and mixed worktree with offending paths | Isolated Git test passed |
+| False rejection of exceptions | Allow binary data, -text and intentional CRLF checkout | Isolated Git test passed |
+
+See [Windows migration and verification](line-endings.md). Native Windows execution
+remains separate from Linux Git simulation. No application, permissions, storage,
+concurrency or UI behavior changes require browser coverage.
+
+
+### VPI tooling (#579)
+
+Owner approved the ten scenarios and safeguards in the implementation discussion.
+Mandatory `test:quality` selects `tests/vpi-tools.test.js` for direct refresh,
+draft generation, linked dependency preservation and leaked worker failure.
+The original exception suite checks stale revisions and revocation. Existing
+cycle tests exercise archive and concurrent-update failures. Hosted acceptance,
+native Windows junctions and live owner dispatch are distinct from local
+controlled fixtures. The focused check exercises lesson and assignment editing
+through the existing Chromium tests without granting a preflight receipt.

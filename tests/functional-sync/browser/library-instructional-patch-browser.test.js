@@ -28,12 +28,12 @@ test('Library Studio editor persists patched blob lesson instructions across rel
   assert.equal(context.pages().length, pagesBefore, 'Edit in Studio must open embedded Authoring without a popup');
 
   const text = 'Sign clearly for the lesson prompt.';
-  await authoring.locator('[data-authoring-text]').click();
+  await authoring.locator('[data-add-instruction]:visible').click();
   const editorBox = authoring.locator('[data-authoring-editor]');
   await editorBox.waitFor({state: 'visible'});
   await editorBox.locator('[contenteditable="true"]').fill(text);
-  await authoring.locator('[data-authoring-save]').click();
-  await authoring.locator('[data-authoring-list]').getByText(text).waitFor({state: 'visible'});
+  await editorBox.locator('[data-submit]').click();
+  await authoring.locator('[data-comments]').getByText(text).waitFor({state: 'visible'});
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
 
@@ -42,5 +42,5 @@ test('Library Studio editor persists patched blob lesson instructions across rel
   await page.getByText('Studio Patch Lesson', {exact: true}).first().click();
   await page.getByRole('button', {name: 'Edit in Studio', exact: true}).click();
   await authoring.waitFor({state: 'visible'});
-  await authoring.locator('[data-authoring-list]').getByText(text).waitFor({state: 'visible'});
+  await authoring.locator('[data-comments]').getByText(text).waitFor({state: 'visible'});
 });
