@@ -1,0 +1,11 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "web/library-zip.js",
+    "web/teaching-library-transfer.js"
+  ],
+  "reason": "Provide a single library-agnostic ZIP exporter and importer that translates R2 videos and attachments in arbitrary library JSON while preserving inline images.",
+  "name": "generic library ZIP export and import translates R2 videos and attachments across any library JSON",
+  "message": "RED-GREEN: generic library ZIP export and import translates R2 videos and attachments across any library JSON",
+  "browser": "none"
+}

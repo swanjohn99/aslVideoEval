@@ -6,15 +6,15 @@
     <label class="library-search"><span aria-hidden="true">⌕</span><input id="teaching-library-search" type="search" placeholder="Search titles and descriptions…" autocomplete="off" aria-label="Search titles and descriptions"></label>
     <button id="teaching-library-new-entry" class="primary" type="button">+ New entry</button>
     <details class="library-extra-menu"><summary aria-label="More library tools">More…</summary><div class="library-extra-items">
-      <button id="teaching-library-import" type="button" class="secondary">Import library folder</button>
-      <button id="teaching-library-export" type="button" class="secondary">Export library folder</button>
-      <p class="form-note">Exports all saved entries and videos, with text formatting preserved. Embedded images are omitted.</p>
+      <button id="teaching-library-import" type="button" class="secondary">Import library (.zip)</button>
+      <button id="teaching-library-export" type="button" class="secondary">Export library (.zip)</button>
+      <p class="form-note">Exports all saved entries, videos, attachments, and inline images as a .zip file.</p>
     </div></details>
     <div class="library-account-slot"></div><button id="teaching-library-close" class="secondary" type="button" aria-label="Back to Classes" title="Back to Classes">×</button>
   </div>
   <div id="teaching-library-tag-filters" class="teaching-library-tag-filters" role="group" aria-label="Filter by tags"><button id="teaching-library-favorites" type="button" class="secondary" aria-pressed="false">☆ Favorites</button></div>
   <div class="teaching-library-search-row"><span id="teaching-library-count" class="teaching-library-count" aria-live="polite"></span><button id="teaching-library-clear-filters" class="quiet" type="button" hidden>Reset filters</button><span id="teaching-library-transfer-status" class="form-note" role="status" aria-live="polite"></span>
-  <input id="teaching-library-import-files" type="file" webkitdirectory directory multiple hidden></div>
+  <input id="teaching-library-import-files" type="file" accept=".zip,application/zip" hidden></div>
   <p id="teaching-library-help" class="form-note" hidden></p>
     <p id="teaching-library-select-hint" class="form-note" hidden></p>
 </div>
