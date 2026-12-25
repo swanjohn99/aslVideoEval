@@ -103,7 +103,7 @@ async function runRole(row) {
 
     const createBtn = page.locator('#add-class');
     if (row.role === 'student') {
-      await page.locator('h1').waitFor();
+      await page.locator('#classes-header-controls h1').waitFor();
       assert.equal(await createBtn.isVisible(), false, 'Student must not see teacher Create class button');
     } else {
       await page.locator('#add-class:enabled').waitFor();
