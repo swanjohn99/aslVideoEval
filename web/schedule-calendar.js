@@ -24,7 +24,7 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
   const inputs={start,end:period.endInput},clear={start:period.clearStart,end:period.clearEnd};
   const buttons={},panel=cloneHtmlTemplate('schedule-calendar-template');
   const status=cloneHtmlTemplate('schedule-calendar-warning-template');
-  const prev=panel.querySelector('[aria-label="Previous month"]'),next=panel.querySelector('[aria-label="Next month"]'),heading=panel.querySelector('.schedule-calendar-header strong');
+  const prev=panel.querySelector('[data-calendar-month="previous"]'),next=panel.querySelector('[data-calendar-month="next"]'),heading=panel.querySelector('.schedule-calendar-header strong');
   const grid=panel.querySelector('.schedule-calendar-grid'),weekdays=Array.from(grid.children),done=panel.querySelector('.schedule-calendar-done');
   let markerLegends=[];
   done.onclick=close;
@@ -62,10 +62,10 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
     for(const legend of markerLegends)legend.remove();
     markerLegends=[];
     heading.textContent=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(month+'-01T12:00:00Z'));
-    for(const [b,label,delta] of [[prev,'Previous month',-1],[next,'Next month',1]]){
+    for(const [b,delta] of [[prev,-1],[next,1]]){
       const target=monthOffset(month,delta),limit=delta<0?bounds.lower:bounds.upper;
       b.disabled=target<'1900-01'||target>'9998-12'||Boolean(limit&&(delta<0?target<boundaryDate(limit,zone).slice(0,7):target>boundaryDate(limit,zone).slice(0,7)))||Boolean(limit&&target===boundaryDate(limit,zone).slice(0,7)&&!calendarMonthHasChoices(target,side,constraints));
-      b.onclick=()=>{month=target;renderCalendar(getConstraints());panel.querySelector(delta<0?'[aria-label="Previous month"]':'[aria-label="Next month"]')?.focus();};
+      b.onclick=()=>{month=target;renderCalendar(getConstraints());b.focus();};
     }
     const first=month+'-01',offset=new Date(first+'T12:00:00Z').getUTCDay();
     for(let i=0;i<offset;i++)grid.append(el('span'));

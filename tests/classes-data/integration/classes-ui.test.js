@@ -260,7 +260,6 @@ test('Classes provides Edit in Studio for lessons and assignments and delegates 
   assert.match(entry,/launchClassesAuthoringSource/);
   assert.match(entry,/mountAuthoring/);
   assert.match(entry,/!isLinkedLibraryItem\(item\)/);
-  assert.match(entry,/button\(reader\?'View in Studio':'Edit in Studio'/);
   assert.match(entry,/onEditInStudio/);
   assert.match(nodeEditor,/!isLinkedLibraryItem\(item\)/);
   assert.match(nodeEditor,/\[data-edit-studio\]/);

@@ -1,26 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {contentRow, createClassContent, syntheticVideo} from '../../classroom-functional/support.mjs';
 import {classroomBrowser} from '../../helpers/classroom-browser.mjs';
-import {syntheticVideo} from '../../classroom-functional/support.mjs';
-
-async function createDraftLesson(page) {
-  await page.goto('/classes');
-  await page.getByRole('button', {name: 'Create class', exact: true}).click();
-  await page.getByRole('dialog').locator('[data-name]').fill('ASL Authoring Class');
-  await page.getByRole('dialog').getByRole('button', {name: 'Create class', exact: true}).click();
-  await page.getByRole('button', {name: 'Expand to show units for ASL Authoring Class'}).click();
-  await page.getByText('+Unit ⌄', {exact: true}).click();
-  await page.getByRole('button', {name: 'Create new unit', exact: true}).click();
-  await page.getByRole('dialog').locator('[data-name]').fill('Unit One');
-  await page.getByRole('dialog').getByRole('button', {name: 'Create unit', exact: true}).click();
-  await page.getByRole('button', {name: 'Expand to show lessons and assignments for Unit One'}).click();
-  await page.getByText('+Lesson ⌄', {exact: true}).click();
-  await page.getByRole('button', {name: 'Create new lesson', exact: true}).click();
-  await page.getByRole('dialog').locator('[data-name]').fill('Greeting signs');
-  await page.getByRole('dialog').getByRole('button', {name: 'Create lesson', exact: true}).click();
-  await page.getByRole('dialog').waitFor({state: 'detached'});
-  await page.getByText('All changes saved', {exact: true}).waitFor();
-}
 
 test('Classes embedded Authoring supports rich-text CRUD, player selection, controlled recording, denied permission, upload cancellation, Back guards, and zero Evaluation requests', {timeout: 180000}, async t => {
   const {session} = await classroomBrowser(t);
@@ -57,7 +38,9 @@ test('Classes embedded Authoring supports rich-text CRUD, player selection, cont
     };
   });
 
-  await createDraftLesson(page);
+  const {itemId} = await createClassContent(page, {
+    className: 'ASL Authoring Class', unitName: 'Unit One', kind: 'lesson', itemName: 'Greeting signs'
+  });
 
   // Track any forbidden Evaluation or submission requests.
   const forbiddenRequests = [];
@@ -69,11 +52,12 @@ test('Classes embedded Authoring supports rich-text CRUD, player selection, cont
   });
 
   // 1. Default /classes (without ?authoring=embedded) activates embedded Authoring for lessons.
-  const editLessonBtn = page.getByRole('button', {name: 'Edit Greeting signs in Studio', exact: true});
+  const editLessonBtn = contentRow(page, itemId).locator('.classes-edit-in-studio');
   await editLessonBtn.click();
   const root = page.locator('[data-authoring]');
-  const backBtn = root.getByRole('button', {name: '← Back to Classes'});
+  const backBtn = root.locator('[data-authoring-back]');
   await backBtn.waitFor();
+  assert.equal(await root.locator('#unit-discussion [data-title]').textContent(), 'Greeting signs');
   assert.equal(await page.evaluate(() => window.__mediaRequests), 0, 'Camera/mic must not be requested on mount');
 
   // 2. Keyboard entry, rich-text add, dirty Back guard (both Back button and browser Back), and Save.
@@ -116,7 +100,7 @@ test('Classes embedded Authoring supports rich-text CRUD, player selection, cont
   await recordDialog.waitFor();
   assert.equal(await page.evaluate(() => window.__mediaRequests), 1);
   await recordDialog.getByText(/Camera unavailable/).waitFor();
-  await recordDialog.getByRole('button', {name: 'Close'}).click();
+  await recordDialog.getByTestId('close-recorder').click();
   await recordDialog.waitFor({state: 'detached'});
 
   // 5. Controlled camera device recording blocks Back while active and stops tracks on Close.
@@ -130,7 +114,7 @@ test('Classes embedded Authoring supports rich-text CRUD, player selection, cont
     return document.querySelector('[data-authoring-status]')?.textContent || '';
   });
   assert.match(blockedDuringRecording, /Finish or cancel the recording/);
-  await recordDialog.getByRole('button', {name: 'Close'}).click();
+  await recordDialog.getByTestId('close-recorder').click();
   await recordDialog.waitFor({state: 'detached'});
   assert.ok(await page.evaluate(() => window.__stoppedTracks >= 1), 'Closing recorder must release camera tracks');
 
@@ -139,14 +123,14 @@ test('Classes embedded Authoring supports rich-text CRUD, player selection, cont
   await root.locator('[data-authoring-file]').setInputFiles(clip);
   const previewDialog = page.locator('dialog.student-record-dialog');
   await previewDialog.waitFor();
-  await previewDialog.getByRole('button', {name: 'Cancel', exact: true}).click();
+  await previewDialog.getByTestId('close-video-preview').click();
   await previewDialog.waitFor({state: 'detached'});
   assert.equal(await cards.count(), 1);
 
   // 7. Upload video instruction, verify player selection, and switch back to text clearing player.
   await root.locator('[data-authoring-file]').setInputFiles(clip);
   await previewDialog.waitFor();
-  await previewDialog.getByRole('button', {name: 'Use video', exact: true}).click();
+  await previewDialog.getByTestId('accept-video-preview').click();
   await previewDialog.waitFor({state: 'detached'});
   await cards.filter({hasText: /Replace video/}).first().waitFor({timeout: 60000});
   assert.equal(await cards.count(), 2);

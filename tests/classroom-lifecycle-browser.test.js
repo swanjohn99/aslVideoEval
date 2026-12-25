@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {classRow, createClassContent} from './classroom-functional/support.mjs';
 import {classroomBrowser, openWriting, jsonResponse} from './helpers/classroom-browser.mjs';
 
 test('classroom lifecycle preserves a private submission and published feedback across sessions', {timeout: 180000}, async t => {
@@ -7,30 +8,13 @@ test('classroom lifecycle preserves a private submission and published feedback 
   const teacher = await session('teacher');
   const student = await session('student');
   const page = teacher.page;
-  await page.goto('/classes');
-  await page.getByRole('button', {name: 'Create class', exact: true}).click();
-  await page.getByRole('dialog').locator('[data-name]').fill('Lifecycle ASL');
-  await page.getByRole('dialog').getByRole('button', {name: 'Create class', exact: true}).click();
-  await page.getByRole('button', {name: 'Expand to show units for Lifecycle ASL'}).click();
-  await page.getByText('+Unit ⌄', {exact: true}).click();
-  await page.getByRole('button', {name: 'Create new unit', exact: true}).click();
-  await page.getByRole('dialog').locator('[data-name]').fill('Greetings');
-  await page.getByRole('dialog').getByRole('button', {name: 'Create unit', exact: true}).click();
-  await page.getByRole('button', {name: 'Expand to show lessons and assignments for Greetings'}).click();
-  await page.getByText('+Assignment ⌄', {exact: true}).click();
-  await page.getByRole('button', {name: 'Create new assignment', exact: true}).click();
-  await page.getByRole('dialog').locator('[data-name]').fill('Introduce yourself');
-  await page.getByRole('dialog').getByRole('button', {name: 'Create assignment', exact: true}).click();
-  await page.getByRole('dialog').waitFor({state: 'detached'});
-  await page.getByText('All changes saved', {exact: true}).waitFor();
-  await page.getByRole('button', {name: 'All', exact: true}).click();
-  for (const title of ['Lifecycle ASL', 'Greetings', 'Introduce yourself']) {
-    await page.getByLabel('Publication options for ' + title + ', currently draft', {exact: true}).click();
-    await page.getByRole('button', {name: 'Publish', exact: true}).click();
-    await page.getByLabel('Publication options for ' + title + ', currently published', {exact: true}).waitFor();
-    await page.getByText('All changes saved', {exact: true}).waitFor();
-  }
-  const classId = await page.locator('.class-accordion-row').getAttribute('data-accordion-id');
+  const {classId, itemId} = await createClassContent(page, {
+    className: 'Lifecycle ASL',
+    unitName: 'Greetings',
+    kind: 'assignment',
+    itemName: 'Introduce yourself',
+    publish: true
+  });
   const invitationResponse = await teacher.context.request.get('/api/classes-data/teacher/classes/' + classId + '/invitation');
   assert.equal(invitationResponse.status(), 200, await invitationResponse.text());
   const invitation = await invitationResponse.json();
@@ -39,11 +23,12 @@ test('classroom lifecycle preserves a private submission and published feedback 
   await student.page.locator('#join').click();
   await student.page.getByText('You joined Lifecycle ASL.', {exact: true}).waitFor();
   const {assignmentId, studentId} = await openWriting(student.page, classId);
+  assert.equal(assignmentId, itemId);
   const writing = 'Hello, my name is Alex. This is my classroom response.';
   const feedback = 'Clear introduction. Keep your handshape consistent.';
   const privateNote = 'Private evaluation note for the teacher.';
-  await student.page.getByRole('textbox', {name: 'Written response', exact: true}).fill(writing);
-  await student.page.getByRole('button', {name: 'Submit written response', exact: true}).click();
+  await student.page.locator('main textarea').fill(writing);
+  await student.page.locator('[data-written-submit]').click();
   await student.page.getByText(writing, {exact: true}).waitFor();
 
   const teacherPath = '/api/classes-data/teacher/responses/' + assignmentId + '/' + studentId;
@@ -75,8 +60,8 @@ test('classroom lifecycle preserves a private submission and published feedback 
   const reopenedTeacher = await session('teacher', teacherState);
   const reopenedStudent = await session('student', studentState);
   await reopenedTeacher.page.goto('/classes');
-  await reopenedTeacher.page.getByRole('button', {name: 'All', exact: true}).click();
-  await reopenedTeacher.page.getByRole('button', {name: 'Edit class Lifecycle ASL', exact: true}).waitFor();
+  await reopenedTeacher.page.locator('[data-organizer-focus="all"]').click();
+  await classRow(reopenedTeacher.page, classId).locator('[data-title]').waitFor();
   const saved = (await jsonResponse(reopenedTeacher.context, teacherPath)).response;
   assert.equal(saved.submitted_data.written.text, writing);
   assert.equal(saved.teacher_feedback_data.private_note, privateNote);

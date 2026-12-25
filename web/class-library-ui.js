@@ -82,14 +82,18 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
 function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,workspace,onOpenStudio=null,onStatus=null}){
   const notifyStudio=message=>onStatus?.(message);
   const readOnly=()=>workspace.isReadOnly?.()===true;
-  const editButton=(label,action,style)=>button(label,event=>{
-    if(busy||readOnly())return;
-    return action(event);
-  },style);
+  const editButton=(label,action,style,testId)=>{
+    const control=button(label,event=>{
+      if(busy||readOnly())return;
+      return action(event);
+    },style);
+    if(testId)control.setAttribute('data-testid',testId);
+    return control;
+  };
   const add=(parent,kind)=>editButton('+ '+kind,()=>{
     const title=prompt('New '+kind+' name');
     if(title!==null&&title.trim())mutate({type:'add',id:parent.id,kind,title});
-  });
+  },undefined,'add-library-'+kind);
   const rename=node=>editButton('Rename',()=>{
     const title=prompt('Rename Library item',node.title);
     if(title!==null&&title.trim()&&title.trim()!==node.title)mutate({type:'rename',id:node.id,title});
@@ -136,12 +140,13 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
   };
   const reuse=(node,actions)=>{
     const kinds=(node.library_type==='class')?['unit']:Array.isArray(node.items)?['lesson','assignment']:[];
-    for(const kind of kinds)actions.append(editButton('Add '+kind+' from Library',()=>openLibraryPicker({catalog,type:kind,onChoose:async(child,mode)=>{await mutate({type:'insert',id:node.id,child,mode});}})));
+    for(const kind of kinds)actions.append(editButton('Add '+kind+' from Library',()=>openLibraryPicker({catalog,type:kind,onChoose:async(child,mode)=>{await mutate({type:'insert',id:node.id,child,mode});}}),undefined,'reuse-library-'+kind));
   };
   const walk=(parent,target)=>{
     for(const [index,node] of children(parent).entries()){
       const linked=directLink(node),li=el('li'),label=el('span','',node.title+(linked?' · Linked':''));
       const row=el('div','hierarchy-row-actions');li.append(label,row);
+      li.setAttribute('data-library-node-id',node.id);
       if(!linked){
         row.append(rename(node),editButton('Duplicate',()=>mutate({type:'duplicate',id:node.id})));format(node,row);edit(node,row);reuse(node,row);
         row.append(editButton('Add to Library',()=>void act(async()=>{
@@ -156,7 +161,7 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
           const resolved=await source(node).get(node.library_id);
           if(!resolved)throw Error('Library source no longer exists.');
           await mutate({type:'detach',id:node.id,resolved});
-        })));
+        }),undefined,'detach-library-node'));
       }
       const up=editButton('↑',()=>mutate({type:'move',id:node.id,direction:-1})),down=editButton('↓',()=>mutate({type:'move',id:node.id,direction:1}));
       up.setAttribute('aria-label','Move '+node.title+' up');down.setAttribute('aria-label','Move '+node.title+' down');
@@ -174,7 +179,7 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
   const root=el('li'),actions=el('div','hierarchy-row-actions');
   if(entry.library_type==='class')actions.append(add(entry,'unit'));
   if(entry.library_type==='unit')actions.append(add(entry,'lesson'),add(entry,'assignment'));
-  actions.append(editButton(entry.favorite?'★ Favorite':'☆ Favorite',()=>mutate({type:'favorite',id:entry.id,value:!entry.favorite})),editButton('Edit tags',()=>{
+  actions.append(editButton(entry.favorite?'★ Favorite':'☆ Favorite',()=>mutate({type:'favorite',id:entry.id,value:!entry.favorite}),undefined,'favorite-library-entry'),editButton('Edit tags',()=>{
     const value=prompt('Tags, comma separated',entry.tags.join(', '));
     if(value!==null)mutate({type:'tags',id:entry.id,tags:[...new Set(value.split(',').map(s=>s.trim()).filter(Boolean))]});
   }));
@@ -254,6 +259,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   const expanded=new Set(selectedEntryId?[selectedEntryId]:[]);
   let favoritesOnly=false;
   const favoriteFilter=button('Favorites only',()=>{favoritesOnly=!favoritesOnly;favoriteFilter.setAttribute('aria-pressed',String(favoritesOnly));render();});
+  favoriteFilter.setAttribute('data-testid','filter-library-favorites');
   favoriteFilter.setAttribute('aria-pressed','false');get('refresh').after(favoriteFilter);
   if(manager()){
     const create=button('+ Create '+type,()=>void act(async()=>{
