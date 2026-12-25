@@ -75,31 +75,41 @@ test('manual video review supports cross-branch local dev server runs without li
   const workflow = parse(readFileSync('.github/workflows/manual-video-review.yml', 'utf8'));
   const inputs = workflow.on.workflow_dispatch.inputs;
 
-  assert.equal(inputs.code_branch.type, 'string');
+  assert.equal(inputs.code_branch.type, 'choice');
   assert.equal(inputs.code_branch.required, false);
-  assert.equal(inputs.code_branch.default, '');
-  assert.equal(inputs.test_branch.type, 'string');
+  assert.equal(inputs.code_branch.default, 'none');
+  assert.deepEqual(inputs.code_branch.options, ['none', 'dispatched', 'main', 'prototype']);
+  assert.equal(inputs.code_branch_custom.type, 'string');
+  assert.equal(inputs.code_branch_custom.required, false);
+  assert.equal(inputs.code_branch_custom.default, '');
+  assert.equal(inputs.test_branch.type, 'choice');
   assert.equal(inputs.test_branch.required, false);
-  assert.equal(inputs.test_branch.default, '');
+  assert.equal(inputs.test_branch.default, 'none');
+  assert.deepEqual(inputs.test_branch.options, ['none', 'dispatched', 'main', 'prototype']);
+  assert.equal(inputs.test_branch_custom.type, 'string');
+  assert.equal(inputs.test_branch_custom.required, false);
+  assert.equal(inputs.test_branch_custom.default, '');
 
   const reviewJob = workflow.jobs.review;
-  assert.ok(reviewJob.if.includes("inputs.code_branch == ''") && reviewJob.if.includes("inputs.test_branch == ''"));
+  assert.ok(reviewJob.if.includes("inputs.code_branch == 'none'") && reviewJob.if.includes("inputs.code_branch_custom == ''"));
+  assert.ok(reviewJob.if.includes("inputs.test_branch == 'none'") && reviewJob.if.includes("inputs.test_branch_custom == ''"));
 
   const localDevJob = workflow.jobs['review-local-dev'];
   assert.ok(localDevJob, 'review-local-dev job must exist');
   assert.equal(localDevJob.environment, undefined);
   assert.ok(localDevJob.if.includes("inputs.target == 'isolated'"));
-  assert.ok(localDevJob.if.includes("inputs.code_branch != ''") && localDevJob.if.includes("inputs.test_branch != ''"));
+  assert.ok(localDevJob.if.includes("inputs.code_branch != 'none'") && localDevJob.if.includes("inputs.code_branch_custom != ''"));
+  assert.ok(localDevJob.if.includes("inputs.test_branch != 'none'") && localDevJob.if.includes("inputs.test_branch_custom != ''"));
   assert.ok(!JSON.stringify(localDevJob).includes('secrets.'), 'local dev job must never reference secrets');
 
   const checkouts = localDevJob.steps.filter(step => step.uses?.startsWith('actions/checkout@'));
   assert.equal(checkouts.length, 2, 'must check out code_branch and test_branch into separate directories');
   assert.equal(checkouts[0].with.path, 'app');
   assert.equal(checkouts[0].with['persist-credentials'], false);
-  assert.ok(checkouts[0].with.ref.includes('inputs.code_branch'));
+  assert.ok(checkouts[0].with.ref.includes('inputs.code_branch_custom') && checkouts[0].with.ref.includes('inputs.code_branch'));
   assert.equal(checkouts[1].with.path, 'tests-ref');
   assert.equal(checkouts[1].with['persist-credentials'], false);
-  assert.ok(checkouts[1].with.ref.includes('inputs.test_branch'));
+  assert.ok(checkouts[1].with.ref.includes('inputs.test_branch_custom') && checkouts[1].with.ref.includes('inputs.test_branch'));
 
   const runStep = localDevJob.steps.find(step => step.run?.includes('live-target.mjs local-dev'));
   assert.ok(runStep, 'local dev job must run live-target.mjs local-dev');
