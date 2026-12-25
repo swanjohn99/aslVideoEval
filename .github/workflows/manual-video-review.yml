@@ -53,13 +53,33 @@ on:
           - '1000'
           - '1500'
           - '2000'
+      code_branch_preset:
+        description: Preset code branch for local dev server (isolated target; none = standard isolated journeys)
+        type: choice
+        required: false
+        default: none
+        options:
+          - none
+          - dispatched
+          - main
+          - prototype
       code_branch:
-        description: Optional code branch/ref for local dev server (isolated target; leave blank for standard isolated journeys)
+        description: Optional custom code branch/ref override (e.g. feat/... or SHA; overrides code_branch_preset)
         type: string
         required: false
         default: ''
+      test_branch_preset:
+        description: Preset test branch for local dev server (isolated target; none/dispatched = dispatched branch)
+        type: choice
+        required: false
+        default: none
+        options:
+          - none
+          - dispatched
+          - main
+          - prototype
       test_branch:
-        description: Optional test branch/ref to run against the local dev server (isolated target; defaults to dispatched ref when code_branch is set)
+        description: Optional custom test branch/ref override (e.g. feat/... or SHA; overrides test_branch_preset)
         type: string
         required: false
         default: ''
@@ -70,7 +90,7 @@ permissions:
 jobs:
   review:
     name: Record Studio journeys (isolated)
-    if: ${{ (inputs.target == 'isolated' || inputs.target == '') && inputs.code_branch == '' && inputs.test_branch == '' }}
+    if: ${{ (inputs.target == 'isolated' || inputs.target == '') && inputs.code_branch == '' && (inputs.code_branch_preset == 'none' || inputs.code_branch_preset == '') && inputs.test_branch == '' && (inputs.test_branch_preset == 'none' || inputs.test_branch_preset == '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -133,27 +153,27 @@ jobs:
 
   review-local-dev:
     name: Record cross-branch role check (local dev)
-    if: ${{ (inputs.target == 'isolated' || inputs.target == '') && (inputs.code_branch != '' || inputs.test_branch != '') }}
+    if: ${{ (inputs.target == 'isolated' || inputs.target == '') && (inputs.code_branch != '' || (inputs.code_branch_preset != 'none' && inputs.code_branch_preset != '') || inputs.test_branch != '' || (inputs.test_branch_preset != 'none' && inputs.test_branch_preset != '')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Check out code branch
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.code_branch || github.ref_name }}
+          ref: ${{ inputs.code_branch != '' && inputs.code_branch || (inputs.code_branch_preset != 'none' && inputs.code_branch_preset != 'dispatched' && inputs.code_branch_preset) || github.ref_name }}
           path: app
           persist-credentials: false
       - name: Check out test branch
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.test_branch || github.ref_name }}
+          ref: ${{ inputs.test_branch != '' && inputs.test_branch || (inputs.test_branch_preset != 'none' && inputs.test_branch_preset != 'dispatched' && inputs.test_branch_preset) || github.ref_name }}
           path: tests-ref
           persist-credentials: false
       - name: Resolve code and test revisions
         id: refs
         env:
-          CODE_BRANCH: ${{ inputs.code_branch || github.ref_name }}
-          TEST_BRANCH: ${{ inputs.test_branch || github.ref_name }}
+          CODE_BRANCH: ${{ inputs.code_branch != '' && inputs.code_branch || (inputs.code_branch_preset != 'none' && inputs.code_branch_preset != 'dispatched' && inputs.code_branch_preset) || github.ref_name }}
+          TEST_BRANCH: ${{ inputs.test_branch != '' && inputs.test_branch || (inputs.test_branch_preset != 'none' && inputs.test_branch_preset != 'dispatched' && inputs.test_branch_preset) || github.ref_name }}
         run: |
           code_sha="$(git -C app rev-parse HEAD)"
           test_sha="$(git -C tests-ref rev-parse HEAD)"
@@ -178,8 +198,8 @@ jobs:
       - name: Start local dev server and record role verification
         env:
           LOCAL_DEV_ORIGIN: http://127.0.0.1:8787
-          CODE_BRANCH: ${{ inputs.code_branch || github.ref_name }}
-          TEST_BRANCH: ${{ inputs.test_branch || github.ref_name }}
+          CODE_BRANCH: ${{ inputs.code_branch != '' && inputs.code_branch || (inputs.code_branch_preset != 'none' && inputs.code_branch_preset != 'dispatched' && inputs.code_branch_preset) || github.ref_name }}
+          TEST_BRANCH: ${{ inputs.test_branch != '' && inputs.test_branch || (inputs.test_branch_preset != 'none' && inputs.test_branch_preset != 'dispatched' && inputs.test_branch_preset) || github.ref_name }}
           CODE_BRANCH_SHA: ${{ steps.refs.outputs.code_sha }}
           TEST_BRANCH_SHA: ${{ steps.refs.outputs.test_sha }}
           CONTINUE_ON_FAILURE: ${{ inputs.continue_on_failure }}
@@ -230,8 +250,8 @@ jobs:
         if: always()
         env:
           ARTIFACT: ${{ steps.evidence.outputs.artifact-url }}
-          CODE_BRANCH: ${{ inputs.code_branch || github.ref_name }}
-          TEST_BRANCH: ${{ inputs.test_branch || github.ref_name }}
+          CODE_BRANCH: ${{ inputs.code_branch != '' && inputs.code_branch || (inputs.code_branch_preset != 'none' && inputs.code_branch_preset != 'dispatched' && inputs.code_branch_preset) || github.ref_name }}
+          TEST_BRANCH: ${{ inputs.test_branch != '' && inputs.test_branch || (inputs.test_branch_preset != 'none' && inputs.test_branch_preset != 'dispatched' && inputs.test_branch_preset) || github.ref_name }}
           CODE_SHA: ${{ steps.refs.outputs.code_sha }}
           TEST_SHA: ${{ steps.refs.outputs.test_sha }}
         run: |
