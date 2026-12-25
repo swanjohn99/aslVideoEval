@@ -22,6 +22,15 @@ Keep an on-demand register for manual tests and the human part of hybrid scenari
 - **Pass** means the reviewer observed the expected outcome. **Fail** means the reviewer observed a mismatch. Document the mismatch and link any defect.
 - Mark a hybrid scenario **verified** only when the automated checks and the linked manual review both pass for the claimed outcome. Keep it **partial** while either part is outstanding. A manual verdict cannot satisfy an automated requirement. Pending or failed manual checks remain visible here and do not block routine PR acceptance.
 
+### Offline-capable Help Center ([#598](https://github.com/swanjohn99/aslVideoEval/issues/598))
+
+The owner approved the simplified new-tab `/help` + compiled `web/help-content.json` + `/help`-scoped offline service worker design, the 2-test plan, and including all 15 end-user help articles in the #598 implementation conversation (December 24, 2026).
+
+| Scenario | Type | Automated evidence and selection | Manual evidence and gap |
+| --- | --- | --- | --- |
+| Markdown compilation, XSS sanitization, role filtering, search, and offline JSON bundle | Automated | `tests/functional-domain/help-center.test.js` (selected by `npm run test:functional` and coverage) checks Markdown rendering, unsafe URL/HTML escaping, role filtering, search, `web/help-content.json` freshness for all 15 articles, `web/help.js` controller, `web/help-offline-sw.js` cache/fetch handlers, and `mountAccountMenu` integration. | — |
+| Account menu new-tab open, state preservation, offline load with network disabled, and contextual deep-links | Automated | `tests/red-green/help-center-598.test.js` (selected by `red-green` and `browser` jobs) verifies in Chromium that **Help & Documentation** opens `/help` in a new tab without disturbing unsaved drafts, activates `/help-offline-sw.js`, loads `/help` and target sections with `context.setOffline(true)`, filters student-visible articles, and supports search and Close. | — |
+
 ### Manual Studio recordings ([#570](https://github.com/swanjohn99/aslVideoEval/issues/570))
 
 The [owner’s testing policy](https://github.com/swanjohn99/aslVideoEval/issues/570#issuecomment-8020363505) applies to the following examples. Existing automated checks remain mandatory. The table distinguishes their scope from the visual checks in the register below.

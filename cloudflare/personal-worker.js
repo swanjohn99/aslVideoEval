@@ -19,7 +19,7 @@ const routes = {
   '/grant': '/grant.html', '/invite': '/class-invitation.html',
   '/': '/cloud-portal.html', '/login': '/cloud-portal.html', '/signup': '/cloud-portal.html',
   '/welcome': '/welcome.html', '/library': '/library.html', '/studio': '/index.html', '/student': '/index.html',
-  '/slide-recorder': '/slide-recorder/index.html',
+  '/help': '/help.html', '/slide-recorder': '/slide-recorder/index.html',
 };
 const RELEASE_HEADER = 'X-ClipResponse-Release';
 const json = (body, status = 200, headers = {}) => Response.json(body, {status, headers: {'Cache-Control': 'no-store', ...headers}});
