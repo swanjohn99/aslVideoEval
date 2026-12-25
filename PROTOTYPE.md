@@ -7,13 +7,13 @@ and [#522](https://github.com/swanjohn99/aslVideoEval/issues/522).
 
 Keep this single handover current on prototype; update only changed fields, using short notes and links instead of Git history or logs. The owner cycle workflow records the initial main SHA in its summary and immutable `prototype-base/<main-SHA>` tag. Copy that exact SHA here before exploratory changes.
 
-- Issue / current objective: Redesign the 4 instructional libraries (Class, Unit, Lesson, Assignment) to match the Classes workspace UI; leave Teacher Response Library unchanged.
+- Issue / current objective: [#608](https://github.com/swanjohn99/aslVideoEval/issues/608) — Redesign the 4 instructional libraries (Class, Unit, Lesson, Assignment) to match the Classes workspace UI and share hierarchy UI, node editor, and tag popover code with Classes; leave Teacher Response Library unchanged.
 - Initial main SHA: `a0b5b1898c3909e11c42e8aa073b9ff9a35c75b5`
 - Last synced main SHA: `a0b5b1898c3909e11c42e8aa073b9ff9a35c75b5`
-- Entry points: [class-library-browser.html](web/templates/class-library-browser.html), [class-library-ui.js](web/class-library-ui.js), [library-page.js](web/library-page.js), [classes-workspace.css](web/classes-workspace.css), plus synced HTML snapshots (`web/library.html`, `web/classes.html`, `web/index.html`).
-- Existing implementation / reuse: Reused Classes topbar (`.portal-topbar`, `.classes-toolbar`, `.teaching-menu`), filter pills (`.class-period-filters`), accordion cards (`.cloud-class`, `.class-accordion-row`, `.teaching-unit`, `.ordered-content-row`, `.row-menu`), and shared light palette ([ui-palette.css](web/ui-palette.css)). Preserved all `data-*` and `data-testid` hooks and mock-DOM fallbacks.
-- Temporary `PROTOTYPE(#issue):` shortcuts: Create/Rename/Edit tags still use `prompt()` to keep existing test hooks compatible during exploration; can be upgraded to inline inputs/tag popover in a follow-up.
-- Remaining work / blockers: Owner visual review of all 4 instructional libraries (Class, Unit, Lesson, Assignment) and picker dialog; browser verification deferred to integration.
+- Entry points: [hierarchy-ui.js](web/classes-data/hierarchy-ui.js), [node-editor.js](web/classes-data/views/node-editor.js), [preview.js](web/classes-data/preview.js), [class-library-ui.js](web/class-library-ui.js), [library-page.js](web/library-page.js), [class-library-browser.html](web/templates/class-library-browser.html), [classes-workspace.css](web/classes-workspace.css), plus synced HTML snapshots (`web/library.html`, `web/classes.html`).
+- Existing implementation / reuse: Unified row menus, add menus (`+Unit ⌄` / `+Lesson ⌄` / `+Assignment ⌄`), node name controls, linked-source badges, kind/menu SVG icons (`class-browser.js`), tag popover (`collection-tags.js`), and `openNodeEditor` (`mode: 'library'`) between Classes and all 4 instructional Libraries. Kept storage/mutation adapters separate (`classes-adapter.js` vs. `library-workspace.js`).
+- Temporary `PROTOTYPE(#issue):` shortcuts: `PROTOTYPE(#608)` fallback to `prompt()` only when `classes-node-editor-template` or `collection-tag-picker-template` is absent (e.g., minimal unit-test mock DOMs). Existing browser tests that expect `prompt()` on library create/add will need owner-approved updates during VPI.
+- Remaining work / blockers: Owner visual review of Classes + all 4 instructional libraries (Class, Unit, Lesson, Assignment) and picker dialog; browser verification deferred to integration.
 - Accepted prototype SHA: Not frozen.
 
 Existing rollout, release verification and storage

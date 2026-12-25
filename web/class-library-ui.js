@@ -1,10 +1,34 @@
 import {cloneHtmlTemplate,button,el} from './classes-data/views/controls.js';
+import {openNodeEditor} from './classes-data/views/node-editor.js';
+import {createRowMenu,createAddNodeMenu,createLinkedSourceBadge,createTagPopoverEditor} from './classes-data/hierarchy-ui.js';
+import {contentKindIcon} from './class-browser.js';
 import {exportBranchToLibrary,validateLibraryEntry} from '../shared/classes-data/library-model.js';
 import {EXPECTED_RESPONSE_FORMAT_OPTIONS} from '../shared/classes-data/instructional-content.js';
 import {libraryStudioUrl} from './classes-data/library-catalog.js';
 import {libraryStudioDisabledReason} from './classes-data/library-authoring-source.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
 import {exportLibraryZip,previewLibraryZip,importLibraryZip} from './teaching-library-transfer.js';
+
+const hasTemplate=id=>typeof document!=='undefined'&&Boolean(document.getElementById?.(id));
+function openLibraryNodeDialog({kind,item=null,renameOnly=false,canEdit,onEditInStudio=null,onDone}){
+  if(hasTemplate('classes-node-editor-template')){
+    return openNodeEditor({
+      kind,
+      item,
+      renameOnly,
+      mode:'library',
+      canEdit,
+      onEditInStudio,
+      onDone
+    });
+  }
+  const promptLabel=renameOnly||item?('Rename '+kind):('New '+kind+' name');
+  const title=prompt(promptLabel,item?.title||'');
+  if(title===null||!title.trim())return null;
+  const trimmed=title.trim();
+  if(item&&trimmed===item.title)return null;
+  return onDone({name:trimmed,patch:item?{title:trimmed}:{}});
+}
 
 // All tree operations work on an independent Library document, not a class.
 const directLink=node=>node?.reuse_mode==='copy'||node?.source?.mode==='copy'?false:node?.reuse_mode==='link'||node?.source?.mode==='link'||Boolean(node?.library_id);
@@ -30,6 +54,18 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
     case 'format':
       if(kind!=='assignment'||node.quiz)throw Error('Only submission assignments have a response format.');
       node.expected_response_format=command.value;break;
+    case 'patch':{
+      const fields=command.fields||{};
+      if(Object.hasOwn(fields,'title'))node.title=String(fields.title||'').trim();
+      if(kind==='assignment'&&!node.quiz){
+        if(Object.hasOwn(fields,'assessment')){
+          node.assessment=structuredClone(fields.assessment);
+          if(fields.assessment?.response_mode)node.expected_response_format=fields.assessment.response_mode;
+        }
+        if(Object.hasOwn(fields,'expected_response_format'))node.expected_response_format=fields.expected_response_format;
+      }
+      break;
+    }
     case 'favorite':
       if(parent)throw Error('Only Library entries can be favorited.');
       node.favorite=Boolean(command.value);break;
@@ -79,35 +115,50 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
   }
   return validateLibraryEntry(next);
 }
-function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,workspace,onOpenStudio=null,onStatus=null}){
+function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,workspace,onOpenStudio=null,onStatus=null,tagPopover=null}){
   const notifyStudio=message=>onStatus?.(message);
   const readOnly=()=>workspace.isReadOnly?.()===true;
+  const canEdit=()=>!busy&&!readOnly();
   const editButton=(label,action,style,testId)=>{
     const control=button(label,event=>{
-      if(busy||readOnly())return;
+      if(!canEdit())return;
       return action(event);
     },style);
     if(testId)control.setAttribute('data-testid',testId);
     return control;
   };
-  const add=(parent,kind)=>editButton('+ '+kind,()=>{
-    const title=prompt('New '+kind+' name');
-    if(title!==null&&title.trim())mutate({type:'add',id:parent.id,kind,title});
-  },undefined,'add-library-'+kind);
-  const rename=node=>editButton('Rename',()=>{
-    const title=prompt('Rename Library item',node.title);
-    if(title!==null&&title.trim()&&title.trim()!==node.title)mutate({type:'rename',id:node.id,title});
-  });
-  const format=(node,actions)=>{
-    if((node.type||node.library_type)!=='assignment'||node.quiz||directLink(node))return;
-    const label=el('label','','Expected response format '),select=el('select');
-    for(const [value,name] of EXPECTED_RESPONSE_FORMAT_OPTIONS){
-      const option=el('option','',name);option.value=value;select.append(option);
-    }
-    select.value=node.expected_response_format||'choice';
-    select.onchange=()=>mutate({type:'format',id:node.id,value:select.value});
-    label.append(select);actions.append(label);
+  const nodeKindOf=node=>node.library_type||node.type||(Array.isArray(node.items)?'unit':'class');
+  const openEdit=(node,{renameOnly=false,returnFocus=null}={})=>{
+    const kind=nodeKindOf(node);
+    const hasStudio=Boolean(libraryStudioUrl(entry,node)&&typeof onOpenStudio==='function');
+    return openLibraryNodeDialog({
+      kind,
+      item:node,
+      renameOnly,
+      canEdit,
+      onEditInStudio:hasStudio?()=>void onOpenStudio({entry,node,returnFocus}):null,
+      onDone:async({name,patch})=>{
+        if(renameOnly&&name!==node.title){await mutate({type:'rename',id:node.id,title:name});return true;}
+        if(Object.keys(patch).length){await mutate({type:'patch',id:node.id,fields:patch});return true;}
+        return true;
+      }
+    });
   };
+  const openCreateChild=(parent,kind)=>openLibraryNodeDialog({
+    kind,
+    canEdit,
+    onDone:async({name})=>{await mutate({type:'add',id:parent.id,kind,title:name});return true;}
+  });
+  const addChildMenu=(parent,kind)=>createAddNodeMenu({
+    kind,
+    disabled:!canEdit(),
+    createLabel:'Create new '+kind,
+    reuseLabel:'Add '+kind+' from Library',
+    createTestId:'add-library-'+kind,
+    reuseTestId:'reuse-library-'+kind,
+    onCreate:()=>openCreateChild(parent,kind),
+    onReuse:()=>openLibraryPicker({catalog,type:kind,onChoose:async(child,mode)=>{await mutate({type:'insert',id:parent.id,child,mode});}})
+  });
   const source=node=>catalog?.workspace(node.type||'unit');
   const edit=(node,actions)=>{
     const url=libraryStudioUrl(entry,node);
@@ -131,26 +182,17 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
             else{action.title='';action.removeAttribute?.('aria-description');}
           }
         }
-      });
+      },'secondary classes-edit-in-studio');
       action.disabled=disabled;
       action.dataset.studioOpen='true';
       if(reason){action.title=reason;action.setAttribute('aria-description',reason);}
       actions.append(action);
     }
   };
-  const reuse=(node,actions)=>{
-    const kinds=(node.library_type==='class')?['unit']:Array.isArray(node.items)?['lesson','assignment']:[];
-    for(const kind of kinds)actions.append(editButton('Add '+kind+' from Library',()=>openLibraryPicker({catalog,type:kind,onChoose:async(child,mode)=>{await mutate({type:'insert',id:node.id,child,mode});}}),undefined,'reuse-library-'+kind));
-  };
-  const makeRowMenu=(items)=>{
-    const menu=el('details','row-menu');
-    const summary=el('summary','','More options');
-    const panel=el('div','row-menu-options');
-    for(const item of items)if(item)panel.append(item);
-    menu.append(summary,panel);
-    return menu;
-  };
-  const kindBadge=kind=>{
+  const kindIcon=kind=>{
+    if(hasTemplate('hierarchy-icon-'+(kind==='class'||kind==='unit'||kind==='lesson'?kind:'assignment')+'-template')){
+      return contentKindIcon(kind);
+    }
     const text=kind==='unit'?'Unit':kind==='assignment'?'Assignment':'Lesson';
     return el('span','class-library-kind-pill class-library-kind-'+kind,text);
   };
@@ -163,41 +205,45 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
       li.setAttribute('data-library-node-id',node.id);
       const header=isUnit?el('div','unit-accordion-row class-library-unit-row'):li;
       const titleGroup=el('div','class-library-node-title');
-      titleGroup.append(kindBadge(nodeKind),el('span','class-library-node-name',node.title));
-      if(linked)titleGroup.append(el('span','class-library-linked-pill','Linked'));
+      titleGroup.append(kindIcon(nodeKind),el('span','class-library-node-name',node.title));
+      if(linked)titleGroup.append(createLinkedSourceBadge({kind:node.type||'unit',libraryId:node.library_id}));
       const row=el('div','hierarchy-row-actions class-library-node-actions');
       header.append(titleGroup,row);
-      const up=editButton('↑ Move up',()=>mutate({type:'move',id:node.id,direction:-1}),'secondary');
-      const down=editButton('↓ Move down',()=>mutate({type:'move',id:node.id,direction:1}),'secondary');
-      up.setAttribute('aria-label','Move '+node.title+' up');down.setAttribute('aria-label','Move '+node.title+' down');
-      up.disabled=index===0;down.disabled=index===children(parent).length-1;
-      const removeBtn=editButton(linked?'Remove link':'Delete',()=>{
-        if(confirm('Remove '+node.title+' from this template?'))mutate({type:'remove',id:node.id});
-      },'secondary danger');
+      const upDisabled=!canEdit()||index===0;
+      const downDisabled=!canEdit()||index===children(parent).length-1;
+      const moveChoices=[
+        ['Move up',()=>mutate({type:'move',id:node.id,direction:-1}),upDisabled],
+        ['Move down',()=>mutate({type:'move',id:node.id,direction:1}),downDisabled],
+        [linked?'Remove link':'Delete '+nodeKind,()=>{
+          if(confirm('Remove '+node.title+' from this template?'))return mutate({type:'remove',id:node.id});
+        },!canEdit()]
+      ];
       if(!linked){
-        const menuItems=[rename(node),editButton('Duplicate',()=>mutate({type:'duplicate',id:node.id}),'secondary')];
+        const menuChoices=[
+          ['Edit '+nodeKind,()=>openEdit(node),!canEdit()],
+          ['Rename',()=>openEdit(node,{renameOnly:true}),!canEdit()],
+          ['Copy '+nodeKind,()=>mutate({type:'duplicate',id:node.id}),!canEdit()],
+          ['Add to Library',()=>void act(async()=>{
+            const kind=node.type||(node.items?'unit':null);
+            const result=await catalog.addCopy(node,kind);
+            onStatus?.(result.status==='saved'?'Copy saved to Library.':result.status==='pending'?'Copy saved locally; sync pending. See Activity.':'Copy needs attention. See Activity.');
+          }),!canEdit()],
+          ...moveChoices
+        ];
         if(isUnit){
-          row.append(add(node,'lesson'),add(node,'assignment'));
-          const reuseHost=el('div','class-library-menu-group');reuse(node,reuseHost);
-          menuItems.push(...reuseHost.childNodes);
+          row.append(addChildMenu(node,'assignment'),addChildMenu(node,'lesson'));
         }else{
-          format(node,row);
           edit(node,row);
+          if(nodeKind==='assignment'&&!node.quiz)row.append(editButton('Edit',event=>openEdit(node,{returnFocus:event.currentTarget}),'primary'));
         }
-        menuItems.push(editButton('Add to Library',()=>void act(async()=>{
-          const kind=node.type||(node.items?'unit':null);
-          const result=await catalog.addCopy(node,kind);
-          onStatus?.(result.status==='saved'?'Copy saved to Library.':result.status==='pending'?'Copy saved locally; sync pending. See Activity.':'Copy needs attention. See Activity.');
-        }),'secondary'),up,down,removeBtn);
-        row.append(makeRowMenu(menuItems));
+        row.append(createRowMenu('More options ⌄',menuChoices));
       }else{
-        const link=el('a','button secondary','Open source');link.href='/library?'+new URLSearchParams({type:node.type||'unit',entry:node.library_id});
-        row.append(link,editButton('Detach',()=>void act(async()=>{
+        row.append(editButton('Detach',()=>void act(async()=>{
           const kind=node.type||'unit';await catalog.entries(kind);
           const resolved=await source(node).get(node.library_id);
           if(!resolved)throw Error('Library source no longer exists.');
           await mutate({type:'detach',id:node.id,resolved});
-        }),'secondary','detach-library-node'),makeRowMenu([up,down,removeBtn]));
+        }),'secondary','detach-library-node'),createRowMenu('More options ⌄',moveChoices));
       }
       if(isUnit){
         li.append(header);
@@ -214,15 +260,21 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
     }
   };
   const root=el('li','class-library-root-bar'),actions=el('div','hierarchy-row-actions class-library-root-actions');
-  if(entry.library_type==='class')actions.append(add(entry,'unit'));
-  if(entry.library_type==='unit')actions.append(add(entry,'lesson'),add(entry,'assignment'));
-  reuse(entry,actions);
+  if(entry.library_type==='class')actions.append(addChildMenu(entry,'unit'));
+  if(entry.library_type==='unit')actions.append(addChildMenu(entry,'assignment'),addChildMenu(entry,'lesson'));
   edit(entry,actions);
-  format(entry,actions);
-  actions.append(editButton(entry.favorite?'★ Favorite':'☆ Favorite',()=>mutate({type:'favorite',id:entry.id,value:!entry.favorite}),'secondary','favorite-library-entry'),editButton('Edit tags',()=>{
-    const value=prompt('Tags, comma separated',entry.tags.join(', '));
-    if(value!==null)mutate({type:'tags',id:entry.id,tags:[...new Set(value.split(',').map(s=>s.trim()).filter(Boolean))]});
-  },'secondary'),editButton('Duplicate',()=>void act(async()=>{const duplicate=exportBranchToLibrary({...entry,title:entry.title+' copy'},entry.library_type,{tags:entry.tags,favorite:entry.favorite});await workspace.save(duplicate);}),'secondary'));
+  if(entry.library_type==='assignment'&&!entry.quiz){
+    actions.append(editButton('Edit settings',event=>openEdit(entry,{returnFocus:event.currentTarget}),'primary'));
+  }
+  actions.append(
+    editButton(entry.favorite?'★ Favorite':'☆ Favorite',()=>mutate({type:'favorite',id:entry.id,value:!entry.favorite}),'secondary','favorite-library-entry'),
+    editButton('Edit tags',event=>{
+      if(tagPopover?.open(entry,event.currentTarget))return;
+      const value=prompt('Tags, comma separated',entry.tags.join(', '));
+      if(value!==null)mutate({type:'tags',id:entry.id,tags:[...new Set(value.split(',').map(s=>s.trim()).filter(Boolean))]});
+    },'secondary'),
+    editButton('Duplicate',()=>void act(async()=>{const duplicate=exportBranchToLibrary({...entry,title:entry.title+' copy'},entry.library_type,{tags:entry.tags,favorite:entry.favorite});await workspace.save(duplicate);}),'secondary')
+  );
   root.append(actions);host.append(root);walk(entry,host);
   if(busy||readOnly())for(const control of host.querySelectorAll('button,select'))if(!control.dataset?.studioOpen)control.disabled=true;
 }
@@ -309,12 +361,30 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   favoriteFilter.setAttribute('data-testid','filter-library-favorites');
   favoriteFilter.setAttribute('aria-pressed','false');
   if(!filtersHost)get('refresh').after(favoriteFilter);
+  const tagPopover=createTagPopoverEditor({
+    prefix:'class-library-tags-'+type,
+    noun:type,
+    getKnownTags:()=>[...new Set(catalog.flatMap(item=>item.tags||[]))],
+    onSave:async(target,tags)=>{
+      await act(async()=>{
+        if(reader())throw Error('This Library tab is read-only.');
+        const next=editLibraryTree(target,{type:'tags',id:target.id,tags});
+        await workspace.save(next);await localCatalog();
+        status.textContent=pendingSummary()||'Template updated.';
+      });
+    }
+  });
   if(manager()){
-    const create=button('+ Create '+type,()=>void act(async()=>{
-      const title=prompt('New '+type+' name');
-      if(title===null||!title.trim())return;
-      const entry=exportBranchToLibrary({title,...(type==='class'?{units:[]}:type==='unit'?{items:[]}:{comments:[]})},type);
-      await workspace.save(entry);expanded.add(entry.id);await localCatalog();status.textContent=pendingSummary()||'Template created.';
+    const create=button('+ Create '+type,()=>void openLibraryNodeDialog({
+      kind:type,
+      canEdit:()=>!controlsDisabled(),
+      onDone:async({name})=>{
+        await act(async()=>{
+          const entry=exportBranchToLibrary({title:name,...(type==='class'?{units:[]}:type==='unit'?{items:[]}:{comments:[]})},type);
+          await workspace.save(entry);expanded.add(entry.id);await localCatalog();status.textContent=pendingSummary()||'Template created.';
+        });
+        return true;
+      }
     }),'primary');
     create.dataset.createTemplate='';
     const createSlot=get('create-slot');
@@ -379,6 +449,10 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     const field=part=>card.querySelector('[data-'+part+']');
     const titleEl=field('title');
     titleEl.textContent=entryTitleText(entry);
+    const nameHost=card.querySelector('.class-library-entry-name');
+    if(nameHost&&hasTemplate('hierarchy-icon-'+(type==='class'||type==='unit'||type==='lesson'?type:'assignment')+'-template')){
+      nameHost.prepend(contentKindIcon(type));
+    }
     const toggleBtn=field('entry-toggle');
     const panel=field('entry-panel');
     const details=card.querySelector('details');
@@ -414,7 +488,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       metaHost.append(el('span','class-library-summary-text',entrySummaryText(entry)));
     }
     if(workspace&&!picker){
-      treeControls(entry,field('outline'),{catalog:catalogService,workspace,act,busy:controlsDisabled(entry.id),isBlocked:()=>controlsDisabled(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},mutate:async command=>{
+      treeControls(entry,field('outline'),{catalog:catalogService,workspace,act,busy:controlsDisabled(entry.id),isBlocked:()=>controlsDisabled(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},tagPopover,mutate:async command=>{
         const change=async()=>{
         if(reader())throw Error('This Library tab is read-only.');
         const next=editLibraryTree(entry,command);
@@ -428,17 +502,24 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     field('copy').hidden=field('link').hidden=!picker;
     field('rename').hidden=field('delete').hidden=!manager();
     field('copy').onclick=()=>void act(async()=>{
-      if(await onChoose(entry,'copy')!==false){closed=true;unwatchCopies?.();onClose();}
+      if(await onChoose(entry,'copy')!==false){closed=true;tagPopover.dispose();unwatchCopies?.();onClose();}
     });
     field('link').disabled=entry.revision<1||pending.has(entry.id);
     field('link').title=entry.revision<1?'Save online before linking':'Follows source updates while active';
-    field('link').onclick=()=>void act(async()=>{if(await onChoose(entry,'link')!==false){closed=true;unwatchCopies?.();onClose();}});
-    field('rename').onclick=()=>void act(async()=>{
-      if(reader())throw Error('This Library tab is read-only.');
-      const title=prompt('Rename '+type,entry.title);
-      if(title===null)return;
-      if(!title.trim())throw Error('Template title is required.');
-      if(workspace){await workspace.save({...entry,title:title.trim()});await localCatalog();status.textContent=pendingSummary()||'Template renamed.';return;}
+    field('link').onclick=()=>void act(async()=>{if(await onChoose(entry,'link')!==false){closed=true;tagPopover.dispose();unwatchCopies?.();onClose();}});
+    field('rename').onclick=()=>void openLibraryNodeDialog({
+      kind:type,
+      item:entry,
+      renameOnly:true,
+      canEdit:()=>!controlsDisabled(entry.id),
+      onDone:async({name})=>{
+        await act(async()=>{
+          if(reader())throw Error('This Library tab is read-only.');
+          if(!name)throw Error('Template title is required.');
+          if(workspace){await workspace.save({...entry,title:name});await localCatalog();status.textContent=pendingSummary()||'Template renamed.';}
+        });
+        return true;
+      }
     });
     field('delete').onclick=()=>void act(async()=>{
       if(reader())throw Error('This Library tab is read-only.');
@@ -568,7 +649,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       if(file)void importZip(file);
     };
   }
-  get('close').onclick=()=>{if(!busy){closed=true;unwatchCopies?.();onClose();}};
+  get('close').onclick=()=>{if(!busy){closed=true;tagPopover.dispose();unwatchCopies?.();onClose();}};
   search.oninput=render;
   void refresh();
   return {isBusy:()=>busy,refresh,syncLocal};
