@@ -83,11 +83,11 @@ export async function items({teacher, ids}) {
 export async function libraryItems(room) {
   const {page} = room.teacher;
   await page.locator('.classes-edit-in-studio:visible').click();
-  await page.locator('[data-authoring] .authoring-header button').filter({hasText:'Add to Library'}).click();
+  await page.locator('[data-authoring]').getByTestId('add-to-library').click();
   await page.getByText('Copy saved to Library.', {exact: true}).waitFor();
   await closeEditor(page);
   for (const mode of ['Link', 'Copy']) {
-    await page.locator('.hierarchy-add-menu summary').filter({hasText:'+Assignment'}).click();
+    await page.getByTestId('add-assignment-menu').locator('summary').click();
     await page.locator('.hierarchy-add-menu[open] .row-menu-options button').last().click();
     await page.locator('dialog [data-' + mode.toLowerCase() + ']').click();
     await page.getByRole('dialog').waitFor({state: 'hidden'});

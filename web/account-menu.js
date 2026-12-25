@@ -106,7 +106,7 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
   logout.className = 'account-menu-signout';
   panel.append(identity);
   const mode = doc.createElement('button');
-  mode.type='button';mode.hidden=true;
+  mode.type='button';mode.hidden=true;mode.setAttribute('data-testid','switch-account-role');
   let nextMode;
   mode.addEventListener('click',async()=>{
     if(mode.disabled)return;
