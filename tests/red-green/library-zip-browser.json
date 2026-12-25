@@ -5,7 +5,10 @@
     "web/templates/class-library-browser.html",
     "web/library-page.js",
     "web/teaching-library.js",
-    "web/templates/teaching-library.html"
+    "web/templates/teaching-library.html",
+    "web/classes.html",
+    "web/index.html",
+    "web/library.html"
   ],
   "reason": "Expose ZIP export and import across all five libraries while restricting read-only tabs to export only.",
   "name": "Class/Lesson libraries support ZIP export and import, and read-only mode allows only export",
