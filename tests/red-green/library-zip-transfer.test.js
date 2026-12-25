@@ -148,43 +148,36 @@ test('generic library ZIP export and import translates R2 videos and attachments
   assert.equal(importedLesson.description[1].id, 'attachment:new-1');
   assert.equal(importedAssign.description[0].id, 'attachment:new-1', 'shared attachment gets same new R2 ID');
   assert.deepEqual(importedAssign.quiz, sampleClass.units[0].items[1].quiz, 'library-specific fields preserved untouched');
-});
 
-test('library ZIP import rejects mismatched libraryType, corrupt CRC, and unsafe paths', async () => {
-  assert.equal(typeof transfer.exportLibraryZip, 'function');
-  const out = memorySink();
+  // Verify mismatched libraryType and corrupt ZIP CRC/header are rejected.
+  const outResp = memorySink();
   await transfer.exportLibraryZip([{id: 'r1', title: 'Good job', description: []}], {
     libraryType: 'response',
-    sink: out.sink
+    sink: outResp.sink
   });
-  const bytes = new Uint8Array(await out.blob().arrayBuffer());
-  const zipFile = new File([bytes], 'response.zip', {type: 'application/zip'});
-
+  const bytes = new Uint8Array(await outResp.blob().arrayBuffer());
+  const respZip = new File([bytes], 'response.zip', {type: 'application/zip'});
   await assert.rejects(
-    transfer.previewLibraryZip(zipFile, {libraryType: 'lesson'}),
+    transfer.previewLibraryZip(respZip, {libraryType: 'lesson'}),
     /library type/i
   );
-
-  // Flip a byte inside the stored library.json payload to corrupt CRC-32.
   const corrupted = new Uint8Array(bytes);
   corrupted[40] ^= 0xff;
   await assert.rejects(
     transfer.previewLibraryZip(new File([corrupted], 'bad.zip'), {libraryType: 'response'}),
     /corrupt|crc|invalid/i
   );
-});
 
-test('failed media read aborts ZIP export without finalizing library.json', async () => {
-  assert.equal(typeof transfer.exportLibraryZip, 'function');
-  const out = memorySink();
+  // Verify failed media read aborts ZIP export without finalizing library.json.
+  const failedOut = memorySink();
   await assert.rejects(
     transfer.exportLibraryZip([{id: 'e1', title: 'Broken', asset_id: 'missing-video'}], {
       libraryType: 'lesson',
-      sink: out.sink,
+      sink: failedOut.sink,
       readVideo: async () => { throw new Error('Video missing'); }
     }),
     /Video missing/
   );
-  assert.equal(out.aborted, true);
-  assert.equal(out.closed, false);
+  assert.equal(failedOut.aborted, true);
+  assert.equal(failedOut.closed, false);
 });
