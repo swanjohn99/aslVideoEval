@@ -45,10 +45,10 @@ test('shared Library manager and picker support every instructional type and nes
   await page.getByRole('button',{name:'Add assignment from Library',exact:true}).click();
   await page.getByRole('button',{name:'Add as Link',exact:true}).click();
   await page.getByRole('dialog').waitFor({state:'detached'});
-  await page.getByText('Practice',{exact:true}).waitFor();
+  await page.locator('#teaching-library-host').getByText('Practice',{exact:true}).waitFor();
   await page.getByRole('link',{name:'Linked · Open source',exact:true}).waitFor();
   await page.getByRole('button',{name:'Detach',exact:true}).click();
-  await page.getByText('Practice',{exact:true}).waitFor();
+  await page.locator('#teaching-library-host').getByText('Practice',{exact:true}).waitFor();
   assert.equal(await page.getByRole('link',{name:'Linked · Open source',exact:true}).count(),0);
   await page.getByRole('button',{name:'Edit in Studio',exact:true}).waitFor();
   await page.evaluate(()=>window.showLibrary('assignment'));
