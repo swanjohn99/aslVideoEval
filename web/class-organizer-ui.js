@@ -6,7 +6,7 @@ import {cloneHtmlTemplate} from './classes-data/views/controls.js';
 import {renderSignature} from './classes-render-reconcile.js';
 
 const button=(text,click)=>{const node=cloneHtmlTemplate('organizer-filter-button-template');node.textContent=text;node.onclick=click;return node;};
-export function createClassOrganizer({host,operations,onChange,onClearSearch=()=>{},beforeChange=()=>true,onError,inactiveOnly=false,onJump=()=>{},publishedLabel=null}) {
+export function createClassOrganizer({host,operations,onChange,onClearSearch=()=>{},beforeChange=()=>true,onError,inactiveOnly=false,hideStatuses=false,onJump=()=>{},publishedLabel=null}) {
   let account=null,view='teaching',labels=[],memberships=[],favorites=[],selection=organizerSelection(null,[],view),courses=[],order='desc',jumpYear='all';
   let saving=Promise.resolve(),unsynced=false,syncError=false,version=0,metadataBusy=false,activePicker=null,tagResize=null;
   let renderedSignature=null,renderedChildren=[];
@@ -53,8 +53,9 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
       node.textContent=text;node.onclick=action;node.dataset.organizerFocus=key;node.setAttribute('aria-pressed',String(pressed));return node;
     }
     function filter(text,pressed,key,action){return bindFilter(cloneHtmlTemplate('organizer-filter-button-template'),text,pressed,key,action);}
-    bindFilter(toolbar.querySelector('[data-organizer-focus="favorite"]'),'☆ Favorites',selection.favoritesOnly,'favorite',()=>change({favoritesOnly:!selection.favoritesOnly}));
-    if(inactiveOnly)group.remove();
+    const favBtn=bindFilter(toolbar.querySelector('[data-organizer-focus="favorite"]'),'☆ Favorites',selection.favoritesOnly,'favorite',()=>change({favoritesOnly:!selection.favoritesOnly}));
+    if(hideStatuses)favBtn.setAttribute('data-testid','filter-library-favorites');
+    if(inactiveOnly||hideStatuses)group.remove();
     else{
       bindFilter(group.querySelector('[data-organizer-focus="all"]'),'All',!selection.statuses.length,'all',()=>change({statuses:[]}));
       if(view!=='teaching')group.querySelector('[data-organizer-focus="draft"]').remove();

@@ -6,6 +6,7 @@ import {createActiveAppSession,mountActiveAppNotice} from './active-app-session.
 import {registerLibraryOffline} from './classes-data/offline-shell.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
 import {mountClassLibrary} from './class-library-ui.js';
+import {mountLibraryClassesView} from './classes-data/library-classes-controller.js';
 import {createLibraryCatalog} from './classes-data/library-catalog.js';
 import {createTeachingLibrary} from './teaching-library.js?v=20261127-extra-options';
 import {CloudflareStorage} from './cloudflare-storage.js';
@@ -105,7 +106,7 @@ async function openLibraryAuthoring(target){
   closeEmbeddedAuthoring();
   const parentController=new AbortController();
   authoring.controller=parentController;
-  const parentRegions=[document.querySelector('main.cloud-main')].filter(Boolean);
+  const parentRegions=[document.querySelector('.portal-topbar'),document.querySelector('main.cloud-main')].filter(Boolean);
   let currentItem=resolved.node;
   const editor={
     getItem:()=>currentItem,
@@ -151,49 +152,37 @@ async function openLibraryAuthoring(target){
 }
 async function mount(){
   if(type!=='response'){
-    document.body?.classList?.add('instructional-library-route');
     document.title=blobType[0].toUpperCase()+blobType.slice(1)+' Library · ClipResponse';
+    const main=document.querySelector('main.cloud-main');
+    const selectedEntryId=new URLSearchParams(location.search).get('entry');
+    if(main&&document.getElementById('organizer-status-toolbar-template')&&document.getElementById('hierarchy-class-card-template')){
+      const browser=mountLibraryClassesView({
+        main,
+        accountHost:$('account-menu-host'),
+        activityHost:$('background-activity'),
+        workspace,
+        catalog,
+        storage,
+        type:blobType,
+        routeType:type,
+        selectedEntryId,
+        accountId:identity.id,
+        deletionImpact:catalog.cachedDeletionImpact,
+        onOpenStudio:openLibraryAuthoring
+      });
+      libraryBrowser=browser;
+      window.addEventListener('online',()=>{if(!authoring.session)void refreshWithReleaseCheck(browser.refresh);});
+      window.addEventListener('focus',()=>{if(!authoring.session)void refreshWithReleaseCheck(browser.refresh);});
+      window.addEventListener('pagehide',()=>browser.dispose(),{once:true});
+      return;
+    }
     const host=$('teaching-library-host');
-    const browser=mountClassLibrary(host,{workspace,catalog,storage,type:blobType,selectedEntryId:new URLSearchParams(location.search).get('entry'),accountId:identity.id,deletionImpact:catalog.cachedDeletionImpact,onOpenStudio:openLibraryAuthoring,onClose:()=>location.assign('/classes')});
+    const browser=mountClassLibrary(host,{workspace,catalog,storage,type:blobType,selectedEntryId,accountId:identity.id,deletionImpact:catalog.cachedDeletionImpact,onOpenStudio:openLibraryAuthoring,onClose:()=>location.assign('/classes')});
     libraryBrowser=browser;
     window.addEventListener('online',()=>{if(!authoring.session)void refreshWithReleaseCheck(browser.refresh);});
     window.addEventListener('focus',()=>{if(!authoring.session)void refreshWithReleaseCheck(browser.refresh);});
-    const accountSlot=host.querySelector('[data-account-slot]');
-    const activity=$('background-activity');
-    const accountHost=$('account-menu-host');
-    if(accountSlot){
-      if(activity)accountSlot.append(activity);
-      if(accountHost)accountSlot.append(accountHost);
-    }else{
-      const toolbar=host.querySelector('.teaching-library-toolbar');
-      toolbar?.prepend(accountHost);
-    }
-    const tabsHost=host.querySelector('[data-library-tabs]');
-    const instructionalTabs=[['class','Class Library'],['composition','Unit Library'],['unit','Lesson Library'],['assignment','Assignment Library']];
-    if(tabsHost){
-      tabsHost.removeAttribute('hidden');
-      for(const [kind,label] of instructionalTabs){
-        const link=document.createElement('a');
-        link.className='class-library-tab'+(kind===type?' is-active':'');
-        link.href=libraryUrl(kind);
-        link.textContent=label;
-        if(kind===type)link.setAttribute('aria-current','page');
-        tabsHost.append(link);
-      }
-    }
-    const navHost=host.querySelector('[data-library-nav]');
-    const moreLinks=[['/classes','Classes'],['/slide-recorder/','Slide Recorder'],[libraryUrl('response'),'Teacher Response Library']];
-    if(navHost){
-      for(const [href,label] of moreLinks){
-        const link=document.createElement('a');link.href=href;link.textContent=label;navHost.append(link);
-      }
-    }else{
-      const toolbar=host.querySelector('.teaching-library-toolbar');
-      for(const [kind,label] of [...instructionalTabs,['response','Teacher Response Library']]){
-        if(kind===type)continue;
-        const link=document.createElement('a');link.className='button secondary';link.href=libraryUrl(kind);link.textContent=label;toolbar?.append(link);
-      }
-    }
+    const toolbar=host.querySelector('.teaching-library-toolbar');
+    toolbar?.prepend($('account-menu-host'));
     notify('');return;
   }
   const response=type==='response';

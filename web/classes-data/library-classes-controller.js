@@ -1,0 +1,620 @@
+// Runs the 4 instructional Libraries (Class, Unit, Lesson, Assignment) through the
+// exact Classes UI shell, organizer, outline renderer, node editor, and menus.
+import {cloneHtmlTemplate,button,el} from './views/controls.js';
+import {openNodeEditor,createRowMenu,createAddNodeMenu,createNodeNameControl,createLinkedSourceBadge} from './hierarchy-ui.js';
+import {isLinkedLibraryItem} from './views/node-editor.js';
+import {createClassOrganizer} from '../class-organizer-ui.js';
+import {sortBrowserItems} from '../class-organization.js';
+import {browserSortHeader,decorateMenuIcons,renderBrowserRows,decorateTeacherContentRow} from '../class-browser.js';
+import {searchTeachingClasses,branchExpanded,setBranchExpanded} from '../cloud-portal-order.js';
+import {classMatchSignature,renderSignature} from '../classes-render-reconcile.js';
+import {organizerData} from './render-model.js';
+import {editLibraryTree,openLibraryPicker} from '../class-library-ui.js';
+import {exportBranchToLibrary} from '../../shared/classes-data/library-model.js';
+import {libraryStudioUrl} from './library-catalog.js';
+import {libraryStudioDisabledReason} from './library-authoring-source.js';
+import {refreshWithReleaseCheck} from '../release-guard.js';
+import {exportLibraryZip,previewLibraryZip,importLibraryZip} from '../teaching-library-transfer.js';
+import {libraryUrl} from '../library-route.js';
+
+const ALL_PERIODS=new Set(['current','past','future','archived','draft','inactive']);
+const directLink=node=>isLinkedLibraryItem(node);
+
+function buildClassesShell({heading,type,routeType,accountHost,activityHost}){
+  const header=el('header','portal-topbar');
+  const brand=el('a','brand');
+  brand.href='/';
+  brand.setAttribute('aria-label','VisiblyEd ClipResponse home');
+  const mark=el('span','brand-mark');
+  mark.setAttribute('aria-hidden','true');
+  mark.append(el('b','','s.'),el('i'),el('i'),el('i'));
+  const brandText=el('span','','VisiblyEd');
+  brandText.append(el('span','brand-caption','CLIPRESPONSE'));
+  brand.append(mark,brandText);
+
+  const roLabel=el('span','workspace-read-only-label');
+  roLabel.title='This tab is read-only. Use the editable workspace to make changes. You can browse and compare saved content here.';
+  const lock=el('span','','🔒');lock.setAttribute('aria-hidden','true');
+  roLabel.append(lock,document.createTextNode(' Read-only'));
+
+  const toolbar=el('div','classes-toolbar');toolbar.id='classes-header-controls';
+  const titleWrap=el('div','classes-title');titleWrap.append(el('h1','',heading));
+  const searchLabel=el('label','class-search');
+  const mag=el('span','','⌕');mag.setAttribute('aria-hidden','true');
+  const sr=el('span','sr-only','Search '+heading);
+  const searchInput=el('input');
+  searchInput.id='class-search';searchInput.type='search';searchInput.autocomplete='off';
+  searchInput.placeholder='Search titles, units, or tags…';
+  searchLabel.append(mag,sr,searchInput);
+
+  const createBtn=button('Create '+type,()=>{},'primary');
+  createBtn.id='add-class';createBtn.dataset.createTemplate='';
+
+  const moreMenu=el('details','teaching-menu');
+  const moreSummary=el('summary','','More..');
+  moreSummary.setAttribute('aria-label','More teaching tools');
+  const nav=el('nav');nav.setAttribute('aria-label','Teaching tools');
+  const links=[
+    ['/classes','Classes'],
+    ['/slide-recorder/','Slide Recorder'],
+    ['class','Class Library'],
+    ['composition','Unit Library'],
+    ['unit','Lesson Library'],
+    ['assignment','Assignment Library'],
+    ['response','Teacher Response Library']
+  ];
+  for(const [target,label] of links){
+    if(target===routeType)continue;
+    const link=el('a','',label);
+    link.href=target.startsWith('/')?target:libraryUrl(target);
+    nav.append(link);
+  }
+  const importBtn=button('Import library (.zip)',()=>{},'secondary');
+  const exportBtn=button('Export library (.zip)',()=>{},'secondary');
+  const refreshBtn=button('Refresh workspace',()=>{},'secondary');refreshBtn.id='refresh';
+  const importInput=el('input');importInput.type='file';importInput.accept='.zip,application/zip';importInput.hidden=true;
+  nav.append(importBtn,exportBtn,refreshBtn);
+  moreMenu.append(moreSummary,nav);
+  toolbar.append(titleWrap,searchLabel,createBtn,moreMenu,importInput);
+
+  const accountActions=el('nav','account-actions');accountActions.id='account-actions';
+  accountActions.setAttribute('aria-label','Account');
+  if(activityHost)accountActions.append(activityHost);
+  if(accountHost)accountActions.append(accountHost);
+
+  const backLink=el('a','button secondary','×');
+  backLink.id='classes-back';backLink.href='/classes';
+  backLink.setAttribute('aria-label','Close '+heading+' and return to Classes');
+  backLink.title='Return to Classes';
+
+  header.append(brand,roLabel,toolbar,accountActions,backLink);
+
+  const noticeSection=el('section','classes-notice');
+  noticeSection.setAttribute('aria-label','Workspace status');
+  const noticeEl=el('p','','Loading '+heading+'…');noticeEl.id='notice';
+  noticeEl.setAttribute('role','status');noticeEl.setAttribute('aria-live','polite');
+  const errorEl=el('p');errorEl.id='error';errorEl.setAttribute('role','alert');errorEl.hidden=true;
+  noticeSection.append(noticeEl,errorEl);
+
+  const dashboard=el('section');dashboard.id='dashboard';
+  const organizerHost=el('section');organizerHost.id='class-organizer';
+  organizerHost.setAttribute('aria-label','Personal library organization');organizerHost.hidden=true;
+  const classesSection=el('section','classes-section');classesSection.setAttribute('aria-label',heading);
+  const searchStatus=el('div','form-note');searchStatus.id='class-search-status';
+  searchStatus.setAttribute('role','status');searchStatus.setAttribute('aria-live','polite');
+  const grid=el('div','class-grid');grid.id='teaching-classes';
+  classesSection.append(searchStatus,grid);
+  dashboard.append(organizerHost,classesSection);
+
+  decorateMenuIcons(header);
+  return {
+    header,noticeSection,dashboard,noticeEl,errorEl,searchInput,createBtn,
+    importBtn,exportBtn,refreshBtn,importInput,organizerHost,searchStatus,grid
+  };
+}
+
+function normalizeEntryAsCourse(entry,type){
+  const tags=Array.isArray(entry.tags)?entry.tags:[];
+  const normalizeItem=(item,position)=>({
+    ...item,
+    title:item.title||'',
+    name:item.title||'',
+    kind:item.type||(type==='assignment'?'assignment':'lesson'),
+    content_type:item.type||(type==='assignment'?'assignment':'lesson'),
+    position
+  });
+  const normalizeUnit=(unit,position)=>{
+    const items=(unit.items||[]).map(normalizeItem);
+    return {...unit,title:unit.title||'',name:unit.title||'',position,content_items:items,items};
+  };
+  const base={
+    ...entry,
+    title:entry.title||'',
+    name:entry.title||'',
+    status:'current',
+    publication_state:'draft',
+    tags,
+    tag_names:tags,
+    favorite:Boolean(entry.favorite),
+    _libraryEntry:entry
+  };
+  if(type==='class'){
+    base.units=(entry.units||[]).map(normalizeUnit);
+  }else if(type==='unit'){
+    const items=(entry.items||[]).map(normalizeItem);
+    base.content_items=items;
+    base.units=[{id:entry.id,title:entry.title||'',name:entry.title||'',content_items:items,items}];
+  }else{
+    base.kind=type;
+    base.content_type=type;
+    base.units=[];
+  }
+  return base;
+}
+
+async function resolveEntryForExport(entry,catalogService){
+  if(!catalogService?.dependencies||(entry.library_type!=='class'&&entry.library_type!=='unit'))return entry;
+  const deps=await catalogService.dependencies(entry);
+  const expandItem=node=>{
+    if(directLink(node)&&node.library_id){
+      const target=deps.get(node.library_id);
+      if(!target)throw Error('Linked Library entry '+node.library_id+' is unavailable.');
+      return {...target,type:node.type||(target.library_type==='assignment'?'assignment':'lesson'),title:node.title||target.title};
+    }
+    return node;
+  };
+  const expandUnit=node=>{
+    const source=directLink(node)&&node.library_id?deps.get(node.library_id):node;
+    if(!source)throw Error('Linked Library unit '+node.library_id+' is unavailable.');
+    return {...source,title:node.title||source.title,items:(source.items||[]).map(expandItem)};
+  };
+  if(entry.library_type==='class'){
+    return exportBranchToLibrary({...entry,units:(entry.units||[]).map(expandUnit)},'class',{tags:entry.tags,favorite:entry.favorite});
+  }
+  return exportBranchToLibrary({...entry,items:(entry.items||[]).map(expandItem)},'unit',{tags:entry.tags,favorite:entry.favorite});
+}
+
+export function mountLibraryClassesView({
+  main,
+  accountHost,
+  activityHost,
+  workspace,
+  catalog:catalogService,
+  storage,
+  type,
+  routeType,
+  selectedEntryId=null,
+  accountId,
+  deletionImpact=null,
+  onOpenStudio=null
+}){
+  document.body.className='cloud-portal cloud-classes-mode classes-preview library-mode';
+  const heading=type[0].toUpperCase()+type.slice(1)+' Library';
+  const ui=buildClassesShell({heading,type,routeType,accountHost,activityHost});
+  main.replaceChildren(ui.noticeSection,ui.dashboard);
+  main.before(ui.header);
+
+  const readOnly=()=>workspace.isReadOnly?.()===true;
+  const pending=new Map();
+  let entries=[],busy=false,closed=false,organizerReady=false;
+  const openClasses=new Set(selectedEntryId?[selectedEntryId]:[]);
+  const openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
+  let organizerPref=null;
+
+  const blocked=id=>id?pending.has(id)&&pending.get(id).attempted!==false:false;
+  const canEdit=id=>!busy&&!readOnly()&&!blocked(id);
+  const query=()=>ui.searchInput.value.trim();
+  const setNotice=msg=>{ui.noticeEl.textContent=msg||'';};
+  const setError=msg=>{ui.errorEl.textContent=msg||'';ui.errorEl.hidden=!msg;};
+
+  function pendingSummary(){
+    return [...pending.values()].map(rec=>rec.status==='pending'?'Saved locally; sync pending.':rec.status+': '+(rec.error||'Review required.')).join(' ');
+  }
+  async function localCatalog(){
+    entries=await workspace.list();
+    pending.clear();
+    if(!readOnly())for(const rec of await workspace.records())if(rec.outbox)pending.set(rec.id,rec);
+  }
+  const normalizedCourses=()=>entries.map(e=>normalizeEntryAsCourse(e,type));
+
+  async function run(fn){
+    if(busy||closed)return;
+    busy=true;setError('');renderControls();
+    try{await fn();await localCatalog();}
+    catch(e){setError(e?.message||'Library request failed.');}
+    finally{busy=false;await refreshOrganizer();}
+  }
+
+  async function mutateEntry(entry,command){
+    if(readOnly())throw Error('This Library tab is read-only.');
+    const next=editLibraryTree(entry,command);
+    await workspace.save(next);
+    openClasses.add(entry.id);
+    await localCatalog();
+    setNotice(pendingSummary()||'Template updated.');
+  }
+
+  const organizer=createClassOrganizer({
+    host:ui.organizerHost,
+    hideStatuses:true,
+    operations:{
+      getOrganization(){
+        const data=organizerData(normalizedCourses(),organizerPref,'teaching');
+        return {...data,selection:organizerPref||data.selection};
+      },
+      async saveSelection(value){organizerPref=value;},
+      async setTags(id,tags){
+        const entry=entries.find(e=>e.id===id);
+        if(!entry)throw Error('Template no longer exists.');
+        await run(()=>mutateEntry(entry,{type:'tags',id:entry.id,tags}));
+      },
+      async setFavorite(id,favorite){
+        const entry=entries.find(e=>e.id===id);
+        if(!entry)throw Error('Template no longer exists.');
+        await run(()=>mutateEntry(entry,{type:'favorite',id:entry.id,value:favorite}));
+        return {favorite};
+      }
+    },
+    onChange:()=>renderRows(),
+    onClearSearch:()=>{ui.searchInput.value='';searchClasses.clear();searchUnits.clear();},
+    onError:setError
+  });
+
+  async function refreshOrganizer(){
+    await organizer.load(accountId,'library-'+type,normalizedCourses());
+    organizerReady=true;
+    renderControls();
+    renderRows();
+  }
+
+  function renderControls(){
+    ui.header.toggleAttribute('data-read-only',readOnly());
+    ui.createBtn.disabled=!canEdit();
+    ui.refreshBtn.disabled=busy;
+    ui.exportBtn.disabled=busy||!storage;
+    ui.importBtn.disabled=busy||readOnly()||!storage;
+    if(!ui.noticeEl.textContent){
+      setNotice(readOnly()
+        ?'Read-only tab. Browse saved content; close the other editor and reload this tab to edit.'
+        :pendingSummary()||`${entries.length} saved ${type}${entries.length===1?'':'s'} in ${heading}.`);
+    }
+  }
+
+  function openEditDialog({kind,entry=null,node=null,parent=null,renameOnly=false,returnFocus=null}){
+    if(!canEdit(entry?.id))return;
+    const target=node||entry;
+    const hasStudio=Boolean(entry&&target&&libraryStudioUrl(entry,target)&&typeof onOpenStudio==='function');
+    openNodeEditor({
+      kind,
+      item:target,
+      renameOnly,
+      mode:'library',
+      canEdit:()=>canEdit(entry?.id),
+      onEditInStudio:hasStudio?()=>void onOpenStudio({entry,node:target,returnFocus}):null,
+      onDone:async({name,patch})=>{
+        if(!entry&&!parent){
+          await run(async()=>{
+            const created=exportBranchToLibrary({title:name,...(type==='class'?{units:[]}:type==='unit'?{items:[]}:{comments:[]})},type);
+            await workspace.save(created);openClasses.add(created.id);
+            setNotice(pendingSummary()||'Template created.');
+          });
+          return true;
+        }
+        if(parent&&!target){
+          await run(()=>mutateEntry(entry,{type:'add',id:parent.id,kind,title:name}));
+          return true;
+        }
+        if(renameOnly&&name!==target.title){
+          await run(()=>mutateEntry(entry,{type:'rename',id:target.id,title:name}));
+          return true;
+        }
+        if(Object.keys(patch).length){
+          await run(()=>mutateEntry(entry,{type:'patch',id:target.id,fields:patch}));
+          return true;
+        }
+        return true;
+      }
+    });
+  }
+
+  function makeStudioButton(entry,node,enabled){
+    const url=libraryStudioUrl(entry,node);
+    if(!url)return null;
+    const isReader=readOnly();
+    const disabled=!isReader&&!enabled;
+    const reason=disabled?libraryStudioDisabledReason({readOnly:false,blocked:true}):'';
+    const studioBtn=button(isReader?'View in Studio':'Edit in Studio',async()=>{
+      if(studioBtn.disabled||(!isReader&&busy)||typeof onOpenStudio!=='function')return;
+      studioBtn.disabled=true;
+      try{await onOpenStudio({entry,node,returnFocus:studioBtn});}
+      catch(e){setError(e?.message||'Could not open Studio.');}
+      finally{if(studioBtn.isConnected)studioBtn.disabled=!readOnly()&&!canEdit(entry.id);}
+    },'secondary classes-edit-in-studio',disabled);
+    studioBtn.dataset.studioOpen='true';
+    studioBtn.setAttribute('aria-label',(isReader?'View ':'Edit ')+node.title+' in Studio');
+    if(reason){studioBtn.title=reason;studioBtn.setAttribute('aria-description',reason);}
+    return studioBtn;
+  }
+
+  function makeAddChildMenu(entry,parent,kind,enabled){
+    return createAddNodeMenu({
+      kind,
+      disabled:!enabled,
+      createLabel:'Create new '+kind,
+      reuseLabel:'Add from '+kind+' Library',
+      createTestId:'add-library-'+kind,
+      reuseTestId:'reuse-library-'+kind,
+      onCreate:()=>openEditDialog({kind,entry,parent}),
+      onReuse:()=>openLibraryPicker({catalog:catalogService,type:kind,onChoose:async(child,mode)=>{
+        await run(()=>mutateEntry(entry,{type:'insert',id:parent.id,child,mode}));
+      }}),
+      run:fn=>fn()
+    });
+  }
+
+  async function deleteTopEntry(entry){
+    if(readOnly())throw Error('This Library tab is read-only.');
+    let warning='Deletion impact is unavailable; open Teacher Classes to refresh its local cache first.';
+    if(deletionImpact){
+      try{
+        const impact=await deletionImpact(entry.id);
+        warning=`Cached saved classes: ${impact.class_count} affected active classes, ${impact.assignment_occurrence_count} affected assignment occurrences.`;
+      }catch{}
+    }
+    if(!confirm(`Delete template "${entry.title}"? Independent classes are not deleted.\n\n${warning}`))return;
+    await workspace.remove(entry);
+    setNotice(pendingSummary()||'Template deleted.');
+  }
+
+  function makeMoreMenu({entry,node,kind,isRoot,index=0,siblingCount=0,enabled}){
+    const linked=directLink(node);
+    const choices=[];
+    if(isRoot){
+      choices.push(
+        ['Copy '+kind,()=>run(async()=>{
+          const duplicate=exportBranchToLibrary({...entry,title:entry.title+' copy'},entry.library_type,{tags:entry.tags,favorite:entry.favorite});
+          await workspace.save(duplicate);
+          setNotice(pendingSummary()||'Template copied.');
+        }),!enabled],
+        ['Delete '+kind,()=>run(()=>deleteTopEntry(entry)),!enabled]
+      );
+    }else{
+      if(!linked){
+        choices.push(
+          ['Copy '+kind,()=>run(()=>mutateEntry(entry,{type:'duplicate',id:node.id})),!enabled],
+          ['Add to Library',()=>run(async()=>{
+            const result=await catalogService.addCopy(node,kind);
+            setNotice(result.status==='saved'?'Copy saved to Library.':result.status==='pending'?'Copy saved locally; sync pending. See Activity.':'Copy needs attention. See Activity.');
+          }),!enabled]
+        );
+      }else{
+        choices.push(['Detach',()=>run(async()=>{
+          await catalogService.entries(kind);
+          const resolved=await catalogService.workspace(kind).get(node.library_id);
+          if(!resolved)throw Error('Library source no longer exists.');
+          await mutateEntry(entry,{type:'detach',id:node.id,resolved});
+        }),!enabled,undefined,'detach-library-node']);
+      }
+      choices.push(
+        ['Move up',()=>run(()=>mutateEntry(entry,{type:'move',id:node.id,direction:-1})),!enabled||index===0],
+        ['Move down',()=>run(()=>mutateEntry(entry,{type:'move',id:node.id,direction:1})),!enabled||index>=siblingCount-1],
+        [linked?'Remove link':'Delete '+kind,()=>{
+          if(confirm('Remove '+node.title+' from this template?'))return run(()=>mutateEntry(entry,{type:'remove',id:node.id}));
+        },!enabled]
+      );
+    }
+    return createRowMenu('More options ⌄',choices,{decorate:false});
+  }
+
+  function renderContentRow({entry,item,isRoot=false,index=0,siblingCount=0,enabled,course=null}){
+    const group=cloneHtmlTemplate('hierarchy-content-row-template'),row=group.firstElementChild;
+    row.dataset.contentId=item.id;
+    const kind=item.kind||item.type||type;
+    const linked=directLink(item);
+    const open=()=>openEditDialog({kind,entry,node:item});
+    const name=createNodeNameControl({
+      kind,
+      title:item.title,
+      onOpen:open,
+      onRename:()=>openEditDialog({kind,entry,node:item,renameOnly:true}),
+      enabled:enabled&&!linked,
+      branch:false
+    });
+    if(isRoot&&course){
+      const fav=organizer.favorite(course);fav.disabled=!enabled;
+      fav.setAttribute('data-testid','favorite-library-entry');
+      name.append(fav,organizer.associations(course,null,{clickable:enabled,showEditButton:false}));
+    }
+    if(linked)name.append(createLinkedSourceBadge({kind,libraryId:item.library_id}));
+    row.querySelector('.content-outline-name').replaceWith(name);
+    decorateTeacherContentRow(row,item,name,open,{allowWithoutLifecycle:true});
+    const actions=row.querySelector('.hierarchy-row-actions');
+    if(!enabled)for(const control of actions.querySelectorAll('button'))control.disabled=true;
+    if(actions&&!linked){
+      const studioBtn=makeStudioButton(entry,item,enabled);
+      if(studioBtn)actions.prepend(studioBtn);
+    }
+    const more=row.querySelector('.browser-actions .row-menu-options');
+    if(more){
+      const extra=makeMoreMenu({entry,node:item,kind,isRoot,index,siblingCount,enabled});
+      more.append(...extra.querySelector('.row-menu-options').children);
+    }
+    return group;
+  }
+
+  function renderBranchRow({entry,node,course,kind,isRoot,expanded,toggle,enabled,index=0,siblingCount=0}){
+    const row=cloneHtmlTemplate('hierarchy-branch-row-template');
+    row.classList.add(kind+'-accordion-row');row.dataset.accordionId=node.id;
+    const expander=row.querySelector('.accordion-toggle');
+    expander.onclick=toggle;
+    expander.dataset.classFocusKey=kind+':'+node.id;
+    expander.setAttribute('aria-expanded',String(expanded));
+    const linked=directLink(node);
+    const open=()=>openEditDialog({kind,entry,node});
+    const name=createNodeNameControl({
+      kind,
+      title:node.title,
+      onOpen:open,
+      onRename:()=>openEditDialog({kind,entry,node,renameOnly:true}),
+      enabled:enabled&&!linked,
+      branch:true
+    });
+    if(linked)name.append(createLinkedSourceBadge({kind,libraryId:node.library_id}));
+    if(isRoot&&!expanded){
+      const fav=organizer.favorite(course);fav.disabled=!enabled;
+      fav.setAttribute('data-testid','favorite-library-entry');
+      name.append(fav);
+    }
+    row.querySelector('.accordion-name').replaceWith(name);
+    const actions=row.querySelector('.hierarchy-row-actions');
+    actions.append(button('Edit',open,'primary',!enabled||linked));
+    if(kind==='class'&&!linked)actions.append(makeAddChildMenu(entry,node,'unit',enabled));
+    if(kind==='unit'&&!linked)actions.append(makeAddChildMenu(entry,node,'assignment',enabled),makeAddChildMenu(entry,node,'lesson',enabled));
+    actions.append(makeMoreMenu({entry,node,kind,isRoot,index,siblingCount,enabled}));
+    const meta=row.querySelector('.class-row-metadata');
+    meta.className=isRoot?'class-row-metadata':'schedule-controls';
+    if(isRoot&&!expanded)meta.append(organizer.associations(course,null,{clickable:enabled,showEditButton:false}));
+    return row;
+  }
+
+  function renderEntryCard(match){
+    const c=match.course,entry=c._libraryEntry,searching=!!query();
+    const enabled=canEdit(entry.id);
+    const card=cloneHtmlTemplate('hierarchy-class-card-template');
+    card.dataset.libraryEntryId=entry.id;
+    if(type==='lesson'||type==='assignment'){
+      card.append(renderContentRow({entry,item:c,isRoot:true,enabled,course:c}));
+      return card;
+    }
+    const expanded=branchExpanded(openClasses,searchClasses,entry.id,searching,match.units.size>0);
+    const toggle=()=>{setBranchExpanded(openClasses,searchClasses,entry.id,searching,!expanded);renderRows();};
+    card.append(renderBranchRow({entry,node:entry,course:c,kind:type,isRoot:true,expanded,toggle,enabled}));
+    if(expanded){
+      const panel=cloneHtmlTemplate('hierarchy-class-panel-template');
+      const unitsHost=panel.querySelector('.teaching-units');
+      if(type==='class'){
+        const activeSort=organizer.sortFor('classes');
+        const list=sortBrowserItems(c.units||[],activeSort,'units');
+        for(const [idx,u] of list.entries()){
+          const m=match.units.get(u.id);
+          const uOpen=branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size);
+          const box=cloneHtmlTemplate('hierarchy-unit-card-template');
+          const toggleUnit=()=>{setBranchExpanded(openUnits,searchUnits,u.id,searching,!uOpen);renderRows();};
+          box.append(renderBranchRow({entry,node:u,course:c,kind:'unit',isRoot:false,expanded:uOpen,toggle:toggleUnit,enabled,index:idx,siblingCount:list.length}));
+          if(uOpen&&!directLink(u)){
+            const contents=cloneHtmlTemplate('hierarchy-unit-panel-template');
+            const itemsHost=contents.querySelector('.ordered-teaching-content');
+            const items=u.content_items||[];
+            for(const [iIdx,item] of items.entries()){
+              itemsHost.append(renderContentRow({entry,item,isRoot:false,index:iIdx,siblingCount:items.length,enabled}));
+            }
+            if(!items.length)itemsHost.append(el('p','empty-card','No lessons or assignments yet. Use the buttons above to add content.'));
+            box.append(contents);
+          }
+          unitsHost.append(box);
+        }
+        if(!list.length)unitsHost.append(el('p','empty-card','No units yet. Add a unit to organize lessons and assignments.'));
+      }else{
+        const contents=cloneHtmlTemplate('hierarchy-unit-panel-template');
+        const itemsHost=contents.querySelector('.ordered-teaching-content');
+        const items=c.content_items||[];
+        for(const [iIdx,item] of items.entries()){
+          itemsHost.append(renderContentRow({entry,item,isRoot:false,index:iIdx,siblingCount:items.length,enabled}));
+        }
+        if(!items.length)itemsHost.append(el('p','empty-card','No lessons or assignments yet. Use the buttons above to add content.'));
+        unitsHost.append(contents);
+      }
+      card.append(panel);
+    }
+    return card;
+  }
+
+  function renderRows(){
+    if(!organizerReady||closed)return;
+    const searching=!!query(),sort=organizer.sortFor('classes');
+    const results=searchTeachingClasses(organizer.classes(),ALL_PERIODS,query(),c=>c.tag_names||[]);
+    const signatureFor=match=>{
+      const c=match.course;
+      return classMatchSignature(match,{
+        searching,
+        expanded:branchExpanded(openClasses,searchClasses,c.id,searching,match.units.size>0),
+        unitExpanded:(u,m)=>branchExpanded(openUnits,searchUnits,u.id,searching,!!m?.items.size),
+        context:[accountId,sort,canEdit(c.id),readOnly(),busy,organizer.rowRenderContext(c),c._libraryEntry?.revision??0]
+      });
+    };
+    renderBrowserRows(ui.grid,results,renderEntryCard,{
+      preserveScheduleLabels:false,
+      scope:accountId,
+      signatureFor,
+      renderHeader:()=>browserSortHeader(organizer,'classes',{libraryMode:true}),
+      headerKey:renderSignature(sort),
+      emptyMessage:query()?`No matching ${type}s.`:`No saved ${type}s yet. Create one or add teaching material from Classes.`
+    });
+    const label=query()?`${results.length} matching ${type}${results.length===1?'':'s'}`:'';
+    if(ui.searchStatus.textContent!==label)ui.searchStatus.textContent=label;
+  }
+
+  async function refresh(){
+    return run(async()=>{
+      await localCatalog();
+      await workspace.refresh();
+      await localCatalog();
+      setNotice(pendingSummary()||`${entries.length} saved ${type}${entries.length===1?'':'s'} in ${heading}.`);
+    });
+  }
+  async function syncLocal(){
+    if(closed)return;
+    await localCatalog();
+    await refreshOrganizer();
+  }
+
+  ui.createBtn.onclick=()=>openEditDialog({kind:type});
+  ui.refreshBtn.onclick=()=>void refreshWithReleaseCheck(refresh);
+  ui.exportBtn.onclick=()=>void run(async()=>{
+    if(!storage)throw Error('Export is unavailable.');
+    if(!entries.length){setNotice('There are no saved entries to export.');return;}
+    const result=await exportLibraryZip(structuredClone(entries),{
+      libraryType:type,storage,
+      prepareEntry:entry=>resolveEntryForExport(entry,catalogService),
+      onProgress:(i,total)=>setNotice(`Exporting ${i} of ${total}…`)
+    });
+    setNotice(`Exported ${result.entries} entries, ${result.videos} videos, and ${result.attachments} attachments.`);
+  });
+  ui.importBtn.onclick=()=>{if(!busy&&!readOnly())ui.importInput.click();};
+  ui.importInput.onchange=event=>{
+    const file=event.target.files?.[0]||null;event.target.value='';
+    if(!file)return;
+    void run(async()=>{
+      setNotice('Reading library archive…');
+      const preview=await previewLibraryZip(file,{libraryType:type});
+      if(!preview.entries.length){setNotice('Nothing to import.');return;}
+      if(!confirm(`Import ${preview.entries.length} entries into ${heading}?\n${preview.videos} videos; ${preview.attachments} attachments.`)){
+        setNotice('Import canceled.');return;
+      }
+      const imported=await importLibraryZip(file,{libraryType:type,storage,onProgress:(i,total)=>setNotice(`Importing ${i} of ${total}…`)});
+      for(const raw of imported.entries){
+        await workspace.save(exportBranchToLibrary(raw,type,{tags:raw.tags,favorite:raw.favorite}));
+      }
+      setNotice(pendingSummary()||`Imported ${imported.entries.length} entries.`);
+    });
+  };
+  ui.searchInput.oninput=()=>{searchClasses.clear();searchUnits.clear();renderRows();};
+  document.addEventListener('click',e=>{for(const d of document.querySelectorAll('.row-menu[open]'))if(!d.contains(e.target))d.open=false;});
+
+  let copyUpdates=Promise.resolve();
+  const unwatchCopies=workspace.watchCopies?.(()=>{
+    copyUpdates=copyUpdates.catch(()=>{}).then(async()=>{
+      if(closed||busy)return;
+      await localCatalog();
+      if(!closed&&!busy)await refreshOrganizer();
+    });
+  });
+
+  void refresh();
+  return {
+    isBusy:()=>busy,
+    refresh,
+    syncLocal,
+    dispose(){closed=true;unwatchCopies?.();organizer.dispose();}
+  };
+}
