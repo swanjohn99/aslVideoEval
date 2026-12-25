@@ -60,11 +60,12 @@ export function assessmentForLibraryEntry(item){
 export function createTeachingLibrary({request, storage, notify, onChoose, onOpen, onClose, pendingNamespace='teaching', canChoose=()=>true, readOnly=()=>false}) {
   const isReadOnly = () => typeof readOnly === 'function' ? Boolean(readOnly()) : Boolean(readOnly);
   const syncTransferButtons = () => {
-    const importButton = $('teaching-library-import');
+    const importButton = /** @type {HTMLButtonElement} */ ($('teaching-library-import'));
+    const exportButton = /** @type {HTMLButtonElement} */ ($('teaching-library-export'));
     const ro = isReadOnly();
     importButton.hidden = ro;
     importButton.disabled = saving || ro;
-    $('teaching-library-export').disabled = saving;
+    exportButton.disabled = saving;
   };
   const librarySyncChannel = pendingNamespace === 'teaching' && typeof globalThis.BroadcastChannel === 'function'
     ? new globalThis.BroadcastChannel('clipresponse:teaching-library:sync')

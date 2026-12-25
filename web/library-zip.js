@@ -68,8 +68,8 @@ function makeZip64Extra(values) {
   return out;
 }
 
-function buildLocalHeader(nameBytes, crc, size) {
-  const zip64 = size >= UINT32_MAX;
+function buildLocalHeader(nameBytes, crc, size, threshold = UINT32_MAX) {
+  const zip64 = size >= threshold;
   const extra = zip64 ? makeZip64Extra([size, size]) : new Uint8Array(0);
   const header = new Uint8Array(30);
   const view = new DataView(header.buffer);
@@ -85,9 +85,9 @@ function buildLocalHeader(nameBytes, crc, size) {
   return concatBytes([header, nameBytes, extra]);
 }
 
-function buildCentralHeader(entry) {
-  const needsSize = entry.size >= UINT32_MAX;
-  const needsOffset = entry.offset >= UINT32_MAX;
+function buildCentralHeader(entry, threshold = UINT32_MAX) {
+  const needsSize = entry.size >= threshold;
+  const needsOffset = entry.offset >= threshold;
   const extraValues = [];
   if (needsSize) extraValues.push(entry.size, entry.size);
   if (needsOffset) extraValues.push(entry.offset);
@@ -108,9 +108,9 @@ function buildCentralHeader(entry) {
   return concatBytes([header, entry.nameBytes, extra]);
 }
 
-function buildEndRecords(count, cdSize, cdOffset) {
+function buildEndRecords(count, cdSize, cdOffset, threshold = UINT32_MAX) {
   const parts = [];
-  const needsZip64 = count >= UINT16_MAX || cdSize >= UINT32_MAX || cdOffset >= UINT32_MAX;
+  const needsZip64 = count >= UINT16_MAX || cdSize >= threshold || cdOffset >= threshold;
   if (needsZip64) {
     const z64 = new Uint8Array(56);
     const zv = new DataView(z64.buffer);
@@ -134,13 +134,13 @@ function buildEndRecords(count, cdSize, cdOffset) {
   ev.setUint32(0, 0x06054b50, true);
   ev.setUint16(8, Math.min(count, UINT16_MAX), true);
   ev.setUint16(10, Math.min(count, UINT16_MAX), true);
-  ev.setUint32(12, Math.min(cdSize, UINT32_MAX), true);
-  ev.setUint32(16, Math.min(cdOffset, UINT32_MAX), true);
+  ev.setUint32(12, needsZip64 ? UINT32_MAX : cdSize, true);
+  ev.setUint32(16, needsZip64 ? UINT32_MAX : cdOffset, true);
   parts.push(eocd);
   return concatBytes(parts);
 }
 
-export function createZipWriter(sink) {
+export function createZipWriter(sink, {zip64Threshold = UINT32_MAX} = {}) {
   const entries = [];
   let offset = 0;
   let done = false;
@@ -169,7 +169,7 @@ export function createZipWriter(sink) {
         size = bytes.length;
         crc = crc32Update(0, bytes);
       }
-      const header = buildLocalHeader(nameBytes, crc, size);
+      const header = buildLocalHeader(nameBytes, crc, size, zip64Threshold);
       const entryOffset = offset;
       await sink.write(header);
       if (blob) await writeBlobChunks(blob);
@@ -183,11 +183,11 @@ export function createZipWriter(sink) {
       const cdOffset = offset;
       let cdSize = 0;
       for (const entry of entries) {
-        const header = buildCentralHeader(entry);
+        const header = buildCentralHeader(entry, zip64Threshold);
         await sink.write(header);
         cdSize += header.length;
       }
-      await sink.write(buildEndRecords(entries.length, cdSize, cdOffset));
+      await sink.write(buildEndRecords(entries.length, cdSize, cdOffset, zip64Threshold));
       await sink.close();
     },
     async abort() {
@@ -223,7 +223,8 @@ export async function createZipDownloadSink(filename) {
         link.click();
         link.remove();
       } finally {
-        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        const timer = setTimeout(() => URL.revokeObjectURL(url), 60000);
+        if (typeof timer === 'object' && typeof timer?.unref === 'function') timer.unref();
       }
     },
     async abort() {
