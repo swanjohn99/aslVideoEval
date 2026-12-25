@@ -10,7 +10,8 @@ import {exportLibraryZip,previewLibraryZip,importLibraryZip} from './teaching-li
 
 const hasTemplate=(id,selector=null)=>{
   if(typeof document==='undefined')return false;
-  const root=document.getElementById?.(id)?.content?.firstElementChild;
+  const tpl=/** @type {HTMLTemplateElement|null} */(document.getElementById?.(id));
+  const root=tpl?.content?.firstElementChild;
   if(!root)return false;
   return selector?Boolean(root.querySelector?.(selector)):true;
 };
@@ -266,7 +267,7 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
   if(entry.library_type==='unit')actions.append(addChildMenu(entry,'assignment'),addChildMenu(entry,'lesson'));
   edit(entry,actions);
   if(entry.library_type==='assignment'&&!entry.quiz){
-    actions.append(editButton('Edit settings',event=>openEdit(entry,{returnFocus:event.currentTarget}),'primary'));
+    actions.append(editButton('Edit settings',event=>openEdit(entry,{returnFocus:event.currentTarget}),'primary','edit-library-settings'));
   }
   actions.append(
     editButton(entry.favorite?'★ Favorite':'☆ Favorite',()=>mutate({type:'favorite',id:entry.id,value:!entry.favorite}),'secondary','favorite-library-entry'),

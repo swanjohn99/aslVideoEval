@@ -9,7 +9,7 @@ export {openNodeEditor};
 
 const realTemplate=(id,selector=null)=>{
   if(typeof document==='undefined')return false;
-  const tpl=document.getElementById?.(id);
+  const tpl=/** @type {HTMLTemplateElement|null} */(document.getElementById?.(id));
   const root=tpl?.content?.firstElementChild;
   if(!root)return false;
   return selector?Boolean(root.querySelector?.(selector)):true;

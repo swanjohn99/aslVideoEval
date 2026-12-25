@@ -154,7 +154,7 @@ async function mount(){
     document.title=blobType[0].toUpperCase()+blobType.slice(1)+' Library · ClipResponse';
     const main=document.querySelector?.('main.cloud-main');
     const selectedEntryId=new URLSearchParams(location.search).get('entry');
-    const organizerTpl=document.getElementById('organizer-status-toolbar-template')?.content?.firstElementChild;
+    const organizerTpl=/** @type {HTMLTemplateElement|null} */(document.getElementById('organizer-status-toolbar-template'))?.content?.firstElementChild;
     let browser;
     if(main&&organizerTpl?.querySelector?.('.organizer-tabs')&&document.getElementById('hierarchy-class-card-template')){
       browser=mountLibraryClassesView({

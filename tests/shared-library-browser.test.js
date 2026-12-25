@@ -53,7 +53,7 @@ test('shared Library manager and picker support every instructional type and nes
   await page.getByRole('button',{name:'Edit in Studio',exact:true}).waitFor();
   await page.evaluate(()=>window.showLibrary('assignment'));
   await page.getByText('Practice',{exact:true}).click();
-  await page.getByRole('button',{name:'Edit settings',exact:true}).click();
+  await page.getByTestId('edit-library-settings').click();
   const editDialog=page.locator('dialog.classes-node-editor[open]');
   await editDialog.waitFor();
   await editDialog.locator('input[value="written"]').check({force:true});
