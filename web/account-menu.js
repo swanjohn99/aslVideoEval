@@ -1,6 +1,5 @@
 import {defaultSubmissionLabel,openSubmissionSettingsDialog,saveSubmissionDefaults} from './submission-settings.js';
 import {canNavigateExistingStudioTab,isAllowedStudioTarget,openStudioTab} from './studio-tab.js';
-import {helpUrl} from '../shared/help-center.js';
 // Shared signed-in account control for every ClipResponse page.
 export function accountIdentity(user) {
   const name = String(user?.display_name || user?.name || '').trim();
@@ -160,7 +159,7 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
   help.dataset.testid = 'account-help';
   help.addEventListener('click', () => {
     close();
-    const target = helpUrl({role: activeTeacher ? 'teacher' : 'student'});
+    const target = '/help?role=' + (activeTeacher ? 'teacher' : 'student');
     (doc.defaultView || globalThis.window)?.open?.(target, '_blank', 'noopener');
   });
   panel.append(help);
