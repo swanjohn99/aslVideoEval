@@ -20,12 +20,17 @@ import {
   redactPrototypeSecrets,
   resolvePrototypeLoginUrls,
 } from '../../tests/classes-data/manual/prototype-browser-auth.mjs';
+import {
+  authenticateLocalDev,
+  logoutLocalDev,
+  resolveLocalDevOrigin,
+} from '../../tests/classes-data/manual/local-dev-browser-auth.mjs';
 
 const {launchBrowser} = browserLaunch;
 
 const target = process.argv[2];
-if (target !== 'staging' && target !== 'prototype') {
-  throw new Error('Expected live review target "staging" or "prototype", got: ' + String(target));
+if (!['staging', 'prototype', 'local-dev'].includes(target)) {
+  throw new Error('Expected live review target "staging", "prototype", or "local-dev", got: ' + String(target));
 }
 const continueOnFailure = !['0', 'false'].includes(String(process.env.CONTINUE_ON_FAILURE ?? 'true').toLowerCase());
 
@@ -38,18 +43,36 @@ const rows = [
   {role: 'student', view: 'participating', file: target + '-student', status: 'Pending'},
 ];
 
+const baseURL = target === 'staging' ? stagingOrigin : target === 'prototype' ? prototypeOrigin : resolveLocalDevOrigin();
+const secret = target === 'staging' ? stagingSecret() : null;
+const loginUrls = target === 'prototype' ? resolvePrototypeLoginUrls() : null;
+
 async function writeIndex() {
+  const refSummary = target === 'local-dev' && (process.env.CODE_BRANCH || process.env.TEST_BRANCH)
+    ? ' Code ref: `' + (process.env.CODE_BRANCH || 'local') + '` (`' + (process.env.CODE_BRANCH_SHA || 'working-tree')
+      + '`), Test ref: `' + (process.env.TEST_BRANCH || 'local') + '` (`' + (process.env.TEST_BRANCH_SHA || 'working-tree') + '`).'
+    : '';
+  const targetLabel = target === 'local-dev' ? 'local dev server (`' + baseURL + '`)' : 'deployed `' + target + '` target';
   await writeReviewIndex(directory, {
     title: '# Manual review required (' + target + ')',
-    intro: 'Non-destructive role verification recorded against the deployed `' + target + '` target. Open each MP4 with its matching SRT.',
+    intro: 'Non-destructive role verification recorded against the ' + targetLabel + '.' + refSummary + ' Open each MP4 with its matching SRT.',
     columnLabel: 'Role',
     rows,
   });
 }
 
-const baseURL = target === 'staging' ? stagingOrigin : prototypeOrigin;
-const secret = target === 'staging' ? stagingSecret() : null;
-const loginUrls = target === 'prototype' ? resolvePrototypeLoginUrls() : null;
+async function authenticateRole(context, role) {
+  if (target === 'staging') return authenticateStaging(context, role, secret);
+  if (target === 'prototype') return authenticatePrototype(context, role, loginUrls[role]);
+  return authenticateLocalDev(context, role, baseURL);
+}
+
+async function logoutRole(context) {
+  if (target === 'staging') return logoutStaging(context);
+  if (target === 'prototype') return logoutPrototype(context);
+  return logoutLocalDev(context, baseURL);
+}
+
 const browser = await launchBrowser(chromium);
 
 async function runRole(row) {
@@ -61,9 +84,7 @@ async function runRole(row) {
   console.log(formatStatus('START', row.file));
   try {
     step('START ' + row.file + ' · Authenticate ' + row.role);
-    const user = target === 'staging'
-      ? await authenticateStaging(context, row.role, secret)
-      : await authenticatePrototype(context, row.role, loginUrls[row.role]);
+    const user = await authenticateRole(context, row.role);
     page = await context.newPage();
     page.setDefaultTimeout(20000);
     const pageErrors = [];
@@ -108,8 +129,7 @@ async function runRole(row) {
     step(row.status + ' · ' + row.file + ' · ' + elapsed() + ' ms');
     await hold(1200);
     const length = elapsed();
-    if (target === 'staging') await logoutStaging(context).catch(() => {});
-    else await logoutPrototype(context).catch(() => {});
+    await logoutRole(context).catch(() => {});
     await context.close();
     if (page) {
       try {
