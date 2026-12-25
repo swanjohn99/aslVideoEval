@@ -576,7 +576,7 @@ export function mountLibraryClassesView({
 
   const closeMoreMenu=()=>{if(ui.moreMenu)ui.moreMenu.open=false;};
   ui.createBtn.onclick=()=>openEditDialog({kind:type});
-  ui.refreshBtn.onclick=()=>{closeMoreMenu();void refreshWithReleaseCheck(refresh);};
+  ui.refreshBtn.onclick=()=>void refreshWithReleaseCheck(refresh);
   ui.exportBtn.onclick=()=>{
     closeMoreMenu();
     void run(async()=>{
