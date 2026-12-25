@@ -283,20 +283,20 @@ function assertImportedEntry(type, imported) {
   if (type === 'class') {
     const lesson = imported.units[0].items[0];
     assert.equal(imported.title, 'ASL 101');
-    assert.equal(lesson.asset_id, 'r2-imported-vid-1');
+    assert.equal(lesson.asset_id, 'local:new');
     assert.equal(lesson.description[1].id, 'attachment:imported-1');
     assert.equal(lesson.description[0].children[1].src, INLINE_IMG.src);
     assert.notEqual(imported.id, 'class-1');
   } else if (type === 'unit') {
     const lesson = imported.items[0];
     assert.equal(imported.title, 'Unit Alphabet');
-    assert.equal(lesson.asset_id, 'r2-imported-vid-1');
+    assert.equal(lesson.asset_id, 'local:new');
     assert.equal(lesson.description[1].id, 'attachment:imported-1');
     assert.equal(lesson.description[0].children[1].src, INLINE_IMG.src);
     assert.notEqual(imported.id, 'unit-1');
   } else if (type === 'assignment') {
     assert.equal(imported.title, 'Sign Quiz');
-    assert.equal(imported.asset_id, 'r2-imported-vid-1');
+    assert.equal(imported.asset_id, 'local:new');
     assert.equal(imported.expected_response_format, 'video');
     assert.equal(imported.quiz.questions.length, 1);
     assert.equal(imported.description[1].id, 'attachment:imported-1');
@@ -304,7 +304,7 @@ function assertImportedEntry(type, imported) {
     assert.notEqual(imported.id, 'assign-1');
   } else {
     assert.equal(imported.title, 'Alphabet Intro');
-    assert.equal(imported.asset_id, 'r2-imported-vid-1');
+    assert.equal(imported.asset_id, 'local:new');
     assert.equal(imported.description[1].id, 'attachment:imported-1');
     assert.equal(imported.description[0].children[1].src, INLINE_IMG.src);
     assert.notEqual(imported.id, 'lesson-1');

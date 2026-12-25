@@ -5,13 +5,13 @@ import {LIBRARY_TYPES,computeDeletionImpact,instantiateFromLibrary,validateLibra
 
 // Account-scoped caches share the same codec and durable save pipeline in every surface.
 /**
- * @param {{accountId: string, authorize?: (write: boolean) => Promise<boolean>, canWrite?: (type: string) => boolean, canExport?: () => boolean, onSaved?: (message: object) => void}} options
+ * @param {{accountId: string, authorize?: (write: boolean) => Promise<boolean>, canWrite?: (type: string) => boolean, canExport?: () => boolean, onSaved?: (message: object) => void, resolveMedia?: any}} options
  */
-export function createLibraryCatalog({accountId,authorize,canWrite=()=>false,canExport=()=>false,onSaved}){
+export function createLibraryCatalog({accountId,authorize,canWrite=()=>false,canExport=()=>false,onSaved,resolveMedia=null}){
   const workspaces=new Map();
   const workspace=type=>{
     if(!LIBRARY_TYPES.includes(type))throw Error('Invalid Library type');
-    if(!workspaces.has(type))workspaces.set(type,createLibraryWorkspace({accountId,type,authorize,canWrite:()=>canWrite(type),canAddCopy:canExport,onSaved}));
+    if(!workspaces.has(type))workspaces.set(type,createLibraryWorkspace({accountId,type,authorize,canWrite:()=>canWrite(type),canAddCopy:canExport,onSaved,resolveMedia}));
     return workspaces.get(type);
   };
   // Export is a separate destination edit: acquire its existing gate without disturbing a live editor.
@@ -21,7 +21,7 @@ export function createLibraryCatalog({accountId,authorize,canWrite=()=>false,can
     if(!canExport())throw Error('This workspace is read-only.');
     const gate=createActiveAppSession({prefix:libraryLockPrefix(type)});
     if(!await gate.acquire(accountId))throw Error('Close the other editor for this Library before adding content.');
-    const destination=createLibraryWorkspace({accountId,type,authorize,onSaved,
+    const destination=createLibraryWorkspace({accountId,type,authorize,onSaved,resolveMedia,
       canWrite:()=>gate.snapshot().active&&canExport()});
     try{return await destination.save(entry);}
     finally{destination.close();gate.release();}

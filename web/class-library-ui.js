@@ -6,7 +6,7 @@ import {EXPECTED_RESPONSE_FORMAT_OPTIONS} from '../shared/classes-data/instructi
 import {libraryStudioUrl} from './classes-data/library-catalog.js';
 import {libraryStudioDisabledReason} from './classes-data/library-authoring-source.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
-import {exportLibraryZip,previewLibraryZip,importLibraryZip} from './teaching-library-transfer.js';
+import {exportLibraryZip,previewLibraryZip,importLibraryZip,stageLibraryVideoLocally} from './teaching-library-transfer.js';
 
 function openLibraryNodeDialog({kind,item=null,renameOnly=false,canEdit,onEditInStudio=null,onDone}){
   if(!canEdit())return null;
@@ -591,11 +591,16 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     updateTransferControls();
     get('close').disabled=busy;
   }
+  let activeAct=Promise.resolve();
   async function act(fn){
     if(busy||closed)return;
     busy=true;status.textContent='';render();
-    try{await fn();if(workspace)await localCatalog();}catch(error){status.textContent=error.message||'Class Library request failed.';}
-    finally{busy=false;render();}
+    const work=(async()=>{
+      try{await fn();if(workspace)await localCatalog();}catch(error){status.textContent=error.message||'Class Library request failed.';}
+      finally{busy=false;render();}
+    })();
+    activeAct=work;
+    return work;
   }
   function exportZip(){
     return act(async()=>{
@@ -609,8 +614,10 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       status.textContent='Exported '+result.entries+' entries, '+result.videos+' videos, and '+result.attachments+' attachments.';
     });
   }
-  function importZip(file){
+  async function importZip(file){
     if(!file)return;
+    while(busy&&!closed)await activeAct;
+    if(closed)return;
     return act(async()=>{
       if(reader())throw Error('This Library tab is read-only.');
       if(!storage)throw Error('Import is unavailable.');
@@ -622,12 +629,13 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       }
       const imported=await importLibraryZip(file,{
         libraryType:type,storage,
+        uploadVideo:videoFile=>stageLibraryVideoLocally(storage,videoFile),
         onProgress:(index,total)=>{status.textContent='Importing '+index+' of '+total+'…';}
       });
       let savedCount=0;
       for(const raw of imported.entries){
         const prepared=exportBranchToLibrary(raw,type,{tags:raw.tags,favorite:raw.favorite});
-        await workspace.save(prepared);
+        await workspace.save(prepared,{backgroundCommit:true});
         savedCount++;
       }
       await localCatalog();

@@ -518,7 +518,7 @@ test('mountClassLibrary wires ZIP export/import, linked-child flattening, and re
     importInput.dispatchEvent({type: 'change', target: {files: [zipFile], value: 'x'}});
     await new Promise(r => setTimeout(r, 40));
     assert.equal(saved.length, 1);
-    assert.equal(saved[0].units[0].items[0].asset_id, 'r2-new-1');
+    assert.equal(saved[0].units[0].items[0].asset_id, 'local:v');
 
     // Cancel import confirmation.
     confirmResult = false;

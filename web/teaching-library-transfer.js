@@ -227,6 +227,12 @@ async function importJsonValue(value,context,depth=0){
   return out;
 }
 
+export async function stageLibraryVideoLocally(storage,file){
+  const saved=await storage.saveVideo(file,{kind:'reference',filename:file.name});
+  if(!saved?.id)throw new Error('Local video storage did not return a local ID.');
+  return {asset_id:saved.id,local_id:saved.id,job_id:saved.job_id||null};
+}
+
 export async function defaultUploadVideoToR2(storage,file){
   const saved=await storage.saveVideo(file,{kind:'reference',filename:file.name});
   const synced=saved.job_id?await storage.mediaSession.awaitSynced(saved.job_id):saved;
