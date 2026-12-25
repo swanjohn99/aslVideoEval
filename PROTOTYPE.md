@@ -7,13 +7,13 @@ and [#522](https://github.com/swanjohn99/aslVideoEval/issues/522).
 
 Keep this single handover current on prototype; update only changed fields, using short notes and links instead of Git history or logs. The owner cycle workflow records the initial main SHA in its summary and immutable `prototype-base/<main-SHA>` tag. Copy that exact SHA here before exploratory changes.
 
-- Issue / current objective: Not started.
-- Initial main SHA: Pending owner cycle initialization.
-- Last synced main SHA: Set at cycle start; update after sync.
-- Entry points: See [CODEMAP.md](CODEMAP.md); list cycle-specific files here.
-- Existing implementation / reuse: None yet.
-- Temporary `PROTOTYPE(#issue):` shortcuts: None yet.
-- Remaining work / blockers: Owner cycle initialization and deployment verification.
+- Issue / current objective: [#359](https://github.com/swanjohn99/aslVideoEval/issues/359) — Bind each logical asset's server-authoritative fingerprint and size to the server-authenticated archive completion seal, verify exact coverage and authorization at finalization, and reject substituted media on import while preserving offline viewing semantics.
+- Initial main SHA: `f354b82bc6ac311712202f8fa0651d0390a98bf1`
+- Last synced main SHA: `f354b82bc6ac311712202f8fa0651d0390a98bf1`
+- Entry points: `shared/classes-data/class-archive-integrity.js`, `cloudflare/class-archive-signing.js`, `cloudflare/class-archive.js`, `cloudflare/classes-data/routes.js`, `cloudflare/lms.js`, `web/class-archive-format.js`, `web/class-archive-api.js`.
+- Existing implementation / reuse: Reuses `visibleAsset` (`cloudflare/lms.js`), `authorizedAttachment` (`cloudflare/rich-text-attachments.js`), `DIGEST_ALG`/`hashChunk` (`shared/media-fingerprint.js`), and `ATTACHMENT_MAX_BYTES`/`isAttachmentId` (`shared/classes-data/rich-text-attachment.js`).
+- Temporary `PROTOTYPE(#issue):` shortcuts: None.
+- Remaining work / blockers: Existing `tests/class-archive.test.js` calls the pre-#359 2-arg `sealArchiveCompletion`/`verifyArchiveCompletion` signatures and was left untouched per owner-approval rules; integration/audit will need owner-approved updates to `tests/class-archive.test.js` plus the adversarial tests listed in #359 (valid account key + modified media/descriptor, duplicate aliases, missing/extra IDs, revoked permission).
 - Accepted prototype SHA: Not frozen.
 
 No exploration has started. Existing rollout, release verification and storage

@@ -124,7 +124,7 @@ async function teacherState(env, userId) {
   return first(env, 'SELECT * FROM workspace_states WHERE user_id=?', userId);
 }
 
-async function visibleAsset(env, user, id, {allowExpired=false}={}) {
+export async function visibleAsset(env, user, id, {allowExpired=false}={}) {
   const direct = await first(env, `SELECT v.*,o.object_key,o.digest_alg AS digestAlg,o.digest,${liveMediaUsageSql('v.id')} AS usage_live FROM assets v
     ${allowExpired?'LEFT JOIN':'JOIN'} media_objects o ON o.id=v.media_object_id AND o.state='ready'
     WHERE v.id=? AND ${allowExpired?'':"v.media_retired_at IS NULL AND "+liveMediaUsageSql('v.id')+' AND '}v.archive_deleted_at IS NULL ${allowExpired?'':'AND v.retention_deleted_at IS NULL'}

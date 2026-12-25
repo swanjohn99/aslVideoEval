@@ -2,12 +2,12 @@
 // markup or live media URLs. Every record is AEAD-bound to its file and index.
 // The server-signed manifest and completion seal are verified on import.
 import {CHUNK_BYTES,DIGEST_ALG,hashChunk,computeContentFingerprint} from '../shared/media-fingerprint.js';
+import {computeArchiveMediaDigest,validateArchiveAssetIds,MAX_ARCHIVE_MEDIA_BYTES} from '../shared/classes-data/class-archive-integrity.js';
 
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true});
 const MAGIC=encoder.encode('CLIPRESPONSE-ARCHIVE-1\n');
 const HEADER_BYTES=MAGIC.length+16;
-const MAX_HEADER=34_000_000,MAX_DESCRIPTOR=4096,MAX_MEDIA=2*1024*1024*1024;
-const MAX_ASSETS=10000;
+const MAX_HEADER=34_000_000,MAX_DESCRIPTOR=4096,MAX_MEDIA=MAX_ARCHIVE_MEDIA_BYTES;
 const hex64=/^[a-f0-9]{64}$/;
 const error=message=>Error(message);
 const abort=signal=>{if(signal?.aborted)throw new DOMException('Archive operation canceled.','AbortError');};
@@ -25,10 +25,9 @@ function readManifest(envelope,ownerId){
   if(typeof envelope?.payload!=='string'||typeof envelope.signature!=='string'||!hex64.test(envelope.signature))throw error('Invalid archive manifest.');
   const manifest=JSON.parse(envelope.payload);
   if(manifest?.format!=='clipresponse-class-archive-manifest'||manifest.version!==1||
-    !manifest.course?.id||!Array.isArray(manifest.course.units)||!Array.isArray(manifest.responses)||!Array.isArray(manifest.threads)||
-    !Array.isArray(manifest.asset_ids)||manifest.asset_ids.length>MAX_ASSETS||
-    manifest.asset_ids.some((id,i)=>typeof id!=='string'||!id||id.length>128||(i>0&&id<=manifest.asset_ids[i-1])))
+    !manifest.course?.id||!Array.isArray(manifest.course.units)||!Array.isArray(manifest.responses)||!Array.isArray(manifest.threads))
     throw error('Unsupported archive manifest.');
+  try{validateArchiveAssetIds(manifest.asset_ids);}catch{throw error('Unsupported archive manifest.');}
   if(manifest.owner_id!==ownerId)throw error('Sign in with the original account to open this archive.');
   return manifest;
 }
@@ -78,13 +77,14 @@ export async function writeClassArchive({sink,key,envelope,ownerId,authorize,loa
   if(encoded.byteLength>MAX_HEADER)throw error('Archive manifest is too large.');
   const nonce=crypto.getRandomValues(new Uint8Array(16));
   await sink.write(concat(MAGIC,nonce));
-  const write=createWriter(sink,key,nonce),seen=new Set();
+  const write=createWriter(sink,key,nonce),seen=new Set(),media=[];
   await write(encoded);
   for(const [index,id] of manifest.asset_ids.entries()){
     abort(signal);
     onProgress({phase:'export',done:index,total:manifest.asset_ids.length});
     const descriptor=mediaDescriptor(await authorize(id),id);
     const fingerprint=fingerprintKey(descriptor),duplicate=seen.has(fingerprint);
+    media.push({id:descriptor.id,digestAlg:DIGEST_ALG,digest:descriptor.digest,size:descriptor.size});
     await write(json({...descriptor,duplicate}));
     if(duplicate)continue;
     const blob=await loadBlob(id,descriptor);
@@ -101,7 +101,8 @@ export async function writeClassArchive({sink,key,envelope,ownerId,authorize,loa
     seen.add(fingerprint);
   }
   abort(signal);
-  const completion=await finalize(envelope);
+  const mediaDigest=await computeArchiveMediaDigest(manifest.asset_ids,media);
+  const completion=await finalize(envelope,mediaDigest);
   if(typeof completion!=='string'||!hex64.test(completion))throw error('Export completion was not authorized.');
   abort(signal);await write(json({completion}));
   onProgress({phase:'export',done:manifest.asset_ids.length,total:manifest.asset_ids.length});
@@ -117,9 +118,9 @@ export async function inspectClassArchive({file,key,ownerId,verify,onProgress=()
   for(const [index,id] of manifest.asset_ids.entries()){
     abort(signal);onProgress({phase:'import',done:index,total:manifest.asset_ids.length});
     const raw=parse(await reader.record(MAX_DESCRIPTOR));
-    const descriptor=mediaDescriptor({...raw,allowed:true,asset_id:raw.id,digestAlg:DIGEST_ALG},id);
+    const descriptor=mediaDescriptor({...raw,allowed:true,asset_id:raw?.id,digestAlg:DIGEST_ALG},id);
     const fingerprint=fingerprintKey(descriptor);
-    if(typeof raw.duplicate!=='boolean'||raw.duplicate!==seen.has(fingerprint))throw error('Invalid archive media index.');
+    if(typeof raw?.duplicate!=='boolean'||raw.duplicate!==seen.has(fingerprint))throw error('Invalid archive media index.');
     if(raw.duplicate){media.push({...descriptor,...seen.get(fingerprint)});continue;}
     const position=reader.position(),partHashes=[];
     for(let offset=0;offset<descriptor.size;offset+=CHUNK_BYTES){
@@ -133,10 +134,12 @@ export async function inspectClassArchive({file,key,ownerId,verify,onProgress=()
       throw error('Archive media integrity check failed.');
     seen.set(fingerprint,position);media.push({...descriptor,...position});
   }
-  const {completion}=parse(await reader.record(MAX_DESCRIPTOR));
+  const trailer=parse(await reader.record(MAX_DESCRIPTOR));
+  const completion=trailer?.completion;
   if(typeof completion!=='string'||!hex64.test(completion)||reader.position().offset!==file.size)throw error('Archive export was not completed.');
   abort(signal);
-  await verify(envelope,completion);
+  const mediaDigest=await computeArchiveMediaDigest(manifest.asset_ids,media);
+  await verify(envelope,completion,mediaDigest);
   abort(signal);onProgress({phase:'import',done:media.length,total:media.length});
   return {manifest,envelope,completion,media};
 }

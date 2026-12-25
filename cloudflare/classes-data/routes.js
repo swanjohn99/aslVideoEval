@@ -1,5 +1,5 @@
 import {deriveArchiveAccountKey,signArchiveManifest,verifyArchiveManifest,sealArchiveCompletion,verifyArchiveCompletion,MAX_ARCHIVE_MANIFEST_BYTES} from '../class-archive-signing.js';
-import {loadClassArchiveManifest} from '../class-archive.js';
+import {loadClassArchiveManifest,verifyArchiveFinalizeMedia} from '../class-archive.js';
 import {
   loadTeacherClassRevisions,loadTeacherSyncRevisions,loadTeacherClass,saveTeacherClass,deleteTeacherClass,
   loadEnrolledStudentClassRevisions,loadEnrolledStudentClass,loadEnrolledStudentAssets,loadTeacherPublishedAssets,
@@ -433,6 +433,7 @@ export async function handleClasses(req,env,user,path){
       if(keyRoute)return reply({account_id:owner,key:await deriveArchiveAccountKey(env.CLASS_ARCHIVE_SECRET,owner)});
       const raw=await readBounded(req.body,MAX_ARCHIVE_MANIFEST_BYTES);
       const signature=req.headers.get('X-Archive-Signature');
+      const mediaDigest=req.headers.get('X-Archive-Media-Digest');
       const manifest=await verifyArchiveManifest(env.CLASS_ARCHIVE_SECRET,owner,new TextDecoder('utf-8',{fatal:true}).decode(raw),signature);
       if(route.endsWith('/finalize')){
         if(manifest.includes_instructional_content&&env.CLASS_ARCHIVE_EXPORT_ENABLED!=='1')return error('INSTRUCTION_EXPORT_DISABLED','Teacher instructional content export is disabled. Start a personal-work export instead.',403);
@@ -445,9 +446,10 @@ export async function handleClasses(req,env,user,path){
         if(latest.teacher_revision!==manifest.class_revision||Number(latest.assignment_access_revision||0)!==Number(manifest.assignment_access_revision||0)){
           return error('ARCHIVE_CLASS_CHANGED','Class changed during export. Start again.',409);
         }
-        return reply({completion:await sealArchiveCompletion(env.CLASS_ARCHIVE_SECRET,signature)});
+        const serverMediaDigest=await verifyArchiveFinalizeMedia({...env,DB:db},user,manifest.asset_ids,mediaDigest);
+        return reply({completion:await sealArchiveCompletion(env.CLASS_ARCHIVE_SECRET,signature,serverMediaDigest),media_digest:serverMediaDigest});
       }
-      await verifyArchiveCompletion(env.CLASS_ARCHIVE_SECRET,signature,req.headers.get('X-Archive-Completion'));
+      await verifyArchiveCompletion(env.CLASS_ARCHIVE_SECRET,signature,req.headers.get('X-Archive-Completion'),mediaDigest);
       return reply({valid:true,account_id:owner});
     }catch(e){
       if(e?.code==='CHUNK_TOO_LARGE')return error('INVALID_ARCHIVE','Archive metadata is too large.',413);
