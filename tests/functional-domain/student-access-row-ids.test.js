@@ -88,6 +88,7 @@ test('openStudentAccessDialog tags every granted and denied row with data-studen
       editable: true,
       members: [
         {user_id: 's-yes', display_name: 'Bella', email: 'bella@example.edu', has_access: true, submitted_at: 100},
+        {user_id: 's-started', display_name: 'Evan', email: 'evan@example.edu', has_access: true, started_at: 50},
         {user_id: 's-no', display_name: 'Dana', email: 'dana@example.edu', has_access: false}
       ]
     })
@@ -96,6 +97,18 @@ test('openStudentAccessDialog tags every granted and denied row with data-studen
   const assignDenied = assignDialog.querySelector('[data-denied-list]').children;
   const assignGranted = assignDialog.querySelector('[data-granted-list]').children;
   assert.equal(assignDenied[0].dataset.studentId, 's-no');
-  assert.equal(assignGranted[0].dataset.studentId, 's-yes');
+  assert.deepEqual(assignGranted.map(row => row.dataset.studentId), ['s-yes', 's-started']);
   assignDialog.close();
+
+  const emptyDialog = openStudentAccessDialog({
+    kind: 'assignment',
+    title: 'Empty',
+    saved: true,
+    editable: true,
+    published: true,
+    loadAccess: async () => ({mode: 'all', editable: true, members: []})
+  });
+  await settle();
+  assert.equal(emptyDialog.querySelector('[data-granted-list]').children[0].className, 'student-access-empty');
+  emptyDialog.close();
 });
