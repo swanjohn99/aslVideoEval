@@ -389,7 +389,7 @@ test('Chromium single-tab coordination handles cold launch, reuse, refresh hando
     const {held} = await navigator.locks.query();
     return !held.some(lock => lock.name === 'clipresponse:active-app:v1:account-1');
   });
-  await duplicateStudio.locator('.clipresponse-single-tab-notice').getByTestId('retry-session-lock').click();
+  await duplicateStudio.locator('.clipresponse-single-tab-notice button').click();
   await duplicateStudio.waitForFunction(() => window.__studioStarted === true);
   assert.equal(await duplicateStudio.evaluate(() => window.name), 'clipresponse-studio');
 

@@ -114,7 +114,6 @@ export function mountActiveAppNotice({host, session, accountId, onReady, surface
   const message = doc.createElement('p'), retry = doc.createElement('button');
   retry.type = 'button';
   retry.textContent = 'Retry';
-  retry.setAttribute('data-testid', 'retry-session-lock');
   panel.append(message, retry); host.append(panel);
   let cancelled = false, starting = false;
   const tryAcquire = async () => {

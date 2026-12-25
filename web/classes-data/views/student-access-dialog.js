@@ -151,6 +151,30 @@ export function openStudentAccessDialog({
     errorEl.hidden=!text;
   };
 
+  const createStudentRow=(member,{buttonClass,buttonText,labelPrefix,onClick,interactive})=>{
+    const row=cloneHtmlTemplate('student-access-row-template');
+    row.dataset.studentId=member.user_id;
+    const idText=memberIdentityText(member);
+    row.querySelector('[data-name]').textContent=idText.primary;
+    const emailNode=row.querySelector('[data-email]');
+    emailNode.textContent=idText.secondary;
+    emailNode.hidden=!idText.secondary;
+    const btn=row.querySelector('[data-action]');
+    btn.className=buttonClass;
+    btn.textContent=buttonText;
+    btn.disabled=!interactive;
+    btn.setAttribute('aria-label',`${labelPrefix} ${idText.label}`);
+    btn.onclick=()=>void onClick(member);
+    return row;
+  };
+
+  const renderList=(listEl,items,emptyText,makeRow)=>{
+    listEl.replaceChildren();
+    if(loading&&!state)listEl.append(el('p','student-access-empty','Loading students…'));
+    else if(!items.length)listEl.append(el('p','student-access-empty',emptyText));
+    else for(const member of items)listEl.append(makeRow(member));
+  };
+
   const renderState=()=>{
     const offline=globalThis.navigator?.onLine===false;
     const effectiveEditable=Boolean(editable&&(state?state.editable!==false:true)&&!offline&&saved);
@@ -193,55 +217,17 @@ export function openStudentAccessDialog({
       deniedCountEl.textContent=String(removed.length);
       grantedCountEl.textContent=String(members.length);
 
-      deniedListEl.replaceChildren();
-      if(loading&&!state){
-        deniedListEl.append(el('p','student-access-empty','Loading students…'));
-      }else if(!filteredDenied.length){
-        deniedListEl.append(el('p','student-access-empty',removed.length?'No matching removed students.':'No removed students.'));
-      }else{
-        for(const member of filteredDenied){
-          const row=cloneHtmlTemplate('student-access-row-template');
-          row.dataset.studentId=member.user_id;
-          const idText=memberIdentityText(member);
-          row.querySelector('[data-name]').textContent=idText.primary;
-          const emailNode=row.querySelector('[data-email]');
-          emailNode.textContent=idText.secondary;
-          emailNode.hidden=!idText.secondary;
-          const btn=row.querySelector('[data-action]');
-          btn.className='primary student-access-row-btn';
-          btn.textContent='Grant →';
-          btn.disabled=!interactive;
-          btn.setAttribute('aria-label',`Restore class access for ${idText.label}`);
-          btn.onclick=()=>void handleRestore(member);
-          deniedListEl.append(row);
-        }
-      }
+      renderList(deniedListEl,filteredDenied,removed.length?'No matching removed students.':'No removed students.',member=>createStudentRow(member,{
+        buttonClass:'primary student-access-row-btn',buttonText:'Grant →',
+        labelPrefix:'Restore class access for',onClick:handleRestore,interactive
+      }));
 
-      grantedListEl.replaceChildren();
-      if(loading&&!state){
-        grantedListEl.append(el('p','student-access-empty','Loading students…'));
-      }else if(!filteredGranted.length){
-        grantedListEl.append(el('p','student-access-empty',members.length
-          ? 'No matching enrolled students.'
-          : 'No enrolled students yet. Share the invitation link so students can join.'));
-      }else{
-        for(const member of filteredGranted){
-          const row=cloneHtmlTemplate('student-access-row-template');
-          row.dataset.studentId=member.user_id;
-          const idText=memberIdentityText(member);
-          row.querySelector('[data-name]').textContent=idText.primary;
-          const emailNode=row.querySelector('[data-email]');
-          emailNode.textContent=idText.secondary;
-          emailNode.hidden=!idText.secondary;
-          const btn=row.querySelector('[data-action]');
-          btn.className='secondary student-access-row-btn student-access-danger-btn';
-          btn.textContent='← Remove';
-          btn.disabled=!interactive;
-          btn.setAttribute('aria-label',`Remove class access for ${idText.label}`);
-          btn.onclick=()=>void handleClassRemove(member);
-          grantedListEl.append(row);
-        }
-      }
+      renderList(grantedListEl,filteredGranted,members.length
+        ? 'No matching enrolled students.'
+        : 'No enrolled students yet. Share the invitation link so students can join.',member=>createStudentRow(member,{
+        buttonClass:'secondary student-access-row-btn student-access-danger-btn',buttonText:'← Remove',
+        labelPrefix:'Remove class access for',onClick:handleClassRemove,interactive
+      }));
       return;
     }
 
@@ -262,72 +248,38 @@ export function openStudentAccessDialog({
     deniedCountEl.textContent=String(denied.length);
     grantedCountEl.textContent=String(granted.length);
 
-    deniedListEl.replaceChildren();
-    if(loading&&!state){
-      deniedListEl.append(el('p','student-access-empty','Loading students…'));
-    }else if(!filteredDenied.length){
-      const emptyCopy=denied.length
-        ? 'No matching students without access.'
-        : mode==='all'
-          ? 'All enrolled students currently have access.'
-          : 'Every enrolled student currently has access. New students who join this class later will appear here until you grant access.';
-      deniedListEl.append(el('p','student-access-empty',emptyCopy));
-    }else{
-      for(const member of filteredDenied){
-        const row=cloneHtmlTemplate('student-access-row-template');
-        row.dataset.studentId=member.user_id;
-        const idText=memberIdentityText(member);
-        row.querySelector('[data-name]').textContent=idText.primary;
-        const emailNode=row.querySelector('[data-email]');
-        emailNode.textContent=idText.secondary;
-        emailNode.hidden=!idText.secondary;
-        const btn=row.querySelector('[data-action]');
-        btn.className='primary student-access-row-btn';
-        btn.textContent='Grant →';
-        btn.disabled=!interactive;
-        btn.setAttribute('aria-label',`Grant assignment access to ${idText.label}`);
-        btn.onclick=()=>void handleAssignmentGrant(member);
-        deniedListEl.append(row);
-      }
-    }
+    const emptyDenied=denied.length
+      ? 'No matching students without access.'
+      : mode==='all'
+        ? 'All enrolled students currently have access.'
+        : 'Every enrolled student currently has access. New students who join this class later will appear here until you grant access.';
+    renderList(deniedListEl,filteredDenied,emptyDenied,member=>createStudentRow(member,{
+      buttonClass:'primary student-access-row-btn',buttonText:'Grant →',
+      labelPrefix:'Grant assignment access to',onClick:handleAssignmentGrant,interactive
+    }));
 
-    grantedListEl.replaceChildren();
-    if(loading&&!state){
-      grantedListEl.append(el('p','student-access-empty','Loading students…'));
-    }else if(!filteredGranted.length){
-      grantedListEl.append(el('p','student-access-empty',granted.length
-        ? 'No matching students with access.'
-        : 'No students have access to this assignment yet.'));
-    }else{
-      for(const member of filteredGranted){
-        const row=cloneHtmlTemplate('student-access-row-template');
-        row.dataset.studentId=member.user_id;
-        const idText=memberIdentityText(member);
-        row.querySelector('[data-name]').textContent=idText.primary;
-        const emailNode=row.querySelector('[data-email]');
-        emailNode.textContent=idText.secondary;
-        emailNode.hidden=!idText.secondary;
-        const badgesEl=row.querySelector('[data-badges]');
-        if(member.submitted_at){
-          badgesEl.hidden=false;
-          const badge=el('span','student-access-activity-pill','Submitted');
-          badge.dataset.tone='submitted';
-          badgesEl.append(badge);
-        }else if(member.started_at||member.has_activity){
-          badgesEl.hidden=false;
-          const badge=el('span','student-access-activity-pill','Started');
-          badge.dataset.tone='started';
-          badgesEl.append(badge);
-        }
-        const btn=row.querySelector('[data-action]');
-        btn.className='secondary student-access-row-btn student-access-danger-btn';
-        btn.textContent='← Remove';
-        btn.disabled=!interactive;
-        btn.setAttribute('aria-label',`Remove assignment access for ${idText.label}`);
-        btn.onclick=()=>void handleAssignmentRemove(member);
-        grantedListEl.append(row);
+    const emptyGranted=granted.length
+      ? 'No matching students with access.'
+      : 'No students have access to this assignment yet.';
+    renderList(grantedListEl,filteredGranted,emptyGranted,member=>{
+      const row=createStudentRow(member,{
+        buttonClass:'secondary student-access-row-btn student-access-danger-btn',buttonText:'← Remove',
+        labelPrefix:'Remove assignment access for',onClick:handleAssignmentRemove,interactive
+      });
+      const badgesEl=row.querySelector('[data-badges]');
+      if(member.submitted_at){
+        badgesEl.hidden=false;
+        const badge=el('span','student-access-activity-pill','Submitted');
+        badge.dataset.tone='submitted';
+        badgesEl.append(badge);
+      }else if(member.started_at||member.has_activity){
+        badgesEl.hidden=false;
+        const badge=el('span','student-access-activity-pill','Started');
+        badge.dataset.tone='started';
+        badgesEl.append(badge);
       }
-    }
+      return row;
+    });
   };
 
   async function runMutation(task){
