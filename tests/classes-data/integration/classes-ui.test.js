@@ -48,7 +48,7 @@ test('Classes retains the rename pencil on expanded rows and restores controls a
   assert.match(entry,/finally\{busy=false;savingWorkspace=false;renderControls\(\);renderRows\(\);\}/);
   assert.match(entry,/writes&&latest\?\.editable&&!busy/);
   assert.match(html,/class="rename-trigger" data-rename/);
-  assert.match(hierarchyUi,/rename\.disabled=!enabled/);
+  assert.match(hierarchyUi,/btn\.disabled=!enabled/);
   assert.match(html,/id="save"[^>]*\bhidden\b/);
   assert.match(html,/id="discard-reload"[^>]*\bhidden\b/);
   assert.match(entry,/const showSave=editableNow&&\(offline\|\|latest\.saveableCount>0\)/);
@@ -127,7 +127,7 @@ test('shared schedule cell preserves the original clickable control and label',(
 
 test('Classes names edit while only the dedicated chevrons toggle branch expansion',()=>{
   const hierarchyUi=readFileSync(new URL('../../../web/classes-data/hierarchy-ui.js',import.meta.url),'utf8');
-  const names=hierarchyUi.slice(hierarchyUi.indexOf('export function createNodeNameControl('),hierarchyUi.indexOf('export function createLinkedSourceBadge('));
+  const names=hierarchyUi.slice(hierarchyUi.indexOf('function configureNameTitle('),hierarchyUi.indexOf('export function createLinkedSourceBadge('));
   const branches=entry.slice(entry.indexOf('function branchRow('),entry.indexOf('function contentRow('));
   assert.match(names,/title\.textContent=titleText;\s*title\.onclick=onOpen;/);
   assert.doesNotMatch(names,/aria-expanded/);
