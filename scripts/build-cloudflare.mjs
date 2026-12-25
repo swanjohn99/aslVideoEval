@@ -2,6 +2,8 @@ import {cp, mkdir, readFile, writeFile, access, rm} from 'node:fs/promises';
 import {writeReleaseManifest} from './lifecycle-release.mjs';
 import {buildClassesOffline} from './classes-offline-build.mjs';
 import {assembleHtmlPages} from './html-partials.mjs';
+import {buildHelpContent} from './build-help.mjs';
+await buildHelpContent();
 await mkdir('dist', {recursive: true});
 await cp('web', 'dist', {recursive: true});
 await assembleHtmlPages({outputRoot:'dist'});
@@ -21,6 +23,7 @@ await writeFile(studioHtmlPath, studioHtml
 await cp('shared/classes-data', 'dist/shared/classes-data', {recursive: true});
 await cp('shared/media-fingerprint.js', 'dist/shared/media-fingerprint.js');
 await cp('shared/lifecycle-contracts.js', 'dist/shared/lifecycle-contracts.js');
+await cp('shared/help-center.js', 'dist/shared/help-center.js');
 // Bundle local-only Slide Recorder in the same Worker assets.
 await cp('slide-recorder/dist', 'dist/slide-recorder', {recursive: true});
 const recorderHtmlPath = 'dist/slide-recorder/index.html';

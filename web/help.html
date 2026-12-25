@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Help &amp; Documentation · ClipResponse</title>
+  <link rel="stylesheet" href="/ui-palette.css">
+  <link rel="stylesheet" href="/help.css">
+</head>
+<body>
+  <header class="help-header">
+    <div class="help-brand">
+      <span class="help-eyebrow">ClipResponse</span>
+      <h1>Help &amp; Documentation</h1>
+    </div>
+    <div class="help-header-actions">
+      <div class="help-role-group" role="group" aria-label="Filter help by role" data-testid="help-role-filter">
+        <button type="button" class="help-role-button" data-help-role="all" aria-pressed="true">All</button>
+        <button type="button" class="help-role-button" data-help-role="teacher" aria-pressed="false">Teacher</button>
+        <button type="button" class="help-role-button" data-help-role="student" aria-pressed="false">Student</button>
+      </div>
+      <button type="button" id="help-close" class="help-close-button" data-testid="help-close">Close Help</button>
+    </div>
+  </header>
+  <p id="help-status" class="help-status" role="status" aria-live="polite" hidden></p>
+  <div class="help-layout">
+    <aside class="help-sidebar" aria-label="Help articles">
+      <label class="help-search-label" for="help-search">Search articles</label>
+      <input id="help-search" class="help-search-input" type="search" placeholder="Search offline, uploads, deadlines…" autocomplete="off" data-testid="help-search">
+      <nav id="help-nav" class="help-nav" aria-label="Article index" data-testid="help-nav"></nav>
+    </aside>
+    <main id="help-content" class="help-content" data-testid="help-content">
+      <article class="help-article">
+        <header class="help-article-header">
+          <h2 id="help-article-title" data-testid="help-article-title">Loading help…</h2>
+          <p id="help-article-summary" class="help-article-summary"></p>
+          <p id="help-article-roles" class="help-article-roles"></p>
+        </header>
+        <nav id="help-section-toc" class="help-section-toc" aria-label="On this page" hidden></nav>
+        <div id="help-article-body" class="help-article-body"></div>
+      </article>
+    </main>
+  </div>
+  <script type="module" src="/help.js"></script>
+</body>
+</html>
