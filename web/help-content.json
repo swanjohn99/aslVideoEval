@@ -1,0 +1,511 @@
+{
+  "version": 1,
+  "articles": [
+    {
+      "id": "working-offline",
+      "title": "Working offline",
+      "roles": [
+        "teacher",
+        "student"
+      ],
+      "order": 1,
+      "summary": "How to tell when you are offline, what works without internet, how videos and drafts stay on your device, and how changes sync when you reconnect.",
+      "sections": [
+        {
+          "id": "detecting-offline",
+          "heading": "How you know you are offline",
+          "summary": "ClipResponse watches your browser connection and updates status indicators automatically: Studio header : The connection indicator switches from Online to Offline , and the save state shows Cloud Save",
+          "html": "<p>ClipResponse watches your browser connection and updates status indicators automatically:</p>\n<ul><li><strong>Studio header</strong>: The connection indicator switches from <strong>Online</strong> to <strong>Offline</strong>, and the save state shows <strong>Cloud Save queued · local copy retained</strong> or <strong>Publish queued · local copy retained</strong> when a save is waiting to sync.</li><li><strong>Student Studio offline badge</strong>: When videos for your current view are already saved locally with valid offline permissions, Studio displays <strong>Ready for offline use</strong>.</li><li><strong>Classes workspace</strong>: The workspace status area shows <strong>Ready for offline workspace editing (page and assets cached)</strong> once the Classes shell is cached, or <strong>Offline workspace not ready yet</strong> if you have not opened Classes online first. Unsynced edits show <strong>Saved locally · Not synced</strong>.</li><li><strong>Activity popup</strong>: Open <strong>Activity</strong> next to your account initials to see tasks that are waiting for a connection, uploading, or need attention. Offline waiting is shown as waiting, not as an error.</li></ul>",
+          "text": "ClipResponse watches your browser connection and updates status indicators automatically: Studio header : The connection indicator switches from Online to Offline , and the save state shows Cloud Save queued · local copy retained or Publish queued · local copy retained when a save is waiting to sync. Student Studio offline badge : When videos for your current view are already saved locally with valid offline permissions, Studio displays Ready for offline use . Classes workspace : The workspace status area shows Ready for offline workspace editing (page and assets cached) once the Classes shell is cached, or Offline workspace not ready yet if you have not opened Classes online first. Unsynced edits show Saved locally · Not synced . Activity popup : Open Activity next to your account initials to see tasks that are waiting for a connection, uploading, or need attention. Offline waiting is shown as waiting, not as an error."
+        },
+        {
+          "id": "teacher-student-capabilities",
+          "heading": "What teachers and students can and cannot do offline",
+          "summary": "Teachers Can do offline (after opening online first) : Edit cached Classes and Library items, organize tags and favorites, author text and video instructions in the workspace editor, and queue saves l",
+          "html": "<h3>Teachers</h3>\n<ul><li><strong>Can do offline (after opening online first)</strong>: Edit cached Classes and Library items, organize tags and favorites, author text and video instructions in the workspace editor, and queue saves locally.</li><li><strong>Cannot do offline</strong>: Open Studio for the first time without an active tab (Studio is network-only for initial page load), copy class invitation links for unpublished or unconfirmed classes, check for new student submissions, or confirm server-side publication.</li></ul>\n<h3>Students</h3>\n<ul><li><strong>Can do offline (after opening online first)</strong>: Watch videos already cached on the device, work on untimed ordinary assignments, answer untimed video quiz checkpoints, draft written responses, and record video responses that queue locally.</li><li><strong>Cannot do offline</strong>: Start a <strong>timed evaluation</strong> or <strong>timed quiz</strong> (the server must verify the timer and attempt limit online), open videos or assignments that were never cached on this device, or load Studio from scratch while offline.</li></ul>",
+          "text": "Teachers Can do offline (after opening online first) : Edit cached Classes and Library items, organize tags and favorites, author text and video instructions in the workspace editor, and queue saves locally. Cannot do offline : Open Studio for the first time without an active tab (Studio is network only for initial page load), copy class invitation links for unpublished or unconfirmed classes, check for new student submissions, or confirm server side publication. Students Can do offline (after opening online first) : Watch videos already cached on the device, work on untimed ordinary assignments, answer untimed video quiz checkpoints, draft written responses, and record video responses that queue locally. Cannot do offline : Start a timed evaluation or timed quiz (the server must verify the timer and attempt limit online), open videos or assignments that were never cached on this device, or load Studio from scratch while offline."
+        },
+        {
+          "id": "device-vs-server",
+          "heading": "Work on your device versus work accepted by the server",
+          "summary": "ClipResponse separates local saves from server confirmed saves so you always know what is final: Saved locally on this device : Your browser stores drafts, queued class edits, and recorded videos in l",
+          "html": "<p>ClipResponse separates local saves from server-confirmed saves so you always know what is final:</p>\n<ul><li><strong>Saved locally on this device</strong>: Your browser stores drafts, queued class edits, and recorded videos in local storage (IndexedDB) for your signed-in account. Local work is not visible to other users or on your other devices yet.</li><li><strong>Accepted by the server</strong>: Once you reconnect and synchronization succeeds, the server records the new revision. In Classes, the status changes to <strong>All changes saved</strong> with the confirmed timestamp and revision number.</li></ul>",
+          "text": "ClipResponse separates local saves from server confirmed saves so you always know what is final: Saved locally on this device : Your browser stores drafts, queued class edits, and recorded videos in local storage (IndexedDB) for your signed in account. Local work is not visible to other users or on your other devices yet. Accepted by the server : Once you reconnect and synchronization succeeds, the server records the new revision. In Classes, the status changes to All changes saved with the confirmed timestamp and revision number."
+        },
+        {
+          "id": "pending-uploads",
+          "heading": "Pending uploads and video retained on this device",
+          "summary": "When you record or upload a video while offline, or when an upload is interrupted: ClipResponse keeps the video bytes on your device and queues the upload automatically. You may see a notice such as V",
+          "html": "<p>When you record or upload a video while offline, or when an upload is interrupted:</p>\n<ul><li>ClipResponse keeps the video bytes on your device and queues the upload automatically.</li><li>You may see a notice such as <strong>Video retained on this device. Retry synchronization from Activity, then reopen this item.</strong></li><li>When your connection returns, ClipResponse retries eligible uploads automatically in the background.</li><li>Dismissing an Activity notice never deletes your saved local video or draft.</li></ul>",
+          "text": "When you record or upload a video while offline, or when an upload is interrupted: ClipResponse keeps the video bytes on your device and queues the upload automatically. You may see a notice such as Video retained on this device. Retry synchronization from Activity, then reopen this item. When your connection returns, ClipResponse retries eligible uploads automatically in the background. Dismissing an Activity notice never deletes your saved local video or draft."
+        },
+        {
+          "id": "sync-recovery",
+          "heading": "Checking synchronization status and recovering from failures",
+          "summary": "1. Select Activity next to your account initials in Studio, Classes, or Library. 2. Review unresolved errors at the top, followed by warnings and waiting tasks. 3. After reconnecting to the internet, ",
+          "html": "<ol><li>Select <strong>Activity</strong> next to your account initials in Studio, Classes, or Library.</li><li>Review unresolved errors at the top, followed by warnings and waiting tasks.</li><li>After reconnecting to the internet, select <strong>Retry</strong> on any paused or failed item.</li><li>In Classes, if a save was blocked by a conflict with newer work on another device, compare your local draft and use <strong>Discard local changes and load latest</strong> once you have copied anything you want to keep.</li><li>If an assignment changed or split while you were offline, ClipResponse pauses submission and keeps your local work. Review the updated instructions or contact your teacher before submitting.</li></ol>",
+          "text": "1. Select Activity next to your account initials in Studio, Classes, or Library. 2. Review unresolved errors at the top, followed by warnings and waiting tasks. 3. After reconnecting to the internet, select Retry on any paused or failed item. 4. In Classes, if a save was blocked by a conflict with newer work on another device, compare your local draft and use Discard local changes and load latest once you have copied anything you want to keep. 5. If an assignment changed or split while you were offline, ClipResponse pauses submission and keeps your local work. Review the updated instructions or contact your teacher before submitting."
+        },
+        {
+          "id": "local-storage-risks",
+          "heading": "Risks of clearing browser data or switching devices",
+          "summary": "Do not clear browser site data while you have unsaved edits or pending uploads. Clearing browser storage permanently removes local drafts and queued videos that have not reached the server. Finish syn",
+          "html": "<ul><li><strong>Do not clear browser site data</strong> while you have unsaved edits or pending uploads. Clearing browser storage permanently removes local drafts and queued videos that have not reached the server.</li><li><strong>Finish syncing before switching devices.</strong> Local drafts and queued videos stay only on the device where you created them.</li><li><strong>Use one account per browser session.</strong> Local cached videos and Activity records are isolated by signed-in account and are never shared across accounts.</li></ul>",
+          "text": "Do not clear browser site data while you have unsaved edits or pending uploads. Clearing browser storage permanently removes local drafts and queued videos that have not reached the server. Finish syncing before switching devices. Local drafts and queued videos stay only on the device where you created them. Use one account per browser session. Local cached videos and Activity records are isolated by signed in account and are never shared across accounts."
+        },
+        {
+          "id": "offline-limitations",
+          "heading": "Deadlines, sign-in, and uncached content",
+          "summary": "Deadlines still apply : A device clock cannot override an assignment due date, grace period, or manual closure. When you reconnect, the server checks the real deadline and current access rules. Access",
+          "html": "<ul><li><strong>Deadlines still apply</strong>: A device clock cannot override an assignment due date, grace period, or manual closure. When you reconnect, the server checks the real deadline and current access rules.</li><li><strong>Access changes sync on reconnect</strong>: If a teacher hides a class, removes enrollment, or revokes assignment access while you are offline, those changes take effect on reconnect. Cached items are removed and queued writes pause while preserving unsent drafts for manual recovery.</li><li><strong>Sign-in expiration</strong>: If your session expires, queued uploads pause until you sign in again.</li><li><strong>Uncached media</strong>: If a video was never downloaded to your device, playing it offline shows <strong>This video is not saved on this device.</strong> Connect to the internet to load it.</li></ul>",
+          "text": "Deadlines still apply : A device clock cannot override an assignment due date, grace period, or manual closure. When you reconnect, the server checks the real deadline and current access rules. Access changes sync on reconnect : If a teacher hides a class, removes enrollment, or revokes assignment access while you are offline, those changes take effect on reconnect. Cached items are removed and queued writes pause while preserving unsent drafts for manual recovery. Sign in expiration : If your session expires, queued uploads pause until you sign in again. Uncached media : If a video was never downloaded to your device, playing it offline shows This video is not saved on this device. Connect to the internet to load it."
+        }
+      ]
+    },
+    {
+      "id": "local-storage-and-sync",
+      "title": "Local storage and synchronization",
+      "roles": [
+        "teacher",
+        "student"
+      ],
+      "order": 2,
+      "summary": "How ClipResponse stores local data in your browser and synchronizes updates automatically when you are online.",
+      "sections": [
+        {
+          "id": "how-local-storage-works",
+          "heading": "How local storage works",
+          "summary": "ClipResponse stores cached class data, unsaved drafts, and queued media inside your browser's local storage (IndexedDB). Data is isolated by signed in account, so signing out or clearing one account n",
+          "html": "<p>ClipResponse stores cached class data, unsaved drafts, and queued media inside your browser&#39;s local storage (IndexedDB). Data is isolated by signed-in account, so signing out or clearing one account never exposes another account&#39;s work.</p>",
+          "text": "ClipResponse stores cached class data, unsaved drafts, and queued media inside your browser's local storage (IndexedDB). Data is isolated by signed in account, so signing out or clearing one account never exposes another account's work."
+        },
+        {
+          "id": "automatic-sync",
+          "heading": "Automatic synchronization in Studio and Classes",
+          "summary": "While you are online and actively viewing an open published item in Studio, ClipResponse checks automatically for new comments, teacher replies, instruction updates, quiz progress, and published feedb",
+          "html": "<ul><li>While you are online and actively viewing an open published item in Studio, ClipResponse checks automatically for new comments, teacher replies, instruction updates, quiz progress, and published feedback.</li><li>Automatic updates apply in place without interrupting video playback, stopping a recording, or discarding unsaved text drafts.</li><li>Closed items, inactive classes, and collapsed panels do not poll continuously; they check for updates when you return to the tab, reconnect, or reopen them.</li><li>Returning to Student Classes silently refreshes enrolled classes and personal tags.</li></ul>",
+          "text": "While you are online and actively viewing an open published item in Studio, ClipResponse checks automatically for new comments, teacher replies, instruction updates, quiz progress, and published feedback. Automatic updates apply in place without interrupting video playback, stopping a recording, or discarding unsaved text drafts. Closed items, inactive classes, and collapsed panels do not poll continuously; they check for updates when you return to the tab, reconnect, or reopen them. Returning to Student Classes silently refreshes enrolled classes and personal tags."
+        },
+        {
+          "id": "manual-refresh",
+          "heading": "Manual refresh and release updates",
+          "summary": "If you want to check immediately, use the Refresh control in Studio or Classes. When a new version of ClipResponse is deployed, open tabs reload automatically so your browser does not send stale data,",
+          "html": "<p>If you want to check immediately, use the <strong>Refresh</strong> control in Studio or Classes. When a new version of ClipResponse is deployed, open tabs reload automatically so your browser does not send stale data, while preserving your local work.</p>",
+          "text": "If you want to check immediately, use the Refresh control in Studio or Classes. When a new version of ClipResponse is deployed, open tabs reload automatically so your browser does not send stale data, while preserving your local work."
+        }
+      ]
+    },
+    {
+      "id": "pending-video-uploads",
+      "title": "Pending video uploads",
+      "roles": [
+        "teacher",
+        "student"
+      ],
+      "order": 3,
+      "summary": "Track queued video uploads in Activity, retry interrupted transfers, and protect unfinished recordings on your device.",
+      "sections": [
+        {
+          "id": "view-pending-uploads",
+          "heading": "Where to view pending uploads",
+          "summary": "Select Activity next to your account initials in Studio, Classes, or Library. The Activity popup lists unresolved errors first, followed by warnings, active uploads, and waiting items. Recently comple",
+          "html": "<p>Select <strong>Activity</strong> next to your account initials in Studio, Classes, or Library. The Activity popup lists unresolved errors first, followed by warnings, active uploads, and waiting items. Recently completed tasks appear in the collapsed history section for 24 hours.</p>",
+          "text": "Select Activity next to your account initials in Studio, Classes, or Library. The Activity popup lists unresolved errors first, followed by warnings, active uploads, and waiting items. Recently completed tasks appear in the collapsed history section for 24 hours."
+        },
+        {
+          "id": "upload-statuses",
+          "heading": "What each status means",
+          "summary": "In progress : The video is uploading to ClipResponse now. Waiting : Your device is offline or waiting for another step. Waiting is normal offline behavior, not an error. Error : The upload stopped and",
+          "html": "<ul><li><strong>In progress</strong>: The video is uploading to ClipResponse now.</li><li><strong>Waiting</strong>: Your device is offline or waiting for another step. Waiting is normal offline behavior, not an error.</li><li><strong>Error</strong>: The upload stopped and needs attention. Check the message, reconnect or sign in if prompted, and select <strong>Retry</strong>.</li></ul>",
+          "text": "In progress : The video is uploading to ClipResponse now. Waiting : Your device is offline or waiting for another step. Waiting is normal offline behavior, not an error. Error : The upload stopped and needs attention. Check the message, reconnect or sign in if prompted, and select Retry ."
+        },
+        {
+          "id": "protecting-uploads",
+          "heading": "Protecting unfinished uploads",
+          "summary": "Closing the Activity popup never cancels or deletes an upload. Dismissing an Activity notice never deletes local work. Clearing completed videos from your device protects unfinished uploads so queued ",
+          "html": "<ul><li>Closing the Activity popup never cancels or deletes an upload.</li><li>Dismissing an Activity notice never deletes local work.</li><li>Clearing completed videos from your device protects unfinished uploads so queued recordings are not removed.</li><li>If a file is permanently rejected (for example, an unsupported file format or size), automatic retries stop while your local bytes stay on your device so you can choose a replacement.</li></ul>",
+          "text": "Closing the Activity popup never cancels or deletes an upload. Dismissing an Activity notice never deletes local work. Clearing completed videos from your device protects unfinished uploads so queued recordings are not removed. If a file is permanently rejected (for example, an unsupported file format or size), automatic retries stop while your local bytes stay on your device so you can choose a replacement."
+        }
+      ]
+    },
+    {
+      "id": "workspace-save-and-discard",
+      "title": "Workspace save and discard",
+      "roles": [
+        "teacher"
+      ],
+      "order": 4,
+      "summary": "How automatic saving, manual Save changes, conflict warnings, and Discard changes work in Classes and Libraries.",
+      "sections": [
+        {
+          "id": "automatic-saving",
+          "heading": "Automatic saving per class or Library entry",
+          "summary": "In Classes and instructional Libraries, ClipResponse saves automatically when you finish an action—such as applying an editor change, toggling a favorite, publishing or unpublishing, reordering, copyi",
+          "html": "<p>In Classes and instructional Libraries, ClipResponse saves automatically when you finish an action—such as applying an editor change, toggling a favorite, publishing or unpublishing, reordering, copying, or confirming a deletion. Typing inside a field does not trigger partial server saves mid-edit.</p>",
+          "text": "In Classes and instructional Libraries, ClipResponse saves automatically when you finish an action—such as applying an editor change, toggling a favorite, publishing or unpublishing, reordering, copying, or confirming a deletion. Typing inside a field does not trigger partial server saves mid edit."
+        },
+        {
+          "id": "offline-or-failed-saves",
+          "heading": "Saving while offline or after an error",
+          "summary": "If you are offline or a save fails, your changes stay saved locally for that class or Library entry. The status bar displays Saved locally · Not synced or Save not confirmed · Retry to verify . When y",
+          "html": "<ul><li>If you are offline or a save fails, your changes stay saved locally for that class or Library entry.</li><li>The status bar displays <strong>Saved locally · Not synced</strong> or <strong>Save not confirmed · Retry to verify</strong>.</li><li>When you reconnect, ClipResponse retries automatically, or you can select <strong>Save changes</strong> manually.</li></ul>",
+          "text": "If you are offline or a save fails, your changes stay saved locally for that class or Library entry. The status bar displays Saved locally · Not synced or Save not confirmed · Retry to verify . When you reconnect, ClipResponse retries automatically, or you can select Save changes manually."
+        },
+        {
+          "id": "conflicts-and-discard",
+          "heading": "Resolving save conflicts and discarding local changes",
+          "summary": "If another browser or device saved a newer version of the same class, ClipResponse blocks overwriting it and displays Conflict · Local changes retained . 1. Copy any local text or settings you want to",
+          "html": "<p>If another browser or device saved a newer version of the same class, ClipResponse blocks overwriting it and displays <strong>Conflict · Local changes retained</strong>.</p>\n<ol><li>Copy any local text or settings you want to keep.</li><li>Select <strong>Discard local changes and load latest</strong> (or <strong>Discard changes and reload</strong> in the toolbar).</li><li>Wait for the latest server version to load, then reapply any needed edits and save.</li></ol>",
+          "text": "If another browser or device saved a newer version of the same class, ClipResponse blocks overwriting it and displays Conflict · Local changes retained . 1. Copy any local text or settings you want to keep. 2. Select Discard local changes and load latest (or Discard changes and reload in the toolbar). 3. Wait for the latest server version to load, then reapply any needed edits and save."
+        }
+      ]
+    },
+    {
+      "id": "active-and-inactive-classes",
+      "title": "Active and inactive classes",
+      "roles": [
+        "teacher",
+        "student"
+      ],
+      "order": 5,
+      "summary": "Understand when a published class stays active past its end date, what the amber highlight means, and what changes when a class becomes inactive.",
+      "sections": [
+        {
+          "id": "overdue-open-assignments",
+          "heading": "Classes past their end date with open assignments",
+          "summary": "If a published class's end date passes while it still has open published assignments (for example, during a grace period or before manual closure), the class remains active under Published. In Teacher",
+          "html": "<p>If a published class&#39;s end date passes while it still has open published assignments (for example, during a grace period or before manual closure), the class remains <strong>active</strong> under Published.</p>\n<ul><li>In Teacher Classes, the class row, affected units, and open assignments show an amber indicator with the count of open assignments.</li><li>Once the class end date has passed, Library synchronization and linked-assignment splitting stop for that class so its instructional snapshots stay unchanged.</li><li>Students with access can continue submitting until each assignment&#39;s final submission date or manual closure.</li></ul>",
+          "text": "If a published class's end date passes while it still has open published assignments (for example, during a grace period or before manual closure), the class remains active under Published. In Teacher Classes, the class row, affected units, and open assignments show an amber indicator with the count of open assignments. Once the class end date has passed, Library synchronization and linked assignment splitting stop for that class so its instructional snapshots stay unchanged. Students with access can continue submitting until each assignment's final submission date or manual closure."
+        },
+        {
+          "id": "when-inactive",
+          "heading": "When a class becomes inactive",
+          "summary": "Once the class end date has passed and all published assignments are closed, the class moves to Inactive and freezes as a self contained snapshot. Students can still view published material and their ",
+          "html": "<p>Once the class end date has passed and all published assignments are closed, the class moves to <strong>Inactive</strong> and freezes as a self-contained snapshot.</p>\n<ul><li><strong>Students</strong> can still view published material and their own returned feedback, and organize inactive classes with personal tags and favorites.</li><li><strong>Teachers</strong> retain access to accepted student work and evaluation in Studio. Class administration becomes read-only, except you can still copy the class (which clears schedules and starts in Draft), save it to the Class Library, or delete unprotected items.</li></ul>",
+          "text": "Once the class end date has passed and all published assignments are closed, the class moves to Inactive and freezes as a self contained snapshot. Students can still view published material and their own returned feedback, and organize inactive classes with personal tags and favorites. Teachers retain access to accepted student work and evaluation in Studio. Class administration becomes read only, except you can still copy the class (which clears schedules and starts in Draft), save it to the Class Library, or delete unprotected items."
+        }
+      ]
+    },
+    {
+      "id": "publishing-and-closing-assignments",
+      "title": "Publishing and closing assignments",
+      "roles": [
+        "teacher"
+      ],
+      "order": 6,
+      "summary": "Control when students can see an assignment, what happens when you unpublish started work, and how manual closure works.",
+      "sections": [
+        {
+          "id": "publication-visibility",
+          "heading": "Publication controls student visibility",
+          "summary": "Students can see a published lesson or assignment only when every parent above it (class and unit) is also published, and when the student has assignment access. Draft items and everything inside them",
+          "html": "<p>Students can see a published lesson or assignment only when every parent above it (class and unit) is also published, and when the student has assignment access. Draft items and everything inside them stay hidden from students.</p>\n<ul><li>Publishing an item with no start date sets its start to the publication time if that fits within its parent schedule.</li><li>Published items with future start dates appear to students as read-only previews until the start time arrives.</li></ul>",
+          "text": "Students can see a published lesson or assignment only when every parent above it (class and unit) is also published, and when the student has assignment access. Draft items and everything inside them stay hidden from students. Publishing an item with no start date sets its start to the publication time if that fits within its parent schedule. Published items with future start dates appear to students as read only previews until the start time arrives."
+        },
+        {
+          "id": "unpublishing-started",
+          "heading": "Unpublishing a started assignment",
+          "summary": "If students have already started or submitted an assignment, unpublishing it (or its parent unit or class) shows a warning that students will lose visibility. Moving a class or assignment back to Draf",
+          "html": "<p>If students have already started or submitted an assignment, unpublishing it (or its parent unit or class) shows a warning that students will lose visibility. Moving a class or assignment back to Draft hides it on students&#39; next sync without deleting accepted submissions, memberships, or access settings. Republishing restores access.</p>",
+          "text": "If students have already started or submitted an assignment, unpublishing it (or its parent unit or class) shows a warning that students will lose visibility. Moving a class or assignment back to Draft hides it on students' next sync without deleting accepted submissions, memberships, or access settings. Republishing restores access."
+        },
+        {
+          "id": "manual-closure",
+          "heading": "Closing submissions manually",
+          "summary": "You can close an assignment manually to stop new submissions earlier without changing its due date or grace period. Manual closure stays in effect across other schedule edits until you deliberately re",
+          "html": "<p>You can close an assignment manually to stop new submissions earlier without changing its due date or grace period. Manual closure stays in effect across other schedule edits until you deliberately reopen the assignment.</p>",
+          "text": "You can close an assignment manually to stop new submissions earlier without changing its due date or grace period. Manual closure stays in effect across other schedule edits until you deliberately reopen the assignment."
+        }
+      ]
+    },
+    {
+      "id": "library-links-and-copies",
+      "title": "Library links versus copies",
+      "roles": [
+        "teacher"
+      ],
+      "order": 7,
+      "summary": "Choose between linking an item to a Library or making an independent copy, and learn how ClipResponse protects started student work when a linked Library item changes.",
+      "sections": [
+        {
+          "id": "link-vs-copy",
+          "heading": "Choosing Link versus Copy",
+          "summary": "When you add a class, unit, lesson, or assignment from a Library, choose whether to Link or Copy : Link : Keeps the class occurrence connected to the Library entry. Edit instructional content in the L",
+          "html": "<p>When you add a class, unit, lesson, or assignment from a Library, choose whether to <strong>Link</strong> or <strong>Copy</strong>:</p>\n<ul><li><strong>Link</strong>: Keeps the class occurrence connected to the Library entry. Edit instructional content in the Library rather than inside Classes. Class-specific settings (publication, schedules, grace periods, student access, recording restrictions, and attempt limits) stay independent in each class.</li><li><strong>Copy</strong>: Creates a standalone class item that you can edit directly inside Classes. Later Library edits do not affect copies.</li></ul>",
+          "text": "When you add a class, unit, lesson, or assignment from a Library, choose whether to Link or Copy : Link : Keeps the class occurrence connected to the Library entry. Edit instructional content in the Library rather than inside Classes. Class specific settings (publication, schedules, grace periods, student access, recording restrictions, and attempt limits) stay independent in each class. Copy : Creates a standalone class item that you can edit directly inside Classes. Later Library edits do not affect copies."
+        },
+        {
+          "id": "what-travels",
+          "heading": "What travels with Library entries",
+          "summary": "Library entries store instructional material (titles, text instructions, videos, attachments, and quiz questions). Student work, class discussions, schedules, publication status, student access lists,",
+          "html": "<p>Library entries store instructional material (titles, text instructions, videos, attachments, and quiz questions). Student work, class discussions, schedules, publication status, student access lists, and recording restrictions stay with the class. For Assignment Library entries, only the expected response format travels as a default.</p>",
+          "text": "Library entries store instructional material (titles, text instructions, videos, attachments, and quiz questions). Student work, class discussions, schedules, publication status, student access lists, and recording restrictions stay with the class. For Assignment Library entries, only the expected response format travels as a default."
+        },
+        {
+          "id": "splitting-locked-assignments",
+          "heading": "Protecting started assignments when linked content changes",
+          "summary": "If students have already started a linked assignment in an active class and you edit its protected instructional content (instructions, images, videos, or quiz questions) in the Library: ClipResponse ",
+          "html": "<p>If students have already started a linked assignment in an active class and you edit its protected instructional content (instructions, images, videos, or quiz questions) in the Library:</p>\n<ul><li>ClipResponse converts the original assignment into an independent copy restricted to the students who already started, preserving their snapshot, submissions, and feedback.</li><li>If the assignment is still open and authorized students have not started yet, ClipResponse creates a linked sibling replacement for those not-started students.</li><li>Once a class&#39;s end date has passed, linked assignments no longer sync or split from Library edits.</li></ul>",
+          "text": "If students have already started a linked assignment in an active class and you edit its protected instructional content (instructions, images, videos, or quiz questions) in the Library: ClipResponse converts the original assignment into an independent copy restricted to the students who already started, preserving their snapshot, submissions, and feedback. If the assignment is still open and authorized students have not started yet, ClipResponse creates a linked sibling replacement for those not started students. Once a class's end date has passed, linked assignments no longer sync or split from Library edits."
+        }
+      ]
+    },
+    {
+      "id": "multiple-tabs-and-read-only",
+      "title": "Multiple tabs and read-only mode",
+      "roles": [
+        "teacher",
+        "student"
+      ],
+      "order": 8,
+      "summary": "How ClipResponse coordinates multiple browser tabs so edits do not overwrite each other.",
+      "sections": [
+        {
+          "id": "separate-workspaces",
+          "heading": "Working across Classes, Libraries, and Studio",
+          "summary": "You can keep Classes, each instructional Library (Class, Unit, Lesson, and Assignment Library), and Studio open at the same time in separate browser tabs. Each workspace has its own independent editor",
+          "html": "<p>You can keep Classes, each instructional Library (Class, Unit, Lesson, and Assignment Library), and Studio open at the same time in separate browser tabs. Each workspace has its own independent editor lock.</p>",
+          "text": "You can keep Classes, each instructional Library (Class, Unit, Lesson, and Assignment Library), and Studio open at the same time in separate browser tabs. Each workspace has its own independent editor lock."
+        },
+        {
+          "id": "read-only-workspace-tabs",
+          "heading": "Read-only tabs in Classes and Libraries",
+          "summary": "If you open a second tab of the same workspace (for example, two Classes tabs or two Lesson Library tabs) in the same browser profile: The first tab owns editing. The additional tab opens in read only",
+          "html": "<p>If you open a second tab of the same workspace (for example, two Classes tabs or two Lesson Library tabs) in the same browser profile:</p>\n<ul><li>The first tab owns editing.</li><li>The additional tab opens in <strong>read-only</strong> mode showing only saved content. You can still search, expand, browse, and refresh, but editing, <strong>Edit in Studio</strong>, and saving are disabled.</li><li>To edit in a read-only tab, close the active editor tab first and then reload the read-only tab.</li></ul>",
+          "text": "If you open a second tab of the same workspace (for example, two Classes tabs or two Lesson Library tabs) in the same browser profile: The first tab owns editing. The additional tab opens in read only mode showing only saved content. You can still search, expand, browse, and refresh, but editing, Edit in Studio , and saving are disabled. To edit in a read only tab, close the active editor tab first and then reload the read only tab."
+        },
+        {
+          "id": "single-studio-tab",
+          "heading": "Single active Studio tab",
+          "summary": "ClipResponse keeps at most one active Studio tab per signed in account and browser profile. If you open a second Studio tab directly, it shows a notice with a Retry button instead of conflicting with ",
+          "html": "<p>ClipResponse keeps at most one active Studio tab per signed-in account and browser profile. If you open a second Studio tab directly, it shows a notice with a <strong>Retry</strong> button instead of conflicting with your open Studio session. Launching an item from Classes or a Library reuses your existing Studio tab whenever it is safe to navigate without losing unsaved work or interrupting recording.</p>",
+          "text": "ClipResponse keeps at most one active Studio tab per signed in account and browser profile. If you open a second Studio tab directly, it shows a notice with a Retry button instead of conflicting with your open Studio session. Launching an item from Classes or a Library reuses your existing Studio tab whenever it is safe to navigate without losing unsaved work or interrupting recording."
+        }
+      ]
+    },
+    {
+      "id": "deadlines-and-grace-periods",
+      "title": "Deadlines and grace periods",
+      "roles": [
+        "teacher",
+        "student"
+      ],
+      "order": 9,
+      "summary": "How class timezones, inherited dates, due dates, grace periods, and final submission dates control when students can participate.",
+      "sections": [
+        {
+          "id": "timezone-and-hierarchy",
+          "heading": "Class timezone and inherited dates",
+          "summary": "All schedule dates and times use the class timezone , regardless of the timezone on your computer or Chromebook. Units must fit within their class's start and end dates, and lessons and assignments mu",
+          "html": "<ul><li>All schedule dates and times use the <strong>class timezone</strong>, regardless of the timezone on your computer or Chromebook.</li><li>Units must fit within their class&#39;s start and end dates, and lessons and assignments must fit within their unit&#39;s dates.</li><li>If a child item leaves a start or end date blank, it inherits the effective date from its parent.</li><li>Assignments can also specify an exact start clock time in the class timezone.</li></ul>",
+          "text": "All schedule dates and times use the class timezone , regardless of the timezone on your computer or Chromebook. Units must fit within their class's start and end dates, and lessons and assignments must fit within their unit's dates. If a child item leaves a start or end date blank, it inherits the effective date from its parent. Assignments can also specify an exact start clock time in the class timezone."
+        },
+        {
+          "id": "due-date-and-grace",
+          "heading": "Due date versus final submission date",
+          "summary": "An assignment's Due date is its scheduled end date. Its Final submission date is the due date plus any grace period (measured in whole calendar days in the class timezone). Submissions turned in after",
+          "html": "<ul><li>An assignment&#39;s <strong>Due date</strong> is its scheduled end date.</li><li>Its <strong>Final submission date</strong> is the due date plus any <strong>grace period</strong> (measured in whole calendar days in the class timezone).</li><li>Submissions turned in after the due date and before the final submission date are marked <strong>late</strong>.</li><li>With 0 grace days, the final submission date equals the due date. A grace period or individual extension can extend past the unit or class end date.</li></ul>",
+          "text": "An assignment's Due date is its scheduled end date. Its Final submission date is the due date plus any grace period (measured in whole calendar days in the class timezone). Submissions turned in after the due date and before the final submission date are marked late . With 0 grace days, the final submission date equals the due date. A grace period or individual extension can extend past the unit or class end date."
+        },
+        {
+          "id": "student-window-buttons",
+          "heading": "What students see before and after the window",
+          "summary": "Before the effective start time, students can preview published material, and the response button displays Starts on [date] at [time] (disabled). During the open window, students see + Add response . ",
+          "html": "<ul><li>Before the effective start time, students can preview published material, and the response button displays <strong>Starts on [date] at [time]</strong> (disabled).</li><li>During the open window, students see <strong>+ Add response</strong>.</li><li>After the final submission date (or an earlier manual closure), the button displays <strong>Ended on [date]</strong> (disabled). Previously accepted work and feedback stay visible.</li></ul>",
+          "text": "Before the effective start time, students can preview published material, and the response button displays Starts on [date] at [time] (disabled). During the open window, students see + Add response . After the final submission date (or an earlier manual closure), the button displays Ended on [date] (disabled). Previously accepted work and feedback stay visible."
+        }
+      ]
+    },
+    {
+      "id": "video-recording-and-submission",
+      "title": "Video recording and submission",
+      "roles": [
+        "teacher",
+        "student"
+      ],
+      "order": 10,
+      "summary": "How students record and submit video or written responses, and how expected response formats and recording restrictions work.",
+      "sections": [
+        {
+          "id": "format-and-restrictions",
+          "heading": "Expected response format versus recording restrictions",
+          "summary": "Expected response format (such as Video response only, Written response only, Video and written, or Student's choice) is instructional guidance. Both video and written tools stay available so students",
+          "html": "<ul><li><strong>Expected response format</strong> (such as Video response only, Written response only, Video and written, or Student&#39;s choice) is instructional guidance. Both video and written tools stay available so students are never blocked unexpectedly.</li><li><strong>Recording restrictions</strong> (continuous recording with no pausing, timed video recording, and maximum attempts) are enforced by ClipResponse when recording a video. When restrictions exist, a warning appears over the instruction video before playback and stays visible as a slim strip while watching.</li></ul>",
+          "text": "Expected response format (such as Video response only, Written response only, Video and written, or Student's choice) is instructional guidance. Both video and written tools stay available so students are never blocked unexpectedly. Recording restrictions (continuous recording with no pausing, timed video recording, and maximum attempts) are enforced by ClipResponse when recording a video. When restrictions exist, a warning appears over the instruction video before playback and stays visible as a slim strip while watching."
+        },
+        {
+          "id": "submitting-work",
+          "heading": "Submitting video and written work",
+          "summary": "Written responses stay as local drafts on your device until you explicitly submit or publish them. Video responses are submitted when you save or upload the video. On assignments with both video and w",
+          "html": "<ul><li><strong>Written responses</strong> stay as local drafts on your device until you explicitly submit or publish them.</li><li><strong>Video responses</strong> are submitted when you save or upload the video.</li><li>On assignments with both video and written parts, each part submits independently.</li><li>While an assignment is open and not locked by teacher evaluation, students can edit or resubmit work.</li></ul>",
+          "text": "Written responses stay as local drafts on your device until you explicitly submit or publish them. Video responses are submitted when you save or upload the video. On assignments with both video and written parts, each part submits independently. While an assignment is open and not locked by teacher evaluation, students can edit or resubmit work."
+        },
+        {
+          "id": "attempts-and-timed",
+          "heading": "Attempt limits and timed evaluations",
+          "summary": "When an assignment has a maximum video attempt limit, it applies to the student's first video response. Teachers can accept that video or allow additional chances as replies in the thread. Starting a ",
+          "html": "<ul><li>When an assignment has a maximum video attempt limit, it applies to the student&#39;s first video response. Teachers can accept that video or allow additional chances as replies in the thread.</li><li>Starting a <strong>timed evaluation</strong> or <strong>timed quiz</strong> requires an active internet connection so the timer and attempt count can be verified by the server.</li></ul>",
+          "text": "When an assignment has a maximum video attempt limit, it applies to the student's first video response. Teachers can accept that video or allow additional chances as replies in the thread. Starting a timed evaluation or timed quiz requires an active internet connection so the timer and attempt count can be verified by the server."
+        }
+      ]
+    },
+    {
+      "id": "timestamp-feedback",
+      "title": "Timestamp feedback",
+      "roles": [
+        "teacher",
+        "student"
+      ],
+      "order": 11,
+      "summary": "Add and review timestamped feedback markers on ASL videos, including attached demonstration clips and written notes.",
+      "sections": [
+        {
+          "id": "adding-feedback",
+          "heading": "Adding timestamped evaluation feedback (Teachers)",
+          "summary": "1. Open the student's video in Teacher Studio and play or scrub to the moment you want to comment on. 2. Select Add feedback . Playback pauses at that timestamp and opens the feedback editor. 3. Add a",
+          "html": "<ol><li>Open the student&#39;s video in Teacher Studio and play or scrub to the moment you want to comment on.</li><li>Select <strong>Add feedback</strong>. Playback pauses at that timestamp and opens the feedback editor.</li><li>Add a written note, record a signed demonstration clip, or attach a clip from the Teacher Response Library.</li><li>Select <strong>Done</strong> to save your feedback and resume the video. If you select <strong>Done</strong> on an empty new entry, playback resumes without saving or locking the student&#39;s submission.</li></ol>",
+          "text": "1. Open the student's video in Teacher Studio and play or scrub to the moment you want to comment on. 2. Select Add feedback . Playback pauses at that timestamp and opens the feedback editor. 3. Add a written note, record a signed demonstration clip, or attach a clip from the Teacher Response Library. 4. Select Done to save your feedback and resume the video. If you select Done on an empty new entry, playback resumes without saving or locking the student's submission."
+        },
+        {
+          "id": "reviewing-feedback",
+          "heading": "Reviewing timestamped feedback (Teachers and Students)",
+          "summary": "Labeled timestamp buttons appear chronologically beneath the video timeline. During playback, published feedback timestamps pause the main video automatically. If a teacher attached a demonstration cl",
+          "html": "<ul><li>Labeled timestamp buttons appear chronologically beneath the video timeline.</li><li>During playback, published feedback timestamps pause the main video automatically.</li><li>If a teacher attached a demonstration clip, that clip plays separately and then resumes the main video when it finishes.</li><li>Select <strong>Close</strong> on the feedback panel at any time to hide it without losing saved feedback.</li></ul>",
+          "text": "Labeled timestamp buttons appear chronologically beneath the video timeline. During playback, published feedback timestamps pause the main video automatically. If a teacher attached a demonstration clip, that clip plays separately and then resumes the main video when it finishes. Select Close on the feedback panel at any time to hide it without losing saved feedback."
+        },
+        {
+          "id": "comments-vs-evaluation",
+          "heading": "Timestamped comments versus timed evaluation",
+          "summary": "Ordinary timestamped comments (shown as dot markers on videos) are separate from formal teacher evaluations. Both teachers and students can add ordinary timestamped comments where discussion is permit",
+          "html": "<p>Ordinary timestamped comments (shown as dot markers on videos) are separate from formal teacher evaluations. Both teachers and students can add ordinary timestamped comments where discussion is permitted, while timed evaluation controls are teacher-only.</p>",
+          "text": "Ordinary timestamped comments (shown as dot markers on videos) are separate from formal teacher evaluations. Both teachers and students can add ordinary timestamped comments where discussion is permitted, while timed evaluation controls are teacher only."
+        }
+      ]
+    },
+    {
+      "id": "draft-and-published-feedback",
+      "title": "Draft and published feedback",
+      "roles": [
+        "teacher",
+        "student"
+      ],
+      "order": 12,
+      "summary": "Control when feedback and comments become visible to others, and track which students still need teacher review.",
+      "sections": [
+        {
+          "id": "draft-vs-published",
+          "heading": "Draft versus Published visibility",
+          "summary": "Draft : Visible only to the person who wrote or recorded it. Teachers can draft notes and video feedback privately before releasing them to a student. Published : Visible to authorized participants (t",
+          "html": "<ul><li><strong>Draft</strong>: Visible only to the person who wrote or recorded it. Teachers can draft notes and video feedback privately before releasing them to a student.</li><li><strong>Published</strong>: Visible to authorized participants (the student in private assignments and private lessons, or the class in public lesson discussions).</li><li>Switching a published comment back to <strong>Draft</strong> hides it from other participants on their next refresh, unless the submission is already locked.</li></ul>",
+          "text": "Draft : Visible only to the person who wrote or recorded it. Teachers can draft notes and video feedback privately before releasing them to a student. Published : Visible to authorized participants (the student in private assignments and private lessons, or the class in public lesson discussions). Switching a published comment back to Draft hides it from other participants on their next refresh, unless the submission is already locked."
+        },
+        {
+          "id": "review-done",
+          "heading": "Marking a student Review done (Teachers)",
+          "summary": "In Teacher Studio, Review done is a teacher only status per student and item, independent of publishing feedback or locking submissions: Marking a student Review done turns their group green and moves",
+          "html": "<p>In Teacher Studio, <strong>Review done</strong> is a teacher-only status per student and item, independent of publishing feedback or locking submissions:</p>\n<ul><li>Marking a student <strong>Review done</strong> turns their group green and moves them below pending students.</li><li>The remaining counter tracks how many students with published work still need review.</li><li>If a student updates a published comment, their review status reopens automatically so you do not miss new work. You can also reopen any reviewed student manually.</li></ul>",
+          "text": "In Teacher Studio, Review done is a teacher only status per student and item, independent of publishing feedback or locking submissions: Marking a student Review done turns their group green and moves them below pending students. The remaining counter tracks how many students with published work still need review. If a student updates a published comment, their review status reopens automatically so you do not miss new work. You can also reopen any reviewed student manually."
+        }
+      ]
+    },
+    {
+      "id": "exporting-work",
+      "title": "Exporting work",
+      "roles": [
+        "teacher",
+        "student"
+      ],
+      "order": 13,
+      "summary": "Save a local archive of your own accepted work and returned feedback, and understand how teacher instructional content permissions apply.",
+      "sections": [
+        {
+          "id": "export-student-archive",
+          "heading": "Exporting a student class archive",
+          "summary": "Authenticated enrolled students can select Export your work to create an immutable, read only local archive containing: Eligible published class structure (excluding assignments you do not have access",
+          "html": "<p>Authenticated enrolled students can select <strong>Export your work</strong> to create an immutable, read-only local archive containing:</p>\n<ul><li>Eligible published class structure (excluding assignments you do not have access to).</li><li>Your own accepted submissions and returned teacher feedback.</li><li>Teacher instructional videos and materials <strong>only</strong> when the class teacher explicitly enabled instructional content export and the service allows it.</li></ul>\n<p>Other students&#39; work, teacher drafts, private notes, and quiz answer keys are never included.</p>",
+          "text": "Authenticated enrolled students can select Export your work to create an immutable, read only local archive containing: Eligible published class structure (excluding assignments you do not have access to). Your own accepted submissions and returned teacher feedback. Teacher instructional videos and materials only when the class teacher explicitly enabled instructional content export and the service allows it. Other students' work, teacher drafts, private notes, and quiz answer keys are never included."
+        },
+        {
+          "id": "opening-archive",
+          "heading": "Opening an exported archive",
+          "summary": "Student archives stay on your device and are never uploaded to cloud storage. Importing a saved archive requires signing in with the original account that exported it. Completed exports remain readabl",
+          "html": "<ul><li>Student archives stay on your device and are never uploaded to cloud storage.</li><li>Importing a saved archive requires signing in with the original account that exported it.</li><li>Completed exports remain readable locally even if class membership or export settings change later, though new exports require current access.</li></ul>",
+          "text": "Student archives stay on your device and are never uploaded to cloud storage. Importing a saved archive requires signing in with the original account that exported it. Completed exports remain readable locally even if class membership or export settings change later, though new exports require current access."
+        }
+      ]
+    },
+    {
+      "id": "media-retention-and-deletion",
+      "title": "Media retention and deletion",
+      "roles": [
+        "teacher",
+        "student"
+      ],
+      "order": 14,
+      "summary": "Understand how long videos and attachments are retained on the server, how shared media is protected, and what happens when you clear local videos.",
+      "sections": [
+        {
+          "id": "class-retention-periods",
+          "heading": "Class retention periods",
+          "summary": "Classes use a 60 day default media retention policy. Teachers can override a class's retention period to 90, 180, 365, or 730 days in Classes settings. Library entries are exempt from class expiration",
+          "html": "<p>Classes use a <strong>60-day</strong> default media retention policy. Teachers can override a class&#39;s retention period to <strong>90, 180, 365, or 730 days</strong> in Classes settings. Library entries are exempt from class expiration while they remain in the Library.</p>",
+          "text": "Classes use a 60 day default media retention policy. Teachers can override a class's retention period to 90, 180, 365, or 730 days in Classes settings. Library entries are exempt from class expiration while they remain in the Library."
+        },
+        {
+          "id": "shared-protection-cleanup",
+          "heading": "Shared media protection and cleanup",
+          "summary": "Identical videos or attachments reused across items share one stored copy on the server while keeping each item's ownership, permissions, and feedback independent. Removing one usage or letting one cl",
+          "html": "<ul><li>Identical videos or attachments reused across items share one stored copy on the server while keeping each item&#39;s ownership, permissions, and feedback independent.</li><li>Removing one usage or letting one class expire never deletes the underlying file while another active class, Library entry, protected historical record, or unfinished upload still needs it.</li><li>Physical cleanup runs daily only after all retained usages are released and a separate <strong>7-day safety window</strong> has passed. Text records and timestamps survive media cleanup.</li></ul>",
+          "text": "Identical videos or attachments reused across items share one stored copy on the server while keeping each item's ownership, permissions, and feedback independent. Removing one usage or letting one class expire never deletes the underlying file while another active class, Library entry, protected historical record, or unfinished upload still needs it. Physical cleanup runs daily only after all retained usages are released and a separate 7 day safety window has passed. Text records and timestamps survive media cleanup."
+        },
+        {
+          "id": "clearing-local-videos",
+          "heading": "Clearing local cached videos on your device",
+          "summary": "You can clear completed local videos from your device storage to free disk space. ClipResponse protects unfinished uploads so queued recordings are never deleted. Before clearing completed local video",
+          "html": "<p>You can clear completed local videos from your device storage to free disk space. ClipResponse protects unfinished uploads so queued recordings are never deleted. Before clearing completed local videos, keep in mind that videos whose server retention period has expired may no longer be downloadable again.</p>",
+          "text": "You can clear completed local videos from your device storage to free disk space. ClipResponse protects unfinished uploads so queued recordings are never deleted. Before clearing completed local videos, keep in mind that videos whose server retention period has expired may no longer be downloadable again."
+        }
+      ]
+    },
+    {
+      "id": "camera-troubleshooting",
+      "title": "Camera troubleshooting",
+      "roles": [
+        "teacher",
+        "student"
+      ],
+      "order": 15,
+      "summary": "Fix common camera, microphone, and browser permission issues before recording ASL videos in ClipResponse.",
+      "sections": [
+        {
+          "id": "supported-browser",
+          "heading": "Supported browser",
+          "summary": "Use Google Chrome for recording and reviewing ASL videos in ClipResponse. Keep Chrome up to date on your Chromebook, laptop, or desktop.",
+          "html": "<p>Use <strong>Google Chrome</strong> for recording and reviewing ASL videos in ClipResponse. Keep Chrome up to date on your Chromebook, laptop, or desktop.</p>",
+          "text": "Use Google Chrome for recording and reviewing ASL videos in ClipResponse. Keep Chrome up to date on your Chromebook, laptop, or desktop."
+        },
+        {
+          "id": "camera-permissions",
+          "heading": "Check camera and microphone permissions",
+          "summary": "If ClipResponse cannot access your camera: 1. Select the site settings icon in Chrome's address bar next to the page URL. 2. Confirm Camera (and Microphone if needed) is set to Allow . 3. Reload the p",
+          "html": "<p>If ClipResponse cannot access your camera:</p>\n<ol><li>Select the site settings icon in Chrome&#39;s address bar next to the page URL.</li><li>Confirm <strong>Camera</strong> (and <strong>Microphone</strong> if needed) is set to <strong>Allow</strong>.</li><li>Reload the page after changing permissions. Make sure any unsaved written text is saved first.</li></ol>",
+          "text": "If ClipResponse cannot access your camera: 1. Select the site settings icon in Chrome's address bar next to the page URL. 2. Confirm Camera (and Microphone if needed) is set to Allow . 3. Reload the page after changing permissions. Make sure any unsaved written text is saved first."
+        },
+        {
+          "id": "camera-busy",
+          "heading": "Camera is busy or shows a black screen",
+          "summary": "Close other video apps or browser tabs using the camera (such as Zoom, Google Meet, or another recording tab). Check physical camera shutters or Chromebook keyboard privacy switches. If a USB webcam i",
+          "html": "<ul><li>Close other video apps or browser tabs using the camera (such as Zoom, Google Meet, or another recording tab).</li><li>Check physical camera shutters or Chromebook keyboard privacy switches.</li><li>If a USB webcam is connected, unplug and reconnect it, then choose the camera again before starting your recording.</li></ul>",
+          "text": "Close other video apps or browser tabs using the camera (such as Zoom, Google Meet, or another recording tab). Check physical camera shutters or Chromebook keyboard privacy switches. If a USB webcam is connected, unplug and reconnect it, then choose the camera again before starting your recording."
+        },
+        {
+          "id": "recording-recovery",
+          "heading": "Safe recovery after a recording interruption",
+          "summary": "If a recording stops unexpectedly or your internet drops after you finish recording, do not clear browser data. Open Activity next to your account initials to see whether your video was retained local",
+          "html": "<p>If a recording stops unexpectedly or your internet drops after you finish recording, do not clear browser data. Open <strong>Activity</strong> next to your account initials to see whether your video was retained locally and retry synchronization once your connection returns.</p>",
+          "text": "If a recording stops unexpectedly or your internet drops after you finish recording, do not clear browser data. Open Activity next to your account initials to see whether your video was retained locally and retry synchronization once your connection returns."
+        }
+      ]
+    }
+  ]
+}

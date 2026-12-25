@@ -22,6 +22,7 @@ async function launchChromium(){
 const root=resolve(import.meta.dirname,'../web');
 const boot=`<script type="module">
 import {createTeachingLibrary} from '/teaching-library.js';
+import {openZipArchive} from '/library-zip.js';
 const dialog=document.querySelector('#shared-response-library-dialog');
 const initial=Array.from({length:24},(_,i)=>({
   id:'video-'+i,library_type:'response',title:'Video '+i,tags:i===0?['ASL']:[],
@@ -38,11 +39,20 @@ const request=async(path,options={})=>{
   else rows.push(body);
   localStorage.setItem('server',JSON.stringify(rows));return {ok:true};
 };
-const directory=prefix=>({getDirectoryHandle:async name=>directory(prefix+name+'/'),
-  getFileHandle:async name=>({createWritable:async()=>({write:async data=>window.exported.set(prefix+name,data),close:async()=>{},abort:async()=>{}})})});
-window.showDirectoryPicker=async()=>directory('');
+window.showSaveFilePicker=async()=>({createWritable:async()=>{
+  const chunks=[];
+  return {
+    write:async data=>chunks.push(data instanceof Blob?data:new Blob([data])),
+    close:async()=>{
+      const archive=await openZipArchive(new Blob(chunks,{type:'application/zip'}));
+      window.exported.set('library.json',await archive.readText('library.json'));
+    },
+    abort:async()=>{}
+  };
+}});
 window.library=createTeachingLibrary({request,storage:{user:{id:'teacher'},
   videoBlob:async()=>new Blob(['synthetic video'],{type:'video/webm'}),
+  attachmentBlob:async()=>new Blob(['attachment']),
   cachedPlaybackUrl:async id=>{window.previewRequests.push(id);return '';},
   mediaSession:{ready:Promise.resolve(),awaitSynced:()=>new Promise(()=>{})}
 },notify:(message,error)=>window.notices.push({message,error}),

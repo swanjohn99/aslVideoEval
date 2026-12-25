@@ -20,7 +20,7 @@
 <link rel="stylesheet" href="/studio-authoring.css"><!-- /html-partial --></head>
 <body class="cloud-portal cloud-classes-mode teaching-library-route">
   <main class="cloud-main">
-    <!-- html-partial: background-activity.html --><div id="background-activity" class="activity-host" hidden><button type="button" class="quiet activity-toggle" data-activity-toggle aria-expanded="false" aria-controls="background-activity-panel"><span data-activity-symbol aria-hidden="true">✓</span> Activity <span data-activity-count aria-hidden="true"></span></button><section id="background-activity-panel" class="activity-popup" data-activity-panel aria-label="Background activity" hidden><div class="activity-popup-header"><h2>Activity</h2><button type="button" class="quiet" data-activity-close>× Close</button></div><p class="muted">Background work on this device</p><p data-activity-summary role="status" aria-live="polite"></p><div data-activity-list></div><details data-activity-history><summary>Recently completed (0)</summary><div data-activity-completed></div></details></section></div><!-- /html-partial --><!-- html-partial: account-menu-host.html --><div id="account-menu-host" hidden></div><!-- /html-partial -->
+    <!-- html-partial: background-activity.html --><div id="background-activity" class="activity-host" hidden><button type="button" class="quiet activity-toggle" data-activity-toggle aria-expanded="false" aria-controls="background-activity-panel"><span data-activity-symbol aria-hidden="true">✓</span> Activity <span data-activity-count aria-hidden="true"></span></button><section id="background-activity-panel" class="activity-popup" data-activity-panel aria-label="Background activity" hidden><div class="activity-popup-header"><h2>Activity</h2><button type="button" class="quiet" data-activity-close>× Close</button></div><p class="muted">Background work on this device · <a class="activity-help-link" data-testid="activity-help-link" href="/help#working-offline--pending-uploads" target="_blank" rel="noopener">Offline &amp; sync help</a></p><p data-activity-summary role="status" aria-live="polite"></p><div data-activity-list></div><details data-activity-history><summary>Recently completed (0)</summary><div data-activity-completed></div></details></section></div><!-- /html-partial --><!-- html-partial: account-menu-host.html --><div id="account-menu-host" hidden></div><!-- /html-partial -->
     <div id="teaching-library-host"><!-- html-partial: teaching-library.html --><template id="teaching-library-template">
 <section id="teaching-library-page" class="teaching-library-page" aria-label="Reusable teaching library" hidden>
 <div class="teaching-library-toolbar">
@@ -29,15 +29,15 @@
     <label class="library-search"><span aria-hidden="true">⌕</span><input id="teaching-library-search" type="search" placeholder="Search titles and descriptions…" autocomplete="off" aria-label="Search titles and descriptions"></label>
     <button id="teaching-library-new-entry" class="primary" type="button">+ New entry</button>
     <details class="library-extra-menu"><summary aria-label="More library tools">More…</summary><div class="library-extra-items">
-      <button id="teaching-library-import" type="button" class="secondary">Import library folder</button>
-      <button id="teaching-library-export" type="button" class="secondary">Export library folder</button>
-      <p class="form-note">Exports all saved entries and videos, with text formatting preserved. Embedded images are omitted.</p>
+      <button id="teaching-library-import" type="button" class="secondary">Import library (.zip)</button>
+      <button id="teaching-library-export" type="button" class="secondary">Export library (.zip)</button>
+      <p class="form-note">Exports all saved entries, videos, attachments, and inline images as a .zip file.</p>
     </div></details>
     <div class="library-account-slot"></div><button id="teaching-library-close" class="secondary" type="button" aria-label="Back to Classes" title="Back to Classes">×</button>
   </div>
   <div id="teaching-library-tag-filters" class="teaching-library-tag-filters" role="group" aria-label="Filter by tags"><button id="teaching-library-favorites" type="button" class="secondary" aria-pressed="false">☆ Favorites</button></div>
   <div class="teaching-library-search-row"><span id="teaching-library-count" class="teaching-library-count" aria-live="polite"></span><button id="teaching-library-clear-filters" class="quiet" type="button" hidden>Reset filters</button><span id="teaching-library-transfer-status" class="form-note" role="status" aria-live="polite"></span>
-  <input id="teaching-library-import-files" type="file" webkitdirectory directory multiple hidden></div>
+  <input id="teaching-library-import-files" type="file" accept=".zip,application/zip" hidden></div>
   <p id="teaching-library-help" class="form-note" hidden></p>
     <p id="teaching-library-select-hint" class="form-note" hidden></p>
 </div>
@@ -395,6 +395,9 @@
     <p class="form-note">Reusable class outlines contain teaching material, not student work or class administration.</p>
     <label>Search templates <input data-search type="search" placeholder="Search class titles"></label>
     <button data-refresh type="button" class="secondary">Refresh</button>
+    <button data-library-export type="button" class="secondary" hidden>Export library (.zip)</button>
+    <button data-library-import type="button" class="secondary" hidden>Import library (.zip)</button>
+    <input data-library-import-file type="file" accept=".zip,application/zip" hidden>
     <p data-status role="status" aria-live="polite"></p><div data-entries></div>
     <p data-picker-note class="form-note" hidden>Copy creates an independent draft with fresh dates and student access. Link follows the original while active; edit shared content at its source.</p>
     <p data-manager-note class="form-note" hidden>Save an existing class from its More options menu in Classes. You can rename or delete saved templates here.</p>

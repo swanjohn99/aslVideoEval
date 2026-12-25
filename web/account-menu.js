@@ -78,6 +78,11 @@ export async function persistAccountMode(view, {
 
 export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = [], onSwitchMode = null, onStatus = null, accountId = null, getAccountId = null} = {}) {
   const doc = host.ownerDocument;
+  doc.defaultView?.navigator?.serviceWorker?.register?.('/help-offline-sw.js', {
+    scope: '/help',
+    updateViaCache: 'none',
+    type: 'module'
+  })?.catch?.(() => {});
   if (!doc.querySelector('link[data-clipresponse-account-menu]')) {
     const link = doc.createElement('link');
     link.rel = 'stylesheet';
@@ -126,7 +131,7 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
     }finally{mode.disabled=false;}
   });
   panel.append(mode);
-  let activeUser=null;
+  let activeUser=null,activeTeacher=false;
   const defaults=doc.createElement('button');
   defaults.type='button';defaults.hidden=true;defaults.className='account-submission-defaults';defaults.setAttribute('aria-haspopup','dialog');
   defaults.addEventListener('click',()=>{
@@ -147,6 +152,17 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
     panel.append(button);
     actionButtons.push({button,visible});
   }
+  const help = doc.createElement('button');
+  help.type = 'button';
+  help.textContent = 'Help & Documentation';
+  help.className = 'account-menu-help';
+  help.dataset.testid = 'account-help';
+  help.addEventListener('click', () => {
+    close();
+    const target = '/help?role=' + (activeTeacher ? 'teacher' : 'student');
+    (doc.defaultView || globalThis.window)?.open?.(target, '_blank', 'noopener');
+  });
+  panel.append(help);
   panel.append(logout);
   menu.append(summary, panel);
   host.replaceChildren(menu);
@@ -172,6 +188,7 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
   return {
     setUser(user,{teacher=false,allowModeSwitch=true}={}) {
       activeUser=user;
+      activeTeacher=Boolean(teacher);
       for(const {button,visible} of actionButtons)button.hidden=!!visible&&!visible(user);
       nextMode=teacher?'participating':'teaching';
       mode.hidden=!user||!allowModeSwitch;
