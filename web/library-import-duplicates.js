@@ -1,6 +1,7 @@
 // Shared optional duplicate detection and preview dialog for ZIP imports
 // across all five libraries (Class, Unit, Lesson, Assignment, Response).
 import {CHUNK_BYTES, DIGEST_ALG, hashChunk, computeContentFingerprint} from '../shared/media-fingerprint.js';
+import {MAX_ATTACHMENT_BYTES, MAX_VIDEO_BYTES} from './library-zip.js';
 import {canonicalJson} from '../shared/classes-data/contracts.js';
 
 const SAFE_MEDIA_PATH = /^media\/[a-zA-Z0-9_.-]+$/;
@@ -84,17 +85,17 @@ export function createLocalMediaFingerprinter({storage} = {}) {
 
 export function createArchiveMediaFingerprinter(archive) {
   const cache = new Map();
-  async function resolvePath(path, pattern) {
+  async function resolvePath(path, pattern, maxBytes) {
     if (typeof path !== 'string' || !pattern.test(path) || !archive?.has?.(path)) return null;
     if (cache.has(path)) return cache.get(path);
-    const blob = await archive.readBlob(path);
+    const blob = await archive.readBlob(path, {maxBytes});
     const fp = await fingerprintBlob(blob);
     cache.set(path, fp);
     return fp;
   }
   return {
-    video: path => resolvePath(path, SAFE_MEDIA_PATH),
-    attachment: node => resolvePath(node?.id, SAFE_ATTACHMENT_PATH)
+    video: path => resolvePath(path, SAFE_MEDIA_PATH, MAX_VIDEO_BYTES),
+    attachment: node => resolvePath(node?.id, SAFE_ATTACHMENT_PATH, MAX_ATTACHMENT_BYTES)
   };
 }
 

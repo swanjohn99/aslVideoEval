@@ -242,6 +242,13 @@
           "text": "When you add a class, unit, lesson, or assignment from a Library, choose whether to Link or Copy : Link : Keeps the class occurrence connected to the Library entry. Edit instructional content in the Library rather than inside Classes. Class specific settings (publication, schedules, grace periods, student access, recording restrictions, and attempt limits) stay independent in each class. Copy : Creates a standalone class item that you can edit directly inside Classes. Later Library edits do not affect copies."
         },
         {
+          "id": "import-library-zip",
+          "heading": "Importing a Library ZIP",
+          "summary": "Open the same kind of Library that exported the ZIP and choose Import library (.zip) . For example, import a Class Library ZIP in the Class Library, even if it contains units. Renaming the file does n",
+          "html": "<p>Open the same kind of Library that exported the ZIP and choose <strong>Import library (.zip)</strong>. For example, import a Class Library ZIP in the Class Library, even if it contains units. Renaming the file does not change its Library type.</p>\n<p>If the Library type is wrong, the message tells you where to import the file. You can try again without losing unsaved edits. If the archive is damaged or unsupported, ask for a fresh Library export.</p>",
+          "text": "Open the same kind of Library that exported the ZIP and choose Import library (.zip) . For example, import a Class Library ZIP in the Class Library, even if it contains units. Renaming the file does not change its Library type. If the Library type is wrong, the message tells you where to import the file. You can try again without losing unsaved edits. If the archive is damaged or unsupported, ask for a fresh Library export."
+        },
+        {
           "id": "what-travels",
           "heading": "What travels with Library entries",
           "summary": "Library entries store instructional material (titles, text instructions, videos, attachments, and quiz questions). Student work, class discussions, schedules, publication status, student access lists,",

@@ -12,7 +12,7 @@ import {probeVideo} from './cloudflare-storage.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {createTeachingDescriptionEditor,hasTeachingDescription} from './teaching-description.js?v=20261123-rich-descriptions';
 import {rankLibraryEntries,libraryDescriptionText,libraryTagCounts} from './shared-library-operations.js';
-import {exportLibraryZip,previewLibraryZip,importLibraryZip} from './teaching-library-transfer.js';
+import {exportLibraryZip,preflightLibraryZip,previewLibraryZip,importLibraryZip} from './teaching-library-transfer.js';
 import {confirmLibraryZipImport,selectLibraryImportEntries} from './library-import-duplicates.js';
 import {openStudioTab} from './studio-tab.js';
 
@@ -218,8 +218,8 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-new-tag-input').value='';
     $('teaching-library-validation-error').hidden=true;
   };
-  const confirmDiscard = () => {
-    if(saving)return false;
+  const confirmDiscard = () => !saving&&confirmEditorDiscard();
+  const confirmEditorDiscard = () => {
     if(descriptionEditor.hasPending())return window.confirm('Discard unsaved changes?');
     descriptionEditor.flush();
     return !dirty() || window.confirm('Discard unsaved changes?');
@@ -654,14 +654,18 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     const file=files?.[0];
     if(saving||!file)return;
     if(isReadOnly()){notify('Import is unavailable in read-only mode.',true);return;}
-    if(!confirmDiscard())return;
     saving=true;updateEditorState();
     const type=currentType,status=$('teaching-library-transfer-status');
+    let accepted=false;
     try{
       status.textContent='Reading library archive…';
+      const preflight=await preflightLibraryZip(file,{libraryType:type});
+      if(isReadOnly()||type!==currentType)throw Error('The destination library is no longer available.');
+      if(!confirmEditorDiscard()){status.textContent='Import canceled.';return;}
+      accepted=true;
       await refreshServerEntriesForImport();
       const localEntries=entries().filter(e=>e.library_type===type);
-      const preview=await previewLibraryZip(file,{libraryType:type,existingEntries:localEntries,storage});
+      const preview=await previewLibraryZip(file,{libraryType:type,preflight,existingEntries:localEntries,storage});
       if(!preview.entries.length){
         status.textContent='Nothing to import.';
         notify(status.textContent,true);return;
@@ -677,7 +681,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       }
       const existingTitles=new Set(localEntries.map(e=>String(e.title||'').trim().toLocaleLowerCase()));
       const translated=await importLibraryZip(file,{
-        libraryType:type,storage,selectedIndices,
+        libraryType:type,preflight,storage,selectedIndices,
         uploadVideo:async videoFile=>{
           const media=await probeVideo(videoFile);
           if(!(media.duration>0&&media.width>0&&media.height>0))throw new Error('Video has no usable media.');
@@ -693,7 +697,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
         (pending.some(item=>item.library_type===type)?' Videos are syncing.':'');
       notify(status.textContent+(result.failures.length?' '+result.failures.slice(0,3).join(' · '):''),!!result.failures.length);
     }catch(error){status.textContent='Import failed: '+error.message;notify(status.textContent,true);}
-    finally{saving=false;render();}
+    finally{saving=false;if(accepted)render();else updateEditorState();}
   }
   async function refreshServerEntriesForImport(){
     if(globalThis.navigator?.onLine===false)return;

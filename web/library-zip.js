@@ -3,6 +3,8 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', {fatal: true});
 const CHUNK_BYTES = 1024 * 1024;
+export const MAX_VIDEO_BYTES = 2 * 1024 ** 3;
+export const MAX_ATTACHMENT_BYTES = 50 * 1024 ** 2;
 const MAX_ENTRIES = 20000;
 const MAX_CD_BYTES = 32 * 1024 * 1024;
 const UINT32_MAX = 0xffffffff;
@@ -39,7 +41,7 @@ function validateZipEntryName(name) {
   if (typeof name !== 'string' || !name || name.length > 512) {
     throw new Error('Invalid ZIP entry name.');
   }
-  if (name.startsWith('/') || name.includes('\\') || name.includes('\0')) {
+  if (name.includes('//') || name.startsWith('/') || /^[a-z]:/i.test(name) || name.includes('\\') || name.includes('\0')) {
     throw new Error('Unsafe ZIP entry path.');
   }
   const parts = name.split('/');
@@ -245,6 +247,10 @@ function findEocdOffset(tail) {
 
 async function resolveCentralDirectoryRange(file, tail, tailStart, eocdPos) {
   const view = new DataView(tail.buffer, tail.byteOffset + eocdPos, 22);
+  let directoryEnd = tailStart + eocdPos;
+  if (view.getUint32(4, true) || view.getUint16(8, true) !== view.getUint16(10, true)) {
+    throw new Error('Invalid or multi-disk ZIP archive.');
+  }
   let count = view.getUint16(10, true);
   let cdSize = view.getUint32(12, true);
   let cdOffset = view.getUint32(16, true);
@@ -252,47 +258,52 @@ async function resolveCentralDirectoryRange(file, tail, tailStart, eocdPos) {
     const locatorStart = tailStart + eocdPos - 20;
     if (locatorStart < 0) throw new Error('Invalid ZIP64 archive.');
     const loc = new DataView(await file.slice(locatorStart, locatorStart + 20).arrayBuffer());
-    if (loc.getUint32(0, true) !== 0x07064b50) throw new Error('Invalid ZIP64 locator.');
+    if (loc.getUint32(0, true) !== 0x07064b50 || loc.getUint32(4, true) || loc.getUint32(16, true) !== 1) throw new Error('Invalid ZIP64 locator.');
     const z64Offset = Number(loc.getBigUint64(8, true));
-    if (z64Offset < 0 || z64Offset + 56 > file.size) throw new Error('Invalid ZIP64 header.');
+    if (!Number.isSafeInteger(z64Offset) || z64Offset + 56 > locatorStart) throw new Error('Invalid ZIP64 header.');
     const z64 = new DataView(await file.slice(z64Offset, z64Offset + 56).arrayBuffer());
     if (z64.getUint32(0, true) !== 0x06064b50) throw new Error('Invalid ZIP64 header.');
+    const recordSize = Number(z64.getBigUint64(4, true));
+    if (recordSize < 44 || z64Offset + 12 + recordSize !== locatorStart ||
+        z64.getBigUint64(16, true) || z64.getBigUint64(24, true) !== z64.getBigUint64(32, true)) {
+      throw new Error('Invalid ZIP64 directory record.');
+    }
+    directoryEnd = z64Offset;
     count = Number(z64.getBigUint64(32, true));
     cdSize = Number(z64.getBigUint64(40, true));
     cdOffset = Number(z64.getBigUint64(48, true));
   }
-  if (count > MAX_ENTRIES || cdSize > MAX_CD_BYTES || cdOffset < 0 || cdOffset + cdSize > file.size) {
+  if (count > MAX_ENTRIES || cdSize > MAX_CD_BYTES || !Number.isSafeInteger(cdOffset) || cdOffset + cdSize !== directoryEnd) {
     throw new Error('Invalid or oversized ZIP central directory.');
   }
   return {count, cdSize, cdOffset};
 }
 
 function parseZip64Extra(extra, sizes) {
-  let pos = 0;
+  const fields = ['uncompressed', 'compressed', 'localOffset'].filter(key => sizes[key] === UINT32_MAX);
+  if (!fields.length) return;
   const view = new DataView(extra.buffer, extra.byteOffset, extra.byteLength);
+  let pos = 0;
   while (pos + 4 <= extra.length) {
     const id = view.getUint16(pos, true);
     const len = view.getUint16(pos + 2, true);
     pos += 4;
     if (pos + len > extra.length) break;
-    if (id === 0x0001) {
-      let cur = pos;
-      if (sizes.uncompressed === UINT32_MAX && cur + 8 <= pos + len) {
-        sizes.uncompressed = Number(view.getBigUint64(cur, true)); cur += 8;
-      }
-      if (sizes.compressed === UINT32_MAX && cur + 8 <= pos + len) {
-        sizes.compressed = Number(view.getBigUint64(cur, true)); cur += 8;
-      }
-      if (sizes.localOffset === UINT32_MAX && cur + 8 <= pos + len) {
-        sizes.localOffset = Number(view.getBigUint64(cur, true));
+    if (id === 1) {
+      if (len < fields.length * 8) break;
+      for (const key of fields) {
+        sizes[key] = Number(view.getBigUint64(pos, true));
+        if (!Number.isSafeInteger(sizes[key])) throw new Error('Invalid ZIP64 entry size or offset.');
+        pos += 8;
       }
       return;
     }
     pos += len;
   }
+  throw new Error('Missing or truncated ZIP64 entry data.');
 }
 
-function parseCentralDirectory(cdBytes, count) {
+function parseCentralDirectory(cdBytes, count, cdOffset) {
   const entries = new Map();
   const view = new DataView(cdBytes.buffer, cdBytes.byteOffset, cdBytes.byteLength);
   let pos = 0;
@@ -317,9 +328,18 @@ function parseCentralDirectory(cdBytes, count) {
     const name = decoder.decode(cdBytes.subarray(nameStart, extraStart));
     validateZipEntryName(name);
     if (entries.has(name)) throw new Error('Duplicate ZIP entry: ' + name);
-    if (extraLen) parseZip64Extra(cdBytes.subarray(extraStart, extraStart + extraLen), sizes);
-    entries.set(name, {name, method, crc, ...sizes});
+    parseZip64Extra(cdBytes.subarray(extraStart, extraStart + extraLen), sizes);
+    if (sizes.localOffset + 30 + sizes.compressed > cdOffset || view.getUint16(pos + 34, true)) {
+      throw new Error('Invalid ZIP entry bounds or disk.');
+    }
+    entries.set(name, {name, flags: view.getUint16(pos + 8, true), method, crc, ...sizes});
     pos = nextPos;
+  }
+  if (pos !== cdBytes.length) throw new Error('Invalid ZIP central directory count.');
+  const ordered = [...entries.values()].sort((a, b) => a.localOffset - b.localOffset);
+  for (const [i, entry] of ordered.entries()) {
+    entry.end = ordered[i + 1]?.localOffset ?? cdOffset;
+    if (entry.localOffset + 30 + entry.compressed > entry.end) throw new Error('Overlapping ZIP entries.');
   }
   return entries;
 }
@@ -335,7 +355,10 @@ async function inflateBounded(blob, maxBytes) {
       const {done, value} = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > maxBytes) throw new Error('ZIP entry exceeds maximum allowed size.');
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error('ZIP entry exceeds maximum allowed size.');
+      }
       crc = crc32Update(crc, value);
       chunks.push(value);
     }
@@ -355,47 +378,57 @@ export async function openZipArchive(file) {
   const eocdPos = findEocdOffset(tail);
   const {count, cdSize, cdOffset} = await resolveCentralDirectoryRange(file, tail, tailStart, eocdPos);
   const cdBytes = new Uint8Array(await file.slice(cdOffset, cdOffset + cdSize).arrayBuffer());
-  const entries = parseCentralDirectory(cdBytes, count);
+  const entries = parseCentralDirectory(cdBytes, count, cdOffset);
 
-  async function readEntryBlob(name, {maxBytes = 2 * 1024 ** 3, type = 'application/octet-stream'} = {}) {
+  async function checkHeader(name) {
     const entry = entries.get(name);
     if (!entry) throw new Error('Missing ZIP entry: ' + name);
-    if (entry.uncompressed > maxBytes) throw new Error('ZIP entry exceeds maximum allowed size.');
-    if (entry.localOffset + 30 > file.size) throw new Error('Corrupt ZIP local header.');
-    const local = new DataView(await file.slice(entry.localOffset, entry.localOffset + 30).arrayBuffer());
-    if (local.getUint32(0, true) !== 0x04034b50) throw new Error('Corrupt ZIP local header.');
-    const localNameLen = local.getUint16(26, true);
-    const localExtraLen = local.getUint16(28, true);
-    const dataOffset = entry.localOffset + 30 + localNameLen + localExtraLen;
-    if (dataOffset + entry.compressed > file.size) throw new Error('Truncated ZIP entry data.');
-    let localName;
-    try {
-      localName = decoder.decode(new Uint8Array(await file.slice(entry.localOffset + 30, entry.localOffset + 30 + localNameLen).arrayBuffer()));
-    } catch {
-      throw new Error('Corrupt ZIP local header filename.');
+    if (entry.method !== 0 && entry.method !== 8) throw new Error('Unsupported ZIP compression method.');
+    if (entry.flags & 1) throw new Error('Encrypted ZIP entries are unsupported.');
+    if (entry.method === 0 && entry.compressed !== entry.uncompressed) throw new Error('Corrupt stored ZIP entry.');
+    const start = entry.localOffset + 30;
+    const local = new DataView(await file.slice(entry.localOffset, start).arrayBuffer());
+    if (local.getUint32(0, true) !== 0x04034b50 || local.getUint16(6, true) !== entry.flags ||
+        local.getUint16(8, true) !== entry.method) throw new Error('Corrupt ZIP local header.');
+    const nameLen = local.getUint16(26, true);
+    const dataOffset = start + nameLen + local.getUint16(28, true);
+    if (dataOffset + entry.compressed > entry.end) throw new Error('Truncated ZIP entry data.');
+    const fields = new Uint8Array(await file.slice(start, dataOffset).arrayBuffer());
+    if (decoder.decode(fields.subarray(0, nameLen)) !== name) throw new Error('Corrupt ZIP local header filename.');
+    // With a data descriptor, the final CRC and sizes follow the payload.
+    if (!(entry.flags & 8)) {
+      const sizes = {compressed: local.getUint32(18, true), uncompressed: local.getUint32(22, true)};
+      parseZip64Extra(fields.subarray(nameLen), sizes);
+      if (sizes.compressed !== entry.compressed || sizes.uncompressed !== entry.uncompressed) {
+        throw new Error('Corrupt ZIP local header sizes.');
+      }
+      if (local.getUint32(14, true) !== entry.crc) throw new Error('Corrupt ZIP local header (CRC mismatch).');
     }
-    if (localName !== name) throw new Error('Corrupt ZIP local header filename.');
+    return dataOffset;
+  }
+
+  async function readEntryBlob(name, {maxBytes = MAX_VIDEO_BYTES, type = 'application/octet-stream'} = {}) {
+    const entry = entries.get(name);
+    if (entry && entry.uncompressed > maxBytes) throw new Error('ZIP entry exceeds maximum allowed size.');
+    const dataOffset = await checkHeader(name);
     const rawSlice = file.slice(dataOffset, dataOffset + entry.compressed, type);
     if (entry.method === 0) {
-      if (entry.compressed !== entry.uncompressed) throw new Error('Corrupt stored ZIP entry.');
       const actualCrc = await crc32Blob(rawSlice);
       if (actualCrc !== entry.crc) throw new Error('Corrupt ZIP entry (CRC mismatch): ' + name);
       return rawSlice;
     }
-    if (entry.method === 8) {
-      const {chunks, total, crc} = await inflateBounded(rawSlice, maxBytes);
-      if (total !== entry.uncompressed || crc !== entry.crc) {
-        throw new Error('Corrupt ZIP entry (CRC mismatch): ' + name);
-      }
-      return new Blob(chunks, {type});
+    const {chunks, total, crc} = await inflateBounded(rawSlice, entry.uncompressed);
+    if (total !== entry.uncompressed || crc !== entry.crc) {
+      throw new Error('Corrupt ZIP entry (CRC mismatch): ' + name);
     }
-    throw new Error('Unsupported ZIP compression method.');
+    return new Blob(chunks, {type});
   }
 
   return {
     entries,
     has: name => entries.has(name),
     getMeta: name => entries.get(name) || null,
+    checkHeader,
     readBlob: readEntryBlob,
     async readText(name, {maxBytes = 10 * 1024 * 1024} = {}) {
       const blob = await readEntryBlob(name, {maxBytes, type: 'text/plain; charset=utf-8'});

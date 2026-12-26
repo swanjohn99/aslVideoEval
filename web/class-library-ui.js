@@ -6,7 +6,7 @@ import {EXPECTED_RESPONSE_FORMAT_OPTIONS} from '../shared/classes-data/instructi
 import {libraryStudioUrl} from './classes-data/library-catalog.js';
 import {libraryStudioDisabledReason} from './classes-data/library-authoring-source.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
-import {exportLibraryZip,previewLibraryZip,importLibraryZip,stageLibraryVideoLocally} from './teaching-library-transfer.js';
+import {exportLibraryZip,preflightLibraryZip,previewLibraryZip,importLibraryZip,stageLibraryVideoLocally} from './teaching-library-transfer.js';
 import {confirmLibraryZipImport,selectLibraryImportEntries} from './library-import-duplicates.js';
 
 function openLibraryNodeDialog({kind,item=null,renameOnly=false,canEdit,onEditInStudio=null,onDone}){
@@ -623,8 +623,10 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       if(reader())throw Error('This Library tab is read-only.');
       if(!storage)throw Error('Import is unavailable.');
       status.textContent='Reading library archive…';
+      const preflight=await preflightLibraryZip(file,{libraryType:type});
+      if(closed||reader())throw Error('This Library tab is read-only.');
       await localCatalog();
-      const preview=await previewLibraryZip(file,{libraryType:type,existingEntries:catalog,storage});
+      const preview=await previewLibraryZip(file,{libraryType:type,preflight,existingEntries:catalog,storage});
       if(!preview.entries.length){status.textContent='Nothing to import.';return;}
       const decision=await confirmLibraryZipImport({heading,preview,duplicates:preview.duplicates});
       if(!decision.confirmed){status.textContent='Import canceled.';return;}
@@ -634,7 +636,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
         return;
       }
       const imported=await importLibraryZip(file,{
-        libraryType:type,storage,selectedIndices,
+        libraryType:type,preflight,storage,selectedIndices,
         uploadVideo:videoFile=>stageLibraryVideoLocally(storage,videoFile),
         onProgress:(index,total)=>{status.textContent='Importing '+index+' of '+total+'…';}
       });

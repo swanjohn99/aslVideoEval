@@ -14,7 +14,7 @@ import {exportBranchToLibrary} from '../../shared/classes-data/library-model.js'
 import {libraryStudioUrl} from './library-catalog.js';
 import {libraryStudioDisabledReason} from './library-authoring-source.js';
 import {refreshWithReleaseCheck} from '../release-guard.js';
-import {exportLibraryZip,previewLibraryZip,importLibraryZip,stageLibraryVideoLocally} from '../teaching-library-transfer.js';
+import {exportLibraryZip,preflightLibraryZip,previewLibraryZip,importLibraryZip,stageLibraryVideoLocally} from '../teaching-library-transfer.js';
 import {confirmLibraryZipImport,selectLibraryImportEntries} from '../library-import-duplicates.js';
 import {libraryUrl} from '../library-route.js';
 
@@ -202,13 +202,23 @@ export function mountLibraryClassesView({
   }
   const normalizedCourses=()=>entries.map(e=>normalizeEntryAsCourse(e,type));
 
-  async function run(fn){
+  async function run(fn,validate=null){
     if(busy||closed)return;
     busy=true;setError('');renderControls();
     const work=(async()=>{
-      try{await fn();await localCatalog();}
+      let refresh=!validate;
+      try{
+        const result=validate?await validate():null;
+        refresh=true;
+        await fn(result);
+        await localCatalog();
+      }
       catch(e){setError(e?.message||'Library request failed.');}
-      finally{busy=false;await refreshOrganizer();}
+      finally{
+        busy=false;
+        if(refresh)await refreshOrganizer();
+        else{setNotice('');renderControls();}
+      }
     })();
     activeRun=work;
     return work;
@@ -647,13 +657,11 @@ export function mountLibraryClassesView({
     void (async()=>{
       while(busy&&!closed)await activeRun;
       if(closed)return;
-      await run(async()=>{
-        if(readOnly())throw Error('This Library tab is read-only.');
-        if(!storage)throw Error('Import is unavailable.');
-        setNotice('Reading library archive…');
+      await run(async preflight=>{
+        if(closed||readOnly())throw Error('This Library tab is read-only.');
         await localCatalog();
         const preview=await previewLibraryZip(file,{
-          libraryType:type,
+          libraryType:type,preflight,
           existingEntries:entries,
           storage,
           resolveExistingEntry:resolveExistingLocally
@@ -667,7 +675,7 @@ export function mountLibraryClassesView({
           return;
         }
         const imported=await importLibraryZip(file,{
-          libraryType:type,storage,selectedIndices,
+          libraryType:type,preflight,storage,selectedIndices,
           uploadVideo:videoFile=>stageLibraryVideoLocally(storage,videoFile),
           onProgress:(i,total)=>setNotice(`Importing ${i} of ${total}…`)
         });
@@ -677,6 +685,11 @@ export function mountLibraryClassesView({
         await localCatalog();
         const suffix=skippedCount?` (${skippedCount} identical skipped)`:'';
         setNotice((pendingSummary()||`Imported ${imported.entries.length} entries.`)+suffix);
+      },async()=>{
+        if(readOnly())throw Error('This Library tab is read-only.');
+        if(!storage)throw Error('Import is unavailable.');
+        setNotice('Reading library archive…');
+        return preflightLibraryZip(file,{libraryType:type});
       });
     })();
   };
