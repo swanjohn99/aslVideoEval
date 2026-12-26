@@ -25,6 +25,17 @@ For example, a test can verify that a saved feedback marker reopens the correct 
 
 Keep manual procedures and capture scripts outside automated test discovery. Do not rename or omit an automated test to evade selection, downgrade a failure to manual review, or replace required RED–GREEN, original-test, coverage or mutation evidence with human judgment. Existing tests and acceptance controls retain their approval requirements.
 
+### Instructions for test creators
+
+**Narrate visual checks.** When adding or updating a browser test that supports visual verification, including headed `--head --verbose` runs and manual video review suites, emit two short messages at the start of each phase. Write for someone who has never used the feature.
+
+1. **Step** — Say what the user is doing now in plain language. Name the visible control or action instead of an internal ID.
+2. **Look for** — Describe the expected screen precisely enough to spot a failure. For example, “Switch to Bob’s account and try to import Alice’s archive.” Then “Bob’s list should stay empty and an import error should appear. Switch back to Alice and check that her archive is still listed.”
+
+Gate these messages on `process.env.ASL_BROWSER_VERBOSE === '1'` so normal headless CI stays quiet. Follow the numbered steps and visual cues in [archive-import.test.js](../tests/functional-sync/browser/archive-import.test.js) (#359). See [verbose reporting](#headless-and-visible-browser-tests) for how to enable them.
+
+**Keep the GitHub Wiki in sync.** Whenever you add, modify, rename or remove any test, update the corresponding pages in the [project Wiki](https://github.com/swanjohn99/aslVideoEval/wiki) as part of the same task. For browser tests, edit `Browser-Tests.md` in `https://github.com/swanjohn99/aslVideoEval.wiki.git`. Document the purpose, coverage, commands, step-by-step procedure, visual cues where applicable and source files. Update links after renames and remove obsolete instructions and coverage claims after deletions.
+
 ### Risk-based testing during feature planning
 
 - Before implementing a new feature or behavioral/business-rule change, review the applicable rules, existing implementation, this guide and [functional coverage matrix](functional-coverage-matrix.md). Propose a testing matrix in the feature plan (issue or linked plan): user journeys, expected outcomes, affected rules, failure risks, test type, selected layer, existing evidence and gaps, mandatory PR selection for automated checks and on-demand procedures for manual checks.
@@ -305,6 +316,12 @@ npm run test:browser -- --target=prototype --headed
 By default the runner stops at the first failed suite. Add `--continue-on-failure` to a local `npm run test:browser` command to run the remaining selected suites in order. It prints each suite’s outcome and one final count of passed, failed and unrun suites, even without `--verbose`. The process returns the first failing suite’s exit code after ordinary failures. Launch errors and child termination by signal still stop the run. The flag applies between suites only. It does not retry tests, change individual suite behavior or enable recording. Single commands (`--node-test`, `--script`) and nonlocal targets reject it.
 
 See [browser acceptance timings](browser-acceptance-timing.md) for the #570 measurements of repeated browser work and independent replay.
+
+For [visual checks](#instructions-for-test-creators), `npm run test:browser -- … --verbose` automatically sets `ASL_BROWSER_VERBOSE=1` for npm suites. Node tests and standalone scripts inherit the variable from the shell. For example, to see the archive review steps in Bash or zsh, run:
+
+```sh
+ASL_BROWSER_VERBOSE=1 node scripts/browser-test-runner.mjs --head --verbose --node-test tests/functional-sync/browser/archive-import.test.js
+```
 
 Omit `--verbose` for the runner’s standard output. Verbose mode shows suite and test starts, progress, outcomes, durations, and failure details as the underlying runner emits them. Node 22 may buffer events from later files while an earlier file is running. The recorder also shows explicit Playwright `test.step` steps. Standalone scripts report their start, elapsed time and exit outcome, alongside their existing output.
 

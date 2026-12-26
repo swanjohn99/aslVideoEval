@@ -65,6 +65,8 @@ if you set it in your shell.
 | `npm run staging:student` | Open the staging test student Classes page |
 | `npm run staging:both` | Open both roles in independent browser contexts |
 
+When adding or updating visual checks for `--head --verbose` or manual video review, follow the [test creator instructions](testing-strategy.md#instructions-for-test-creators). At each phase, explain the user’s action and what a first-time reviewer should see, such as a read-only banner or playback continuing after a seek. Emit these notes only when `process.env.ASL_BROWSER_VERBOSE === '1'`. The runner sets this automatically with `--verbose` for npm suites. [Node tests and standalone scripts](testing-strategy.md#headless-and-visible-browser-tests) need the variable set in the shell. Update the corresponding Wiki pages whenever tests are added, changed, renamed or removed.
+
 ## Deployed prototype smoke check
 
 The prototype smoke suite (`tests/classes-data/manual/prototype-roles.mjs`) is non-destructive and verifies teacher/student sign-in, Classes sync, expected `studio_view`, session isolation, and logout. It never accepts login URLs on the command line.
