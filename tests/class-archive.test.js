@@ -264,3 +264,27 @@ test('class-archive-api sends X-Archive-Media-Digest on finalize and verify (#35
   assert.equal(seenHeaders.get('verify'),expectedMediaDigest);
   assert.equal(saved.media.length,1);
 });
+
+test('inspectClassArchive rejects valid AEAD media whose bytes do not match its descriptor digest (#359)',async()=>{
+  const manifest={...projectClassArchive({course,ownerId,revision:1}),asset_ids:['a']};
+  const envelope=await signArchiveManifest(secret,manifest);
+  const key=await importArchiveKey(await deriveArchiveAccountKey(secret,ownerId));
+  const nonce=crypto.getRandomValues(new Uint8Array(16));
+  const parts=[new Blob([utf8('CLIPRESPONSE-ARCHIVE-1\n'),nonce])];
+  let seq=0;
+  const writeRecord=async bytes=>{
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const aad=new Uint8Array(20);aad.set(nonce);new DataView(aad.buffer).setUint32(16,seq++);
+    const cipher=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad},key,bytes));
+    const len=new Uint8Array(4);new DataView(len.buffer).setUint32(0,iv.length+cipher.length);
+    parts.push(new Blob([len,iv,cipher]));
+  };
+  const body=utf8('actual chunk bytes');
+  await writeRecord(utf8(JSON.stringify(envelope)));
+  await writeRecord(utf8(JSON.stringify({id:'a',size:body.length,digest:'0'.repeat(64),mime:'video/mp4',duplicate:false})));
+  await writeRecord(body);
+  await assert.rejects(
+    inspectClassArchive({file:new Blob(parts),key,ownerId,verify:async()=>{}}),
+    /Archive media integrity check failed/
+  );
+});
