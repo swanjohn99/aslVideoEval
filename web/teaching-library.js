@@ -650,30 +650,6 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       if(error.name!=='AbortError')notify(status.textContent,true);
     }finally{saving=false;render();}
   }
-  async function refreshServerEntriesForImport(){
-    if(globalThis.navigator?.onLine===false)return;
-    try{
-      const result=await request('/api/teaching-library');
-      if(Array.isArray(result?.entries))serverEntries=result.entries;
-    }catch{ /* Offline or transient refresh error: compare against current local entries. */ }
-  }
-  async function persistImportedEntries(records,type,existingTitles){
-    let imported=0,skipped=0;
-    const failures=[];
-    for(const record of records){
-      const title=String(record?.title||'').trim();
-      const key=title.toLocaleLowerCase();
-      if(!title||existingTitles.has(key)){skipped++;continue;}
-      existingTitles.add(key);
-      try{
-        const item={...record,id:crypto.randomUUID(),title,library_type:type,added:true,created_at:Date.now(),updated_at:Date.now()};
-        if(item.job_id){pending.push(item);persist();void synchronize(item);}
-        else{await saveOnServer(item);serverEntries.push(item);}
-        imported++;
-      }catch(error){failures.push(title+': '+error.message);}
-    }
-    return {imported,skipped,failures};
-  }
   async function importFolder(files){
     const file=files?.[0];
     if(saving||!file)return;
@@ -718,6 +694,30 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       notify(status.textContent+(result.failures.length?' '+result.failures.slice(0,3).join(' · '):''),!!result.failures.length);
     }catch(error){status.textContent='Import failed: '+error.message;notify(status.textContent,true);}
     finally{saving=false;render();}
+  }
+  async function refreshServerEntriesForImport(){
+    if(globalThis.navigator?.onLine===false)return;
+    try{
+      const result=await request('/api/teaching-library');
+      if(Array.isArray(result?.entries))serverEntries=result.entries;
+    }catch{ /* Offline or transient refresh error: compare against current local entries. */ }
+  }
+  async function persistImportedEntries(records,type,existingTitles){
+    let imported=0,skipped=0;
+    const failures=[];
+    for(const record of records){
+      const title=String(record?.title||'').trim();
+      const key=title.toLocaleLowerCase();
+      if(!title||existingTitles.has(key)){skipped++;continue;}
+      existingTitles.add(key);
+      try{
+        const item={...record,id:crypto.randomUUID(),title,library_type:type,added:true,created_at:Date.now(),updated_at:Date.now()};
+        if(item.job_id){pending.push(item);persist();void synchronize(item);}
+        else{await saveOnServer(item);serverEntries.push(item);}
+        imported++;
+      }catch(error){failures.push(title+': '+error.message);}
+    }
+    return {imported,skipped,failures};
   }
   function rowTarget(item,draft){
     return {id:item.id,key:draft?editor.editorKey:null,type:currentType,account:storage.user?.id};

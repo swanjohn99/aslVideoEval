@@ -528,5 +528,217 @@ test('mountLibraryClassesView does not silently drop Unit Library import when fo
   assert.equal(savedEntries[0].entry.title, 'Unit 1: Fingerspelling');
   assert.equal(savedEntries[0].options?.backgroundCommit, true);
   assert.match(savedEntries[0].entry.items[0].asset_id, /^local:/);
+
+  // Re-import the identical archive with linked unit/lesson resolved locally -> skips identical without saving again
+  const linkedSource = structuredClone(SAMPLE_UNIT.items[0]);
+  const linkedUnit = {
+    ...structuredClone(SAMPLE_UNIT),
+    id: 'unit-linked-local',
+    items: [
+      {id: 'link-slot', slot_id: 'sl-link', type: 'lesson', title: linkedSource.title, reuse_mode: 'link', library_id: 'src-lesson-1'},
+      structuredClone(SAMPLE_UNIT.items[1])
+    ]
+  };
+  let updateCb = null;
+  const main2 = new FakeEl('main');
+  root.append(main2);
+  const ctrl2 = mountLibraryClassesView({
+    main: main2,
+    workspace: {
+      isReadOnly: () => false,
+      async list() { return [structuredClone(linkedUnit)]; },
+      async records() { return []; },
+      async refresh() {},
+      async save() { throw new Error('identical entry must be skipped'); },
+      watchCopies: () => () => {},
+      watchUpdates: cb => { updateCb = cb; return () => {}; }
+    },
+    catalog: {
+      workspace: () => ({
+        async get(id) { return id === 'src-lesson-1' ? linkedSource : null; }
+      })
+    },
+    storage: sourceStorage,
+    type: 'unit',
+    routeType: 'composition',
+    accountId: 'teacher-target'
+  });
+  while (ctrl2.isBusy()) await new Promise(r => setTimeout(r, 10));
+  const input2 = root.querySelectorAll('[data-library-import-file]').at(-1);
+  input2.onchange({target: {files: [zipFile], value: 'unit-race.zip'}});
+  await new Promise(r => setTimeout(r, 80));
+  updateCb?.();
+  await new Promise(r => setTimeout(r, 20));
+
+  // Also exercise class-level resolveExistingLocally with a linked unit
+  const classOut = memorySink();
+  const sampleClass = {
+    id: 'class-1',
+    library_type: 'class',
+    title: 'ASL Class',
+    tags: ['ASL1'],
+    favorite: false,
+    revision: 1,
+    units: [{id: 'cu1', slot_id: 'scu1', title: SAMPLE_UNIT.title, items: structuredClone(SAMPLE_UNIT.items)}]
+  };
+  await exportLibraryZip([sampleClass], {libraryType: 'class', storage: sourceStorage, sink: classOut.sink});
+  const classZip = new File([classOut.blob()], 'class-linked.zip', {type: 'application/zip'});
+  const linkedClass = {
+    ...sampleClass,
+    id: 'class-linked-1',
+    units: [{id: 'lu1', slot_id: 'slu1', title: SAMPLE_UNIT.title, reuse_mode: 'link', library_id: 'src-unit-1'}]
+  };
+  const main3 = new FakeEl('main');
+  root.append(main3);
+  const ctrl3 = mountLibraryClassesView({
+    main: main3,
+    workspace: {
+      isReadOnly: () => false,
+      async list() { return [structuredClone(linkedClass)]; },
+      async records() { return []; },
+      async refresh() {},
+      async save() { throw new Error('identical class must be skipped'); },
+      watchCopies: () => () => {},
+      watchUpdates: () => () => {}
+    },
+    catalog: {
+      workspace: kind => ({
+        async get(id) {
+          if (kind === 'unit' && id === 'src-unit-1') return linkedUnit;
+          if (kind === 'lesson' && id === 'src-lesson-1') return linkedSource;
+          return null;
+        }
+      })
+    },
+    storage: sourceStorage,
+    type: 'class',
+    routeType: 'class',
+    accountId: 'teacher-target'
+  });
+  while (ctrl3.isBusy()) await new Promise(r => setTimeout(r, 10));
+  const input3 = root.querySelectorAll('[data-library-import-file]').at(-1);
+  input3.onchange({target: {files: [classZip], value: 'class-linked.zip'}});
+  await new Promise(r => setTimeout(r, 80));
+  ctrl3.dispose();
+  ctrl2.dispose();
   ctrl.dispose();
+});
+
+test('library-pending-media and library-workspace handle missing jobs, failed-job retry, async attachment sync/failure, and watchUpdates', async () => {
+  const {createLibraryCatalog} = await import('../../web/classes-data/library-catalog.js');
+
+  // 1. No mediaSession with local video -> not ready
+  const noSessionResolver = createLibraryMediaResolver({storage: {user: {id: 't1'}, mediaSession: null}});
+  const noSessionEntry = {id: 'l1', library_type: 'lesson', title: 'L', asset_id: 'local:m1', comments: []};
+  assert.equal((await noSessionResolver(noSessionEntry, {wait: false})).ready, false);
+  assert.equal((await noSessionResolver({id: 'l2', library_type: 'lesson', title: 'L2', asset_id: null, comments: []}, {wait: false})).ready, true);
+
+  // 2. Failed video job gets retried when wait=true; missing job throws 422
+  let retriedJobId = null;
+  const retryResolver = createLibraryMediaResolver({
+    storage: {
+      user: {id: 't1'},
+      records: new Map(),
+      mediaSession: {
+        ready: Promise.resolve(),
+        store: {
+          async getMedia() { return null; },
+          async listJobs() { return [{id: 'j-fail', mediaId: 'm-retry', status: 'failed'}]; }
+        },
+        async retry(id) { retriedJobId = id; },
+        async awaitSynced() { return {asset_id: 'r2-retried'}; }
+      }
+    }
+  });
+  const retried = await retryResolver({id: 'l3', library_type: 'lesson', title: 'L3', asset_id: 'local:m-retry'}, {wait: true});
+  assert.equal(retriedJobId, 'j-fail');
+  assert.equal(retried.ready, true);
+  assert.equal(retried.entry.asset_id, 'r2-retried');
+
+  await assert.rejects(
+    retryResolver({id: 'l4', library_type: 'lesson', title: 'L4', asset_id: 'local:missing-job'}, {wait: true}),
+    /upload job is unavailable/i
+  );
+
+  // 3. Async attachment sync via waitForAttachmentSync + still-media-cache-changed event
+  const prevWin = globalThis.window;
+  const listeners = new Set();
+  globalThis.window = {
+    addEventListener(type, fn) { if (type === 'still-media-cache-changed') listeners.add(fn); },
+    removeEventListener(type, fn) { if (type === 'still-media-cache-changed') listeners.delete(fn); },
+    dispatchEvent() { for (const fn of [...listeners]) { listeners.delete(fn); fn(); } }
+  };
+  try {
+    let attState = {id: 'attachment:async-1', kind: 'attachment-upload', status: 'queued', metadata: {}};
+    const asyncAttStorage = {
+      user: {id: 't1'},
+      attachmentUploads: {wake() {}},
+      mediaSession: {
+        ready: Promise.resolve(),
+        store: {
+          async getMedia(id) { return id === 'attachment:async-1' ? attState : null; },
+          async listJobs() { return []; }
+        }
+      }
+    };
+    const asyncAttResolver = createLibraryMediaResolver({storage: asyncAttStorage});
+    const attEntry = {id: 'l-att', library_type: 'lesson', title: 'Att Lesson', description: [{type: 'attachment', id: 'attachment:async-1', name: 'f.txt', size: 4, created_at: 1}]};
+    assert.equal((await asyncAttResolver(attEntry, {wait: false})).ready, false);
+    const waitPromise = asyncAttResolver(attEntry, {wait: true});
+    await new Promise(r => setTimeout(r, 15));
+    attState = {...attState, status: 'synced'};
+    globalThis.window.dispatchEvent(new Event('still-media-cache-changed'));
+    assert.equal((await waitPromise).ready, true);
+
+    // 4. Queued attachment that fails asynchronously during scheduleMediaFlush -> marks workspace record rejected
+    let failAttState = {id: 'attachment:bad-1', kind: 'attachment-upload', status: 'queued', metadata: {}};
+    const failedAttStorage = {
+      user: {id: 't1'},
+      attachmentUploads: {wake() {}},
+      mediaSession: {
+        ready: Promise.resolve(),
+        store: {
+          async getMedia(id) { return id === 'attachment:bad-1' ? failAttState : null; },
+          async listJobs() { return []; }
+        }
+      }
+    };
+    let updateNotified = 0;
+    const ws = createLibraryWorkspace({
+      accountId: 't1',
+      type: 'lesson',
+      storage: memoryClassStorage(),
+      transport: {
+        async manifest() { return {library_revision: 0, entries: []}; },
+        async read() { throw new Error('unused'); },
+        async commit() { throw new Error('must not commit failed attachment'); }
+      },
+      encode: jsonEncode,
+      decode: jsonDecode,
+      online: () => true,
+      resolveMedia: createLibraryMediaResolver({storage: failedAttStorage})
+    });
+    const unwatch = ws.watchUpdates(() => { updateNotified++; });
+    const badEntry = exportBranchToLibrary({
+      title: 'Bad Attachment Lesson',
+      description: [{type: 'attachment', id: 'attachment:bad-1', name: 'bad.bin', size: 4, created_at: 1}]
+    }, 'lesson');
+    await ws.save(badEntry, {backgroundCommit: true});
+    await new Promise(r => setTimeout(r, 25));
+    failAttState = {...failAttState, status: 'failed', metadata: {attachmentFailure: {message: 'Attachment rejected by policy'}}};
+    globalThis.window.dispatchEvent(new Event('still-media-cache-changed'));
+    await new Promise(r => setTimeout(r, 50));
+    const recs = await ws.records();
+    assert.equal(recs[0].status, 'rejected');
+    assert.ok(updateNotified >= 1);
+    unwatch();
+    ws.close();
+  } finally {
+    if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+  }
+
+  // 5. createLibraryCatalog forwards resolveMedia cleanly
+  const cat = createLibraryCatalog({accountId: 't1', canWrite: () => true, resolveMedia: retryResolver});
+  assert.equal(typeof cat.workspace('unit').save, 'function');
+  cat.close();
 });
