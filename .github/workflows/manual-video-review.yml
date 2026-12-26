@@ -30,7 +30,6 @@ on:
           - caption-mobile
           - studio-desktop
           - studio-mobile
-          - library-import
       run_all_browser_suites:
         description: Also run all local browser suites via npm run test:browser (isolated target only)
         type: boolean

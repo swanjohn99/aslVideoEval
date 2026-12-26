@@ -9,8 +9,7 @@ import {createStepRecorder, publish, writeReviewIndex} from './render.mjs';
 import {phaseFive, preparePhaseFive, roles} from './phase-five.mjs';
 import {phaseSix,preparePhaseSix} from './phase-six.mjs';
 import {recorder, prepareRecorder} from './recorder.mjs';
-import {libraryImport, prepareLibraryImport} from './library-import.mjs';
-const available = {...journeys, ...phaseFive, ...phaseSix, recorder, 'library-import': libraryImport};
+const available = {...journeys, ...phaseFive, ...phaseSix, recorder};
 const selected = process.argv[2] || 'all';
 if (selected !== 'all' && !Object.hasOwn(available, selected)) throw Error('Unknown review journey');
 await mkdir('test-results', {recursive: true});
@@ -18,7 +17,7 @@ const directory = await mkdtemp('test-results/review-');
 console.log('Review output', directory);
 const names = selected === 'all' ? Object.keys(available) : [selected];
 const rows = names.map(name => ({
-  name, file: name + ('-' + (roles[name] || (name === 'feedback' || name === 'recorder' || name === 'library-import' ? 'teacher' : 'student'))), status: 'Pending'
+  name, file: name + ('-' + (roles[name] || (name === 'feedback' || name === 'recorder' ? 'teacher' : 'student'))), status: 'Pending'
 }));
 
 const continueOnFailure = !['0', 'false'].includes(String(process.env.CONTINUE_ON_FAILURE ?? 'true').toLowerCase());
@@ -71,7 +70,7 @@ async function run(row) {
   row.status = 'Setup failed';
   try {
     const test = {after: fn => cleanup.unshift(fn)};
-    const setup = await (row.name === 'library-import' ? prepareLibraryImport(test) : Object.hasOwn(phaseSix,row.name) ? preparePhaseSix(test,row.name) : row.name === 'recorder' ? prepareRecorder(test) : Object.hasOwn(phaseFive, row.name) ? preparePhaseFive(test, row.name) : prepare(test, row.name));
+    const setup = await (Object.hasOwn(phaseSix,row.name) ? preparePhaseSix(test,row.name) : row.name === 'recorder' ? prepareRecorder(test) : Object.hasOwn(phaseFive, row.name) ? preparePhaseFive(test, row.name) : prepare(test, row.name));
     row.status = 'Capture failed';
     await record(row, setup, raw);
   } catch (error) {
