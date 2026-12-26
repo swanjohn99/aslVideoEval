@@ -118,9 +118,9 @@ export async function inspectClassArchive({file,key,ownerId,verify,onProgress=()
   for(const [index,id] of manifest.asset_ids.entries()){
     abort(signal);onProgress({phase:'import',done:index,total:manifest.asset_ids.length});
     const raw=parse(await reader.record(MAX_DESCRIPTOR));
-    const descriptor=mediaDescriptor({...raw,allowed:true,asset_id:raw?.id,digestAlg:DIGEST_ALG},id);
+    const descriptor=mediaDescriptor({...raw,allowed:true,asset_id:raw.id,digestAlg:DIGEST_ALG},id);
     const fingerprint=fingerprintKey(descriptor);
-    if(typeof raw?.duplicate!=='boolean'||raw.duplicate!==seen.has(fingerprint))throw error('Invalid archive media index.');
+    if(typeof raw.duplicate!=='boolean'||raw.duplicate!==seen.has(fingerprint))throw error('Invalid archive media index.');
     if(raw.duplicate){media.push({...descriptor,...seen.get(fingerprint)});continue;}
     const position=reader.position(),partHashes=[];
     for(let offset=0;offset<descriptor.size;offset+=CHUNK_BYTES){
@@ -134,8 +134,7 @@ export async function inspectClassArchive({file,key,ownerId,verify,onProgress=()
       throw error('Archive media integrity check failed.');
     seen.set(fingerprint,position);media.push({...descriptor,...position});
   }
-  const trailer=parse(await reader.record(MAX_DESCRIPTOR));
-  const completion=trailer?.completion;
+  const {completion}=parse(await reader.record(MAX_DESCRIPTOR));
   if(typeof completion!=='string'||!hex64.test(completion)||reader.position().offset!==file.size)throw error('Archive export was not completed.');
   abort(signal);
   const mediaDigest=await computeArchiveMediaDigest(manifest.asset_ids,media);
