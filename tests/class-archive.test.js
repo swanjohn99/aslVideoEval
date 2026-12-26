@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {projectClassArchive} from '../shared/classes-data/class-archive-projection.js';
+import {computeArchiveMediaDigest} from '../shared/classes-data/class-archive-integrity.js';
 import {deriveArchiveAccountKey,signArchiveManifest,verifyArchiveManifest,sealArchiveCompletion,verifyArchiveCompletion} from '../cloudflare/class-archive-signing.js';
 import {importArchiveKey,writeClassArchive,inspectClassArchive,readArchiveMedia} from '../web/class-archive-format.js';
 import {DIGEST_ALG,hashChunk,computeContentFingerprint} from '../shared/media-fingerprint.js';
@@ -46,9 +47,11 @@ test('archive signature and completion seal bind the original account',async()=>
   assert.deepEqual(await verifyArchiveManifest(secret,ownerId,payload,signature),manifest);
   await assert.rejects(verifyArchiveManifest(secret,'other',payload,signature),/original account/);
   await assert.rejects(verifyArchiveManifest(secret,ownerId,payload.replace('ASL','altered'),signature),/not issued/);
-  const seal=await sealArchiveCompletion(secret,signature);
-  await verifyArchiveCompletion(secret,signature,seal);
-  await assert.rejects(verifyArchiveCompletion(secret,signature,'0'.repeat(64)),/completion/);
+  const mediaDigest=await computeArchiveMediaDigest([],[]);
+  const seal=await sealArchiveCompletion(secret,signature,mediaDigest);
+  await verifyArchiveCompletion(secret,signature,seal,mediaDigest);
+  await assert.rejects(verifyArchiveCompletion(secret,signature,'0'.repeat(64),mediaDigest),/completion/);
+  await assert.rejects(verifyArchiveCompletion(secret,signature,seal,'0'.repeat(64)),/completion/);
   assert.notEqual(await deriveArchiveAccountKey(secret,ownerId),await deriveArchiveAccountKey(secret,'other'));
 });
 test('archive round trip verifies every logical permission, deduplicates bytes and rejects tampering',async()=>{
@@ -57,10 +60,10 @@ test('archive round trip verifies every logical permission, deduplicates bytes a
   const bytes=new TextEncoder().encode('original video bytes');
   const digest=await computeContentFingerprint({totalBytes:bytes.length,partHashes:[await hashChunk(bytes)]});
   const authorized=[],loaded=[],parts=[];
-  const verify=async(e,seal)=>{await verifyArchiveManifest(secret,ownerId,e.payload,e.signature);await verifyArchiveCompletion(secret,e.signature,seal);};
+  const verify=async(e,seal,mediaDigest)=>{await verifyArchiveManifest(secret,ownerId,e.payload,e.signature);await verifyArchiveCompletion(secret,e.signature,seal,mediaDigest);};
   const options={key,envelope,ownerId,sink:{write:async b=>parts.push(new Blob([b]))},
     authorize:async id=>{authorized.push(id);return {allowed:true,asset_id:id,size:bytes.length,digest,digestAlg:DIGEST_ALG,mime:'video/mp4'};},
-    loadBlob:async id=>{loaded.push(id);return new Blob([bytes]);},finalize:async e=>sealArchiveCompletion(secret,e.signature)};
+    loadBlob:async id=>{loaded.push(id);return new Blob([bytes]);},finalize:async(e,mediaDigest)=>sealArchiveCompletion(secret,e.signature,mediaDigest)};
   await writeClassArchive(options);
   assert.deepEqual(authorized,['a','b']);assert.deepEqual(loaded,['a']);
   const file=new Blob(parts);

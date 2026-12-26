@@ -13,7 +13,7 @@ Keep this single handover current on prototype; update only changed fields, usin
 - Entry points: `shared/classes-data/class-archive-integrity.js`, `cloudflare/class-archive-signing.js`, `cloudflare/class-archive.js`, `cloudflare/classes-data/routes.js`, `cloudflare/lms.js`, `web/class-archive-format.js`, `web/class-archive-api.js`, `web/teaching-library-transfer.js`, `web/classes-data/library-pending-media.js`, `web/classes-data/library-workspace.js`, `web/classes-data/library-catalog.js`, `web/classes-data/library-classes-controller.js`, `web/class-library-ui.js`, `web/library-page.js`.
 - Existing implementation / reuse: Reuses `visibleAsset` (`cloudflare/lms.js`), `authorizedAttachment` (`cloudflare/rich-text-attachments.js`), `DIGEST_ALG`/`hashChunk` (`shared/media-fingerprint.js`), `ATTACHMENT_MAX_BYTES`/`isAttachmentId` (`shared/classes-data/rich-text-attachment.js`), `storage.saveVideo`/`storage.saveAttachment` (`web/cloudflare-storage.js`), and `library-workspace.js` durable outbox.
 - Temporary `PROTOTYPE(#issue):` shortcuts: None.
-- Remaining work / blockers: Existing `tests/class-archive.test.js` calls the pre-#359 2-arg `sealArchiveCompletion`/`verifyArchiveCompletion` signatures and was left untouched per owner-approval rules; integration/audit will need owner-approved updates to `tests/class-archive.test.js` plus the adversarial tests listed in #359 (valid account key + modified media/descriptor, duplicate aliases, missing/extra IDs, revoked permission).
+- Remaining work / blockers: Re-run Prototype Quality Audit to confirm all suites pass on `prototype` before freeze/integration.
 - Accepted prototype SHA: Not frozen.
 
 No exploration has started. Existing rollout, release verification and storage
