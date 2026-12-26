@@ -1,5 +1,6 @@
 import {exportLibraryEntries,prepareLibraryImport} from './shared-library-operations.js';
 import {createZipWriter,createZipDownloadSink,openZipArchive} from './library-zip.js';
+import {analyzeLibraryZipDuplicates} from './library-import-duplicates.js';
 
 export const LIBRARY_ZIP_FORMAT='clipresponse-library-zip';
 export const LIBRARY_ZIP_VERSION=1;
@@ -162,14 +163,30 @@ async function readZipCatalog(file,{libraryType=null}={}){
   return {archive,parsed,mediaRefs,attachmentRefs,warnings};
 }
 
-export async function previewLibraryZip(file,{libraryType=null}={}){
-  const {parsed,mediaRefs,attachmentRefs,warnings}=await readZipCatalog(file,{libraryType});
+export async function previewLibraryZip(file,{
+  libraryType=null,
+  existingEntries=null,
+  storage=null,
+  resolveExistingEntry=async entry=>entry
+}={}){
+  const {archive,parsed,mediaRefs,attachmentRefs,warnings}=await readZipCatalog(file,{libraryType});
+  const duplicates=Array.isArray(existingEntries)
+    ? await analyzeLibraryZipDuplicates({
+        archiveEntries:parsed.entries,
+        existingEntries,
+        archive,
+        storage,
+        libraryType:parsed.libraryType,
+        resolveExistingEntry
+      })
+    : null;
   return {
     libraryType:parsed.libraryType,
     entries:parsed.entries,
     videos:mediaRefs.size,
     attachments:attachmentRefs.size,
-    warnings
+    warnings,
+    ...(duplicates?{duplicates}:{})
   };
 }
 
@@ -244,15 +261,20 @@ export async function defaultUploadVideoToR2(storage,file){
 export async function importLibraryZip(file,{
   libraryType=null,
   storage=null,
+  selectedIndices=null,
   uploadVideo=videoFile=>defaultUploadVideoToR2(storage,videoFile),
   uploadAttachment=(attFile)=>storage.saveAttachment(attFile),
   onProgress=()=>{}
 }={}){
   const {archive,parsed}=await readZipCatalog(file,{libraryType});
   const context={archive,uploadVideo,uploadAttachment,videos:new Map(),attachments:new Map()};
+  const selectedSet=selectedIndices?new Set(selectedIndices):null;
+  const targets=selectedSet
+    ? parsed.entries.filter((_,index)=>selectedSet.has(index))
+    : parsed.entries;
   const imported=[];
-  for(const [index,entry] of parsed.entries.entries()){
-    onProgress(index+1,parsed.entries.length);
+  for(const [index,entry] of targets.entries()){
+    onProgress(index+1,targets.length);
     imported.push(await importJsonValue(entry,context));
   }
   return {

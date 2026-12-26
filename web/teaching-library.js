@@ -13,6 +13,7 @@ import {recordStudentSubmission} from './student-recorder.js';
 import {createTeachingDescriptionEditor,hasTeachingDescription} from './teaching-description.js?v=20261123-rich-descriptions';
 import {rankLibraryEntries,libraryDescriptionText,libraryTagCounts} from './shared-library-operations.js';
 import {exportLibraryZip,previewLibraryZip,importLibraryZip} from './teaching-library-transfer.js';
+import {confirmLibraryZipImport} from './library-import-duplicates.js';
 import {openStudioTab} from './studio-tab.js';
 
 const $ = id => document.getElementById(id);
@@ -649,6 +650,30 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       if(error.name!=='AbortError')notify(status.textContent,true);
     }finally{saving=false;render();}
   }
+  async function refreshServerEntriesForImport(){
+    if(globalThis.navigator?.onLine===false)return;
+    try{
+      const result=await request('/api/teaching-library');
+      if(Array.isArray(result?.entries))serverEntries=result.entries;
+    }catch{ /* Offline or transient refresh error: compare against current local entries. */ }
+  }
+  async function persistImportedEntries(records,type,existingTitles){
+    let imported=0,skipped=0;
+    const failures=[];
+    for(const record of records){
+      const title=String(record?.title||'').trim();
+      const key=title.toLocaleLowerCase();
+      if(!title||existingTitles.has(key)){skipped++;continue;}
+      existingTitles.add(key);
+      try{
+        const item={...record,id:crypto.randomUUID(),title,library_type:type,added:true,created_at:Date.now(),updated_at:Date.now()};
+        if(item.job_id){pending.push(item);persist();void synchronize(item);}
+        else{await saveOnServer(item);serverEntries.push(item);}
+        imported++;
+      }catch(error){failures.push(title+': '+error.message);}
+    }
+    return {imported,skipped,failures};
+  }
   async function importFolder(files){
     const file=files?.[0];
     if(saving||!file)return;
@@ -656,25 +681,30 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     if(!confirmDiscard())return;
     saving=true;updateEditorState();
     const type=currentType,status=$('teaching-library-transfer-status');
-    let imported=0,skipped=0;
-    const failures=[];
     try{
       status.textContent='Reading library archive…';
-      // Refresh before matching titles; a failed refresh must not silently use stale data.
-      const result=await request('/api/teaching-library');
-      serverEntries=result.entries||[];
-      const preview=await previewLibraryZip(file,{libraryType:type});
+      await refreshServerEntriesForImport();
+      const localEntries=entries().filter(e=>e.library_type===type);
+      const preview=await previewLibraryZip(file,{libraryType:type,existingEntries:localEntries,storage});
       if(!preview.entries.length){
         status.textContent='Nothing to import.';
         notify(status.textContent,true);return;
       }
-      if(!window.confirm('Import '+preview.entries.length+' entries into '+titleFor(type)+'?\n'+
-        preview.videos+' videos; '+preview.attachments+' attachments.')){
+      const decision=await confirmLibraryZipImport({heading:titleFor(type),preview,duplicates:preview.duplicates});
+      if(!decision.confirmed){
         status.textContent='Import canceled.';return;
       }
-      const existingTitles=new Set(entries().filter(e=>e.library_type===type).map(e=>String(e.title||'').trim().toLocaleLowerCase()));
+      const selectedIndices=preview.duplicates
+        ? preview.duplicates.selectedIndices({skipIdentical:decision.skipIdentical})
+        : preview.entries.map((_,index)=>index);
+      const preSkipped=preview.entries.length-selectedIndices.length;
+      if(!selectedIndices.length){
+        status.textContent='Imported 0 entries; '+preSkipped+' skipped; 0 failed.';
+        notify(status.textContent);return;
+      }
+      const existingTitles=new Set(localEntries.map(e=>String(e.title||'').trim().toLocaleLowerCase()));
       const translated=await importLibraryZip(file,{
-        libraryType:type,storage,
+        libraryType:type,storage,selectedIndices,
         uploadVideo:async videoFile=>{
           const media=await probeVideo(videoFile);
           if(!(media.duration>0&&media.width>0&&media.height>0))throw new Error('Video has no usable media.');
@@ -683,22 +713,12 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
         },
         onProgress:(index,total)=>{status.textContent='Importing '+index+' of '+total+'…';}
       });
-      for(const record of translated.entries){
-        const title=String(record?.title||'').trim();
-        const key=title.toLocaleLowerCase();
-        if(!title||existingTitles.has(key)){skipped++;continue;}
-        existingTitles.add(key);
-        try{
-          const item={...record,id:crypto.randomUUID(),title,library_type:type,added:true,created_at:Date.now(),updated_at:Date.now()};
-          if(item.job_id){pending.push(item);persist();void synchronize(item);}
-          else{await saveOnServer(item);serverEntries.push(item);}
-          imported++;
-        }catch(error){failures.push(title+': '+error.message);}
-      }
+      const result=await persistImportedEntries(translated.entries,type,existingTitles);
+      const skipped=preSkipped+result.skipped;
       clearEditor({confirmChanges:false});
-      status.textContent='Imported '+imported+' entries; '+skipped+' skipped; '+failures.length+' failed.'+
+      status.textContent='Imported '+result.imported+' entries; '+skipped+' skipped; '+result.failures.length+' failed.'+
         (pending.some(item=>item.library_type===type)?' Videos are syncing.':'');
-      notify(status.textContent+(failures.length?' '+failures.slice(0,3).join(' · '):''),!!failures.length);
+      notify(status.textContent+(result.failures.length?' '+result.failures.slice(0,3).join(' · '):''),!!result.failures.length);
     }catch(error){status.textContent='Import failed: '+error.message;notify(status.textContent,true);}
     finally{saving=false;render();}
   }

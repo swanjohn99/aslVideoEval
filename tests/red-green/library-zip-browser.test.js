@@ -350,11 +350,29 @@ test('Class/Lesson libraries support ZIP export and import, and read-only mode a
     assert.equal(zipBytes[0], 0x50);
     assert.equal(zipBytes[1], 0x4b);
 
+    // First re-import with default "Skip identical entries (recommended)" checked -> skips identical copy.
     await editablePage.locator('[data-library-import-file]').setInputFiles({
       name: `${type}-export.zip`,
       mimeType: 'application/zip',
       buffer: zipBytes
     });
+    const previewDialog = editablePage.getByTestId('library-import-preview-dialog');
+    await previewDialog.waitFor();
+    assert.equal(await editablePage.getByTestId('import-skip-identical').isChecked(), true, `${type} skip identical checked by default`);
+    assert.match(await editablePage.getByTestId('library-import-preview-summary').textContent(), /1 identical/);
+    await editablePage.getByTestId('confirm-library-import').click();
+    await editablePage.waitForFunction(() => document.querySelector('[data-status]').textContent.includes('Skipped 1 identical'));
+    assert.equal(await editablePage.evaluate(() => window.savedEntries.length), 0, `${type} default re-import skips identical entry`);
+
+    // Second re-import with "Skip identical entries" unchecked -> imports as independent copy.
+    await editablePage.locator('[data-library-import-file]').setInputFiles({
+      name: `${type}-export.zip`,
+      mimeType: 'application/zip',
+      buffer: zipBytes
+    });
+    await previewDialog.waitFor();
+    await editablePage.getByTestId('import-skip-identical').uncheck();
+    await editablePage.getByTestId('confirm-library-import').click();
     await editablePage.waitForFunction(() => window.savedEntries.length === 1);
     assertImportedEntry(type, await editablePage.evaluate(() => window.savedEntries[0]));
     assert.deepEqual(editableErrors, []);
@@ -413,6 +431,8 @@ test('Class/Lesson libraries support ZIP export and import, and read-only mode a
     mimeType: 'application/zip',
     buffer: respZip
   });
+  await respImportPage.getByTestId('library-import-preview-dialog').waitFor();
+  await respImportPage.getByTestId('confirm-library-import').click();
   await respImportPage.waitForFunction(() => window.savedEntries.length === 1);
   const importedResp = await respImportPage.evaluate(() => window.savedEntries[0]);
   assert.equal(importedResp.title, 'Great Handshape');

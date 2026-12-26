@@ -15,6 +15,7 @@ import {libraryStudioUrl} from './library-catalog.js';
 import {libraryStudioDisabledReason} from './library-authoring-source.js';
 import {refreshWithReleaseCheck} from '../release-guard.js';
 import {exportLibraryZip,previewLibraryZip,importLibraryZip,stageLibraryVideoLocally} from '../teaching-library-transfer.js';
+import {confirmLibraryZipImport} from '../library-import-duplicates.js';
 import {libraryUrl} from '../library-route.js';
 
 const ALL_PERIODS=new Set(['current','past','future','archived','draft','inactive']);
@@ -594,6 +595,31 @@ export function mountLibraryClassesView({
     closeMoreMenu();
     if(!busy&&!readOnly())ui.importInput.click();
   };
+  async function resolveExistingLocally(entry){
+    if(!catalogService?.workspace||(entry.library_type!=='class'&&entry.library_type!=='unit'))return entry;
+    const expandItem=async node=>{
+      if(!directLink(node)||!node.library_id)return node;
+      const kind=node.type==='assignment'?'assignment':'lesson';
+      const target=await catalogService.workspace(kind).get(node.library_id).catch(()=>null);
+      return target?{...target,type:kind,title:node.title||target.title}:node;
+    };
+    const expandUnit=async node=>{
+      const source=directLink(node)&&node.library_id
+        ?(await catalogService.workspace('unit').get(node.library_id).catch(()=>null))||node
+        :node;
+      const items=[];
+      for(const item of source.items||[])items.push(await expandItem(item));
+      return {...source,title:node.title||source.title,items};
+    };
+    if(entry.library_type==='class'){
+      const units=[];
+      for(const unit of entry.units||[])units.push(await expandUnit(unit));
+      return {...entry,units};
+    }
+    const items=[];
+    for(const item of entry.items||[])items.push(await expandItem(item));
+    return {...entry,items};
+  }
   ui.importInput.onchange=event=>{
     const file=event.target.files?.[0]||null;event.target.value='';
     if(!file)return;
@@ -604,13 +630,26 @@ export function mountLibraryClassesView({
         if(readOnly())throw Error('This Library tab is read-only.');
         if(!storage)throw Error('Import is unavailable.');
         setNotice('Reading library archive…');
-        const preview=await previewLibraryZip(file,{libraryType:type});
+        await localCatalog();
+        const preview=await previewLibraryZip(file,{
+          libraryType:type,
+          existingEntries:entries,
+          storage,
+          resolveExistingEntry:resolveExistingLocally
+        });
         if(!preview.entries.length){setNotice('Nothing to import.');return;}
-        if(!confirm(`Import ${preview.entries.length} entries into ${heading}?\n${preview.videos} videos; ${preview.attachments} attachments.`)){
-          setNotice('Import canceled.');return;
+        const decision=await confirmLibraryZipImport({heading,preview,duplicates:preview.duplicates});
+        if(!decision.confirmed){setNotice('Import canceled.');return;}
+        const selectedIndices=preview.duplicates
+          ? preview.duplicates.selectedIndices({skipIdentical:decision.skipIdentical})
+          : preview.entries.map((_,index)=>index);
+        const skippedCount=preview.entries.length-selectedIndices.length;
+        if(!selectedIndices.length){
+          setNotice(`Skipped ${skippedCount} identical ${pluralType(type,skippedCount)}; nothing new to import.`);
+          return;
         }
         const imported=await importLibraryZip(file,{
-          libraryType:type,storage,
+          libraryType:type,storage,selectedIndices,
           uploadVideo:videoFile=>stageLibraryVideoLocally(storage,videoFile),
           onProgress:(i,total)=>setNotice(`Importing ${i} of ${total}…`)
         });
@@ -618,7 +657,8 @@ export function mountLibraryClassesView({
           await workspace.save(exportBranchToLibrary(raw,type,{tags:raw.tags,favorite:raw.favorite}),{backgroundCommit:true});
         }
         await localCatalog();
-        setNotice(pendingSummary()||`Imported ${imported.entries.length} entries.`);
+        const suffix=skippedCount?` (${skippedCount} identical skipped)`:'';
+        setNotice((pendingSummary()||`Imported ${imported.entries.length} entries.`)+suffix);
       });
     })();
   };
