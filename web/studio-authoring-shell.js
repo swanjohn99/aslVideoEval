@@ -6,8 +6,9 @@ import {authoringItemInstructions} from './studio-authoring-instructions.js';
 import {workspaceResponses} from './studio-workspace-responses.js';
 import {studioMediaIntents} from './studio-media-intents.js';
 
-function instructionEntry(item, source, locked) {
-  const ids = new Set(authoringItemInstructions(item).map(row => row.id));
+function instructionEntry(item, source, locked, readOnly) {
+  const viewClassSnapshot = readOnly && source.workspace === 'classes';
+  const ids = new Set(authoringItemInstructions(item, {viewClassSnapshot}).map(row => row.id));
   return {
     id:item.id, title:item.title, class_id:JSON.stringify([source.workspace, source.documentId]),
     is_assignment:(item.library_type || item.type) === 'assignment' || !!item.is_assignment,
@@ -64,7 +65,7 @@ export function bindStudioShell(root, options, active, signal) {
   let item = initialItem;
   let saving = false;
   const canWrite = () => !readOnly && active();
-  const entry = instructionEntry(item, source, isLocked?.());
+  const entry = instructionEntry(item, source, isLocked?.(), readOnly);
   const save = async patch => {
     if (!canWrite() || saving) throw Error('This item is busy or no longer editable.');
     const latest = editor.getItem();
@@ -90,7 +91,7 @@ export function bindStudioShell(root, options, active, signal) {
     if (!patch || !canWrite() || isLocked?.()) throw Error('Instructions are no longer editable. The pending video is retained.');
     await save(patch);
     if (signal.aborted) return;
-    const next = instructionEntry(item, source, isLocked?.());
+    const next = instructionEntry(item, source, isLocked?.(), readOnly);
     entry.comments = next.comments;
     discussion.updateEntry({...next, id:entry.id});
   };
