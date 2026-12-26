@@ -4,7 +4,7 @@ import {classroomBrowser} from '../helpers/classroom-browser.mjs';
 import {createPublishedAssignment} from '../classroom-functional/support.mjs';
 
 const message='RED-GREEN: Classes independent copy saves into an open Class Library without displacing its editor lock';
-test('Classes export cannot write into a busy Library',{timeout:120000},async t=>{
+test('Classes independent copy saves into an open Class Library without displacing its editor lock',{timeout:120000},async t=>{
   const {session}=await classroomBrowser(t);
   const teacher=await session('teacher');
   await createPublishedAssignment(teacher);

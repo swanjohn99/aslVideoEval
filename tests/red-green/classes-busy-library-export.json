@@ -1,8 +1,8 @@
 {
   "kind": "behavior",
   "paths": ["web/classes-data/preview.js"],
-  "reason": "A Classes editor can export to an independently owned Library only when it can acquire the destination Web Lock. With the Class Library already open for editing, the actual Classes export must reject without modifying the saved manifest.",
-  "name": "Classes export cannot write into a busy Library",
-  "message": "RED-GREEN: Classes export cannot write into a busy Library",
+  "reason": "An editable Classes source can add an independent copy while another tab owns the Class Library. The saved manifest gains one entry and the existing editor stays editable.",
+  "name": "Classes independent copy saves into an open Class Library without displacing its editor lock",
+  "message": "RED-GREEN: Classes independent copy saves into an open Class Library without displacing its editor lock",
   "browser": "chromium"
 }

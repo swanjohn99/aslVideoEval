@@ -411,6 +411,25 @@ export function mountLibraryClassesView({
     return menu;
   }
 
+  function copyStatus(id){
+    const rec=pending.get(id);
+    return rec?.outbox?.addCopy?rec.status:null;
+  }
+  function appendCopyStatus(name,entry){
+    const status=copyStatus(entry.id);
+    if(!status)return;
+    name.append(el('span','content-badge',status==='pending'?'Sync pending':'Needs attention'));
+    if(status==='conflict'||status==='rejected'){
+      const discard=button('Discard local copy',()=>run(async()=>{
+        if(!confirm('Discard the unsynced copy of “'+entry.title+'” and reload any saved version?'))return;
+        await workspace.discard(entry.id);
+        setNotice('Local copy discarded.');
+      }),'secondary');
+      discard.setAttribute('data-discard-library-copy',entry.id);
+      name.append(discard);
+    }
+  }
+
   function renderContentRow({entry,item,isRoot=false,index=0,siblingCount=0,enabled,course=null}){
     const group=cloneHtmlTemplate('hierarchy-content-row-template'),row=group.firstElementChild;
     row.dataset.contentId=item.id;
@@ -433,6 +452,7 @@ export function mountLibraryClassesView({
       name.append(fav,organizer.associations(course,null,{clickable:enabled,showEditButton:false}));
     }
     if(linked)name.append(createLinkedSourceBadge({kind,libraryId:item.library_id}));
+    if(isRoot)appendCopyStatus(name,entry);
     row.querySelector('.content-outline-name').replaceWith(name);
     decorateTeacherContentRow(row,item,name,open,{allowWithoutLifecycle:true});
     const actions=row.querySelector('.hierarchy-row-actions');
@@ -473,6 +493,7 @@ export function mountLibraryClassesView({
       fav.setAttribute('data-testid','favorite-library-entry');
       name.append(fav);
     }
+    if(isRoot)appendCopyStatus(name,entry);
     row.querySelector('.accordion-name').replaceWith(name);
     const actions=row.querySelector('.hierarchy-row-actions');
     const editBtn=button('Edit',open,'primary');editBtn.disabled=!enabled||linked;
@@ -541,7 +562,7 @@ export function mountLibraryClassesView({
     const computeSignature=match=>{
       const entryCourse=match.course;
       const isExpanded=branchExpanded(openClasses,searchClasses,entryCourse.id,searching,match.units.size>0);
-      const ctx=[accountId,type,sort,canEdit(entryCourse.id),readOnly(),busy,organizer.rowRenderContext(entryCourse),entryCourse._libraryEntry?.revision??0];
+      const ctx=[accountId,type,sort,canEdit(entryCourse.id),copyStatus(entryCourse.id),readOnly(),busy,organizer.rowRenderContext(entryCourse),entryCourse._libraryEntry?.revision??0];
       return classMatchSignature(match,{
         searching,
         expanded:isExpanded,
@@ -665,15 +686,22 @@ export function mountLibraryClassesView({
     for(const d of document.querySelectorAll('.row-menu[open]'))if(!target||!d.contains(target))d.removeAttribute('open');
   });
 
-  let copyUpdates=Promise.resolve();
+  let copyUpdates=Promise.resolve(),updateVersion=0;
   const refreshFromLocalChange=()=>{
-    copyUpdates=copyUpdates.catch(()=>{}).then(async()=>{
-      if(closed||busy)return;
-      await localCatalog();
-      if(closed||busy)return;
+    const version=++updateVersion;
+    copyUpdates=copyUpdates.then(async()=>{
+      // A save or import can finish its last catalog read before the copy arrives.
+      let currentRun;
+      do{
+        while(busy&&!closed)await activeRun;
+        currentRun=activeRun;
+        if(closed||version!==updateVersion)return;
+        await localCatalog();
+      }while(currentRun!==activeRun);
+      if(closed||version!==updateVersion)return;
       await refreshOrganizer();
       setNotice(pendingSummary()||`${entries.length} saved ${pluralType(type,entries.length)} in ${heading}.`);
-    });
+    }).catch(error=>{if(!closed)setError(error.message);});
   };
   const unwatchCopies=workspace.watchCopies?.(refreshFromLocalChange);
   const unwatchUpdates=workspace.watchUpdates?.(refreshFromLocalChange);

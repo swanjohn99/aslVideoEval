@@ -17,7 +17,7 @@ export const libraryLockPrefix=type=>'clipresponse:library-workspace:'+type+':';
 const base='/api/classes-data/teacher/library/';
 const validRevision=n=>Number.isSafeInteger(n)&&n>=0;
 const fail=(message,code)=>workspaceError(code,message);
-export function createLibraryTransport({fetchImpl=(...args)=>fetch(...args)}={}){
+export function createLibraryTransport({accountId=undefined,fetchImpl=(...args)=>fetch(...args)}={}){
   const request=async(path,options={})=>{
     const res=await fetchImpl(base+path,{credentials:'same-origin',cache:'no-store',...options});
     if(!res.ok){const body=await res.json().catch(()=>({}));throw Object.assign(Error(body.error?.message||'Library request failed'),{status:res.status,code:body.error?.code});}
@@ -33,6 +33,7 @@ export function createLibraryTransport({fetchImpl=(...args)=>fetch(...args)}={})
     },
     async commit(box){
       const headers={'X-Base-Revision':String(box.revision),'X-Save-Id':box.save_id};
+      if(box.addCopy)headers['X-Expected-Account']=String(accountId);
       if(!box.deleted){headers['X-Library-Type']=box.type;headers['Content-Type']='application/octet-stream';}
       return (await request(encodeURIComponent(box.id),{method:box.deleted?'DELETE':'PUT',headers,...(box.deleted?{}:{body:box.bytes})})).json();
     }
@@ -83,7 +84,7 @@ function libraryChannel(name){
 
 export function createLibraryWorkspace({accountId=undefined,type=undefined,origin=undefined,namespace=libraryNamespace({accountId,type,origin}),
   storage=createIndexedClassStorage(namespace,globalThis.indexedDB,{recordStore:'libraryEntries'}),
-  transport=createLibraryTransport(),encode=entry=>inWorker({operation:'encodeLibraryEntry',entry}),
+  transport=createLibraryTransport({accountId}),encode=entry=>inWorker({operation:'encodeLibraryEntry',entry}),
   decode=bytes=>inWorker({operation:'decodeLibraryEntry',bytes}),online=()=>globalThis.navigator?.onLine!==false,
   authorize=defaultAuthorize,canWrite=defaultCanWrite,canAddCopy=defaultCanAddCopy,onSaved=defaultOnSaved,
   resolveMedia=null,saveId=()=>crypto.randomUUID(),releaseId=RELEASE_ID}={}){
@@ -100,21 +101,29 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
   const copyListeners=new Set();
   const updateListeners=new Set();
   const mediaWaiters=new Set();
-  let copyEvents=Promise.resolve();
+  let copyEvents=Promise.resolve(),readerCopyVersion=0;
   const receiveCopy=message=>{
     if(closed||message?.type!=='library-copy'||message.library_type!==type||typeof message.id!=='string')return;
-    copyEvents=copyEvents.catch(()=>{}).then(async()=>{
+    copyEvents=copyEvents.then(async()=>{
       if(closed)return;
       const rec=await storage.readClass(message.id);
-      if(isReadOnly()&&readerSnapshot!==null){
-        const saved=acceptedRecord(rec);
-        if(saved&&(readerSnapshot.has(message.id)||rec.min_delete_revision>readerRevision)&&saved.revision>(readerSnapshot.get(message.id)?.revision??0)){
-          readerSnapshot.set(message.id,saved);
-          if(validRevision(rec.min_delete_revision))readerRevision=Math.max(readerRevision,rec.min_delete_revision-1);
+      const saved=acceptedRecord(rec);
+      if(isReadOnly()&&saved){
+        // A single receipt cannot advance the revision of a complete manifest.
+        // Invalidate any snapshot being assembled before this acknowledgement.
+        readerCopyVersion++;
+        if(readerSnapshot&&saved.revision>(readerSnapshot.get(message.id)?.revision??0)){
+          if(readerSnapshot.has(message.id)||protectedByRevision(rec,readerRevision)){
+            readerSnapshot.set(message.id,saved);
+          }else{
+            // PUT may omit the global revision. Resolve ambiguous ordering
+            // against the server instead of resurrecting a deleted entry.
+            await refreshReader();
+          }
         }
       }
-      for(const listener of copyListeners)listener(message.id);
-    });
+      if(!closed)for(const listener of copyListeners)listener(message.id);
+    }).catch(error=>{if(!closed)console.warn('Library copy refresh failed',error);});
   };
   channel?.addEventListener('message',event=>receiveCopy(event.data));
   const notify=(copyId=null)=>{
@@ -147,11 +156,12 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     if(!write)return;
     check();
   }
-  async function refreshReader(providedManifest){
+  async function refreshReader(providedManifest=undefined){
     if(closed)throw fail('Library workspace closed.','CLOSED');
     // Only a successful online manifest can replace an authoritative reader snapshot.
     // Before the first manifest, list reads the available accepted shared cache.
     if(!online())return list();
+    const copyVersion=readerCopyVersion;
     const cached=new Map((await acceptedCache()).map(rec=>[rec.id,rec]));
     await verify(false);
     const manifest=providedManifest||await transport.manifest(type);
@@ -169,6 +179,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     }
     if(manifest.library_revision<readerRevision)return list();
     if(closed)throw fail('Library workspace closed.','CLOSED');
+    if(copyVersion!==readerCopyVersion)return refreshReader();
     readerSnapshot=next;
     readerRevision=manifest.library_revision;
     return list();
@@ -306,12 +317,15 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     if(box.propagate!==false)broadcastSaved(rec.id,receipt.revision,box.protectedContentChanged);
     return {status:'saved',record:next};
   }
+  function copyTitle(rec){
+    return 'Add to '+type+' Library · '+rec.id.slice(-8)+': '+rec.outbox.title;
+  }
   async function commitCopy(rec){
     if(!rec?.outbox||!online())return {status:'pending',record:rec};
     if(['conflict','rejected'].includes(rec.status))return {status:rec.status,record:rec};
     const box=rec.outbox;
     const reportCopy=(status,message)=>globalThis.indexedDB&&reportActivity(accountId,{
-      id:'library-copy:'+type+':'+rec.id,title:'Add to '+type+' Library: '+box.title,status,message,
+      id:'library-copy:'+type+':'+rec.id,title:copyTitle(rec),status,message,
       retry:status==='waiting'?'library-copy':null,jobId:rec.id,libraryType:type});
     try{
       if(closed)throw fail('Library workspace closed.','CLOSED');
@@ -326,7 +340,8 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       const status=saveFailureStatus(error);
       const next=await storage.updateClass(rec.id,current=>current?.outbox?.save_id===box.save_id?
         {...current,status,error:error.message}:current);
-      await reportCopy(status==='pending'?'waiting':'error',error.message);
+      if(status==='pending')await reportCopy('waiting',error.message);
+      else await reportCopy('error','Open the editable '+type+' Library to review or discard this local copy. '+error.message);
       notify(rec.id);return {status,record:next,error};
     }
   }
@@ -350,7 +365,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
         if(current)throw fail('Library copy already exists.','LOCAL_CHANGED');
         return {id:entry.id,type,revision:0,bytes,status:'pending',attempted:true,accepted_bytes:null,outbox:box};
       });
-      await reportActivity(accountId,{id:'library-copy:'+type+':'+rec.id,title:'Add to '+type+' Library: '+entry.title,
+      await reportActivity(accountId,{id:'library-copy:'+type+':'+rec.id,title:copyTitle(rec),
         status:'waiting',message:'Copy saved locally; waiting for server confirmation.',retry:'library-copy',jobId:rec.id,libraryType:type});
       notify(rec.id);
       return commitCopy(rec);
@@ -478,7 +493,11 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       try{remote=await transport.read(id);}catch(error){if(error.status!==404)throw error;}
       if(remote){if(remote.type!==type)throw Error('Invalid Library type');await doc({id,revision:remote.revision,bytes:remote.bytes});}
       check();await storage.updateClass(id,()=>remote?{id,type,revision:remote.revision,bytes:remote.bytes,status:'clean',outbox:null}:null);
-      notify();return list();
+      if(isAdditiveCopy(rec)){
+        await reportActivity(accountId,{id:'library-copy:'+type+':'+id,title:copyTitle(rec),status:'dismissed'});
+        notify(id);
+      }else notify();
+      return list();
     });
   }
   async function getAccepted(id){

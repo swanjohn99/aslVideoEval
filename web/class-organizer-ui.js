@@ -120,8 +120,8 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     const disclosure=tagHead.querySelector('[data-organizer-focus="tags-disclosure"]');
     disclosure.textContent='Tags '+(selection.tagsExpanded?'▾':'▸');disclosure.onclick=()=>change({tagsExpanded:!selection.tagsExpanded});
     disclosure.setAttribute('aria-expanded',String(selection.tagsExpanded));
-    const clear=tagHead.querySelector('[data-clear-tags]');clear.onclick=()=>change({tagIds:[]});clear.disabled=!selection.tagIds.length;
-    const reset=tagHead.querySelector('[data-reset]');reset.onclick=()=>{if(metadataBusy||!beforeChange())return;onClearSearch();change({statuses:[],tagIds:[],favoritesOnly:false,range:'all',from:'',to:''});};
+    const clear=tagHead.querySelector('[data-clear-tags]');clear.dataset.organizerFocus='clear-tags';clear.onclick=()=>change({tagIds:[]});clear.disabled=!selection.tagIds.length;
+    const reset=tagHead.querySelector('[data-reset]');reset.dataset.organizerFocus='reset';reset.onclick=()=>{if(metadataBusy||!beforeChange())return;onClearSearch();change({statuses:[],tagIds:[],favoritesOnly:false,range:'all',from:'',to:''});};
     host.append(tagHead);
     const tags=cloneHtmlTemplate('organizer-tags-template');
     const courseIds=new Set(courses.map(c=>c.id));

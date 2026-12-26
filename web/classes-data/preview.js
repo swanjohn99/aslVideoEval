@@ -59,8 +59,8 @@ const libraries=()=>libraryCatalog||(libraryCatalog=createLibraryCatalog({accoun
   }}));
 async function reportLibraryCopy(source,kind,options={}){
   const result=await libraries().addCopy(source,kind,options);
-  if(result.status==='saved')notice('Copy saved to '+kind+' Library.');
-  else if(result.status==='pending')notice('Copy saved locally; sync pending. See Activity.');
+  if(result.status==='saved')reportStudioStatus('Copy saved to '+kind+' Library.');
+  else if(result.status==='pending')reportStudioStatus('Copy saved locally; sync pending. See Activity.');
   else throw Error(result.error?.message||'Library copy needs attention. See Activity.');
   return result;
 }

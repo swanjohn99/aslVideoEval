@@ -679,6 +679,10 @@ export async function handleClasses(req,env,user,path){
       if(req.method==='PUT'||req.method==='POST'){
         if(req.headers.get('Content-Type')!=='application/octet-stream')return error('INVALID_DOCUMENT','Expected binary gzip data',415);
         const {base_revision,save_id}=parseRevisionHeaders(req,{minBase:0});
+        const expectedAccount=req.headers.get('X-Expected-Account');
+        if(expectedAccount!==null&&expectedAccount!==String(owner)){
+          return error('ACCOUNT_CHANGED','Sign back in to the original account to sync this Library copy.',401);
+        }
         const library_type=req.headers.get('X-Library-Type');
         if(!['class','unit','assignment','lesson'].includes(library_type)){
           return error('INVALID_DOCUMENT','Invalid X-Library-Type header',400);

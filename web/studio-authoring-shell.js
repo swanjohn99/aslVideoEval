@@ -229,6 +229,10 @@ export function bindStudioShell(root, options, active, signal) {
     signal.addEventListener('abort',()=>copy.remove(),{once:true});
     copy.onclick=async()=>{
       if(!canWrite()||copy.disabled)return;
+      if(recovering||!retryMedia.hidden){
+        report(recovering?'Wait for the video to finish saving before copying.':'Select Retry pending video before copying.');
+        return;
+      }
       if(saving||replacing||quiz.isSaving()||dialog.open||discussion.hasPendingWork()||quiz.isDirty()||responses?.busy()){
         report('Finish the current instruction edit before copying. You do not need to save the parent workspace.');
         return;
@@ -236,8 +240,9 @@ export function bindStudioShell(root, options, active, signal) {
       copy.disabled=true;
       try{
         const result=await options.actions.addToLibrary();
+        if(signal.aborted)return;
         report(result.status==='saved'?'Copy saved to Library.':result.status==='pending'?'Copy saved locally; sync pending. See Activity.':'Copy needs attention. See Activity.');
-      }catch(error){report(error.message);}
+      }catch(error){if(!signal.aborted)report(error.message);}
       finally{copy.disabled=false;}
     };
   }
