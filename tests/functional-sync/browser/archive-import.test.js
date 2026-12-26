@@ -25,8 +25,8 @@ test('native archive import binds the original account and reopens a completed p
   await writeClassArchive({key,envelope,ownerId:'alice',sink:{write:async bytes=>parts.push(new Blob([bytes]))},
     authorize:async id=>({allowed:id==='personal-clip',asset_id:id,size:clip.buffer.length,digest,digestAlg:DIGEST_ALG,mime:'video/mp4'}),
     loadBlob:async()=>new Blob([clip.buffer],{type:'video/mp4'}),
-    finalize:async e=>{
-      const response=await boundary.finalize(e);
+    finalize:async (e,mediaDigest)=>{
+      const response=await boundary.finalize(e,mediaDigest);
       assert.equal(response.status,200);
       return (await response.json()).completion;
     }});
@@ -42,7 +42,7 @@ test('native archive import binds the original account and reopens a completed p
     const path=new URL(r.url()).pathname.replace('/api/classes-data','');
     calls.push(path);
     const response=await boundary.request(path,{user:viewer,method:r.method(),body:r.postData()??undefined,
-      headers:{'X-Archive-Signature':r.headers()['x-archive-signature']||'','X-Archive-Completion':r.headers()['x-archive-completion']||''}});
+      headers:{'X-Archive-Signature':r.headers()['x-archive-signature']||'','X-Archive-Completion':r.headers()['x-archive-completion']||'','X-Archive-Media-Digest':r.headers()['x-archive-media-digest']||''}});
     await route.fulfill({status:response.status,contentType:'application/json',body:await response.text()});
   });
   const html=await readFile(new URL('../../../web/index.html',import.meta.url),'utf8');
