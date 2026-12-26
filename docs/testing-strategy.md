@@ -285,7 +285,7 @@ All `--head` (alias `--headed`), `--headless`, `--verbose`, `--slow-mo`, and `--
 | --- | --- | --- |
 | Headless (default / CI) | `--headless` | `HEADED=0` (or unset) |
 | Visible Chromium (`slowMo: 0` default) | `--head` or `--headed` | `HEADED=1` |
-| Detailed append-only reporting | `--verbose` | — |
+| Detailed append-only reporting and `ASL_BROWSER_VERBOSE=1` for Node tests, standalone scripts and npm suites | `--verbose` | — |
 | Continue local suites after a failed suite | `--continue-on-failure` | — |
 | Slow down actions (milliseconds) | `--slow-mo=500` or `--slow-mo 500` | `BROWSER_SLOW_MO=500` |
 | Playwright Inspector (implies visible) | `--debug` | `PWDEBUG=1` |
