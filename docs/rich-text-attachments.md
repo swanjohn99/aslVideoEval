@@ -133,3 +133,10 @@ Every host that saves, publishes, or copies rich-text content to a Library (`cre
 1. Disable or block save/publish/copy-to-library actions while `hasPending()` is `true` and show visible accessible status/alert feedback (e.g. `Preparing attachments…` in a `role="status"` region and `Files are still being prepared. Finish preparation before saving.` when blocked).
 2. Preserve explicit discard, clear, cancel, and editor-switch actions by cancelling in-flight preparation without inserting into a different editor.
 3. Restore save availability automatically after preparation succeeds, fails, or is cancelled.
+
+## Staging ownership and cancellation (#368)
+
+- `saveAttachment` owns a new attachment until it returns the node; the editor owns it after insertion. The staged record is keyed by account, so one account's queue never lists, reads or uploads another account's files.
+- The adapter checks account/session and caller cancellation before and after the IndexedDB write. If cancellation arrives while the write is in flight, the node is never returned, so `discardUnclaimedAttachment` removes that unsynced `attachment-upload` record. Its bytes are freed only when no other local record points at them, and canonical R2 content is never deleted.
+- Queue scans skip discarded IDs before preflight and again before the PUT. An upload already in flight finishes but is never marked synced or reported as successful.
+- Remaining gaps: if local cleanup fails (for example, the old account's store has closed), the record stays in that account and is skipped only until reload. Another tab's queue that reads the record between the write and the discard will hit missing bytes once. A node returned to an editor that is then discarded without saving is still uploaded; that needs an explicit claim at document save and belongs with the deferred target-bound recovery.
