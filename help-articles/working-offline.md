@@ -15,6 +15,8 @@ ClipResponse watches your browser connection and updates status indicators autom
 - **Classes workspace**: The workspace status area shows **Ready for offline workspace editing (page and assets cached)** once the Classes shell is cached, or **Offline workspace not ready yet** if you have not opened Classes online first. Unsynced edits show **Saved locally · Not synced**.
 - **Activity popup**: Open **Activity** next to your account initials to see tasks that are waiting for a connection, uploading, or need attention. Offline waiting is shown as waiting, not as an error.
 
+If you share a browser or switch accounts, Classes may ask you to reconnect before showing saved work. Open Classes online with your own account. Wait for **Ready for offline workspace editing** before going offline. Your local drafts stay on the device.
+
 ## What teachers and students can and cannot do offline {#teacher-student-capabilities}
 
 ### Teachers

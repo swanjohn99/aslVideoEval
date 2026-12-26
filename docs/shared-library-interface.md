@@ -235,7 +235,7 @@ The staging verification must use existing data without a reset, verify preview 
 
 ## Concurrent additive Library copies (#491)
 
-The owner approved the risk matrix and copy rules. [PR #563](https://github.com/swanjohn99/aslVideoEval/pull/563) integrated the shared path for #497 (including #498), #499 (including #500) and #501 (including #502). See the [coverage matrix](functional-coverage-matrix.md#491-concurrent-additive-library-copies) for outstanding browser evidence.
+The owner approved the risk matrix and copy rules. [PR #563](https://github.com/swanjohn99/aslVideoEval/pull/563) integrated the shared path for #497 (including #498), #499 (including #500) and #501 (including #502). See the [coverage matrix](functional-coverage-matrix.md#491-concurrent-additive-library-copies) for the local browser and integration results.
 
 ### Architectural boundary
 

@@ -64,6 +64,7 @@ async function reportLibraryCopy(source,kind,options={}){
   else throw Error(result.error?.message||'Library copy needs attention. See Activity.');
   return result;
 }
+let shellAccountMatches=true;
 let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefValue=null;
 let authoringSession=null,authoringParentController=null,authoringMedia=null,cancelAuthoringPreload=null;
 function getAuthoringMedia(){
@@ -153,7 +154,7 @@ function renderOfflineReadiness(){
   const label=$('offline-readiness');
   if(!label)return;
   label.hidden=false;
-  label.textContent=offlineShellReady&&latest?.dashboard
+  label.textContent=offlineShellReady&&shellAccountMatches&&latest?.dashboard
     ? 'Ready for offline workspace editing (page and assets cached).'
     : 'Offline workspace not ready yet. Open this page online to cache its assets.';
 }
@@ -392,7 +393,7 @@ function options(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,cou
       if(title===null)return;
       if(!title.trim())throw Error('Template title is required.');
       await reportLibraryCopy(source,'class',{title:title.trim()});
-    },!canCopy],
+    },!canCopy,undefined,'add-to-library'],
     ['Download class outline',()=>downloadOutline(item),false]
   );
   if(kind!=='class')choices.push(['Add to Library',async()=>{
@@ -400,7 +401,7 @@ function options(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,cou
     const source=adapter.librarySource(owner.id);
     const node=source.units.find(u=>u.id===item.id)||source.units.flatMap(u=>u.items).find(i=>i.id===item.id);
     await reportLibraryCopy(node,kind);
-  },!enabled||isLinkedLibraryItem(item)]);
+  },!enabled||isLinkedLibraryItem(item),undefined,'add-to-library']);
   if(isLinkedLibraryItem(item))choices.push(['Detach',()=>command({type:'detach',target_id:item.id}),!enabled]);
   choices.push(['Delete '+kind,()=>{
     const started=startedAssignmentsInNode(kind,item,course||item);
@@ -597,11 +598,13 @@ function contentRow(item,unit,course,enabled,match,graceCount=0){
   }
   const more=row.querySelector('.browser-actions .row-menu-options');
   if(more&&!linkedAncestor){
-    more.append(button(isLinkedLibraryItem(item)?'Detach':'Add to Library',()=>run(async()=>{
+    const libraryAction=button(isLinkedLibraryItem(item)?'Detach':'Add to Library',()=>run(async()=>{
       if(!canEdit())return;
       if(isLinkedLibraryItem(item))await command({type:'detach',target_id:item.id});
       else{const source=adapter.librarySource(course.id).units.flatMap(u=>u.items).find(i=>i.id===item.id);await reportLibraryCopy(source,item.kind);}
-    }),'secondary',!enabled));
+    }),'secondary',!enabled);
+    if(!isLinkedLibraryItem(item))libraryAction.setAttribute('data-testid','add-to-library');
+    more.append(libraryAction);
   }
   if(more){
     const delBtn=button(
@@ -794,8 +797,8 @@ function resolveClassesMode(user){
   return user?.studio_view==='participating'?'participating':'teaching';
 }
 async function start(){
-  // Authenticated account identity is embedded in the shell so IndexedDB and
-  // the account menu hydrate before any workspace API request.
+  // A worker can serve HTML cached under a previous session. Resolve identity
+  // before opening that account’s Activity, IndexedDB or editor lock.
   account=document.querySelector('meta[name="classes-account"]')?.content||'';
   const rawUser=document.querySelector('meta[name="classes-user"]')?.content||'';
   let parsedUser=null;
@@ -803,12 +806,33 @@ async function start(){
     try{parsedUser=JSON.parse(rawUser);}catch{}
   }
   let initialStatus=null;
-  if(!account){
+  const cachedShell=globalThis.navigator?.serviceWorker?.controller?.scriptURL?.endsWith('/classes-offline-sw.js');
+  const marker='clipresponse:classes-offline-account';
+  if(cachedShell&&navigator.onLine===false){
+    let verified=null;
+    try{verified=localStorage.getItem(marker);}catch{ /* Require an online identity check. */ }
+    if(!verified||verified!==account){
+      notice('Open Classes online with your account before using this workspace offline.');
+      return;
+    }
+  }
+  if(!account||(cachedShell&&navigator.onLine!==false)){
     if(navigator.onLine===false){notice('Open Classes online once before using this workspace offline.');return;}
     initialStatus=await readStatusOrRedirect();
-    if(!initialStatus)return;
+    if(!initialStatus){
+      try{localStorage.removeItem(marker);}catch{ /* Storage unavailable. */ }
+      return;
+    }
+    shellAccountMatches=!cachedShell||account===initialStatus.account_id;
     account=initialStatus.account_id;
-    parsedUser=initialStatus.user||parsedUser;
+    parsedUser=initialStatus.user||null;
+    if(cachedShell){
+      document.querySelector('meta[name="classes-account"]').content=account;
+      document.querySelector('meta[name="classes-user"]').content=JSON.stringify(parsedUser);
+    }
+  }
+  if(globalThis.navigator?.onLine===true&&account){
+    try{localStorage.setItem(marker,String(account));}catch{shellAccountMatches=false;}
   }
   mountBackgroundActivity($('background-activity'),{accountId:account});
   if(resolveClassesMode(parsedUser)==='participating'){
