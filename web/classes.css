@@ -16,6 +16,7 @@
 .classes-preview .classes-class-alert{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 12px;margin:0 0 8px;border:1px solid #f59e0b;border-radius:8px;background:#fffbeb;color:#92400e;font-size:.86rem}
 .classes-preview .classes-class-alert-actions{display:flex;gap:6px;flex-wrap:wrap}
 @media(max-width:680px){.classes-preview .account-actions{flex-wrap:wrap}.classes-preview .classes-save-status{text-align:left;max-width:100%}}
+@media(max-width:480px){html:has(body.cloud-classes-mode.classes-preview),body.cloud-classes-mode.classes-preview{overflow-x:clip}.classes-preview .cloud-main{padding-left:.75rem;padding-right:.75rem;max-width:100%;box-sizing:border-box}.classes-preview .browser-outline-row,.classes-preview .teacher-content-outline{min-width:0;max-width:100%;overflow-wrap:anywhere}}
 
 /* Renaming remains available on expanded branches as well as collapsed ones.
    The button's disabled state still follows the adapter's editing safeguards. */

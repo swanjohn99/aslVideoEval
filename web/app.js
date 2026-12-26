@@ -789,15 +789,22 @@ async function work(label, operation) {
 }
 function openDialog(id, focus = null) {
   hideCorrection(); pausePreview(); const dialog = $(id);
-  if (!dialog.open) dialog.showModal();
+  const invoker = document.activeElement instanceof HTMLElement && !dialog.contains(document.activeElement) ? document.activeElement : null;
+  if (!dialog.open) {dialog.__returnFocus = invoker; dialog.showModal();}
   const target = focus ? $(focus) : dialog.querySelector('button:not([disabled]), input, select');
   requestAnimationFrame(() => target?.focus()); if (!isLmsStudent) applyShortcutLabels();
 }
 function closeDialog(dialog = currentDialog()) {
   if (!dialog) return;
+  const returnFocus = dialog.__returnFocus;
+  dialog.__returnFocus = null;
   dialog.querySelectorAll('video').forEach(player => player.pause());
   dialog.close(); if (!isLmsStudent) applyShortcutLabels();
-  if (!currentDialog()) requestAnimationFrame(() => {$('play').focus(); padFocused = false;});
+  if (!currentDialog()) requestAnimationFrame(() => {
+    if (returnFocus?.isConnected && returnFocus.offsetParent !== null && !returnFocus.disabled) returnFocus.focus();
+    else $('play').focus();
+    padFocused = false;
+  });
 }
 function shortcutLetter(name) {
   return (state?.session.shortcuts?.[name] || DEFAULT_KEYS[name] || '').toUpperCase();
@@ -4935,6 +4942,10 @@ function renderBindings() {
     row.append(element('span', '', label), button(bindCapture === key ? 'Press controller button…' : `Button ${index} · remap`, () => {bindCapture = key; renderBindings(); notify('Press the controller button to use for ' + label.toLowerCase());})); $('pad-bindings').append(row);
   }
   $('shortcut-bindings').replaceChildren();
+  const disableRow = element('label', 'binding-row', 'Disable single-letter keyboard shortcuts');
+  const disableToggle = element('input'); disableToggle.type = 'checkbox'; disableToggle.checked = Boolean(state.session.shortcuts_disabled);
+  disableToggle.addEventListener('change', () => {state.session.shortcuts_disabled = disableToggle.checked; dirty(); applyShortcutLabels();});
+  disableRow.append(disableToggle); $('shortcut-bindings').append(disableRow);
   for (const [key, defaultValue] of Object.entries(DEFAULT_KEYS)) {
     const row = element('label', 'binding-row', key.replace(/[A-Z]/g, letter => ' ' + letter.toLowerCase()));
     const input = element('input'); input.maxLength = 1; input.value = state.session.shortcuts?.[key] || defaultValue; input.setAttribute('aria-label', `Shortcut for ${key}`);
@@ -5957,11 +5968,12 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (evaluatedFolderSelected()) {
-    const playback = {' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1), [keys.browseVideos]: browseForVideo};
+    const playback = {' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1), ...(!state.session.shortcuts_disabled ? {[keys.browseVideos]: browseForVideo} : {})};
     if (playback[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) playback[key]();}
     return;
   }
-    const handlers = {' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1), /* [keys.markIn]: () => mark('in'), [keys.markOut]: () => mark('out'), */ [keys.feedback]: addFeedback, [keys.record]: () => openRecorder('section'), [keys.library]: () => openLibrary(true, 'section'), [keys.previous]: () => nextFeedback(-1), [keys.next]: () => nextFeedback(1), [keys.browseVideos]: browseForVideo, ...(!cloudStorage ? {[keys.exportFeedback]: exportFeedback} : {})};
+    const letterHandlers = state.session.shortcuts_disabled ? {} : {[keys.feedback]: addFeedback, [keys.record]: () => openRecorder('section'), [keys.library]: () => openLibrary(true, 'section'), [keys.previous]: () => nextFeedback(-1), [keys.next]: () => nextFeedback(1), [keys.browseVideos]: browseForVideo, ...(!cloudStorage ? {[keys.exportFeedback]: exportFeedback} : {})};
+    const handlers = {' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1), /* [keys.markIn]: () => mark('in'), [keys.markOut]: () => mark('out'), */ ...letterHandlers};
   if (handlers[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) handlers[key]();}
 });
 window.addEventListener('blur', () => {pausePreview(); correctionVideo.pause();});

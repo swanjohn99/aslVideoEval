@@ -326,7 +326,7 @@ body.landing-mode {
   border-bottom: 1px solid #dce7f0;
   background: rgba(255, 255, 255, .96);
 }
-.landing-mode .brand { gap: 11px; color: var(--landing-navy); font: 800 clamp(1.3rem, 2vw, 2rem)/1 system-ui, sans-serif; letter-spacing: -.045em; }
+.landing-mode .brand { gap: 11px; color: var(--landing-navy); font: 800 clamp(1.3rem, 2vw, 2rem)/1 system-ui, sans-serif; letter-spacing: -.045em; min-height: 28px; padding: 4px 0; }
 .landing-mode .brand-mark {
   position: relative;
   display: block;
@@ -352,10 +352,11 @@ body.landing-mode {
 .landing-mode .brand-mark i:nth-child(1) { top: 24px; transform: rotate(10deg); }
 .landing-mode .brand-caption { margin-top: 3px; color: #4e7899; font: 600 .43rem/1 system-ui, sans-serif; letter-spacing: .28em; }
 .brand-mark b { font: inherit; }
+.brand-mark b::before { content: "s."; }
 .landing-mode .brand-mark b { display: none; }
 .landing-nav { display: none; align-items: center; gap: clamp(20px, 3.5vw, 54px); margin-left: auto; }
 .landing-mode .landing-nav { display: flex; }
-.landing-nav a { color: var(--landing-navy); font-size: .98rem; font-weight: 700; text-decoration: none; }
+.landing-nav a { display: inline-flex; align-items: center; min-height: 28px; padding: 4px 2px; color: var(--landing-navy); font-size: .98rem; font-weight: 700; text-decoration: none; }
 .landing-nav a:hover { color: var(--landing-blue); }
 .landing-nav .landing-nav-signin { padding: 9px 17px; border: 1px solid #a9c8dc; border-radius: 999px; color: #075b9d; }
 .landing-mode main { width: 100%; max-width: none; margin: 0; padding: 0; }

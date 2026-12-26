@@ -688,6 +688,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
 }
 export function openLibraryPicker({catalog,type,onChoose}){
   const dialog=document.createElement('dialog');dialog.className='unit-library-dialog';
+  dialog.setAttribute('aria-label',(type?type[0].toUpperCase()+type.slice(1)+' ':'')+'Library picker');
   document.body.append(dialog);
   const browser=mountClassLibrary(dialog,{type,workspace:catalog.workspace(type),catalog,onChoose,onClose:()=>dialog.close()});
   dialog.addEventListener('cancel',e=>{if(browser.isBusy())e.preventDefault();});

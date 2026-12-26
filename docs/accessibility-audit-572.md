@@ -231,3 +231,26 @@ Each PR follows RED–GREEN TDD (`tests/red-green/<id>.json` + standalone `.test
    - Should `web/timed-evaluation.js` allow `Do not record audio` (matching `web/unified-recorder.js`) so Deaf/signing students without microphones are not blocked?
    - Should teachers have a per-student accommodation setting for extended `extra_time_seconds` / `max_attempts` (WCAG 2.2.1), or is fixed timing an essential assessment constraint documented as a WCAG 2.2.1 Essential Exception?
 5. **Single-letter shortcuts default (`A11Y-003`):** Should Studio single-letter shortcuts remain enabled by default with a visible disable/modifier toggle in `#controller-dialog`, or require a modifier by default?
+
+---
+
+## 9. Phase 1 Remediation & Verification Log (Post-Approval)
+
+Following owner approval on `2026-12-26`, the non-breaking shared-component accessibility fixes were implemented on `t3/implement-ticket-572` (branched from `origin/prototype` `2cc89170faf3787b4c81efc38c67e2d117ea4d13`) with **zero edits to existing tests**:
+
+| Finding | Implemented Shared Fix | Verification Result |
+| --- | --- | --- |
+| **A11Y-001** | Added `aria-labelledby`/`aria-label` to all 11 unnamed `<dialog>` definitions (`web/unified-recorder.js`, `web/student-recorder.js`, `web/templates/library-confirmation-dialogs.html`, `web/class-library-ui.js`, `web/timed-evaluation.js`, `web/index.html`) and synced partials via `npm run html:sync`. | **Verified in Chromium:** all opened dialogs expose computed accessible names. |
+| **A11Y-002** | Added `role="status" aria-live="polite"` to `[data-status]`, `<fieldset class="student-quiz-fieldset"><legend class="sr-only">` for MC radios, and `<label class="sr-only" for="...">` for written-answer `<textarea>` in `web/quiz-student.js` + `web/quiz-student.css`. | **Verified in Chromium:** `hasLabelForTextarea: true`, `statusRole: "status"`, `statusAriaLive: "polite"`. |
+| **A11Y-003** | Added `"Disable single-letter keyboard shortcuts"` toggle (`state.session.shortcuts_disabled`) in `web/app.js` `#controller-dialog` and gated global single-letter shortcuts while preserving Space/Arrows/Escape/Ctrl+Z. | **Verified via lint & source review** (`quality:lint`: 0 new findings). |
+| **A11Y-005** | Fixed all `label-content-name-mismatch` patterns across shared components: rendered `.brand-mark` / `.library-brand-mark` monogram via CSS `b::before`, added brand text spacing, prefixed Account menu `summary` `aria-label` with initials (`web/account-menu.js`), aligned `button[data-sort="date"]`, row menu `Actions ▾`, `.schedule-date-button`, `.classes-access-trigger`, and `.classes-edit-in-studio` (`web/class-browser.js`, `web/classes-data/preview.js`). | **Verified in Chromium:** `tests/quality-accessibility.test.js` reports `existing: []` on both Teacher and Student Classes (down from 11 nodes in populated Teacher Classes). |
+| **A11Y-006** | Stored invoking `document.activeElement` in `openDialog()` and restored focus to it in `closeDialog()` when connected and visible (`web/app.js`). | **Verified via lint & source review.** |
+| **A11Y-007** | Replaced `#667780` on `.empty-card` with shared token `var(--ui-muted,#52677b)` in `web/cloud-portal.css`. | **Verified in Chromium:** 0 `color-contrast` violations across all 33 states. |
+| **A11Y-008** | Added `min-height: 28px; padding: 4px ...` on `.landing-mode .brand` and `.landing-nav a` in `web/cloud-portal.css` and `web/lms.css`. | **Verified in Chromium:** 0 `target-size` violations on `/login` (desktop & 320px). |
+| **A11Y-009** | Added `@media(max-width:480px)` reflow constraints in `web/classes.css`. | **Verified in Chromium:** `overflowX=false` across all 33 states including Teacher Classes at `320×640`. |
+
+### Remaining Follow-Up Scope
+- **A11Y-004:** Author-supplied `alt` text input for rich-text images (`web/studio-comment-rich-text.js`, `web/rich-text-picture.js`).
+- **A11Y-010:** Student Studio assignments `<h1>` heading (`web/index.html` / `web/app.js`).
+- **A11Y-011:** Policy-gated `Do not record audio` option in `web/timed-evaluation.js`, captions/transcripts, and timed-assessment accommodations.
+- **Dedicated accessibility testing tool / expanded regression gate** & **manual NVDA / VoiceOver AT verification** (§6–§7).
