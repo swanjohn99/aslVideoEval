@@ -520,6 +520,12 @@ test('mountClassLibrary wires ZIP export/import, linked-child flattening, and re
     assert.equal(saved.length, 1);
     assert.equal(saved[0].units[0].items[0].asset_id, 'local:v');
 
+    // Re-importing the exact same entry into a catalog that already has it skips identical entries.
+    list = [structuredClone(saved[0])];
+    importInput.dispatchEvent({type: 'change', target: {files: [zipFile], value: 'x'}});
+    await new Promise(r => setTimeout(r, 40));
+    assert.match(status.textContent, /Skipped 1 identical/);
+
     // Cancel import confirmation.
     confirmResult = false;
     importInput.dispatchEvent({type: 'change', target: {files: [zipFile], value: 'x'}});
@@ -706,6 +712,17 @@ test('createTeachingLibrary wires ZIP export/import and read-only guard in Node'
       // Importing again skips duplicate title.
       rows.push({id: 'r-dup', library_type: 'response', title: 'Nice sign', tags: [], favorite: false, asset_id: null, description: []});
       byId.get('teaching-library-import-files').dispatchEvent({type: 'change', target: {files: [zipFile], value: 'x'}});
+      await new Promise(r => setTimeout(r, 30));
+      assert.match(byId.get('teaching-library-transfer-status').textContent, /1 skipped/);
+
+      // Same title with different content still respects Teacher Response Library unique-title restriction.
+      const diffOut = memorySink();
+      await exportLibraryZip(
+        [{id: 'r-diff', library_type: 'response', title: 'Nice sign', tags: ['Updated'], favorite: false, asset_id: null, description: []}],
+        {libraryType: 'response', sink: diffOut.sink}
+      );
+      const diffZip = new File([diffOut.blob()], 'resp-diff.zip', {type: 'application/zip'});
+      byId.get('teaching-library-import-files').dispatchEvent({type: 'change', target: {files: [diffZip], value: 'x'}});
       await new Promise(r => setTimeout(r, 30));
       assert.match(byId.get('teaching-library-transfer-status').textContent, /1 skipped/);
 

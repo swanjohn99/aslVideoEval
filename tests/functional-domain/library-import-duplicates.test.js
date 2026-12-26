@@ -282,3 +282,144 @@ test('duplicate detection: matches pending offline entries with local: video IDs
   assert.equal(existingLinkedUnit.items[0].reuse_mode, 'link', 'existing linked entry must never be mutated or relinked');
   assert.equal(existingLinkedUnit.items[0].library_id, 'lesson-src-1');
 });
+
+test('duplicate detection: covers class normalization, comments, store alias/record digests, and native preview dialog interactions', async t => {
+  const {
+    createLocalMediaFingerprinter,
+    normalizeLibraryEntryForComparison,
+    confirmLibraryZipImport,
+    selectLibraryImportEntries
+  } = await import('../../web/library-import-duplicates.js');
+
+  // 1. Local fingerprinter: record digest, store alias lookup, fingerprintMedia error fallback, ref fallback
+  const vidBlob = new Blob(['ALIAS-VID'], {type: 'video/mp4'});
+  const localFp = createLocalMediaFingerprinter({
+    storage: {
+      user: {id: 't1'},
+      records: new Map([['r-dig', {digest: 'a'.repeat(64), size: 10}]]),
+      mediaSession: {
+        ready: Promise.resolve(),
+        store: {
+          async getMedia(id) {
+            if (id === 'med-alias') return {id: 'med-alias', digest: 'b'.repeat(64), size: 20};
+            if (id === 'med-broken') return {id: 'med-broken', size: 5};
+            return null;
+          },
+          async listAssetAliases() {
+            return [{assetId: 'r2-aliased', mediaId: 'med-alias'}];
+          },
+          async fingerprintMedia() {
+            throw new Error('corrupt local blob');
+          }
+        }
+      }
+    }
+  });
+  assert.match(await localFp.video('r-dig'), /^fp:/);
+  assert.match(await localFp.video('r2-aliased'), /^fp:/);
+  assert.equal(await localFp.video('local:med-broken'), 'ref:local:med-broken');
+  assert.equal(await localFp.video(''), null);
+
+  // 2. Class normalization with nested units, study comments, and tag objects
+  const classEntry = {
+    id: 'c1',
+    library_type: 'class',
+    title: 'ASL 101',
+    tags: [{name: 'Intro'}, 'ASL'],
+    favorite: true,
+    units: [{
+      id: 'u1',
+      title: 'Unit 1',
+      items: [{
+        id: 'l1',
+        type: 'lesson',
+        title: 'Lesson 1',
+        asset_id: 'r-dig',
+        description: [{type: 'p', id: 'p1', created_at: 1, children: [{type: 'text', text: 'Hi'}]}],
+        comments: [{id: 'cm1', body: 'Note', timestamp_ms: 500, asset_id: 'r-dig', rich_text: []}]
+      }]
+    }]
+  };
+  const sig1 = await normalizeLibraryEntryForComparison(classEntry, localFp);
+  const sig2 = await normalizeLibraryEntryForComparison({...classEntry, id: 'c2', tags: ['ASL', 'Intro']}, localFp);
+  assert.equal(sig1, sig2);
+  assert.equal(await normalizeLibraryEntryForComparison(null, localFp), 'null');
+
+  // 3. selectLibraryImportEntries fallback without duplicates
+  assert.deepEqual(
+    selectLibraryImportEntries({entries: [{}, {}]}, {skipIdentical: true}),
+    {selectedIndices: [0, 1], skippedCount: 0}
+  );
+
+  // 4. Native HTMLDialogElement preview dialog: default submit, uncheck submit, cancel button, cancel event
+  const prevDoc = globalThis.document;
+  const prevDialog = globalThis.HTMLDialogElement;
+  class FakeDialog {
+    constructor(tag = 'dialog') {
+      this.tagName = tag.toUpperCase();
+      this.children = [];
+      this.attrs = new Map();
+      this.listeners = new Map();
+      this.open = false;
+      this.checked = false;
+      this.removed = false;
+    }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); }
+    append(...nodes) { for (const n of nodes) if (n && typeof n === 'object') this.children.push(n); }
+    addEventListener(type, fn) { this.listeners.set(type, fn); }
+    showModal() { this.open = true; }
+    close() { this.open = false; }
+    remove() { this.removed = true; }
+    findByTestId(id) {
+      if (this.attrs.get('data-testid') === id) return this;
+      for (const c of this.children) {
+        const found = c.findByTestId?.(id);
+        if (found) return found;
+      }
+      return null;
+    }
+  }
+  const appended = [];
+  globalThis.HTMLDialogElement = FakeDialog;
+  globalThis.document = {
+    body: {append(node) { appended.push(node); }},
+    createElement: tag => new FakeDialog(tag),
+    createTextNode: text => ({textContent: text})
+  };
+  t.after(() => {
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevDialog === undefined) delete globalThis.HTMLDialogElement; else globalThis.HTMLDialogElement = prevDialog;
+  });
+
+  const preview = {entries: [{}], videos: 1, attachments: 0};
+  const duplicates = {counts: {total: 1, newEntries: 0, identical: 1, sameTitleDifferentContent: 0}};
+
+  // Confirm with default checked
+  const p1 = confirmLibraryZipImport({heading: 'Unit Library', preview, duplicates});
+  const d1 = appended.at(-1);
+  assert.equal(d1.findByTestId('import-skip-identical').checked, true);
+  d1.children[0].onsubmit({preventDefault() {}});
+  assert.deepEqual(await p1, {confirmed: true, skipIdentical: true});
+
+  // Uncheck and submit
+  const p2 = confirmLibraryZipImport({heading: 'Unit Library', preview, duplicates});
+  const d2 = appended.at(-1);
+  d2.findByTestId('import-skip-identical').checked = false;
+  d2.children[0].onsubmit({preventDefault() {}});
+  assert.deepEqual(await p2, {confirmed: true, skipIdentical: false});
+
+  // Cancel button
+  const p3 = confirmLibraryZipImport({heading: 'Unit Library', preview, duplicates});
+  const d3 = appended.at(-1);
+  d3.findByTestId('cancel-library-import').onclick();
+  assert.deepEqual(await p3, {confirmed: false, skipIdentical: true});
+
+  // Dialog cancel event (Escape)
+  const p4 = confirmLibraryZipImport({heading: 'Unit Library', preview, duplicates});
+  const d4 = appended.at(-1);
+  d4.listeners.get('cancel')({preventDefault() {}});
+  assert.deepEqual(await p4, {confirmed: false, skipIdentical: true});
+
+  // Avoid unused var
+  assert.ok(vidBlob.size > 0);
+});

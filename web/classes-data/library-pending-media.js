@@ -47,7 +47,9 @@ export function rewriteLocalVideoIds(value, replacements) {
 function extractCandidateId(value) {
   if (typeof value === 'string') return value;
   if (!value || typeof value !== 'object') return null;
-  for (const source of [value, value.asset, value.receipt, value.receipt?.asset, value.result, value.result?.asset]) {
+  const direct = value.asset_id ?? value.assetId;
+  if (typeof direct === 'string' && direct) return direct;
+  for (const source of [value.asset, value.receipt, value.receipt?.asset, value.result, value.result?.asset]) {
     if (!source || typeof source !== 'object') continue;
     const candidate = source.asset_id ?? source.assetId ?? source.id;
     if (typeof candidate === 'string' && candidate) return candidate;
