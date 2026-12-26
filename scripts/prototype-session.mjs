@@ -87,16 +87,21 @@ function verify({main,prototype}) {
     throw Error('Remote prototype changed. Run npm run prototype:start.');
 }
 
-async function start() {
-  exactBranch();
-  if (git('status','--porcelain')) throw Error('A clean working tree is required. Preserve pending work first.');
-  rmSync(file('prototype-session.json'),{force:true});
-  rmSync(file('prototype-pass.json'),{force:true});
+export async function fetchPrototype() {
   const before = remote();
   await checkPulls();
   git('fetch','--no-tags','origin','+refs/heads/main:refs/remotes/origin/main','+refs/heads/prototype:refs/remotes/origin/prototype');
   if (git('rev-parse','origin/main') !== before.main || git('rev-parse','origin/prototype') !== before.prototype)
     throw Error('Remote changed during fetch. Retry startup.');
+  return before;
+}
+
+async function start() {
+  exactBranch();
+  if (git('status','--porcelain')) throw Error('A clean working tree is required. Preserve pending work first.');
+  rmSync(file('prototype-session.json'),{force:true});
+  rmSync(file('prototype-pass.json'),{force:true});
+  const before = await fetchPrototype();
   guard();
   integrate(before.prototype);
   integrate(before.main);
