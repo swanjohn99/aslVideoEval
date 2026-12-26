@@ -97,7 +97,7 @@ export async function mountAuthoring(root, options) {
   parentSignal?.addEventListener('abort', dispose, {once:true, signal});
   try {
     const [acquired, shell] = await Promise.all([
-      readOnly || session.acquire(key), options.editor || (readOnly && options.viewerMedia) ? import('./studio-authoring-shell.js') : null
+      readOnly || session.acquire(key), options.editor || options.viewerMedia ? import('./studio-authoring-shell.js') : null
     ]);
     if (!acquired || !active()) {
       dispose();

@@ -6,7 +6,7 @@ import {createWorkerUploadManager} from './media-sync-worker-client.js';
 // PR4 checkout must not import modules that have not yet merged.
 const sessions = new Map();
 const identity = user => String(user?.id || user?.user_id || user || '');
-export function createMediaSession({user, userId, storage, store, uploadManager, playbackManager, transport, loadDependencies, enableOptionalModules = false, uploadQueueOnly = false, playbackOnly = false, protocolVersion = 1} = {}) {
+export function createMediaSession({user, userId = undefined, storage = undefined, store, uploadManager, playbackManager, transport, loadDependencies, enableOptionalModules = false, uploadQueueOnly = false, playbackOnly = false, protocolVersion = 1} = {}) {
   const accountId = identity(userId || user);
   if (!accountId) throw new Error('A signed-in account is required for media synchronization.');
   if (!playbackOnly && sessions.has(accountId)) {const active = sessions.get(accountId); active.retain(); return active;}
@@ -28,6 +28,30 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
   const assertOpen = () => {if (closed) throw new Error('Media session ended. Sign in again.');};
   const asId = item => String(item?.id || item?.job_id || item?.client_request_id || item || '');
   const mutate = (id, patch) => {const prior = jobs.get(id); if (!prior) return; jobs.set(id, {...prior, ...patch,updatedAt:Date.now()}); emit();};
+  async function initializeUploads(dependencies){
+    if(!queue && enableOptionalModules && !loadDependencies && !store && typeof globalThis.Worker==='function') {
+      try {
+        queue=await createWorkerUploadManager({accountId,protocolVersion,onChange:reflectJob,onError:error=>{if(!closed){initError=error;emit();}}});
+        if(closed){queue.stop();return;}
+        unsubscribeWorkerConnectivity=studioConnectivity.subscribe(offline=>queue.setOnline(!offline));
+      } catch(error){console.warn('Media worker unavailable; using existing local scheduler:',error.message);initError=null;}
+    }
+    queue ||= dependencies.uploads?.createUploadManager?.({
+      store: localStore, transport, accountId, userId: accountId,
+      protocolVersion,
+      autoStart:false,
+      inspectMetadata: blob => storage.inspectUploadMetadata(blob),
+      onChange: reflectJob
+    });
+    if (localStore?.listJobs) {
+      for (const job of await localStore.listJobs(accountId)) {
+        jobs.set(job.id, {id:job.id, direction:'upload', name:job.filename || 'Video',
+          status:job.status, error:job.lastError || null, details:job.destination,stage:job.stage,updatedAt:job.updatedAt||0,durable:true,
+          ...(job.commentPublication?{commentPublication:job.commentPublication,mediaId:job.mediaId}:{})});
+      }
+      emit();
+    }
+  }
   const ready = (async () => {
     if (queue && player) return;
     if (!loadDependencies && !enableOptionalModules) return;
@@ -48,28 +72,8 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       localStore ||= createStore?.({accountId, userId: accountId});
       const createTransport = dependencies.transport?.createCloudflareMediaTransport;
       transport ||= createTransport?.({storage, accountId, userId: accountId});
-      if(!playbackOnly && !queue && enableOptionalModules && !loadDependencies && !store && typeof globalThis.Worker==='function') {
-        try {
-          queue=await createWorkerUploadManager({accountId,protocolVersion,onChange:reflectJob,onError:error=>{if(!closed){initError=error;emit();}}});
-          if(closed){queue.stop();return;}
-          unsubscribeWorkerConnectivity=studioConnectivity.subscribe(offline=>queue.setOnline(!offline));
-        } catch(error){console.warn('Media worker unavailable; using existing local scheduler:',error.message);initError=null;}
-      }
-      if(!playbackOnly)queue ||= dependencies.uploads?.createUploadManager?.({
-        store: localStore, transport, accountId, userId: accountId,
-        protocolVersion,
-        autoStart:false,
-        inspectMetadata: blob => storage.inspectUploadMetadata(blob),
-        onChange: reflectJob
-      });
-      if (!playbackOnly && localStore?.listJobs) {
-        for (const job of await localStore.listJobs(accountId)) {
-          jobs.set(job.id, {id:job.id, direction:'upload', name:job.filename || 'Video',
-            status:job.status, error:job.lastError || null, details:job.destination,stage:job.stage,updatedAt:job.updatedAt||0,durable:true,
-            ...(job.commentPublication?{commentPublication:job.commentPublication,mediaId:job.mediaId}:{})});
-        }
-        emit();
-      }
+      if(!playbackOnly)await initializeUploads(dependencies);
+      if(closed)return;
       if (!uploadQueueOnly && !player && dependencies.playback?.createPlaybackManager && localStore) {
         // PR3 uses versioned asset descriptors while PR2 persists account-
         // scoped media by string key. Adapt their stores without importing
