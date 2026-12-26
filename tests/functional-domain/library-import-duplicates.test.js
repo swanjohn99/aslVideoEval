@@ -60,7 +60,7 @@ function createBlobStorage({videos = new Map(), attachments = new Map(), ownerId
     async attachmentBlob(node) {
       return attachments.get(node.id) || new Blob(['DEFAULT-ATT:' + node.name], {type: 'text/plain'});
     },
-    async saveVideo(file) {
+    async saveVideo() {
       stageVideoCalls++;
       return {id: 'local:staged-v-' + stageVideoCalls, job_id: 'job-' + stageVideoCalls, local: true};
     },

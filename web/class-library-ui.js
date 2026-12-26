@@ -7,7 +7,7 @@ import {libraryStudioUrl} from './classes-data/library-catalog.js';
 import {libraryStudioDisabledReason} from './classes-data/library-authoring-source.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
 import {exportLibraryZip,previewLibraryZip,importLibraryZip,stageLibraryVideoLocally} from './teaching-library-transfer.js';
-import {confirmLibraryZipImport} from './library-import-duplicates.js';
+import {confirmLibraryZipImport,selectLibraryImportEntries} from './library-import-duplicates.js';
 
 function openLibraryNodeDialog({kind,item=null,renameOnly=false,canEdit,onEditInStudio=null,onDone}){
   if(!canEdit())return null;
@@ -628,10 +628,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       if(!preview.entries.length){status.textContent='Nothing to import.';return;}
       const decision=await confirmLibraryZipImport({heading,preview,duplicates:preview.duplicates});
       if(!decision.confirmed){status.textContent='Import canceled.';return;}
-      const selectedIndices=preview.duplicates
-        ? preview.duplicates.selectedIndices({skipIdentical:decision.skipIdentical})
-        : preview.entries.map((_,index)=>index);
-      const skippedCount=preview.entries.length-selectedIndices.length;
+      const {selectedIndices,skippedCount}=selectLibraryImportEntries(preview,decision);
       if(!selectedIndices.length){
         status.textContent='Skipped '+skippedCount+' identical entries; nothing new to import.';
         return;

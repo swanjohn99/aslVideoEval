@@ -13,7 +13,7 @@ import {recordStudentSubmission} from './student-recorder.js';
 import {createTeachingDescriptionEditor,hasTeachingDescription} from './teaching-description.js?v=20261123-rich-descriptions';
 import {rankLibraryEntries,libraryDescriptionText,libraryTagCounts} from './shared-library-operations.js';
 import {exportLibraryZip,previewLibraryZip,importLibraryZip} from './teaching-library-transfer.js';
-import {confirmLibraryZipImport} from './library-import-duplicates.js';
+import {confirmLibraryZipImport,selectLibraryImportEntries} from './library-import-duplicates.js';
 import {openStudioTab} from './studio-tab.js';
 
 const $ = id => document.getElementById(id);
@@ -694,10 +694,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       if(!decision.confirmed){
         status.textContent='Import canceled.';return;
       }
-      const selectedIndices=preview.duplicates
-        ? preview.duplicates.selectedIndices({skipIdentical:decision.skipIdentical})
-        : preview.entries.map((_,index)=>index);
-      const preSkipped=preview.entries.length-selectedIndices.length;
+      const {selectedIndices,skippedCount:preSkipped}=selectLibraryImportEntries(preview,decision);
       if(!selectedIndices.length){
         status.textContent='Imported 0 entries; '+preSkipped+' skipped; 0 failed.';
         notify(status.textContent);return;

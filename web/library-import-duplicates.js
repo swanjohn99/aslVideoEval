@@ -64,7 +64,7 @@ export function createLocalMediaFingerprinter({storage} = {}) {
     if (fromRecord) { cache.set(id, fromRecord); return fromRecord; }
     const session = storage?.mediaSession;
     const owner = storage?.user?.id;
-    let fp = null;
+    let fp;
     if (session?.store && owner) {
       await session.ready;
       fp = await lookupStoreFingerprint(id, {store: session.store, owner});
@@ -265,6 +265,16 @@ export async function analyzeLibraryZipDuplicates({
         .filter(item => !skipIdentical || item.status !== 'identical')
         .map(item => item.index);
     }
+  };
+}
+
+export function selectLibraryImportEntries(preview, decision) {
+  const selectedIndices = preview.duplicates
+    ? preview.duplicates.selectedIndices({skipIdentical: decision.skipIdentical})
+    : preview.entries.map((_, index) => index);
+  return {
+    selectedIndices,
+    skippedCount: preview.entries.length - selectedIndices.length
   };
 }
 

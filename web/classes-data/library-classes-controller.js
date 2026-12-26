@@ -15,7 +15,7 @@ import {libraryStudioUrl} from './library-catalog.js';
 import {libraryStudioDisabledReason} from './library-authoring-source.js';
 import {refreshWithReleaseCheck} from '../release-guard.js';
 import {exportLibraryZip,previewLibraryZip,importLibraryZip,stageLibraryVideoLocally} from '../teaching-library-transfer.js';
-import {confirmLibraryZipImport} from '../library-import-duplicates.js';
+import {confirmLibraryZipImport,selectLibraryImportEntries} from '../library-import-duplicates.js';
 import {libraryUrl} from '../library-route.js';
 
 const ALL_PERIODS=new Set(['current','past','future','archived','draft','inactive']);
@@ -640,10 +640,7 @@ export function mountLibraryClassesView({
         if(!preview.entries.length){setNotice('Nothing to import.');return;}
         const decision=await confirmLibraryZipImport({heading,preview,duplicates:preview.duplicates});
         if(!decision.confirmed){setNotice('Import canceled.');return;}
-        const selectedIndices=preview.duplicates
-          ? preview.duplicates.selectedIndices({skipIdentical:decision.skipIdentical})
-          : preview.entries.map((_,index)=>index);
-        const skippedCount=preview.entries.length-selectedIndices.length;
+        const {selectedIndices,skippedCount}=selectLibraryImportEntries(preview,decision);
         if(!selectedIndices.length){
           setNotice(`Skipped ${skippedCount} identical ${pluralType(type,skippedCount)}; nothing new to import.`);
           return;
