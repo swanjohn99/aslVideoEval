@@ -787,17 +787,18 @@ async function work(label, operation) {
   }
   finally {busy = false; $('busy').hidden = true; document.body.append($('busy')); if (modal) modal.inert = false; document.querySelector('.workspace').inert = false; document.querySelector('.topbar').inert = false;}
 }
+const dialogReturnFocus = new WeakMap();
 function openDialog(id, focus = null) {
   hideCorrection(); pausePreview(); const dialog = $(id);
   const invoker = document.activeElement instanceof HTMLElement && !dialog.contains(document.activeElement) ? document.activeElement : null;
-  if (!dialog.open) {dialog.__returnFocus = invoker; dialog.showModal();}
+  if (!dialog.open) {dialogReturnFocus.set(dialog, invoker); dialog.showModal();}
   const target = focus ? $(focus) : dialog.querySelector('button:not([disabled]), input, select');
   requestAnimationFrame(() => target?.focus()); if (!isLmsStudent) applyShortcutLabels();
 }
 function closeDialog(dialog = currentDialog()) {
   if (!dialog) return;
-  const returnFocus = dialog.__returnFocus;
-  dialog.__returnFocus = null;
+  const returnFocus = dialogReturnFocus.get(dialog) || null;
+  dialogReturnFocus.delete(dialog);
   dialog.querySelectorAll('video').forEach(player => player.pause());
   dialog.close(); if (!isLmsStudent) applyShortcutLabels();
   if (!currentDialog()) requestAnimationFrame(() => {

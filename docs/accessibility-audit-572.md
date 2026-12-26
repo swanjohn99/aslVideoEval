@@ -1,7 +1,7 @@
 # Accessibility Audit Baseline & Phased Remediation Plan (#572)
 
-> **Status:** Audit & planning phase only (owner approval required before implementation).  
-> **Target standard:** WCAG 2.2 Level AA (target only — **not** a claim of current conformance).  
+> **Status:** Audit & planning phase only (owner approval required before implementation).
+> **Target standard:** WCAG 2.2 Level AA (target only — **not** a claim of current conformance).
 > **Scope constraint:** Zero modifications made to application code, existing tests, acceptance thresholds, CI workflows, deployment scripts, or production/staging data.
 
 ---
