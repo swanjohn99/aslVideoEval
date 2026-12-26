@@ -31,9 +31,26 @@ function moveAccountActions(root, signal) {
   }
 }
 
+// Library snapshots store the quiz separately from the Classes assessment.
+function viewerItem(item){
+  if(!item.quiz || item.assessment)return item;
+  const {quiz,...saved}=item;
+  return {...saved,assessment:{...quiz,type:'quiz'}};
+}
+
+function showViewerChoices(stage,item){
+  const questions=item.assessment?.questions || [];
+  stage.querySelectorAll('[data-authoring-quiz-row-meta]').forEach((meta,index)=>{
+    const choices=questions[index]?.choices;
+    if(choices?.length)meta.append(' · '+choices.map((text,i)=>String(i+1)+'. '+text).join(' · '));
+  });
+}
+
 export function bindStudioShell(root, options, active, signal) {
   const {source, editor, readOnly, isLocked} = options;
-  const mode = readOnly ? 'read-only' : 'edit';
+  const {mode,storage,initialItem} = readOnly
+    ? {mode:'read-only',storage:options.viewerMedia(),initialItem:viewerItem(options.item)}
+    : {mode:'edit',storage:editor.media,initialItem:options.item};
   const status = root.querySelector('[data-authoring-status]');
   const stage = root.querySelector('#unit-discussion');
   const styles = document.querySelectorAll('link[data-studio-style]');
@@ -44,7 +61,7 @@ export function bindStudioShell(root, options, active, signal) {
   root.querySelector('.authoring-header').toggleAttribute('data-read-only',Boolean(readOnly));
   root.querySelector('#authoring-title').textContent = readOnly ? 'Studio' : 'Studio · Edit';
   moveAccountActions(root, signal);
-  let item = options.item;
+  let item = initialItem;
   let saving = false;
   const canWrite = () => !readOnly && active();
   const entry = instructionEntry(item, source, isLocked?.());
@@ -62,7 +79,8 @@ export function bindStudioShell(root, options, active, signal) {
   };
   const responses = readOnly ? null : workspaceResponses(editor.media, canWrite, status);
   let replacing = false;
-  const mediaIntents=readOnly||!editor.media?.mediaSession?.userId?null:studioMediaIntents(editor.media.mediaSession,['instructions',source]);
+  const session=storage?.mediaSession;
+  const mediaIntents=readOnly||!session?.userId?null:studioMediaIntents(session,['instructions',source]);
   const retryMedia=document.createElement('button');
   retryMedia.type='button';retryMedia.textContent='Retry pending video';retryMedia.hidden=true;
   status.after(retryMedia);
@@ -178,7 +196,7 @@ export function bindStudioShell(root, options, active, signal) {
     dialog.showModal();
   };
   const discussion = mountUnitDiscussion(stage, {
-    entry, mode, canWrite, onItemUpdated:null, isTeacher:true, userId:source.accountId, storage:editor.media,
+    entry, mode, canWrite, onItemUpdated:null, isTeacher:true, userId:source.accountId, storage,
     chooseFeedbackLibrary:responses?.choose, saveFeedbackLibrary:responses?.save,
     onQueueInstructionVideo:readOnly?null:async(file,record)=>{
       if(!canWrite()||isLocked?.())throw Error('Instructions are locked.');
@@ -221,6 +239,7 @@ export function bindStudioShell(root, options, active, signal) {
     onSavePatch:save, onRefreshItem:updated => quiz.refresh(updated), onError:report, onStatus:report
   });
   quiz.refresh(item);
+  if(readOnly)showViewerChoices(stage,item);
   const dialog = stage.querySelector('[data-checkpoint-editor]');
   if(!readOnly&&options.actions?.addToLibrary){
     const copy=document.createElement('button');

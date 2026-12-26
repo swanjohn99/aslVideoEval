@@ -16,8 +16,9 @@ If you open a second tab of the same workspace (for example, two Classes tabs or
 
 - The first tab owns editing.
 - The additional tab opens in **read-only** mode showing only saved content. You can still search, expand, browse, and refresh, but editing, **Edit in Studio**, and saving are disabled.
+- Teachers can choose **View in Studio** to play saved videos and inspect instructions and quizzes in that tab. Choose **Back** to return to the same workspace. Unsaved edits in another tab stay private.
 - To edit in a read-only tab, close the active editor tab first and then reload the read-only tab.
 
 ## Single active Studio tab {#single-studio-tab}
 
-ClipResponse keeps at most one active Studio tab per signed-in account and browser profile. If you open a second Studio tab directly, it shows a notice with a **Retry** button instead of conflicting with your open Studio session. Launching an item from Classes or a Library reuses your existing Studio tab whenever it is safe to navigate without losing unsaved work or interrupting recording.
+ClipResponse keeps at most one active Studio tab per signed-in account and browser profile. If you open a second Studio tab directly, it shows a notice with a **Retry** button instead of conflicting with your open Studio session. The embedded viewer in Classes and Libraries leaves your separate Evaluation Studio tab open.

@@ -6,12 +6,12 @@ import {createWorkerUploadManager} from './media-sync-worker-client.js';
 // PR4 checkout must not import modules that have not yet merged.
 const sessions = new Map();
 const identity = user => String(user?.id || user?.user_id || user || '');
-export function createMediaSession({user, userId, storage, store, uploadManager, playbackManager, transport, loadDependencies, enableOptionalModules = false, uploadQueueOnly = false, protocolVersion = 1} = {}) {
+export function createMediaSession({user, userId = undefined, storage = undefined, store, uploadManager, playbackManager, transport, loadDependencies, enableOptionalModules = false, uploadQueueOnly = false, playbackOnly = false, protocolVersion = 1} = {}) {
   const accountId = identity(userId || user);
   if (!accountId) throw new Error('A signed-in account is required for media synchronization.');
-  if (sessions.has(accountId)) {const active = sessions.get(accountId); active.retain(); return active;}
+  if (!playbackOnly && sessions.has(accountId)) {const active = sessions.get(accountId); active.retain(); return active;}
   const listeners = new Set(), jobs = new Map();
-  let closed = false, references = 1, queue = uploadManager || null, player = playbackManager || null;
+  let closed = false, references = 1, queue = playbackOnly ? null : uploadManager || null, player = playbackManager || null;
   let cachedPlayerFactory = null;
   let localStore = store || null, initError = null, unsubscribeWorkerConnectivity = null;
   const syncWaiters = new Map();
@@ -28,6 +28,30 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
   const assertOpen = () => {if (closed) throw new Error('Media session ended. Sign in again.');};
   const asId = item => String(item?.id || item?.job_id || item?.client_request_id || item || '');
   const mutate = (id, patch) => {const prior = jobs.get(id); if (!prior) return; jobs.set(id, {...prior, ...patch,updatedAt:Date.now()}); emit();};
+  async function initializeUploads(dependencies){
+    if(!queue && enableOptionalModules && !loadDependencies && !store && typeof globalThis.Worker==='function') {
+      try {
+        queue=await createWorkerUploadManager({accountId,protocolVersion,onChange:reflectJob,onError:error=>{if(!closed){initError=error;emit();}}});
+        if(closed){queue.stop();return;}
+        unsubscribeWorkerConnectivity=studioConnectivity.subscribe(offline=>queue.setOnline(!offline));
+      } catch(error){console.warn('Media worker unavailable; using existing local scheduler:',error.message);initError=null;}
+    }
+    queue ||= dependencies.uploads?.createUploadManager?.({
+      store: localStore, transport, accountId, userId: accountId,
+      protocolVersion,
+      autoStart:false,
+      inspectMetadata: blob => storage.inspectUploadMetadata(blob),
+      onChange: reflectJob
+    });
+    if (localStore?.listJobs) {
+      for (const job of await localStore.listJobs(accountId)) {
+        jobs.set(job.id, {id:job.id, direction:'upload', name:job.filename || 'Video',
+          status:job.status, error:job.lastError || null, details:job.destination,stage:job.stage,updatedAt:job.updatedAt||0,durable:true,
+          ...(job.commentPublication?{commentPublication:job.commentPublication,mediaId:job.mediaId}:{})});
+      }
+      emit();
+    }
+  }
   const ready = (async () => {
     if (queue && player) return;
     if (!loadDependencies && !enableOptionalModules) return;
@@ -48,28 +72,8 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       localStore ||= createStore?.({accountId, userId: accountId});
       const createTransport = dependencies.transport?.createCloudflareMediaTransport;
       transport ||= createTransport?.({storage, accountId, userId: accountId});
-      if(!queue && enableOptionalModules && !loadDependencies && !store && typeof globalThis.Worker==='function') {
-        try {
-          queue=await createWorkerUploadManager({accountId,protocolVersion,onChange:reflectJob,onError:error=>{if(!closed){initError=error;emit();}}});
-          if(closed){queue.stop();return;}
-          unsubscribeWorkerConnectivity=studioConnectivity.subscribe(offline=>queue.setOnline(!offline));
-        } catch(error){console.warn('Media worker unavailable; using existing local scheduler:',error.message);initError=null;}
-      }
-      queue ||= dependencies.uploads?.createUploadManager?.({
-        store: localStore, transport, accountId, userId: accountId,
-        protocolVersion,
-        autoStart:false,
-        inspectMetadata: blob => storage.inspectUploadMetadata(blob),
-        onChange: reflectJob
-      });
-      if (localStore?.listJobs) {
-        for (const job of await localStore.listJobs(accountId)) {
-          jobs.set(job.id, {id:job.id, direction:'upload', name:job.filename || 'Video',
-            status:job.status, error:job.lastError || null, details:job.destination,stage:job.stage,updatedAt:job.updatedAt||0,durable:true,
-            ...(job.commentPublication?{commentPublication:job.commentPublication,mediaId:job.mediaId}:{})});
-        }
-        emit();
-      }
+      if(!playbackOnly)await initializeUploads(dependencies);
+      if(closed)return;
       if (!uploadQueueOnly && !player && dependencies.playback?.createPlaybackManager && localStore) {
         // PR3 uses versioned asset descriptors while PR2 persists account-
         // scoped media by string key. Adapt their stores without importing
@@ -151,7 +155,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
   const session = {
     retain() {assertOpen(); references++; return session;},
     release() {if (--references <= 0) session.dispose();},
-    userId: accountId, get store() {return localStore;}, get uploadManager() {return queue;},
+    userId: accountId, get store() {return playbackOnly ? null : localStore;}, get uploadManager() {return queue;},
     get playbackManager() {return player;}, get cachedPlayerFactory() {return cachedPlayerFactory;},
     get queueAvailable() {return !!queue?.enqueue;},
     get commentQueueAvailable() {return !!queue?.supportsCommentPublication;},
@@ -188,6 +192,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       error: initError?.message || null};},
     subscribe(listener) {assertOpen(); listeners.add(listener); listener(session.snapshot()); return () => listeners.delete(listener);},
     async trackUpload(operation, {name = 'Video', type = 'upload', activityId, automaticRetry=false} = {}) {
+      if(playbackOnly)throw Error('This viewer is read-only.');
       assertOpen(); const id = activityId || globalThis.crypto?.randomUUID?.() || String(Date.now()) + ':' + Math.random();
       jobs.set(id, {id, name, direction:'upload', type, status:'uploading',updatedAt:Date.now()}); emit();
       try {const result = await operation(); mutate(id, {status: 'synced'}); return result;}
@@ -214,7 +219,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
     // is sufficient for UI acceptance; neither method waits for network bytes.
     async saveLocal({blob, context = {}, ...options} = {}) {
       assertOpen(); await ready; assertOpen();
-      if (!localStore?.saveLocal) throw new Error('Durable local media storage is unavailable.');
+      if (!session.store?.saveLocal) throw new Error('Durable local media storage is unavailable.');
       return localStore.saveLocal({blob, owner:accountId, metadata:context, ...options});
     },
     async acceptMedia({mediaId, destination, target, mutation} = {}) {
@@ -231,24 +236,25 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
       if (!queue?.ensureWorkflow) throw new Error('Workflow registration is unavailable.');
       return queue.ensureWorkflow(jobId);
     },
-    get submissionJournal() {return localStore;},
+    get submissionJournal() {return session.store;},
     async requestDone(target) {
       assertOpen(); await ready; assertOpen();
-      if (!localStore?.requestDone) throw new Error('Persistent review actions are unavailable.');
+      if (!session.store?.requestDone) throw new Error('Persistent review actions are unavailable.');
       return localStore.requestDone({...target,accountId});
     },
     async requestSubmit(target) {
       assertOpen(); await ready; assertOpen();
-      if (!localStore?.requestSubmit) throw new Error('Persistent submission actions are unavailable.');
+      if (!session.store?.requestSubmit) throw new Error('Persistent submission actions are unavailable.');
       return localStore.requestSubmit({...target,accountId});
     },
     async requestPublish(target) {
       assertOpen(); await ready; assertOpen();
-      if (!localStore?.requestPublish) throw new Error('Persistent publication actions are unavailable.');
+      if (!session.store?.requestPublish) throw new Error('Persistent publication actions are unavailable.');
       return localStore.requestPublish({...target,accountId});
     },
     async recover() {
       assertOpen(); await ready; assertOpen();
+      if(playbackOnly)return {jobs:[],drafts:[]};
       queue?.wake?.();
       return {jobs:await localStore?.listJobs?.(accountId) || [],
         drafts:await localStore?.listDrafts?.(accountId) || []};
@@ -289,7 +295,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
     dispose() {
       if (closed) return;
       globalThis.window?.removeEventListener?.('pagehide',onPageHide);
-      closed = true; sessions.delete(accountId);
+      closed = true; if(!playbackOnly)sessions.delete(accountId);
       // Abort active work on logout without assigning it to another real user.
       // PR2 requires a nonempty replacement account ID.
       // Stop the previous account's runner outright. Never create a
@@ -303,7 +309,7 @@ export function createMediaSession({user, userId, storage, store, uploadManager,
   };
   const onPageHide=()=>session.dispose();
   globalThis.window?.addEventListener?.('pagehide',onPageHide,{once:true});
-  sessions.set(accountId, session);
+  if(!playbackOnly)sessions.set(accountId, session);
   return session;
 }
 export function getMediaSession(userId) {return sessions.get(identity(userId)) || null;}

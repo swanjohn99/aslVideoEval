@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": ["web/help-content.json"],
+  "reason": "Document the embedded viewer separately from editing in the teacher's offline Help Center.",
+  "name": "Offline read-only help explains the teacher viewer",
+  "message": "RED-GREEN: saved workspace help must identify View in Studio"
+}

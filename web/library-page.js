@@ -138,6 +138,7 @@ async function openLibraryAuthoring(target){
     backLabel:'← Back to '+blobType[0].toUpperCase()+blobType.slice(1)+' Library',
     breadcrumb:resolved.breadcrumb,
     editor:readOnly?null:editor,
+    viewerMedia:()=>storage,
     actions:{
       addToLibrary:!readOnly&&entryId!==nodeId?()=>catalog.addCopy(currentItem,resolved.kind):null,
       back:()=>closeEmbeddedAuthoring()

@@ -72,7 +72,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     if(!this.commentControllers.has(role))this.commentControllers.set(role,createCommentController({accountId:this.user.id,isTeacher:role,request,online:()=>!studioConnectivity.isOffline()}));
     return this.commentControllers.get(role);
   }
-  setUser(user) {
+  setUser(user,{playbackOnly=false}={}) {
     if (this.user?.id === user?.id) return;
     for(const controller of this.commentControllers.values())controller.close();
     this.commentControllers.clear();
@@ -98,7 +98,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.revokedMedia.clear();
     if (user?.id) {
       this.mediaSession = createMediaSession({userId:user.id, storage:this,
-        enableOptionalModules:true, protocolVersion:2});
+        enableOptionalModules:true, protocolVersion:2, playbackOnly});
+      if(playbackOnly)return;
       this.lifecycle=createLifecycleClient(this);
       this.studentClassStore = createStudentStudioStore({
         accountId:user.id,
