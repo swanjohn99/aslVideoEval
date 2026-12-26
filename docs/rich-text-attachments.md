@@ -52,8 +52,9 @@ an isolated worker and client; PR 2 connects the shared attachment paths.
   encode once at default quality, and only if the result exceeds 10 MiB encode
   once more (JPEG quality 0.425 at the same dimensions; PNG dimensions halved).
   If the second result exceeds the cap, return IMAGE_TOO_LARGE. Decode/encode
-  errors are terminal. Release bitmap and canvas resources. The byte limit
-  applies to output, not input; browser decode/resource limits may still fail.
+  errors are terminal. Release bitmap and canvas resources. The 10 MiB limit
+  applies to output; input limits are described in
+  [Picture input limits](#picture-input-limits-366).
 - PR 2: wire this client into all rich-text image paths, before immutable
   attachment IDs, hashing, local deduplication and server preflight. Keep
   account and editor ownership checks in the existing local-first pipeline;
@@ -63,6 +64,46 @@ an isolated worker and client; PR 2 connects the shared attachment paths.
   classify permanent failures, report them via the existing Activity Center
   and allow actionable recovery without infinite retry. Preserve authorization
   and retention rules. Library portability remains tracked in #354.
+
+## Picture input limits (#366)
+
+Decoding a large original can need far more memory than its file size suggests
+(a 48 MP picture is about 183 MiB once decoded), which can exhaust low-memory
+Chromebooks. The worker therefore checks the original before decoding it.
+
+| Limit | Value | Constant in `web/image-optimization.js` |
+| --- | --- | --- |
+| Output long edge (sharp on laptop screens) | 2560 px | `SCREEN_IMAGE_LONG_EDGE` |
+| Original file size | 50 MiB | `IMAGE_INPUT_MAX_BYTES` |
+| Original width × height | 60 megapixels (covers 48–50 MP phone photos; about 240 MB decoded) | `IMAGE_INPUT_MAX_MEGAPIXELS` |
+
+To change a limit, edit only the constant; failure messages derive from it.
+Then update this table and the matching rule in
+[business-rules.md](business-rules.md).
+
+- Read the width and height with bounded reads before decoding: the first
+  32 bytes for PNG, WebP and BMP; JPEG marker headers (and the EXIF APP1
+  segment, at most 64 KiB, for orientation); AVIF `ispe`/`irot` property
+  boxes. Never load the whole file to inspect it. The reader lives in
+  `shared/classes-data/rich-text-attachment.js` (`readPictureDimensions`).
+- Supported originals are JPEG, PNG, WebP, BMP and AVIF. Formats this
+  pipeline cannot size and resize (GIF, APNG, SVG, HEIC/HEIF, TIFF, ICO) are
+  rejected with `IMAGE_UNSUPPORTED`. Unrecognized, truncated or malformed
+  headers, and zero dimensions, are rejected with `IMAGE_INVALID` without
+  decoding.
+- Originals over the file-size limit fail with `IMAGE_INPUT_TOO_LARGE`; over
+  the pixel limit with `IMAGE_DIMENSIONS_TOO_LARGE`. Both are terminal and
+  ask for a smaller picture.
+- Accepted pictures larger than the output size are decoded with a resize
+  request (only the displayed long side, so EXIF/`irot` rotation cannot
+  distort them). Browsers may still decode at full size before scaling, so the
+  pixel limit is the actual memory bound. The canvas is sized from the decoded
+  bitmap, so the existing 2560 px, JPEG 85 %, one 42.5 % fallback and 10 MiB
+  output policy is unchanged.
+- Processing remains worker-only with one worker per picture; cancellation
+  terminates the worker. There is no main-thread fallback.
+- Measurement limitation: peak memory on a representative low-memory
+  Chromebook has not been measured yet (see `PROTOTYPE.md`).
 
 Tests for PR 1 use Node for the bounded encoding policy and actual Chromium
 module workers for native decoding/encoding, formats, cancellation and errors.
