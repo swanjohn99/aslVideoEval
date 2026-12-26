@@ -357,7 +357,8 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   if(workspace&&!picker)get('manager-note').textContent=reader()
     ?'Read-only tab. Browse saved content; close the other editor and reload this tab to edit.'
     :'Create or expand an entry to manage reusable content. Linked children are edited at their source.';
-  let catalog=[],busy=false,closed=false;
+  let catalog=[],busy=false,closed=false,refreshing=false;
+  const canDismiss=()=>!busy||(picker&&refreshing);
   const expanded=new Set(selectedEntryId?[selectedEntryId]:[]);
   let favoritesOnly=false;
   let activeTag='';
@@ -590,15 +591,15 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     get('refresh').disabled=busy;
     const create=page.querySelector('[data-create-template]');if(create)create.disabled=controlsDisabled();
     updateTransferControls();
-    get('close').disabled=busy;
+    get('close').disabled=!canDismiss();
   }
   let activeAct=Promise.resolve();
-  async function act(fn){
+  async function act(fn,isRefresh=false){
     if(busy||closed)return;
-    busy=true;status.textContent='';render();
+    refreshing=isRefresh;busy=true;status.textContent='';render();
     const work=(async()=>{
       try{await fn();if(workspace)await localCatalog();}catch(error){status.textContent=error.message||'Class Library request failed.';}
-      finally{busy=false;render();}
+      finally{busy=refreshing=false;render();}
     })();
     activeAct=work;
     return work;
@@ -653,7 +654,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   function refresh(){
     return act(async()=>{
       if(workspace){await localCatalog();render();await workspace.refresh();await localCatalog();status.textContent=pendingSummary()||catalog.length+' cached class templates.';return;}
-    });
+    },true);
   }
   async function syncLocal(){
     if(closed||!workspace)return;
@@ -681,15 +682,15 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       if(file)void importZip(file);
     };
   }
-  get('close').onclick=()=>{if(!busy){closed=true;tagPopover.dispose();unwatchCopies?.();onClose();}};
+  get('close').onclick=()=>{if(canDismiss()){closed=true;tagPopover.dispose();unwatchCopies?.();onClose();}};
   search.oninput=render;
   void refresh();
-  return {isBusy:()=>busy,refresh,syncLocal};
+  return {isBusy:()=>busy,refresh,syncLocal,dismiss:get('close').onclick};
 }
 export function openLibraryPicker({catalog,type,onChoose}){
   const dialog=document.createElement('dialog');dialog.className='unit-library-dialog';
   document.body.append(dialog);
   const browser=mountClassLibrary(dialog,{type,workspace:catalog.workspace(type),catalog,onChoose,onClose:()=>dialog.close()});
-  dialog.addEventListener('cancel',e=>{if(browser.isBusy())e.preventDefault();});
+  dialog.addEventListener('cancel',e=>{e.preventDefault();browser.dismiss();});
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();
 }

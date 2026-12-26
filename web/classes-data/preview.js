@@ -519,6 +519,12 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
     backLabel:'← Back to Classes',
     breadcrumb,
     editor:readOnly?null:editor,
+    viewerMedia:()=>{
+      const media=new CloudflareStorage();
+      media.setUser({id:resolved.source.accountId},{playbackOnly:true});
+      parentController.signal.addEventListener('abort',()=>media.setUser(null),{once:true});
+      return media;
+    },
     actions:{
       addToLibrary:readOnly?null:addToLibrary,
       back:()=>closeEmbeddedAuthoring()

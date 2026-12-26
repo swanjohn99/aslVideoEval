@@ -45,6 +45,10 @@ export function bindStudioShell(root, options, active, signal) {
   root.querySelector('#authoring-title').textContent = readOnly ? 'Studio' : 'Studio · Edit';
   moveAccountActions(root, signal);
   let item = options.item;
+  if(readOnly && item.quiz && !item.assessment){
+    const {quiz, ...saved}=item;
+    item={...saved,assessment:{...quiz,type:'quiz'}};
+  }
   let saving = false;
   const canWrite = () => !readOnly && active();
   const entry = instructionEntry(item, source, isLocked?.());
@@ -178,7 +182,7 @@ export function bindStudioShell(root, options, active, signal) {
     dialog.showModal();
   };
   const discussion = mountUnitDiscussion(stage, {
-    entry, mode, canWrite, onItemUpdated:null, isTeacher:true, userId:source.accountId, storage:editor.media,
+    entry, mode, canWrite, onItemUpdated:null, isTeacher:true, userId:source.accountId, storage:readOnly ? options.viewerMedia() : editor.media,
     chooseFeedbackLibrary:responses?.choose, saveFeedbackLibrary:responses?.save,
     onQueueInstructionVideo:readOnly?null:async(file,record)=>{
       if(!canWrite()||isLocked?.())throw Error('Instructions are locked.');
@@ -221,6 +225,13 @@ export function bindStudioShell(root, options, active, signal) {
     onSavePatch:save, onRefreshItem:updated => quiz.refresh(updated), onError:report, onStatus:report
   });
   quiz.refresh(item);
+  if(readOnly){
+    const questions=item.assessment?.questions || [];
+    stage.querySelectorAll('[data-authoring-quiz-row-meta]').forEach((meta,index)=>{
+      const choices=questions[index]?.choices;
+      if(choices?.length)meta.append(' · '+choices.map((text,i)=>String(i+1)+'. '+text).join(' · '));
+    });
+  }
   const dialog = stage.querySelector('[data-checkpoint-editor]');
   if(!readOnly&&options.actions?.addToLibrary){
     const copy=document.createElement('button');
