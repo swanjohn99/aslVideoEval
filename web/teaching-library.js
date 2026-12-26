@@ -1050,7 +1050,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-transfer-status').textContent='';
     const searchInput=$('teaching-library-search');
     searchInput.value='';
-    searchInput.placeholder=type==='response'?'Search responses…':'Search titles and descriptions…';
+    searchInput.setAttribute('placeholder',type==='response'?'Search responses…':'Search titles and descriptions…');
     $('teaching-library-validation-error').hidden=true;
     editorOpen=false;
     resetEditor();
