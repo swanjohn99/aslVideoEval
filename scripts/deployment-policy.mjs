@@ -13,7 +13,8 @@ export function candidateData(path) {
   if (executableInputs.has(path) || path.split('/').some(part => part.startsWith('.')) ||
       /(?:^|\/)(?:package(?:-lock)?\.json|.*\.config\.[^/]+)$/.test(path)) return false;
   return /^(?:web\/|shared\/|cloudflare\/|slide-recorder\/src\/)/.test(path) ||
-    /^migrations-personal\/[^/]+\.sql$/.test(path) || path === 'slide-recorder/index.html' ||
+    /^migrations-personal\/[^/]+\.sql$/.test(path) || /^help-articles\/[^/]+\.md$/.test(path) ||
+    path === 'slide-recorder/index.html' ||
     /^(?:docs\/|tests\/)/.test(path) || path === 'PROTOTYPE.md';
 }
 
