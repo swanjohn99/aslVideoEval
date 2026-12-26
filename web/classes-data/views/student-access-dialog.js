@@ -95,6 +95,7 @@ export function openStudentAccessDialog({
   invitationDisabledReason='',
   onUpdated
 }){
+  const launcherKey=document.activeElement?.dataset?.accessFocusKey;
   const isClass=kind==='class';
   const dialog=cloneHtmlTemplate('student-access-dialog-template');
   const $=selector=>dialog.querySelector(selector);
@@ -388,7 +389,14 @@ export function openStudentAccessDialog({
   $('[data-close]').onclick=close;
   $('[data-footer-close]').onclick=close;
   dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
-  dialog.onclose=()=>{closed=true;dialog.remove();};
+  dialog.onclose=()=>{
+    closed=true;
+    dialog.remove();
+    // The member count refresh can replace the row while the dialog is open.
+    if(launcherKey&&document.activeElement===document.body){
+      document.querySelector('[data-access-focus-key="'+CSS.escape(launcherKey)+'"]')?.focus({preventScroll:true});
+    }
+  };
 
   document.body.append(dialog);
   renderState();

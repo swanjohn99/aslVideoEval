@@ -468,6 +468,7 @@ function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=n
     if(badge)name.append(badge);
     const count=cs?.memberCount??item.members?.length??0;
     const students=accessButton(`${count} student${count===1?'':'s'}`,()=>run(()=>openClassAccess(item)),{disabled:busy,label:`Manage student access for ${item.title||item.name}`});
+    students.dataset.accessFocusKey='class-access:'+item.id;
     if(!expanded){
       const favorite=organizer.favorite(item);favorite.disabled=!enabled;
       name.append(favorite);
@@ -594,6 +595,7 @@ function contentRow(item,unit,course,enabled,match,graceCount=0){
       label:`Manage student access for ${item.title||item.name}, currently ${accessInfo.text}`
     });
     const studentsCell=cloneHtmlTemplate('hierarchy-students-cell-template');
+    accessBtn.dataset.accessFocusKey='assignment-access:'+item.id;
     studentsCell.append(accessBtn);
     row.append(studentsCell);
   }

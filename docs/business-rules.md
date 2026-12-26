@@ -39,6 +39,7 @@ This file records agreed product behavior across ClipResponse. It applies wherev
 - **Assignment start time.** Only assignments expose an editable start clock, to minute precision, in the class timezone. A newly selected date defaults to midnight or the exact inherited parent start on that date if later. An explicit clock edit must satisfy the existing exact timestamp constraints; it never changes the due date, grace period, or manual closure. Clearing the date clears the explicit start and inherits the parent's date and time. Untouched timestamps retain their full precision. Repeated DST times use the earlier instant and skipped times advance by the gap, with the resolved start shown in the editor. Classes, units, and lessons retain date-only controls.
 - When a class's time zone changes, future scheduled dates and times keep their local calendar date and clock time in the new zone. A deadline of Friday at 5 p.m. New York time becomes Friday at 5 p.m. Chicago time. A manual closure keeps its original instant.
 - Changing the class's default deadline hour leaves existing assignment deadlines in place. Newly scheduled assignments use the new default. Teachers can change an existing assignment's deadline individually.
+- When submission settings have unsaved changes or a save is pending, request confirmation before leaving the page. Staying preserves the draft for retry. Leaving does not cancel a write already sent.
 
 ## Assignment student lists and versions
 

@@ -53,14 +53,29 @@ export function openSubmissionSettingsDialog({timezone='',deadline='',universal=
   const zones=[...new Set(['UTC','America/New_York','America/Chicago','America/Denver','America/Los_Angeles','America/Phoenix','Pacific/Honolulu','Asia/Kolkata',...(Intl.supportedValuesOf?.('timeZone')||[]),...(timezone?[timezone]:[])])].sort();
   zone.replaceChildren(new Option('Select timezone',''),...zones.map(value=>new Option(value.replaceAll('_',' '),value)));
   zone.value=timezone;time.value=deadline;
+  const changed=()=>zone.value!==timezone||time.value!==deadline;
+  const beforeUnload=event=>{
+    if(!dialog.open||(!save.disabled&&!changed()))return;
+    event.preventDefault();
+    event.returnValue='';
+  };
   const dismiss=()=>{
     if(save.disabled){note.textContent='Saving settings… Please wait before closing.';return;}
-    if((zone.value!==timezone||time.value!==deadline)&&!confirm('Discard unsaved submission settings?'))return;
+    if(changed()&&!confirm('Discard unsaved submission settings?'))return;
     dialog.close();
   };
   cancel.onclick=dismiss;
+  // Handle Escape before a native cancel can re-enter the discard prompt.
+  dialog.onkeydown=event=>{
+    if(event.key!=='Escape'||event.defaultPrevented)return;
+    event.preventDefault();
+    if(!event.repeat)dismiss();
+  };
   dialog.oncancel=event=>{event.preventDefault();dismiss();};
-  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  dialog.addEventListener('close',()=>{
+    globalThis.removeEventListener?.('beforeunload',beforeUnload);
+    dialog.remove();
+  },{once:true});
   form.onsubmit=async event=>{
     event.preventDefault();
     if(save.disabled||!zone.value||!time.value)return;
@@ -70,4 +85,5 @@ export function openSubmissionSettingsDialog({timezone='',deadline='',universal=
     finally{save.disabled=cancel.disabled=false;zone.disabled=time.disabled=false;}
   };
   document.body.append(dialog);dialog.showModal();
+  globalThis.addEventListener?.('beforeunload',beforeUnload);
 }
