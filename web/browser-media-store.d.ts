@@ -81,6 +81,7 @@ export interface BrowserMediaStore {
   clearRecoveryRecording(assignmentId:string,owner?:string):Promise<boolean>;
   markAttachmentSynced(id:string,owner?:string):Promise<LocalMedia>;
   markAttachmentFailed(id:string,owner:string,failure:{code:string,message:string,status?:number|null,reported?:boolean}):Promise<LocalMedia>;
+  discardUnclaimedAttachment(id:string,owner:string):Promise<boolean>;
   acceptMedia(options: {mediaId:string;destination:Record<string,unknown>;target:Record<string,unknown>;
     mutation:Record<string,unknown>;owner?:string}):Promise<{mediaId:string;jobId:string;localRevision:number}>;
   saveDraft(identity:Record<string,unknown>,value:unknown):Promise<unknown>;

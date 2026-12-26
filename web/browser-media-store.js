@@ -193,6 +193,20 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
       };
     });
   }
+  // Remove an attachment staged by a save that was cancelled after the write
+  // committed, so no document can reference it. Synced or other records are
+  // kept; bytes are released only when no other logical record points at them.
+  function discardUnclaimedAttachment(id,owner){
+    return transact(['media','local_blobs'],'readwrite',(tx,set)=>{
+      const media=tx.objectStore('media'),key=makeKey(ownerOf(owner),id),request=media.get(key);
+      request.onsuccess=()=>{
+        const record=request.result;
+        if(record?.kind!=='attachment-upload'||record.status==='synced'){set(false);return;}
+        media.delete(key);
+        releasePhysical(tx,record.blobKey,()=>set(true));
+      };
+    });
+  }
   function readBlob(id, owner) {
     const account=ownerOf(owner);
     return transact(['media','local_blobs'],'readonly',(tx,set)=>{
@@ -784,7 +798,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     return bytes;
   }
 
-  return { open, saveLocal, replaceRecoveryRecording, readRecoveryRecording, clearRecoveryRecording, markAttachmentSynced, markAttachmentFailed, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
+  return { open, saveLocal, replaceRecoveryRecording, readRecoveryRecording, clearRecoveryRecording, markAttachmentSynced, markAttachmentFailed, discardUnclaimedAttachment, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
     requestDone, requestSubmit, requestPublish, acknowledgeAction,clearResetFinalIntent,
     stageFinalIntent, readFinalIntent, markFinalAcknowledged, pinOrdinaryPayload, markOrdinaryRejected, getAssetAlias,
     readBlob, fingerprintMedia, promoteFingerprint, attachCachedFingerprint, getMedia, getJob, listJobs, listMedia, listAssetAliases, addPin, removePin,
