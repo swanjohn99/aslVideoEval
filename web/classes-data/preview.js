@@ -827,8 +827,8 @@ async function start(){
     account=initialStatus.account_id;
     parsedUser=initialStatus.user||null;
     if(cachedShell){
-      document.querySelector('meta[name="classes-account"]').content=account;
-      document.querySelector('meta[name="classes-user"]').content=JSON.stringify(parsedUser);
+      document.querySelector('meta[name="classes-account"]')?.setAttribute('content',account);
+      document.querySelector('meta[name="classes-user"]')?.setAttribute('content',JSON.stringify(parsedUser));
     }
   }
   if(globalThis.navigator?.onLine===true&&account){
