@@ -308,6 +308,7 @@ export function parseBrowserCliArgs(argv = process.argv.slice(2)) {
 
 export function buildChildEnv(parsed, baseEnv = process.env, io) {
   const env = {...baseEnv};
+  if (parsed.verbose) env.ASL_BROWSER_VERBOSE = '1';
   if (parsed.debug) {
     env.PWDEBUG = '1';
     env.HEADED = '1';
@@ -399,7 +400,6 @@ function defaultSpawn(suite, env, verbose) {
   }
   if (suite.runner !== 'npm') throw new Error('Unknown browser suite runner: ' + suite.runner);
   if (verbose) {
-    childEnv.ASL_BROWSER_VERBOSE = '1';
     // Playwright's list reporter appends lines when terminal cursor updates are disabled.
     childEnv.PLAYWRIGHT_FORCE_TTY = '0';
     if (process.stdout.hasColors?.() && childEnv.FORCE_COLOR === undefined) childEnv.FORCE_COLOR = '1';
