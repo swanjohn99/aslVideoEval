@@ -81,7 +81,7 @@ export async function mountStudentQuiz(root, assignment, storage) {
           <div class="student-quiz-time"><span data-time>00:00</span><span data-duration>00:00</span></div>
           <input class="student-quiz-slider" type="range" min="0" max="1" step=".05" value="0" aria-label="Video progress, limited to the next question">
           <div class="student-quiz-markers" aria-label="Video question checkpoints"></div>
-          <div class="student-quiz-actions"><button type="button" data-play>▶ Play</button><span data-speed></span><span class="student-quiz-status" data-status>Answer each checkpoint to continue.</span></div>
+          <div class="student-quiz-actions"><button type="button" data-play>▶ Play</button><span data-speed></span><span class="student-quiz-status" data-status role="status" aria-live="polite">Answer each checkpoint to continue.</span></div>
         </div>
       </section>
       <aside class="student-quiz-panel" aria-label="Video quiz questions">
@@ -172,7 +172,12 @@ export async function mountStudentQuiz(root, assignment, storage) {
     form.setAttribute('aria-label','Answer quiz question');
     let field;
     if (pending.question_type === 'multiple_choice') {
-      field = document.createElement('div');
+      field = document.createElement('fieldset');
+      field.className = 'student-quiz-fieldset';
+      const legend = document.createElement('legend');
+      legend.className = 'sr-only';
+      legend.textContent = pending.prompt || 'Choose an answer';
+      field.append(legend);
       pending.options.forEach((option, index) => {
         const row = document.createElement('label');row.className='student-quiz-choice';
         const radio = document.createElement('input');
@@ -181,7 +186,14 @@ export async function mountStudentQuiz(root, assignment, storage) {
         row.append(radio,text);field.append(row);
       });
     } else {
+      const answerId = 'quiz-written-answer-' + String(pending.id || 'current').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const answerLabel = document.createElement('label');
+      answerLabel.className = 'sr-only';
+      answerLabel.htmlFor = answerId;
+      answerLabel.textContent = pending.prompt ? 'Answer: ' + pending.prompt : 'Write your answer';
+      form.append(answerLabel);
       field = document.createElement('textarea');
+      field.id = answerId;
       field.required=true;field.maxLength=3000;field.placeholder='Write your answer…';
     }
     const button = document.createElement('button');button.type='submit';button.textContent=editing?'Resubmit answer':'Submit answer';

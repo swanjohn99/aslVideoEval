@@ -17,8 +17,10 @@ export async function recordCameraVideo({
   dialog.className = 'student-record-dialog unified-record-dialog';
   dialog.style.cssText = videoDialogStyle;
   const heading = document.createElement('h2');
+  heading.id = 'unified-recorder-heading-' + (globalThis.crypto?.randomUUID?.() || Date.now());
   heading.textContent = title;
   heading.style.color = '#000';
+  dialog.setAttribute('aria-labelledby', heading.id);
   const status = document.createElement('p');
   status.style.color = '#000';
   status.setAttribute('role','status');

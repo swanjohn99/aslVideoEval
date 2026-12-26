@@ -158,7 +158,7 @@ function decorateResponseLibraryHeader(library){
   const brand=header?.querySelector('.library-brand');
   if(brand&&!brand.querySelector('.brand-caption')){
     const label=document.createElement('span');
-    label.textContent='VisiblyEd';
+    label.textContent='VisiblyEd ';
     const caption=document.createElement('span');
     caption.className='brand-caption';
     caption.textContent='CLIPRESPONSE';

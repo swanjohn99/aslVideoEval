@@ -268,7 +268,8 @@ function lifecycle(kind,item,course,enabled,unit=null,graceCount=0){
   const label=date.querySelector('.classes-outline-inheritance');
   if(schedule.inheritance){label.textContent=schedule.inheritance;label.dataset.align=schedule.alignment;}else label.remove();
   date.title=[schedule.detail,schedule.explanation].filter(Boolean).join('\n');
-  date.setAttribute('aria-label','Edit schedule for '+item.title+', currently '+schedule.detail+(schedule.explanation?'. '+schedule.explanation:''));
+  const visibleSchedule=[schedule.label,schedule.inheritance].filter(Boolean).join(' ');
+  date.setAttribute('aria-label',(visibleSchedule?visibleSchedule+' — ':'')+'Edit schedule for '+item.title+', currently '+schedule.detail+(schedule.explanation?'. '+schedule.explanation:''));
   const status=menu(item.publication_state==='published'?'Published ▾':'Draft ▾',[
     ['Publish',()=>command({type:'lifecycle',target_id:item.id,operation:'publish'}),!enabled||item.publication_state==='published',undefined,'publish-node'],
     ['Draft',()=>{if(!confirmUnpublishIfLocked(kind,item,course))return;return command({type:'lifecycle',target_id:item.id,operation:'draft'});},!enabled||item.publication_state==='draft',undefined,'draft-node']
@@ -445,7 +446,7 @@ function classStatusBadge(cs){
 function accessButton(text,fn,{restricted=false,disabled=false,label=''}={}){
   const node=button('',fn,'classes-access-trigger'+(restricted?' is-restricted':''),disabled);
   node.append(cloneHtmlTemplate('hierarchy-icon-users-template'),el('span','',text));
-  if(label)node.setAttribute('aria-label',label);
+  if(label)node.setAttribute('aria-label',text&&!label.toLowerCase().includes(text.toLowerCase())?`${text} — ${label}`:label);
   return node;
 }
 function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=null,canDelete=enabled,graceCount=0){
@@ -552,7 +553,7 @@ function openInStudio({kind,item,unit,course,returnFocus}){
 function makeContentStudioButton({item,unit,course,cs,enabled}){
   const reader=latest?.readOnly===true;
   const studioBtn=button(reader?'View in Studio':'Edit in Studio',()=>run(()=>openInStudio({kind:item.kind,item,unit,course,returnFocus:studioBtn})),'secondary classes-edit-in-studio',!reader&&!enabled);
-  studioBtn.setAttribute('aria-label',(reader?'View ':'Edit ')+(item.title||item.name)+' in Studio');
+  studioBtn.setAttribute('aria-label',(reader?'View in Studio: ':'Edit in Studio: ')+(item.title||item.name));
   const reason=!reader&&!enabled?studioDisabledReason({editable:canEdit(),course,state:cs}):'';
   if(reason){
     studioBtn.title=reason;

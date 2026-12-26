@@ -28,8 +28,8 @@ function buildClassesShell({heading,type,routeType,accountHost,activityHost}){
   brand.setAttribute('aria-label','VisiblyEd ClipResponse home');
   const mark=el('span','brand-mark');
   mark.setAttribute('aria-hidden','true');
-  mark.append(el('b','','s.'),el('i'),el('i'),el('i'));
-  const brandText=el('span','','VisiblyEd');
+  mark.append(el('b'),el('i'),el('i'),el('i'));
+  const brandText=el('span','','VisiblyEd ');
   brandText.append(el('span','brand-caption','CLIPRESPONSE'));
   brand.append(mark,brandText);
 
