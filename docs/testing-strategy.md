@@ -317,10 +317,10 @@ By default the runner stops at the first failed suite. Add `--continue-on-failur
 
 See [browser acceptance timings](browser-acceptance-timing.md) for the #570 measurements of repeated browser work and independent replay.
 
-For [visual checks](#instructions-for-test-creators), `npm run test:browser -- … --verbose` automatically sets `ASL_BROWSER_VERBOSE=1` for npm suites. Node tests and standalone scripts inherit the variable from the shell. For example, to see the archive review steps in Bash or zsh, run:
+For [visual checks](#instructions-for-test-creators), the browser runner automatically sets `ASL_BROWSER_VERBOSE=1` for npm suites, Node tests and standalone scripts whenever you pass `--verbose`. To see the archive review steps, run:
 
 ```sh
-ASL_BROWSER_VERBOSE=1 node scripts/browser-test-runner.mjs --head --verbose --node-test tests/functional-sync/browser/archive-import.test.js
+node scripts/browser-test-runner.mjs --head --verbose --node-test tests/functional-sync/browser/archive-import.test.js
 ```
 
 Omit `--verbose` for the runner’s standard output. Verbose mode shows suite and test starts, progress, outcomes, durations, and failure details as the underlying runner emits them. Node 22 may buffer events from later files while an earlier file is running. The recorder also shows explicit Playwright `test.step` steps. Standalone scripts report their start, elapsed time and exit outcome, alongside their existing output.
