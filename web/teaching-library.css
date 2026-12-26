@@ -2,7 +2,7 @@
 .cloud-portal.teaching-library-route .cloud-main{max-width:1320px;padding-top:0}
 #teaching-library-page{display:flex;flex-direction:column;gap:.55rem;min-height:calc(100dvh - 100px);color:#17324d}
 #teaching-library-page [hidden],#teaching-library-page[hidden]{display:none!important}
-.teaching-library-toolbar{position:sticky;top:0;z-index:20;background:#f4f7fb;border-bottom:1px solid #d5e1eb;padding:.65rem 0 .4rem;display:grid;gap:.5rem}
+.teaching-library-toolbar:not(.portal-topbar){position:sticky;top:0;z-index:20;background:#f4f7fb;border-bottom:1px solid #d5e1eb;padding:.65rem 0 .4rem;display:grid;gap:.5rem}
 .teaching-library-header{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}
 .teaching-library-header h1{margin:0;font-size:1.18rem;font-weight:700;white-space:nowrap}
 #teaching-library-search{flex:1 1 220px;min-width:0;padding:.55rem .75rem;border:1px solid #9aafc0;border-radius:9px;background:#fff;color:#17324d}
@@ -108,10 +108,11 @@
 [contenteditable="true"] .rich-text-attachment-remove{display:inline-block}
 
 /* Classes-aligned header and accordion, shared by all three library types. */
-.cloud-portal.teaching-library-route .portal-topbar{display:none!important}
+.cloud-portal.teaching-library-route .portal-topbar:not(.class-library-topbar){display:none!important}
 .cloud-portal.teaching-library-route .cloud-main{max-width:none;padding:0 0 3rem}
 #teaching-library-page{width:100%;min-height:100dvh;box-sizing:border-box;gap:.55rem;font-family:system-ui,sans-serif}
-.teaching-library-toolbar{background:#f4f7fb;padding:0 0 .45rem;gap:.4rem;z-index:40}
+.teaching-library-toolbar:not(.portal-topbar){background:#f4f7fb;padding:0 0 .45rem;gap:.4rem;z-index:40}
+.portal-topbar.class-library-topbar .class-library-close{flex:0 0 40px;width:40px;height:40px;min-height:40px;padding:0;font-size:1.85rem;line-height:1;font-weight:500;border-radius:9px}
 .teaching-library-header{box-sizing:border-box;width:100%;background:#fff;border-bottom:1px solid #dbe4ed;min-height:55px;padding:6px 20px;gap:.65rem;flex-wrap:nowrap}
 .library-brand{display:inline-flex;align-items:center;gap:8px;flex-shrink:0;font:650 1rem/1.1 system-ui,sans-serif;letter-spacing:-.02em;text-decoration:none;color:#17324d}
 .library-brand .brand-caption{display:block;font-size:.58rem;font-weight:700;letter-spacing:.12em;color:#52677b;margin-top:2px}
@@ -129,7 +130,7 @@
 .library-account-slot:empty{display:none}
 #teaching-library-page .library-account-slot summary{border-radius:50%}
 #teaching-library-page #teaching-library-close{flex:0 0 40px;width:40px;height:40px;padding:0;font-size:1.85rem;line-height:1;font-weight:500}
-.teaching-library-toolbar>:not(.teaching-library-header),.teaching-library-scroll,.teaching-library-pending{box-sizing:border-box;width:100%;max-width:1320px;margin-inline:auto;padding-inline:1.5rem;min-width:0}
+.teaching-library-toolbar:not(.portal-topbar)>:not(.teaching-library-header),.teaching-library-scroll,.teaching-library-pending{box-sizing:border-box;width:100%;max-width:1320px;margin-inline:auto;padding-inline:1.5rem;min-width:0}
 .teaching-library-item,.teaching-library-preview-panel{box-shadow:none}
 .library-entry-header>.library-extra-menu>summary{display:grid;place-items:center;width:100%;min-height:34px;box-sizing:border-box;padding:.35rem .5rem;font-weight:600;font-size:.78rem}
 .library-editor-body{border-top:1px solid #e3ebf1}
@@ -140,6 +141,11 @@
 #shared-response-library-dialog{box-sizing:border-box;padding:0;overflow:auto}
 #shared-response-library-dialog #teaching-library-page{max-width:none;margin:0}
 #response-library-status{max-width:1320px;margin-inline:auto;padding-inline:1.5rem}
+@media(max-width:1120px) and (min-width:901px){
+ .teaching-library-header{padding:6px 12px;gap:.45rem}
+ .library-search{padding:0 .55rem;gap:.4rem}
+ #teaching-library-page .teaching-library-header>.library-extra-menu>summary{padding:0 .6rem}
+}
 @media(max-width:900px){
  .teaching-library-header{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:.4rem;padding:5px 12px}
  .library-brand{grid-column:1;grid-row:1;justify-self:start}
@@ -149,7 +155,7 @@
  #teaching-library-new-entry{grid-column:2;grid-row:2;padding-inline:.55rem}
  .teaching-library-header>.library-extra-menu{grid-column:3;grid-row:2}
  .library-search{grid-column:1/-1;grid-row:3}
- .teaching-library-toolbar>:not(.teaching-library-header),.teaching-library-scroll,.teaching-library-pending{padding-inline:.7rem}
+ .teaching-library-toolbar:not(.portal-topbar)>:not(.teaching-library-header),.teaching-library-scroll,.teaching-library-pending{padding-inline:.7rem}
 }
 @media(max-width:400px){
  .teaching-library-header h1{font-size:1rem}
@@ -217,7 +223,7 @@
 #teaching-library-page .library-content-icons[hidden]{display:none}
 #teaching-library-page .library-content-icons svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
 #teaching-library-page .library-rename-trigger{flex:none;width:auto;min-width:26px;min-height:28px;padding:.15rem .3rem;color:#075b9d;border:0;background:transparent;font-size:1rem}
-#teaching-library-page #teaching-library-title{flex:0 1 auto;width:auto;min-width:2ch;max-width:100%;field-sizing:content}
+#teaching-library-page #teaching-library-title{flex:1 1 260px;width:auto;min-width:0;max-width:420px}
 #teaching-library-page .library-inline-rename{display:flex;align-items:center;gap:.3rem;min-width:0;flex:1;flex-wrap:wrap}
 #teaching-library-page .library-inline-rename input{flex:1 1 100px;width:0;min-width:0;box-sizing:border-box;padding:.35rem;border:1px solid #9aafc0;border-radius:6px}
 #teaching-library-page .library-inline-rename button{min-height:28px;padding:.25rem .4rem;font-size:.78rem}

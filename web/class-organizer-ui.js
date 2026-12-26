@@ -95,7 +95,19 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
         if(metadataBusy||!beforeChange())return;
         if(activePicker&&activePicker()===false)return;
         from.value=selection.from;to.value=selection.to;note.textContent='';validate();
-        positionTagPopover(pop,rangeButton);from.focus({preventScroll:true});
+        positionTagPopover(pop,rangeButton);
+        const rect=rangeButton.getBoundingClientRect();
+        const top=Math.max(12,Math.round(rect.bottom+6));
+        const availableBelow=window.innerHeight-top-12;
+        if(availableBelow<180&&rect.top>availableBelow){
+          const height=pop.offsetHeight;
+          pop.style.top=Math.max(12,Math.round(rect.top-height-6))+'px';
+          pop.style.maxHeight=Math.max(160,Math.round(rect.top-18))+'px';
+        }else{
+          pop.style.top=top+'px';
+          pop.style.maxHeight=Math.max(160,Math.round(availableBelow))+'px';
+        }
+        from.focus({preventScroll:true});
       };
       cancel.onclick=()=>{pop.hidePopover();rangeButton.focus({preventScroll:true});};
       function validate(){

@@ -312,8 +312,8 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .cloud-classes-mode .brand-caption{display:none}
 .cloud-classes-mode .cloud-main{max-width:1320px;padding:0 1.5rem 4rem}
 .classes-toolbar:not([hidden]){display:flex;flex:1;min-width:0;align-items:center;gap:.65rem}
-.classes-toolbar .class-search{flex:1;min-width:0;max-width:none}
-.classes-toolbar #add-class,.classes-toolbar .teaching-menu,.classes-title{flex-shrink:0}
+.classes-toolbar .class-search{flex:1;min-width:180px;max-width:none}
+.classes-toolbar #add-class,.classes-toolbar #add-class-from-library,.classes-toolbar .teaching-menu,.classes-title{flex-shrink:0;white-space:nowrap}
 .classes-toolbar .teaching-menu>summary{padding:0 .8rem;font-weight:600}
 .classes-title .eyebrow{margin:0;color:#52677b;font-size:.67rem;letter-spacing:.1em}
 .classes-title h1{margin:0;font-size:1.18rem;line-height:1.2;font-weight:700}
@@ -324,7 +324,9 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .teaching-menu>summary,.row-menu>summary{display:grid;place-items:center;min-width:40px;min-height:40px;border:1px solid #9aafc0;border-radius:9px;background:#fff;color:#174d76;cursor:pointer;list-style:none;font-weight:800}
 .teaching-menu>summary::-webkit-details-marker,.row-menu>summary::-webkit-details-marker{display:none}
 .teaching-menu nav,.row-menu-options{position:absolute;z-index:30;top:calc(100% + 5px);right:0;display:grid;min-width:190px;padding:.4rem;border:1px solid #9aafc0;border-radius:10px;background:white;box-shadow:0 8px 24px #17324d24}
+.teaching-menu nav{min-width:240px}
 .teaching-menu nav a,.teaching-menu nav button,.row-menu-options button{display:flex;justify-content:flex-start;width:100%;padding:.55rem .65rem;border:0;border-radius:6px;background:#fff;color:#17324d;text-decoration:none;text-align:left;font-weight:500}
+.teaching-menu nav a,.teaching-menu nav button{white-space:nowrap}
 .teaching-menu nav a:hover,.teaching-menu nav button:hover,.row-menu-options button:hover{background:#e9f1f8}
 .classes-section{padding-top:.55rem}.classes-section #class-search-status:empty{display:none}
 .class-period-filters{display:flex;gap:.5rem;margin:0 0 .75rem}.class-period-filters button[aria-pressed="true"]{background:#0b609b;color:#fff;border-color:#0b609b}
@@ -363,13 +365,19 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .inline-rename button{min-height:32px;padding:.25rem .5rem;font-size:.78rem}
 .archived-classes-section{padding-top:.8rem}.archived-classes-section>#toggle-archived-classes{min-height:36px;margin-bottom:.5rem}
 .cloud-portal .teaching-menu nav a:focus-visible,.cloud-portal .row-menu-options button:focus-visible,.cloud-portal .accordion-row button:focus-visible{outline:3px solid #075b9d;outline-offset:2px}
+@media(max-width:1180px){
+ .cloud-classes-mode .portal-topbar{flex-wrap:wrap;gap:.4rem .65rem}
+ .cloud-classes-mode .portal-topbar>.account-actions{order:1;margin-left:auto}
+ .cloud-portal #classes-back{order:1}
+ .classes-toolbar:not([hidden]){order:2;flex:1 0 100%;padding-bottom:.2rem}
+}
 @media(max-width:700px){
  .cloud-portal:not(.landing-mode) .cloud-main{padding:0 .7rem 3rem}
  .cloud-classes-mode .portal-topbar{padding:5px 12px;flex-wrap:wrap;gap:.4rem}
  .cloud-classes-mode .portal-topbar>.account-actions{order:1;margin-left:auto}
- .classes-toolbar:not([hidden]){order:2;flex:1 0 100%;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:.4rem;padding-bottom:.2rem}
- .classes-title{grid-column:1;grid-row:1}.classes-toolbar .class-search{grid-column:1/-1;grid-row:2}
- .classes-toolbar>#add-class{grid-column:2;grid-row:1}.classes-toolbar>.teaching-menu{grid-column:3;grid-row:1}
+ .classes-toolbar:not([hidden]){order:2;flex:1 0 100%;display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;padding-bottom:.2rem}
+ .classes-title{order:1;margin-right:auto}.classes-toolbar .class-search{order:3;flex:1 0 100%;min-width:0}
+ .classes-toolbar>:is(#add-class,#add-class-from-library,.teaching-menu,.classes-student-btn){order:2}
  .class-accordion-row{grid-template-columns:32px minmax(0,1fr) 36px;gap:.4rem}
  .class-accordion-row .accordion-meta{grid-column:2;grid-row:2;margin-top:-.25rem;font-size:.75rem}.class-accordion-row .row-menu{grid-column:3;grid-row:1}
  .class-expanded-panel{padding:.25rem .6rem .75rem}.access-actions{grid-template-columns:1fr}.access-actions>button{justify-self:start}

@@ -1048,7 +1048,9 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     favoritesOnly=false;
     selectedTags.clear();
     $('teaching-library-transfer-status').textContent='';
-    $('teaching-library-search').value='';
+    const searchInput=$('teaching-library-search');
+    searchInput.value='';
+    searchInput.placeholder=type==='response'?'Search responses…':'Search titles and descriptions…';
     $('teaching-library-validation-error').hidden=true;
     editorOpen=false;
     resetEditor();

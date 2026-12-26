@@ -145,8 +145,16 @@ function renderSaveStatus(){
   else if(last){label='All changes saved';tone='success';}
   else if(s?.dashboard){label='All changes saved';}
   saveLabel.textContent=label;saveStatus.dataset.tone=tone;saveStatus.hidden=!label;
-  saveTime.textContent=label&&Number.isSafeInteger(last?.accepted_at)?'Last confirmed: '+new Date(last.accepted_at).toLocaleString()+' · Rev '+last.committed_revision:'';
-  saveTime.hidden=!saveTime.textContent;
+  if(label&&Number.isSafeInteger(last?.accepted_at)){
+    saveTime.replaceChildren(
+      document.createTextNode('Last confirmed: '+new Date(last.accepted_at).toLocaleString()+' · '),
+      el('span','classes-save-rev','Rev '+last.committed_revision)
+    );
+    saveTime.hidden=false;
+  }else{
+    saveTime.textContent='';
+    saveTime.hidden=true;
+  }
   const count=s?.saveableCount||0;
   $('save').textContent=savingWorkspace||s?.sending?'Saving…':count>0?`Save changes (${count})`:'Save changes';
 }

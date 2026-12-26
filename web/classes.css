@@ -6,8 +6,9 @@
 .classes-preview .classes-edit-fields textarea{min-height:110px;resize:vertical}
 .classes-preview .classes-notice [hidden],.classes-preview [hidden]{display:none!important}
 
-.classes-preview .classes-save-status{display:flex;flex-direction:column;gap:2px;min-width:0;max-width:245px;font-size:.82rem;line-height:1.25;text-align:right;font-weight:600}
+.classes-preview .classes-save-status{display:flex;flex-direction:column;gap:2px;min-width:0;max-width:280px;font-size:.82rem;line-height:1.25;text-align:right;font-weight:600}
 .classes-preview .classes-save-status small{font-size:.72rem;font-weight:400;color:var(--muted,#536273)}
+.classes-preview .classes-save-rev{white-space:nowrap}
 .classes-preview .classes-save-status[data-tone=success]{color:#166534}
 .classes-preview .classes-save-status[data-tone=warning]{color:#92400e}
 .classes-preview .classes-class-badge{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font-size:.74rem;font-weight:600;background:#fef3c7;color:#92400e;margin-left:6px}
@@ -36,6 +37,8 @@ body.cloud-classes-mode.classes-preview .browser-expanded-row>.browser-end-cell{
 .classes-preview .classes-node-editor .class-settings-section textarea{min-height:110px;resize:vertical}
 .classes-preview .classes-node-editor .classes-assessment-editor,.classes-preview .classes-node-editor .classes-studio-callout{border-top:0;padding-top:17px}
 .classes-preview .classes-node-editor .class-settings-section input[type=checkbox]{width:auto;min-height:0}
+.classes-preview dialog.classes-node-editor input[type="time"]{max-width:180px}
+.classes-preview dialog.classes-node-editor .schedule-slider-editor .schedule-clear-date:disabled{opacity:1;background:transparent;border:0;color:var(--ui-muted,#52677b);cursor:not-allowed}
 
 /* Assignment specialization: compact Option A response choices, video rules, and deadline summary. */
 .classes-preview .classes-assessment-editor .classes-response-choices{border:0;padding:0;margin:0;display:grid;gap:8px}
@@ -394,7 +397,7 @@ body.cloud-classes-mode.classes-preview:not(.classes-student-mode) .classes-edit
 }
 @media(max-width:1100px){
   body.cloud-classes-mode.classes-preview:not(.classes-student-mode) .browser-sort-header{
-    grid-template-columns:minmax(0,1fr) auto auto;padding-left:8px;
+    display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:4px 12px;padding-left:8px;
   }
   body.cloud-classes-mode.classes-preview:not(.classes-student-mode) .browser-sort-header>:is(.browser-sort-students,.browser-sort-actions){display:none}
   body.cloud-classes-mode.classes-preview:not(.classes-student-mode) :is(.teaching-class:not(.student-class) .browser-outline-row,.teacher-content-outline)>.browser-students-cell:has(.classes-students-empty){display:none}

@@ -14,7 +14,7 @@ export function searchableBreadcrumb(select, label) {
 
   const noun = label.toLowerCase(), plural = plurals[label];
   const wrapper = document.createElement('span');
-  wrapper.style.cssText = 'display:inline-flex;align-items:center;flex:none;max-width:min(42vw,330px);vertical-align:middle';
+  wrapper.style.cssText = 'display:inline-flex;align-items:center;flex:0 1 auto;min-width:84px;max-width:min(26vw,280px);vertical-align:middle';
   const trigger = document.createElement('button');
   trigger.type = 'button';
   trigger.className = 'quiet breadcrumb-switcher';

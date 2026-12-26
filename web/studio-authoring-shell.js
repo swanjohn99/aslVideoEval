@@ -20,13 +20,13 @@ function instructionEntry(item, source, locked) {
 }
 
 function moveAccountActions(root, signal) {
-  const header = root.querySelector('.authoring-header');
+  const target = root.querySelector('[data-authoring-actions]') || root.querySelector('.authoring-header');
   for (const id of ['background-activity','account-menu-host']) {
     const node = document.getElementById(id);
     if (!node) continue;
     const slot = document.createComment(id);
     node.before(slot);
-    header.append(node);
+    target.append(node);
     signal.addEventListener('abort', () => slot.replaceWith(node), {once:true});
   }
 }
@@ -225,7 +225,10 @@ export function bindStudioShell(root, options, active, signal) {
   if(!readOnly&&options.actions?.addToLibrary){
     const copy=document.createElement('button');
     copy.type='button';copy.className='secondary';copy.textContent='Add to Library';copy.setAttribute('data-testid','add-to-library');
-    root.querySelector('.authoring-header').append(copy);
+    const actionsHost=root.querySelector('[data-authoring-actions]')||root.querySelector('.authoring-header');
+    const firstAccountControl=actionsHost.querySelector('#background-activity, #account-menu-host');
+    if(firstAccountControl)firstAccountControl.before(copy);
+    else actionsHost.append(copy);
     signal.addEventListener('abort',()=>copy.remove(),{once:true});
     copy.onclick=async()=>{
       if(!canWrite()||copy.disabled)return;

@@ -9,7 +9,7 @@ try{const next=new URL(new URLSearchParams(location.search).get('next')||'/studi
 form.addEventListener('change',()=>{
   const view=new FormData(form).get('view');
   button.disabled=!ready||!view;
-  button.textContent=view==='teaching'?'Continue as teacher':'Continue as student';
+  button.textContent=view==='teaching'?'Continue as teacher':view==='participating'?'Continue as student':'Select a role to continue';
   document.querySelector('#example-action').textContent=view==='teaching'?'Switch to Student mode':'Switch to Teacher mode';
 });
 form.addEventListener('submit',async event=>{

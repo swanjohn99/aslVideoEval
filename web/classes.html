@@ -17,7 +17,7 @@
 <div class="classes-title"><h1>Classes</h1></div>
 <label class="class-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search selected classes, units, lessons and assignments</span><input id="class-search" type="search" placeholder="Search classes, units, lessons…" autocomplete="off"></label>
 <button id="add-class" class="primary" disabled>Create class</button><button id="add-class-from-library" class="secondary" disabled>Add class from Library</button>
-<details class="teaching-menu"><summary aria-label="More teaching tools">More..</summary><nav aria-label="Teaching tools"><a href="/slide-recorder/">Slide Recorder</a><a id="open-unit-library" href="/library?type=lesson">Lesson Library</a><a id="open-assignment-library" href="/library?type=assignment">Assignment Library</a><a href="/library?type=response">Teacher Response Library</a><a href="/library?type=unit">Unit Library</a><a href="/library?type=class">Class Library</a><button id="refresh" type="button" disabled>Refresh workspace</button></nav></details>
+<details class="teaching-menu"><summary aria-label="More teaching tools">More..</summary><nav aria-label="Teaching tools"><a href="/slide-recorder/">Slide Recorder</a><a id="open-unit-library" href="/library?type=lesson">Lesson Library</a><a id="open-assignment-library" href="/library?type=assignment">Assignment Library</a><a href="/library?type=response">Teacher Response Library</a><a href="/library?type=unit">Unit Library</a><a href="/library?type=class">Class Library</a><button id="refresh" type="button" disabled><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"></path></svg>Refresh workspace</button></nav></details>
 </div>
 <nav id="account-actions" class="account-actions" aria-label="Account"><button id="save" class="primary" disabled hidden>Save changes</button><button id="discard-reload" type="button" class="secondary" disabled hidden>Discard changes and reload</button><!-- html-partial: background-activity.html --><div id="background-activity" class="activity-host" hidden><button type="button" class="quiet activity-toggle" data-activity-toggle aria-expanded="false" aria-controls="background-activity-panel"><span data-activity-symbol aria-hidden="true">✓</span> Activity <span data-activity-count aria-hidden="true"></span></button><section id="background-activity-panel" class="activity-popup" data-activity-panel aria-label="Background activity" hidden><div class="activity-popup-header"><h2>Activity</h2><button type="button" class="quiet" data-activity-close>× Close</button></div><p class="muted">Background work on this device · <a class="activity-help-link" data-testid="activity-help-link" href="/help#working-offline--pending-uploads" target="_blank" rel="noopener">Offline &amp; sync help</a></p><p data-activity-summary role="status" aria-live="polite"></p><div data-activity-list></div><details data-activity-history><summary>Recently completed (0)</summary><div data-activity-completed></div></details></section></div><!-- /html-partial --><!-- html-partial: account-menu-host.html --><div id="account-menu-host" hidden></div><!-- /html-partial --></nav>
 <a id="classes-back" class="button secondary" href="/studio" aria-label="Close Classes and return to review" title="Return to review">×</a>
@@ -33,6 +33,7 @@
     <h1 id="authoring-title">Studio</h1>
   </div>
   <span class="workspace-read-only-label" title="This tab is read-only. Use the editable workspace to make changes. You can browse and compare saved content here."><span aria-hidden="true">🔒</span> Read-only</span>
+  <div class="authoring-header-actions" data-authoring-actions></div>
 </header>
 <p role="status" data-authoring-status></p>
 <p data-authoring-loading hidden>Loading instructions…</p>
@@ -220,8 +221,10 @@
     <section class="authoring-quiz" data-authoring-assessment-quiz aria-label="Assignment quiz" hidden>
       <div class="authoring-viewer-head">
         <h2>Assignment quiz</h2>
-        <button type="button" class="secondary" data-quiz-preview>Preview quiz</button>
-        <button type="button" class="secondary" data-authoring-quiz-add>Add quiz question</button>
+        <div class="authoring-viewer-actions">
+          <button type="button" class="secondary" data-quiz-preview>Preview quiz</button>
+          <button type="button" class="secondary" data-authoring-quiz-add>Add quiz question</button>
+        </div>
       </div>
       <label class="authoring-quiz-check">
         <input type="checkbox" data-authoring-quiz-written>
