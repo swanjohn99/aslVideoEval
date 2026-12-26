@@ -35,23 +35,23 @@ function raceAbortAndTimeout(promise, {signal, timeoutMs, onTimeout} = {}) {
   });
 }
 
-async function ensureArchiveServiceWorker(signal) {
+async function ensureArchiveServiceWorker(signal, timeoutMs = SW_READY_TIMEOUT_MS) {
   const sw = globalThis.navigator?.serviceWorker;
   if (!sw || typeof MessageChannel !== 'function') return null;
   try {
     await raceAbortAndTimeout(
       sw.register(SW_SCRIPT, {scope: '/', updateViaCache: 'none', type: 'module'}),
-      {signal, timeoutMs: SW_READY_TIMEOUT_MS}
+      {signal, timeoutMs}
     );
     if (signal?.aborted) throw abortError();
-    await raceAbortAndTimeout(sw.ready, {signal, timeoutMs: SW_READY_TIMEOUT_MS});
+    await raceAbortAndTimeout(sw.ready, {signal, timeoutMs});
     if (signal?.aborted) throw abortError();
     if (sw.controller) return sw.controller;
     return await raceAbortAndTimeout(
       new Promise(resolve => {
         sw.addEventListener('controllerchange', () => resolve(sw.controller || null), {once: true});
       }),
-      {signal, timeoutMs: SW_READY_TIMEOUT_MS}
+      {signal, timeoutMs}
     );
   } catch (err) {
     if (err?.name === 'AbortError') throw err;
@@ -59,7 +59,7 @@ async function ensureArchiveServiceWorker(signal) {
   }
 }
 
-async function registerStreamWithController(controller, reader, {checkAccount, signal, onError}) {
+async function registerStreamWithController(controller, reader, {checkAccount, signal, onError, handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS}) {
   const token = randomToken();
   const channel = new MessageChannel();
   const reply = new MessageChannel();
@@ -90,9 +90,22 @@ async function registerStreamWithController(controller, reader, {checkAccount, s
       const aborted = err?.name === 'AbortError';
       const accountError = /original account|Sign in/i.test(err?.message || '');
       const status = aborted ? 499 : accountError ? 403 : 500;
-      try { channel.port1.postMessage({id: msg.id, error: err?.message || 'Archive read failed.', status, aborted}); } catch { /* port closed */ }
+      try {
+        channel.port1.postMessage({
+          id: msg.id,
+          error: err?.message || 'Archive read failed.',
+          status,
+          aborted,
+          close: accountError,
+        });
+      } catch { /* port closed */ }
       if (!aborted && !released) {
-        if (accountError) release();
+        if (accountError) {
+          released = true;
+          for (const req of inFlight.values()) req.abort();
+          inFlight.clear();
+          reader.close();
+        }
         onError?.(err);
       }
     } finally {
@@ -118,7 +131,7 @@ async function registerStreamWithController(controller, reader, {checkAccount, s
       {type: 'archive-media-register', token, size: reader.size, mime: reader.mime},
       [channel.port2, reply.port2]
     );
-    const ok = await raceAbortAndTimeout(ackPromise, {signal, timeoutMs: HANDSHAKE_TIMEOUT_MS, onTimeout: () => false});
+    const ok = await raceAbortAndTimeout(ackPromise, {signal, timeoutMs: handshakeTimeoutMs, onTimeout: () => false});
     reply.port1.close();
     if (!ok) { release(); return null; }
     return {url: ARCHIVE_MEDIA_PREFIX + token, mode: 'stream', release};
@@ -174,17 +187,22 @@ async function createOpfsPlaybackSource(reader, {checkAccount, signal}) {
   }
 }
 
-export async function createArchiveMediaSource({file, key, descriptor, checkAccount = () => {}, signal, onError} = {}) {
+export async function createArchiveMediaSource({
+  file, key, descriptor, checkAccount = () => {}, signal, onError,
+  fallbackBlobMaxBytes = FALLBACK_BLOB_MAX_BYTES,
+  swTimeoutMs = SW_READY_TIMEOUT_MS,
+  handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS,
+} = {}) {
   checkAccount();
   if (signal?.aborted) throw abortError();
   const reader = createArchiveMediaReader(file, key, descriptor, {maxCachedChunks: 2});
-  const controller = await ensureArchiveServiceWorker(signal);
+  const controller = await ensureArchiveServiceWorker(signal, swTimeoutMs);
   if (controller) {
-    const streamSource = await registerStreamWithController(controller, reader, {checkAccount, signal, onError});
+    const streamSource = await registerStreamWithController(controller, reader, {checkAccount, signal, onError, handshakeTimeoutMs});
     if (streamSource) return streamSource;
   }
   if (signal?.aborted) { reader.close(); throw abortError(); }
-  if (descriptor.size <= FALLBACK_BLOB_MAX_BYTES) {
+  if (descriptor.size <= fallbackBlobMaxBytes) {
     reader.close();
     const blob = await readArchiveMedia(file, key, descriptor, {signal});
     checkAccount();

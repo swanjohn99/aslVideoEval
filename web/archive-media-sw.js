@@ -42,7 +42,7 @@ function closeSession(sessions, token) {
   try { session.port.close(); } catch { /* port already closed */ }
 }
 
-function requestRange(session, start, end, signal) {
+function requestRange(session, start, end, signal, timeoutMs = RANGE_TIMEOUT_MS) {
   if (signal?.aborted) return Promise.reject(makeError('Archive read canceled.', 499, true));
   return new Promise((resolve, reject) => {
     const id = ++session.nextId;
@@ -60,7 +60,7 @@ function requestRange(session, start, end, signal) {
       cleanup();
       try { session.port.postMessage({type: 'abort', id}); } catch { /* port closed */ }
       reject(makeError('Archive playback timed out.', 504));
-    }, RANGE_TIMEOUT_MS);
+    }, timeoutMs);
     session.pending.set(id, {
       resolve: buffer => { cleanup(); resolve(buffer); },
       reject: err => { cleanup(); reject(err); },
@@ -89,7 +89,7 @@ function errorResponse(err) {
   return new Response(err?.message || 'Archive media error.', {status, headers: {'Cache-Control': 'no-store'}});
 }
 
-function createFullStream(session, signal) {
+function createFullStream(session, signal, timeoutMs = RANGE_TIMEOUT_MS) {
   let cursor = 0;
   const controller = new AbortController();
   const onAbort = () => controller.abort();
@@ -103,7 +103,7 @@ function createFullStream(session, signal) {
       }
       const end = Math.min(session.size - 1, cursor + MAX_RANGE_BYTES - 1);
       try {
-        const buffer = await requestRange(session, cursor, end, controller.signal);
+        const buffer = await requestRange(session, cursor, end, controller.signal, timeoutMs);
         cursor = end + 1;
         streamController.enqueue(new Uint8Array(buffer));
       } catch (err) {
@@ -118,7 +118,7 @@ function createFullStream(session, signal) {
   });
 }
 
-export async function handleArchiveMediaFetch(request, sessions, {clientId = null} = {}) {
+export async function handleArchiveMediaFetch(request, sessions, {clientId = null, timeoutMs = RANGE_TIMEOUT_MS} = {}) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response('Method Not Allowed', {status: 405, headers: {'Cache-Control': 'no-store'}});
   }
@@ -135,7 +135,7 @@ export async function handleArchiveMediaFetch(request, sessions, {clientId = nul
   }
   const rangeHeader = request.headers.get('range');
   if (!rangeHeader) {
-    return new Response(createFullStream(session, request.signal), {
+    return new Response(createFullStream(session, request.signal, timeoutMs), {
       status: 200,
       headers: {...headers, 'Content-Length': String(session.size)},
     });
@@ -148,7 +148,7 @@ export async function handleArchiveMediaFetch(request, sessions, {clientId = nul
     });
   }
   try {
-    const buffer = await requestRange(session, range.start, range.end, request.signal);
+    const buffer = await requestRange(session, range.start, range.end, request.signal, timeoutMs);
     return new Response(buffer, {
       status: 206,
       headers: {
@@ -175,9 +175,11 @@ function registerSession(sessions, data, ports, clientId) {
   port.onmessage = msgEvent => {
     const msg = msgEvent.data;
     const entry = session.pending.get(msg?.id);
-    if (!entry) return;
-    if (msg.error) entry.reject(makeError(msg.error, msg.status || 500, Boolean(msg.aborted)));
-    else entry.resolve(msg.buffer);
+    if (entry) {
+      if (msg.error) entry.reject(makeError(msg.error, msg.status || 500, Boolean(msg.aborted)));
+      else entry.resolve(msg.buffer);
+    }
+    if (msg?.close) closeSession(sessions, token);
   };
   sessions.set(token, session);
   try { reply?.postMessage({ok: true}); } catch { /* port closed */ }
