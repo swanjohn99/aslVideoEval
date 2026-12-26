@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "browser": "chromium",
+  "paths": ["web/classes-data/preview.js","web/library-page.js","web/studio-authoring.js","web/studio-authoring-shell.js","web/cloudflare-storage.js","web/media-session.js"],
+  "reason": "Render the saved instruction in a shared read-only Studio without provisioning a writer or an upload queue.",
+  "name": "View in Studio mounts the saved video in a read-only Classes tab",
+  "message": "RED-GREEN: View in Studio must render the saved instruction video"
+}
