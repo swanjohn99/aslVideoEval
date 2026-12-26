@@ -71,8 +71,8 @@ async function registerStreamWithController(controller, reader, {checkAccount, s
     released = true;
     for (const req of inFlight.values()) req.abort();
     inFlight.clear();
-    try { controller.postMessage({type: 'archive-media-unregister', token}); } catch {}
-    try { channel.port1.close(); } catch {}
+    try { controller.postMessage({type: 'archive-media-unregister', token}); } catch { /* sw gone */ }
+    try { channel.port1.close(); } catch { /* port closed */ }
     reader.close();
   }
 
@@ -90,7 +90,7 @@ async function registerStreamWithController(controller, reader, {checkAccount, s
       const aborted = err?.name === 'AbortError';
       const accountError = /original account|Sign in/i.test(err?.message || '');
       const status = aborted ? 499 : accountError ? 403 : 500;
-      try { channel.port1.postMessage({id: msg.id, error: err?.message || 'Archive read failed.', status, aborted}); } catch {}
+      try { channel.port1.postMessage({id: msg.id, error: err?.message || 'Archive read failed.', status, aborted}); } catch { /* port closed */ }
       if (!aborted && !released) {
         if (accountError) release();
         onError?.(err);

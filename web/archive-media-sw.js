@@ -39,7 +39,7 @@ function closeSession(sessions, token) {
   sessions.delete(token);
   for (const pending of session.pending.values()) pending.reject(makeError('Archive playback closed.', 499, true));
   session.pending.clear();
-  try { session.port.close(); } catch {}
+  try { session.port.close(); } catch { /* port already closed */ }
 }
 
 function requestRange(session, start, end, signal) {
@@ -53,12 +53,12 @@ function requestRange(session, start, end, signal) {
     };
     const onAbort = () => {
       cleanup();
-      try { session.port.postMessage({type: 'abort', id}); } catch {}
+      try { session.port.postMessage({type: 'abort', id}); } catch { /* port closed */ }
       reject(makeError('Archive read canceled.', 499, true));
     };
     const timer = setTimeout(() => {
       cleanup();
-      try { session.port.postMessage({type: 'abort', id}); } catch {}
+      try { session.port.postMessage({type: 'abort', id}); } catch { /* port closed */ }
       reject(makeError('Archive playback timed out.', 504));
     }, RANGE_TIMEOUT_MS);
     session.pending.set(id, {
@@ -167,7 +167,7 @@ function registerSession(sessions, data, ports, clientId) {
   const reply = ports?.[1];
   const {token, size, mime} = data || {};
   if (typeof token !== 'string' || !token || !port || !Number.isSafeInteger(size) || size < 1 || typeof mime !== 'string') {
-    try { reply?.postMessage({ok: false}); } catch {}
+    try { reply?.postMessage({ok: false}); } catch { /* port closed */ }
     return;
   }
   closeSession(sessions, token);
@@ -180,7 +180,7 @@ function registerSession(sessions, data, ports, clientId) {
     else entry.resolve(msg.buffer);
   };
   sessions.set(token, session);
-  try { reply?.postMessage({ok: true}); } catch {}
+  try { reply?.postMessage({ok: true}); } catch { /* port closed */ }
 }
 
 export function bindArchiveMediaServiceWorker(scope = globalThis.self) {
