@@ -76,6 +76,29 @@ async function registerStreamWithController(controller, reader, {checkAccount, s
     reader.close();
   }
 
+  function handleRangeError(id, err) {
+    const aborted = err?.name === 'AbortError';
+    const accountError = /original account|Sign in/i.test(err?.message || '');
+    const status = aborted ? 499 : accountError ? 403 : 500;
+    try {
+      channel.port1.postMessage({
+        id,
+        error: err?.message || 'Archive read failed.',
+        status,
+        aborted,
+        close: accountError,
+      });
+    } catch { /* port closed */ }
+    if (aborted || released) return;
+    if (accountError) {
+      released = true;
+      for (const req of inFlight.values()) req.abort();
+      inFlight.clear();
+      reader.close();
+    }
+    onError?.(err);
+  }
+
   async function handleRangeMessage(msg) {
     const reqController = new AbortController();
     inFlight.set(msg.id, reqController);
@@ -87,27 +110,7 @@ async function registerStreamWithController(controller, reader, {checkAccount, s
       checkAccount();
       channel.port1.postMessage({id: msg.id, buffer: bytes.buffer}, [bytes.buffer]);
     } catch (err) {
-      const aborted = err?.name === 'AbortError';
-      const accountError = /original account|Sign in/i.test(err?.message || '');
-      const status = aborted ? 499 : accountError ? 403 : 500;
-      try {
-        channel.port1.postMessage({
-          id: msg.id,
-          error: err?.message || 'Archive read failed.',
-          status,
-          aborted,
-          close: accountError,
-        });
-      } catch { /* port closed */ }
-      if (!aborted && !released) {
-        if (accountError) {
-          released = true;
-          for (const req of inFlight.values()) req.abort();
-          inFlight.clear();
-          reader.close();
-        }
-        onError?.(err);
-      }
+      handleRangeError(msg.id, err);
     } finally {
       inFlight.delete(msg.id);
     }
