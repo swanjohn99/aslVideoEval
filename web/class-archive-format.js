@@ -7,6 +7,7 @@ import {computeArchiveMediaDigest,validateArchiveAssetIds,MAX_ARCHIVE_MEDIA_BYTE
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true});
 const MAGIC=encoder.encode('CLIPRESPONSE-ARCHIVE-1\n');
 const HEADER_BYTES=MAGIC.length+16;
+const RECORD_OVERHEAD=32;
 const MAX_HEADER=34_000_000,MAX_DESCRIPTOR=4096,MAX_MEDIA=MAX_ARCHIVE_MEDIA_BYTES;
 const hex64=/^[a-f0-9]{64}$/;
 const error=message=>Error(message);
@@ -154,4 +155,114 @@ export async function readArchiveMedia(file,key,descriptor,{signal}={}){
     chunks.push(bytes);
   }
   return new Blob(chunks,{type:descriptor.mime});
+}
+
+function awaitWithSignal(promise,signal){
+  if(!signal)return promise;
+  if(signal.aborted)return Promise.reject(new DOMException('Archive operation canceled.','AbortError'));
+  return new Promise((resolve,reject)=>{
+    const onAbort=()=>reject(new DOMException('Archive operation canceled.','AbortError'));
+    signal.addEventListener('abort',onAbort,{once:true});
+    promise.then(
+      value=>{signal.removeEventListener('abort',onAbort);resolve(value);},
+      err=>{signal.removeEventListener('abort',onAbort);reject(err);}
+    );
+  });
+}
+
+// Bounded-memory random-access reader for archive media chunks and byte ranges.
+// Every chunk is AES-GCM authenticated against the archive nonce and sequence.
+export function createArchiveMediaReader(file,key,descriptor,{maxCachedChunks=2}={}){
+  if(!descriptor||!Number.isSafeInteger(descriptor.size)||descriptor.size<1||descriptor.size>MAX_MEDIA||
+    !Number.isSafeInteger(descriptor.offset)||descriptor.offset<HEADER_BYTES||
+    !Number.isSafeInteger(descriptor.sequence)||descriptor.sequence<0){
+    throw error('Invalid archive media descriptor.');
+  }
+  const limit=Math.max(1,Number.isInteger(maxCachedChunks)?maxCachedChunks:2);
+  const chunkCount=Math.ceil(descriptor.size/CHUNK_BYTES);
+  const cache=new Map(),pending=new Map();
+  let noncePromise=null,closed=false;
+
+  const getNonce=()=>{
+    if(!noncePromise)noncePromise=header(file).catch(err=>{noncePromise=null;throw err;});
+    return noncePromise;
+  };
+
+  async function decryptChunk(chunkIndex,signal){
+    abort(signal);
+    const nonce=await getNonce();
+    abort(signal);
+    const expected=Math.min(CHUNK_BYTES,descriptor.size-chunkIndex*CHUNK_BYTES);
+    const offset=descriptor.offset+chunkIndex*(CHUNK_BYTES+RECORD_OVERHEAD);
+    const sequence=descriptor.sequence+chunkIndex;
+    const bytes=await createReader(file,key,nonce,{offset,sequence}).record(expected);
+    abort(signal);
+    if(bytes.length!==expected)throw error('Archive media is incomplete.');
+    if(!closed){
+      cache.delete(chunkIndex);
+      while(cache.size>=limit)cache.delete(cache.keys().next().value);
+      cache.set(chunkIndex,bytes);
+    }
+    return bytes;
+  }
+
+  async function readChunk(chunkIndex,{signal}={}){
+    abort(signal);
+    if(closed)throw new DOMException('Archive operation canceled.','AbortError');
+    if(!Number.isSafeInteger(chunkIndex)||chunkIndex<0||chunkIndex>=chunkCount)throw error('Invalid archive media chunk.');
+    if(cache.has(chunkIndex)){
+      const cached=cache.get(chunkIndex);
+      cache.delete(chunkIndex);cache.set(chunkIndex,cached);
+      return cached;
+    }
+    let entry=pending.get(chunkIndex);
+    if(!entry){
+      const controller=new AbortController();
+      entry={waiters:0,controller,promise:null};
+      entry.promise=decryptChunk(chunkIndex,controller.signal).finally(()=>{
+        if(pending.get(chunkIndex)===entry)pending.delete(chunkIndex);
+      });
+      pending.set(chunkIndex,entry);
+    }
+    entry.waiters++;
+    try{return await awaitWithSignal(entry.promise,signal);}
+    finally{
+      entry.waiters--;
+      if(entry.waiters===0)entry.controller.abort();
+    }
+  }
+
+  async function readRange(start,end,{signal}={}){
+    abort(signal);
+    if(closed)throw new DOMException('Archive operation canceled.','AbortError');
+    if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<start||end>=descriptor.size){
+      throw error('Invalid archive media byte range.');
+    }
+    const firstChunk=Math.floor(start/CHUNK_BYTES),lastChunk=Math.floor(end/CHUNK_BYTES);
+    if(firstChunk===lastChunk){
+      const chunk=await readChunk(firstChunk,{signal});
+      const offsetInChunk=start-firstChunk*CHUNK_BYTES;
+      return chunk.slice(offsetInChunk,offsetInChunk+(end-start+1));
+    }
+    const out=new Uint8Array(end-start+1);
+    let written=0;
+    for(let index=firstChunk;index<=lastChunk;index++){
+      abort(signal);
+      const chunk=await readChunk(index,{signal});
+      const chunkStart=index*CHUNK_BYTES;
+      const from=index===firstChunk?start-chunkStart:0;
+      const to=index===lastChunk?end-chunkStart+1:chunk.length;
+      out.set(chunk.subarray(from,to),written);
+      written+=to-from;
+    }
+    return out;
+  }
+
+  function close(){
+    closed=true;
+    for(const entry of pending.values())entry.controller.abort();
+    pending.clear();cache.clear();
+  }
+
+  return {size:descriptor.size,mime:descriptor.mime,chunkCount,readChunk,readRange,close};
 }
