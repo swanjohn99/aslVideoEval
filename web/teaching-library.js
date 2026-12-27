@@ -697,8 +697,10 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       status.textContent='Imported '+result.imported+' entries; '+skipped+' skipped; '+result.failures.length+' failed.'+
         (pending.some(item=>item.library_type===type)?' Videos are syncing.':'');
       notify(status.textContent+(result.failures.length?' '+result.failures.slice(0,3).join(' · '):''),!!result.failures.length);
-    }catch(error){status.textContent='Import failed: '+error.message;notify(status.textContent,true);}
-    finally{
+    }catch(error){
+      const msg='Import failed: '+error.message;
+      status.textContent=msg;notify(msg,true);
+    }finally{
       saving=false;
       if(accepted)render();else updateEditorState();
     }

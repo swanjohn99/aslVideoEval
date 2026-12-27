@@ -1155,7 +1155,14 @@ test('web/teaching-library-transfer.js validates paths, encoding, missing attach
   await assert.rejects(
     importLibraryZip(missingAttZip, {
       libraryType: 'lesson',
-      preflight: {archive: missingArchive, parsed: missingParsed, mediaRefs: new Set(), attachments: new Set()}
+      preflight: {
+        file: missingAttZip,
+        libraryType: 'lesson',
+        archive: missingArchive,
+        parsed: missingParsed,
+        mediaRefs: new Set(),
+        attachmentRefs: new Set()
+      }
     }),
     /Missing library attachment in archive/
   );
@@ -1930,4 +1937,172 @@ test('web/classes-data/preview.js covers save timestamp, viewerMedia, and cached
   await import('../../web/classes-data/preview.js?vpi-cov=3');
   await settle();
   assert.equal(lsStore.has('clipresponse:classes-offline-account'), false);
+});
+
+// 20. #366 bounded picture decode: readPictureDimensions & optimizeAttachmentImage
+test('shared/classes-data/rich-text-attachment.js and web/image-optimization.js bound picture decode memory (#366)', async t => {
+  const {readPictureDimensions} = await import('../../shared/classes-data/rich-text-attachment.js');
+  const {optimizeAttachmentImage} = await import('../../web/image-optimization.js');
+  const enc = new TextEncoder();
+  const readerFor = bytes => async (offset, length) => bytes.subarray(offset, offset + length);
+
+  // PNG valid, bad chunk, and zero dimension
+  const png = new Uint8Array(45);
+  png.set([137, 80, 78, 71, 13, 10, 26, 10], 0);
+  png.set([0, 0, 0, 13], 8);
+  png.set(enc.encode('IHDR'), 12);
+  new DataView(png.buffer).setUint32(16, 4000);
+  new DataView(png.buffer).setUint32(20, 3000);
+  png.set([0, 0, 0, 0, 73, 68, 65, 84, 0, 0, 0, 0], 33);
+  assert.deepEqual(await readPictureDimensions(png.length, readerFor(png)), {width: 4000, height: 3000, rotated: false});
+  const badPng = png.slice();
+  badPng.set(enc.encode('XXXX'), 12);
+  assert.deepEqual(await readPictureDimensions(badPng.length, readerFor(badPng)), {invalid: true});
+  const zeroPng = png.slice();
+  new DataView(zeroPng.buffer).setUint32(16, 0);
+  assert.deepEqual(await readPictureDimensions(zeroPng.length, readerFor(zeroPng)), {invalid: true});
+  await assert.rejects(readPictureDimensions(32, async () => new Uint8Array(4)), /Attachment bytes unavailable/);
+
+  // WebP VP8X, VP8, VP8L, and invalid chunk
+  const makeWebp = chunk => {
+    const b = new Uint8Array(32);
+    b.set(enc.encode('RIFF'), 0);
+    b.set(enc.encode('WEBP'), 8);
+    b.set(enc.encode(chunk), 12);
+    return b;
+  };
+  const vp8x = makeWebp('VP8X');
+  vp8x[24] = 99; vp8x[27] = 49;
+  assert.deepEqual(await readPictureDimensions(vp8x.length, readerFor(vp8x)), {width: 100, height: 50, rotated: false});
+  const vp8 = makeWebp('VP8 ');
+  vp8.set([0x9d, 1, 0x2a], 23);
+  new DataView(vp8.buffer).setUint16(26, 320, true);
+  new DataView(vp8.buffer).setUint16(28, 240, true);
+  assert.deepEqual(await readPictureDimensions(vp8.length, readerFor(vp8)), {width: 320, height: 240, rotated: false});
+  const vp8l = makeWebp('VP8L');
+  vp8l[20] = 0x2f;
+  new DataView(vp8l.buffer).setUint32(21, (199 & 0x3fff) | ((99 & 0x3fff) << 14), true);
+  assert.deepEqual(await readPictureDimensions(vp8l.length, readerFor(vp8l)), {width: 200, height: 100, rotated: false});
+  assert.deepEqual(await readPictureDimensions(32, readerFor(makeWebp('ANIM'))), {invalid: true});
+
+  // BMP core (header size 12) and standard (header size 40 with negative height)
+  const bmpCore = new Uint8Array(32);
+  bmpCore.set(enc.encode('BM'), 0);
+  new DataView(bmpCore.buffer).setUint32(14, 12, true);
+  new DataView(bmpCore.buffer).setUint16(18, 640, true);
+  new DataView(bmpCore.buffer).setUint16(20, 480, true);
+  assert.deepEqual(await readPictureDimensions(bmpCore.length, readerFor(bmpCore)), {width: 640, height: 480, rotated: false});
+  const bmpStd = new Uint8Array(32);
+  bmpStd.set(enc.encode('BM'), 0);
+  new DataView(bmpStd.buffer).setUint32(14, 40, true);
+  new DataView(bmpStd.buffer).setInt32(18, 800, true);
+  new DataView(bmpStd.buffer).setInt32(22, -600, true);
+  assert.deepEqual(await readPictureDimensions(bmpStd.length, readerFor(bmpStd)), {width: 800, height: 600, rotated: false});
+
+  // JPEG with EXIF orientation=6 (rotated), padding FF, RST0, and SOF0
+  const exifPayload = new Uint8Array(30);
+  exifPayload.set(enc.encode('Exif\0\0'), 0);
+  exifPayload.set(enc.encode('II'), 6);
+  const ev = new DataView(exifPayload.buffer, 6);
+  ev.setUint16(2, 42, true);
+  ev.setUint32(4, 8, true);
+  ev.setUint16(8, 1, true);
+  ev.setUint16(10, 0x0112, true);
+  ev.setUint16(18, 6, true);
+  const app1Len = exifPayload.length + 2;
+  const jpg = new Uint8Array(2 + 1 + 2 + 4 + exifPayload.length + 11);
+  let p = 0;
+  jpg[p++] = 0xff; jpg[p++] = 0xd8; // SOI
+  jpg[p++] = 0xff; // pad
+  jpg[p++] = 0xff; jpg[p++] = 0xd0; // RST0
+  jpg[p++] = 0xff; jpg[p++] = 0xe1; jpg[p++] = app1Len >> 8; jpg[p++] = app1Len & 0xff;
+  jpg.set(exifPayload, p); p += exifPayload.length;
+  jpg[p++] = 0xff; jpg[p++] = 0xc0; jpg[p++] = 0; jpg[p++] = 9; jpg[p++] = 8;
+  jpg[p++] = 0x04; jpg[p++] = 0x00; // height 1024
+  jpg[p++] = 0x07; jpg[p] = 0x80; // width 1920
+  assert.deepEqual(await readPictureDimensions(jpg.length, readerFor(jpg)), {width: 1920, height: 1024, rotated: true});
+  // JPEG with EOI before SOF -> invalid
+  const badJpg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9, 0x00, 0x00]);
+  assert.deepEqual(await readPictureDimensions(badJpg.length, readerFor(badJpg)), {invalid: true});
+
+  // AVIF with meta -> iprp -> ipco -> ispe + irot
+  const box = (type, payload) => {
+    const out = new Uint8Array(8 + payload.length);
+    new DataView(out.buffer).setUint32(0, out.length);
+    out.set(enc.encode(type), 4);
+    out.set(payload, 8);
+    return out;
+  };
+  const concat = (...arrs) => {
+    const out = new Uint8Array(arrs.reduce((n, a) => n + a.length, 0));
+    let off = 0;
+    for (const a of arrs) { out.set(a, off); off += a.length; }
+    return out;
+  };
+  const ftypAvif = box('ftyp', concat(enc.encode('avif'), new Uint8Array(4), enc.encode('mif1')));
+  const ispePayload = new Uint8Array(12);
+  new DataView(ispePayload.buffer).setUint32(4, 1600);
+  new DataView(ispePayload.buffer).setUint32(8, 1200);
+  const irot = box('irot', new Uint8Array([1]));
+  const ipco = box('ipco', concat(box('ispe', ispePayload), irot));
+  const iprp = box('iprp', ipco);
+  const meta = box('meta', concat(new Uint8Array(4), iprp));
+  const avif = concat(ftypAvif, meta);
+  assert.deepEqual(await readPictureDimensions(avif.length, readerFor(avif)), {width: 1600, height: 1200, rotated: true});
+
+  // HEIC -> unsupported, GIF / TIFF / ICO -> unsupported, garbage -> invalid
+  const heic = box('ftyp', concat(enc.encode('heic'), new Uint8Array(4), enc.encode('mif1')));
+  assert.deepEqual(await readPictureDimensions(heic.length, readerFor(heic)), {unsupported: true});
+  assert.deepEqual(await readPictureDimensions(12, readerFor(enc.encode('GIF89a123456'))), {unsupported: true});
+  assert.deepEqual(await readPictureDimensions(8, readerFor(new Uint8Array([0x49, 0x49, 0x2a, 0x00, 0, 0, 0, 0]))), {unsupported: true});
+  assert.deepEqual(await readPictureDimensions(8, readerFor(new Uint8Array([0, 0, 1, 0, 1, 0, 0, 0]))), {unsupported: true});
+  assert.deepEqual(await readPictureDimensions(8, readerFor(enc.encode('notimage'))), {invalid: true});
+
+  // optimizeAttachmentImage input checks & resizedDecodeOptions
+  const prevBitmap = globalThis.createImageBitmap;
+  const prevCanvas = globalThis.OffscreenCanvas;
+  const seenOpts = [];
+  globalThis.createImageBitmap = async (_file, opts) => {
+    seenOpts.push(opts);
+    return {width: 1200, height: 900, close() {}};
+  };
+  globalThis.OffscreenCanvas = class FakeCanvas {
+    constructor(w, h) { this.width = w; this.height = h; }
+    getContext() { return {drawImage() {}}; }
+    async convertToBlob() { return new Blob([new Uint8Array(16)], {type: 'image/png'}); }
+  };
+  t.after(() => {
+    globalThis.createImageBitmap = prevBitmap;
+    globalThis.OffscreenCanvas = prevCanvas;
+  });
+
+  // >50 MiB rejected before decode (JPEG header skips PNG animation scan)
+  const giant = new File([jpg], 'giant.jpg', {type: 'image/jpeg'});
+  Object.defineProperty(giant, 'size', {value: 51 * 1024 * 1024});
+  await assert.rejects(optimizeAttachmentImage(giant), err => err.code === 'IMAGE_INPUT_TOO_LARGE');
+  // Unsupported TIFF rejected
+  await assert.rejects(
+    optimizeAttachmentImage(new File([new Uint8Array([0x49, 0x49, 0x2a, 0x00, 0, 0, 0, 0])], 'scan.tiff', {type: 'image/tiff'})),
+    err => err.code === 'IMAGE_UNSUPPORTED'
+  );
+  // Invalid header rejected
+  await assert.rejects(
+    optimizeAttachmentImage(new File([enc.encode('notimage')], 'bad.png', {type: 'image/png'})),
+    err => err.code === 'IMAGE_INVALID'
+  );
+  // Landscape >2560 requests resizeWidth
+  await optimizeAttachmentImage(new File([png], 'wide.png', {type: 'image/png'}));
+  assert.deepEqual(seenOpts.at(-1), {resizeWidth: 2560, resizeQuality: 'high'});
+  // Portrait >2560 requests resizeHeight
+  const tallPng = png.slice();
+  new DataView(tallPng.buffer).setUint32(16, 2000);
+  new DataView(tallPng.buffer).setUint32(20, 4000);
+  await optimizeAttachmentImage(new File([tallPng], 'tall.png', {type: 'image/png'}));
+  assert.deepEqual(seenOpts.at(-1), {resizeHeight: 2560, resizeQuality: 'high'});
+  // Small image <=2560 passes undefined decode options
+  const smallPng = png.slice();
+  new DataView(smallPng.buffer).setUint32(16, 800);
+  new DataView(smallPng.buffer).setUint32(20, 600);
+  await optimizeAttachmentImage(new File([smallPng], 'small.png', {type: 'image/png'}));
+  assert.equal(seenOpts.at(-1), undefined);
 });
