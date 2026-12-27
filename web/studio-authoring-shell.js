@@ -1,7 +1,8 @@
 import {mountUnitDiscussion} from './unit-discussion.js';
 import {mountStudioLayout} from './studio-layout.js';
 import {buildEditCheckpointPatch, buildReplaceVideoPatch} from './studio-authoring-mutations.js';
-import {bindAssessmentQuizPanel, bindQuestionCheckpointControls} from './studio-question-controls.js';
+import {bindQuestionCheckpointControls} from './studio-question-controls.js';
+import {mountAuthoringQuiz} from './studio-authoring-quiz.js';
 import {authoringItemInstructions} from './studio-authoring-instructions.js';
 import {workspaceResponses} from './studio-workspace-responses.js';
 import {studioMediaIntents} from './studio-media-intents.js';
@@ -36,14 +37,6 @@ function viewerItem(item){
   if(!item.quiz || item.assessment)return item;
   const {quiz,...saved}=item;
   return {...saved,assessment:{...quiz,type:'quiz'}};
-}
-
-function showViewerChoices(stage,item){
-  const questions=item.assessment?.questions || [];
-  stage.querySelectorAll('[data-authoring-quiz-row-meta]').forEach((meta,index)=>{
-    const choices=questions[index]?.choices;
-    if(choices?.length)meta.append(' · '+choices.map((text,i)=>String(i+1)+'. '+text).join(' · '));
-  });
 }
 
 export function bindStudioShell(root, options, active, signal) {
@@ -195,9 +188,12 @@ export function bindStudioShell(root, options, active, signal) {
     };
     dialog.showModal();
   };
+  let quizBridge = null;
   const discussion = mountUnitDiscussion(stage, {
     entry, mode, canWrite, onItemUpdated:null, isTeacher:true, userId:source.accountId, storage,
     chooseFeedbackLibrary:responses?.choose, saveFeedbackLibrary:responses?.save,
+    isQuizMode: () => Boolean(quizBridge?.isQuizMode()),
+    onAddQuickQuestion: () => quizBridge?.openAddQuickQuestion(),
     onQueueInstructionVideo:readOnly?null:async(file,record)=>{
       if(!canWrite()||isLocked?.())throw Error('Instructions are locked.');
       if((await mediaIntents.pending()).length)throw Error('Finish or retry the pending instruction video first.');
@@ -231,16 +227,22 @@ export function bindStudioShell(root, options, active, signal) {
   signal.addEventListener('abort', () => discussion.destroy(), {once:true});
   mountStudioLayout(root.querySelector('.workspace'), signal);
   const player = stage.querySelector('[data-authoring-player]');
-  stage.querySelector('.unit-watch').append(root.querySelector('[data-quiz-panel]').content.cloneNode(true));
   const report = message => { status.textContent = message; };
-  const quiz = bindAssessmentQuizPanel(root, {
-    getItem:() => item, getPlayerSeconds:() => player.currentTime || 0,
-    canEdit:() => canWrite() && !entry.locked, active, signal,
-    onSavePatch:save, onRefreshItem:updated => quiz.refresh(updated), onError:report, onStatus:report
+  quizBridge = mountAuthoringQuiz({
+    root, stage, discussion, player, entry,
+    getItem: () => item,
+    canWrite, readOnly: Boolean(readOnly), isLocked, active, signal,
+    isBusy: () => Boolean(saving || replacing || recovering || discussion.isRecording() || discussion.hasPendingWork() || responses?.busy()),
+    onSavePatch: save,
+    onEntryCommentsChanged: updated => {
+      const next = instructionEntry(updated, source, isLocked?.());
+      entry.comments = next.comments;
+      discussion.updateEntry({...next, id: entry.id});
+    },
+    report
   });
-  quiz.refresh(item);
-  if(readOnly)showViewerChoices(stage,item);
-  const dialog = stage.querySelector('[data-checkpoint-editor]');
+  discussion.syncQuizMode();
+  const dialog = quizBridge.checkpointDialog;
   if(!readOnly&&options.actions?.addToLibrary){
     const copy=document.createElement('button');
     copy.type='button';copy.className='secondary';copy.textContent='Add to Library';copy.setAttribute('data-testid','add-to-library');
@@ -255,7 +257,7 @@ export function bindStudioShell(root, options, active, signal) {
         report(recovering?'Wait for the video to finish saving before copying.':'Select Retry pending video before copying.');
         return;
       }
-      if(saving||replacing||quiz.isSaving()||dialog.open||discussion.hasPendingWork()||quiz.isDirty()||responses?.busy()){
+      if(saving||replacing||quizBridge.isSaving()||dialog.open||discussion.hasPendingWork()||quizBridge.isDirty()||responses?.busy()){
         report('Finish the current instruction edit before copying. You do not need to save the parent workspace.');
         return;
       }
@@ -268,16 +270,9 @@ export function bindStudioShell(root, options, active, signal) {
       finally{copy.disabled=false;}
     };
   }
-  stage.querySelector('[data-quiz-preview]').onclick = () => {
-    const questions = item.assessment?.questions || [];
-    if (!questions.length) return report('Add a quiz question first.');
-    discussion.previewQuiz(questions.map(q => ({
-      prompt:q.question, choices:q.choices || [], at_seconds:q.timestamp_ms / 1000
-    })));
-  };
   return () => ({
     recording:discussion.isRecording(),
-    saving:saving || replacing || quiz.isSaving(),
-    dirty:dialog.open || discussion.hasPendingWork() || quiz.isDirty() || responses?.busy()
+    saving:saving || replacing || quizBridge.isSaving(),
+    dirty:dialog.open || discussion.hasPendingWork() || quizBridge.isDirty() || responses?.busy()
   });
 }
