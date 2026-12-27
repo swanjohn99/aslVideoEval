@@ -1,0 +1,27 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "shared/classes-data/comment-rich-text.js",
+    "web/account-menu.js",
+    "web/app.js",
+    "web/class-browser.js",
+    "web/class-organizer-ui.js",
+    "web/classes-data/views/student-access-dialog.js",
+    "web/quiz-student.js",
+    "web/rich-text-picture.js",
+    "web/searchable-breadcrumb.js",
+    "web/student-recorder.js",
+    "web/studio-comment-rich-text.js",
+    "web/submission-settings.js",
+    "web/timed-evaluation.js",
+    "web/unified-recorder.js",
+    "web/welcome.js",
+    "web/welcome.html",
+    "web/templates/authoring-assessment.html",
+    "web/templates/library-confirmation-dialogs.html"
+  ],
+  "reason": "Preserve accessible alt text on comment picture attachments, support video-only timed evaluation fallback, single-letter shortcut opt-out, dialog focus restoration, and accessible dialog naming.",
+  "name": "Accessibility contracts preserve attachment alt text, video-only evaluation fallback, and accessible dialog naming",
+  "message": "RED-GREEN: comment rich-text normalization must preserve trimmed image alt text"
+}

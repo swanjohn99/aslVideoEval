@@ -13,6 +13,12 @@ When you add a class, unit, lesson, or assignment from a Library, choose whether
 - **Link**: Keeps the class occurrence connected to the Library entry. Edit instructional content in the Library rather than inside Classes. Class-specific settings (publication, schedules, grace periods, student access, recording restrictions, and attempt limits) stay independent in each class.
 - **Copy**: Creates a standalone class item that you can edit directly inside Classes. Later Library edits do not affect copies.
 
+## Importing a Library ZIP {#import-library-zip}
+
+Open the same kind of Library that exported the ZIP and choose **Import library (.zip)**. For example, import a Class Library ZIP in the Class Library, even if it contains units. Renaming the file does not change its Library type.
+
+If the Library type is wrong, the message tells you where to import the file. You can try again without losing unsaved edits. If the archive is damaged or unsupported, ask for a fresh Library export.
+
 ## What travels with Library entries {#what-travels}
 
 Library entries store instructional material (titles, text instructions, videos, attachments, and quiz questions). Student work, class discussions, schedules, publication status, student access lists, and recording restrictions stay with the class. For Assignment Library entries, only the expected response format travels as a default.

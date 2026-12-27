@@ -1,0 +1,12 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/archive-media-sw.js",
+    "web/class-archive-playback.js",
+    "web/class-archive-view.js"
+  ],
+  "reason": "Stream encrypted class archive videos through bounded-memory random-access range decryption and a Service Worker range handler.",
+  "name": "Encrypted class archive streams bounded byte ranges without full-file buffering",
+  "message": "RED-GREEN: encrypted class archive must expose random-access range reader and Service Worker byte-range parser"
+}

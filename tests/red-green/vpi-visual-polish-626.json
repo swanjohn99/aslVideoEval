@@ -1,0 +1,24 @@
+{
+  "kind": "refactor",
+  "paths": [
+    "web/classes-workspace.css",
+    "web/classes.css",
+    "web/classes.html",
+    "web/cloud-portal.css",
+    "web/cloud-portal.html",
+    "web/grant.html",
+    "web/index.html",
+    "web/library.html",
+    "web/lms.css",
+    "web/quiz-student.css",
+    "web/studio-authoring.css",
+    "web/style.css",
+    "web/teaching-library.css",
+    "web/templates/class-library-browser.html",
+    "web/templates/studio-authoring.html",
+    "web/templates/teaching-library.html",
+    "web/unit-lesson-view.css",
+    "web/welcome.css"
+  ],
+  "reason": "Cosmetic stylesheet spacing, contrast/reflow CSS, brand mark markup, refresh icon SVG, and static HTML header layout updates with no standalone JS behavioral logic."
+}

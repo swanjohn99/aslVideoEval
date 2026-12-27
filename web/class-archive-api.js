@@ -24,10 +24,11 @@ async function networkBlob(id,signal){
   if(!response.ok)throw Error('A file in this class is no longer available. Archive was not completed.');
   return response.blob();
 }
-async function submitEnvelope(action,envelope,{completion,signal}={}){
+async function submitEnvelope(action,envelope,{completion,mediaDigest,signal}={}){
   const result=await archiveRequest(root+'/archives/'+action,{method:'POST',signal,
     headers:{'Content-Type':'application/json','X-Archive-Signature':envelope.signature,
-      ...(completion?{'X-Archive-Completion':completion}:{})},body:envelope.payload});
+      ...(completion?{'X-Archive-Completion':completion}:{}),
+      ...(mediaDigest?{'X-Archive-Media-Digest':mediaDigest}:{})},body:envelope.payload});
   return result;
 }
 function triggerDownload(blob,name){
@@ -66,9 +67,9 @@ export async function exportClassArchive({ownerId,getAccountId,classId,title,inc
         // live Studio controller. Both paths verify the bytes in the writer.
         return storage?.user?.id===ownerId&&storage.videoBlob?storage.videoBlob(id):networkBlob(id,signal);
       },
-      finalize:async value=>{
+      finalize:async (value,mediaDigest)=>{
         assertOwner(ownerId,getAccountId);
-        return (await submitEnvelope('finalize',value,{signal})).completion;
+        return (await submitEnvelope('finalize',value,{mediaDigest,signal})).completion;
       }
     });
     assertOwner(ownerId,getAccountId);
@@ -82,9 +83,9 @@ export async function exportClassArchive({ownerId,getAccountId,classId,title,inc
 export async function importClassArchive({file,ownerId,getAccountId,onProgress,signal,store}){
   assertOwner(ownerId,getAccountId);
   const key=await accountKey(ownerId,signal);
-  const verified=await inspectClassArchive({file,key,ownerId,onProgress,signal,verify:async (envelope,completion)=>{
+  const verified=await inspectClassArchive({file,key,ownerId,onProgress,signal,verify:async (envelope,completion,mediaDigest)=>{
     assertOwner(ownerId,getAccountId);
-    const result=await submitEnvelope('verify',envelope,{completion,signal});
+    const result=await submitEnvelope('verify',envelope,{completion,mediaDigest,signal});
     if(result?.valid!==true||result?.account_id!==ownerId)throw Error('Archive could not be verified for this account.');
   }});
   assertOwner(ownerId,getAccountId);

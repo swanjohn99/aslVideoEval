@@ -10,6 +10,14 @@ summary: How automatic saving, manual Save changes, conflict warnings, and Disca
 
 In Classes and instructional Libraries, ClipResponse saves automatically when you finish an action—such as applying an editor change, toggling a favorite, publishing or unpublishing, reordering, copying, or confirming a deletion. Typing inside a field does not trigger partial server saves mid-edit.
 
+## Adding a copy to a Library {#independent-library-copies}
+
+Use **Save to Class Library** or **Add to Library** in Classes or an eligible Studio editor. You can keep working in the same tab, even if another tab is editing the destination Library. Finish any open instruction edit or pending video replacement first. Copying leaves other drafts alone.
+
+- **Sync pending** means the copy is on this device. The editable Library shows it immediately. Read-only tabs show it after the server confirms the save.
+- Open **Activity** to check progress. Each copy has a short identifier so you can tell matching titles apart. If synchronization stalls, reconnect and select **Retry** for that copy. Selecting **Add to Library** again creates another copy.
+- If the server rejects the copy, review it in the editable Library. **Discard local copy** removes that failed local change and reloads any saved version. It does not discard other edits.
+
 ## Saving while offline or after an error {#offline-or-failed-saves}
 
 - If you are offline or a save fails, your changes stay saved locally for that class or Library entry.

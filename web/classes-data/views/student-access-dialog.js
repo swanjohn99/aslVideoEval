@@ -79,6 +79,16 @@ function openConfirmModal({title,message,warning='',confirmLabel='Remove'}){
   });
 }
 
+function activeAccessFocusKey(){
+  return document.activeElement?.dataset?.accessFocusKey||null;
+}
+
+function restoreAccessLauncherFocus(launcherKey){
+  if(launcherKey&&document.activeElement===document.body){
+    document.querySelector('[data-access-focus-key="'+CSS.escape(launcherKey)+'"]')?.focus({preventScroll:true});
+  }
+}
+
 export function openStudentAccessDialog({
   kind='assignment',
   title='',
@@ -95,6 +105,7 @@ export function openStudentAccessDialog({
   invitationDisabledReason='',
   onUpdated
 }){
+  const launcherKey=activeAccessFocusKey();
   const isClass=kind==='class';
   const dialog=cloneHtmlTemplate('student-access-dialog-template');
   const $=selector=>dialog.querySelector(selector);
@@ -388,7 +399,12 @@ export function openStudentAccessDialog({
   $('[data-close]').onclick=close;
   $('[data-footer-close]').onclick=close;
   dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
-  dialog.onclose=()=>{closed=true;dialog.remove();};
+  dialog.onclose=()=>{
+    closed=true;
+    dialog.remove();
+    // The member count refresh can replace the row while the dialog is open.
+    restoreAccessLauncherFocus(launcherKey);
+  };
 
   document.body.append(dialog);
   renderState();

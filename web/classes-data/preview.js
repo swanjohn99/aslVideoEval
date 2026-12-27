@@ -59,11 +59,12 @@ const libraries=()=>libraryCatalog||(libraryCatalog=createLibraryCatalog({accoun
   }}));
 async function reportLibraryCopy(source,kind,options={}){
   const result=await libraries().addCopy(source,kind,options);
-  if(result.status==='saved')notice('Copy saved to '+kind+' Library.');
-  else if(result.status==='pending')notice('Copy saved locally; sync pending. See Activity.');
+  if(result.status==='saved')reportStudioStatus('Copy saved to '+kind+' Library.');
+  else if(result.status==='pending')reportStudioStatus('Copy saved locally; sync pending. See Activity.');
   else throw Error(result.error?.message||'Library copy needs attention. See Activity.');
   return result;
 }
+let shellAccountMatches=true;
 let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefValue=null;
 let authoringSession=null,authoringParentController=null,authoringMedia=null,cancelAuthoringPreload=null;
 function getAuthoringMedia(){
@@ -144,8 +145,16 @@ function renderSaveStatus(){
   else if(last){label='All changes saved';tone='success';}
   else if(s?.dashboard){label='All changes saved';}
   saveLabel.textContent=label;saveStatus.dataset.tone=tone;saveStatus.hidden=!label;
-  saveTime.textContent=label&&Number.isSafeInteger(last?.accepted_at)?'Last confirmed: '+new Date(last.accepted_at).toLocaleString()+' · Rev '+last.committed_revision:'';
-  saveTime.hidden=!saveTime.textContent;
+  if(label&&Number.isSafeInteger(last?.accepted_at)){
+    saveTime.replaceChildren(
+      document.createTextNode('Last confirmed: '+new Date(last.accepted_at).toLocaleString()+' · '),
+      el('span','classes-save-rev','Rev '+last.committed_revision)
+    );
+    saveTime.hidden=false;
+  }else{
+    saveTime.textContent='';
+    saveTime.hidden=true;
+  }
   const count=s?.saveableCount||0;
   $('save').textContent=savingWorkspace||s?.sending?'Saving…':count>0?`Save changes (${count})`:'Save changes';
 }
@@ -153,7 +162,7 @@ function renderOfflineReadiness(){
   const label=$('offline-readiness');
   if(!label)return;
   label.hidden=false;
-  label.textContent=offlineShellReady&&latest?.dashboard
+  label.textContent=offlineShellReady&&shellAccountMatches&&latest?.dashboard
     ? 'Ready for offline workspace editing (page and assets cached).'
     : 'Offline workspace not ready yet. Open this page online to cache its assets.';
 }
@@ -259,7 +268,8 @@ function lifecycle(kind,item,course,enabled,unit=null,graceCount=0){
   const label=date.querySelector('.classes-outline-inheritance');
   if(schedule.inheritance){label.textContent=schedule.inheritance;label.dataset.align=schedule.alignment;}else label.remove();
   date.title=[schedule.detail,schedule.explanation].filter(Boolean).join('\n');
-  date.setAttribute('aria-label','Edit schedule for '+item.title+', currently '+schedule.detail+(schedule.explanation?'. '+schedule.explanation:''));
+  const visibleSchedule=[schedule.label,schedule.inheritance].filter(Boolean).join(' ');
+  date.setAttribute('aria-label',(visibleSchedule?visibleSchedule+' — ':'')+'Edit schedule for '+item.title+', currently '+schedule.detail+(schedule.explanation?'. '+schedule.explanation:''));
   const status=menu(item.publication_state==='published'?'Published ▾':'Draft ▾',[
     ['Publish',()=>command({type:'lifecycle',target_id:item.id,operation:'publish'}),!enabled||item.publication_state==='published',undefined,'publish-node'],
     ['Draft',()=>{if(!confirmUnpublishIfLocked(kind,item,course))return;return command({type:'lifecycle',target_id:item.id,operation:'draft'});},!enabled||item.publication_state==='draft',undefined,'draft-node']
@@ -392,7 +402,7 @@ function options(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,cou
       if(title===null)return;
       if(!title.trim())throw Error('Template title is required.');
       await reportLibraryCopy(source,'class',{title:title.trim()});
-    },!canCopy],
+    },!canCopy,undefined,'add-to-library'],
     ['Download class outline',()=>downloadOutline(item),false]
   );
   if(kind!=='class')choices.push(['Add to Library',async()=>{
@@ -400,7 +410,7 @@ function options(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,cou
     const source=adapter.librarySource(owner.id);
     const node=source.units.find(u=>u.id===item.id)||source.units.flatMap(u=>u.items).find(i=>i.id===item.id);
     await reportLibraryCopy(node,kind);
-  },!enabled||isLinkedLibraryItem(item)]);
+  },!enabled||isLinkedLibraryItem(item),undefined,'add-to-library']);
   if(isLinkedLibraryItem(item))choices.push(['Detach',()=>command({type:'detach',target_id:item.id}),!enabled]);
   choices.push(['Delete '+kind,()=>{
     const started=startedAssignmentsInNode(kind,item,course||item);
@@ -436,7 +446,7 @@ function classStatusBadge(cs){
 function accessButton(text,fn,{restricted=false,disabled=false,label=''}={}){
   const node=button('',fn,'classes-access-trigger'+(restricted?' is-restricted':''),disabled);
   node.append(cloneHtmlTemplate('hierarchy-icon-users-template'),el('span','',text));
-  if(label)node.setAttribute('aria-label',label);
+  if(label)node.setAttribute('aria-label',text&&!label.toLowerCase().includes(text.toLowerCase())?`${text} — ${label}`:label);
   return node;
 }
 function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=null,canDelete=enabled,graceCount=0){
@@ -458,6 +468,7 @@ function branchRow(kind,item,course,expanded,toggle,enabled,canCopy=enabled,cs=n
     if(badge)name.append(badge);
     const count=cs?.memberCount??item.members?.length??0;
     const students=accessButton(`${count} student${count===1?'':'s'}`,()=>run(()=>openClassAccess(item)),{disabled:busy,label:`Manage student access for ${item.title||item.name}`});
+    students.dataset.accessFocusKey='class-access:'+item.id;
     if(!expanded){
       const favorite=organizer.favorite(item);favorite.disabled=!enabled;
       name.append(favorite);
@@ -518,6 +529,12 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
     backLabel:'← Back to Classes',
     breadcrumb,
     editor:readOnly?null:editor,
+    viewerMedia:()=>{
+      const media=new CloudflareStorage();
+      media.setUser({id:resolved.source.accountId},{playbackOnly:true});
+      parentController.signal.addEventListener('abort',()=>media.setUser(null),{once:true});
+      return media;
+    },
     actions:{
       addToLibrary:readOnly?null:addToLibrary,
       back:()=>closeEmbeddedAuthoring()
@@ -543,13 +560,23 @@ function openInStudio({kind,item,unit,course,returnFocus}){
 function makeContentStudioButton({item,unit,course,cs,enabled}){
   const reader=latest?.readOnly===true;
   const studioBtn=button(reader?'View in Studio':'Edit in Studio',()=>run(()=>openInStudio({kind:item.kind,item,unit,course,returnFocus:studioBtn})),'secondary classes-edit-in-studio',!reader&&!enabled);
-  studioBtn.setAttribute('aria-label',(reader?'View ':'Edit ')+(item.title||item.name)+' in Studio');
+  studioBtn.setAttribute('aria-label',(reader?'View in Studio: ':'Edit in Studio: ')+(item.title||item.name));
   const reason=!reader&&!enabled?studioDisabledReason({editable:canEdit(),course,state:cs}):'';
   if(reason){
     studioBtn.title=reason;
     studioBtn.setAttribute('aria-description',reason);
   }
   return studioBtn;
+}
+function makeContentLibraryAction(item,course,enabled){
+  const linked=isLinkedLibraryItem(item);
+  const libraryAction=button(linked?'Detach':'Add to Library',()=>run(async()=>{
+    if(!canEdit())return;
+    if(linked)await command({type:'detach',target_id:item.id});
+    else{const source=adapter.librarySource(course.id).units.flatMap(u=>u.items).find(i=>i.id===item.id);await reportLibraryCopy(source,item.kind);}
+  }),'secondary',!enabled);
+  if(!linked)libraryAction.setAttribute('data-testid','add-to-library');
+  return libraryAction;
 }
 function contentRow(item,unit,course,enabled,match,graceCount=0){
   const group=cloneHtmlTemplate('hierarchy-content-row-template'),row=group.firstElementChild;
@@ -578,6 +605,7 @@ function contentRow(item,unit,course,enabled,match,graceCount=0){
       label:`Manage student access for ${item.title||item.name}, currently ${accessInfo.text}`
     });
     const studentsCell=cloneHtmlTemplate('hierarchy-students-cell-template');
+    accessBtn.dataset.accessFocusKey='assignment-access:'+item.id;
     studentsCell.append(accessBtn);
     row.append(studentsCell);
   }
@@ -596,13 +624,7 @@ function contentRow(item,unit,course,enabled,match,graceCount=0){
     const badge=el('a','button secondary','Linked · Open source');badge.href='/library?'+new URLSearchParams({type:source===course?'class':source===unit?'unit':item.kind,entry:source.library_id});name.append(badge);
   }
   const more=row.querySelector('.browser-actions .row-menu-options');
-  if(more&&!linkedAncestor){
-    more.append(button(isLinkedLibraryItem(item)?'Detach':'Add to Library',()=>run(async()=>{
-      if(!canEdit())return;
-      if(isLinkedLibraryItem(item))await command({type:'detach',target_id:item.id});
-      else{const source=adapter.librarySource(course.id).units.flatMap(u=>u.items).find(i=>i.id===item.id);await reportLibraryCopy(source,item.kind);}
-    }),'secondary',!enabled));
-  }
+  if(more&&!linkedAncestor)more.append(makeContentLibraryAction(item,course,enabled));
   if(more){
     const delBtn=button(
       isLockedAssignment?'Delete assignment (locked)':'Delete '+item.kind,
@@ -793,23 +815,58 @@ function resolveClassesMode(user){
   if(explicit==='teaching')return 'teaching';
   return user?.studio_view==='participating'?'participating':'teaching';
 }
+function readEmbeddedShellUser(){
+  account=/** @type {HTMLMetaElement | null} */ (document.querySelector('meta[name="classes-account"]'))?.content||'';
+  const rawUser=/** @type {HTMLMetaElement | null} */ (document.querySelector('meta[name="classes-user"]'))?.content||'';
+  if(!rawUser)return null;
+  try{return JSON.parse(rawUser);}catch{return null;}
+}
+function hasVerifiedOfflineShellAccount(marker){
+  let verified=null;
+  try{verified=localStorage.getItem(marker);}catch{ /* Require an online identity check. */ }
+  return Boolean(verified&&verified===account);
+}
+function applyOnlineShellStatus(initialStatus,cachedShell){
+  shellAccountMatches=!cachedShell||account===initialStatus.account_id;
+  account=initialStatus.account_id;
+  const parsedUser=initialStatus.user||null;
+  if(cachedShell){
+    document.querySelector('meta[name="classes-account"]')?.setAttribute('content',account);
+    document.querySelector('meta[name="classes-user"]')?.setAttribute('content',JSON.stringify(parsedUser));
+  }
+  return parsedUser;
+}
+async function resolveShellSession(){
+  let parsedUser=readEmbeddedShellUser();
+  let initialStatus=null;
+  const cachedShell=Boolean(globalThis.navigator?.serviceWorker?.controller?.scriptURL?.endsWith('/classes-offline-sw.js'));
+  const marker='clipresponse:classes-offline-account';
+  if(cachedShell&&navigator.onLine===false&&!hasVerifiedOfflineShellAccount(marker)){
+    notice('Open Classes online with your account before using this workspace offline.');
+    return null;
+  }
+  if(!account||(cachedShell&&navigator.onLine!==false)){
+    if(navigator.onLine===false){notice('Open Classes online once before using this workspace offline.');return null;}
+    initialStatus=await readStatusOrRedirect();
+    if(!initialStatus){
+      try{localStorage.removeItem(marker);}catch{ /* Storage unavailable. */ }
+      return null;
+    }
+    parsedUser=applyOnlineShellStatus(initialStatus,cachedShell);
+  }
+  if(globalThis.navigator?.onLine===true&&account){
+    try{localStorage.setItem(marker,String(account));}catch{shellAccountMatches=false;}
+  }
+  return {parsedUser,initialStatus};
+}
 async function start(){
   // Authenticated account identity is embedded in the shell so IndexedDB and
   // the account menu hydrate before any workspace API request.
-  account=document.querySelector('meta[name="classes-account"]')?.content||'';
-  const rawUser=document.querySelector('meta[name="classes-user"]')?.content||'';
-  let parsedUser=null;
-  if(rawUser){
-    try{parsedUser=JSON.parse(rawUser);}catch{}
-  }
-  let initialStatus=null;
-  if(!account){
-    if(navigator.onLine===false){notice('Open Classes online once before using this workspace offline.');return;}
-    initialStatus=await readStatusOrRedirect();
-    if(!initialStatus)return;
-    account=initialStatus.account_id;
-    parsedUser=initialStatus.user||parsedUser;
-  }
+  // A worker can also serve HTML cached under a previous session; resolve identity
+  // before opening that account’s Activity, IndexedDB or editor lock.
+  const resolvedSession=await resolveShellSession();
+  if(!resolvedSession)return;
+  let {parsedUser,initialStatus}=resolvedSession;
   mountBackgroundActivity($('background-activity'),{accountId:account});
   if(resolveClassesMode(parsedUser)==='participating'){
     studentMode=true;

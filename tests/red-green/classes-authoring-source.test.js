@@ -35,7 +35,7 @@ test('Classes launchers reject an item removed before launch and open embedded A
   }));
   const ids=await createPublishedAssignment(teacher);
   const authoring=page.locator('[data-authoring]');
-  const row=page.getByRole('button',{name:'Edit Signed introduction in Studio',exact:true});
+  const row=page.getByRole('button',{name:'Edit in Studio: Signed introduction',exact:true});
   await row.click();
   await authoring.waitFor({state:'visible'});
   assert.equal(await page.evaluate(()=>window.sourceLaunches.length),0,'Classes row launcher must open embedded Authoring without openStudioTab');

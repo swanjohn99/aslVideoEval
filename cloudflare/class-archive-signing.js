@@ -36,14 +36,17 @@ export async function verifyArchiveManifest(secret,ownerId,payload,signature){
   return manifest;
 }
 
-export async function sealArchiveCompletion(secret,signature){
+export async function sealArchiveCompletion(secret,signature,mediaDigest){
   if(typeof signature!=='string'||!/^[a-f0-9]{64}$/.test(signature))throw fail(400,'INVALID_ARCHIVE','Invalid archive signature.');
+  if(typeof mediaDigest!=='string'||!/^[a-f0-9]{64}$/.test(mediaDigest))throw fail(400,'INVALID_ARCHIVE','Invalid archive media integrity digest.');
   const key=await signingKey(secret);
-  return hex(await crypto.subtle.sign('HMAC',key,message('clipresponse-archive-completion-v1',signature)));
+  return hex(await crypto.subtle.sign('HMAC',key,message('clipresponse-archive-completion-v2',signature+'\n'+mediaDigest)));
 }
-export async function verifyArchiveCompletion(secret,signature,completion){
+export async function verifyArchiveCompletion(secret,signature,completion,mediaDigest){
+  if(typeof signature!=='string'||!/^[a-f0-9]{64}$/.test(signature))throw fail(400,'INVALID_ARCHIVE','Invalid archive signature.');
   if(typeof completion!=='string'||!/^[a-f0-9]{64}$/.test(completion))throw fail(400,'INVALID_ARCHIVE','Archive export was not completed.');
+  if(typeof mediaDigest!=='string'||!/^[a-f0-9]{64}$/.test(mediaDigest))throw fail(400,'INVALID_ARCHIVE','Invalid archive media integrity digest.');
   const key=await signingKey(secret);
-  if(!await crypto.subtle.verify('HMAC',key,unhex(completion),message('clipresponse-archive-completion-v1',signature)))
+  if(!await crypto.subtle.verify('HMAC',key,unhex(completion),message('clipresponse-archive-completion-v2',signature+'\n'+mediaDigest)))
     throw fail(403,'INVALID_ARCHIVE','Archive completion could not be verified.');
 }

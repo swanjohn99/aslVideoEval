@@ -95,7 +95,19 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
         if(metadataBusy||!beforeChange())return;
         if(activePicker&&activePicker()===false)return;
         from.value=selection.from;to.value=selection.to;note.textContent='';validate();
-        positionTagPopover(pop,rangeButton);from.focus({preventScroll:true});
+        positionTagPopover(pop,rangeButton);
+        const rect=rangeButton.getBoundingClientRect();
+        const top=Math.max(12,Math.round(rect.bottom+6));
+        const availableBelow=window.innerHeight-top-12;
+        if(availableBelow<180&&rect.top>availableBelow){
+          const height=pop.offsetHeight;
+          pop.style.top=Math.max(12,Math.round(rect.top-height-6))+'px';
+          pop.style.maxHeight=Math.max(160,Math.round(rect.top-18))+'px';
+        }else{
+          pop.style.top=top+'px';
+          pop.style.maxHeight=Math.max(160,Math.round(availableBelow))+'px';
+        }
+        from.focus({preventScroll:true});
       };
       cancel.onclick=()=>{pop.hidePopover();rangeButton.focus({preventScroll:true});};
       function validate(){
@@ -120,8 +132,8 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     const disclosure=tagHead.querySelector('[data-organizer-focus="tags-disclosure"]');
     disclosure.textContent='Tags '+(selection.tagsExpanded?'▾':'▸');disclosure.onclick=()=>change({tagsExpanded:!selection.tagsExpanded});
     disclosure.setAttribute('aria-expanded',String(selection.tagsExpanded));
-    const clear=tagHead.querySelector('[data-clear-tags]');clear.onclick=()=>change({tagIds:[]});clear.disabled=!selection.tagIds.length;
-    const reset=tagHead.querySelector('[data-reset]');reset.onclick=()=>{if(metadataBusy||!beforeChange())return;onClearSearch();change({statuses:[],tagIds:[],favoritesOnly:false,range:'all',from:'',to:''});};
+    const clear=tagHead.querySelector('[data-clear-tags]');clear.dataset.organizerFocus='clear-tags';clear.onclick=()=>change({tagIds:[]});clear.disabled=!selection.tagIds.length;
+    const reset=tagHead.querySelector('[data-reset]');reset.dataset.organizerFocus='reset';reset.onclick=()=>{if(metadataBusy||!beforeChange())return;onClearSearch();change({statuses:[],tagIds:[],favoritesOnly:false,range:'all',from:'',to:''});};
     host.append(tagHead);
     const tags=cloneHtmlTemplate('organizer-tags-template');
     const courseIds=new Set(courses.map(c=>c.id));
