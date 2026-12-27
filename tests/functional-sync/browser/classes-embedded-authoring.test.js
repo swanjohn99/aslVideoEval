@@ -19,7 +19,7 @@ test('Staged Classes embedded Authoring launches from row and node editor with z
   const row=contentRow(page, ids.assignmentId);
   const rowBtn=row.locator('.classes-edit-in-studio');
   await rowBtn.waitFor();
-  assert.equal(await rowBtn.getAttribute('aria-label'),'Edit Signed introduction in Studio');
+  assert.equal(await rowBtn.getAttribute('aria-label'),'Edit in Studio: Signed introduction');
 
   // Trace network requests during embedded transition.
   const transitionRequests=[];
@@ -74,7 +74,7 @@ test('Staged Classes embedded Authoring launches from row and node editor with z
   const readOnlyView=readOnlyRow.locator('.classes-edit-in-studio');
   assert.equal(await readOnlyView.count(),1);
   assert.equal(await readOnlyView.textContent(),'View in Studio');
-  assert.equal(await readOnlyView.getAttribute('aria-label'),'View Signed introduction in Studio');
+  assert.equal(await readOnlyView.getAttribute('aria-label'),'View in Studio: Signed introduction');
   assert.equal(await readOnlyView.isEnabled(),true,'Read-only tab must allow View in Studio');
   await readOnlyView.click();
   const readOnlyAuthoring=secondPage.locator('[data-authoring]');

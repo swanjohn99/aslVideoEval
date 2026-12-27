@@ -13,6 +13,7 @@ export function accountIdentity(user) {
 
 export async function clearOfflineShells(){
   try{localStorage.removeItem('clipresponse:library-offline-account');}catch{}
+  try{localStorage.removeItem('clipresponse:classes-offline-account');}catch{ /* Continue clearing caches if storage is unavailable. */ }
   try{for(const key of await caches.keys())if(key.startsWith('clipresponse-library-shell-')||key.startsWith('clipresponse-classes2-shell-'))await caches.delete(key);}catch{}
 }
 
@@ -196,9 +197,10 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
       defaults.hidden=!(user&&teacher&&Object.hasOwn(user,'default_schedule_timezone'));
       defaults.textContent=defaultSubmissionLabel(user);
       host.hidden = !user;
-      if (!user) {close(); summary.textContent = identity.textContent = ''; return;}
+      if (!user) {close(); summary.textContent = identity.textContent = ''; summary.setAttribute('aria-label', 'Account options'); return;}
       const account = accountIdentity(user);
       summary.textContent = account.initials;
+      summary.setAttribute('aria-label', account.initials ? account.initials + ' · Account options' : 'Account options');
       identity.textContent = account.label;
     },
     close,

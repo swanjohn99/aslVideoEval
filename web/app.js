@@ -787,17 +787,25 @@ async function work(label, operation) {
   }
   finally {busy = false; $('busy').hidden = true; document.body.append($('busy')); if (modal) modal.inert = false; document.querySelector('.workspace').inert = false; document.querySelector('.topbar').inert = false;}
 }
+const dialogReturnFocus = new WeakMap();
 function openDialog(id, focus = null) {
   hideCorrection(); pausePreview(); const dialog = $(id);
-  if (!dialog.open) dialog.showModal();
+  const invoker = document.activeElement instanceof HTMLElement && !dialog.contains(document.activeElement) ? document.activeElement : null;
+  if (!dialog.open) {dialogReturnFocus.set(dialog, invoker); dialog.showModal();}
   const target = focus ? $(focus) : dialog.querySelector('button:not([disabled]), input, select');
   requestAnimationFrame(() => target?.focus()); if (!isLmsStudent) applyShortcutLabels();
 }
 function closeDialog(dialog = currentDialog()) {
   if (!dialog) return;
+  const returnFocus = dialogReturnFocus.get(dialog) || null;
+  dialogReturnFocus.delete(dialog);
   dialog.querySelectorAll('video').forEach(player => player.pause());
   dialog.close(); if (!isLmsStudent) applyShortcutLabels();
-  if (!currentDialog()) requestAnimationFrame(() => {$('play').focus(); padFocused = false;});
+  if (!currentDialog()) requestAnimationFrame(() => {
+    if (returnFocus?.isConnected && returnFocus.offsetParent !== null && !returnFocus.disabled) returnFocus.focus();
+    else $('play').focus();
+    padFocused = false;
+  });
 }
 function shortcutLetter(name) {
   return (state?.session.shortcuts?.[name] || DEFAULT_KEYS[name] || '').toUpperCase();
@@ -4935,6 +4943,10 @@ function renderBindings() {
     row.append(element('span', '', label), button(bindCapture === key ? 'Press controller button…' : `Button ${index} · remap`, () => {bindCapture = key; renderBindings(); notify('Press the controller button to use for ' + label.toLowerCase());})); $('pad-bindings').append(row);
   }
   $('shortcut-bindings').replaceChildren();
+  const disableRow = element('label', 'binding-row', 'Disable single-letter keyboard shortcuts');
+  const disableToggle = element('input'); disableToggle.type = 'checkbox'; disableToggle.checked = Boolean(state.session.shortcuts_disabled);
+  disableToggle.addEventListener('change', () => {state.session.shortcuts_disabled = disableToggle.checked; dirty(); applyShortcutLabels();});
+  disableRow.append(disableToggle); $('shortcut-bindings').append(disableRow);
   for (const [key, defaultValue] of Object.entries(DEFAULT_KEYS)) {
     const row = element('label', 'binding-row', key.replace(/[A-Z]/g, letter => ' ' + letter.toLowerCase()));
     const input = element('input'); input.maxLength = 1; input.value = state.session.shortcuts?.[key] || defaultValue; input.setAttribute('aria-label', `Shortcut for ${key}`);
@@ -5921,48 +5933,68 @@ bindClick('studio-archive-export',()=>{
 $('pad-labels').addEventListener('change', event => {state.session.pad_labels = event.target.value; dirty(); if (!isLmsStudent) applyShortcutLabels();});
 $('countdown-setting').addEventListener('change', event => {state.session.countdown = Number(event.target.value); dirty();});
 bindClick('reset-pad', () => {state.session.gamepad = {}; state.session.shortcuts = {}; bindCapture = null; dirty(); renderBindings();});
-document.addEventListener('keydown', event => {
-  if (event.defaultPrevented || busy || !state || studioTransition || event.target.closest('.teacher-overlay, .account-menu, .studio-panel-toolbar')) return;
+function handleUnitDiscussionKey(event) {
+  const activePlayer = $('unit-discussion').querySelector('video');
+  if (selectedUnitLesson && event.key.startsWith('Arrow')) {
+    event.preventDefault();
+    const entries = unitTeachingEntries({classes: lmsClassTree?.classes || [], lessons: unitLessons});
+    const neighbor = adjacentUnitEntry(entries, selectedUnitLesson.id, event.key === 'ArrowLeft' ? -1 : 1);
+    if (neighbor) navigateUnitEntry(neighbor);
+    return;
+  }
+  if (!activePlayer) return; // Space stays available for scrolling text-only lessons.
+  event.preventDefault();
+  if (event.key === ' ') {if (activePlayer.paused) void activePlayer.play().catch(() => {}); else activePlayer.pause();}
+  else activePlayer.currentTime = Math.max(0, activePlayer.currentTime + (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 5 : 0.1));
+}
+function runShortcutMap(event, key, handlers) {
+  if (!handlers[key]) return;
+  event.preventDefault();
+  if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) handlers[key]();
+}
+function shouldIgnoreGlobalKey(event) {
+  if (event.defaultPrevented || busy || !state || studioTransition) return true;
+  if (event.target.closest('.teacher-overlay, .account-menu, .studio-panel-toolbar')) return true;
   const typing = event.target.closest('input, textarea, select, [contenteditable=true]');
-  if (typing && event.target.id !== 'seek' && !(event.target.id === 'student-preview' && event.key.startsWith('Arrow'))) return;
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {event.preventDefault(); if (!evaluatedFolderSelected()) undo(); return;}
-  if (event.ctrlKey || event.metaKey || event.altKey) return;
-  const modal = currentDialog(); if (modal) {
-    if (event.key.startsWith('Arrow')) {event.preventDefault(); navigateController({vertical: event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0, horizontal: event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0});}
-    if (modal.classList.contains('student-record-dialog')) return;
-    return;
-  }
-  if (unitDiscussionContext && [' ', 'ArrowLeft', 'ArrowRight'].includes(event.key) && !event.target.closest('button')) {
-    const activePlayer = $('unit-discussion').querySelector('video');
-    if (selectedUnitLesson && event.key.startsWith('Arrow')) {
-      event.preventDefault();
-      const entries=unitTeachingEntries({classes:lmsClassTree?.classes||[],lessons:unitLessons});
-      const neighbor=adjacentUnitEntry(entries,selectedUnitLesson.id,event.key==='ArrowLeft'?-1:1);
-      if(neighbor)navigateUnitEntry(neighbor);
-      return;
-    }
-    if (!activePlayer) return; // Space stays available for scrolling text-only lessons.
-    if (event.key === ' ') {event.preventDefault(); if (activePlayer.paused) void activePlayer.play().catch(() => {}); else activePlayer.pause();}
-    else {event.preventDefault(); activePlayer.currentTime = Math.max(0, activePlayer.currentTime + (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 5 : 0.1));}
-    return;
-  }
-  if (event.key === 'Escape' && showingCorrection) {event.preventDefault(); hideCorrection(); return;}
-  if (event.key === ' ' && event.target.closest('button')) return;
+  return Boolean(typing && event.target.id !== 'seek' && !(event.target.id === 'student-preview' && event.key.startsWith('Arrow')));
+}
+function handleModalKey(event) {
+  if (!event.key.startsWith('Arrow')) return;
+  event.preventDefault();
+  navigateController({
+    vertical: event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0,
+    horizontal: event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
+  });
+}
+function playbackShortcuts(shift) {
+  return {' ': playPause, arrowleft: () => stepVideo(-(shift ? 1 : .1)), arrowright: () => stepVideo(shift ? 1 : .1)};
+}
+function studioShortcutHandlers(keys, shift) {
+  const base = playbackShortcuts(shift);
+  if (state.session.shortcuts_disabled) return base;
+  return {...base, [keys.feedback]: addFeedback, [keys.record]: () => openRecorder('section'), [keys.library]: () => openLibrary(true, 'section'), [keys.previous]: () => nextFeedback(-1), [keys.next]: () => nextFeedback(1), [keys.browseVideos]: browseForVideo, ...(!cloudStorage ? {[keys.exportFeedback]: exportFeedback} : {})};
+}
+function dispatchStudioShortcut(event) {
   const keys = {...DEFAULT_KEYS, ...state.session.shortcuts}, key = event.key.toLowerCase();
   // The shared Studio component owns these shortcuts; never fall back to legacy authoring in read-only mode.
-  if(unitDiscussion&&[keys.feedback,keys.record,keys.library,keys.previous,keys.next].includes(key))return;
-  if (isLmsStudent) {
-    const playback = {' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1)};
-    if (playback[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) playback[key]();}
-    return;
-  }
+  if (unitDiscussion && [keys.feedback, keys.record, keys.library, keys.previous, keys.next].includes(key)) return;
+  if (isLmsStudent) {runShortcutMap(event, key, playbackShortcuts(event.shiftKey)); return;}
   if (evaluatedFolderSelected()) {
-    const playback = {' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1), [keys.browseVideos]: browseForVideo};
-    if (playback[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) playback[key]();}
+    const evalBrowse = state.session.shortcuts_disabled ? {} : {[keys.browseVideos]: browseForVideo};
+    runShortcutMap(event, key, {...playbackShortcuts(event.shiftKey), ...evalBrowse});
     return;
   }
-    const handlers = {' ': playPause, arrowleft: () => stepVideo(-(event.shiftKey ? 1 : .1)), arrowright: () => stepVideo(event.shiftKey ? 1 : .1), /* [keys.markIn]: () => mark('in'), [keys.markOut]: () => mark('out'), */ [keys.feedback]: addFeedback, [keys.record]: () => openRecorder('section'), [keys.library]: () => openLibrary(true, 'section'), [keys.previous]: () => nextFeedback(-1), [keys.next]: () => nextFeedback(1), [keys.browseVideos]: browseForVideo, ...(!cloudStorage ? {[keys.exportFeedback]: exportFeedback} : {})};
-  if (handlers[key]) {event.preventDefault(); if (!event.repeat || ['arrowleft', 'arrowright'].includes(key)) handlers[key]();}
+  runShortcutMap(event, key, studioShortcutHandlers(keys, event.shiftKey));
+}
+document.addEventListener('keydown', event => {
+  if (shouldIgnoreGlobalKey(event)) return;
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {event.preventDefault(); if (!evaluatedFolderSelected()) undo(); return;}
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (currentDialog()) {handleModalKey(event); return;}
+  if (unitDiscussionContext && [' ', 'ArrowLeft', 'ArrowRight'].includes(event.key) && !event.target.closest('button')) {handleUnitDiscussionKey(event); return;}
+  if (event.key === 'Escape' && showingCorrection) {event.preventDefault(); hideCorrection(); return;}
+  if (event.key === ' ' && event.target.closest('button')) return;
+  dispatchStudioShortcut(event);
 });
 window.addEventListener('blur', () => {pausePreview(); correctionVideo.pause();});
 window.addEventListener('focus', () => {if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else {refreshExportIndicators(); refreshSourceFolder();}void refreshCloudWorkspace({reason: 'focus'});});

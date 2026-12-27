@@ -126,10 +126,10 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   assert.equal(await readerPage.locator('[data-authoring]').isVisible(), false, 'Direct ?authoring=embedded URL must not activate Authoring in read-only tab');
   await expandSignedIntro(readerPage, ids);
 
-  assert.equal(await readerPage.getByRole('button', {name: 'Edit Signed introduction in Studio', exact: true}).count(), 0);
+  assert.equal(await readerPage.getByRole('button', {name: 'Edit in Studio: Signed introduction', exact: true}).count(), 0);
   const readerRowBtn = contentRow(readerPage, ids.assignmentId).locator('.classes-edit-in-studio');
   await readerRowBtn.waitFor({state: 'visible'});
-  assert.equal(await readerRowBtn.getAttribute('aria-label'), 'View Signed introduction in Studio');
+  assert.equal(await readerRowBtn.getAttribute('aria-label'), 'View in Studio: Signed introduction');
   assert.equal(await readerRowBtn.isEnabled(), true, 'Row View in Studio button must stay enabled in read-only Classes');
   assert.equal(await readerPage.getByRole('button', {name: 'Read-only assignment Signed introduction', exact: true}).isDisabled(), true, 'Read-only assignment title button must not open edit dialog');
   assert.equal(await readerPage.locator('.teaching-class .row-menu > summary[aria-disabled="true"]').count() > 0, true, 'Row menus must be disabled in read-only Classes');

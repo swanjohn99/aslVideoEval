@@ -1,0 +1,14 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "cloudflare/classes-data/routes.js",
+    "web/classes-data/library-catalog.js",
+    "web/classes-data/library-pending-media.js",
+    "web/classes-data/library-workspace.js",
+    "web/background-activity-ui.js"
+  ],
+  "reason": "Guard additive Library copies against account switches via X-Expected-Account and resolve staged local media references before committing.",
+  "name": "Additive Library copy rejects mismatched X-Expected-Account and rewrites staged local video references",
+  "message": "RED-GREEN: library write route must reject mismatched X-Expected-Account with 401 ACCOUNT_CHANGED"
+}

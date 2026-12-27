@@ -17,7 +17,7 @@ export function browserSortHeader(organizer,level,{libraryMode=false}={}){
     if(libraryMode&&key!=='name'){control?.remove();continue;}
     const active=selected.key===key;
     control.textContent=label+(active?(selected.direction==='asc'?' ↑':' ↓'):'');control.onclick=()=>organizer.setSort(level,key);
-    control.setAttribute('aria-label',(level==='classes'&&key==='date'?'Sort by end date':label)+(active?', '+(selected.direction==='asc'?'ascending':'descending'):''));
+    control.setAttribute('aria-label',(level==='classes'&&key==='date'?'Schedule, sort by end date':label)+(active?', '+(selected.direction==='asc'?'ascending':'descending'):''));
     control.setAttribute('aria-pressed',String(active));
   }
   return row;
@@ -91,7 +91,7 @@ export function renderBrowserRows(host,results,renderRow,{preserveScheduleLabels
 // Move existing controls rather than cloning commands or their handlers.
 function browserActionMenu(actions,lifecycle,item){
   const menu=cloneHtmlTemplate('hierarchy-menu-template');menu.classList.add('browser-actions');
-  const summary=menu.querySelector('summary');summary.textContent='More ▾';summary.setAttribute('aria-label','All actions for '+(item.name||item.title));
+  const summary=menu.querySelector('summary');summary.textContent='Actions ▾';summary.setAttribute('aria-label','All actions for '+(item.name||item.title));
   const options=menu.querySelector('.row-menu-options');
   const candidates=[...actions.children,...(lifecycle?[...lifecycle.querySelector('.lifecycle-primary-actions').children]:[])];
   for(const control of candidates){

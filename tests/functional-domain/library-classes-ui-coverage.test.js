@@ -954,8 +954,10 @@ test('mountLibraryClassesView exercises all four library types, menus, dialogs, 
     'class-organizer-ui.js': 'export const createClassOrganizer = opts => globalThis.__lccTest.createOrganizer(opts);',
     'teaching-library-transfer.js': `
       export const exportLibraryZip = (e, o) => globalThis.__lccTest.exportZip(e, o);
+      export const preflightLibraryZip = async () => ({});
       export const previewLibraryZip = (f, o) => globalThis.__lccTest.previewZip(f, o);
       export const importLibraryZip = (f, o) => globalThis.__lccTest.importZip(f, o);
+      export const stageLibraryVideoLocally = async (s, f) => ({asset_id: 'local:staged', local_id: 'local:staged', job_id: 'j-staged'});
     `,
     'release-guard.js': 'export const refreshWithReleaseCheck = fn => fn();',
   };

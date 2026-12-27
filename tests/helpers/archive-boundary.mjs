@@ -1,5 +1,6 @@
 import {fixture,assignment,courseFor,saveCourse,submission,origin,now} from '../functional-authorization/fixture.mjs';
 import {handleClasses} from '../../cloudflare/classes-data/routes.js';
+import {computeArchiveMediaDigest} from '../../shared/classes-data/class-archive-integrity.js';
 export async function archiveBoundary(t){
   const state=fixture(t);
   state.env.CLASS_ARCHIVE_SECRET='synthetic-archive-boundary-secret-123456789';
@@ -16,8 +17,9 @@ export async function archiveBoundary(t){
   if(!sent.ok)throw Error('Synthetic submission failed');
   const acquire=()=>request('/student/classes/course/archive-manifest?instructions=0');
   const envelope=await (await acquire()).json();
-  const finalize=(e=envelope)=>request('/student/archives/finalize',{method:'POST',body:e.payload,headers:{'X-Archive-Signature':e.signature}});
-  const verify=(e,completion,user='alice')=>request('/student/archives/verify',{user,method:'POST',body:e.payload,headers:{'X-Archive-Signature':e.signature,'X-Archive-Completion':completion}});
+  const emptyMediaDigest=await computeArchiveMediaDigest([],[]);
+  const finalize=(e=envelope,mediaDigest=emptyMediaDigest)=>request('/student/archives/finalize',{method:'POST',body:e.payload,headers:{'X-Archive-Signature':e.signature,'X-Archive-Media-Digest':mediaDigest}});
+  const verify=(e,completion,user='alice',mediaDigest=emptyMediaDigest)=>request('/student/archives/verify',{user,method:'POST',body:e.payload,headers:{'X-Archive-Signature':e.signature,'X-Archive-Completion':completion,'X-Archive-Media-Digest':mediaDigest}});
   const remove=()=>request('/teacher/classes/course/members',{user:'teacher',method:'DELETE',body:{user_ids:['alice']}});
-  return {...state,item,course,request,acquire,envelope,finalize,verify,remove,now};
+  return {...state,item,course,request,acquire,envelope,mediaDigest:emptyMediaDigest,finalize,verify,remove,now};
 }

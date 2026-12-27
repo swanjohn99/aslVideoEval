@@ -1,11 +1,14 @@
 import {exportLibraryEntries,prepareLibraryImport} from './shared-library-operations.js';
-import {createZipWriter,createZipDownloadSink,openZipArchive} from './library-zip.js';
+import {createZipWriter,createZipDownloadSink,openZipArchive,MAX_VIDEO_BYTES,MAX_ATTACHMENT_BYTES} from './library-zip.js';
+import {analyzeLibraryZipDuplicates} from './library-import-duplicates.js';
 
 export const LIBRARY_ZIP_FORMAT='clipresponse-library-zip';
 export const LIBRARY_ZIP_VERSION=1;
 const MAX_CATALOG_BYTES=10*1024*1024;
-const MAX_VIDEO_BYTES=2*1024**3;
-const MAX_ATTACHMENT_BYTES=50*1024*1024;
+const libraryNames=new Map([
+  ['class','Class'],['unit','Unit'],['lesson','Lesson'],['assignment','Assignment'],['response','Teacher Response']
+]);
+const validatedArchives=new WeakMap();
 const MAX_JSON_DEPTH=32;
 const SAFE_MEDIA_PATH=/^media\/[a-zA-Z0-9_.-]+$/;
 const SAFE_ATTACHMENT_PATH=/^attachments\/[a-zA-Z0-9_.-]+$/;
@@ -121,14 +124,18 @@ export async function exportLibraryZip(entries,{
 }
 
 function collectArchiveRefs(value,mediaRefs,attachmentRefs,depth=0){
-  if(depth>MAX_JSON_DEPTH||!value||typeof value!=='object')return;
+  if(depth>MAX_JSON_DEPTH)throw new Error('Library data nesting is too deep.');
+  if(!value||typeof value!=='object')return;
   if(Array.isArray(value)){
     for(const item of value)collectArchiveRefs(item,mediaRefs,attachmentRefs,depth+1);
     return;
   }
-  if(isAttachmentNode(value)&&SAFE_ATTACHMENT_PATH.test(value.id)){
+  if(isAttachmentNode(value)){
+    if(!SAFE_ATTACHMENT_PATH.test(value.id))throw new Error('Invalid library attachment path.');
     attachmentRefs.add(value.id);
-    return;
+  }
+  if(typeof value.asset_id==='string'&&value.asset_id.startsWith('media/')&&!SAFE_MEDIA_PATH.test(value.asset_id)){
+    throw new Error('Invalid library video path.');
   }
   if(typeof value.asset_id==='string'&&SAFE_MEDIA_PATH.test(value.asset_id)){
     mediaRefs.add(value.asset_id);
@@ -136,40 +143,100 @@ function collectArchiveRefs(value,mediaRefs,attachmentRefs,depth=0){
   for(const child of Object.values(value))collectArchiveRefs(child,mediaRefs,attachmentRefs,depth+1);
 }
 
-async function readZipCatalog(file,{libraryType=null}={}){
+function validateCatalog(parsed,libraryType){
+  if(parsed?.format!==LIBRARY_ZIP_FORMAT||parsed.version!==LIBRARY_ZIP_VERSION){
+    throw new Error('Unsupported library .zip format or version.');
+  }
+  if(!libraryNames.has(parsed.libraryType))throw new Error('Missing or unsupported library type in library.json.');
+  if(!Array.isArray(parsed.entries)||parsed.entries.length>1000){
+    throw new Error('Invalid library.json. Expected a list of at most 1,000 entries.');
+  }
+  for(const entry of parsed.entries){
+    if(!entry||typeof entry!=='object'||Array.isArray(entry))throw new Error('Invalid entry in library.json.');
+    for(const key of ['library_type','libraryType','type']){
+      if(Object.hasOwn(entry,key)&&entry[key]!==parsed.libraryType){
+        throw new Error('An entry conflicts with the library type in library.json.');
+      }
+    }
+  }
+  if(libraryType!==null&&parsed.libraryType!==libraryType){
+    const source=libraryNames.get(parsed.libraryType),destination=libraryNames.get(libraryType);
+    throw new Error(`Wrong library type. Import this ${source} Library ZIP from the ${source} Library, not the ${destination} Library. No items were imported.`);
+  }
+}
+
+async function checkReferences(archive,paths,label,maxBytes,warnings){
+  for(const path of paths){
+    const meta=archive.getMeta(path);
+    if(meta?.uncompressed>maxBytes)throw new Error(label+' exceeds the library size limit.');
+    if(!meta?.uncompressed)warnings.push({path,reason:label+' unavailable or exceeds size limit'});
+    if(meta)await archive.checkHeader(path);
+  }
+}
+
+// Only the directory, catalog and referenced headers are needed before confirmation.
+async function readZipCatalog(file,libraryType){
   const archive=await openZipArchive(file);
   if(!archive.has('library.json'))throw new Error('Choose an exported library .zip file containing library.json.');
-  const parsed=JSON.parse(await archive.readText('library.json',{maxBytes:MAX_CATALOG_BYTES}));
-  if(parsed?.format!==LIBRARY_ZIP_FORMAT||parsed.version!==LIBRARY_ZIP_VERSION||
-    typeof parsed.libraryType!=='string'||!Array.isArray(parsed.entries)||parsed.entries.length>1000){
-    throw new Error('Unsupported library .zip archive.');
+  let text;
+  try{text=await archive.readText('library.json',{maxBytes:MAX_CATALOG_BYTES});}
+  catch(error){
+    if(error instanceof TypeError)throw new Error('Corrupt library.json encoding or compression.',{cause:error});
+    throw error;
   }
-  if(libraryType&&parsed.libraryType!==libraryType){
-    throw new Error('Wrong library type: this archive is for "'+parsed.libraryType+'", not "'+libraryType+'".');
-  }
-  const mediaRefs=new Set();
-  const attachmentRefs=new Set();
-  collectArchiveRefs(parsed.entries,mediaRefs,attachmentRefs);
-  const warnings=[];
-  for(const path of mediaRefs){
-    const meta=archive.getMeta(path);
-    if(!meta||meta.uncompressed<1||meta.uncompressed>MAX_VIDEO_BYTES)warnings.push({path,reason:'Video unavailable or exceeds size limit'});
-  }
-  for(const path of attachmentRefs){
-    const meta=archive.getMeta(path);
-    if(!meta||meta.uncompressed<1||meta.uncompressed>MAX_ATTACHMENT_BYTES)warnings.push({path,reason:'Attachment unavailable or exceeds size limit'});
-  }
+  let parsed;
+  try{parsed=JSON.parse(text);}
+  catch{throw new Error('Invalid JSON in library.json.');}
+  validateCatalog(parsed,libraryType);
+  const mediaRefs=new Set(),attachmentRefs=new Set(),warnings=[];
+  for(const entry of parsed.entries)collectArchiveRefs(entry,mediaRefs,attachmentRefs);
+  await checkReferences(archive,mediaRefs,'Video',MAX_VIDEO_BYTES,warnings);
+  await checkReferences(archive,attachmentRefs,'Attachment',MAX_ATTACHMENT_BYTES,warnings);
   return {archive,parsed,mediaRefs,attachmentRefs,warnings};
 }
 
-export async function previewLibraryZip(file,{libraryType=null}={}){
-  const {parsed,mediaRefs,attachmentRefs,warnings}=await readZipCatalog(file,{libraryType});
+function checkedCatalog(file,libraryType,preflight){
+  if(!libraryNames.has(libraryType))throw new Error('Choose a supported destination library type.');
+  const saved=validatedArchives.get(preflight);
+  if(saved&&saved.file===file&&saved.parsed.libraryType===libraryType)return saved;
+  return readZipCatalog(file,libraryType);
+}
+
+// Keep parsed data private. A caller can reuse the token only for this Blob and destination.
+export async function preflightLibraryZip(file,{libraryType}={}){
+  const catalog=await checkedCatalog(file,libraryType);
+  const token={};
+  validatedArchives.set(token,{file,...catalog});
+  return token;
+}
+
+export async function previewLibraryZip(file,{
+  libraryType=null,preflight=null,
+  existingEntries=null,
+  storage=null,
+  resolveExistingEntry=async entry=>entry
+}={}){
+  const inspection=libraryType===null&&!Array.isArray(existingEntries);
+  const {archive,parsed,mediaRefs,attachmentRefs,warnings}=await (inspection
+    ? readZipCatalog(file,null)
+    : checkedCatalog(file,libraryType,preflight));
+  const duplicates=Array.isArray(existingEntries)
+    ? await analyzeLibraryZipDuplicates({
+        archiveEntries:parsed.entries,
+        existingEntries,
+        archive,
+        storage,
+        libraryType:parsed.libraryType,
+        resolveExistingEntry
+      })
+    : null;
   return {
     libraryType:parsed.libraryType,
-    entries:parsed.entries,
+    entries:structuredClone(parsed.entries),
     videos:mediaRefs.size,
     attachments:attachmentRefs.size,
-    warnings
+    warnings,
+    ...(duplicates?{duplicates}:{})
   };
 }
 
@@ -181,7 +248,7 @@ async function importAttachment(node,context){
   if(!uploaded){
     const blob=await context.archive.readBlob(node.id,{maxBytes:MAX_ATTACHMENT_BYTES});
     const file=new File([blob],node.name||node.id.slice('attachments/'.length),{type:blob.type||'application/octet-stream'});
-    uploaded=await context.uploadAttachment(file,node);
+    uploaded=await context.uploadAttachment(file,structuredClone(node));
     context.attachments.set(node.id,uploaded);
   }
   return structuredClone(uploaded);
@@ -227,6 +294,12 @@ async function importJsonValue(value,context,depth=0){
   return out;
 }
 
+export async function stageLibraryVideoLocally(storage,file){
+  const saved=await storage.saveVideo(file,{kind:'reference',filename:file.name});
+  if(!saved?.id)throw new Error('Local video storage did not return a local ID.');
+  return {asset_id:saved.id,local_id:saved.id,job_id:saved.job_id||null};
+}
+
 export async function defaultUploadVideoToR2(storage,file){
   const saved=await storage.saveVideo(file,{kind:'reference',filename:file.name});
   const synced=saved.job_id?await storage.mediaSession.awaitSynced(saved.job_id):saved;
@@ -236,17 +309,30 @@ export async function defaultUploadVideoToR2(storage,file){
 }
 
 export async function importLibraryZip(file,{
-  libraryType=null,
+  libraryType=null,preflight=null,
   storage=null,
+  selectedIndices=null,
   uploadVideo=videoFile=>defaultUploadVideoToR2(storage,videoFile),
   uploadAttachment=(attFile)=>storage.saveAttachment(attFile),
   onProgress=()=>{}
 }={}){
-  const {archive,parsed}=await readZipCatalog(file,{libraryType});
+  const {archive,parsed,attachmentRefs}=await checkedCatalog(file,libraryType,preflight);
   const context={archive,uploadVideo,uploadAttachment,videos:new Map(),attachments:new Map()};
+  const selectedSet=selectedIndices?new Set(selectedIndices):null;
+  const targets=selectedSet
+    ? parsed.entries.filter((_,index)=>selectedSet.has(index))
+    : parsed.entries;
+  if([...attachmentRefs].some(path=>!archive.has(path))){
+    // Missing attachments warn at preview and block only entries actually selected.
+    const attachments=new Set();
+    for(const entry of targets)collectArchiveRefs(entry,new Set(),attachments);
+    for(const path of attachments){
+      if(!archive.has(path))throw new Error('Missing library attachment in archive: '+path);
+    }
+  }
   const imported=[];
-  for(const [index,entry] of parsed.entries.entries()){
-    onProgress(index+1,parsed.entries.length);
+  for(const [index,entry] of targets.entries()){
+    onProgress(index+1,targets.length);
     imported.push(await importJsonValue(entry,context));
   }
   return {
