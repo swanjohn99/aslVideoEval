@@ -70,6 +70,10 @@ function launchBrowser(engine, options = {}, env = process.env) {
   return engine.launch(browserLaunchOptions(engine, options, env));
 }
 
+function launchPersistentContext(engine, userDataDir, options = {}, env = process.env) {
+  return engine.launchPersistentContext(userDataDir, browserLaunchOptions(engine, options, env));
+}
+
 module.exports = {
   isDebugMode,
   isHeadless,
@@ -77,4 +81,5 @@ module.exports = {
   resolveChromiumExecutable,
   browserLaunchOptions,
   launchBrowser,
+  launchPersistentContext,
 };

@@ -3,11 +3,15 @@ import {clearMediaPlayer} from './media-session.js';
 import {videoDialogStyle} from './video-dialog-theme.js';
 
 // Recording and feedback playback share one popup style.
+let videoDialogCount = 0;
 function createVideoDialog(title) {
   const dialog = document.createElement('dialog');
   dialog.className = 'student-record-dialog';
   dialog.style.cssText = videoDialogStyle;
-  const heading = document.createElement('h2'); heading.textContent = title;
+  const heading = document.createElement('h2');
+  heading.id = 'video-popup-heading-' + (++videoDialogCount);
+  heading.textContent = title;
+  dialog.setAttribute('aria-labelledby', heading.id);
   dialog.append(heading);
   return dialog;
 }

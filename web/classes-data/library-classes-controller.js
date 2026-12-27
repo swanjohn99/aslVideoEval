@@ -14,7 +14,8 @@ import {exportBranchToLibrary} from '../../shared/classes-data/library-model.js'
 import {libraryStudioUrl} from './library-catalog.js';
 import {libraryStudioDisabledReason} from './library-authoring-source.js';
 import {refreshWithReleaseCheck} from '../release-guard.js';
-import {exportLibraryZip,previewLibraryZip,importLibraryZip} from '../teaching-library-transfer.js';
+import {exportLibraryZip,preflightLibraryZip,previewLibraryZip,importLibraryZip,stageLibraryVideoLocally} from '../teaching-library-transfer.js';
+import {confirmLibraryZipImport,selectLibraryImportEntries} from '../library-import-duplicates.js';
 import {libraryUrl} from '../library-route.js';
 
 const ALL_PERIODS=new Set(['current','past','future','archived','draft','inactive']);
@@ -27,8 +28,8 @@ function buildClassesShell({heading,type,routeType,accountHost,activityHost}){
   brand.setAttribute('aria-label','VisiblyEd ClipResponse home');
   const mark=el('span','brand-mark');
   mark.setAttribute('aria-hidden','true');
-  mark.append(el('b','','s.'),el('i'),el('i'),el('i'));
-  const brandText=el('span','','VisiblyEd');
+  mark.append(el('b'),el('i'),el('i'),el('i'));
+  const brandText=el('span','','VisiblyEd ');
   brandText.append(el('span','brand-caption','CLIPRESPONSE'));
   brand.append(mark,brandText);
 
@@ -111,7 +112,7 @@ function buildClassesShell({heading,type,routeType,accountHost,activityHost}){
   decorateMenuIcons(header);
   return {
     header,noticeSection,dashboard,noticeEl,managerNote,errorEl,searchInput,createBtn,
-    importBtn,exportBtn,refreshBtn,importInput,organizerHost,searchStatus,grid
+    moreMenu,importBtn,exportBtn,refreshBtn,importInput,organizerHost,searchStatus,grid
   };
 }
 
@@ -180,6 +181,7 @@ export function mountLibraryClassesView({
   const readOnly=()=>workspace.isReadOnly?.()===true;
   const pending=new Map();
   let entries=[],busy=false,closed=false,organizerReady=false;
+  let activeRun=Promise.resolve();
   const openClasses=new Set(selectedEntryId?[selectedEntryId]:[]);
   const openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
   let organizerPref=null;
@@ -200,12 +202,26 @@ export function mountLibraryClassesView({
   }
   const normalizedCourses=()=>entries.map(e=>normalizeEntryAsCourse(e,type));
 
-  async function run(fn){
+  async function run(fn,validate=null){
     if(busy||closed)return;
     busy=true;setError('');renderControls();
-    try{await fn();await localCatalog();}
-    catch(e){setError(e?.message||'Library request failed.');}
-    finally{busy=false;await refreshOrganizer();}
+    const work=(async()=>{
+      let refresh=!validate;
+      try{
+        const result=validate?await validate():null;
+        refresh=true;
+        await fn(result);
+        await localCatalog();
+      }
+      catch(e){setError(e?.message||'Library request failed.');}
+      finally{
+        busy=false;
+        if(refresh)await refreshOrganizer();
+        else{setNotice('');renderControls();}
+      }
+    })();
+    activeRun=work;
+    return work;
   }
 
   async function mutateEntry(entry,command){
@@ -405,6 +421,34 @@ export function mountLibraryClassesView({
     return menu;
   }
 
+  function copyStatus(id){
+    const rec=pending.get(id);
+    return rec?.outbox?.addCopy?rec.status:null;
+  }
+  function appendCopyStatus(name,entry){
+    const status=copyStatus(entry.id);
+    if(!status)return;
+    name.append(el('span','content-badge',status==='pending'?'Sync pending':'Needs attention'));
+    if(status==='conflict'||status==='rejected'){
+      const discard=button('Discard local copy',()=>run(async()=>{
+        if(!confirm('Discard the unsynced copy of “'+entry.title+'” and reload any saved version?'))return;
+        await workspace.discard(entry.id);
+        setNotice('Local copy discarded.');
+      }),'secondary');
+      discard.setAttribute('data-discard-library-copy',entry.id);
+      name.append(discard);
+    }
+  }
+
+  function appendRootRowMetadata(name,entry,course,enabled){
+    if(course){
+      const fav=organizer.favorite(course);fav.disabled=!enabled;
+      fav.setAttribute('data-testid','favorite-library-entry');
+      name.append(fav,organizer.associations(course,null,{clickable:enabled,showEditButton:false}));
+    }
+    appendCopyStatus(name,entry);
+  }
+
   function renderContentRow({entry,item,isRoot=false,index=0,siblingCount=0,enabled,course=null}){
     const group=cloneHtmlTemplate('hierarchy-content-row-template'),row=group.firstElementChild;
     row.dataset.contentId=item.id;
@@ -421,11 +465,7 @@ export function mountLibraryClassesView({
       enabled:enabled&&!linked,
       branch:false
     });
-    if(isRoot&&course){
-      const fav=organizer.favorite(course);fav.disabled=!enabled;
-      fav.setAttribute('data-testid','favorite-library-entry');
-      name.append(fav,organizer.associations(course,null,{clickable:enabled,showEditButton:false}));
-    }
+    if(isRoot)appendRootRowMetadata(name,entry,course,enabled);
     if(linked)name.append(createLinkedSourceBadge({kind,libraryId:item.library_id}));
     row.querySelector('.content-outline-name').replaceWith(name);
     decorateTeacherContentRow(row,item,name,open,{allowWithoutLifecycle:true});
@@ -467,6 +507,7 @@ export function mountLibraryClassesView({
       fav.setAttribute('data-testid','favorite-library-entry');
       name.append(fav);
     }
+    if(isRoot)appendCopyStatus(name,entry);
     row.querySelector('.accordion-name').replaceWith(name);
     const actions=row.querySelector('.hierarchy-row-actions');
     const editBtn=button('Edit',open,'primary');editBtn.disabled=!enabled||linked;
@@ -535,7 +576,7 @@ export function mountLibraryClassesView({
     const computeSignature=match=>{
       const entryCourse=match.course;
       const isExpanded=branchExpanded(openClasses,searchClasses,entryCourse.id,searching,match.units.size>0);
-      const ctx=[accountId,type,sort,canEdit(entryCourse.id),readOnly(),busy,organizer.rowRenderContext(entryCourse),entryCourse._libraryEntry?.revision??0];
+      const ctx=[accountId,type,sort,canEdit(entryCourse.id),copyStatus(entryCourse.id),readOnly(),busy,organizer.rowRenderContext(entryCourse),entryCourse._libraryEntry?.revision??0];
       return classMatchSignature(match,{
         searching,
         expanded:isExpanded,
@@ -569,35 +610,92 @@ export function mountLibraryClassesView({
     await refreshOrganizer();
   }
 
+  const closeMoreMenu=()=>{if(ui.moreMenu)ui.moreMenu.open=false;};
   ui.createBtn.onclick=()=>openEditDialog({kind:type});
   ui.refreshBtn.onclick=()=>void refreshWithReleaseCheck(refresh);
-  ui.exportBtn.onclick=()=>void run(async()=>{
-    if(!storage)throw Error('Export is unavailable.');
-    if(!entries.length){setNotice('There are no saved entries to export.');return;}
-    const result=await exportLibraryZip(structuredClone(entries),{
-      libraryType:type,storage,
-      prepareEntry:entry=>resolveEntryForExport(entry,catalogService),
-      onProgress:(i,total)=>setNotice(`Exporting ${i} of ${total}…`)
+  ui.exportBtn.onclick=()=>{
+    closeMoreMenu();
+    void run(async()=>{
+      if(!storage)throw Error('Export is unavailable.');
+      if(!entries.length){setNotice('There are no saved entries to export.');return;}
+      const result=await exportLibraryZip(structuredClone(entries),{
+        libraryType:type,storage,
+        prepareEntry:entry=>resolveEntryForExport(entry,catalogService),
+        onProgress:(i,total)=>setNotice(`Exporting ${i} of ${total}…`)
+      });
+      setNotice(`Exported ${result.entries} entries, ${result.videos} videos, and ${result.attachments} attachments.`);
     });
-    setNotice(`Exported ${result.entries} entries, ${result.videos} videos, and ${result.attachments} attachments.`);
-  });
-  ui.importBtn.onclick=()=>{if(!busy&&!readOnly())ui.importInput.click();};
+  };
+  ui.importBtn.onclick=()=>{
+    closeMoreMenu();
+    if(!busy&&!readOnly())ui.importInput.click();
+  };
+  async function resolveExistingLocally(entry){
+    if(!catalogService?.workspace||(entry.library_type!=='class'&&entry.library_type!=='unit'))return entry;
+    const expandItem=async node=>{
+      if(!directLink(node)||!node.library_id)return node;
+      const kind=node.type==='assignment'?'assignment':'lesson';
+      const target=await catalogService.workspace(kind).get(node.library_id).catch(()=>null);
+      return target?{...target,type:kind,title:node.title||target.title}:node;
+    };
+    const expandUnit=async node=>{
+      const source=directLink(node)&&node.library_id
+        ?(await catalogService.workspace('unit').get(node.library_id).catch(()=>null))||node
+        :node;
+      const items=[];
+      for(const item of source.items||[])items.push(await expandItem(item));
+      return {...source,title:node.title||source.title,items};
+    };
+    if(entry.library_type==='class'){
+      const units=[];
+      for(const unit of entry.units||[])units.push(await expandUnit(unit));
+      return {...entry,units};
+    }
+    const items=[];
+    for(const item of entry.items||[])items.push(await expandItem(item));
+    return {...entry,items};
+  }
   ui.importInput.onchange=event=>{
     const file=event.target.files?.[0]||null;event.target.value='';
     if(!file)return;
-    void run(async()=>{
-      setNotice('Reading library archive…');
-      const preview=await previewLibraryZip(file,{libraryType:type});
-      if(!preview.entries.length){setNotice('Nothing to import.');return;}
-      if(!confirm(`Import ${preview.entries.length} entries into ${heading}?\n${preview.videos} videos; ${preview.attachments} attachments.`)){
-        setNotice('Import canceled.');return;
-      }
-      const imported=await importLibraryZip(file,{libraryType:type,storage,onProgress:(i,total)=>setNotice(`Importing ${i} of ${total}…`)});
-      for(const raw of imported.entries){
-        await workspace.save(exportBranchToLibrary(raw,type,{tags:raw.tags,favorite:raw.favorite}));
-      }
-      setNotice(pendingSummary()||`Imported ${imported.entries.length} entries.`);
-    });
+    void (async()=>{
+      while(busy&&!closed)await activeRun;
+      if(closed)return;
+      await run(async preflight=>{
+        if(closed||readOnly())throw Error('This Library tab is read-only.');
+        await localCatalog();
+        const preview=await previewLibraryZip(file,{
+          libraryType:type,preflight,
+          existingEntries:entries,
+          storage,
+          resolveExistingEntry:resolveExistingLocally
+        });
+        if(!preview.entries.length){setNotice('Nothing to import.');return;}
+        const decision=await confirmLibraryZipImport({heading,preview,duplicates:preview.duplicates});
+        if(!decision.confirmed){setNotice('Import canceled.');return;}
+        const {selectedIndices,skippedCount}=selectLibraryImportEntries(preview,decision);
+        if(!selectedIndices.length){
+          setNotice(`Skipped ${skippedCount} identical ${pluralType(type,skippedCount)}; nothing new to import.`);
+          return;
+        }
+        const imported=await importLibraryZip(file,{
+          libraryType:type,preflight,storage,selectedIndices,
+          uploadVideo:videoFile=>stageLibraryVideoLocally(storage,videoFile),
+          onProgress:(i,total)=>setNotice(`Importing ${i} of ${total}…`)
+        });
+        for(const raw of imported.entries){
+          await workspace.save(exportBranchToLibrary(raw,type,{tags:raw.tags,favorite:raw.favorite}),{backgroundCommit:true});
+        }
+        await localCatalog();
+        const suffix=skippedCount?` (${skippedCount} identical skipped)`:'';
+        setNotice((pendingSummary()||`Imported ${imported.entries.length} entries.`)+suffix);
+      },async()=>{
+        if(readOnly())throw Error('This Library tab is read-only.');
+        if(!storage)throw Error('Import is unavailable.');
+        setNotice('Reading library archive…');
+        return preflightLibraryZip(file,{libraryType:type});
+      });
+    })();
   };
   ui.searchInput.oninput=()=>{searchClasses.clear();searchUnits.clear();renderRows();};
   document.addEventListener('click',e=>{
@@ -605,20 +703,31 @@ export function mountLibraryClassesView({
     for(const d of document.querySelectorAll('.row-menu[open]'))if(!target||!d.contains(target))d.removeAttribute('open');
   });
 
-  let copyUpdates=Promise.resolve();
-  const unwatchCopies=workspace.watchCopies?.(()=>{
-    copyUpdates=copyUpdates.catch(()=>{}).then(async()=>{
-      if(closed||busy)return;
-      await localCatalog();
-      if(!closed&&!busy)await refreshOrganizer();
-    });
-  });
+  let copyUpdates=Promise.resolve(),updateVersion=0;
+  const refreshFromLocalChange=()=>{
+    const version=++updateVersion;
+    copyUpdates=copyUpdates.then(async()=>{
+      // A save or import can finish its last catalog read before the copy arrives.
+      let currentRun;
+      do{
+        while(busy&&!closed)await activeRun;
+        currentRun=activeRun;
+        if(closed||version!==updateVersion)return;
+        await localCatalog();
+      }while(currentRun!==activeRun);
+      if(closed||version!==updateVersion)return;
+      await refreshOrganizer();
+      setNotice(pendingSummary()||`${entries.length} saved ${pluralType(type,entries.length)} in ${heading}.`);
+    }).catch(error=>{if(!closed)setError(error.message);});
+  };
+  const unwatchCopies=workspace.watchCopies?.(refreshFromLocalChange);
+  const unwatchUpdates=workspace.watchUpdates?.(refreshFromLocalChange);
 
   void refresh();
   return {
     isBusy:()=>busy,
     refresh,
     syncLocal,
-    dispose(){closed=true;unwatchCopies?.();organizer.dispose();}
+    dispose(){closed=true;unwatchCopies?.();unwatchUpdates?.();organizer.dispose();}
   };
 }

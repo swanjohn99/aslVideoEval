@@ -70,9 +70,9 @@ async function verifyDownload({savedPath,request,ids,paths}){
   const root='/api/classes-data/student/archives/';
   const {account_id:ownerId,key:rawKey}=await (await request(root+'key')).json();
   const key=await importArchiveKey(rawKey);
-  const {manifest,media}=await inspectClassArchive({file,key,ownerId,verify:async(envelope,completion)=>{
+  const {manifest,media}=await inspectClassArchive({file,key,ownerId,verify:async(envelope,completion,mediaDigest)=>{
     const response=await request(root+'verify',{method:'POST',body:envelope.payload,headers:{
-      'Content-Type':'application/json','X-Archive-Signature':envelope.signature,'X-Archive-Completion':completion}});
+      'Content-Type':'application/json','X-Archive-Signature':envelope.signature,'X-Archive-Completion':completion,'X-Archive-Media-Digest':mediaDigest}});
     assert.equal(response.status,200);
     assert.equal((await response.json()).valid,true);
   }});

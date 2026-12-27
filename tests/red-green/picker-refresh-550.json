@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "paths": ["web/class-library-ui.js"],
+  "reason": "Allow picker dismissal during refresh while keeping mutations guarded.",
+  "name": "Library picker dismisses during refresh and ignores late results",
+  "message": "RED-GREEN: Close must remain available during picker refresh",
+  "browser": "chromium"
+}

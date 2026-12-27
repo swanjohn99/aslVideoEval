@@ -25,13 +25,13 @@ test('archive MP4 round trip preserves two distinct clips while sharing identica
       return {allowed:true,asset_id:id,size:blobs.get(id).length,digest:fingerprints.get(id),digestAlg:DIGEST_ALG,mime:'video/mp4'};
     },
     loadBlob:async id=>{loaded.push(id);return new Blob([blobs.get(id)],{type:'video/mp4'});},
-    finalize:e=>sealArchiveCompletion(secret,e.signature)});
+    finalize:(e,mediaDigest)=>sealArchiveCompletion(secret,e.signature,mediaDigest)});
   assert.deepEqual(authorized,['a','a-copy','b']);
   assert.deepEqual(loaded,['a','b']);
   const file=new Blob(parts);
-  const result=await inspectClassArchive({file,key,ownerId,verify:async(e,seal)=>{
+  const result=await inspectClassArchive({file,key,ownerId,verify:async(e,seal,mediaDigest)=>{
     await verifyArchiveManifest(secret,ownerId,e.payload,e.signature);
-    await verifyArchiveCompletion(secret,e.signature,seal);
+    await verifyArchiveCompletion(secret,e.signature,seal,mediaDigest);
   }});
   assert.equal(result.media[0].offset,result.media[1].offset);
   assert.notEqual(result.media[0].offset,result.media[2].offset);

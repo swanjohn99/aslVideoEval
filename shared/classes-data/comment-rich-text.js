@@ -19,7 +19,8 @@ export function normalizeCommentRichText(nodes) {
       if(n.type==='attachment'){
         if(!isCommentAttachment(n)||++attachments>20)throw Error('Use up to 20 supported pictures, PDFs or audio files.');
         if(attachmentMime(n.name).startsWith('image/')&&n.size>10*1024*1024)throw Error('Pictures must be smaller than 10 MB.');
-        return {type:'attachment',id:n.id,name:n.name,size:n.size,created_at:n.created_at};
+        const alt=typeof n.alt==='string'?n.alt.trim().slice(0,300):undefined;
+        return {type:'attachment',id:n.id,name:n.name,size:n.size,created_at:n.created_at,...(alt!==undefined?{alt}:{})};
       }
       if(n.type==='text'){
         if(typeof n.text!=='string'||(length+=n.text.length)>5000)throw Error('Comment exceeds 5000 characters.');

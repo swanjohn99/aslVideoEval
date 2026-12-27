@@ -34,11 +34,13 @@ export function mountBackgroundActivity(host,{session,connectivity,accountId=ses
   function toggle(){if(panel.hidden){panel.hidden=false;button.setAttribute('aria-expanded','true');render();}else close();}
   function rowNode(row){
     const article=make('article','','activity-item');article.dataset.status=row.status;
+    article.dataset.activityId=row.id;
     article.append(make('strong',({error:'Error: ',warning:'Warning: ',waiting:'Waiting: ',success:'Completed: '}[row.status]||'')+row.title),make('p',row.message||({processing:'In progress.',queued:'Queued.',waiting:'Waiting.',warning:'Warning.',error:'Could not complete.',success:'Completed.'}[row.status])));
     if(Number.isFinite(row.progress)){const progress=make('progress');progress.max=100;progress.value=row.progress;progress.setAttribute('aria-label',row.title+' progress');article.append(progress);}
     if(row.details){const detail=make('details');detail.append(make('summary','Technical details'),make('p',row.details));article.append(detail);}
     if(row.retry){
       const retry=make('button','Retry');retry.type='button';retry.disabled=busy.has(row.id);
+      retry.dataset.activityRetry=row.retry;
       retry.onclick=async()=>{
         if(closed||busy.has(row.id))return;
         busy.add(row.id);actionError='';render();
@@ -79,7 +81,8 @@ export function mountBackgroundActivity(host,{session,connectivity,accountId=ses
     history.querySelector('summary').textContent='Recently completed ('+recent.length+')';
     completed.replaceChildren(...recent.map(rowNode));
   }
-  const outside=event=>{if(!host.contains(event.target))close();};
+  // Retry can replace its own row before this click reaches the document.
+  const outside=event=>{if(!(event.composedPath?.().includes(host)??host.contains(event.target)))close();};
   const escape=event=>{if(event.key==='Escape'&&!panel.hidden){event.stopPropagation();close();button.focus();}};
   const closeButton=panel.querySelector('[data-activity-close]');
   button.addEventListener('click',toggle);

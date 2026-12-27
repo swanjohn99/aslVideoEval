@@ -23,10 +23,21 @@ async function supportedRecorder(student) {
   return {mime:selected[0], bitrate};
 }
 
+async function acquireEvaluationStream() {
+  const video = {width:{ideal:1920},height:{ideal:1080}};
+  try {
+    return {stream: await navigator.mediaDevices.getUserMedia({video,audio:true}), videoOnly: false};
+  } catch {
+    // Allow Deaf/signing students without a microphone to record video-only.
+    return {stream: await navigator.mediaDevices.getUserMedia({video,audio:false}), videoOnly: true};
+  }
+}
+
 export async function startTimedEvaluation({assignment, storage, onClaim, onSubmit, onCancel = () => {}, onError = () => {}}) {
   if(assignment?.class_blobs)throw new Error('Timed evaluation requires the Classes attempt service. Any local recording is retained.');
   let stream, recorder, teacherUrl, deadline = 0, ticker = 0, stopTimer = 0, active = false;
   const dialog = document.createElement('dialog'); dialog.className = 'timed-evaluation-dialog';
+  dialog.setAttribute('aria-labelledby', 'timed-evaluation-heading');
   const cleanup = () => {
     active = false; clearInterval(ticker); clearTimeout(stopTimer);
     if (recorder?.state !== 'inactive') recorder?.stop();
@@ -40,7 +51,9 @@ export async function startTimedEvaluation({assignment, storage, onClaim, onSubm
     teacherUrl = URL.createObjectURL(teacherBlob);
     const teacher = document.createElement('video'); teacher.src = teacherUrl; teacher.preload = 'auto'; teacher.playsInline = true;
     await wait(teacher, 'loadedmetadata');
-    stream = await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1920},height:{ideal:1080}},audio:true});
+    const media = await acquireEvaluationStream();
+    stream = media.stream;
+    const videoOnly = media.videoOnly;
     const camera = document.createElement('video'); camera.autoplay = true; camera.muted = true; camera.playsInline = true; camera.srcObject = stream;
     await camera.play();
     const settings = stream.getVideoTracks()[0]?.getSettings?.() || {};
@@ -50,7 +63,7 @@ export async function startTimedEvaluation({assignment, storage, onClaim, onSubm
     if (!teacherSize.width || !teacherSize.height || !studentSize.width || !studentSize.height) throw new Error('The video dimensions could not be determined.');
     const recorderConfig = await supportedRecorder(studentSize);
 
-    dialog.innerHTML = `<form method="dialog" class="timed-evaluation-content"><h2>Start evaluation?</h2><p class="timed-warning"></p><div class="timed-live"><section><h3>Teacher video</h3><div class="timed-video-slot teacher-slot"></div></section><section><h3>Your camera</h3><div class="timed-video-slot camera-slot"></div></section></div><p class="timed-status" role="status">Camera and assignment video are ready.</p><div class="timed-actions"><button value="no" type="button">No</button><button value="yes" type="button" class="primary">Yes, start evaluation</button><button class="stop-extra danger" type="button" hidden>Stop recording</button></div></form>`;
+    dialog.innerHTML = `<form method="dialog" class="timed-evaluation-content"><h2 id="timed-evaluation-heading">Start evaluation?</h2><p class="timed-warning"></p><div class="timed-live"><section><h3>Teacher video</h3><div class="timed-video-slot teacher-slot"></div></section><section><h3>Your camera</h3><div class="timed-video-slot camera-slot"></div></section></div><p class="timed-status" role="status">${videoOnly ? 'Camera ready (video only — no microphone detected). Assignment video is ready.' : 'Camera and assignment video are ready.'}</p><div class="timed-actions"><button value="no" type="button">No</button><button value="yes" type="button" class="primary">Yes, start evaluation</button><button class="stop-extra danger" type="button" hidden>Stop recording</button></div></form>`;
     dialog.querySelector('.timed-warning').textContent = `Once you click Yes, the assignment video and your recording will start together. Recording ends after the video duration plus ${assignment.extra_time_seconds} extra seconds. Only your camera and microphone are recorded; the teacher video remains separate and is linked for playback. Your recording submits automatically. You may start up to ${Math.max(1, Number(assignment.max_attempts) || 1)} attempt(s). You can stop recording only during the extra time.${assignment.evaluation_attempt ? ' Starting again deletes your previous recording.' : ''}`;
     dialog.querySelector('.teacher-slot').append(teacher); dialog.querySelector('.camera-slot').append(camera);
     document.body.append(dialog); dialog.showModal();

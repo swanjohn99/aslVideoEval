@@ -1,8 +1,13 @@
-import {IMAGE_MAX_BYTES,imageAttachmentMime,inspectAttachmentPicture,blobPictureReader} from './rich-text-attachment.js';
+import {IMAGE_MAX_BYTES,imageAttachmentMime,inspectAttachmentPicture,readPictureDimensions,blobPictureReader} from './rich-text-attachment.js';
 
-export const SCREEN_IMAGE_LONG_EDGE=2560;
+// Picture preparation limits. Change a value here only (messages derive from
+// it), then update docs/rich-text-attachments.md#picture-input-limits-366 and
+// the picture rule in docs/business-rules.md.
+export const SCREEN_IMAGE_LONG_EDGE=2560; // output long edge, sharp on laptop screens
 export const SCREEN_JPEG_QUALITY=0.85;
 export const FALLBACK_JPEG_QUALITY=SCREEN_JPEG_QUALITY/2;
+export const IMAGE_INPUT_MAX_BYTES=50*1024*1024; // original file size
+export const IMAGE_INPUT_MAX_MEGAPIXELS=60; // original width x height; bounds decode memory
 export function imageFailure(code,message){return Object.assign(new Error(message),{code});}
 export function isAttachmentImage(file){
   return String(file?.type||'').toLowerCase().startsWith('image/')||
@@ -40,6 +45,27 @@ function imageName(name,extension){
   return base+'.'+extension;
 }
 
+// Bounded header checks before any decode (#366). Returns displayed size.
+async function checkPictureInput(file){
+  if(file.size>IMAGE_INPUT_MAX_BYTES)
+    throw imageFailure('IMAGE_INPUT_TOO_LARGE',`Picture file is larger than ${IMAGE_INPUT_MAX_BYTES/1048576} MiB. Choose a smaller picture.`);
+  const info=await readPictureDimensions(file.size,blobPictureReader(file));
+  if(info.unsupported)
+    throw imageFailure('IMAGE_UNSUPPORTED','This picture format cannot be resized. Choose a JPEG, PNG, WebP, BMP or AVIF picture.');
+  if(info.invalid)throw imageFailure('IMAGE_INVALID','Choose a valid raster picture that this browser can open.');
+  if(info.width*info.height>IMAGE_INPUT_MAX_MEGAPIXELS*1e6)
+    throw imageFailure('IMAGE_DIMENSIONS_TOO_LARGE',`Picture is larger than ${IMAGE_INPUT_MAX_MEGAPIXELS} megapixels. Choose a smaller picture or reduce its resolution first.`);
+  return info.rotated?{width:info.height,height:info.width}:{width:info.width,height:info.height};
+}
+// Request a resized decode of only the displayed long side, so a misread
+// rotation cannot distort the picture. Browsers may still decode at full size;
+// the megapixel limit is the real memory bound. The canvas uses bitmap size.
+function resizedDecodeOptions({width,height}){
+  const target=fitImageDimensions(width,height);
+  if(target.width===width&&target.height===height)return undefined;
+  return width>=height?{resizeWidth:target.width,resizeQuality:'high'}:{resizeHeight:target.height,resizeQuality:'high'};
+}
+
 // Worker-only native preprocessing; no storage, network, DOM or account state.
 export async function optimizeAttachmentImage(file){
   if(!(file instanceof File)||!file.size)throw imageFailure('IMAGE_INVALID','Choose a nonempty file.');
@@ -50,9 +76,10 @@ export async function optimizeAttachmentImage(file){
   const namedMime=imageAttachmentMime(file.name);
   if(typeof createImageBitmap!=='function'||typeof OffscreenCanvas!=='function')
     throw imageFailure('IMAGE_WORKER_UNAVAILABLE','This browser cannot prepare pictures in the background.');
+  const decodeOptions=resizedDecodeOptions(await checkPictureInput(file));
   let bitmap,canvas;
   try{
-    try{bitmap=await createImageBitmap(file);}
+    try{bitmap=await createImageBitmap(file,decodeOptions);}
     catch{throw imageFailure('IMAGE_INVALID','Choose a valid raster picture that this browser can open.');}
     const lossless=['image/png','image/webp'].some(type=>type===mime||type===namedMime);
     const type=lossless?'image/png':'image/jpeg';
