@@ -21,6 +21,35 @@ async function resumeLibraryCopies(accountId,type=null,id=null){
   }
 }
 
+function focusableIn(node){
+  if(!node)return null;
+  if(typeof node.querySelectorAll==='function')return node.querySelector('button:not([disabled]), summary');
+  for(const child of node.children||[]){
+    if((child.tagName==='BUTTON'&&!child.disabled)||child.tagName==='SUMMARY')return child;
+    const nested=focusableIn(child);
+    if(nested)return nested;
+  }
+  return null;
+}
+
+function findRowNode(list,id){
+  return Array.from(list.children||[]).find(node=>node.dataset?.activityId===id)||null;
+}
+
+function focusAfterDismiss(list,previousIds,dismissedIndex,fallback){
+  const rows=Array.from(list.children||[]);
+  const remainingIds=previousIds.slice(dismissedIndex+1).concat(previousIds.slice(0,dismissedIndex).reverse());
+  for(const id of remainingIds){
+    const target=focusableIn(rows.find(node=>node.dataset?.activityId===id));
+    if(target){target.focus();return;}
+  }
+  for(const node of rows){
+    const target=focusableIn(node);
+    if(target){target.focus();return;}
+  }
+  fallback?.focus();
+}
+
 export function mountBackgroundActivity(host,{session,connectivity,accountId=session?.userId}){
   if(!accountId||!host)return ()=>{};
   const doc=host.ownerDocument;
@@ -52,13 +81,39 @@ export function mountBackgroundActivity(host,{session,connectivity,accountId=ses
       article.append(retry);
     }
     if((row.status==='error'&&!row.id.startsWith('media:'))||(row.status==='warning'&&row.id.startsWith('image-preparation:'))){
-      const dismiss=make('button','Dismiss');dismiss.type='button';
-      dismiss.onclick=()=>void reportActivity(accountId,{...row,status:'dismissed'});
+      const dismiss=make('button','Dismiss');dismiss.type='button';dismiss.disabled=busy.has(row.id);
+      dismiss.dataset.activityDismiss=row.id;
+      dismiss.onclick=()=>handleDismiss(row,article,dismiss);
       article.append(dismiss);
     }
     return article;
   }
-  function render(){
+  async function handleDismiss(row,article,dismiss){
+    if(closed||busy.has(row.id))return;
+    const hadFocus=doc.activeElement===dismiss||article.contains(doc.activeElement);
+    const previousIds=Array.from(list.children||[]).map(node=>node.dataset?.activityId).filter(Boolean);
+    const dismissedIndex=previousIds.indexOf(row.id);
+    busy.add(row.id);actionError='';dismiss.disabled=true;
+    let saved=false;
+    try{saved=await reportActivity(accountId,{...row,status:'dismissed'});}
+    catch{saved=false;}
+    finally{busy.delete(row.id);}
+    if(closed)return;
+    if(!saved){
+      actionError='Could not dismiss this activity. Try again.';
+      render({force:true});
+      if(hadFocus&&!panel.hidden){
+        const sameRow=findRowNode(list,row.id);
+        const sameDismiss=Array.from(sameRow?.children||[]).find(node=>node.dataset?.activityDismiss===row.id);
+        (sameDismiss||focusableIn(sameRow)||closeButton||button).focus();
+      }
+      return;
+    }
+    reported=reported.filter(item=>item.id!==row.id);
+    render({force:true});
+    if(hadFocus&&!panel.hidden)focusAfterDismiss(list,previousIds,dismissedIndex,closeButton||button);
+  }
+  function render({force=false}={}){
     if(closed)return;
     const rows=[...mediaActivities(snapshot,offline),...reported];
     const state=activitySummary(rows,offline);
@@ -72,7 +127,7 @@ export function mountBackgroundActivity(host,{session,connectivity,accountId=ses
     summary.textContent=actionError||label;
     // Do not replace focused retry controls or expanded technical details on
     // unrelated background updates; refresh when focus returns to the header.
-    if(list.contains(doc.activeElement)&&!actionError&&!busy.size)return;
+    if(!force&&list.contains(doc.activeElement)&&!actionError&&!busy.size)return;
     const pending=rows.filter(row=>row.status!=='success');
     const rank={error:0,warning:1,processing:2,queued:3,waiting:4};
     pending.sort((a,b)=>rank[a.status]-rank[b.status]||(b.updatedAt||0)-(a.updatedAt||0));
