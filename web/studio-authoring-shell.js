@@ -257,7 +257,9 @@ export function bindStudioShell(root, options, active, signal) {
         return;
       }
       if(recovering||!retryMedia.hidden){
-        report(recovering?'Checking for pending video. Please wait before copying.':'Select Retry pending video before copying.');
+        if(!recovering)report('Select Retry pending video before copying.');
+        else if(retryMedia.hidden)report('Checking for pending video. Please wait before copying.');
+        else report('Wait for the video to finish saving before copying.');
         return;
       }
       copy.disabled=true;
