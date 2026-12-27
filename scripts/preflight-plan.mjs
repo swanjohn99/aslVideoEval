@@ -1,3 +1,6 @@
+import {execFileSync} from 'node:child_process';
+import {pathToFileURL} from 'node:url';
+
 // Interpret a small set of CI commands as argv. Never evaluate workflow shell text.
 export function argumentsFor(command, base) {
   const npm = /^npm run ((?:test|quality|check|build):[\w:-]+)( -- "\$BASE")?$/.exec(command);
@@ -51,4 +54,82 @@ export function plan(workflow, originalCommands) {
     for (const command of commands) argumentsFor(command, 'BASE');
   }
   return result;
+}
+
+function obligations({path, before, after}) {
+  const unsafe = [before, after].some(mode => mode !== '000000' && mode !== '100644');
+  const checks = [];
+  let reason = 'outside content allowlist';
+  if (path === 'README.md') {
+    checks.push('docs');
+    reason = 'allowlisted prose';
+  } else if (/^help-articles\/[^./][^/]*\.md$/.test(path)) {
+    checks.push('help');
+    reason = 'Help source';
+  } else if (path === 'web/help-content.json') {
+    checks.push('full', 'help');
+    reason = 'generated Help bundle requires freshness verification';
+  }
+  if (!checks.length || unsafe) checks.push('full');
+  if (unsafe) reason += ', non-regular or executable mode';
+  return {reason, checks: [...new Set(checks)].sort()};
+}
+
+export function classifyPaths(entries) {
+  const paths = entries.map(entry => ({...entry, ...obligations(entry)}));
+  paths.sort((a, b) => a.path < b.path ? -1 : Number(a.path > b.path));
+  return {checks: [...new Set(paths.flatMap(entry => entry.checks))].sort(), paths};
+}
+
+function git(...args) {
+  return execFileSync('git', ['--no-replace-objects', ...args], {
+    stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024
+  });
+}
+
+function changedEntries(mergeBase, head) {
+  const raw = git('diff', '--raw', '-z', '--no-renames', '--no-ext-diff',
+    '--ignore-submodules=none', mergeBase, head, '--');
+  const records = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(raw).split('\0');
+  if (records.pop() !== '' || records.length % 2) throw Error('Incomplete diff');
+  const entries = [];
+  for (let i = 0; i < records.length; i += 2) {
+    const fields = /^:(\d{6}) (\d{6}) [a-f0-9]+ [a-f0-9]+ ([ADMT])$/.exec(records[i]);
+    const path = records[i + 1];
+    if (!fields || !path) throw Error('Invalid Git record');
+    const [, before, after, status] = fields;
+    entries.push({path, before, after, status});
+  }
+  return entries;
+}
+
+const commitId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+
+export function validationPlan(base, head) {
+  const mergeBase = git('merge-base', '--all', base, head).toString().trim();
+  if (!commitId.test(mergeBase)) throw Error('Expected one merge base');
+  return {base, head, mergeBase, ...classifyPaths(changedEntries(mergeBase, head))};
+}
+
+// Keep this module self-contained. Only the target revision supplies classification rules.
+async function reportValidation(base, head) {
+  if (!commitId.test(base) || !commitId.test(head)) throw Error('Expected commit IDs');
+  const path = 'scripts/preflight-plan.mjs';
+  const entry = git('ls-tree', base, '--', path).toString();
+  if (!entry.startsWith('100644 blob ')) throw Error('Missing base planner');
+  const source = git('show', base + ':' + path);
+  const policy = await import('data:text/javascript;base64,' + source.toString('base64'));
+  const report = policy.validationPlan(base, head);
+  console.error('PR validation (report only): %d paths, %s', report.paths.length,
+    report.checks.join(', ') || 'no changes');
+  console.log(JSON.stringify(report));
+}
+
+if (process.argv[2] === '--report' && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    await reportValidation(process.argv[3], process.argv[4]);
+  } catch {
+    console.error('PR validation report unavailable: check base policy and Git history. Existing acceptance applies.');
+    process.exitCode = 1;
+  }
 }

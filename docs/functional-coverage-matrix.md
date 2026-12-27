@@ -192,6 +192,10 @@ The owner approved the tooling scenarios in the implementation conversation on 2
 | Functional actions and application wiring | Reject direct label-dependent actions and production label lookups. Allow stable controls, copy and accessible-name assertions. | First two ESLint cases in `tests/quality-ui-selectors.test.js` | Static analysis fixtures via `npm run test:quality`. Local RED and GREEN verified. Indirect expressions need review. |
 | Existing violations | Accept an unchanged finding and reject an additional occurrence. | Same file, isolated Git comparison through the quality CLI | Same fixture job and existing lint job. Local RED and GREEN verified. |
 
+### PR validation planning (#639, reporting only)
+
+The owner approved the [scenario matrix](pr-validation-planner.md) in the [#650](https://github.com/swanjohn99/aslVideoEval/pull/650) implementation conversation on December 27, 2026. Seven automated tests in `tests/pr-validation-plan.test.js` run through `test:quality`. They cover check combinations, monotonicity, protected paths, Git history, moves, file modes, base isolation and report parity. The unchanged planner failed the report assertion at RED. All seven passed locally at GREEN. Actual hosted reporting requires the planner on the target branch. No browser or manual scenarios apply.
+
 ## Commands and CI scope
 
 ### Live browser test reporting (#568)
