@@ -100,5 +100,10 @@ async function main(args) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  await main(process.argv.slice(2));
+  const setup = () => main(process.argv.slice(2));
+  if (currentMode() === 'prototype') await setup();
+  else {
+    const {withLease} = await import('./ci-parallel.mjs');
+    await withLease(setup);
+  }
 }
