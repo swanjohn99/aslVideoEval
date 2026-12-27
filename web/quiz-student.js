@@ -1,6 +1,7 @@
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {clearMediaPlayer} from './media-session.js';
-import {nextUnansweredQuestion, clampQuizSeek} from './quiz-core.js';
+import {nextUnansweredQuestion} from './quiz-core.js';
+import {createTimedMarkerPlayback} from './studio-timed-markers.js';
 import {mountStudentAssignmentReview} from './student-assignment-review.js';
 import {RELEASE_ID} from './release-id.js';
 
@@ -250,48 +251,35 @@ export async function mountStudentQuiz(root, assignment, storage) {
     });
     questionRoot.append(label,prompt,form);
   }
-  function enforceCheckpoint() {
-    if (!root.isConnected) {player.pause();return;}
-    const pending = next();
-    const limit = clampQuizSeek(player.currentTime,pending,duration);
-    if (pending && player.currentTime >= pending.at_seconds - 0.04) {
-      if (Math.abs(player.currentTime - limit) > 0.02) player.currentTime=limit;
-      player.pause();
-      message('Answer the question to unlock the next section.');
-    } else if (player.currentTime > limit + 0.02) {
-      player.currentTime=limit;player.pause();
+  const playback = createTimedMarkerPlayback({
+    player,
+    getGateTarget: () => next(),
+    getDuration: () => duration,
+    isActive: () => root.isConnected,
+    onGateBlocked: () => message('Answer the next question before skipping ahead.'),
+    onGateReached: () => message('Answer the question to unlock the next section.'),
+    onStateChange: () => {
+      time.textContent = clock(player.currentTime);
+      seek.value = String(Math.min(duration, player.currentTime));
+      play.textContent = player.paused ? '▶ Play' : 'Ⅱ Pause';
+      renderPanel();
     }
-    time.textContent=clock(player.currentTime);
-    seek.value=String(Math.min(duration,player.currentTime));
-    play.textContent=player.paused ? '▶ Play' : 'Ⅱ Pause';
-    renderPanel();
-  }
+  });
   player.addEventListener('loadedmetadata',() => {
     duration=Number.isFinite(player.duration) ? player.duration : 0;
     seek.max=String(duration || 1);durationLabel.textContent=clock(duration);
-    displayList();enforceCheckpoint();
+    displayList();playback.enforceGate();
   });
-  player.addEventListener('timeupdate',enforceCheckpoint);
-  player.addEventListener('seeking',enforceCheckpoint);
-  player.addEventListener('play',enforceCheckpoint);
-  player.addEventListener('pause',() => {play.textContent='▶ Play';});
   play.onclick=() => {
     if(!player.paused) {player.pause();return;}
     if(blobMode&&!quizLocked)void storage.studentResponseStore.markStarted({
       assignment_id:assignment.id,class_id:assignment.class_id,assignment_version:assignmentVersion
     }).catch(error=>message(error.message,true));
-    const pending=next();
-    if(pending && player.currentTime>=pending.at_seconds-0.04) {
-      enforceCheckpoint();return;
-    }
+    if(playback.enforceGate())return;
     player.play().catch(error=>message(error.message,true));
   };
   seek.oninput=() => {
-    const requested=Number(seek.value);
-    const target=clampQuizSeek(requested,next(),duration);
-    player.currentTime=target;
-    if(target<requested) message('Answer the next question before skipping ahead.');
-    enforceCheckpoint();
+    playback.seekTo(Number(seek.value));
   };
   if (blobMode && typeof storage.studentResponseStore?.subscribe === 'function') {
     let unsubscribeQuiz = null;

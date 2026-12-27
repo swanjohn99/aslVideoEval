@@ -5,7 +5,7 @@ import {
   isQuizAssignment,
   quizSwitchBlocker
 } from './studio-question-controls.js';
-import {renderEvaluationMarkers} from './teacher-studio-evaluation.js';
+import {createTimedMarkerPlayback} from './studio-timed-markers.js';
 
 function showViewerChoices(container, item) {
   const questions = item?.assessment?.questions || [];
@@ -136,8 +136,6 @@ export function mountAuthoringQuiz({
 
   let stagedQuiz = null;
   let switching = false;
-  let lastTime = Number(player.currentTime) || 0;
-  let pausedAtId = null;
   const locked = () => Boolean(entry.locked || isLocked?.());
   const isQuizMode = () => Boolean(entry.is_assignment && (isQuizAssignment(getItem()) || stagedQuiz));
   const effectiveItem = () => {
@@ -195,6 +193,29 @@ export function mountAuthoringQuiz({
     quiz.openNewAt(seconds);
   }
 
+  const playback = createTimedMarkerPlayback({
+    player,
+    markerList,
+    getEntries: () => (effectiveItem()?.assessment?.questions || []).map(q => ({
+      id: q.id,
+      start: (q.timestamp_ms || 0) / 1000,
+      end: (q.timestamp_ms || 0) / 1000,
+      note: q.question
+    })),
+    isActive: isQuizMode,
+    isBusy: () => quiz.isDirty() || quiz.isSaving(),
+    onMarkerSelect: marker => {
+      seekQuestion(marker.start);
+      openQuestionsPanel();
+    },
+    onHit: hit => {
+      discussion.seekTo(hit.start);
+      openQuestionsPanel();
+      return true;
+    },
+    signal
+  });
+
   function syncQuestionMarkers() {
     if (!markerList) return;
     if (!isQuizMode()) {
@@ -205,18 +226,8 @@ export function mountAuthoringQuiz({
       }
       return;
     }
-    const questions = effectiveItem()?.assessment?.questions || [];
     markerList.dataset.markerMode = 'quiz';
-    renderEvaluationMarkers(
-      markerList,
-      questions.map(q => ({id: q.id, start: (q.timestamp_ms || 0) / 1000, end: (q.timestamp_ms || 0) / 1000, note: q.question})),
-      {
-        onSelect: marker => {
-          seekQuestion(marker.start);
-          openQuestionsPanel();
-        }
-      }
-    );
+    playback.renderMarkers();
   }
 
   function syncReadOnlyControls() {
@@ -397,29 +408,6 @@ export function mountAuthoringQuiz({
   controls.openBtn.addEventListener('click', () => openQuestionsPanel(), {signal});
   controls.quickAddBtn?.addEventListener('click', () => openAddQuickQuestion(), {signal});
   cancelStagedBtn?.addEventListener('click', () => cancelStagedSwitch(), {signal});
-  player.addEventListener('timeupdate', () => {
-    const now = Number(player.currentTime) || 0;
-    if (!isQuizMode() || player.paused || player.seeking || quiz.isDirty() || quiz.isSaving()) {
-      lastTime = now;
-      return;
-    }
-    const questions = effectiveItem()?.assessment?.questions || [];
-    const hit = questions.find(q => {
-      const at = (Number(q.timestamp_ms) || 0) / 1000;
-      return q.id !== pausedAtId && at > lastTime + 0.0001 && at <= now + 0.06;
-    });
-    if (!hit) { lastTime = now; return; }
-    const at = (Number(hit.timestamp_ms) || 0) / 1000;
-    player.pause();
-    pausedAtId = hit.id;
-    lastTime = at;
-    discussion.seekTo(at);
-    openQuestionsPanel();
-  }, {signal});
-  player.addEventListener('seeking', () => {
-    pausedAtId = null;
-    lastTime = Number(player.currentTime) || 0;
-  }, {signal});
   quizHost.querySelector('[data-quiz-preview]')?.addEventListener('click', () => {
     const questions = effectiveItem()?.assessment?.questions || [];
     if (!questions.length) return report('Add a quiz question first.');
