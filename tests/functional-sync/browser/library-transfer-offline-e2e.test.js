@@ -4,7 +4,7 @@ import {mkdtemp, readFile, realpath, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {chromium} from 'playwright';
-import {browserLaunchOptions} from '../../../scripts/browser-launch.cjs';
+import {launchPersistentContext} from '../../../scripts/browser-launch.cjs';
 import {startLocalDevServer} from '../../../scripts/dev-local.mjs';
 import {classroomBrowser, jsonResponse} from '../../helpers/classroom-browser.mjs';
 import {videoPayload} from '../../media-functional/mp4-helper.mjs';
@@ -22,10 +22,21 @@ async function waitLibraryReady(page) {
 }
 
 async function waitServerCount(page, blobType, count, timeout = 45000) {
-  await page.waitForFunction(async ({type, expected}) => {
-    const res = await fetch('/api/classes-data/teacher/library/revisions?type=' + encodeURIComponent(type));
-    return res.ok && (await res.json()).entries.length === expected;
-  }, {type: blobType, expected: count}, {timeout});
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const ok = await page.evaluate(async ({type, expected}) => {
+      const res = await fetch('/api/classes-data/teacher/library/revisions?type=' + encodeURIComponent(type));
+      return res.ok && (await res.json()).entries.length === expected;
+    }, {type: blobType, expected: count});
+    if (ok) return;
+    await page.waitForTimeout(150);
+  }
+  const diag = await page.evaluate(() => ({
+    notice: document.querySelector('#notice')?.textContent,
+    error: document.querySelector('#error')?.textContent,
+    cards: document.querySelectorAll('[data-library-entry-id]').length
+  }));
+  throw Error(`Timed out waiting for ${blobType} server count ${count}; diag=${JSON.stringify(diag)}`);
 }
 
 test('LIB-3: Real standalone Library ZIP export/import with real MP4, deferred sync, fresh-session playback and mismatched-type rejection', {timeout: 180000}, async t => {
@@ -88,7 +99,7 @@ test('LIB-3: Real standalone Library ZIP export/import with real MP4, deferred s
   assert.equal(await page.getByTestId('import-skip-identical').isChecked(), true);
   await page.getByTestId('confirm-library-import').click();
   await previewDialog.waitFor({state: 'detached'});
-  await page.waitForFunction(() => document.querySelector('[data-status]')?.textContent.includes('Skipped 1 identical'));
+  await page.waitForFunction(() => document.querySelector('#notice')?.textContent.includes('Skipped 1 identical'));
   await waitServerCount(page, 'lesson', 1);
 
   await zipInput.setInputFiles(uploadPayload);
@@ -126,7 +137,7 @@ test('LIB-3: Real standalone Library ZIP export/import with real MP4, deferred s
 
   await page.locator('[data-library-import-file]').setInputFiles(uploadPayload);
   await page.waitForFunction(() => {
-    const text = document.querySelector('[data-status]')?.textContent || '';
+    const text = (document.querySelector('#notice')?.textContent || '') + ' ' + (document.querySelector('#error')?.textContent || '');
     return /lesson|assignment|type|match/i.test(text);
   });
   assert.equal(await page.getByTestId('library-import-preview-dialog').count(), 0, 'Mismatched ZIP must reject before preview');
@@ -135,7 +146,7 @@ test('LIB-3: Real standalone Library ZIP export/import with real MP4, deferred s
   // Same-file retry works because input value is cleared after onchange.
   await page.locator('[data-library-import-file]').setInputFiles(uploadPayload);
   await page.waitForFunction(() => {
-    const text = document.querySelector('[data-status]')?.textContent || '';
+    const text = (document.querySelector('#notice')?.textContent || '') + ' ' + (document.querySelector('#error')?.textContent || '');
     return /lesson|assignment|type|match/i.test(text);
   });
   assert.equal(assignRequests.length, 0);
@@ -147,7 +158,7 @@ test('LIB-3: Real standalone Library ZIP export/import with real MP4, deferred s
     buffer: Buffer.from('not-a-valid-zip-archive')
   });
   await page.waitForFunction(() => {
-    const text = document.querySelector('[data-status]')?.textContent || '';
+    const text = (document.querySelector('#notice')?.textContent || '') + ' ' + (document.querySelector('#error')?.textContent || '');
     return /zip|archive|invalid|corrupt|unable|failed/i.test(text);
   });
   assert.equal(assignRequests.length, 0);
@@ -176,7 +187,7 @@ test('LIB-5: Offline standalone Library edit survives Chromium restart, rejects 
   });
 
   app = await startLocalDevServer({port: 0, stateDir, autoLogin: false, timezone: 'UTC'});
-  const launch = () => chromium.launchPersistentContext(profile, {baseURL: app.url, ...browserLaunchOptions(chromium)});
+  const launch = () => launchPersistentContext(chromium, profile, {baseURL: app.url});
   const signIn = async (ctx, account) => {
     await ctx.request.get('/__dev/login?as=' + account + '&view=teaching&next=/library?type=lesson');
     return (await jsonResponse(ctx, '/api/auth/status')).user.id;
@@ -199,7 +210,8 @@ test('LIB-5: Offline standalone Library edit survives Chromium restart, rejects 
   await dialog.waitFor({state: 'detached'});
   await waitServerCount(page, 'lesson', 1);
 
-  await context.setOffline(true);
+  const blockApi = route => route.abort('internetdisconnected');
+  await context.route('**/api/**', blockApi);
 
   await page.locator('[data-create-template]').click();
   dialog = page.locator('dialog.classes-node-editor[open]');
@@ -231,7 +243,7 @@ test('LIB-5: Offline standalone Library edit survives Chromium restart, rejects 
     'Exactly one lesson commits to the server with no duplicates.');
   assert.equal(await signIn(context, 'teacher'), teacherId);
   let putAttempts = 0;
-  await context.route('**/api/classes-data/teacher/library/*', async route => {
+  await context.route('**/api/classes-data/teacher/library/**', async route => {
     if (route.request().method() !== 'PUT') return route.continue();
     putAttempts++;
     if (putAttempts === 1) {

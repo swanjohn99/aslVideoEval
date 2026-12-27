@@ -18,14 +18,20 @@ async function waitInstructionalReady(page) {
   await page.locator('[data-create-template]').waitFor({state: 'visible'});
 }
 
-async function waitServerLibraryEntries(page, blobType, predicate) {
-  await page.waitForFunction(async ({type, expected}) => {
-    const res = await fetch('/api/classes-data/teacher/library/revisions?type=' + encodeURIComponent(type));
-    if (!res.ok) return false;
-    const {entries} = await res.json();
-    if (typeof expected === 'number') return entries.length === expected;
-    return entries.length >= expected.min;
-  }, {type: blobType, expected: predicate});
+async function waitServerLibraryEntries(page, blobType, predicate, timeout = 30000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const ok = await page.evaluate(async ({type, expected}) => {
+      const res = await fetch('/api/classes-data/teacher/library/revisions?type=' + encodeURIComponent(type));
+      if (!res.ok) return false;
+      const {entries} = await res.json();
+      if (typeof expected === 'number') return entries.length === expected;
+      return entries.length >= expected.min;
+    }, {type: blobType, expected: predicate});
+    if (ok) return;
+    await page.waitForTimeout(150);
+  }
+  throw Error(`Timed out waiting for ${blobType} server library entries (${JSON.stringify(predicate)})`);
 }
 
 async function readServerLibrary(page, blobType) {
@@ -123,20 +129,29 @@ test('LIB-1: Instructional Libraries support standalone CRUD, favorites/search, 
       `Two distinct cards exist after Copy; original stays after Cancel delete and disappears after Confirm delete.`);
     await page.locator('[data-refresh]:enabled').waitFor({state: 'attached'});
     await card.locator('.browser-actions > summary').click();
-    await card.locator('.browser-actions .row-menu-options button').first().click();
+    await card.locator('.browser-actions .row-menu-options button').filter({hasText: /^Copy /}).first().click();
     await waitServerLibraryEntries(page, blobType, 2);
+    await page.waitForFunction(() => document.querySelectorAll('[data-library-entry-id]').length === 2);
     assert.equal(await page.locator('[data-library-entry-id]').count(), 2);
 
     const originalCard = page.locator(`[data-library-entry-id="${entryId}"]`);
-    page.once('dialog', d => d.dismiss());
-    await originalCard.locator('.browser-actions > summary').click();
+    const openMenu = async () => {
+      const details = originalCard.locator('.browser-actions').first();
+      if (!(await details.evaluate(el => el.open))) await details.locator('> summary').click();
+    };
+    await openMenu();
+    const cancelDeleteDialog = new Promise(resolve => page.once('dialog', async d => { await d.dismiss(); resolve(); }));
     await originalCard.locator('[data-delete]').click();
+    await cancelDeleteDialog;
+    await page.locator('[data-refresh]:enabled').waitFor({state: 'attached'});
     assert.equal(await page.locator(`[data-library-entry-id="${entryId}"]`).count(), 1, `${label}: canceled delete keeps entry`);
 
-    page.once('dialog', d => d.accept());
-    await originalCard.locator('.browser-actions > summary').click();
+    await openMenu();
+    const confirmDeleteDialog = new Promise(resolve => page.once('dialog', async d => { await d.accept(); resolve(); }));
     await originalCard.locator('[data-delete]').click();
+    await confirmDeleteDialog;
     await waitServerLibraryEntries(page, blobType, 1);
+    await originalCard.waitFor({state: 'detached'});
     assert.equal(await page.locator(`[data-library-entry-id="${entryId}"]`).count(), 0, `${label}: confirmed delete removes entry`);
 
     const reader = await context.newPage();

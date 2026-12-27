@@ -409,9 +409,13 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   player.addEventListener('seeking',onSeeking);
   player.addEventListener('play',syncPausedMarker);
   player.addEventListener('pause',syncPausedMarker);
+  function shouldIgnoreShortcut(event){
+    return Boolean(panel.dataset.panelMode||event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||
+      event.repeat||!canView()||event.target.closest('input,textarea,select,[contenteditable],dialog')||
+      root.ownerDocument.querySelector('dialog[open]'));
+  }
   function shortcut(event){
-    if(panel.dataset.panelMode||event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||event.repeat||!canView()||
-      event.target.closest('input,textarea,select,[contenteditable],dialog')||root.ownerDocument.querySelector('dialog[open]'))return;
+    if(shouldIgnoreShortcut(event))return;
     const key=event.key.toLowerCase(),keys={...DEFAULT_KEYS,...getShortcuts()};
     if(canMutate()&&key===keys.feedback){event.preventDefault();create();}
     else if(canMutate()&&!panel.hidden&&item&&key===keys.record){event.preventDefault();$('editor-record').click();}
@@ -459,6 +463,9 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     panel.setAttribute('aria-label','Evaluation');
     panel.hidden=true;
   }
+  function closeCustomPanelIfOpen(){
+    if(panel.dataset.panelMode)closeCustomPanel();
+  }
   function openCustomPanel(modeName,{label='Questions',onClose=null}={}){
     if(destroyed)return false;
     close(true);
@@ -475,7 +482,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     closeCustomPanel,
     open(next,{createNew=false,entryId=null,show=true}={}){
       if(destroyed||busy||(createNew&&(!allowAuthoring||!next.canEdit())))return false;
-      if(panel.dataset.panelMode)closeCustomPanel();
+      closeCustomPanelIfOpen();
       const {ok,activated}=activateContext(next);
       if(!ok)return false;
       if(!show){renderTimeline();if(activated&&mediaDrafts)void recoverVideos(context);return true;}

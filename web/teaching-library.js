@@ -484,10 +484,11 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     form.append(input,save,cancel);host.append(form);sync();
   }
   function scrollToEditor(){
+    if(typeof requestAnimationFrame!=='function')return;
     requestAnimationFrame(()=>{
       if(!editorOpen||panel.hidden||page.hidden)return;
-      panel.style.scrollMarginTop=(page.querySelector('.teaching-library-toolbar').offsetHeight+12)+'px';
-      panel.scrollIntoView({block:'start'});
+      panel.style.scrollMarginTop=((page.querySelector('.teaching-library-toolbar')?.offsetHeight||0)+12)+'px';
+      panel.scrollIntoView?.({block:'start'});
     });
   }
   function copyTitle(title){
@@ -1060,33 +1061,41 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       if(editor.editorKey===key&&editorOpen&&!page.hidden){video.src=url;video.load();}
     }).catch(error=>notify(error.message,true));
   }
-  function open(type,{select=false,navigate=true,initial=null}={}) {
-    if(!validType(type))return false;
-    if(saving){notify('Wait for the current Library save to finish.',true);return false;}
-    const dialog=hostDialog();
-    if(!page.hidden&&dialog&&!dialog.open)hidePresentation();
-    const presented=isPresented();
-    if(presented&&currentType===type&&choosing===!!select&&!initial)return true;
-    if(presented&&!confirmDiscard())return false;
+  function resetOpenView(type,select,video){
     closeTagPicker();mediaTarget=null;currentType=type;choosing=!!select;
     favoritesOnly=false;
     selectedTags.clear();
     $('teaching-library-transfer-status').textContent='';
-    const searchInput=$('teaching-library-search');
+    const searchInput=/** @type {HTMLInputElement} */ ($('teaching-library-search'));
     searchInput.value='';
     searchInput.setAttribute('placeholder',type==='response'?'Search responses…':'Search titles and descriptions…');
     $('teaching-library-validation-error').hidden=true;
     editorOpen=false;
     resetEditor();
     previewKey=null;
-    const video=$('teaching-library-preview');
     video.pause();video.removeAttribute('src');video.load();
     page.hidden=false;
     moveAccount();
+  }
+  function canProceedToOpen(type,select,initial){
+    if(!validType(type))return 'abort';
+    if(saving){notify('Wait for the current Library save to finish.',true);return 'abort';}
+    const dialog=hostDialog();
+    if(!page.hidden&&dialog&&!dialog.open)hidePresentation();
+    const presented=isPresented();
+    if(presented&&currentType===type&&choosing===!!select&&!initial)return 'already-open';
+    if(presented&&!confirmDiscard())return 'abort';
+    return 'open';
+  }
+  function open(type,{select=false,navigate=true,initial=null}={}) {
+    const decision=canProceedToOpen(type,select,initial);
+    if(decision!=='open')return decision==='already-open';
+    const video=$('teaching-library-preview');
+    resetOpenView(type,select,video);
     try {
       onOpen?.({type,selecting:choosing,navigate});
       const activeDialog=hostDialog();
-      if(activeDialog&&!activeDialog.open)throw new Error('Could not open '+titleFor(type)+'.');
+      if(onOpen&&activeDialog&&!activeDialog.open)throw new Error('Could not open '+titleFor(type)+'.');
     } catch(error) {
       hidePresentation();
       throw error;

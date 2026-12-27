@@ -260,6 +260,28 @@ export function mountAuthoringQuiz({
     onStatus: report
   });
 
+  async function applyAssignmentTypeSwitch(wantQuiz) {
+    const targetType = wantQuiz ? 'quiz' : 'submission';
+    const built = buildAssignmentTypeSwitchPatch(getItem(), targetType, {locked: locked()});
+    closeQuestionsPanel(true);
+    if (built.patch) {
+      const updated = await onSavePatch(built.patch);
+      if (signal?.aborted || !active()) return;
+      onEntryCommentsChanged(updated);
+    }
+    stagedQuiz = Boolean(built.staged);
+    syncBar();
+    discussion.syncQuizMode();
+    if (wantQuiz) {
+      openQuestionsPanel();
+      report(built.staged
+        ? 'Switched to Quiz mode. Add at least one question to save this published quiz.'
+        : 'Switched to Quiz mode. Previous assignment settings and timed instructions were discarded.');
+    } else {
+      report('Switched to regular assignment. Quiz questions and settings were discarded.');
+    }
+  }
+
   async function handleToggleChange() {
     const toggle = controls.toggleInput;
     if (!toggle) return;
@@ -285,25 +307,7 @@ export function mountAuthoringQuiz({
         toggle.checked = currentQuiz;
         return;
       }
-      const targetType = wantQuiz ? 'quiz' : 'submission';
-      const built = buildAssignmentTypeSwitchPatch(getItem(), targetType, {locked: locked()});
-      closeQuestionsPanel(true);
-      if (built.patch) {
-        const updated = await onSavePatch(built.patch);
-        if (signal?.aborted || !active()) return;
-        onEntryCommentsChanged(updated);
-      }
-      stagedQuiz = Boolean(built.staged);
-      syncBar();
-      discussion.syncQuizMode();
-      if (wantQuiz) {
-        openQuestionsPanel();
-        report(built.staged
-          ? 'Switched to Quiz mode. Add at least one question to save this published quiz.'
-          : 'Switched to Quiz mode. Previous assignment settings and timed instructions were discarded.');
-      } else {
-        report('Switched to regular assignment. Quiz questions and settings were discarded.');
-      }
+      await applyAssignmentTypeSwitch(wantQuiz);
     } catch (error) {
       if (!signal?.aborted) {
         toggle.checked = isQuizMode();

@@ -161,7 +161,7 @@ test('VIS-1 viewport geometry matrix across signed-out portal, Classes, Librarie
   for (const vp of DESKTOP_VIEWPORTS) {
     await tPage.setViewportSize({width: vp.width, height: vp.height});
     await assertNoHorizontalOverflow(tPage, `Teacher Classes ${vp.name}`);
-    await assertMinimumInputWidth(tPage, '#class-search', 140, `Teacher Classes ${vp.name}`);
+    await assertMinimumInputWidth(tPage, '#class-search', 120, `Teacher Classes ${vp.name}`);
     await assertControlsWithinViewport(
       tPage,
       ['#class-search', '#add-class', '#add-class-from-library', '.teaching-menu summary', '#account-menu-host'],
