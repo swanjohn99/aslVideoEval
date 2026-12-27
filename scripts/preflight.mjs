@@ -141,6 +141,11 @@ async function full() {
     console.log('Focused VPI checks only. Run full preflight before pushing. No receipt emitted.');
     return;
   }
+  const candidate = execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
+  const report = spawnSync(process.execPath, ['scripts/preflight-plan.mjs', '--report', targetCommit, candidate],
+    {encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit']});
+  if (report.status === 0 && report.stdout) console.log(report.stdout.trimEnd());
+  else console.warn('No PR validation report. Continuing full acceptance.');
   const results = {};
   const groups = plan(source, originalCommands);
   execute(groups, undefined, results);
