@@ -2668,7 +2668,9 @@ function chooseStudioFeedbackLibrary(onChoose){
   }});
 }
 function saveStudioFeedbackLibrary(clip,note){
-  openSharedResponseLibrary({initial:{title:clip.title||'',asset_id:clip.asset_id,
+  if(!clip?.asset_id){notify('Attach a feedback video before saving to the Library.',true);return false;}
+  if(String(clip.asset_id).startsWith('local:')){notify('Wait for the feedback video to finish synchronizing before saving to the Library.',true);return false;}
+  return openSharedResponseLibrary({initial:{title:clip.title||'',asset_id:clip.asset_id,
     description:note?[{type:'p',children:[{type:'text',text:note}]}]:[]}});
 }
 function renderUnitDiscussion() {
@@ -3834,76 +3836,95 @@ function leaveResponseLibraryRoute(){
   window.history.replaceState(null,'',url);
 }
 function openSharedResponseLibrary({select=false,initial=null,onChoose=null}={}) {
-  if(!state||!cloudStorage||!isLmsTeacher)return;
-  responseLibraryChooseOverride=onChoose;
+  const reportError=message=>{
+    const status=$('response-library-status');
+    if(status){status.textContent=message;status.classList?.add('error');}
+    if(typeof notify==='function')notify(message,true);
+  };
+  if(!cloudStorage||!isLmsTeacher){reportError('Teacher Response Library is only available in teacher cloud Studio.');return false;}
+  if(!state){reportError('Studio is still loading. Try again in a moment.');return false;}
   const dialog=$('shared-response-library-dialog');
-  if(!sharedResponseLibrary) {
-    const responseRequest=createResponseLibraryRequest({
-      read:()=>state.library,
-      write:async library=>{
-        const previous=state.library;
-        state.library=library;dirty();
-        try {await saveNow();}
-        catch(error){state.library=previous;dirty();throw error;}
-      },
-      remove:async entry=>{
-        // The existing deletion endpoint retains assets referenced by reviews.
-        await saveNow();
-        const result=await storage.request('/api/library/'+encodeURIComponent(entry.id),{
-          method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision})});
-        revision=result.revision;
-        state.library=state.library.filter(row=>row.id!==entry.id);
-        if(lastServerWorkspace)lastServerWorkspace.library=clone(state.library);
-      }
-    });
-    sharedResponseLibrary=createTeachingLibrary({
-      request:responseRequest,storage,pendingNamespace:'response',
-      notify:(message,error=false)=>{
-        const status=$('response-library-status');status.textContent=message;
-        status.classList.toggle('error',error);notify(message,error);
-      },
-      canChoose:entry=>!!(entry.asset_id||entry.local_id||flattenLessonText(entry.description).trim()),
-      onOpen:()=>{
-        if(!responseLibraryReturnUrl){
-          responseLibraryReturnUrl=location.pathname+location.search+location.hash;
-          window.history.replaceState(null,'',libraryUrl('response'));
+  if(!dialog){reportError('Teacher Response Library is unavailable on this page.');return false;}
+  responseLibraryChooseOverride=onChoose;
+  try {
+    if(!sharedResponseLibrary) {
+      const responseRequest=createResponseLibraryRequest({
+        read:()=>state.library,
+        write:async library=>{
+          const previous=state.library;
+          state.library=library;dirty();
+          try {await saveNow();}
+          catch(error){state.library=previous;dirty();throw error;}
+        },
+        remove:async entry=>{
+          // The existing deletion endpoint retains assets referenced by reviews.
+          await saveNow();
+          const result=await storage.request('/api/library/'+encodeURIComponent(entry.id),{
+            method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision})});
+          revision=result.revision;
+          state.library=state.library.filter(row=>row.id!==entry.id);
+          if(lastServerWorkspace)lastServerWorkspace.library=clone(state.library);
         }
-        openDialog('shared-response-library-dialog');
-      },
-      onClose:()=>{leaveResponseLibraryRoute();closeDialog(dialog);},
-      onChoose:entry=>{
-        if(responseLibraryChooseOverride){const choose=responseLibraryChooseOverride;responseLibraryChooseOverride=null;choose(entry);return;}
-        if(reviewLocked()||!feedback()||!submission())return;
-        const text=flattenLessonText(entry.description).trim();
-        const assetId=entry.asset_id||entry.local_id;
-        const saved=state.library.find(row=>row.id===entry.id&&row.asset_id===assetId);
-        if(assetId) {
-          // Pending uploads remain reusable via their local asset/job. Do not
-          // reference an entry ID until its metadata is acknowledged in D1.
-          if(!attachLibraryEntry(assetId,entry.title,saved&&!entry.job_id?saved.id:null))return;
+      });
+      sharedResponseLibrary=createTeachingLibrary({
+        request:responseRequest,storage,pendingNamespace:'response',
+        notify:(message,error=false)=>{
+          const status=$('response-library-status');status.textContent=message;
+          status.classList.toggle('error',error);notify(message,error);
+        },
+        canChoose:entry=>!!(entry.asset_id||entry.local_id||flattenLessonText(entry.description).trim()),
+        onOpen:()=>{
+          const hadReturnUrl=Boolean(responseLibraryReturnUrl);
+          if(!responseLibraryReturnUrl){
+            responseLibraryReturnUrl=location.pathname+location.search+location.hash;
+            window.history.replaceState(null,'',libraryUrl('response'));
+          }
+          try {
+            openDialog('shared-response-library-dialog');
+          } catch(error) {
+            if(!hadReturnUrl)leaveResponseLibraryRoute();
+            throw error;
+          }
+        },
+        onClose:()=>{leaveResponseLibraryRoute();closeDialog(dialog);},
+        onChoose:entry=>{
+          if(responseLibraryChooseOverride){const choose=responseLibraryChooseOverride;responseLibraryChooseOverride=null;choose(entry);return;}
+          if(reviewLocked()||!feedback()||!submission())return;
+          const text=flattenLessonText(entry.description).trim();
+          const assetId=entry.asset_id||entry.local_id;
+          const saved=state.library.find(row=>row.id===entry.id&&row.asset_id===assetId);
+          if(assetId) {
+            // Pending uploads remain reusable via their local asset/job. Do not
+            // reference an entry ID until its metadata is acknowledged in D1.
+            if(!attachLibraryEntry(assetId,entry.title,saved&&!entry.job_id?saved.id:null))return;
+          }
+          if(text&&feedback()) {
+            remember();feedback().note=text;
+            if(feedbackDraft?.item!==feedback()){touch();dirty();}
+            persistLifecycleTeacherDraft();render();showFeedback();
+          }
         }
-        if(text&&feedback()) {
-          remember();feedback().note=text;
-          if(feedbackDraft?.item!==feedback()){touch();dirty();}
-          persistLifecycleTeacherDraft();render();showFeedback();
+      });
+      dialog.addEventListener('click',event=>{
+        if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+        if(event.target?.closest?.('.library-brand')){
+          event.preventDefault();
+          sharedResponseLibrary?.close();
         }
-      }
-    });
-    dialog.addEventListener('click',event=>{
-      if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
-      if(event.target?.closest?.('.library-brand')){
-        event.preventDefault();
-        sharedResponseLibrary?.close();
-      }
-    });
-    dialog.addEventListener('cancel',event=>{event.preventDefault();sharedResponseLibrary.close();});
-    dialog.addEventListener('close',leaveResponseLibraryRoute);
+      });
+      dialog.addEventListener('cancel',event=>{event.preventDefault();sharedResponseLibrary.close();});
+      dialog.addEventListener('close',leaveResponseLibraryRoute);
+    }
+    if(sharedResponseAccount!==storage.user?.id) {
+      sharedResponseAccount=storage.user?.id;sharedResponseLibrary.setUser();
+    }
+    $('response-library-status').textContent='';
+    return sharedResponseLibrary.open('response',{select,navigate:false,initial})!==false;
+  } catch(error) {
+    leaveResponseLibraryRoute();
+    reportError('Could not open Teacher Response Library: '+(error?.message||error));
+    return false;
   }
-  if(sharedResponseAccount!==storage.user?.id) {
-    sharedResponseAccount=storage.user?.id;sharedResponseLibrary.setUser();
-  }
-  $('response-library-status').textContent='';
-  sharedResponseLibrary.open('response',{select,navigate:false,initial});
 }
 
 function openLibrary(search = true, target = 'section') {
