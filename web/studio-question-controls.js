@@ -1,8 +1,9 @@
 import {canonicalJson} from '../shared/classes-data/contracts.js';
-import {hasLegacyAssessment, validateAssessment} from '../shared/classes-data/instructional-content.js';
+import {defaultAssessment, hasLegacyAssessment, validateAssessment} from '../shared/classes-data/instructional-content.js';
 
 const questionError = (code, message) => Object.assign(new Error(message), {code});
 const isAssignmentItem = item => Boolean(item && ((item.library_type || item.type) === 'assignment' || item.is_assignment));
+export const isQuizAssignment = item => Boolean(isAssignmentItem(item) && item?.assessment?.type === 'quiz');
 const formatSeconds = seconds => {
   const total = Math.max(0, Math.floor(Number(seconds) || 0));
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
@@ -209,6 +210,55 @@ export function buildQuizAssessmentPatch(item, {written_response_enabled = false
   return {unchanged: false, assessment, patch: {assessment}};
 }
 
+export function discardTimedInstructionsForQuiz(comments) {
+  if (!Array.isArray(comments)) return [];
+  const next = [];
+  for (const row of comments) {
+    if (!row || typeof row !== 'object') continue;
+    const isStudy = row.is_teacher !== false && row.is_study_material !== false &&
+      !row.target_comment_id && !row.replyStudentId && !row.student_id;
+    if (isStudy && (row.comment_kind === 'question' || Number.isFinite(row.timestamp))) continue;
+    const copy = structuredClone(row);
+    if (isStudy && Object.hasOwn(copy, 'feedback')) delete copy.feedback;
+    next.push(copy);
+  }
+  return next;
+}
+
+export function buildAssignmentTypeSwitchPatch(item, targetType, {locked = false} = {}) {
+  if (!isAssignmentItem(item)) {
+    throw questionError('INVALID_REQUEST', 'Assignment type can only be changed on assignments.');
+  }
+  if (locked || item.locked || item.student_started) {
+    throw questionError('READ_ONLY', 'Assignment type cannot be changed after a student has started.');
+  }
+  if (hasLegacyAssessment(item)) {
+    throw questionError('INVALID_REQUEST', 'Legacy assignments cannot switch assignment type here.');
+  }
+  if (targetType !== 'quiz' && targetType !== 'submission') {
+    throw questionError('INVALID_REQUEST', 'Unsupported assignment type.');
+  }
+  if (targetType === 'quiz') {
+    const published = item.publication_state === 'published';
+    if (published && !item.asset_id && !item.video_asset_id) {
+      throw questionError('INVALID_REQUEST', 'Add an instruction video before switching a published assignment to Quiz mode.');
+    }
+    const assessment = defaultAssessment('quiz');
+    const comments = discardTimedInstructionsForQuiz(item.comments);
+    if (published) {
+      return {
+        staged: true,
+        assessment,
+        comments,
+        patch: canonicalJson(comments) === canonicalJson(item.comments || []) ? null : {comments}
+      };
+    }
+    return {staged: false, assessment, comments, patch: {assessment, comments}};
+  }
+  const assessment = defaultAssessment('submission');
+  return {staged: false, assessment, patch: {assessment}};
+}
+
 function canShowAssessmentQuiz(item) {
   return Boolean(isAssignmentItem(item) && !hasLegacyAssessment(item));
 }
@@ -242,14 +292,19 @@ function quizQuestionMeta(q) {
   return `Multiple choice · ${q.choices.length} choices${answerSuffix}`;
 }
 
-function renderQuizRows(els, questions, {locked, onEdit, onDelete, signal}) {
+function renderQuizRows(els, questions, {locked, onEdit, onDelete, onSeek, signal}) {
   if (!els.listEl || !els.rowTemplate?.content) return;
   els.listEl.replaceChildren();
   const opts = signal ? {signal} : undefined;
   for (const q of questions) {
     const row = els.rowTemplate.content.cloneNode(true);
     row.querySelector('[data-authoring-quiz-row-prompt]').textContent = q.question;
-    row.querySelector('[data-authoring-quiz-row-time]').textContent = formatSeconds((q.timestamp_ms || 0) / 1000);
+    const timeEl = row.querySelector('[data-authoring-quiz-row-time]');
+    const sec = (q.timestamp_ms || 0) / 1000;
+    timeEl.textContent = formatSeconds(sec);
+    if (typeof onSeek === 'function') {
+      timeEl.addEventListener('click', () => onSeek(sec, q), opts);
+    }
     row.querySelector('[data-authoring-quiz-row-meta]').textContent = quizQuestionMeta(q);
     const editBtn = row.querySelector('[data-authoring-quiz-row-edit]');
     const delBtn = row.querySelector('[data-authoring-quiz-row-delete]');
@@ -262,7 +317,7 @@ function renderQuizRows(els, questions, {locked, onEdit, onDelete, signal}) {
 }
 
 function populateQuizForm(els, existing, defaultSec, syncTypeFields, syncChoices) {
-  if (els.formHeading) els.formHeading.textContent = existing ? 'Edit quiz question' : 'Add quiz question';
+  if (els.formHeading) els.formHeading.textContent = existing ? 'Edit question' : 'Add Quick Question';
   if (els.promptEl) els.promptEl.value = existing?.question || '';
   if (els.secondsEl) els.secondsEl.value = String(defaultSec);
   if (els.typeEl) els.typeEl.value = existing?.type || 'multiple_choice';
@@ -302,12 +357,16 @@ export function bindAssessmentQuizPanel(root, {
   signal = null,
   onSavePatch = null,
   onRefreshItem = null,
+  onSeek = null,
   onError = () => {},
   onStatus = () => {}
 } = {}) {
   const els = collectAssessmentQuizElements(root);
   if (!els.section) {
-    return {refresh() {}, reset() {}, isDirty: () => false, isSaving: () => false, setDisabled() {}};
+    return {
+      refresh() {}, reset() {}, openNewAt() {}, openEditById() {}, cancelForm: () => true,
+      isDirty: () => false, isSaving: () => false, setDisabled() {}
+    };
   }
 
   let editingQuestionId = null;
@@ -347,21 +406,22 @@ export function bindAssessmentQuizPanel(root, {
     onError('');
   }
   function cancelForm(){
-    if(saving){onStatus('Saving quiz… Please wait before closing.');return;}
-    if(dirty&&!confirm('Discard unsaved quiz changes?'))return;
+    if(saving){onStatus('Saving quiz… Please wait before closing.');return false;}
+    if(dirty&&!confirm('Discard unsaved quiz changes?'))return false;
     closeForm();
+    return true;
   }
   els.formEl?.addEventListener('keydown',event=>{
     if(event.key==='Escape'){event.preventDefault();event.stopPropagation();cancelForm();}
   },signal?{signal}:undefined);
 
-  function openForm(existing = null) {
+  function openForm(existing = null, overrideSeconds = null) {
     if (!active() || saving || !canEdit()) return;
     onError('');
     editingQuestionId = existing?.id || null;
     const defaultSec = existing
       ? Math.floor((existing.timestamp_ms || 0) / 1000)
-      : Math.max(0, Math.floor(Number(getPlayerSeconds()) || 0));
+      : Math.max(0, Math.floor(Number(overrideSeconds ?? getPlayerSeconds()) || 0));
     dirty = false;
     populateQuizForm(els, existing, defaultSec, syncTypeFields, syncChoices);
   }
@@ -448,6 +508,7 @@ export function bindAssessmentQuizPanel(root, {
       locked: saving || disabled || !canEdit(),
       onEdit: openForm,
       onDelete: deleteQuestion,
+      onSeek,
       signal
     });
     setBusy(saving);
@@ -480,6 +541,17 @@ export function bindAssessmentQuizPanel(root, {
       els.listEl?.replaceChildren?.();
       els.section.hidden = true;
     },
+    openNewAt(seconds = null) {
+      openForm(null, seconds);
+    },
+    openEditById(questionId) {
+      const item = getItem();
+      const target = item?.assessment?.type === 'quiz'
+        ? (item.assessment.questions || []).find(q => q.id === questionId)
+        : null;
+      if (target) openForm(target);
+    },
+    cancelForm,
     isDirty: () => dirty,
     isSaving: () => saving,
     setDisabled(flag) {

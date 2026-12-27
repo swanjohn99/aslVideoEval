@@ -89,6 +89,8 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
 
   await contentRow(page, draftQuizId).locator('.classes-edit-in-studio').click();
   await authoring.waitFor({state: 'visible'});
+  await authoring.getByTestId('quiz-mode-toggle').click();
+  await authoring.locator('[data-quiz-switch-confirm]').click();
   const quizSection = authoring.locator('[data-authoring-assessment-quiz]');
   await quizSection.waitFor({state: 'visible'});
   await quizSection.locator('[data-authoring-quiz-add]').click();
@@ -114,6 +116,7 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   await expandSignedIntro(page, ids);
   await contentRow(page, draftQuizId).locator('.classes-edit-in-studio').click();
   await authoring.waitFor({state: 'visible'});
+  await authoring.getByTestId('open-quiz-questions').click();
   await quizSection.locator('[data-authoring-quiz-list]').getByText('What is the first sign?').waitFor();
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});

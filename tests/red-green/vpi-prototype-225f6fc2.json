@@ -1,0 +1,30 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/app.js",
+    "web/attachment-upload-adapter.js",
+    "web/browser-media-store.js",
+    "web/classes-data/library-workspace.js",
+    "web/classes-data/preview.js",
+    "web/classes.html",
+    "web/library.html",
+    "web/studio-authoring-instructions.js",
+    "web/studio-authoring-quiz.js",
+    "web/studio-authoring-shell.js",
+    "web/studio-authoring.css",
+    "web/studio-authoring.js",
+    "web/studio-comment-rich-text.js",
+    "web/studio-question-controls.js",
+    "web/studio-workspace-responses.js",
+    "web/teacher-studio-evaluation.js",
+    "web/teaching-library-transfer.js",
+    "web/teaching-library.js",
+    "web/templates/authoring-assessment.html",
+    "web/unit-discussion.js",
+    "web/unit-lesson-view.css"
+  ],
+  "reason": "Integrate validated prototype cycle (#368, #547, #628, #629, #630, #631, #632, #633, #634, #635) covering cancelled attachment staging cleanup, quiz mode toggle and shared Studio feedback panel, embedded Studio Back navigation, Teacher Response Library save/open fixes, and Library ZIP video MIME type and deferred media sync.",
+  "name": "VPI prototype 225f6fc2 provides quiz mode switching, cancelled attachment cleanup, and valid Library ZIP video MIME types",
+  "message": "RED-GREEN: VPI prototype 225f6fc2 requires buildAssignmentTypeSwitchPatch and video/* MIME type on ZIP-imported videos"
+}
