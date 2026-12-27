@@ -7,13 +7,13 @@ and [#522](https://github.com/swanjohn99/aslVideoEval/issues/522).
 
 Keep this single handover current on prototype; update only changed fields, using short notes and links instead of Git history or logs. The owner cycle workflow records the initial main SHA in its summary and immutable `prototype-base/<main-SHA>` tag. Copy that exact SHA here before exploratory changes.
 
-- Issue / current objective: Not started.
-- Initial main SHA: Pending owner cycle initialization.
-- Last synced main SHA: Set at cycle start; update after sync.
-- Entry points: See [CODEMAP.md](CODEMAP.md); list cycle-specific files here.
-- Existing implementation / reuse: None yet.
-- Temporary `PROTOTYPE(#issue):` shortcuts: None yet.
-- Remaining work / blockers: Owner cycle initialization and deployment verification.
+- Issue / current objective: Pending worktree batch ported onto refreshed prototype (`#368` discard cancelled attachment staging; `#547` saved attachment restoration, linked class viewing, Back scroll position, and regression proofs; `#628` embedded Studio Back navigation on stale history entries; `#629` Teacher feedback Save to Library no-op and stale dialog state; `#630` Studio navigation/dialog/button lifecycle E2E tests; `#631` assignment lifecycle and access E2E suite; `#634` immediate Activity row dismissal and storage error surfacing; `#635` quiz authoring redesign with shared Studio feedback panel and Quiz mode toggle).
+- Initial main SHA: `452fb8abe32993f830609b283abf580b556223da`
+- Last synced main SHA: `452fb8abe32993f830609b283abf580b556223da`
+- Entry points: See [CODEMAP.md](CODEMAP.md); cycle-specific files include `web/attachment-upload-adapter.js`, `web/browser-media-store.js`, `web/background-activity-ui.js`, `web/app.js`, `web/teaching-library.js`, `web/studio-authoring.js`, `web/studio-authoring-shell.js`, `web/studio-authoring-quiz.js`, `web/studio-question-controls.js`, `web/studio-workspace-responses.js`, `web/teacher-studio-evaluation.js`, `web/unit-discussion.js`, `web/classes-data/preview.js`, `web/classes-data/classes-authoring-source.js`, `web/cloudflare-storage.js`, `web/classes.html`, `web/library.html`, `web/templates/authoring-assessment.html`.
+- Existing implementation / reuse: Reused existing `bindAddToLibraryButton` (from `main`), `mountAuthoringQuiz` / shared Studio feedback panel, `browser-media-store` staging lifecycle, and existing E2E harnesses with zero existing-test edits.
+- Temporary `PROTOTYPE(#issue):` shortcuts: None.
+- Remaining work / blockers: Verify `npm run preflight`, push `prototype`, check `Deploy isolated prototype`, then run `Prototype Quality Audit` before VPI integration to `main`. Note: local worktrees `t3/implement-632` and `t3/implement-633` still have uncommitted files.
 - Accepted prototype SHA: Not frozen.
 
 No exploration has started. Existing rollout, release verification and storage
