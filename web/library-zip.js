@@ -245,6 +245,27 @@ function findEocdOffset(tail) {
   throw new Error('Invalid ZIP archive: missing end of central directory.');
 }
 
+async function readZip64DirectoryRange(file, locatorStart) {
+  if (locatorStart < 0) throw new Error('Invalid ZIP64 archive.');
+  const loc = new DataView(await file.slice(locatorStart, locatorStart + 20).arrayBuffer());
+  if (loc.getUint32(0, true) !== 0x07064b50 || loc.getUint32(4, true) || loc.getUint32(16, true) !== 1) throw new Error('Invalid ZIP64 locator.');
+  const z64Offset = Number(loc.getBigUint64(8, true));
+  if (!Number.isSafeInteger(z64Offset) || z64Offset + 56 > locatorStart) throw new Error('Invalid ZIP64 header.');
+  const z64 = new DataView(await file.slice(z64Offset, z64Offset + 56).arrayBuffer());
+  if (z64.getUint32(0, true) !== 0x06064b50) throw new Error('Invalid ZIP64 header.');
+  const recordSize = Number(z64.getBigUint64(4, true));
+  if (recordSize < 44 || z64Offset + 12 + recordSize !== locatorStart ||
+      z64.getBigUint64(16, true) || z64.getBigUint64(24, true) !== z64.getBigUint64(32, true)) {
+    throw new Error('Invalid ZIP64 directory record.');
+  }
+  return {
+    directoryEnd: z64Offset,
+    count: Number(z64.getBigUint64(32, true)),
+    cdSize: Number(z64.getBigUint64(40, true)),
+    cdOffset: Number(z64.getBigUint64(48, true))
+  };
+}
+
 async function resolveCentralDirectoryRange(file, tail, tailStart, eocdPos) {
   const view = new DataView(tail.buffer, tail.byteOffset + eocdPos, 22);
   let directoryEnd = tailStart + eocdPos;
@@ -255,23 +276,7 @@ async function resolveCentralDirectoryRange(file, tail, tailStart, eocdPos) {
   let cdSize = view.getUint32(12, true);
   let cdOffset = view.getUint32(16, true);
   if (count === UINT16_MAX || cdSize === UINT32_MAX || cdOffset === UINT32_MAX) {
-    const locatorStart = tailStart + eocdPos - 20;
-    if (locatorStart < 0) throw new Error('Invalid ZIP64 archive.');
-    const loc = new DataView(await file.slice(locatorStart, locatorStart + 20).arrayBuffer());
-    if (loc.getUint32(0, true) !== 0x07064b50 || loc.getUint32(4, true) || loc.getUint32(16, true) !== 1) throw new Error('Invalid ZIP64 locator.');
-    const z64Offset = Number(loc.getBigUint64(8, true));
-    if (!Number.isSafeInteger(z64Offset) || z64Offset + 56 > locatorStart) throw new Error('Invalid ZIP64 header.');
-    const z64 = new DataView(await file.slice(z64Offset, z64Offset + 56).arrayBuffer());
-    if (z64.getUint32(0, true) !== 0x06064b50) throw new Error('Invalid ZIP64 header.');
-    const recordSize = Number(z64.getBigUint64(4, true));
-    if (recordSize < 44 || z64Offset + 12 + recordSize !== locatorStart ||
-        z64.getBigUint64(16, true) || z64.getBigUint64(24, true) !== z64.getBigUint64(32, true)) {
-      throw new Error('Invalid ZIP64 directory record.');
-    }
-    directoryEnd = z64Offset;
-    count = Number(z64.getBigUint64(32, true));
-    cdSize = Number(z64.getBigUint64(40, true));
-    cdOffset = Number(z64.getBigUint64(48, true));
+    ({directoryEnd, count, cdSize, cdOffset} = await readZip64DirectoryRange(file, directoryEnd - 20));
   }
   if (count > MAX_ENTRIES || cdSize > MAX_CD_BYTES || !Number.isSafeInteger(cdOffset) || cdOffset + cdSize !== directoryEnd) {
     throw new Error('Invalid or oversized ZIP central directory.');
