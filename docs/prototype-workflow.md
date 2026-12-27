@@ -1,5 +1,7 @@
 # Prototype workflow (exact `prototype` branch only)
 
+For parallel prototype tickets on one machine, see [the worktree commands](parallel-prototype.md). Ticket checks give local feedback. Only the permanent `prototype` checkout can publish a validated prototype.
+
 This is the authoritative workflow for the permanent `prototype` branch. Shared safeguards and engineering principles live in [AGENTS.md](../AGENTS.md).
 
 If the branch is unknown, detached, a pull request, or anything other than the exact `prototype` branch, stop using this guide and follow [main-workflow.md](main-workflow.md) instead.

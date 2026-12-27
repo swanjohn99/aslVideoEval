@@ -1,5 +1,7 @@
 # Main and feature branch workflow
 
+For parallel prototype tickets on one machine, see [the worktree commands](parallel-prototype.md). Ticket checks give local feedback. Only the permanent `prototype` checkout can publish a validated prototype.
+
 This is the authoritative workflow for `main`, feature branches, pull requests, merge groups, detached HEAD, and any unknown branch (anything other than the exact `prototype` branch, which uses [prototype-workflow.md](prototype-workflow.md)). Shared safeguards and engineering principles live in [AGENTS.md](../AGENTS.md).
 
 For new features, behavioral or business-rule changes, or test work, also read the active rules at the top of [testing-strategy.md](testing-strategy.md) at the planning stage.
