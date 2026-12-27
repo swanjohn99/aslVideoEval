@@ -20,7 +20,12 @@ export function resolveClassesAuthoringSource(current,target){
   const unit=course.units?.find(value=>value.id===unitId);
   const item=unit?.content_items?.find(value=>value.id===itemId);
   if(!item||item.type!==kind||!['lesson','assignment'].includes(kind))throw unavailable();
-  if([course,unit,item].some(isLinkedLibraryItem))throw unavailable();
+  // Only materialized class occurrences carry their own instruction snapshot.
+  // Never resolve a bare link against the current Library revision.
+  if([course,unit,item].some(isLinkedLibraryItem)){
+    if(current.readOnly!==true)throw unavailable();
+    if(!Array.isArray(item.comments))throw Error('The saved instructions are no longer available in this class.');
+  }
   return {kind,course,unit,item,state,readOnly:current.readOnly===true,source:{
     accountId:current.accountId,workspace:'classes',documentId:course.id,nodeId:item.id
   }};

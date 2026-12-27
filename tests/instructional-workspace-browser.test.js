@@ -74,8 +74,8 @@ test('native tabs enforce independent Classes and Library ownership and preserve
   await assertDisabled(duplicateClasses.locator('#add-class'));
   await classRow(duplicateClasses,ids.classId).locator('[data-class-focus-key]').click();
   await classRow(duplicateClasses,ids.unitId).locator('[data-class-focus-key]').click();
-  assert.equal(await duplicateClasses.getByRole('button',{name:'Edit Signed introduction in Studio',exact:true}).count(),0);
-  assert.equal(await duplicateClasses.getByRole('button',{name:'View Signed introduction in Studio',exact:true}).isEnabled(),true);
+  assert.equal(await duplicateClasses.getByRole('button',{name:'Edit in Studio: Signed introduction',exact:true}).count(),0);
+  assert.equal(await duplicateClasses.getByRole('button',{name:'View in Studio: Signed introduction',exact:true}).isEnabled(),true);
   assert.equal(await duplicateClasses.locator('#refresh').isEnabled(),true);
   assert.equal(await duplicateClasses.locator('#save').isVisible(),false);
   assert.equal(await duplicateClasses.locator('#discard-reload').isVisible(),false);

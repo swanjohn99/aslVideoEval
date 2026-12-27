@@ -217,6 +217,7 @@ function addMenu(kind,parent,enabled){
   return createAddNodeMenu({
     kind,
     disabled:!enabled,
+    reuseTestId:'reuse-'+kind,
     reuseDisabled:!enabled||isLinkedLibraryItem(parent),
     onCreate:()=>editDialog({kind,parent,item:undefined,unit:undefined,course:undefined}),
     onReuse:()=>openLibraryPicker({catalog:libraries(),type:kind,onChoose:async(entry,mode)=>{
@@ -568,6 +569,9 @@ function makeContentStudioButton({item,unit,course,cs,enabled}){
   }
   return studioBtn;
 }
+function showStudioLauncher(item,linkedAncestor){
+  return latest?.readOnly===true||(!linkedAncestor&&!isLinkedLibraryItem(item));
+}
 function contentRow(item,unit,course,enabled,match,graceCount=0){
   const group=cloneHtmlTemplate('hierarchy-content-row-template'),row=group.firstElementChild;
   row.dataset.contentId=item.id;
@@ -605,10 +609,10 @@ function contentRow(item,unit,course,enabled,match,graceCount=0){
   const actions=row.querySelector('.hierarchy-row-actions');
   if(!enabled)for(const control of row.querySelectorAll('.hierarchy-row-actions button'))control.disabled=true;
   // View in Studio has its own permission and stays available in saved-only tabs.
-  if(actions&&!isLinkedLibraryItem(item)&&!isLinkedLibraryItem(unit)&&!isLinkedLibraryItem(course)){
+  const linkedAncestor=isLinkedLibraryItem(course)?course:isLinkedLibraryItem(unit)?unit:null;
+  if(actions&&showStudioLauncher(item,linkedAncestor)){
     actions.prepend(makeContentStudioButton({item,unit,course,cs,enabled}));
   }
-  const linkedAncestor=isLinkedLibraryItem(course)?course:isLinkedLibraryItem(unit)?unit:null;
   if(isLinkedLibraryItem(item)||linkedAncestor){
     const source=linkedAncestor||item;
     const badge=el('a','button secondary','Linked · Open source');badge.href='/library?'+new URLSearchParams({type:source===course?'class':source===unit?'unit':item.kind,entry:source.library_id});name.append(badge);

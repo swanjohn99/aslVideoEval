@@ -1,0 +1,11 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/cloudflare-storage.js",
+    "web/studio-comment-rich-text.js"
+  ],
+  "reason": "Exercise the saved attachment path with only authorized playback available. The editor also gains a stable Attach hook for the integrated check.",
+  "name": "A reader downloads saved attachments without an upload store",
+  "message": "RED-GREEN: A reader downloads saved attachments without an upload store"
+}

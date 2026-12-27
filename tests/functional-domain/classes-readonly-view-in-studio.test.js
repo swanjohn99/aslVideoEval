@@ -334,7 +334,7 @@ test('preview.js read-only Classes tab wires amber header, View in Studio, disab
   const viewBtn = nodes.find(n => n.textContent === 'View in Studio');
   assert.ok(viewBtn);
   assert.equal(viewBtn.disabled, false);
-  assert.equal(viewBtn.getAttribute('aria-label'), 'View Signed Lesson in Studio');
+  assert.equal(viewBtn.getAttribute('aria-label'), 'View in Studio: Signed Lesson');
   viewBtn.onclick();
   await settle();
   assert.equal(mountedCalls.length, 1);
