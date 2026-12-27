@@ -7,16 +7,16 @@ and [#522](https://github.com/swanjohn99/aslVideoEval/issues/522).
 
 Keep this single handover current on prototype; update only changed fields, using short notes and links instead of Git history or logs. The owner cycle workflow records the initial main SHA in its summary and immutable `prototype-base/<main-SHA>` tag. Copy that exact SHA here before exploratory changes.
 
-- Issue / current objective: Not started.
-- Initial main SHA: Pending owner cycle initialization.
-- Last synced main SHA: Set at cycle start; update after sync.
-- Entry points: See [CODEMAP.md](CODEMAP.md); list cycle-specific files here.
-- Existing implementation / reuse: None yet.
+- Issue / current objective: [#654](docs/library-startup.md) · cached instructional Library startup.
+- Initial main SHA: 1bc9480896a464ab25bdda5361eeb7f74a7cc75e (verified matching remote tips at startup, cycle tag unavailable).
+- Last synced main SHA: 1bc9480896a464ab25bdda5361eeb7f74a7cc75e.
+- Entry points: [Library controller](web/classes-data/library-classes-controller.js) and [workspace](web/classes-data/library-workspace.js).
+- Existing implementation / reuse: Shared worker codec, keyed row renderer, IndexedDB and editor locks.
 - Temporary `PROTOTYPE(#issue):` shortcuts: None yet.
-- Remaining work / blockers: Owner cycle initialization and deployment verification.
+- Remaining work / blockers: See [measurements and integration checks](docs/library-startup.md).
 - Accepted prototype SHA: Not frozen.
 
-No exploration has started. Existing rollout, release verification and storage
+Existing rollout, release verification and storage
 are reused. No application data reset is authorized by ordinary deployment or
 cycle refresh. See [deployment and recovery](docs/prototype-deployment.md).
 

@@ -13,13 +13,34 @@ async function response(path,options={}){
 
 export async function request(path){return (await response(path)).json();}
 
-export function inWorker(message,transfer=[]){
+// A workspace can serialize a burst of decodes through one module worker.
+export function createLibraryDecoder(){
+  const session={worker:null};
+  let tail=Promise.resolve(),idle;
+  return bytes=>{
+    const result=tail.then(()=>{
+      clearTimeout(idle);
+      return inWorker({operation:'decodeLibraryEntry',bytes},[],session);
+    });
+    tail=result.then(release,release);
+    return result;
+  };
+  function release(){
+    idle=setTimeout(()=>{session.worker?.terminate();session.worker=null;},1000);
+  }
+}
+
+export function inWorker(message,transfer=[],session=null){
   return new Promise((resolve,reject)=>{
     const url=globalThis.location?.pathname.startsWith('/library')
       ?new URL('../library-compression-worker.js',import.meta.url)
       :new URL('./workspace-compression-worker.js',import.meta.url);
-    const worker=new Worker(url,{type:'module'});
-    const finish=(fn,value)=>{worker.terminate();fn(value);};
+    const worker=session?.worker||new Worker(url,{type:'module'});
+    const finish=(fn,value)=>{
+      if(session&&fn===resolve)session.worker=worker;
+      else{worker.terminate();if(session)session.worker=null;}
+      fn(value);
+    };
     worker.onmessage=({data})=>data.error?finish(reject,Object.assign(Error(data.error.message),{code:data.error.code,status:data.error.status})):finish(resolve,data.result);
     worker.onerror=()=>finish(reject,Error('Workspace compression worker failed'));
     worker.onmessageerror=()=>finish(reject,Error('Invalid compression worker response'));

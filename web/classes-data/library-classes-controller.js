@@ -13,6 +13,7 @@ import {editLibraryTree,openLibraryPicker,resolveEntryForExport} from '../class-
 import {exportBranchToLibrary} from '../../shared/classes-data/library-model.js';
 import {libraryStudioUrl} from './library-catalog.js';
 import {libraryStudioDisabledReason} from './library-authoring-source.js';
+import {libraryTiming} from './library-workspace.js';
 import {refreshWithReleaseCheck} from '../release-guard.js';
 import {exportLibraryZip,preflightLibraryZip,previewLibraryZip,importLibraryZip,stageLibraryVideoLocally} from '../teaching-library-transfer.js';
 import {confirmLibraryZipImport,selectLibraryImportEntries} from '../library-import-duplicates.js';
@@ -181,6 +182,8 @@ export function mountLibraryClassesView({
   const readOnly=()=>workspace.isReadOnly?.()===true;
   const pending=new Map();
   let entries=[],busy=false,closed=false,organizerReady=false;
+  let syncing=false,catalogVersion=-1,first=true;
+  const mounted=performance.now();
   let activeRun=Promise.resolve();
   const openClasses=new Set(selectedEntryId?[selectedEntryId]:[]);
   const openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
@@ -195,10 +198,24 @@ export function mountLibraryClassesView({
   function pendingSummary(){
     return [...pending.values()].map(rec=>rec.status==='pending'?'Saved locally; sync pending.':rec.status+': '+(rec.error||'Review required.')).join(' ');
   }
-  async function localCatalog(){
-    entries=await workspace.list();
+  function applyCatalog(snapshot,skipUnchanged=false){
+    const unchanged=organizerReady&&snapshot.version!==undefined&&snapshot.version===catalogVersion&&!pending.size&&!snapshot.pending.length&&
+      entries.length===snapshot.entries.length&&entries.every((entry,i)=>entry.id===snapshot.entries[i].id);
+    if(skipUnchanged&&unchanged)return false;
+    catalogVersion=snapshot.version;
+    entries=snapshot.entries;
     pending.clear();
-    if(!readOnly())for(const rec of await workspace.records())if(rec.outbox)pending.set(rec.id,rec);
+    if(!readOnly())for(const rec of snapshot.pending)pending.set(rec.id,rec);
+    return true;
+  }
+  async function readCatalog(sync=false){
+    if(workspace.catalog)return sync?workspace.refreshCatalog():workspace.catalog();
+    if(sync)await workspace.refresh();
+    const rows=readOnly()?[]:await workspace.records();
+    return {entries:await workspace.list(),pending:rows.filter(rec=>rec.outbox)};
+  }
+  async function localCatalog(){
+    applyCatalog(await readCatalog());
   }
   const normalizedCourses=()=>entries.map(e=>normalizeEntryAsCourse(e,type));
 
@@ -264,7 +281,10 @@ export function mountLibraryClassesView({
   });
 
   async function refreshOrganizer(){
+    const start=performance.now();
     await organizer.load(accountId,'library-'+type,normalizedCourses());
+    libraryTiming('organizer',start);
+    if(closed)return;
     organizerReady=true;
     renderControls();
     renderRows();
@@ -275,7 +295,7 @@ export function mountLibraryClassesView({
     const ro=readOnly();
     ui.header.toggleAttribute('data-read-only',ro);
     ui.createBtn.disabled=!canEdit();
-    ui.refreshBtn.disabled=busy;
+    ui.refreshBtn.disabled=busy||syncing;
     ui.exportBtn.disabled=busy||!storage;
     ui.importBtn.hidden=ro||!storage;
     ui.importBtn.disabled=busy||ro||!storage;
@@ -571,6 +591,7 @@ export function mountLibraryClassesView({
 
   function renderRows(){
     if(!organizerReady||closed)return;
+    const start=performance.now();
     const term=query(),searching=Boolean(term),sort=organizer.sortFor('classes');
     const results=searchTeachingClasses(organizer.classes(),ALL_PERIODS,term,item=>item.tag_names||[]);
     const computeSignature=match=>{
@@ -592,17 +613,52 @@ export function mountLibraryClassesView({
       headerKey:renderSignature(sort),
       emptyMessage:term?`No matching ${pluralType(type,0)}.`:`No saved ${pluralType(type,0)} yet. Create one or add teaching material from Classes.`
     });
+    libraryTiming('render',start);
+    if(first&&results.length){
+      first=false;
+      libraryTiming('usable',mounted);
+      globalThis.requestAnimationFrame?.(()=>libraryTiming('rows',mounted));
+    }
     const label=term?`${results.length} matching ${pluralType(type,results.length)}`:'';
     if(ui.searchStatus.textContent!==label)ui.searchStatus.textContent=label;
   }
 
   async function refresh(){
-    return run(async()=>{
-      await localCatalog();
-      await workspace.refresh();
-      await localCatalog();
+    if(closed||busy||syncing)return;
+    const start=performance.now();
+    syncing=true;
+    setError('');
+    renderControls();
+    const offline=navigator.onLine===false;
+    try{
+      if(!organizerReady||offline){
+        await localCatalog();
+        if(closed)return;
+        if(organizerReady||entries.length||pending.size)await refreshOrganizer();
+      }
+      if(offline){
+        setNotice(organizerReady?'Offline. Showing cached entries. '+pendingSummary():'No cached entries. Connect and refresh to load this Library.');
+        return;
+      }
+      setNotice(organizerReady?'Showing cached entries. Checking for updates… '+pendingSummary():'Loading '+heading+'…');
+      const runAtStart=activeRun,updates=updateVersion;
+      const snapshot=await readCatalog(true);
+      if(closed)return;
+      if(busy||runAtStart!==activeRun||updates!==updateVersion){
+        await refreshFromLocalChange();
+        return;
+      }
+      if(applyCatalog(snapshot,true))await refreshOrganizer();
       setNotice(pendingSummary()||`${entries.length} saved ${pluralType(type,entries.length)} in ${heading}.`);
-    });
+    }catch(error){
+      if(closed)return;
+      setNotice(organizerReady?'Showing cached entries. '+pendingSummary():'Unable to load '+heading+'.');
+      setError((error.message||'Sync failed.')+' Check your connection and select Refresh workspace.');
+    }finally{
+      syncing=false;
+      if(!closed)renderControls();
+      libraryTiming('refresh',start);
+    }
   }
   async function syncLocal(){
     if(closed)return;
@@ -719,6 +775,7 @@ export function mountLibraryClassesView({
       await refreshOrganizer();
       setNotice(pendingSummary()||`${entries.length} saved ${pluralType(type,entries.length)} in ${heading}.`);
     }).catch(error=>{if(!closed)setError(error.message);});
+    return copyUpdates;
   };
   const unwatchCopies=workspace.watchCopies?.(refreshFromLocalChange);
   const unwatchUpdates=workspace.watchUpdates?.(refreshFromLocalChange);

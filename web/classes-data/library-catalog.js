@@ -31,8 +31,7 @@ export function createLibraryCatalog({accountId,authorize,canWrite=()=>false,can
   }
   async function entries(type,{refresh=true}={}){
     const ws=workspace(type);
-    if(refresh)await ws.refresh();
-    return ws.list();
+    return refresh?ws.refresh():ws.list();
   }
   async function dependencies(entry){
     const map=new Map([[entry.id,entry]]),visiting=new Set();
