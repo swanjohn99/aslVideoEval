@@ -4,7 +4,7 @@ This first change reports what a future router would require. All current accept
 
 ## Proposed automated test matrix
 
-Owner agreement pending. The current preflight plan lists jobs and the receipt verifier checks evidence. Neither establishes the content obligations below. Use a new Node test file in the mandatory test:quality suite. Use literal expected sets independent of the implementation.
+The owner approved this matrix in the #650 implementation conversation on December 27, 2026. The current preflight plan lists jobs and the receipt verifier checks evidence. Neither establishes the content obligations below. Use a new Node test file in the mandatory test:quality suite. Use literal expected sets independent of the implementation.
 
 | Scenario | Expected report | Risk and test layer |
 | --- | --- | --- |
