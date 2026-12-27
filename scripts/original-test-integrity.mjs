@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-const roots = ['web', 'shared', 'cloudflare', 'migrations-personal', 'extension',
+const roots = ['web', 'shared', 'cloudflare', 'help-articles', 'migrations-personal', 'extension',
   'slide-recorder/src', 'slide-recorder/index.html', 'wrangler.jsonc'];
 const exclusions = [':(exclude,glob)**/*.test.*', ':(exclude,glob)**/*.spec.*',
   ':(exclude,glob)**/tests/**', ':(exclude)slide-recorder/src/test'];
