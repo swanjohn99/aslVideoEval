@@ -81,7 +81,6 @@ async function boot(user=null){
         try{await syncLibraryClasses(identity.id);}catch(error){console.warn(error);}
         finally{libraryTiming('class-sync',start);}
       }
-      if(acquired)void resume();
       window.addEventListener('online',resume);
       if(!offline){try{localStorage.setItem(marker,String(identity.id));}catch{}void registerLibraryOffline();}
       window.addEventListener('storage',event=>{
@@ -90,6 +89,7 @@ async function boot(user=null){
       window.addEventListener('pagehide',()=>{authoring.cancelPreload?.();closeEmbeddedAuthoring();catalog.close();session.release();},{once:true});
       window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
       await mount();
+      if(acquired)setTimeout(()=>void resume(),0);
       authoring.cancelPreload?.();
       authoring.cancelPreload=scheduleAuthoringPreload({enabled:owns(),win:window});
     };

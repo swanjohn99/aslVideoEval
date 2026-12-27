@@ -303,10 +303,10 @@ export function createClassesAdapter({
 
   async function hydrateOfflineReader(){if(!owns())await hydrateLocal();}
 
-  async function fresh({beforeFresh,activeOnly=true,recheck=true}={}){
-    if(owns())await hydrateLocal();
+  async function fresh({beforeFresh,activeOnly=true,recheck=true,skipHydrate=false}={}){
+    if(owns()&&!skipHydrate)await hydrateLocal();
     if(!online()){
-      await hydrateOfflineReader();
+      if(!skipHydrate)await hydrateOfflineReader();
       return publish(hydrated?(owns()?deriveOverallStatus('offline'):'read-only'):'offline');
     }
     if(beforeFresh){
@@ -472,7 +472,7 @@ export function createClassesAdapter({
     if(closed){gate.release();return;}
     await hydrateLocal();
     publish(owns()?deriveOverallStatus('cached'):'read-only');
-    return fresh(options);
+    return fresh({...options,skipHydrate:true});
   });}
 
   async function edit(command){return serial(async()=>{

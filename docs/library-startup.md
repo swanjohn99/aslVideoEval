@@ -1,6 +1,6 @@
 # Instructional Library startup · #654
 
-The page still verifies identity, offline account and editor ownership before mounting. The controller reads entries and pending status from one local snapshot, publishes cached rows, then starts the normal authorized refresh. Only Refresh is disabled by synchronization. Editing still uses the existing mutation queue, revision checks and ownership lock. A failed cold load offers retry and leaves the grid uninitialized. A successful empty manifest can show an empty grid.
+The page still verifies identity, offline account and editor ownership before mounting, and defers background Classes reconciliation (`syncLibraryClasses`) until after mounting so it does not contend with initial Library reads. The controller reads entries and pending status from one local snapshot, publishes cached rows, then starts the normal authorized refresh. Only Refresh is disabled by synchronization. Editing still uses the existing mutation queue, revision checks and ownership lock. A failed cold load offers retry and leaves the grid uninitialized. A successful empty manifest can show an empty grid.
 
 The workspace serializes gzip validation through one worker per active workspace, released after one idle second. A private cache compares the exact compressed bytes and revision for each ID, including same-revision media edits. Callers receive detached values. The cache holds up to 512 entries or an estimated 8 MB of compressed bytes plus UTF-16 JSON. Evictions can require new decoding. Reader snapshots use only accepted bytes. Catalog version, ordered IDs and pending state allow the controller to skip unchanged organizer work. The existing keyed row renderer handles changes.
 
@@ -52,12 +52,12 @@ The adjacent-surface probes time actual adapter calls using stub stores and a 10
 | Unit Library | 1,447 ms warm editor median, four catalog passes | Same fix, 42 ms |
 | Lesson Library | 240 decodes on warm editor startup | Same fix, 60 decodes |
 | Assignment Library | 240 decodes on warm editor startup | Same fix, 60 decodes |
-| Classes | Offline editor adapter hydrated twice, first publish under 1 ms with empty store. Linked reconciliation also uses the Library reader. | Shared reader improvement. Follow-up A below |
+| Classes | Offline editor adapter hydrated twice (`load()` → `fresh()`), first publish under 1 ms with empty store. Linked reconciliation also uses the Library reader. | Shared reader improvement; skipped redundant immediate re-hydration in `load()` → `fresh()` (`reads: 2 → 1`) while preserving pre-commit and explicit refresh checks. Follow-up A below |
 | Teacher Studio | Online accepted-only class sync took 100 ms median with empty projection. Metadata prefetch overlaps. | Follow-up B below |
 | Student Studio | Cached projection under 1 ms on empty store. Startup already uses local hydration and defers sync for cached accounts. | Preserve separate participation access checks |
 | Teacher Response Library | 101 ms median for 60 feedback items through standalone metadata adapter. No instructional blob loop. | Preserve revision-bound metadata reads for mutations. Profile list requests separately if needed |
 
-**Follow-up A.** Measure Classes with populated records, cross-tab writes and linked classes. Determine when the second hydration can safely be skipped after cached publication. Keep pre-commit freshness checks.
+**Follow-up A.** Measure Classes with populated records, cross-tab writes and linked classes (the immediate `load()` → `fresh()` double hydration is now resolved; evaluate bounded concurrent class downloads on cold start if needed). Keep pre-commit freshness checks.
 
 **Follow-up B.** Profile Teacher Studio deep links against real accepted-only classes. Evaluate local-first navigation with access revocation and inactive-class tests before changing selection or playback.
 
