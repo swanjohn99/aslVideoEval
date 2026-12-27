@@ -13,7 +13,12 @@ test('A linked class snapshot exposes only its saved study instructions',()=>{
     dashboard:{classes_teaching:[{id:'c',units:[{id:'u',content_items:[item]}]}]}};
   assert.throws(()=>resolveClassesAuthoringSource({...state,editable:true},target),/no longer available/);
   let resolved;
-  assert.doesNotThrow(()=>{resolved=resolveClassesAuthoringSource({...state,readOnly:true},target);},'RED-GREEN: A linked class snapshot exposes only its saved study instructions');
+  try{
+    resolved=resolveClassesAuthoringSource({...state,readOnly:true},target);
+  }catch(error){
+    if(error.message!=='This item is no longer available for editing in Studio.')throw error;
+    assert.fail('RED-GREEN: A linked class snapshot exposes only its saved study instructions');
+  }
   assert.equal(resolved.item,item);
   assert.deepEqual(authoringItemInstructions(item),[]);
   assert.deepEqual(authoringItemInstructions(item,{viewClassSnapshot:resolved.readOnly}).map(x=>x.body),['Saved classroom version']);
