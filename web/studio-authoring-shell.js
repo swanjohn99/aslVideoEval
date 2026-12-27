@@ -252,12 +252,12 @@ export function bindStudioShell(root, options, active, signal) {
     signal.addEventListener('abort',()=>copy.remove(),{once:true});
     copy.onclick=async()=>{
       if(!canWrite()||copy.disabled)return;
-      if(recovering||!retryMedia.hidden){
-        report(recovering?'Wait for the video to finish saving before copying.':'Select Retry pending video before copying.');
-        return;
-      }
       if(saving||replacing||quiz.isSaving()||dialog.open||discussion.hasPendingWork()||quiz.isDirty()||responses?.busy()){
         report('Finish the current instruction edit before copying. You do not need to save the parent workspace.');
+        return;
+      }
+      if(recovering||!retryMedia.hidden){
+        report(recovering?'Checking for pending video. Please wait before copying.':'Select Retry pending video before copying.');
         return;
       }
       copy.disabled=true;
