@@ -94,7 +94,7 @@ export function mountBackgroundActivity(host,{session,connectivity,accountId=ses
     const previousIds=Array.from(list.children||[]).map(node=>node.dataset?.activityId).filter(Boolean);
     const dismissedIndex=previousIds.indexOf(row.id);
     busy.add(row.id);actionError='';dismiss.disabled=true;
-    let saved=false;
+    let saved;
     try{saved=await reportActivity(accountId,{...row,status:'dismissed'});}
     catch{saved=false;}
     finally{busy.delete(row.id);}
