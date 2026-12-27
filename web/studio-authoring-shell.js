@@ -6,6 +6,7 @@ import {mountAuthoringQuiz} from './studio-authoring-quiz.js';
 import {authoringItemInstructions} from './studio-authoring-instructions.js';
 import {workspaceResponses} from './studio-workspace-responses.js';
 import {studioMediaIntents} from './studio-media-intents.js';
+import {ADD_TO_LIBRARY_LABEL,formatLibraryCopyStatus} from './classes-data/instructional-actions.js';
 
 function instructionEntry(item, source, locked, readOnly) {
   const viewClassSnapshot = readOnly && source.workspace === 'classes';
@@ -44,7 +45,7 @@ function normalizeAuthoringItem(item){
 
 function bindAddToLibraryButton(root, {addToLibrary, canWrite, isSyncingMedia, hasPendingMedia, isBusy, report, signal}) {
   const copy = document.createElement('button');
-  copy.type = 'button'; copy.className = 'secondary'; copy.textContent = 'Add to Library'; copy.setAttribute('data-testid', 'add-to-library');
+  copy.type = 'button'; copy.className = 'secondary'; copy.textContent = ADD_TO_LIBRARY_LABEL; copy.setAttribute('data-testid', 'add-to-library');
   const actionsHost = root.querySelector('[data-authoring-actions]') || root.querySelector('.authoring-header');
   const firstAccountControl = actionsHost.querySelector('#background-activity, #account-menu-host');
   if (firstAccountControl) firstAccountControl.before(copy);
@@ -64,7 +65,7 @@ function bindAddToLibraryButton(root, {addToLibrary, canWrite, isSyncingMedia, h
     try {
       const result = await addToLibrary();
       if (signal.aborted) return;
-      report(result.status === 'saved' ? 'Copy saved to Library.' : result.status === 'pending' ? 'Copy saved locally; sync pending. See Activity.' : 'Copy needs attention. See Activity.');
+      report(formatLibraryCopyStatus(result));
     } catch (error) { if (!signal.aborted) report(error.message); }
     finally { copy.disabled = false; }
   };

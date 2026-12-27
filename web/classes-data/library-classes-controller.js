@@ -1,12 +1,14 @@
 // Runs the 4 instructional Libraries (Class, Unit, Lesson, Assignment) through the
 // exact Classes UI shell, organizer, outline renderer, node editor, and menus.
 import {cloneHtmlTemplate,button,el} from './views/controls.js';
-import {openNodeEditor,createRowMenu,createAddNodeMenu,createNodeNameControl,createLinkedSourceBadge} from './hierarchy-ui.js';
+import {createRowMenu,createAddNodeMenu} from './hierarchy-ui.js';
+import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,detachNodeChoice,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog} from './instructional-actions.js';
+import {createTreeExpansionState,renderHierarchyBranchRow,renderHierarchyContentRow,renderHierarchyItemsPanel,renderHierarchyUnitCard,renderHierarchyRootPanel} from './instructional-tree.js';
 import {isLinkedLibraryItem} from './views/node-editor.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
 import {sortBrowserItems} from '../class-organization.js';
-import {browserSortHeader,decorateMenuIcons,renderBrowserRows,decorateTeacherContentRow} from '../class-browser.js';
-import {searchTeachingClasses,branchExpanded,setBranchExpanded} from '../cloud-portal-order.js';
+import {browserSortHeader,decorateMenuIcons,renderBrowserRows} from '../class-browser.js';
+import {searchTeachingClasses} from '../cloud-portal-order.js';
 import {classMatchSignature,renderSignature} from '../classes-render-reconcile.js';
 import {organizerData} from './render-model.js';
 import {editLibraryTree,openLibraryPicker,resolveEntryForExport} from '../class-library-ui.js';
@@ -185,8 +187,7 @@ export function mountLibraryClassesView({
   let syncing=false,catalogVersion=-1,first=true;
   const mounted=performance.now();
   let activeRun=Promise.resolve();
-  const openClasses=new Set(selectedEntryId?[selectedEntryId]:[]);
-  const openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
+  const treeState=createTreeExpansionState(selectedEntryId?[selectedEntryId]:[]);
   let organizerPref=null;
 
   const blocked=id=>id?pending.has(id)&&pending.get(id).attempted!==false:false;
@@ -245,10 +246,10 @@ export function mountLibraryClassesView({
     if(readOnly())throw Error('This Library tab is read-only.');
     const next=editLibraryTree(entry,command);
     await workspace.save(next);
-    openClasses.add(entry.id);
+    treeState.openRoots.add(entry.id);
     if(command.type==='add'&&command.kind==='unit'){
       const added=(next.units||[]).find(u=>!(entry.units||[]).some(prev=>prev.id===u.id));
-      if(added)openUnits.add(added.id);
+      if(added)treeState.openUnits.add(added.id);
     }
     await localCatalog();
     setNotice(pendingSummary()||'Template updated.');
@@ -276,7 +277,7 @@ export function mountLibraryClassesView({
       }
     },
     onChange:()=>renderRows(),
-    onClearSearch:()=>{ui.searchInput.value='';searchClasses.clear();searchUnits.clear();},
+    onClearSearch:()=>{ui.searchInput.value='';treeState.clearSearch();},
     onError:setError
   });
 
@@ -311,7 +312,7 @@ export function mountLibraryClassesView({
     if(!canEdit(entry?.id))return;
     const target=parent?null:(node||entry);
     const hasStudio=Boolean(entry&&target&&libraryStudioUrl(entry,target)&&typeof onOpenStudio==='function');
-    openNodeEditor({
+    openInstructionalNodeDialog({
       kind,
       item:target,
       renameOnly,
@@ -322,7 +323,7 @@ export function mountLibraryClassesView({
         if(!entry&&!parent){
           await run(async()=>{
             const created=exportBranchToLibrary({title:name,...(type==='class'?{units:[]}:type==='unit'?{items:[]}:{comments:[]})},type);
-            await workspace.save(created);openClasses.add(created.id);
+            await workspace.save(created);treeState.openRoots.add(created.id);
             await localCatalog();
             setNotice(pendingSummary()||'Template created.');
           });
@@ -382,17 +383,15 @@ export function mountLibraryClassesView({
 
   async function deleteTopEntry(entry){
     if(readOnly())throw Error('This Library tab is read-only.');
-    let warning='Deletion impact is unavailable; open Teacher Classes to refresh its local cache first.';
-    if(deletionImpact){
-      try{
-        const impact=await deletionImpact(entry.id);
-        warning=`Cached saved classes: ${impact.class_count} affected active classes, ${impact.assignment_occurrence_count} affected assignment occurrences.`;
-      }catch{/* Deletion impact cache may be unavailable before Teacher Classes syncs. */}
-    }
-    if(!confirm(`Delete template "${entry.title}"? Independent classes are not deleted.\n\n${warning}`))return;
-    await workspace.remove(entry);
-    await localCatalog();
-    setNotice(pendingSummary()||'Template deleted.');
+    await confirmLibraryEntryDelete({
+      entry,
+      deletionImpact,
+      onDelete:async()=>{
+        await workspace.remove(entry);
+        await localCatalog();
+        setNotice(pendingSummary()||'Template deleted.');
+      }
+    });
   }
 
   function makeMoreMenu({entry,node,kind,isRoot,index=0,siblingCount=0,enabled}){
@@ -400,37 +399,37 @@ export function mountLibraryClassesView({
     const choices=[];
     if(isRoot){
       choices.push(
-        ['Copy '+kind,()=>run(async()=>{
-          const duplicate=exportBranchToLibrary({...entry,title:entry.title+' copy'},entry.library_type,{tags:entry.tags,favorite:entry.favorite});
-          await workspace.save(duplicate);
+        duplicateNodeChoice({kind,disabled:!enabled,onDuplicate:()=>run(async()=>{
+          await duplicateLibraryRootEntry({entry,workspace});
           await localCatalog();
           setNotice(pendingSummary()||'Template copied.');
-        }),!enabled],
+        })}),
         ['Delete '+kind,()=>run(()=>deleteTopEntry(entry)),!enabled]
       );
     }else{
       if(!linked){
         choices.push(
-          ['Copy '+kind,()=>run(()=>mutateEntry(entry,{type:'duplicate',id:node.id})),!enabled],
-          ['Add to Library',()=>run(async()=>{
-            const result=await catalogService.addCopy(node,kind);
-            setNotice(result.status==='saved'?'Copy saved to Library.':result.status==='pending'?'Copy saved locally; sync pending. See Activity.':'Copy needs attention. See Activity.');
-          }),!enabled]
+          duplicateNodeChoice({kind,disabled:!enabled,onDuplicate:()=>run(()=>mutateEntry(entry,{type:'duplicate',id:node.id}))}),
+          addToLibraryChoice({disabled:!enabled,onAdd:()=>run(()=>runAddToLibrary({
+            catalog:catalogService,source:node,kind,onStatus:setNotice
+          }))})
         );
       }else{
-        choices.push(['Detach',()=>run(async()=>{
-          await catalogService.entries(kind);
-          const resolved=await catalogService.workspace(kind).get(node.library_id);
-          if(!resolved)throw Error('Library source no longer exists.');
-          await mutateEntry(entry,{type:'detach',id:node.id,resolved});
-        }),!enabled,undefined,'detach-library-node']);
+        choices.push(detachNodeChoice({disabled:!enabled,testId:'detach-library-node',onDetach:()=>run(()=>detachLibraryNode({
+          catalog:catalogService,kind,libraryId:node.library_id,onDetach:resolved=>mutateEntry(entry,{type:'detach',id:node.id,resolved})
+        }))}));
       }
       choices.push(
         ['Move up',()=>run(()=>mutateEntry(entry,{type:'move',id:node.id,direction:-1})),!enabled||index===0],
         ['Move down',()=>run(()=>mutateEntry(entry,{type:'move',id:node.id,direction:1})),!enabled||index>=siblingCount-1],
-        [linked?'Remove link':'Delete '+kind,()=>{
-          if(confirm('Remove '+node.title+' from this template?'))return run(()=>mutateEntry(entry,{type:'remove',id:node.id}));
-        },!enabled]
+        deleteNodeChoice({
+          kind,
+          title:node.title,
+          linked,
+          disabled:!enabled,
+          confirmMessage:'Remove '+node.title+' from this template?',
+          onDelete:()=>run(()=>mutateEntry(entry,{type:'remove',id:node.id}))
+        })
       );
     }
     const menu=createRowMenu('More options ⌄',choices,{decorate:false});
@@ -445,10 +444,10 @@ export function mountLibraryClassesView({
     const rec=pending.get(id);
     return rec?.outbox?.addCopy?rec.status:null;
   }
-  function appendCopyStatus(name,entry){
+  function copyStatusNodes(entry){
     const status=copyStatus(entry.id);
-    if(!status)return;
-    name.append(el('span','content-badge',status==='pending'?'Sync pending':'Needs attention'));
+    if(!status)return [];
+    const nodes=[el('span','content-badge',status==='pending'?'Sync pending':'Needs attention')];
     if(status==='conflict'||status==='rejected'){
       const discard=button('Discard local copy',()=>run(async()=>{
         if(!confirm('Discard the unsynced copy of “'+entry.title+'” and reload any saved version?'))return;
@@ -456,109 +455,94 @@ export function mountLibraryClassesView({
         setNotice('Local copy discarded.');
       }),'secondary');
       discard.setAttribute('data-discard-library-copy',entry.id);
-      name.append(discard);
+      nodes.push(discard);
     }
+    return nodes;
   }
 
-  function appendRootRowMetadata(name,entry,course,enabled){
+  function rootRowMetadataNodes(entry,course,enabled){
+    const nodes=[];
     if(course){
       const fav=organizer.favorite(course);fav.disabled=!enabled;
       fav.setAttribute('data-testid','favorite-library-entry');
-      name.append(fav,organizer.associations(course,null,{clickable:enabled,showEditButton:false}));
+      nodes.push(fav,organizer.associations(course,null,{clickable:enabled,showEditButton:false}));
     }
-    appendCopyStatus(name,entry);
+    nodes.push(...copyStatusNodes(entry));
+    return nodes;
   }
 
   function renderContentRow({entry,item,isRoot=false,index=0,siblingCount=0,enabled,course=null}){
-    const group=cloneHtmlTemplate('hierarchy-content-row-template'),row=group.firstElementChild;
-    row.dataset.contentId=item.id;
-    if(!isRoot)row.setAttribute('data-library-node-id',item.id);
     const kind=item.kind||item.type||type;
     const linked=directLink(item);
     const targetNode=isRoot?entry:(item._rawNode||item);
     const open=()=>openEditDialog({kind,entry,node:targetNode});
-    const name=createNodeNameControl({
+    const extra=makeMoreMenu({entry,node:item,kind,isRoot,index,siblingCount,enabled});
+    return renderHierarchyContentRow({
+      item,
       kind,
-      title:item.title,
       onOpen:open,
       onRename:()=>openEditDialog({kind,entry,node:targetNode,renameOnly:true}),
-      enabled:enabled&&!linked,
-      branch:false
+      enabled,
+      nameEnabled:enabled&&!linked,
+      linked,
+      linkedSource:linked?{kind,libraryId:item.library_id}:null,
+      libraryNodeId:isRoot?null:item.id,
+      allowWithoutLifecycle:true,
+      nameExtras:isRoot?rootRowMetadataNodes(entry,course,enabled):[],
+      studioButton:!linked?makeStudioButton(entry,targetNode,enabled):null,
+      moreActions:[...extra.querySelector('.row-menu-options').children]
     });
-    if(isRoot)appendRootRowMetadata(name,entry,course,enabled);
-    if(linked)name.append(createLinkedSourceBadge({kind,libraryId:item.library_id}));
-    row.querySelector('.content-outline-name').replaceWith(name);
-    decorateTeacherContentRow(row,item,name,open,{allowWithoutLifecycle:true});
-    const actions=row.querySelector('.hierarchy-row-actions');
-    if(!enabled)for(const control of actions.querySelectorAll('button'))control.disabled=true;
-    if(actions&&!linked){
-      const studioBtn=makeStudioButton(entry,targetNode,enabled);
-      if(studioBtn)actions.prepend(studioBtn);
-    }
-    const more=row.querySelector('.browser-actions .row-menu-options');
-    if(more){
-      const extra=makeMoreMenu({entry,node:item,kind,isRoot,index,siblingCount,enabled});
-      more.append(...extra.querySelector('.row-menu-options').children);
-    }
-    return group;
   }
 
   function renderBranchRow({entry,node,course,kind,isRoot,expanded,toggle,enabled,index=0,siblingCount=0}){
-    const row=cloneHtmlTemplate('hierarchy-branch-row-template');
-    row.classList.add(kind+'-accordion-row');row.dataset.accordionId=node.id;
-    const expander=row.querySelector('.accordion-toggle');
-    expander.onclick=toggle;
-    expander.dataset.classFocusKey=kind+':'+node.id;
-    expander.setAttribute('aria-expanded',String(expanded));
     const linked=directLink(node);
     const open=()=>openEditDialog({kind,entry,node});
-    const name=createNodeNameControl({
-      kind,
-      title:node.title,
-      onOpen:open,
-      onRename:()=>openEditDialog({kind,entry,node,renameOnly:true}),
-      enabled:enabled&&!linked,
-      branch:true
-    });
-    if(!enabled||linked){const t=name.querySelector('[data-title]');if(t)t.disabled=true;}
-    if(linked)name.append(createLinkedSourceBadge({kind,libraryId:node.library_id}));
+    const nameExtras=[],leadingActions=[],metaExtras=[];
     if(isRoot&&!expanded){
       const fav=organizer.favorite(course);fav.disabled=!enabled;
       fav.setAttribute('data-testid','favorite-library-entry');
-      name.append(fav);
+      nameExtras.push(fav);
+      metaExtras.push(organizer.associations(course,null,{clickable:enabled,showEditButton:false}));
     }
-    if(isRoot)appendCopyStatus(name,entry);
-    row.querySelector('.accordion-name').replaceWith(name);
-    const actions=row.querySelector('.hierarchy-row-actions');
-    const editBtn=button('Edit',open,'primary');editBtn.disabled=!enabled||linked;
-    actions.append(editBtn);
-    if(kind==='class'&&!linked)actions.append(makeAddChildMenu(entry,node,'unit',enabled));
-    if(kind==='unit'&&!linked)actions.append(makeAddChildMenu(entry,node,'assignment',enabled),makeAddChildMenu(entry,node,'lesson',enabled));
-    actions.append(makeMoreMenu({entry,node,kind,isRoot,index,siblingCount,enabled}));
-    const meta=row.querySelector('.class-row-metadata');
-    meta.className=isRoot?'class-row-metadata':'schedule-controls';
-    if(isRoot&&!expanded)meta.append(organizer.associations(course,null,{clickable:enabled,showEditButton:false}));
-    return row;
+    if(isRoot)nameExtras.push(...copyStatusNodes(entry));
+    if(kind==='class'&&!linked)leadingActions.push(makeAddChildMenu(entry,node,'unit',enabled));
+    if(kind==='unit'&&!linked)leadingActions.push(makeAddChildMenu(entry,node,'assignment',enabled),makeAddChildMenu(entry,node,'lesson',enabled));
+    return renderHierarchyBranchRow({
+      kind,
+      node,
+      expanded,
+      onToggle:toggle,
+      onOpen:open,
+      onRename:()=>openEditDialog({kind,entry,node,renameOnly:true}),
+      enabled,
+      nameEnabled:enabled&&!linked,
+      editDisabled:!enabled||linked,
+      linked,
+      linkedSource:linked?{kind,libraryId:node.library_id}:null,
+      metaClass:isRoot?'class-row-metadata':'schedule-controls',
+      nameExtras,
+      leadingActions,
+      trailingActions:[makeMoreMenu({entry,node,kind,isRoot,index,siblingCount,enabled})],
+      metaExtras
+    });
   }
 
   function renderItemsPanel(entry,items,enabled){
-    const contents=cloneHtmlTemplate('hierarchy-unit-panel-template');
-    const itemsHost=contents.querySelector('.ordered-teaching-content');
-    for(const [iIdx,item] of items.entries()){
-      itemsHost.append(renderContentRow({entry,item,isRoot:false,index:iIdx,siblingCount:items.length,enabled}));
-    }
-    if(!items.length)itemsHost.append(el('p','empty-card','No lessons or assignments yet. Use the buttons above to add content.'));
-    return contents;
+    return renderHierarchyItemsPanel({
+      items,
+      renderItem:(item,iIdx,total)=>renderContentRow({entry,item,isRoot:false,index:iIdx,siblingCount:total,enabled})
+    });
   }
 
   function renderUnitCard({entry,course,unit,match,searching,enabled,index,siblingCount}){
-    const uOpen=branchExpanded(openUnits,searchUnits,unit.id,searching,!!match?.items.size);
-    const box=cloneHtmlTemplate('hierarchy-unit-card-template');
-    box.setAttribute('data-library-node-id',unit.id);
-    const toggleUnit=()=>{setBranchExpanded(openUnits,searchUnits,unit.id,searching,!uOpen);renderRows();};
-    box.append(renderBranchRow({entry,node:unit,course,kind:'unit',isRoot:false,expanded:uOpen,toggle:toggleUnit,enabled,index,siblingCount}));
-    if(uOpen&&!directLink(unit))box.append(renderItemsPanel(entry,unit.content_items||[],enabled));
-    return box;
+    const uOpen=treeState.isUnitExpanded(unit.id,searching,!!match?.items.size);
+    const toggleUnit=()=>{treeState.toggleUnit(unit.id,searching,uOpen);renderRows();};
+    return renderHierarchyUnitCard({
+      libraryNodeId:unit.id,
+      branchRow:renderBranchRow({entry,node:unit,course,kind:'unit',isRoot:false,expanded:uOpen,toggle:toggleUnit,enabled,index,siblingCount}),
+      expanded:uOpen&&!directLink(unit),
+      renderPanel:()=>renderItemsPanel(entry,unit.content_items||[],enabled)
+    });
   }
 
   function renderEntryCard(match){
@@ -570,22 +554,21 @@ export function mountLibraryClassesView({
       card.append(renderContentRow({entry,item:c,isRoot:true,enabled,course:c}));
       return card;
     }
-    const expanded=branchExpanded(openClasses,searchClasses,entry.id,searching,match.units.size>0);
-    const toggle=()=>{setBranchExpanded(openClasses,searchClasses,entry.id,searching,!expanded);renderRows();};
+    const expanded=treeState.isRootExpanded(entry.id,searching,match.units.size>0);
+    const toggle=()=>{treeState.toggleRoot(entry.id,searching,expanded);renderRows();};
     card.append(renderBranchRow({entry,node:entry,course:c,kind:type,isRoot:true,expanded,toggle,enabled}));
     if(!expanded)return card;
-    const panel=cloneHtmlTemplate('hierarchy-class-panel-template');
-    const unitsHost=panel.querySelector('.teaching-units');
     if(type==='class'){
       const list=sortBrowserItems(c.units||[],organizer.sortFor('classes'),'units');
-      for(const [idx,u] of list.entries()){
-        unitsHost.append(renderUnitCard({entry,course:c,unit:u,match:match.units.get(u.id),searching,enabled,index:idx,siblingCount:list.length}));
-      }
-      if(!list.length)unitsHost.append(el('p','empty-card','No units yet. Add a unit to organize lessons and assignments.'));
+      card.append(renderHierarchyRootPanel({
+        units:list,
+        renderUnit:(u,idx,total)=>renderUnitCard({entry,course:c,unit:u,match:match.units.get(u.id),searching,enabled,index:idx,siblingCount:total})
+      }));
     }else{
-      unitsHost.append(renderItemsPanel(entry,c.content_items||[],enabled));
+      card.append(renderHierarchyRootPanel({
+        renderCustomBody:()=>renderItemsPanel(entry,c.content_items||[],enabled)
+      }));
     }
-    card.append(panel);
     return card;
   }
 
@@ -596,12 +579,12 @@ export function mountLibraryClassesView({
     const results=searchTeachingClasses(organizer.classes(),ALL_PERIODS,term,item=>item.tag_names||[]);
     const computeSignature=match=>{
       const entryCourse=match.course;
-      const isExpanded=branchExpanded(openClasses,searchClasses,entryCourse.id,searching,match.units.size>0);
+      const isExpanded=treeState.isRootExpanded(entryCourse.id,searching,match.units.size>0);
       const ctx=[accountId,type,sort,canEdit(entryCourse.id),copyStatus(entryCourse.id),readOnly(),busy,organizer.rowRenderContext(entryCourse),entryCourse._libraryEntry?.revision??0];
       return classMatchSignature(match,{
         searching,
         expanded:isExpanded,
-        unitExpanded:(unitNode,unitMatch)=>branchExpanded(openUnits,searchUnits,unitNode.id,searching,Boolean(unitMatch?.items.size)),
+        unitExpanded:(unitNode,unitMatch)=>treeState.isUnitExpanded(unitNode.id,searching,Boolean(unitMatch?.items.size)),
         context:ctx
       });
     };
@@ -753,7 +736,7 @@ export function mountLibraryClassesView({
       });
     })();
   };
-  ui.searchInput.oninput=()=>{searchClasses.clear();searchUnits.clear();renderRows();};
+  ui.searchInput.oninput=()=>{treeState.clearSearch();renderRows();};
   document.addEventListener('click',e=>{
     const target=e.target instanceof Node?e.target:null;
     for(const d of document.querySelectorAll('.row-menu[open]'))if(!target||!d.contains(target))d.removeAttribute('open');
