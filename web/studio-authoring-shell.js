@@ -7,8 +7,9 @@ import {authoringItemInstructions} from './studio-authoring-instructions.js';
 import {workspaceResponses} from './studio-workspace-responses.js';
 import {studioMediaIntents} from './studio-media-intents.js';
 
-function instructionEntry(item, source, locked) {
-  const ids = new Set(authoringItemInstructions(item).map(row => row.id));
+function instructionEntry(item, source, locked, readOnly) {
+  const viewClassSnapshot = readOnly && source.workspace === 'classes';
+  const ids = new Set(authoringItemInstructions(item, {viewClassSnapshot}).map(row => row.id));
   return {
     id:item.id, title:item.title, class_id:JSON.stringify([source.workspace, source.documentId]),
     is_assignment:(item.library_type || item.type) === 'assignment' || !!item.is_assignment,
@@ -57,7 +58,7 @@ export function bindStudioShell(root, options, active, signal) {
   let item = initialItem;
   let saving = false;
   const canWrite = () => !readOnly && active();
-  const entry = instructionEntry(item, source, isLocked?.());
+  const entry = instructionEntry(item, source, isLocked?.(), readOnly);
   const save = async patch => {
     if (!canWrite() || saving) throw Error('This item is busy or no longer editable.');
     const latest = editor.getItem();
@@ -83,7 +84,7 @@ export function bindStudioShell(root, options, active, signal) {
     if (!patch || !canWrite() || isLocked?.()) throw Error('Instructions are no longer editable. The pending video is retained.');
     await save(patch);
     if (signal.aborted) return;
-    const next = instructionEntry(item, source, isLocked?.());
+    const next = instructionEntry(item, source, isLocked?.(), readOnly);
     entry.comments = next.comments;
     discussion.updateEntry({...next, id:entry.id});
   };
@@ -253,12 +254,14 @@ export function bindStudioShell(root, options, active, signal) {
     signal.addEventListener('abort',()=>copy.remove(),{once:true});
     copy.onclick=async()=>{
       if(!canWrite()||copy.disabled)return;
-      if(recovering||!retryMedia.hidden){
-        report(recovering?'Wait for the video to finish saving before copying.':'Select Retry pending video before copying.');
-        return;
-      }
       if(saving||replacing||quizBridge.isSaving()||dialog.open||discussion.hasPendingWork()||quizBridge.isDirty()||responses?.busy()){
         report('Finish the current instruction edit before copying. You do not need to save the parent workspace.');
+        return;
+      }
+      if(recovering||!retryMedia.hidden){
+        if(!recovering)report('Select Retry pending video before copying.');
+        else if(retryMedia.hidden)report('Checking for pending video. Please wait before copying.');
+        else report('Wait for the video to finish saving before copying.');
         return;
       }
       copy.disabled=true;

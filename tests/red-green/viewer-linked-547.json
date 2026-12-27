@@ -1,0 +1,13 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/classes-data/classes-authoring-source.js",
+    "web/classes-data/preview.js",
+    "web/studio-authoring-instructions.js",
+    "web/studio-authoring-shell.js"
+  ],
+  "reason": "Open the local occurrence in a reader while retaining the linked editing guard and filtering student work.",
+  "name": "A linked class snapshot exposes only its saved study instructions",
+  "message": "RED-GREEN: A linked class snapshot exposes only its saved study instructions"
+}

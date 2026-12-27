@@ -1,0 +1,10 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/help-content.json"
+  ],
+  "reason": "Readers need to distinguish the selected class snapshot from the current Library entry.",
+  "name": "Teacher Help explains the saved class version and separate Library source",
+  "message": "RED-GREEN: Teacher Help explains the saved class version and separate Library source"
+}

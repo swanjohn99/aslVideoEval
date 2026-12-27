@@ -137,16 +137,18 @@ export async function mountAuthoring(root, options) {
       dispose();
       return null;
     }
-    suspendParent(root, options, signal);
     const status = root.querySelector('[data-authoring-status]');
     const back = root.querySelector('[data-authoring-back]');
+    // Push the Studio history entry before hiding the parent collapses its scroll height.
+    let pendingWork = options.pendingWork;
+    const requestBack = bindBack({...options, pendingWork:()=>pendingWork?.()}, status, active, signal);
+    suspendParent(root, options, signal);
     status.textContent = '';
     back.textContent = options.backLabel;
     root.querySelector('.authoring-header')?.toggleAttribute?.('data-read-only', Boolean(readOnly));
     fitPrototypeBanner(root, signal);
     root.hidden = root.inert = false;
-    const pendingWork = shell ? shell.bindStudioShell(root, options, active, signal) : options.pendingWork;
-    const requestBack = bindBack({...options, pendingWork}, status, active, signal);
+    if (shell) pendingWork = shell.bindStudioShell(root, options, active, signal);
     if (typeof options.actions?.back === 'function') back.addEventListener('click', requestBack, {signal});
     back.focus();
     return {active, dispose, readOnly};

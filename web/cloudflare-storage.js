@@ -561,8 +561,9 @@ export class CloudflareStorage extends CloudCacheStorage {
     if(!this.registerAttachment(node))throw new Error('Invalid attachment.');
     const session=this.mediaSession,owner=this.user?.id;
     await session?.ready;
-    if(!owner||session!==this.mediaSession||!session?.store)throw new Error('Sign in to download this file.');
-    const local=await session.store.getMedia(node.id,owner);
+    if(!owner||!session||session!==this.mediaSession)throw new Error('Sign in to download this file.');
+    // Playback-only viewers have no upload store. Resolve saved files through authorized playback.
+    const local=await session.store?.getMedia(node.id,owner);
     if(session!==this.mediaSession||owner!==this.user?.id)throw new Error('Account changed.');
     // Unsynchronized files are only readable by the account that staged them.
     if(local?.kind==='attachment-upload') {
