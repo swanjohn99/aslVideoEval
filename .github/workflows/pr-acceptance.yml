@@ -22,6 +22,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Report PR validation requirements
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          PLANNER="$RUNNER_TEMP/preflight-plan.mjs"
+          REPORT="$RUNNER_TEMP/pr-validation.json"
+          if git show "$BASE:scripts/preflight-plan.mjs" > "$PLANNER" &&
+             node "$PLANNER" --report "$BASE" "$HEAD_SHA" > "$REPORT" && test -s "$REPORT"; then
+            cat "$REPORT"
+          else
+            echo "PR validation report unavailable on this base. Existing acceptance applies."
+          fi
       - id: verify
         name: Check preflight receipt
         env:
