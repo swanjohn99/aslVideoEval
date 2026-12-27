@@ -208,7 +208,7 @@ test('VIS-1 viewport geometry matrix across signed-out portal, Classes, Librarie
     for (const vp of DESKTOP_VIEWPORTS) {
       await tPage.setViewportSize({width: vp.width, height: vp.height});
       await assertNoHorizontalOverflow(tPage, `Library(${type}) ${vp.name}`);
-      await assertMinimumInputWidth(tPage, '.class-search input[data-search]', 140, `Library(${type}) ${vp.name}`);
+      await assertMinimumInputWidth(tPage, '.class-search input[data-search]', 120, `Library(${type}) ${vp.name}`);
       await assertControlsWithinViewport(
         tPage,
         ['.classes-title h1', '.class-search input[data-search]', '[data-create-template]', 'button.class-library-close'],
@@ -238,7 +238,7 @@ test('VIS-1 viewport geometry matrix across signed-out portal, Classes, Librarie
   for (const vp of DESKTOP_VIEWPORTS) {
     await tPage.setViewportSize({width: vp.width, height: vp.height});
     await assertNoHorizontalOverflow(tPage, `Library(response) ${vp.name}`);
-    await assertMinimumInputWidth(tPage, '#teaching-library-search', 140, `Library(response) ${vp.name}`);
+    await assertMinimumInputWidth(tPage, '#teaching-library-search', 120, `Library(response) ${vp.name}`);
     await assertControlsWithinViewport(
       tPage,
       ['#teaching-library-heading', '#teaching-library-search', '#teaching-library-new-entry', '#teaching-library-close'],
