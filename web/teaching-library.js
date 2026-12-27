@@ -225,6 +225,8 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     return !dirty() || window.confirm('Discard unsaved changes?');
   };
   const page = $('teaching-library-page');
+  const hostDialog = () => page.closest('dialog');
+  const isPresented = () => !page.hidden && (!hostDialog() || Boolean(hostDialog().open));
   const panel = $('teaching-library-preview-panel');
   const accountSlot=page.querySelector('.library-account-slot');
   let accountHome=null,accountHost=null,accountId=storage.user?.id;
@@ -925,7 +927,8 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     }
   }
   function close({navigate = true, selectingEntry = false} = {}) {
-    if(page.hidden)return true;
+    const dialog = hostDialog();
+    if(page.hidden && (!dialog || !dialog.open))return true;
     if(!confirmDiscard()) {
       // Browser Back has already changed the URL; restore the Library route.
       if(!navigate)history.pushState({clipresponseTeachingLibrary:currentType},'',libraryUrl(currentType));
@@ -1058,9 +1061,13 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     }).catch(error=>notify(error.message,true));
   }
   function open(type,{select=false,navigate=true,initial=null}={}) {
-    if(saving||!validType(type))return;
-    if(!page.hidden&&currentType===type&&choosing===!!select)return;
-    if(!page.hidden&&!confirmDiscard())return;
+    if(!validType(type))return false;
+    if(saving){notify('Wait for the current Library save to finish.',true);return false;}
+    const dialog=hostDialog();
+    if(!page.hidden&&dialog&&!dialog.open)hidePresentation();
+    const presented=isPresented();
+    if(presented&&currentType===type&&choosing===!!select&&!initial)return true;
+    if(presented&&!confirmDiscard())return false;
     closeTagPicker();mediaTarget=null;currentType=type;choosing=!!select;
     favoritesOnly=false;
     selectedTags.clear();
@@ -1076,12 +1083,22 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     video.pause();video.removeAttribute('src');video.load();
     page.hidden=false;
     moveAccount();
-    onOpen?.({type,selecting:choosing,navigate});
+    try {
+      onOpen?.({type,selecting:choosing,navigate});
+      const activeDialog=hostDialog();
+      if(activeDialog&&!activeDialog.open)throw new Error('Could not open '+titleFor(type)+'.');
+    } catch(error) {
+      hidePresentation();
+      throw error;
+    }
     openInitial(initial,video);
     const closeLabel=type==='response'?'Back to Review':'Back to Classes';
     $('teaching-library-close').setAttribute('aria-label',closeLabel);
     $('teaching-library-close').title=closeLabel;
-    render();void refresh();resume();
+    render();
+    if(initial&&!initial.id)scrollToEditor();
+    void refresh();resume();
+    return true;
   }
   const descriptionEditor=createTeachingDescriptionEditor({
     editor:$('teaching-library-description'),storage,
