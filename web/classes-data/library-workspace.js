@@ -211,9 +211,14 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
         const entry=await decode(rec.bytes);
         const resolved=await resolveMedia(entry,{wait:true});
         if(closed||!resolved?.ready||!online())return;
+        const nextBytes=resolved.changed?await encode(resolved.entry):null;
         await locked(async()=>{
-          const cur=await storage.readClass(id);
+          let cur=await storage.readClass(id);
           if(!cur?.outbox||cur.status!=='pending')return;
+          if(nextBytes&&cur.outbox.save_id===rec.outbox.save_id){
+            cur=await storage.updateClass(id,row=>row?.outbox?.save_id===rec.outbox.save_id
+              ?{...row,bytes:nextBytes,outbox:{...row.outbox,bytes:nextBytes}}:row);
+          }
           await verify();
           await commit(cur);
         });

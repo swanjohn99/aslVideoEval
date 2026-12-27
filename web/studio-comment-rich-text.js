@@ -198,7 +198,7 @@ export function createCommentEditor({onChange=()=>{},onError=()=>{},onPendingCha
   if(storage){
     const fileInput=document.createElement('input');fileInput.type='file';fileInput.multiple=true;fileInput.hidden=true;
     fileInput.accept='.jpg,.jpeg,.png,.webp,.gif,.pdf,.mp3,.wav,.m4a,.ogg,.oga';
-    const attach=document.createElement('button');attach.type='button';attach.className='quiet small';attach.textContent='Attach';attach.title='Insert picture, audio or PDF';
+    const attach=document.createElement('button');attach.type='button';attach.dataset.testid='attach-comment-file';attach.className='quiet small';attach.textContent='Attach';attach.title='Insert picture, audio or PDF';
     let range=null,atEpoch=0;
     attach.onmousedown=e=>e.preventDefault();attach.onclick=()=>{if(!disabled&&canAttach()){range=captureRange();atEpoch=epoch;fileInput.click();}};
     fileInput.onchange=()=>{const files=[...fileInput.files];fileInput.value='';void insertFiles(files,range,atEpoch);};

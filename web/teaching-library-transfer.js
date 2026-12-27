@@ -260,7 +260,8 @@ async function applyImportedVideoRef(out,child,context){
   let uploaded=context.videos.get(child);
   if(!uploaded){
     const blob=await context.archive.readBlob(child,{maxBytes:MAX_VIDEO_BYTES});
-    const file=new File([blob],child.slice('media/'.length),{type:blob.type||'video/mp4'});
+    const videoType=blob.type&&blob.type.startsWith('video/')?blob.type:child.endsWith('.webm')?'video/webm':'video/mp4';
+    const file=new File([blob],child.slice('media/'.length),{type:videoType});
     uploaded=await context.uploadVideo(file,child);
     context.videos.set(child,uploaded);
   }

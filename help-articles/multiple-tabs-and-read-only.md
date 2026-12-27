@@ -16,7 +16,7 @@ If you open a second tab of the same workspace (for example, two Classes tabs or
 
 - The first tab owns editing.
 - The additional tab opens in **read-only** mode showing only saved content. You can still search, expand, browse, and refresh, but editing, **Edit in Studio**, and saving are disabled.
-- Teachers can choose **View in Studio** to play saved videos and inspect instructions and quizzes in that tab. Choose **Back** to return to the same workspace. Unsaved edits in another tab stay private.
+- Teachers can choose **View in Studio** to play saved videos and inspect instructions and quizzes in that tab. You can also view pictures and download attached files. In Classes, **View in Studio** shows the version saved for that class. **Linked · Open source** opens the Library entry, which may have changed. Choose **Back** to return to your place in the workspace. Unsaved edits in another tab stay private.
 - To edit in a read-only tab, close the active editor tab first and then reload the read-only tab.
 
 ## Single active Studio tab {#single-studio-tab}
