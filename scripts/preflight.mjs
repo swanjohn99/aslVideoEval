@@ -1,5 +1,8 @@
-import {execFileSync, spawnSync} from 'node:child_process';
-import {closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync} from 'node:fs';
+import {execFileSync, spawn, spawnSync} from 'node:child_process';
+import {closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {once} from 'node:events';
+import {capacity, schedule, verifyResults, withLease} from './ci-parallel.mjs';
 
 import {resolve} from 'node:path';
 import {plan, argumentsFor, requiredJobs} from './preflight-plan.mjs';
@@ -14,11 +17,12 @@ const args = process.argv.slice(2);
 const prototype = currentMode() === 'prototype';
 const quick = args.includes('--quick');
 const vpi = args.includes('--vpi');
-const targets = args.filter(arg => arg !== '--quick' && arg !== '--vpi');
+const parallel = args.includes('--parallel');
+const targets = args.filter(arg => !['--quick','--vpi','--parallel'].includes(arg));
 const [target = 'origin/main'] = targets;
-if ((vpi && (quick || prototype)) || targets.length > 1 || target.startsWith('-') || (prototype && target !== 'origin/main') ||
+if ((parallel && (quick || vpi || prototype)) || (vpi && (quick || prototype)) || targets.length > 1 || target.startsWith('-') || (prototype && target !== 'origin/main') ||
     ((quick || vpi) && !prototype && (process.env.GITHUB_ACTIONS || process.env.GITHUB_EVENT_NAME || process.env.CI))) {
-  console.error('Usage: npm run preflight -- [--quick|--vpi] [target-ref]');
+  console.error('Usage: npm run preflight -- [--quick|--vpi|--parallel] [target-ref]');
   process.exit(2);
 }
 
@@ -30,7 +34,7 @@ try {
   process.exit(2);
 }
 
-const directory = 'test-results/preflight';
+const directory = parallel ? 'test-results/preflight/parallel-' + process.pid : 'test-results/preflight';
 mkdirSync(directory, {recursive: true});
 console.log(`Preflight against ${target} (${base.slice(0, 12)})`);
 const failures = [];
@@ -73,18 +77,46 @@ async function reduced() {
   else session?.recordPass(candidate);
 }
 
-function execute(groups, cwd, results) {
+function execute(groups, cwd) {
+  if (!groups.size) throw Error('Missing original suites');
   for (const [job, commands] of groups) {
-    const started = performance.now();
-    let passed = true;
+    if (!commands.length) throw Error('Empty original group: ' + job);
     for (const [index, command] of commands.entries()) {
       const label = command.replace(/^npm run |^node --test tests\/|^node scripts\/coverage\//, '').split(' ')[0];
-      const name = [cwd ? 'original' : 'candidate', job, index + 1, label.replace(/[^a-zA-Z0-9_.-]/g, '-')].join('-');
+      const name = ['original', job, index + 1, label.replace(/[^a-zA-Z0-9_.-]/g, '-')].join('-');
       const parameters = argumentsFor(command, base);
-      if (cwd && command === 'node scripts/coverage/browser-behaviors.mjs') parameters.push('--original-overlay');
-      if (!check(name, process.execPath, parameters, cwd)) passed = false;
+      if (command === 'node scripts/coverage/browser-behaviors.mjs') parameters.push('--original-overlay');
+      check(name, process.execPath, parameters, cwd);
     }
-    if (results) results[job] = {passed, durationMs: Math.round(performance.now() - started)};
+  }
+}
+
+const controller = new AbortController();
+
+async function candidateCommand(job, command, index) {
+  const name = ['candidate',job,index+1].join('-');
+  const log = resolve(directory, name + '.log');
+  const parameters = argumentsFor(command, base);
+  const temp = mkdtempSync(resolve(tmpdir(),'preflight-'));
+  const started = performance.now();
+  let fd;
+  try {
+    fd = openSync(log,'w');
+    const child = spawn(process.execPath, parameters, {
+      stdio:['ignore',fd,fd],
+      env:{...process.env, TMP:temp, TEMP:temp, TMPDIR:temp}
+    });
+    const [status, signal] = await once(child,'close');
+    if (status === 0) {
+      console.log('PASS', name, command, Math.round(performance.now()-started) + ' ms');
+      return true;
+    }
+    failures.push(name);
+    console.error('FAIL', name, command, signal || 'exit ' + status, log);
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+    rmSync(temp,{recursive:true,force:true,maxRetries:3});
   }
 }
 
@@ -99,7 +131,7 @@ function setupStampMatches() {
   return readFileSync(stamp, 'utf8') === expected;
 }
 
-async function full() {
+async function full(candidate) {
   const targetCommit = execFileSync('git', ['rev-parse', target + '^{commit}'], {encoding: 'utf8'}).trim();
   const dirty = Boolean(execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], {encoding: 'utf8'}).trim());
   const guardErrors = checkLocalGuards({
@@ -141,14 +173,14 @@ async function full() {
     console.log('Focused VPI checks only. Run full preflight before pushing. No receipt emitted.');
     return;
   }
-  const candidate = execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
   const report = spawnSync(process.execPath, ['scripts/preflight-plan.mjs', '--report', targetCommit, candidate],
     {encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit']});
   if (report.status === 0 && report.stdout) console.log(report.stdout.trimEnd());
   else console.warn('No PR validation report. Continuing full acceptance.');
-  const results = {};
   const groups = plan(source, originalCommands);
-  execute(groups, undefined, results);
+  const width = parallel ? capacity() : 1;
+  console.log('Max concurrent scanner groups:',width);
+  const results = await schedule(groups,width,candidateCommand,controller.signal);
   const originalStarted = performance.now();
   const failuresBeforeOriginal = failures.length;
   await replay(base, workflow, check, execute);
@@ -157,7 +189,17 @@ async function full() {
     durationMs: Math.round(performance.now() - originalStarted)
   };
   if (!failures.length) {
+    controller.signal.throwIfAborted();
+    verifyResults(requiredJobs(source),results);
     const head = execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
+    const currentTarget = execFileSync('git', ['rev-parse',target + '^{commit}'], {encoding:'utf8'}).trim();
+    if (candidate !== head || currentTarget !== targetCommit ||
+        execFileSync('git',['status','--porcelain','--untracked-files=all'],{encoding:'utf8'}).trim() ||
+        !setupStampMatches()) throw Error('Candidate, target or setup changed during preflight. Rerun validation.');
+    if (parallel) {
+      console.log('Experimental parallel validation complete. No receipt emitted.');
+      return;
+    }
     if (experimentalRef(execFileSync('git', ['branch','--show-current'], {encoding:'utf8'}).trim())) {
       console.log('CI tooling branch. Hosted acceptance required. No receipt emitted.');
       return;
@@ -178,9 +220,8 @@ async function full() {
   }
 }
 
-if (prototype) {
-  await reduced();
-} else {
+async function production() {
+  const candidate = execFileSync('git', ['rev-parse','HEAD'],{encoding:'utf8'}).trim();
   check('whitespace', 'git', ['diff', '--check', base, '--']);
   run('html:check');
   if (quick) {
@@ -191,7 +232,21 @@ if (prototype) {
     run('quality:lint', base);
     console.log('Quick preflight is edit-time feedback only; no PR receipt emitted.');
   } else {
-    await full();
+    await full(candidate);
+  }
+}
+if (prototype) await reduced();
+else if (quick) await production();
+else {
+  const abort = () => controller.abort();
+  process.on('SIGINT',abort);
+  process.on('SIGTERM',abort);
+  try {
+    await withLease(production, undefined, controller.signal);
+    controller.signal.throwIfAborted();
+  } finally {
+    process.off('SIGINT',abort);
+    process.off('SIGTERM',abort);
   }
 }
 if (failures.length) process.exitCode = 1;
