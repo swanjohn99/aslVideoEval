@@ -224,6 +224,10 @@ The owner approved the tooling scenarios in the implementation conversation on 2
 
 The owner approved the [scenario matrix](pr-validation-planner.md) in the [#650](https://github.com/swanjohn99/aslVideoEval/pull/650) implementation conversation on December 27, 2026. Seven automated tests in `tests/pr-validation-plan.test.js` run through `test:quality`. They cover check combinations, monotonicity, protected paths, Git history, moves, file modes, base isolation and report parity. The unchanged planner failed the report assertion at RED. All seven passed locally at GREEN. Actual hosted reporting requires the planner on the target branch. No browser or manual scenarios apply.
 
+### Focused content checks (#639, part 2)
+
+The owner approved the [Part 2 scenario matrix](pr-validation-planner.md) in the implementation conversation for [#651](https://github.com/swanjohn99/aslVideoEval/pull/651) on December 27, 2026. Six new automated tests in `tests/pr-content.test.js` are selected by `test:quality`. Five failed on the original tooling, including the mixed broken-link assertion. Original replay already passed. All six passed locally after implementation. A separate local run of the workflow step with a mixed change passed the real Help suite, then rejected a stale bundle. Check the PR for hosted results. No browser or manual scenarios apply.
+
 ## Commands and CI scope
 
 ### Live browser test reporting (#568)

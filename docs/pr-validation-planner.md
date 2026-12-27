@@ -40,3 +40,13 @@ The owner approved this matrix in the #639 implementation conversation on Decemb
 | Mixed original replay | Compile candidate articles against the candidate bundle in the original worktree. Retain base tests and helpers. |
 
 The CLI and Git integration tests cover deterministic tooling. There are no new browser interactions or manual scenarios. Part 3 owns routing and any new authority to skip jobs.
+
+### Running content checks
+
+From a clean committed checkout with the target history available, run `node scripts/preflight-plan.mjs --check-content "$(git rev-parse origin/main)" "$(git rev-parse HEAD)"`. Full local preflight runs this command and captures the plan and results in `test-results/preflight/pr-content.log`. A failure prevents a new full receipt. The standalone command never writes a receipt.
+
+The hosted verifier runs the target revision's content checker even when a receipt covers the heavy jobs. During the initial rollout, the reporting-only target can validate this tooling PR because its trusted plan contains exactly `full`. Other obligations require the checker on the target. Existing full job selection stays in effect.
+
+- **Docs** checks introduced whitespace and local inline links, images and reference definitions in the changed README. It checks tracked targets and fragments on ordinary Markdown ATX headings. It ignores external URLs and code examples. It does not implement a complete GitHub Markdown renderer, custom HTML anchors or a repository-wide inbound link scan.
+- **Help** runs `npm run help:check` and `node --test tests/functional-domain/help-center.test.js`. Regenerate changes during authoring only. The checker never updates the bundle.
+- **Full** stays independent of content validation. A bundle change still carries both full and Help obligations. Quick, VPI and prototype modes do not use this new command.
