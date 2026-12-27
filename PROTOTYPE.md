@@ -7,13 +7,13 @@ and [#522](https://github.com/swanjohn99/aslVideoEval/issues/522).
 
 Keep this single handover current on prototype; update only changed fields, using short notes and links instead of Git history or logs. The owner cycle workflow records the initial main SHA in its summary and immutable `prototype-base/<main-SHA>` tag. Copy that exact SHA here before exploratory changes.
 
-- Issue / current objective: [#654](docs/library-startup.md) · cached instructional Library startup.
+- Issue / current objective: [#654](docs/library-startup.md) · cached instructional Library startup; [#635](https://github.com/swanjohn99/aslVideoEval/issues/635) · quiz authoring redesigned around shared `#studio-evaluation-panel` sliding side panel (`Questions`, no feedback-library controls), assignment-only destructive `Quiz mode` toggle with preflight validation and atomic published staging, and exact `Add Quick Question` button.
 - Initial main SHA: 1bc9480896a464ab25bdda5361eeb7f74a7cc75e (verified matching remote tips at startup, cycle tag unavailable).
 - Last synced main SHA: 1bc9480896a464ab25bdda5361eeb7f74a7cc75e.
-- Entry points: [Library controller](web/classes-data/library-classes-controller.js) and [workspace](web/classes-data/library-workspace.js).
-- Existing implementation / reuse: Shared worker codec, keyed row renderer, IndexedDB and editor locks.
+- Entry points: [Library controller](web/classes-data/library-classes-controller.js), [workspace](web/classes-data/library-workspace.js), [Studio authoring quiz](web/studio-authoring-quiz.js), [Studio authoring shell](web/studio-authoring-shell.js), [question controls](web/studio-question-controls.js), [teacher evaluation panel](web/teacher-studio-evaluation.js), [unit discussion](web/unit-discussion.js).
+- Existing implementation / reuse: Shared worker codec, keyed row renderer, IndexedDB and editor locks; #635 reuses the exact `#studio-evaluation-panel` sliding side panel, `#studio-panel-divider` layout/resize/auto-fit, `renderEvaluationMarkers`, `bindAssessmentQuizPanel`, and `validateAssessment`.
 - Temporary `PROTOTYPE(#issue):` shortcuts: None yet.
-- Remaining work / blockers: See [measurements and integration checks](docs/library-startup.md).
+- Remaining work / blockers: See [measurements and integration checks](docs/library-startup.md). #635: existing `tests/functional-sync/browser/authoring-quizzes-cutover.test.js` still targets the retired always-visible quiz section and requires explicit owner approval to adapt at integration; standalone Chromium E2E `tests/functional-sync/browser/quiz-mode-sliding-panel.test.js` passes.
 - Accepted prototype SHA: Not frozen.
 
 Existing rollout, release verification and storage
