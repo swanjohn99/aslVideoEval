@@ -8,7 +8,7 @@ Outbox commits remain ordered before the manifest, outside initial browsing. Dow
 
 ## Reproduction
 
-Run `node benchmarks/library-refresh.mjs` for controlled revision, validation, deletion, isolation, draft race, concurrency and count checks. Run `node benchmarks/library-startup.mjs` separately with the project's Playwright Chromium installed. Pass a directory containing the baseline web and shared trees as its argument to measure an older implementation without enforcing the new invariants. Neither command changes the prototype gate.
+Run `node tests/library-refresh.mjs` for controlled revision, validation, deletion, isolation, draft race, concurrency and count checks. Run `node tests/library-startup.mjs` separately with the project's Playwright Chromium installed. Pass a directory containing the baseline web and shared trees as its argument to measure an older implementation without enforcing the new invariants. Neither command changes the prototype gate.
 
 Observe performance entries using a PerformanceObserver for measure events before opening the page. Names start with `library.` and include account, ownership, class-sync, lock, authorize, storage, bytes, decode, outbox, manifest, download, organizer, render, usable, rows and refresh. Sum detail on bytes for logical compressed payload volume (working and accepted bytes, excluding duplicate outbox fields). Measures are cleared after dispatch. Timings overlap. Usable marks connected controls and rows, rows marks the next animation frame. No account, title, URL or content is recorded.
 
