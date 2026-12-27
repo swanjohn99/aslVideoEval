@@ -1,0 +1,10 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/background-activity-ui.js"
+  ],
+  "reason": "Immediately remove dismissed Activity rows while the Dismiss button retains focus, move focus cleanly, and surface storage failures (#634).",
+  "name": "Activity Dismiss immediately removes the focused row, updates header status, and moves focus cleanly",
+  "message": "RED-GREEN: clicking Dismiss removes the focused row immediately without waiting for focusout"
+}
