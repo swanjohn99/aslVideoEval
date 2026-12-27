@@ -37,7 +37,13 @@ export async function collect(run,fetchPage) {
       if(jobs.size>=expected || size===jobs.size || data.jobs.length<100) break;
     }
     const list=[...jobs.values()];
-    const groups=list.map(group);
+    // GitHub can reissue a completed job under a new ID on partial reruns.
+    const groups=list.map(job=>{
+      const item=group(job);
+      if(attempt>1 && Date.parse(job.completed_at)<Date.parse(job.created_at))
+        return {...item,carried:true,durationMs:0,setupMs:null};
+      return item;
+    });
     const times=list.filter(j=>j.conclusion!=='skipped').map(j=>elapsed(run.created_at,j.completed_at));
     const failures=list.filter(j=>j.conclusion==='failure').map(j=>elapsed(run.created_at,j.completed_at));
     const wallMs=times.length && !times.includes(null)?Math.max(...times):null;
@@ -50,7 +56,8 @@ export async function collect(run,fetchPage) {
       heavyAvoided:result==='success' && groups.some(g=>g.name==='PR acceptance' && g.result==='success') &&
         groups.some(g=>g.name==='Browserless acceptance' && g.result==='skipped'),
       skipped:groups.filter(g=>g.result==='skipped').length,
-      missingQueue:groups.filter(g=>g.queueMs===null).length,
+      carried:groups.filter(g=>g.carried).length,
+      missingQueue:groups.filter(g=>!g.carried && g.queueMs===null).length,
       complete:jobs.size===expected && wallMs!==null && result!=='unknown' &&
         groups.every(g=>g.durationMs!==null && g.result)});
   }
