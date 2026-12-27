@@ -202,8 +202,6 @@ function discussionOptions(raw) {
     fromClasses: false,
     backHref: null,
     backLabel: 'Back to Classes',
-    isDraftIsolated: false,
-    onExitDraftMode: null,
     onNavigateBack: null,
     onReviewCounts: null,
     chooseFeedbackLibrary: null,
@@ -215,8 +213,8 @@ function discussionOptions(raw) {
   };
 }
 
-export function mountUnitDiscussion(root, rawOptions) {
-  const {entry, mode, canWrite, onInstructionAction, isTeacher, userId, storage, onItemUpdated, onSaveLibraryContent, onSaveLibraryComments, onQueueInstructionVideo, fromClasses, backHref, backLabel, isDraftIsolated, onExitDraftMode, onNavigateBack, onReviewCounts, chooseFeedbackLibrary, saveFeedbackLibrary, getFeedbackShortcuts, isQuizMode, onAddQuickQuestion} = discussionOptions(rawOptions);
+export function mountUnitDiscussion(root, {isDraftIsolated = false, onExitDraftMode = null, ...rawOptions}) {
+  const {entry, mode, canWrite, onInstructionAction, isTeacher, userId, storage, onItemUpdated, onSaveLibraryContent, onSaveLibraryComments, onQueueInstructionVideo, fromClasses, backHref, backLabel, onNavigateBack, onReviewCounts, chooseFeedbackLibrary, saveFeedbackLibrary, getFeedbackShortcuts, isQuizMode, onAddQuickQuestion} = discussionOptions(rawOptions);
   const embedded = mode === 'edit' || mode === 'read-only';
   const readOnly = mode === 'read-only';
   assertEmbeddedWorkspace(embedded, readOnly, isTeacher, entry, onSaveLibraryComments);
