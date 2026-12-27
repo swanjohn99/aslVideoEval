@@ -441,7 +441,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     return withClassLock(namespace,'library-workspace',async()=>{
       if(closed||!canAddCopy())throw fail('This workspace is read-only.','READ_ONLY');
       const box={id:entry.id,type,revision:0,save_id:saveId(),deleted:false,bytes,release_id:releaseId,
-        addCopy:true,title:entry.title,protectedContentChanged:false,propagate:true,base_library_revision:await currentBaseRevision()};
+        addCopy:true,title:entry.title,protectedContentChanged:false,propagate:false,base_library_revision:await currentBaseRevision()};
       const rec=await storage.updateClass(entry.id,current=>{
         if(closed||!canAddCopy())throw fail('This workspace is read-only.','READ_ONLY');
         if(current)throw fail('Library copy already exists.','LOCAL_CHANGED');
