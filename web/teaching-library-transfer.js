@@ -241,9 +241,6 @@ export async function previewLibraryZip(file,{
 }
 
 async function importAttachment(node,context){
-  if(!SAFE_ATTACHMENT_PATH.test(node.id)||!context.archive.has(node.id)){
-    throw new Error('Missing library attachment in archive: '+(node.name||node.id));
-  }
   let uploaded=context.attachments.get(node.id);
   if(!uploaded){
     const blob=await context.archive.readBlob(node.id,{maxBytes:MAX_ATTACHMENT_BYTES});

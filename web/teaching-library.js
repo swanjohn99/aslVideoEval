@@ -648,7 +648,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     }catch(error){
       status.textContent=error.name==='AbortError'?'Export canceled.':'Export incomplete: '+error.message;
       if(error.name!=='AbortError')notify(status.textContent,true);
-    }finally{saving=false;render();}
+    } finally { saving = false; render(); }
   }
   async function importFolder(files){
     const file=files?.[0];
@@ -805,7 +805,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       pending=pending.filter(row=>row.id!==entry.id);pending.push(entry);persist();
       notify('Video saved locally. It will sync to R2 in the background.');
       void synchronize(entry);
-    }finally{saving=false;render();}
+    } finally { saving = false; render(); }
   }
   function clearEditor({confirmChanges=true}={}) {
     if(confirmChanges&&!confirmDiscard())return false;

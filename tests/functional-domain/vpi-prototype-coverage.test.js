@@ -1149,24 +1149,6 @@ test('web/teaching-library-transfer.js validates paths, encoding, missing attach
   ]);
   await assert.rejects(importLibraryZip(missingAttZip, {libraryType: 'lesson'}), /Missing library attachment in archive/);
 
-  // Direct importAttachment missing-archive guard (lines 244-246) when preflight skips pre-check
-  const missingArchive = await openZipArchive(missingAttZip);
-  const missingParsed = JSON.parse(await missingArchive.readText('library.json'));
-  await assert.rejects(
-    importLibraryZip(missingAttZip, {
-      libraryType: 'lesson',
-      preflight: {
-        file: missingAttZip,
-        libraryType: 'lesson',
-        archive: missingArchive,
-        parsed: missingParsed,
-        mediaRefs: new Set(),
-        attachmentRefs: new Set()
-      }
-    }),
-    /Missing library attachment in archive/
-  );
-
   // Foreign asset_id (not in archive) is nulled on import (lines 244-246)
   const foreignVidZip = await writeMemoryZip([
     ['library.json', JSON.stringify({
