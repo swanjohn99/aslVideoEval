@@ -255,5 +255,66 @@ test('Issue #635: Quiz mode toggle, destructive confirmation, shared sliding Que
   await roAuthoring.waitFor({state: 'hidden'});
   await readerPage.close();
 
+  // 7. Unit Library nested assignment item: Regular -> Quiz -> add question -> reload -> Quiz -> Regular (verifies no "unit library item unknown assessment").
+  await page.goto('/library?type=unit');
+  await page.locator('#add-class').click();
+  const unitDialog = page.locator('dialog.classes-node-editor[open]');
+  await unitDialog.waitFor({state: 'visible'});
+  await unitDialog.locator('[data-name]').fill('Quiz Unit Library');
+  await unitDialog.locator('[data-save]').click();
+  await unitDialog.waitFor({state: 'hidden'});
+  const libUnitRow = page.locator('[data-library-entry-id]').filter({hasText: 'Quiz Unit Library'}).first();
+  await libUnitRow.waitFor({state: 'visible'});
+  const libUnitId = await libUnitRow.getAttribute('data-library-entry-id');
+  await libUnitRow.locator('[data-class-focus-key]').click();
+  await page.getByTestId('add-assignment-menu').locator('summary').click();
+  await page.getByTestId('add-assignment-menu').getByTestId('add-library-assignment').click();
+  const childDialog = page.locator('dialog.classes-node-editor[open]');
+  await childDialog.waitFor({state: 'visible'});
+  await childDialog.locator('[data-name]').fill('Unit Lib Quiz Assignment');
+  await childDialog.locator('[data-save]').click();
+  await childDialog.waitFor({state: 'hidden'});
+  const libAssignRow = page.locator('[data-content-id]').filter({hasText: 'Unit Lib Quiz Assignment'}).first();
+  await libAssignRow.waitFor({state: 'visible'});
+  await libAssignRow.locator('.classes-edit-in-studio').click();
+  await authoring.waitFor({state: 'visible'});
+
+  await authoring.getByTestId('quiz-mode-toggle').click();
+  await switchDialog.waitFor({state: 'visible'});
+  await switchDialog.getByTestId('quiz-switch-confirm').click();
+  await switchDialog.waitFor({state: 'hidden'});
+  await authoring.locator('[data-authoring-status]').filter({hasText: /Switched to Quiz mode/}).waitFor();
+  assert.equal(await authoring.getByTestId('quiz-mode-toggle').isChecked(), true);
+  await sharedPanel.waitFor({state: 'visible'});
+
+  await sharedPanel.getByTestId('panel-add-quick-question').click();
+  await form.locator('[data-authoring-quiz-prompt]').fill('Unit library question?');
+  await form.locator('[data-authoring-quiz-choices]').fill('Yes\nNo');
+  await form.locator('[data-authoring-quiz-correct]').selectOption('0');
+  await form.locator('[data-authoring-quiz-save]').click();
+  await authoring.locator('[data-authoring-status]').filter({hasText: 'Quiz question saved.'}).waitFor();
+
+  await authoring.locator('[data-authoring-back]').click();
+  await authoring.waitFor({state: 'hidden'});
+  await page.reload();
+  const reloadedUnitRow = page.locator(`[data-library-entry-id="${libUnitId}"]`);
+  await reloadedUnitRow.locator('[data-class-focus-key]').click();
+  await page.locator('[data-content-id]').filter({hasText: 'Unit Lib Quiz Assignment'}).first().locator('.classes-edit-in-studio').click();
+  await authoring.waitFor({state: 'visible'});
+  assert.equal(await authoring.getByTestId('quiz-mode-toggle').isChecked(), true, 'Unit Library quiz mode must persist after reload');
+  await authoring.getByTestId('open-quiz-questions').click();
+  await sharedPanel.waitFor({state: 'visible'});
+  assert.deepEqual(await sharedPanel.locator('[data-authoring-quiz-row-prompt]').allTextContents(), ['Unit library question?']);
+
+  // Switch Unit Library assignment back to Regular and verify persistence.
+  await authoring.getByTestId('quiz-mode-toggle').click();
+  await switchDialog.waitFor({state: 'visible'});
+  await switchDialog.getByTestId('quiz-switch-confirm').click();
+  await switchDialog.waitFor({state: 'hidden'});
+  await authoring.locator('[data-authoring-status]').filter({hasText: /Switched to regular assignment/}).waitFor();
+  assert.equal(await authoring.getByTestId('quiz-mode-toggle').isChecked(), false);
+  await authoring.locator('[data-authoring-back]').click();
+  await authoring.waitFor({state: 'hidden'});
+
   assert.deepEqual(pageErrors, [], 'No uncaught page errors allowed');
 });

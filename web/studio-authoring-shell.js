@@ -34,10 +34,12 @@ function moveAccountActions(root, signal) {
 }
 
 // Library snapshots store the quiz separately from the Classes assessment.
-function viewerItem(item){
-  if(!item.quiz || item.assessment)return item;
+function normalizeAuthoringItem(item){
+  if(!item || typeof item !== 'object')return item;
+  if(item.assessment || !Object.hasOwn(item, 'quiz'))return item;
   const {quiz,...saved}=item;
-  return {...saved,assessment:{...quiz,type:'quiz'}};
+  if(!quiz)return saved;
+  return {...saved,assessment:{type:'quiz',written_response_enabled:Boolean(quiz.written_response_enabled),questions:structuredClone(quiz.questions||[])}};
 }
 
 function bindAddToLibraryButton(root, {addToLibrary, canWrite, isSyncingMedia, hasPendingMedia, isBusy, report, signal}) {
@@ -71,8 +73,8 @@ function bindAddToLibraryButton(root, {addToLibrary, canWrite, isSyncingMedia, h
 export function bindStudioShell(root, options, active, signal) {
   const {source, editor, readOnly, isLocked} = options;
   const {mode,storage,initialItem} = readOnly
-    ? {mode:'read-only',storage:options.viewerMedia(),initialItem:viewerItem(options.item)}
-    : {mode:'edit',storage:editor.media,initialItem:options.item};
+    ? {mode:'read-only',storage:options.viewerMedia(),initialItem:normalizeAuthoringItem(options.item)}
+    : {mode:'edit',storage:editor.media,initialItem:normalizeAuthoringItem(options.item)};
   const status = root.querySelector('[data-authoring-status]');
   const stage = root.querySelector('#unit-discussion');
   const styles = document.querySelectorAll('link[data-studio-style]');
@@ -95,7 +97,7 @@ export function bindStudioShell(root, options, active, signal) {
     }
     saving = true;
     try {
-      item = await editor.savePatch(patch, {signal, active:canWrite});
+      item = normalizeAuthoringItem(await editor.savePatch(patch, {signal, active:canWrite}));
       return item;
     } finally { saving = false; }
   };
