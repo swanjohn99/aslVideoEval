@@ -1,5 +1,4 @@
 import {createHash} from 'node:crypto';
-import {execFileSync} from 'node:child_process';
 import {appendFileSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -88,13 +87,6 @@ export function verifyReceipt(receipt, {head, base, tree, lockHash, workflowHash
   return {valid: true};
 }
 
-function expectedJobsFromWorkflow(workflowPath) {
-  const source = readFileSync(workflowPath, 'utf8');
-  const match = /const expected = (\[[^\]]+\]);/.exec(source);
-  if (!match) throw Error('Cannot locate expected mandatory jobs in ' + workflowPath);
-  return JSON.parse(match[1]);
-}
-
 function writeOutput(key, value) {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
 }
@@ -104,38 +96,10 @@ export function experimentalRef(ref) {
 }
 
 function verifyPullRequest() {
-  const eventName = process.env.GITHUB_EVENT_NAME;
-  if (eventName !== 'pull_request') {
-    console.log(`Event is ${eventName || 'unknown'}; full hosted PR acceptance will run.`);
-    writeOutput('skip_heavy', 'false');
-    writeOutput('reason', 'non-pull-request-event');
-    return;
-  }
-  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
-  const pr = event.pull_request;
-  if (!pr || experimentalRef(pr.head?.ref) || experimentalRef(pr.base?.ref) || (pr.head?.ref === 'prototype' && pr.base?.ref === 'main')) {
-    writeOutput('skip_heavy', 'false');
-    writeOutput('reason', 'disallowed-or-missing-pr');
-    return;
-  }
-  const head = pr.head.sha;
-  const base = pr.base.sha;
-  const tree = execFileSync('git', ['rev-parse', `${head}^{tree}`], {encoding: 'utf8'}).trim();
-  const lockHash = sha256File('package-lock.json');
-  const workflowPath = '.github/workflows/pr-acceptance.yml';
-  const workflowHash = sha256File(workflowPath);
-  const expectedJobs = expectedJobsFromWorkflow(workflowPath);
-  const receipt = extractReceipt(pr.body || '');
-  const result = verifyReceipt(receipt, {head, base, tree, lockHash, workflowHash, expectedJobs});
-  if (result.valid) {
-    console.log(`Verified full preflight receipt for head=${head.slice(0, 12)} base=${base.slice(0, 12)} (${expectedJobs.length} jobs). Skipping heavy hosted jobs.`);
-    writeOutput('skip_heavy', 'true');
-    writeOutput('reason', 'verified');
-  } else {
-    console.log(`Preflight receipt not used (${result.reason}); running full hosted PR acceptance.`);
-    writeOutput('skip_heavy', 'false');
-    writeOutput('reason', result.reason.replaceAll('\n', ' '));
-  }
+  // Legacy receipts are diagnostics only. No candidate input may waive a hosted job.
+  writeOutput('skip_heavy', 'false');
+  writeOutput('reason', 'independent-evidence-required');
+  console.log('Full hosted validation required. PR descriptions are not independent evidence.');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
