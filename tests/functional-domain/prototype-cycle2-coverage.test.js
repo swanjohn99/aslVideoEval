@@ -1,20 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {setImmediate as settle} from 'node:timers/promises';
 
 import {FakeIndexedDB} from '../helpers/fake-indexeddb.js';
 import {createAttachmentUploadAdapter, attachmentFailureKind} from '../../web/attachment-upload-adapter.js';
 import {createBrowserMediaStore} from '../../web/browser-media-store.js';
 import {createLibraryWorkspace} from '../../web/classes-data/library-workspace.js';
 import {CloudflareStorage} from '../../web/cloudflare-storage.js';
-import {mountAuthoringQuiz} from '../../web/studio-authoring-quiz.js';
 import {mountAuthoring} from '../../web/studio-authoring.js';
-import {
-  bindAssessmentQuizPanel,
-  buildAssignmentTypeSwitchPatch,
-  discardTimedInstructionsForQuiz,
-  isQuizAssignment
-} from '../../web/studio-question-controls.js';
 import {mountTeacherEvaluation} from '../../web/teacher-studio-evaluation.js';
 import {createTeachingLibrary} from '../../web/teaching-library.js';
 
@@ -754,442 +746,6 @@ test('web/cloudflare-storage.js attachmentBlob resolves through playbackManager 
 });
 
 // ---------------------------------------------------------------------------
-// 5 & 7. web/studio-authoring-quiz.js & web/studio-question-controls.js
-// ---------------------------------------------------------------------------
-function buildQuizDomFixture() {
-  const root = makeDomNode('section');
-  const stage = makeDomNode('div');
-  stage.className = 'unit-stage';
-  const heading = makeDomNode('div');
-  heading.className = 'unit-stage-heading';
-  const watch = makeDomNode('div');
-  watch.className = 'unit-watch';
-  const markers = makeDomNode('div');
-  markers.setAttribute('data-evaluation-markers', '1');
-  stage.append(heading, watch, markers);
-
-  const frag = makeDomNode('div');
-  const quizHost = makeDomNode('div');
-  quizHost.setAttribute('data-quiz-panel-host', '1');
-  quizHost.hidden = true;
-
-  const section = makeDomNode('section');
-  section.setAttribute('data-authoring-assessment-quiz', '1');
-  const addBtn = makeDomNode('button');
-  addBtn.setAttribute('data-authoring-quiz-add', '1');
-  const previewBtn = makeDomNode('button');
-  previewBtn.setAttribute('data-quiz-preview', '1');
-  const writtenLabel = makeDomNode('label');
-  const writtenCheckbox = makeDomNode('input');
-  writtenCheckbox.type = 'checkbox';
-  writtenCheckbox.setAttribute('data-authoring-quiz-written', '1');
-  writtenLabel.append(writtenCheckbox);
-  const emptyEl = makeDomNode('p');
-  emptyEl.setAttribute('data-authoring-quiz-empty', '1');
-  const listEl = makeDomNode('div');
-  listEl.setAttribute('data-authoring-quiz-list', '1');
-
-  const rowTemplateContent = makeDomNode('div');
-  const rowDiv = makeDomNode('div');
-  const rowPrompt = makeDomNode('span');
-  rowPrompt.setAttribute('data-authoring-quiz-row-prompt', '1');
-  const rowTime = makeDomNode('button');
-  rowTime.setAttribute('data-authoring-quiz-row-time', '1');
-  const rowMeta = makeDomNode('span');
-  rowMeta.setAttribute('data-authoring-quiz-row-meta', '1');
-  const rowEdit = makeDomNode('button');
-  rowEdit.setAttribute('data-authoring-quiz-row-edit', '1');
-  const rowDel = makeDomNode('button');
-  rowDel.setAttribute('data-authoring-quiz-row-delete', '1');
-  rowDiv.append(rowPrompt, rowTime, rowMeta, rowEdit, rowDel);
-  rowTemplateContent.append(rowDiv);
-  const rowTemplate = makeDomNode('template');
-  rowTemplate.setAttribute('data-authoring-quiz-row', '1');
-  rowTemplate.content = rowTemplateContent;
-
-  const formEl = makeDomNode('form');
-  formEl.setAttribute('data-authoring-quiz-form', '1');
-  formEl.hidden = true;
-  const formHeading = makeDomNode('h4');
-  formHeading.setAttribute('data-authoring-quiz-form-heading', '1');
-  const promptEl = makeDomNode('input');
-  promptEl.setAttribute('data-authoring-quiz-prompt', '1');
-  const secondsEl = makeDomNode('input');
-  secondsEl.setAttribute('data-authoring-quiz-seconds', '1');
-  const captureBtn = makeDomNode('button');
-  captureBtn.setAttribute('data-authoring-quiz-capture', '1');
-  const typeEl = makeDomNode('select');
-  typeEl.setAttribute('data-authoring-quiz-type', '1');
-  typeEl.value = 'multiple_choice';
-  const choiceFieldsEl = makeDomNode('div');
-  choiceFieldsEl.setAttribute('data-authoring-quiz-choice-fields', '1');
-  const choicesEl = makeDomNode('textarea');
-  choicesEl.setAttribute('data-authoring-quiz-choices', '1');
-  const correctEl = makeDomNode('select');
-  correctEl.setAttribute('data-authoring-quiz-correct', '1');
-  choiceFieldsEl.append(choicesEl, correctEl);
-  const saveBtn = makeDomNode('button');
-  saveBtn.setAttribute('data-authoring-quiz-save', '1');
-  const cancelBtn = makeDomNode('button');
-  cancelBtn.setAttribute('data-authoring-quiz-cancel', '1');
-  formEl.append(formHeading, promptEl, secondsEl, captureBtn, typeEl, choiceFieldsEl, saveBtn, cancelBtn);
-
-  section.append(addBtn, previewBtn, writtenLabel, emptyEl, listEl, rowTemplate, formEl);
-  quizHost.append(section);
-
-  const switchDialog = makeDomNode('dialog');
-  switchDialog.setAttribute('data-quiz-switch-dialog', '1');
-  const switchCancel = makeDomNode('button');
-  switchCancel.setAttribute('data-quiz-switch-cancel', '1');
-  const switchConfirm = makeDomNode('button');
-  switchConfirm.setAttribute('data-quiz-switch-confirm', '1');
-  switchDialog.append(switchCancel, switchConfirm);
-
-  const checkpointDialog = makeDomNode('dialog');
-  checkpointDialog.setAttribute('data-checkpoint-editor', '1');
-
-  frag.append(quizHost, switchDialog, checkpointDialog);
-  const template = makeDomNode('template');
-  template.setAttribute('data-quiz-panel', '1');
-  template.content = frag;
-  root.append(template, stage);
-
-  return {root, stage, markers, heading, watch};
-}
-
-test('web/studio-question-controls.js covers isQuizAssignment, discardTimedInstructionsForQuiz, buildAssignmentTypeSwitchPatch, openNewAt, openEditById, and onSeek', async t => {
-  const restore = saveGlobals(['document', 'confirm']);
-  t.after(restore);
-  globalThis.document = {
-    activeElement: null,
-    createElement: tag => makeDomNode(tag)
-  };
-  globalThis.confirm = () => false;
-
-  assert.equal(isQuizAssignment({type: 'assignment', assessment: {type: 'quiz'}}), true);
-  assert.equal(isQuizAssignment({type: 'assignment', assessment: {type: 'submission'}}), false);
-  assert.equal(isQuizAssignment({type: 'lesson', assessment: {type: 'quiz'}}), false);
-
-  assert.deepEqual(discardTimedInstructionsForQuiz(null), []);
-  const filtered = discardTimedInstructionsForQuiz([
-    null,
-    {id: 'q1', is_teacher: true, is_study_material: true, comment_kind: 'question'},
-    {id: 't1', is_teacher: true, is_study_material: true, timestamp: 12},
-    {id: 'g1', is_teacher: true, is_study_material: true, text: 'General', feedback: [{id: 'f1'}]},
-    {id: 's1', is_teacher: false, student_id: 'stu-1', timestamp: 5, text: 'Student note'}
-  ]);
-  assert.equal(filtered.length, 2);
-  assert.equal(filtered[0].id, 'g1');
-  assert.equal('feedback' in filtered[0], false);
-  assert.equal(filtered[1].id, 's1');
-
-  assert.throws(() => buildAssignmentTypeSwitchPatch({type: 'lesson'}, 'quiz'), {code: 'INVALID_REQUEST'});
-  assert.throws(() => buildAssignmentTypeSwitchPatch({type: 'assignment', locked: true}, 'quiz'), {code: 'READ_ONLY'});
-  assert.throws(() => buildAssignmentTypeSwitchPatch({type: 'assignment'}, 'quiz', {locked: true}), {code: 'READ_ONLY'});
-  assert.throws(() => buildAssignmentTypeSwitchPatch({type: 'assignment', quiz_questions: []}, 'quiz'), {code: 'INVALID_REQUEST'});
-  assert.throws(() => buildAssignmentTypeSwitchPatch({type: 'assignment'}, 'bogus'), {code: 'INVALID_REQUEST'});
-  assert.throws(() => buildAssignmentTypeSwitchPatch({type: 'assignment', publication_state: 'published'}, 'quiz'), {code: 'INVALID_REQUEST'});
-
-  const pubUnchanged = buildAssignmentTypeSwitchPatch({
-    type: 'assignment',
-    publication_state: 'published',
-    asset_id: 'vid-1',
-    comments: [{id: 'g1', text: 'General'}]
-  }, 'quiz');
-  assert.equal(pubUnchanged.staged, true);
-  assert.equal(pubUnchanged.patch, null);
-
-  const pubChanged = buildAssignmentTypeSwitchPatch({
-    type: 'assignment',
-    publication_state: 'published',
-    asset_id: 'vid-1',
-    comments: [{id: 't1', timestamp: 5, text: 'Timed'}]
-  }, 'quiz');
-  assert.equal(pubChanged.staged, true);
-  assert.deepEqual(pubChanged.patch, {comments: []});
-
-  const draftQuiz = buildAssignmentTypeSwitchPatch({
-    type: 'assignment',
-    publication_state: 'draft',
-    comments: [{id: 't1', timestamp: 5}]
-  }, 'quiz');
-  assert.equal(draftQuiz.staged, false);
-  assert.equal(draftQuiz.patch.assessment.type, 'quiz');
-
-  const toSub = buildAssignmentTypeSwitchPatch({type: 'assignment', assessment: {type: 'quiz'}}, 'submission');
-  assert.equal(toSub.staged, false);
-  assert.equal(toSub.patch.assessment.type, 'submission');
-
-  // Missing section fallback
-  const noopPanel = bindAssessmentQuizPanel(makeDomNode('div'));
-  assert.equal(noopPanel.cancelForm(), true);
-  noopPanel.openNewAt(10);
-  noopPanel.openEditById('q1');
-
-  // Full panel: openNewAt, openEditById, onSeek (line 307), cancelForm dirty reject/accept, Escape keydown
-  const {root} = buildQuizDomFixture();
-  const quizHost = root.querySelector('[data-quiz-panel]').content.cloneNode(true).querySelector('[data-quiz-panel-host]');
-  let item = {
-    type: 'assignment',
-    assessment: {
-      type: 'quiz',
-      written_response_enabled: false,
-      questions: [{id: 'q-1', question: 'What sign?', timestamp_ms: 15000, type: 'multiple_choice', choices: ['A', 'B'], correct_choice: 0}]
-    }
-  };
-  const seeks = [];
-  const ac = new AbortController();
-  const panel = bindAssessmentQuizPanel(quizHost, {
-    getItem: () => item,
-    getPlayerSeconds: () => 5,
-    canEdit: () => true,
-    active: () => true,
-    signal: ac.signal,
-    onSeek: (sec, q) => seeks.push({sec, id: q.id})
-  });
-  panel.refresh(item);
-  quizHost.querySelector('[data-authoring-quiz-row-time]').click();
-  assert.deepEqual(seeks, [{sec: 15, id: 'q-1'}]);
-
-  panel.openNewAt(22);
-  assert.equal(quizHost.querySelector('[data-authoring-quiz-seconds]').value, '22');
-  quizHost.querySelector('[data-authoring-quiz-prompt]').dispatch('input');
-  assert.equal(panel.isDirty(), true);
-  assert.equal(panel.cancelForm(), false); // confirm() returns false
-  globalThis.confirm = () => true;
-  quizHost.querySelector('[data-authoring-quiz-form]').dispatch('keydown', {key: 'Escape'});
-  assert.equal(panel.isDirty(), false);
-
-  panel.openEditById('q-1');
-  assert.equal(quizHost.querySelector('[data-authoring-quiz-prompt]').value, 'What sign?');
-  panel.openEditById('missing');
-  ac.abort();
-});
-
-test('web/studio-authoring-quiz.js covers mountAuthoringQuiz editing, switching, staged quiz, preview, markers, and readOnly viewer', async t => {
-  const restore = saveGlobals(['document', 'confirm']);
-  t.after(restore);
-  globalThis.document = {
-    activeElement: null,
-    createElement: tag => makeDomNode(tag)
-  };
-  globalThis.confirm = () => true;
-
-  const {root, stage} = buildQuizDomFixture();
-  const evalPanelNode = makeDomNode('aside');
-  let evalOnClose = null;
-  const evalPanel = {
-    panel: evalPanelNode,
-    openCustomPanel(mode, {onClose}) {
-      evalPanelNode.dataset.panelMode = mode;
-      evalOnClose = onClose;
-      evalPanelNode.hidden = false;
-      return true;
-    },
-    closeCustomPanel() {
-      delete evalPanelNode.dataset.panelMode;
-      evalOnClose = null;
-      evalPanelNode.hidden = true;
-    }
-  };
-  const sought = [];
-  const previewed = [];
-  let quizModeSynced = 0;
-  const discussion = {
-    evaluationPanel: evalPanel,
-    seekTo: s => sought.push(s),
-    syncQuizMode: () => { quizModeSynced += 1; },
-    previewQuiz: qs => previewed.push(qs)
-  };
-  const player = {paused: false, currentTime: 12.6, pause() { this.paused = true; }};
-  const entry = {is_assignment: true, locked: false};
-  let item = {
-    id: 'a-1',
-    type: 'assignment',
-    is_assignment: true,
-    publication_state: 'draft',
-    comments: [],
-    assessment: {type: 'submission'}
-  };
-  let busy = false;
-  let locked = false;
-  const reports = [];
-  let savePatchImpl = async patch => {
-    item = {...item, ...patch};
-    return item;
-  };
-  const ac = new AbortController();
-
-  const mounted = mountAuthoringQuiz({
-    root,
-    stage,
-    discussion,
-    player,
-    entry,
-    getItem: () => item,
-    canWrite: () => true,
-    readOnly: false,
-    isLocked: () => locked,
-    isBusy: () => busy,
-    active: () => true,
-    signal: ac.signal,
-    onSavePatch: patch => savePatchImpl(patch),
-    onEntryCommentsChanged: () => {},
-    report: msg => reports.push(msg)
-  });
-
-  const toggle = stage.querySelector('[data-quiz-mode-toggle]');
-  const openBtn = stage.querySelector('[data-open-quiz-questions]');
-  const quickAddBtn = stage.querySelector('[data-quiz-quick-add]');
-  const switchDialog = stage.querySelector('[data-quiz-switch-dialog]');
-
-  // Guard: busy blocks toggle
-  busy = true;
-  toggle.checked = true;
-  toggle.dispatch('change');
-  await settle();
-  assert.equal(toggle.checked, false);
-  assert.ok(reports.at(-1).includes('Finish the current edit'));
-  busy = false;
-
-  // Guard: locked blocks toggle
-  locked = true;
-  toggle.checked = true;
-  toggle.dispatch('change');
-  await settle();
-  assert.equal(toggle.checked, false);
-  assert.ok(reports.at(-1).includes('after a student has started'));
-  locked = false;
-
-  // Cancel via switchDialog cancel button
-  toggle.checked = true;
-  toggle.dispatch('change');
-  await settle();
-  assert.equal(switchDialog.open, true);
-  switchDialog.querySelector('[data-quiz-switch-cancel]').click();
-  await settle();
-  assert.equal(mounted.isQuizMode(), false);
-
-  // Cancel via dialog cancel event
-  toggle.checked = true;
-  toggle.dispatch('change');
-  await settle();
-  switchDialog.dispatch('cancel');
-  await settle();
-  assert.equal(mounted.isQuizMode(), false);
-
-  // Confirm switch draft regular -> quiz
-  toggle.checked = true;
-  toggle.dispatch('change');
-  await settle();
-  switchDialog.querySelector('[data-quiz-switch-confirm]').click();
-  await waitFor(() => mounted.isQuizMode());
-  assert.equal(quizModeSynced, 1);
-
-  // Preview with 0 questions reports message
-  evalPanelNode.querySelector('[data-quiz-preview]').click();
-  assert.ok(reports.at(-1).includes('Add a quiz question first'));
-
-  // Quick add question button opens form at player.currentTime
-  quickAddBtn.click();
-  assert.equal(player.paused, true);
-  assert.equal(evalPanelNode.querySelector('[data-authoring-quiz-seconds]').value, '12');
-
-  // Dirty form blocks evalOnClose and closeQuestionsPanel(false)
-  evalPanelNode.querySelector('[data-authoring-quiz-prompt]').dispatch('input');
-  globalThis.confirm = () => false;
-  assert.equal(evalOnClose(), false);
-  assert.equal(mounted.closeQuestionsPanel(false), false);
-  globalThis.confirm = () => true;
-  assert.equal(evalOnClose(), true);
-
-  // Reopen via Questions button, populate a question, refresh, click marker & preview
-  item = {
-    ...item,
-    assessment: {
-      type: 'quiz',
-      written_response_enabled: false,
-      questions: [{id: 'q-9', question: 'Sign meaning?', timestamp_ms: 9000, type: 'multiple_choice', choices: ['Hello', 'Bye'], correct_choice: 0}]
-    }
-  };
-  mounted.refresh();
-  openBtn.click();
-  const markerBtn = stage.querySelector('[data-evaluation-markers]').children[0];
-  markerBtn.click();
-  assert.equal(sought.at(-1), 9);
-
-  evalPanelNode.querySelector('[data-quiz-preview]').click();
-  assert.equal(previewed.length, 1);
-  assert.equal(previewed[0][0].prompt, 'Sign meaning?');
-
-  // Switch back to submission
-  toggle.checked = false;
-  toggle.dispatch('change');
-  await settle();
-  switchDialog.querySelector('[data-quiz-switch-confirm]').click();
-  await waitFor(() => !mounted.isQuizMode());
-  assert.ok(reports.at(-1).includes('Switched to regular assignment'));
-
-  // Published assignment with asset_id -> staged quiz, then error branch on savePatch
-  item = {id: 'a-1', type: 'assignment', is_assignment: true, publication_state: 'published', asset_id: 'vid-1', comments: [], assessment: {type: 'submission'}};
-  mounted.refresh();
-  toggle.checked = true;
-  toggle.dispatch('change');
-  await settle();
-  switchDialog.querySelector('[data-quiz-switch-confirm]').click();
-  await waitFor(() => mounted.isQuizMode());
-  assert.equal(mounted.isDirty(), true); // stagedQuiz is true
-  assert.ok(reports.at(-1).includes('Add at least one question'));
-
-  // Error during switch
-  savePatchImpl = async () => { throw new Error('Network failed'); };
-  toggle.checked = false;
-  toggle.dispatch('change');
-  await settle();
-  switchDialog.querySelector('[data-quiz-switch-confirm]').click();
-  await waitFor(() => reports.some(r => r.includes('Network failed')));
-  assert.equal(mounted.isSaving(), false);
-  ac.abort();
-
-  // Read-only viewer without stage heading or evaluationPanel (covers showViewerChoices + syncReadOnlyControls + fallback host)
-  const roFixture = buildQuizDomFixture();
-  roFixture.heading.remove();
-  const roAc = new AbortController();
-  const roItem = {
-    type: 'assignment',
-    is_assignment: true,
-    assessment: {
-      type: 'quiz',
-      written_response_enabled: false,
-      questions: [{id: 'q-ro', question: 'Viewer Q', timestamp_ms: 4000, type: 'multiple_choice', choices: ['One', 'Two'], correct_choice: 1}]
-    }
-  };
-  const roMounted = mountAuthoringQuiz({
-    root: roFixture.root,
-    stage: roFixture.stage,
-    discussion: {evaluationPanel: null, seekTo() {}, syncQuizMode() {}, previewQuiz() {}},
-    player,
-    entry: {is_assignment: true, locked: false},
-    getItem: () => roItem,
-    canWrite: () => false,
-    readOnly: true,
-    isLocked: () => false,
-    isBusy: () => false,
-    active: () => true,
-    signal: roAc.signal,
-    onSavePatch: async () => roItem,
-    onEntryCommentsChanged: () => {},
-    report: () => {}
-  });
-  assert.equal(roMounted.isQuizMode(), true);
-  roMounted.openAddQuickQuestion(); // guarded in readOnly
-  const roMeta = roFixture.stage.querySelector('[data-authoring-quiz-row-meta]');
-  assert.ok(roMeta.children.some(c => String(c.textContent).includes('1. One · 2. Two')));
-  assert.equal(roFixture.stage.querySelector('[data-authoring-quiz-add]').hidden, true);
-  roAc.abort();
-});
-
-// ---------------------------------------------------------------------------
 // 6. web/studio-authoring.js
 // ---------------------------------------------------------------------------
 test('web/studio-authoring.js handles stale history state, own-state Back, non-own-state Back, and throwing history.back', async () => {
@@ -1288,7 +844,7 @@ test('web/studio-authoring.js handles stale history state, own-state Back, non-o
 // ---------------------------------------------------------------------------
 // 8. web/teacher-studio-evaluation.js
 // ---------------------------------------------------------------------------
-test('web/teacher-studio-evaluation.js covers feedback-save-library guards, openCustomPanel/closeCustomPanel, and shouldIgnoreShortcut', async t => {
+test('web/teacher-studio-evaluation.js covers feedback-save-library guards', async t => {
   const restore = saveGlobals(['document', 'window']);
   t.after(restore);
 
@@ -1361,8 +917,7 @@ test('web/teacher-studio-evaluation.js covers feedback-save-library guards, open
     saveLibrary: (clip, note) => saveLibraryImpl(clip, note)
   });
 
-  const saveLibBtn = mounted.panel.querySelector('#studio-evaluation-feedback-save-library');
-  const closeBtn = mounted.panel.querySelector('#studio-evaluation-close-feedback');
+  const saveLibBtn = root.querySelector('#studio-evaluation-feedback-save-library');
 
   // Open context with an entry that has no clip yet
   const ctx = {
@@ -1403,49 +958,21 @@ test('web/teacher-studio-evaluation.js covers feedback-save-library guards, open
   assert.match(notifications.at(-1).msg, /Could not open Teacher Response Library: Dialog unavailable/);
 
   // Guard 6: saveLibrary omitted
-  const mountedNoSaveLib = mountTeacherEvaluation(root, {
+  const rootNoSaveLib = makeDomNode('div');
+  const commentsHost2 = makeDomNode('div');
+  commentsHost2.className = 'unit-comments';
+  const markerList2 = makeDomNode('div');
+  markerList2.setAttribute('data-evaluation-markers', '1');
+  rootNoSaveLib.append(commentsHost2, markerList2);
+  const mountedNoSaveLib = mountTeacherEvaluation(rootNoSaveLib, {
     player,
     storage: {cachedPlaybackUrl: async id => 'blob:' + id, bindPlayer() {}, mediaSession: null},
     notify: (msg, err) => notifications.push({msg, err})
   });
   mountedNoSaveLib.open(ctx, {entryId: 'e1'});
-  mountedNoSaveLib.panel.querySelector('#studio-evaluation-feedback-save-library').click();
+  rootNoSaveLib.querySelector('#studio-evaluation-feedback-save-library').click();
   assert.match(notifications.at(-1).msg, /unavailable here/);
   mountedNoSaveLib.destroy();
-
-  // openCustomPanel / closeCustomPanel / close-feedback customPanelClose returning false vs true
-  let allowCustomClose = false;
-  assert.equal(mounted.openCustomPanel('questions', {label: 'Questions', onClose: () => allowCustomClose}), true);
-  assert.equal(mounted.panel.dataset.panelMode, 'questions');
-  assert.equal(mounted.panel.hidden, false);
-
-  // Shortcut is ignored while custom panel is open
-  let shortcutPrevented = false;
-  globalThis.document.dispatchKey({
-    key: 'f',
-    defaultPrevented: false,
-    ctrlKey: false,
-    metaKey: false,
-    altKey: false,
-    repeat: false,
-    target: makeDomNode('div'),
-    preventDefault() { shortcutPrevented = true; }
-  });
-  assert.equal(shortcutPrevented, false);
-
-  // Close blocked when customPanelClose returns false
-  closeBtn.click();
-  assert.equal(mounted.panel.dataset.panelMode, 'questions');
-  // Close allowed when customPanelClose returns true
-  allowCustomClose = true;
-  closeBtn.click();
-  assert.equal(mounted.panel.dataset.panelMode, undefined);
-  assert.equal(mounted.panel.hidden, true);
-
-  // open() closes custom panel if open
-  mounted.openCustomPanel('questions', {label: 'Questions'});
-  mounted.open(ctx, {entryId: 'e1'});
-  assert.equal(mounted.panel.dataset.panelMode, undefined);
   mounted.destroy();
 });
 

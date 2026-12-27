@@ -28,8 +28,6 @@ async function open(page,area){
       const {bindAssessmentQuizPanel}=await import('/studio-question-controls.js');
       const host=document.createElement('section');
       host.append(document.querySelector('[data-quiz-panel]').content.cloneNode(true));
-      const quizHost=host.querySelector('[data-quiz-panel-host]');
-      if(quizHost)quizHost.hidden=false;
       document.body.append(host);
       const item={id:'practice',type:'assignment',assessment:{type:'quiz',questions:[]}};
       const panel=bindAssessmentQuizPanel(host,{getItem:()=>item,onSavePatch:patch=>write(patch.assessment.questions[0].question)});

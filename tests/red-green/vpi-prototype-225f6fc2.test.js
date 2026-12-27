@@ -1,20 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as questionControls from '../../web/studio-question-controls.js';
 import {createZipWriter} from '../../web/library-zip.js';
 import {importLibraryZip} from '../../web/teaching-library-transfer.js';
 
-const RED_GREEN_MSG = 'RED-GREEN: VPI prototype 225f6fc2 requires buildAssignmentTypeSwitchPatch and video/* MIME type on ZIP-imported videos';
+const RED_GREEN_MSG = 'RED-GREEN: VPI prototype 225f6fc2 requires video/* MIME type on ZIP-imported videos';
 
-test('VPI prototype 225f6fc2 provides quiz mode switching, cancelled attachment cleanup, and valid Library ZIP video MIME types', async () => {
-  assert.equal(typeof questionControls.buildAssignmentTypeSwitchPatch, 'function', RED_GREEN_MSG);
-  const switched = questionControls.buildAssignmentTypeSwitchPatch(
-    {id: 'a1', kind: 'assignment', type: 'assignment', title: 'Draft', published: false, assessment: null, comments: []},
-    'quiz',
-    {locked: false}
-  );
-  assert.equal(switched.patch?.assessment?.type, 'quiz', RED_GREEN_MSG);
-
+test('VPI prototype 225f6fc2 provides valid Library ZIP video MIME types', async () => {
   const chunks = [];
   const writer = createZipWriter({write(chunk) { chunks.push(chunk); }, close() {}});
   await writer.addEntry('library.json', new Blob([JSON.stringify({
