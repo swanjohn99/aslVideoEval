@@ -12,7 +12,12 @@ test('A reader downloads saved attachments without an upload store',async()=>{
     }}
   });
   let downloaded;
-  await assert.doesNotReject(async()=>{downloaded=await storage.attachmentBlob(node);},'RED-GREEN: A reader downloads saved attachments without an upload store');
+  try{
+    downloaded=await storage.attachmentBlob(node);
+  }catch(error){
+    if(error.message!=='Sign in to download this file.')throw error;
+    assert.fail('RED-GREEN: A reader downloads saved attachments without an upload store');
+  }
   assert.equal(downloaded,bytes);
   storage.user=null;
   await assert.rejects(()=>storage.attachmentBlob(node),/Sign in/);

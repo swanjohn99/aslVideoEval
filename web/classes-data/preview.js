@@ -569,6 +569,9 @@ function makeContentStudioButton({item,unit,course,cs,enabled}){
   }
   return studioBtn;
 }
+function showStudioLauncher(item,linkedAncestor){
+  return latest?.readOnly===true||(!linkedAncestor&&!isLinkedLibraryItem(item));
+}
 function makeContentLibraryAction(item,course,enabled){
   const linked=isLinkedLibraryItem(item);
   const libraryAction=button(linked?'Detach':'Add to Library',()=>run(async()=>{
@@ -617,7 +620,7 @@ function contentRow(item,unit,course,enabled,match,graceCount=0){
   if(!enabled)for(const control of row.querySelectorAll('.hierarchy-row-actions button'))control.disabled=true;
   // View in Studio has its own permission and stays available in saved-only tabs.
   const linkedAncestor=isLinkedLibraryItem(course)?course:isLinkedLibraryItem(unit)?unit:null;
-  if(actions&&(latest?.readOnly===true||(!linkedAncestor&&!isLinkedLibraryItem(item)))){
+  if(actions&&showStudioLauncher(item,linkedAncestor)){
     actions.prepend(makeContentStudioButton({item,unit,course,cs,enabled}));
   }
   if(isLinkedLibraryItem(item)||linkedAncestor){
