@@ -377,7 +377,16 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
       render();
     });
   };
-  $('feedback-save-library').onclick=()=>{if(canMutate()&&item?.clips[0])saveLibrary?.(item.clips[0],item.note||'');};
+  $('feedback-save-library').onclick=()=>{
+    if(!canEdit()){report('Feedback is read-only and cannot be saved to the Library.',true);return;}
+    if(busy){report(mediaWaiting?'Wait for the feedback video to finish synchronizing before saving to the Library.':'Wait for the current feedback action to finish.',true);return;}
+    const clip=item?.clips?.[0];
+    if(!clip?.asset_id){report('Attach a feedback video before saving to the Library.',true);return;}
+    if(String(clip.asset_id).startsWith('local:')){report('Wait for the feedback video to finish synchronizing before saving to the Library.',true);return;}
+    if(!saveLibrary){report('Teacher Response Library is unavailable here.',true);return;}
+    try{saveLibrary(clip,item.note||'');}
+    catch(error){report('Could not open Teacher Response Library: '+(error?.message||error),true);}
+  };
   }
   function onTimeUpdate(){
     const now=player.currentTime||0;
