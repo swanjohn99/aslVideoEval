@@ -99,6 +99,10 @@ function writeOutput(key, value) {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
 }
 
+export function experimentalRef(ref) {
+  return ref === 'ci-prototype' || Boolean(ref?.startsWith('ci-proto/'));
+}
+
 function verifyPullRequest() {
   const eventName = process.env.GITHUB_EVENT_NAME;
   if (eventName !== 'pull_request') {
@@ -109,7 +113,7 @@ function verifyPullRequest() {
   }
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
   const pr = event.pull_request;
-  if (!pr || (pr.head?.ref === 'prototype' && pr.base?.ref === 'main')) {
+  if (!pr || experimentalRef(pr.head?.ref) || experimentalRef(pr.base?.ref) || (pr.head?.ref === 'prototype' && pr.base?.ref === 'main')) {
     writeOutput('skip_heavy', 'false');
     writeOutput('reason', 'disallowed-or-missing-pr');
     return;

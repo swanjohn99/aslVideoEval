@@ -1,5 +1,7 @@
 # Functional coverage matrix
 
+[CI tooling and worktree scenarios](ci-prototype.md#automated-evidence) — approved 2026-12-27. Local Git and verifier checks in `tests/ci-prototype.test.js` passed. Hosted evidence belongs in the integration PR.
+
 This inventory maps every top-level confirmed rule and the seven nested splitting rules in [business-rules.md](business-rules.md), at integration baseline `83f461c40a274fa8c60091bada3d035b0f682008`. Rule identifiers are section names and bullet ordinals; links point to the canonical statement. A row is **partial** unless its complete outcome has been verified. A passing suite does not certify every sentence of a rule. Track human verdicts separately from automated execution. A source-text assertion cannot establish runtime behavior.
 
 ## Feature-planning scenario register (current procedure)

@@ -10,10 +10,15 @@ const git = (...args) => execFileSync('git', args, {encoding:'utf8'}).trimEnd();
 const run = (command, ...args) => execFileSync(command, args, {stdio:'inherit'});
 const branch = () => git('branch','--show-current');
 const common = git('rev-parse','--path-format=absolute','--git-common-dir');
+const ci = process.argv[2]?.startsWith('ci-');
+const target = ci ? 'ci-prototype' : 'prototype';
+const prefix = ci ? 'ci-proto/' : 'proto/';
+const remote = 'origin/'+target;
+const ref = 'refs/heads/'+target;
 const lock = join(common,'prototype-worktrees.lock');
-const pending = join(common,'prototype-integration.json');
-const folder = id => join(dirname(common),'..',basename(dirname(common))+'-proto-'+id);
-const ticket = id => 'proto/'+id;
+const pending = join(common,target+'-integration.json');
+const folder = id => join(dirname(common),'..',basename(dirname(common))+'-'+prefix.slice(0,-1)+'-'+id);
+const ticket = id => prefix+id;
 const end = name => git('rev-parse','--verify','refs/heads/'+name);
 const ancestor = (base, tip) => git('merge-base','--is-ancestor',base,tip);
 
@@ -45,22 +50,37 @@ function registration(id) {
   return {...info,path,name,sha};
 }
 
+function fetchCI() {
+  git('fetch','--no-tags','origin',ref+':refs/remotes/'+remote,'refs/heads/main:refs/remotes/origin/main');
+  return git('rev-parse',remote);
+}
+
 async function work(id, here) {
   const name = ticket(id);
-  const {prototype:base} = await fetchPrototype();
+  const base = ci ? fetchCI() : (await fetchPrototype()).prototype;
   const path = here ? git('rev-parse','--show-toplevel') : folder(id);
   const original = here ? branch() : null;
-  if (git('config','--local','--default','','--get','branch.'+name+'.prototypeTask')) throw Error('Ticket already registered. See prototype:list.');
+  if (git('config','--local','--default','','--get','branch.'+name+'.prototypeTask')) throw Error('Ticket already registered. Use the matching list command.');
   if (here) {
     clean(path);
-    if (['main','prototype'].includes(original) || git('rev-parse','HEAD') !== base)
-      throw Error('Use a clean IDE worktree at origin/prototype or omit --here.');
+    if (['main','prototype','ci-prototype'].includes(original) || (original !== name && /^(ci-)?proto\//.test(original)) || git('rev-parse','HEAD') !== base)
+      throw Error('Use a clean IDE worktree at '+remote+' or omit --here.');
     if (original !== name) git('switch','--no-track','-c',name,base);
   } else {
     git('worktree','add','--no-track','-b',name,path,base);
   }
   git('config','--local','branch.'+name+'.prototypeTask',JSON.stringify({path,base,original}));
   console.log('Ticket',name,'at',base,'\nOpen this folder for all edits:',path);
+}
+
+async function checkCI() {
+  if (branch() !== target) {
+    const id = /^ci-proto\/([1-9]\d*)$/.exec(branch())?.[1];
+    if (!id) throw Error('Use ci-prototype or a registered CI ticket checkout.');
+    registration(id);
+  }
+  const {validateTooling} = await import('./ci-prototype.mjs');
+  validateTooling();
 }
 
 function check() {
@@ -73,59 +93,71 @@ function check() {
   console.log('Ticket checks passed. Integration still requires prototype preflight.');
 }
 
-function requirePrototype() {
-  if (branch() !== 'prototype') throw Error('Run this command in the permanent prototype checkout.');
+function requirePublisher() {
+  if (branch() !== target) throw Error('Run this command in the permanent '+target+' checkout.');
   clean('.');
 }
 
-function integrate(id) {
-  requirePrototype();
-  const task = registration(id);
-  clean(task.path);
-  const head = end('prototype');
+function synchronize() {
+  if (!ci) return run(process.execPath,process.env.npm_execpath,'run','prototype:start');
+  const tip = fetchCI();
+  if (git('rev-parse','HEAD') !== tip && !existsSync(pending)) git('merge','--ff-only',tip);
+  ancestor(tip,'HEAD');
+}
+
+function prepareIntegration(id,task) {
+  const head = end(target);
   if (existsSync(pending)) {
     const previous = JSON.parse(readFileSync(pending,'utf8'));
     if (previous.id !== id || previous.head !== head)
       throw Error('Resolve the pending prototype integration first. See '+pending);
   } else {
     // A separate session may have committed unpublished work. Never publish it implicitly.
-    ancestor(head,git('rev-parse','origin/prototype'));
+    ancestor(head,git('rev-parse',remote));
   }
-  run(process.execPath,process.env.npm_execpath,'run','prototype:start');
-  const synced = end('prototype');
-  if (synced !== git('rev-parse','origin/prototype')) writeFileSync(pending,JSON.stringify({id,head:synced}));
-  ancestor(task.base,'origin/prototype');
+  synchronize();
+  const synced = end(target);
+  if (synced !== git('rev-parse',remote)) writeFileSync(pending,JSON.stringify({id,head:synced}));
+  ancestor(task.base,remote);
   let tree;
   try { tree = git('merge-tree','--write-tree','HEAD',task.sha); }
   catch (cause) {
     throw Error('Cannot merge. Resolve conflicts in '+task.path+' and retry.\n'+cause.stdout,{cause});
   }
-  if (git('diff','--name-only','HEAD',tree,'--','scripts','config','.github/workflows','package.json','.npmrc','.gitignore','eslint.config.js','.dependency-cruiser.json','tests/quiz-core.test.js'))
+  if (!ci && git('diff','--name-only','HEAD',tree,'--','scripts','config','.github/workflows','package.json','.npmrc','.gitignore','eslint.config.js','.dependency-cruiser.json','tests/quiz-core.test.js'))
     throw Error('Review tooling changes through main before integrating this ticket.');
-  git('merge','--no-edit','--no-autostash',task.sha);
-  const candidate = end('prototype');
-  writeFileSync(pending,JSON.stringify({id,head:candidate}));
-  run(process.execPath,process.env.npm_execpath,'run','preflight');
-  requirePrototype();
+}
+
+async function integrate(id) {
+  requirePublisher();
+  const task = registration(id);
   clean(task.path);
-  if (end(task.name) !== task.sha || end('prototype') !== candidate)
+  prepareIntegration(id,task);
+  git('merge','--no-edit','--no-autostash',task.sha);
+  const candidate = end(target);
+  writeFileSync(pending,JSON.stringify({id,head:candidate}));
+  if (ci) await checkCI();
+  else run(process.execPath,process.env.npm_execpath,'run','preflight');
+  requirePublisher();
+  clean(task.path);
+  if (end(task.name) !== task.sha || end(target) !== candidate)
     throw Error('Candidate changed during validation. Review and retry.');
-  run('git','push','origin','HEAD:refs/heads/prototype');
+  run('git','push','origin','HEAD:'+ref);
   unlinkSync(pending);
-  console.log('Published',candidate,'Check the automatic prototype deployment in GitHub Actions.');
+  console.log('Published',candidate,ci ? 'CI tooling only. No deployment.' : 'Check the automatic prototype deployment in GitHub Actions.');
 }
 
 function cleanup(id) {
-  requirePrototype();
+  requirePublisher();
   if (existsSync(pending)) throw Error('Complete pending integration before cleanup.');
   const {path,name,sha,original,base} = registration(id);
   clean(path);
-  git('fetch','--no-tags','origin','refs/heads/prototype:refs/remotes/origin/prototype');
+  git('fetch','--no-tags','origin',ref+':refs/remotes/'+remote);
   try {
-    ancestor(sha,'origin/prototype');
+    ancestor(sha,remote);
     ancestor(sha,'HEAD');
   } catch (cause) {
-    throw Error('Keep '+name+' until its commits are in both local and published prototype.',{cause});
+    throw Error('Keep '+name+' until its commits are in both local and published '+target+'.',{cause});
   }
   if (original === null) {
     const ignored = git('-C',path,'ls-files','--others','--ignored','--exclude-standard','--directory','-z');
@@ -142,13 +174,18 @@ function cleanup(id) {
 }
 
 async function main([action,id,option,...extra]) {
+  if (ci) {
+    if (process.env.CI || process.env.GITHUB_ACTIONS || process.env.GITHUB_EVENT_NAME)
+      throw Error('CI experimentation commands are local only.');
+    action = action.slice(3);
+  }
   if (action === 'list' && !id) {
     for (const {name,path} of worktrees()) {
-      if (name === 'prototype' || name?.startsWith('proto/')) console.log(name,end(name).slice(0,12),path);
+      if (name === target || name?.startsWith(prefix)) console.log(name,end(name).slice(0,12),path);
     }
     return;
   }
-  if (action === 'check' && !id) return check();
+  if (action === 'check' && !id) return ci ? checkCI() : check();
   if (!['work','integrate','cleanup'].includes(action) || !/^[1-9]\d*$/.test(id) ||
       extra.length || (option && !(action === 'work' && option === '--here')))
     throw Error('Expected work <ticket> [--here], list, check, integrate <ticket> or cleanup <ticket>.');
@@ -159,7 +196,7 @@ async function main([action,id,option,...extra]) {
   }
   try {
     if (action === 'work') await work(id,option === '--here');
-    if (action === 'integrate') integrate(id);
+    if (action === 'integrate') await integrate(id);
     if (action === 'cleanup') cleanup(id);
   } finally {
     rmdirSync(lock);

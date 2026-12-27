@@ -8,7 +8,7 @@ import {originalCommands} from './original-test-integrity.mjs';
 import {readClassifications} from './coverage/browser-only.mjs';
 import {currentMode, verifyControls, changedSyntaxFiles, prototypeCommands} from './prototype-policy.mjs';
 import {dependencies, dependencyKey} from './preflight-setup.mjs';
-import {buildReceipt, checkLocalGuards, formatReceiptBlock, sha256File} from './preflight-receipt.mjs';
+import {experimentalRef, buildReceipt, checkLocalGuards, formatReceiptBlock, sha256File} from './preflight-receipt.mjs';
 
 const args = process.argv.slice(2);
 const prototype = currentMode() === 'prototype';
@@ -158,6 +158,10 @@ async function full() {
   };
   if (!failures.length) {
     const head = execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
+    if (experimentalRef(execFileSync('git', ['branch','--show-current'], {encoding:'utf8'}).trim())) {
+      console.log('CI tooling branch. Hosted acceptance required. No receipt emitted.');
+      return;
+    }
     const tree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], {encoding: 'utf8'}).trim();
     const receipt = buildReceipt({
       head,

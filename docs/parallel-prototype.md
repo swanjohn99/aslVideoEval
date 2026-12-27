@@ -1,5 +1,7 @@
 # Parallel prototype work on one machine
 
+For CI infrastructure use [CI worktrees](ci-prototype.md) and the separate `ci:*` commands. Application tickets continue to use `prototype:*`.
+
 Use one clone with a permanent `prototype` checkout and a separate Git worktree for each ticket. The worktrees share Git refs and the integration lock. Separate clones do not share that lock. Reserve the permanent checkout for integration while tickets are active. Avoid independent Git operations there during integration.
 
 ## Start a ticket

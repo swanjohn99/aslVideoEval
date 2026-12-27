@@ -1,12 +1,12 @@
 # Functional testing strategy
 
-This document is the authoritative testing guide, combined with the shared safeguards in [AGENTS.md](../AGENTS.md) and the active branch workflow ([main-workflow.md](main-workflow.md) for `main`/feature/PR/detached/unknown branches, or [prototype-workflow.md](prototype-workflow.md) for the exact `prototype` branch).
+This document is the authoritative testing guide, combined with the shared safeguards in [AGENTS.md](../AGENTS.md) and the active branch workflow ([main-workflow.md](main-workflow.md) for `main`/feature/PR/detached/unknown branches, [ci-prototype.md](ci-prototype.md) for local CI tooling, or [prototype-workflow.md](prototype-workflow.md) for the exact `prototype` branch).
 
 ## Active testing rules
 
 ### How branch and testing rules combine
 
-- **Branch restrictions always apply.** On the exact `prototype` branch, [prototype-workflow.md](prototype-workflow.md) takes precedence and stops after lightweight preflight unless the owner explicitly requests extra testing or a production port. On every other branch (including `main`, feature branches, PRs, merge groups, detached HEAD, and unknown branches), all rules below apply alongside [main-workflow.md](main-workflow.md).
+- **Branch restrictions always apply.** On the exact `prototype` branch, [prototype-workflow.md](prototype-workflow.md) takes precedence and stops after lightweight preflight unless the owner explicitly requests extra testing or a production port. For local `ci-prototype` and registered CI ticket worktrees, use [CI tooling checks](ci-prototype.md). PRs and merge groups always retain production acceptance. On every other branch (including `main`, feature branches, PRs, merge groups, detached HEAD, and unknown branches), all rules below apply alongside [main-workflow.md](main-workflow.md).
 - **Owner approval always applies.** A test task never waives the requirement to obtain explicit, scope-specific owner permission before editing any existing test, fixture, mock, helper, snapshot, or expected result, on any branch.
 
 ### Automated, hybrid and manual tests
