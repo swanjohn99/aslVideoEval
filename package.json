@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "validate": "node scripts/validate.mjs",
     "dev": "node scripts/dev-local.mjs",
     "html:sync": "node scripts/html-partials.mjs",
     "html:check": "node scripts/html-partials.mjs --check",
