@@ -1,7 +1,7 @@
 // Local ticket worktrees never publish a prototype preflight receipt.
 import {execFileSync} from 'node:child_process';
 import {existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync} from 'node:fs';
-import {basename, dirname, join} from 'node:path';
+import {basename, dirname, join, normalize} from 'node:path';
 import {fetchPrototype} from './prototype-session.mjs';
 import {changedSyntaxFiles, prototypeCommands, verifyControls} from './prototype-policy.mjs';
 import {dependencies} from './preflight-setup.mjs';
@@ -44,7 +44,7 @@ function registration(id) {
   const path = worktrees().find(tree => tree.name === name)?.path;
   if (!path) throw Error('No active worktree for '+name);
   const info = JSON.parse(git('config','--local','--get','branch.'+name+'.prototypeTask'));
-  if (path !== info.path) throw Error('Ticket worktree moved. Inspect '+path);
+  if (normalize(path) !== normalize(info.path)) throw Error('Ticket worktree moved. Inspect '+path);
   const sha = end(name);
   ancestor(info.base,sha);
   return {...info,path,name,sha};
