@@ -2194,23 +2194,81 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
     }
   }
 
-  const startCommentRecording = () => {
+  const claimStudentRecordingAttempt = async target => {
+    const res = await fetch(`/api/classes-data/student/assignments/${encodeURIComponent(target.id)}/attempts`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        class_id: target.class_id,
+        assignment_version: String(target.definition_revision || target.content_revision_id || target.version || 'v1')
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error?.message || 'Could not start recording attempt.');
+    return data;
+  };
+
+  const startCommentRecording = async () => {
     if (!selected || posting || !composerOptions().video || participationBlocked()) return;
+    const target = selected;
+    const isStudentAssignment = !isTeacher && Boolean(target.is_assignment);
+    let effective = {
+      continuous_recording: Boolean(target.continuous_recording_only),
+      time_limit_seconds: target.extra_time_seconds ?? null,
+      max_attempts: target.max_attempts ?? null
+    };
+    if (isStudentAssignment && target.class_blobs && (effective.max_attempts !== null || effective.time_limit_seconds !== null)) {
+      if (navigator.onLine === false) {
+        say('Go online to start a limited recording attempt.', true);
+        return;
+      }
+      try {
+        const claimed = await claimStudentRecordingAttempt(target);
+        if (claimed?.effective_assessment) {
+          effective = {
+            continuous_recording: Boolean(claimed.effective_assessment.continuous_recording),
+            time_limit_seconds: claimed.effective_assessment.timed_recording ? claimed.effective_assessment.time_limit_seconds : null,
+            max_attempts: claimed.effective_assessment.max_attempts ?? null
+          };
+        }
+      } catch (error) {
+        say(error.message, true);
+        return;
+      }
+    }
     captureForVideo();
-    const id = draftKey(selected);
+    const id = draftKey(target);
     const labels = composerModeLabels({isStudyMaterial: isInstructionAuthoringMode(), hasVideo: composerHasVideo()});
     commentRecordingActive = true;
     void recordStudentSubmission({title: labels.recordTitle,
+      continuousRecordingOnly: isStudentAssignment && effective.continuous_recording,
+      maxDurationSeconds: isStudentAssignment ? effective.time_limit_seconds : null,
       onClose:()=>{commentRecordingActive=false;},
-      onSubmit: file => saveCommentFile(file, id, {autoPublish: true})})
+      onSubmit: file => {
+        file.recordingSource = 'recorded';
+        return saveCommentFile(file, id, {autoPublish: true});
+      }})
       .catch(error => {commentRecordingActive=false;say(error.message, true);});
   };
-  $('[data-record-feedback]').onclick = startCommentRecording;
-  $('[data-upload-feedback]').onclick = () => { if (selected && !posting && composerOptions().video && !participationBlocked()) { captureForVideo(); $('[data-comment-file]').click(); } };
+  $('[data-record-feedback]').onclick = () => { void startCommentRecording(); };
+  $('[data-upload-feedback]').onclick = () => {
+    if (!selected || posting || !composerOptions().video || participationBlocked()) return;
+    if (!isTeacher && selected.is_assignment && selected.continuous_recording_only) {
+      say('This assignment requires continuous camera recording. Video uploads are not allowed.', true);
+      return;
+    }
+    captureForVideo();
+    $('[data-comment-file]').click();
+  };
   $('[data-comment-file]').onchange = event => {
     const file = event.target.files?.[0], id = selected && draftKey(selected);
     event.target.value = '';
     if (!id || !file || posting || !composerOptions().video || participationBlocked()) return;
+    if (!isTeacher && selected?.is_assignment && selected.continuous_recording_only) {
+      say('This assignment requires continuous camera recording. Video uploads are not allowed.', true);
+      return;
+    }
     if (!isVideoFile(file)) { say('Choose a video file.', true); return; }
     const labels = composerModeLabels({isStudyMaterial: isInstructionAuthoringMode(), hasVideo: composerHasVideo()});
     openVideoPopup({file, title: labels.previewTitle, onUse: () => saveCommentFile(file, id, {autoPublish: true}), isUploader: true});

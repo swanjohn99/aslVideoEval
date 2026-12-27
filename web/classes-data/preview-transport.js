@@ -154,6 +154,16 @@ export function createPreviewTransport(){
         body:JSON.stringify(body)
       })).json();
     },
+    async readAssignmentAccommodations(classId,assignmentId){
+      return request('/teacher/classes/'+encodeURIComponent(classId)+'/assignments/'+encodeURIComponent(assignmentId)+'/accommodations');
+    },
+    async saveAssignmentAccommodation(classId,assignmentId,userId,body){
+      return (await response('/teacher/classes/'+encodeURIComponent(classId)+'/assignments/'+encodeURIComponent(assignmentId)+'/accommodations/'+encodeURIComponent(userId),{
+        method:'PUT',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(body)
+      })).json();
+    },
     async commitClass(req){
       const path='/teacher/classes/'+encodeURIComponent(req.class_id);
       if(req.action==='delete'){

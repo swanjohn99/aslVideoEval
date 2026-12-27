@@ -17,6 +17,7 @@ import {mountAuthoring} from '../studio-authoring.js';
 import {scheduleAuthoringPreload} from '../studio-authoring-preload.js';
 import {CloudflareStorage} from '../cloudflare-storage.js';
 import {openStudentAccessDialog} from './views/student-access-dialog.js';
+import {openStudentAccommodationsDialog} from './views/student-accommodations-dialog.js';
 import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 import {mountBackgroundActivity} from '../background-activity-ui.js';
 import {mountAccountMenu,signOutAccount} from '../account-menu.js';
@@ -332,12 +333,16 @@ function openClassAccess(course,{onState}={}){
     onUpdated:state=>onState?.(state)
   });
 }
-function openAssignmentAccess(item,course,{onState}={}){
+function assignmentDialogState(item,course){
   const cs=classState(course.id);
   const readOnlyClass=Boolean(course.read_only||course.archived_at);
   const blocked=Boolean(cs&&(cs.conflict||cs.rejected||cs.pending||cs.sending));
   const editableNow=canEdit()&&!readOnlyClass&&!blocked;
   const saved=Boolean((cs?.revision??0)>=1&&(!Array.isArray(cs?.savedAssignmentIds)||cs.savedAssignmentIds.includes(item.id)));
+  return {cs,editableNow,saved};
+}
+function openAssignmentAccess(item,course,{onState}={}){
+  const {cs,editableNow,saved}=assignmentDialogState(item,course);
   return openStudentAccessDialog({
     kind:'assignment',
     title:item.title||item.name,
@@ -353,6 +358,17 @@ function openAssignmentAccess(item,course,{onState}={}){
       return res;
     },
     onUpdated:state=>onState?.(state)
+  });
+}
+function openAssignmentAccommodations(item,course){
+  const {editableNow,saved}=assignmentDialogState(item,course);
+  return openStudentAccommodationsDialog({
+    title:item.title||item.name,
+    subtitle:course.title||course.name||'',
+    saved,
+    editable:editableNow,
+    loadAccommodations:()=>adapter.loadAssignmentAccommodations(course.id,item.id),
+    saveAccommodation:(userId,body)=>adapter.saveAssignmentAccommodation(course.id,item.id,userId,body)
   });
 }
 function invitationDisabledReason(course,cs){
@@ -769,17 +785,24 @@ function assignmentDialogOptions(kind,item,course,renameOnly){
     }
   };
 }
+function assignmentAccommodationsDialogOptions(kind,item,course,renameOnly){
+  if(kind!=='assignment'||!item||!course||renameOnly||item.assessment?.type==='quiz')return undefined;
+  return {
+    onOpenAccommodations:()=>{openAssignmentAccommodations(item,course);}
+  };
+}
 function editDialog({kind,item,unit,parent,course,renameOnly=false}){
   if(!canEdit()||course?.read_only||course?.archived_at)return;
   const returnFocus=activeFocusElement();
   const cs=kind==='class'&&item?classState(item.id):kind==='assignment'&&course?classState(course.id):null;
   const classOptions=classDialogOptions(kind,item,cs);
   const assignmentAccessOptions=assignmentDialogOptions(kind,item,course,renameOnly);
+  const assignmentAccommodationsOptions=assignmentAccommodationsDialogOptions(kind,item,course,renameOnly);
   const lockedActivity=kind==='assignment'&&item&&course?assignmentActivityFor(course.id,item.id):null;
   const onEditInStudio=buildEditInStudioOption({kind,item,unit,course,renameOnly,returnFocus});
   const editInStudioDisabledReason=()=>studioDisabledReason({editable:canEdit(),course,state:classState(course?.id)});
   if(kind==='assignment'&&!unit)unit=course?.units?.find(u=>(u.items||u.content_items||[]).some(i=>i.id===item?.id));
-  openNodeEditor({kind,item,course,unit,renameOnly,classOptions,assignmentAccessOptions,lockedActivity,canEdit,onEditInStudio,editInStudioDisabledReason,onDone:async ({name,patch})=>{
+  openNodeEditor({kind,item,course,unit,renameOnly,classOptions,assignmentAccessOptions,assignmentAccommodationsOptions,lockedActivity,canEdit,onEditInStudio,editInStudioDisabledReason,onDone:async ({name,patch})=>{
     if(!canEdit())throw Error('This workspace is read-only.');
     if(kind==='class'&&findCurrentClassNameMatch(courses(),name,{excludeId:item?.id,lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
     if(!item){
