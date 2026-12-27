@@ -3,6 +3,7 @@
 import {createClassArchiveStore} from './class-archive-store.js';
 import {importClassArchive} from './class-archive-api.js';
 import {readArchiveMedia} from './class-archive-format.js';
+import {createArchiveMediaSource} from './class-archive-playback.js';
 import {searchableBreadcrumb} from './searchable-breadcrumb.js';
 
 const el=(tag,cls='',text='')=>{const n=document.createElement(tag);if(cls)n.className=cls;n.textContent=text;return n;};
@@ -19,7 +20,7 @@ export function mountClassArchiveView(dialog,{getAccountId,onModeChange=()=>{}})
   const breadcrumb=$('[data-archive-breadcrumb]'),side=$('[data-archive-items]'),detail=$('[data-archive-detail]');
   const heading=$('[data-archive-item-title]'),mediaHost=$('[data-archive-media]'),snapshot=$('[data-archive-snapshot]');
   let owner=null,store=null,rows=[],record=null,unitId=null,itemId=null,kind='assignment',selected=null;
-  let importJob=null,mediaJob=null,url=null,epoch=0;
+  let importJob=null,mediaJob=null,mediaRelease=null,epoch=0;
   function account(){
     const value=String(getAccountId()||'');
     if(!value)throw Error('Sign in to view your archives.');
@@ -31,7 +32,7 @@ export function mountClassArchiveView(dialog,{getAccountId,onModeChange=()=>{}})
   function clearMedia(){
     mediaJob?.abort();mediaJob=null;
     mediaHost.querySelectorAll('video,audio').forEach(v=>{v.pause();v.removeAttribute('src');v.load();});
-    if(url){URL.revokeObjectURL(url);url=null;}
+    if(mediaRelease){mediaRelease();mediaRelease=null;}
     mediaHost.replaceChildren();
   }
   function reset(){
@@ -189,12 +190,15 @@ export function mountClassArchiveView(dialog,{getAccountId,onModeChange=()=>{}})
       if(existing&&existing.dataset.assetId===assetId&&existing.src){existing.currentTime=at;void existing.play().catch(()=>{});return;}
       clearMedia();job=new AbortController();mediaJob=job;
       mediaHost.append(el('p','muted','Opening local video…'));
-      const blob=await readArchiveMedia(record.file,record.key,descriptor,{signal:job.signal});
-      if(job.signal.aborted||currentRecord!==record||!dialog.open)return;
-      check();url=URL.createObjectURL(blob);
+      const source=await createArchiveMediaSource({
+        file:record.file,key:record.key,descriptor,checkAccount:check,signal:job.signal,
+        onError:err=>{if(dialog.open&&mediaJob===job){clearMedia();mediaHost.replaceChildren(el('p','class-archive-status',err.message));}}
+      });
+      if(job.signal.aborted||currentRecord!==record||!dialog.open){source.release();return;}
+      check();mediaRelease=source.release;
       const player=el('video');player.controls=true;player.playsInline=true;player.preload='metadata';player.dataset.assetId=assetId;
       player.addEventListener('loadedmetadata',()=>{if(at)player.currentTime=Math.min(at,player.duration||at);},{once:true});
-      player.src=url;mediaHost.replaceChildren(player);void player.play().catch(()=>{});
+      player.src=source.url;mediaHost.replaceChildren(player);void player.play().catch(()=>{});
     }catch(e){if(e.name!=='AbortError'&&dialog.open&&(!job||mediaJob===job))mediaHost.replaceChildren(el('p','class-archive-status',e.message));}
   }
   async function saveAttachment(node){

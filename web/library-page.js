@@ -18,6 +18,7 @@ import {createStandaloneResponseRequest} from './response-library-adapter.js';
 import {mountAuthoring} from './studio-authoring.js';
 import {scheduleAuthoringPreload} from './studio-authoring-preload.js';
 import {loadLibraryAuthoringTarget,saveLibraryAuthoringPatch} from './classes-data/library-authoring-source.js';
+import {createLibraryMediaResolver} from './classes-data/library-pending-media.js';
 
 const type=libraryType(location.search);
 const storage=new CloudflareStorage();
@@ -70,7 +71,7 @@ async function boot(user=null){
     const start=async acquired=>{
       const owns=()=>acquired&&session.snapshot().active&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id));
       catalog=createLibraryCatalog({accountId:identity.id,authorize,onSaved:()=>syncLibraryClasses(identity.id),
-        canWrite:kind=>kind===blobType&&owns(),canExport:owns});
+        canWrite:kind=>kind===blobType&&owns(),canExport:owns,resolveMedia:createLibraryMediaResolver({storage})});
       workspace=catalog.workspace(blobType);
       const resume=()=>{if(owns())void syncLibraryClasses(identity.id).catch(console.warn);};
       if(acquired)void syncLibraryClasses(identity.id).catch(console.warn);
@@ -137,6 +138,7 @@ async function openLibraryAuthoring(target){
     backLabel:'← Back to '+blobType[0].toUpperCase()+blobType.slice(1)+' Library',
     breadcrumb:resolved.breadcrumb,
     editor:readOnly?null:editor,
+    viewerMedia:()=>storage,
     actions:{
       addToLibrary:!readOnly&&entryId!==nodeId?()=>catalog.addCopy(currentItem,resolved.kind):null,
       back:()=>closeEmbeddedAuthoring()
@@ -157,7 +159,7 @@ function decorateResponseLibraryHeader(library){
   const brand=header?.querySelector('.library-brand');
   if(brand&&!brand.querySelector('.brand-caption')){
     const label=document.createElement('span');
-    label.textContent='VisiblyEd';
+    label.textContent='VisiblyEd ';
     const caption=document.createElement('span');
     caption.className='brand-caption';
     caption.textContent='CLIPRESPONSE';

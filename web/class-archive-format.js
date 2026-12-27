@@ -2,12 +2,13 @@
 // markup or live media URLs. Every record is AEAD-bound to its file and index.
 // The server-signed manifest and completion seal are verified on import.
 import {CHUNK_BYTES,DIGEST_ALG,hashChunk,computeContentFingerprint} from '../shared/media-fingerprint.js';
+import {computeArchiveMediaDigest,validateArchiveAssetIds,MAX_ARCHIVE_MEDIA_BYTES} from '../shared/classes-data/class-archive-integrity.js';
 
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true});
 const MAGIC=encoder.encode('CLIPRESPONSE-ARCHIVE-1\n');
 const HEADER_BYTES=MAGIC.length+16;
-const MAX_HEADER=34_000_000,MAX_DESCRIPTOR=4096,MAX_MEDIA=2*1024*1024*1024;
-const MAX_ASSETS=10000;
+const RECORD_OVERHEAD=32;
+const MAX_HEADER=34_000_000,MAX_DESCRIPTOR=4096,MAX_MEDIA=MAX_ARCHIVE_MEDIA_BYTES;
 const hex64=/^[a-f0-9]{64}$/;
 const error=message=>Error(message);
 const abort=signal=>{if(signal?.aborted)throw new DOMException('Archive operation canceled.','AbortError');};
@@ -25,10 +26,9 @@ function readManifest(envelope,ownerId){
   if(typeof envelope?.payload!=='string'||typeof envelope.signature!=='string'||!hex64.test(envelope.signature))throw error('Invalid archive manifest.');
   const manifest=JSON.parse(envelope.payload);
   if(manifest?.format!=='clipresponse-class-archive-manifest'||manifest.version!==1||
-    !manifest.course?.id||!Array.isArray(manifest.course.units)||!Array.isArray(manifest.responses)||!Array.isArray(manifest.threads)||
-    !Array.isArray(manifest.asset_ids)||manifest.asset_ids.length>MAX_ASSETS||
-    manifest.asset_ids.some((id,i)=>typeof id!=='string'||!id||id.length>128||(i>0&&id<=manifest.asset_ids[i-1])))
+    !manifest.course?.id||!Array.isArray(manifest.course.units)||!Array.isArray(manifest.responses)||!Array.isArray(manifest.threads))
     throw error('Unsupported archive manifest.');
+  try{validateArchiveAssetIds(manifest.asset_ids);}catch{throw error('Unsupported archive manifest.');}
   if(manifest.owner_id!==ownerId)throw error('Sign in with the original account to open this archive.');
   return manifest;
 }
@@ -78,13 +78,14 @@ export async function writeClassArchive({sink,key,envelope,ownerId,authorize,loa
   if(encoded.byteLength>MAX_HEADER)throw error('Archive manifest is too large.');
   const nonce=crypto.getRandomValues(new Uint8Array(16));
   await sink.write(concat(MAGIC,nonce));
-  const write=createWriter(sink,key,nonce),seen=new Set();
+  const write=createWriter(sink,key,nonce),seen=new Set(),media=[];
   await write(encoded);
   for(const [index,id] of manifest.asset_ids.entries()){
     abort(signal);
     onProgress({phase:'export',done:index,total:manifest.asset_ids.length});
     const descriptor=mediaDescriptor(await authorize(id),id);
     const fingerprint=fingerprintKey(descriptor),duplicate=seen.has(fingerprint);
+    media.push({id:descriptor.id,digestAlg:DIGEST_ALG,digest:descriptor.digest,size:descriptor.size});
     await write(json({...descriptor,duplicate}));
     if(duplicate)continue;
     const blob=await loadBlob(id,descriptor);
@@ -101,7 +102,8 @@ export async function writeClassArchive({sink,key,envelope,ownerId,authorize,loa
     seen.add(fingerprint);
   }
   abort(signal);
-  const completion=await finalize(envelope);
+  const mediaDigest=await computeArchiveMediaDigest(manifest.asset_ids,media);
+  const completion=await finalize(envelope,mediaDigest);
   if(typeof completion!=='string'||!hex64.test(completion))throw error('Export completion was not authorized.');
   abort(signal);await write(json({completion}));
   onProgress({phase:'export',done:manifest.asset_ids.length,total:manifest.asset_ids.length});
@@ -136,7 +138,8 @@ export async function inspectClassArchive({file,key,ownerId,verify,onProgress=()
   const {completion}=parse(await reader.record(MAX_DESCRIPTOR));
   if(typeof completion!=='string'||!hex64.test(completion)||reader.position().offset!==file.size)throw error('Archive export was not completed.');
   abort(signal);
-  await verify(envelope,completion);
+  const mediaDigest=await computeArchiveMediaDigest(manifest.asset_ids,media);
+  await verify(envelope,completion,mediaDigest);
   abort(signal);onProgress({phase:'import',done:media.length,total:media.length});
   return {manifest,envelope,completion,media};
 }
@@ -152,4 +155,114 @@ export async function readArchiveMedia(file,key,descriptor,{signal}={}){
     chunks.push(bytes);
   }
   return new Blob(chunks,{type:descriptor.mime});
+}
+
+function awaitWithSignal(promise,signal){
+  if(!signal)return promise;
+  if(signal.aborted)return Promise.reject(new DOMException('Archive operation canceled.','AbortError'));
+  return new Promise((resolve,reject)=>{
+    const onAbort=()=>reject(new DOMException('Archive operation canceled.','AbortError'));
+    signal.addEventListener('abort',onAbort,{once:true});
+    promise.then(
+      value=>{signal.removeEventListener('abort',onAbort);resolve(value);},
+      err=>{signal.removeEventListener('abort',onAbort);reject(err);}
+    );
+  });
+}
+
+// Bounded-memory random-access reader for archive media chunks and byte ranges.
+// Every chunk is AES-GCM authenticated against the archive nonce and sequence.
+export function createArchiveMediaReader(file,key,descriptor,{maxCachedChunks=2}={}){
+  if(!descriptor||!Number.isSafeInteger(descriptor.size)||descriptor.size<1||descriptor.size>MAX_MEDIA||
+    !Number.isSafeInteger(descriptor.offset)||descriptor.offset<HEADER_BYTES||
+    !Number.isSafeInteger(descriptor.sequence)||descriptor.sequence<0){
+    throw error('Invalid archive media descriptor.');
+  }
+  const limit=Math.max(1,Number.isInteger(maxCachedChunks)?maxCachedChunks:2);
+  const chunkCount=Math.ceil(descriptor.size/CHUNK_BYTES);
+  const cache=new Map(),pending=new Map();
+  let noncePromise=null,closed=false;
+
+  const getNonce=()=>{
+    if(!noncePromise)noncePromise=header(file).catch(err=>{noncePromise=null;throw err;});
+    return noncePromise;
+  };
+
+  async function decryptChunk(chunkIndex,signal){
+    abort(signal);
+    const nonce=await getNonce();
+    abort(signal);
+    const expected=Math.min(CHUNK_BYTES,descriptor.size-chunkIndex*CHUNK_BYTES);
+    const offset=descriptor.offset+chunkIndex*(CHUNK_BYTES+RECORD_OVERHEAD);
+    const sequence=descriptor.sequence+chunkIndex;
+    const bytes=await createReader(file,key,nonce,{offset,sequence}).record(expected);
+    abort(signal);
+    if(bytes.length!==expected)throw error('Archive media is incomplete.');
+    if(!closed){
+      cache.delete(chunkIndex);
+      while(cache.size>=limit)cache.delete(cache.keys().next().value);
+      cache.set(chunkIndex,bytes);
+    }
+    return bytes;
+  }
+
+  async function readChunk(chunkIndex,{signal}={}){
+    abort(signal);
+    if(closed)throw new DOMException('Archive operation canceled.','AbortError');
+    if(!Number.isSafeInteger(chunkIndex)||chunkIndex<0||chunkIndex>=chunkCount)throw error('Invalid archive media chunk.');
+    if(cache.has(chunkIndex)){
+      const cached=cache.get(chunkIndex);
+      cache.delete(chunkIndex);cache.set(chunkIndex,cached);
+      return cached;
+    }
+    let entry=pending.get(chunkIndex);
+    if(!entry){
+      const controller=new AbortController();
+      entry={waiters:0,controller,promise:null};
+      entry.promise=decryptChunk(chunkIndex,controller.signal).finally(()=>{
+        if(pending.get(chunkIndex)===entry)pending.delete(chunkIndex);
+      });
+      pending.set(chunkIndex,entry);
+    }
+    entry.waiters++;
+    try{return await awaitWithSignal(entry.promise,signal);}
+    finally{
+      entry.waiters--;
+      if(entry.waiters===0)entry.controller.abort();
+    }
+  }
+
+  async function readRange(start,end,{signal}={}){
+    abort(signal);
+    if(closed)throw new DOMException('Archive operation canceled.','AbortError');
+    if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<start||end>=descriptor.size){
+      throw error('Invalid archive media byte range.');
+    }
+    const firstChunk=Math.floor(start/CHUNK_BYTES),lastChunk=Math.floor(end/CHUNK_BYTES);
+    if(firstChunk===lastChunk){
+      const chunk=await readChunk(firstChunk,{signal});
+      const offsetInChunk=start-firstChunk*CHUNK_BYTES;
+      return chunk.slice(offsetInChunk,offsetInChunk+(end-start+1));
+    }
+    const out=new Uint8Array(end-start+1);
+    let written=0;
+    for(let index=firstChunk;index<=lastChunk;index++){
+      abort(signal);
+      const chunk=await readChunk(index,{signal});
+      const chunkStart=index*CHUNK_BYTES;
+      const from=index===firstChunk?start-chunkStart:0;
+      const to=index===lastChunk?end-chunkStart+1:chunk.length;
+      out.set(chunk.subarray(from,to),written);
+      written+=to-from;
+    }
+    return out;
+  }
+
+  function close(){
+    closed=true;
+    for(const entry of pending.values())entry.controller.abort();
+    pending.clear();cache.clear();
+  }
+
+  return {size:descriptor.size,mime:descriptor.mime,chunkCount,readChunk,readRange,close};
 }

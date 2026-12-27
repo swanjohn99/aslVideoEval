@@ -1,0 +1,15 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "shared/classes-data/class-archive-integrity.js",
+    "cloudflare/class-archive-signing.js",
+    "cloudflare/class-archive.js",
+    "cloudflare/lms.js",
+    "web/class-archive-api.js",
+    "web/class-archive-format.js"
+  ],
+  "reason": "Seal class archive completion with a server-verified media fingerprint digest so tampered media bytes or mismatched descriptors fail verification.",
+  "name": "Archive completion seal binds server-verified media integrity digest",
+  "message": "RED-GREEN: archive completion seal must reject tampered or mismatched media integrity digests"
+}

@@ -1,0 +1,14 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/library-import-duplicates.js",
+    "web/library-zip.js",
+    "web/teaching-library-transfer.js",
+    "web/teaching-library.js",
+    "web/classes-data/library-classes-controller.js"
+  ],
+  "reason": "Detect duplicate library entries via canonical title normalization and content fingerprinting during local-first ZIP imports.",
+  "name": "Local-first library ZIP import normalizes titles and fingerprints duplicate media",
+  "message": "RED-GREEN: library ZIP import must normalize title keys and compute canonical media fingerprints for duplicate detection"
+}

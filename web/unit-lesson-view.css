@@ -265,14 +265,14 @@
   max-height:44vh;
 }
 .unit-watch.composer-open:has(>.unit-player[hidden])>.unit-stage-composer{
-  flex:1 1 auto;min-height:280px;
+  flex:0 0 auto;
 }
 /* Standalone authoring replaces only stage content, not its header or thread. */
 .unit-watch.composer-standalone>:is([data-focused-text],.unit-player,.unit-timeline,.unit-controls,.unit-markers,[data-quiz-checkpoint]){
   display:none!important;
 }
 .unit-watch.composer-standalone>.unit-stage-composer{
-  flex:1 1 auto;min-height:280px;
+  flex:0 0 auto;
 }
 .unit-watch.composer-standalone>.unit-stage-composer #unit-comment-body{
   flex:1 1 auto;min-height:180px;
@@ -307,6 +307,14 @@
 }
 .unit-composer-footer .unit-video-compose{margin-top:0}
 .unit-composer-footer .unit-compose-row{margin-top:0;display:flex;align-items:center;gap:8px;margin-left:auto}
+.unit-stage-composer button:not(.primary):disabled,
+.unit-stage-composer button:not(.primary):disabled:hover{
+  opacity:1;
+  background:var(--ui-soft);
+  border-color:var(--ui-line);
+  color:var(--ui-muted);
+  cursor:not-allowed;
+}
 
 .unit-assignment-notice{
   flex:0 0 auto;
@@ -418,8 +426,11 @@
   border-left-color:var(--instruction-accent);background:var(--instruction-group-surface);
   padding:5px;gap:4px;
 }
+.unit-discussion .unit-instruction-group:empty,
+.unit-discussion .unit-instruction-group:has(>.unit-instruction-body:empty:only-child){display:none}
 .unit-instruction-summary{cursor:pointer;font-weight:600;font-size:.86rem;overflow-wrap:anywhere}
 .unit-instruction-body{display:grid;gap:5px;margin-top:5px;min-width:0}
+.unit-instruction-body:empty{display:none}
 .unit-instruction-body>.unit-comment{margin:0;min-width:0}
 .unit-discussion .unit-comment.is-instruction{
   background:var(--instruction-surface);border-inline-start:3px solid var(--instruction-accent);
@@ -453,6 +464,7 @@
 .unit-discussion .unit-instructions-actions{
   background:var(--instruction-group-surface);border-radius:6px;padding:2px 6px;
 }
+.unit-discussion .unit-instructions-actions:empty{display:none}
 .unit-discussion .unit-submissions-heading{
   background:var(--discussion-surface);border-inline-start:3px solid var(--discussion-accent);
   border-radius:5px;padding:6px 8px;

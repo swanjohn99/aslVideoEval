@@ -13,6 +13,8 @@ summary: How class timezones, inherited dates, due dates, grace periods, and fin
 - If a child item leaves a start or end date blank, it inherits the effective date from its parent.
 - Assignments can also specify an exact start clock time in the class timezone.
 
+If you change submission settings, wait for the settings window to close after you save. If your browser asks whether to leave, choose **Stay** to keep your edits and retry a failed save. Leaving may discard unsaved edits and does not cancel a save already sent.
+
 ## Due date versus final submission date {#due-date-and-grace}
 
 - An assignment's **Due date** is its scheduled end date.

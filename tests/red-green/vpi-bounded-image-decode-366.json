@@ -1,0 +1,11 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "shared/classes-data/rich-text-attachment.js",
+    "web/image-optimization.js"
+  ],
+  "reason": "Bounded picture decode (#366) reads image dimensions from bounded headers before decoding and rejects inputs exceeding 50 MiB or 60 megapixels without invoking createImageBitmap.",
+  "name": "bounded picture decode rejects >60 MP images from headers before createImageBitmap (#366)",
+  "message": "RED-GREEN: optimizeAttachmentImage must reject >60 MP PNG headers with IMAGE_DIMENSIONS_TOO_LARGE before decoding",
+  "browser": "none"
+}

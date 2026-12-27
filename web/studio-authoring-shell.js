@@ -20,20 +20,65 @@ function instructionEntry(item, source, locked) {
 }
 
 function moveAccountActions(root, signal) {
-  const header = root.querySelector('.authoring-header');
+  const target = root.querySelector('[data-authoring-actions]') || root.querySelector('.authoring-header');
   for (const id of ['background-activity','account-menu-host']) {
     const node = document.getElementById(id);
     if (!node) continue;
     const slot = document.createComment(id);
     node.before(slot);
-    header.append(node);
+    target.append(node);
     signal.addEventListener('abort', () => slot.replaceWith(node), {once:true});
   }
 }
 
+// Library snapshots store the quiz separately from the Classes assessment.
+function viewerItem(item){
+  if(!item.quiz || item.assessment)return item;
+  const {quiz,...saved}=item;
+  return {...saved,assessment:{...quiz,type:'quiz'}};
+}
+
+function showViewerChoices(stage,item){
+  const questions=item.assessment?.questions || [];
+  stage.querySelectorAll('[data-authoring-quiz-row-meta]').forEach((meta,index)=>{
+    const choices=questions[index]?.choices;
+    if(choices?.length)meta.append(' · '+choices.map((text,i)=>String(i+1)+'. '+text).join(' · '));
+  });
+}
+
+function bindAddToLibraryButton(root, {addToLibrary, canWrite, isSyncingMedia, hasPendingMedia, isBusy, report, signal}) {
+  const copy = document.createElement('button');
+  copy.type = 'button'; copy.className = 'secondary'; copy.textContent = 'Add to Library'; copy.setAttribute('data-testid', 'add-to-library');
+  const actionsHost = root.querySelector('[data-authoring-actions]') || root.querySelector('.authoring-header');
+  const firstAccountControl = actionsHost.querySelector('#background-activity, #account-menu-host');
+  if (firstAccountControl) firstAccountControl.before(copy);
+  else actionsHost.append(copy);
+  signal.addEventListener('abort', () => copy.remove(), {once:true});
+  copy.onclick = async () => {
+    if (!canWrite() || copy.disabled) return;
+    if (isSyncingMedia() || hasPendingMedia()) {
+      report(isSyncingMedia() ? 'Wait for the video to finish saving before copying.' : 'Select Retry pending video before copying.');
+      return;
+    }
+    if (isBusy()) {
+      report('Finish the current instruction edit before copying. You do not need to save the parent workspace.');
+      return;
+    }
+    copy.disabled = true;
+    try {
+      const result = await addToLibrary();
+      if (signal.aborted) return;
+      report(result.status === 'saved' ? 'Copy saved to Library.' : result.status === 'pending' ? 'Copy saved locally; sync pending. See Activity.' : 'Copy needs attention. See Activity.');
+    } catch (error) { if (!signal.aborted) report(error.message); }
+    finally { copy.disabled = false; }
+  };
+}
+
 export function bindStudioShell(root, options, active, signal) {
   const {source, editor, readOnly, isLocked} = options;
-  const mode = readOnly ? 'read-only' : 'edit';
+  const {mode,storage,initialItem} = readOnly
+    ? {mode:'read-only',storage:options.viewerMedia(),initialItem:viewerItem(options.item)}
+    : {mode:'edit',storage:editor.media,initialItem:options.item};
   const status = root.querySelector('[data-authoring-status]');
   const stage = root.querySelector('#unit-discussion');
   const styles = document.querySelectorAll('link[data-studio-style]');
@@ -44,7 +89,7 @@ export function bindStudioShell(root, options, active, signal) {
   root.querySelector('.authoring-header').toggleAttribute('data-read-only',Boolean(readOnly));
   root.querySelector('#authoring-title').textContent = readOnly ? 'Studio' : 'Studio · Edit';
   moveAccountActions(root, signal);
-  let item = options.item;
+  let item = initialItem;
   let saving = false;
   const canWrite = () => !readOnly && active();
   const entry = instructionEntry(item, source, isLocked?.());
@@ -62,12 +107,13 @@ export function bindStudioShell(root, options, active, signal) {
   };
   const responses = readOnly ? null : workspaceResponses(editor.media, canWrite, status);
   let replacing = false;
-  const mediaIntents=readOnly||!editor.media?.mediaSession?.userId?null:studioMediaIntents(editor.media.mediaSession,['instructions',source]);
+  const session=storage?.mediaSession;
+  const mediaIntents=readOnly||!session?.userId?null:studioMediaIntents(session,['instructions',source]);
   const retryMedia=document.createElement('button');
   retryMedia.type='button';retryMedia.textContent='Retry pending video';retryMedia.hidden=true;
   status.after(retryMedia);
   signal.addEventListener('abort',()=>retryMedia.remove(),{once:true});
-  let recovering=false;
+  let recovering=false, syncingMedia=false;
   const updateInstruction = async patch => {
     if (!patch || !canWrite() || isLocked?.()) throw Error('Instructions are no longer editable. The pending video is retained.');
     await save(patch);
@@ -107,6 +153,7 @@ export function bindStudioShell(root, options, active, signal) {
       const pending=await mediaIntents.pending();
       if(!canWrite())return;
       retryMedia.hidden=!pending.length;
+      if(pending.length)syncingMedia=true;
       for(const row of pending){
         status.textContent='Video saved locally. Synchronizing… You may go Back and reopen this item to resume.';
         const assetId=await mediaIntents.resolve(row,{retry:reviewChanges});
@@ -117,7 +164,7 @@ export function bindStudioShell(root, options, active, signal) {
         retryMedia.hidden=true;status.textContent='Video saved.';
       }
     }catch(error){if(canWrite()){status.textContent=error.message;retryMedia.hidden=false;}}
-    finally{recovering=false;}
+    finally{recovering=false;syncingMedia=false;}
   }
   retryMedia.onclick=()=>void resumeMedia(true);
   if(mediaIntents)void resumeMedia();
@@ -178,7 +225,7 @@ export function bindStudioShell(root, options, active, signal) {
     dialog.showModal();
   };
   const discussion = mountUnitDiscussion(stage, {
-    entry, mode, canWrite, onItemUpdated:null, isTeacher:true, userId:source.accountId, storage:editor.media,
+    entry, mode, canWrite, onItemUpdated:null, isTeacher:true, userId:source.accountId, storage,
     chooseFeedbackLibrary:responses?.choose, saveFeedbackLibrary:responses?.save,
     onQueueInstructionVideo:readOnly?null:async(file,record)=>{
       if(!canWrite()||isLocked?.())throw Error('Instructions are locked.');
@@ -221,25 +268,18 @@ export function bindStudioShell(root, options, active, signal) {
     onSavePatch:save, onRefreshItem:updated => quiz.refresh(updated), onError:report, onStatus:report
   });
   quiz.refresh(item);
+  if(readOnly)showViewerChoices(stage,item);
   const dialog = stage.querySelector('[data-checkpoint-editor]');
-  if(!readOnly&&options.actions?.addToLibrary){
-    const copy=document.createElement('button');
-    copy.type='button';copy.className='secondary';copy.textContent='Add to Library';copy.setAttribute('data-testid','add-to-library');
-    root.querySelector('.authoring-header').append(copy);
-    signal.addEventListener('abort',()=>copy.remove(),{once:true});
-    copy.onclick=async()=>{
-      if(!canWrite()||copy.disabled)return;
-      if(saving||replacing||quiz.isSaving()||dialog.open||discussion.hasPendingWork()||quiz.isDirty()||responses?.busy()){
-        report('Finish the current instruction edit before copying. You do not need to save the parent workspace.');
-        return;
-      }
-      copy.disabled=true;
-      try{
-        const result=await options.actions.addToLibrary();
-        report(result.status==='saved'?'Copy saved to Library.':result.status==='pending'?'Copy saved locally; sync pending. See Activity.':'Copy needs attention. See Activity.');
-      }catch(error){report(error.message);}
-      finally{copy.disabled=false;}
-    };
+  if (!readOnly && options.actions?.addToLibrary) {
+    bindAddToLibraryButton(root, {
+      addToLibrary:options.actions.addToLibrary,
+      canWrite,
+      isSyncingMedia:() => syncingMedia,
+      hasPendingMedia:() => !retryMedia.hidden,
+      isBusy:() => saving || replacing || quiz.isSaving() || dialog.open || discussion.hasPendingWork() || quiz.isDirty() || responses?.busy(),
+      report,
+      signal
+    });
   }
   stage.querySelector('[data-quiz-preview]').onclick = () => {
     const questions = item.assessment?.questions || [];
