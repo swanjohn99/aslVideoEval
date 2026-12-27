@@ -58,11 +58,11 @@ function studyCommentInstruction(comment, seen) {
 
 // Project an owned lesson or assignment into its prompt and own study comments.
 // Never reads discussion threads, replies, submissions, feedback or quiz answers.
-export function authoringItemInstructions(item) {
+export function authoringItemInstructions(item, {viewClassSnapshot = false} = {}) {
   if (!item || typeof item !== 'object') return [];
   const kind = item.library_type || item.type || null;
   if (kind && kind !== 'lesson' && kind !== 'assignment') return [];
-  if (isLinkedLibraryNode(item)) return [];
+  if (isLinkedLibraryNode(item) && !viewClassSnapshot) return [];
   const result = [];
   const seen = new Set();
   const prompt = promptInstruction(item, kind === 'assignment' || Boolean(item.is_assignment));
