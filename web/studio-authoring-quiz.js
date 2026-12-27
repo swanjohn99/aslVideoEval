@@ -136,6 +136,8 @@ export function mountAuthoringQuiz({
 
   let stagedQuiz = null;
   let switching = false;
+  let lastTime = Number(player.currentTime) || 0;
+  let pausedAtId = null;
   const locked = () => Boolean(entry.locked || isLocked?.());
   const isQuizMode = () => Boolean(entry.is_assignment && (isQuizAssignment(getItem()) || stagedQuiz));
   const effectiveItem = () => {
@@ -188,7 +190,7 @@ export function mountAuthoringQuiz({
     if (readOnly || !canWrite() || locked() || !isQuizMode()) return;
     setNotice('');
     player.pause();
-    const seconds = Math.max(0, Math.floor(Number(player.currentTime) || 0));
+    const seconds = Math.max(0, Number(player.currentTime) || 0);
     openQuestionsPanel();
     quiz.openNewAt(seconds);
   }
@@ -395,6 +397,29 @@ export function mountAuthoringQuiz({
   controls.openBtn.addEventListener('click', () => openQuestionsPanel(), {signal});
   controls.quickAddBtn?.addEventListener('click', () => openAddQuickQuestion(), {signal});
   cancelStagedBtn?.addEventListener('click', () => cancelStagedSwitch(), {signal});
+  player.addEventListener('timeupdate', () => {
+    const now = Number(player.currentTime) || 0;
+    if (!isQuizMode() || player.paused || player.seeking || quiz.isDirty() || quiz.isSaving()) {
+      lastTime = now;
+      return;
+    }
+    const questions = effectiveItem()?.assessment?.questions || [];
+    const hit = questions.find(q => {
+      const at = (Number(q.timestamp_ms) || 0) / 1000;
+      return q.id !== pausedAtId && at > lastTime + 0.0001 && at <= now + 0.06;
+    });
+    if (!hit) { lastTime = now; return; }
+    const at = (Number(hit.timestamp_ms) || 0) / 1000;
+    player.pause();
+    pausedAtId = hit.id;
+    lastTime = at;
+    discussion.seekTo(at);
+    openQuestionsPanel();
+  }, {signal});
+  player.addEventListener('seeking', () => {
+    pausedAtId = null;
+    lastTime = Number(player.currentTime) || 0;
+  }, {signal});
   quizHost.querySelector('[data-quiz-preview]')?.addEventListener('click', () => {
     const questions = effectiveItem()?.assessment?.questions || [];
     if (!questions.length) return report('Add a quiz question first.');

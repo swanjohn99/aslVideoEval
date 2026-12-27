@@ -158,7 +158,7 @@ test('Issue #635: Quiz mode toggle, destructive confirmation, shared sliding Que
   await sharedPanel.waitFor({state: 'visible'});
   const form = sharedPanel.locator('[data-authoring-quiz-form]');
   await form.waitFor({state: 'visible'});
-  assert.equal(await form.locator('[data-authoring-quiz-seconds]').inputValue(), '2');
+  assert.ok(Math.abs(Number(await form.locator('[data-authoring-quiz-seconds]').inputValue()) - 2) < 0.05);
   await form.locator('[data-authoring-quiz-prompt]').fill('What sign appears at 2s?');
   await form.locator('[data-authoring-quiz-choices]').fill('Hello\nGoodbye');
   await form.locator('[data-authoring-quiz-correct]').selectOption('0');

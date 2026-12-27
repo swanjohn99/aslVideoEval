@@ -416,9 +416,10 @@ export function bindAssessmentQuizPanel(root, {
     if (!active() || saving || !canEdit()) return;
     onError('');
     editingQuestionId = existing?.id || null;
-    const defaultSec = existing
-      ? Math.floor((existing.timestamp_ms || 0) / 1000)
-      : Math.max(0, Math.floor(Number(overrideSeconds ?? getPlayerSeconds()) || 0));
+    const rawSec = existing
+      ? (existing.timestamp_ms || 0) / 1000
+      : Math.max(0, Number(overrideSeconds ?? getPlayerSeconds()) || 0);
+    const defaultSec = String(Math.round(rawSec * 100) / 100);
     dirty = false;
     populateQuizForm(els, existing, defaultSec, syncTypeFields, syncChoices);
   }
@@ -517,7 +518,7 @@ export function bindAssessmentQuizPanel(root, {
     saveQuestionForm,
     captureTime: () => {
       if (!els.secondsEl) return;
-      els.secondsEl.value = String(Math.max(0, Math.floor(Number(getPlayerSeconds()) || 0)));
+      els.secondsEl.value = String(Math.round(Math.max(0, Number(getPlayerSeconds()) || 0) * 100) / 100);
       dirty = true;
     },
     onTypeChange: () => { syncTypeFields(); dirty = true; },
