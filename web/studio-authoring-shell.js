@@ -250,6 +250,7 @@ export function bindStudioShell(root, options, active, signal) {
   const discussion = mountUnitDiscussion(stage, {
     entry, mode, canWrite, onItemUpdated:null, isTeacher:true, userId:source.accountId, storage,
     stageHeaderTarget: header ? stageMeta : null,
+    onStageTargetChange: () => quizBridge?.syncVisibility?.(),
     chooseFeedbackLibrary:responses?.choose, saveFeedbackLibrary:responses?.save,
     isQuizMode: () => Boolean(quizBridge?.isQuizMode()),
     onAddQuickQuestion: () => quizBridge?.openAddQuickQuestion(),
@@ -281,6 +282,7 @@ export function bindStudioShell(root, options, active, signal) {
       const retained = (item.comments || []).filter(row => !ids.has(row.id));
       await save({comments:[...comments, ...retained]});
       entry.comments = comments;
+      quizBridge?.refresh();
     }
   });
   signal.addEventListener('abort', () => discussion.destroy(), {once:true});

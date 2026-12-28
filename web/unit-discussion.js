@@ -190,7 +190,7 @@ function subscribeDiscussionUpdates({embedded, isTeacher, storage, commentContro
   return {unsubscribeMedia, unsubscribeComments};
 }
 
-export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = false, onExitDraftMode = null, stageHeaderTarget = null, ...rest} = {}) { const {entry, mode, canWrite, onInstructionAction, isTeacher, userId, storage, onItemUpdated, onSaveLibraryContent, onSaveLibraryComments, onQueueInstructionVideo, fromClasses, backHref, backLabel, onNavigateBack, onReviewCounts, chooseFeedbackLibrary, saveFeedbackLibrary, getFeedbackShortcuts, isQuizMode, onAddQuickQuestion} = normalizeDiscussionOptions({isDraftIsolated, onExitDraftMode, ...rest});
+export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = false, onExitDraftMode = null, stageHeaderTarget = null, onStageTargetChange = null, ...rest} = {}) { const {entry, mode, canWrite, onInstructionAction, isTeacher, userId, storage, onItemUpdated, onSaveLibraryContent, onSaveLibraryComments, onQueueInstructionVideo, fromClasses, backHref, backLabel, onNavigateBack, onReviewCounts, chooseFeedbackLibrary, saveFeedbackLibrary, getFeedbackShortcuts, isQuizMode, onAddQuickQuestion} = normalizeDiscussionOptions({isDraftIsolated, onExitDraftMode, ...rest});
   const embedded = mode === 'edit' || mode === 'read-only';
   const readOnly = mode === 'read-only';
   assertEmbeddedWorkspace(embedded, readOnly, isTeacher, entry, onSaveLibraryComments);
@@ -696,21 +696,23 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
   function syncFeedbackButton(){
     const stageBtn=$('[data-feedback]');
     if(inQuizMode()){
-      stageBtn.hidden=readOnly||!commentVideoId(selected);
+      stageBtn.hidden=readOnly||!commentVideoId(selected)||!hasStageVideo()||!isInstructionVideo();
       stageBtn.textContent='Add quiz question';
       stageBtn.disabled=!writable()||Boolean(selected?.locked);
       stageBtn.removeAttribute('aria-keyshortcuts');
       stageBtn.setAttribute('aria-controls','studio-evaluation-panel');
       stageBtn.title=selected?.locked?'Assignment is locked after a student has started.':'Add quiz question at the current video time';
+      onStageTargetChange?.();
       return;
     }
     stageBtn.hidden=readOnly||!commentVideoId(selected)||Boolean(isTeacher&&focusedComment?.asset_id&&!canEvaluateVideo());
-    if(!canEvaluateVideo()){stageBtn.removeAttribute('aria-keyshortcuts');stageBtn.setAttribute('aria-controls','unit-stage-composer');return;}
+    if(!canEvaluateVideo()){stageBtn.removeAttribute('aria-keyshortcuts');stageBtn.setAttribute('aria-controls','unit-stage-composer');onStageTargetChange?.();return;}
     const label=isInstructionTarget(focusedComment)?'Add timed instruction':'Add feedback';
     const key=document.createElement('kbd');key.textContent=feedbackShortcut();
     stageBtn.replaceChildren(document.createTextNode(label+' '),key);
     stageBtn.setAttribute('aria-keyshortcuts',feedbackShortcut());
     stageBtn.setAttribute('aria-controls','studio-evaluation-panel');
+    onStageTargetChange?.();
   }
   function syncComposerLabels() {
     const labels = composerModeLabels({
@@ -2803,6 +2805,7 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
     },
     player,
     evaluationPanel: teacherEvaluation,
+    hasInstructionVideo: () => hasStageVideo() && isInstructionVideo(),
     seekTo(seconds) {
       if (destroyed) return;
       seek(seconds);

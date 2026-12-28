@@ -3,6 +3,7 @@ import {
   bindAssessmentQuizPanel,
   buildAssignmentTypeSwitchPatch,
   isQuizAssignment,
+  listQuizVideoCandidates,
   quizSwitchBlocker,
   resolveQuizVideoSelection
 } from './studio-question-controls.js';
@@ -277,9 +278,17 @@ export function mountAuthoringQuiz({
     syncQuestionMarkers();
   }
 
+  const hasActiveInstructionVideo = () => {
+    if (!listQuizVideoCandidates(getItem()).length) return false;
+    return typeof discussion.hasInstructionVideo === 'function'
+      ? Boolean(discussion.hasInstructionVideo())
+      : true;
+  };
+
   function syncBar() {
     const current = getItem();
-    const eligible = Boolean(entry.is_assignment && !hasLegacyAssessment(current));
+    const instructionVideoActive = hasActiveInstructionVideo();
+    const eligible = Boolean(entry.is_assignment && !hasLegacyAssessment(current) && instructionVideoActive);
     const quizOn = isQuizMode();
     const unitControls = stage.querySelector('.unit-controls');
     const hasVisibleVideoToolbar = Boolean(unitControls && !unitControls.hidden);
@@ -292,7 +301,7 @@ export function mountAuthoringQuiz({
         : 'Switch between regular assignment and quiz assignment';
     }
     if (controls.quickAddBtn) {
-      controls.quickAddBtn.hidden = !quizOn || hasVisibleVideoToolbar;
+      controls.quickAddBtn.hidden = !quizOn || !instructionVideoActive || hasVisibleVideoToolbar;
       controls.quickAddBtn.disabled = switching || locked() || !canWrite();
     }
     if (stagedBanner) stagedBanner.hidden = !stagedQuiz;
@@ -476,6 +485,7 @@ export function mountAuthoringQuiz({
     openAddQuickQuestion,
     openQuestionsPanel,
     closeQuestionsPanel,
+    syncVisibility: syncBar,
     refresh() {
       syncBar();
       if (isQuizMode()) refreshQuizContent();
