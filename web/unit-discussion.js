@@ -190,7 +190,7 @@ function subscribeDiscussionUpdates({embedded, isTeacher, storage, commentContro
   return {unsubscribeMedia, unsubscribeComments};
 }
 
-export function mountUnitDiscussion(root, options) { const {entry, mode, canWrite, onInstructionAction, isTeacher, userId, storage, onItemUpdated, onSaveLibraryContent, onSaveLibraryComments, onQueueInstructionVideo, fromClasses, backHref, backLabel, isDraftIsolated, onExitDraftMode, onNavigateBack, onReviewCounts, chooseFeedbackLibrary, saveFeedbackLibrary, getFeedbackShortcuts, isQuizMode, onAddQuickQuestion} = normalizeDiscussionOptions(options);
+export function mountUnitDiscussion(root, {isDraftIsolated = false, onExitDraftMode = null, ...rest} = {}) { const {entry, mode, canWrite, onInstructionAction, isTeacher, userId, storage, onItemUpdated, onSaveLibraryContent, onSaveLibraryComments, onQueueInstructionVideo, fromClasses, backHref, backLabel, onNavigateBack, onReviewCounts, chooseFeedbackLibrary, saveFeedbackLibrary, getFeedbackShortcuts, isQuizMode, onAddQuickQuestion} = normalizeDiscussionOptions({isDraftIsolated, onExitDraftMode, ...rest});
   const embedded = mode === 'edit' || mode === 'read-only';
   const readOnly = mode === 'read-only';
   assertEmbeddedWorkspace(embedded, readOnly, isTeacher, entry, onSaveLibraryComments);

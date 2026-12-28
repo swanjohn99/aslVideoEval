@@ -53,8 +53,8 @@ async function readLibrary(page,type){
 test('Classes and embedded Studio copy independently across all four instructional Libraries', {timeout:120000},async t=>{
   const {session}=await classroomBrowser(t);
   const {context,page}=await session('teacher');
-  phase('1. Create a class with an assignment and a lesson. Cancel Save to Class Library, then give the copy a new name.',
-    'the original class still open and a single saved template after accepting the name.');
+  phase('1. Create a class with an assignment and a lesson, then select Add to Library on the class.',
+    'the original class stays open and a single saved template appears in Class Library.');
   const {classId,unitId,itemId}=await createClassContent(page,{
     className:'Signing',unitName:'Introductions',kind:'assignment',itemName:'Greeting'
   });
@@ -67,13 +67,9 @@ test('Classes and embedded Studio copy independently across all four instruction
     if(['POST','PUT','DELETE'].includes(req.method())&&new URL(req.url()).pathname.endsWith('/classes/'+classId))sourceWrites.push(req.url());
   });
   const course=classRow(page,classId);
-  page.once('dialog',dialog=>dialog.dismiss());
-  await chooseCopy(course);
-  assert.deepEqual(await readLibrary(page,'class'),[]);
-  page.once('dialog',dialog=>dialog.accept('Reusable class'));
   const templateId=await savedCopy(page,()=>chooseCopy(course));
   const templates=await readLibrary(page,'class');
-  assert.deepEqual(templates.map(row=>row.title),['Reusable class']);
+  assert.deepEqual(templates.map(row=>row.title),['Signing']);
   assert.notEqual(templateId,classId);
   assert.notEqual(templates[0].units[0].id,unitId);
   assert.equal(context.pages().length,1);
@@ -176,7 +172,7 @@ test('Classes and embedded Studio copy independently across all four instruction
   const classes=await openLibrary(context,'class');
   const lessons=await openLibrary(context,'lesson');
   for(const [tab,type,expected] of [
-    [classes,'class',[[templateId,'Reusable class']]],
+    [classes,'class',[[templateId,'Signing']]],
     [units,'unit',[[unitCopyId,'Introductions']]],
     [lessons,'lesson',[[lessonCopyId,'Practice']]],
     [dest,'assignment',[[otherId,'Other assignment'],...ids.map(id=>[id,'Greeting'])]]
