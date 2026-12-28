@@ -9,10 +9,10 @@ import {
   buildWorkspaceHeaderNav,
   createWorkspaceHeader,
   hydrateWorkspaceHeader
-} from '../web/workspace-header.js';
-import {bindStudioLink} from '../web/studio-tab.js';
+} from '../../web/workspace-header.js';
+import {bindStudioLink} from '../../web/studio-tab.js';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const WORKSPACES = [
   {id: 'classes', heading: 'Classes'},
   {id: 'class', heading: 'Class Library'},
@@ -411,6 +411,6 @@ test('Shared header CSS defines generous targets, bounded search sizing, and nar
   assert.match(css, /\.workspace-header-nav\s*\{[^}]*flex-shrink:\s*0/);
   assert.match(css, /\.workspace-header-nav a\s*\{[^}]*min-height:\s*40px/);
   assert.match(css, /\.classes-toolbar \.class-search\s*\{[^}]*max-width:\s*440px/);
-  assert.match(css, /@media\(max-width:1180px\)[\s\S]*\.portal-topbar>\.workspace-header-nav\{order:1\}/);
+  assert.match(css, /@media\(max-width:1360px\)[\s\S]*\.portal-topbar>\.workspace-header-nav\{order:1\}/);
   assert.match(css, /@media\(max-width:700px\)[\s\S]*\.classes-toolbar \.class-search\{[^}]*flex:1 0 100%/);
 });

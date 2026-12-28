@@ -320,7 +320,7 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .cloud-classes-mode .brand-caption{display:none}
 .cloud-classes-mode .cloud-main{max-width:1320px;padding:0 1.5rem 4rem}
 .classes-toolbar:not([hidden]){display:flex;flex:1 1 260px;min-width:0;align-items:center;gap:.65rem}
-.classes-toolbar .class-search{flex:1 1 180px;min-width:140px;max-width:440px}
+.classes-toolbar .class-search{flex:1 1 200px;min-width:180px;max-width:440px}
 .classes-toolbar #add-class,.classes-toolbar #add-class-from-library,.classes-toolbar .teaching-menu,.classes-title,.classes-toolbar [data-create-template]{flex-shrink:0;white-space:nowrap}
 .classes-toolbar .teaching-menu>summary{padding:0 .8rem;font-weight:600}
 .classes-title .eyebrow{margin:0;color:#52677b;font-size:.67rem;letter-spacing:.1em}
@@ -373,7 +373,7 @@ h4.hierarchy-heading { font-size: 1.05rem; }
 .inline-rename button{min-height:32px;padding:.25rem .5rem;font-size:.78rem}
 .archived-classes-section{padding-top:.8rem}.archived-classes-section>#toggle-archived-classes{min-height:36px;margin-bottom:.5rem}
 .cloud-portal .teaching-menu nav a:focus-visible,.cloud-portal .row-menu-options button:focus-visible,.cloud-portal .accordion-row button:focus-visible{outline:3px solid #075b9d;outline-offset:2px}
-@media(max-width:1180px){
+@media(max-width:1360px){
  .cloud-classes-mode .portal-topbar{flex-wrap:wrap;gap:.4rem .65rem}
  .cloud-classes-mode .portal-topbar>.workspace-header-nav{order:1}
  .cloud-classes-mode .portal-topbar>.account-actions{order:1;margin-left:auto}
