@@ -9,6 +9,7 @@ import {
   loadTeacherClassAssignmentActivity,loadTeacherWorkspaceActivity
 } from '../class-blobs.js';
 import {loadTeacherLibraryRevisions,loadTeacherLibraryEntry,saveTeacherLibraryEntry,deleteTeacherLibraryEntry} from '../library-blobs.js';
+import {LIBRARY_TYPES} from '../../shared/classes-data/library-model.js';
 import {
   markAssignmentStarted,loadStudentResponseRevisions,loadStudentResponseSyncRevision,loadStudentResponse,saveStudentResponse,
   loadStudentAssignmentAttempts,startStudentAssignmentAttempt,
@@ -196,7 +197,7 @@ function validateLibraryWriteHeaders(req,owner){
     return {err:error('ACCOUNT_CHANGED','Sign back in to the original account to sync this Library copy.',401)};
   }
   const library_type=req.headers.get('X-Library-Type');
-  if(!['class','unit','assignment','lesson'].includes(library_type)){
+  if(!LIBRARY_TYPES.includes(library_type)){
     return {err:error('INVALID_DOCUMENT','Invalid X-Library-Type header',400)};
   }
   return {base_revision,save_id,library_type};
@@ -629,7 +630,7 @@ export async function handleClasses(req,env,user,path){
   if(route==='/teacher/library/revisions'){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     const typeParam=new URL(req.url).searchParams.get('type');
-    if(typeParam!==null&&!['class','unit','assignment','lesson'].includes(typeParam)){
+    if(typeParam!==null&&!LIBRARY_TYPES.includes(typeParam)){
       return error('INVALID_REQUEST','Invalid library type.',400);
     }
     try{

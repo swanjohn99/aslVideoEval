@@ -21,12 +21,20 @@ import {exportLibraryZip,preflightLibraryZip,previewLibraryZip,importLibraryZip,
 import {confirmLibraryZipImport,selectLibraryImportEntries} from '../library-import-duplicates.js';
 import {libraryUrl} from '../library-route.js';
 import {createWorkspaceHeader} from '../workspace-header.js';
+import {libraryDescriptionText} from '../shared-library-operations.js';
+import {createResponseInlineEditor} from './response-inline-editor.js';
 
 const ALL_PERIODS=new Set(['current','past','future','archived','draft','inactive']);
 const directLink=isDirectLink;
 
+function libraryHeadingFor(type){
+  return type==='response'?'Teacher Response Library':type[0].toUpperCase()+type.slice(1)+' Library';
+}
+function createLabelFor(type){
+  return type==='response'?'Create feedback':'Create '+type;
+}
 function buildClassesShell({heading,type,routeType,accountHost,activityHost}){
-  const createBtn=button('Create '+type,()=>{},'primary');
+  const createBtn=button(createLabelFor(type),()=>{},'primary');
   createBtn.id='add-class';createBtn.dataset.createTemplate='';
 
   const links=[
@@ -58,7 +66,7 @@ function buildClassesShell({heading,type,routeType,accountHost,activityHost}){
     search:{
       id:'class-search',
       ariaLabel:'Search '+heading,
-      placeholder:'Search titles, units, or tags…'
+      placeholder:type==='response'?'Search titles, feedback, or tags…':'Search titles, units, or tags…'
     },
     actions:[createBtn],
     moreMenu:{
@@ -158,13 +166,15 @@ export function mountLibraryClassesView({
   onOpenStudio=null
 }){
   document.body.className='cloud-portal cloud-classes-mode classes-preview library-mode';
-  const heading=type[0].toUpperCase()+type.slice(1)+' Library';
+  const heading=libraryHeadingFor(type);
   const ui=buildClassesShell({heading,type,routeType,accountHost,activityHost});
   const hostWrap=el('div');hostWrap.id='teaching-library-host';
-  hostWrap.append(ui.noticeSection,ui.dashboard);
+  const newResponseHost=el('div');newResponseHost.className='response-new-editor-host';newResponseHost.hidden=true;
+  hostWrap.append(ui.noticeSection,newResponseHost,ui.dashboard);
   main.replaceChildren(hostWrap);
   main.before(ui.header);
 
+  const isResponse=type==='response';
   const readOnly=()=>workspace.isReadOnly?.()===true;
   const pending=new Map();
   let entries=[],busy=false,closed=false,organizerReady=false;
@@ -173,6 +183,18 @@ export function mountLibraryClassesView({
   let activeRun=Promise.resolve();
   const treeState=createTreeExpansionState(selectedEntryId?[selectedEntryId]:[]);
   let organizerPref=null;
+  let editingResponseId=isResponse&&selectedEntryId?selectedEntryId:null;
+  let activeInlineEditor=null;
+
+  function closeInlineEditor({confirmDirty=true}={}){
+    if(confirmDirty&&activeInlineEditor?.isDirty?.()&&!confirm('Discard unsaved feedback changes?'))return false;
+    activeInlineEditor?.dispose?.();
+    activeInlineEditor=null;
+    editingResponseId=null;
+    newResponseHost.replaceChildren();
+    newResponseHost.hidden=true;
+    return true;
+  }
 
   const blocked=id=>id?pending.has(id)&&pending.get(id).attempted!==false:false;
   const canEdit=id=>!busy&&!readOnly()&&!blocked(id);
@@ -281,8 +303,11 @@ export function mountLibraryClassesView({
     renderRows();
   }
 
-  const pluralType=(kind,count)=>count===1?kind:(kind==='class'?'classes':kind+'s');
-  const visibleEntryIds=()=>searchTeachingClasses(organizer.classes(),ALL_PERIODS,query(),item=>item.tag_names||[]).map(m=>m.course.id);
+  const pluralType=(kind,count)=>kind==='response'
+    ?(count===1?'feedback entry':'feedback entries')
+    :(count===1?kind:(kind==='class'?'classes':kind+'s'));
+  const searchTermsFor=item=>isResponse?[...(item.tag_names||[]),libraryDescriptionText(item.description)]:(item.tag_names||[]);
+  const visibleEntryIds=()=>searchTeachingClasses(organizer.classes(),ALL_PERIODS,query(),searchTermsFor).map(m=>m.course.id);
   async function reportAddedEntries(insertedIds,baseMessage){
     await refreshOrganizer();
     return finalizeAdditiveInsertion({
@@ -304,7 +329,9 @@ export function mountLibraryClassesView({
     ui.importBtn.disabled=busy||ro||!storage;
     ui.managerNote.textContent=ro
       ?'Read-only tab. Browse saved content; close the other editor and reload this tab to edit.'
-      :'Create or expand an entry to manage reusable content. Linked children are edited at their source.';
+      :isResponse
+        ?'Create or expand a feedback entry to edit text and video inline.'
+        :'Create or expand an entry to manage reusable content. Linked children are edited at their source.';
     if(!ui.noticeEl.textContent){
       setNotice(pendingSummary()||`${entries.length} saved ${pluralType(type,entries.length)} in ${heading}.`);
     }
@@ -492,11 +519,63 @@ export function mountLibraryClassesView({
     return nodes;
   }
 
+  function toggleResponseEditor(entryId){
+    if(editingResponseId===entryId){
+      if(!closeInlineEditor())return;
+      renderRows();
+      return;
+    }
+    if(!closeInlineEditor())return;
+    editingResponseId=entryId;
+    renderRows();
+  }
+
+  function makeResponseToggleButton(entry,enabled){
+    const open=editingResponseId===entry.id;
+    const label=open?'Close':(enabled?'Edit':'View');
+    const btn=button(label,()=>toggleResponseEditor(entry.id),'secondary');
+    btn.dataset.testid='toggle-response-editor';
+    btn.setAttribute('aria-expanded',String(open));
+    return btn;
+  }
+
+  function mountResponseEditorFor(entry,{isNew=false}={}){
+    const ro=readOnly()||(entry?blocked(entry.id):false);
+    const editor=createResponseInlineEditor({
+      entry,
+      storage,
+      readOnly:ro,
+      isNew,
+      onNotify:(msg,err)=>err?setError(msg):setNotice(msg),
+      onCancel:()=>{
+        closeInlineEditor({confirmDirty:false});
+        renderRows();
+      },
+      onSave:async fields=>{
+        if(isNew){
+          const created=prepareLibraryEntryForCreation(fields,'response');
+          await (typeof workspace.create==='function'?workspace.create(created):workspace.save(created));
+          closeInlineEditor({confirmDirty:false});
+          await localCatalog();
+          await reportAddedEntries([created.id],pendingSummary()||'Feedback saved.');
+        }else{
+          await mutateEntry(entry,{type:'patch',id:entry.id,fields});
+          closeInlineEditor({confirmDirty:false});
+          renderRows();
+        }
+      }
+    });
+    activeInlineEditor=editor;
+    return editor;
+  }
+
   function renderContentRow({entry,item,isRoot=false,ancestors=[],index=0,siblingCount=0,enabled,course=null}){
     const kind=item.kind||item.type||type;
     const targetNode=isRoot?entry:(item._rawNode||item);
     const perms=libraryNodePermissions({entry,node:targetNode,kind,isRoot,ancestors,index,siblingCount});
-    const open=()=>{if(perms.actions.canOpenMetadataDialog)openEditDialog({kind,entry,node:targetNode});};
+    const open=isResponse&&isRoot
+      ?()=>toggleResponseEditor(entry.id)
+      :()=>{if(perms.actions.canOpenMetadataDialog)openEditDialog({kind,entry,node:targetNode});};
     const extra=makeMoreMenu({entry,node:item,kind,isRoot,perms});
     return renderHierarchyContentRow({
       item,
@@ -504,7 +583,7 @@ export function mountLibraryClassesView({
       onOpen:open,
       onRename:()=>{if(perms.actions.canRename)openEditDialog({kind,entry,node:targetNode,renameOnly:true});},
       enabled,
-      nameEnabled:perms.actions.canOpenMetadataDialog,
+      nameEnabled:isResponse&&isRoot?true:perms.actions.canOpenMetadataDialog,
       renameEnabled:perms.actions.canRename,
       linked:perms.activeLinkBoundary,
       linkedSource:perms.activeLinkBoundary?{kind,libraryId:item.library_id}:null,
@@ -512,7 +591,7 @@ export function mountLibraryClassesView({
       libraryNodeId:isRoot?null:item.id,
       allowWithoutLifecycle:true,
       nameExtras:isRoot?rootRowMetadataNodes(entry,course,enabled):[],
-      studioButton:makeStudioButton(entry,targetNode,perms),
+      studioButton:isResponse&&isRoot?makeResponseToggleButton(entry,enabled):makeStudioButton(entry,targetNode,perms),
       moreActions:[...extra.querySelector('.row-menu-options').children]
     });
   }
@@ -576,8 +655,16 @@ export function mountLibraryClassesView({
     const enabled=canEdit(entry.id);
     const card=cloneHtmlTemplate('hierarchy-class-card-template');
     card.dataset.libraryEntryId=entry.id;
-    if(type==='lesson'||type==='assignment'){
+    if(type==='lesson'||type==='assignment'||type==='response'){
       card.append(renderContentRow({entry,item:c,isRoot:true,enabled,course:c}));
+      if(isResponse&&editingResponseId===entry.id){
+        if(activeInlineEditor&&activeInlineEditor.entryId===entry.id){
+          card.append(activeInlineEditor.element);
+        }else{
+          activeInlineEditor?.dispose?.();
+          card.append(mountResponseEditorFor(entry).element);
+        }
+      }
       return card;
     }
     const expanded=treeState.isRootExpanded(entry.id,searching,match.units.size>0);
@@ -602,11 +689,12 @@ export function mountLibraryClassesView({
     if(!organizerReady||closed)return;
     const start=performance.now();
     const term=query(),searching=Boolean(term),sort=organizer.sortFor('classes');
-    const results=searchTeachingClasses(organizer.classes(),ALL_PERIODS,term,item=>item.tag_names||[]);
+    const results=searchTeachingClasses(organizer.classes(),ALL_PERIODS,term,searchTermsFor);
     const computeSignature=match=>{
       const entryCourse=match.course;
       const isExpanded=treeState.isRootExpanded(entryCourse.id,searching,match.units.size>0);
-      const ctx=[accountId,type,sort,canEdit(entryCourse.id),copyStatus(entryCourse.id),readOnly(),busy,organizer.rowRenderContext(entryCourse),entryCourse._libraryEntry?.revision??0];
+      const isEditingInline=isResponse&&editingResponseId===entryCourse.id;
+      const ctx=[accountId,type,sort,canEdit(entryCourse.id),copyStatus(entryCourse.id),readOnly(),busy,organizer.rowRenderContext(entryCourse),entryCourse._libraryEntry?.revision??0,isEditingInline];
       return classMatchSignature(match,{
         searching,
         expanded:isExpanded,
@@ -684,7 +772,17 @@ export function mountLibraryClassesView({
   }
 
   const closeMoreMenu=()=>{if(ui.moreMenu)ui.moreMenu.open=false;};
-  ui.createBtn.onclick=()=>openEditDialog({kind:type});
+  ui.createBtn.onclick=()=>{
+    if(!isResponse){openEditDialog({kind:type});return;}
+    if(!canEdit())return;
+    if(!closeInlineEditor())return;
+    editingResponseId='__new__';
+    const editor=mountResponseEditorFor(null,{isNew:true});
+    newResponseHost.replaceChildren(editor.element);
+    newResponseHost.hidden=false;
+    renderRows();
+    editor.focusTitle();
+  };
   ui.refreshBtn.onclick=()=>void refreshWithReleaseCheck(refresh);
   ui.exportBtn.onclick=()=>{
     closeMoreMenu();
@@ -805,6 +903,6 @@ export function mountLibraryClassesView({
     isBusy:()=>busy,
     refresh,
     syncLocal,
-    dispose(){closed=true;unwatchCopies?.();unwatchUpdates?.();organizer.dispose();}
+    dispose(){closed=true;closeInlineEditor({confirmDirty:false});unwatchCopies?.();unwatchUpdates?.();organizer.dispose();}
   };
 }

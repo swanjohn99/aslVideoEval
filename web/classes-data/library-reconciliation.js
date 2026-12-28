@@ -1,5 +1,5 @@
 import {reportActivity} from '../background-activity.js';
-import {LIBRARY_TYPES} from '../../shared/classes-data/library-model.js';
+import {INSTRUCTIONAL_LIBRARY_TYPES} from '../../shared/classes-data/library-model.js';
 import {hasClassEnded} from '../../shared/classes-data/class-projection.js';
 import {createLibraryWorkspace,createLibraryTransport} from './library-workspace.js';
 import {prepareLibrarySync} from './assignment-splits.js';
@@ -25,7 +25,7 @@ async function readSavedLibraries(accountId,revision){
   const libraries=new Map();
   const manifest=await createLibraryTransport().manifest();
   if(manifest.library_revision<revision)throw Error('The Library is still synchronizing. Refresh to retry.');
-  for(const type of LIBRARY_TYPES){
+  for(const type of INSTRUCTIONAL_LIBRARY_TYPES){
     const entries=await readSavedType(accountId,type,manifest);
     for(const entry of entries){
       libraries.set(entry.id,entry);
