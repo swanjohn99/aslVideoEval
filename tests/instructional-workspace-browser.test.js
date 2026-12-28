@@ -87,12 +87,7 @@ test('native tabs enforce independent Classes and Library ownership and preserve
       await toggle.click();
       assert.equal(await toggle.getAttribute('aria-expanded'),'true');
     }
-    assert.equal(await reader.locator('article button:not([data-studio-open]):not(.accordion-toggle):not(.accordion-name-button):not([disabled]):not([hidden])').count(),0);
-    const branchTitle=reader.locator('article .accordion-name-button');
-    if(await branchTitle.count()){
-      await branchTitle.first().click();
-      assert.equal(await reader.locator('dialog.classes-node-editor[open]').count(),0);
-    }
+    assert.equal(await reader.locator('article button:not([data-studio-open]):not(.accordion-toggle):not([disabled]):not([hidden])').count(),0);
     if(type==='lesson'||type==='assignment'){
       assert.equal(await reader.getByRole('button',{name:'Edit in Studio',exact:true}).count(),0);
       assert.equal(await reader.getByRole('button',{name:'View in Studio',exact:true}).isEnabled(),true);
