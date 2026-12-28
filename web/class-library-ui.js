@@ -1,5 +1,6 @@
 import {cloneHtmlTemplate,button,el} from './classes-data/views/controls.js';
-import {openNodeEditor,createRowMenu,createAddNodeMenu,createLinkedSourceBadge,createTagPopoverEditor,hasHtmlTemplate as hasTemplate} from './classes-data/hierarchy-ui.js';
+import {createRowMenu,createAddNodeMenu,createLinkedSourceBadge,createTagPopoverEditor,hasHtmlTemplate as hasTemplate} from './classes-data/hierarchy-ui.js';
+import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog} from './classes-data/instructional-actions.js';
 import {contentKindIcon} from './class-browser.js';
 import {exportBranchToLibrary,validateLibraryEntry} from '../shared/classes-data/library-model.js';
 import {EXPECTED_RESPONSE_FORMAT_OPTIONS} from '../shared/classes-data/instructional-content.js';
@@ -12,7 +13,7 @@ import {confirmLibraryZipImport,selectLibraryImportEntries} from './library-impo
 function openLibraryNodeDialog({kind,item=null,renameOnly=false,canEdit,onEditInStudio=null,onDone}){
   if(!canEdit())return null;
   if(hasTemplate('classes-node-editor-template','[data-name]')){
-    return openNodeEditor({
+    return openInstructionalNodeDialog({
       kind,
       item,
       renameOnly,
@@ -152,13 +153,12 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
     kind,
     disabled:!canEdit(),
     createLabel:'Create new '+kind,
-    reuseLabel:'Add '+kind+' from Library',
+    reuseLabel:'Add from '+kind+' Library',
     createTestId:'add-library-'+kind,
     reuseTestId:'reuse-library-'+kind,
     onCreate:()=>openCreateChild(parent,kind),
     onReuse:()=>openLibraryPicker({catalog,type:kind,onChoose:async(child,mode)=>{await mutate({type:'insert',id:parent.id,child,mode});}})
   });
-  const source=node=>catalog?.workspace(node.type||'unit');
   const edit=(node,actions)=>{
     const url=libraryStudioUrl(entry,node);
     if(url){
@@ -201,28 +201,34 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
     const moveChoices=[
       ['Move up',()=>mutate({type:'move',id:node.id,direction:-1}),upDisabled],
       ['Move down',()=>mutate({type:'move',id:node.id,direction:1}),downDisabled],
-      [linked?'Remove link':'Delete '+nodeKind,()=>{
-        if(confirm('Remove '+node.title+' from this template?'))return mutate({type:'remove',id:node.id});
-      },!canEdit()]
+      deleteNodeChoice({
+        kind:nodeKind,
+        title:node.title,
+        linked,
+        disabled:!canEdit(),
+        confirmMessage:'Remove '+node.title+' from this template?',
+        onDelete:()=>mutate({type:'remove',id:node.id})
+      })
     ];
     if(linked){
-      row.append(editButton('Detach',()=>void act(async()=>{
-        const kind=node.type||'unit';await catalog.entries(kind);
-        const resolved=await source(node).get(node.library_id);
-        if(!resolved)throw Error('Library source no longer exists.');
-        await mutate({type:'detach',id:node.id,resolved});
-      }),'secondary','detach-library-node'),createRowMenu('More options ⌄',moveChoices));
+      row.append(editButton('Detach',()=>void act(()=>detachLibraryNode({
+        catalog,
+        kind:node.type||'unit',
+        libraryId:node.library_id,
+        onDetach:resolved=>mutate({type:'detach',id:node.id,resolved})
+      })),'secondary','detach-library-node'),createRowMenu('More options ⌄',moveChoices));
       return;
     }
     const menuChoices=[
       ['Edit '+nodeKind,()=>openEdit(node),!canEdit()],
       ['Rename',()=>openEdit(node,{renameOnly:true}),!canEdit()],
-      ['Copy '+nodeKind,()=>mutate({type:'duplicate',id:node.id}),!canEdit()],
-      ['Add to Library',()=>void act(async()=>{
-        const kind=node.type||(node.items?'unit':null);
-        const result=await catalog.addCopy(node,kind);
-        onStatus?.(result.status==='saved'?'Copy saved to Library.':result.status==='pending'?'Copy saved locally; sync pending. See Activity.':'Copy needs attention. See Activity.');
-      }),!canEdit()],
+      duplicateNodeChoice({kind:nodeKind,disabled:!canEdit(),onDuplicate:()=>mutate({type:'duplicate',id:node.id})}),
+      addToLibraryChoice({disabled:!canEdit(),onAdd:()=>void act(()=>runAddToLibrary({
+        catalog,
+        source:node,
+        kind:node.type||(node.items?'unit':null),
+        onStatus:message=>onStatus?.(message)
+      }))}),
       ...moveChoices
     ];
     if(isUnit)row.append(addChildMenu(node,'assignment'),addChildMenu(node,'lesson'));
@@ -274,7 +280,7 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
       const value=prompt('Tags, comma separated',entry.tags.join(', '));
       if(value!==null)mutate({type:'tags',id:entry.id,tags:[...new Set(value.split(',').map(s=>s.trim()).filter(Boolean))]});
     },'secondary'),
-    editButton('Duplicate',()=>void act(async()=>{const duplicate=exportBranchToLibrary({...entry,title:entry.title+' copy'},entry.library_type,{tags:entry.tags,favorite:entry.favorite});await workspace.save(duplicate);}),'secondary')
+    editButton('Copy '+entry.library_type,()=>void act(()=>duplicateLibraryRootEntry({entry,workspace})),'secondary')
   );
   root.append(actions);host.append(root);walk(entry,host);
   if(busy||readOnly())for(const control of host.querySelectorAll('button,select'))if(!control.dataset?.studioOpen)control.disabled=true;
@@ -541,15 +547,13 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     };
     field('delete').onclick=()=>void act(async()=>{
       if(reader())throw Error('This Library tab is read-only.');
-      let warning='Deletion impact is unavailable; open Teacher Classes to refresh its local cache first.';
-      if(deletionImpact){
-        try{
-          const impact=await deletionImpact(entry.id);
-          warning='Cached saved classes: '+impact.class_count+' affected active classes, '+impact.assignment_occurrence_count+' affected assignment occurrences. Counts may be stale if Teacher Classes has not refreshed.';
-        }catch{/* Never imply that an unavailable cache contains zero affected classes. */}
-      }
-      if(!confirm('Delete template "'+entry.title+'"? Independent classes are not deleted.\n\n'+warning))return;
-      if(workspace){await workspace.remove(entry);await localCatalog();status.textContent=pendingSummary()||'Template deleted.';return;}
+      await confirmLibraryEntryDelete({
+        entry,
+        deletionImpact,
+        onDelete:async()=>{
+          if(workspace){await workspace.remove(entry);await localCatalog();status.textContent=pendingSummary()||'Template deleted.';}
+        }
+      });
     });
     for(const b of card.querySelectorAll('button')){
       if(!b.dataset?.studioOpen&&!b.hasAttribute?.('data-entry-toggle')&&!b.hasAttribute?.('data-title')){

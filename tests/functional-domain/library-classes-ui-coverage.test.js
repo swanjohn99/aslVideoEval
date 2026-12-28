@@ -706,7 +706,10 @@ test('mountClassLibrary covers manager node editor dialog, tags, picker outline,
   };
   const hooks = registerHooks({
     resolve(url, ctx, next) {
-      if (ctx.parentURL?.includes('/class-library-ui.js') && url.endsWith('hierarchy-ui.js')) {
+      if (ctx.parentURL?.includes('/class-library-ui.js') && url.endsWith('instructional-actions.js')) {
+        return next(url + '?mgr-cov=1', ctx);
+      }
+      if ((ctx.parentURL?.includes('/class-library-ui.js') || ctx.parentURL?.includes('/instructional-actions.js')) && url.endsWith('hierarchy-ui.js')) {
         const src = `
           export {createRowMenu, createAddNodeMenu, createNodeNameControl, createLinkedSourceBadge, hasHtmlTemplate} from '${new URL('../../web/classes-data/hierarchy-ui.js', import.meta.url)}';
           export const openNodeEditor = opts => globalThis.__cluiTest.openNodeEditor(opts);
@@ -963,7 +966,10 @@ test('mountLibraryClassesView exercises all four library types, menus, dialogs, 
   };
   const hooks = registerHooks({
     resolve(url, ctx, next) {
-      const src = ctx.parentURL?.includes('/library-classes-controller.js') && doubles[url.split('/').at(-1).split('?')[0]];
+      if (ctx.parentURL?.includes('/library-classes-controller.js') && url.endsWith('instructional-actions.js')) {
+        return next(url + '?cov=1', ctx);
+      }
+      const src = (ctx.parentURL?.includes('/library-classes-controller.js') || ctx.parentURL?.includes('/instructional-actions.js')) && doubles[url.split('/').at(-1).split('?')[0]];
       return src ? {shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(src)} : next(url, ctx);
     }
   });

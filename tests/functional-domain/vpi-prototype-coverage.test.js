@@ -1674,7 +1674,7 @@ test('web/classes-data/library-classes-controller.js covers validate failure, co
 
   const hooks = registerHooks({
     resolve(url, ctx, next) {
-      if (ctx.parentURL?.includes('/library-classes-controller.js')) {
+      if (ctx.parentURL?.includes('/library-classes-controller.js') || ctx.parentURL?.includes('/instructional-tree.js') || ctx.parentURL?.includes('/hierarchy-ui.js')) {
         const name = url.split('/').at(-1).split('?')[0];
         if (name === 'library-import-duplicates.js') {
           return {

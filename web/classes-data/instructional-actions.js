@@ -1,0 +1,115 @@
+// Shared node-action orchestration for Classes and the 4 instructional Libraries.
+// Explicit context adapters supply workspace-specific mutation and policy rules.
+import {openNodeEditor} from './hierarchy-ui.js';
+import {exportBranchToLibrary} from '../../shared/classes-data/library-model.js';
+
+export const ADD_TO_LIBRARY_LABEL='Add to Library';
+
+export function formatLibraryCopyStatus(result,kind=''){
+  if(result?.status==='saved'){
+    return kind?'Copy saved to '+kind+' Library.':'Copy saved to Library.';
+  }
+  if(result?.status==='pending'){
+    return 'Copy saved locally; sync pending. See Activity.';
+  }
+  return result?.error?.message||'Copy needs attention. See Activity.';
+}
+
+export async function runAddToLibrary({catalog,source,kind,options={},includeKindInStatus=false,onStatus}){
+  const result=await catalog.addCopy(source,kind,options);
+  if(result?.status!=='saved'&&result?.status!=='pending'){
+    throw Error(result?.error?.message||'Library copy needs attention. See Activity.');
+  }
+  const message=formatLibraryCopyStatus(result,includeKindInStatus?kind:'');
+  onStatus?.(message,result);
+  return result;
+}
+
+export function addToLibraryChoice({disabled,onAdd,testId='add-to-library'}){
+  return [ADD_TO_LIBRARY_LABEL,onAdd,Boolean(disabled),undefined,testId];
+}
+
+export async function detachLibraryNode({catalog,kind,libraryId,onDetach}){
+  await catalog.entries(kind);
+  const resolved=await catalog.workspace(kind).get(libraryId);
+  if(!resolved)throw Error('Library source no longer exists.');
+  await onDetach(resolved);
+}
+
+export function detachNodeChoice({disabled,onDetach,testId=undefined}){
+  return ['Detach',onDetach,Boolean(disabled),undefined,testId];
+}
+
+export async function duplicateLibraryRootEntry({entry,workspace}){
+  const duplicate=exportBranchToLibrary(
+    {...entry,title:entry.title+' copy'},
+    entry.library_type,
+    {tags:entry.tags,favorite:entry.favorite}
+  );
+  await workspace.save(duplicate);
+  return duplicate;
+}
+
+export function duplicateNodeChoice({kind,disabled,onDuplicate}){
+  return ['Copy '+kind,onDuplicate,Boolean(disabled)];
+}
+
+export async function confirmLibraryEntryDelete({entry,deletionImpact=null,onDelete}){
+  let warning='Deletion impact is unavailable; open Teacher Classes to refresh its local cache first.';
+  if(deletionImpact){
+    try{
+      const impact=await deletionImpact(entry.id);
+      warning=`Cached saved classes: ${impact.class_count} affected active classes, ${impact.assignment_occurrence_count} affected assignment occurrences. Counts may be stale if Teacher Classes has not refreshed.`;
+    }catch{/* Never imply that an unavailable cache contains zero affected classes. */}
+  }
+  if(!confirm(`Delete template "${entry.title}"? Independent classes are not deleted.\n\n${warning}`))return false;
+  await onDelete();
+  return true;
+}
+
+export function deleteNodeChoice({kind,title,linked=false,disabled=false,locked=false,confirmMessage=null,onDelete}){
+  const label=linked
+    ?'Remove link'
+    :(locked&&kind==='assignment'?'Delete assignment (locked)':'Delete '+kind);
+  const promptText=confirmMessage||(linked
+    ?`Remove ${title} from this template?`
+    :`Delete ${title}?`);
+  return [label,()=>{
+    if(confirm(promptText))return onDelete();
+  },Boolean(disabled||locked)];
+}
+
+export function openInstructionalNodeDialog({
+  kind,
+  item=null,
+  course=null,
+  unit=null,
+  renameOnly=false,
+  mode='classes',
+  classOptions=undefined,
+  assignmentAccessOptions=null,
+  assignmentAccommodationsOptions=null,
+  lockedActivity=null,
+  canEdit,
+  onEditInStudio=null,
+  editInStudioDisabledReason=null,
+  onDone
+}){
+  if(!canEdit())return null;
+  return openNodeEditor({
+    kind,
+    item,
+    course,
+    unit,
+    renameOnly,
+    mode,
+    classOptions,
+    assignmentAccessOptions,
+    assignmentAccommodationsOptions,
+    lockedActivity,
+    canEdit,
+    onEditInStudio,
+    editInStudioDisabledReason,
+    onDone
+  });
+}
