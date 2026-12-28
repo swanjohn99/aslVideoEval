@@ -20,45 +20,15 @@ import {refreshWithReleaseCheck} from '../release-guard.js';
 import {exportLibraryZip,preflightLibraryZip,previewLibraryZip,importLibraryZip,stageLibraryVideoLocally} from '../teaching-library-transfer.js';
 import {confirmLibraryZipImport,selectLibraryImportEntries} from '../library-import-duplicates.js';
 import {libraryUrl} from '../library-route.js';
+import {createWorkspaceHeader} from '../workspace-header.js';
 
 const ALL_PERIODS=new Set(['current','past','future','archived','draft','inactive']);
 const directLink=node=>isLinkedLibraryItem(node);
 
 function buildClassesShell({heading,type,routeType,accountHost,activityHost}){
-  const header=el('header','portal-topbar teaching-library-toolbar');
-  const brand=el('a','brand');
-  brand.href='/';
-  brand.setAttribute('aria-label','VisiblyEd ClipResponse home');
-  const mark=el('span','brand-mark');
-  mark.setAttribute('aria-hidden','true');
-  mark.append(el('b'),el('i'),el('i'),el('i'));
-  const brandText=el('span','','VisiblyEd ');
-  brandText.append(el('span','brand-caption','CLIPRESPONSE'));
-  brand.append(mark,brandText);
-
-  const roLabel=el('span','workspace-read-only-label');
-  roLabel.title='This tab is read-only. Use the editable workspace to make changes. You can browse and compare saved content here.';
-  const lock=el('span','','🔒');lock.setAttribute('aria-hidden','true');
-  roLabel.append(lock,document.createTextNode(' Read-only'));
-
-  const toolbar=el('div','classes-toolbar');toolbar.id='classes-header-controls';
-  const titleWrap=el('div','classes-title');titleWrap.append(el('h1','',heading));
-  const searchLabel=el('label','class-search');
-  const mag=el('span','','⌕');mag.setAttribute('aria-hidden','true');
-  const sr=el('span','sr-only','Search '+heading);
-  const searchInput=el('input');
-  searchInput.id='class-search';searchInput.type='search';searchInput.autocomplete='off';
-  searchInput.setAttribute('data-search','');
-  searchInput.placeholder='Search titles, units, or tags…';
-  searchLabel.append(mag,sr,searchInput);
-
   const createBtn=button('Create '+type,()=>{},'primary');
   createBtn.id='add-class';createBtn.dataset.createTemplate='';
 
-  const moreMenu=el('details','teaching-menu');
-  const moreSummary=el('summary','','More..');
-  moreSummary.setAttribute('aria-label','More teaching tools');
-  const nav=el('nav');nav.setAttribute('aria-label','Teaching tools');
   const links=[
     ['/classes','Classes'],
     ['/slide-recorder/','Slide Recorder'],
@@ -68,31 +38,45 @@ function buildClassesShell({heading,type,routeType,accountHost,activityHost}){
     ['assignment','Assignment Library'],
     ['response','Teacher Response Library']
   ];
+  const navItems=[];
   for(const [target,label] of links){
     if(target===routeType)continue;
     const link=el('a','',label);
     link.href=target.startsWith('/')?target:libraryUrl(target);
-    nav.append(link);
+    navItems.push(link);
   }
   const importBtn=button('Import library (.zip)',()=>{},'secondary');importBtn.setAttribute('data-library-import','');
   const exportBtn=button('Export library (.zip)',()=>{},'secondary');exportBtn.setAttribute('data-library-export','');
   const refreshBtn=button('Refresh workspace',()=>{},'secondary');refreshBtn.id='refresh';refreshBtn.setAttribute('data-refresh','');
   const importInput=el('input');importInput.type='file';importInput.accept='.zip,application/zip';importInput.hidden=true;importInput.setAttribute('data-library-import-file','');
-  nav.append(importBtn,exportBtn,refreshBtn);
-  moreMenu.append(moreSummary,nav);
-  toolbar.append(titleWrap,searchLabel,createBtn,moreMenu,importInput);
 
-  const accountActions=el('nav','account-actions');accountActions.id='account-actions';
-  accountActions.setAttribute('aria-label','Account');
-  if(activityHost)accountActions.append(activityHost);
-  if(accountHost)accountActions.append(accountHost);
-
-  const backLink=el('a','button secondary','×');
-  backLink.id='classes-back';backLink.href='/classes';backLink.setAttribute('data-close','');
-  backLink.setAttribute('aria-label','Close '+heading+' and return to Classes');
-  backLink.title='Return to Classes';
-
-  header.append(brand,roLabel,toolbar,accountActions,backLink);
+  const {header,searchInput,moreMenuEl:moreMenu}=createWorkspaceHeader({
+    workspace:type,
+    heading,
+    headerClass:'teaching-library-toolbar',
+    toolbarId:'classes-header-controls',
+    search:{
+      id:'class-search',
+      ariaLabel:'Search '+heading,
+      placeholder:'Search titles, units, or tags…'
+    },
+    actions:[createBtn],
+    moreMenu:{
+      summaryText:'More..',
+      summaryLabel:'More teaching tools',
+      navLabel:'Teaching tools',
+      items:[...navItems,importBtn,exportBtn,refreshBtn]
+    },
+    extraToolbarNodes:[importInput],
+    accountId:'account-actions',
+    accountNodes:[activityHost,accountHost],
+    back:{
+      id:'classes-back',
+      href:'/classes',
+      ariaLabel:'Close '+heading+' and return to Classes',
+      title:'Return to Classes'
+    }
+  });
 
   const noticeSection=el('section','classes-notice');
   noticeSection.setAttribute('aria-label','Workspace status');

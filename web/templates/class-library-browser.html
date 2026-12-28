@@ -1,26 +1,6 @@
 <template id="class-library-browser-template">
   <section class="classes-section class-library-browser" aria-label="Class Library">
-    <header class="portal-topbar teaching-library-toolbar class-library-topbar">
-      <a class="brand class-library-brand" href="/" aria-label="VisiblyEd ClipResponse home"><span class="brand-mark" aria-hidden="true"><b></b><i></i><i></i><i></i></span><span>VisiblyEd <span class="brand-caption">CLIPRESPONSE</span></span></a>
-      <span class="workspace-read-only-label" title="This tab is read-only. Use the editable workspace to make changes. You can browse and compare saved content here."><span aria-hidden="true">🔒</span> Read-only</span>
-      <div class="classes-toolbar class-library-toolbar-controls">
-        <div class="classes-title"><h1>Class Library</h1></div>
-        <label class="class-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search templates</span><input data-search type="search" placeholder="Search class titles" autocomplete="off"></label>
-        <span class="class-library-create-slot" data-create-slot></span>
-        <details class="teaching-menu class-library-more-menu">
-          <summary aria-label="More library tools">More..</summary>
-          <nav aria-label="Library tools">
-            <div class="class-library-nav-links" data-library-nav></div>
-            <button data-refresh type="button" class="secondary">Refresh</button>
-            <button data-library-export type="button" class="secondary" hidden>Export library (.zip)</button>
-            <button data-library-import type="button" class="secondary" hidden>Import library (.zip)</button>
-          </nav>
-        </details>
-        <input data-library-import-file type="file" accept=".zip,application/zip" hidden>
-      </div>
-      <nav class="account-actions class-library-account-slot" data-account-slot aria-label="Account"></nav>
-      <button data-close type="button" class="secondary class-library-close" aria-label="Close Class Library" title="Back to Classes">×</button>
-    </header>
+    <div data-workspace-header-slot></div>
     <div class="class-library-main">
       <nav class="class-library-tabs" data-library-tabs aria-label="Instructional libraries" hidden></nav>
       <div class="class-period-filters class-library-filters" data-library-filters role="group" aria-label="Filter library entries"></div>
