@@ -24,6 +24,7 @@ import {getNewClassSubmissionDefaults} from '../submission-settings.js';
 import {mountBackgroundActivity} from '../background-activity-ui.js';
 import {mountAccountMenu,signOutAccount} from '../account-menu.js';
 import {bindStudioLink} from '../studio-tab.js';
+import {hydrateWorkspaceHeader} from '../workspace-header.js';
 import {startStudentClasses} from './student-classes-view.js';
 import {cloneHtmlTemplate} from './views/controls.js';
 import {classMatchSignature,renderSignature} from '../classes-render-reconcile.js';
@@ -1034,6 +1035,7 @@ window.addEventListener('beforeunload',e=>{
   if(!studentMode&&(latest?.dirty||latest?.pending)){e.preventDefault();e.returnValue='';}
 });
 window.addEventListener('pagehide',()=>{if(!studentMode){cancelAuthoringPreload?.();closeEmbeddedAuthoring();disposeAuthoringMedia();clearTimeout(teacherBoundaryTimer);organizer.dispose();libraryCatalog?.close();adapter?.close();}});
+hydrateWorkspaceHeader(document.querySelector('.portal-topbar'),{workspace:'classes'});
 decorateMenuIcons(document.querySelector('.portal-topbar'));
 bindStudioLink($('classes-back'),{preserveTarget:true,allowSameTabFallback:false,getAccountId:()=>account||null,onStatus:reportStudioStatus});
 bindStudioLink(document.querySelector('.portal-topbar a.brand'),{getUrl:()=>$('classes-back')?.getAttribute('href')||'/studio',preserveTarget:true,allowSameTabFallback:false,getAccountId:()=>account||null,onStatus:reportStudioStatus});

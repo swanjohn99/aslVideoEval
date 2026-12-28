@@ -10,6 +10,7 @@ import {libraryStudioDisabledReason} from './classes-data/library-authoring-sour
 import {refreshWithReleaseCheck} from './release-guard.js';
 import {exportLibraryZip,preflightLibraryZip,previewLibraryZip,importLibraryZip,stageLibraryVideoLocally} from './teaching-library-transfer.js';
 import {confirmLibraryZipImport,selectLibraryImportEntries} from './library-import-duplicates.js';
+import {createWorkspaceHeader,hydrateWorkspaceHeader} from './workspace-header.js';
 
 function openLibraryNodeDialog({kind,item=null,renameOnly=false,canEdit,onEditInStudio=null,onDone}){
   if(!canEdit())return null;
@@ -342,13 +343,53 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   if(!workspace)throw Error('An account-scoped Library workspace is required.');
   const page=cloneHtmlTemplate('class-library-browser-template');
   host.append(page);
+  const heading=type[0].toUpperCase()+type.slice(1)+' Library';
+  const picker=typeof onChoose==='function';
+  const headerSlot=page.querySelector('[data-workspace-header-slot]');
+  if(headerSlot){
+    const createSlot=el('span','class-library-create-slot');createSlot.setAttribute('data-create-slot','');
+    const navSlot=el('div','class-library-nav-links');navSlot.setAttribute('data-library-nav','');
+    const refreshBtn=button('Refresh',()=>{},'secondary');refreshBtn.setAttribute('data-refresh','');
+    const exportBtn=button('Export library (.zip)',()=>{},'secondary');exportBtn.setAttribute('data-library-export','');exportBtn.hidden=true;
+    const importBtn=button('Import library (.zip)',()=>{},'secondary');importBtn.setAttribute('data-library-import','');importBtn.hidden=true;
+    const importFile=el('input');importFile.type='file';importFile.accept='.zip,application/zip';importFile.hidden=true;importFile.setAttribute('data-library-import-file','');
+    const {header}=createWorkspaceHeader({
+      workspace:type,
+      heading,
+      headerClass:'teaching-library-toolbar class-library-topbar',
+      brandClass:'brand class-library-brand',
+      toolbarClass:'classes-toolbar class-library-toolbar-controls',
+      search:{ariaLabel:'Search templates',placeholder:'Search titles or tags…'},
+      actions:[createSlot],
+      moreMenu:{
+        className:'teaching-menu class-library-more-menu',
+        summaryText:'More..',
+        summaryLabel:'More library tools',
+        navLabel:'Library tools',
+        items:[navSlot,refreshBtn,exportBtn,importBtn]
+      },
+      extraToolbarNodes:[importFile],
+      accountClass:'account-actions class-library-account-slot',
+      accountDataSlot:true,
+      back:{
+        isButton:true,
+        className:'secondary class-library-close',
+        label:picker?'Close':'×',
+        ariaLabel:'Close '+heading,
+        title:'Back to Classes'
+      },
+      includeNav:!picker
+    });
+    headerSlot.replaceWith(header);
+  }else if(!picker){
+    const existingHeader=page.querySelector('.portal-topbar');
+    if(existingHeader)hydrateWorkspaceHeader(existingHeader,{workspace:type});
+  }
   const get=part=>page.querySelector('[data-'+part+']');
   const search=get('search'),status=get('status'),entries=get('entries');
   const exportButton=get('library-export'),importButton=get('library-import'),importInput=get('library-import-file');
   const catalogService=libraryCatalog;
-  const heading=type[0].toUpperCase()+type.slice(1)+' Library';
   page.querySelector('h1').textContent=heading;page.setAttribute('aria-label',heading);
-  const picker=typeof onChoose==='function';
   if(page.classList)page.classList.toggle('is-picker',picker);
   get('close').textContent=picker?'Close':'×';
   get('close').setAttribute('aria-label','Close '+heading);
