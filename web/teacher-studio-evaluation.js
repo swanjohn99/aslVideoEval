@@ -5,6 +5,7 @@ import {recordStudentSubmission} from './student-recorder.js';
 import {studioMediaIntents} from './studio-media-intents.js';
 import {createTimedMarkerPlayback,renderTimedMarkers} from './studio-timed-markers.js';
 
+// Shared by editable and read-only Teacher Studio evaluation timelines.
 export {renderTimedMarkers as renderEvaluationMarkers};
 
 function selectRecoveredSnapshot(saved,rows){

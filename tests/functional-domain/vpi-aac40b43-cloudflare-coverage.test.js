@@ -800,6 +800,22 @@ test('response-comment-blobs: linked sources, concurrent guard failure, comment 
   },3510);
   assert.equal(quizSave.student_revision,1);
 
+  // Also exercise findQuizQuestionInfo when matchedItem.comments is an array containing a question comment (branch line 611)
+  const quizCourseWithComments=makeCourse();
+  const quizItem=(quizCourseWithComments.units[0].items||quizCourseWithComments.units[0].content_items).find(i=>i.id==='a-quiz');
+  quizItem.comments=[
+    {id:'q-comment-1',comment_kind:'question',question:{prompt:'Comment prompt?',choices:['Yes','No']}}
+  ];
+  const {d1:quizCommentDb}=await setupDb(t,{course:quizCourseWithComments,includeAccommodationTables:false});
+  const quizSave2=await saveStudentResponse(quizCommentDb,'student-a','a-quiz',{
+    class_id:'c1',
+    assignment_version:'qv1',
+    expected_student_revision:0,
+    client_request_id:'quiz-comment-q1',
+    patch:{quiz:{answers:[{question_id:'q-comment-1',answer:'Yes',answered_at:3520}]}}
+  },3520);
+  assert.equal(quizSave2.student_revision,1);
+
   // Non-missing-table DB errors in loadStudentAccommodation & loadAttemptRows are rethrown
   const accErrDb={
     prepare:sql=>{

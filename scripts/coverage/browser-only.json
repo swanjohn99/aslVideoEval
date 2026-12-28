@@ -284,7 +284,7 @@
   },
   {
     "file": "web/unit-discussion.js",
-    "sha256": "53ea7c217106db2021cb25adeed6c584cac06986382d41c72ce359fe5f8c72fb",
+    "sha256": "0a20707d858cb62642c3b913038dba9748079fbe182ad680fb13c3d5121d82bf",
     "lines": [
       144,
       145,
@@ -330,6 +330,7 @@
       189,
       190,
       191,
+      193,
       194,
       195,
       196,

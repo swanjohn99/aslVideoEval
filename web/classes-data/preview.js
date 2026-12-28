@@ -629,6 +629,8 @@ function contentRow(item,unit,course,enabled,match,graceCount=0){
     accessBtn.dataset.accessFocusKey='assignment-access:'+item.id;
     studentsCell.append(accessBtn);
   }
+  // The shared decorator moves the real status and date controls, not clones.
+  // View in Studio has its own permission and stays available in saved-only tabs.
   const linkedAncestor=isLinkedLibraryItem(course)?course:isLinkedLibraryItem(unit)?unit:null;
   const source=linkedAncestor||item;
   const linked=isLinkedLibraryItem(item)||Boolean(linkedAncestor);
@@ -808,6 +810,7 @@ function resolveAssignmentUnit(kind,unit,course,item){
   if(kind!=='assignment'||unit)return unit;
   return course?.units?.find(u=>(u.items||u.content_items||[]).some(i=>i.id===item?.id));
 }
+/** @param {any} options */
 function editDialog({kind,item,unit,parent,course,renameOnly=false}){
   if(!canEdit()||course?.read_only||course?.archived_at)return;
   const returnFocus=activeFocusElement();

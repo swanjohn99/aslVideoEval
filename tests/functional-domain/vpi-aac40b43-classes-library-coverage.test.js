@@ -1476,4 +1476,10 @@ test('library-page.js covers fallback mountClassLibrary branch and online/focus 
   winListeners.get('online')?.();
   winListeners.get('focus')?.();
   assert.equal(refreshed, 2);
+
+  // Also exercise the top-level .catch(error => notify('Unable to open Library: ...', true)) branch
+  doubles['lifecycle-app-gate.js'] = 'export const runGuardedLifecycleApp=()=>Promise.reject(new Error("boom"));';
+  await import('../../web/library-page.js?fallback-cov=2');
+  await new Promise(r => setTimeout(r, 20));
+  assert.match(byId.get('message').textContent, /Unable to open Library: boom/);
 });

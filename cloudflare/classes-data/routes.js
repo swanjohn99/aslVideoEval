@@ -918,6 +918,7 @@ async function handleResponseAndCommentRoutes(req,env,userId,route){
     }catch(e){return handleBlobError(e,'Student response revisions failed');}
   }
 
+  // Student "started working" signal
   const startOrAttemptReply=await handleStudentStartAndAttemptRoutes(req,env,userId,route);
   if(startOrAttemptReply)return startOrAttemptReply;
 

@@ -1,7 +1,8 @@
 import {mountBackgroundActivity} from './background-activity-ui.js';
 import {libraryWritesAvailable} from './background-activity.js';
 import {syncLibraryClasses} from './classes-data/library-background-sync.js';
-import {libraryLockPrefix} from './classes-data/library-workspace.js';
+import * as libraryWorkspaceModule from './classes-data/library-workspace.js';
+const {libraryLockPrefix}=libraryWorkspaceModule;
 import {createActiveAppSession,mountActiveAppNotice} from './active-app-session.js';
 import {registerLibraryOffline} from './classes-data/offline-shell.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
@@ -21,12 +22,7 @@ import {loadLibraryAuthoringTarget,saveLibraryAuthoringPatch} from './classes-da
 import {createLibraryMediaResolver} from './classes-data/library-pending-media.js';
 
 const type=libraryType(location.search);
-function libraryTiming(stage,start,count=1){
-  if(!globalThis.performance?.measure)return;
-  const name='library.'+stage;
-  performance.measure(name,{start,detail:count});
-  performance.clearMeasures(name);
-}
+const libraryTiming=(stage,start,count=1)=>libraryWorkspaceModule.libraryTiming?.(stage,start,count);
 const sessionSnapshot=()=>typeof session?.snapshot==='function'?session.snapshot():null;
 const sessionActive=()=>session?(typeof session.snapshot==='function'?Boolean(session.snapshot()?.active):true):false;
 const storage=new CloudflareStorage();

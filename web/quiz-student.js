@@ -278,6 +278,8 @@ export async function mountStudentQuiz(root, assignment, storage) {
     if(playback.enforceGate())return;
     player.play().catch(error=>message(error.message,true));
   };
+  const enforceCheckpoint=()=>playback.enforceGate();
+  player.addEventListener('seeking',enforceCheckpoint);
   seek.oninput=() => {
     playback.seekTo(Number(seek.value));
   };

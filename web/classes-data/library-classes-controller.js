@@ -295,7 +295,7 @@ export function mountLibraryClassesView({
   function renderControls(){
     const ro=readOnly();
     ui.header.toggleAttribute('data-read-only',ro);
-    ui.createBtn.disabled=!canEdit();
+    ui.createBtn.disabled=!canEdit()||(syncing&&(!organizerReady||pending.size>0));
     ui.refreshBtn.disabled=busy||syncing;
     ui.exportBtn.disabled=busy||!storage;
     ui.importBtn.hidden=ro||!storage;

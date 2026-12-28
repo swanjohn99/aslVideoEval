@@ -71,7 +71,7 @@ export function renderHierarchyBranchRow(options){
     enabled:nameEnabled,
     branch:true
   });
-  if(!nameEnabled&&linked){
+  if(!nameEnabled){
     const titleBtn=name.querySelector('[data-title]');
     if(titleBtn)titleBtn.disabled=true;
   }

@@ -226,7 +226,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     }
     return {version,entries:result.sort((a,b)=>a.title.localeCompare(b.title)),pending:rows.filter(r=>r.outbox)};
   }
-  async function list(){return (await catalog()).entries;}
+  const list=async ()=>(await catalog()).entries;
   async function verify(write=true){
     if(!await measure('authorize',()=>authorize(write)))throw fail('Sign in as the same account before syncing Library changes.','ACCOUNT_CHANGED');
     if(closed)throw fail('Library workspace closed.','CLOSED');

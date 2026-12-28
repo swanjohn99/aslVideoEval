@@ -303,8 +303,7 @@ export function createClassesAdapter({
 
   async function hydrateOfflineReader(){if(!owns())await hydrateLocal();}
 
-  async function syncRemoteActivity(remoteList,preserveInactive){
-    const hasInlineActivity=remoteList.length===0||remoteList.every(item=>item.activity&&typeof item.activity==='object');
+  async function syncRemoteActivity(remoteList,preserveInactive,hasInlineActivity){
     const retainedActivity=()=>Object.fromEntries(Object.entries(assignmentActivity)
       .filter(([id])=>preserveInactive&&records[id]?.active===0));
     if(hasInlineActivity){
@@ -459,10 +458,14 @@ export function createClassesAdapter({
         {revisions:await transport.readRevisions({active:1}),preserveInactive:true}:await readTeacherRevisionScope(
         transport,{activeOnly,cachedInactiveRevision:meta?.inactive_classes_revision});
       if(closed)throw workspaceError('CLOSED','Workspace closed.');
-      const activityUpdated=await syncRemoteActivity(remoteList,preserveInactive);
+      const hasInlineActivity=remoteList.length===0||remoteList.every(item=>item.activity&&typeof item.activity==='object');
+      const activityUpdated=await syncRemoteActivity(remoteList,preserveInactive,hasInlineActivity);
       syncRemoteAccess(remoteList,preserveInactive);
       const remoteIds=new Set(remoteList.map(r=>r.class_id));
+      // Remove clean local classes that were deleted on the server.
       await pruneDeletedCleanClasses(remoteIds,preserveInactive);
+      // Download only clean classes whose revision changed (or new remote classes).
+      // Dirty / outbox classes are preserved untouched.
       for(const item of remoteList)await syncRemoteClassItem(item,remoteList);
       if(owns()&&Number.isSafeInteger(remoteList.library_revision)){
         const result=await reconcileLibraryChanges({revision:remoteList.library_revision,meta,records,activity:assignmentActivity,
@@ -471,6 +474,8 @@ export function createClassesAdapter({
         if(recheck&&(result?.retry||result?.accessChanged))return fresh({activeOnly,recheck:false});
       }
       await persistSyncMetadata(remoteList,activityUpdated);
+      // If any clean class became inactive by clock progression while stored as active=1,
+      // flip it to active=0 cleanly on save if online and editable.
       await flushInactiveAndReprocessedClasses();
       return publish(deriveOverallStatus('clean'));
     }catch(e){

@@ -4,13 +4,13 @@ import {validateAssessment} from '../../shared/classes-data/instructional-conten
 
 function libraryAssessmentPatch(patch) {
   if (!patch || !Object.hasOwn(patch, 'assessment')) return patch;
-  const {assessment} = patch;
+  const {assessment, ...rest} = patch;
   if (assessment === null || assessment?.type === 'submission') {
-    return {...patch, quiz: null};
+    return {...rest, quiz: null};
   }
   validateAssessment(assessment);
   return {
-    ...patch,
+    ...rest,
     quiz: {
       written_response_enabled: Boolean(assessment.written_response_enabled),
       questions: structuredClone(assessment.questions || [])
@@ -110,8 +110,13 @@ export async function saveLibraryAuthoringPatch({
   }
   const savedDoc = (await workspace.get(entryId)) || next;
   const resolved = resolveLibraryAuthoringSource({accountId, entry: savedDoc, nodeId});
+  let item = resolved.node;
+  if (item?.quiz && !item.assessment) {
+    const {quiz, ...restNode} = item;
+    item = {...restNode, assessment: {type: 'quiz', written_response_enabled: Boolean(quiz.written_response_enabled), questions: structuredClone(quiz.questions || [])}};
+  }
   return {
-    item: resolved.node,
+    item,
     entry: savedDoc,
     status: result?.status
   };

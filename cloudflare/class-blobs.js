@@ -1423,7 +1423,8 @@ export async function loadTeacherAssignmentAccommodations(database,teacherId,cla
   };
 }
 
-export async function saveTeacherAssignmentAccommodation(database,teacherId,{classId,assignmentId,userId,body}={},now=Date.now()){
+export async function saveTeacherAssignmentAccommodation(database,teacherId,/** @type {any} */ params={},now=Date.now()){
+  const {classId,assignmentId,userId,body}=params||{};
   if(!validId(teacherId)||!validId(classId)||!validId(assignmentId)||!validId(userId)){
     throw new TypeError('Invalid assignment accommodation update');
   }
