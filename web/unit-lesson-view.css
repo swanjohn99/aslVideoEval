@@ -47,8 +47,8 @@
 /* Desktop studio locks document scrolling. Bound the display area to the
    available grid row and let the lesson itself scroll, not the sidebar. */
 @media(min-width:801px){
-  .workspace.unit-discussion-active,
-  .workspace:has(>#review-stage.student-assignment-active){
+  .workspace.unit-discussion-active:not(.teacher-right-navigation),
+  .workspace:not(.teacher-right-navigation):has(>#review-stage:not([hidden]).student-assignment-active){
     grid-template-rows:minmax(0,1fr);
   }
   .unit-discussion:has(>.unit-lesson-stage){
@@ -108,7 +108,7 @@
   margin:0 0 12px;
 }
 @media(min-width:801px){
-  .workspace:has(>#review-stage.student-assignment-combined){
+  .workspace:not(.teacher-right-navigation):has(>#review-stage:not([hidden]).student-assignment-combined){
     grid-template-rows:minmax(0,1fr);
   }
   #review-stage.student-assignment-combined{

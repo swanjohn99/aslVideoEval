@@ -1307,12 +1307,29 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       participationTimer = setTimeout(() => syncActionButtons(), Math.min(2_147_000_000, Math.max(1000, nextChange - Date.now())));
     }
 
-    // Select first instructional video placement if available.
-    const firstVideoInstruction = instructionComments.find(c => c.content?.videos?.length > 0);
-    if (firstVideoInstruction) {
-      loadStageVideo(firstVideoInstruction, firstVideoInstruction.content.videos[0]);
+    // Preserve a valid existing selection on refresh without remounting media;
+    // otherwise select the first visible instruction in display order without autoplay.
+    const {instructions: orderedInstructions} = partitionStudioDiscussion(instructionComments);
+    const allRecords = [...orderedInstructions, ...allVisibleComments()];
+    const retainedRecord = focusedRecord
+      ? allRecords.find(c => c?.id === focusedRecord.id) || null
+      : null;
+    if (retainedRecord) {
+      const retainedPlacement = focusedVideoInstanceId
+        ? (retainedRecord.content?.videos || []).find(v => v.instanceId === focusedVideoInstanceId) || null
+        : (retainedRecord.content?.videos?.[0] || null);
+      if (retainedPlacement?.instanceId === focusedVideoInstanceId) {
+        focusedRecord = retainedRecord;
+        renderStageText(retainedRecord);
+        syncEvaluationContext();
+        renderOrdinaryMarkers();
+        syncActionButtons();
+      } else {
+        loadStageVideo(retainedRecord, retainedPlacement);
+      }
     } else {
-      loadStageVideo(instructionComments[0] || null, null);
+      const firstInstruction = orderedInstructions[0] || null;
+      loadStageVideo(firstInstruction, firstInstruction?.content?.videos?.[0] || null);
     }
 
     renderComments();
