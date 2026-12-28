@@ -1,5 +1,7 @@
 # Functional coverage matrix
 
+[Rapid acceptance pilot #652](ci-rapid.md) — owner approved the local pilot scenarios in the #640 orchestration conversation on 2026-12-27. **Verified in fixtures:** quiz switch cancellation, confirmation and denial, persistence and rejected saves, and fail-closed reporting for missing evidence, changed criteria and combined revisions. **Pending on the pinned application checkout:** the unchanged native #635 toggle, Questions panel and reload journey. Production enforcement remains outside the pilot.
+
 [CI roadmap #640 approved scenarios and evidence](ci-timing.md#approved-scenarios)
 
 [CI tooling and worktree scenarios](ci-prototype.md#automated-evidence) — approved 2026-12-27. Local Git and verifier checks in `tests/ci-prototype.test.js` passed. Hosted evidence belongs in the integration PR.
