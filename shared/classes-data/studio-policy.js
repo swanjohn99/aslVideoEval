@@ -1,0 +1,317 @@
+// Centralized Studio permissions, validation, and action determination.
+// Shared single decision path for both UI rendering/handlers and Worker authorization.
+// Pure, JSON-native, no DOM or network I/O.
+
+const allow = () => ({visible: true, enabled: true, reason: ''});
+const deny = (reason, {visible = false} = {}) => ({visible, enabled: false, reason});
+
+const DEFERRED_QUIZ_REASON = 'Video quizzes are temporarily unavailable while Studio is updated.';
+const DEFERRED_FEEDBACK_LIBRARY_REASON = 'Teacher Feedback Library is temporarily unavailable while Studio is updated.';
+
+function evaluateAuthoringActions(ctx) {
+  const {role, mode, itemType, isOwnerEditable, hasActivityLock, readOnly, selectedRecord, selectedVideoInstanceId} = ctx;
+  const isAuthoring = role === 'teacher' && mode === 'authoring';
+  if (!isAuthoring) {
+    return {
+      addInstruction: deny('Instructions can only be authored in authoring mode.'),
+      editInstruction: deny('Instructions can only be edited in authoring mode.'),
+      deleteInstruction: deny('Instructions can only be deleted in authoring mode.'),
+      replaceInstructionVideo: deny('Instruction videos can only be replaced in authoring mode.'),
+      addTimedInstruction: deny('Timed instructions can only be authored in authoring mode.'),
+      editTimedInstruction: deny('Timed instructions can only be edited in authoring mode.'),
+      deleteTimedInstruction: deny('Timed instructions can only be deleted in authoring mode.')
+    };
+  }
+  const lockedByReadOnly = readOnly || !isOwnerEditable;
+  const lockReason = readOnly
+    ? 'This view is read-only.'
+    : 'This item is linked or not editable here.';
+  const isInstructionTarget = selectedRecord?.purpose === 'instruction';
+  const hasSelectedVideo = Boolean(selectedVideoInstanceId);
+
+  return {
+    addInstruction: lockedByReadOnly ? deny(lockReason, {visible: true}) : allow(),
+    editInstruction: !isInstructionTarget
+      ? deny('Select an instruction to edit.')
+      : lockedByReadOnly ? deny(lockReason, {visible: true}) : allow(),
+    deleteInstruction: !isInstructionTarget
+      ? deny('Select an instruction to delete.')
+      : lockedByReadOnly
+        ? deny(lockReason, {visible: true})
+        : (itemType === 'assignment' && hasActivityLock)
+          ? deny('Cannot delete instructions on an assignment with student activity.', {visible: true})
+          : allow(),
+    replaceInstructionVideo: !isInstructionTarget || !hasSelectedVideo
+      ? deny('Select an instructional video to replace.')
+      : lockedByReadOnly ? deny(lockReason, {visible: true}) : allow(),
+    addTimedInstruction: !hasSelectedVideo
+      ? deny('Select an instructional video first.')
+      : lockedByReadOnly ? deny(lockReason, {visible: true}) : allow(),
+    editTimedInstruction: lockedByReadOnly ? deny(lockReason, {visible: true}) : allow(),
+    deleteTimedInstruction: lockedByReadOnly ? deny(lockReason, {visible: true}) : allow()
+  };
+}
+
+function evaluateLessonDiscussionActions(ctx) {
+  const {role, mode, itemType, hasAccess, isPublished, participationOpen, participationReason, commentPreferences, readOnly} = ctx;
+  if (itemType !== 'lesson' || mode === 'authoring') {
+    const reason = itemType === 'assignment'
+      ? 'Assignments do not have a lesson discussion thread.'
+      : 'Discussion is unavailable in authoring mode.';
+    return {
+      addDiscussionComment: deny(reason),
+      replyDiscussionComment: deny(reason),
+      addTimedDiscussionComment: deny(reason)
+    };
+  }
+  if (!hasAccess || !isPublished) {
+    return {
+      addDiscussionComment: deny('You do not have access to this lesson.'),
+      replyDiscussionComment: deny('You do not have access to this lesson.'),
+      addTimedDiscussionComment: deny('You do not have access to this lesson.')
+    };
+  }
+  if (readOnly) {
+    return {
+      addDiscussionComment: deny('This view is read-only.', {visible: true}),
+      replyDiscussionComment: deny('This view is read-only.', {visible: true}),
+      addTimedDiscussionComment: deny('This view is read-only.', {visible: true})
+    };
+  }
+  if (role === 'student') {
+    if (!participationOpen) {
+      const msg = participationReason || 'Lesson participation is closed.';
+      return {
+        addDiscussionComment: deny(msg, {visible: true}),
+        replyDiscussionComment: deny(msg, {visible: true}),
+        addTimedDiscussionComment: deny(msg, {visible: true})
+      };
+    }
+    const allowVideo = commentPreferences?.allowVideo !== false;
+    const allowText = commentPreferences?.allowText !== false;
+    if (!allowVideo && !allowText) {
+      const msg = 'Student comments are disabled for this class.';
+      return {
+        addDiscussionComment: deny(msg, {visible: true}),
+        replyDiscussionComment: deny(msg, {visible: true}),
+        addTimedDiscussionComment: deny(msg, {visible: true})
+      };
+    }
+    return {
+      addDiscussionComment: allow(),
+      replyDiscussionComment: allow(),
+      addTimedDiscussionComment: ctx.selectedVideoInstanceId ? allow() : deny('Select a lesson video first.')
+    };
+  }
+  // Teacher in published lesson evaluation/participation view
+  return {
+    addDiscussionComment: allow(),
+    replyDiscussionComment: allow(),
+    addTimedDiscussionComment: ctx.selectedVideoInstanceId ? allow() : deny('Select a lesson video first.')
+  };
+}
+
+function evaluateAssignmentStudentActions(ctx) {
+  const {
+    role, mode, itemType, hasAccess, isPublished, participationOpen, participationReason,
+    assignmentLockedForStudent, responseMode, maxAttempts, attemptCount, readOnly,
+    selectedRecord, selectedVideoInstanceId, commentPreferences, viewerId
+  } = ctx;
+  if (role !== 'student' || itemType !== 'assignment' || mode === 'authoring') {
+    return {
+      addWrittenSubmission: deny('Only students can submit assignment responses.'),
+      addVideoSubmission: deny('Only students can submit assignment responses.'),
+      addStudentTimedComment: deny('Only students can add timed comments to their own submission videos.')
+    };
+  }
+  if (!hasAccess || !isPublished) {
+    const msg = 'You do not have access to this assignment.';
+    return {
+      addWrittenSubmission: deny(msg),
+      addVideoSubmission: deny(msg),
+      addStudentTimedComment: deny(msg)
+    };
+  }
+  if (readOnly) {
+    const msg = 'This view is read-only.';
+    return {
+      addWrittenSubmission: deny(msg, {visible: true}),
+      addVideoSubmission: deny(msg, {visible: true}),
+      addStudentTimedComment: deny(msg, {visible: true})
+    };
+  }
+  if (assignmentLockedForStudent) {
+    const msg = 'Your submission is locked because the teacher has started feedback.';
+    return {
+      addWrittenSubmission: deny(msg, {visible: true}),
+      addVideoSubmission: deny(msg, {visible: true}),
+      addStudentTimedComment: deny(msg, {visible: true})
+    };
+  }
+  if (!participationOpen) {
+    const msg = participationReason || 'Assignment participation is closed.';
+    return {
+      addWrittenSubmission: deny(msg, {visible: true}),
+      addVideoSubmission: deny(msg, {visible: true}),
+      addStudentTimedComment: deny(msg, {visible: true})
+    };
+  }
+  const effectiveMode = responseMode || 'choice';
+  const writtenAllowedByMode = effectiveMode === 'written' || effectiveMode === 'both' || effectiveMode === 'choice';
+  const videoAllowedByMode = effectiveMode === 'video' || effectiveMode === 'both' || effectiveMode === 'choice';
+  const attemptsExhausted = maxAttempts != null && attemptCount >= maxAttempts;
+
+  const addWrittenSubmission = writtenAllowedByMode
+    ? allow()
+    : deny('This assignment requires a video response.');
+  const addVideoSubmission = !videoAllowedByMode
+    ? deny('This assignment requires a written response.')
+    : attemptsExhausted
+      ? deny('You have used all allowed video attempts.', {visible: true})
+      : allow();
+
+  const isOwnVideoSubmission = selectedRecord?.purpose === 'videoSubmission' &&
+    selectedRecord.authorId === viewerId &&
+    Boolean(selectedVideoInstanceId);
+  const allowCommentFormat = (commentPreferences?.allowVideo !== false) || (commentPreferences?.allowText !== false);
+  const addStudentTimedComment = !isOwnVideoSubmission
+    ? deny('Select your own submitted video to add a timed comment.')
+    : !allowCommentFormat
+      ? deny('Student comments are disabled for this class.', {visible: true})
+      : allow();
+
+  return {addWrittenSubmission, addVideoSubmission, addStudentTimedComment};
+}
+
+function evaluateTeacherFeedbackActions(ctx) {
+  const {role, mode, itemType, hasAccess, readOnly, selectedRecord, selectedVideoInstanceId, hasPublishableFeedback} = ctx;
+  if (role !== 'teacher' || itemType !== 'assignment' || mode !== 'evaluation') {
+    const reason = 'Feedback is only available to teachers evaluating assignments.';
+    return {
+      addGeneralFeedback: deny(reason),
+      editGeneralFeedback: deny(reason),
+      deleteGeneralFeedback: deny(reason),
+      addTimedFeedback: deny(reason),
+      editTimedFeedback: deny(reason),
+      deleteTimedFeedback: deny(reason),
+      saveFeedbackDraft: deny(reason),
+      publishFeedback: deny(reason),
+      toggleReviewDone: deny(reason)
+    };
+  }
+  if (!hasAccess || readOnly) {
+    const reason = readOnly ? 'This view is read-only.' : 'Teacher access is required.';
+    return {
+      addGeneralFeedback: deny(reason, {visible: true}),
+      editGeneralFeedback: deny(reason, {visible: true}),
+      deleteGeneralFeedback: deny(reason, {visible: true}),
+      addTimedFeedback: deny(reason, {visible: true}),
+      editTimedFeedback: deny(reason, {visible: true}),
+      deleteTimedFeedback: deny(reason, {visible: true}),
+      saveFeedbackDraft: deny(reason, {visible: true}),
+      publishFeedback: deny(reason, {visible: true}),
+      toggleReviewDone: deny(reason, {visible: true})
+    };
+  }
+  const isSubmissionEntry = selectedRecord?.purpose === 'writtenSubmission' || selectedRecord?.purpose === 'videoSubmission';
+  const isVideoSubmission = selectedRecord?.purpose === 'videoSubmission' && Boolean(selectedVideoInstanceId);
+
+  return {
+    addGeneralFeedback: isSubmissionEntry
+      ? allow()
+      : deny('Select a student written or video submission to add feedback.'),
+    editGeneralFeedback: allow(),
+    deleteGeneralFeedback: allow(),
+    addTimedFeedback: isVideoSubmission
+      ? allow()
+      : deny('Select a student video submission to add timed feedback.'),
+    editTimedFeedback: isVideoSubmission ? allow() : deny('Select a student video submission first.'),
+    deleteTimedFeedback: isVideoSubmission ? allow() : deny('Select a student video submission first.'),
+    saveFeedbackDraft: allow(),
+    publishFeedback: hasPublishableFeedback
+      ? allow()
+      : deny('Add public feedback before publishing.', {visible: true}),
+    toggleReviewDone: allow()
+  };
+}
+
+/**
+ * Single centralized policy evaluator for Studio UI controls and Worker command guards.
+ * @param {{
+ *   role: 'teacher'|'student',
+ *   mode: 'authoring'|'evaluation'|'participation'|'readonly',
+ *   itemType: 'lesson'|'assignment',
+ *   isPublished?: boolean,
+ *   hasAccess?: boolean,
+ *   isOwnerEditable?: boolean,
+ *   participationOpen?: boolean,
+ *   participationReason?: string,
+ *   assignmentLockedForStudent?: boolean,
+ *   hasActivityLock?: boolean,
+ *   commentPreferences?: {allowVideo?: boolean, allowText?: boolean},
+ *   responseMode?: 'video'|'written'|'both'|'choice',
+ *   maxAttempts?: number|null,
+ *   attemptCount?: number,
+ *   selectedRecord?: any,
+ *   selectedVideoInstanceId?: string|null,
+ *   hasPublishableFeedback?: boolean,
+ *   viewerId?: string|null,
+ *   readOnly?: boolean
+ * }} context
+ */
+export function evaluateStudioPolicy(context = {}) {
+  const ctx = {
+    role: context.role === 'teacher' ? 'teacher' : 'student',
+    mode: context.mode || (context.role === 'teacher' ? 'evaluation' : 'participation'),
+    itemType: context.itemType === 'assignment' ? 'assignment' : 'lesson',
+    isPublished: Boolean(context.isPublished),
+    hasAccess: context.hasAccess !== false,
+    isOwnerEditable: Boolean(context.isOwnerEditable),
+    participationOpen: context.participationOpen !== false,
+    participationReason: typeof context.participationReason === 'string' ? context.participationReason : '',
+    assignmentLockedForStudent: Boolean(context.assignmentLockedForStudent),
+    hasActivityLock: Boolean(context.hasActivityLock),
+    commentPreferences: context.commentPreferences || {allowVideo: true, allowText: true},
+    responseMode: context.responseMode || 'choice',
+    maxAttempts: context.maxAttempts ?? null,
+    attemptCount: Number(context.attemptCount || 0),
+    selectedRecord: context.selectedRecord || null,
+    selectedVideoInstanceId: context.selectedVideoInstanceId || null,
+    hasPublishableFeedback: Boolean(context.hasPublishableFeedback),
+    viewerId: context.viewerId ?? null,
+    readOnly: Boolean(context.readOnly) || context.mode === 'readonly'
+  };
+
+  const actions = {
+    ...evaluateAuthoringActions(ctx),
+    ...evaluateLessonDiscussionActions(ctx),
+    ...evaluateAssignmentStudentActions(ctx),
+    ...evaluateTeacherFeedbackActions(ctx),
+    // Explicitly deferred subsystems: preserve UI controls, disable actions.
+    quizMode: deny(DEFERRED_QUIZ_REASON, {visible: ctx.role === 'teacher' && ctx.mode === 'authoring' && ctx.itemType === 'assignment'}),
+    addQuizQuestion: deny(DEFERRED_QUIZ_REASON, {visible: false}),
+    feedbackLibrary: deny(DEFERRED_FEEDBACK_LIBRARY_REASON, {visible: ctx.role === 'teacher' && ctx.mode === 'evaluation'})
+  };
+
+  return {
+    context: ctx,
+    actions,
+    can(actionName) {
+      return Boolean(actions[actionName]?.enabled);
+    },
+    reason(actionName) {
+      return actions[actionName]?.reason || '';
+    }
+  };
+}
+
+export function assertStudioActionAllowed(policy, actionName) {
+  const decision = policy?.actions?.[actionName];
+  if (!decision?.enabled) {
+    const error = new Error(decision?.reason || `Action "${actionName}" is not permitted.`);
+    error.code = 'FORBIDDEN';
+    error.status = 403;
+    throw error;
+  }
+  return true;
+}

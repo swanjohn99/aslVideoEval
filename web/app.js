@@ -2576,7 +2576,14 @@ function render() {
     clearPublishedFeedbackUi();
     clearTeacherQuizSheet();
     workspace.classList.remove('with-feedback');
-    $('review-stage').hidden = true; $('feedback-panel').hidden = true; $('unit-discussion').hidden = false;
+    const reviewStage = $('review-stage');
+    reviewStage.hidden = true;
+    reviewStage.classList.remove('student-assignment-active', 'student-assignment-combined', 'student-assignment-timed');
+    const studentLanding = $('student-assignment-landing');
+    if (studentLanding) studentLanding.hidden = true;
+    $('feedback-panel').hidden = true;
+    $('unit-discussion').hidden = false;
+    syncTeacherContentPanel();
     renderProgress(view); renderTeacherClassPath();
     if (useDraftDiscussion) {
       renderDraftDiscussion();

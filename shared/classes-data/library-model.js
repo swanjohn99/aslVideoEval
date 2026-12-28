@@ -15,11 +15,16 @@ import {
   canonicalJson,
   sha256
 } from './contracts.js';
-import {VALID_RESPONSE_MODES, defaultAssessment, validateAssessment} from './instructional-content.js';
+import {VALID_RESPONSE_MODES, defaultAssessment} from './instructional-content.js';
 import {validateScheduleHierarchy, refreshAssignmentCutoffs} from './scheduling.js';
 import {hasClassEnded} from './class-projection.js';
 import {definitionRevision, newEntityId} from './model.js';
-import {validateVideoFeedback} from './video-feedback.js';
+import {
+  remapInstructionalRecords,
+  validateAnnotation,
+  validateAnnotationTarget,
+  validateComment
+} from './studio-records.js';
 import {isDirectLink} from './instructional-permissions.js';
 
 export {isDirectLink};
@@ -62,15 +67,32 @@ function rejectForbiddenFields(node,context){
   }
 }
 
-function validateStudyComments(comments){
-  array(comments,c=>{
-    object(c,'study comment');
-    canonicalJson(c);
-    if(own(c,'feedback')){
-      id(c.asset_id,'feedback target video');
-      validateVideoFeedback(c.feedback);
-    }
-  },'comments');
+function validateLibraryInstructions(node, expectedOwner) {
+  const comments = [];
+  const seenCommentIds = new Set();
+  if (own(node, 'comments')) {
+    array(node.comments, c => {
+      const validated = validateComment(c, {
+        expectedOwner,
+        allowedPurposes: ['instruction']
+      });
+      if (seenCommentIds.has(validated.id)) fail('Duplicate instruction Comment ID');
+      seenCommentIds.add(validated.id);
+      comments.push(validated);
+    }, 'comments', 500);
+  }
+  const seenAnnotationIds = new Set();
+  if (own(node, 'annotations')) {
+    array(node.annotations, a => {
+      const validated = validateAnnotation(a, {
+        expectedOwner,
+        allowedPurposes: ['timedInstruction']
+      });
+      if (seenAnnotationIds.has(validated.id)) fail('Duplicate instruction Annotation ID');
+      seenAnnotationIds.add(validated.id);
+      validateAnnotationTarget(validated, comments);
+    }, 'annotations', 500);
+  }
 }
 
 function validateLibraryTags(tags){
@@ -98,7 +120,7 @@ function validateLibraryLinkedChild(node,kind,seenSlots){
   if(own(node,'source'))canonicalJson(node.source);
 }
 
-function validateLibraryItemContent(node,context,{requireSlot=false,seenSlots=null}={}){
+function validateLibraryItemContent(node,context,{requireSlot=false,seenSlots=null,rootOwner=null}={}){
   rejectForbiddenFields(node,context);
   oneOf(node.type,['lesson','assignment'],'item type');
   if(isDirectLink(node)){
@@ -107,8 +129,8 @@ function validateLibraryItemContent(node,context,{requireSlot=false,seenSlots=nu
   }
   const required=requireSlot?['id','slot_id','type','title']:['id','type','title'];
   const optional=node.type==='assignment'
-    ?['comments','description','asset_id','video_replaced_at','expected_response_format','quiz']
-    :['comments','description','asset_id','video_replaced_at'];
+    ?['comments','annotations','expected_response_format']
+    :['comments','annotations'];
   keys(node,required,optional,context);
   id(node.id,context+' id');
   if(requireSlot){
@@ -120,20 +142,14 @@ function validateLibraryItemContent(node,context,{requireSlot=false,seenSlots=nu
   }
   string(node.title,context+' title');
   if(!node.title.trim())fail('Empty title');
-  if(own(node,'comments'))validateStudyComments(node.comments);
-  if(own(node,'description'))canonicalJson(node.description);
-  if(own(node,'video_replaced_at'))integer(node.video_replaced_at,'video replacement time');
-  if(own(node,'asset_id'))nullable(node.asset_id,x=>id(x,'asset_id'));
-  if(node.type==='assignment'){
-    if(own(node,'expected_response_format'))oneOf(node.expected_response_format,EXPECTED_RESPONSE_MODES,'expected_response_format');
-    if(own(node,'quiz')&&node.quiz!==null){
-      keys(node.quiz,['written_response_enabled','questions'],[],'quiz');
-      validateAssessment({type:'quiz',written_response_enabled:node.quiz.written_response_enabled,questions:node.quiz.questions});
-    }
+  const expectedOwner=rootOwner?{...rootOwner,itemId:node.id}:null;
+  validateLibraryInstructions(node,expectedOwner);
+  if(node.type==='assignment'&&own(node,'expected_response_format')){
+    oneOf(node.expected_response_format,EXPECTED_RESPONSE_MODES,'expected_response_format');
   }
 }
 
-function validateLibraryUnitContent(node,context,{requireSlot=false,seenSlots=null}={}){
+function validateLibraryUnitContent(node,context,{requireSlot=false,seenSlots=null,rootOwner=null}={}){
   rejectForbiddenFields(node,context);
   if(requireSlot&&isDirectLink(node)){
     validateLibraryLinkedChild(node,'unit',seenSlots);
@@ -154,7 +170,7 @@ function validateLibraryUnitContent(node,context,{requireSlot=false,seenSlots=nu
   const itemSlots=new Set();
   array(node.items,item=>{
     object(item,'unit library item');
-    validateLibraryItemContent(item,'library unit item',{requireSlot:true,seenSlots:itemSlots});
+    validateLibraryItemContent(item,'library unit item',{requireSlot:true,seenSlots:itemSlots,rootOwner});
   },'items',500);
 }
 
@@ -166,9 +182,9 @@ export function validateLibraryEntry(entry){
   let extraReq=[],extraOpt=[];
   if(entry.library_type==='class')extraReq=['units'];
   else if(entry.library_type==='unit')extraReq=['items'];
-  else if(entry.library_type==='assignment')extraOpt=['comments','description','asset_id','video_replaced_at','expected_response_format','quiz'];
+  else if(entry.library_type==='assignment')extraOpt=['comments','annotations','expected_response_format'];
   else if(entry.library_type==='response')extraOpt=['description','asset_id','video_replaced_at'];
-  else extraOpt=['comments','description','asset_id','video_replaced_at'];
+  else extraOpt=['comments','annotations'];
 
   keys(entry,[...commonReq,...extraReq],extraOpt,'library entry');
   id(entry.id,'library entry id');
@@ -180,78 +196,60 @@ export function validateLibraryEntry(entry){
 
   if(entry.library_type==='class'){
     const unitSlots=new Set();
+    const rootOwner={scope:'library',libraryType:'class',entryId:entry.id};
     array(entry.units,unit=>{
       object(unit,'class template unit');
-      validateLibraryUnitContent(unit,'class template unit',{requireSlot:true,seenSlots:unitSlots});
+      validateLibraryUnitContent(unit,'class template unit',{requireSlot:true,seenSlots:unitSlots,rootOwner});
     },'units',500);
   }else if(entry.library_type==='unit'){
     const itemSlots=new Set();
+    const rootOwner={scope:'library',libraryType:'unit',entryId:entry.id};
     array(entry.items,item=>{
       object(item,'unit library item');
-      validateLibraryItemContent(item,'unit library item',{requireSlot:true,seenSlots:itemSlots});
+      validateLibraryItemContent(item,'unit library item',{requireSlot:true,seenSlots:itemSlots,rootOwner});
     },'items',500);
-  }else{
-    if(own(entry,'comments'))validateStudyComments(entry.comments);
+  }else if(entry.library_type==='response'){
     if(own(entry,'description'))canonicalJson(entry.description);
     if(own(entry,'video_replaced_at'))integer(entry.video_replaced_at,'video replacement time');
     if(own(entry,'asset_id'))nullable(entry.asset_id,x=>id(x,'asset_id'));
-    if(entry.library_type==='assignment'){
-      if(own(entry,'expected_response_format'))oneOf(entry.expected_response_format,EXPECTED_RESPONSE_MODES,'expected_response_format');
-      if(own(entry,'quiz')&&entry.quiz!==null){
-        keys(entry.quiz,['written_response_enabled','questions'],[],'quiz');
-        validateAssessment({type:'quiz',written_response_enabled:entry.quiz.written_response_enabled,questions:entry.quiz.questions});
-      }
+  }else{
+    const rootOwner={scope:'library',libraryType:entry.library_type,entryId:entry.id,itemId:entry.id};
+    validateLibraryInstructions(entry,rootOwner);
+    if(entry.library_type==='assignment'&&own(entry,'expected_response_format')){
+      oneOf(entry.expected_response_format,EXPECTED_RESPONSE_MODES,'expected_response_format');
     }
   }
   canonicalJson(entry);
   return copy(entry);
 }
 
-function exportReusableComments(node){
-  if(!Array.isArray(node?.comments))return [];
-  return node.comments.map(c=>{
-    const cloned=copy(c);
-    // Study material only; strip any per-class feedback if present.
-    delete cloned.feedback;
-    return cloned;
-  });
+function exportReusableRecords(node,newOwner,allocate){
+  const comments=arrays(node?.comments).filter(c=>c&&c.purpose==='instruction');
+  const annotations=arrays(node?.annotations).filter(a=>a&&a.purpose==='timedInstruction');
+  const remapped=remapInstructionalRecords(comments,annotations,{allocate,newOwner});
+  return {
+    comments:remapped.comments,
+    ...(remapped.annotations.length?{annotations:remapped.annotations}:{})
+  };
 }
 
-function exportAssignmentPayload(node){
-  const out={};
-  if(own(node,'description'))out.description=copy(node.description);
-  if(own(node,'asset_id'))out.asset_id=node.asset_id??null;
-  if(own(node,'video_replaced_at'))out.video_replaced_at=node.video_replaced_at;
-  out.comments=exportReusableComments(node);
+function exportAssignmentPayload(node,newOwner,allocate){
+  /** @type {any} */
+  const out=exportReusableRecords(node,newOwner,allocate);
   if(own(node,'expected_response_format')&&VALID_RESPONSE_MODES.includes(node.expected_response_format)){
     out.expected_response_format=node.expected_response_format;
   }else if(node.assessment?.type==='submission'){
     out.expected_response_format=node.assessment.response_mode||'choice';
   }else if(VALID_RESPONSE_MODES.includes(node.response_mode_override)){
     out.expected_response_format=node.response_mode_override;
-  }else if(VALID_RESPONSE_MODES.includes(node.response_mode)){
-    out.expected_response_format=node.response_mode;
   }else{
     out.expected_response_format='choice';
-  }
-  if(node.assessment?.type==='quiz'){
-    out.quiz={
-      written_response_enabled:Boolean(node.assessment.written_response_enabled),
-      questions:copy(node.assessment.questions||[])
-    };
-  }else if(node.quiz){
-    out.quiz=copy(node.quiz);
   }
   return out;
 }
 
-function exportLessonPayload(node){
-  const out={};
-  if(own(node,'description'))out.description=copy(node.description);
-  if(own(node,'asset_id'))out.asset_id=node.asset_id??null;
-  if(own(node,'video_replaced_at'))out.video_replaced_at=node.video_replaced_at;
-  out.comments=exportReusableComments(node);
-  return out;
+function exportLessonPayload(node,newOwner,allocate){
+  return exportReusableRecords(node,newOwner,allocate);
 }
 
 function exportResponsePayload(node){
@@ -275,23 +273,24 @@ function exportLinkedChild(node,kind,allocate){
   };
 }
 
-function exportItemNode(node,allocate){
+function exportItemNode(node,allocate,rootOwner){
   const itemType=node.type||'lesson';
   if(isDirectLink(node)&&node.library_id){
     return exportLinkedChild({...node,type:itemType},'item',allocate);
   }
   const childId=allocate(),slotId=allocate();
+  const itemOwner={...rootOwner,itemId:childId};
   const base={
     id:childId,
     slot_id:slotId,
     type:itemType,
     title:String(node.title||node.name||'Untitled').trim()||'Untitled'
   };
-  if(itemType==='assignment')return {...base,...exportAssignmentPayload(node)};
-  return {...base,...exportLessonPayload(node)};
+  if(itemType==='assignment')return {...base,...exportAssignmentPayload(node,itemOwner,allocate)};
+  return {...base,...exportLessonPayload(node,itemOwner,allocate)};
 }
 
-function exportUnitNode(node,allocate){
+function exportUnitNode(node,allocate,rootOwner){
   if(isDirectLink(node)&&node.library_id){
     return exportLinkedChild(node,'unit',allocate);
   }
@@ -301,7 +300,7 @@ function exportUnitNode(node,allocate){
     id:childId,
     slot_id:slotId,
     title:String(node.title||node.name||'Untitled').trim()||'Untitled',
-    items:rawItems.map(item=>exportItemNode(item,allocate))
+    items:rawItems.map(item=>exportItemNode(item,allocate,rootOwner))
   };
 }
 
@@ -319,17 +318,18 @@ export function exportBranchToLibrary(node,kind,{id:entryId,allocate=newEntityId
     favorite:Boolean(favorite),
     revision:0
   };
+  const rootOwner=kind==='response'?null:{scope:'library',libraryType:kind,entryId:resolvedId};
   if(kind==='class'){
-    base.units=arrays(node.units).map(u=>exportUnitNode(u,allocate));
+    base.units=arrays(node.units).map(u=>exportUnitNode(u,allocate,rootOwner));
   }else if(kind==='unit'){
     const rawItems=arrays(node.items||node.content_items);
-    base.items=rawItems.map(i=>exportItemNode(i,allocate));
+    base.items=rawItems.map(i=>exportItemNode(i,allocate,rootOwner));
   }else if(kind==='assignment'){
-    Object.assign(base,exportAssignmentPayload(node));
+    Object.assign(base,exportAssignmentPayload(node,{...rootOwner,itemId:resolvedId},allocate));
   }else if(kind==='response'){
     Object.assign(base,exportResponsePayload(node));
   }else{
-    Object.assign(base,exportLessonPayload(node));
+    Object.assign(base,exportLessonPayload(node,{...rootOwner,itemId:resolvedId},allocate));
   }
   return validateLibraryEntry(base);
 }
@@ -439,13 +439,6 @@ export function prepareLibraryCopy(source,kind,{title,allocate=newEntityId,tags=
 }
 
 function assessmentFromLibraryEntry(entry,{existingAssessment=null,responseModeOverride=null}={}){
-  if(entry.quiz){
-    return {
-      type:'quiz',
-      written_response_enabled:Boolean(entry.quiz.written_response_enabled),
-      questions:copy(entry.quiz.questions||[])
-    };
-  }
   const base=(existingAssessment?.type==='submission'?copy(existingAssessment):defaultAssessment('submission'));
   const resolvedMode=VALID_RESPONSE_MODES.includes(responseModeOverride)
     ?responseModeOverride
@@ -454,13 +447,22 @@ function assessmentFromLibraryEntry(entry,{existingAssessment=null,responseModeO
 }
 
 async function materializeLeafItem(entry,itemType,{
+  parentCourseId=null,
   occurrenceId,
   mode,
   slotId=null,
   sourceChain=null,
   libraryId=null,
-  existingItem=null
+  existingItem=null,
+  allocate=newEntityId
 }){
+  const targetOwner=parentCourseId?{scope:'class',classId:parentCourseId,itemId:occurrenceId}:null;
+  const rawComments=arrays(entry.comments).filter(c=>c&&c.purpose==='instruction');
+  const rawAnnotations=arrays(entry.annotations).filter(a=>a&&a.purpose==='timedInstruction');
+  const materialized=targetOwner
+    ?remapInstructionalRecords(rawComments,rawAnnotations,{allocate,newOwner:targetOwner})
+    :{comments:copy(rawComments),annotations:copy(rawAnnotations)};
+  /** @type {any} */
   const item={
     id:occurrenceId,
     type:itemType,
@@ -468,13 +470,11 @@ async function materializeLeafItem(entry,itemType,{
     publication_state:existingItem?.publication_state??'draft',
     starts_at:existingItem?.starts_at??null,
     ends_at:existingItem?.ends_at??null,
-    comments:copy(arrays(entry.comments))
+    comments:materialized.comments,
+    ...(materialized.annotations.length?{annotations:materialized.annotations}:{})
   };
   if(existingItem&&own(existingItem,'start_origin'))item.start_origin=existingItem.start_origin;
   if(existingItem&&own(existingItem,'end_origin'))item.end_origin=existingItem.end_origin;
-  if(own(entry,'description'))item.description=copy(entry.description);
-  if(own(entry,'asset_id'))item.asset_id=entry.asset_id??null;
-  if(own(entry,'video_replaced_at'))item.video_replaced_at=entry.video_replaced_at;
   if(itemType==='assignment'&&mode!=='copy')item.expected_response_format=entry.expected_response_format||'choice';
   if(itemType==='lesson'&&existingItem&&own(existingItem,'comments_private'))item.comments_private=Boolean(existingItem.comments_private);
   if(slotId)item.template_slot_id=slotId;
@@ -524,20 +524,24 @@ async function materializeChildFromTemplate(slotNode,{
     const itemType=slotNode.type||(target.library_type==='assignment'?'assignment':'lesson');
     const chain=parentLinked?[...parentSourceChain,target.id]:[target.id];
     return materializeLeafItem(target,itemType,{
+      parentCourseId,
       occurrenceId:childOccurrenceId,
       mode:'link',
       slotId:parentLinked?slotId:null,
       sourceChain:chain,
-      libraryId:target.id
+      libraryId:target.id,
+      allocate
     });
   }
 
   return materializeLeafItem(slotNode,slotNode.type||'lesson',{
+    parentCourseId,
     occurrenceId:childOccurrenceId,
     mode:parentLinked?'owned-under-link':'copy',
     slotId:parentLinked?slotId:null,
     sourceChain:parentLinked?[...parentSourceChain]:null,
-    libraryId:null
+    libraryId:null,
+    allocate
   });
 }
 
@@ -690,11 +694,13 @@ export async function instantiateFromLibrary(entry,{
   const occurrenceId=nextId();
   const itemType=validated.library_type==='assignment'?'assignment':'lesson';
   return materializeLeafItem({...validated,title:resolvedTitle},itemType,{
+    parentCourseId,
     occurrenceId,
     mode,
     slotId:null,
     sourceChain:mode==='link'?[validated.id]:null,
-    libraryId:mode==='link'?validated.id:null
+    libraryId:mode==='link'?validated.id:null,
+    allocate:nextId
   });
 }
 
@@ -821,6 +827,7 @@ export async function reconcileClassAgainstLibraries({
       keepTitle?{...entry,title:existingItem.title}:entry,
       itemType,
       {
+        parentCourseId:course.id,
         occurrenceId:existingItem.id,
         mode:libraryId?'link':'owned-under-link',
         slotId,

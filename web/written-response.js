@@ -1,3 +1,4 @@
+import {commentDisplayText} from '../shared/classes-data/studio-records.js';
 // Concrete identities isolate drafts; replacing a task never retargets writing.
 const panels=new Map();
 export async function ordinaryWritingSnapshot({assignmentId,accountId,request,fallback,contentRevisionId}){
@@ -116,16 +117,23 @@ async function mountBlobWrittenResponse(root,{assignment,accountId,studentRespon
  const writeLocal=value=>{try{localStorage.setItem(draftKey,value);}catch{status.textContent='Local storage is unavailable. Download your writing before leaving.';}};
  const clearLocal=()=>{try{localStorage.removeItem(draftKey);}catch{}};
 
+ const latestWrittenComment=server=>{
+  const comments=Array.isArray(server?.submitted_data?.comments)?server.submitted_data.comments:[];
+  const written=comments.filter(c=>c&&c.purpose==='writtenSubmission');
+  return written.length?written[written.length-1]:null;
+ };
+
  const renderServerState=(server)=>{
-  const written=server?.submitted_data?.written||null;
+  const written=latestWrittenComment(server);
   studentRevision=server?.student_revision??0;
   locked=Boolean(server?.locked)||!canParticipate;
-  accepted.hidden=!written?.submitted_at;
+  accepted.hidden=!written;
   if(!accepted.hidden){
-   accepted.replaceChildren(node('h3','Submitted writing'),node('p',written.text||''));
+   accepted.replaceChildren(node('h3','Submitted writing'),node('p',commentDisplayText(written)));
   }
-  const pubFeedback=server?.published_feedback_data;
-  const feedbackText=typeof pubFeedback==='string'?pubFeedback:(pubFeedback?.written||pubFeedback?.text||pubFeedback?.feedback||'');
+  const pubComments=Array.isArray(server?.published_feedback_data?.comments)?server.published_feedback_data.comments:[];
+  const writtenFeedback=written?pubComments.filter(c=>c&&c.purpose==='generalFeedback'&&c.parentId===written.id):[];
+  const feedbackText=writtenFeedback.map(commentDisplayText).filter(Boolean).join('\n\n');
   feedbackSection.hidden=!feedbackText;
   if(feedbackText){
    feedbackSection.replaceChildren(node('h3','Teacher feedback'),node('p',feedbackText));
@@ -142,7 +150,7 @@ async function mountBlobWrittenResponse(root,{assignment,accountId,studentRespon
   const server=record?.server||null;
   renderServerState(server);
   const local=readLocal();
-  const acceptedText=server?.submitted_data?.written?.text??'';
+  const acceptedText=commentDisplayText(latestWrittenComment(server));
   const typingInInput=pane.ownerDocument?.activeElement===input;
   if(!typingInInput||local===null){
    if(local!==null){
