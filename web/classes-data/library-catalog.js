@@ -1,7 +1,7 @@
 import {createLibraryWorkspace,libraryLockPrefix} from './library-workspace.js';
 import {createActiveAppSession} from '../active-app-session.js';
 import {createIndexedClassStorage,teacherClassNamespace} from './workspace-store.js';
-import {LIBRARY_TYPES,computeDeletionImpact,instantiateFromLibrary,validateLibraryEntry,prepareLibraryCopy,isDirectLink} from '../../shared/classes-data/library-model.js';
+import {INSTRUCTIONAL_LIBRARY_TYPES,LIBRARY_TYPES,computeDeletionImpact,instantiateFromLibrary,validateLibraryEntry,prepareLibraryCopy,isDirectLink} from '../../shared/classes-data/library-model.js';
 
 // Account-scoped caches share the same codec and durable save pipeline in every surface.
 /*
@@ -40,7 +40,7 @@ export function createLibraryCatalog({accountId,authorize,canWrite=()=>false,can
         if(visiting.has(node.library_id))throw Error('Circular Library link');
         if(!map.has(node.library_id)){
           let target;
-          for(const type of LIBRARY_TYPES){target=await workspace(type).getAccepted(node.library_id);if(target)break;}
+          for(const type of INSTRUCTIONAL_LIBRARY_TYPES){target=await workspace(type).getAccepted(node.library_id);if(target)break;}
           if(!target)throw Error('Linked material is unavailable. Refresh its Library before copying offline.');
           map.set(target.id,validateLibraryEntry(target));
         }
@@ -49,7 +49,7 @@ export function createLibraryCatalog({accountId,authorize,canWrite=()=>false,can
       for(const child of node.units||node.items||[])await walk(child);
     }
     // Online refresh also validates deleted dependencies before creating links.
-    if(globalThis.navigator?.onLine!==false)for(const type of LIBRARY_TYPES)await entries(type);
+    if(globalThis.navigator?.onLine!==false)for(const type of INSTRUCTIONAL_LIBRARY_TYPES)await entries(type);
     await walk(entry);return map;
   }
   async function cachedDeletionImpact(targetLibraryId){

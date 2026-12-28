@@ -42,6 +42,11 @@ function applyLibraryPatch(node,kind,fields){
   if(kind==='assignment'&&!node.quiz&&Object.hasOwn(fields,'expected_response_format')){
     node.expected_response_format=fields.expected_response_format;
   }
+  if(kind==='response'){
+    if(Object.hasOwn(fields,'description'))node.description=fields.description;
+    if(Object.hasOwn(fields,'asset_id'))node.asset_id=fields.asset_id??null;
+    if(Object.hasOwn(fields,'video_replaced_at'))node.video_replaced_at=fields.video_replaced_at;
+  }
 }
 function insertLibraryChild(node,kind,command,{allocate,excludeIds}){
   const inserted=prepareLibraryChildInsertion(command.child,kind,{mode:command.mode,allocate,excludeIds});

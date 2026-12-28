@@ -9,8 +9,8 @@ export const NODE_MODES = Object.freeze({
   READ_ONLY: 'read_only'
 });
 
-const INSTRUCTIONAL_WORKSPACES = new Set(['classes', 'class', 'unit', 'lesson', 'assignment']);
-const NODE_KINDS = new Set(['class', 'unit', 'lesson', 'assignment']);
+const INSTRUCTIONAL_WORKSPACES = new Set(['classes', 'class', 'unit', 'lesson', 'assignment', 'response']);
+const NODE_KINDS = new Set(['class', 'unit', 'lesson', 'assignment', 'response']);
 
 /**
  * Canonical direct-link predicate.

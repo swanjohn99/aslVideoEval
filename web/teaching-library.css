@@ -259,3 +259,10 @@
 .library-choice-card small{font-size:.9rem;color:#405a70;line-height:1.4}
 .library-choice-actions{display:flex;justify-content:flex-end;gap:10px;padding-top:16px;border-top:1px solid #d5e1eb}
 .library-impact-list{margin:0;padding-left:24px;display:grid;gap:8px}
+.response-new-editor-host{margin-bottom:14px}
+.response-inline-editor{margin-top:8px;padding:14px;border:1px solid #cbd9e5;border-radius:10px;background:#fff}
+.response-inline-editor .library-editor-body{display:grid;gap:12px}
+.response-editor-title-row label{display:grid;gap:4px;font-weight:600}
+.response-editor-title-row input{width:100%;max-width:520px}
+.response-inline-editor .library-video-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.response-inline-editor .teaching-library-tools{display:flex;justify-content:flex-end;gap:8px;align-items:center}

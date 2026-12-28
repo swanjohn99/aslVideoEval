@@ -24,7 +24,8 @@ import {isDirectLink} from './instructional-permissions.js';
 
 export {isDirectLink};
 
-export const LIBRARY_TYPES=Object.freeze(['class','unit','assignment','lesson']);
+export const INSTRUCTIONAL_LIBRARY_TYPES=Object.freeze(['class','unit','assignment','lesson']);
+export const LIBRARY_TYPES=Object.freeze(['class','unit','assignment','lesson','response']);
 export const EXPECTED_RESPONSE_MODES=VALID_RESPONSE_MODES;
 
 const FORBIDDEN_LIBRARY_FIELDS=new Set([
@@ -166,6 +167,7 @@ export function validateLibraryEntry(entry){
   if(entry.library_type==='class')extraReq=['units'];
   else if(entry.library_type==='unit')extraReq=['items'];
   else if(entry.library_type==='assignment')extraOpt=['comments','description','asset_id','video_replaced_at','expected_response_format','quiz'];
+  else if(entry.library_type==='response')extraOpt=['description','asset_id','video_replaced_at'];
   else extraOpt=['comments','description','asset_id','video_replaced_at'];
 
   keys(entry,[...commonReq,...extraReq],extraOpt,'library entry');
@@ -252,6 +254,14 @@ function exportLessonPayload(node){
   return out;
 }
 
+function exportResponsePayload(node){
+  const out={};
+  if(own(node,'description'))out.description=copy(node.description);
+  if(own(node,'asset_id'))out.asset_id=node.asset_id??null;
+  if(own(node,'video_replaced_at'))out.video_replaced_at=node.video_replaced_at;
+  return out;
+}
+
 function exportLinkedChild(node,kind,allocate){
   const childId=allocate(),slotId=allocate();
   return {
@@ -316,6 +326,8 @@ export function exportBranchToLibrary(node,kind,{id:entryId,allocate=newEntityId
     base.items=rawItems.map(i=>exportItemNode(i,allocate));
   }else if(kind==='assignment'){
     Object.assign(base,exportAssignmentPayload(node));
+  }else if(kind==='response'){
+    Object.assign(base,exportResponsePayload(node));
   }else{
     Object.assign(base,exportLessonPayload(node));
   }
