@@ -113,7 +113,7 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
   }
   return validateLibraryEntry(next);
 }
-function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,workspace,onOpenStudio=null,onStatus=null,tagPopover=null}){
+function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,workspace,onOpenStudio=null,onStatus=null,onDuplicateRoot=null,tagPopover=null}){
   const notifyStudio=message=>onStatus?.(message);
   const readOnly=()=>workspace.isReadOnly?.()===true;
   const canEdit=()=>!busy&&!readOnly();
@@ -281,7 +281,10 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
       const value=prompt('Tags, comma separated',entry.tags.join(', '));
       if(value!==null)mutate({type:'tags',id:entry.id,tags:[...new Set(value.split(',').map(s=>s.trim()).filter(Boolean))]});
     },'secondary'),
-    editButton('Copy '+entry.library_type,()=>void act(()=>duplicateLibraryRootEntry({entry,workspace})),'secondary')
+    editButton('Copy '+entry.library_type,()=>void act(async()=>{
+      const duplicate=await duplicateLibraryRootEntry({entry,workspace});
+      await onDuplicateRoot?.(duplicate);
+    }),'secondary')
   );
   root.append(actions);host.append(root);walk(entry,host);
   if(busy||readOnly())for(const control of host.querySelectorAll('button,select'))if(!control.dataset?.studioOpen)control.disabled=true;
@@ -563,12 +566,16 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     bindCardDisclosure(card,field,titleEl,entry);
     renderCardMeta(field,entry);
     if(workspace&&!picker){
-      treeControls(entry,field('outline'),{catalog:catalogService,workspace,act,busy:controlsDisabled(entry.id),isBlocked:()=>controlsDisabled(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},tagPopover,mutate:async command=>{
+      treeControls(entry,field('outline'),{catalog:catalogService,workspace,act,busy:controlsDisabled(entry.id),isBlocked:()=>controlsDisabled(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},onDuplicateRoot:async duplicate=>{await localCatalog();reportAdded([duplicate.id],pendingSummary()||'Template copied.');},tagPopover,mutate:async command=>{
         const change=async()=>{
         if(reader())throw Error('This Library tab is read-only.');
         const next=editLibraryTree(entry,command);
         await workspace.save(next);expanded.add(entry.id);await localCatalog();
-        status.textContent=pendingSummary()||'Template updated.';
+        if(['add','insert','duplicate'].includes(command.type)){
+          reportAdded([entry.id],pendingSummary()||(command.type==='insert'?'Item added to template.':command.type==='duplicate'?'Item copied.':'Template updated.'));
+        }else{
+          status.textContent=pendingSummary()||'Template updated.';
+        }
         };
         if(busy)return change();
         return act(change);

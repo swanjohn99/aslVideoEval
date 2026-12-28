@@ -117,6 +117,19 @@ async function completeDraftClassAddition(insertedIds,baseMessage){
     onStatus:reportStudioStatus
   });
 }
+async function completeNestedNodeAddition({courseId,unitId=null,kind,baseMessage}){
+  treeState.openRoots.add(courseId);
+  if(unitId)treeState.openUnits.add(unitId);
+  await refreshOrganizer();
+  return finalizeAdditiveInsertion({
+    insertedIds:[courseId],
+    itemLabel:kind,
+    pluralLabel:kind+'s',
+    baseMessage,
+    getVisibleIds:visibleClassIds,
+    onStatus:reportStudioStatus
+  });
+}
 function requireEditableClass(id){
   if(!courses().some(c=>c.id===id&&!c.read_only&&!c.archived_at))throw Error('Class is unavailable.');
 }
@@ -265,6 +278,13 @@ function addMenu(kind,parent,enabled){
       const course=kind==='unit'?parent:courses().find(c=>c.units.some(u=>u.id===parent.id));
       const entity=await libraries().instantiate(entry,{mode,parentCourseId:course.id,parentOccurrenceId:parent.id});
       await command({type:'insert_from_library',target_id:parent.id,entity});
+      const label=kind[0].toUpperCase()+kind.slice(1);
+      await completeNestedNodeAddition({
+        courseId:course.id,
+        unitId:kind==='unit'?null:parent.id,
+        kind,
+        baseMessage:`${label} added successfully as a draft.`
+      });
     }}),
     run
   });
@@ -891,8 +911,16 @@ function editDialog({kind,item,unit,parent,course,renameOnly=false}){
       if(kind==='class'){
         const added=courses().filter(c=>!beforeIds.has(c.id)).map(c=>c.id);
         await completeDraftClassAddition(added,'Class added successfully as a draft.');
+      }else if(parent){
+        const ownerCourse=kind==='unit'?parent:courses().find(c=>c.units.some(u=>u.id===parent.id));
+        const label=kind[0].toUpperCase()+kind.slice(1);
+        await completeNestedNodeAddition({
+          courseId:ownerCourse?.id||parent.id,
+          unitId:kind==='unit'?null:parent.id,
+          kind,
+          baseMessage:`${label} added successfully as a draft.`
+        });
       }
-      if(parent)(kind==='unit'?treeState.openRoots:treeState.openUnits).add(parent.id);
     }else if(renameOnly&&name!==item.title){
       await command({type:'rename',target_id:item.id,title:name});
     }else if(Object.keys(patch).length){

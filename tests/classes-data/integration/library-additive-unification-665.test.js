@@ -909,9 +909,12 @@ test('Post-insertion visibility: selects Draft filter while preserving search/ta
   );
   const previewSrc = readFileSync(new URL('../../../web/classes-data/preview.js', import.meta.url), 'utf8');
   assert.ok(previewSrc.includes('finalizeAdditiveInsertion'), 'preview.js must use shared finalizeAdditiveInsertion');
+  assert.ok(previewSrc.includes('completeNestedNodeAddition'), 'preview.js must wire nested unit/lesson/assignment additions through completeNestedNodeAddition');
   const libCtrlSrc = readFileSync(new URL('../../../web/classes-data/library-classes-controller.js', import.meta.url), 'utf8');
   assert.ok(libCtrlSrc.includes('finalizeAdditiveInsertion'), 'library-classes-controller.js must use shared finalizeAdditiveInsertion');
+  assert.ok(libCtrlSrc.includes("['add','insert','duplicate'].includes(command.type)"), 'Library controller must wire nested add/insert/duplicate through shared post-insertion handling');
   assert.ok(!libCtrlSrc.includes('showDraft'), 'Library controller must not add a Draft filter');
   const libUiSrc = readFileSync(new URL('../../../web/class-library-ui.js', import.meta.url), 'utf8');
   assert.ok(libUiSrc.includes('finalizeAdditiveInsertion'), 'class-library-ui.js must use shared finalizeAdditiveInsertion');
+  assert.ok(libUiSrc.includes('onDuplicateRoot'), 'class-library-ui.js must wire root duplicate through shared post-insertion handling');
 });

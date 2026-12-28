@@ -231,12 +231,18 @@ export function mountLibraryClassesView({
     const next=editLibraryTree(entry,command);
     await workspace.save(next);
     treeState.openRoots.add(entry.id);
-    if(command.type==='add'&&command.kind==='unit'){
-      const added=(next.units||[]).find(u=>!(entry.units||[]).some(prev=>prev.id===u.id));
-      if(added)treeState.openUnits.add(added.id);
+    if((command.type==='add'||command.type==='insert'||command.type==='duplicate')&&entry.library_type==='class'){
+      if(command.id!==entry.id)treeState.openUnits.add(command.id);
+      const addedUnit=(next.units||[]).find(u=>!(entry.units||[]).some(prev=>prev.id===u.id));
+      if(addedUnit)treeState.openUnits.add(addedUnit.id);
     }
     await localCatalog();
-    setNotice(pendingSummary()||'Template updated.');
+    if(['add','insert','duplicate'].includes(command.type)){
+      const label=command.type==='insert'?'Item added to template.':command.type==='duplicate'?'Item copied.':'Template updated.';
+      await reportAddedEntries([entry.id],pendingSummary()||label);
+    }else{
+      setNotice(pendingSummary()||'Template updated.');
+    }
   }
 
   const organizer=createClassOrganizer({
