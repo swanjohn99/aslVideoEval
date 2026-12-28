@@ -331,6 +331,48 @@ export async function resolveEntryForExport(entry,catalogService){
   return exportBranchToLibrary({...entry,items:(entry.items||[]).map(expandItem)},'unit',{tags:entry.tags,favorite:entry.favorite});
 }
 
+function mountLibraryBrowserHeader(page, {type, heading, picker}) {
+  const headerSlot = page.querySelector('[data-workspace-header-slot]');
+  if (!headerSlot) {
+    if (!picker) hydrateWorkspaceHeader(page.querySelector('.portal-topbar'), {workspace: type});
+    return;
+  }
+  const createSlot = el('span', 'class-library-create-slot'); createSlot.setAttribute('data-create-slot', '');
+  const navSlot = el('div', 'class-library-nav-links'); navSlot.setAttribute('data-library-nav', '');
+  const refreshBtn = button('Refresh', () => {}, 'secondary'); refreshBtn.setAttribute('data-refresh', '');
+  const exportBtn = button('Export library (.zip)', () => {}, 'secondary'); exportBtn.setAttribute('data-library-export', ''); exportBtn.hidden = true;
+  const importBtn = button('Import library (.zip)', () => {}, 'secondary'); importBtn.setAttribute('data-library-import', ''); importBtn.hidden = true;
+  const importFile = el('input'); importFile.type = 'file'; importFile.accept = '.zip,application/zip'; importFile.hidden = true; importFile.setAttribute('data-library-import-file', '');
+  const {header} = createWorkspaceHeader({
+    workspace: type,
+    heading,
+    headerClass: 'teaching-library-toolbar class-library-topbar',
+    brandClass: 'brand class-library-brand',
+    toolbarClass: 'classes-toolbar class-library-toolbar-controls',
+    search: {ariaLabel: 'Search templates', placeholder: 'Search titles or tags…'},
+    actions: [createSlot],
+    moreMenu: {
+      className: 'teaching-menu class-library-more-menu',
+      summaryText: 'More..',
+      summaryLabel: 'More library tools',
+      navLabel: 'Library tools',
+      items: [navSlot, refreshBtn, exportBtn, importBtn]
+    },
+    extraToolbarNodes: [importFile],
+    accountClass: 'account-actions class-library-account-slot',
+    accountDataSlot: true,
+    back: {
+      isButton: true,
+      className: 'secondary class-library-close',
+      label: picker ? 'Close' : '×',
+      ariaLabel: 'Close ' + heading,
+      title: 'Back to Classes'
+    },
+    includeNav: !picker
+  });
+  headerSlot.replaceWith(header);
+}
+
 /**
  * @param {any} host
  * @param {{onChoose?: any, onClose?: () => void, onOpenStudio?: any, workspace?: any, deletionImpact?: any, catalog?: any, storage?: any, type?: string, selectedEntryId?: any, accountId?: any}} [options]
@@ -341,46 +383,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   host.append(page);
   const heading=type[0].toUpperCase()+type.slice(1)+' Library';
   const picker=typeof onChoose==='function';
-  const headerSlot=page.querySelector('[data-workspace-header-slot]');
-  if(headerSlot){
-    const createSlot=el('span','class-library-create-slot');createSlot.setAttribute('data-create-slot','');
-    const navSlot=el('div','class-library-nav-links');navSlot.setAttribute('data-library-nav','');
-    const refreshBtn=button('Refresh',()=>{},'secondary');refreshBtn.setAttribute('data-refresh','');
-    const exportBtn=button('Export library (.zip)',()=>{},'secondary');exportBtn.setAttribute('data-library-export','');exportBtn.hidden=true;
-    const importBtn=button('Import library (.zip)',()=>{},'secondary');importBtn.setAttribute('data-library-import','');importBtn.hidden=true;
-    const importFile=el('input');importFile.type='file';importFile.accept='.zip,application/zip';importFile.hidden=true;importFile.setAttribute('data-library-import-file','');
-    const {header}=createWorkspaceHeader({
-      workspace:type,
-      heading,
-      headerClass:'teaching-library-toolbar class-library-topbar',
-      brandClass:'brand class-library-brand',
-      toolbarClass:'classes-toolbar class-library-toolbar-controls',
-      search:{ariaLabel:'Search templates',placeholder:'Search titles or tags…'},
-      actions:[createSlot],
-      moreMenu:{
-        className:'teaching-menu class-library-more-menu',
-        summaryText:'More..',
-        summaryLabel:'More library tools',
-        navLabel:'Library tools',
-        items:[navSlot,refreshBtn,exportBtn,importBtn]
-      },
-      extraToolbarNodes:[importFile],
-      accountClass:'account-actions class-library-account-slot',
-      accountDataSlot:true,
-      back:{
-        isButton:true,
-        className:'secondary class-library-close',
-        label:picker?'Close':'×',
-        ariaLabel:'Close '+heading,
-        title:'Back to Classes'
-      },
-      includeNav:!picker
-    });
-    headerSlot.replaceWith(header);
-  }else if(!picker){
-    const existingHeader=page.querySelector('.portal-topbar');
-    if(existingHeader)hydrateWorkspaceHeader(existingHeader,{workspace:type});
-  }
+  mountLibraryBrowserHeader(page,{type,heading,picker});
   const get=part=>page.querySelector('[data-'+part+']');
   const search=get('search'),status=get('status'),entries=get('entries');
   const exportButton=get('library-export'),importButton=get('library-import'),importInput=get('library-import-file');
