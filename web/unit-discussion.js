@@ -725,10 +725,15 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
     syncParticipationControls();
   }
 
-  function buildPromptComment(item, state) {
+  function buildPromptComment(item, state, studyComments = []) {
     if (!item) return null;
     const hasDesc = Array.isArray(item.description) ? item.description.length > 0 : Boolean(String(item.description || '').trim());
-    const hasVid = Boolean(item.asset_id);
+    const duplicatedInStudy = Boolean(
+      item.asset_id &&
+      studyComments.some(c => c && !c.parent_comment_id && c.timestamp == null && c.asset_id === item.asset_id && (isTeacher || c.status !== 'draft'))
+    );
+    const promptAssetId = duplicatedInStudy ? null : (item.asset_id || null);
+    const hasVid = Boolean(promptAssetId);
     if (!hasDesc && !hasVid) return null;
     return {
       id: '__prompt__',
@@ -738,7 +743,7 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
       author_name: state?.teacher_name || 'Teacher',
       body: summarizeRichText(item.description, hasVid ? (item.is_assignment ? 'Assignment video prompt' : 'Lesson video') : ''),
       description: item.description,
-      asset_id: item.asset_id || null,
+      asset_id: promptAssetId,
       status: item.publication_state === 'draft' ? 'draft' : 'published',
       timestamp: null,
       created_at: item.starts_at || item.created_at || 0,
@@ -753,15 +758,15 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
   function mergeBlobComments(state) {
     const merged = [];
     const seenIds = new Set();
-    const promptComment = buildPromptComment(selected, state);
-    if (promptComment) {
-      merged.push(promptComment);
-      seenIds.add(promptComment.id);
-    }
     const assignmentLocked = instructionsLocked(selected,state);
     const studyComments = usesInstructionSnapshot(selected)
       ? (state?.teacher_comments || [])
       : (Array.isArray(selected?.comments) ? selected.comments : []);
+    const promptComment = buildPromptComment(selected, state, studyComments);
+    if (promptComment) {
+      merged.push(promptComment);
+      seenIds.add(promptComment.id);
+    }
     for (const c of studyComments) {
       if (!c || seenIds.has(c.id)) continue;
       if (!isTeacher && c.status === 'draft') continue;
