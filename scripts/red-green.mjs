@@ -1,10 +1,8 @@
 import {execFileSync, spawnSync} from 'node:child_process';
-import {appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
-import {dirname, join, resolve} from 'node:path';
+import {appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {delimiter, dirname, isAbsolute, join, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
-import {fileURLToPath, pathToFileURL} from 'node:url';
-
-const ownFile = fileURLToPath(import.meta.url);
+import {pathToFileURL} from 'node:url';
 const evidencePath = /^tests\/red-green\/[a-z0-9][a-z0-9-]*\.json$/;
 const proofPath = /^tests\/red-green\/[a-z0-9][a-z0-9-]*\.test\.js$/;
 const harness = 'tests/red-green/harness.test.js';
@@ -71,7 +69,7 @@ export function executeTest(cwd, test) {
   const env = {...process.env};
   delete env.NODE_TEST_CONTEXT;
   delete env.NODE_V8_COVERAGE;
-  const run = spawnSync(process.execPath, ['--test', '--test-reporter=' + ownFile, test],
+  const run = spawnSync(process.execPath, ['--test', '--test-reporter=' + import.meta.url, test],
     {cwd, env, encoding: 'utf8', timeout: 180000, maxBuffer: 16 * 1024 * 1024});
   let events;
   try { events = (run.stdout || '').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)); }
@@ -142,6 +140,26 @@ function command(cwd, program, args) {
   execFileSync(program, args, {cwd, stdio: 'inherit', timeout: 300000});
 }
 
+function installDependencies(cwd) {
+  const args = ['ci', '--no-audit', '--no-fund'];
+  const npm = process.env.npm_execpath;
+  if (npm && isAbsolute(npm) && existsSync(npm)) {
+    command(cwd, process.execPath, [npm, ...args]);
+    return;
+  }
+  if (process.platform !== 'win32') {
+    command(cwd, 'npm', args);
+    return;
+  }
+  // Node cannot launch npm.cmd directly without a shell. Find the CLI
+  // shipped with the active Node installation or exposed alongside npm.cmd.
+  const dirs = [dirname(process.execPath), ...(process.env.PATH ?? '').split(delimiter)];
+  const cli = dirs.map(dir => dir.replace(/^"(.*)"$/, '$1')).filter(isAbsolute)
+    .map(dir => join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js')).find(existsSync);
+  if (!cli) throw Error('Cannot locate npm-cli.js. Install npm or run through npm to supply npm_execpath.');
+  command(cwd, process.execPath, [cli, ...args]);
+}
+
 // Both phases use fresh committed worktrees. A proof can create temporary
 // files or mutate its own checkout without contaminating another proof or
 // the developer's working tree. Install each revision's own locked packages.
@@ -175,9 +193,11 @@ function withWorktree(repo, revision, action) {
 function runProof(repo, revision, source, item, phase, installedBrowsers) {
   console.log(phase.toUpperCase() + ': verifying ' + item.test + ' at ' + revision);
   withWorktree(repo, revision, cwd => {
-    command(cwd, 'npm', ['ci', '--no-audit', '--no-fund']);
+    installDependencies(cwd);
     if (item.browser === 'chromium' && !installedBrowsers.has(revision)) {
-      command(cwd, 'npx', ['--no-install', 'playwright', 'install', '--with-deps', 'chromium']);
+      const cli = join(cwd, 'node_modules', 'playwright', 'cli.js');
+      const systemDependencies = process.platform === 'linux' ? ['--with-deps'] : [];
+      command(cwd, process.execPath, [cli, 'install', ...systemDependencies, 'chromium']);
       installedBrowsers.add(revision);
     }
     // Use the identical committed bytes in both checkouts, independent of

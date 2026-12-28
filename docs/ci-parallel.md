@@ -13,3 +13,9 @@ The owner agreed in chat on 2026-12-27 to synthetic tests covering parity, failu
 A five-command synthetic workload (two pairs of 50 ms waits and one exclusive 50 ms wait) on Windows at 559be7a9 plus these edits took median 455 ms serial and 243 ms with two slots over five trials each. Peak process RSS reached 41,900 and 42,016 KiB respectively in the same process. No failures in ten trials. The host reported eight CPUs and only 1.36 GiB free so automatic selection would stay serial. Forced widths here measure the scheduler only.
 
 Before considering a default change, compare repeated real runs of both commands against the same clean candidate and base on a suitably provisioned host. Compare all job results, replay, peak process-tree memory, failures and wall times. No browser throughput or production speedup is established.
+
+## Windows RED–GREEN runner
+
+The structured Node test reporter loads by file URL, including when the workflow copies the runner outside the repository. npm dependencies still install from each proof revision's lockfile. On Windows, a direct runner invocation locates the npm CLI beside Node or on PATH. Use the npm-provided CLI path when available. Browser proof setup runs the revision's locked Playwright CLI directly. Linux retains installation of Chromium system dependencies, while Windows uses the host browser prerequisites.
+
+On Windows with Node 22.24.0, the unchanged harness passed all five tests with and without npm supplying its CLI path. A disposable Chromium proof verified the expected RED failure and GREEN success in separate worktrees. This fix addresses the runner portability failure from the full preflight comparison. The prototype mock imports, line endings, TypeScript scope paths and full-suite browser stalls are separate findings. Production acceptance uses the runner from the trusted base where available, so that base needs the reviewed fix before relying on it.
