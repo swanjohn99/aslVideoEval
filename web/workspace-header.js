@@ -135,38 +135,13 @@ function createBackControl(doc, back) {
   return control;
 }
 
-/**
- * Build a shared workspace header (<header class="portal-topbar workspace-header">).
- * Page-specific controls are supplied via slots/config rather than copied headers.
- */
-export function createWorkspaceHeader({
-  doc = globalThis.document,
-  workspace = 'classes',
-  heading = '',
-  headerClass = '',
-  brandClass = 'brand',
-  toolbarId = '',
-  toolbarClass = 'classes-toolbar',
-  search = null,
-  actions = [],
-  moreMenu = null,
-  extraToolbarNodes = [],
-  accountId = '',
-  accountClass = 'account-actions',
-  accountDataSlot = false,
-  accountNodes = [],
-  back = null,
-  includeNav = true,
-  navLinks = WORKSPACE_HEADER_NAV_LINKS
-} = {}) {
-  const classes = ['portal-topbar', 'workspace-header', ...(headerClass ? headerClass.split(/\s+/).filter(Boolean) : [])];
-  const header = createNode(doc, 'header', classes.join(' '));
-  header.setAttribute('data-workspace-header', workspace);
+function appendNodes(parent, nodes) {
+  for (const node of nodes || []) {
+    if (node) parent.append(node);
+  }
+}
 
-  const brand = createBrand(doc, brandClass);
-  const readOnlyBadge = createReadOnlyBadge(doc);
-  const nav = includeNav ? buildWorkspaceHeaderNav(doc, navLinks) : null;
-
+function buildToolbar(doc, {toolbarId, toolbarClass, heading, search, actions, moreMenu, extraToolbarNodes}) {
   const toolbar = createNode(doc, 'div', toolbarClass);
   if (toolbarId) toolbar.id = toolbarId;
 
@@ -175,49 +150,72 @@ export function createWorkspaceHeader({
   titleWrap.append(headingEl);
   toolbar.append(titleWrap);
 
-  let searchInput = null;
-  if (search) {
-    const builtSearch = createSearchControl(doc, search);
-    searchInput = builtSearch.searchInput;
-    toolbar.append(builtSearch.searchLabel);
-  }
-
-  for (const action of actions) {
-    if (action) toolbar.append(action);
-  }
+  const builtSearch = search ? createSearchControl(doc, search) : null;
+  if (builtSearch) toolbar.append(builtSearch.searchLabel);
+  appendNodes(toolbar, actions);
 
   const {moreMenuEl, moreNav} = createMoreMenu(doc, moreMenu);
   if (moreMenuEl) toolbar.append(moreMenuEl);
+  appendNodes(toolbar, extraToolbarNodes);
 
-  for (const extra of extraToolbarNodes) {
-    if (extra) toolbar.append(extra);
-  }
+  return {toolbar, headingEl, searchInput: builtSearch?.searchInput || null, moreMenuEl, moreNav};
+}
 
+function buildAccountActions(doc, {accountId, accountClass, accountDataSlot, accountNodes}) {
   const accountActions = createNode(doc, 'nav', accountClass);
   if (accountId) accountActions.id = accountId;
   if (accountDataSlot) accountActions.setAttribute('data-account-slot', '');
   accountActions.setAttribute('aria-label', 'Account');
-  for (const node of accountNodes) {
-    if (node) accountActions.append(node);
-  }
+  appendNodes(accountActions, accountNodes);
+  return accountActions;
+}
 
-  const backControl = createBackControl(doc, back);
+const DEFAULT_HEADER_OPTIONS = Object.freeze({
+  workspace: 'classes',
+  heading: '',
+  headerClass: '',
+  brandClass: 'brand',
+  toolbarId: '',
+  toolbarClass: 'classes-toolbar',
+  search: null,
+  actions: [],
+  moreMenu: null,
+  extraToolbarNodes: [],
+  accountId: '',
+  accountClass: 'account-actions',
+  accountDataSlot: false,
+  accountNodes: [],
+  back: null,
+  includeNav: true,
+  navLinks: WORKSPACE_HEADER_NAV_LINKS
+});
 
-  header.append(brand, readOnlyBadge);
-  if (nav) header.append(nav);
-  header.append(toolbar, accountActions);
-  if (backControl) header.append(backControl);
+/**
+ * Build a shared workspace header (<header class="portal-topbar workspace-header">).
+ * Page-specific controls are supplied via slots/config rather than copied headers.
+ */
+export function createWorkspaceHeader(options = {}) {
+  const cfg = {...DEFAULT_HEADER_OPTIONS, ...options};
+  const doc = cfg.doc || globalThis.document;
+  const classes = ['portal-topbar', 'workspace-header', ...cfg.headerClass.split(/\s+/).filter(Boolean)];
+  const header = createNode(doc, 'header', classes.join(' '));
+  header.setAttribute('data-workspace-header', cfg.workspace);
+
+  const brand = createBrand(doc, cfg.brandClass);
+  const readOnlyBadge = createReadOnlyBadge(doc);
+  const nav = cfg.includeNav ? buildWorkspaceHeaderNav(doc, cfg.navLinks) : null;
+  const toolbarParts = buildToolbar(doc, cfg);
+  const accountActions = buildAccountActions(doc, cfg);
+  const backControl = createBackControl(doc, cfg.back);
+
+  appendNodes(header, [brand, readOnlyBadge, nav, toolbarParts.toolbar, accountActions, backControl]);
 
   return {
     header,
     brand,
     readOnlyBadge,
     nav,
-    toolbar,
-    headingEl,
-    searchInput,
-    moreMenuEl,
-    moreNav,
+    ...toolbarParts,
     accountActions,
     backControl
   };
