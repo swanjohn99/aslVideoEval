@@ -3,7 +3,7 @@ import {resolveInstructionalPermissions} from '../../shared/classes-data/instruc
 import {searchTeachingClasses} from '../cloud-portal-order.js';
 import {organizerSelection} from '../class-organization.js';
 import {validateScheduleHierarchy,refreshAssignmentCutoffs,rebaseFutureSchedules,initializePublishedStart,participationWindow} from '../../shared/classes-data/scheduling.js';
-import {defaultAssessment,hasLegacyAssessment,validateInstructionalContent} from '../../shared/classes-data/instructional-content.js';
+import {defaultAssessment,validateInstructionalContent} from '../../shared/classes-data/instructional-content.js';
 import {workspaceError} from './workspace-store.js';
 import {isInactiveClass} from '../../shared/classes-data/class-projection.js';
 export {isInactiveClass};
@@ -255,7 +255,7 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
         if(hit?.kind!=='unit')fail('INVALID_EDIT','Item requires a unit.');
         const item={comments:[],...record,type:kind,...(kind==='assignment'?{group_id:id,version:1,predecessor_id:null,grace_days:record.grace_days??0,closes_at:record.closes_at??null,close_origin:record.close_origin??null}: {})};
         delete item.submission_student_ids;
-        if(kind==='assignment'&&!Object.hasOwn(item,'assessment')&&!hasLegacyAssessment(item))item.assessment=defaultAssessment();
+        if(kind==='assignment'&&!Object.hasOwn(item,'assessment'))item.assessment=defaultAssessment();
         validateInstructionalContent(item);entity.items.push(item);
       }
       break;

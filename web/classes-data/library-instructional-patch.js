@@ -1,38 +1,50 @@
 import {libraryNode} from './library-catalog.js';
 import {validateAssessment} from '../../shared/classes-data/instructional-content.js';
+import {validateAnnotation, validateAnnotationTarget, validateComment} from '../../shared/classes-data/studio-records.js';
 
-const LIBRARY_INSTRUCTIONAL_PATCH_KEYS=Object.freeze(['title','description','asset_id','comments','quiz','assessment']);
+const LIBRARY_INSTRUCTIONAL_PATCH_KEYS = Object.freeze(['title', 'comments', 'annotations', 'assessment']);
 
-function applyLibraryAssessment(node,patch,isAssignmentNode){
-  if(!isAssignmentNode||!Object.hasOwn(patch,'assessment'))return;
-  if(patch.assessment===null){
+function applyLibraryAssessment(node, patch, isAssignmentNode) {
+  if (!isAssignmentNode || !Object.hasOwn(patch, 'assessment')) return;
+  if (patch.assessment === null) {
     delete node.assessment;
     return;
   }
-  validateAssessment(patch.assessment,{published:node.publication_state==='published'});
-  node.assessment=structuredClone(patch.assessment);
+  validateAssessment(patch.assessment);
+  node.assessment = structuredClone(patch.assessment);
 }
 
 /**
- * Clone a Library document and patch only the selected owned node with allowlisted instructional fields.
- * Callers retain workspace.save, workspace.get, notification, recovery, and lock responsibilities.
+ * Clone a Library document and patch only the selected owned node with allowlisted
+ * canonical instructional fields.
  *
  * @param {any} document
  * @param {any} [patch]
- * @param {{nodeId?: string|null, now?: number}} [options]
+ * @param {{nodeId?: string|null}} [options]
  * @returns {any}
  */
-export function patchLibraryEntryContent(document,patch={},{nodeId=null,now=Date.now()}={}){
-  const next=structuredClone(document);
-  const node=libraryNode(next,nodeId||next?.id);
-  const isAssignmentNode=(node.type||node.library_type||next?.library_type)==='assignment';
-  applyLibraryAssessment(node,patch,isAssignmentNode);
-  if(Object.hasOwn(patch,'asset_id')&&node.asset_id&&node.asset_id!==patch.asset_id){
-    node.video_replaced_at=now;
+export function patchLibraryEntryContent(document, patch = {}, {nodeId = null} = {}) {
+  const next = structuredClone(document);
+  const node = libraryNode(next, nodeId || next?.id);
+  const isAssignmentNode = (node.type || node.library_type || next?.library_type) === 'assignment';
+  applyLibraryAssessment(node, patch, isAssignmentNode);
+
+  let nextComments = Array.isArray(node.comments) ? structuredClone(node.comments) : [];
+  if (Object.hasOwn(patch, 'comments')) {
+    nextComments = (Array.isArray(patch.comments) ? patch.comments : [])
+      .map(c => validateComment(c, {allowedPurposes: ['instruction']}));
+    node.comments = nextComments;
   }
-  for(const key of LIBRARY_INSTRUCTIONAL_PATCH_KEYS){
-    if(key==='assessment'||!Object.hasOwn(patch,key))continue;
-    node[key]=structuredClone(patch[key]);
+  if (Object.hasOwn(patch, 'annotations')) {
+    node.annotations = (Array.isArray(patch.annotations) ? patch.annotations : []).map(a => {
+      const validated = validateAnnotation(a, {allowedPurposes: ['timedInstruction']});
+      validateAnnotationTarget(validated, nextComments);
+      return validated;
+    });
+  }
+  for (const key of LIBRARY_INSTRUCTIONAL_PATCH_KEYS) {
+    if (key === 'assessment' || key === 'comments' || key === 'annotations' || !Object.hasOwn(patch, key)) continue;
+    node[key] = structuredClone(patch[key]);
   }
   return next;
 }

@@ -3,7 +3,6 @@
 // No DOM, Worker, or network I/O.
 
 import {effectiveSchedule,participationWindow} from '../../shared/classes-data/scheduling.js';
-import {quizVideoAssetId} from '../../shared/classes-data/instructional-content.js';
 
 const finite=value=>value===null||value===undefined||value===''?null:
   Number.isFinite(Number(value))?Number(value):null;
@@ -13,19 +12,6 @@ function classCategory(course,now){
   if(start!==null&&now<start)return 'future';
   if(end!==null&&now>=end)return 'past';
   return 'current';
-}
-
-function normalizeRichDescription(description){
-  if(Array.isArray(description))return description;
-  if(typeof description==='string'&&description.trim()){
-    return [{type:'paragraph',children:[{text:description}]}];
-  }
-  return [];
-}
-
-function plainDescription(description){
-  if(typeof description==='string')return description;
-  return '';
 }
 
 function projectAssessmentFields(assessment){
@@ -95,6 +81,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
           const linked=node=>node?.reuse_mode==='copy'||node?.source?.mode==='copy'?false:Boolean(node?.library_id||node?.reuse_mode==='link'||node?.source?.mode==='link');
           const linkedLibrary=linked(item)||linked(unit)||linked(course);
           const studyComments=Array.isArray(item.comments)?item.comments.map(c=>({...c})):[];
+          const studyAnnotations=Array.isArray(item.annotations)?item.annotations.map(a=>({...a})):[];
           if(item.type==='lesson'){
             const {start:effectiveStart,cutoff:endsAt}=participationWindow(course,unit,item);
             const scheduled=effectiveStart!==null&&now<effectiveStart;
@@ -117,14 +104,12 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               scheduled,
               closed,
               can_participate:itemPubState==='published'&&!scheduled&&!closed,
-              asset_id:item.asset_id??null,
-              video_replaced_at:item.video_replaced_at??null,
               comments_private:Boolean(item.comments_private),
               ...(isTeacher&&item.comments_private?{review_counts:activityByClass?.[course.id]?.[item.id]?.review_counts||{remaining:0,reviewed:0,unknown:0}}:{}),
               class_blobs:true,
               linked_library:linkedLibrary,
-              description:normalizeRichDescription(item.description),
-              comments:studyComments
+              comments:studyComments,
+              annotations:studyAnnotations
             };
             lessons.push(lesson);
             unitLessons.push(lesson);
@@ -134,8 +119,8 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
             const scheduled=effectiveStart!==null&&now<effectiveStart;
             const closed=closesAt!==null&&now>=closesAt;
             const assessmentFields=projectAssessmentFields(item.assessment);
-            const resolvedVideoId=item.asset_id??(item.assessment?.type==='quiz'?quizVideoAssetId(item):null);
-            const videoAsset=resolvedVideoId?assetById.get(resolvedVideoId):null;
+            const firstInstructionVideo=studyComments.find(c=>c?.purpose==='instruction'&&c.content?.videos?.length)?.content?.videos?.[0]?.assetId??null;
+            const videoAsset=firstInstructionVideo?assetById.get(firstInstructionVideo):null;
             const groupId=item.group_id??item.id;
             const activity=isTeacher?activityByClass?.[course.id]?.[item.id]:null;
             const studentsStarted=Number(activity?.students_started||0);
@@ -165,14 +150,9 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
               closed,
               can_submit:itemPubState==='published'&&!scheduled&&!closed,
               reason:itemPubState==='draft'?'draft':scheduled?'not_released_yet':closed?'closed':null,
-              asset_id:item.asset_id??null,
-              video_replaced_at:item.video_replaced_at??null,
-              video_asset_id:resolvedVideoId??null,
               video_filename:videoAsset?.filename??null,
-              description:plainDescription(item.description),
-              instructions:plainDescription(item.description),
-              description_rich:normalizeRichDescription(item.description),
               comments:studyComments,
+              annotations:studyAnnotations,
               ...assessmentFields,
               assessment:item.assessment??null,
               ...(isTeacher?{students_started:studentsStarted,students_submitted:studentsSubmitted,student_started:studentsStarted>0,review_counts:activity?.review_counts||{remaining:0,reviewed:0,unknown:0}}:{}),

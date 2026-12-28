@@ -1,15 +1,9 @@
 // Browser-only durable per-class store. No network or application startup side effects.
 // Each class is stored under its own key in IndexedDB objectStore 'classes',
 // so editing or syncing one class never rewrites other classes.
-import {normalizeLegacyAssignmentDates} from '../../shared/classes-data/model.js';
 
 const copy=value=>structuredClone(value);
 function normalizeClassRecord(record){
-  if(record){
-    normalizeLegacyAssignmentDates(record.working);
-    normalizeLegacyAssignmentDates(record.saved);
-    normalizeLegacyAssignmentDates(record.course);
-  }
   return record;
 }
 
@@ -27,8 +21,8 @@ export function namespaceKey(namespace){
 
 /** @param {{accountId: string | number, origin?: string}} options */
 export function teacherClassNamespace({accountId,origin=globalThis.location?.origin||'http://localhost'}={}){
-  // Preserve the existing IndexedDB and sync namespace across the route rename.
-  return {environment:'staging-classes2',origin,accountId:String(accountId),fixture:'basic',schema:3};
+  // Scoped storage epoch for canonical Comment/Annotation class records.
+  return {environment:'staging-classes2',origin,accountId:String(accountId),fixture:'basic',schema:4};
 }
 
 export function classSyncChannelName(namespace){

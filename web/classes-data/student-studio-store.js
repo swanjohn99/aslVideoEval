@@ -3,8 +3,6 @@
 import {createIndexedClassStorage, classSyncChannelName, namespaceKey} from './workspace-store.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 
-import {normalizeLegacyAssignmentDates} from '../../shared/classes-data/model.js';
-
 const API_PREFIX='/api/classes-data';
 const validRevision=value=>Number.isSafeInteger(value)&&value>=0;
 export const STUDENT_SYNC_MAX_AGE_MS=45_000;
@@ -159,7 +157,7 @@ export function createStudentStudioStore({
 
   function extractSnapshot(raw){
     const courses=Object.values(raw.classes||{})
-      .map(record=>normalizeLegacyAssignmentDates(record?.course))
+      .map(record=>record?.course)
       .filter(course=>course&&course.publication_state==='published');
     const assets=Array.isArray(raw.meta?.assets)?raw.meta.assets:[];
     return {courses,assets,lastSyncedAt:Number(raw.meta?.student_last_synced_at||0)};
