@@ -2,8 +2,59 @@ import {canonicalJson} from '../shared/classes-data/contracts.js';
 import {defaultAssessment, hasLegacyAssessment, validateAssessment} from '../shared/classes-data/instructional-content.js';
 
 const questionError = (code, message) => Object.assign(new Error(message), {code});
+const nonEmpty = value => typeof value === 'string' && value.trim() ? value.trim() : null;
+const EXCLUDED_STUDY_KINDS = new Set(['reply', 'submission', 'feedback', 'quiz_answer']);
 const isAssignmentItem = item => Boolean(item && ((item.library_type || item.type) === 'assignment' || item.is_assignment));
 export const isQuizAssignment = item => Boolean(isAssignmentItem(item) && item?.assessment?.type === 'quiz');
+
+export function listQuizVideoCandidates(item) {
+  if (!item || typeof item !== 'object') return [];
+  const primaryId = nonEmpty(item.asset_id) || nonEmpty(item.video_asset_id);
+  const byAsset = new Map();
+  for (const row of Array.isArray(item.comments) ? item.comments : []) {
+    if (!row || typeof row !== 'object') continue;
+    const isStudy = row.is_teacher !== false && row.is_study_material !== false &&
+      !row.target_comment_id && !row.replyStudentId && !row.student_id &&
+      !EXCLUDED_STUDY_KINDS.has(row.comment_kind);
+    if (!isStudy || Number.isFinite(row.timestamp)) continue;
+    const assetId = nonEmpty(row.asset_id) || nonEmpty(row.video_asset_id);
+    if (!assetId || byAsset.has(assetId)) continue;
+    byAsset.set(assetId, {
+      asset_id: assetId,
+      commentId: nonEmpty(row.id),
+      label: nonEmpty(row.body) || 'Instruction video',
+      isPrimary: assetId === primaryId
+    });
+  }
+  if (primaryId && !byAsset.has(primaryId)) {
+    return [
+      {asset_id: primaryId, commentId: '__prompt__', label: 'Primary assignment video', isPrimary: true},
+      ...byAsset.values()
+    ];
+  }
+  return [...byAsset.values()];
+}
+
+export function resolveQuizVideoSelection(item, {selectedVideoAssetId = null, hasPendingVideo = false} = {}) {
+  const candidates = listQuizVideoCandidates(item);
+  const explicit = nonEmpty(selectedVideoAssetId);
+  if (explicit) {
+    if (candidates.some(c => c.asset_id === explicit)) {
+      return {status: 'resolved', assetId: explicit, candidates, reason: ''};
+    }
+    return {status: 'invalid', assetId: null, candidates, reason: 'Selected quiz video is no longer available on this assignment.'};
+  }
+  if (candidates.length === 1) {
+    return {status: 'resolved', assetId: candidates[0].asset_id, candidates, reason: ''};
+  }
+  if (candidates.length > 1) {
+    return {status: 'selection_required', assetId: null, candidates, reason: 'Select which instruction video to use for this quiz.'};
+  }
+  if (hasPendingVideo) {
+    return {status: 'pending', assetId: null, candidates, reason: 'Wait for the pending instruction video upload to finish before switching to Quiz mode.'};
+  }
+  return {status: 'missing', assetId: null, candidates, reason: 'Add an instruction video before switching to Quiz mode.'};
+}
 const formatSeconds = seconds => {
   const total = Math.max(0, Math.floor(Number(seconds) || 0));
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
@@ -225,19 +276,41 @@ export function discardTimedInstructionsForQuiz(comments) {
   return next;
 }
 
-export function quizSwitchBlocker(item, targetType, {locked = false} = {}) {
+export function quizSwitchBlocker(item, targetType, {
+  locked = false,
+  hasPendingVideo = false,
+  selectedVideoAssetId = null,
+  allowDeferredSelection = false
+} = {}) {
   if (!isAssignmentItem(item)) return 'Assignment type can only be changed on assignments.';
   if (locked || item.locked || item.student_started) return 'Assignment type cannot be changed after a student has started.';
   if (hasLegacyAssessment(item)) return 'Legacy assignments cannot switch assignment type here.';
   if (targetType !== 'quiz' && targetType !== 'submission') return 'Unsupported assignment type.';
-  if (targetType === 'quiz' && item.publication_state === 'published' && !item.asset_id && !item.video_asset_id) {
-    return 'Add an instruction video (or move this assignment to Draft) before switching a published assignment to Quiz mode.';
+  if (targetType === 'quiz') {
+    const selection = resolveQuizVideoSelection(item, {selectedVideoAssetId, hasPendingVideo});
+    if (selection.status === 'pending') return selection.reason;
+    if (selection.status === 'invalid') return selection.reason;
+    if (selection.status === 'missing' && item.publication_state === 'published') {
+      return 'Add an instruction video (or move this assignment to Draft) before switching a published assignment to Quiz mode.';
+    }
+    if (selection.status === 'selection_required' && !allowDeferredSelection) {
+      return selection.reason;
+    }
   }
   return '';
 }
 
-export function buildAssignmentTypeSwitchPatch(item, targetType, {locked = false} = {}) {
-  const blocker = quizSwitchBlocker(item, targetType, {locked});
+export function buildAssignmentTypeSwitchPatch(item, targetType, {
+  locked = false,
+  hasPendingVideo = false,
+  selectedVideoAssetId = null
+} = {}) {
+  const blocker = quizSwitchBlocker(item, targetType, {
+    locked,
+    hasPendingVideo,
+    selectedVideoAssetId,
+    allowDeferredSelection: false
+  });
   if (blocker) {
     const code = (locked || item?.locked || item?.student_started) ? 'READ_ONLY' : 'INVALID_REQUEST';
     throw questionError(code, blocker);
@@ -245,12 +318,21 @@ export function buildAssignmentTypeSwitchPatch(item, targetType, {locked = false
   if (targetType === 'quiz') {
     const assessment = defaultAssessment('quiz');
     const comments = discardTimedInstructionsForQuiz(item.comments);
+    const selection = resolveQuizVideoSelection(item, {selectedVideoAssetId, hasPendingVideo});
+    const quizAssetId = selection.status === 'resolved'
+      ? selection.assetId
+      : (nonEmpty(item.asset_id) || nonEmpty(item.video_asset_id) || null);
     // Never prematurely save destructive comment wipes on published assignments;
-    // stage locally and commit assessment + comments atomically with the first valid question.
+    // stage locally and commit assessment + comments + asset_id atomically with the first valid question.
     if (item.publication_state === 'published') {
-      return {staged: true, assessment, comments, patch: null};
+      return {staged: true, assessment, comments, asset_id: quizAssetId, patch: null};
     }
-    return {staged: false, assessment, comments, patch: {assessment, comments}};
+    const patch = {
+      assessment,
+      comments,
+      ...(quizAssetId && quizAssetId !== item.asset_id ? {asset_id: quizAssetId} : {})
+    };
+    return {staged: false, assessment, comments, asset_id: quizAssetId, patch};
   }
   const assessment = defaultAssessment('submission');
   return {staged: false, assessment, patch: {assessment}};

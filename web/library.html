@@ -341,6 +341,11 @@
     <dialog class="studio-quiz-switch-dialog" data-quiz-switch-dialog aria-labelledby="quiz-switch-dialog-title">
       <h2 id="quiz-switch-dialog-title">Change assignment type?</h2>
       <p>All changes specific to the current assignment type will be discarded. This action cannot be undone.</p>
+      <div class="studio-quiz-video-picker" data-quiz-video-picker hidden>
+        <label>Quiz video
+          <select data-quiz-video-select data-testid="quiz-video-select"></select>
+        </label>
+      </div>
       <div class="authoring-editor-actions">
         <button type="button" class="secondary" data-quiz-switch-cancel data-testid="quiz-switch-cancel">Cancel</button>
         <button type="button" class="danger" data-quiz-switch-confirm data-testid="quiz-switch-confirm">Discard and switch</button>

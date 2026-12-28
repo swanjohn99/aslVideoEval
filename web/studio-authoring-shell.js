@@ -1,7 +1,7 @@
 import {mountUnitDiscussion} from './unit-discussion.js';
 import {mountStudioLayout} from './studio-layout.js';
 import {buildEditCheckpointPatch, buildReplaceVideoPatch} from './studio-authoring-mutations.js';
-import {bindQuestionCheckpointControls} from './studio-question-controls.js';
+import {bindQuestionCheckpointControls, listQuizVideoCandidates} from './studio-question-controls.js';
 import {mountAuthoringQuiz} from './studio-authoring-quiz.js';
 import {authoringItemInstructions} from './studio-authoring-instructions.js';
 import {workspaceResponses} from './studio-workspace-responses.js';
@@ -116,6 +116,7 @@ export function bindStudioShell(root, options, active, signal) {
     await save(patch);
     if (signal.aborted) return;
     const next = instructionEntry(item, source, isLocked?.(), readOnly);
+    entry.asset_id = next.asset_id;
     entry.comments = next.comments;
     discussion.updateEntry({...next, id:entry.id});
   };
@@ -130,7 +131,12 @@ export function bindStudioShell(root, options, active, signal) {
       item = latest;
     }
     if (!intent.record) {
-      await updateInstruction(buildReplaceVideoPatch(latest, intent.rowId, {assetId}).patch);
+      const built = buildReplaceVideoPatch(latest, intent.rowId, {assetId});
+      const patch = built.patch ? {...built.patch} : null;
+      if (patch && entry.is_assignment && existing?.asset_id && (latest.asset_id === existing.asset_id || !latest.asset_id)) {
+        patch.asset_id = assetId;
+      }
+      await updateInstruction(patch);
       return true;
     }
     const record = intent.record;
@@ -140,7 +146,17 @@ export function bindStudioShell(root, options, active, signal) {
       comment_kind: record.commentKind || 'video', ...(record.question ? {question: record.question} : {}),
       status: record.status, created_at: record.createdAt
     };
-    await updateInstruction({comments: [...(latest.comments || []), comment]});
+    const shouldBindPrimary = Boolean(
+      entry.is_assignment &&
+      !Number.isFinite(record.timestamp) &&
+      !latest.asset_id &&
+      !latest.video_asset_id &&
+      listQuizVideoCandidates(latest).length === 0
+    );
+    await updateInstruction({
+      comments: [...(latest.comments || []), comment],
+      ...(shouldBindPrimary ? {asset_id: assetId} : {})
+    });
     return true;
   }
   async function resumeMedia(reviewChanges=false){
@@ -265,10 +281,12 @@ export function bindStudioShell(root, options, active, signal) {
     root, stage, discussion, player, entry,
     getItem: () => item,
     canWrite, readOnly: Boolean(readOnly), isLocked, active, signal,
+    hasPendingVideo: () => Boolean(syncingMedia || !retryMedia.hidden),
     isBusy: () => Boolean(saving || replacing || syncingMedia || !retryMedia.hidden || discussion.isRecording() || discussion.hasPendingWork() || responses?.busy() || quizBridge?.checkpointDialog?.open),
     onSavePatch: save,
     onEntryCommentsChanged: updated => {
       const next = instructionEntry(updated, source, isLocked?.(), readOnly);
+      entry.asset_id = next.asset_id;
       entry.comments = next.comments;
       discussion.updateEntry({...next, id: entry.id});
     },

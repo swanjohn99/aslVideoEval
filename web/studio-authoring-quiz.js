@@ -3,7 +3,8 @@ import {
   bindAssessmentQuizPanel,
   buildAssignmentTypeSwitchPatch,
   isQuizAssignment,
-  quizSwitchBlocker
+  quizSwitchBlocker,
+  resolveQuizVideoSelection
 } from './studio-question-controls.js';
 import {createTimedMarkerPlayback} from './studio-timed-markers.js';
 
@@ -17,30 +18,62 @@ function showViewerChoices(container, item) {
   });
 }
 
-function confirmQuizSwitch(dialog, signal) {
+function confirmQuizSwitch(dialog, signal, {videoCandidates = []} = {}) {
   return new Promise(resolve => {
     let settled = false;
-    const finish = value => {
+    const picker = dialog.querySelector('[data-quiz-video-picker]');
+    const select = dialog.querySelector('[data-quiz-video-select]');
+    const confirmBtn = dialog.querySelector('[data-quiz-switch-confirm]');
+    const cancelBtn = dialog.querySelector('[data-quiz-switch-cancel]');
+    const needsSelection = videoCandidates.length > 1 && Boolean(picker && select);
+    const syncConfirm = () => {
+      if (confirmBtn) confirmBtn.disabled = needsSelection && !select.value;
+    };
+    if (picker && select) {
+      select.replaceChildren();
+      picker.hidden = !needsSelection;
+      if (needsSelection) {
+        const doc = dialog.ownerDocument;
+        const placeholder = doc.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = 'Select a quiz video…';
+        select.append(placeholder);
+        videoCandidates.forEach((candidate, index) => {
+          const opt = doc.createElement('option');
+          opt.value = candidate.asset_id;
+          opt.textContent = `${index + 1}. ${candidate.label}`;
+          select.append(opt);
+        });
+        select.value = '';
+      }
+    }
+    syncConfirm();
+    const finish = result => {
       if (settled) return;
       settled = true;
+      if (picker) picker.hidden = true;
+      if (confirmBtn) confirmBtn.disabled = false;
       if (dialog.open) dialog.close();
-      resolve(value);
+      resolve(result);
     };
-    const cancelBtn = dialog.querySelector('[data-quiz-switch-cancel]');
-    const confirmBtn = dialog.querySelector('[data-quiz-switch-confirm]');
     const ac = new AbortController();
-    const onAbort = () => { ac.abort(); finish(false); };
+    const onAbort = () => { ac.abort(); finish({confirmed: false, selectedVideoAssetId: null}); };
     signal?.addEventListener('abort', onAbort, {once: true});
-    const done = value => {
+    const done = confirmed => {
+      const selectedVideoAssetId = confirmed && needsSelection ? (select.value || null) : null;
       ac.abort();
       signal?.removeEventListener('abort', onAbort);
-      finish(value);
+      finish({confirmed, selectedVideoAssetId});
     };
+    select?.addEventListener('change', syncConfirm, {signal: ac.signal});
     cancelBtn?.addEventListener('click', () => done(false), {signal: ac.signal});
-    confirmBtn?.addEventListener('click', () => done(true), {signal: ac.signal});
+    confirmBtn?.addEventListener('click', () => {
+      if (confirmBtn.disabled) return;
+      done(true);
+    }, {signal: ac.signal});
     dialog.addEventListener('cancel', event => { event.preventDefault(); done(false); }, {signal: ac.signal});
     dialog.showModal();
-    cancelBtn?.focus();
+    (needsSelection ? select : cancelBtn)?.focus();
   });
 }
 
@@ -107,6 +140,7 @@ export function mountAuthoringQuiz({
   readOnly,
   isLocked,
   isBusy,
+  hasPendingVideo = () => false,
   active,
   signal,
   onSavePatch,
@@ -293,7 +327,13 @@ export function mountAuthoringQuiz({
     signal,
     onSavePatch: async patch => {
       const wasStaged = Boolean(stagedQuiz);
-      const fullPatch = stagedQuiz ? {...patch, comments: stagedQuiz.comments} : patch;
+      const fullPatch = stagedQuiz
+        ? {
+            ...patch,
+            comments: stagedQuiz.comments,
+            ...(stagedQuiz.asset_id ? {asset_id: stagedQuiz.asset_id} : {})
+          }
+        : patch;
       const updated = await onSavePatch(fullPatch);
       if (wasStaged && updated?.assessment?.type === 'quiz') {
         stagedQuiz = null;
@@ -315,21 +355,33 @@ export function mountAuthoringQuiz({
     onStatus: report
   });
 
-  function preflightSwitchBlocker(targetType) {
+  function preflightSwitchBlocker(targetType, {selectedVideoAssetId = null, allowDeferredSelection = false} = {}) {
+    if (targetType === 'quiz' && hasPendingVideo()) {
+      return 'Wait for the pending instruction video upload to finish before switching to Quiz mode.';
+    }
     if (isBusy()) return 'Finish the current edit or save before changing assignment type.';
     if (targetType === 'submission' && stagedQuiz) return '';
-    return quizSwitchBlocker(getItem(), targetType, {locked: locked()});
+    return quizSwitchBlocker(getItem(), targetType, {
+      locked: locked(),
+      hasPendingVideo: hasPendingVideo(),
+      selectedVideoAssetId,
+      allowDeferredSelection
+    });
   }
 
-  async function applyConfirmedSwitch(wantQuiz, targetType) {
+  async function applyConfirmedSwitch(wantQuiz, targetType, selectedVideoAssetId = null) {
     if (!wantQuiz && stagedQuiz) {
       cancelStagedSwitch();
       return;
     }
-    const built = buildAssignmentTypeSwitchPatch(getItem(), targetType, {locked: locked()});
+    const built = buildAssignmentTypeSwitchPatch(getItem(), targetType, {
+      locked: locked(),
+      hasPendingVideo: hasPendingVideo(),
+      selectedVideoAssetId
+    });
     if (built.staged) {
       closeQuestionsPanel(true);
-      stagedQuiz = {comments: built.comments};
+      stagedQuiz = {comments: built.comments, asset_id: built.asset_id || null};
       setNotice('');
       syncBar();
       discussion.syncQuizMode();
@@ -366,31 +418,35 @@ export function mountAuthoringQuiz({
       return;
     }
     const targetType = wantQuiz ? 'quiz' : 'submission';
-    const blocker = preflightSwitchBlocker(targetType);
+    const blocker = preflightSwitchBlocker(targetType, {allowDeferredSelection: true});
     if (blocker) {
       toggle.checked = currentQuiz;
       setNotice(blocker);
       report(blocker);
       return;
     }
+    const selection = wantQuiz
+      ? resolveQuizVideoSelection(getItem(), {hasPendingVideo: hasPendingVideo()})
+      : null;
+    const videoCandidates = selection?.status === 'selection_required' ? selection.candidates : [];
     setNotice('');
     switching = true;
     syncBar();
     try {
-      const confirmed = await confirmQuizSwitch(switchDialog, signal);
+      const {confirmed, selectedVideoAssetId} = await confirmQuizSwitch(switchDialog, signal, {videoCandidates});
       if (signal?.aborted || !active()) return;
       if (!confirmed) {
         toggle.checked = currentQuiz;
         return;
       }
-      const rechecked = preflightSwitchBlocker(targetType);
+      const rechecked = preflightSwitchBlocker(targetType, {selectedVideoAssetId});
       if (rechecked) {
         toggle.checked = currentQuiz;
         setNotice(rechecked);
         report(rechecked);
         return;
       }
-      await applyConfirmedSwitch(wantQuiz, targetType);
+      await applyConfirmedSwitch(wantQuiz, targetType, selectedVideoAssetId);
     } catch (error) {
       if (!signal?.aborted) {
         toggle.checked = isQuizMode();
