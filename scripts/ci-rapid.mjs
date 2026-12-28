@@ -1,5 +1,5 @@
 import {spawnSync,execFileSync} from 'node:child_process';
-import {readFileSync,lstatSync} from 'node:fs';
+import {lstatSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
