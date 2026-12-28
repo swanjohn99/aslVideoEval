@@ -230,14 +230,14 @@
           <h2>Questions</h2>
           <div class="authoring-viewer-actions">
             <button type="button" class="secondary small" data-quiz-preview>Preview quiz</button>
-            <button type="button" class="primary small" data-authoring-quiz-add data-testid="panel-add-quick-question">Add Quick Question</button>
+            <button type="button" class="primary small" data-authoring-quiz-add data-testid="panel-add-quick-question">Add quiz question</button>
           </div>
         </div>
         <label class="authoring-quiz-check">
           <input type="checkbox" data-authoring-quiz-written>
           <span>Allow written response alongside quiz</span>
         </label>
-        <p data-authoring-quiz-empty hidden>No questions yet. Choose Add Quick Question to add one at the current video timestamp.</p>
+        <p data-authoring-quiz-empty hidden>No questions yet. Choose Add quiz question to add one at the current video timestamp.</p>
         <ol class="authoring-quiz-list" data-authoring-quiz-list></ol>
         <template data-authoring-quiz-row>
           <li class="authoring-quiz-row">
@@ -253,7 +253,7 @@
           </li>
         </template>
         <div class="authoring-quiz-form" data-authoring-quiz-form hidden>
-          <h3 data-authoring-quiz-form-heading>Add Quick Question</h3>
+          <h3 data-authoring-quiz-form-heading>Add quiz question</h3>
           <label>Question prompt<textarea rows="2" data-authoring-quiz-prompt></textarea></label>
           <div class="authoring-quiz-time-row">
             <label>Timestamp (seconds)<input type="number" min="0" step="0.01" value="0" data-authoring-quiz-seconds></label>

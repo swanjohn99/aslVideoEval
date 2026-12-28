@@ -239,8 +239,17 @@ export function bindStudioShell(root, options, active, signal) {
     dialog.showModal();
   };
   let quizBridge = null;
+  const header = root.querySelector('.authoring-header');
+  const stageMeta = root.ownerDocument.createElement('div');
+  stageMeta.className = 'authoring-stage-meta';
+  stageMeta.dataset.authoringStageMeta = '1';
+  const headerActions = header?.querySelector('[data-authoring-actions]');
+  if (headerActions) headerActions.before(stageMeta);
+  else header?.append(stageMeta);
+  signal.addEventListener('abort', () => stageMeta.remove(), {once: true});
   const discussion = mountUnitDiscussion(stage, {
     entry, mode, canWrite, onItemUpdated:null, isTeacher:true, userId:source.accountId, storage,
+    stageHeaderTarget: header ? stageMeta : null,
     chooseFeedbackLibrary:responses?.choose, saveFeedbackLibrary:responses?.save,
     isQuizMode: () => Boolean(quizBridge?.isQuizMode()),
     onAddQuickQuestion: () => quizBridge?.openAddQuickQuestion(),

@@ -495,13 +495,13 @@
 /* Production-style evaluation transport, scoped to Teacher Studio. Ordinary
    comment markers and the Student Studio seeker retain their existing layout. */
 .unit-discussion .unit-timeline.teacher-evaluation-timeline{
-  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
-  grid-template-rows:auto auto auto;gap:4px 8px;
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;
+  grid-template-rows:auto auto;align-items:center;gap:4px 10px;
 }
 .teacher-evaluation-timeline>[data-current]{grid-column:1;grid-row:1}
-.teacher-evaluation-timeline>[data-duration]{grid-column:2;grid-row:1;justify-self:end}
-.teacher-evaluation-timeline>input{grid-column:1/-1;grid-row:2;margin:0}
-.teacher-evaluation-timeline>[data-evaluation-markers]{grid-column:1/-1;grid-row:3;min-width:0}
+.teacher-evaluation-timeline>input{grid-column:2;grid-row:1;margin:0}
+.teacher-evaluation-timeline>[data-duration]{grid-column:3;grid-row:1;justify-self:end}
+.teacher-evaluation-timeline>[data-evaluation-markers]{grid-column:1/-1;grid-row:2;min-width:0}
 [data-evaluation-markers][hidden]{display:none!important}
 .unit-discussion [data-evaluation-markers] button{
   font-size:.78rem;min-height:30px;padding:3px 9px;
