@@ -7,11 +7,20 @@ import {videoDialogStyle} from './video-dialog-theme.js';
 // Shared recorder for student submissions, teacher lessons, feedback, and library clips.
 // Every destination uses the same preview and Save interaction. Destination
 // metadata and attachment remain the caller's responsibility.
+/**
+ * @param {{onSubmit?: (file: any) => any, onError?: (error: any) => void, onClose?: () => void,
+ *   title?: string, submitLabel?: string, continuousRecordingOnly?: boolean,
+ *   maxDurationSeconds?: number|null, countdownSeconds?: number, defaultNoAudio?: boolean}} [options]
+ */
 export async function recordCameraVideo({
   onSubmit, onError = () => {}, onClose = () => {}, title = 'Record video',
-  continuousRecordingOnly = false, countdownSeconds = 3,
+  continuousRecordingOnly = false, maxDurationSeconds = null, countdownSeconds = 3,
   defaultNoAudio = false,
 } = {}) {
+  const limitSeconds = Number.isFinite(Number(maxDurationSeconds)) && Number(maxDurationSeconds) > 0
+    ? Math.floor(Number(maxDurationSeconds))
+    : null;
+  const formatClock = secs => Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
   if (typeof onSubmit !== 'function') throw new TypeError('Recording requires onSubmit.');
   const dialog = document.createElement('dialog');
   dialog.className = 'student-record-dialog unified-record-dialog';
@@ -50,6 +59,12 @@ export async function recordCameraVideo({
     const help = document.createElement('small');
     help.textContent = 'Continuous recording required: Pause is disabled.';
     settings.append(help);
+  }
+  if (limitSeconds !== null) {
+    const limitHelp = document.createElement('small');
+    limitHelp.dataset.testid = 'recorder-time-limit';
+    limitHelp.textContent = `Time limit: ${formatClock(limitSeconds)} (stops automatically).`;
+    settings.append(limitHelp);
   }
   const controls = document.createElement('div');
   controls.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;margin-top:14px';
@@ -97,8 +112,14 @@ export async function recordCameraVideo({
     counter.style.display = phase === 'countdown' ? 'flex' : 'none';
     if (recording) {
       const seconds = Math.floor(capture.elapsed);
-      status.textContent = (phase === 'paused' ? 'Paused' : 'Rec') + ' · ' +
-        Math.floor(seconds/60) + ':' + String(seconds%60).padStart(2,'0');
+      if (limitSeconds !== null && phase === 'recording' && capture.elapsed >= limitSeconds) {
+        capture.stop();
+        stopElapsed();
+      }
+      const clock = limitSeconds !== null
+        ? `${formatClock(Math.min(seconds, limitSeconds))} / ${formatClock(limitSeconds)}`
+        : formatClock(seconds);
+      status.textContent = (phase === 'paused' ? 'Paused' : 'Rec') + ' · ' + clock;
     }
   };
   const capture = createCameraRecorder({

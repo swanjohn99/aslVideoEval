@@ -1,7 +1,7 @@
 import {mountBackgroundActivity} from './background-activity-ui.js';
 import {libraryWritesAvailable} from './background-activity.js';
 import {syncLibraryClasses} from './classes-data/library-background-sync.js';
-import {libraryLockPrefix} from './classes-data/library-workspace.js';
+import {libraryLockPrefix,libraryTiming} from './classes-data/library-workspace.js';
 import {createActiveAppSession,mountActiveAppNotice} from './active-app-session.js';
 import {registerLibraryOffline} from './classes-data/offline-shell.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
@@ -60,7 +60,9 @@ async function authorize(write=true){
 }
 async function boot(user=null){
   const offline=navigator.onLine===false;
+  const startAccount=performance.now();
   const status=user?{user}:await getAccountStatus();
+  libraryTiming('account',startAccount);
   if(!status.user){location.replace('/login?next='+encodeURIComponent(libraryUrl(type)));return;}
   identity=status.user;
   mountBackgroundActivity(document.getElementById('background-activity'),{accountId:identity.id});
@@ -73,8 +75,13 @@ async function boot(user=null){
       catalog=createLibraryCatalog({accountId:identity.id,authorize,onSaved:()=>syncLibraryClasses(identity.id),
         canWrite:kind=>kind===blobType&&owns(),canExport:owns,resolveMedia:createLibraryMediaResolver({storage})});
       workspace=catalog.workspace(blobType);
-      const resume=()=>{if(owns())void syncLibraryClasses(identity.id).catch(console.warn);};
-      if(acquired)void syncLibraryClasses(identity.id).catch(console.warn);
+      async function resume(){
+        if(!owns())return;
+        const start=performance.now();
+        try{await syncLibraryClasses(identity.id);}catch(error){console.warn(error);}
+        finally{libraryTiming('class-sync',start);}
+      }
+      if(acquired)void resume();
       window.addEventListener('online',resume);
       if(!offline){try{localStorage.setItem(marker,String(identity.id));}catch{}void registerLibraryOffline();}
       window.addEventListener('storage',event=>{
@@ -86,7 +93,9 @@ async function boot(user=null){
       authoring.cancelPreload?.();
       authoring.cancelPreload=scheduleAuthoringPreload({enabled:owns(),win:window});
     };
+    const startLock=performance.now();
     const acquired=await session.acquire(identity.id);
+    libraryTiming('ownership',startLock);
     if(acquired||session.snapshot().state==='blocked')return start(acquired);
     const notice=document.createElement('div');$('teaching-library-host').append(notice);
     void mountActiveAppNotice({host:notice,session,accountId:identity.id,surface:blobType+' Library',onReady:async()=>{notice.remove();await start(true);}}).start();

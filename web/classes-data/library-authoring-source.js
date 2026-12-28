@@ -1,5 +1,22 @@
 import {resolveLibraryAuthoringSource} from './library-catalog.js';
 import {patchLibraryEntryContent} from './library-instructional-patch.js';
+import {validateAssessment} from '../../shared/classes-data/instructional-content.js';
+
+function libraryAssessmentPatch(patch) {
+  if (!patch || !Object.hasOwn(patch, 'assessment')) return patch;
+  const {assessment, ...rest} = patch;
+  if (assessment === null || assessment?.type === 'submission') {
+    return {...rest, quiz: null};
+  }
+  validateAssessment(assessment);
+  return {
+    ...rest,
+    quiz: {
+      written_response_enabled: Boolean(assessment.written_response_enabled),
+      questions: structuredClone(assessment.questions || [])
+    }
+  };
+}
 
 export function libraryStudioDisabledReason({readOnly = false, blocked = false} = {}) {
   if (readOnly) return 'This Library tab is read-only. Use the active Library editor tab to edit in Studio.';
@@ -85,6 +102,7 @@ export async function saveLibraryAuthoringPatch({
   assertEditable({workspace, canEdit: isActive});
   if (!entry) throw Error('Library entry no longer exists.');
   resolveLibraryAuthoringSource({accountId, entry, nodeId});
+  patch = libraryAssessmentPatch(patch);
   const next = patchLibraryEntryContent(entry, patch, {nodeId, now});
   const result = await workspace.save(next);
   if (result?.status === 'conflict' || result?.status === 'rejected') {

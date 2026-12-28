@@ -347,7 +347,7 @@ export function createClassesAdapter({
         const nextAccess=Object.fromEntries(Object.entries(assignmentAccess)
           .filter(([id])=>preserveInactive&&records[id]?.active===0));
         for(const item of remoteList){
-          if(item.assignment_access&&typeof item.assignment_access==='object'){
+          if(item.assignment_access&&typeof item.assignment_access==='object'&&Object.keys(item.assignment_access).length){
             nextAccess[item.class_id]=item.assignment_access;
           }
         }
@@ -855,6 +855,18 @@ export function createClassesAdapter({
     return result;
   }
 
+  async function loadAssignmentAccommodations(classId,assignmentId){
+    if(closed)throw workspaceError('CLOSED','Workspace closed.');
+    if(!transport.readAssignmentAccommodations)throw workspaceError('UNSUPPORTED','Student accommodations are unavailable.');
+    return transport.readAssignmentAccommodations(classId,assignmentId);
+  }
+
+  async function saveAssignmentAccommodation(classId,assignmentId,userId,body){
+    requireEdit();
+    if(!transport.saveAssignmentAccommodation)throw workspaceError('UNSUPPORTED','Student accommodation updates are unavailable.');
+    return transport.saveAssignmentAccommodation(classId,assignmentId,userId,body);
+  }
+
   return {
     load,
     librarySource(classId){
@@ -876,6 +888,8 @@ export function createClassesAdapter({
     restoreMembers,
     loadAssignmentAccess,
     updateAssignmentAccess,
+    loadAssignmentAccommodations,
+    saveAssignmentAccommodation,
     snapshot,
     organizer:(view='teaching')=>organizerData(snapshot().dashboard?.classes_teaching||[],meta.organizer_preferences?.[view]||null,view),
     setOrganizerPreferences:(view,value)=>serial(async()=>{

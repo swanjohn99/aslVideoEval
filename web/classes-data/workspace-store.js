@@ -42,10 +42,16 @@ export function createMemoryClassStorage(){
   let meta=emptyMeta();
   return {
     async readClass(id){return classes.has(id)?copy(classes.get(id)):null;},
-    async readAll(){
+    async readAll(reconcile=null){
       const out={};
       for(const [id,rec] of classes.entries())out[id]=copy(rec);
-      return {classes:out,meta:copy(meta)};
+      const snapshot={classes:out,meta:copy(meta)};
+      if(reconcile){
+        const changed=reconcile(snapshot);
+        for(const id of changed)if(out[id])classes.set(id,copy(out[id]));else classes.delete(id);
+        meta=copy(snapshot.meta);
+      }
+      return snapshot;
     },
     async updateClass(classId,change){
       const current=classes.has(classId)?copy(classes.get(classId)):null;
@@ -88,24 +94,36 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
     return opening;
   }
 
-  async function readAll(){
+  async function readAll(reconcile=null){
     const db=await open();
     if(closed)throw workspaceError('CLOSED','Workspace closed.');
     return new Promise((resolve,reject)=>{
-      const tx=db.transaction([recordStore,'meta'],'readonly');
+      const tx=db.transaction([recordStore,'meta'],reconcile?'readwrite':'readonly');
       const classStore=tx.objectStore(recordStore),metaStore=tx.objectStore('meta');
       const classes=Object.create(null);
       let meta=emptyMeta(),failure;
       tx.oncomplete=()=>resolve({classes:copy(classes),meta:copy(meta)});
       tx.onabort=()=>reject(failure||tx.error||workspaceError('STORAGE_ABORTED','Workspace storage aborted.'));
       tx.onerror=()=>{};
+      // Queue metadata first so reconciliation can run synchronously in the
+      // final cursor event, while the transaction still owns both stores.
+      const metaReq=metaStore.get('meta');
+      metaReq.onsuccess=()=>{if(metaReq.result)meta=metaReq.result;};
       const cursorReq=classStore.openCursor();
       cursorReq.onsuccess=()=>{
         const cursor=cursorReq.result;
-        if(cursor){classes[cursor.key]=cursor.value;cursor.continue();}
+        if(cursor){classes[cursor.key]=cursor.value;cursor.continue();return;}
+        if(!reconcile)return;
+        try{
+          if(closed)throw workspaceError('CLOSED','Workspace closed.');
+          const changed=reconcile({classes,meta});
+          for(const id of changed){
+            if(classes[id])classStore.put(classes[id],id);
+            else classStore.delete(id);
+          }
+          metaStore.put(meta,'meta');
+        }catch(error){failure=error;tx.abort();}
       };
-      const metaReq=metaStore.get('meta');
-      metaReq.onsuccess=()=>{if(metaReq.result)meta=metaReq.result;};
     });
   }
 

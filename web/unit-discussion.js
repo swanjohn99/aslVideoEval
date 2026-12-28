@@ -190,7 +190,7 @@ function subscribeDiscussionUpdates({embedded, isTeacher, storage, commentContro
   return {unsubscribeMedia, unsubscribeComments};
 }
 
-export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite = () => Boolean(true), onInstructionAction = null, isTeacher, userId, storage = (defaultStorage ??= new CloudflareStorage()), onItemUpdated, onSaveLibraryContent = null, onSaveLibraryComments = null, onQueueInstructionVideo = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null, onNavigateBack = null, onReviewCounts = null, chooseFeedbackLibrary = null, saveFeedbackLibrary = null, getFeedbackShortcuts = () => DEFAULT_KEYS}) {
+export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite = () => Boolean(true), onInstructionAction = null, isTeacher, userId, storage = (defaultStorage ??= new CloudflareStorage()), onItemUpdated, onSaveLibraryContent = null, onSaveLibraryComments = null, onQueueInstructionVideo = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null, onNavigateBack = null, onReviewCounts = null, chooseFeedbackLibrary = null, saveFeedbackLibrary = null, getFeedbackShortcuts = () => DEFAULT_KEYS, isQuizMode = () => false, onAddQuickQuestion = null}) {
   const embedded = mode === 'edit' || mode === 'read-only';
   const readOnly = mode === 'read-only';
   assertEmbeddedWorkspace(embedded, readOnly, isTeacher, entry, onSaveLibraryComments);
@@ -683,9 +683,19 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
     return Boolean(isTeacher && (composerOpen ? draft()?.instruction : !replyTarget && !focusedComment && usesStudyComments(selected, blobState)));
   }
 
+  const inQuizMode=()=>Boolean(embedded&&selected?.is_assignment&&isQuizMode());
   const feedbackShortcut=()=>String(getFeedbackShortcuts()?.feedback||DEFAULT_KEYS.feedback).toUpperCase();
   function syncFeedbackButton(){
     const stageBtn=$('[data-feedback]');
+    if(inQuizMode()){
+      stageBtn.hidden=readOnly||!commentVideoId(selected);
+      stageBtn.textContent='Add Quick Question';
+      stageBtn.disabled=!writable()||Boolean(selected?.locked);
+      stageBtn.removeAttribute('aria-keyshortcuts');
+      stageBtn.setAttribute('aria-controls','studio-evaluation-panel');
+      stageBtn.title=selected?.locked?'Assignment is locked after a student has started.':'Add Quick Question at the current video time';
+      return;
+    }
     stageBtn.hidden=readOnly||!commentVideoId(selected)||Boolean(isTeacher&&focusedComment?.asset_id&&!canEvaluateVideo());
     if(!canEvaluateVideo()){stageBtn.removeAttribute('aria-keyshortcuts');stageBtn.setAttribute('aria-controls','unit-stage-composer');return;}
     const label=isInstructionTarget(focusedComment)?'Add timed instruction':'Add feedback';
@@ -701,7 +711,7 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
     });
     const stageBtn = $('[data-feedback]');
     const stageLocked=!isTeacher&&(evaluationLocked()||studioParticipationEnd(selected)!==null);
-    if (stageBtn) stageBtn.textContent = canEvaluateVideo()? (isInstructionTarget(focusedComment)?'Add timed instruction':'Add feedback') : (stageLocked?'🔒 ':'')+labels.stageButton;
+    if (stageBtn && !inQuizMode()) stageBtn.textContent = canEvaluateVideo()? (isInstructionTarget(focusedComment)?'Add timed instruction':'Add feedback') : (stageLocked?'🔒 ':'')+labels.stageButton;
     syncFeedbackButton();
     const heading = $('[data-composer-heading]');
     if (heading) heading.textContent = labels.heading;
@@ -878,7 +888,7 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
   const canViewEvaluation=()=>Boolean(teacherEvaluation&&blobState&&hasStageVideo()&&focusedComment?.asset_id&&
     (canEvaluateVideo()||evaluationEntries(focusedComment).length));
   function openTeacherEvaluation(createNew=false,entryId=null,show=true){
-    if(!canViewEvaluation()||(createNew&&!canEvaluateVideo()))return false;
+    if(inQuizMode()||!canViewEvaluation()||(createNew&&!canEvaluateVideo()))return false;
     const target=focusedComment,itemId=selected.id,classId=selected.class_id;
     const currentTarget=()=>!destroyed&&selected?.id===itemId&&selected?.class_id===classId&&
       focusedComment?.id===target.id&&focusedComment?.asset_id===target.asset_id;
@@ -2087,6 +2097,7 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
   };
   $('[data-feedback]').onclick = event => {
     if(!writable()||event.currentTarget.disabled)return;
+    if(inQuizMode()){onAddQuickQuestion?.();return;}
     if(canEvaluateVideo()){openTeacherEvaluation(true);return;}
     if(isTeacher&&hasStageVideo()&&focusedComment&&!isInstructionVideo()){say('Timed teacher feedback is unavailable for this video.',true);return;}
     openComposer({focus: true, instruction: isTeacher && isInstructionVideo() && usesStudyComments(selected, blobState)});
@@ -2183,23 +2194,81 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
     }
   }
 
-  const startCommentRecording = () => {
+  const claimStudentRecordingAttempt = async target => {
+    const res = await fetch(`/api/classes-data/student/assignments/${encodeURIComponent(target.id)}/attempts`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        class_id: target.class_id,
+        assignment_version: String(target.definition_revision || target.content_revision_id || target.version || 'v1')
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error?.message || 'Could not start recording attempt.');
+    return data;
+  };
+
+  const startCommentRecording = async () => {
     if (!selected || posting || !composerOptions().video || participationBlocked()) return;
+    const target = selected;
+    const isStudentAssignment = !isTeacher && Boolean(target.is_assignment);
+    let effective = {
+      continuous_recording: Boolean(target.continuous_recording_only),
+      time_limit_seconds: target.extra_time_seconds ?? null,
+      max_attempts: target.max_attempts ?? null
+    };
+    if (isStudentAssignment && target.class_blobs && (effective.max_attempts !== null || effective.time_limit_seconds !== null)) {
+      if (navigator.onLine === false) {
+        say('Go online to start a limited recording attempt.', true);
+        return;
+      }
+      try {
+        const claimed = await claimStudentRecordingAttempt(target);
+        if (claimed?.effective_assessment) {
+          effective = {
+            continuous_recording: Boolean(claimed.effective_assessment.continuous_recording),
+            time_limit_seconds: claimed.effective_assessment.timed_recording ? claimed.effective_assessment.time_limit_seconds : null,
+            max_attempts: claimed.effective_assessment.max_attempts ?? null
+          };
+        }
+      } catch (error) {
+        say(error.message, true);
+        return;
+      }
+    }
     captureForVideo();
-    const id = draftKey(selected);
+    const id = draftKey(target);
     const labels = composerModeLabels({isStudyMaterial: isInstructionAuthoringMode(), hasVideo: composerHasVideo()});
     commentRecordingActive = true;
     void recordStudentSubmission({title: labels.recordTitle,
+      continuousRecordingOnly: isStudentAssignment && effective.continuous_recording,
+      maxDurationSeconds: isStudentAssignment ? effective.time_limit_seconds : null,
       onClose:()=>{commentRecordingActive=false;},
-      onSubmit: file => saveCommentFile(file, id, {autoPublish: true})})
+      onSubmit: file => {
+        file.recordingSource = 'recorded';
+        return saveCommentFile(file, id, {autoPublish: true});
+      }})
       .catch(error => {commentRecordingActive=false;say(error.message, true);});
   };
-  $('[data-record-feedback]').onclick = startCommentRecording;
-  $('[data-upload-feedback]').onclick = () => { if (selected && !posting && composerOptions().video && !participationBlocked()) { captureForVideo(); $('[data-comment-file]').click(); } };
+  $('[data-record-feedback]').onclick = () => { void startCommentRecording(); };
+  $('[data-upload-feedback]').onclick = () => {
+    if (!selected || posting || !composerOptions().video || participationBlocked()) return;
+    if (!isTeacher && selected.is_assignment && selected.continuous_recording_only) {
+      say('This assignment requires continuous camera recording. Video uploads are not allowed.', true);
+      return;
+    }
+    captureForVideo();
+    $('[data-comment-file]').click();
+  };
   $('[data-comment-file]').onchange = event => {
     const file = event.target.files?.[0], id = selected && draftKey(selected);
     event.target.value = '';
     if (!id || !file || posting || !composerOptions().video || participationBlocked()) return;
+    if (!isTeacher && selected?.is_assignment && selected.continuous_recording_only) {
+      say('This assignment requires continuous camera recording. Video uploads are not allowed.', true);
+      return;
+    }
     if (!isVideoFile(file)) { say('Choose a video file.', true); return; }
     const labels = composerModeLabels({isStudyMaterial: isInstructionAuthoringMode(), hasVideo: composerHasVideo()});
     openVideoPopup({file, title: labels.previewTitle, onUse: () => saveCommentFile(file, id, {autoPublish: true}), isUploader: true});
@@ -2704,6 +2773,17 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
       };
     },
     player,
+    evaluationPanel: teacherEvaluation,
+    seekTo(seconds) {
+      if (destroyed) return;
+      seek(seconds);
+    },
+    syncQuizMode() {
+      if (destroyed) return;
+      if (inQuizMode()) closeComposer();
+      syncComposerLabels();
+      updateTimeline();
+    },
     destroy() {
       persistComposerDraft();
       composerEditor.cancelPending();
