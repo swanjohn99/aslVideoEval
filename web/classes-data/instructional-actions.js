@@ -100,6 +100,14 @@ function countHiddenIds(ids,getVisibleIds){
   return ids.filter(id=>!visible.has(id)).length;
 }
 
+function visibilityNotice({selectedDraft,hiddenCount,targetLabel,pluralLabel}){
+  if(hiddenCount>0){
+    const prefix=selectedDraft?' Switched to Drafts.':'';
+    return `${prefix} Some newly added ${pluralLabel} are hidden by your current search, tag, or favorite filters.`;
+  }
+  return selectedDraft?` Switched to Drafts to display your newly added ${targetLabel}.`:'';
+}
+
 /** @param {{insertedIds?: any[], itemLabel?: string, pluralLabel?: string, baseMessage?: string, selectDraftFilter?: any, getVisibleIds?: any, onStatus?: any}} [options] */
 export function finalizeAdditiveInsertion({
   insertedIds=[],
@@ -117,11 +125,11 @@ export function finalizeAdditiveInsertion({
   }
   const selectedDraft=typeof selectDraftFilter==='function'?Boolean(selectDraftFilter()):false;
   const hiddenCount=countHiddenIds(ids,getVisibleIds);
+  const targetLabel=ids.length===1?itemLabel:pluralLabel;
   const lead=baseMessage||(ids.length===1
     ?`1 ${itemLabel} added successfully as a draft.`
     :`${ids.length} ${pluralLabel} added successfully as drafts.`);
-  const suffix=hiddenCount>0?` Some newly added ${pluralLabel} may be hidden by your current filters.`:'';
-  const message=lead+suffix;
+  const message=lead+visibilityNotice({selectedDraft,hiddenCount,targetLabel,pluralLabel});
   onStatus?.(message);
   return {selectedDraft,hiddenCount,message};
 }
