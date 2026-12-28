@@ -3,6 +3,7 @@ import {clearMediaPlayer} from './media-session.js';
 import {nextUnansweredQuestion} from './quiz-core.js';
 import {createTimedMarkerPlayback} from './studio-timed-markers.js';
 import {mountStudentAssignmentReview} from './student-assignment-review.js';
+import {quizVideoAssetId} from '../shared/classes-data/instructional-content.js';
 import {RELEASE_ID} from './release-id.js';
 
 const clock = seconds => {
@@ -46,7 +47,7 @@ export async function mountStudentQuiz(root, assignment, storage) {
         position:index
       }))
       .sort((a,b)=>a.at_seconds-b.at_seconds||a.position-b.position);
-    videoAssetId=assignment.video_asset_id||null;
+    videoAssetId=quizVideoAssetId(assignment);
     let record=null;
     try{record=await storage.studentResponseStore.getResponse(assignment.id,{refresh:true});}
     catch{record=await storage.studentResponseStore.getResponse(assignment.id,{refresh:false}).catch(()=>null);}

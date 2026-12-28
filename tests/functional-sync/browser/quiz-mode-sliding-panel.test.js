@@ -64,7 +64,7 @@ test('Issue #635: Quiz mode toggle, destructive confirmation, shared sliding Que
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
 
-  // 2. Published assignment without opening asset_id: preflight blocks BEFORE destructive dialog and shows actionable notice near toggle.
+  // 2. Published assignment without video: preflight blocks BEFORE destructive dialog and shows actionable notice near toggle.
   await contentRow(page, ids.assignmentId).locator('.classes-edit-in-studio').click();
   await authoring.waitFor({state: 'visible'});
   const pubToggle = authoring.getByTestId('quiz-mode-toggle');
@@ -76,6 +76,28 @@ test('Issue #635: Quiz mode toggle, destructive confirmation, shared sliding Que
   const pubNotice = authoring.locator('[data-quiz-mode-notice]');
   await pubNotice.waitFor({state: 'visible'});
   assert.match((await pubNotice.textContent()) || '', /instruction video|Draft/i);
+
+  // 2b. Adding a comment-native instruction video to the published assignment enables atomic staged Quiz switch + save (no "requires a video reference" error).
+  await authoring.locator('[data-add-instruction]:visible').click();
+  await authoring.locator('[data-authoring-file]').setInputFiles(await syntheticVideoWithDuration(page));
+  await page.locator('dialog.student-record-dialog').getByTestId('accept-video-preview').click();
+  await authoring.locator('[data-comments] .unit-comment').filter({hasText: /Replace video/}).first().waitFor({timeout: 120000});
+  await pubToggle.click();
+  const pubSwitchDialog = authoring.locator('dialog[data-quiz-switch-dialog][open]');
+  await pubSwitchDialog.waitFor({state: 'visible'});
+  await pubSwitchDialog.getByTestId('quiz-switch-confirm').click();
+  await pubSwitchDialog.waitFor({state: 'hidden'});
+  const pubPanel = authoring.locator('#studio-evaluation-panel');
+  await pubPanel.waitFor({state: 'visible'});
+  await pubPanel.locator('[data-quiz-staged-banner]').waitFor({state: 'visible'});
+  await pubPanel.getByTestId('panel-add-quick-question').click();
+  const pubForm = pubPanel.locator('[data-authoring-quiz-form]');
+  await pubForm.locator('[data-authoring-quiz-prompt]').fill('Published comment-video quiz question?');
+  await pubForm.locator('[data-authoring-quiz-choices]').fill('Sign A\nSign B');
+  await pubForm.locator('[data-authoring-quiz-correct]').selectOption('0');
+  await pubForm.locator('[data-authoring-quiz-save]').click();
+  await authoring.locator('[data-authoring-status]').filter({hasText: 'Quiz question saved.'}).waitFor();
+  assert.equal(await pubPanel.locator('[data-quiz-staged-banner]').isVisible(), false, 'Staged banner must clear once published quiz commits');
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
 

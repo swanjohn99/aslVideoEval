@@ -93,12 +93,25 @@ export function validateAssessment(value,{published=false}={}){
   canonicalJson(value);
   return value;
 }
+export function quizVideoAssetId(item){
+  if(typeof item?.asset_id==='string'&&item.asset_id.trim())return item.asset_id.trim();
+  if(typeof item?.video_asset_id==='string'&&item.video_asset_id.trim())return item.video_asset_id.trim();
+  if(!Array.isArray(item?.comments))return null;
+  for(const c of item.comments){
+    if(!c||typeof c!=='object')continue;
+    if(c.is_teacher===false||c.is_study_material===false||c.status==='draft')continue;
+    if(c.target_comment_id||c.replyStudentId||c.student_id)continue;
+    const ref=typeof c.asset_id==='string'&&c.asset_id.trim()?c.asset_id.trim():(typeof c.video_asset_id==='string'&&c.video_asset_id.trim()?c.video_asset_id.trim():null);
+    if(ref)return ref;
+  }
+  return null;
+}
 export function validateInstructionalContent(item){
   // Old records retain their exact immutable definition and are not silently migrated.
   if(own(item,'assessment')){
     if(item.type!=='assignment'||hasLegacyAssessment(item))fail('Use exactly one assessment definition; legacy quiz/response fields cannot coexist.');
     validateAssessment(item.assessment,{published:item.publication_state==='published'});
-    if(item.assessment.type==='quiz'&&item.publication_state==='published'&&item.asset_id==null)fail('A published video quiz requires a video reference.');
+    if(item.assessment.type==='quiz'&&item.publication_state==='published'&&!quizVideoAssetId(item))fail('A published video quiz requires a video reference.');
   }
   return item;
 }
