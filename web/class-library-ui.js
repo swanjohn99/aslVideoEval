@@ -374,7 +374,8 @@ function mountLibraryBrowserHeader(page, {type, heading, picker}) {
     },
     includeNav: !picker
   });
-  headerSlot.replaceWith(header);
+  if (typeof headerSlot.replaceWith === 'function') headerSlot.replaceWith(header);
+  else headerSlot.append(header);
 }
 
 /**
