@@ -2,7 +2,7 @@
 // exact Classes UI shell, organizer, outline renderer, node editor, and menus.
 import {cloneHtmlTemplate,button,el} from './views/controls.js';
 import {createRowMenu,createAddNodeMenu} from './hierarchy-ui.js';
-import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,detachNodeChoice,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog} from './instructional-actions.js';
+import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,detachNodeChoice,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog,importPreparedLibraryEntries,finalizeAdditiveInsertion} from './instructional-actions.js';
 import {createTreeExpansionState,renderHierarchyBranchRow,renderHierarchyContentRow,renderHierarchyItemsPanel,renderHierarchyUnitCard,renderHierarchyRootPanel} from './instructional-tree.js';
 import {isDirectLink,resolveInstructionalPermissions,formatDetachConfirmation} from '../../shared/classes-data/instructional-permissions.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
@@ -12,7 +12,7 @@ import {searchTeachingClasses} from '../cloud-portal-order.js';
 import {classMatchSignature,renderSignature} from '../classes-render-reconcile.js';
 import {organizerData} from './render-model.js';
 import {editLibraryTree,openLibraryPicker,resolveEntryForExport} from '../class-library-ui.js';
-import {exportBranchToLibrary} from '../../shared/classes-data/library-model.js';
+import {prepareLibraryEntryForCreation} from '../../shared/classes-data/library-model.js';
 import {libraryStudioUrl} from './library-catalog.js';
 import {libraryStudioDisabledReason} from './library-authoring-source.js';
 import {libraryTiming} from './library-workspace.js';
@@ -231,12 +231,18 @@ export function mountLibraryClassesView({
     const next=editLibraryTree(entry,command);
     await workspace.save(next);
     treeState.openRoots.add(entry.id);
-    if(command.type==='add'&&command.kind==='unit'){
-      const added=(next.units||[]).find(u=>!(entry.units||[]).some(prev=>prev.id===u.id));
-      if(added)treeState.openUnits.add(added.id);
+    if((command.type==='add'||command.type==='insert'||command.type==='duplicate')&&entry.library_type==='class'){
+      if(command.id!==entry.id)treeState.openUnits.add(command.id);
+      const addedUnit=(next.units||[]).find(u=>!(entry.units||[]).some(prev=>prev.id===u.id));
+      if(addedUnit)treeState.openUnits.add(addedUnit.id);
     }
     await localCatalog();
-    setNotice(pendingSummary()||'Template updated.');
+    if(['add','insert','duplicate'].includes(command.type)){
+      const label=command.type==='insert'?'Item added to template.':command.type==='duplicate'?'Item copied.':'Template updated.';
+      await reportAddedEntries([entry.id],pendingSummary()||label);
+    }else{
+      setNotice(pendingSummary()||'Template updated.');
+    }
   }
 
   const organizer=createClassOrganizer({
@@ -276,6 +282,18 @@ export function mountLibraryClassesView({
   }
 
   const pluralType=(kind,count)=>count===1?kind:(kind==='class'?'classes':kind+'s');
+  const visibleEntryIds=()=>searchTeachingClasses(organizer.classes(),ALL_PERIODS,query(),item=>item.tag_names||[]).map(m=>m.course.id);
+  async function reportAddedEntries(insertedIds,baseMessage){
+    await refreshOrganizer();
+    return finalizeAdditiveInsertion({
+      insertedIds,
+      itemLabel:type,
+      pluralLabel:pluralType(type,2),
+      baseMessage,
+      getVisibleIds:visibleEntryIds,
+      onStatus:setNotice
+    });
+  }
   function renderControls(){
     const ro=readOnly();
     ui.header.toggleAttribute('data-read-only',ro);
@@ -306,10 +324,10 @@ export function mountLibraryClassesView({
       onDone:async({name,patch})=>{
         if(!entry&&!parent){
           await run(async()=>{
-            const created=exportBranchToLibrary({title:name,...(type==='class'?{units:[]}:type==='unit'?{items:[]}:{comments:[]})},type);
-            await workspace.save(created);treeState.openRoots.add(created.id);
+            const created=prepareLibraryEntryForCreation({title:name,...(type==='class'?{units:[]}:type==='unit'?{items:[]}:{comments:[]})},type);
+            await (typeof workspace.create==='function'?workspace.create(created):workspace.save(created));treeState.openRoots.add(created.id);
             await localCatalog();
-            setNotice(pendingSummary()||'Template created.');
+            await reportAddedEntries([created.id],pendingSummary()||'Template created.');
           });
           return true;
         }
@@ -400,9 +418,9 @@ export function mountLibraryClassesView({
     if(isRoot){
       choices.push(
         duplicateNodeChoice({kind,disabled:!perms.actions.canDuplicate,onDuplicate:()=>run(async()=>{
-          await duplicateLibraryRootEntry({entry,workspace});
+          const duplicate=await duplicateLibraryRootEntry({entry,workspace});
           await localCatalog();
-          setNotice(pendingSummary()||'Template copied.');
+          await reportAddedEntries([duplicate.id],pendingSummary()||'Template copied.');
         })}),
         ['Delete '+kind,()=>run(()=>deleteTopEntry(entry)),!perms.actions.canDelete]
       );
@@ -738,12 +756,15 @@ export function mountLibraryClassesView({
           uploadVideo:videoFile=>stageLibraryVideoLocally(storage,videoFile),
           onProgress:(i,total)=>setNotice(`Importing ${i} of ${total}…`)
         });
-        for(const raw of imported.entries){
-          await workspace.save(exportBranchToLibrary(raw,type,{tags:raw.tags,favorite:raw.favorite}),{backgroundCommit:true});
-        }
-        await localCatalog();
-        const suffix=skippedCount?` (${skippedCount} identical skipped)`:'';
-        setNotice((pendingSummary()||`Imported ${imported.entries.length} entries.`)+suffix);
+        await importPreparedLibraryEntries({
+          entries:imported.entries,
+          type,
+          workspace,
+          skippedCount,
+          onLocalSync:localCatalog,
+          pendingSummary,
+          onAdded:reportAddedEntries
+        });
       },async()=>{
         if(readOnly())throw Error('This Library tab is read-only.');
         if(!storage)throw Error('Import is unavailable.');

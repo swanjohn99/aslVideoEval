@@ -490,6 +490,18 @@ export function createClassesAdapter({
     return fresh(options);
   });}
 
+  async function persistClassMutation(affectedClass,isCreate){
+    if(isCreate){
+      if(records[affectedClass.id])throw workspaceError('ID_COLLISION','Class ID already exists; refusing to overwrite existing class.');
+      return typeof classStore.createClass==='function'
+        ? classStore.createClass(affectedClass.id,affectedClass)
+        : classStore.editClass(affectedClass.id,affectedClass,0);
+    }
+    const prevRec=records[affectedClass.id];
+    if(!prevRec)throw workspaceError('NOT_FOUND','Class no longer exists.');
+    return classStore.editClass(affectedClass.id,affectedClass,prevRec.serial);
+  }
+
   async function edit(command){return serial(async()=>{
     requireEdit();
     if(!hydrated)throw workspaceError('INVALID_STATE','Workspace is not loaded.');
@@ -544,8 +556,7 @@ export function createClassesAdapter({
 
     if(['create_from_library','insert_from_library','detach'].includes(command.type))await validateSingleClass(affectedClass);
     requireEdit();
-    const prevRec=records[affectedClass.id];
-    records[affectedClass.id]=await classStore.editClass(affectedClass.id,affectedClass,prevRec?.serial);
+    records[affectedClass.id]=await persistClassMutation(affectedClass,isClassCreate||isClassCopy);
     if((isClassCreate||isClassCopy||command.type==='insert_from_library')&&hasLibraryReferences(affectedClass))meta=await classStore.setSyncMeta({library_deferred:{...meta.library_deferred,[affectedClass.id]:meta.library_revision??0}});
     notifyClassUpdated(affectedClass.id,'edited');
     publish(deriveOverallStatus('dirty'));

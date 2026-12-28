@@ -322,6 +322,89 @@ export function exportBranchToLibrary(node,kind,{id:entryId,allocate=newEntityId
   return validateLibraryEntry(base);
 }
 
+export function collectLibraryTreeIds(node,ids=new Set()){
+  if(!node||typeof node!=='object')return ids;
+  if(typeof node.id==='string'&&node.id)ids.add(node.id);
+  if(typeof node.slot_id==='string'&&node.slot_id)ids.add(node.slot_id);
+  for(const child of [...arrays(node.units),...arrays(node.items)])collectLibraryTreeIds(child,ids);
+  return ids;
+}
+
+export function collisionSafeAllocator(allocate=newEntityId,excludeIds=null){
+  if(typeof allocate!=='function')fail('allocate must be a function');
+  const used=new Set(excludeIds||[]);
+  return ()=>{
+    for(let attempt=0;attempt<16;attempt++){
+      const candidate=allocate();
+      if(typeof candidate==='string'&&candidate&&!used.has(candidate)){
+        used.add(candidate);
+        return candidate;
+      }
+    }
+    fail('Identity collision detected; refusing to reuse an existing ID.');
+  };
+}
+
+/**
+ * @param {any} source
+ * @param {any} kind
+ * @param {{title?: any, tags?: any, favorite?: boolean, allocate?: any, excludeIds?: any}} [options]
+ */
+export function prepareLibraryEntryForCreation(source,kind,{title,tags,favorite,allocate=newEntityId,excludeIds=null}={}){
+  oneOf(kind,LIBRARY_TYPES,'library_type');
+  object(source,'creation source');
+  let input=source;
+  if(title!==undefined){
+    string(title,'title');
+    const cleanTitle=title.trim();
+    if(!cleanTitle)fail('Empty title');
+    input={...source,title:cleanTitle};
+  }
+  const excluded=new Set(excludeIds||[]);
+  if(typeof source.id==='string'&&source.id)excluded.add(source.id);
+  const nextId=collisionSafeAllocator(allocate,excluded);
+  return exportBranchToLibrary(input,kind,{
+    allocate:nextId,
+    tags:tags!==undefined?tags:arrays(source.tags),
+    favorite:favorite!==undefined?Boolean(favorite):Boolean(source.favorite)
+  });
+}
+
+/**
+ * @param {any} child
+ * @param {any} parentKind
+ * @param {{mode?: string, allocate?: any, excludeIds?: any}} [options]
+ */
+export function prepareLibraryChildInsertion(child,parentKind,{mode='copy',allocate=newEntityId,excludeIds=null}={}){
+  oneOf(mode,['link','copy'],'reuse mode');
+  object(child,'library child');
+  const cloned=copy(child);
+  const type=cloned.library_type;
+  if(mode==='link'&&!(Number.isSafeInteger(cloned.revision)&&cloned.revision>=1)){
+    fail('Save this entry online before linking it.');
+  }
+  if(!(parentKind==='class'&&type==='unit'||parentKind==='unit'&&['lesson','assignment'].includes(type))){
+    fail('Invalid Library child type.');
+  }
+  const excluded=new Set(excludeIds||[]);
+  if(typeof cloned.id==='string'&&cloned.id)excluded.add(cloned.id);
+  const nextId=collisionSafeAllocator(allocate,excluded);
+  if(mode==='link'){
+    return {
+      id:nextId(),
+      slot_id:nextId(),
+      ...(type==='unit'?{}:{type}),
+      title:String(cloned.title||'Untitled').trim()||'Untitled',
+      library_id:cloned.id,
+      reuse_mode:'link',
+      source:{mode:'link',library_id:cloned.id}
+    };
+  }
+  return type==='unit'
+    ?exportBranchToLibrary({title:'Copy',units:[cloned]},'class',{allocate:nextId}).units[0]
+    :exportBranchToLibrary({title:'Copy',items:[{...cloned,type}]},'unit',{allocate:nextId}).items[0];
+}
+
 /**
  * @param {any} source
  * @param {any} kind
@@ -340,14 +423,7 @@ export function prepareLibraryCopy(source,kind,{title,allocate=newEntityId,tags=
   if(kind!=='class'&&isDirectLink(source)){
     fail('Cannot copy a linked '+kind+' directly to the Library.');
   }
-  let input=source;
-  if(title!==undefined){
-    string(title,'title');
-    const cleanTitle=title.trim();
-    if(!cleanTitle)fail('Empty title');
-    input={...source,title:cleanTitle};
-  }
-  return exportBranchToLibrary(input,kind,{allocate,tags,favorite});
+  return prepareLibraryEntryForCreation(source,kind,{title,allocate,tags,favorite});
 }
 
 function assessmentFromLibraryEntry(entry,{existingAssessment=null,responseModeOverride=null}={}){
@@ -502,89 +578,104 @@ async function materializeUnitFromEntry(unitNode,{
   return unit;
 }
 
+async function instantiateClassTemplate(validated,{mode,resolvedTitle,nextId,librariesById}){
+  const classId=nextId();
+  const rootLinked=mode==='link';
+  const rootChain=rootLinked?[validated.id]:[];
+  const units=[];
+  for(const u of arrays(validated.units)){
+    units.push(await materializeUnitFromEntry(u,{
+      courseId:classId,
+      parentLinked:rootLinked,
+      parentSourceChain:rootChain,
+      allocate:nextId,
+      librariesById
+    }));
+  }
+  const course={
+    id:classId,
+    title:resolvedTitle,
+    publication_state:'draft',
+    starts_at:null,
+    ends_at:null,
+    revision:0,
+    timezone:'UTC',
+    deadline_time:'23:59',
+    tags:[],
+    favorite:false,
+    units
+  };
+  if(rootLinked){
+    course.library_id=validated.id;
+    course.reuse_mode='link';
+    course.source={mode:'link',library_id:validated.id};
+    course.source_chain=[validated.id];
+    course.synced_library_revision=validated.revision??0;
+  }
+  return course;
+}
+
+async function instantiateUnitTemplate(validated,{mode,parentCourseId,resolvedTitle,nextId,librariesById}){
+  if(!parentCourseId)fail('parentCourseId is required to instantiate a unit');
+  const unitId=nextId();
+  const unitLinked=mode==='link';
+  const unitChain=unitLinked?[validated.id]:[];
+  const items=[];
+  for(const child of arrays(validated.items)){
+    items.push(await materializeChildFromTemplate(child,{
+      parentCourseId,
+      parentOccurrenceId:unitId,
+      parentLinked:unitLinked,
+      parentSourceChain:unitChain,
+      allocate:nextId,
+      librariesById
+    }));
+  }
+  const unit={
+    id:unitId,
+    title:resolvedTitle,
+    publication_state:'draft',
+    starts_at:null,
+    ends_at:null,
+    items
+  };
+  if(unitLinked){
+    unit.library_id=validated.id;
+    unit.reuse_mode='link';
+    unit.source={mode:'link',library_id:validated.id};
+    unit.source_chain=[validated.id];
+  }
+  return unit;
+}
+
+/**
+ * @param {any} entry
+ * @param {{mode?: string, parentCourseId?: any, parentOccurrenceId?: any, allocate?: any, title?: any, librariesById?: any, excludeIds?: any}} [options]
+ */
 export async function instantiateFromLibrary(entry,{
   mode='link',
   parentCourseId=null,
   parentOccurrenceId=null,
   allocate=newEntityId,
   title=null,
-  librariesById=new Map()
+  librariesById=new Map(),
+  excludeIds=null
 }={}){
   oneOf(mode,['link','copy'],'reuse mode');
   const validated=validateLibraryEntry(entry);
   const resolvedTitle=typeof title==='string'&&title.trim()?title.trim():validated.title;
+  const excluded=new Set(excludeIds||[]);
+  excluded.add(validated.id);
+  const nextId=collisionSafeAllocator(allocate,excluded);
+  void parentOccurrenceId;
 
   if(validated.library_type==='class'){
-    const classId=allocate();
-    const rootLinked=mode==='link';
-    const rootChain=rootLinked?[validated.id]:[];
-    const units=[];
-    for(const u of arrays(validated.units)){
-      units.push(await materializeUnitFromEntry(u,{
-        courseId:classId,
-        parentLinked:rootLinked,
-        parentSourceChain:rootChain,
-        allocate,
-        librariesById
-      }));
-    }
-    const course={
-      id:classId,
-      title:resolvedTitle,
-      publication_state:'draft',
-      starts_at:null,
-      ends_at:null,
-      revision:0,
-      timezone:'UTC',
-      deadline_time:'23:59',
-      tags:[],
-      favorite:false,
-      units
-    };
-    if(rootLinked){
-      course.library_id=validated.id;
-      course.reuse_mode='link';
-      course.source={mode:'link',library_id:validated.id};
-      course.source_chain=[validated.id];
-      course.synced_library_revision=validated.revision??0;
-    }
-    return course;
+    return instantiateClassTemplate(validated,{mode,resolvedTitle,nextId,librariesById});
   }
-
   if(validated.library_type==='unit'){
-    if(!parentCourseId)fail('parentCourseId is required to instantiate a unit');
-    const unitId=allocate();
-    const unitLinked=mode==='link';
-    const unitChain=unitLinked?[validated.id]:[];
-    const items=[];
-    for(const child of arrays(validated.items)){
-      items.push(await materializeChildFromTemplate(child,{
-        parentCourseId,
-        parentOccurrenceId:unitId,
-        parentLinked:unitLinked,
-        parentSourceChain:unitChain,
-        allocate,
-        librariesById
-      }));
-    }
-    const unit={
-      id:unitId,
-      title:resolvedTitle,
-      publication_state:'draft',
-      starts_at:null,
-      ends_at:null,
-      items
-    };
-    if(unitLinked){
-      unit.library_id=validated.id;
-      unit.reuse_mode='link';
-      unit.source={mode:'link',library_id:validated.id};
-      unit.source_chain=[validated.id];
-    }
-    return unit;
+    return instantiateUnitTemplate(validated,{mode,parentCourseId,resolvedTitle,nextId,librariesById});
   }
-
-  const occurrenceId=allocate();
+  const occurrenceId=nextId();
   const itemType=validated.library_type==='assignment'?'assignment':'lesson';
   return materializeLeafItem({...validated,title:resolvedTitle},itemType,{
     occurrenceId,

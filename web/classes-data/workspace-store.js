@@ -214,28 +214,32 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
     return result===null?null:copy(result);
   };
 
+  const cleanClassRecord=(classId,course,{revision=0,active=1,student_revision=0,member_count=undefined,updated_at=undefined}={},cur=null)=>{
+    if(!course||course.id!==classId||!Number.isSafeInteger(revision)||revision<1)
+      throw workspaceError('INVALID_SNAPSHOT','Invalid class snapshot.');
+    const snapshot={...copy(course),revision};
+    return {
+      class_id:classId,
+      working:copy(snapshot),
+      saved:copy(snapshot),
+      revision,
+      active:active===0?0:1,
+      student_revision:Number.isSafeInteger(student_revision)?student_revision:0,
+      member_count:Number.isSafeInteger(member_count)&&member_count>=0?member_count:(cur?.member_count??0),
+      updated_at:updated_at!==undefined?updated_at:(cur?.updated_at??null),
+      dirty:false,
+      marked_for_deletion:false,
+      outbox:null,
+      last_server_save:cur?.last_server_save||null,
+      serial:cur?.serial??0
+    };
+  };
+
   return {
     hydrate,
-    installCleanClass:(classId,course,{revision,active=1,student_revision=0,member_count,updated_at}={},serial)=>mutateClass(classId,cur=>{
+    installCleanClass:(classId,course,meta={},serial)=>mutateClass(classId,cur=>{
       if(cur&&(cur.dirty||cur.outbox))throw workspaceError('LOCAL_CHANGED','Unsaved class changes retained.');
-      if(!course||course.id!==classId||!Number.isSafeInteger(revision)||revision<1)
-        throw workspaceError('INVALID_SNAPSHOT','Invalid class snapshot.');
-      const snapshot={...copy(course),revision};
-      return {
-        class_id:classId,
-        working:copy(snapshot),
-        saved:copy(snapshot),
-        revision,
-        active:active===0?0:1,
-        student_revision:Number.isSafeInteger(student_revision)?student_revision:0,
-        member_count:Number.isSafeInteger(member_count)&&member_count>=0?member_count:(cur?.member_count??0),
-        updated_at:updated_at!==undefined?updated_at:(cur?.updated_at??null),
-        dirty:false,
-        marked_for_deletion:false,
-        outbox:null,
-        last_server_save:cur?.last_server_save||null,
-        serial:cur?.serial??0
-      };
+      return cleanClassRecord(classId,course,meta,cur);
     },serial),
 
     removeCleanClass:(classId,serial)=>mutateClass(classId,cur=>{
@@ -244,29 +248,32 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       return null;
     },serial),
 
-    discardAndInstallClass:(classId,course,{revision=0,active=1,student_revision=0,member_count,updated_at}={},serial)=>mutateClass(classId,cur=>{
+    discardAndInstallClass:(classId,course,meta={},serial)=>mutateClass(classId,cur=>{
       if(cur?.outbox&&!['conflict','rejected'].includes(cur.outbox.status))
         throw workspaceError('SAVE_PENDING','Retry the unconfirmed save first.');
       if(course===null)return null;
-      if(course.id!==classId||!Number.isSafeInteger(revision)||revision<1)
-        throw workspaceError('INVALID_SNAPSHOT','Invalid class snapshot.');
-      const snapshot={...copy(course),revision};
+      return cleanClassRecord(classId,course,{revision:0,...meta},cur);
+    },serial),
+
+    createClass:(classId,course)=>mutateClass(classId,cur=>{
+      if(cur)throw workspaceError('ID_COLLISION','Class ID already exists; refusing to overwrite existing class.');
+      if(!course||course.id!==classId)throw workspaceError('INVALID_EDIT','Invalid class identity.');
       return {
         class_id:classId,
-        working:copy(snapshot),
-        saved:copy(snapshot),
-        revision,
-        active:active===0?0:1,
-        student_revision:Number.isSafeInteger(student_revision)?student_revision:0,
-        member_count:Number.isSafeInteger(member_count)&&member_count>=0?member_count:(cur?.member_count??0),
-        updated_at:updated_at!==undefined?updated_at:(cur?.updated_at??null),
-        dirty:false,
+        working:{...copy(course),revision:0},
+        saved:null,
+        revision:0,
+        active:1,
+        student_revision:0,
+        member_count:0,
+        updated_at:null,
+        dirty:true,
         marked_for_deletion:false,
         outbox:null,
-        last_server_save:cur?.last_server_save||null,
-        serial:cur?.serial??0
+        last_server_save:null,
+        serial:0
       };
-    },serial),
+    }),
 
     editClass:(classId,course,serial)=>mutateClass(classId,cur=>{
       if(cur?.outbox)throw workspaceError('SAVE_PENDING','Finish or discard the pending save for this class.');

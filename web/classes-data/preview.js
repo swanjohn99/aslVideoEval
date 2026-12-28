@@ -12,7 +12,7 @@ import {searchTeachingClasses,findCurrentClassNameMatch} from '../cloud-portal-o
 import {classesOutlineSchedule} from '../schedule-summary.js';
 import {resolveInstructionalPermissions,formatDetachConfirmation} from '../../shared/classes-data/instructional-permissions.js';
 import {createRowMenu,createAddNodeMenu} from './hierarchy-ui.js';
-import {ADD_TO_LIBRARY_LABEL,runAddToLibrary,addToLibraryChoice,detachNodeChoice,duplicateNodeChoice,deleteNodeChoice,openInstructionalNodeDialog} from './instructional-actions.js';
+import {ADD_TO_LIBRARY_LABEL,runAddToLibrary,addToLibraryChoice,detachNodeChoice,duplicateNodeChoice,deleteNodeChoice,openInstructionalNodeDialog,addClassFromLibraryAction,finalizeAdditiveInsertion} from './instructional-actions.js';
 import {createTreeExpansionState,renderHierarchyBranchRow,renderHierarchyContentRow,renderHierarchyItemsPanel,renderHierarchyUnitCard,renderHierarchyRootPanel} from './instructional-tree.js';
 import {launchClassesAuthoringSource,resolveClassesAuthoringSource,supportsEmbeddedClassesAuthoring} from './classes-authoring-source.js';
 import {mountAuthoring} from '../studio-authoring.js';
@@ -96,10 +96,39 @@ const button=(label,fn,cls='secondary',disabled=false)=>{const b=el('button',cls
 const command=async value=>{if(!canEdit())throw Error('This workspace is read-only.');await adapter.edit(value);};
 
 function refreshOrganizer(){
-  if(!adapter||!latest?.dashboard)return;
+  if(!adapter||!latest?.dashboard)return Promise.resolve();
   loadChain=loadChain.catch(()=>{}).then(async()=>{
     await organizer.load(account,'teaching',courses());organizerReady=true;renderRows();
   }).catch(e=>error(e.message));
+  return loadChain;
+}
+function visibleClassIds(){
+  return searchTeachingClasses(organizer.classes(),periods,query(),c=>c.tag_names||[]).map(m=>m.course.id);
+}
+async function completeDraftClassAddition(insertedIds,baseMessage){
+  await refreshOrganizer();
+  return finalizeAdditiveInsertion({
+    insertedIds,
+    itemLabel:'class',
+    pluralLabel:'classes',
+    baseMessage,
+    selectDraftFilter:()=>organizer.showDraft(),
+    getVisibleIds:visibleClassIds,
+    onStatus:reportStudioStatus
+  });
+}
+async function completeNestedNodeAddition({courseId,unitId=null,kind,baseMessage}){
+  treeState.openRoots.add(courseId);
+  if(unitId)treeState.openUnits.add(unitId);
+  await refreshOrganizer();
+  return finalizeAdditiveInsertion({
+    insertedIds:[courseId],
+    itemLabel:kind,
+    pluralLabel:kind+'s',
+    baseMessage,
+    getVisibleIds:visibleClassIds,
+    onStatus:reportStudioStatus
+  });
 }
 function requireEditableClass(id){
   if(!courses().some(c=>c.id===id&&!c.read_only&&!c.archived_at))throw Error('Class is unavailable.');
@@ -249,6 +278,13 @@ function addMenu(kind,parent,enabled){
       const course=kind==='unit'?parent:courses().find(c=>c.units.some(u=>u.id===parent.id));
       const entity=await libraries().instantiate(entry,{mode,parentCourseId:course.id,parentOccurrenceId:parent.id});
       await command({type:'insert_from_library',target_id:parent.id,entity});
+      const label=kind[0].toUpperCase()+kind.slice(1);
+      await completeNestedNodeAddition({
+        courseId:course.id,
+        unitId:kind==='unit'?null:parent.id,
+        kind,
+        baseMessage:`${label} added successfully as a draft.`
+      });
     }}),
     run
   });
@@ -435,7 +471,13 @@ function options(kind,item,perms,cs=null,course=null){
   if(kind==='class')choices.push(
     ['Student access',()=>openClassAccess(item),busy],
     ['Copy invitation link',()=>copyClassInvitation(item),Boolean(inviteReason),inviteReason],
-    duplicateNodeChoice({kind:'class',disabled:!perms.actions.canDuplicate,onDuplicate:()=>command({type:'copy',target_id:item.id})}),
+    duplicateNodeChoice({kind:'class',disabled:!perms.actions.canDuplicate,onDuplicate:async()=>{
+      const beforeIds=new Set(courses().map(c=>c.id));
+      await command({type:'copy',target_id:item.id});
+      const added=courses().filter(c=>!beforeIds.has(c.id)).map(c=>c.id);
+      if(added.length)treeState.openRoots.add(added[0]);
+      await completeDraftClassAddition(added,'Class copied as a draft.');
+    }}),
     addToLibraryChoice({disabled:!perms.actions.canAddToLibrary,onAdd:async()=>{
       if(!canEdit())throw Error('Workspace is read-only.');
       await reportLibraryCopy(adapter.librarySource(item.id),'class');
@@ -845,6 +887,25 @@ function resolveItemUnit(kind,unit,course,item){
   if((kind!=='assignment'&&kind!=='lesson')||!item||unit)return unit;
   return course?.units?.find(u=>(u.items||u.content_items||[]).some(i=>i.id===item?.id));
 }
+async function createNodeFromDialog({kind,name,parent}){
+  const beforeIds=kind==='class'?new Set(courses().map(c=>c.id)):null;
+  const defaults=kind==='class'&&navigator.onLine!==false?await getNewClassSubmissionDefaults():{};
+  await command({type:'create',kind,...(parent?{target_id:parent.id}:{}),entity:{title:name,...defaults}});
+  if(kind==='class'){
+    const added=courses().filter(c=>!beforeIds.has(c.id)).map(c=>c.id);
+    await completeDraftClassAddition(added,'Class added successfully as a draft.');
+    return;
+  }
+  if(!parent)return;
+  const ownerCourse=kind==='unit'?parent:courses().find(c=>c.units.some(u=>u.id===parent.id));
+  const label=kind[0].toUpperCase()+kind.slice(1);
+  await completeNestedNodeAddition({
+    courseId:ownerCourse?.id||parent.id,
+    unitId:kind==='unit'?null:parent.id,
+    kind,
+    baseMessage:`${label} added successfully as a draft.`
+  });
+}
 /** @param {any} options */
 function editDialog({kind,item,unit,parent,course,renameOnly=false}){
   if(!canEdit()||course?.read_only||course?.archived_at)return;
@@ -863,10 +924,7 @@ function editDialog({kind,item,unit,parent,course,renameOnly=false}){
     if(!canEdit())throw Error('This workspace is read-only.');
     if(kind==='class'&&findCurrentClassNameMatch(courses(),name,{excludeId:item?.id,lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
     if(!item){
-      const defaults=kind==='class'&&navigator.onLine!==false?await getNewClassSubmissionDefaults():{};
-      await command({type:'create',kind,...(parent?{target_id:parent.id}:{}),entity:{title:name,...defaults}});
-      if(kind==='class')organizer.showDraft();
-      if(parent)(kind==='unit'?treeState.openRoots:treeState.openUnits).add(parent.id);
+      await createNodeFromDialog({kind,name,parent});
     }else if(renameOnly&&name!==item.title){
       await command({type:'rename',target_id:item.id,title:name});
     }else if(Object.keys(patch).length){
@@ -1003,14 +1061,19 @@ $('add-class-from-library').onclick=()=>canEdit()&&run(()=>openLibraryPicker({ca
   if(!canEdit())throw Error('Workspace is read-only.');
   const title=prompt('Name of new class',entry.title);
   if(title===null)return false;
-  if(!title.trim())throw Error('Class title is required.');
-  if(findCurrentClassNameMatch(courses(),title.trim(),{lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
-  const defaults=navigator.onLine===false?{}:await getNewClassSubmissionDefaults();
-  const course={...await libraries().instantiate(entry,{mode,title:title.trim()}),...defaults};
-  await command({type:'create_from_library',entity:course});
-  organizer.showDraft();
-  treeState.openRoots.add(course.id);
-  return true;
+  return addClassFromLibraryAction({
+    entry,
+    mode,
+    title,
+    canEdit,
+    getDefaults:()=>navigator.onLine===false?Promise.resolve({}):getNewClassSubmissionDefaults(),
+    instantiate:(source,opts)=>libraries().instantiate(source,opts),
+    command,
+    onAdded:async course=>{
+      treeState.openRoots.add(course.id);
+      await completeDraftClassAddition([course.id],'Class added successfully as a draft.');
+    }
+  });
 }}));
 $('save').onclick=()=>run(()=>serverAction(()=>adapter.save(),{saving:true}));
 $('refresh').onclick=()=>run(()=>serverAction(()=>refreshWithReleaseCheck(()=>adapter.refresh())));

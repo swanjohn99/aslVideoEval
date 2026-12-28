@@ -487,12 +487,21 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     try{await verify();}catch(error){return {status:'pending',record:rec,error};}
     return commit(rec);
   }
-  async function mutate(entry,deleted,{backgroundCommit=false}={}){
+  function assertMutationTarget(current,entry,deleted,createOnly){
+    if(entry.library_type!==type||!validRevision(entry.revision))throw Error('Invalid Library edit');
+    if(createOnly&&(deleted||entry.revision!==0))throw Error('Invalid Library creation');
+    if(hasPendingOutbox(current))throw fail('Retry or resolve the pending Library change first.','SAVE_PENDING');
+    if(!deleted&&createOnly){
+      if(current)throw fail('Library entry already exists; refusing to overwrite.','ID_COLLISION');
+    }else if(!deleted&&entry.revision>0&&!current){
+      throw fail('Library entry no longer exists.','LOCAL_CHANGED');
+    }
+    if((current?.revision??0)!==entry.revision)throw fail('Library entry changed. Refresh before editing.','LOCAL_CHANGED');
+  }
+  async function mutate(entry,deleted,{backgroundCommit=false,createOnly=false}={}){
     return locked(async()=>{
-      if(entry.library_type!==type||!validRevision(entry.revision))throw Error('Invalid Library edit');
       const current=await storage.readClass(entry.id);
-      if(hasPendingOutbox(current))throw fail('Retry or resolve the pending Library change first.','SAVE_PENDING');
-      if((current?.revision??0)!==entry.revision)throw fail('Library entry changed. Refresh before editing.','LOCAL_CHANGED');
+      assertMutationTarget(current,entry,deleted,createOnly);
       if(deleted&&!current)return {status:'clean',record:null};
       if(deleted&&entry.revision===0){check();await storage.updateClass(entry.id,()=>null);notify();return {status:'saved',record:null};}
       const bytes=deleted?current.bytes:await encode(entry);
@@ -596,6 +605,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
   return {catalog,refreshCatalog,list,records,refresh,isReadOnly,addCopy,resumeCopies,
     watchCopies(listener){copyListeners.add(listener);return ()=>copyListeners.delete(listener);},
     watchUpdates(listener){updateListeners.add(listener);return ()=>updateListeners.delete(listener);},
+    create:(entry,options)=>mutate(entry,false,{...options,createOnly:true}),
     save:(entry,options)=>mutate(entry,false,options),remove:entry=>mutate(entry,true),discard,getAccepted,
     async get(id){
       if(isReadOnly())return getAccepted(id);
