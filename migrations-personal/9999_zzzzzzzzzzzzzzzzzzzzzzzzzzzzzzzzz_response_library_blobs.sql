@@ -15,6 +15,11 @@ INSERT INTO library_blobs_new(entry_id,owner_id,library_type,revision,last_save_
 SELECT entry_id,owner_id,library_type,revision,last_save_id,data,updated_at,asset_set_signature,asset_set_pending_ids
 FROM library_blobs;
 
+DROP TRIGGER IF EXISTS media_ref_library_blob_assets_delete;
+DROP TRIGGER IF EXISTS media_ref_library_blob_assets_identity_update;
+DROP TRIGGER IF EXISTS media_ref_library_blob_attachments_delete;
+DROP TRIGGER IF EXISTS media_ref_library_blob_attachments_identity_update;
+
 DROP TABLE library_blobs;
 ALTER TABLE library_blobs_new RENAME TO library_blobs;
 
@@ -63,6 +68,42 @@ END;
 CREATE TRIGGER media_ref_library_blob_delete AFTER DELETE ON library_blobs
 BEGIN
   DELETE FROM media_references WHERE source_type='library_blob' AND source_id=OLD.entry_id;
+END;
+
+CREATE TRIGGER media_ref_library_blob_assets_delete
+AFTER DELETE ON assets
+WHEN substr(OLD.id,1,11)<>'attachment:'
+BEGIN
+  UPDATE library_blobs SET asset_set_signature=NULL WHERE asset_set_signature IS NOT NULL AND entry_id IN
+    (SELECT source_id FROM media_references WHERE source_type='library_blob' AND asset_id=OLD.id);
+  DELETE FROM media_references WHERE asset_id=OLD.id AND source_type='library_blob';
+END;
+
+CREATE TRIGGER media_ref_library_blob_assets_identity_update
+AFTER UPDATE OF id,owner_id ON assets
+WHEN (OLD.id IS NOT NEW.id OR OLD.owner_id IS NOT NEW.owner_id) AND substr(OLD.id,1,11)<>'attachment:'
+BEGIN
+  UPDATE library_blobs SET asset_set_signature=NULL WHERE asset_set_signature IS NOT NULL AND entry_id IN
+    (SELECT source_id FROM media_references WHERE source_type='library_blob' AND asset_id=OLD.id);
+  DELETE FROM media_references WHERE asset_id=OLD.id AND source_type='library_blob';
+END;
+
+CREATE TRIGGER media_ref_library_blob_attachments_delete
+AFTER DELETE ON rich_text_attachments
+WHEN substr(OLD.id,1,11)='attachment:'
+BEGIN
+  UPDATE library_blobs SET asset_set_signature=NULL WHERE asset_set_signature IS NOT NULL AND entry_id IN
+    (SELECT source_id FROM media_references WHERE source_type='library_blob' AND asset_id=OLD.id);
+  DELETE FROM media_references WHERE asset_id=OLD.id AND source_type='library_blob';
+END;
+
+CREATE TRIGGER media_ref_library_blob_attachments_identity_update
+AFTER UPDATE OF id,owner_id ON rich_text_attachments
+WHEN (OLD.id IS NOT NEW.id OR OLD.owner_id IS NOT NEW.owner_id) AND substr(OLD.id,1,11)='attachment:'
+BEGIN
+  UPDATE library_blobs SET asset_set_signature=NULL WHERE asset_set_signature IS NOT NULL AND entry_id IN
+    (SELECT source_id FROM media_references WHERE source_type='library_blob' AND asset_id=OLD.id);
+  DELETE FROM media_references WHERE asset_id=OLD.id AND source_type='library_blob';
 END;
 
 CREATE TRIGGER teacher_sync_library_after_insert
