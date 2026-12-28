@@ -177,6 +177,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   const $ = selector => root.querySelector(selector);
   const player = $('[data-authoring-player]');
+  const playerShell = $('.unit-player');
+  const range = $('.unit-timeline input[type="range"]');
+  const playButton = $('[data-play]');
+  const downloadButton = $('[data-download-video]');
+  const panelSideToggle = $('[data-panel-side-toggle]');
   const statusEl = $('.unit-status');
   const form = $('[data-form]');
   const bodyInput = $('#unit-comment-body');
@@ -299,22 +304,36 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     }
   }
 
-  const stageDownload = mountLocalVideoDownload($('[data-download-video]'), {
-    players: [player],
-    getTarget: () => {
-      if (!focusedVideoInstanceId || !focusedRecord) return null;
-      const placement = focusedRecord.content?.videos?.find(v => v.instanceId === focusedVideoInstanceId);
-      return placement ? {assetId: placement.assetId, filename: placement.title || 'video.webm'} : null;
-    },
-    notify: say
-  });
-  const unbindStudioAspect = bindStudioVideoAspect(root, player);
-  attachPlaybackSpeedControls(player, {
-    container: $('[data-speed]'),
-    onChange: rate => { playbackSpeed = rate; }
-  });
-  bindStudioTransport(root, player);
-  syncStudioPositionButtons(root);
+  const stageDownload = downloadButton
+    ? mountLocalVideoDownload(downloadButton, {
+      players: [player],
+      getTarget: () => {
+        if (!focusedVideoInstanceId || !focusedRecord) return null;
+        const placement = focusedRecord.content?.videos?.find(v => v.instanceId === focusedVideoInstanceId);
+        return placement ? {player, assetId: placement.assetId, filename: placement.title || 'video.webm'} : null;
+      },
+      notify: say
+    })
+    : null;
+  const unbindStudioAspect = playerShell ? bindStudioVideoAspect(player, playerShell) : null;
+  const transportAbort = new AbortController();
+  const speedOptions = range
+    ? bindStudioTransport($, player, range, seek, {
+      initialRate: playbackSpeed,
+      onChange: rate => { playbackSpeed = rate; },
+      onFullscreenError: error => say(error.message, true),
+      signal: transportAbort.signal
+    })
+    : {container: $('[data-speed]'), initialRate: playbackSpeed, onChange: rate => { playbackSpeed = rate; }};
+  attachPlaybackSpeedControls(player, speedOptions);
+  playButton?.addEventListener('click', () => {
+    if (player.paused) void player.play().catch(() => {});
+    else player.pause();
+  }, {signal: transportAbort.signal});
+  if (panelSideToggle) {
+    panelSideToggle.hidden = !root.closest('.teacher-right-navigation');
+  }
+  syncStudioPositionButtons(root, root.closest('[data-studio-panel-side]')?.dataset.studioPanelSide || 'right');
 
   const teacherEvaluation = mountTeacherEvaluation(root, {
     player,
@@ -406,19 +425,23 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   }
 
   function updateTimeline() {
-    updateStudioTimeline(root, player);
+    if (range) updateStudioTimeline($, player, range, player.duration || 0);
     if (captureButton && !captureButton.hidden) {
       captureButton.textContent = `Capture ${time(player.currentTime || 0)}`;
     }
   }
 
   function updatePlayback() {
-    updateStudioPlayback(root, player);
+    updateStudioPlayback($, player);
   }
 
-  player.addEventListener('timeupdate', updateTimeline);
-  player.addEventListener('play', updatePlayback);
-  player.addEventListener('pause', updatePlayback);
+  player.addEventListener('timeupdate', updateTimeline, {signal: transportAbort.signal});
+  player.addEventListener('loadedmetadata', () => {
+    updateTimeline();
+    renderOrdinaryMarkers();
+  }, {signal: transportAbort.signal});
+  player.addEventListener('play', updatePlayback, {signal: transportAbort.signal});
+  player.addEventListener('pause', updatePlayback, {signal: transportAbort.signal});
 
   function loadStageVideo(record, placement) {
     focusedRecord = record || null;
@@ -434,7 +457,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     player.removeAttribute('src');
     player.load();
     if (hasVideo) {
-      stageDownload.setAsset(assetId);
+      stageDownload?.sync();
       void storage.bindPlayer(player, assetId, {
         automatic: !embedded,
         userInitiated: embedded,
@@ -442,10 +465,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       }).then(() => {
         if (!destroyed && focusedVideoInstanceId === placement.instanceId) {
           player.playbackRate = playbackSpeed;
+          stageDownload?.sync();
         }
       });
     } else {
-      stageDownload.setAsset(null);
+      stageDownload?.sync();
     }
 
     const stageAuthor = $('[data-stage-author]');
@@ -478,16 +502,15 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     if (focusedTextHeading) focusedTextHeading.hidden = true;
     focusedTextBody.replaceChildren();
     if (hasText) {
-      renderCommentRichText(focusedTextBody, record.content.richText, {storage, onError: msg => say(msg, true)});
+      renderCommentRichText(focusedTextBody, {rich_text: record.content.richText}, {storage, onError: msg => say(msg, true)});
     }
     return hasText;
   }
 
   function renderOrdinaryMarkers() {
-    if (!markersEl || !focusedVideoInstanceId) {
-      if (markersEl) markersEl.replaceChildren();
-      return;
-    }
+    if (!markersEl) return;
+    markersEl.replaceChildren();
+    if (!focusedVideoInstanceId) return;
     const timed = allVisibleComments()
       .filter(c => c.videoInstanceId === focusedVideoInstanceId && c.timestampMs != null)
       .map(c => ({
@@ -495,9 +518,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         timestamp: convertMsToSeconds(c.timestampMs),
         body: commentDisplayText(c) || 'Timed comment'
       }));
-    appendStudioMarkers(markersEl, timed, player, entry => {
-      seek(entry.timestamp);
-    });
+    appendStudioMarkers(markersEl, timed, player.duration || 1, seek);
   }
 
   function syncEvaluationContext() {
@@ -657,9 +678,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   function persistDraft() {
     const key = draftKey();
     if (!key) return;
+    const read = composerEditor.read();
     saveComposerDraft(key, {
-      body: bodyInput?.value || '',
-      richText: composerEditor.getValue(),
+      body: read.body || bodyInput?.value || '',
+      richText: read.rich_text,
       timestampMs: capturedMs,
       parentId: composerIntent?.parentId || null
     });
@@ -721,12 +743,12 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
     const saved = loadComposerDraft(draftKey());
     if (saved) {
-      composerEditor.setValue(saved.richText || createRichTextParagraph(saved.body || ''));
+      composerEditor.set({rich_text: saved.richText || createRichTextParagraph(saved.body || '')});
     } else {
-      composerEditor.setValue([]);
+      composerEditor.set({rich_text: []});
     }
     clearPendingVideo();
-    bodyInput?.focus();
+    composerEditor.editor?.focus();
   }
 
   function closeComposer() {
@@ -735,7 +757,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     form.hidden = true;
     openComposerButton?.setAttribute('aria-expanded', 'false');
     clearPendingVideo();
-    composerEditor.setValue([]);
+    composerEditor.set({rich_text: []});
   }
 
   async function submitComposer(status = 'published') {
@@ -743,8 +765,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     posting = true;
     say('Saving…');
     try {
-      await ensureCommentAttachmentsReady(composerEditor);
-      const rawRichText = composerEditor.getValue();
+      const {rich_text: rawRichText} = composerEditor.read();
+      await ensureCommentAttachmentsReady(storage, rawRichText);
       const hasText = hasRichTextContent(rawRichText);
       const hasVideo = Boolean(pendingFile);
       if (!hasText && !hasVideo) {
@@ -1149,7 +1171,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     if (!isVideoRecord && record.content?.richText?.length) {
       const body = document.createElement('div');
       body.className = 'unit-comment-body';
-      renderCommentRichText(body, record.content.richText, {storage, onError: msg => say(msg, true)});
+      renderCommentRichText(body, {rich_text: record.content.richText}, {storage, onError: msg => say(msg, true)});
       card.append(body);
     }
 
@@ -1670,16 +1692,14 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       clearPendingVideo();
       composerEditor.cancelPending();
       if (!storage.getCommentController && !posting) commentController?.close();
+      transportAbort.abort();
       teacherEvaluation?.destroy();
-      stageDownload.destroy();
+      stageDownload?.destroy();
       unbindStudioAspect?.();
       clearMediaPlayer(player);
       player.pause();
       player.removeAttribute('src');
       player.load();
-      player.removeEventListener('timeupdate', updateTimeline);
-      player.removeEventListener('play', updatePlayback);
-      player.removeEventListener('pause', updatePlayback);
       root.replaceChildren();
     }
   };

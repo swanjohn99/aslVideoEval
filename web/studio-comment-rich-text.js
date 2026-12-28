@@ -125,8 +125,9 @@ export function renderCommentRichText(container,item,options={}){
     return;
   }
   try{
-    if(Array.isArray(item?.rich_text)){
-      appendNodes(container,normalizeCommentRichText(item.rich_text),options);return;
+    const nodes=Array.isArray(item)?item:(Array.isArray(item?.rich_text)?item.rich_text:null);
+    if(nodes){
+      appendNodes(container,normalizeCommentRichText(nodes),options);return;
     }
   }catch{}
   container.textContent=String(item?.body||'');
