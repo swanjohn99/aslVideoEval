@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "ticket": 652,
+  "criteria": [
+    {
+      "id": "652-quiz-cancel",
+      "given": "An eligible video assignment",
+      "when": "Request a mode switch and cancel",
+      "then": "Show the assignment view again",
+      "preserve": "No writes or type changes",
+      "method": "node",
+      "evidence": "Confirmation reached and saved record unchanged",
+      "paths": [
+        "tests/fixtures/ci-rapid/quiz.mjs",
+        "tests/ci-rapid-journeys.test.js"
+      ],
+      "tests": [
+        "tests/ci-rapid-journeys.test.js"
+      ]
+    },
+    {
+      "id": "652-quiz-confirm",
+      "given": "An eligible assignment with no responses",
+      "when": "Confirm a quiz switch, add a question, save and reopen",
+      "then": "Open the quiz toolbar and shared Questions panel, then read the question back",
+      "preserve": "Keep existing assignments independent",
+      "method": "node",
+      "evidence": "Draft type, toolbar, panel and persistence readback",
+      "paths": [
+        "tests/fixtures/ci-rapid/quiz.mjs",
+        "tests/ci-rapid-journeys.test.js"
+      ],
+      "tests": [
+        "tests/ci-rapid-journeys.test.js"
+      ]
+    },
+    {
+      "id": "652-quiz-deny",
+      "given": "An assignment with submitted responses",
+      "when": "Attempt a mode switch",
+      "then": "Explain the blocked action",
+      "preserve": "Keep the original view and record",
+      "method": "node",
+      "evidence": "Denial message and unchanged state",
+      "paths": [
+        "tests/fixtures/ci-rapid/quiz.mjs",
+        "tests/ci-rapid-journeys.test.js"
+      ],
+      "tests": [
+        "tests/ci-rapid-journeys.test.js"
+      ]
+    },
+    {
+      "id": "652-quiz-atomic",
+      "given": "An eligible assignment with a staged quiz",
+      "when": "Reject saving the staged quiz",
+      "then": "Keep the stored record intact",
+      "preserve": "No partial type or question writes",
+      "method": "node",
+      "evidence": "Store readback after rejected save",
+      "paths": [
+        "tests/fixtures/ci-rapid/quiz.mjs",
+        "tests/ci-rapid-journeys.test.js"
+      ],
+      "tests": [
+        "tests/ci-rapid-journeys.test.js"
+      ]
+    },
+    {
+      "id": "652-quiz-native",
+      "given": "The pinned application prototype and a teacher session in isolated Chromium",
+      "when": "Use the assignment controls to cancel and confirm a quiz switch, then save and reopen",
+      "then": "Quiz toolbar and Questions panel align with the persisted record",
+      "preserve": "Touch, focus and native dialog behavior",
+      "method": "chromium",
+      "evidence": "Application browser outcome and readback",
+      "paths": [
+        "web/studio-authoring-quiz.js"
+      ],
+      "defer": {
+        "reason": "The tooling checkout does not include the #635 application redesign. Keep its separate native evidence and fixture.",
+        "tracking": "#635, #652"
+      }
+    }
+  ]
+}
