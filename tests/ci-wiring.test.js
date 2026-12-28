@@ -7,6 +7,7 @@ import {runInNewContext} from 'node:vm';
 import {setTimeout as delay} from 'node:timers/promises';
 import {parseHTML} from 'linkedom';
 import ts from 'typescript';
+import {outcome} from '../scripts/ci-rapid-proof.mjs';
 import {injectedRead} from '../scripts/ci-wiring-mutations.mjs';
 
 const app = resolve(process.env.CI_WIRING_APP || '.');
@@ -135,7 +136,7 @@ test('[659-library-save] saves the public Evaluation through the shared Library'
   await ready(()=>f.writes()===1||!f.byId('teaching-library-validation-error').hidden,'Library adapter writes the saved response');
   assert.equal(f.writes(),1,f.byId('teaching-library-validation-error').textContent);
   const entry=f.readback().find(e=>e.asset_id==='synced-asset');
-  assert.equal(entry.description,'Public note');
+  outcome(t,[entry.asset_id,entry.description],['synced-asset','Public note'],'Stored response retains the synced asset and public note');
   assert.ok(!JSON.stringify(entry).includes('Private student note'));
   assert.equal(f.writes(),1);
   assert.equal(f.reviewWrites(),0);
@@ -151,7 +152,7 @@ test('[659-library-attach] the selected response changes the intended Evaluation
   select.click();
   await ready(()=>!f.dialog.open,'Selecting closes the shared dialog');
   assert.equal(f.byId('studio-evaluation-feedback-note').value,'Library note');
-  assert.equal(f.byId('studio-evaluation-feedback-clip-video').dataset.evaluationAsset,'source-asset');
+  outcome(t,f.byId('studio-evaluation-feedback-clip-video').dataset.evaluationAsset,'source-asset','Selection updates the chosen Evaluation media');
   assert.equal(f.entries[1].note,'Untouched draft');
   assert.equal(f.writes(),0);
   assert.equal(f.reviewWrites(),0);
@@ -171,7 +172,7 @@ test('[659-library-guards] cancellation, a marker switch and read-only state pre
   f.select('b');
   button.click();
   assert.equal(f.dialog.open,false);
-  assert.equal(f.byId('studio-evaluation-feedback-note').value,'Untouched draft','Late selection preserves the new marker');
+  outcome(t,f.byId('studio-evaluation-feedback-note').value,'Untouched draft','Late selection preserves the new marker');
   f.setEditable(false);
   f.select('b');
   assert.equal(f.byId('studio-evaluation-editor-library').disabled,true);
@@ -199,7 +200,7 @@ test('[659-library-retry] restores the route and retries one failed Library save
   f.failSave(false);
   f.click('teaching-library-save');
   await ready(()=>f.writes()===1,'Retries the retained Library draft');
-  assert.equal(f.readback().filter(e=>e.asset_id==='synced-asset').length,1);
+  outcome(t,f.readback().filter(e=>e.asset_id==='synced-asset').length,1,'Retry persists exactly one Library entry');
   assert.equal(f.reviewWrites(),0);
 });
 
@@ -220,8 +221,42 @@ test('[659-library-pending] a pending Library response causes no attachment or w
     button.click();
     assert.ok(f.notices.some(message=>message.includes('finish synchronizing')));
   }
-  assert.equal(f.byId('studio-evaluation-feedback-clip-video').dataset.evaluationAsset,'synced-asset');
+  outcome(t,f.byId('studio-evaluation-feedback-clip-video').dataset.evaluationAsset,'synced-asset','Pending response preserves the original media');
   assert.equal(f.byId('studio-evaluation-feedback-note').value,'Public note');
   assert.equal(f.writes(),0);
   assert.equal(f.reviewWrites(),0);
+});
+
+test('[659-authoring-back] Authoring Back preserves an active draft and returns after it clears',async t=>{
+  const {mountAuthoring}=await applicationImport('web/studio-authoring.js');
+  const {document}=parseHTML('<html><body><section id="parent"></section><section id="authoring">'+
+    '<button data-authoring-back></button><p data-authoring-status></p></section></body></html>');
+  const root=document.getElementById('authoring'),parent=document.getElementById('parent');
+  const window=new EventTarget();
+  const parentState={filter:'draft'};
+  let saving=false,moves=0,exits=0;
+  window.history={state:parentState,pushState(state){this.state=state;},
+    replaceState(state){this.state=state;},back(){moves++;}};
+  document.defaultView.scrollTo=()=>{};
+  const session=await mountAuthoring(root,{source:{accountId:'teacher',documentId:'fixture',workspace:'assignment',nodeId:'lesson'},
+    locks:{request:(name,options,grant)=>grant({name})},historyWindow:window,parentRegions:[parent],canEdit:()=>true,
+    pendingWork:()=>({saving}),actions:{back(){exits++;session.dispose();}}});
+  t.after(()=>session.dispose());
+  const click=()=>root.querySelector('[data-authoring-back]').click();
+  const arrive=()=>{window.history.state=parentState;window.dispatchEvent(new Event('popstate'));};
+  click();
+  saving=true;
+  arrive();
+  assert.equal(exits,0);
+  assert.equal(session.active(),true);
+  assert.match(root.querySelector('[data-authoring-status]').textContent,/saving/i);
+  assert.equal(parent.hidden,true);
+  saving=false;
+  click();
+  assert.equal(moves,2);
+  arrive();
+  outcome(t,session.active(),false,'Approved Back restores the parent instead of remaining in Authoring');
+  assert.equal(parent.hidden,false);
+  assert.equal(exits,1);
+  assert.deepEqual(window.history.state,parentState);
 });

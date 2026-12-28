@@ -15,6 +15,7 @@ export const controls={
   'studio-save':[app,/(?:return )?openSharedResponseLibrary\(\{initial:\{title:clip\.title/, 'return false;'],
   'shared-open':[app,/return sharedResponseLibrary\.open\('response',\{select,navigate:false,initial\}\)!==false;/, 'return false;'],
   'library-open':[library,/onOpen\?\.\(\{type,selecting:choosing,navigate\}\);/, 'return;'],
+  'authoring-back':['web/studio-authoring.js',/else exit\(\);/, 'else return;'],
   'outer-dialog':[app,/openDialog\('shared-response-library-dialog'\);/, 'return;']
 };
 

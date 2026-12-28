@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "ticket": 659,
+  "criteria": [
+    {
+      "id": "659-library-save",
+      "given": "An Evaluation has a synced response and separate public and private notes",
+      "when": "Save to Library opens the editor and Save is activated",
+      "then": "One stored entry contains the synced asset and public note",
+      "preserve": "Private note and Evaluation publication state",
+      "method": "node",
+      "evidence": "Storage readback and write counts",
+      "paths": [
+        "web/app.js",
+        "web/teacher-studio-evaluation.js",
+        "web/teaching-library.js",
+        "web/response-library-adapter.js",
+        "web/templates/studio-feedback.html",
+        "web/templates/teaching-library.html"
+      ],
+      "tests": [
+        "tests/ci-wiring.test.js"
+      ]
+    },
+    {
+      "id": "659-library-attach",
+      "given": "The response Library has one eligible source and two Evaluation markers",
+      "when": "Choose the response from Add from Library",
+      "then": "The intended marker displays the selected asset and note",
+      "preserve": "Unrelated marker and persisted review state",
+      "method": "node",
+      "evidence": "Rendered asset and note, draft preservation and zero writes",
+      "paths": [
+        "web/app.js",
+        "web/teacher-studio-evaluation.js",
+        "web/teaching-library.js",
+        "web/response-library-adapter.js",
+        "web/templates/studio-feedback.html",
+        "web/templates/teaching-library.html"
+      ],
+      "tests": [
+        "tests/ci-wiring.test.js"
+      ]
+    },
+    {
+      "id": "659-library-guards",
+      "given": "An Evaluation marker is selected and can be edited",
+      "when": "Cancel or switch markers before selection, then lock the editor",
+      "then": "No unintended attachment or write occurs",
+      "preserve": "Current draft and Studio route",
+      "method": "node",
+      "evidence": "Live simulated control events and draft readback",
+      "paths": [
+        "web/app.js",
+        "web/teacher-studio-evaluation.js",
+        "web/teaching-library.js",
+        "web/response-library-adapter.js",
+        "web/templates/studio-feedback.html",
+        "web/templates/teaching-library.html"
+      ],
+      "tests": [
+        "tests/ci-wiring.test.js"
+      ]
+    },
+    {
+      "id": "659-library-retry",
+      "given": "Save opens the Library and one storage write fails",
+      "when": "Close and reopen, then submit and retry",
+      "then": "The saved response appears exactly once",
+      "preserve": "Studio route and Evaluation draft",
+      "method": "node",
+      "evidence": "Independent persisted storage readback",
+      "paths": [
+        "web/app.js",
+        "web/teacher-studio-evaluation.js",
+        "web/teaching-library.js",
+        "web/response-library-adapter.js",
+        "web/templates/studio-feedback.html",
+        "web/templates/teaching-library.html"
+      ],
+      "tests": [
+        "tests/ci-wiring.test.js"
+      ]
+    },
+    {
+      "id": "659-library-pending",
+      "given": "A response is still synchronizing while another response is ready",
+      "when": "Open Library and inspect the pending row or attempt selection when offered",
+      "then": "The original asset and note remain attached",
+      "preserve": "Evaluation and Library write counts",
+      "method": "node",
+      "evidence": "Rendered marker and zero writes",
+      "paths": [
+        "web/app.js",
+        "web/teacher-studio-evaluation.js",
+        "web/teaching-library.js",
+        "web/response-library-adapter.js",
+        "web/templates/studio-feedback.html",
+        "web/templates/teaching-library.html"
+      ],
+      "tests": [
+        "tests/ci-wiring.test.js"
+      ]
+    },
+    {
+      "id": "659-authoring-back",
+      "given": "An Authoring session owns its parent region and has an in-flight save",
+      "when": "Request Back, finish the save and retry Back",
+      "then": "The session closes and restores the original parent",
+      "preserve": "Parent state and blocked navigation",
+      "method": "node",
+      "evidence": "Session and parent visibility after history traversal",
+      "paths": [
+        "web/studio-authoring.js"
+      ],
+      "tests": [
+        "tests/ci-wiring.test.js"
+      ]
+    },
+    {
+      "id": "659-native-review",
+      "given": "Real Studio and Evaluation hosts with isolated media and data",
+      "when": "Exercise focus, dialogs and persistence across hosts",
+      "then": "Interaction and review state match the supported browser contract",
+      "preserve": "Accepted work, student data and independent native regression coverage",
+      "method": "chromium",
+      "evidence": "Existing native regression and additional host-specific review",
+      "paths": [
+        "web/app.js",
+        "web/teacher-studio-evaluation.js"
+      ],
+      "defer": {
+        "reason": "Browserless slice cannot prove native focus, media, IndexedDB and overlap of all hosts",
+        "tracking": "#659"
+      }
+    }
+  ]
+}

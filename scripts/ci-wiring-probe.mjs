@@ -17,8 +17,8 @@ const rows=[];
 const args=['--test','tests/ci-wiring.test.js'];
 function run(key){
   const attach=key?.endsWith('-choose');
-  const criterion=attach?'659-library-attach':'659-library-save';
-  const expected=attach?'Add opens the actual Library dialog on first click':'Save opens the actual Library dialog on first click';
+  const criterion=key==='authoring-back'?'659-authoring-back':attach?'659-library-attach':'659-library-save';
+  const expected=key==='authoring-back'?'Approved Back restores the parent instead of remaining in Authoring':attach?'Add opens the actual Library dialog on first click':'Save opens the actual Library dialog on first click';
   const started=performance.now();
   const env={...process.env,CI_WIRING_APP:app};
   delete env.CI_WIRING_MUTATION;
