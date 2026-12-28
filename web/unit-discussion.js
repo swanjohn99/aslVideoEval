@@ -42,6 +42,7 @@ import {
   resolveVideoPlacement
 } from '../shared/classes-data/studio-records.js';
 import {evaluateStudioPolicy} from '../shared/classes-data/studio-policy.js';
+import {buildAddInstructionPatch} from './studio-authoring-mutations.js';
 import {saveComposerDraft, loadComposerDraft, clearComposerDraft, hasUnsavedComposerDraft} from './studio-draft-state.js';
 
 /** @type {CloudflareStorage | undefined} */
@@ -778,28 +779,25 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
       // Store text and video as separate canonical records when both are provided.
       if (intent.purpose === 'instruction') {
-        const appended = [];
+        const owner = currentOwner();
+        const authorId = userId || 'teacher';
+        const isReadOnly = readOnly || (embedded && !canWrite?.());
+        let workingComments = [...instructionComments];
+        let latestVideoRecord = null;
+        let videoPlacement = null;
+
         if (hasText) {
-          appended.push({
-            id: hasVideo ? uid() : commentId,
-            owner: currentOwner(),
-            authorId: userId || 'teacher',
-            authorRole: 'teacher',
-            purpose: 'instruction',
-            content: {richText: rawRichText, videos: []},
-            status,
-            parentId: null,
-            videoInstanceId: null,
-            timestampMs: null,
-            createdAt: now,
-            updatedAt: now
-          });
+          const built = buildAddInstructionPatch(
+            {...selected, comments: workingComments},
+            {id: hasVideo ? uid() : commentId, richText: rawRichText, status, createdAt: now},
+            {owner, authorId, now, readOnly: isReadOnly}
+          );
+          if (built.patch?.comments) workingComments = built.patch.comments;
         }
         if (pendingFile && onQueueInstructionVideo) {
-          if (appended.length && onSaveInstructionRecords) {
-            const nextComments = [...instructionComments, ...appended];
-            await onSaveInstructionRecords({comments: nextComments, annotations: instructionAnnotations});
-            instructionComments = nextComments;
+          if (hasText && onSaveInstructionRecords) {
+            await onSaveInstructionRecords({comments: workingComments, annotations: instructionAnnotations});
+            instructionComments = workingComments;
           }
           await onQueueInstructionVideo(pendingFile, {
             commentId,
@@ -814,34 +812,28 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
           say('Video saved locally. Synchronizing…');
           return;
         }
-        let videoPlacement = null;
         if (pendingFile) {
           const saved = await storage.saveVideo(pendingFile, {kind: 'reference', filename: pendingFile.name || 'instruction.webm'});
-          videoPlacement = {instanceId: uid(), assetId: saved.id};
-          appended.push({
-            id: commentId,
-            owner: currentOwner(),
-            authorId: userId || 'teacher',
-            authorRole: 'teacher',
-            purpose: 'instruction',
-            content: {richText: [], videos: [videoPlacement]},
-            status,
-            parentId: null,
-            videoInstanceId: null,
-            timestampMs: null,
-            createdAt: now + (hasText ? 1 : 0),
-            updatedAt: now + (hasText ? 1 : 0)
-          });
+          const videoInstanceId = uid();
+          const built = buildAddInstructionPatch(
+            {...selected, comments: workingComments},
+            {id: commentId, assetId: saved.id, videoInstanceId, status, createdAt: now + (hasText ? 1 : 0)},
+            {owner, authorId, now: now + (hasText ? 1 : 0), readOnly: isReadOnly}
+          );
+          if (built.patch?.comments) {
+            workingComments = built.patch.comments;
+            latestVideoRecord = built.comment;
+            videoPlacement = built.comment?.content?.videos?.[0] || null;
+          }
         }
-        const nextComments = [...instructionComments, ...appended];
         if (onSaveInstructionRecords) {
-          await onSaveInstructionRecords({comments: nextComments, annotations: instructionAnnotations});
+          await onSaveInstructionRecords({comments: workingComments, annotations: instructionAnnotations});
         }
-        instructionComments = nextComments;
+        instructionComments = workingComments;
         clearComposerDraft(draftKey());
         closeComposer();
         renderComments();
-        if (videoPlacement) loadStageVideo(appended[appended.length - 1], videoPlacement);
+        if (latestVideoRecord && videoPlacement) loadStageVideo(latestVideoRecord, videoPlacement);
         say('Instruction saved.');
         return;
       }

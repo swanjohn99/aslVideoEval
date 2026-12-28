@@ -4,6 +4,7 @@ import {searchTeachingClasses} from '../cloud-portal-order.js';
 import {organizerSelection} from '../class-organization.js';
 import {validateScheduleHierarchy,refreshAssignmentCutoffs,rebaseFutureSchedules,initializePublishedStart,participationWindow} from '../../shared/classes-data/scheduling.js';
 import {defaultAssessment,validateInstructionalContent} from '../../shared/classes-data/instructional-content.js';
+import {remapInstructionalRecords} from '../../shared/classes-data/studio-records.js';
 import {workspaceError} from './workspace-store.js';
 import {isInactiveClass} from '../../shared/classes-data/class-projection.js';
 export {isInactiveClass};
@@ -141,6 +142,15 @@ function copyClass(source,id,name,allocate){
       record.source_chain=record.source_chain.filter(linkId=>linkId!==source.library_id);
       if(!record.source_chain.length)delete record.source_chain;
     }
+    if(record.type==='lesson'||record.type==='assignment'){
+      const remapped=remapInstructionalRecords(record.comments,record.annotations,{
+        allocate,
+        newOwner:{scope:'class',classId:id,itemId:nextId}
+      });
+      record.comments=remapped.comments;
+      if(remapped.annotations.length)record.annotations=remapped.annotations;
+      else delete record.annotations;
+    }
     if(record.type==='assignment'){record.group_id=nextId;record.version=1;record.predecessor_id=null;record.grace_days=0;record.closes_at=null;record.close_origin=null;}
     for(const child of [...arrays(record.units),...arrays(record.items)])scrub(child,allocate());
   };
@@ -213,6 +223,10 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
       const replacementId=command.new_id||allocate();
       if(locate(workspace,replacementId))fail('INVALID_EDIT','Duplicate replacement ID.');
       const nextVersion=Math.max(1,Number(entity.version)||1)+1;
+      const remappedReplacement=remapInstructionalRecords(entity.comments,entity.annotations,{
+        allocate,
+        newOwner:{scope:'class',classId:hit.course.id,itemId:replacementId}
+      });
       const replacement={
         ...copy(entity),
         id:replacementId,
@@ -221,8 +235,11 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
         version:nextVersion,
         predecessor_id:entity.id,
         closes_at:null,
-        close_origin:null
+        close_origin:null,
+        comments:remappedReplacement.comments,
+        ...(remappedReplacement.annotations.length?{annotations:remappedReplacement.annotations}:{})
       };
+      if(!remappedReplacement.annotations.length)delete replacement.annotations;
       delete replacement.submission_student_ids;
       delete replacement.definition_revision;
       const fields=command.fields||{};
