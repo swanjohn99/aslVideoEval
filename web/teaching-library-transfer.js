@@ -4,6 +4,15 @@ import {analyzeLibraryZipDuplicates} from './library-import-duplicates.js';
 
 export const LIBRARY_ZIP_FORMAT='clipresponse-library-zip';
 export const LIBRARY_ZIP_VERSION=1;
+export const ZIP_TRANSFER_DEFERRED_REASON='ZIP export and import for instructional Libraries are temporarily unavailable while Studio content storage is updated.';
+const AFFECTED_INSTRUCTIONAL_LIBRARIES=new Set(['class','unit','lesson','assignment']);
+function assertLibraryZipEnabled(libraryType){
+  if(AFFECTED_INSTRUCTIONAL_LIBRARIES.has(libraryType)){
+    const error=new Error(ZIP_TRANSFER_DEFERRED_REASON);
+    error.code='ZIP_TRANSFER_DEFERRED';
+    throw error;
+  }
+}
 const MAX_CATALOG_BYTES=10*1024*1024;
 const libraryNames=new Map([
   ['class','Class'],['unit','Unit'],['lesson','Lesson'],['assignment','Assignment'],['response','Teacher Response']
@@ -93,6 +102,7 @@ export async function exportLibraryZip(entries,{
   prepareEntry=async entry=>entry,
   onProgress=()=>{}
 }={}){
+  assertLibraryZipEnabled(libraryType);
   if(!Array.isArray(entries))throw new Error('Library entries must be an array.');
   if(entries.length>1000)throw new Error('Export at most 1,000 entries in one library archive.');
   const targetSink=sink||await createZipDownloadSink(filename);
@@ -196,6 +206,7 @@ async function readZipCatalog(file,libraryType){
 }
 
 function checkedCatalog(file,libraryType,preflight){
+  assertLibraryZipEnabled(libraryType);
   if(!libraryNames.has(libraryType))throw new Error('Choose a supported destination library type.');
   const saved=validatedArchives.get(preflight);
   if(saved&&saved.file===file&&saved.parsed.libraryType===libraryType)return saved;

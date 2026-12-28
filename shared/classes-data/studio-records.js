@@ -529,7 +529,7 @@ export function remapInstructionalRecords(comments = [], annotations = [], {
 export function createRichTextParagraph(text) {
   const value = typeof text === 'string' ? text.trim() : '';
   if (!value) return [];
-  return [{type: 'paragraph', children: [{type: 'text', text: value}]}];
+  return [{type: 'p', children: [{type: 'text', text: value}]}];
 }
 
 export function commentDisplayText(comment) {

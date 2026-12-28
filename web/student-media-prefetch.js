@@ -15,51 +15,39 @@ export function collectStudentPrefetchAssets({
     seen.add(id);
     buckets[tier].push(id);
   }
-  function addAttachments(nodes,tier){
-    for(const node of collectAttachmentNodes(nodes)){
-      registerAttachment(node);known.add(node.id);add(node.id,tier);
-    }
-  }
-  function addStudyComments(comments,tier){
-    for(const comment of Array.isArray(comments)?comments:[]){
-      if(!comment||comment.status==='draft')continue;
-      add(comment.asset_id,tier);
-      for(const entry of comment.feedback||[]){
-        if(entry.status==='draft')continue;
-        for(const clip of entry.clips||[])add(clip.asset_id,tier);
+  function addCanonicalRecords(records, tier) {
+    for (const record of Array.isArray(records) ? records : []) {
+      if (!record || record.status === 'draft') continue;
+      for (const video of Array.isArray(record.content?.videos) ? record.content.videos : []) {
+        add(video?.assetId, tier);
       }
-      addAttachments(comment.description,tier);
-      if(Array.isArray(comment.body))addAttachments(comment.body,tier);
-      for(const node of collectAttachmentNodes(comment.rich_text)){
-        if(/\.(?:jpg|jpeg|png|webp|gif)$/i.test(node.name)){registerAttachment(node);known.add(node.id);add(node.id,tier);}
+      for (const node of collectAttachmentNodes(record.content?.richText)) {
+        if (/\.(?:jpg|jpeg|png|webp|gif)$/i.test(node.name)) {
+          registerAttachment(node);
+          known.add(node.id);
+          add(node.id, tier);
+        }
       }
     }
   }
   for (const submission of submissions) {
     const tier = submission.id === selectedSubmissionId ||
       submission.assignment_id === selectedAssignmentId ? 0 : 1;
-    add(submission.asset_id, tier);
-    add(submission.timed_playback?.teacher_asset_id, tier);
-    if (!submission.published) continue;
-    // Rendered publications already use submission.asset_id; logical
-    // publications also expose public feedback clips and corrections.
-    for (const entry of submission.feedback || [])
-      for (const clip of entry.clips || []) add(clip.asset_id, tier);
-    add(submission.correction?.asset_id, tier);
+    addCanonicalRecords(submission.submitted_data?.comments, tier);
+    addCanonicalRecords(submission.published_feedback_data?.comments, tier);
+    addCanonicalRecords(submission.published_feedback_data?.annotations, tier);
   }
   for (const course of classes) for (const unit of course.units || [])
     for (const assignment of unit.assignments || []) {
-      if(assignment.response_policy?.history_only&&assignment.id!==selectedAssignmentId)continue;
+      if (assignment.response_policy?.history_only && assignment.id !== selectedAssignmentId) continue;
       const tier = assignment.id === selectedAssignmentId ? 0 : 1;
-      add(assignment.video_asset_id, tier);
-      addStudyComments(assignment.comments,tier);
-      add(assignment.evaluation_attempt?.teacher_asset_id, tier);
-      if(!assignment.scheduled)addAttachments(assignment.description_rich,tier);
+      addCanonicalRecords(assignment.comments, tier);
+      addCanonicalRecords(assignment.annotations, tier);
     }
-  for (const entry of unitVideos){
-    const tier=entry.id === selectedUnitVideoId ? 0 : 2;
-    add(entry.asset_id,tier);addAttachments(entry.description,tier);
-    addStudyComments(entry.comments,tier);
+  for (const entry of unitVideos) {
+    const tier = entry.id === selectedUnitVideoId ? 0 : 2;
+    addCanonicalRecords(entry.comments, tier);
+    addCanonicalRecords(entry.annotations, tier);
   }
   return buckets.flat();
 }
