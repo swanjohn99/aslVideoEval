@@ -2,11 +2,10 @@
   "kind": "behavior",
   "browser": "none",
   "paths": [
-    "scripts/prototype-banner.mjs",
     "web/account-menu.css",
     "web/account-menu.js"
   ],
   "reason": "Replace the sticky prototype banner with a yellow user account button and prototype commit/deploy tooltip.",
   "name": "prototype indicator replaces sticky banner with yellow account button and tooltip",
-  "message": "RED-GREEN: prototype indicator must omit the sticky banner and expose prototype info on the account button tooltip"
+  "message": "RED-GREEN: prototype indicator must expose prototype commit and deploy info on the account button tooltip"
 }

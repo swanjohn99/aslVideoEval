@@ -106,7 +106,10 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
   const syncPrototypeTooltip = () => {
     const tip = prototypeTooltip();
     if (tip) summary.title = tip;
-    else summary.removeAttribute('title');
+    else {
+      summary.title = '';
+      summary.removeAttribute?.('title');
+    }
   };
   syncPrototypeTooltip();
   const panel = doc.createElement('div');
@@ -209,7 +212,7 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
       defaults.hidden=!(user&&teacher&&Object.hasOwn(user,'default_schedule_timezone'));
       defaults.textContent=defaultSubmissionLabel(user);
       host.hidden = !user;
-      if (!user) {close(); summary.textContent = identity.textContent = ''; summary.setAttribute('aria-label', 'Account options'); summary.removeAttribute('title'); return;}
+      if (!user) {close(); summary.textContent = identity.textContent = ''; summary.setAttribute('aria-label', 'Account options'); summary.title = ''; summary.removeAttribute?.('title'); return;}
       const account = accountIdentity(user);
       summary.textContent = account.initials;
       summary.setAttribute('aria-label', account.initials ? account.initials + ' · Account options' : 'Account options');

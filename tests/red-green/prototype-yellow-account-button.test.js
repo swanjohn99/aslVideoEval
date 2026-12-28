@@ -36,7 +36,7 @@ test('prototype indicator replaces sticky banner with yellow account button and 
   const sha = 'a'.repeat(40);
   const time = '2026-12-19T23:00:00.000Z';
   const out = prototypeBanner('<!doctype html><html><body><main></main></body></html>', sha, time);
-  assert.equal(out.includes('data-prototype-banner'), false, 'RED-GREEN: prototype indicator must omit the sticky banner and expose prototype info on the account button tooltip');
+  assert.equal(out.includes('data-prototype-banner'), false);
   assert.match(out, /data-prototype-build="1"/);
   assert.match(out, new RegExp(`data-prototype-commit="${sha}"`));
   assert.match(out, new RegExp(`data-prototype-deployed="${time}"`));
@@ -54,7 +54,11 @@ test('prototype indicator replaces sticky banner with yellow account button and 
   const host = fakeElement('div', doc);
   const menu = mountAccountMenu(host);
   const summary = host.children[0].children[0];
-  assert.equal(summary.title, `PROTOTYPE — Experimental site · Commit ${sha} · Deployed ${time}`);
+  assert.equal(
+    summary.title,
+    `PROTOTYPE — Experimental site · Commit ${sha} · Deployed ${time}`,
+    'RED-GREEN: prototype indicator must expose prototype commit and deploy info on the account button tooltip'
+  );
   menu.setUser({display_name: 'Test Educator', email: 'te@example.com'}, {teacher: true});
   assert.equal(summary.title, `PROTOTYPE — Experimental site · Commit ${sha} · Deployed ${time}`);
   menu.setUser(null);
