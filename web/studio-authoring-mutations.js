@@ -105,13 +105,18 @@ export function buildAddInstructionPatch(item, entry = {}, {
   };
 }
 
-export function buildEditInstructionPatch(item, targetId, entry = {}, {now = Date.now(), readOnly = false} = {}) {
+function findInstruction(item, targetId) {
   const id = nonEmpty(targetId);
   const existing = Array.isArray(item?.comments) ? item.comments : [];
   const target = existing.find(comment => comment?.id === id);
   if (!target || target.purpose !== 'instruction') {
     throw mutationError('NOT_FOUND', 'Instruction not found.');
   }
+  return {id, existing, target};
+}
+
+export function buildEditInstructionPatch(item, targetId, entry = {}, {now = Date.now(), readOnly = false} = {}) {
+  const {id, existing, target} = findInstruction(item, targetId);
   const policy = authoringPolicy(item, {selectedRecord: target, readOnly});
   assertStudioActionAllowed(policy, 'editInstruction');
   if (target.content?.videos?.length > 0) {
@@ -143,12 +148,7 @@ export function buildEditInstructionPatch(item, targetId, entry = {}, {now = Dat
 }
 
 export function buildDeleteInstructionPatch(item, targetId, {locked = false, readOnly = false} = {}) {
-  const id = nonEmpty(targetId);
-  const existing = Array.isArray(item?.comments) ? item.comments : [];
-  const target = existing.find(comment => comment?.id === id);
-  if (!target || target.purpose !== 'instruction') {
-    throw mutationError('NOT_FOUND', 'Instruction not found.');
-  }
+  const {id, existing, target} = findInstruction(item, targetId);
   const policy = authoringPolicy(item, {selectedRecord: target, locked, readOnly});
   assertStudioActionAllowed(policy, 'deleteInstruction');
 
@@ -165,7 +165,7 @@ export function buildDeleteInstructionPatch(item, targetId, {locked = false, rea
 // identical bytes). Blocks replacement if dependent timedInstruction Annotations
 // exist unless detachAnnotations is explicitly confirmed.
 export function buildReplaceVideoPatch(item, targetId, {
-  assetId,
+  assetId = null,
   videoInstanceId = null,
   detachAnnotations = false,
   now = Date.now(),

@@ -311,13 +311,11 @@ export function createStudentResponseStore({
       }
     },
 
-    async appendSubmissionComment({
+    async saveStudentPatch({
       assignment_id,
       class_id,
       assignment_version,
-      comment,
-      recordingSource='uploaded',
-      attemptId=null,
+      patch,
       expected_student_revision=null,
       client_request_id=stableId()
     }){
@@ -328,7 +326,7 @@ export function createStudentResponseStore({
         assignment_version,
         expected_student_revision:expected,
         client_request_id,
-        patch:{appendComment:comment,recordingSource,attemptId}
+        patch
       });
       await writeRecord(assignment_id,prev=>({
         ...(prev||{}),
@@ -349,6 +347,26 @@ export function createStudentResponseStore({
       return receipt;
     },
 
+    async appendSubmissionComment({
+      assignment_id,
+      class_id,
+      assignment_version,
+      comment,
+      recordingSource='uploaded',
+      attemptId=null,
+      expected_student_revision=null,
+      client_request_id=stableId()
+    }){
+      return this.saveStudentPatch({
+        assignment_id,
+        class_id,
+        assignment_version,
+        patch:{appendComment:comment,recordingSource,attemptId},
+        expected_student_revision,
+        client_request_id
+      });
+    },
+
     async deleteSubmissionComment({
       assignment_id,
       class_id,
@@ -357,32 +375,14 @@ export function createStudentResponseStore({
       expected_student_revision=null,
       client_request_id=stableId()
     }){
-      const record=await readRecord(assignment_id);
-      const expected=expected_student_revision!==null?expected_student_revision:(record?.server?.student_revision??0);
-      const receipt=await transport.saveResponse(assignment_id,{
+      return this.saveStudentPatch({
+        assignment_id,
         class_id,
         assignment_version,
-        expected_student_revision:expected,
-        client_request_id,
-        patch:{deleteCommentId:commentId}
+        patch:{deleteCommentId:commentId},
+        expected_student_revision,
+        client_request_id
       });
-      await writeRecord(assignment_id,prev=>({
-        ...(prev||{}),
-        server:{
-          ...(prev?.server||{}),
-          assignment_id:receipt.assignment_id,
-          class_id:receipt.class_id,
-          assignment_version:receipt.assignment_version,
-          started_at:receipt.started_at,
-          submitted_at:receipt.submitted_at,
-          student_revision:receipt.student_revision,
-          locked:receipt.locked,
-          submitted_data:receipt.submitted_data
-        },
-        pending_start:null
-      }));
-      emitChange({assignmentIds:[assignment_id],reason:'mutation'});
-      return receipt;
     },
 
     async submitWritten({assignment_id,class_id,assignment_version,text,richText=null,commentId=stableId(),expected_student_revision=null,client_request_id=stableId()}){

@@ -20,10 +20,11 @@ function applyLibraryAssessment(node, patch, isAssignmentNode) {
  *
  * @param {any} document
  * @param {any} [patch]
- * @param {{nodeId?: string|null}} [options]
+ * @param {{nodeId?: string|null, now?: number}} [options]
  * @returns {any}
  */
-export function patchLibraryEntryContent(document, patch = {}, {nodeId = null} = {}) {
+export function patchLibraryEntryContent(document, patch = {}, {nodeId = null, now = Date.now()} = {}) {
+  void now;
   const next = structuredClone(document);
   const node = libraryNode(next, nodeId || next?.id);
   const isAssignmentNode = (node.type || node.library_type || next?.library_type) === 'assignment';

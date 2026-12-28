@@ -9,8 +9,8 @@ export const DEFAULT_FOCUS_COOLDOWN_MS = 5_000;
 export const BACKOFF_JITTER_RATIO = 0.15;
 
 export function createStudioLiveSync({
-  getTarget,
-  onSync,
+  getTarget = null,
+  onSync = null,
   fetchImpl = globalThis.fetch,
   win = globalThis.window,
   doc = globalThis.document,

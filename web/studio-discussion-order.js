@@ -21,7 +21,7 @@ export function isGeneralFeedback(record) {
 }
 
 // Private student views already identify the viewer; teacher review groups identify their student once.
-export function showStudioCommentAuthor(record, {isAssignment = false, commentsPrivate = false, isTeacher = false, grouped = false, viewerId} = {}) {
+export function showStudioCommentAuthor(record, {isAssignment = false, commentsPrivate = false, isTeacher = false, grouped = false, viewerId = null} = {}) {
   if (!record || isStudioInstruction(record)) return false;
   if (record.authorRole === 'teacher') return true;
   if (isTeacher && grouped) return false;
@@ -106,6 +106,7 @@ export function studioParticipationEnd(item, {isTeacher = false, now = Date.now(
 }
 
 function participationDate(item, timestamp, includeTime) {
+  /** @type {Intl.DateTimeFormatOptions} */
   const format = {dateStyle: 'medium', ...(includeTime ? {timeStyle: 'short'} : {}), timeZone: item.schedule_timezone || 'UTC'};
   try {
     return new Intl.DateTimeFormat(undefined, format).format(timestamp);

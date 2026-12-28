@@ -234,6 +234,7 @@ function exportReusableRecords(node,newOwner,allocate){
 }
 
 function exportAssignmentPayload(node,newOwner,allocate){
+  /** @type {any} */
   const out=exportReusableRecords(node,newOwner,allocate);
   if(own(node,'expected_response_format')&&VALID_RESPONSE_MODES.includes(node.expected_response_format)){
     out.expected_response_format=node.expected_response_format;
@@ -461,6 +462,7 @@ async function materializeLeafItem(entry,itemType,{
   const materialized=targetOwner
     ?remapInstructionalRecords(rawComments,rawAnnotations,{allocate,newOwner:targetOwner})
     :{comments:copy(rawComments),annotations:copy(rawAnnotations)};
+  /** @type {any} */
   const item={
     id:occurrenceId,
     type:itemType,

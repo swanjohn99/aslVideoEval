@@ -7,11 +7,13 @@ import {visibleAsset} from './lms.js';
 import {authorizedAttachment} from './rich-text-attachments.js';
 
 const fail=(status,code,message)=>Object.assign(Error(message),{status,code});
+const validId=v=>typeof v==='string'&&v.length>0&&v.length<=128;
 
 // Student class archive export is deferred for the canonical Studio record model.
 // Integration point: Phase 2 will re-enable manifest assembly from canonical
 // Comment and Annotation blobs.
-export async function loadClassArchiveManifest(){
+export async function loadClassArchiveManifest(_database,_ownerId,_classId,_options={}){
+  void _database;void _ownerId;void _classId;void _options;
   throw fail(503,'ARCHIVE_DEFERRED',STUDENT_ARCHIVE_DEFERRED_REASON);
 }
 

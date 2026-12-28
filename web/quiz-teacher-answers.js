@@ -4,7 +4,8 @@
 export const QUIZ_DEFERRED_REASON =
   'Video quiz answer sheets are temporarily unavailable while Studio is updated.';
 
-export async function mountTeacherQuizAnswers(root) {
+export async function mountTeacherQuizAnswers(root, _assignment = null) {
+  void _assignment;
   if (!root) return;
   const heading = document.createElement('h2');
   heading.textContent = 'Quiz answer sheet';

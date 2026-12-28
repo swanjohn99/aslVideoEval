@@ -117,8 +117,16 @@ function createVideoThumbnailTile({assetId, storage, label, timestampSec = null,
   return tile;
 }
 
+/** @param {any} [options] @returns {any} */
 function normalizeDiscussionOptions(options = {}) {
+  /** @type {any} */
   const defaults = {
+    entry: null,
+    isTeacher: false,
+    userId: null,
+    storage: undefined,
+    stageHeaderTarget: null,
+    onStageTargetChange: null,
     mode: 'evaluation',
     canWrite: () => true,
     onInstructionAction: null,
@@ -164,7 +172,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   const readOnly = mode === 'read-only';
 
   const tpl = document.getElementById('studio-discussion-template');
-  if (!tpl) throw new Error('Missing #studio-discussion-template.');
+  if (!(tpl instanceof HTMLTemplateElement)) throw new Error('Missing #studio-discussion-template.');
   root.replaceChildren(tpl.content.cloneNode(true));
 
   const $ = selector => root.querySelector(selector);
@@ -194,7 +202,6 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   const previewButton = $('[data-preview-feedback]');
   const removeVideoButton = $('[data-remove-feedback]');
   const saveDraftButton = $('[data-save-draft]');
-  const submitButton = $('[data-submit]');
   const markersEl = $('[data-markers]');
   const focusedTextSection = $('[data-focused-text]');
   const focusedTextHeading = $('[data-focused-text-heading]');
@@ -248,7 +255,6 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     : null;
 
   const composerEditor = createCommentEditor({
-    textarea: bodyInput,
     storage,
     onChange: () => {
       syncComposerSeparation();
@@ -256,6 +262,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     },
     onError: msg => say(msg, true)
   });
+  if (bodyInput && composerEditor?.element) {
+    bodyInput.hidden = true;
+    bodyInput.after(composerEditor.element);
+  }
 
   function syncComposerSeparation() {
     const hasText = hasRichTextContent(composerEditor.getValue());
@@ -271,11 +281,19 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     if (editorHost) editorHost.hidden = hasVideo;
   }
 
-  const stageDownload = mountLocalVideoDownload($('[data-download-video]'), {storage, notify: say});
+  const stageDownload = mountLocalVideoDownload($('[data-download-video]'), {
+    players: [player],
+    getTarget: () => {
+      if (!focusedVideoInstanceId || !focusedRecord) return null;
+      const placement = focusedRecord.content?.videos?.find(v => v.instanceId === focusedVideoInstanceId);
+      return placement ? {assetId: placement.assetId, filename: placement.title || 'video.webm'} : null;
+    },
+    notify: say
+  });
   const unbindStudioAspect = bindStudioVideoAspect(root, player);
-  attachPlaybackSpeedControls($('[data-speed]'), player, {
-    initialRate: playbackSpeed,
-    onRateChange: rate => { playbackSpeed = rate; }
+  attachPlaybackSpeedControls(player, {
+    container: $('[data-speed]'),
+    onChange: rate => { playbackSpeed = rate; }
   });
   bindStudioTransport(root, player);
   syncStudioPositionButtons(root);
@@ -657,13 +675,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       capturedLabel.textContent = capturedMs != null ? `At ${time(convertMsToSeconds(capturedMs))}` : '';
     }
     const labels = composerModeLabels({
-      isTeacher,
-      isAssignment: Boolean(selected?.is_assignment),
-      isInstruction: intent.purpose === 'instruction',
-      isReply
+      isStudyMaterial: intent.purpose === 'instruction',
+      hasVideo: Boolean(pendingFile)
     });
     const heading = $('[data-composer-heading]');
-    if (heading) heading.textContent = labels.heading || 'Add a comment';
+    if (heading) heading.textContent = labels.open || 'Add a comment';
     if (saveDraftButton) saveDraftButton.hidden = intent.purpose === 'writtenSubmission' || intent.purpose === 'videoSubmission';
 
     const opts = studioCommentOptions(selected, {
@@ -1439,7 +1455,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     }).finally(() => { recordingActive = false; });
   });
   previewButton?.addEventListener('click', () => {
-    if (pendingPreviewUrl) openVideoPopup(pendingPreviewUrl, pendingFile?.name || 'Video preview');
+    if (pendingPreviewUrl) {
+      openVideoPopup({file: pendingFile, src: pendingPreviewUrl, title: pendingFile?.name || 'Video preview', storage});
+    }
   });
   removeVideoButton?.addEventListener('click', clearPendingVideo);
   saveDraftButton?.addEventListener('click', () => void submitComposer('draft'));

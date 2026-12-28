@@ -1203,7 +1203,7 @@ async function validateCanonicalAttachments(db,authorId,records){
   return JSON.stringify(publishedCommentAttachmentIds(records.map(r=>({status:r.status,rich_text:r.content?.richText}))));
 }
 
-function filterVisibleLessonComments(items,{isAuthor,viewerId=null}={}){
+function filterVisibleLessonComments(items,{isAuthor=false,viewerId=null}={}){
   return (Array.isArray(items)?items:[])
     .filter(item=>item&&(isAuthor||item.status==='published'||(viewerId!=null&&item.authorId===viewerId)))
     .map(item=>isAuthor?item:projectCommentForStudent(item,{viewerStudentId:viewerId}))
@@ -1437,7 +1437,6 @@ async function assignmentReviewLocked(db,assignmentId,studentId){
   return Boolean(await db.prepare('SELECT 1 FROM assignment_response_blobs WHERE assignment_id=? AND student_id=? AND locked=1').bind(assignmentId,studentId).first());
 }
 
-const reviewLockedError=()=>err('SUBMISSION_LOCKED','Your teacher has started working on your submission. Your local draft is preserved.',409);
 const commentReviewGuard='NOT EXISTS (SELECT 1 FROM assignment_response_blobs WHERE assignment_id=? AND student_id=? AND locked=1)';
 
 export async function loadLessonCommentRevisions(database,userId,lessonId,classId,{forcePrivate=false}={}){

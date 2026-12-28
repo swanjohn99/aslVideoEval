@@ -5,7 +5,9 @@ import {clearMediaPlayer} from './media-session.js';
 export const QUIZ_DEFERRED_REASON =
   'Video quizzes are temporarily unavailable while Studio is updated.';
 
-export async function mountStudentQuiz(root) {
+export async function mountStudentQuiz(root, _assignment = null, _storage = null) {
+  void _assignment;
+  void _storage;
   if (!root) return;
   delete root.dataset.quizUnsaved;
   delete root.dataset.quizSubmitting;

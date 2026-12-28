@@ -11,7 +11,8 @@ export function assertInstructionalPatchAllowed(patch = {}) {
 }
 
 // Apply a canonical instructional content patch to an already authorized class item.
-export function applyInstructionalPatch(item, patch = {}) {
+export function applyInstructionalPatch(item, patch = {}, _now = Date.now()) {
+  void _now;
   assertInstructionalPatchAllowed(patch);
   if (patch.comments !== undefined && !Array.isArray(patch.comments)) {
     throw patchError('INVALID_REQUEST', 'Instruction comments must be an array.');

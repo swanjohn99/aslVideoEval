@@ -482,7 +482,7 @@ export function projectAnnotationForStudent(annotation) {
 // copying or instantiating instructional content into a new Library or Class owner.
 export function remapInstructionalRecords(comments = [], annotations = [], {
   allocate = () => globalThis.crypto.randomUUID(),
-  newOwner
+  newOwner = null
 } = {}) {
   const owner = validateOwner(newOwner);
   const commentIdMap = new Map();
