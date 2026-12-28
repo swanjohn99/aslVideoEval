@@ -544,8 +544,16 @@ export function createClassesAdapter({
 
     if(['create_from_library','insert_from_library','detach'].includes(command.type))await validateSingleClass(affectedClass);
     requireEdit();
-    const prevRec=records[affectedClass.id];
-    records[affectedClass.id]=await classStore.editClass(affectedClass.id,affectedClass,prevRec?.serial);
+    if(isClassCreate||isClassCopy){
+      if(records[affectedClass.id])throw workspaceError('ID_COLLISION','Class ID already exists; refusing to overwrite existing class.');
+      records[affectedClass.id]=await (typeof classStore.createClass==='function'
+        ? classStore.createClass(affectedClass.id,affectedClass)
+        : classStore.editClass(affectedClass.id,affectedClass,0));
+    }else{
+      const prevRec=records[affectedClass.id];
+      if(!prevRec)throw workspaceError('NOT_FOUND','Class no longer exists.');
+      records[affectedClass.id]=await classStore.editClass(affectedClass.id,affectedClass,prevRec.serial);
+    }
     if((isClassCreate||isClassCopy||command.type==='insert_from_library')&&hasLibraryReferences(affectedClass))meta=await classStore.setSyncMeta({library_deferred:{...meta.library_deferred,[affectedClass.id]:meta.library_revision??0}});
     notifyClassUpdated(affectedClass.id,'edited');
     publish(deriveOverallStatus('dirty'));

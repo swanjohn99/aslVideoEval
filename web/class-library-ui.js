@@ -1,8 +1,8 @@
 import {cloneHtmlTemplate,button,el} from './classes-data/views/controls.js';
 import {createRowMenu,createAddNodeMenu,createLinkedSourceBadge,createTagPopoverEditor,hasHtmlTemplate as hasTemplate} from './classes-data/hierarchy-ui.js';
-import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog} from './classes-data/instructional-actions.js';
+import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog,savePreparedLibraryEntries} from './classes-data/instructional-actions.js';
 import {contentKindIcon} from './class-browser.js';
-import {exportBranchToLibrary,validateLibraryEntry} from '../shared/classes-data/library-model.js';
+import {exportBranchToLibrary,validateLibraryEntry,collectLibraryTreeIds,collisionSafeAllocator,prepareLibraryEntryForCreation,prepareLibraryChildInsertion} from '../shared/classes-data/library-model.js';
 import {isDirectLink,formatDetachConfirmation} from '../shared/classes-data/instructional-permissions.js';
 import {EXPECTED_RESPONSE_FORMAT_OPTIONS} from '../shared/classes-data/instructional-content.js';
 import {libraryStudioUrl} from './classes-data/library-catalog.js';
@@ -43,16 +43,14 @@ function applyLibraryPatch(node,kind,fields){
     node.expected_response_format=fields.expected_response_format;
   }
 }
-function insertLibraryChild(node,kind,command,{allocate}){
-  const child=structuredClone(command.child),type=child.library_type;
-  if(command.mode==='link'&&child.revision<1)throw Error('Save this entry online before linking it.');
-  if(!(kind==='class'&&type==='unit'||kind==='unit'&&['lesson','assignment'].includes(type)))throw Error('Invalid Library child type.');
-  const inserted=command.mode==='link'?{id:allocate(),slot_id:allocate(),title:child.title,library_id:child.id,reuse_mode:'link',...(type==='unit'?{}:{type})}:
-    (type==='unit'?exportBranchToLibrary({title:'Copy',units:[child]},'class',{allocate}).units[0]:exportBranchToLibrary({title:'Copy',items:[{...child,type}]},'unit',{allocate}).items[0]);
+function insertLibraryChild(node,kind,command,{allocate,excludeIds}){
+  const inserted=prepareLibraryChildInsertion(command.child,kind,{mode:command.mode,allocate,excludeIds});
   children(node).push(inserted);
 }
 export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}={}){
   const next=structuredClone(entry);
+  const existingIds=collectLibraryTreeIds(next);
+  const nextId=collisionSafeAllocator(allocate,existingIds);
   function locate(node,parent=null,index=-1){
     if(node.id===command.id)return {node,parent,index};
     if(!directLink(node))for(const [i,child] of children(node).entries()){
@@ -83,17 +81,17 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
     case 'add':{
       const type=command.kind;
       if(!(kind==='class'&&type==='unit'||kind==='unit'&&['lesson','assignment'].includes(type)))throw Error('Invalid Library child type.');
-      const child={id:allocate(),slot_id:allocate(),title:String(command.title||'').trim()};
+      const child={id:nextId(),slot_id:nextId(),title:String(command.title||'').trim()};
       if(type==='unit')child.items=[];
       else{child.type=type;child.comments=[];if(type==='assignment')child.expected_response_format='choice';}
       children(node).push(child);break;
     }
     case 'insert':
-      insertLibraryChild(node,kind,command,{allocate});break;
+      insertLibraryChild(node,kind,command,{allocate,excludeIds:existingIds});break;
     case 'detach':{
       if(!parent||!directLink(node)||!command.resolved)throw Error('Linked source is unavailable.');
-      const source=command.resolved,type=source.library_type;
-      const detached=type==='unit'?exportBranchToLibrary({title:'Copy',units:[source]},'class',{allocate}).units[0]:exportBranchToLibrary({title:'Copy',items:[{...source,type}]},'unit',{allocate}).items[0];
+      const parentKind=parent.library_type||(Array.isArray(parent.items)?'unit':'class');
+      const detached=prepareLibraryChildInsertion(command.resolved,parentKind,{mode:'copy',allocate,excludeIds:existingIds});
       siblings[index]={...detached,id:node.id,slot_id:node.slot_id};break;
     }
     case 'remove':
@@ -107,10 +105,8 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
     }
     case 'duplicate':{
       if(!siblings)throw Error('Duplicate requires a nested owned item.');
-      // Export via the domain model to allocate new identities and preserve nested links.
-      const wrapper=kind==='unit'?exportBranchToLibrary({title:'Copy',units:[node]},'class',{allocate}):
-        exportBranchToLibrary({title:'Copy',items:[node]},'unit',{allocate});
-      const duplicate=(wrapper.units||wrapper.items)[0];
+      const parentKind=parent.library_type||(Array.isArray(parent.items)?'unit':'class');
+      const duplicate=prepareLibraryChildInsertion({...node,library_type:kind},parentKind,{mode:'copy',allocate,excludeIds:existingIds});
       duplicate.title=node.title+' copy';siblings.splice(index+1,0,duplicate);break;
     }
     default:throw Error('Unknown Library edit.');
@@ -438,8 +434,8 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       canEdit:()=>!controlsDisabled(),
       onDone:async({name})=>{
         await act(async()=>{
-          const entry=exportBranchToLibrary({title:name,...(type==='class'?{units:[]}:type==='unit'?{items:[]}:{comments:[]})},type);
-          await workspace.save(entry);expanded.add(entry.id);await localCatalog();status.textContent=pendingSummary()||'Template created.';
+          const entry=prepareLibraryEntryForCreation({title:name,...(type==='class'?{units:[]}:type==='unit'?{items:[]}:{comments:[]})},type);
+          await (typeof workspace.create==='function'?workspace.create(entry):workspace.save(entry));expanded.add(entry.id);await localCatalog();status.textContent=pendingSummary()||'Template created.';
         });
         return true;
       }
@@ -691,14 +687,9 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
           uploadVideo:videoFile=>stageLibraryVideoLocally(storage,videoFile),
           onProgress:(index,total)=>{status.textContent='Importing '+index+' of '+total+'…';}
         });
-        let savedCount=0;
-        for(const raw of imported.entries){
-          const prepared=exportBranchToLibrary(raw,type,{tags:raw.tags,favorite:raw.favorite});
-          await workspace.save(prepared,{backgroundCommit:true});
-          savedCount++;
-        }
+        const saved=await savePreparedLibraryEntries({entries:imported.entries,type,workspace,backgroundCommit:true});
         await localCatalog();
-        status.textContent=(pendingSummary()||'Imported '+savedCount+' entries.')+(skippedCount?' ('+skippedCount+' identical skipped)':'');
+        status.textContent=(pendingSummary()||'Imported '+saved.length+' entries.')+(skippedCount?' ('+skippedCount+' identical skipped)':'');
       });
     })();
   }

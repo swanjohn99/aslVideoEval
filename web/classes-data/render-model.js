@@ -84,6 +84,30 @@ function locateInClasses(classes,id){
   return walk(arrays(classes),'class',null,null);
 }
 function locate(workspace,id){return locateInClasses(workspace.classes,id);}
+function collectSubtreeIds(node,ids=[]){
+  if(!node||typeof node!=='object')return ids;
+  if(typeof node.id==='string'&&node.id)ids.push(node.id);
+  for(const child of [...arrays(node.units),...arrays(node.items)])collectSubtreeIds(child,ids);
+  return ids;
+}
+function hasSubtreeCollision(workspace,inactiveClasses,node){
+  const ids=collectSubtreeIds(node);
+  if(new Set(ids).size!==ids.length)return true;
+  for(const entityId of ids){
+    if(locate(workspace,entityId)||locateInClasses(inactiveClasses,entityId))return true;
+  }
+  return false;
+}
+function allocateUniqueId(workspace,inactiveClasses,allocate,used=new Set()){
+  for(let attempt=0;attempt<16;attempt++){
+    const candidate=allocate();
+    if(typeof candidate==='string'&&candidate&&!used.has(candidate)&&!locate(workspace,candidate)&&!locateInClasses(inactiveClasses,candidate)){
+      used.add(candidate);
+      return candidate;
+    }
+  }
+  fail('ID_COLLISION','Duplicate entity ID.');
+}
 export const findEntity=(workspace,id)=>locate(workspace,id)?.entity;
 const newId=()=>globalThis.crypto.randomUUID();
 const protectedFields=new Set(['id','type','revision','teacher_id','publication_state','units','items','submission_student_ids','definition_revision','group_id','version','predecessor_id','replacement_children','synced_library_revision','source_deleted']);
@@ -208,8 +232,8 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
     case 'create':{
       const value=copy(command.entity||{}),kind=command.kind;
       if(!['class','unit','lesson','assignment'].includes(kind))fail('INVALID_EDIT','Unknown content kind.');
-      const id=value.id||allocate();
-      if(locate(workspace,id))fail('INVALID_EDIT','Duplicate entity ID.');
+      const id=value.id||allocateUniqueId(workspace,inactiveClasses,allocate);
+      if(locate(workspace,id)||locateInClasses(inactiveClasses,id))fail('INVALID_EDIT','Duplicate entity ID.');
       const record={starts_at:null,ends_at:null,...value,id,title:title(value),publication_state:'draft'};
       delete record.type;
       if(!record.title.trim())fail('INVALID_EDIT','Title is required.');
@@ -235,7 +259,7 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
     }
     case 'insert_from_library':{
       need();const child=copy(command.entity);
-      if(!child?.id||locate(workspace,child.id)||child.publication_state!=='draft')fail('INVALID_EDIT','Invalid Library occurrence.');
+      if(!child?.id||hasSubtreeCollision(workspace,inactiveClasses,child)||child.publication_state!=='draft')fail('INVALID_EDIT','Invalid Library occurrence.');
       if(hit.kind==='class'&&Array.isArray(child.items))entity.units.push(child);
       else if(hit.kind==='unit'&&['lesson','assignment'].includes(child.type))entity.items.push(child);
       else fail('INVALID_EDIT','Invalid Library parent.');
@@ -244,13 +268,17 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
     case 'create_from_library':{
       if(entity)fail('INVALID_EDIT','Class cannot have a parent.');
       const course=copy(command.entity);
-      if(!course?.id||locate(workspace,course.id)||inactiveClasses.some(c=>c.id===course.id)||course.publication_state!=='draft'||course.starts_at!==null||course.ends_at!==null||!Array.isArray(course.units))fail('INVALID_EDIT','Invalid new class template instance.');
+      if(!course?.id||hasSubtreeCollision(workspace,inactiveClasses,course)||course.publication_state!=='draft'||course.starts_at!==null||course.ends_at!==null||!Array.isArray(course.units))fail('INVALID_EDIT','Invalid new class template instance.');
       workspace.classes.push(course);
       break;
     }
     case 'copy':need();if(hit.kind!=='class')fail('INVALID_EDIT','Copy requires a class.');
-      {const id=command.new_id||allocate();if(locate(workspace,id))fail('INVALID_EDIT','Duplicate copy ID.');
-      workspace.classes.push(copyClass(entity,id,command.title||title(entity)+' copy',allocate));}break;
+      {const used=new Set();
+      const id=command.new_id||allocateUniqueId(workspace,inactiveClasses,allocate,used);
+      if(locate(workspace,id)||locateInClasses(inactiveClasses,id))fail('INVALID_EDIT','Duplicate copy ID.');
+      used.add(id);
+      const nextChildId=()=>allocateUniqueId(workspace,inactiveClasses,allocate,used);
+      workspace.classes.push(copyClass(entity,id,command.title||title(entity)+' copy',nextChildId));}break;
     case 'delete':{
       need();
       if(hit.kind==='assignment'&&isLocked(entity.id)){

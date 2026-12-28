@@ -268,6 +268,26 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       };
     },serial),
 
+    createClass:(classId,course)=>mutateClass(classId,cur=>{
+      if(cur)throw workspaceError('ID_COLLISION','Class ID already exists; refusing to overwrite existing class.');
+      if(!course||course.id!==classId)throw workspaceError('INVALID_EDIT','Invalid class identity.');
+      return {
+        class_id:classId,
+        working:{...copy(course),revision:0},
+        saved:null,
+        revision:0,
+        active:1,
+        student_revision:0,
+        member_count:0,
+        updated_at:null,
+        dirty:true,
+        marked_for_deletion:false,
+        outbox:null,
+        last_server_save:null,
+        serial:0
+      };
+    }),
+
     editClass:(classId,course,serial)=>mutateClass(classId,cur=>{
       if(cur?.outbox)throw workspaceError('SAVE_PENDING','Finish or discard the pending save for this class.');
       if(!course||course.id!==classId)throw workspaceError('INVALID_EDIT','Invalid class identity.');

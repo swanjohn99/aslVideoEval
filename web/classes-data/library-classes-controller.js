@@ -2,7 +2,7 @@
 // exact Classes UI shell, organizer, outline renderer, node editor, and menus.
 import {cloneHtmlTemplate,button,el} from './views/controls.js';
 import {createRowMenu,createAddNodeMenu} from './hierarchy-ui.js';
-import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,detachNodeChoice,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog} from './instructional-actions.js';
+import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,detachNodeChoice,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog,savePreparedLibraryEntries} from './instructional-actions.js';
 import {createTreeExpansionState,renderHierarchyBranchRow,renderHierarchyContentRow,renderHierarchyItemsPanel,renderHierarchyUnitCard,renderHierarchyRootPanel} from './instructional-tree.js';
 import {isDirectLink,resolveInstructionalPermissions,formatDetachConfirmation} from '../../shared/classes-data/instructional-permissions.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
@@ -12,7 +12,7 @@ import {searchTeachingClasses} from '../cloud-portal-order.js';
 import {classMatchSignature,renderSignature} from '../classes-render-reconcile.js';
 import {organizerData} from './render-model.js';
 import {editLibraryTree,openLibraryPicker,resolveEntryForExport} from '../class-library-ui.js';
-import {exportBranchToLibrary} from '../../shared/classes-data/library-model.js';
+import {prepareLibraryEntryForCreation} from '../../shared/classes-data/library-model.js';
 import {libraryStudioUrl} from './library-catalog.js';
 import {libraryStudioDisabledReason} from './library-authoring-source.js';
 import {libraryTiming} from './library-workspace.js';
@@ -306,8 +306,8 @@ export function mountLibraryClassesView({
       onDone:async({name,patch})=>{
         if(!entry&&!parent){
           await run(async()=>{
-            const created=exportBranchToLibrary({title:name,...(type==='class'?{units:[]}:type==='unit'?{items:[]}:{comments:[]})},type);
-            await workspace.save(created);treeState.openRoots.add(created.id);
+            const created=prepareLibraryEntryForCreation({title:name,...(type==='class'?{units:[]}:type==='unit'?{items:[]}:{comments:[]})},type);
+            await (typeof workspace.create==='function'?workspace.create(created):workspace.save(created));treeState.openRoots.add(created.id);
             await localCatalog();
             setNotice(pendingSummary()||'Template created.');
           });
@@ -738,12 +738,10 @@ export function mountLibraryClassesView({
           uploadVideo:videoFile=>stageLibraryVideoLocally(storage,videoFile),
           onProgress:(i,total)=>setNotice(`Importing ${i} of ${total}…`)
         });
-        for(const raw of imported.entries){
-          await workspace.save(exportBranchToLibrary(raw,type,{tags:raw.tags,favorite:raw.favorite}),{backgroundCommit:true});
-        }
+        const saved=await savePreparedLibraryEntries({entries:imported.entries,type,workspace,backgroundCommit:true});
         await localCatalog();
         const suffix=skippedCount?` (${skippedCount} identical skipped)`:'';
-        setNotice((pendingSummary()||`Imported ${imported.entries.length} entries.`)+suffix);
+        setNotice((pendingSummary()||`Imported ${saved.length} entries.`)+suffix);
       },async()=>{
         if(readOnly())throw Error('This Library tab is read-only.');
         if(!storage)throw Error('Import is unavailable.');

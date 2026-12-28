@@ -1,7 +1,7 @@
 // Shared node-action orchestration for Classes and the 4 instructional Libraries.
 // Explicit context adapters supply workspace-specific mutation and policy rules.
 import {openNodeEditor} from './hierarchy-ui.js';
-import {exportBranchToLibrary} from '../../shared/classes-data/library-model.js';
+import {prepareLibraryEntryForCreation} from '../../shared/classes-data/library-model.js';
 
 export const ADD_TO_LIBRARY_LABEL='Add to Library';
 
@@ -40,14 +40,54 @@ export function detachNodeChoice({disabled,onDetach,testId=undefined}){
   return ['Detach',onDetach,Boolean(disabled),undefined,testId];
 }
 
-export async function duplicateLibraryRootEntry({entry,workspace}){
-  const duplicate=exportBranchToLibrary(
-    {...entry,title:entry.title+' copy'},
+async function persistCreatedLibraryEntry(workspace,entry,options){
+  if(typeof workspace.create==='function')return workspace.create(entry,options);
+  return workspace.save(entry,options);
+}
+
+export async function duplicateLibraryRootEntry({entry,workspace,allocate}={}){
+  const duplicate=prepareLibraryEntryForCreation(
+    entry,
     entry.library_type,
-    {tags:entry.tags,favorite:entry.favorite}
+    {title:entry.title+' copy',tags:entry.tags,favorite:entry.favorite,...(allocate?{allocate}:{})}
   );
-  await workspace.save(duplicate);
+  await persistCreatedLibraryEntry(workspace,duplicate);
   return duplicate;
+}
+
+export async function savePreparedLibraryEntries({entries,type,workspace,backgroundCommit=true,allocate}={}){
+  const saved=[];
+  for(const raw of entries||[]){
+    const prepared=prepareLibraryEntryForCreation(raw,type,{
+      tags:raw.tags,
+      favorite:raw.favorite,
+      ...(allocate?{allocate}:{})
+    });
+    await persistCreatedLibraryEntry(workspace,prepared,{backgroundCommit});
+    saved.push(prepared);
+  }
+  return saved;
+}
+
+export async function addClassFromLibraryAction({
+  entry,
+  mode,
+  title,
+  canEdit=()=>true,
+  getDefaults=async()=>({}),
+  instantiate,
+  command,
+  onAdded=null
+}={}){
+  if(!canEdit())throw Error('Workspace is read-only.');
+  if(title===null||title===undefined)return false;
+  const cleanTitle=String(title).trim();
+  if(!cleanTitle)throw Error('Class title is required.');
+  const defaults=await getDefaults();
+  const course={...await instantiate(entry,{mode,title:cleanTitle}),...(defaults||{})};
+  await command({type:'create_from_library',entity:course});
+  onAdded?.(course);
+  return true;
 }
 
 export function duplicateNodeChoice({kind,disabled,onDuplicate}){

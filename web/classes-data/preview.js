@@ -12,7 +12,7 @@ import {searchTeachingClasses,findCurrentClassNameMatch} from '../cloud-portal-o
 import {classesOutlineSchedule} from '../schedule-summary.js';
 import {resolveInstructionalPermissions,formatDetachConfirmation} from '../../shared/classes-data/instructional-permissions.js';
 import {createRowMenu,createAddNodeMenu} from './hierarchy-ui.js';
-import {ADD_TO_LIBRARY_LABEL,runAddToLibrary,addToLibraryChoice,detachNodeChoice,duplicateNodeChoice,deleteNodeChoice,openInstructionalNodeDialog} from './instructional-actions.js';
+import {ADD_TO_LIBRARY_LABEL,runAddToLibrary,addToLibraryChoice,detachNodeChoice,duplicateNodeChoice,deleteNodeChoice,openInstructionalNodeDialog,addClassFromLibraryAction} from './instructional-actions.js';
 import {createTreeExpansionState,renderHierarchyBranchRow,renderHierarchyContentRow,renderHierarchyItemsPanel,renderHierarchyUnitCard,renderHierarchyRootPanel} from './instructional-tree.js';
 import {launchClassesAuthoringSource,resolveClassesAuthoringSource,supportsEmbeddedClassesAuthoring} from './classes-authoring-source.js';
 import {mountAuthoring} from '../studio-authoring.js';
@@ -1003,14 +1003,19 @@ $('add-class-from-library').onclick=()=>canEdit()&&run(()=>openLibraryPicker({ca
   if(!canEdit())throw Error('Workspace is read-only.');
   const title=prompt('Name of new class',entry.title);
   if(title===null)return false;
-  if(!title.trim())throw Error('Class title is required.');
-  if(findCurrentClassNameMatch(courses(),title.trim(),{lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
-  const defaults=navigator.onLine===false?{}:await getNewClassSubmissionDefaults();
-  const course={...await libraries().instantiate(entry,{mode,title:title.trim()}),...defaults};
-  await command({type:'create_from_library',entity:course});
-  organizer.showDraft();
-  treeState.openRoots.add(course.id);
-  return true;
+  return addClassFromLibraryAction({
+    entry,
+    mode,
+    title,
+    canEdit,
+    getDefaults:()=>navigator.onLine===false?Promise.resolve({}):getNewClassSubmissionDefaults(),
+    instantiate:(source,opts)=>libraries().instantiate(source,opts),
+    command,
+    onAdded:course=>{
+      organizer.showDraft();
+      treeState.openRoots.add(course.id);
+    }
+  });
 }}));
 $('save').onclick=()=>run(()=>serverAction(()=>adapter.save(),{saving:true}));
 $('refresh').onclick=()=>run(()=>serverAction(()=>refreshWithReleaseCheck(()=>adapter.refresh())));
