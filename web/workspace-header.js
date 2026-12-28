@@ -50,7 +50,7 @@ export function syncWorkspaceHeaderNav(header, {doc = header?.ownerDocument || g
   const nav = buildWorkspaceHeaderNav(doc, links);
   const existing = header.querySelector?.('.workspace-header-nav');
   if (existing) {
-    existing.replaceWith(nav);
+    if (typeof existing.replaceWith === 'function') existing.replaceWith(nav);
     return nav;
   }
   const toolbar = header.querySelector?.('.classes-toolbar');
@@ -88,7 +88,7 @@ function createReadOnlyBadge(doc) {
   badge.title = WORKSPACE_HEADER_READ_ONLY_TITLE;
   const lock = createNode(doc, 'span', '', '🔒');
   lock.setAttribute('aria-hidden', 'true');
-  badge.append(lock, doc.createTextNode(' Read-only'));
+  badge.append(lock, createNode(doc, 'span', '', ' Read-only'));
   return badge;
 }
 
