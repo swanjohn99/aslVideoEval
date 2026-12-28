@@ -3,6 +3,7 @@ import {createRowMenu,createAddNodeMenu,createLinkedSourceBadge,createTagPopover
 import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog} from './classes-data/instructional-actions.js';
 import {contentKindIcon} from './class-browser.js';
 import {exportBranchToLibrary,validateLibraryEntry} from '../shared/classes-data/library-model.js';
+import {isDirectLink,formatDetachConfirmation} from '../shared/classes-data/instructional-permissions.js';
 import {EXPECTED_RESPONSE_FORMAT_OPTIONS} from '../shared/classes-data/instructional-content.js';
 import {libraryStudioUrl} from './classes-data/library-catalog.js';
 import {libraryStudioDisabledReason} from './classes-data/library-authoring-source.js';
@@ -33,7 +34,7 @@ function openLibraryNodeDialog({kind,item=null,renameOnly=false,canEdit,onEditIn
 }
 
 // All tree operations work on an independent Library document, not a class.
-const directLink=node=>node?.reuse_mode==='copy'||node?.source?.mode==='copy'?false:node?.reuse_mode==='link'||node?.source?.mode==='link'||Boolean(node?.library_id);
+const directLink=isDirectLink;
 const children=node=>node.units||node.items||[];
 function applyLibraryPatch(node,kind,fields){
   if(Object.hasOwn(fields,'title'))node.title=String(fields.title||'').trim();
@@ -211,12 +212,15 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
       })
     ];
     if(linked){
-      row.append(editButton('Detach',()=>void act(()=>detachLibraryNode({
-        catalog,
-        kind:node.type||'unit',
-        libraryId:node.library_id,
-        onDetach:resolved=>mutate({type:'detach',id:node.id,resolved})
-      })),'secondary','detach-library-node'),createRowMenu('More options ⌄',moveChoices));
+      row.append(editButton('Detach',()=>void act(async()=>{
+        if(!confirm(formatDetachConfirmation(nodeKind,node,{workspace:entry.library_type})))return;
+        await detachLibraryNode({
+          catalog,
+          kind:node.type||'unit',
+          libraryId:node.library_id,
+          onDetach:resolved=>mutate({type:'detach',id:node.id,resolved})
+        });
+      }),'secondary','detach-library-node'),createRowMenu('More options ⌄',moveChoices));
       return;
     }
     const menuChoices=[

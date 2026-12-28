@@ -127,6 +127,7 @@ Status: shared reader implementation, focused storage/controller assertions and 
 6. **Reused Library media retention:** `media_reference_deadline` anchors class usage expiry for Library-linked assets to reuse time (`MAX(media_updated_at, now)`).
 7. **Linked Class detach & cross-unit move handling:** Root linked Classes support editable `title`/settings, in-place detach, and explicit `SCHEDULE_CONFLICT` surfacing if a template move conflicts with class dates.
 8. **Expected response override & quiz snapshots:** `response_mode_override` distinguishes inherited vs. overridden defaults; `submitted_data.quiz.answers` snapshots prompt and option text at answer time.
+9. **Centralized instructional tree permissions (#661):** `shared/classes-data/instructional-permissions.js` (`isDirectLink`, `findControllingLinkedAncestor`, `resolveInstructionalPermissions`, `formatDetachConfirmation`) provides one canonical capability decision across Classes and the four instructional Libraries (`read_write`, `linked`, `read_only`). Only the outermost active direct link boundary shows **Linked · Open source** and exposes **Detach** (with confirmation); descendants beneath a linked ancestor show an inherited lock indicator naming the controlling Class or Unit. Eligible materialized linked leaves in Classes expose **View in Studio** via the existing read-only embedded Studio viewer.
 
 ## Deferred
 

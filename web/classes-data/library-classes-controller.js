@@ -4,7 +4,7 @@ import {cloneHtmlTemplate,button,el} from './views/controls.js';
 import {createRowMenu,createAddNodeMenu} from './hierarchy-ui.js';
 import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,detachNodeChoice,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog} from './instructional-actions.js';
 import {createTreeExpansionState,renderHierarchyBranchRow,renderHierarchyContentRow,renderHierarchyItemsPanel,renderHierarchyUnitCard,renderHierarchyRootPanel} from './instructional-tree.js';
-import {isLinkedLibraryItem} from './views/node-editor.js';
+import {isDirectLink,resolveInstructionalPermissions,formatDetachConfirmation} from '../../shared/classes-data/instructional-permissions.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
 import {sortBrowserItems} from '../class-organization.js';
 import {browserSortHeader,decorateMenuIcons,renderBrowserRows} from '../class-browser.js';
@@ -22,7 +22,7 @@ import {confirmLibraryZipImport,selectLibraryImportEntries} from '../library-imp
 import {libraryUrl} from '../library-route.js';
 
 const ALL_PERIODS=new Set(['current','past','future','archived','draft','inactive']);
-const directLink=node=>isLinkedLibraryItem(node);
+const directLink=isDirectLink;
 
 function buildClassesShell({heading,type,routeType,accountHost,activityHost}){
   const header=el('header','portal-topbar teaching-library-toolbar');
@@ -346,13 +346,29 @@ export function mountLibraryClassesView({
     });
   }
 
-  function makeStudioButton(entry,node,enabled){
+  function libraryNodePermissions({entry,node,kind,isRoot=false,ancestors=[],index=-1,siblingCount=0}){
+    return resolveInstructionalPermissions({
+      workspace:type,
+      kind,
+      node,
+      ancestors,
+      isRoot,
+      workspaceReadOnly:readOnly(),
+      workspaceEditable:!readOnly(),
+      blocked:busy||blocked(entry?.id),
+      index,
+      siblingCount
+    });
+  }
+
+  function makeStudioButton(entry,node,perms){
+    if(!perms.studio.visible)return null;
     const url=libraryStudioUrl(entry,node);
     if(!url)return null;
-    const isReader=readOnly();
-    const disabled=!isReader&&!enabled;
-    const reason=disabled?libraryStudioDisabledReason({readOnly:false,blocked:true}):'';
-    const studioBtn=button(isReader?'View in Studio':'Edit in Studio',async()=>{
+    const isReader=perms.studio.mode==='view';
+    const disabled=!perms.studio.enabled;
+    const reason=disabled?(perms.studio.reason||libraryStudioDisabledReason({readOnly:false,blocked:true})):'';
+    const studioBtn=button(perms.studio.label,async()=>{
       if(studioBtn.disabled||(!isReader&&busy)||typeof onOpenStudio!=='function')return;
       studioBtn.disabled=true;
       try{await onOpenStudio({entry,node,returnFocus:studioBtn});}
@@ -394,39 +410,42 @@ export function mountLibraryClassesView({
     });
   }
 
-  function makeMoreMenu({entry,node,kind,isRoot,index=0,siblingCount=0,enabled}){
-    const linked=directLink(node);
+  function makeMoreMenu({entry,node,kind,isRoot,perms}){
+    const linked=perms.directLink;
     const choices=[];
     if(isRoot){
       choices.push(
-        duplicateNodeChoice({kind,disabled:!enabled,onDuplicate:()=>run(async()=>{
+        duplicateNodeChoice({kind,disabled:!perms.actions.canDuplicate,onDuplicate:()=>run(async()=>{
           await duplicateLibraryRootEntry({entry,workspace});
           await localCatalog();
           setNotice(pendingSummary()||'Template copied.');
         })}),
-        ['Delete '+kind,()=>run(()=>deleteTopEntry(entry)),!enabled]
+        ['Delete '+kind,()=>run(()=>deleteTopEntry(entry)),!perms.actions.canDelete]
       );
     }else{
-      if(!linked){
+      if(!perms.effectivelyLinked){
         choices.push(
-          duplicateNodeChoice({kind,disabled:!enabled,onDuplicate:()=>run(()=>mutateEntry(entry,{type:'duplicate',id:node.id}))}),
-          addToLibraryChoice({disabled:!enabled,onAdd:()=>run(()=>runAddToLibrary({
+          duplicateNodeChoice({kind,disabled:!perms.actions.canDuplicate,onDuplicate:()=>run(()=>mutateEntry(entry,{type:'duplicate',id:node.id}))}),
+          addToLibraryChoice({disabled:!perms.actions.canAddToLibrary,onAdd:()=>run(()=>runAddToLibrary({
             catalog:catalogService,source:node,kind,onStatus:setNotice
           }))})
         );
-      }else{
-        choices.push(detachNodeChoice({disabled:!enabled,testId:'detach-library-node',onDetach:()=>run(()=>detachLibraryNode({
-          catalog:catalogService,kind,libraryId:node.library_id,onDetach:resolved=>mutateEntry(entry,{type:'detach',id:node.id,resolved})
-        }))}));
+      }else if(perms.actions.showDetach){
+        choices.push(detachNodeChoice({disabled:!perms.actions.canDetach,testId:'detach-library-node',onDetach:()=>run(async()=>{
+          if(!confirm(formatDetachConfirmation(kind,node,{workspace:type})))return;
+          await detachLibraryNode({
+            catalog:catalogService,kind,libraryId:node.library_id,onDetach:resolved=>mutateEntry(entry,{type:'detach',id:node.id,resolved})
+          });
+        })}));
       }
       choices.push(
-        ['Move up',()=>run(()=>mutateEntry(entry,{type:'move',id:node.id,direction:-1})),!enabled||index===0],
-        ['Move down',()=>run(()=>mutateEntry(entry,{type:'move',id:node.id,direction:1})),!enabled||index>=siblingCount-1],
+        ['Move up',()=>run(()=>mutateEntry(entry,{type:'move',id:node.id,direction:-1})),!perms.actions.canMoveUp],
+        ['Move down',()=>run(()=>mutateEntry(entry,{type:'move',id:node.id,direction:1})),!perms.actions.canMoveDown],
         deleteNodeChoice({
           kind,
           title:node.title,
           linked,
-          disabled:!enabled,
+          disabled:!perms.actions.canDelete,
           confirmMessage:'Remove '+node.title+' from this template?',
           onDelete:()=>run(()=>mutateEntry(entry,{type:'remove',id:node.id}))
         })
@@ -471,32 +490,34 @@ export function mountLibraryClassesView({
     return nodes;
   }
 
-  function renderContentRow({entry,item,isRoot=false,index=0,siblingCount=0,enabled,course=null}){
+  function renderContentRow({entry,item,isRoot=false,ancestors=[],index=0,siblingCount=0,enabled,course=null}){
     const kind=item.kind||item.type||type;
-    const linked=directLink(item);
     const targetNode=isRoot?entry:(item._rawNode||item);
-    const open=()=>openEditDialog({kind,entry,node:targetNode});
-    const extra=makeMoreMenu({entry,node:item,kind,isRoot,index,siblingCount,enabled});
+    const perms=libraryNodePermissions({entry,node:targetNode,kind,isRoot,ancestors,index,siblingCount});
+    const open=()=>{if(perms.actions.canOpenMetadataDialog)openEditDialog({kind,entry,node:targetNode});};
+    const extra=makeMoreMenu({entry,node:item,kind,isRoot,perms});
     return renderHierarchyContentRow({
       item,
       kind,
       onOpen:open,
-      onRename:()=>openEditDialog({kind,entry,node:targetNode,renameOnly:true}),
+      onRename:()=>{if(perms.actions.canRename)openEditDialog({kind,entry,node:targetNode,renameOnly:true});},
       enabled,
-      nameEnabled:enabled&&!linked,
-      linked,
-      linkedSource:linked?{kind,libraryId:item.library_id}:null,
+      nameEnabled:perms.actions.canOpenMetadataDialog,
+      renameEnabled:perms.actions.canRename,
+      linked:perms.activeLinkBoundary,
+      linkedSource:perms.activeLinkBoundary?{kind,libraryId:item.library_id}:null,
+      inheritedLock:perms.inheritedLock?perms.indicator:null,
       libraryNodeId:isRoot?null:item.id,
       allowWithoutLifecycle:true,
       nameExtras:isRoot?rootRowMetadataNodes(entry,course,enabled):[],
-      studioButton:!linked?makeStudioButton(entry,targetNode,enabled):null,
+      studioButton:makeStudioButton(entry,targetNode,perms),
       moreActions:[...extra.querySelector('.row-menu-options').children]
     });
   }
 
-  function renderBranchRow({entry,node,course,kind,isRoot,expanded,toggle,enabled,index=0,siblingCount=0}){
-    const linked=directLink(node);
-    const open=()=>openEditDialog({kind,entry,node});
+  function renderBranchRow({entry,node,course,kind,isRoot,ancestors=[],expanded,toggle,enabled,index=0,siblingCount=0}){
+    const perms=libraryNodePermissions({entry,node,kind,isRoot,ancestors,index,siblingCount});
+    const open=()=>{if(perms.actions.canOpenMetadataDialog)openEditDialog({kind,entry,node});};
     const nameExtras=[],leadingActions=[],metaExtras=[];
     if(isRoot&&!expanded){
       const fav=organizer.favorite(course);fav.disabled=!enabled;
@@ -505,43 +526,46 @@ export function mountLibraryClassesView({
       metaExtras.push(organizer.associations(course,null,{clickable:enabled,showEditButton:false}));
     }
     if(isRoot)nameExtras.push(...copyStatusNodes(entry));
-    if(kind==='class'&&!linked)leadingActions.push(makeAddChildMenu(entry,node,'unit',enabled));
-    if(kind==='unit'&&!linked)leadingActions.push(makeAddChildMenu(entry,node,'assignment',enabled),makeAddChildMenu(entry,node,'lesson',enabled));
+    if(kind==='class'&&!perms.effectivelyLinked)leadingActions.push(makeAddChildMenu(entry,node,'unit',perms.actions.canAddChild));
+    if(kind==='unit'&&!perms.effectivelyLinked)leadingActions.push(makeAddChildMenu(entry,node,'assignment',perms.actions.canAddChild),makeAddChildMenu(entry,node,'lesson',perms.actions.canAddChild));
     return renderHierarchyBranchRow({
       kind,
       node,
       expanded,
       onToggle:toggle,
       onOpen:open,
-      onRename:()=>openEditDialog({kind,entry,node,renameOnly:true}),
+      onRename:()=>{if(perms.actions.canRename)openEditDialog({kind,entry,node,renameOnly:true});},
       enabled,
-      nameEnabled:enabled&&!linked,
-      editDisabled:!enabled||linked,
-      linked,
-      linkedSource:linked?{kind,libraryId:node.library_id}:null,
+      nameEnabled:perms.actions.canOpenMetadataDialog,
+      renameEnabled:perms.actions.canRename,
+      editDisabled:!perms.actions.canOpenMetadataDialog,
+      linked:perms.activeLinkBoundary,
+      linkedSource:perms.activeLinkBoundary?{kind,libraryId:node.library_id}:null,
+      inheritedLock:perms.inheritedLock?perms.indicator:null,
       metaClass:isRoot?'class-row-metadata':'schedule-controls',
       nameExtras,
       leadingActions,
-      trailingActions:[makeMoreMenu({entry,node,kind,isRoot,index,siblingCount,enabled})],
+      trailingActions:[makeMoreMenu({entry,node,kind,isRoot,perms})],
       metaExtras
     });
   }
 
-  function renderItemsPanel(entry,items,enabled){
+  function renderItemsPanel(entry,items,enabled,ancestors=[]){
     return renderHierarchyItemsPanel({
       items,
-      renderItem:(item,iIdx,total)=>renderContentRow({entry,item,isRoot:false,index:iIdx,siblingCount:total,enabled})
+      renderItem:(item,iIdx,total)=>renderContentRow({entry,item,isRoot:false,ancestors,index:iIdx,siblingCount:total,enabled})
     });
   }
 
   function renderUnitCard({entry,course,unit,match,searching,enabled,index,siblingCount}){
     const uOpen=treeState.isUnitExpanded(unit.id,searching,!!match?.items.size);
     const toggleUnit=()=>{treeState.toggleUnit(unit.id,searching,uOpen);renderRows();};
+    const unitAncestors=[{kind:'class',node:entry}];
     return renderHierarchyUnitCard({
       libraryNodeId:unit.id,
-      branchRow:renderBranchRow({entry,node:unit,course,kind:'unit',isRoot:false,expanded:uOpen,toggle:toggleUnit,enabled,index,siblingCount}),
+      branchRow:renderBranchRow({entry,node:unit,course,kind:'unit',isRoot:false,ancestors:unitAncestors,expanded:uOpen,toggle:toggleUnit,enabled,index,siblingCount}),
       expanded:uOpen&&!directLink(unit),
-      renderPanel:()=>renderItemsPanel(entry,unit.content_items||[],enabled)
+      renderPanel:()=>renderItemsPanel(entry,unit.content_items||[],enabled,[...unitAncestors,{kind:'unit',node:unit}])
     });
   }
 
@@ -566,7 +590,7 @@ export function mountLibraryClassesView({
       }));
     }else{
       card.append(renderHierarchyRootPanel({
-        renderCustomBody:()=>renderItemsPanel(entry,c.content_items||[],enabled)
+        renderCustomBody:()=>renderItemsPanel(entry,c.content_items||[],enabled,[{kind:'unit',node:entry}])
       }));
     }
     return card;

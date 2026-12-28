@@ -8,11 +8,8 @@ import {readTeacherRevisionScope} from './teacher-revision-sync.js';
 import {createActiveAppSession} from '../active-app-session.js';
 import {renderWorkspace,applyCommand,organizerData,searchWorkspace} from './render-model.js';
 import {applyInstructionalPatch,assertInstructionalPatchAllowed} from './classes-instructional-patch.js';
+import {resolveInstructionalPermissions} from '../../shared/classes-data/instructional-permissions.js';
 import {RELEASE_ID} from '../release-id.js';
-
-const isLinkedNode=node=>node?.reuse_mode==='copy'||node?.source?.mode==='copy'
-  ? false
-  : Boolean(node?.library_id||node?.reuse_mode==='link'||node?.source?.mode==='link');
 
 // Use a fresh Worker instant for time-stamped online actions. Offline edits
 // retain an estimated action instant; an online failure is not silently ignored.
@@ -585,8 +582,20 @@ export function createClassesAdapter({
     if(!item||item.type!==target.kind||!['lesson','assignment'].includes(target.kind)){
       throw workspaceError('NOT_FOUND','Lesson or assignment not found in this class.');
     }
-    if(isLinkedNode(updatedCourse)||isLinkedNode(unit)||isLinkedNode(item)){
+    const perms=resolveInstructionalPermissions({
+      workspace:'classes',
+      kind:target.kind,
+      node:item,
+      ancestors:[{kind:'class',node:updatedCourse},{kind:'unit',node:unit}],
+      workspaceReadOnly:!owns(),
+      workspaceEditable:owns(),
+      classReadOnly:Boolean(updatedCourse.archived_at||isInactiveClass(updatedCourse,now()))
+    });
+    if(perms.effectivelyLinked){
       throw workspaceError('READ_ONLY','Linked library items cannot be edited from a class; edit the original in the Library.');
+    }
+    if(!perms.actions.canEditContent){
+      throw workspaceError('READ_ONLY','This item is read-only and cannot be edited.');
     }
     return {unit,item};
   }

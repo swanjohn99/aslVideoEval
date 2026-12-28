@@ -20,6 +20,9 @@ import {validateScheduleHierarchy, refreshAssignmentCutoffs} from './scheduling.
 import {hasClassEnded} from './class-projection.js';
 import {definitionRevision, newEntityId} from './model.js';
 import {validateVideoFeedback} from './video-feedback.js';
+import {isDirectLink} from './instructional-permissions.js';
+
+export {isDirectLink};
 
 export const LIBRARY_TYPES=Object.freeze(['class','unit','assignment','lesson']);
 export const EXPECTED_RESPONSE_MODES=VALID_RESPONSE_MODES;
@@ -37,13 +40,6 @@ const FORBIDDEN_LIBRARY_FIELDS=new Set([
 
 const arrays=v=>Array.isArray(v)?v:[];
 const copy=v=>structuredClone(v);
-const isDirectLink=node=>{
-  if(!node||typeof node!=='object')return false;
-  const mode=node.source?.mode||node.reuse_mode||null;
-  if(mode==='link')return true;
-  if(mode==='copy')return false;
-  return Boolean(node.library_id);
-};
 
 function resolveLibraryEntry(librariesById,entryId){
   if(!librariesById||!entryId)return null;

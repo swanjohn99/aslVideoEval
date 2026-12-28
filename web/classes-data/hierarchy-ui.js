@@ -92,6 +92,7 @@ export function createNodeNameControl({
   onOpen,
   onRename=null,
   enabled=true,
+  renameEnabled=enabled,
   branch=false,
   openTitle='',
   openAriaLabel='',
@@ -110,13 +111,24 @@ export function createNodeNameControl({
     title.type='button';title.setAttribute('data-title','');wrap.append(title);
   }
   configureNameTitle(title,{kind,titleText,onOpen,enabled,branch,openTitle,openAriaLabel});
-  configureRenameButton(wrap,useTemplate?wrap.querySelector('[data-rename]'):null,{showRename,onRename,enabled,renameAriaLabel,titleText});
+  configureRenameButton(wrap,useTemplate?wrap.querySelector('[data-rename]'):null,{showRename,onRename,enabled:renameEnabled,renameAriaLabel,titleText});
   return wrap;
 }
 
 export function createLinkedSourceBadge({kind,libraryId,label='Linked · Open source'}){
   const badge=el('a','button secondary',label);
   badge.href='/library?'+new URLSearchParams({type:kind,entry:libraryId});
+  return badge;
+}
+
+export function createInheritedLockBadge({label='Locked by linked parent',explanation=''}){
+  const badge=el('span','content-badge classes-inherited-lock-badge');
+  if(realTemplate('hierarchy-icon-lock-template'))badge.append(cloneHtmlTemplate('hierarchy-icon-lock-template'));
+  badge.append(document.createTextNode(label));
+  if(explanation){
+    badge.title=explanation;
+    badge.setAttribute('aria-label',explanation);
+  }
   return badge;
 }
 

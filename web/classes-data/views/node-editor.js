@@ -1,15 +1,10 @@
+import {isDirectLink} from '../../../shared/classes-data/instructional-permissions.js';
 import {createAssessmentEditor} from '../assessment-editor.js';
 import {createScheduleSection} from './schedule-section.js';
 import {createClassSettingsSection} from './class-settings-section.js';
 import {cloneHtmlTemplate} from './controls.js';
 
-export function isLinkedLibraryItem(item){
-  if(!item||typeof item!=='object')return false;
-  const mode=item.source?.mode||item.reuse_mode||null;
-  if(mode==='link')return true;
-  if(mode==='copy')return false;
-  return Boolean(item.library_id);
-}
+export const isLinkedLibraryItem=isDirectLink;
 
 export function studioEditUrl({kind,item,unit,course}){
   if((kind!=='lesson'&&kind!=='assignment')||!item?.id||!unit?.id||!course?.id||isLinkedLibraryItem(item)||isLinkedLibraryItem(unit)||isLinkedLibraryItem(course))return null;
@@ -46,19 +41,27 @@ export function composeNodeSections({kind,item,course,unit,renameOnly=false,clas
   }
   return sections;
 }
-export function bindStudioAuthoringCallout({callout,kind,item,unit,course,renameOnly,canEdit,onEditInStudio,editInStudioDisabledReason,dialog}){
-  const eligible=(kind==='lesson'||kind==='assignment')&&item&&!renameOnly&&!isLinkedLibraryItem(item)&&!isLinkedLibraryItem(unit)&&!isLinkedLibraryItem(course);
-  if(!eligible||(!onEditInStudio&&!editInStudioDisabledReason)){
+export function bindStudioAuthoringCallout({callout,kind,item,unit,course,renameOnly,canEdit,onEditInStudio,editInStudioDisabledReason,studioLabel=null,studioReadOnly=false,dialog}){
+  const isLeaf=(kind==='lesson'||kind==='assignment')&&Boolean(item)&&!renameOnly;
+  const linked=isLinkedLibraryItem(item)||isLinkedLibraryItem(unit)||isLinkedLibraryItem(course);
+  const viewOnly=Boolean(studioReadOnly||linked);
+  const eligible=isLeaf&&(Boolean(onEditInStudio)||Boolean(editInStudioDisabledReason));
+  if(!eligible){
     callout.remove();
     return ()=>{};
   }
-  callout.querySelector('p').textContent=kind==='assignment'
-    ? 'Instruction text, video upload/recording, and timestamped quiz checkpoints are edited in Studio.'
-    : 'Instruction text, video upload/recording, and timed comments are edited in Studio.';
+  callout.querySelector('p').textContent=viewOnly
+    ? (kind==='assignment'
+      ? 'Instruction text, video, and timestamped quiz checkpoints are controlled by the linked Library source. View them in Studio.'
+      : 'Instruction text, video, and timed comments are controlled by the linked Library source. View them in Studio.')
+    : (kind==='assignment'
+      ? 'Instruction text, video upload/recording, and timestamped quiz checkpoints are edited in Studio.'
+      : 'Instruction text, video upload/recording, and timed comments are edited in Studio.');
   const studioBtn=callout.querySelector('[data-edit-studio]');
+  studioBtn.textContent=studioLabel||(viewOnly?'View in Studio':'Edit in Studio');
   const sync=()=>{
     const rawReason=typeof editInStudioDisabledReason==='function'?editInStudioDisabledReason():(editInStudioDisabledReason||'');
-    const reason=rawReason||(!canEdit()?'This workspace tab is read-only. Use the active editor tab to edit in Studio.':'');
+    const reason=rawReason||(!viewOnly&&!canEdit()?'This workspace tab is read-only. Use the active editor tab to edit in Studio.':'');
     const disabled=Boolean(reason)||!onEditInStudio;
     studioBtn.disabled=disabled;
     if(disabled&&reason){
@@ -69,7 +72,7 @@ export function bindStudioAuthoringCallout({callout,kind,item,unit,course,rename
       studioBtn.removeAttribute('aria-description');
     }
   };
-  studioBtn.onclick=()=>{sync();if(studioBtn.disabled||!canEdit())return;dialog.close();onEditInStudio();};
+  studioBtn.onclick=()=>{sync();if(studioBtn.disabled||(!viewOnly&&!canEdit()))return;dialog.close();onEditInStudio();};
   sync();
   return sync;
 }
@@ -117,11 +120,13 @@ const NODE_EDITOR_DEFAULTS={
   assignmentAccommodationsOptions:null,
   lockedActivity:null,
   onEditInStudio:null,
-  editInStudioDisabledReason:null
+  editInStudioDisabledReason:null,
+  studioLabel:null,
+  studioReadOnly:false
 };
 
 export function openNodeEditor(options){
-  const {kind,item,course,unit,renameOnly,mode,classOptions,assignmentAccessOptions,assignmentAccommodationsOptions,lockedActivity,canEdit,onDone,onEditInStudio,editInStudioDisabledReason}={...NODE_EDITOR_DEFAULTS,...options};
+  const {kind,item,course,unit,renameOnly,mode,classOptions,assignmentAccessOptions,assignmentAccommodationsOptions,lockedActivity,canEdit,onDone,onEditInStudio,editInStudioDisabledReason,studioLabel,studioReadOnly}={...NODE_EDITOR_DEFAULTS,...options};
   if(!canEdit())return;
   const dialog=cloneHtmlTemplate('classes-node-editor-template'),form=dialog.querySelector('form'),body=dialog.querySelector('.class-settings-body'),msg=body.querySelector('[role="alert"]');
   const headingText=(renameOnly?'Rename ':item?'Edit ':'Create ')+kind;
@@ -136,7 +141,7 @@ export function openNodeEditor(options){
   const callout=body.querySelector('[data-editor-section="studio-authoring"]');
   callout.before(...sections.map(s=>s.element));
   configureClassesAssignmentExtras({body,callout,mode,kind,item,renameOnly,lockedActivity,assignmentAccessOptions,assignmentAccommodationsOptions});
-  const syncStudioLauncher=bindStudioAuthoringCallout({callout,kind,item,unit,course,renameOnly,canEdit,onEditInStudio,editInStudioDisabledReason,dialog});
+  const syncStudioLauncher=bindStudioAuthoringCallout({callout,kind,item,unit,course,renameOnly,canEdit,onEditInStudio,editInStudioDisabledReason,studioLabel,studioReadOnly,dialog});
   const save=dialog.querySelector('[data-save]'),cancel=dialog.querySelector('[data-cancel]'),close=dialog.querySelector('[data-close]');
   save.textContent=item?'Done':'Create '+kind;
   const values=()=>JSON.stringify([...body.querySelectorAll('input,select,textarea')].map(control=>[control.value,control.checked]));

@@ -93,6 +93,8 @@ export function openInstructionalNodeDialog({
   canEdit,
   onEditInStudio=null,
   editInStudioDisabledReason=null,
+  studioLabel=null,
+  studioReadOnly=false,
   onDone
 }){
   if(!canEdit())return null;
@@ -110,6 +112,8 @@ export function openInstructionalNodeDialog({
     canEdit,
     onEditInStudio,
     editInStudioDisabledReason,
+    studioLabel,
+    studioReadOnly,
     onDone
   });
 }

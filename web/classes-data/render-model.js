@@ -1,4 +1,5 @@
 import {detachLinkInPlace} from '../../shared/classes-data/library-model.js';
+import {resolveInstructionalPermissions} from '../../shared/classes-data/instructional-permissions.js';
 import {searchTeachingClasses} from '../cloud-portal-order.js';
 import {organizerSelection} from '../class-organization.js';
 import {validateScheduleHierarchy,refreshAssignmentCutoffs,rebaseFutureSchedules,initializePublishedStart,participationWindow} from '../../shared/classes-data/scheduling.js';
@@ -129,22 +130,32 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
   }
   if(hit&&command.type!=='copy'&&!(command.type==='delete'&&hit.kind==='class')&&isInactiveClass(hit.course,now()))fail('READ_ONLY','Past classes are read-only.');
   const entity=hit?.entity;
-  const linked=node=>node?.reuse_mode==='copy'||node?.source?.mode==='copy'?false:Boolean(node?.library_id||node?.reuse_mode==='link'||node?.source?.mode==='link');
-  const ancestorLinked=hit&&hit.kind!=='class'&&(linked(hit.course)||(hit.kind!=='unit'&&linked(hit.parent)));
+  const isLocked=id=>lockedIds instanceof Set?lockedIds.has(id):Array.isArray(lockedIds)?lockedIds.includes(id):false;
+  const hitAncestors=!hit||hit.kind==='class'?[]:hit.kind==='unit'?[{kind:'class',node:hit.course}]:[{kind:'class',node:hit.course},{kind:'unit',node:hit.parent}];
+  const perms=hit?resolveInstructionalPermissions({
+    workspace:'classes',
+    kind:hit.kind,
+    node:entity,
+    ancestors:hitAncestors,
+    workspaceReadOnly:false,
+    workspaceEditable:true,
+    classReadOnly:isInactiveClass(hit.course,now()),
+    classArchived:Boolean(hit.course?.archived_at),
+    lockedActivity:hit.kind==='assignment'&&isLocked(entity.id)
+  }):null;
   const administration=new Set(['title','starts_at','ends_at','grace_days','closes_at','close_origin','assessment','response_mode_override','timezone','deadline_time','allow_content_export','video_retention_days','allow_video_comments','allow_text_comments','comments_private']);
-  if(hit&&['create','insert_from_library','reorder'].includes(command.type)&&(linked(entity)||ancestorLinked))fail('READ_ONLY','Detach the linked ancestor before changing its tree.');
+  if(hit&&['create','insert_from_library','reorder'].includes(command.type)&&perms.effectivelyLinked)fail('READ_ONLY','Detach the linked ancestor before changing its tree.');
   if(hit&&['rename','patch','replace','delete','detach'].includes(command.type)){
-    if(ancestorLinked&&['delete','detach','replace','rename'].includes(command.type))fail('LINKED_ANCESTOR','Detach the linked ancestor before changing its content.');
-    if((linked(entity)||ancestorLinked)&&command.type==='patch'){
+    if(perms.hasLinkedAncestor&&['delete','detach','replace','rename'].includes(command.type))fail('LINKED_ANCESTOR','Detach the linked ancestor before changing its content.');
+    if(perms.effectivelyLinked&&command.type==='patch'){
       if(Object.keys(command.fields||{}).some(key=>!administration.has(key)||key==='title'&&hit.kind!=='class'))fail('READ_ONLY','Edit instructional content at its original Library source.');
       if(command.fields?.assessment&&command.fields.assessment.type!=='submission')fail('READ_ONLY','Edit quiz content at its Library source.');
     }
-    if(linked(entity)&&command.type==='rename'&&hit.kind!=='class')fail('READ_ONLY','Rename linked content at its Library source.');
-    if((linked(entity)||ancestorLinked)&&command.type==='replace')fail('READ_ONLY','Edit linked content at its Library source.');
+    if(perms.directLink&&command.type==='rename'&&!perms.actions.canRename)fail('READ_ONLY','Rename linked content at its Library source.');
+    if(perms.effectivelyLinked&&command.type==='replace')fail('READ_ONLY','Edit linked content at its Library source.');
   }
   const previousCourse=hit?.course?copy(hit.course):null;
   const need=()=>{if(!entity)fail('INVALID_EDIT','A target is required.');};
-  const isLocked=id=>lockedIds instanceof Set?lockedIds.has(id):Array.isArray(lockedIds)?lockedIds.includes(id):false;
   switch(command.type){
     case 'patch':{
       need();const fields=command.fields||{};

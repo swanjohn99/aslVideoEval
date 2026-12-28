@@ -1,4 +1,5 @@
-import {isLinkedLibraryItem,studioEditUrl} from './views/node-editor.js';
+import {resolveInstructionalPermissions} from '../../shared/classes-data/instructional-permissions.js';
+import {studioEditUrl} from './views/node-editor.js';
 
 const unavailable=()=>Error('This item is no longer available for editing in Studio.');
 
@@ -7,26 +8,40 @@ function resolveClass(current,target){
     throw Error('This workspace is read-only.');
   const course=current.dashboard?.classes_teaching?.find(value=>value.id===target.classId);
   const state=current.classStates?.[target.classId];
-  if(!course||!state||(!current.readOnly&&(course.read_only||course.archived_at))||state.marked_for_deletion)throw unavailable();
-  if(!current.readOnly&&(state.conflict||state.rejected))throw Error('Resolve the save issue for this class before editing in Studio.');
+  if(!course||!state||state.marked_for_deletion)throw unavailable();
   return {course,state};
 }
 
-// Resolve only the current owned occurrence. This is an identity lookup,
-// not permission to modify protected instructions or a persisted document.
+// Resolve a class occurrence for Studio authoring (read/write) or read-only viewing
+// (linked occurrences, read-only/archived classes, or read-only workspace tabs).
+// Never resolve a bare link against the current Library revision.
 export function resolveClassesAuthoringSource(current,target){
   const {course,state}=resolveClass(current,target);
   const {kind,unitId,itemId}=target;
   const unit=course.units?.find(value=>value.id===unitId);
   const item=unit?.content_items?.find(value=>value.id===itemId);
   if(!item||item.type!==kind||!['lesson','assignment'].includes(kind))throw unavailable();
-  // Only materialized class occurrences carry their own instruction snapshot.
-  // Never resolve a bare link against the current Library revision.
-  if([course,unit,item].some(isLinkedLibraryItem)){
-    if(current.readOnly!==true)throw unavailable();
-    if(!Array.isArray(item.comments))throw Error('The saved instructions are no longer available in this class.');
+  const classReadOnly=Boolean(course.read_only||course.archived_at);
+  const blocked=Boolean(state&&(state.conflict||state.rejected));
+  const permissions=resolveInstructionalPermissions({
+    workspace:'classes',
+    kind,
+    node:item,
+    ancestors:[{kind:'class',node:course},{kind:'unit',node:unit}],
+    workspaceReadOnly:current.readOnly===true,
+    workspaceEditable:current.editable===true&&current.readOnly!==true,
+    classReadOnly,
+    classArchived:Boolean(course.archived_at),
+    blocked,
+    hasMaterializedContent:Array.isArray(item.comments)
+  });
+  const readOnly=permissions.studio.mode!=='edit';
+  if(target.requireEdit===true&&readOnly)throw unavailable();
+  if(!readOnly&&blocked)throw Error('Resolve the save issue for this class before editing in Studio.');
+  if(permissions.effectivelyLinked&&!Array.isArray(item.comments)){
+    throw Error('The saved instructions are no longer available in this class.');
   }
-  return {kind,course,unit,item,state,readOnly:current.readOnly===true,source:{
+  return {kind,course,unit,item,state,readOnly,permissions,source:{
     accountId:current.accountId,workspace:'classes',documentId:course.id,nodeId:item.id
   }};
 }
@@ -38,11 +53,13 @@ const needsSave=state=>state.dirty||state.pending||(state.revision??0)<1;
 export async function launchClassesAuthoringSource(target,{current,online,save,launch,mount=null,shouldMount=null,urlFor=studioEditUrl}){
   let resolved=resolveClassesAuthoringSource(current(),target);
   if(typeof mount==='function'&&(typeof shouldMount==='function'?shouldMount(resolved):true))return mount(resolved);
+  if(resolved.readOnly)throw unavailable();
   if(resolved.state.sending)return;
   if(needsSave(resolved.state)){
     if(!online())throw Error('Go online and save this class before editing in Studio.');
     await save(resolved.course.id);
     resolved=resolveClassesAuthoringSource(current(),target);
+    if(resolved.readOnly)throw unavailable();
     if(needsSave(resolved.state)||resolved.state.sending)return;
   }
   return launch(urlFor(resolved),resolved.source.accountId);

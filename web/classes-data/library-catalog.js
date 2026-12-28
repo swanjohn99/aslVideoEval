@@ -1,7 +1,7 @@
 import {createLibraryWorkspace,libraryLockPrefix} from './library-workspace.js';
 import {createActiveAppSession} from '../active-app-session.js';
 import {createIndexedClassStorage,teacherClassNamespace} from './workspace-store.js';
-import {LIBRARY_TYPES,computeDeletionImpact,instantiateFromLibrary,validateLibraryEntry,prepareLibraryCopy} from '../../shared/classes-data/library-model.js';
+import {LIBRARY_TYPES,computeDeletionImpact,instantiateFromLibrary,validateLibraryEntry,prepareLibraryCopy,isDirectLink} from '../../shared/classes-data/library-model.js';
 
 // Account-scoped caches share the same codec and durable save pipeline in every surface.
 /*
@@ -74,10 +74,6 @@ export function createLibraryCatalog({accountId,authorize,canWrite=()=>false,can
   };
 }
 const nonEmpty=value=>typeof value==='string'&&value.trim().length>0;
-function isDirectLink(node){
-  const mode=node.source?.mode||node.reuse_mode||null;
-  return mode==='link'||(mode!=='copy'&&Boolean(node.library_id));
-}
 function findOwnedLibraryNode(entry,nodeId){
   if(!entry||typeof entry!=='object'||!nonEmpty(nodeId))return null;
   function find(node){
