@@ -170,42 +170,43 @@ function buildAccountActions(doc, {accountId, accountClass, accountDataSlot, acc
   return accountActions;
 }
 
+const DEFAULT_HEADER_OPTIONS = Object.freeze({
+  workspace: 'classes',
+  heading: '',
+  headerClass: '',
+  brandClass: 'brand',
+  toolbarId: '',
+  toolbarClass: 'classes-toolbar',
+  search: null,
+  actions: [],
+  moreMenu: null,
+  extraToolbarNodes: [],
+  accountId: '',
+  accountClass: 'account-actions',
+  accountDataSlot: false,
+  accountNodes: [],
+  back: null,
+  includeNav: true,
+  navLinks: WORKSPACE_HEADER_NAV_LINKS
+});
+
 /**
  * Build a shared workspace header (<header class="portal-topbar workspace-header">).
  * Page-specific controls are supplied via slots/config rather than copied headers.
  */
 export function createWorkspaceHeader(options = {}) {
-  const {
-    doc = globalThis.document,
-    workspace = 'classes',
-    heading = '',
-    headerClass = '',
-    brandClass = 'brand',
-    toolbarId = '',
-    toolbarClass = 'classes-toolbar',
-    search = null,
-    actions = [],
-    moreMenu = null,
-    extraToolbarNodes = [],
-    accountId = '',
-    accountClass = 'account-actions',
-    accountDataSlot = false,
-    accountNodes = [],
-    back = null,
-    includeNav = true,
-    navLinks = WORKSPACE_HEADER_NAV_LINKS
-  } = options;
-
-  const classes = ['portal-topbar', 'workspace-header', ...headerClass.split(/\s+/).filter(Boolean)];
+  const cfg = {...DEFAULT_HEADER_OPTIONS, ...options};
+  const doc = cfg.doc || globalThis.document;
+  const classes = ['portal-topbar', 'workspace-header', ...cfg.headerClass.split(/\s+/).filter(Boolean)];
   const header = createNode(doc, 'header', classes.join(' '));
-  header.setAttribute('data-workspace-header', workspace);
+  header.setAttribute('data-workspace-header', cfg.workspace);
 
-  const brand = createBrand(doc, brandClass);
+  const brand = createBrand(doc, cfg.brandClass);
   const readOnlyBadge = createReadOnlyBadge(doc);
-  const nav = includeNav ? buildWorkspaceHeaderNav(doc, navLinks) : null;
-  const toolbarParts = buildToolbar(doc, {toolbarId, toolbarClass, heading, search, actions, moreMenu, extraToolbarNodes});
-  const accountActions = buildAccountActions(doc, {accountId, accountClass, accountDataSlot, accountNodes});
-  const backControl = createBackControl(doc, back);
+  const nav = cfg.includeNav ? buildWorkspaceHeaderNav(doc, cfg.navLinks) : null;
+  const toolbarParts = buildToolbar(doc, cfg);
+  const accountActions = buildAccountActions(doc, cfg);
+  const backControl = createBackControl(doc, cfg.back);
 
   appendNodes(header, [brand, readOnlyBadge, nav, toolbarParts.toolbar, accountActions, backControl]);
 
