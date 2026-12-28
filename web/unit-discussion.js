@@ -190,7 +190,7 @@ function subscribeDiscussionUpdates({embedded, isTeacher, storage, commentContro
   return {unsubscribeMedia, unsubscribeComments};
 }
 
-export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = false, onExitDraftMode = null, ...rest} = {}) { const {entry, mode, canWrite, onInstructionAction, isTeacher, userId, storage, onItemUpdated, onSaveLibraryContent, onSaveLibraryComments, onQueueInstructionVideo, fromClasses, backHref, backLabel, onNavigateBack, onReviewCounts, chooseFeedbackLibrary, saveFeedbackLibrary, getFeedbackShortcuts, isQuizMode, onAddQuickQuestion} = normalizeDiscussionOptions({isDraftIsolated, onExitDraftMode, ...rest});
+export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = false, onExitDraftMode = null, stageHeaderTarget = null, ...rest} = {}) { const {entry, mode, canWrite, onInstructionAction, isTeacher, userId, storage, onItemUpdated, onSaveLibraryContent, onSaveLibraryComments, onQueueInstructionVideo, fromClasses, backHref, backLabel, onNavigateBack, onReviewCounts, chooseFeedbackLibrary, saveFeedbackLibrary, getFeedbackShortcuts, isQuizMode, onAddQuickQuestion} = normalizeDiscussionOptions({isDraftIsolated, onExitDraftMode, ...rest});
   const embedded = mode === 'edit' || mode === 'read-only';
   const readOnly = mode === 'read-only';
   assertEmbeddedWorkspace(embedded, readOnly, isTeacher, entry, onSaveLibraryComments);
@@ -237,7 +237,9 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
   }
 
   // Keep async upload completion bound to this mount, even after navigation.
-  const children = [...root.children];
+  const dockedHeading = stageHeaderTarget ? root.querySelector('.unit-stage-heading') : null;
+  if (dockedHeading) stageHeaderTarget.append(dockedHeading);
+  const children = [...root.children, ...(dockedHeading ? [dockedHeading] : [])];
   const $ = selector => children.map(node => node.matches(selector) ? node : node.querySelector(selector)).find(Boolean);
   const player = $('video'), status = $('.unit-status'), range = $('.unit-timeline input');
   player.preload = 'metadata';
@@ -695,11 +697,11 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
     const stageBtn=$('[data-feedback]');
     if(inQuizMode()){
       stageBtn.hidden=readOnly||!commentVideoId(selected);
-      stageBtn.textContent='Add Quick Question';
+      stageBtn.textContent='Add quiz question';
       stageBtn.disabled=!writable()||Boolean(selected?.locked);
       stageBtn.removeAttribute('aria-keyshortcuts');
       stageBtn.setAttribute('aria-controls','studio-evaluation-panel');
-      stageBtn.title=selected?.locked?'Assignment is locked after a student has started.':'Add Quick Question at the current video time';
+      stageBtn.title=selected?.locked?'Assignment is locked after a student has started.':'Add quiz question at the current video time';
       return;
     }
     stageBtn.hidden=readOnly||!commentVideoId(selected)||Boolean(isTeacher&&focusedComment?.asset_id&&!canEvaluateVideo());

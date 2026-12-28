@@ -399,7 +399,7 @@ function renderQuizRows(els, questions, {locked, onEdit, onDelete, onSeek, signa
 }
 
 function populateQuizForm(els, existing, defaultSec, syncTypeFields, syncChoices) {
-  if (els.formHeading) els.formHeading.textContent = existing ? 'Edit question' : 'Add Quick Question';
+  if (els.formHeading) els.formHeading.textContent = existing ? 'Edit question' : 'Add quiz question';
   if (els.promptEl) els.promptEl.value = existing?.question || '';
   if (els.secondsEl) els.secondsEl.value = String(defaultSec);
   if (els.typeEl) els.typeEl.value = existing?.type || 'multiple_choice';

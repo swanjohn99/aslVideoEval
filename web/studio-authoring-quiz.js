@@ -97,15 +97,6 @@ function createQuizModeBar(doc, {readOnly, signal}) {
     bar.append(label);
   }
 
-  const openBtn = doc.createElement('button');
-  openBtn.type = 'button';
-  openBtn.className = 'secondary small';
-  openBtn.dataset.openQuizQuestions = '1';
-  openBtn.setAttribute('data-testid', 'open-quiz-questions');
-  openBtn.textContent = 'Questions';
-  openBtn.hidden = true;
-  bar.append(openBtn);
-
   let quickAddBtn = null;
   if (!readOnly) {
     quickAddBtn = doc.createElement('button');
@@ -113,7 +104,7 @@ function createQuizModeBar(doc, {readOnly, signal}) {
     quickAddBtn.className = 'primary small';
     quickAddBtn.dataset.quizQuickAdd = '1';
     quickAddBtn.setAttribute('data-testid', 'quiz-quick-add');
-    quickAddBtn.textContent = 'Add Quick Question';
+    quickAddBtn.textContent = 'Add quiz question';
     quickAddBtn.hidden = true;
     bar.append(quickAddBtn);
   }
@@ -126,7 +117,7 @@ function createQuizModeBar(doc, {readOnly, signal}) {
   bar.append(notice);
 
   signal?.addEventListener('abort', () => bar.remove(), {once: true});
-  return {bar, toggleInput, openBtn, quickAddBtn, notice};
+  return {bar, toggleInput, quickAddBtn, notice};
 }
 
 export function mountAuthoringQuiz({
@@ -179,8 +170,10 @@ export function mountAuthoringQuiz({
   };
 
   const controls = createQuizModeBar(doc, {readOnly, signal});
+  const headerMeta = root.querySelector('[data-authoring-stage-meta]');
   const stageHeading = stage.querySelector('.unit-stage-heading');
-  if (stageHeading) stageHeading.after(controls.bar);
+  if (headerMeta) headerMeta.append(controls.bar);
+  else if (stageHeading) stageHeading.after(controls.bar);
   else stage.querySelector('.unit-watch')?.prepend(controls.bar);
 
   const markerList = stage.querySelector('[data-evaluation-markers]');
@@ -298,9 +291,6 @@ export function mountAuthoringQuiz({
         ? 'Assignment type cannot be changed after a student has started.'
         : 'Switch between regular assignment and quiz assignment';
     }
-    const count = (effectiveItem()?.assessment?.questions || []).length;
-    controls.openBtn.hidden = !quizOn;
-    controls.openBtn.textContent = count ? `Questions (${count})` : 'Questions';
     if (controls.quickAddBtn) {
       controls.quickAddBtn.hidden = !quizOn || hasVisibleVideoToolbar;
       controls.quickAddBtn.disabled = switching || locked() || !canWrite();
@@ -462,7 +452,6 @@ export function mountAuthoringQuiz({
   }
 
   controls.toggleInput?.addEventListener('change', () => { void handleToggleChange(); }, {signal});
-  controls.openBtn.addEventListener('click', () => openQuestionsPanel(), {signal});
   controls.quickAddBtn?.addEventListener('click', () => openAddQuickQuestion(), {signal});
   cancelStagedBtn?.addEventListener('click', () => cancelStagedSwitch(), {signal});
   const syncFormTime = () => {

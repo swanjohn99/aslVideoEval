@@ -905,7 +905,6 @@ test('web/studio-authoring-quiz.js covers editable quiz lifecycle, staged switch
     isBusyFn: () => busy
   });
   const toggle = h.stage.querySelector('[data-quiz-mode-toggle]');
-  const openBtn = h.stage.querySelector('[data-open-quiz-questions]');
   const quickAddBtn = h.stage.querySelector('[data-quiz-quick-add]');
   const switchDialog = h.stage.querySelector('[data-quiz-switch-dialog]');
   const swCancel = switchDialog.querySelector('[data-quiz-switch-cancel]');
@@ -914,7 +913,7 @@ test('web/studio-authoring-quiz.js covers editable quiz lifecycle, staged switch
   const previewBtn = quizHost.querySelector('[data-quiz-preview]');
 
   assert.equal(h.api.isQuizMode(), false);
-  assert.equal(openBtn.hidden, true);
+  assert.equal(h.stage.querySelector('[data-open-quiz-questions]'), null);
 
   // Busy preflight blocker
   busy = true;
@@ -1007,8 +1006,8 @@ test('web/studio-authoring-quiz.js covers editable quiz lifecycle, staged switch
   assert.equal(h.seeks.at(-1), 5);
   assert.equal(quizHost.hidden, false);
 
-  // Open via Questions button & close via evalPanel onClose
-  openBtn.click();
+  // Open Questions panel & close via evalPanel onClose
+  h.api.openQuestionsPanel();
   assert.equal(h.evalPanel.triggerClose(), true);
   assert.equal(quizHost.hidden, true);
 
