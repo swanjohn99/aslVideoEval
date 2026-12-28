@@ -789,8 +789,9 @@ test('Post-insertion visibility: selects Draft filter while preserving search/ta
   let selection = organizerSelection({statuses: ['published'], tagIds: ['tag-asl'], favoritesOnly: true}, labels, 'teaching');
   let searchQuery = 'ASL';
   const selectDraftPreservingOthers = () => {
+    const alreadyDraft = selection.statuses.length === 1 && selection.statuses[0] === 'draft';
     selection = organizerSelection({...selection, statuses: ['draft']}, labels, 'teaching');
-    return true;
+    return !alreadyDraft;
   };
   const visibleIds = () => {
     const filtered = organizedClasses(courses, selection, memberships, Date.now(), favorites, 'desc');
@@ -813,9 +814,27 @@ test('Post-insertion visibility: selects Draft filter while preserving search/ta
   assert.equal(selection.favoritesOnly, true, 'Favorites filter must be preserved');
   assert.equal(searchQuery, 'ASL', 'Search query must be preserved');
   assert.equal(hiddenResult.hiddenCount, 1);
-  assert.equal(statusMessage, 'Class added successfully as a draft. Some newly added classes may be hidden by your current filters.');
+  assert.equal(
+    statusMessage,
+    'Class added successfully as a draft. Switched to Drafts. Some newly added classes are hidden by your current search, tag, or favorite filters.'
+  );
 
-  // 2) Existing Draft filter remains selected; clear tag/favorite so new draft is visible -> NO hidden warning!
+  // 1b) Published-only -> Drafts with no hiding filters -> confirms switch to Drafts without hidden warning!
+  selection = organizerSelection({statuses: ['published'], tagIds: [], favoritesOnly: false}, labels, 'teaching');
+  const switchedVisibleResult = finalizeAdditiveInsertion({
+    insertedIds: [newDraftCourse.id],
+    itemLabel: 'class',
+    pluralLabel: 'classes',
+    baseMessage: 'Class added successfully as a draft.',
+    selectDraftFilter: selectDraftPreservingOthers,
+    getVisibleIds: visibleIds,
+    onStatus: msg => { statusMessage = msg; }
+  });
+  assert.equal(switchedVisibleResult.selectedDraft, true);
+  assert.equal(switchedVisibleResult.hiddenCount, 0);
+  assert.equal(statusMessage, 'Class added successfully as a draft. Switched to Drafts to display your newly added class.');
+
+  // 2) Existing Draft filter remains selected; no hiding filters -> NO switched/hidden warning!
   selection = organizerSelection({statuses: ['draft'], tagIds: [], favoritesOnly: false}, labels, 'teaching');
   const visibleResult = finalizeAdditiveInsertion({
     insertedIds: [newDraftCourse.id],
@@ -827,6 +846,7 @@ test('Post-insertion visibility: selects Draft filter while preserving search/ta
     onStatus: msg => { statusMessage = msg; }
   });
   assert.deepEqual(selection.statuses, ['draft']);
+  assert.equal(visibleResult.selectedDraft, false);
   assert.equal(visibleResult.hiddenCount, 0);
   assert.equal(statusMessage, 'Class added successfully as a draft.');
 
@@ -878,7 +898,7 @@ test('Post-insertion visibility: selects Draft filter while preserving search/ta
     getVisibleIds: () => ['u-1']
   });
   assert.equal(zipHidden.hiddenCount, 1);
-  assert.equal(zipHidden.message, 'Imported 2 entries. (1 identical skipped) Some newly added units may be hidden by your current filters.');
+  assert.equal(zipHidden.message, 'Imported 2 entries. (1 identical skipped) Some newly added units are hidden by your current search, tag, or favorite filters.');
 
   // 5) Partial failure in savePreparedLibraryEntries records actual saved entries for accurate reporting.
   let saveAttempts = 0;
@@ -901,8 +921,8 @@ test('Post-insertion visibility: selects Draft filter while preserving search/ta
   // 6) Verify real production wiring across organizer, Classes, and Library controllers.
   const organizerSrc = readFileSync(new URL('../../../web/class-organizer-ui.js', import.meta.url), 'utf8');
   assert.ok(
-    organizerSrc.includes("showDraft:()=>view==='teaching'&&!hideStatuses&&change({statuses:['draft']})"),
-    'organizer.showDraft must switch to Drafts without clearing tagIds/favoritesOnly and no-op when hideStatuses is true'
+    organizerSrc.includes("return change({statuses:['draft']})&&!alreadyDraft;"),
+    'organizer.showDraft must switch to Drafts without clearing tagIds/favoritesOnly and report whether it switched'
   );
   const previewSrc = readFileSync(new URL('../../../web/classes-data/preview.js', import.meta.url), 'utf8');
   assert.ok(previewSrc.includes('finalizeAdditiveInsertion'), 'preview.js must use shared finalizeAdditiveInsertion');
