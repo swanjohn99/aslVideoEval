@@ -663,31 +663,23 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
     $('[data-capture]').textContent = `Capture ${time(draft()?.captured ? draft().timestamp : player.currentTime)}`;
     $('[data-captured]').textContent = draft()?.captured ? 'Timestamp captured' : '';
     const attached = draft()?.file;
-    const hasDraftText = draftHasText(draft());
-    const hasDraftVideo = Boolean(attached);
     const options=composerOptions();
-    const emptyDraft = (!draft()?.body.trim() && !attached) || (hasDraftText && hasDraftVideo) || !composerEditor.isValid() || !draftAllowed(draft(),options) || (draft()?.instruction&&instructionsLocked());
-    composerEditor.element.hidden=!options.text || hasDraftVideo;
-    clearRestrictedText.hidden=options.text||!hasDraftText||posting||Boolean(selected&&readPending(selected));
+    const emptyDraft = (!draft()?.body.trim() && !attached) || !composerEditor.isValid() || !draftAllowed(draft(),options) || (draft()?.instruction&&instructionsLocked());
+    composerEditor.element.hidden=!options.text;
+    clearRestrictedText.hidden=options.text||!draftHasText(draft())||posting||Boolean(selected&&readPending(selected));
     $('[data-record-feedback]').hidden=$('[data-upload-feedback]').hidden=!options.video;
     $('[data-submit]').disabled = posting || emptyDraft || participationBlocked();
     $('[data-save-draft]').disabled = posting || emptyDraft || !isBlobLesson(selected) || participationBlocked();
     $('[data-save-draft]').hidden = !isBlobLesson(selected);
     const showQuestionComposer = canAuthorQuizCheckpoint();
     questionControls.setVisible(showQuestionComposer);
-    $('#unit-comment-body').readOnly = hasDraftVideo || posting || !!(selected && readPending(selected));
-    composerEditor.setDisabled(!options.text || hasDraftVideo || posting || !!(selected && readPending(selected)) || participationBlocked());
+    $('#unit-comment-body').readOnly = posting || !!(selected && readPending(selected));
+    composerEditor.setDisabled(!options.text || posting || !!(selected && readPending(selected)) || participationBlocked());
     $('[data-video-selected]').textContent = attached ? attached.name || 'Recorded video' : '';
     $('[data-preview-feedback]').hidden = !attached;
     $('[data-remove-feedback]').hidden = !attached;
     syncComposerLabels();
-    const separateHint = hasDraftText ? 'Video and text must be posted separately. Clear text to add a video.' : '';
-    for (const selector of ['[data-record-feedback]', '[data-upload-feedback]']) {
-      const btn = $(selector);
-      btn.disabled = hasDraftText || posting || !!(selected && readPending(selected)) || participationBlocked() || Boolean(draft()?.instruction&&instructionsLocked());
-      btn.title = separateHint;
-    }
-    for (const selector of ['[data-preview-feedback]', '[data-remove-feedback]']) {
+    for (const selector of ['[data-record-feedback]', '[data-upload-feedback]', '[data-preview-feedback]', '[data-remove-feedback]']) {
       $(selector).disabled = posting || !!(selected && readPending(selected)) || participationBlocked() || Boolean(draft()?.instruction&&instructionsLocked());
     }
     for (const node of root.querySelectorAll('[data-timestamp]')) {
@@ -2191,14 +2183,30 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
     if (!composerEditor.isValid()) throw Error('Finish inserting files or correct the formatting first.');
     if (questionControls.isChecked() && commentAttachments(entryDraft.rich_text).length) throw Error('Remove attachments before creating a quiz checkpoint.');
     const record = buildCommentRecord(target, entryDraft, 'published', true);
+    const companionText = record.companionText || null;
+    const videoRecord = {...record, companionText: null};
     const destination = {id: target.id, class_id: target.class_id, is_assignment: !!target.is_assignment,
       publication_state: target.publication_state, locked: !!target.locked, student_started: !!target.student_started};
+    if (companionText) {
+      await postPending(target, {
+        ...videoRecord,
+        commentId: companionText.id,
+        requestId: crypto.randomUUID(),
+        body: companionText.body,
+        ...(Array.isArray(companionText.rich_text) ? {rich_text: companionText.rich_text} : {}),
+        commentKind: 'text',
+        jobId: null,
+        assetId: null,
+        localId: null,
+        resume: false
+      });
+    }
     posting = true; updateTimeline();
     try {
-      if (embedded) await onQueueInstructionVideo(file, record);
-      else await storage.mediaSession.enqueueComment(file, {target: destination, record, isDraftIsolated});
-      if (commentDrafts.get(id)?.commentId === record.commentId) {
-        commentDrafts.delete(id); clearComposerDraft(localStorage, userId, record.targetId);
+      if (embedded) await onQueueInstructionVideo(file, videoRecord);
+      else await storage.mediaSession.enqueueComment(file, {target: destination, record: videoRecord, isDraftIsolated});
+      if (commentDrafts.get(id)?.commentId === videoRecord.commentId) {
+        commentDrafts.delete(id); clearComposerDraft(localStorage, userId, videoRecord.targetId);
       }
       if (!destroyed && selected?.id === target.id) {
         $('#unit-comment-body').value = ''; composerEditor.set({}); replyTarget = null; closeComposer(); updateReplyBanner();
@@ -2213,7 +2221,6 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
     if (!writable()) return;
     const entryDraft = commentDrafts.get(id);
     if (!entryDraft) throw new Error('The comment draft is no longer available.');
-    if (draftHasText(entryDraft)) throw new Error('Video and text must be posted separately. Clear text before adding a video.');
     const target = selected && draftKey(selected) === id ? selected : null;
     if(!isTeacher&&target&&(!composerOptions().video||participationBlocked()))throw Error('Video comments are unavailable.');
     if(target&&entryDraft.instruction&&instructionsLocked(target))throw Error(instructionLockMessage);
@@ -2253,10 +2260,6 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
 
   const startCommentRecording = async () => {
     if (!selected || posting || !composerOptions().video || participationBlocked()) return;
-    if (draftHasText(draft())) {
-      say('Video and text must be posted separately. Clear text before recording a video.', true);
-      return;
-    }
     const target = selected;
     const isStudentAssignment = !isTeacher && Boolean(target.is_assignment);
     let effective = {
@@ -2300,10 +2303,6 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
   $('[data-record-feedback]').onclick = () => { void startCommentRecording(); };
   $('[data-upload-feedback]').onclick = () => {
     if (!selected || posting || !composerOptions().video || participationBlocked()) return;
-    if (draftHasText(draft())) {
-      say('Video and text must be posted separately. Clear text before uploading a video.', true);
-      return;
-    }
     if (!isTeacher && selected.is_assignment && selected.continuous_recording_only) {
       say('This assignment requires continuous camera recording. Video uploads are not allowed.', true);
       return;
@@ -2315,10 +2314,6 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
     const file = event.target.files?.[0], id = selected && draftKey(selected);
     event.target.value = '';
     if (!id || !file || posting || !composerOptions().video || participationBlocked()) return;
-    if (draftHasText(draft())) {
-      say('Video and text must be posted separately. Clear text before uploading a video.', true);
-      return;
-    }
     if (!isTeacher && selected?.is_assignment && selected.continuous_recording_only) {
       say('This assignment requires continuous camera recording. Video uploads are not allowed.', true);
       return;
@@ -2383,30 +2378,46 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
           if (!assetId) throw Object.assign(new Error('The saved video has no server asset.'), {uploadFailed: true});
         }
         if (storage.user?.id !== userId) throw new Error('The active account changed.');
-        await ensureCommentAttachmentsReady(storage,record.rich_text);
+        await ensureCommentAttachmentsReady(storage, record.rich_text || record.companionText?.rich_text);
         if (storage.user?.id !== userId) throw new Error('The active account changed.');
         if (isBlobLesson(target)) {
           const latest = await loadLatestBlobStateForPost(target);
           const createdAt = record.createdAt || Date.now();
           const bodyText = assetId ? '' : String(record.body || '').trim();
           const richTextPayload = !assetId && Array.isArray(record.rich_text) ? {rich_text: record.rich_text} : {};
+          const companionText = assetId && record.companionText ? record.companionText : null;
+          const appendUnique = (list, items) => {
+            const seen = new Set(list.map(c => c.id));
+            return [...list, ...items.filter(item => !seen.has(item.id))];
+          };
           const statusValue = record.status === 'draft' ? 'draft' : 'published';
           assertReplyAllowed(record);
           if (isTeacher && record.replyTarget) {
             const thread = (latest.student_threads || []).find(t => t.student_id === record.replyTarget.student_id);
             const existingReplies = thread?.teacher_replies || [];
-            const nextReplies = existingReplies.some(r => r.id === record.commentId)
-              ? existingReplies
-              : [...existingReplies, {
-                  id: record.commentId,
-                  target_comment_id: record.replyTarget.comment_id,
-                  timestamp: record.timestamp ?? null,
-                  body: bodyText,
-                  ...richTextPayload,
-                  asset_id: assetId,
-                  status: statusValue,
-                  created_at: createdAt
-                }];
+            const addedReplies = [
+              ...(companionText ? [{
+                id: companionText.id,
+                target_comment_id: record.replyTarget.comment_id,
+                timestamp: record.timestamp ?? null,
+                body: companionText.body,
+                ...(Array.isArray(companionText.rich_text) ? {rich_text: companionText.rich_text} : {}),
+                asset_id: null,
+                status: statusValue,
+                created_at: createdAt
+              }] : []),
+              {
+                id: record.commentId,
+                target_comment_id: record.replyTarget.comment_id,
+                timestamp: record.timestamp ?? null,
+                body: bodyText,
+                ...richTextPayload,
+                asset_id: assetId,
+                status: statusValue,
+                created_at: createdAt
+              }
+            ];
+            const nextReplies = appendUnique(existingReplies, addedReplies);
             await request(`/api/classes-data/lessons/${encodeURIComponent(target.id)}/student-comments/${encodeURIComponent(record.replyTarget.student_id)}/replies`, {
               method: 'POST',
               body: JSON.stringify({
@@ -2421,35 +2432,45 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
             if (record.commentKind === 'question' && (!target.is_assignment || !usesStudyComments(target, latest))) {
               throw new Error('Quiz checkpoints can only be added to unlocked assignment instructions.');
             }
-            const newComment = {
-              id: record.commentId,
-              timestamp: record.timestamp,
-              parent_comment_id: record.parentCommentId || null,
-              comment_kind: record.commentKind || (assetId ? 'video' : 'text'),
-              ...(record.question ? {question: record.question} : {}),
-              body: bodyText,
-              ...(Array.isArray(record.rich_text)?{rich_text:record.rich_text}:{}),
-              asset_id: assetId,
-              status: statusValue,
-              created_at: createdAt
-            };
+            const addedComments = [
+              ...(companionText ? [{
+                id: companionText.id,
+                timestamp: record.timestamp,
+                parent_comment_id: record.parentCommentId || null,
+                comment_kind: 'text',
+                body: companionText.body,
+                ...(Array.isArray(companionText.rich_text) ? {rich_text: companionText.rich_text} : {}),
+                asset_id: null,
+                status: statusValue,
+                created_at: createdAt
+              }] : []),
+              {
+                id: record.commentId,
+                timestamp: record.timestamp,
+                parent_comment_id: record.parentCommentId || null,
+                comment_kind: record.commentKind || (assetId ? 'video' : 'text'),
+                ...(record.question ? {question: record.question} : {}),
+                body: bodyText,
+                ...richTextPayload,
+                asset_id: assetId,
+                status: statusValue,
+                created_at: createdAt
+              }
+            ];
             if (usesInstructionSnapshot(target)) {
               const existingComments = latest.teacher_comments || [];
-              const nextComments = existingComments.some(c => c.id === record.commentId)
-                ? existingComments
-                : [...existingComments, newComment];
+              const nextComments = appendUnique(existingComments, addedComments);
               await saveUpdatedTeacherComments(nextComments);
             } else if (record.instruction !== false && usesStudyComments(target, latest)) {
               const existingStudy = Array.isArray(selected?.comments) ? selected.comments : [];
-              const nextStudy = existingStudy.some(c => c.id === record.commentId)
-                ? existingStudy
-                : [...existingStudy, newComment];
+              const nextStudy = appendUnique(existingStudy, addedComments);
               await saveUpdatedStudyComments(nextStudy);
             } else {
               const existingComments = latest.teacher_comments || [];
-              const nextComments = existingComments.some(c => c.id === record.commentId)
-                ? existingComments
-                : [...existingComments, {...newComment, ...(typeof record.instruction === 'boolean' ? {instruction: record.instruction} : {})}];
+              const nextComments = appendUnique(existingComments, addedComments.map(entry => ({
+                ...entry,
+                ...(typeof record.instruction === 'boolean' ? {instruction: record.instruction} : {})
+              })));
               await request(`/api/classes-data/lessons/${encodeURIComponent(target.id)}/teacher-comments`, {
                 method: 'POST',
                 body: JSON.stringify({
@@ -2464,18 +2485,29 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
           } else {
             const ownThread = (latest.student_threads || []).find(t => t.student_id === userId);
             const existingComments = ownThread?.comments || [];
-            const nextComments = existingComments.some(c => c.id === record.commentId)
-              ? existingComments
-              : [...existingComments, {
-                  id: record.commentId,
-                  timestamp: record.timestamp,
-                  parent_comment_id: record.parentCommentId || null,
-                  body: bodyText,
-                  ...richTextPayload,
-                  asset_id: assetId,
-                  status: statusValue,
-                  created_at: createdAt
-                }];
+            const addedComments = [
+              ...(companionText ? [{
+                id: companionText.id,
+                timestamp: record.timestamp,
+                parent_comment_id: record.parentCommentId || null,
+                body: companionText.body,
+                ...(Array.isArray(companionText.rich_text) ? {rich_text: companionText.rich_text} : {}),
+                asset_id: null,
+                status: statusValue,
+                created_at: createdAt
+              }] : []),
+              {
+                id: record.commentId,
+                timestamp: record.timestamp,
+                parent_comment_id: record.parentCommentId || null,
+                body: bodyText,
+                ...richTextPayload,
+                asset_id: assetId,
+                status: statusValue,
+                created_at: createdAt
+              }
+            ];
+            const nextComments = appendUnique(existingComments, addedComments);
             await request(`/api/classes-data/lessons/${encodeURIComponent(target.id)}/student-comments`, {
               method: 'POST',
               body: JSON.stringify({
@@ -2571,6 +2603,13 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
       : null;
 
     const isVideoRecord = Boolean(!isQuizQuestion && (hasNewVideo || entryDraft.file || entryDraft.assetId || entryDraft.jobId || entryDraft.localId));
+    const companionText = isVideoRecord && draftHasText(entryDraft)
+      ? {
+          id: crypto.randomUUID(),
+          body: String(entryDraft.body || '').trim(),
+          ...(isBlobLesson(target) && Array.isArray(entryDraft.rich_text) ? {rich_text: entryDraft.rich_text} : {})
+        }
+      : null;
     return {
       targetId: commentVideoId(target),
       assignmentVersion:target.definition_revision,
@@ -2579,6 +2618,7 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
       createdAt: Date.now(),
       body: isVideoRecord ? '' : entryDraft.body,
       ...(!isQuizQuestion&&!isVideoRecord&&isBlobLesson(target)&&Array.isArray(entryDraft.rich_text)?{rich_text:entryDraft.rich_text}:{}),
+      ...(companionText ? {companionText} : {}),
       status: statusValue,
       replyTarget: effectiveReplyTarget,
       parentCommentId,
@@ -2618,7 +2658,6 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
   function composerDraftReady(entryDraft){
     if(entryDraft?.instruction&&instructionsLocked()){say(instructionLockMessage,true);return false;}
     if(composerEditor.hasPending()){say('Files are still being prepared. Finish preparation before saving.',true);return false;}
-    if(draftHasText(entryDraft)&&Boolean(entryDraft?.file))return false;
     return composerEditor.isValid()&&Boolean(entryDraft?.body.trim()||entryDraft?.file)&&draftAllowed(entryDraft,composerOptions());
   }
 
