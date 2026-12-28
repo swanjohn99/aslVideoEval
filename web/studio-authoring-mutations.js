@@ -75,10 +75,7 @@ export function buildAddInstructionPatch(item, entry = {}, {
     : nonEmpty(entry.assetId)
       ? [{instanceId: nonEmpty(entry.videoInstanceId) || newId(), assetId: nonEmpty(entry.assetId)}]
       : [];
-  const richText = videos.length > 0 ? [] : normalizeRichTextInput(entry);
-  if (videos.length > 0 && normalizeRichTextInput(entry).length > 0) {
-    throw mutationError('INVALID_REQUEST', 'Video and text instructions must be stored separately.');
-  }
+  const richText = normalizeRichTextInput(entry);
   const content = {richText, videos};
   if (!hasMeaningfulContent(content)) {
     throw mutationError('INVALID_REQUEST', 'Enter instruction text, attach a file, or choose a video.');
@@ -114,9 +111,6 @@ export function buildEditInstructionPatch(item, targetId, entry = {}, {now = Dat
   }
   const policy = authoringPolicy(item, {selectedRecord: target, readOnly});
   assertStudioActionAllowed(policy, 'editInstruction');
-  if (target.content?.videos?.length > 0) {
-    throw mutationError('READ_ONLY', 'Text editing is disabled on video instructions.');
-  }
 
   const nextRichText = normalizeRichTextInput(entry);
   const nextContent = {
