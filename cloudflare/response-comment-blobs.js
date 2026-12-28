@@ -235,10 +235,15 @@ async function loadAttemptRows(db,classId,assignmentId,studentId){
   }
 }
 
-async function enforceAndRecordVideoLimits(db,{classId,assignmentId,studentId,matchedItem,assetId,recordingSource,attemptId=null,now}){
-  const effective=await loadEffectiveAssessmentForStudent(db,classId,assignmentId,studentId,matchedItem);
-  if(effective.type!=='submission')return {effective,attemptStmt:null};
+function buildSourceGuard(liveSourceIds){
+  if(!liveSourceIds.length)return {sql:'',args:[]};
+  return {
+    sql:` AND (SELECT COUNT(*) FROM library_blobs WHERE entry_id IN (${liveSourceIds.map(()=>'?').join(',')}))=?`,
+    args:[...liveSourceIds,liveSourceIds.length]
+  };
+}
 
+async function assertVideoLimitCompliance(db,effective,assetId,recordingSource){
   if(effective.continuous_recording&&recordingSource==='uploaded'){
     throw err('CONTINUOUS_RECORDING_REQUIRED','This assignment requires continuous camera recording. Video uploads are not allowed.',400);
   }
@@ -248,25 +253,67 @@ async function enforceAndRecordVideoLimits(db,{classId,assignmentId,studentId,ma
       throw err('TIME_LIMIT_EXCEEDED',`This recording exceeds your ${effective.time_limit_seconds}-second time limit.`,400);
     }
   }
+}
+
+function assertAttemptsRemaining(effective,attemptsUsed){
+  if(effective.max_attempts!==null&&attemptsUsed>=effective.max_attempts){
+    throw err(
+      'ATTEMPT_LIMIT_REACHED',
+      `You have used all ${effective.max_attempts} allowed recording attempt${effective.max_attempts===1?'':'s'} for this assignment.`,
+      409
+    );
+  }
+}
+
+function findExplicitAttempt(rows,attemptId,assetId){
+  const target=rows.find(r=>r.id===attemptId);
+  if(!target){
+    throw err('ATTEMPT_NOT_FOUND','The recording attempt could not be found.',404);
+  }
+  if(target.status==='submitted'&&target.asset_id&&target.asset_id!==assetId){
+    throw err('ATTEMPT_ALREADY_USED','This recording attempt has already been submitted.',409);
+  }
+  return target;
+}
+
+function completeAttemptStatement(db,{classId,assignmentId,studentId,attemptId,assetId,now}){
+  return db.prepare(`
+    UPDATE class_blob_assignment_attempts
+    SET status='submitted',asset_id=?,submitted_at=?
+    WHERE id=? AND class_id=? AND assignment_id=? AND student_id=?
+  `).bind(assetId,now,attemptId,classId,assignmentId,studentId);
+}
+
+function insertSubmittedAttemptStatement(db,{classId,assignmentId,studentId,attemptNumber,assetId,effective,now}){
+  const newAttemptId=crypto.randomUUID();
+  return db.prepare(`
+    INSERT INTO class_blob_assignment_attempts(
+      id,class_id,assignment_id,student_id,attempt_number,status,asset_id,
+      effective_time_limit_seconds,effective_continuous_recording,effective_max_attempts,started_at,submitted_at
+    ) VALUES(?,?,?,?,?,'submitted',?,?,?,?,?,?)
+  `).bind(
+    newAttemptId,classId,assignmentId,studentId,attemptNumber,assetId,
+    effective.timed_recording?effective.time_limit_seconds:null,
+    effective.continuous_recording?1:0,
+    effective.max_attempts,
+    now,now
+  );
+}
+
+async function enforceAndRecordVideoLimits(db,{classId,assignmentId,studentId,matchedItem,assetId,recordingSource,attemptId=null,now}){
+  const effective=await loadEffectiveAssessmentForStudent(db,classId,assignmentId,studentId,matchedItem);
+  if(effective.type!=='submission')return {effective,attemptStmt:null};
+
+  await assertVideoLimitCompliance(db,effective,assetId,recordingSource);
 
   const {available,rows}=await loadAttemptRows(db,classId,assignmentId,studentId);
   if(!available)return {effective,attemptStmt:null};
 
   if(validId(attemptId)){
-    const target=rows.find(r=>r.id===attemptId);
-    if(!target){
-      throw err('ATTEMPT_NOT_FOUND','The recording attempt could not be found.',404);
-    }
-    if(target.status==='submitted'&&target.asset_id&&target.asset_id!==assetId){
-      throw err('ATTEMPT_ALREADY_USED','This recording attempt has already been submitted.',409);
-    }
+    findExplicitAttempt(rows,attemptId,assetId);
     return {
       effective,
-      attemptStmt:db.prepare(`
-        UPDATE class_blob_assignment_attempts
-        SET status='submitted',asset_id=?,submitted_at=?
-        WHERE id=? AND class_id=? AND assignment_id=? AND student_id=?
-      `).bind(assetId,now,attemptId,classId,assignmentId,studentId)
+      attemptStmt:completeAttemptStatement(db,{classId,assignmentId,studentId,attemptId,assetId,now})
     };
   }
 
@@ -275,40 +322,19 @@ async function enforceAndRecordVideoLimits(db,{classId,assignmentId,studentId,ma
   if(openAttempt){
     return {
       effective,
-      attemptStmt:db.prepare(`
-        UPDATE class_blob_assignment_attempts
-        SET status='submitted',asset_id=?,submitted_at=?
-        WHERE id=? AND class_id=? AND assignment_id=? AND student_id=?
-      `).bind(assetId,now,openAttempt.id,classId,assignmentId,studentId)
+      attemptStmt:completeAttemptStatement(db,{classId,assignmentId,studentId,attemptId:openAttempt.id,assetId,now})
     };
   }
 
   const attemptsUsed=rows.length;
-  if(effective.max_attempts!==null&&attemptsUsed>=effective.max_attempts){
-    throw err(
-      'ATTEMPT_LIMIT_REACHED',
-      `You have used all ${effective.max_attempts} allowed recording attempt${effective.max_attempts===1?'':'s'} for this assignment.`,
-      409
-    );
-  }
+  assertAttemptsRemaining(effective,attemptsUsed);
 
   // Record attempt history when a limit is configured or a camera/video submission is accepted.
-  const nextNumber=attemptsUsed+1;
-  const newAttemptId=crypto.randomUUID();
   return {
     effective,
-    attemptStmt:db.prepare(`
-      INSERT INTO class_blob_assignment_attempts(
-        id,class_id,assignment_id,student_id,attempt_number,status,asset_id,
-        effective_time_limit_seconds,effective_continuous_recording,effective_max_attempts,started_at,submitted_at
-      ) VALUES(?,?,?,?,?,'submitted',?,?,?,?,?,?)
-    `).bind(
-      newAttemptId,classId,assignmentId,studentId,nextNumber,assetId,
-      effective.timed_recording?effective.time_limit_seconds:null,
-      effective.continuous_recording?1:0,
-      effective.max_attempts,
-      now,now
-    )
+    attemptStmt:insertSubmittedAttemptStatement(db,{
+      classId,assignmentId,studentId,attemptNumber:attemptsUsed+1,assetId,effective,now
+    })
   };
 }
 
@@ -350,6 +376,56 @@ export async function loadStudentAssignmentAttempts(database,studentId,assignmen
   };
 }
 
+async function verifyAttemptStartEligibility(db,{studentId,assignmentId,assignmentVersion,matchedItem}){
+  if(matchedItem.assessment?.type==='quiz'){
+    throw err('INVALID_REQUEST','Recording attempts do not apply to video quizzes.',400);
+  }
+  const priorResp=await db.prepare(
+    'SELECT locked,assignment_version FROM assignment_response_blobs WHERE assignment_id=? AND student_id=?'
+  ).bind(assignmentId,studentId).first();
+  if(priorResp?.locked){
+    throw err('SUBMISSION_LOCKED','Your teacher has started evaluating or locked this assignment.',409);
+  }
+  if(priorResp&&priorResp.assignment_version!==assignmentVersion){
+    throw err('VERSION_MISMATCH','This assignment was updated. Refresh before starting a new attempt.',409,{
+      server_assignment_version:priorResp.assignment_version
+    });
+  }
+  return priorResp?[]:assertLinkedSourcesLive(db,matchedItem);
+}
+
+async function insertStartedAttemptBatch(db,context,{classId,assignmentId,studentId,assignmentVersion,attemptId,attemptNumber,effective,liveSourceIds,now}){
+  const {sql:sourceGuardSql,args:sourceGuardArgs}=buildSourceGuard(liveSourceIds);
+  const [insertAttempt]=await db.batch([
+    db.prepare(`
+      INSERT INTO class_blob_assignment_attempts(
+        id,class_id,assignment_id,student_id,attempt_number,status,asset_id,
+        effective_time_limit_seconds,effective_continuous_recording,effective_max_attempts,started_at,submitted_at
+      ) SELECT ?,?,?,?,?, 'started', NULL, ?, ?, ?, ?, NULL
+      WHERE ${studentWriteGuard}${sourceGuardSql}
+    `).bind(
+      attemptId,classId,assignmentId,studentId,attemptNumber,
+      effective.timed_recording?effective.time_limit_seconds:null,
+      effective.continuous_recording?1:0,
+      effective.max_attempts,
+      now,
+      classId,studentId,context.class_revision,assignmentId,...sourceGuardArgs
+    ),
+    db.prepare(`
+      INSERT OR IGNORE INTO assignment_response_blobs(
+        assignment_id,student_id,class_id,assignment_version,
+        started_at,submitted_at,student_revision,teacher_revision,
+        published_at,locked,submitted_data,teacher_feedback_data,published_feedback_data,updated_at
+      ) SELECT ?,?,?,?,?,NULL,0,0,NULL,0,NULL,NULL,NULL,?
+      WHERE ${studentWriteGuard}${sourceGuardSql}
+    `).bind(
+      assignmentId,studentId,classId,assignmentVersion,now,now,
+      classId,studentId,context.class_revision,assignmentId,...sourceGuardArgs
+    )
+  ]);
+  return Boolean(insertAttempt?.meta?.changes);
+}
+
 export async function startStudentAssignmentAttempt(database,studentId,assignmentId,{class_id,assignment_version},now=Date.now()){
   if(!validId(studentId)||!validId(assignmentId)||!validId(class_id)||!validId(assignment_version)){
     throw err('INVALID_REQUEST','Invalid attempt start parameters.',400);
@@ -360,72 +436,30 @@ export async function startStudentAssignmentAttempt(database,studentId,assignmen
     await gunzipJson(context.teacher_data,null,MAX_CLASS_JSON_BYTES),
     assignmentId,assignment_version,now,Boolean(context.assignment_accessible)
   );
-  if(matchedItem.assessment?.type==='quiz'){
-    throw err('INVALID_REQUEST','Recording attempts do not apply to video quizzes.',400);
-  }
-  const priorResp=await db.prepare(
-    'SELECT locked,assignment_version FROM assignment_response_blobs WHERE assignment_id=? AND student_id=?'
-  ).bind(assignmentId,studentId).first();
-  if(priorResp?.locked){
-    throw err('SUBMISSION_LOCKED','Your teacher has started evaluating or locked this assignment.',409);
-  }
-  if(priorResp&&priorResp.assignment_version!==assignment_version){
-    throw err('VERSION_MISMATCH','This assignment was updated. Refresh before starting a new attempt.',409,{
-      server_assignment_version:priorResp.assignment_version
-    });
-  }
-  let liveSourceIds=[];
-  if(!priorResp){
-    liveSourceIds=await assertLinkedSourcesLive(db,matchedItem);
-  }
+  const liveSourceIds=await verifyAttemptStartEligibility(db,{
+    studentId,assignmentId,assignmentVersion:assignment_version,matchedItem
+  });
 
   const effective=await loadEffectiveAssessmentForStudent(db,class_id,assignmentId,studentId,matchedItem);
   const {rows}=await loadAttemptRows(db,class_id,assignmentId,studentId);
   const attemptsUsed=rows.length;
-  if(effective.max_attempts!==null&&attemptsUsed>=effective.max_attempts){
-    throw err(
-      'ATTEMPT_LIMIT_REACHED',
-      `You have used all ${effective.max_attempts} allowed recording attempt${effective.max_attempts===1?'':'s'} for this assignment.`,
-      409
-    );
-  }
+  assertAttemptsRemaining(effective,attemptsUsed);
 
   const attemptId=crypto.randomUUID();
   const nextNumber=attemptsUsed+1;
-  const sourceGuardSql=liveSourceIds.length
-    ?` AND (SELECT COUNT(*) FROM library_blobs WHERE entry_id IN (${liveSourceIds.map(()=>'?').join(',')}))=?`
-    :'';
-  const sourceGuardArgs=liveSourceIds.length?[...liveSourceIds,liveSourceIds.length]:[];
+  const inserted=await insertStartedAttemptBatch(db,context,{
+    classId:class_id,
+    assignmentId,
+    studentId,
+    assignmentVersion:assignment_version,
+    attemptId,
+    attemptNumber:nextNumber,
+    effective,
+    liveSourceIds,
+    now
+  });
 
-  const [insertAttempt]=await db.batch([
-    db.prepare(`
-      INSERT INTO class_blob_assignment_attempts(
-        id,class_id,assignment_id,student_id,attempt_number,status,asset_id,
-        effective_time_limit_seconds,effective_continuous_recording,effective_max_attempts,started_at,submitted_at
-      ) SELECT ?,?,?,?,?, 'started', NULL, ?, ?, ?, ?, NULL
-      WHERE ${studentWriteGuard}${sourceGuardSql}
-    `).bind(
-      attemptId,class_id,assignmentId,studentId,nextNumber,
-      effective.timed_recording?effective.time_limit_seconds:null,
-      effective.continuous_recording?1:0,
-      effective.max_attempts,
-      now,
-      class_id,studentId,context.class_revision,assignmentId,...sourceGuardArgs
-    ),
-    db.prepare(`
-      INSERT OR IGNORE INTO assignment_response_blobs(
-        assignment_id,student_id,class_id,assignment_version,
-        started_at,submitted_at,student_revision,teacher_revision,
-        published_at,locked,submitted_data,teacher_feedback_data,published_feedback_data,updated_at
-      ) SELECT ?,?,?,?,?,NULL,0,0,NULL,0,NULL,NULL,NULL,?
-      WHERE ${studentWriteGuard}${sourceGuardSql}
-    `).bind(
-      assignmentId,studentId,class_id,assignment_version,now,now,
-      class_id,studentId,context.class_revision,assignmentId,...sourceGuardArgs
-    )
-  ]);
-
-  if(!insertAttempt?.meta?.changes){
+  if(!inserted){
     if(liveSourceIds.length)await assertLinkedSourcesLive(db,matchedItem);
     throw participationConflict();
   }
@@ -690,6 +724,25 @@ function applyStudentPatch(current,patch,now,matchedItem=null){
   return next;
 }
 
+async function prepareVideoAttemptStatement(db,{classId,assignmentId,studentId,matchedItem,patch,nextData,now}){
+  if(patch.video===undefined)return null;
+  const enforced=await enforceAndRecordVideoLimits(db,{
+    classId,
+    assignmentId,
+    studentId,
+    matchedItem,
+    assetId:nextData.video.asset_id,
+    recordingSource:nextData.video.recording_source,
+    attemptId:patch.video.attempt_id??null,
+    now
+  });
+  return enforced.attemptStmt;
+}
+
+async function runAttemptStatement(stmt){
+  if(stmt)await stmt.run();
+}
+
 export async function saveStudentResponse(
   database,
   studentId,
@@ -751,29 +804,15 @@ export async function saveStudentResponse(
 
   const currentData=existing?await gunzipJson(existing.submitted_data,null):null;
   const nextData=applyStudentPatch(currentData,patch,now,matchedItem);
-  let attemptStmt=null;
-  if(patch.video!==undefined){
-    const enforced=await enforceAndRecordVideoLimits(db,{
-      classId:class_id,
-      assignmentId,
-      studentId,
-      matchedItem,
-      assetId:nextData.video.asset_id,
-      recordingSource:nextData.video.recording_source,
-      attemptId:patch.video.attempt_id??null,
-      now
-    });
-    attemptStmt=enforced.attemptStmt;
-  }
+  const attemptStmt=await prepareVideoAttemptStatement(db,{
+    classId:class_id,assignmentId,studentId,matchedItem,patch,nextData,now
+  });
   const compressed=await gzipJson(nextData);
   const refs=await mediaReferenceSet(nextData);
   const nextRevision=currentRev+1;
 
   if(!existing){
-    const sourceGuardSql=liveSourceIds.length
-      ?` AND (SELECT COUNT(*) FROM library_blobs WHERE entry_id IN (${liveSourceIds.map(()=>'?').join(',')}))=?`
-      :'';
-    const sourceGuardArgs=liveSourceIds.length?[...liveSourceIds,liveSourceIds.length]:[];
+    const {sql:sourceGuardSql,args:sourceGuardArgs}=buildSourceGuard(liveSourceIds);
     const inserted=await db.prepare(`
       INSERT INTO assignment_response_blobs(
         assignment_id,student_id,class_id,assignment_version,
@@ -817,9 +856,7 @@ export async function saveStudentResponse(
       throw participationConflict();
     }
   }
-  if(attemptStmt){
-    await attemptStmt.run();
-  }
+  await runAttemptStatement(attemptStmt);
 
   return {
     assignment_id:assignmentId,
@@ -1524,6 +1561,35 @@ async function protectCheckpointAnswers(questionIds,existing,comments){
   }
 }
 
+async function collectCommentAttemptStatements(db,{classId,lessonId,studentId,assignment,existing,rawComments,validated,now}){
+  if(!assignment)return [];
+  const priorComments=existing?await gunzipJson(existing.student_comments_data,[]):[];
+  const priorAssetIds=new Set((Array.isArray(priorComments)?priorComments:[]).map(c=>c?.asset_id).filter(Boolean));
+  const rawById=new Map((Array.isArray(rawComments)?rawComments:[]).filter(c=>c?.id).map(c=>[c.id,c]));
+  const attemptStmts=[];
+  for(const c of validated){
+    if(!c?.asset_id||priorAssetIds.has(c.asset_id))continue;
+    const raw=rawById.get(c.id);
+    const rawSource=raw?.recording_source;
+    const enforced=await enforceAndRecordVideoLimits(db,{
+      classId,
+      assignmentId:lessonId,
+      studentId,
+      matchedItem:assignment,
+      assetId:c.asset_id,
+      recordingSource:rawSource==='camera'||rawSource==='recorded'?'camera':'uploaded',
+      attemptId:raw?.attempt_id??null,
+      now
+    });
+    if(enforced.attemptStmt)attemptStmts.push(enforced.attemptStmt);
+  }
+  return attemptStmts;
+}
+
+async function commitAttemptStatements(db,attemptStmts){
+  if(attemptStmts.length)await db.batch(attemptStmts);
+}
+
 export async function saveStudentLessonComments(
   database,
   studentId,
@@ -1555,29 +1621,9 @@ export async function saveStudentLessonComments(
     });
   }
   await protectCheckpointAnswers(questionIds,existing,validated);
-  const attemptStmts=[];
-  if(assignment){
-    const priorComments=existing?await gunzipJson(existing.student_comments_data,[]):[];
-    const priorAssetIds=new Set((Array.isArray(priorComments)?priorComments:[]).map(c=>c?.asset_id).filter(Boolean));
-    const rawById=new Map((Array.isArray(comments)?comments:[]).filter(c=>c?.id).map(c=>[c.id,c]));
-    for(const c of validated){
-      if(c?.asset_id&&!priorAssetIds.has(c.asset_id)){
-        const raw=rawById.get(c.id);
-        const rawSource=raw?.recording_source;
-        const enforced=await enforceAndRecordVideoLimits(db,{
-          classId:class_id,
-          assignmentId:lessonId,
-          studentId,
-          matchedItem:assignment,
-          assetId:c.asset_id,
-          recordingSource:rawSource==='camera'||rawSource==='recorded'?'camera':'uploaded',
-          attemptId:raw?.attempt_id??null,
-          now
-        });
-        if(enforced.attemptStmt)attemptStmts.push(enforced.attemptStmt);
-      }
-    }
-  }
+  const attemptStmts=await collectCommentAttemptStatements(db,{
+    classId:class_id,lessonId,studentId,assignment,existing,rawComments:comments,validated,now
+  });
   const compressed=await gzipJson(validated);
   const refs=await mediaReferenceSet(validated);
   const published=await publishedCommentMetadata(validated);
@@ -1629,9 +1675,7 @@ export async function saveStudentLessonComments(
       throw err('REVISION_CONFLICT','Comments changed concurrently.',409);
     }
   }
-  if(attemptStmts.length){
-    await db.batch(attemptStmts);
-  }
+  await commitAttemptStatements(db,attemptStmts);
   return {lesson_id:lessonId,student_id:studentId,student_revision:nextRevision,comments:validated,replayed:false};
 }
 

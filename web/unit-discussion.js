@@ -190,7 +190,7 @@ function subscribeDiscussionUpdates({embedded, isTeacher, storage, commentContro
   return {unsubscribeMedia, unsubscribeComments};
 }
 
-export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite = () => Boolean(true), onInstructionAction = null, isTeacher, userId, storage = (defaultStorage ??= new CloudflareStorage()), onItemUpdated, onSaveLibraryContent = null, onSaveLibraryComments = null, onQueueInstructionVideo = null, fromClasses = false, backHref = null, backLabel = 'Back to Classes', isDraftIsolated = false, onExitDraftMode = null, onNavigateBack = null, onReviewCounts = null, chooseFeedbackLibrary = null, saveFeedbackLibrary = null, getFeedbackShortcuts = () => DEFAULT_KEYS, isQuizMode = () => false, onAddQuickQuestion = null}) {
+export function mountUnitDiscussion(root, options) { const {entry, mode, canWrite, onInstructionAction, isTeacher, userId, storage, onItemUpdated, onSaveLibraryContent, onSaveLibraryComments, onQueueInstructionVideo, fromClasses, backHref, backLabel, isDraftIsolated, onExitDraftMode, onNavigateBack, onReviewCounts, chooseFeedbackLibrary, saveFeedbackLibrary, getFeedbackShortcuts, isQuizMode, onAddQuickQuestion} = normalizeDiscussionOptions(options);
   const embedded = mode === 'edit' || mode === 'read-only';
   const readOnly = mode === 'read-only';
   assertEmbeddedWorkspace(embedded, readOnly, isTeacher, entry, onSaveLibraryComments);
@@ -2813,4 +2813,33 @@ export function mountUnitDiscussion(root, {entry, mode = 'evaluation', canWrite 
       root.replaceChildren();
     }
   };
+}
+
+function normalizeDiscussionOptions(options) {
+  const defaults = {
+    mode: 'evaluation',
+    canWrite: () => Boolean(true),
+    onInstructionAction: null,
+    onSaveLibraryContent: null,
+    onSaveLibraryComments: null,
+    onQueueInstructionVideo: null,
+    fromClasses: false,
+    backHref: null,
+    backLabel: 'Back to Classes',
+    isDraftIsolated: false,
+    onExitDraftMode: null,
+    onNavigateBack: null,
+    onReviewCounts: null,
+    chooseFeedbackLibrary: null,
+    saveFeedbackLibrary: null,
+    getFeedbackShortcuts: () => DEFAULT_KEYS,
+    isQuizMode: () => false,
+    onAddQuickQuestion: null
+  };
+  const merged = {...defaults, ...options};
+  for (const [key, value] of Object.entries(defaults)) {
+    if (merged[key] === undefined) merged[key] = value;
+  }
+  merged.storage = options.storage ?? (defaultStorage ??= new CloudflareStorage());
+  return merged;
 }

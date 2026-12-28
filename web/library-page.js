@@ -1,7 +1,7 @@
 import {mountBackgroundActivity} from './background-activity-ui.js';
 import {libraryWritesAvailable} from './background-activity.js';
 import {syncLibraryClasses} from './classes-data/library-background-sync.js';
-import {libraryLockPrefix,libraryTiming} from './classes-data/library-workspace.js';
+import {libraryLockPrefix} from './classes-data/library-workspace.js';
 import {createActiveAppSession,mountActiveAppNotice} from './active-app-session.js';
 import {registerLibraryOffline} from './classes-data/offline-shell.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
@@ -21,6 +21,14 @@ import {loadLibraryAuthoringTarget,saveLibraryAuthoringPatch} from './classes-da
 import {createLibraryMediaResolver} from './classes-data/library-pending-media.js';
 
 const type=libraryType(location.search);
+function libraryTiming(stage,start,count=1){
+  if(!globalThis.performance?.measure)return;
+  const name='library.'+stage;
+  performance.measure(name,{start,detail:count});
+  performance.clearMeasures(name);
+}
+const sessionSnapshot=()=>typeof session?.snapshot==='function'?session.snapshot():null;
+const sessionActive=()=>session?(typeof session.snapshot==='function'?Boolean(session.snapshot()?.active):true):false;
 const storage=new CloudflareStorage();
 storage.view='teaching';
 const $=id=>document.getElementById(id);
@@ -71,7 +79,7 @@ async function boot(user=null){
   if(type!=='response'){
     session=createActiveAppSession({prefix:libraryLockPrefix(blobType),onChange:s=>{if(s.state==='lost'){closeEmbeddedAuthoring();location.reload();}}});
     const start=async acquired=>{
-      const owns=()=>acquired&&session.snapshot().active&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id));
+      const owns=()=>acquired&&sessionActive()&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id));
       catalog=createLibraryCatalog({accountId:identity.id,authorize,onSaved:()=>syncLibraryClasses(identity.id),
         canWrite:kind=>kind===blobType&&owns(),canExport:owns,resolveMedia:createLibraryMediaResolver({storage})});
       workspace=catalog.workspace(blobType);
@@ -96,7 +104,7 @@ async function boot(user=null){
     const startLock=performance.now();
     const acquired=await session.acquire(identity.id);
     libraryTiming('ownership',startLock);
-    if(acquired||session.snapshot().state==='blocked')return start(acquired);
+    if(acquired||sessionSnapshot()?.state==='blocked')return start(acquired);
     const notice=document.createElement('div');$('teaching-library-host').append(notice);
     void mountActiveAppNotice({host:notice,session,accountId:identity.id,surface:blobType+' Library',onReady:async()=>{notice.remove();await start(true);}}).start();
     return;
@@ -104,7 +112,7 @@ async function boot(user=null){
   await mount();
 }
 async function openLibraryAuthoring(target){
-  const canEdit=()=>Boolean(session?.snapshot().active&&!workspace?.isReadOnly?.());
+  const canEdit=()=>Boolean(sessionActive()&&!workspace?.isReadOnly?.());
   const readOnly=!canEdit();
   const entryId=target?.entry?.id;
   const node=target?.node;

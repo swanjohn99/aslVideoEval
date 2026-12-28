@@ -93,18 +93,35 @@ function mountAccommodationsCallout(callout, assignmentAccommodationsOptions) {
 
 function configureClassesAssignmentExtras({body,callout,mode,kind,item,renameOnly,lockedActivity,assignmentAccessOptions,assignmentAccommodationsOptions}){
   const banner=body.querySelector('.classes-lock-banner');
+  const isClassesAssignment=mode!=='library'&&kind==='assignment'&&Boolean(item)&&!renameOnly;
   const started=Number(lockedActivity?.students_started||0);
-  if(mode!=='library'&&kind==='assignment'&&item&&!renameOnly&&started>0){
+  if(isClassesAssignment&&started>0){
     const submitted=Number(lockedActivity.students_submitted||0);
     banner.querySelector('strong').textContent=`Students have started this assignment (${started} started · ${submitted} submitted).`;
   }else banner.remove();
-  if(mode!=='library'&&kind==='assignment'&&item&&!renameOnly&&assignmentAccessOptions)mountAccessCallout(callout,assignmentAccessOptions);
-  if(mode!=='library'&&kind==='assignment'&&item&&!renameOnly&&item.assessment?.type!=='quiz'&&assignmentAccommodationsOptions){
+  if(!isClassesAssignment)return;
+  if(assignmentAccessOptions)mountAccessCallout(callout,assignmentAccessOptions);
+  if(item.assessment?.type!=='quiz'&&assignmentAccommodationsOptions){
     mountAccommodationsCallout(callout,assignmentAccommodationsOptions);
   }
 }
 
-export function openNodeEditor({kind,item=null,course=null,unit=null,renameOnly=false,mode='classes',classOptions=undefined,assignmentAccessOptions=null,assignmentAccommodationsOptions=null,lockedActivity=null,canEdit,onDone,onEditInStudio=null,editInStudioDisabledReason=null}){
+const NODE_EDITOR_DEFAULTS={
+  item:null,
+  course:null,
+  unit:null,
+  renameOnly:false,
+  mode:'classes',
+  classOptions:undefined,
+  assignmentAccessOptions:null,
+  assignmentAccommodationsOptions:null,
+  lockedActivity:null,
+  onEditInStudio:null,
+  editInStudioDisabledReason:null
+};
+
+export function openNodeEditor(options){
+  const {kind,item,course,unit,renameOnly,mode,classOptions,assignmentAccessOptions,assignmentAccommodationsOptions,lockedActivity,canEdit,onDone,onEditInStudio,editInStudioDisabledReason}={...NODE_EDITOR_DEFAULTS,...options};
   if(!canEdit())return;
   const dialog=cloneHtmlTemplate('classes-node-editor-template'),form=dialog.querySelector('form'),body=dialog.querySelector('.class-settings-body'),msg=body.querySelector('[role="alert"]');
   const headingText=(renameOnly?'Rename ':item?'Edit ':'Create ')+kind;

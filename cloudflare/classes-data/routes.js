@@ -623,80 +623,8 @@ export async function handleClasses(req,env,user,path){
     catch(e){return handleBlobError(e,'Student participation lookup failed');}
   }
 
-  const assignmentAccessMatch=/^\/teacher\/classes\/([^/]+)\/assignments\/([^/]+)\/access$/.exec(route);
-  if(assignmentAccessMatch){
-    const classId=decodeClassId(assignmentAccessMatch[1]);
-    const assignmentId=decodeClassId(assignmentAccessMatch[2]);
-    if(!classId||!assignmentId)return error('INVALID_REQUEST','Invalid class or assignment ID.',400);
-    if(req.method==='GET'){
-      try{
-        const result=await loadTeacherAssignmentAccess(env.DB,owner,classId,assignmentId);
-        if(!result)return error('NOT_FOUND','Class not found.',404);
-        return reply(result);
-      }catch(e){
-        if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
-        console.error('Classes assignment access load failed',e);
-        return error('RETRYABLE','Assignment student access load failed.',503);
-      }
-    }
-    if(req.method==='PUT'){
-      if(req.headers.get('Origin')!==new URL(req.url).origin){
-        return error('FORBIDDEN','Same-origin requests required.',403);
-      }
-      let body;
-      try{body=await req.json();}catch{return error('INVALID_REQUEST','Invalid JSON body.',400);}
-      try{
-        const result=await mutateTeacherAssignmentAccess(env.DB,owner,classId,assignmentId,body);
-        if(!result)return error('NOT_FOUND','Class not found.',404);
-        return reply(result);
-      }catch(e){
-        if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
-        console.error('Classes assignment access update failed',e);
-        return error('RETRYABLE','Assignment student access update failed.',503);
-      }
-    }
-    return error('METHOD_NOT_ALLOWED','Method not allowed',405);
-  }
-
-  const assignmentAccommodationsMatch=/^\/teacher\/classes\/([^/]+)\/assignments\/([^/]+)\/accommodations$/.exec(route);
-  if(assignmentAccommodationsMatch){
-    const classId=decodeClassId(assignmentAccommodationsMatch[1]);
-    const assignmentId=decodeClassId(assignmentAccommodationsMatch[2]);
-    if(!classId||!assignmentId)return error('INVALID_REQUEST','Invalid class or assignment ID.',400);
-    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
-    try{
-      const result=await loadTeacherAssignmentAccommodations(env.DB,owner,classId,assignmentId);
-      if(!result)return error('NOT_FOUND','Class not found.',404);
-      return reply(result);
-    }catch(e){
-      if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
-      console.error('Classes assignment accommodations load failed',e);
-      return error('RETRYABLE','Assignment accommodations load failed.',503);
-    }
-  }
-
-  const studentAccommodationMatch=/^\/teacher\/classes\/([^/]+)\/assignments\/([^/]+)\/accommodations\/([^/]+)$/.exec(route);
-  if(studentAccommodationMatch){
-    const classId=decodeClassId(studentAccommodationMatch[1]);
-    const assignmentId=decodeClassId(studentAccommodationMatch[2]);
-    const studentId=decodeClassId(studentAccommodationMatch[3]);
-    if(!classId||!assignmentId||!studentId)return error('INVALID_REQUEST','Invalid class, assignment, or student ID.',400);
-    if(req.method!=='PUT')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
-    if(req.headers.get('Origin')!==new URL(req.url).origin){
-      return error('FORBIDDEN','Same-origin requests required.',403);
-    }
-    let body;
-    try{body=await req.json();}catch{return error('INVALID_REQUEST','Invalid JSON body.',400);}
-    try{
-      const result=await saveTeacherAssignmentAccommodation(env.DB,owner,classId,assignmentId,studentId,body);
-      if(!result)return error('NOT_FOUND','Class not found.',404);
-      return reply(result);
-    }catch(e){
-      if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
-      console.error('Classes assignment accommodation save failed',e);
-      return error('RETRYABLE','Assignment accommodation save failed.',503);
-    }
-  }
+  const assignmentRouteReply=await handleTeacherAssignmentRoutes(req,env,owner,route);
+  if(assignmentRouteReply)return assignmentRouteReply;
 
   if(route==='/teacher/library/revisions'){
     if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
@@ -848,28 +776,85 @@ function handleBlobError(e,label){
   return error('RETRYABLE','Request failed.',503);
 }
 
-async function handleResponseAndCommentRoutes(req,env,userId,route){
-  const url=new URL(req.url);
-
-  // Student response revision list (zero BLOB reads)
-  if(route==='/student/responses/revisions'){
-    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+async function handleTeacherAssignmentAccessRoute(req,env,owner,match){
+  const classId=decodeClassId(match[1]);
+  const assignmentId=decodeClassId(match[2]);
+  if(!classId||!assignmentId)return error('INVALID_REQUEST','Invalid class or assignment ID.',400);
+  if(req.method==='GET'){
     try{
-      const classId=url.searchParams.get('class_id')||null;
-      // Class-scoped and legacy callers keep the existing response shape.
-      // The full-sync client opts in, including on its first request.
-      const known=url.searchParams.get('known_revision');
-      if(!classId&&known!==null&&/^(?:-1|\d+)$/.test(known)){
-        const sync_revision=await loadStudentResponseSyncRevision(env.DB,userId);
-        if(Number(known)===sync_revision)return reply({sync_revision,unchanged:true});
-        const responses=await loadStudentResponseRevisions(env.DB,userId);
-        return reply({sync_revision,unchanged:false,responses});
-      }
-      const responses=await loadStudentResponseRevisions(env.DB,userId,{class_id:classId});
-      return reply({responses});
-    }catch(e){return handleBlobError(e,'Student response revisions failed');}
+      const result=await loadTeacherAssignmentAccess(env.DB,owner,classId,assignmentId);
+      return result?reply(result):error('NOT_FOUND','Class not found.',404);
+    }catch(e){
+      if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
+      console.error('Classes assignment access load failed',e);
+      return error('RETRYABLE','Assignment student access load failed.',503);
+    }
   }
+  if(req.method==='PUT'){
+    if(req.headers.get('Origin')!==new URL(req.url).origin){
+      return error('FORBIDDEN','Same-origin requests required.',403);
+    }
+    let body;
+    try{body=await req.json();}catch{return error('INVALID_REQUEST','Invalid JSON body.',400);}
+    try{
+      const result=await mutateTeacherAssignmentAccess(env.DB,owner,classId,assignmentId,body);
+      return result?reply(result):error('NOT_FOUND','Class not found.',404);
+    }catch(e){
+      if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
+      console.error('Classes assignment access update failed',e);
+      return error('RETRYABLE','Assignment student access update failed.',503);
+    }
+  }
+  return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+}
 
+async function handleTeacherAccommodationListRoute(req,env,owner,match){
+  const classId=decodeClassId(match[1]);
+  const assignmentId=decodeClassId(match[2]);
+  if(!classId||!assignmentId)return error('INVALID_REQUEST','Invalid class or assignment ID.',400);
+  if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+  try{
+    const result=await loadTeacherAssignmentAccommodations(env.DB,owner,classId,assignmentId);
+    return result?reply(result):error('NOT_FOUND','Class not found.',404);
+  }catch(e){
+    if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
+    console.error('Classes assignment accommodations load failed',e);
+    return error('RETRYABLE','Assignment accommodations load failed.',503);
+  }
+}
+
+async function handleTeacherAccommodationSaveRoute(req,env,owner,match){
+  const classId=decodeClassId(match[1]);
+  const assignmentId=decodeClassId(match[2]);
+  const studentId=decodeClassId(match[3]);
+  if(!classId||!assignmentId||!studentId)return error('INVALID_REQUEST','Invalid class, assignment, or student ID.',400);
+  if(req.method!=='PUT')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+  if(req.headers.get('Origin')!==new URL(req.url).origin){
+    return error('FORBIDDEN','Same-origin requests required.',403);
+  }
+  let body;
+  try{body=await req.json();}catch{return error('INVALID_REQUEST','Invalid JSON body.',400);}
+  try{
+    const result=await saveTeacherAssignmentAccommodation(env.DB,owner,{classId,assignmentId,userId:studentId,body});
+    return result?reply(result):error('NOT_FOUND','Class not found.',404);
+  }catch(e){
+    if(e?.status)return error(e.code||'INVALID_REQUEST',e.message,e.status);
+    console.error('Classes assignment accommodation save failed',e);
+    return error('RETRYABLE','Assignment accommodation save failed.',503);
+  }
+}
+
+async function handleTeacherAssignmentRoutes(req,env,owner,route){
+  const accessMatch=/^\/teacher\/classes\/([^/]+)\/assignments\/([^/]+)\/access$/.exec(route);
+  if(accessMatch)return handleTeacherAssignmentAccessRoute(req,env,owner,accessMatch);
+  const accommodationsMatch=/^\/teacher\/classes\/([^/]+)\/assignments\/([^/]+)\/accommodations$/.exec(route);
+  if(accommodationsMatch)return handleTeacherAccommodationListRoute(req,env,owner,accommodationsMatch);
+  const studentAccommodationMatch=/^\/teacher\/classes\/([^/]+)\/assignments\/([^/]+)\/accommodations\/([^/]+)$/.exec(route);
+  if(studentAccommodationMatch)return handleTeacherAccommodationSaveRoute(req,env,owner,studentAccommodationMatch);
+  return null;
+}
+
+async function handleStudentStartAndAttemptRoutes(req,env,userId,route){
   // Student "started working" signal
   const startMatch=/^\/student\/responses\/([^/]+)\/start$/.exec(route);
   if(startMatch){
@@ -894,7 +879,7 @@ async function handleResponseAndCommentRoutes(req,env,userId,route){
     if(!assignmentId)return error('INVALID_REQUEST','Invalid assignment ID',400);
     try{
       if(req.method==='GET'){
-        const classId=url.searchParams.get('class_id');
+        const classId=new URL(req.url).searchParams.get('class_id');
         if(!classId)return error('INVALID_REQUEST','class_id is required.',400);
         return reply(await loadStudentAssignmentAttempts(env.DB,userId,assignmentId,classId));
       }
@@ -908,6 +893,33 @@ async function handleResponseAndCommentRoutes(req,env,userId,route){
       return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     }catch(e){return handleBlobError(e,'Student assignment attempt failed');}
   }
+  return null;
+}
+
+async function handleResponseAndCommentRoutes(req,env,userId,route){
+  const url=new URL(req.url);
+
+  // Student response revision list (zero BLOB reads)
+  if(route==='/student/responses/revisions'){
+    if(req.method!=='GET')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
+    try{
+      const classId=url.searchParams.get('class_id')||null;
+      // Class-scoped and legacy callers keep the existing response shape.
+      // The full-sync client opts in, including on its first request.
+      const known=url.searchParams.get('known_revision');
+      if(!classId&&known!==null&&/^(?:-1|\d+)$/.test(known)){
+        const sync_revision=await loadStudentResponseSyncRevision(env.DB,userId);
+        if(Number(known)===sync_revision)return reply({sync_revision,unchanged:true});
+        const responses=await loadStudentResponseRevisions(env.DB,userId);
+        return reply({sync_revision,unchanged:false,responses});
+      }
+      const responses=await loadStudentResponseRevisions(env.DB,userId,{class_id:classId});
+      return reply({responses});
+    }catch(e){return handleBlobError(e,'Student response revisions failed');}
+  }
+
+  const startOrAttemptReply=await handleStudentStartAndAttemptRoutes(req,env,userId,route);
+  if(startOrAttemptReply)return startOrAttemptReply;
 
   // Student single-assignment response GET / POST (written, video, or quiz checkpoint)
   const studentRespMatch=/^\/student\/responses\/([^/]+)$/.exec(route);

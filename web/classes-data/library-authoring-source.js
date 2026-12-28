@@ -4,13 +4,13 @@ import {validateAssessment} from '../../shared/classes-data/instructional-conten
 
 function libraryAssessmentPatch(patch) {
   if (!patch || !Object.hasOwn(patch, 'assessment')) return patch;
-  const {assessment, ...rest} = patch;
+  const {assessment} = patch;
   if (assessment === null || assessment?.type === 'submission') {
-    return {...rest, quiz: null};
+    return {...patch, quiz: null};
   }
   validateAssessment(assessment);
   return {
-    ...rest,
+    ...patch,
     quiz: {
       written_response_enabled: Boolean(assessment.written_response_enabled),
       questions: structuredClone(assessment.questions || [])

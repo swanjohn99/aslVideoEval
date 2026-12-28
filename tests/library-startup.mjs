@@ -2,7 +2,9 @@
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {resolve,extname} from 'node:path';
+import {createRequire} from 'node:module';
 import {chromium} from 'playwright';
+const {launchBrowser}=createRequire(import.meta.url)('../scripts/browser-launch.cjs');
 const root=resolve(process.argv[2]||'.');
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
@@ -15,7 +17,7 @@ const server=createServer(async(req,res)=>{
   }catch{res.writeHead(404).end();}
 });
 await new Promise(done=>server.listen(0,'127.0.0.1',done));
-const browser=await chromium.launch();
+const browser=await launchBrowser(chromium);
 try{
   console.log(browser.version());
   const page=await browser.newPage();

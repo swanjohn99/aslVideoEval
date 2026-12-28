@@ -303,6 +303,144 @@ export function createClassesAdapter({
 
   async function hydrateOfflineReader(){if(!owns())await hydrateLocal();}
 
+  async function syncRemoteActivity(remoteList,preserveInactive){
+    const hasInlineActivity=remoteList.length===0||remoteList.every(item=>item.activity&&typeof item.activity==='object');
+    const retainedActivity=()=>Object.fromEntries(Object.entries(assignmentActivity)
+      .filter(([id])=>preserveInactive&&records[id]?.active===0));
+    if(hasInlineActivity){
+      const nextActivity=retainedActivity();
+      for(const item of remoteList){
+        if(item.activity&&Object.keys(item.activity).length){
+          nextActivity[item.class_id]=item.activity;
+        }
+      }
+      assignmentActivity=nextActivity;
+      return true;
+    }
+    if(typeof transport.readActivity!=='function')return false;
+    const remoteActivity=await Promise.resolve().then(()=>transport.readActivity({activeOnly:preserveInactive})).catch(()=>null);
+    if(closed)throw workspaceError('CLOSED','Workspace closed.');
+    if(remoteActivity&&typeof remoteActivity==='object'){
+      assignmentActivity={...retainedActivity(),...remoteActivity};
+      return true;
+    }
+    return false;
+  }
+
+  function syncRemoteAccess(remoteList,preserveInactive){
+    const hasInlineAccess=remoteList.length===0||remoteList.some(item=>item.assignment_access&&typeof item.assignment_access==='object');
+    if(!hasInlineAccess)return;
+    const nextAccess=Object.fromEntries(Object.entries(assignmentAccess)
+      .filter(([id])=>preserveInactive&&records[id]?.active===0));
+    for(const item of remoteList){
+      if(item.assignment_access&&typeof item.assignment_access==='object'&&Object.keys(item.assignment_access).length){
+        nextAccess[item.class_id]=item.assignment_access;
+      }
+    }
+    assignmentAccess=nextAccess;
+  }
+
+  async function pruneDeletedCleanClasses(remoteIds,preserveInactive){
+    for(const [id,rec] of Object.entries(records)){
+      if(preserveInactive&&rec.active===0)continue;
+      if(!remoteIds.has(id)&&!rec.dirty&&!rec.outbox){
+        if(owns())await classStore.removeCleanClass(id,rec.serial);
+        delete records[id];
+        memberCounts.delete(id);
+        delete assignmentAccess[id];
+      }
+    }
+  }
+
+  async function maybeUpdateClassMeta(local,item){
+    if(!owns())return;
+    if((local.member_count??0)===(item.member_count??0)&&(local.updated_at??null)===(item.updated_at??null))return;
+    records[item.class_id]=await classStore.updateClassMeta?.(item.class_id,{
+      member_count:item.member_count??0,
+      updated_at:item.updated_at??null
+    })||local;
+  }
+
+  function buildReadOnlyRecord(item,fetched){
+    return {
+      class_id:item.class_id,
+      working:fetched.course,
+      saved:fetched.course,
+      revision:fetched.revision,
+      active:fetched.active,
+      student_revision:fetched.student_revision,
+      member_count:item.member_count??0,
+      updated_at:item.updated_at??null,
+      dirty:false,
+      marked_for_deletion:false,
+      outbox:null,
+      last_server_save:null,
+      serial:0
+    };
+  }
+
+  async function syncRemoteClassItem(item,remoteList){
+    if(Number.isSafeInteger(item.member_count)&&item.member_count>=0){
+      memberCounts.set(item.class_id,item.member_count);
+    }
+    const local=records[item.class_id];
+    if(local&&(local.dirty||local.outbox)){
+      await maybeUpdateClassMeta(local,item);
+      return;
+    }
+    if(local&&local.revision===item.revision&&local.active===item.active){
+      await maybeUpdateClassMeta(local,item);
+      return;
+    }
+    const fetched=await transport.readClass(item.class_id);
+    if(closed)throw workspaceError('CLOSED','Workspace closed.');
+    if(!fetched)return;
+    if(owns()){
+      records[item.class_id]=await classStore.installCleanClass(item.class_id,fetched.course,{
+        revision:fetched.revision,
+        active:fetched.active,
+        student_revision:fetched.student_revision,
+        member_count:item.member_count??0,
+        updated_at:item.updated_at??null
+      },local?.serial);
+      if(hasLibraryReferences(fetched.course))meta=await classStore.setSyncMeta({library_deferred:{...meta.library_deferred,[item.class_id]:remoteList.library_revision??0}});
+    }else{
+      records[item.class_id]=buildReadOnlyRecord(item,fetched);
+    }
+  }
+
+  async function persistSyncMetadata(remoteList,activityUpdated){
+    if(!owns())return;
+    const syncedAt=now();
+    try{
+      meta=await classStore.setSyncMeta?.({
+        ...(!background&&activityUpdated&&Number.isSafeInteger(remoteList?.inactive_classes_revision)?{inactive_classes_revision:remoteList.inactive_classes_revision}:{}),
+        activity_by_class:assignmentActivity,
+        assignment_access_by_class:assignmentAccess,
+        last_synced_at:syncedAt
+      })||meta;
+    }catch{}
+    controller.notifySync?.({syncedAt,origin:'classes'});
+  }
+
+  async function flushInactiveAndReprocessedClasses(){
+    if(!owns()||!autosave||background)return;
+    for(const [id,rec] of Object.entries(records)){
+      if(!rec.dirty&&!rec.outbox&&rec.active===1&&rec.working&&isInactiveClass(rec.working,now())){
+        records[id]=await classStore.editClass(id,rec.working,rec.serial);
+        await commitClassInternal(id);
+      }
+    }
+    if(!reprocessAfterRelease.size)return;
+    const ids=[...reprocessAfterRelease];
+    reprocessAfterRelease.clear();
+    for(const id of ids){
+      if(records[id]?.dirty&&!records[id]?.outbox){
+        await commitClassInternal(id);
+      }
+    }
+  }
+
   async function fresh({beforeFresh,activeOnly=true,recheck=true}={}){
     if(owns())await hydrateLocal();
     if(!online()){
@@ -321,145 +459,19 @@ export function createClassesAdapter({
         {revisions:await transport.readRevisions({active:1}),preserveInactive:true}:await readTeacherRevisionScope(
         transport,{activeOnly,cachedInactiveRevision:meta?.inactive_classes_revision});
       if(closed)throw workspaceError('CLOSED','Workspace closed.');
-      const hasInlineActivity=remoteList.length===0||remoteList.every(item=>item.activity&&typeof item.activity==='object');
-      let activityUpdated=false;
-      const retainedActivity=()=>Object.fromEntries(Object.entries(assignmentActivity)
-        .filter(([id])=>preserveInactive&&records[id]?.active===0));
-      if(hasInlineActivity){
-        const nextActivity=retainedActivity();
-        for(const item of remoteList){
-          if(item.activity&&Object.keys(item.activity).length){
-            nextActivity[item.class_id]=item.activity;
-          }
-        }
-        assignmentActivity=nextActivity;
-        activityUpdated=true;
-      }else if(typeof transport.readActivity==='function'){
-        const remoteActivity=await Promise.resolve().then(()=>transport.readActivity({activeOnly:preserveInactive})).catch(()=>null);
-        if(closed)throw workspaceError('CLOSED','Workspace closed.');
-        if(remoteActivity&&typeof remoteActivity==='object'){
-          assignmentActivity={...retainedActivity(),...remoteActivity};
-          activityUpdated=true;
-        }
-      }
-      const hasInlineAccess=remoteList.length===0||remoteList.some(item=>item.assignment_access&&typeof item.assignment_access==='object');
-      if(hasInlineAccess){
-        const nextAccess=Object.fromEntries(Object.entries(assignmentAccess)
-          .filter(([id])=>preserveInactive&&records[id]?.active===0));
-        for(const item of remoteList){
-          if(item.assignment_access&&typeof item.assignment_access==='object'&&Object.keys(item.assignment_access).length){
-            nextAccess[item.class_id]=item.assignment_access;
-          }
-        }
-        assignmentAccess=nextAccess;
-      }
+      const activityUpdated=await syncRemoteActivity(remoteList,preserveInactive);
+      syncRemoteAccess(remoteList,preserveInactive);
       const remoteIds=new Set(remoteList.map(r=>r.class_id));
-
-      // Remove clean local classes that were deleted on the server.
-      for(const [id,rec] of Object.entries(records)){
-        if(preserveInactive&&rec.active===0)continue;
-        if(!remoteIds.has(id)&&!rec.dirty&&!rec.outbox){
-          if(owns())await classStore.removeCleanClass(id,rec.serial);
-          delete records[id];
-          memberCounts.delete(id);
-          delete assignmentAccess[id];
-        }
-      }
-
-      // Download only clean classes whose revision changed (or new remote classes).
-      // Dirty / outbox classes are preserved untouched.
-      for(const item of remoteList){
-        if(Number.isSafeInteger(item.member_count)&&item.member_count>=0){
-          memberCounts.set(item.class_id,item.member_count);
-        }
-        const local=records[item.class_id];
-        if(local&&(local.dirty||local.outbox)){
-          if(owns()&&((local.member_count??0)!==(item.member_count??0)||(local.updated_at??null)!==(item.updated_at??null))){
-            records[item.class_id]=await classStore.updateClassMeta?.(item.class_id,{
-              member_count:item.member_count??0,
-              updated_at:item.updated_at??null
-            })||local;
-          }
-          continue;
-        }
-        if(!local||local.revision!==item.revision||local.active!==item.active){
-          const fetched=await transport.readClass(item.class_id);
-          if(closed)throw workspaceError('CLOSED','Workspace closed.');
-          if(!fetched)continue;
-          if(owns()){
-            records[item.class_id]=await classStore.installCleanClass(item.class_id,fetched.course,{
-              revision:fetched.revision,
-              active:fetched.active,
-              student_revision:fetched.student_revision,
-              member_count:item.member_count??0,
-              updated_at:item.updated_at??null
-            },local?.serial);
-            if(hasLibraryReferences(fetched.course))meta=await classStore.setSyncMeta({library_deferred:{...meta.library_deferred,[item.class_id]:remoteList.library_revision??0}});
-          }else{
-            records[item.class_id]={
-              class_id:item.class_id,
-              working:fetched.course,
-              saved:fetched.course,
-              revision:fetched.revision,
-              active:fetched.active,
-              student_revision:fetched.student_revision,
-              member_count:item.member_count??0,
-              updated_at:item.updated_at??null,
-              dirty:false,
-              marked_for_deletion:false,
-              outbox:null,
-              last_server_save:null,
-              serial:0
-            };
-          }
-        }else if(owns()&&((local.member_count??0)!==(item.member_count??0)||(local.updated_at??null)!==(item.updated_at??null))){
-          records[item.class_id]=await classStore.updateClassMeta?.(item.class_id,{
-            member_count:item.member_count??0,
-            updated_at:item.updated_at??null
-          })||local;
-        }
-      }
-
+      await pruneDeletedCleanClasses(remoteIds,preserveInactive);
+      for(const item of remoteList)await syncRemoteClassItem(item,remoteList);
       if(owns()&&Number.isSafeInteger(remoteList.library_revision)){
         const result=await reconcileLibraryChanges({revision:remoteList.library_revision,meta,records,activity:assignmentActivity,
           accountId:namespace.accountId,controller,canWrite:owns,now:now(),
           setMeta:async patch=>{meta=await classStore.setSyncMeta(patch);}});
         if(recheck&&(result?.retry||result?.accessChanged))return fresh({activeOnly,recheck:false});
       }
-
-      if(owns()){
-        const syncedAt=now();
-        try{
-          meta=await classStore.setSyncMeta?.({
-            ...(!background&&activityUpdated&&Number.isSafeInteger(remoteList?.inactive_classes_revision)?{inactive_classes_revision:remoteList.inactive_classes_revision}:{}),
-            activity_by_class:assignmentActivity,
-            assignment_access_by_class:assignmentAccess,
-            last_synced_at:syncedAt
-          })||meta;
-        }catch{}
-        controller.notifySync?.({syncedAt,origin:'classes'});
-      }
-
-      // If any clean class became inactive by clock progression while stored as active=1,
-      // flip it to active=0 cleanly on save if online and editable.
-      if(owns()&&autosave&&!background){
-        for(const [id,rec] of Object.entries(records)){
-          if(!rec.dirty&&!rec.outbox&&rec.active===1&&rec.working&&isInactiveClass(rec.working,now())){
-            records[id]=await classStore.editClass(id,rec.working,rec.serial);
-            await commitClassInternal(id);
-          }
-        }
-        if(reprocessAfterRelease.size){
-          const ids=[...reprocessAfterRelease];
-          reprocessAfterRelease.clear();
-          for(const id of ids){
-            if(records[id]?.dirty&&!records[id]?.outbox){
-              await commitClassInternal(id);
-            }
-          }
-        }
-      }
-
+      await persistSyncMetadata(remoteList,activityUpdated);
+      await flushInactiveAndReprocessedClasses();
       return publish(deriveOverallStatus('clean'));
     }catch(e){
       if(hydrated&&!closed){onError(e);return publish(owns()?deriveOverallStatus('offline'):'read-only');}

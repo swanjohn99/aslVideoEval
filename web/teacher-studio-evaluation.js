@@ -383,18 +383,27 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
       return true;
     }
   });
+  function shouldIgnoreShortcut(event){
+    return Boolean(panel.dataset.panelMode||event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||event.repeat||!canView()||
+      event.target.closest('input,textarea,select,[contenteditable],dialog')||root.ownerDocument.querySelector('dialog[open]'));
+  }
+  function stepMarker(direction){
+    stage();
+    const all=entries();
+    if(!all.length)return false;
+    const index=all.findIndex(e=>e.id===item?.id);
+    const entry=all[index<0?(direction<0?all.length-1:0):(index+direction+all.length)%all.length];
+    selectMarker(entry);
+    return true;
+  }
   function shortcut(event){
-    if(panel.dataset.panelMode||event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||event.repeat||!canView()||
-      event.target.closest('input,textarea,select,[contenteditable],dialog')||root.ownerDocument.querySelector('dialog[open]'))return;
+    if(shouldIgnoreShortcut(event))return;
     const key=event.key.toLowerCase(),keys={...DEFAULT_KEYS,...getShortcuts()};
     if(canMutate()&&key===keys.feedback){event.preventDefault();create();}
     else if(canMutate()&&!panel.hidden&&item&&key===keys.record){event.preventDefault();$('editor-record').click();}
     else if(canMutate()&&!panel.hidden&&item&&key===keys.library){event.preventDefault();$('editor-library').click();}
     else if(key===keys.previous||key===keys.next){
-      stage();const all=entries();if(!all.length)return;event.preventDefault();
-      const index=all.findIndex(e=>e.id===item?.id),direction=key===keys.previous?-1:1;
-      const entry=all[index<0?(direction<0?all.length-1:0):(index+direction+all.length)%all.length];
-      selectMarker(entry);
+      if(stepMarker(key===keys.previous?-1:1))event.preventDefault();
     }
   }
   root.ownerDocument.addEventListener('keydown',shortcut,true);
@@ -443,6 +452,18 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     panel.hidden=false;
     return true;
   }
+  function showEvaluationEntry({createNew,entryId}){
+    stage();panel.hidden=false;status.textContent='';status.hidden=true;
+    if(createNew){
+      if(!canEdit())return false;
+      create();
+      return true;
+    }
+    const all=entries();
+    if(all.length)select(all.find(e=>e.id===entryId)||all[0]);
+    else{item=null;original='';render();}
+    return true;
+  }
   return {
     panel,
     openCustomPanel,
@@ -453,13 +474,8 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
       const {ok,activated}=activateContext(next);
       if(!ok)return false;
       if(!show){renderTimeline();if(activated&&mediaDrafts)void recoverVideos(context);return true;}
-      try{
-        stage();panel.hidden=false;status.textContent='';status.hidden=true;
-        if(createNew){if(!canEdit())return false;create();}
-        else if(entries().length){const all=entries();select(all.find(e=>e.id===entryId)||all[0]);}
-        else{item=null;original='';render();}
-        return true;
-      }finally{if(activated&&mediaDrafts)void recoverVideos(context);}
+      try{return showEvaluationEntry({createNew,entryId});}
+      finally{if(activated&&mediaDrafts)void recoverVideos(context);}
     },
     close,hasPendingWork,isRecording(){return recording;},renderTimeline,
     destroy(){destroyed=true;close(true);handoff.destroy();playback.destroy();root.ownerDocument.removeEventListener('keydown',shortcut,true);panel.remove();}

@@ -24,38 +24,44 @@ export function createTreeExpansionState(initialOpenRoots=[]){
   };
 }
 
-export function renderHierarchyBranchRow({
-  kind,
-  node,
-  expanded,
-  onToggle,
-  onOpen,
-  onRename,
-  enabled=true,
-  nameEnabled=enabled,
-  editDisabled=!enabled,
-  linked=false,
-  linkedSource=null,
-  panelId='',
-  expanderTitle='',
-  expanderAriaLabel='',
-  metaClass='class-row-metadata',
-  nameExtras=[],
-  leadingActions=[],
-  trailingActions=[],
-  metaExtras=[],
-  studentsCell=null
-}){
-  const row=cloneHtmlTemplate('hierarchy-branch-row-template');
-  row.classList.add(kind+'-accordion-row');
-  row.dataset.accordionId=node.id;
-  const expander=row.querySelector('.accordion-toggle');
+function appendAll(container,nodes){
+  if(!container||!nodes)return;
+  for(const node of nodes)if(node)container.append(node);
+}
+
+function configureBranchExpander(expander,{kind,node,expanded,onToggle,panelId,expanderTitle,expanderAriaLabel}){
   expander.onclick=onToggle;
   expander.dataset.classFocusKey=kind+':'+node.id;
   expander.setAttribute('aria-expanded',String(expanded));
   if(expanded&&panelId)expander.setAttribute('aria-controls',panelId);
   if(expanderTitle)expander.title=expanderTitle;
   if(expanderAriaLabel)expander.setAttribute('aria-label',expanderAriaLabel);
+}
+
+const BRANCH_ROW_DEFAULTS={
+  enabled:true,
+  linked:false,
+  linkedSource:null,
+  panelId:'',
+  expanderTitle:'',
+  expanderAriaLabel:'',
+  metaClass:'class-row-metadata',
+  nameExtras:[],
+  leadingActions:[],
+  trailingActions:[],
+  metaExtras:[],
+  studentsCell:null
+};
+
+export function renderHierarchyBranchRow(options){
+  const opts={...BRANCH_ROW_DEFAULTS,...options};
+  const {kind,node,expanded,onToggle,onOpen,onRename,enabled,linked,linkedSource,panelId,expanderTitle,expanderAriaLabel,metaClass,nameExtras,leadingActions,trailingActions,metaExtras,studentsCell}=opts;
+  const nameEnabled=opts.nameEnabled??enabled;
+  const editDisabled=opts.editDisabled??!enabled;
+  const row=cloneHtmlTemplate('hierarchy-branch-row-template');
+  row.classList.add(kind+'-accordion-row');
+  row.dataset.accordionId=node.id;
+  configureBranchExpander(row.querySelector('.accordion-toggle'),{kind,node,expanded,onToggle,panelId,expanderTitle,expanderAriaLabel});
 
   const name=createNodeNameControl({
     kind,
@@ -65,49 +71,49 @@ export function renderHierarchyBranchRow({
     enabled:nameEnabled,
     branch:true
   });
-  if(!nameEnabled){
+  if(!nameEnabled&&linked){
     const titleBtn=name.querySelector('[data-title]');
-    if(titleBtn&&linked)titleBtn.disabled=true;
+    if(titleBtn)titleBtn.disabled=true;
   }
   if(linked&&linkedSource){
     name.append(createLinkedSourceBadge({kind:linkedSource.kind||kind,libraryId:linkedSource.libraryId}));
   }
-  for(const extra of nameExtras)if(extra)name.append(extra);
+  appendAll(name,nameExtras);
   row.querySelector('.accordion-name').replaceWith(name);
 
   const actions=row.querySelector('.hierarchy-row-actions');
   const editBtn=button('Edit',onOpen,'primary');
   editBtn.disabled=editDisabled;
   actions.append(editBtn);
-  for(const control of leadingActions)if(control)actions.append(control);
-  for(const control of trailingActions)if(control)actions.append(control);
+  appendAll(actions,leadingActions);
+  appendAll(actions,trailingActions);
 
   const meta=row.querySelector('.class-row-metadata');
   meta.className=metaClass;
-  for(const extra of metaExtras)if(extra)meta.append(extra);
+  appendAll(meta,metaExtras);
 
   if(studentsCell)row.append(studentsCell);
   return row;
 }
 
-export function renderHierarchyContentRow({
-  item,
-  kind,
-  onOpen,
-  onRename,
-  enabled=true,
-  nameEnabled=enabled,
-  linked=false,
-  linkedSource=null,
-  libraryNodeId=null,
-  searchMatch=false,
-  allowWithoutLifecycle=false,
-  nameExtras=[],
-  studentsCell=null,
-  lifecycleEl=null,
-  studioButton=null,
-  moreActions=[]
-}){
+const CONTENT_ROW_DEFAULTS={
+  enabled:true,
+  linked:false,
+  linkedSource:null,
+  libraryNodeId:null,
+  searchMatch:false,
+  allowWithoutLifecycle:false,
+  nameExtras:[],
+  studentsCell:null,
+  lifecycleEl:null,
+  studioButton:null,
+  moreActions:[]
+};
+
+export function renderHierarchyContentRow(options){
+  const opts={...CONTENT_ROW_DEFAULTS,...options};
+  const {item,kind,onOpen,onRename,enabled,linked,linkedSource,libraryNodeId,searchMatch,allowWithoutLifecycle,nameExtras,studentsCell,lifecycleEl,studioButton,moreActions}=opts;
+  const nameEnabled=opts.nameEnabled??enabled;
   const group=cloneHtmlTemplate('hierarchy-content-row-template');
   const row=group.firstElementChild;
   row.dataset.contentId=item.id;
@@ -121,7 +127,7 @@ export function renderHierarchyContentRow({
     enabled:nameEnabled,
     branch:false
   });
-  for(const extra of nameExtras)if(extra)name.append(extra);
+  appendAll(name,nameExtras);
   if(studentsCell)row.append(studentsCell);
   row.querySelector('.content-outline-name').replaceWith(name);
   if(lifecycleEl)row.append(lifecycleEl);
@@ -136,10 +142,7 @@ export function renderHierarchyContentRow({
   if(linked&&linkedSource){
     name.append(createLinkedSourceBadge({kind:linkedSource.kind||kind,libraryId:linkedSource.libraryId}));
   }
-  const more=row.querySelector('.browser-actions .row-menu-options');
-  if(more){
-    for(const control of moreActions)if(control)more.append(control);
-  }
+  appendAll(row.querySelector('.browser-actions .row-menu-options'),moreActions);
   return group;
 }
 

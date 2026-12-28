@@ -4,24 +4,15 @@ import {inspectVideoBlob} from './media-inspection.js';
 import {createRecordingCountdown} from './recorder-countdown.js';
 import {videoDialogStyle} from './video-dialog-theme.js';
 
-// Shared recorder for student submissions, teacher lessons, feedback, and library clips.
-// Every destination uses the same preview and Save interaction. Destination
-// metadata and attachment remain the caller's responsibility.
-/**
- * @param {{onSubmit?: (file: any) => any, onError?: (error: any) => void, onClose?: () => void,
- *   title?: string, submitLabel?: string, continuousRecordingOnly?: boolean,
- *   maxDurationSeconds?: number|null, countdownSeconds?: number, defaultNoAudio?: boolean}} [options]
- */
-export async function recordCameraVideo({
-  onSubmit, onError = () => {}, onClose = () => {}, title = 'Record video',
-  continuousRecordingOnly = false, maxDurationSeconds = null, countdownSeconds = 3,
-  defaultNoAudio = false,
-} = {}) {
-  const limitSeconds = Number.isFinite(Number(maxDurationSeconds)) && Number(maxDurationSeconds) > 0
+const formatClock = secs => Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
+
+function parseLimitSeconds(maxDurationSeconds) {
+  return Number.isFinite(Number(maxDurationSeconds)) && Number(maxDurationSeconds) > 0
     ? Math.floor(Number(maxDurationSeconds))
     : null;
-  const formatClock = secs => Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
-  if (typeof onSubmit !== 'function') throw new TypeError('Recording requires onSubmit.');
+}
+
+function createRecorderDialog({title, continuousRecordingOnly, limitSeconds, defaultNoAudio}) {
   const dialog = document.createElement('dialog');
   dialog.className = 'student-record-dialog unified-record-dialog';
   dialog.style.cssText = videoDialogStyle;
@@ -68,6 +59,36 @@ export async function recordCameraVideo({
   }
   const controls = document.createElement('div');
   controls.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;margin-top:14px';
+  return {dialog, heading, status, stage, preview, counter, previewSpeeds, settings, noAudio, controls};
+}
+
+const RECORDER_DEFAULTS = {
+  onError: () => {},
+  onClose: () => {},
+  title: 'Record video',
+  continuousRecordingOnly: false,
+  maxDurationSeconds: null,
+  countdownSeconds: 3,
+  defaultNoAudio: false,
+};
+
+// Shared recorder for student submissions, teacher lessons, feedback, and library clips.
+// Every destination uses the same preview and Save interaction. Destination
+// metadata and attachment remain the caller's responsibility.
+/**
+ * @param {{onSubmit?: (file: any) => any, onError?: (error: any) => void, onClose?: () => void,
+ *   title?: string, submitLabel?: string, continuousRecordingOnly?: boolean,
+ *   maxDurationSeconds?: number|null, countdownSeconds?: number, defaultNoAudio?: boolean}} [options]
+ */
+export async function recordCameraVideo(options = {}) {
+  const {
+    onSubmit, onError, onClose, title,
+    continuousRecordingOnly, maxDurationSeconds, countdownSeconds, defaultNoAudio,
+  } = {...RECORDER_DEFAULTS, ...options};
+  const limitSeconds = parseLimitSeconds(maxDurationSeconds);
+  if (typeof onSubmit !== 'function') throw new TypeError('Recording requires onSubmit.');
+  const {dialog, heading, status, stage, preview, counter, previewSpeeds, settings, noAudio, controls} =
+    createRecorderDialog({title, continuousRecordingOnly, limitSeconds, defaultNoAudio});
   const button = (label,handler) => {
     const node = document.createElement('button');
     node.type = 'button'; node.textContent = label;

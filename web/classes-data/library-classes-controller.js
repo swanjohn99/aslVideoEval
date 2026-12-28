@@ -606,6 +606,27 @@ export function mountLibraryClassesView({
     if(ui.searchStatus.textContent!==label)ui.searchStatus.textContent=label;
   }
 
+  async function hydrateCachedForRefresh(offline){
+    if(organizerReady&&!offline)return true;
+    await localCatalog();
+    if(closed)return false;
+    if(organizerReady||entries.length||pending.size)await refreshOrganizer();
+    return true;
+  }
+
+  async function syncRemoteCatalog(){
+    setNotice(organizerReady?'Showing cached entries. Checking for updates… '+pendingSummary():'Loading '+heading+'…');
+    const runAtStart=activeRun,updates=updateVersion;
+    const snapshot=await readCatalog(true);
+    if(closed)return;
+    if(busy||runAtStart!==activeRun||updates!==updateVersion){
+      await refreshFromLocalChange();
+      return;
+    }
+    if(applyCatalog(snapshot,true))await refreshOrganizer();
+    setNotice(pendingSummary()||`${entries.length} saved ${pluralType(type,entries.length)} in ${heading}.`);
+  }
+
   async function refresh(){
     if(closed||busy||syncing)return;
     const start=performance.now();
@@ -614,25 +635,12 @@ export function mountLibraryClassesView({
     renderControls();
     const offline=navigator.onLine===false;
     try{
-      if(!organizerReady||offline){
-        await localCatalog();
-        if(closed)return;
-        if(organizerReady||entries.length||pending.size)await refreshOrganizer();
-      }
+      if(!await hydrateCachedForRefresh(offline))return;
       if(offline){
         setNotice(organizerReady?'Offline. Showing cached entries. '+pendingSummary():'No cached entries. Connect and refresh to load this Library.');
         return;
       }
-      setNotice(organizerReady?'Showing cached entries. Checking for updates… '+pendingSummary():'Loading '+heading+'…');
-      const runAtStart=activeRun,updates=updateVersion;
-      const snapshot=await readCatalog(true);
-      if(closed)return;
-      if(busy||runAtStart!==activeRun||updates!==updateVersion){
-        await refreshFromLocalChange();
-        return;
-      }
-      if(applyCatalog(snapshot,true))await refreshOrganizer();
-      setNotice(pendingSummary()||`${entries.length} saved ${pluralType(type,entries.length)} in ${heading}.`);
+      await syncRemoteCatalog();
     }catch(error){
       if(closed)return;
       setNotice(organizerReady?'Showing cached entries. '+pendingSummary():'Unable to load '+heading+'.');
