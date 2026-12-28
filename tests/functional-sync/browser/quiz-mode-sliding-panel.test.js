@@ -166,7 +166,12 @@ test('Issue #635: Quiz mode toggle, destructive confirmation, shared sliding Que
   await sharedPanel.locator('#studio-evaluation-close-feedback').click();
   await sharedPanel.waitFor({state: 'hidden'});
 
-  // Seek real player to 2s and click Add Quick Question on the video toolbar.
+  // Opening the new-question form at 0s and then seeking the video to 2s automatically syncs the timestamp input.
+  await authoring.getByTestId('open-quiz-questions').click();
+  await sharedPanel.waitFor({state: 'visible'});
+  await sharedPanel.getByTestId('panel-add-quick-question').click();
+  const form = sharedPanel.locator('[data-authoring-quiz-form]');
+  await form.waitFor({state: 'visible'});
   await authoring.locator('[data-authoring-player]').evaluate(async video => {
     if (video.readyState < 1) {
       await new Promise(resolve => video.addEventListener('loadedmetadata', resolve, {once: true}));
@@ -176,9 +181,17 @@ test('Issue #635: Quiz mode toggle, destructive confirmation, shared sliding Que
       video.currentTime = 2;
     });
   });
+  await page.waitForFunction(() => {
+    const input = document.querySelector('[data-authoring] [data-authoring-quiz-seconds]');
+    return input && Math.abs(Number(input.value) - 2) < 0.05;
+  });
+  await form.locator('[data-authoring-quiz-cancel]').click();
+  await sharedPanel.locator('#studio-evaluation-close-feedback').click();
+  await sharedPanel.waitFor({state: 'hidden'});
+
+  // Clicking Add Quick Question on the video toolbar at 2s also captures 2s.
   await stageBtn.click();
   await sharedPanel.waitFor({state: 'visible'});
-  const form = sharedPanel.locator('[data-authoring-quiz-form]');
   await form.waitFor({state: 'visible'});
   assert.ok(Math.abs(Number(await form.locator('[data-authoring-quiz-seconds]').inputValue()) - 2) < 0.05);
   await form.locator('[data-authoring-quiz-prompt]').fill('What sign appears at 2s?');

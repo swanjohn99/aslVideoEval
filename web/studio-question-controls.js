@@ -56,8 +56,11 @@ export function resolveQuizVideoSelection(item, {selectedVideoAssetId = null, ha
   return {status: 'missing', assetId: null, candidates, reason: 'Add an instruction video before switching to Quiz mode.'};
 }
 const formatSeconds = seconds => {
-  const total = Math.max(0, Math.floor(Number(seconds) || 0));
-  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  const value = Math.max(0, Number(seconds) || 0);
+  const total = Math.floor(value);
+  const tenths = Math.floor((value - total) * 10);
+  const base = `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  return tenths > 0 ? `${base}.${tenths}` : base;
 };
 
 export function parseQuestionChoices(rawText) {
@@ -412,7 +415,7 @@ function populateQuizForm(els, existing, defaultSec, syncTypeFields, syncChoices
 function wireQuizPanelListeners(els, handlers, signal) {
   const opts = signal ? {signal} : undefined;
   const bindings = [
-    [els.addBtn, 'click', () => handlers.openForm(null)],
+    [els.addBtn, 'click', () => handlers.onAddClick()],
     [els.cancelBtn, 'click', handlers.cancelForm],
     [els.saveBtn, 'click', () => { void handlers.saveQuestionForm(); }],
     [els.captureBtn, 'click', handlers.captureTime],
@@ -420,7 +423,7 @@ function wireQuizPanelListeners(els, handlers, signal) {
     [els.choicesEl, 'input', handlers.onChoicesInput],
     [els.correctEl, 'change', handlers.markDirty],
     [els.promptEl, 'input', handlers.markDirty],
-    [els.secondsEl, 'input', handlers.markDirty],
+    [els.secondsEl, 'input', handlers.onSecondsInput],
     [els.writtenCheckbox, 'change', handlers.onWrittenChange]
   ];
   for (const [el, event, fn] of bindings) {
@@ -436,6 +439,7 @@ export function bindAssessmentQuizPanel(root, {
   signal = null,
   onSavePatch = null,
   onRefreshItem = null,
+  onBeforeOpenNew = null,
   onSeek = null,
   onError = () => {},
   onStatus = () => {}
@@ -443,8 +447,8 @@ export function bindAssessmentQuizPanel(root, {
   const els = collectAssessmentQuizElements(root);
   if (!els.section) {
     return {
-      refresh() {}, reset() {}, openNewAt() {}, openEditById() {}, cancelForm: () => true,
-      closeForm() {}, isDirty: () => false, isSaving: () => false, setDisabled() {}
+      refresh() {}, reset() {}, openNewAt() {}, openEditById() {}, syncPlayerTime() {},
+      cancelForm: () => true, closeForm() {}, isDirty: () => false, isSaving: () => false, setDisabled() {}
     };
   }
 
@@ -452,6 +456,7 @@ export function bindAssessmentQuizPanel(root, {
   let dirty = false;
   let saving = false;
   let disabled = false;
+  let manualTimestamp = false;
 
   const newQuestionId = () => globalThis.crypto?.randomUUID?.() || `q-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const syncChoices = (preferred = null) => syncQuestionChoicesSelect(els.choicesEl, els.correctEl, preferred);
@@ -476,6 +481,7 @@ export function bindAssessmentQuizPanel(root, {
   function closeForm() {
     editingQuestionId = null;
     dirty = false;
+    manualTimestamp = false;
     if (els.formEl) els.formEl.hidden = true;
     if (els.promptEl) els.promptEl.value = '';
     if (els.secondsEl) els.secondsEl.value = '0';
@@ -503,6 +509,7 @@ export function bindAssessmentQuizPanel(root, {
       : Math.max(0, Number(overrideSeconds ?? getPlayerSeconds()) || 0);
     const defaultSec = String(Math.round(rawSec * 100) / 100);
     dirty = false;
+    manualTimestamp = false;
     populateQuizForm(els, existing, defaultSec, syncTypeFields, syncChoices);
   }
 
@@ -595,17 +602,22 @@ export function bindAssessmentQuizPanel(root, {
   }
 
   wireQuizPanelListeners(els, {
-    openForm,
+    onAddClick: () => {
+      onBeforeOpenNew?.();
+      openForm(null);
+    },
     cancelForm,
     saveQuestionForm,
     captureTime: () => {
       if (!els.secondsEl) return;
       els.secondsEl.value = String(Math.round(Math.max(0, Number(getPlayerSeconds()) || 0) * 100) / 100);
+      manualTimestamp = false;
       dirty = true;
     },
     onTypeChange: () => { syncTypeFields(); dirty = true; },
     onChoicesInput: () => { syncChoices(); dirty = true; },
     markDirty: () => { dirty = true; },
+    onSecondsInput: () => { manualTimestamp = true; dirty = true; },
     onWrittenChange: () => {
       const item = getItem();
       if (item?.assessment?.type === 'quiz') {
@@ -630,6 +642,11 @@ export function bindAssessmentQuizPanel(root, {
         ? (item.assessment.questions || []).find(q => q.id === questionId)
         : null;
       if (target) openForm(target);
+    },
+    syncPlayerTime(seconds) {
+      if (!els.formEl || els.formEl.hidden || editingQuestionId || manualTimestamp || !els.secondsEl) return;
+      const rounded = Math.round(Math.max(0, Number(seconds) || 0) * 100) / 100;
+      els.secondsEl.value = String(rounded);
     },
     cancelForm,
     closeForm,

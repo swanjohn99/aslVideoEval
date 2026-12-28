@@ -347,6 +347,7 @@ export function mountAuthoringQuiz({
       syncBar();
       discussion.syncQuizMode();
     },
+    onBeforeOpenNew: () => player.pause(),
     onSeek: sec => seekQuestion(sec),
     onError: message => {
       setNotice(message);
@@ -464,6 +465,12 @@ export function mountAuthoringQuiz({
   controls.openBtn.addEventListener('click', () => openQuestionsPanel(), {signal});
   controls.quickAddBtn?.addEventListener('click', () => openAddQuickQuestion(), {signal});
   cancelStagedBtn?.addEventListener('click', () => cancelStagedSwitch(), {signal});
+  const syncFormTime = () => {
+    if (isQuizMode()) quiz.syncPlayerTime(player.currentTime || 0);
+  };
+  player.addEventListener('timeupdate', syncFormTime, {signal});
+  player.addEventListener('seeking', syncFormTime, {signal});
+  player.addEventListener('pause', syncFormTime, {signal});
   quizHost.querySelector('[data-quiz-preview]')?.addEventListener('click', () => {
     const questions = effectiveItem()?.assessment?.questions || [];
     if (!questions.length) return report('Add a quiz question first.');
