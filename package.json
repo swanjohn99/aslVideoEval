@@ -60,6 +60,7 @@
     "test:media:lifecycle": "node --test tests/media-functional/*.test.js",
     "acceptance:functional": "node scripts/functional-acceptance.mjs",
     "test:sync:browser": "node --test tests/functional-sync/browser/*.test.js",
+    "ci:rapid": "node scripts/ci-rapid.mjs",
     "ci:work": "node scripts/prototype-worktrees.mjs ci-work",
     "ci:list": "node scripts/prototype-worktrees.mjs ci-list",
     "ci:check": "node scripts/prototype-worktrees.mjs ci-check && node scripts/quality.mjs --lint origin/main && npm run ci:policy",
