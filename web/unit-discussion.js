@@ -267,10 +267,36 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     bodyInput.after(composerEditor.element);
   }
 
+  function isAssignmentSubmissionIntent(intent) {
+    return intent?.purpose === 'submission' ||
+      intent?.purpose === 'writtenSubmission' ||
+      intent?.purpose === 'videoSubmission';
+  }
+
   function syncComposerSeparation() {
-    const isWrittenOnly = composerIntent?.purpose === 'writtenSubmission';
-    if (recordButton) recordButton.disabled = isWrittenOnly;
-    if (uploadButton) uploadButton.disabled = isWrittenOnly;
+    if (!composerIntent) return;
+    if (isAssignmentSubmissionIntent(composerIntent)) {
+      const studentEntry = !isTeacher ? assignmentResponsesByStudent.get(userId) : null;
+      const policy = currentPolicy({studentLocked: Boolean(studentEntry?.server?.locked)});
+      const videoAllowed = policy.can('addVideoSubmission');
+      if (recordButton) {
+        recordButton.disabled = !videoAllowed;
+        recordButton.title = videoAllowed ? '' : policy.reason('addVideoSubmission');
+      }
+      if (uploadButton) {
+        uploadButton.disabled = !videoAllowed;
+        uploadButton.title = videoAllowed ? '' : policy.reason('addVideoSubmission');
+      }
+      return;
+    }
+    if (recordButton) {
+      recordButton.disabled = false;
+      recordButton.title = '';
+    }
+    if (uploadButton) {
+      uploadButton.disabled = false;
+      uploadButton.title = '';
+    }
   }
 
   const stageDownload = mountLocalVideoDownload($('[data-download-video]'), {
@@ -312,6 +338,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     const isAssignment = Boolean(selected?.is_assignment);
     const startBlocked = studioParticipationStart(selected, {isTeacher}) !== null;
     const endBlocked = studioParticipationEnd(selected, {isTeacher}) !== null;
+    const studentEntry = !isTeacher && isAssignment ? assignmentResponsesByStudent.get(userId) : null;
+    const videoAttemptCount = studentEntry
+      ? (studentEntry.submittedComments || []).filter(c => c.purpose === 'videoSubmission').length
+      : 0;
     return evaluateStudioPolicy({
       role: isTeacher ? 'teacher' : 'student',
       mode: readOnly ? 'readonly' : embedded ? 'authoring' : (isTeacher ? 'evaluation' : 'participation'),
@@ -329,6 +359,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       },
       responseMode: selected?.assessment?.response_mode || selected?.response_mode || 'choice',
       maxAttempts: selected?.assessment?.max_attempts ?? selected?.max_attempts ?? null,
+      attemptCount: videoAttemptCount,
       selectedRecord: record,
       selectedVideoInstanceId: videoInstanceId,
       hasPublishableFeedback,
@@ -536,7 +567,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
           expected_teacher_revision: resp.server?.teacher_revision ?? 0,
           client_request_id: uid(),
           teacher_feedback: nextDoc,
-          publish
+          publish,
+          publish_ids: publish ? [annotation.id] : null
         })
       }
     );
@@ -672,15 +704,20 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     });
     const heading = $('[data-composer-heading]');
     if (heading) heading.textContent = labels.open || 'Add a comment';
-    if (saveDraftButton) saveDraftButton.hidden = intent.purpose === 'writtenSubmission' || intent.purpose === 'videoSubmission';
+    const isSubmission = isAssignmentSubmissionIntent(intent);
+    if (saveDraftButton) saveDraftButton.hidden = isSubmission;
 
     const opts = studioCommentOptions(selected, {
       isTeacher,
-      isSubmission: intent.purpose === 'writtenSubmission' || intent.purpose === 'videoSubmission'
+      isSubmission
     });
-    const allowVideo = opts.video && intent.purpose !== 'writtenSubmission';
-    if (recordButton) recordButton.hidden = !allowVideo;
-    if (uploadButton) uploadButton.hidden = !allowVideo;
+    const studentEntry = !isTeacher && isSubmission ? assignmentResponsesByStudent.get(userId) : null;
+    const policy = isSubmission ? currentPolicy({studentLocked: Boolean(studentEntry?.server?.locked)}) : null;
+    const showVideo = isSubmission
+      ? Boolean(policy?.actions?.addVideoSubmission?.visible)
+      : Boolean(opts.video);
+    if (recordButton) recordButton.hidden = !showVideo;
+    if (uploadButton) uploadButton.hidden = !showVideo;
 
     const saved = loadComposerDraft(draftKey());
     if (saved) {
@@ -796,52 +833,119 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         uploadedAssetId = synced?.asset_id || synced?.asset?.id || saved.id;
       }
 
-      if (intent.purpose === 'writtenSubmission' || intent.purpose === 'videoSubmission' || intent.purpose === 'studentTimedComment') {
-        const actualPurpose = intent.purpose === 'studentTimedComment'
-          ? 'studentTimedComment'
-          : uploadedAssetId ? 'videoSubmission' : 'writtenSubmission';
-        const videoInstanceId = actualPurpose === 'videoSubmission' ? uid() : (intent.videoInstanceId || null);
-        const comment = {
-          id: commentId,
-          owner: currentOwner(userId),
-          authorId: userId,
-          authorRole: 'student',
-          purpose: actualPurpose,
-          content: {
-            richText,
-            videos: uploadedAssetId ? [{instanceId: actualPurpose === 'videoSubmission' ? videoInstanceId : uid(), assetId: uploadedAssetId}] : []
-          },
-          status: 'published',
-          parentId: actualPurpose === 'studentTimedComment' ? intent.parentId : null,
-          videoInstanceId: actualPurpose === 'studentTimedComment' ? intent.videoInstanceId : null,
-          timestampMs: actualPurpose === 'studentTimedComment' ? (capturedMs ?? 0) : null,
-          createdAt: now,
-          updatedAt: now
-        };
+      if (isAssignmentSubmissionIntent(intent) || intent.purpose === 'studentTimedComment') {
         const entry = assignmentResponsesByStudent.get(userId);
-        const receipt = await apiJson(`/api/classes-data/student/responses/${encodeURIComponent(selected.id)}`, {
-          method: 'POST',
-          body: JSON.stringify({
-            class_id: selected.class_id,
-            assignment_version: selected.definition_revision || 'v1',
-            expected_student_revision: entry?.server?.student_revision ?? 0,
-            client_request_id: uid(),
-            patch: {
-              appendComment: comment,
+        const assignmentVersion = selected.definition_revision || 'v1';
+        const recordsToSubmit = [];
+        if (intent.purpose === 'studentTimedComment') {
+          recordsToSubmit.push({
+            comment: {
+              id: commentId,
+              owner: currentOwner(userId),
+              authorId: userId,
+              authorRole: 'student',
+              purpose: 'studentTimedComment',
+              content: {
+                richText: uploadedAssetId ? [] : rawRichText,
+                videos: uploadedAssetId ? [{instanceId: uid(), assetId: uploadedAssetId}] : []
+              },
+              status: 'published',
+              parentId: intent.parentId,
+              videoInstanceId: intent.videoInstanceId,
+              timestampMs: capturedMs ?? 0,
+              createdAt: now,
+              updatedAt: now
+            },
+            recordingSource: pendingFile?.recordingSource || 'uploaded'
+          });
+        } else {
+          // Separate writtenSubmission and videoSubmission records when both are provided.
+          if (hasText) {
+            recordsToSubmit.push({
+              comment: {
+                id: uploadedAssetId ? uid() : commentId,
+                owner: currentOwner(userId),
+                authorId: userId,
+                authorRole: 'student',
+                purpose: 'writtenSubmission',
+                content: {richText: rawRichText, videos: []},
+                status: 'published',
+                parentId: null,
+                videoInstanceId: null,
+                timestampMs: null,
+                createdAt: now,
+                updatedAt: now
+              },
+              recordingSource: 'uploaded'
+            });
+          }
+          if (uploadedAssetId) {
+            const videoInstanceId = uid();
+            recordsToSubmit.push({
+              comment: {
+                id: commentId,
+                owner: currentOwner(userId),
+                authorId: userId,
+                authorRole: 'student',
+                purpose: 'videoSubmission',
+                content: {richText: [], videos: [{instanceId: videoInstanceId, assetId: uploadedAssetId}]},
+                status: 'published',
+                parentId: null,
+                videoInstanceId: null,
+                timestampMs: null,
+                createdAt: now + (hasText ? 1 : 0),
+                updatedAt: now + (hasText ? 1 : 0)
+              },
               recordingSource: pendingFile?.recordingSource || 'uploaded'
-            }
-          })
-        });
+            });
+          }
+        }
+
+        let currentServer = entry?.server || null;
+        let currentComments = [...(entry?.submittedComments || [])];
+        let anyQueued = false;
+        for (const item of recordsToSubmit) {
+          const receipt = storage?.studentResponseStore?.appendSubmissionComment
+            ? await storage.studentResponseStore.appendSubmissionComment({
+              assignment_id: selected.id,
+              class_id: selected.class_id,
+              assignment_version: assignmentVersion,
+              comment: item.comment,
+              recordingSource: item.recordingSource,
+              expected_student_revision: currentServer?.student_revision ?? 0,
+              client_request_id: uid()
+            })
+            : await apiJson(`/api/classes-data/student/responses/${encodeURIComponent(selected.id)}`, {
+              method: 'POST',
+              body: JSON.stringify({
+                class_id: selected.class_id,
+                assignment_version: assignmentVersion,
+                expected_student_revision: currentServer?.student_revision ?? 0,
+                client_request_id: uid(),
+                patch: {
+                  appendComment: item.comment,
+                  recordingSource: item.recordingSource
+                }
+              })
+            });
+          if (receipt?.queued) {
+            anyQueued = true;
+            currentComments = [...currentComments, item.comment];
+          } else if (receipt) {
+            currentServer = receipt;
+            currentComments = receipt.submitted_data?.comments || currentComments;
+          }
+        }
         assignmentResponsesByStudent.set(userId, {
-          server: receipt,
-          submittedComments: receipt.submitted_data?.comments || [],
+          server: currentServer,
+          submittedComments: currentComments,
           teacherFeedbackDoc: entry?.teacherFeedbackDoc || null,
           publishedFeedbackDoc: entry?.publishedFeedbackDoc || null
         });
         clearComposerDraft(draftKey());
         closeComposer();
         renderComments();
-        say('Response submitted.');
+        say(anyQueued ? 'Saved offline. Will submit when reconnected.' : 'Response submitted.');
         return;
       }
 
@@ -880,7 +984,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
               expected_teacher_revision: entry.server?.teacher_revision ?? 0,
               client_request_id: uid(),
               teacher_feedback: nextDoc,
-              publish: status === 'published'
+              publish: status === 'published',
+              publish_ids: status === 'published' ? [commentId] : null
             })
           }
         );
@@ -1254,15 +1359,35 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
           }
           assignmentResponsesByStudent = nextMap;
         } else {
-          const res = await apiJson(`/api/classes-data/student/responses/${encodeURIComponent(selected.id)}`);
           const nextMap = new Map();
-          if (res.response) {
-            nextMap.set(userId, {
-              server: res.response,
-              submittedComments: res.response.submitted_data?.comments || [],
-              teacherFeedbackDoc: null,
-              publishedFeedbackDoc: res.response.published_feedback_data || {schemaVersion: RECORD_SCHEMA_VERSION, comments: [], annotations: []}
-            });
+          if (storage?.studentResponseStore?.getResponse) {
+            const record = await storage.studentResponseStore.getResponse(selected.id, {refresh: true});
+            const server = record?.server || null;
+            const queuedComments = (record?.pending_patches || [])
+              .map(p => p?.patch?.appendComment)
+              .filter(Boolean);
+            const mergedComments = [...(server?.submitted_data?.comments || [])];
+            for (const q of queuedComments) {
+              if (!mergedComments.some(c => c.id === q.id)) mergedComments.push(q);
+            }
+            if (server || mergedComments.length) {
+              nextMap.set(userId, {
+                server,
+                submittedComments: mergedComments,
+                teacherFeedbackDoc: null,
+                publishedFeedbackDoc: server?.published_feedback_data || {schemaVersion: RECORD_SCHEMA_VERSION, comments: [], annotations: []}
+              });
+            }
+          } else {
+            const res = await apiJson(`/api/classes-data/student/responses/${encodeURIComponent(selected.id)}`);
+            if (res.response) {
+              nextMap.set(userId, {
+                server: res.response,
+                submittedComments: res.response.submitted_data?.comments || [],
+                teacherFeedbackDoc: null,
+                publishedFeedbackDoc: res.response.published_feedback_data || {schemaVersion: RECORD_SCHEMA_VERSION, comments: [], annotations: []}
+              });
+            }
           }
           assignmentResponsesByStudent = nextMap;
         }
@@ -1362,7 +1487,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   openComposerButton?.addEventListener('click', () => {
     if (selected?.is_assignment) {
-      openComposer({purpose: 'writtenSubmission', parentId: null});
+      openComposer({purpose: 'submission', parentId: null});
     } else {
       openComposer({purpose: 'discussion', parentId: null});
     }

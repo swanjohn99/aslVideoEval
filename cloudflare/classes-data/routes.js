@@ -988,7 +988,9 @@ async function handleResponseAndCommentRoutes(req,env,userId,route){
         expected_teacher_revision:body?.expected_teacher_revision,
         client_request_id:body?.client_request_id,
         teacher_feedback:body?.teacher_feedback??null,
-        publish:Boolean(body?.publish)
+        publish:Boolean(body?.publish),
+        publish_all:Boolean(body?.publish_all),
+        publish_ids:Array.isArray(body?.publish_ids)?body.publish_ids:null
       });
       return reply(receipt);
     }catch(e){return handleBlobError(e,'Teacher feedback save failed');}

@@ -205,7 +205,7 @@ export function createTeacherFeedbackController({
     });
   }
 
-  async function commit({publish = false} = {}) {
+  async function commit({publish = false, publishAll = false, publishIds = null} = {}) {
     if (!identity || saving || conflict) {
       throw new Error('Feedback is busy or has an unresolved conflict.');
     }
@@ -221,7 +221,9 @@ export function createTeacherFeedbackController({
       expected_teacher_revision: teacherRevision,
       client_request_id: requestId,
       teacher_feedback: copy(draft),
-      publish: Boolean(publish)
+      publish: Boolean(publish),
+      publish_all: Boolean(publish && publishAll),
+      publish_ids: Array.isArray(publishIds) ? publishIds : null
     };
     pendingRequest = {client_request_id: requestId, publish: Boolean(publish)};
     dirty = true;
@@ -301,7 +303,8 @@ export function createTeacherFeedbackController({
     upsertTimedFeedback,
     deleteTimedFeedback,
     saveDraft: () => commit({publish: false}),
-    publish: () => commit({publish: true}),
+    publish: ({publishAll = true, publishIds = null} = {}) =>
+      commit({publish: true, publishAll: publishIds ? false : publishAll, publishIds}),
     onWorkspaceUpdate,
     reloadServer
   };

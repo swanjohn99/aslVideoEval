@@ -12,6 +12,7 @@ import {
   validateAnnotationTarget,
   validateComment
 } from '../shared/classes-data/studio-records.js';
+import {assertStudioActionAllowed,evaluateStudioPolicy} from '../shared/classes-data/studio-policy.js';
 // Strictly single-writer per-participant compressed blob persistence in D1:
 // - assignment_response_blobs (submitted_data | teacher_feedback_data | published_feedback_data)
 // - lesson_teacher_comment_blobs (teacher_comments_data + comments_private)
@@ -116,7 +117,7 @@ async function loadStudentAssignmentContext(db,studentId,classId,assignmentId=nu
   return row;
 }
 
-function validateAssignmentParticipation(course,assignmentId,assignmentVersion,now,assignmentAccessible=true){
+function validateAssignmentParticipation(course,assignmentId,assignmentVersion,now,assignmentAccessible=true,{locked=false}={}){
   let matchedUnit=null;
   let matchedItem=null;
   for(const unit of Array.isArray(course?.units)?course.units:[]){
@@ -129,19 +130,23 @@ function validateAssignmentParticipation(course,assignmentId,assignmentVersion,n
     }
     if(matchedItem)break;
   }
-  if(!matchedUnit||!matchedItem||!isPublished(course,matchedUnit,matchedItem)){
-    throw err('ASSIGNMENT_NOT_FOUND','This published assignment is unavailable.',404);
-  }
-  if(!assignmentAccessible){
-    throw err('NOT_ELIGIBLE','You are not eligible to submit this assignment.',403);
-  }
-  const status=scheduleStatus(participationWindow(course,matchedUnit,matchedItem),now);
-  if(status==='upcoming'){
-    throw err('PARTICIPATION_NOT_OPEN','This assignment is not open for participation yet.',403);
-  }
-  if(status==='closed'){
-    throw err('PARTICIPATION_CLOSED','This assignment is closed for new submissions.',403);
-  }
+  const itemPublished=Boolean(matchedUnit&&matchedItem&&isPublished(course,matchedUnit,matchedItem));
+  const windowStatus=itemPublished?scheduleStatus(participationWindow(course,matchedUnit,matchedItem),now):'closed';
+  const policy=evaluateStudioPolicy({
+    role:'student',
+    mode:'participation',
+    itemType:'assignment',
+    isPublished:itemPublished,
+    hasAccess:Boolean(assignmentAccessible),
+    accessCode:'NOT_ELIGIBLE',
+    participationOpen:windowStatus==='open',
+    participationReason:windowStatus==='upcoming'
+      ?'This assignment is not open for participation yet.'
+      :'This assignment is closed for new submissions.',
+    participationCode:windowStatus==='upcoming'?'PARTICIPATION_NOT_OPEN':'PARTICIPATION_CLOSED',
+    assignmentLockedForStudent:Boolean(locked)
+  });
+  assertStudioActionAllowed(policy,'addWrittenSubmission');
   if(matchedItem.definition_revision&&assignmentVersion!==matchedItem.definition_revision){
     throw err('VERSION_MISMATCH','This assignment was updated. Your local draft is preserved so you can review and copy your work.',409,{
       server_assignment_version:matchedItem.definition_revision
@@ -780,7 +785,14 @@ export async function saveStudentResponse(
   }
 
   if(existing?.locked){
-    throw err('SUBMISSION_LOCKED','Your teacher has started evaluating or locked this assignment. Your local draft is preserved.',409);
+    assertStudioActionAllowed(evaluateStudioPolicy({
+      role:'student',
+      mode:'participation',
+      itemType:'assignment',
+      isPublished:true,
+      hasAccess:true,
+      assignmentLockedForStudent:true
+    }),'addWrittenSubmission');
   }
   if(existing&&existing.assignment_version!==assignment_version){
     throw err('VERSION_MISMATCH','This assignment was updated. Your local draft is preserved so you can review and copy your work.',409,{
@@ -948,10 +960,18 @@ export async function loadTeacherStudentResponse(database,teacherId,assignmentId
   };
 }
 
-async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId,studentId,submittedDoc,feedbackInput,publish,now}){
+async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId,studentId,submittedDoc,feedbackInput,publish,publishAll=false,publishIds=null,now}){
   if(!feedbackInput||typeof feedbackInput!=='object'||Array.isArray(feedbackInput)){
     throw err('INVALID_REQUEST','Canonical teacher feedback payload is required.',400);
   }
+  const publishIdSet=Array.isArray(publishIds)&&publishIds.length?new Set(publishIds):null;
+  const shouldPublishRecord=(raw,allowPromote)=>{
+    if(raw?.status==='published')return true;
+    if(!publish||!allowPromote)return false;
+    if(publishAll)return true;
+    if(publishIdSet&&raw?.id&&publishIdSet.has(raw.id))return true;
+    return false;
+  };
   const owner={scope:'class',classId,itemId:assignmentId,studentId};
   const submittedComments=submittedDoc.comments.filter(c=>c.status==='published');
   const submissionIds=new Set(
@@ -973,7 +993,7 @@ async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId
       authorId:teacherId,
       authorRole:'teacher',
       purpose:'generalFeedback',
-      status:publish?'published':(raw?.status==='published'?'published':'draft'),
+      status:shouldPublishRecord(raw,true)?'published':'draft',
       videoInstanceId:null,
       timestampMs:null,
       createdAt:Number.isSafeInteger(raw?.createdAt)?raw.createdAt:now,
@@ -1003,7 +1023,7 @@ async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId
       authorId:teacherId,
       authorRole:'teacher',
       purpose:'timedFeedback',
-      status:publish&&hasPublic?'published':(raw?.status==='published'?'published':'draft'),
+      status:shouldPublishRecord(raw,hasPublic)?'published':'draft',
       createdAt:Number.isSafeInteger(raw?.createdAt)?raw.createdAt:now,
       updatedAt:now
     };
@@ -1049,7 +1069,7 @@ export async function saveTeacherFeedback(
   teacherId,
   assignmentId,
   studentId,
-  {expected_teacher_revision,client_request_id,teacher_feedback=null,publish=false},
+  {expected_teacher_revision,client_request_id,teacher_feedback=null,publish=false,publish_all=false,publish_ids=null},
   now=Date.now()
 ){
   if(!validId(teacherId)||!validId(assignmentId)||!validId(studentId)||
@@ -1064,9 +1084,14 @@ export async function saveTeacherFeedback(
     WHERE assignment_id=? AND student_id=?
   `).bind(assignmentId,studentId).first();
   if(!existing)throw err('NOT_FOUND','Student response not found.',404);
-  if(!await isClassTeacher(db,teacherId,existing.class_id)){
-    throw err('FORBIDDEN','Only the class teacher can evaluate this response.',403);
-  }
+  const hasTeacherAccess=await isClassTeacher(db,teacherId,existing.class_id);
+  assertStudioActionAllowed(evaluateStudioPolicy({
+    role:'teacher',
+    mode:'evaluation',
+    itemType:'assignment',
+    isPublished:true,
+    hasAccess:hasTeacherAccess
+  }),'saveFeedbackDraft');
   if(existing.last_teacher_request_id===client_request_id){
     return {
       assignment_id:existing.assignment_id,
@@ -1088,10 +1113,26 @@ export async function saveTeacherFeedback(
     ?teacher_feedback
     :readFeedbackDocument(await gunzipJson(existing.teacher_feedback_data,null));
   const {teacherDoc,publishedDoc,hasMeaningful,hasPublic}=await validateTeacherFeedbackPayload(db,{
-    teacherId,classId:existing.class_id,assignmentId,studentId,submittedDoc,feedbackInput:incoming,publish:Boolean(publish),now
+    teacherId,
+    classId:existing.class_id,
+    assignmentId,
+    studentId,
+    submittedDoc,
+    feedbackInput:incoming,
+    publish:Boolean(publish),
+    publishAll:Boolean(publish_all),
+    publishIds:Array.isArray(publish_ids)?publish_ids:null,
+    now
   });
-  if(publish&&!hasPublic){
-    throw err('INVALID_REQUEST','Add public feedback before publishing.',400);
+  if(publish){
+    assertStudioActionAllowed(evaluateStudioPolicy({
+      role:'teacher',
+      mode:'evaluation',
+      itemType:'assignment',
+      isPublished:true,
+      hasAccess:hasTeacherAccess,
+      hasPublishableFeedback:hasPublic
+    }),'publishFeedback');
   }
 
   const nextRevision=existing.teacher_revision+1;
@@ -1570,21 +1611,32 @@ async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,n
     }
     if(matchedItem)break;
   }
-  if(matchedUnit&&matchedItem){
-    if(!isPublished(course,matchedUnit,matchedItem)){
-      throw err('FORBIDDEN','This published item is unavailable.',403);
-    }
-    if(matchedItem.type==='assignment'&&!(await hasStudentAssignmentAccess(db,studentId,classId,lessonId)))
-      throw err('NOT_ELIGIBLE','You are not eligible to submit this assignment.',403);
-    const status=scheduleStatus(participationWindow(course,matchedUnit,matchedItem),now);
-    if(status==='upcoming'){
-      throw err('PARTICIPATION_NOT_OPEN','Participation is not open yet.',403);
-    }
-    if(status==='closed')throw err('PARTICIPATION_CLOSED','This item is closed for participation.',403);
-  }else{
+  if(!matchedUnit||!matchedItem){
     throw err('FORBIDDEN','This published item is unavailable.',403);
   }
-  return {classRevision:row.class_revision,assignment:matchedItem.type==='assignment'?matchedItem:null};
+  const itemType=matchedItem.type==='assignment'?'assignment':'lesson';
+  const itemPublished=isPublished(course,matchedUnit,matchedItem);
+  const hasAccess=itemType==='assignment'
+    ?await hasStudentAssignmentAccess(db,studentId,classId,lessonId)
+    :true;
+  const status=itemPublished?scheduleStatus(participationWindow(course,matchedUnit,matchedItem),now):'closed';
+  const policy=evaluateStudioPolicy({
+    role:'student',
+    mode:'participation',
+    itemType,
+    isPublished:itemPublished,
+    hasAccess,
+    accessCode:itemType==='assignment'?'NOT_ELIGIBLE':'FORBIDDEN',
+    participationOpen:status==='open',
+    participationReason:status==='upcoming'?'Participation is not open yet.':'This item is closed for participation.',
+    participationCode:status==='upcoming'?'PARTICIPATION_NOT_OPEN':'PARTICIPATION_CLOSED',
+    commentPreferences:{
+      allowVideo:course?.allow_video_comments!==false&&matchedItem?.allow_video_comments!==false,
+      allowText:course?.allow_text_comments!==false&&matchedItem?.allow_text_comments!==false
+    }
+  });
+  assertStudioActionAllowed(policy,'addDiscussionComment');
+  return {classRevision:row.class_revision,assignment:null};
 }
 
 export async function saveStudentLessonComments(
@@ -1666,9 +1718,14 @@ export async function saveTeacherLessonComments(
     throw err('INVALID_REQUEST','Invalid teacher comment save request.',400);
   }
   const db=primary(database);
-  if(!await isClassTeacher(db,teacherId,class_id)){
-    throw err('FORBIDDEN','Only the class teacher can post class-wide lesson comments.',403);
-  }
+  const hasTeacherAccess=await isClassTeacher(db,teacherId,class_id);
+  assertStudioActionAllowed(evaluateStudioPolicy({
+    role:'teacher',
+    mode:'evaluation',
+    itemType:'lesson',
+    isPublished:true,
+    hasAccess:hasTeacherAccess
+  }),'addDiscussionComment');
   const expectedOwner={scope:'class',classId:class_id,itemId:lessonId};
   const validated=validateCanonicalLessonComments(comments,{
     expectedOwner,authorId:teacherId,authorRole:'teacher',now
@@ -1723,14 +1780,15 @@ export async function saveTeacherLessonReplies(
   }
   const db=primary(database);
   const owned=await db.prepare('SELECT teacher_data FROM class_blobs WHERE class_id=? AND teacher_id=? AND marked_for_deletion=0').bind(class_id,teacherId).first();
-  if(!owned){
-    throw err('FORBIDDEN','Only the class teacher can attach replies to student comments.',403);
-  }
-  const course=await gunzipJson(owned.teacher_data,null,MAX_CLASS_JSON_BYTES);
+  const course=owned?await gunzipJson(owned.teacher_data,null,MAX_CLASS_JSON_BYTES):null;
   const assignment=(course?.units||[]).flatMap(unit=>unit.items||[]).find(item=>item.id===lessonId&&item.type==='assignment');
-  if(assignment){
-    throw err('FORBIDDEN','Assignment feedback must be saved through assignment feedback, not lesson replies.',403);
-  }
+  assertStudioActionAllowed(evaluateStudioPolicy({
+    role:'teacher',
+    mode:'evaluation',
+    itemType:assignment?'assignment':'lesson',
+    isPublished:true,
+    hasAccess:Boolean(owned)
+  }),'replyDiscussionComment');
 
   const existing=await db.prepare(
     'SELECT teacher_revision,last_teacher_request_id,student_comments_data FROM lesson_student_comment_blobs WHERE lesson_id=? AND student_id=? AND class_id=?'

@@ -2,8 +2,9 @@
 // Shared single decision path for both UI rendering/handlers and Worker authorization.
 // Pure, JSON-native, no DOM or network I/O.
 
-const allow = () => ({visible: true, enabled: true, reason: ''});
-const deny = (reason, {visible = false} = {}) => ({visible, enabled: false, reason});
+const allow = () => ({visible: true, enabled: true, reason: '', code: null, status: 200});
+const deny = (reason, {visible = false, code = 'FORBIDDEN', status = 403} = {}) =>
+  ({visible, enabled: false, reason, code, status});
 
 const DEFERRED_QUIZ_REASON = 'Video quizzes are temporarily unavailable while Studio is updated.';
 const DEFERRED_FEEDBACK_LIBRARY_REASON = 'Teacher Feedback Library is temporarily unavailable while Studio is updated.';
@@ -53,7 +54,10 @@ function evaluateAuthoringActions(ctx) {
 }
 
 function evaluateLessonDiscussionActions(ctx) {
-  const {role, mode, itemType, hasAccess, isPublished, participationOpen, participationReason, commentPreferences, readOnly} = ctx;
+  const {
+    role, mode, itemType, hasAccess, accessCode, isPublished,
+    participationOpen, participationReason, participationCode, commentPreferences, readOnly
+  } = ctx;
   if (itemType !== 'lesson' || mode === 'authoring') {
     const reason = itemType === 'assignment'
       ? 'Assignments do not have a lesson discussion thread.'
@@ -65,10 +69,11 @@ function evaluateLessonDiscussionActions(ctx) {
     };
   }
   if (!hasAccess || !isPublished) {
+    const code = !hasAccess ? (accessCode || 'FORBIDDEN') : 'FORBIDDEN';
     return {
-      addDiscussionComment: deny('You do not have access to this lesson.'),
-      replyDiscussionComment: deny('You do not have access to this lesson.'),
-      addTimedDiscussionComment: deny('You do not have access to this lesson.')
+      addDiscussionComment: deny('You do not have access to this lesson.', {code, status: 403}),
+      replyDiscussionComment: deny('You do not have access to this lesson.', {code, status: 403}),
+      addTimedDiscussionComment: deny('You do not have access to this lesson.', {code, status: 403})
     };
   }
   if (readOnly) {
@@ -81,10 +86,11 @@ function evaluateLessonDiscussionActions(ctx) {
   if (role === 'student') {
     if (!participationOpen) {
       const msg = participationReason || 'Lesson participation is closed.';
+      const code = participationCode || 'PARTICIPATION_CLOSED';
       return {
-        addDiscussionComment: deny(msg, {visible: true}),
-        replyDiscussionComment: deny(msg, {visible: true}),
-        addTimedDiscussionComment: deny(msg, {visible: true})
+        addDiscussionComment: deny(msg, {visible: true, code, status: 403}),
+        replyDiscussionComment: deny(msg, {visible: true, code, status: 403}),
+        addTimedDiscussionComment: deny(msg, {visible: true, code, status: 403})
       };
     }
     const allowVideo = commentPreferences?.allowVideo !== false;
@@ -113,8 +119,9 @@ function evaluateLessonDiscussionActions(ctx) {
 
 function evaluateAssignmentStudentActions(ctx) {
   const {
-    role, mode, itemType, hasAccess, isPublished, participationOpen, participationReason,
-    assignmentLockedForStudent, responseMode, maxAttempts, attemptCount, readOnly,
+    role, mode, itemType, hasAccess, accessCode, isPublished,
+    participationOpen, participationReason, participationCode,
+    assignmentLockedForStudent, maxAttempts, attemptCount, readOnly,
     selectedRecord, selectedVideoInstanceId, commentPreferences, viewerId
   } = ctx;
   if (role !== 'student' || itemType !== 'assignment' || mode === 'authoring') {
@@ -124,12 +131,21 @@ function evaluateAssignmentStudentActions(ctx) {
       addStudentTimedComment: deny('Only students can add timed comments to their own submission videos.')
     };
   }
-  if (!hasAccess || !isPublished) {
-    const msg = 'You do not have access to this assignment.';
+  if (!isPublished) {
+    const msg = 'This published assignment is unavailable.';
     return {
-      addWrittenSubmission: deny(msg),
-      addVideoSubmission: deny(msg),
-      addStudentTimedComment: deny(msg)
+      addWrittenSubmission: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404}),
+      addVideoSubmission: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404}),
+      addStudentTimedComment: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404})
+    };
+  }
+  if (!hasAccess) {
+    const msg = 'You are not eligible to submit this assignment.';
+    const code = accessCode || 'NOT_ELIGIBLE';
+    return {
+      addWrittenSubmission: deny(msg, {code, status: 403}),
+      addVideoSubmission: deny(msg, {code, status: 403}),
+      addStudentTimedComment: deny(msg, {code, status: 403})
     };
   }
   if (readOnly) {
@@ -141,34 +157,30 @@ function evaluateAssignmentStudentActions(ctx) {
     };
   }
   if (assignmentLockedForStudent) {
-    const msg = 'Your submission is locked because the teacher has started feedback.';
+    const msg = 'Your teacher has started evaluating or locked this assignment. Your local draft is preserved.';
     return {
-      addWrittenSubmission: deny(msg, {visible: true}),
-      addVideoSubmission: deny(msg, {visible: true}),
-      addStudentTimedComment: deny(msg, {visible: true})
+      addWrittenSubmission: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409}),
+      addVideoSubmission: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409}),
+      addStudentTimedComment: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409})
     };
   }
   if (!participationOpen) {
     const msg = participationReason || 'Assignment participation is closed.';
+    const code = participationCode || 'PARTICIPATION_CLOSED';
     return {
-      addWrittenSubmission: deny(msg, {visible: true}),
-      addVideoSubmission: deny(msg, {visible: true}),
-      addStudentTimedComment: deny(msg, {visible: true})
+      addWrittenSubmission: deny(msg, {visible: true, code, status: 403}),
+      addVideoSubmission: deny(msg, {visible: true, code, status: 403}),
+      addStudentTimedComment: deny(msg, {visible: true, code, status: 403})
     };
   }
-  const effectiveMode = responseMode || 'choice';
-  const writtenAllowedByMode = effectiveMode === 'written' || effectiveMode === 'both' || effectiveMode === 'choice';
-  const videoAllowedByMode = effectiveMode === 'video' || effectiveMode === 'both' || effectiveMode === 'choice';
+  // Expected response format (responseMode) is instructional guidance only;
+  // students always retain access to both written and video submission formats.
   const attemptsExhausted = maxAttempts != null && attemptCount >= maxAttempts;
 
-  const addWrittenSubmission = writtenAllowedByMode
-    ? allow()
-    : deny('This assignment requires a video response.');
-  const addVideoSubmission = !videoAllowedByMode
-    ? deny('This assignment requires a written response.')
-    : attemptsExhausted
-      ? deny('You have used all allowed video attempts.', {visible: true})
-      : allow();
+  const addWrittenSubmission = allow();
+  const addVideoSubmission = attemptsExhausted
+    ? deny('You have used all allowed video attempts.', {visible: true, code: 'ATTEMPT_LIMIT_REACHED', status: 409})
+    : allow();
 
   const isOwnVideoSubmission = selectedRecord?.purpose === 'videoSubmission' &&
     selectedRecord.authorId === viewerId &&
@@ -230,7 +242,7 @@ function evaluateTeacherFeedbackActions(ctx) {
     saveFeedbackDraft: allow(),
     publishFeedback: hasPublishableFeedback
       ? allow()
-      : deny('Add public feedback before publishing.', {visible: true}),
+      : deny('Add public feedback before publishing.', {visible: true, code: 'INVALID_REQUEST', status: 400}),
     toggleReviewDone: allow()
   };
 }
@@ -266,9 +278,11 @@ export function evaluateStudioPolicy(context = {}) {
     itemType: context.itemType === 'assignment' ? 'assignment' : 'lesson',
     isPublished: Boolean(context.isPublished),
     hasAccess: context.hasAccess !== false,
+    accessCode: typeof context.accessCode === 'string' ? context.accessCode : null,
     isOwnerEditable: Boolean(context.isOwnerEditable),
     participationOpen: context.participationOpen !== false,
     participationReason: typeof context.participationReason === 'string' ? context.participationReason : '',
+    participationCode: typeof context.participationCode === 'string' ? context.participationCode : null,
     assignmentLockedForStudent: Boolean(context.assignmentLockedForStudent),
     hasActivityLock: Boolean(context.hasActivityLock),
     commentPreferences: context.commentPreferences || {allowVideo: true, allowText: true},
@@ -309,8 +323,8 @@ export function assertStudioActionAllowed(policy, actionName) {
   const decision = policy?.actions?.[actionName];
   if (!decision?.enabled) {
     const error = new Error(decision?.reason || `Action "${actionName}" is not permitted.`);
-    error.code = 'FORBIDDEN';
-    error.status = 403;
+    error.code = decision?.code || 'FORBIDDEN';
+    error.status = decision?.status || 403;
     throw error;
   }
   return true;
