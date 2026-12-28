@@ -83,6 +83,19 @@ export async function loadLibraryAuthoringTarget(options = {}) {
   };
 }
 
+function normalizeSavedLibraryNode(node) {
+  if (!node?.quiz || node.assessment) return node;
+  const {quiz, ...restNode} = node;
+  return {
+    ...restNode,
+    assessment: {
+      type: 'quiz',
+      written_response_enabled: Boolean(quiz.written_response_enabled),
+      questions: structuredClone(quiz.questions || [])
+    }
+  };
+}
+
 /**
  * @param {{accountId?: string, workspace?: any, entryId?: string, nodeId?: string, patch?: any, isActive?: () => boolean, now?: number}} [options]
  */
@@ -110,13 +123,8 @@ export async function saveLibraryAuthoringPatch({
   }
   const savedDoc = (await workspace.get(entryId)) || next;
   const resolved = resolveLibraryAuthoringSource({accountId, entry: savedDoc, nodeId});
-  let item = resolved.node;
-  if (item?.quiz && !item.assessment) {
-    const {quiz, ...restNode} = item;
-    item = {...restNode, assessment: {type: 'quiz', written_response_enabled: Boolean(quiz.written_response_enabled), questions: structuredClone(quiz.questions || [])}};
-  }
   return {
-    item,
+    item: normalizeSavedLibraryNode(resolved.node),
     entry: savedDoc,
     status: result?.status
   };

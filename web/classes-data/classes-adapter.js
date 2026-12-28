@@ -339,15 +339,13 @@ export function createClassesAdapter({
     assignmentAccess=nextAccess;
   }
 
-  async function pruneDeletedCleanClasses(remoteIds,preserveInactive){
-    for(const [id,rec] of Object.entries(records)){
-      if(preserveInactive&&rec.active===0)continue;
-      if(!remoteIds.has(id)&&!rec.dirty&&!rec.outbox){
-        if(owns())await classStore.removeCleanClass(id,rec.serial);
-        delete records[id];
-        memberCounts.delete(id);
-        delete assignmentAccess[id];
-      }
+  async function pruneDeletedCleanClass(id,rec,remoteIds,preserveInactive){
+    if(preserveInactive&&rec.active===0)return;
+    if(!remoteIds.has(id)&&!rec.dirty&&!rec.outbox){
+      if(owns())await classStore.removeCleanClass(id,rec.serial);
+      delete records[id];
+      memberCounts.delete(id);
+      delete assignmentAccess[id];
     }
   }
 
@@ -463,7 +461,10 @@ export function createClassesAdapter({
       syncRemoteAccess(remoteList,preserveInactive);
       const remoteIds=new Set(remoteList.map(r=>r.class_id));
       // Remove clean local classes that were deleted on the server.
-      await pruneDeletedCleanClasses(remoteIds,preserveInactive);
+      for(const [id,rec] of Object.entries(records)){
+        await pruneDeletedCleanClass(id,rec,remoteIds,preserveInactive);
+      }
+
       // Download only clean classes whose revision changed (or new remote classes).
       // Dirty / outbox classes are preserved untouched.
       for(const item of remoteList)await syncRemoteClassItem(item,remoteList);
