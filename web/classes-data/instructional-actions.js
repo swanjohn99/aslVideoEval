@@ -58,15 +58,53 @@ export async function duplicateLibraryRootEntry({entry,workspace,allocate}={}){
 export async function savePreparedLibraryEntries({entries,type,workspace,backgroundCommit=true,allocate}={}){
   const saved=[];
   for(const raw of entries||[]){
-    const prepared=prepareLibraryEntryForCreation(raw,type,{
-      tags:raw.tags,
-      favorite:raw.favorite,
-      ...(allocate?{allocate}:{})
-    });
-    await persistCreatedLibraryEntry(workspace,prepared,{backgroundCommit});
-    saved.push(prepared);
+    try{
+      const prepared=prepareLibraryEntryForCreation(raw,type,{
+        tags:raw.tags,
+        favorite:raw.favorite,
+        ...(allocate?{allocate}:{})
+      });
+      await persistCreatedLibraryEntry(workspace,prepared,{backgroundCommit});
+      saved.push(prepared);
+    }catch(error){
+      if(error&&typeof error==='object')error.savedEntries=saved;
+      throw error;
+    }
   }
   return saved;
+}
+
+export function finalizeAdditiveInsertion({
+  insertedIds=[],
+  itemLabel='item',
+  pluralLabel=itemLabel==='class'?'classes':itemLabel+'s',
+  baseMessage='',
+  selectDraftFilter=null,
+  getVisibleIds=null,
+  onStatus=null
+}={}){
+  const ids=Array.isArray(insertedIds)?insertedIds.filter(Boolean):[];
+  if(!ids.length){
+    if(baseMessage)onStatus?.(baseMessage);
+    return {selectedDraft:false,hiddenCount:0,message:baseMessage};
+  }
+  const selectedDraft=typeof selectDraftFilter==='function'?Boolean(selectDraftFilter()):false;
+  let hiddenCount=0;
+  if(typeof getVisibleIds==='function'){
+    const visible=new Set(getVisibleIds()||[]);
+    hiddenCount=ids.filter(id=>!visible.has(id)).length;
+  }
+  const count=ids.length;
+  const fallback=count===1
+    ?`1 ${itemLabel} added successfully as a draft.`
+    :`${count} ${pluralLabel} added successfully as drafts.`;
+  const lead=baseMessage||fallback;
+  const suffix=hiddenCount>0
+    ?` Some newly added ${pluralLabel} may be hidden by your current filters.`
+    :'';
+  const message=lead+suffix;
+  onStatus?.(message);
+  return {selectedDraft,hiddenCount,message};
 }
 
 export async function addClassFromLibraryAction({
@@ -86,7 +124,7 @@ export async function addClassFromLibraryAction({
   const defaults=await getDefaults();
   const course={...await instantiate(entry,{mode,title:cleanTitle}),...(defaults||{})};
   await command({type:'create_from_library',entity:course});
-  onAdded?.(course);
+  await onAdded?.(course);
   return true;
 }
 

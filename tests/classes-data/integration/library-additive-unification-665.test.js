@@ -25,8 +25,11 @@ import {editLibraryTree} from '../../../web/class-library-ui.js';
 import {
   addClassFromLibraryAction,
   duplicateLibraryRootEntry,
-  savePreparedLibraryEntries
+  savePreparedLibraryEntries,
+  finalizeAdditiveInsertion
 } from '../../../web/classes-data/instructional-actions.js';
+import {organizedClasses, organizerSelection} from '../../../web/class-organization.js';
+import {searchTeachingClasses} from '../../../web/cloud-portal-order.js';
 import {
   exportLibraryZip,
   previewLibraryZip,
@@ -751,4 +754,164 @@ test('Linked restrictions remain enforced on linked class instances while allowi
   const next = applyCommand(ws, {type: 'create', kind: 'unit', target_id: copied.id, entity: {title: 'Extra Unit'}}).workspace;
   assert.equal(next.classes[0].units.length, linked.units.length, 'Linked instance untouched');
   assert.equal(next.classes[1].units.length, copied.units.length + 1, 'Copied instance updated independently');
+});
+
+test('Post-insertion visibility: selects Draft filter while preserving search/tag/favorites, warns only when hidden, leaves filters untouched on cancel/fail/zero, and never adds Draft filter to Libraries', async t => {
+  // Simulate organizer state transitions using real organizerSelection + organizedClasses + searchTeachingClasses.
+  const labels = [{id: 'tag-asl', name: 'ASL'}];
+  const allPeriods = new Set(['current', 'past', 'future', 'archived', 'draft', 'inactive']);
+  const publishedCourse = {
+    id: 'c-pub',
+    title: 'ASL 101',
+    name: 'ASL 101',
+    publication_state: 'published',
+    status: 'current',
+    starts_at: Date.now() - 86_400_000,
+    ends_at: Date.now() + 86_400_000 * 30,
+    tags: ['ASL'],
+    tag_names: ['ASL'],
+    favorite: true
+  };
+  const newDraftCourse = {
+    id: 'c-draft-new',
+    title: 'ASL 101',
+    name: 'ASL 101',
+    publication_state: 'draft',
+    status: 'draft',
+    starts_at: null,
+    ends_at: null,
+    tags: [],
+    tag_names: [],
+    favorite: false
+  };
+  const courses = [publishedCourse, newDraftCourse];
+  const memberships = [{class_id: 'c-pub', label_id: 'tag-asl'}];
+  const favorites = ['c-pub'];
+
+  // Start with Published-only + tag filter + favorites filter + search query.
+  let selection = organizerSelection({statuses: ['published'], tagIds: ['tag-asl'], favoritesOnly: true}, labels, 'teaching');
+  let searchQuery = 'ASL';
+  const selectDraftPreservingOthers = () => {
+    selection = organizerSelection({...selection, statuses: ['draft']}, labels, 'teaching');
+    return true;
+  };
+  const visibleIds = () => {
+    const filtered = organizedClasses(courses, selection, memberships, Date.now(), favorites, 'desc');
+    return searchTeachingClasses(filtered, allPeriods, searchQuery, c => c.tag_names || []).map(m => m.course.id);
+  };
+
+  // 1) Published-only -> Drafts, preserving tag/favorite/search; new draft is hidden by tag+favorite -> warns!
+  let statusMessage = '';
+  const hiddenResult = finalizeAdditiveInsertion({
+    insertedIds: [newDraftCourse.id],
+    itemLabel: 'class',
+    pluralLabel: 'classes',
+    baseMessage: 'Class added successfully as a draft.',
+    selectDraftFilter: selectDraftPreservingOthers,
+    getVisibleIds: visibleIds,
+    onStatus: msg => { statusMessage = msg; }
+  });
+  assert.deepEqual(selection.statuses, ['draft'], 'Published-only switches to Drafts');
+  assert.deepEqual(selection.tagIds, ['tag-asl'], 'Tag filter must be preserved');
+  assert.equal(selection.favoritesOnly, true, 'Favorites filter must be preserved');
+  assert.equal(searchQuery, 'ASL', 'Search query must be preserved');
+  assert.equal(hiddenResult.hiddenCount, 1);
+  assert.equal(statusMessage, 'Class added successfully as a draft. Some newly added classes may be hidden by your current filters.');
+
+  // 2) Existing Draft filter remains selected; clear tag/favorite so new draft is visible -> NO hidden warning!
+  selection = organizerSelection({statuses: ['draft'], tagIds: [], favoritesOnly: false}, labels, 'teaching');
+  const visibleResult = finalizeAdditiveInsertion({
+    insertedIds: [newDraftCourse.id],
+    itemLabel: 'class',
+    pluralLabel: 'classes',
+    baseMessage: 'Class added successfully as a draft.',
+    selectDraftFilter: selectDraftPreservingOthers,
+    getVisibleIds: visibleIds,
+    onStatus: msg => { statusMessage = msg; }
+  });
+  assert.deepEqual(selection.statuses, ['draft']);
+  assert.equal(visibleResult.hiddenCount, 0);
+  assert.equal(statusMessage, 'Class added successfully as a draft.');
+
+  // 3) Cancellation, failure, or zero additions leave filters completely untouched.
+  selection = organizerSelection({statuses: ['published'], tagIds: ['tag-asl'], favoritesOnly: false}, labels, 'teaching');
+  let draftCalled = 0;
+  const zeroResult = finalizeAdditiveInsertion({
+    insertedIds: [],
+    itemLabel: 'class',
+    pluralLabel: 'classes',
+    baseMessage: 'Skipped 2 identical classes; nothing new to import.',
+    selectDraftFilter: () => { draftCalled++; return true; },
+    getVisibleIds: visibleIds,
+    onStatus: msg => { statusMessage = msg; }
+  });
+  assert.equal(draftCalled, 0, 'Zero additions must not change filters');
+  assert.deepEqual(selection.statuses, ['published']);
+  assert.equal(zeroResult.selectedDraft, false);
+  assert.equal(statusMessage, 'Skipped 2 identical classes; nothing new to import.');
+
+  // Cancellation in addClassFromLibraryAction leaves filters untouched.
+  const canceled = await addClassFromLibraryAction({
+    entry: makeClassTemplate(),
+    mode: 'copy',
+    title: null,
+    instantiate: () => { throw new Error('should not instantiate'); },
+    command: () => { throw new Error('should not command'); },
+    onAdded: () => { draftCalled++; }
+  });
+  assert.equal(canceled, false);
+  assert.equal(draftCalled, 0);
+
+  // 4) Preserves existing ZIP import counts / skipped-duplicate message and appends hidden notice only when hidden.
+  const zipVisible = finalizeAdditiveInsertion({
+    insertedIds: ['u-1', 'u-2'],
+    itemLabel: 'unit',
+    pluralLabel: 'units',
+    baseMessage: 'Imported 2 entries. (1 identical skipped)',
+    getVisibleIds: () => ['u-1', 'u-2']
+  });
+  assert.equal(zipVisible.selectedDraft, false, 'Libraries without Draft filter must not gain one');
+  assert.equal(zipVisible.message, 'Imported 2 entries. (1 identical skipped)');
+
+  const zipHidden = finalizeAdditiveInsertion({
+    insertedIds: ['u-1', 'u-2'],
+    itemLabel: 'unit',
+    pluralLabel: 'units',
+    baseMessage: 'Imported 2 entries. (1 identical skipped)',
+    getVisibleIds: () => ['u-1']
+  });
+  assert.equal(zipHidden.hiddenCount, 1);
+  assert.equal(zipHidden.message, 'Imported 2 entries. (1 identical skipped) Some newly added units may be hidden by your current filters.');
+
+  // 5) Partial failure in savePreparedLibraryEntries records actual saved entries for accurate reporting.
+  let saveAttempts = 0;
+  const partialWorkspace = {
+    async create(entry) {
+      saveAttempts++;
+      if (saveAttempts === 2) throw new Error('Disk full');
+      return {status: 'pending', record: entry};
+    }
+  };
+  await assert.rejects(
+    () => savePreparedLibraryEntries({
+      entries: [makeLessonTemplate({title: 'L1'}), makeLessonTemplate({title: 'L2'}), makeLessonTemplate({title: 'L3'})],
+      type: 'lesson',
+      workspace: partialWorkspace
+    }),
+    err => err.message === 'Disk full' && Array.isArray(err.savedEntries) && err.savedEntries.length === 1
+  );
+
+  // 6) Verify real production wiring across organizer, Classes, and Library controllers.
+  const organizerSrc = readFileSync(new URL('../../../web/class-organizer-ui.js', import.meta.url), 'utf8');
+  assert.ok(
+    organizerSrc.includes("showDraft:()=>view==='teaching'&&!hideStatuses&&change({statuses:['draft']})"),
+    'organizer.showDraft must switch to Drafts without clearing tagIds/favoritesOnly and no-op when hideStatuses is true'
+  );
+  const previewSrc = readFileSync(new URL('../../../web/classes-data/preview.js', import.meta.url), 'utf8');
+  assert.ok(previewSrc.includes('finalizeAdditiveInsertion'), 'preview.js must use shared finalizeAdditiveInsertion');
+  const libCtrlSrc = readFileSync(new URL('../../../web/classes-data/library-classes-controller.js', import.meta.url), 'utf8');
+  assert.ok(libCtrlSrc.includes('finalizeAdditiveInsertion'), 'library-classes-controller.js must use shared finalizeAdditiveInsertion');
+  assert.ok(!libCtrlSrc.includes('showDraft'), 'Library controller must not add a Draft filter');
+  const libUiSrc = readFileSync(new URL('../../../web/class-library-ui.js', import.meta.url), 'utf8');
+  assert.ok(libUiSrc.includes('finalizeAdditiveInsertion'), 'class-library-ui.js must use shared finalizeAdditiveInsertion');
 });

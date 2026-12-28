@@ -2,7 +2,7 @@
 // exact Classes UI shell, organizer, outline renderer, node editor, and menus.
 import {cloneHtmlTemplate,button,el} from './views/controls.js';
 import {createRowMenu,createAddNodeMenu} from './hierarchy-ui.js';
-import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,detachNodeChoice,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog,savePreparedLibraryEntries} from './instructional-actions.js';
+import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,detachNodeChoice,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog,savePreparedLibraryEntries,finalizeAdditiveInsertion} from './instructional-actions.js';
 import {createTreeExpansionState,renderHierarchyBranchRow,renderHierarchyContentRow,renderHierarchyItemsPanel,renderHierarchyUnitCard,renderHierarchyRootPanel} from './instructional-tree.js';
 import {isDirectLink,resolveInstructionalPermissions,formatDetachConfirmation} from '../../shared/classes-data/instructional-permissions.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
@@ -276,6 +276,18 @@ export function mountLibraryClassesView({
   }
 
   const pluralType=(kind,count)=>count===1?kind:(kind==='class'?'classes':kind+'s');
+  const visibleEntryIds=()=>searchTeachingClasses(organizer.classes(),ALL_PERIODS,query(),item=>item.tag_names||[]).map(m=>m.course.id);
+  async function reportAddedEntries(insertedIds,baseMessage){
+    await refreshOrganizer();
+    return finalizeAdditiveInsertion({
+      insertedIds,
+      itemLabel:type,
+      pluralLabel:pluralType(type,2),
+      baseMessage,
+      getVisibleIds:visibleEntryIds,
+      onStatus:setNotice
+    });
+  }
   function renderControls(){
     const ro=readOnly();
     ui.header.toggleAttribute('data-read-only',ro);
@@ -309,7 +321,7 @@ export function mountLibraryClassesView({
             const created=prepareLibraryEntryForCreation({title:name,...(type==='class'?{units:[]}:type==='unit'?{items:[]}:{comments:[]})},type);
             await (typeof workspace.create==='function'?workspace.create(created):workspace.save(created));treeState.openRoots.add(created.id);
             await localCatalog();
-            setNotice(pendingSummary()||'Template created.');
+            await reportAddedEntries([created.id],pendingSummary()||'Template created.');
           });
           return true;
         }
@@ -400,9 +412,9 @@ export function mountLibraryClassesView({
     if(isRoot){
       choices.push(
         duplicateNodeChoice({kind,disabled:!perms.actions.canDuplicate,onDuplicate:()=>run(async()=>{
-          await duplicateLibraryRootEntry({entry,workspace});
+          const duplicate=await duplicateLibraryRootEntry({entry,workspace});
           await localCatalog();
-          setNotice(pendingSummary()||'Template copied.');
+          await reportAddedEntries([duplicate.id],pendingSummary()||'Template copied.');
         })}),
         ['Delete '+kind,()=>run(()=>deleteTopEntry(entry)),!perms.actions.canDelete]
       );
@@ -738,10 +750,20 @@ export function mountLibraryClassesView({
           uploadVideo:videoFile=>stageLibraryVideoLocally(storage,videoFile),
           onProgress:(i,total)=>setNotice(`Importing ${i} of ${total}…`)
         });
-        const saved=await savePreparedLibraryEntries({entries:imported.entries,type,workspace,backgroundCommit:true});
+        let saved=[];
+        try{
+          saved=await savePreparedLibraryEntries({entries:imported.entries,type,workspace,backgroundCommit:true});
+        }catch(error){
+          const partial=Array.isArray(error?.savedEntries)?error.savedEntries:[];
+          if(partial.length){
+            await localCatalog();
+            await reportAddedEntries(partial.map(e=>e.id),`Imported ${partial.length} of ${imported.entries.length} entries before an error occurred.`);
+          }
+          throw error;
+        }
         await localCatalog();
         const suffix=skippedCount?` (${skippedCount} identical skipped)`:'';
-        setNotice((pendingSummary()||`Imported ${saved.length} entries.`)+suffix);
+        await reportAddedEntries(saved.map(e=>e.id),(pendingSummary()||`Imported ${saved.length} entries.`)+suffix);
       },async()=>{
         if(readOnly())throw Error('This Library tab is read-only.');
         if(!storage)throw Error('Import is unavailable.');

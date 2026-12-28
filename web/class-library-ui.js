@@ -1,6 +1,6 @@
 import {cloneHtmlTemplate,button,el} from './classes-data/views/controls.js';
 import {createRowMenu,createAddNodeMenu,createLinkedSourceBadge,createTagPopoverEditor,hasHtmlTemplate as hasTemplate} from './classes-data/hierarchy-ui.js';
-import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog,savePreparedLibraryEntries} from './classes-data/instructional-actions.js';
+import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog,savePreparedLibraryEntries,finalizeAdditiveInsertion} from './classes-data/instructional-actions.js';
 import {contentKindIcon} from './class-browser.js';
 import {exportBranchToLibrary,validateLibraryEntry,collectLibraryTreeIds,collisionSafeAllocator,prepareLibraryEntryForCreation,prepareLibraryChildInsertion} from '../shared/classes-data/library-model.js';
 import {isDirectLink,formatDetachConfirmation} from '../shared/classes-data/instructional-permissions.js';
@@ -427,6 +427,21 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       });
     }
   });
+  const visibleEntryIds=()=>{
+    const term=search.value.trim().toLocaleLowerCase();
+    return catalog.filter(x=>(!favoritesOnly||x.favorite)&&(!activeTag||(x.tags||[]).includes(activeTag))&&(x.title+' '+x.tags.join(' ')).toLocaleLowerCase().includes(term)).map(x=>x.id);
+  };
+  const pluralLabel=type==='class'?'classes':type+'s';
+  function reportAdded(insertedIds,baseMessage){
+    return finalizeAdditiveInsertion({
+      insertedIds,
+      itemLabel:type,
+      pluralLabel,
+      baseMessage,
+      getVisibleIds:visibleEntryIds,
+      onStatus:msg=>{status.textContent=msg;}
+    });
+  }
   function mountCreateButton(){
     if(!manager())return;
     const create=button('+ Create '+type,()=>void openLibraryNodeDialog({
@@ -435,7 +450,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       onDone:async({name})=>{
         await act(async()=>{
           const entry=prepareLibraryEntryForCreation({title:name,...(type==='class'?{units:[]}:type==='unit'?{items:[]}:{comments:[]})},type);
-          await (typeof workspace.create==='function'?workspace.create(entry):workspace.save(entry));expanded.add(entry.id);await localCatalog();status.textContent=pendingSummary()||'Template created.';
+          await (typeof workspace.create==='function'?workspace.create(entry):workspace.save(entry));expanded.add(entry.id);await localCatalog();reportAdded([entry.id],pendingSummary()||'Template created.');
         });
         return true;
       }
@@ -687,9 +702,19 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
           uploadVideo:videoFile=>stageLibraryVideoLocally(storage,videoFile),
           onProgress:(index,total)=>{status.textContent='Importing '+index+' of '+total+'…';}
         });
-        const saved=await savePreparedLibraryEntries({entries:imported.entries,type,workspace,backgroundCommit:true});
+        let saved=[];
+        try{
+          saved=await savePreparedLibraryEntries({entries:imported.entries,type,workspace,backgroundCommit:true});
+        }catch(error){
+          const partial=Array.isArray(error?.savedEntries)?error.savedEntries:[];
+          if(partial.length){
+            await localCatalog();
+            reportAdded(partial.map(e=>e.id),'Imported '+partial.length+' of '+imported.entries.length+' entries before an error occurred.');
+          }
+          throw error;
+        }
         await localCatalog();
-        status.textContent=(pendingSummary()||'Imported '+saved.length+' entries.')+(skippedCount?' ('+skippedCount+' identical skipped)':'');
+        reportAdded(saved.map(e=>e.id),(pendingSummary()||'Imported '+saved.length+' entries.')+(skippedCount?' ('+skippedCount+' identical skipped)':''));
       });
     })();
   }
