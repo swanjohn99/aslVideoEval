@@ -1,13 +1,16 @@
 import {mountUnitDiscussion} from './unit-discussion.js';
 import {mountStudioLayout} from './studio-layout.js';
 import {buildEditCheckpointPatch, buildReplaceVideoPatch} from './studio-authoring-mutations.js';
-import {bindAssessmentQuizPanel, bindQuestionCheckpointControls} from './studio-question-controls.js';
+import {bindQuestionCheckpointControls} from './studio-question-controls.js';
+import {mountAuthoringQuiz} from './studio-authoring-quiz.js';
 import {authoringItemInstructions} from './studio-authoring-instructions.js';
 import {workspaceResponses} from './studio-workspace-responses.js';
 import {studioMediaIntents} from './studio-media-intents.js';
+import {ADD_TO_LIBRARY_LABEL,formatLibraryCopyStatus} from './classes-data/instructional-actions.js';
 
-function instructionEntry(item, source, locked) {
-  const ids = new Set(authoringItemInstructions(item).map(row => row.id));
+function instructionEntry(item, source, locked, readOnly) {
+  const viewClassSnapshot = readOnly && source.workspace === 'classes';
+  const ids = new Set(authoringItemInstructions(item, {viewClassSnapshot}).map(row => row.id));
   return {
     id:item.id, title:item.title, class_id:JSON.stringify([source.workspace, source.documentId]),
     is_assignment:(item.library_type || item.type) === 'assignment' || !!item.is_assignment,
@@ -32,23 +35,17 @@ function moveAccountActions(root, signal) {
 }
 
 // Library snapshots store the quiz separately from the Classes assessment.
-function viewerItem(item){
-  if(!item.quiz || item.assessment)return item;
+function normalizeAuthoringItem(item){
+  if(!item || typeof item !== 'object')return item;
+  if(item.assessment || !Object.hasOwn(item, 'quiz'))return item;
   const {quiz,...saved}=item;
-  return {...saved,assessment:{...quiz,type:'quiz'}};
-}
-
-function showViewerChoices(stage,item){
-  const questions=item.assessment?.questions || [];
-  stage.querySelectorAll('[data-authoring-quiz-row-meta]').forEach((meta,index)=>{
-    const choices=questions[index]?.choices;
-    if(choices?.length)meta.append(' · '+choices.map((text,i)=>String(i+1)+'. '+text).join(' · '));
-  });
+  if(!quiz)return saved;
+  return {...saved,assessment:{type:'quiz',written_response_enabled:Boolean(quiz.written_response_enabled),questions:structuredClone(quiz.questions||[])}};
 }
 
 function bindAddToLibraryButton(root, {addToLibrary, canWrite, isSyncingMedia, hasPendingMedia, isBusy, report, signal}) {
   const copy = document.createElement('button');
-  copy.type = 'button'; copy.className = 'secondary'; copy.textContent = 'Add to Library'; copy.setAttribute('data-testid', 'add-to-library');
+  copy.type = 'button'; copy.className = 'secondary'; copy.textContent = ADD_TO_LIBRARY_LABEL; copy.setAttribute('data-testid', 'add-to-library');
   const actionsHost = root.querySelector('[data-authoring-actions]') || root.querySelector('.authoring-header');
   const firstAccountControl = actionsHost.querySelector('#background-activity, #account-menu-host');
   if (firstAccountControl) firstAccountControl.before(copy);
@@ -68,7 +65,7 @@ function bindAddToLibraryButton(root, {addToLibrary, canWrite, isSyncingMedia, h
     try {
       const result = await addToLibrary();
       if (signal.aborted) return;
-      report(result.status === 'saved' ? 'Copy saved to Library.' : result.status === 'pending' ? 'Copy saved locally; sync pending. See Activity.' : 'Copy needs attention. See Activity.');
+      report(formatLibraryCopyStatus(result));
     } catch (error) { if (!signal.aborted) report(error.message); }
     finally { copy.disabled = false; }
   };
@@ -77,8 +74,8 @@ function bindAddToLibraryButton(root, {addToLibrary, canWrite, isSyncingMedia, h
 export function bindStudioShell(root, options, active, signal) {
   const {source, editor, readOnly, isLocked} = options;
   const {mode,storage,initialItem} = readOnly
-    ? {mode:'read-only',storage:options.viewerMedia(),initialItem:viewerItem(options.item)}
-    : {mode:'edit',storage:editor.media,initialItem:options.item};
+    ? {mode:'read-only',storage:options.viewerMedia(),initialItem:normalizeAuthoringItem(options.item)}
+    : {mode:'edit',storage:editor.media,initialItem:normalizeAuthoringItem(options.item)};
   const status = root.querySelector('[data-authoring-status]');
   const stage = root.querySelector('#unit-discussion');
   const styles = document.querySelectorAll('link[data-studio-style]');
@@ -92,7 +89,7 @@ export function bindStudioShell(root, options, active, signal) {
   let item = initialItem;
   let saving = false;
   const canWrite = () => !readOnly && active();
-  const entry = instructionEntry(item, source, isLocked?.());
+  const entry = instructionEntry(item, source, isLocked?.(), readOnly);
   const save = async patch => {
     if (!canWrite() || saving) throw Error('This item is busy or no longer editable.');
     const latest = editor.getItem();
@@ -101,7 +98,7 @@ export function bindStudioShell(root, options, active, signal) {
     }
     saving = true;
     try {
-      item = await editor.savePatch(patch, {signal, active:canWrite});
+      item = normalizeAuthoringItem(await editor.savePatch(patch, {signal, active:canWrite}));
       return item;
     } finally { saving = false; }
   };
@@ -118,7 +115,7 @@ export function bindStudioShell(root, options, active, signal) {
     if (!patch || !canWrite() || isLocked?.()) throw Error('Instructions are no longer editable. The pending video is retained.');
     await save(patch);
     if (signal.aborted) return;
-    const next = instructionEntry(item, source, isLocked?.());
+    const next = instructionEntry(item, source, isLocked?.(), readOnly);
     entry.comments = next.comments;
     discussion.updateEntry({...next, id:entry.id});
   };
@@ -224,9 +221,12 @@ export function bindStudioShell(root, options, active, signal) {
     };
     dialog.showModal();
   };
+  let quizBridge = null;
   const discussion = mountUnitDiscussion(stage, {
     entry, mode, canWrite, onItemUpdated:null, isTeacher:true, userId:source.accountId, storage,
     chooseFeedbackLibrary:responses?.choose, saveFeedbackLibrary:responses?.save,
+    isQuizMode: () => Boolean(quizBridge?.isQuizMode()),
+    onAddQuickQuestion: () => quizBridge?.openAddQuickQuestion(),
     onQueueInstructionVideo:readOnly?null:async(file,record)=>{
       if(!canWrite()||isLocked?.())throw Error('Instructions are locked.');
       if((await mediaIntents.pending()).length)throw Error('Finish or retry the pending instruction video first.');
@@ -260,37 +260,36 @@ export function bindStudioShell(root, options, active, signal) {
   signal.addEventListener('abort', () => discussion.destroy(), {once:true});
   mountStudioLayout(root.querySelector('.workspace'), signal);
   const player = stage.querySelector('[data-authoring-player]');
-  stage.querySelector('.unit-watch').append(root.querySelector('[data-quiz-panel]').content.cloneNode(true));
   const report = message => { status.textContent = message; };
-  const quiz = bindAssessmentQuizPanel(root, {
-    getItem:() => item, getPlayerSeconds:() => player.currentTime || 0,
-    canEdit:() => canWrite() && !entry.locked, active, signal,
-    onSavePatch:save, onRefreshItem:updated => quiz.refresh(updated), onError:report, onStatus:report
+  quizBridge = mountAuthoringQuiz({
+    root, stage, discussion, player, entry,
+    getItem: () => item,
+    canWrite, readOnly: Boolean(readOnly), isLocked, active, signal,
+    isBusy: () => Boolean(saving || replacing || syncingMedia || !retryMedia.hidden || discussion.isRecording() || discussion.hasPendingWork() || responses?.busy() || quizBridge?.checkpointDialog?.open),
+    onSavePatch: save,
+    onEntryCommentsChanged: updated => {
+      const next = instructionEntry(updated, source, isLocked?.(), readOnly);
+      entry.comments = next.comments;
+      discussion.updateEntry({...next, id: entry.id});
+    },
+    report
   });
-  quiz.refresh(item);
-  if(readOnly)showViewerChoices(stage,item);
-  const dialog = stage.querySelector('[data-checkpoint-editor]');
+  discussion.syncQuizMode();
+  const dialog = quizBridge.checkpointDialog;
   if (!readOnly && options.actions?.addToLibrary) {
     bindAddToLibraryButton(root, {
       addToLibrary:options.actions.addToLibrary,
       canWrite,
       isSyncingMedia:() => syncingMedia,
       hasPendingMedia:() => !retryMedia.hidden,
-      isBusy:() => saving || replacing || quiz.isSaving() || dialog.open || discussion.hasPendingWork() || quiz.isDirty() || responses?.busy(),
+      isBusy:() => saving || replacing || quizBridge.isSaving() || dialog.open || discussion.hasPendingWork() || quizBridge.isDirty() || responses?.busy(),
       report,
       signal
     });
   }
-  stage.querySelector('[data-quiz-preview]').onclick = () => {
-    const questions = item.assessment?.questions || [];
-    if (!questions.length) return report('Add a quiz question first.');
-    discussion.previewQuiz(questions.map(q => ({
-      prompt:q.question, choices:q.choices || [], at_seconds:q.timestamp_ms / 1000
-    })));
-  };
   return () => ({
     recording:discussion.isRecording(),
-    saving:saving || replacing || quiz.isSaving(),
-    dirty:dialog.open || discussion.hasPendingWork() || quiz.isDirty() || responses?.busy()
+    saving:saving || replacing || quizBridge.isSaving(),
+    dirty:dialog.open || discussion.hasPendingWork() || quizBridge.isDirty() || responses?.busy()
   });
 }

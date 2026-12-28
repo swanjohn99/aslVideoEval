@@ -9,6 +9,18 @@ function phase(step,cue){
 }
 async function saveQuiz(page){
   await page.locator('.classes-edit-in-studio:visible').click();
+  const root=page.locator('[data-authoring]');
+  await root.waitFor({state:'visible'});
+  const toggle=root.getByTestId('quiz-mode-toggle');
+  if(!await toggle.isChecked()){
+    await toggle.click();
+    const confirmDialog=page.locator('dialog[data-quiz-switch-dialog][open]');
+    await confirmDialog.waitFor({state:'visible'});
+    await confirmDialog.getByTestId('quiz-switch-confirm').click();
+    await confirmDialog.waitFor({state:'hidden'});
+  }else{
+    await root.getByTestId('open-quiz-questions').click();
+  }
   const quiz=name=>page.locator('[data-authoring-quiz-'+name+']');
   await quiz('add').click();
   await quiz('prompt').fill('First sign?');
@@ -75,6 +87,7 @@ for(const type of ['Classes','class','unit','assignment','lesson']){
     await reader.locator(video).evaluate(el=>el.play());
     await reader.waitForFunction(s=>document.querySelector(s).currentTime>30.25,video);
     if(kind==='assignment'){
+      await root.getByTestId('open-quiz-questions').click();
       assert.equal(await root.locator('[data-authoring-quiz-row-prompt]').innerText(),'First sign?');
       assert.match(await root.locator('[data-authoring-quiz-row-meta]').innerText(),/2 choices.*Answer #1/);
     }

@@ -638,7 +638,7 @@ test('preview.js reportLibraryCopy pending/error statuses and embedded authoring
     'class-organizer-ui.js': 'export const createClassOrganizer=()=>({load(){},dispose(){},classes:()=>[fixture.course],sortFor:()=>"manual"});',
     'class-browser.js': 'export const browserSortHeader=null,contentKindIcon=fixture.element,decorateMenuIcons=()=>{},renderBrowserRows=(host,rows,render)=>rows.forEach(render),jumpToClassYear=null,decorateTeacherContentRow=()=>{};',
     'cloud-portal-order.js': 'export const searchTeachingClasses=()=>[{course:fixture.course,units:new Map()}],branchExpanded=()=>true,setBranchExpanded=null,findCurrentClassNameMatch=null;',
-    'controls.js': 'export const cloneHtmlTemplate=fixture.element;',
+    'controls.js': 'export const cloneHtmlTemplate=fixture.element,el=(tag,cls,text)=>{const n=fixture.element();if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;},button=(t,fn)=>{const b=el("button","",t);b.onclick=fn;return b;};',
     'node-editor.js': 'export const openNodeEditor=null,isLinkedLibraryItem=()=>false;',
     'studio-tab.js': 'export const bindStudioLink=()=>{};',
     'studio-authoring.js': 'export const mountAuthoring=async(root,options)=>{fixture.captureActions(options.actions);return {active:()=>true,dispose(){}};};',
@@ -648,7 +648,12 @@ test('preview.js reportLibraryCopy pending/error statuses and embedded authoring
   };
   const hooks = registerHooks({
     resolve(url, ctx, next) {
-      const src = ctx.parentURL?.includes('/preview.js') && doubles[url.split('/').at(-1).split('?')[0]];
+      const parent = ctx.parentURL || '';
+      const matchedParent = parent.includes('/preview.js') ||
+        parent.includes('/instructional-tree.js') ||
+        parent.includes('/instructional-actions.js') ||
+        parent.includes('/hierarchy-ui.js');
+      const src = matchedParent && doubles[url.split('/').at(-1).split('?')[0]];
       return src ? {shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(src)} : next(url, ctx);
     }
   });

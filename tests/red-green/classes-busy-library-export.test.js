@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {classroomBrowser} from '../helpers/classroom-browser.mjs';
-import {createPublishedAssignment} from '../classroom-functional/support.mjs';
+import {classRow, createPublishedAssignment} from '../classroom-functional/support.mjs';
 
 const message='RED-GREEN: Classes independent copy saves into an open Class Library without displacing its editor lock';
 test('Classes independent copy saves into an open Class Library without displacing its editor lock',{timeout:120000},async t=>{
@@ -14,7 +14,7 @@ test('Classes independent copy saves into an open Class Library without displaci
     'The Class Library tab shows the Create class button.');
   const {session}=await classroomBrowser(t);
   const teacher=await session('teacher');
-  await createPublishedAssignment(teacher);
+  const {classId}=await createPublishedAssignment(teacher);
   const {context,page:classes}=teacher;
   const library=await context.newPage();
   await library.goto('/library?type=class');
@@ -25,16 +25,14 @@ test('Classes independent copy saves into an open Class Library without displaci
     return response.json();
   };
   const initial=await manifest();
-  phase('2. In Classes, open the Functional ASL menu and select Save to Class Library.',
-    'A name prompt appears. The test enters “Independent export” and confirms.');
-  await classes.locator('.class-accordion-row summary[aria-label="All actions for Functional ASL"]').click();
-  classes.once('dialog',async dialog=>{
-    await dialog.accept('Independent export');
-  });
-  await classes.getByRole('button',{name:'Save to Class Library',exact:true}).click();
+  phase('2. In Classes, open the Functional ASL menu and select Add to Library.',
+    'Functional ASL is copied to the Class Library without a name prompt.');
+  const course=classRow(classes,classId);
+  await course.locator('.browser-actions > summary').click();
+  await course.getByTestId('add-to-library').click();
   phase('3. Check the Class Library tab that was already open.',
-    'Independent export appears without a refresh. Create class stays enabled.');
-  await library.getByText('Independent export',{exact:true}).first().waitFor({timeout:20000});
+    'Functional ASL appears without a refresh. Create class stays enabled.');
+  await library.getByText('Functional ASL',{exact:true}).first().waitFor({timeout:20000});
   assert.equal(await classes.locator('#error').textContent(),'');
   const after=await manifest();
   assert.equal(after.entries.length,initial.entries.length+1,message);
