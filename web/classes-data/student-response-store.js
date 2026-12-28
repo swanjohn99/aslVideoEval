@@ -131,6 +131,36 @@ export function createStudentResponseStore({
     }
   }
 
+  function mergeSavedReceipt(prev,receipt,extra={}){
+    return {
+      ...(prev||{}),
+      server:{
+        ...(prev?.server||{}),
+        assignment_id:receipt.assignment_id,
+        class_id:receipt.class_id,
+        assignment_version:receipt.assignment_version,
+        started_at:receipt.started_at,
+        submitted_at:receipt.submitted_at,
+        student_revision:receipt.student_revision,
+        locked:receipt.locked,
+        submitted_data:receipt.submitted_data
+      },
+      pending_start:null,
+      ...extra
+    };
+  }
+
+  async function queuePendingPatch({assignment_id,class_id,assignment_version,client_request_id,patch}){
+    await writeRecord(assignment_id,prev=>({
+      ...(prev||{}),
+      pending_patches:[...(prev?.pending_patches||[]),{
+        client_request_id,class_id,assignment_version,patch,queued_at:Date.now()
+      }]
+    }));
+    emitChange({assignmentIds:[assignment_id],reason:'queued'});
+    return {queued:true,assignment_id,class_id,assignment_version,client_request_id,patch};
+  }
+
   async function flushPendingPatches(assignmentId){
     let flushed=false;
     const rejected=[];
@@ -148,20 +178,7 @@ export function createStudentResponseStore({
           client_request_id:next.client_request_id,
           patch:next.patch
         });
-        await writeRecord(assignmentId,prev=>({
-          ...(prev||{}),
-          server:{
-            ...(prev?.server||{}),
-            assignment_id:receipt.assignment_id,
-            class_id:receipt.class_id,
-            assignment_version:receipt.assignment_version,
-            started_at:receipt.started_at,
-            submitted_at:receipt.submitted_at,
-            student_revision:receipt.student_revision,
-            locked:receipt.locked,
-            submitted_data:receipt.submitted_data
-          },
-          pending_start:null,
+        await writeRecord(assignmentId,prev=>mergeSavedReceipt(prev,receipt,{
           pending_patches:(prev?.pending_patches||[]).slice(1)
         }));
         flushed=true;
@@ -382,14 +399,7 @@ export function createStudentResponseStore({
       const expected=expected_student_revision!==null?expected_student_revision:(record?.server?.student_revision??0);
       const hasQueued=Array.isArray(record?.pending_patches)&&record.pending_patches.length>0;
       if(hasQueued){
-        await writeRecord(assignment_id,prev=>({
-          ...(prev||{}),
-          pending_patches:[...(prev?.pending_patches||[]),{
-            client_request_id,class_id,assignment_version,patch,queued_at:Date.now()
-          }]
-        }));
-        emitChange({assignmentIds:[assignment_id],reason:'queued'});
-        return {queued:true,assignment_id,class_id,assignment_version,client_request_id,patch};
+        return queuePendingPatch({assignment_id,class_id,assignment_version,client_request_id,patch});
       }
       try{
         const receipt=await transport.saveResponse(assignment_id,{
@@ -399,34 +409,13 @@ export function createStudentResponseStore({
           client_request_id,
           patch
         });
-        await writeRecord(assignment_id,prev=>({
-          ...(prev||{}),
-          server:{
-            ...(prev?.server||{}),
-            assignment_id:receipt.assignment_id,
-            class_id:receipt.class_id,
-            assignment_version:receipt.assignment_version,
-            started_at:receipt.started_at,
-            submitted_at:receipt.submitted_at,
-            student_revision:receipt.student_revision,
-            locked:receipt.locked,
-            submitted_data:receipt.submitted_data
-          },
-          pending_start:null
-        }));
+        await writeRecord(assignment_id,prev=>mergeSavedReceipt(prev,receipt));
         emitChange({assignmentIds:[assignment_id],reason:'mutation'});
         return receipt;
       }catch(error){
         // Offline or transient 5xx: queue in IndexedDB for automatic replay on sync().
         if(!error?.status||error.status>=500){
-          await writeRecord(assignment_id,prev=>({
-            ...(prev||{}),
-            pending_patches:[...(prev?.pending_patches||[]),{
-              client_request_id,class_id,assignment_version,patch,queued_at:Date.now()
-            }]
-          }));
-          emitChange({assignmentIds:[assignment_id],reason:'queued'});
-          return {queued:true,assignment_id,class_id,assignment_version,client_request_id,patch};
+          return queuePendingPatch({assignment_id,class_id,assignment_version,client_request_id,patch});
         }
         throw error;
       }
