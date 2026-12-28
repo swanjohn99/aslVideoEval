@@ -268,17 +268,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   }
 
   function syncComposerSeparation() {
-    const hasText = hasRichTextContent(composerEditor.getValue());
-    const hasVideo = Boolean(pendingFile);
     const isWrittenOnly = composerIntent?.purpose === 'writtenSubmission';
-    if (recordButton) recordButton.disabled = hasText || isWrittenOnly;
-    if (uploadButton) uploadButton.disabled = hasText || isWrittenOnly;
-    if (bodyInput) {
-      bodyInput.disabled = hasVideo;
-      bodyInput.hidden = hasVideo;
-    }
-    const editorHost = form?.querySelector?.('.studio-rich-editor');
-    if (editorHost) editorHost.hidden = hasVideo;
+    if (recordButton) recordButton.disabled = isWrittenOnly;
+    if (uploadButton) uploadButton.disabled = isWrittenOnly;
   }
 
   const stageDownload = mountLocalVideoDownload($('[data-download-video]'), {
@@ -721,48 +713,68 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       if (!hasText && !hasVideo) {
         throw new Error('Enter text, attach a file, or add a video.');
       }
-      if (hasText && hasVideo) {
-        throw new Error('Video and text must be posted separately. Clear text or remove the video before posting.');
-      }
-      const richText = hasVideo ? [] : rawRichText;
       const intent = composerIntent;
       const now = Date.now();
       const commentId = uid();
 
+      // Store text and video as separate canonical records when both are provided.
       if (intent.purpose === 'instruction') {
+        const appended = [];
+        if (hasText) {
+          appended.push({
+            id: hasVideo ? uid() : commentId,
+            owner: currentOwner(),
+            authorId: userId || 'teacher',
+            authorRole: 'teacher',
+            purpose: 'instruction',
+            content: {richText: rawRichText, videos: []},
+            status,
+            parentId: null,
+            videoInstanceId: null,
+            timestampMs: null,
+            createdAt: now,
+            updatedAt: now
+          });
+        }
         if (pendingFile && onQueueInstructionVideo) {
+          if (appended.length && onSaveInstructionRecords) {
+            const nextComments = [...instructionComments, ...appended];
+            await onSaveInstructionRecords({comments: nextComments, annotations: instructionAnnotations});
+            instructionComments = nextComments;
+          }
           await onQueueInstructionVideo(pendingFile, {
             commentId,
             richText: [],
             body: '',
             status,
-            createdAt: now
+            createdAt: now + 1
           });
           clearComposerDraft(draftKey());
           closeComposer();
+          renderComments();
           say('Video saved locally. Synchronizing…');
           return;
         }
-        const videos = [];
+        let videoPlacement = null;
         if (pendingFile) {
           const saved = await storage.saveVideo(pendingFile, {kind: 'reference', filename: pendingFile.name || 'instruction.webm'});
-          videos.push({instanceId: uid(), assetId: saved.id});
+          videoPlacement = {instanceId: uid(), assetId: saved.id};
+          appended.push({
+            id: commentId,
+            owner: currentOwner(),
+            authorId: userId || 'teacher',
+            authorRole: 'teacher',
+            purpose: 'instruction',
+            content: {richText: [], videos: [videoPlacement]},
+            status,
+            parentId: null,
+            videoInstanceId: null,
+            timestampMs: null,
+            createdAt: now + (hasText ? 1 : 0),
+            updatedAt: now + (hasText ? 1 : 0)
+          });
         }
-        const record = {
-          id: commentId,
-          owner: currentOwner(),
-          authorId: userId || 'teacher',
-          authorRole: 'teacher',
-          purpose: 'instruction',
-          content: {richText, videos},
-          status,
-          parentId: null,
-          videoInstanceId: null,
-          timestampMs: null,
-          createdAt: now,
-          updatedAt: now
-        };
-        const nextComments = [...instructionComments, record];
+        const nextComments = [...instructionComments, ...appended];
         if (onSaveInstructionRecords) {
           await onSaveInstructionRecords({comments: nextComments, annotations: instructionAnnotations});
         }
@@ -770,10 +782,12 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         clearComposerDraft(draftKey());
         closeComposer();
         renderComments();
-        if (videos.length) loadStageVideo(record, videos[0]);
+        if (videoPlacement) loadStageVideo(appended[appended.length - 1], videoPlacement);
         say('Instruction saved.');
         return;
       }
+
+      const richText = hasVideo ? [] : rawRichText;
 
       let uploadedAssetId = null;
       if (pendingFile) {
@@ -1427,21 +1441,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     persistDraft();
   });
 
-  uploadButton?.addEventListener('click', () => {
-    if (hasRichTextContent(composerEditor.getValue())) {
-      say('Video and text must be posted separately. Clear text before uploading a video.', true);
-      return;
-    }
-    fileInput?.click();
-  });
+  uploadButton?.addEventListener('click', () => fileInput?.click());
   fileInput?.addEventListener('change', () => {
     const file = fileInput.files?.[0];
     fileInput.value = '';
     if (!file) return;
-    if (hasRichTextContent(composerEditor.getValue())) {
-      say('Video and text must be posted separately. Clear text before uploading a video.', true);
-      return;
-    }
     clearPendingVideo();
     pendingFile = file;
     pendingPreviewUrl = URL.createObjectURL(file);
@@ -1451,10 +1455,6 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     syncComposerSeparation();
   });
   recordButton?.addEventListener('click', () => {
-    if (hasRichTextContent(composerEditor.getValue())) {
-      say('Video and text must be posted separately. Clear text before recording a video.', true);
-      return;
-    }
     recordingActive = true;
     void recordStudentSubmission({
       submitLabel: 'Attach video',
