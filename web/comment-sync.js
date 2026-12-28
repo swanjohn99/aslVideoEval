@@ -1,7 +1,4 @@
 // Durable canonical Comment publication: immutable destination, stable IDs, no DOM.
-import {commentAttachments} from '../shared/classes-data/comment-rich-text.js';
-import {createRichTextParagraph} from '../shared/classes-data/studio-records.js';
-
 export function committedAsset(job) {
   const r = job.outcome || {};
   return r.committed_receipt?.asset_id || r.committedReceipt?.asset_id || r.canonical_receipt?.asset_id || r.asset_id || r.asset?.id || r.receipt?.asset_id || r.assetId || null;
@@ -17,16 +14,8 @@ export async function publishTeacherVideoComment({job, request, teacherStore}) {
   if (!target?.id || !target.class_id || !record?.commentId) {
     throw Object.assign(Error('Missing comment destination'), {code: 'INVALID_REQUEST'});
   }
-  const richText = Array.isArray(record.richText)
-    ? record.richText
-    : createRichTextParagraph(record.body || '');
-
-  for (const node of commentAttachments(richText)) {
-    const result = await request('/api/media/cache-permission/' + segment(node.id) + '?version=' + segment(node.id));
-    if (!result.allowed || !result.download_available) {
-      throw Object.assign(Error('Attachment upload pending'), {status: 409, code: 'ATTACHMENT_NOT_READY'});
-    }
-  }
+  // Separate video and text policy: video comments are stored without richText.
+  const richText = [];
 
   const now = Number.isSafeInteger(record.createdAt) ? record.createdAt : Date.now();
   const videoPlacement = {

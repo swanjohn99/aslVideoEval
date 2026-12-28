@@ -171,8 +171,8 @@ export function bindStudioShell(root, options, active, signal) {
     }
     const built = buildAddInstructionPatch(latest, {
       id: intent.record.commentId,
-      richText: intent.record.richText || [],
-      body: intent.record.body || '',
+      richText: [],
+      body: '',
       assetId,
       status: intent.record.status || 'published',
       createdAt: intent.record.createdAt

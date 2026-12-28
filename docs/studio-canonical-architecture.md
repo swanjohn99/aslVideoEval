@@ -10,6 +10,7 @@ All Studio content is represented by two strictly allowlisted, JSON-native recor
   - Fields: `id`, `owner`, `authorId`, `authorRole`, `purpose`, `content`, `status` (`draft | published`), `parentId`, `videoInstanceId`, `timestampMs`, `createdAt`, `updatedAt` (optional `authorName`).
   - Purposes: `instruction`, `discussion`, `writtenSubmission`, `videoSubmission`, `studentTimedComment`, `generalFeedback`.
   - Shared `content` value: `{ richText: RichTextNode[], videos: VideoPlacement[] }` where each `VideoPlacement` has an immutable `instanceId` and authorized `assetId` (plus optional `title`, `caption`, `trim`, `overlay`, `durationMs`).
+  - **Separate video and text invariant**: No `Comment` may combine non-empty `content.richText` with `content.videos.length > 0`; video and text instructions, responses, comments, and replies are authored, stored, and viewed separately.
   - `writtenSubmission` and `videoSubmission` are independent entries; each redo appends a new `Comment` with a fresh `id` and fresh `videoInstanceId`.
   - `generalFeedback` requires `parentId` referencing an existing published `writtenSubmission` or `videoSubmission` and forbids `videoInstanceId` / `timestampMs`.
 - **`Annotation`**:
