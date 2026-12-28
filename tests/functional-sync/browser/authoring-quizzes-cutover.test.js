@@ -89,23 +89,30 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
 
   await contentRow(page, draftQuizId).locator('.classes-edit-in-studio').click();
   await authoring.waitFor({state: 'visible'});
-  const quizSection = authoring.locator('[data-authoring-assessment-quiz]');
-  await quizSection.waitFor({state: 'visible'});
-  await quizSection.locator('[data-authoring-quiz-add]').click();
-  await quizSection.locator('[data-authoring-quiz-prompt]').fill('What is the first sign?');
-  await quizSection.locator('[data-authoring-quiz-seconds]').fill('3');
-  await quizSection.locator('[data-authoring-quiz-choices]').fill('Hello\nGoodbye');
-  await quizSection.locator('[data-authoring-quiz-correct]').selectOption('0');
-  await quizSection.locator('[data-authoring-quiz-save]').click();
+  await authoring.getByTestId('quiz-mode-toggle').click();
+  const switchDialog = authoring.locator('dialog[data-quiz-switch-dialog][open]');
+  await switchDialog.waitFor({state: 'visible'});
+  await switchDialog.getByTestId('quiz-switch-confirm').click();
+  await switchDialog.waitFor({state: 'hidden'});
+  await authoring.locator('[data-authoring-status]').filter({hasText: /Switched to Quiz mode/}).waitFor();
+
+  const sharedPanel = authoring.locator('#studio-evaluation-panel');
+  await sharedPanel.waitFor({state: 'visible'});
+  await sharedPanel.getByTestId('panel-add-quick-question').click();
+  await sharedPanel.locator('[data-authoring-quiz-prompt]').fill('What is the first sign?');
+  await sharedPanel.locator('[data-authoring-quiz-seconds]').fill('3');
+  await sharedPanel.locator('[data-authoring-quiz-choices]').fill('Hello\nGoodbye');
+  await sharedPanel.locator('[data-authoring-quiz-correct]').selectOption('0');
+  await sharedPanel.locator('[data-authoring-quiz-save]').click();
   await authoring.locator('[data-authoring-status]').filter({hasText: 'Quiz question saved.'}).waitFor();
-  await quizSection.locator('[data-authoring-quiz-list]').getByText('What is the first sign?').waitFor();
+  await sharedPanel.locator('[data-authoring-quiz-list]').getByText('What is the first sign?').waitFor();
 
   // Edit + cancel leaves saved prompt intact.
-  await quizSection.locator('[data-authoring-quiz-row-edit]').first().click();
-  await quizSection.locator('[data-authoring-quiz-prompt]').fill('Discarded quiz prompt');
+  await sharedPanel.locator('[data-authoring-quiz-row-edit]').first().click();
+  await sharedPanel.locator('[data-authoring-quiz-prompt]').fill('Discarded quiz prompt');
   page.once('dialog', d => d.accept());
-  await quizSection.locator('[data-authoring-quiz-cancel]').click();
-  await quizSection.locator('[data-authoring-quiz-list]').getByText('What is the first sign?').waitFor();
+  await sharedPanel.locator('[data-authoring-quiz-cancel]').click();
+  await sharedPanel.locator('[data-authoring-quiz-list]').getByText('What is the first sign?').waitFor();
 
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
@@ -114,7 +121,10 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   await expandSignedIntro(page, ids);
   await contentRow(page, draftQuizId).locator('.classes-edit-in-studio').click();
   await authoring.waitFor({state: 'visible'});
-  await quizSection.locator('[data-authoring-quiz-list]').getByText('What is the first sign?').waitFor();
+  assert.equal(await authoring.getByTestId('quiz-mode-toggle').isChecked(), true, 'Quiz mode must persist after reload');
+  await authoring.getByTestId('open-quiz-questions').click();
+  await sharedPanel.waitFor({state: 'visible'});
+  await sharedPanel.locator('[data-authoring-quiz-list]').getByText('What is the first sign?').waitFor();
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
 

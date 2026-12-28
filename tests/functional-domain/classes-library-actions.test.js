@@ -48,7 +48,7 @@ test('Classes actions authorize each export and recheck ownership before opening
     'class-organizer-ui.js':'export const createClassOrganizer=()=>({load(){fixture.nodes.length=0;},dispose(){},classes:()=>[fixture.course],sortFor:()=>"manual"});',
     'class-browser.js':'export const browserSortHeader=null,contentKindIcon=fixture.element,decorateMenuIcons=()=>{},renderBrowserRows=(host,rows,render)=>rows.forEach(render),jumpToClassYear=null,decorateTeacherContentRow=()=>{};',
     'cloud-portal-order.js':'export const searchTeachingClasses=()=>[{course:fixture.course,units:new Map()}],branchExpanded=()=>true,setBranchExpanded=null,findCurrentClassNameMatch=null;',
-    'controls.js':'export const cloneHtmlTemplate=fixture.element;',
+    'controls.js':'export const cloneHtmlTemplate=fixture.element,el=(tag,cls,text)=>{const n=fixture.element();if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;},button=(t,fn)=>{const b=el("button","",t);b.onclick=fn;return b;};',
     'node-editor.js':'export const openNodeEditor=null,isLinkedLibraryItem=()=>false;',
     'studio-tab.js':'export const bindStudioLink=()=>{};',
     'studio-authoring.js':'export const mountAuthoring=async(root,options)=>{fixture.studio.push(options.source.nodeId);return {active:()=>true,dispose(){}};};',
@@ -57,7 +57,9 @@ test('Classes actions authorize each export and recheck ownership before opening
     'offline-shell.js':'export function registerClassesOffline(){}'
   };
   const hooks=registerHooks({resolve(url,context,next){
-    const source=context.parentURL?.endsWith('/preview.js')&&doubles[url.split('/').at(-1)];
+    const parent=context.parentURL||'';
+    const match=parent.endsWith('/preview.js')||parent.endsWith('/instructional-tree.js')||parent.endsWith('/instructional-actions.js')||parent.endsWith('/hierarchy-ui.js');
+    const source=match&&doubles[url.split('/').at(-1)];
     return source?{shortCircuit:true,url:'data:text/javascript,'+encodeURIComponent(source)}:next(url,context);
   }});
   t.after(()=>hooks.deregister());
@@ -67,9 +69,9 @@ test('Classes actions authorize each export and recheck ownership before opening
   const error=()=>fields.get('error').textContent;
   assert.equal(error(),'');
   const actions=label=>nodes.filter(node=>node.textContent===label);
-  const save=actions('Save to Class Library')[0],add=actions('Add to Library'),edit=actions('Edit in Studio')[0];
-  assert.equal(add.length,2);
-  for(const action of [save,...add,edit]){
+  const add=actions('Add to Library'),edit=actions('Edit in Studio')[0];
+  assert.equal(add.length,3);
+  for(const action of [...add,edit]){
     action.onclick();
     await settle();
     assert.equal(error(),'');
@@ -77,7 +79,7 @@ test('Classes actions authorize each export and recheck ownership before opening
   assert.deepEqual(exports,['class','unit','lesson']);
   assert.deepEqual(studio,['l']);
   account='other';
-  save.onclick();
+  add[0].onclick();
   await settle();
   assert.equal(error(),'denied');
   assert.equal(exports.length,3);
