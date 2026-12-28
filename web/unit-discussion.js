@@ -663,23 +663,31 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
     $('[data-capture]').textContent = `Capture ${time(draft()?.captured ? draft().timestamp : player.currentTime)}`;
     $('[data-captured]').textContent = draft()?.captured ? 'Timestamp captured' : '';
     const attached = draft()?.file;
+    const hasDraftText = draftHasText(draft());
+    const hasDraftVideo = Boolean(attached);
     const options=composerOptions();
-    const emptyDraft = (!draft()?.body.trim() && !attached) || !composerEditor.isValid() || !draftAllowed(draft(),options) || (draft()?.instruction&&instructionsLocked());
-    composerEditor.element.hidden=!options.text;
-    clearRestrictedText.hidden=options.text||!draftHasText(draft())||posting||Boolean(selected&&readPending(selected));
+    const emptyDraft = (!draft()?.body.trim() && !attached) || (hasDraftText && hasDraftVideo) || !composerEditor.isValid() || !draftAllowed(draft(),options) || (draft()?.instruction&&instructionsLocked());
+    composerEditor.element.hidden=!options.text || hasDraftVideo;
+    clearRestrictedText.hidden=options.text||!hasDraftText||posting||Boolean(selected&&readPending(selected));
     $('[data-record-feedback]').hidden=$('[data-upload-feedback]').hidden=!options.video;
     $('[data-submit]').disabled = posting || emptyDraft || participationBlocked();
     $('[data-save-draft]').disabled = posting || emptyDraft || !isBlobLesson(selected) || participationBlocked();
     $('[data-save-draft]').hidden = !isBlobLesson(selected);
     const showQuestionComposer = canAuthorQuizCheckpoint();
     questionControls.setVisible(showQuestionComposer);
-    $('#unit-comment-body').readOnly = posting || !!(selected && readPending(selected));
-    composerEditor.setDisabled(!options.text || posting || !!(selected && readPending(selected)) || participationBlocked());
+    $('#unit-comment-body').readOnly = hasDraftVideo || posting || !!(selected && readPending(selected));
+    composerEditor.setDisabled(!options.text || hasDraftVideo || posting || !!(selected && readPending(selected)) || participationBlocked());
     $('[data-video-selected]').textContent = attached ? attached.name || 'Recorded video' : '';
     $('[data-preview-feedback]').hidden = !attached;
     $('[data-remove-feedback]').hidden = !attached;
     syncComposerLabels();
-    for (const selector of ['[data-record-feedback]', '[data-upload-feedback]', '[data-preview-feedback]', '[data-remove-feedback]']) {
+    const separateHint = hasDraftText ? 'Video and text must be posted separately. Clear text to add a video.' : '';
+    for (const selector of ['[data-record-feedback]', '[data-upload-feedback]']) {
+      const btn = $(selector);
+      btn.disabled = hasDraftText || posting || !!(selected && readPending(selected)) || participationBlocked() || Boolean(draft()?.instruction&&instructionsLocked());
+      btn.title = separateHint;
+    }
+    for (const selector of ['[data-preview-feedback]', '[data-remove-feedback]']) {
       $(selector).disabled = posting || !!(selected && readPending(selected)) || participationBlocked() || Boolean(draft()?.instruction&&instructionsLocked());
     }
     for (const node of root.querySelectorAll('[data-timestamp]')) {
@@ -954,7 +962,7 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
   // Editing text reuses the same revision-checked writes as deletion/status changes.
   // Preserve the immutable ID, author, target, timestamp, video and publication state.
   function canEditComment(item){
-    return Boolean(item&&!item.is_prompt&&item.comment_kind!=='question'&&!lockedInstruction(item)&&
+    return Boolean(item&&!item.asset_id&&!item.is_prompt&&item.comment_kind!=='question'&&!lockedInstruction(item)&&
       (item.can_delete||item.replyStudentId&&isTeacher)&&isBlobLesson(selected)&&
       !participationBlocked()&&commentOptions(selected,storedSubmission(item)).text&&(!item.is_study_material||usesStudyComments(selected,blobState)));
   }
@@ -1016,6 +1024,13 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
   function renderStageText(item){
     const section=$('[data-focused-text]'), body=$('[data-focused-text-body]');
     const heading=$('[data-focused-text-heading]');
+    if(hasStageVideo()||item?.asset_id){
+      heading.hidden=true;
+      heading.textContent='';
+      section.hidden=true;
+      body.replaceChildren();
+      return false;
+    }
     heading.hidden=!item?.is_prompt;
     heading.textContent=item?.is_prompt?(selected?.is_assignment?'Assignment prompt':'Lesson description'):'';
     section.classList.toggle('is-instruction',isStudioInstruction(item,{isAssignment:Boolean(selected?.is_assignment)}));
@@ -1613,7 +1628,7 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
         });
         article.insertBefore(videoTile, body);
       }
-      if (!String(item.body || '').trim() || (item.asset_id && String(item.body || '').trim() === 'Video comment')) body.remove();
+      if (item.asset_id || !String(item.body || '').trim()) body.remove();
 
       // Clicking any comment card brings its text or video into the middle panel.
       article.tabIndex = 0;
@@ -1684,7 +1699,7 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
             });
             replyEl.append(replyTile);
           }
-          if (String(reply.body || '').trim() && !(reply.asset_id && String(reply.body || '').trim() === 'Video comment')) {
+          if (!reply.asset_id && String(reply.body || '').trim()) {
             const rBody = document.createElement('p');
             renderCommentPreview(rBody,projectedComment({...reply,is_teacher:true,replyStudentId:item.author_id}));
             rBody.classList.add('studio-comment-preview');
@@ -2198,6 +2213,7 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
     if (!writable()) return;
     const entryDraft = commentDrafts.get(id);
     if (!entryDraft) throw new Error('The comment draft is no longer available.');
+    if (draftHasText(entryDraft)) throw new Error('Video and text must be posted separately. Clear text before adding a video.');
     const target = selected && draftKey(selected) === id ? selected : null;
     if(!isTeacher&&target&&(!composerOptions().video||participationBlocked()))throw Error('Video comments are unavailable.');
     if(target&&entryDraft.instruction&&instructionsLocked(target))throw Error(instructionLockMessage);
@@ -2237,6 +2253,10 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
 
   const startCommentRecording = async () => {
     if (!selected || posting || !composerOptions().video || participationBlocked()) return;
+    if (draftHasText(draft())) {
+      say('Video and text must be posted separately. Clear text before recording a video.', true);
+      return;
+    }
     const target = selected;
     const isStudentAssignment = !isTeacher && Boolean(target.is_assignment);
     let effective = {
@@ -2280,6 +2300,10 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
   $('[data-record-feedback]').onclick = () => { void startCommentRecording(); };
   $('[data-upload-feedback]').onclick = () => {
     if (!selected || posting || !composerOptions().video || participationBlocked()) return;
+    if (draftHasText(draft())) {
+      say('Video and text must be posted separately. Clear text before uploading a video.', true);
+      return;
+    }
     if (!isTeacher && selected.is_assignment && selected.continuous_recording_only) {
       say('This assignment requires continuous camera recording. Video uploads are not allowed.', true);
       return;
@@ -2291,6 +2315,10 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
     const file = event.target.files?.[0], id = selected && draftKey(selected);
     event.target.value = '';
     if (!id || !file || posting || !composerOptions().video || participationBlocked()) return;
+    if (draftHasText(draft())) {
+      say('Video and text must be posted separately. Clear text before uploading a video.', true);
+      return;
+    }
     if (!isTeacher && selected?.is_assignment && selected.continuous_recording_only) {
       say('This assignment requires continuous camera recording. Video uploads are not allowed.', true);
       return;
@@ -2360,7 +2388,8 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
         if (isBlobLesson(target)) {
           const latest = await loadLatestBlobStateForPost(target);
           const createdAt = record.createdAt || Date.now();
-          const bodyText = String(record.body || '').trim() || (assetId ? 'Video comment' : '');
+          const bodyText = assetId ? '' : String(record.body || '').trim();
+          const richTextPayload = !assetId && Array.isArray(record.rich_text) ? {rich_text: record.rich_text} : {};
           const statusValue = record.status === 'draft' ? 'draft' : 'published';
           assertReplyAllowed(record);
           if (isTeacher && record.replyTarget) {
@@ -2373,7 +2402,7 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
                   target_comment_id: record.replyTarget.comment_id,
                   timestamp: record.timestamp ?? null,
                   body: bodyText,
-                  ...(Array.isArray(record.rich_text)?{rich_text:record.rich_text}:{}),
+                  ...richTextPayload,
                   asset_id: assetId,
                   status: statusValue,
                   created_at: createdAt
@@ -2442,7 +2471,7 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
                   timestamp: record.timestamp,
                   parent_comment_id: record.parentCommentId || null,
                   body: bodyText,
-                  ...(Array.isArray(record.rich_text)?{rich_text:record.rich_text}:{}),
+                  ...richTextPayload,
                   asset_id: assetId,
                   status: statusValue,
                   created_at: createdAt
@@ -2541,25 +2570,26 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
         })
       : null;
 
+    const isVideoRecord = Boolean(!isQuizQuestion && (hasNewVideo || entryDraft.file || entryDraft.assetId || entryDraft.jobId || entryDraft.localId));
     return {
       targetId: commentVideoId(target),
       assignmentVersion:target.definition_revision,
       commentId: entryDraft.commentId,
       requestId: crypto.randomUUID(),
       createdAt: Date.now(),
-      body: entryDraft.body,
-      ...(!isQuizQuestion&&isBlobLesson(target)&&Array.isArray(entryDraft.rich_text)?{rich_text:entryDraft.rich_text}:{}),
+      body: isVideoRecord ? '' : entryDraft.body,
+      ...(!isQuizQuestion&&!isVideoRecord&&isBlobLesson(target)&&Array.isArray(entryDraft.rich_text)?{rich_text:entryDraft.rich_text}:{}),
       status: statusValue,
       replyTarget: effectiveReplyTarget,
       parentCommentId,
-      commentKind: isQuizQuestion ? 'question' : (hasNewVideo || entryDraft.file ? 'video' : 'text'),
+      commentKind: isQuizQuestion ? 'question' : (isVideoRecord ? 'video' : 'text'),
       question: questionPayload,
       standalone: Boolean(entryDraft.standalone),
       instruction: isQuizQuestion || Boolean(entryDraft.instruction),
       timestamp: resolveCommentTimestamp(entryDraft, isQuizQuestion),
-      jobId: entryDraft.jobId || null,
-      assetId: entryDraft.assetId || null,
-      localId: entryDraft.localId || null,
+      jobId: isVideoRecord ? (entryDraft.jobId || null) : null,
+      assetId: isVideoRecord ? (entryDraft.assetId || null) : null,
+      localId: isVideoRecord ? (entryDraft.localId || null) : null,
       resume: entryDraft.resume
     };
   }
@@ -2588,6 +2618,7 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
   function composerDraftReady(entryDraft){
     if(entryDraft?.instruction&&instructionsLocked()){say(instructionLockMessage,true);return false;}
     if(composerEditor.hasPending()){say('Files are still being prepared. Finish preparation before saving.',true);return false;}
+    if(draftHasText(entryDraft)&&Boolean(entryDraft?.file))return false;
     return composerEditor.isValid()&&Boolean(entryDraft?.body.trim()||entryDraft?.file)&&draftAllowed(entryDraft,composerOptions());
   }
 

@@ -1049,9 +1049,15 @@ function validateCommentArray(items,{requireTarget=false,allowFeedback=false}={}
       try{rich_text=normalizeCommentRichText(item.rich_text);}
       catch(e){throw err('INVALID_REQUEST',e.message,400);}
     }
-    const body=rich_text?commentPlainText(rich_text).trim():typeof item.body==='string'?item.body.trim():'';
+    const rawBody=rich_text?commentPlainText(rich_text).trim():typeof item.body==='string'?item.body.trim():'';
     const asset_id=item.asset_id?String(item.asset_id):null;
     if(asset_id&&!validId(asset_id))throw err('INVALID_REQUEST','Invalid comment asset_id.',400);
+    const hasCustomText=Boolean(rawBody&&rawBody!=='Video comment')||commentAttachments(rich_text).length>0;
+    if(asset_id&&hasCustomText){
+      throw err('INVALID_REQUEST','Video and text comments must be stored separately.',400);
+    }
+    const body=asset_id?'':rawBody;
+    if(asset_id)rich_text=undefined;
     const comment_kind=item.comment_kind==='question'||item.comment_kind==='video'||item.comment_kind==='text'
       ?item.comment_kind
       :(asset_id?'video':'text');

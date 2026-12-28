@@ -143,7 +143,7 @@ export function bindStudioShell(root, options, active, signal) {
     const record = intent.record;
     const comment = {
       id: record.commentId, timestamp: record.timestamp, parent_comment_id: record.parentCommentId || null,
-      body: record.body || 'Video comment', rich_text: record.rich_text || [], asset_id: assetId,
+      body: '', rich_text: [], asset_id: assetId,
       comment_kind: record.commentKind || 'video', ...(record.question ? {question: record.question} : {}),
       status: record.status, created_at: record.createdAt
     };

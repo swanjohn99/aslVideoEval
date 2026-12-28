@@ -94,8 +94,8 @@ function legacyDescriptionNodes(nodes){
 export function hasStudioText(item){
   if(!item)return false;
   if(item.is_prompt)return hasTeachingDescription(item.description)||typeof item.description==='string'&&Boolean(item.description.trim());
-  if(!item.asset_id)return true;
-  return (Boolean(String(item.body||'').trim())&&item.body!=='Video comment')||commentAttachments(item.rich_text).length>0;
+  if(item.asset_id)return false;
+  return true;
 }
 function appendNodes(parent,nodes,options){
   for(const node of nodes){

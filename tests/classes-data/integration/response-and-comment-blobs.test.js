@@ -535,7 +535,7 @@ test('unified comment blobs: universal draft/publish visibility, timestamped tea
       expected_student_revision:0,
       client_request_id:'usa-1',
       comments:[
-        {id:'sa-vid-1',timestamp:null,body:'My video',asset_id:'asset-sa-1',status:'published',created_at:200},
+        {id:'sa-vid-1',timestamp:null,body:'',asset_id:'asset-sa-1',status:'published',created_at:200},
         {id:'sa-draft-1',timestamp:null,body:'Oops typo',status:'draft',created_at:201}
       ]
     }
@@ -551,7 +551,7 @@ test('unified comment blobs: universal draft/publish visibility, timestamped tea
       expected_student_revision:0,
       client_request_id:'usb-1',
       comments:[
-        {id:'sb-vid-1',timestamp:null,body:'Student B video',asset_id:'asset-sb-1',status:'published',created_at:210}
+        {id:'sb-vid-1',timestamp:null,body:'',asset_id:'asset-sb-1',status:'published',created_at:210}
       ]
     }
   });
@@ -566,7 +566,7 @@ test('unified comment blobs: universal draft/publish visibility, timestamped tea
       expected_teacher_revision:0,
       client_request_id:'utr-1',
       replies:[
-        {id:'tr-pub',target_comment_id:'sa-vid-1',timestamp:4.5,body:'Great handshape',asset_id:'asset-tr-1',status:'published',created_at:300},
+        {id:'tr-pub',target_comment_id:'sa-vid-1',timestamp:4.5,body:'',asset_id:'asset-tr-1',status:'published',created_at:300},
         {id:'tr-draft',target_comment_id:'sa-vid-1',timestamp:9.0,body:'Draft feedback',status:'draft',created_at:301}
       ]
     }
@@ -618,7 +618,7 @@ test('unified comment blobs: universal draft/publish visibility, timestamped tea
       expected_student_revision:1,
       client_request_id:'usa-2',
       comments:[
-        {id:'sa-vid-1',timestamp:null,body:'My video',asset_id:'asset-sa-1',status:'draft',created_at:200},
+        {id:'sa-vid-1',timestamp:null,body:'',asset_id:'asset-sa-1',status:'draft',created_at:200},
         {id:'sa-draft-1',timestamp:null,body:'Oops typo',status:'draft',created_at:201}
       ]
     }
@@ -930,7 +930,7 @@ test('teacher evaluations are independent of ordinary replies and lock only on a
   course.units[0].items[0].definition_revision='ver-1';
   const {call,db}=setupEnv(t,{classBytes:await gzipJsonBytes(course)});
   const write=(path,body,user=teacher)=>call(path,{method:'POST',body:{class_id:'c1',...body},user});
-  const video={id:'video-1',body:'Video response',asset_id:'student-video',status:'published'};
+  const video={id:'video-1',body:'',asset_id:'student-video',status:'published'};
   assert.equal((await write('/lessons/a1/student-comments',{assignment_version:'ver-1',expected_student_revision:0,client_request_id:'ev-student',comments:[video]},studentA)).status,200);
   const base='/lessons/a1/student-comments/student-a';
   const entry={id:'ev1',start:3,end:3,note:'Watch again',private_note:'private',clips:[],status:'draft'};
