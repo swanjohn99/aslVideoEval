@@ -152,7 +152,8 @@ test('Video and text instructions/comments are authored, stored, and viewed sepa
 
   assert.equal(hasStudioText({asset_id: 'vid-1', body: 'Caption'}), false);
   assert.equal(hasStudioText({asset_id: null, body: 'Text only'}), true);
-  assert.match(unitJs, /Video and text must be posted separately/);
+  assert.match(unitJs, /companionText/);
+  assert.doesNotMatch(unitJs, /Video and text must be posted separately/);
   assert.match(unitJs, /function canEditComment\(item\)\{\s*return Boolean\(item&&!item\.asset_id/);
 
   // Server rejects combined video + text comment payloads.
