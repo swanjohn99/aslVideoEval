@@ -266,3 +266,13 @@
 .response-editor-title-row input{width:100%;max-width:520px}
 .response-inline-editor .library-video-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .response-inline-editor .teaching-library-tools{display:flex;justify-content:flex-end;gap:8px;align-items:center}
+.response-library-modal{display:grid;gap:12px;width:min(880px,calc(100vw - 40px));max-height:calc(100vh - 60px);overflow:auto;padding:18px;background:#fff;color:#102943}
+.response-library-modal-header{display:flex;align-items:center;gap:10px}
+.response-library-modal-header h2{margin:0;margin-right:auto;font-size:1.25rem}
+.response-library-modal-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.response-library-modal-controls input[type="search"]{flex:1 1 240px}
+.response-library-modal-list{display:grid;gap:8px}
+.response-library-modal-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid #d5e1eb;border-radius:8px}
+.response-library-modal-info{min-width:0;display:grid;gap:4px}
+.response-library-modal-info p{margin:0}
+.response-library-modal-actions{display:flex;gap:8px;flex-shrink:0}

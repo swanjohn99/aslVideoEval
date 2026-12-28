@@ -14,10 +14,9 @@ import {displayScheduleDate} from './schedule-dates.js';
 import {studioAssignmentDeadline,studioMultiVersionGroups} from './studio-assignment-deadline.js';
 import {searchableBreadcrumb} from './searchable-breadcrumb.js';
 import {libraryUrl} from './library-route.js';
-import {createTeachingLibrary} from './teaching-library.js?v=20261127-visible-select';
+import {createResponseLibraryDialog} from './classes-data/response-library-dialog.js';
 import {studioReleaseFilter,studioUnits} from './studio-publication.js';
 import {listenForStudioTabRequests, releaseStudioWindowName} from './studio-tab.js';
-import {createResponseLibraryRequest,responseLibraryEntry} from './response-library-adapter.js';
 import {flattenLessonText} from './assignment-lesson.js';
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
@@ -3849,31 +3848,16 @@ function openSharedResponseLibrary({select=false,initial=null,onChoose=null}={})
   responseLibraryChooseOverride=onChoose;
   try {
     if(!sharedResponseLibrary) {
-      const responseRequest=createResponseLibraryRequest({
-        read:()=>state.library,
-        write:async library=>{
-          const previous=state.library;
-          state.library=library;dirty();
-          try {await saveNow();}
-          catch(error){state.library=previous;dirty();throw error;}
+      sharedResponseLibrary=createResponseLibraryDialog({
+        dialog:/** @type {HTMLDialogElement} */ (dialog),
+        storage,
+        canWrite:()=>!reviewLocked(),
+        onNotify:(message,error=false)=>{
+          const status=$('response-library-status');
+          if(status){status.textContent=message;status.classList.toggle('error',error);}
+          if(message)notify(message,error);
         },
-        remove:async entry=>{
-          // The existing deletion endpoint retains assets referenced by reviews.
-          await saveNow();
-          const result=await storage.request('/api/library/'+encodeURIComponent(entry.id),{
-            method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision})});
-          revision=result.revision;
-          state.library=state.library.filter(row=>row.id!==entry.id);
-          if(lastServerWorkspace)lastServerWorkspace.library=clone(state.library);
-        }
-      });
-      sharedResponseLibrary=createTeachingLibrary({
-        request:responseRequest,storage,pendingNamespace:'response',
-        notify:(message,error=false)=>{
-          const status=$('response-library-status');status.textContent=message;
-          status.classList.toggle('error',error);notify(message,error);
-        },
-        canChoose:entry=>!!(entry.asset_id||entry.local_id||flattenLessonText(entry.description).trim()),
+        canChoose:entry=>!!(entry.asset_id||flattenLessonText(entry.description).trim()),
         onOpen:()=>{
           const hadReturnUrl=Boolean(responseLibraryReturnUrl);
           if(!responseLibraryReturnUrl){
@@ -3892,12 +3876,10 @@ function openSharedResponseLibrary({select=false,initial=null,onChoose=null}={})
           if(responseLibraryChooseOverride){const choose=responseLibraryChooseOverride;responseLibraryChooseOverride=null;choose(entry);return;}
           if(reviewLocked()||!feedback()||!submission())return;
           const text=flattenLessonText(entry.description).trim();
-          const assetId=entry.asset_id||entry.local_id;
-          const saved=state.library.find(row=>row.id===entry.id&&row.asset_id===assetId);
+          const assetId=entry.asset_id||null;
           if(assetId) {
-            // Pending uploads remain reusable via their local asset/job. Do not
-            // reference an entry ID until its metadata is acknowledged in D1.
-            if(!attachLibraryEntry(assetId,entry.title,saved&&!entry.job_id?saved.id:null))return;
+            const isLocal=String(assetId).startsWith('local:');
+            if(!attachLibraryEntry(assetId,entry.title,isLocal?null:entry.id))return;
           }
           if(text&&feedback()) {
             remember();feedback().note=text;
@@ -3906,21 +3888,15 @@ function openSharedResponseLibrary({select=false,initial=null,onChoose=null}={})
           }
         }
       });
-      dialog.addEventListener('click',event=>{
-        if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
-        if(event.target?.closest?.('.library-brand')){
-          event.preventDefault();
-          sharedResponseLibrary?.close();
-        }
-      });
       dialog.addEventListener('cancel',event=>{event.preventDefault();sharedResponseLibrary.close();});
       dialog.addEventListener('close',leaveResponseLibraryRoute);
     }
     if(sharedResponseAccount!==storage.user?.id) {
       sharedResponseAccount=storage.user?.id;sharedResponseLibrary.setUser();
     }
-    $('response-library-status').textContent='';
-    return sharedResponseLibrary.open('response',{select,navigate:false,initial})!==false;
+    const status=$('response-library-status');
+    if(status)status.textContent='';
+    return sharedResponseLibrary.open({select,initial})!==false;
   } catch(error) {
     leaveResponseLibraryRoute();
     reportError('Could not open Teacher Response Library: '+(error?.message||error));
@@ -5817,17 +5793,17 @@ $('feedback-clip-import').addEventListener('change', async event => {
 });
 bindClick('feedback-save-library', () => {
   const clip = feedback()?.clips?.[0]; if (!clip || reviewLocked()) return;
-  const saved = clip.library_id && state.library.some(entry => entry.id === clip.library_id);
   if(cloudStorage&&isLmsTeacher) {
-    const existing=saved?state.library.find(entry=>entry.id===clip.library_id):null;
-    const local=String(clip.asset_id).startsWith('local:');
+    const local=String(clip.asset_id||'').startsWith('local:');
     const jobId=assets.get(clip.asset_id)?.job_id||storage.records?.get(clip.asset_id)?.job_id;
-    if(local&&!jobId&&!existing){notify('The local recording is missing its upload job.',true);return;}
-    openSharedResponseLibrary({initial:existing?responseLibraryEntry(existing):{
-      title:'',asset_id:local?null:clip.asset_id,local_id:local?clip.asset_id:null,job_id:local?jobId:null,
+    if(local&&!jobId){notify('The local recording is missing its upload job.',true);return;}
+    openSharedResponseLibrary({initial:{
+      title:clip.title||'',
+      asset_id:clip.asset_id||null,
       description:feedback().note?[{type:'p',children:[{type:'text',text:feedback().note}]}]:[]
     }});return;
   }
+  const saved = clip.library_id && state.library.some(entry => entry.id === clip.library_id);
   editLibrary(saved ? clip.library_id : null, clip.asset_id, clip.id);
 });
 bindClick('editor-record', () => openRecorder('section'));
