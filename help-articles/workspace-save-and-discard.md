@@ -12,7 +12,7 @@ In Classes and instructional Libraries, ClipResponse saves automatically when yo
 
 ## Adding a copy to a Library {#independent-library-copies}
 
-Use **Save to Class Library** or **Add to Library** in Classes or an eligible Studio editor. You can keep working in the same tab, even if another tab is editing the destination Library. Finish any open instruction edit or pending video replacement first. Copying leaves other drafts alone.
+Use **Add to Library** in Classes, an instructional Library, or an eligible Studio editor. You can keep working in the same tab, even if another tab is editing the destination Library. Finish any open instruction edit or pending video replacement first. Copying leaves other drafts alone.
 
 - **Sync pending** means the copy is on this device. The editable Library shows it immediately. Read-only tabs show it after the server confirms the save.
 - Open **Activity** to check progress. Each copy has a short identifier so you can tell matching titles apart. If synchronization stalls, reconnect and select **Retry** for that copy. Selecting **Add to Library** again creates another copy.

@@ -958,6 +958,7 @@ function recordStudentAssignmentVideo() {
     title: original ? 'Re-Record assignment video' : 'Record assignment video',
     continuousRecordingOnly: !!context.assignment.continuous_recording_only &&
       context.assignment.extra_time_seconds == null && !Number(context.assignment.quiz_question_count || 0),
+    maxDurationSeconds: context.assignment.extra_time_seconds ?? null,
     onSubmit: async file => {
       file.recordingSource = 'recorded';
       if (state.session.assignment_id !== assignmentId) throw new Error('The selected assignment changed. Please select it again.');

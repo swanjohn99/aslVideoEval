@@ -13,6 +13,7 @@ ClipResponse watches your browser connection and updates status indicators autom
 - **Studio header**: The connection indicator switches from **Online** to **Offline**, and the save state shows **Cloud Save queued · local copy retained** or **Publish queued · local copy retained** when a save is waiting to sync.
 - **Student Studio offline badge**: When videos for your current view are already saved locally with valid offline permissions, Studio displays **Ready for offline use**.
 - **Classes workspace**: The workspace status area shows **Ready for offline workspace editing (page and assets cached)** once the Classes shell is cached, or **Offline workspace not ready yet** if you have not opened Classes online first. Unsynced edits show **Saved locally · Not synced**.
+- **Class, Unit, Lesson, and Assignment Libraries** show cached entries while checking for updates. You can search and expand them while saves are pending. If updates fail or no entries are cached, reconnect and select **Refresh workspace**. Read-only tabs show only saved versions.
 - **Activity popup**: Open **Activity** next to your account initials to see tasks that are waiting for a connection, uploading, or need attention. Offline waiting is shown as waiting, not as an error.
 
 If you share a browser or switch accounts, Classes may ask you to reconnect before showing saved work. Open Classes online with your own account. Wait for **Ready for offline workspace editing** before going offline. Your local drafts stay on the device.

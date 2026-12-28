@@ -503,11 +503,14 @@ test('mountLibraryClassesView does not silently drop Unit Library import when fo
   });
 
   // Wait for initial mount refresh to complete
-  while (ctrl.isBusy()) await new Promise(r => setTimeout(r, 10));
+  const refreshBtn = root.querySelector('[data-refresh]');
+  assert.ok(refreshBtn, 'refresh button should exist');
+  while (refreshCalls < 1 || refreshBtn.disabled || ctrl.isBusy()) await new Promise(r => setTimeout(r, 10));
 
   // Simulate window focus triggering refresh() right as the file picker closes
   const focusRefresh = ctrl.refresh();
-  assert.equal(ctrl.isBusy(), true, 'focus refresh should make controller busy');
+  assert.equal(ctrl.isBusy(), false, 'focus refresh should keep controller non-blocking');
+  assert.equal(refreshBtn.disabled, true, 'focus refresh should be in flight');
 
   // Fire importInput.onchange WHILE focus refresh is still in flight
   const importInput = root.querySelector('[data-library-import-file]');
