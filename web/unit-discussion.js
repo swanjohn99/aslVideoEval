@@ -635,9 +635,15 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
   };
   const updatePlayback = () => updateStudioPlayback($, player);
 
+  function effectiveStageDuration() {
+    if (Number.isFinite(player.duration) && player.duration > 0) return player.duration;
+    const seekableEnd = player.seekable?.length ? player.seekable.end(player.seekable.length - 1) : 0;
+    if (Number.isFinite(seekableEnd) && seekableEnd > 0) return seekableEnd;
+    return Number(selected?.duration) || 0;
+  }
   function updateTimeline() {
     if (destroyed) return;
-    const duration = Number.isFinite(player.duration) ? player.duration : Number(selected?.duration) || 0;
+    const duration = effectiveStageDuration();
     if (!isTeacher && hasStageVideo()) {
       const {questions, answeredIds} = currentCheckpoints();
       const nextQ = nextUnansweredQuestion(questions, answeredIds);
@@ -1832,7 +1838,7 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
             const prevAssetId = prevFocused.asset_id || null;
             const nextAssetId = nextFocused.asset_id || null;
             const hasVideo = hasStageVideo();
-            if (prevAssetId !== nextAssetId) {
+            if (prevAssetId !== nextAssetId || (nextAssetId && player.dataset.mediaAssetId !== String(nextAssetId))) {
               clearMediaPlayer(player);
               player.pause();
               player.removeAttribute('src');
@@ -2065,6 +2071,17 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
 
   player.addEventListener('timeupdate', updateTimeline);
   player.addEventListener('loadedmetadata', () => {
+    if (player.duration === Infinity) {
+      const targetSeek = pendingStudentSeek;
+      pendingStudentSeek = null;
+      player.addEventListener('durationchange', () => {
+        if (targetSeek !== null && player.dataset.mediaAssetId === String(activeStageAssetId())) seek(targetSeek);
+        else player.currentTime = 0;
+        renderStageMarkers(); updateTimeline();
+      }, {once: true});
+      player.currentTime = 1e101;
+      return;
+    }
     if (pendingStudentSeek !== null && player.dataset.mediaAssetId === String(activeStageAssetId())) {
       const timestamp = pendingStudentSeek;
       pendingStudentSeek = null;
@@ -2734,15 +2751,20 @@ export function mountUnitDiscussion(root, /** @type {any} */ {isDraftIsolated = 
         syncComposerLabels();
         const hasText = editingKey ? !$('[data-focused-text]').hidden : renderStageText(buildPromptComment(selected, blobState));
         $('.unit-empty').hidden = hasVideo || hasText;
-        if (prevAssetId !== nextAssetId) {
+        if (prevAssetId !== nextAssetId || (nextAssetId && player.dataset.mediaAssetId !== String(nextAssetId))) {
           clearMediaPlayer(player);
           player.pause();
           player.removeAttribute('src');
           player.load();
           if (nextAssetId) {
+            storage.records.set(nextAssetId, {
+              id: nextAssetId, created_at: selected.created_at || Date.now(),
+              archive_expires_at: selected.archive_expires_at || null
+            });
             const requestedId = selected.id;
             void storage.bindPlayer(player, nextAssetId, {
-              automatic: true,
+              automatic: !embedded,
+              userInitiated: embedded,
               onError: error => say(error.message, true)
             }).then(() => {
               if (selected?.id === requestedId && !focusedComment) player.playbackRate = playbackSpeed;

@@ -114,6 +114,10 @@ test('Issue #635: Quiz mode toggle, destructive confirmation, shared sliding Que
   await page.locator('dialog.student-record-dialog').getByTestId('accept-video-preview').click();
   const videoRow = authoring.locator('[data-comments] .unit-comment').filter({hasText: /Replace video/}).first();
   await videoRow.waitFor({timeout: 120000});
+  await page.waitForFunction(() => {
+    const dur = document.querySelector('[data-authoring] [data-duration]')?.textContent?.trim();
+    return Boolean(dur && dur !== '00:00');
+  });
   await videoRow.click();
 
   // Verify regular mode shows Add timed instruction (not Add Quick Question).

@@ -116,9 +116,10 @@ export function bindStudioShell(root, options, active, signal) {
     await save(patch);
     if (signal.aborted) return;
     const next = instructionEntry(item, source, isLocked?.(), readOnly);
+    discussion.updateEntry({...next, id:entry.id});
     entry.asset_id = next.asset_id;
     entry.comments = next.comments;
-    discussion.updateEntry({...next, id:entry.id});
+    quizBridge?.refresh();
   };
   async function applyPendingMediaIntent(intent, assetId, reviewChanges) {
     const latest = editor.getItem();
@@ -286,9 +287,9 @@ export function bindStudioShell(root, options, active, signal) {
     onSavePatch: save,
     onEntryCommentsChanged: updated => {
       const next = instructionEntry(updated, source, isLocked?.(), readOnly);
+      discussion.updateEntry({...next, id: entry.id});
       entry.asset_id = next.asset_id;
       entry.comments = next.comments;
-      discussion.updateEntry({...next, id: entry.id});
     },
     report
   });
