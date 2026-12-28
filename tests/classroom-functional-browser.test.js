@@ -31,24 +31,30 @@ test('real Studio controls publish private video evaluation and preserve fresh-s
   await studentStudio.locator('[data-open-composer]').click();
   const privateBody = 'This private signed introduction belongs to the first student.';
   await studentStudio.locator('[contenteditable="true"]').fill(privateBody);
+  const acceptedText = student.page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/classes-data/lessons/' + ids.assignmentId + '/student-comments', {timeout: 120000});
+  await studentStudio.locator('[data-submit]').click();
+  assert.equal((await acceptedText).status(), 200);
+  await studentStudio.locator('[data-open-composer]').click();
   await studentStudio.locator('[data-comment-file]').setInputFiles(upload);
   const acceptedVideo = student.page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/classes-data/lessons/' + ids.assignmentId + '/student-comments', {timeout: 120000});
   await student.page.locator('dialog.student-record-dialog').getByTestId('accept-video-preview').click();
   const acceptedResponse = await acceptedVideo;
   assert.equal(acceptedResponse.status(), 200, await acceptedResponse.text());
-  await studentStudio.locator('.unit-comment').filter({hasText: privateBody}).getByRole('button', {name: 'To draft', exact: true}).waitFor();
+  await studentStudio.locator('.unit-comment:has(.unit-video-tile)').getByRole('button', {name: 'To draft', exact: true}).waitFor();
   const discussionPath = '/api/classes-data/lessons/' + ids.assignmentId + '/comments?class_id=' + ids.classId + '&private=1';
   const submitted = await jsonResponse(student.context, discussionPath);
   assert.equal(submitted.comments_private, true);
   const studentId = (await jsonResponse(student.context, '/api/auth/status')).user.id;
   const thread = submitted.student_threads.find(row => row.student_id === studentId);
-  assert.equal(thread.comments.length, 1);
+  assert.equal(thread.comments.length, 2);
   assert.equal(thread.comments[0].body, privateBody);
-  assert.equal(thread.comments[0].status, 'published');
-  const assetId = thread.comments[0].asset_id;
+  assert.equal(thread.comments[0].asset_id, null);
+  assert.equal(thread.comments[1].body, '');
+  assert.equal(thread.comments[1].status, 'published');
+  const assetId = thread.comments[1].asset_id;
   assert.ok(assetId && !assetId.startsWith('local:'), 'submission must be accepted by the Worker');
 
-  const submissionVideo = studio => studio.locator('.unit-comment').filter({hasText: privateBody})
+  const submissionVideo = studio => studio.locator('.unit-comment:has(.unit-video-tile)')
     .locator('.unit-video-tile');
   await teacher.page.goto(studioPath(ids, 'teaching'));
   const teacherStudio = teacher.page.locator('#unit-discussion');
@@ -86,7 +92,7 @@ test('real Studio controls publish private video evaluation and preserve fresh-s
   await reopenedTeacher.page.locator('#unit-discussion').getByText(privateBody, {exact: true}).waitFor();
   const retained = await jsonResponse(reopenedTeacher.context, discussionPath);
   const retainedThread = retained.student_threads.find(row => row.student_id === studentId);
-  assert.equal(retainedThread.comments[0].asset_id, assetId);
+  assert.equal(retainedThread.comments[1].asset_id, assetId);
   assert.equal(retainedThread.teacher_evaluations[0].feedback[0].note, feedback);
   assert.equal(retainedThread.teacher_evaluations[0].feedback[0].private_note, privateNote);
   const reopenedTeacherStudio = reopenedTeacher.page.locator('#unit-discussion');

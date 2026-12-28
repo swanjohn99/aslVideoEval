@@ -215,6 +215,10 @@ function validateCommentPurposeConstraints(comment) {
   if (timestampMs !== null && videoInstanceId === null) {
     fail('Comment timestampMs requires videoInstanceId.');
   }
+  // Separate video and text policy: no Comment may combine video placements with text/attachments.
+  if (content.videos.length > 0 && hasRichTextContent(content.richText)) {
+    fail('Video and text comments must be stored separately.');
+  }
   if (purpose === 'instruction') {
     if (authorRole !== 'teacher') fail('Instruction comments must be teacher-authored.');
     if (parentId !== null || videoInstanceId !== null || timestampMs !== null) {

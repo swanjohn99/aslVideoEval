@@ -13,7 +13,7 @@ import {clearMediaPlayer} from './media-session.js';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {recordStudentSubmission, openVideoPopup} from './student-recorder.js';
 import {mountLocalVideoDownload} from './video-actions.js';
-import {createCommentEditor, renderCommentRichText, ensureCommentAttachmentsReady, hasStudioText} from './studio-comment-rich-text.js';
+import {createCommentEditor, renderCommentRichText, ensureCommentAttachmentsReady} from './studio-comment-rich-text.js';
 import {
   isStudioInstruction,
   showStudioCommentAuthor,
@@ -38,6 +38,7 @@ import {
   convertSecondsToMs,
   createRichTextParagraph,
   hasMeaningfulContent,
+  hasRichTextContent,
   resolveVideoPlacement
 } from '../shared/classes-data/studio-records.js';
 import {evaluateStudioPolicy} from '../shared/classes-data/studio-policy.js';
@@ -249,9 +250,26 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   const composerEditor = createCommentEditor({
     textarea: bodyInput,
     storage,
-    onChange: () => persistDraft(),
+    onChange: () => {
+      syncComposerSeparation();
+      persistDraft();
+    },
     onError: msg => say(msg, true)
   });
+
+  function syncComposerSeparation() {
+    const hasText = hasRichTextContent(composerEditor.getValue());
+    const hasVideo = Boolean(pendingFile);
+    const isWrittenOnly = composerIntent?.purpose === 'writtenSubmission';
+    if (recordButton) recordButton.disabled = hasText || isWrittenOnly;
+    if (uploadButton) uploadButton.disabled = hasText || isWrittenOnly;
+    if (bodyInput) {
+      bodyInput.disabled = hasVideo;
+      bodyInput.hidden = hasVideo;
+    }
+    const editorHost = form?.querySelector?.('.studio-rich-editor');
+    if (editorHost) editorHost.hidden = hasVideo;
+  }
 
   const stageDownload = mountLocalVideoDownload($('[data-download-video]'), {storage, notify: say});
   const unbindStudioAspect = bindStudioVideoAspect(root, player);
@@ -399,7 +417,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       stageHeaderTarget.textContent = selected?.title || '';
     }
 
-    const hasText = renderStageText(focusedRecord);
+    const hasText = hasVideo ? false : renderStageText(focusedRecord);
+    if (hasVideo && focusedTextSection) {
+      focusedTextSection.hidden = true;
+      focusedTextBody?.replaceChildren();
+    }
     if (emptyEl) emptyEl.hidden = hasVideo || hasText;
 
     syncEvaluationContext();
@@ -610,6 +632,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     if (videoSelectedEl) videoSelectedEl.textContent = '';
     if (previewButton) previewButton.hidden = true;
     if (removeVideoButton) removeVideoButton.hidden = true;
+    syncComposerSeparation();
   }
 
   function openComposer(intent) {
@@ -676,12 +699,16 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     say('Saving…');
     try {
       await ensureCommentAttachmentsReady(composerEditor);
-      const richText = composerEditor.getValue();
-      const hasText = hasStudioText(richText);
+      const rawRichText = composerEditor.getValue();
+      const hasText = hasRichTextContent(rawRichText);
       const hasVideo = Boolean(pendingFile);
       if (!hasText && !hasVideo) {
         throw new Error('Enter text, attach a file, or add a video.');
       }
+      if (hasText && hasVideo) {
+        throw new Error('Video and text must be posted separately. Clear text or remove the video before posting.');
+      }
+      const richText = hasVideo ? [] : rawRichText;
       const intent = composerIntent;
       const now = Date.now();
       const commentId = uid();
@@ -690,8 +717,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         if (pendingFile && onQueueInstructionVideo) {
           await onQueueInstructionVideo(pendingFile, {
             commentId,
-            richText,
-            body: commentDisplayText({content: {richText, videos: []}}),
+            richText: [],
+            body: '',
             status,
             createdAt: now
           });
@@ -983,7 +1010,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     }
     card.append(meta);
 
-    if (record.content?.richText?.length) {
+    const isVideoRecord = Boolean(record.content?.videos?.length);
+    if (!isVideoRecord && record.content?.richText?.length) {
       const body = document.createElement('div');
       body.className = 'unit-comment-body';
       renderCommentRichText(body, record.content.richText, {storage, onError: msg => say(msg, true)});
@@ -1366,19 +1394,34 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     persistDraft();
   });
 
-  uploadButton?.addEventListener('click', () => fileInput?.click());
+  uploadButton?.addEventListener('click', () => {
+    if (hasRichTextContent(composerEditor.getValue())) {
+      say('Video and text must be posted separately. Clear text before uploading a video.', true);
+      return;
+    }
+    fileInput?.click();
+  });
   fileInput?.addEventListener('change', () => {
     const file = fileInput.files?.[0];
     fileInput.value = '';
     if (!file) return;
+    if (hasRichTextContent(composerEditor.getValue())) {
+      say('Video and text must be posted separately. Clear text before uploading a video.', true);
+      return;
+    }
     clearPendingVideo();
     pendingFile = file;
     pendingPreviewUrl = URL.createObjectURL(file);
     if (videoSelectedEl) videoSelectedEl.textContent = file.name || 'Video selected';
     if (previewButton) previewButton.hidden = false;
     if (removeVideoButton) removeVideoButton.hidden = false;
+    syncComposerSeparation();
   });
   recordButton?.addEventListener('click', () => {
+    if (hasRichTextContent(composerEditor.getValue())) {
+      say('Video and text must be posted separately. Clear text before recording a video.', true);
+      return;
+    }
     recordingActive = true;
     void recordStudentSubmission({
       submitLabel: 'Attach video',
@@ -1391,6 +1434,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         if (videoSelectedEl) videoSelectedEl.textContent = recordedFile.name || 'Recorded video';
         if (previewButton) previewButton.hidden = false;
         if (removeVideoButton) removeVideoButton.hidden = false;
+        syncComposerSeparation();
       }
     }).finally(() => { recordingActive = false; });
   });
