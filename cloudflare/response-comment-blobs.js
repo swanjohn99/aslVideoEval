@@ -1,6 +1,17 @@
 import {mediaReferenceSet,referenceUpdateParams} from './media-references.js';
-import {validateVideoFeedback,publicVideoFeedback} from '../shared/classes-data/video-feedback.js';
-import {normalizeCommentRichText,commentPlainText,commentAttachments,publishedCommentAttachmentIds} from '../shared/classes-data/comment-rich-text.js';
+import {commentAttachments,publishedCommentAttachmentIds} from '../shared/classes-data/comment-rich-text.js';
+import {
+  RECORD_SCHEMA_VERSION,
+  collectContentAssetIds,
+  hasMeaningfulAnnotation,
+  hasPublicAnnotationContent,
+  projectAnnotationForStudent,
+  projectCommentForStudent,
+  resolveVideoPlacement,
+  validateAnnotation,
+  validateAnnotationTarget,
+  validateComment
+} from '../shared/classes-data/studio-records.js';
 // Strictly single-writer per-participant compressed blob persistence in D1:
 // - assignment_response_blobs (submitted_data | teacher_feedback_data | published_feedback_data)
 // - lesson_teacher_comment_blobs (teacher_comments_data + comments_private)
@@ -20,10 +31,8 @@ const isMissingLimitTable=e=>/no such table:\s*class_blob_assignment_(accommodat
 const MAX_COMPRESSED_BLOB_BYTES=512*1024;
 const MAX_JSON_BLOB_BYTES=2*1024*1024;
 const MAX_CLASS_JSON_BYTES=10*1024*1024;
-const MAX_WRITTEN_CHARS=20_000;
-const MAX_COMMENT_CHARS=5_000;
 const MAX_COMMENTS_PER_BLOB=500;
-const MAX_QUIZ_ANSWERS=200;
+const MAX_ANNOTATIONS_PER_BLOB=500;
 
 const primary=db=>db.withSession?.('first-primary')??db;
 const validId=v=>typeof v==='string'&&v.length>0&&v.length<=128;
@@ -606,134 +615,126 @@ export async function loadStudentResponse(database,studentId,assignmentId){
   };
 }
 
-function findQuizQuestionInfo(matchedItem,questionId){
-  if(!matchedItem||!questionId)return null;
-  for(const c of Array.isArray(matchedItem.comments)?matchedItem.comments:[]){
-    if(c?.id===questionId&&(c.comment_kind==='question'||c.question)){
-      const prompt=String(c.question?.prompt||c.body||'').trim();
-      const choices=Array.isArray(c.question?.choices)?c.question.choices:null;
-      return {prompt,choices};
-    }
-  }
-  for(const q of Array.isArray(matchedItem.assessment?.questions)?matchedItem.assessment.questions:[]){
-    if(q?.id===questionId){
-      const prompt=String(q.question||q.prompt||'').trim();
-      const choices=Array.isArray(q.choices)?q.choices:null;
-      return {prompt,choices};
-    }
-  }
-  for(const q of Array.isArray(matchedItem.assignment?.questions)?matchedItem.assignment.questions:[]){
-    if(q?.id===questionId){
-      const prompt=String(q.prompt||'').trim();
-      const choices=Array.isArray(q.options)?q.options:null;
-      return {prompt,choices};
-    }
-  }
-  return null;
+function emptySubmissionDocument(){
+  return {schemaVersion:RECORD_SCHEMA_VERSION,comments:[]};
 }
 
-function applyStudentPatch(current,patch,now,matchedItem=null){
-  const next=current&&typeof current==='object'?structuredClone(current):{};
+function emptyFeedbackDocument(){
+  return {schemaVersion:RECORD_SCHEMA_VERSION,comments:[],annotations:[]};
+}
+
+function readSubmissionDocument(raw){
+  if(!raw||typeof raw!=='object'||raw.schemaVersion!==RECORD_SCHEMA_VERSION||!Array.isArray(raw.comments)){
+    return emptySubmissionDocument();
+  }
+  return {schemaVersion:RECORD_SCHEMA_VERSION,comments:raw.comments};
+}
+
+function readFeedbackDocument(raw){
+  if(!raw||typeof raw!=='object'||raw.schemaVersion!==RECORD_SCHEMA_VERSION){
+    return emptyFeedbackDocument();
+  }
+  return {
+    schemaVersion:RECORD_SCHEMA_VERSION,
+    comments:Array.isArray(raw.comments)?raw.comments:[],
+    annotations:Array.isArray(raw.annotations)?raw.annotations:[]
+  };
+}
+
+function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId}){
+  const doc=readSubmissionDocument(current);
+  const nextComments=structuredClone(doc.comments);
   if(!patch||typeof patch!=='object'||Array.isArray(patch)){
     throw err('INVALID_REQUEST','Submission payload is required.',400);
   }
+  if(patch.quiz!==undefined){
+    throw err('QUIZ_DEFERRED','Video quizzes are deferred and cannot be submitted in this Studio build.',400);
+  }
+  const owner={scope:'class',classId,itemId:assignmentId,studentId};
+  let videoSubmission=null;
   let applied=false;
 
-  if(patch.written!==undefined){
-    if(!patch.written||typeof patch.written.text!=='string'||!patch.written.text.trim()||patch.written.text.length>MAX_WRITTEN_CHARS){
-      throw err('INVALID_REQUEST',`Written response must be between 1 and ${MAX_WRITTEN_CHARS} characters.`,400);
+  if(patch.appendComment!==undefined){
+    const raw=patch.appendComment;
+    if(!raw||typeof raw!=='object'||Array.isArray(raw)){
+      throw err('INVALID_REQUEST','Invalid submission comment.',400);
     }
-    next.written={
-      text:patch.written.text,
-      submitted_at:now
+    const candidate={
+      ...raw,
+      owner,
+      authorId:studentId,
+      authorRole:'student',
+      status:raw.status==='draft'?'draft':'published',
+      createdAt:Number.isSafeInteger(raw.createdAt)?raw.createdAt:now,
+      updatedAt:now
     };
-    applied=true;
-  }
-
-  if(patch.video!==undefined){
-    if(!patch.video||!validId(patch.video.asset_id)){
-      throw err('INVALID_REQUEST','Video submission requires a valid asset_id.',400);
+    let validated;
+    try{
+      validated=validateComment(candidate,{
+        expectedOwner:owner,
+        allowedPurposes:['writtenSubmission','videoSubmission','studentTimedComment']
+      });
+    }catch(e){
+      throw err('INVALID_REQUEST',e.message,400);
     }
-    const source=patch.video.recording_source==='camera'||patch.video.recording_source==='recorded'
-      ?'camera'
-      :'uploaded';
-    next.video={
-      asset_id:patch.video.asset_id,
-      submitted_at:now,
-      recording_source:source
-    };
-    applied=true;
-  }
-
-  if(patch.quiz!==undefined){
-    if(!patch.quiz||typeof patch.quiz!=='object'){
-      throw err('INVALID_REQUEST','Invalid quiz checkpoint payload.',400);
+    if(nextComments.some(c=>c.id===validated.id)){
+      throw err('INVALID_REQUEST','Duplicate submission entry ID.',409);
     }
-    const existingAnswers=Array.isArray(next.quiz?.answers)?[...next.quiz.answers]:[];
-    const incoming=Array.isArray(patch.quiz.answers)
-      ?patch.quiz.answers
-      :(patch.quiz.question_id?[{question_id:patch.quiz.question_id,answer:patch.quiz.answer}]:[]);
-    if(!incoming.length){
-      throw err('INVALID_REQUEST','At least one quiz checkpoint answer is required.',400);
+    if(validated.purpose==='studentTimedComment'){
+      const parent=nextComments.find(c=>c.id===validated.parentId&&c.purpose==='videoSubmission');
+      if(!parent){
+        throw err('INVALID_REQUEST','Student timed comment must reference an existing video submission.',400);
+      }
+      const placement=resolveVideoPlacement([parent],validated.videoInstanceId);
+      if(!placement){
+        throw err('INVALID_REQUEST','Student timed comment videoInstanceId does not match the target video submission.',400);
+      }
     }
-    const byId=new Map(existingAnswers.map(a=>[a.question_id,a]));
-    for(const item of incoming){
-      if(!validId(item?.question_id)||typeof item?.answer!=='string'||!item.answer.trim()||item.answer.length>3000){
-        throw err('INVALID_REQUEST','Invalid quiz checkpoint answer.',400);
+    if(validated.purpose==='videoSubmission'){
+      const newInstanceId=validated.content.videos[0].instanceId;
+      if(resolveVideoPlacement(nextComments,newInstanceId)){
+        throw err('INVALID_REQUEST','Each video submission requires a distinct videoInstanceId.',400);
       }
-      const prior=byId.get(item.question_id);
-      if(prior){
-        // Checkpoint answers lock once submitted; re-sending an identical answer
-        // during offline batch sync is a no-op, while changing a locked answer is rejected.
-        if(prior.answer!==item.answer.trim()){
-          throw err('CHECKPOINT_LOCKED','This quiz checkpoint has already been submitted and locked.',409);
-        }
-        continue;
-      }
-      if(existingAnswers.length>=MAX_QUIZ_ANSWERS){
-        throw err('INVALID_REQUEST','Too many quiz answers.',400);
-      }
-      const answerText=item.answer.trim();
-      const entry={
-        question_id:item.question_id,
-        answer:answerText,
-        answered_at:Number.isSafeInteger(item.answered_at)?item.answered_at:now
+      videoSubmission={
+        assetId:validated.content.videos[0].assetId,
+        recordingSource:patch.recordingSource==='camera'?'camera':'uploaded',
+        attemptId:patch.attemptId??null
       };
-      const qInfo=findQuizQuestionInfo(matchedItem,item.question_id);
-      if(qInfo){
-        if(qInfo.prompt)entry.question_prompt=qInfo.prompt;
-        if(Array.isArray(qInfo.choices)){
-          const idx=/^\d+$/.test(answerText)?Number(answerText):-1;
-          if(idx>=0&&idx<qInfo.choices.length)entry.selected_choice_text=String(qInfo.choices[idx]);
-          else if(qInfo.choices.includes(answerText))entry.selected_choice_text=answerText;
-        }
-      }
-      existingAnswers.push(entry);
-      byId.set(entry.question_id,entry);
     }
-    next.quiz={
-      answers:existingAnswers,
-      completed:Boolean(patch.quiz.completed||next.quiz?.completed)
-    };
+    if(nextComments.length>=MAX_COMMENTS_PER_BLOB){
+      throw err('INVALID_REQUEST','Submission comment limit reached.',400);
+    }
+    nextComments.push(validated);
+    applied=true;
+  }
+
+  if(patch.deleteCommentId!==undefined){
+    if(!validId(patch.deleteCommentId))throw err('INVALID_REQUEST','Invalid comment ID.',400);
+    const idx=nextComments.findIndex(c=>c.id===patch.deleteCommentId);
+    if(idx===-1)throw err('NOT_FOUND','Comment not found.',404);
+    if(nextComments[idx].purpose!=='studentTimedComment'&&nextComments[idx].status!=='draft'){
+      throw err('FORBIDDEN','Published submissions cannot be deleted.',403);
+    }
+    nextComments.splice(idx,1);
     applied=true;
   }
 
   if(!applied){
-    throw err('INVALID_REQUEST','Submission must include written, video, or quiz data.',400);
+    throw err('INVALID_REQUEST','Submission must include a canonical appendComment or deleteCommentId operation.',400);
   }
-  return next;
+  return {nextData:{schemaVersion:RECORD_SCHEMA_VERSION,comments:nextComments},videoSubmission};
 }
 
-async function prepareVideoAttemptStatement(db,{classId,assignmentId,studentId,matchedItem,patch,nextData,now}){
-  if(patch.video===undefined)return null;
+async function prepareVideoAttemptStatement(db,{classId,assignmentId,studentId,matchedItem,videoSubmission,now}){
+  if(!videoSubmission)return null;
   const enforced=await enforceAndRecordVideoLimits(db,{
     classId,
     assignmentId,
     studentId,
     matchedItem,
-    assetId:nextData.video.asset_id,
-    recordingSource:nextData.video.recording_source,
-    attemptId:patch.video.attempt_id??null,
+    assetId:videoSubmission.assetId,
+    recordingSource:videoSubmission.recordingSource,
+    attemptId:videoSubmission.attemptId,
     now
   });
   return enforced.attemptStmt;
@@ -803,9 +804,12 @@ export async function saveStudentResponse(
   }
 
   const currentData=existing?await gunzipJson(existing.submitted_data,null):null;
-  const nextData=applyStudentPatch(currentData,patch,now,matchedItem);
+  const {nextData,videoSubmission}=applyStudentPatch(currentData,patch,now,{
+    classId:class_id,assignmentId,studentId
+  });
+  await validateCanonicalAttachments(db,studentId,nextData.comments);
   const attemptStmt=await prepareVideoAttemptStatement(db,{
-    classId:class_id,assignmentId,studentId,matchedItem,patch,nextData,now
+    classId:class_id,assignmentId,studentId,matchedItem,videoSubmission,now
   });
   const compressed=await gzipJson(nextData);
   const refs=await mediaReferenceSet(nextData);
@@ -944,12 +948,108 @@ export async function loadTeacherStudentResponse(database,teacherId,assignmentId
   };
 }
 
+async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId,studentId,submittedDoc,feedbackInput,publish,now}){
+  if(!feedbackInput||typeof feedbackInput!=='object'||Array.isArray(feedbackInput)){
+    throw err('INVALID_REQUEST','Canonical teacher feedback payload is required.',400);
+  }
+  const owner={scope:'class',classId,itemId:assignmentId,studentId};
+  const submittedComments=submittedDoc.comments.filter(c=>c.status==='published');
+  const submissionIds=new Set(
+    submittedComments
+      .filter(c=>c.purpose==='writtenSubmission'||c.purpose==='videoSubmission')
+      .map(c=>c.id)
+  );
+  const rawComments=Array.isArray(feedbackInput.comments)?feedbackInput.comments:[];
+  const rawAnnotations=Array.isArray(feedbackInput.annotations)?feedbackInput.annotations:[];
+  if(rawComments.length>MAX_COMMENTS_PER_BLOB||rawAnnotations.length>MAX_ANNOTATIONS_PER_BLOB){
+    throw err('INVALID_REQUEST','Feedback exceeds maximum record count.',400);
+  }
+  const comments=[];
+  const seenComments=new Set();
+  for(const raw of rawComments){
+    const candidate={
+      ...raw,
+      owner,
+      authorId:teacherId,
+      authorRole:'teacher',
+      purpose:'generalFeedback',
+      status:publish?'published':(raw?.status==='published'?'published':'draft'),
+      videoInstanceId:null,
+      timestampMs:null,
+      createdAt:Number.isSafeInteger(raw?.createdAt)?raw.createdAt:now,
+      updatedAt:now
+    };
+    let validated;
+    try{
+      validated=validateComment(candidate,{expectedOwner:owner,allowedPurposes:['generalFeedback']});
+    }catch(e){
+      throw err('INVALID_REQUEST',e.message,400);
+    }
+    if(seenComments.has(validated.id))throw err('INVALID_REQUEST','Duplicate generalFeedback Comment ID.',400);
+    if(!submissionIds.has(validated.parentId)){
+      throw err('INVALID_REQUEST','General feedback parentId must reference a published student submission.',400);
+    }
+    seenComments.add(validated.id);
+    comments.push(validated);
+  }
+
+  const annotations=[];
+  const seenAnnotations=new Set();
+  for(const raw of rawAnnotations){
+    const hasPublic=hasPublicAnnotationContent(raw);
+    const candidate={
+      ...raw,
+      owner,
+      authorId:teacherId,
+      authorRole:'teacher',
+      purpose:'timedFeedback',
+      status:publish&&hasPublic?'published':(raw?.status==='published'?'published':'draft'),
+      createdAt:Number.isSafeInteger(raw?.createdAt)?raw.createdAt:now,
+      updatedAt:now
+    };
+    let validated;
+    try{
+      validated=validateAnnotation(candidate,{expectedOwner:owner,allowedPurposes:['timedFeedback']});
+      validateAnnotationTarget(validated,submittedComments);
+    }catch(e){
+      throw err('INVALID_REQUEST',e.message,400);
+    }
+    if(seenAnnotations.has(validated.id))throw err('INVALID_REQUEST','Duplicate timedFeedback Annotation ID.',400);
+    seenAnnotations.add(validated.id);
+    annotations.push(validated);
+  }
+
+  const clipAssetIds=[...new Set([
+    ...comments.flatMap(c=>c.content.videos.map(v=>v.assetId)),
+    ...annotations.flatMap(a=>a.content.videos.map(v=>v.assetId))
+  ])];
+  if(clipAssetIds.length){
+    const ownedClips=await db.prepare(
+      'SELECT id FROM assets WHERE owner_id=? AND id IN (SELECT value FROM json_each(?))'
+    ).bind(teacherId,JSON.stringify(clipAssetIds)).all();
+    if((ownedClips.results||[]).length!==clipAssetIds.length){
+      throw err('FORBIDDEN','Feedback clip unavailable.',403);
+    }
+  }
+  await validateCanonicalAttachments(db,teacherId,[...comments,...annotations]);
+
+  const teacherDoc={schemaVersion:RECORD_SCHEMA_VERSION,comments,annotations};
+  const hasMeaningful=comments.length>0||annotations.some(a=>hasMeaningfulAnnotation(a,{includePrivate:true}));
+  const publishedDoc={
+    schemaVersion:RECORD_SCHEMA_VERSION,
+    comments:comments.map(c=>projectCommentForStudent(c)).filter(Boolean),
+    annotations:annotations.map(a=>projectAnnotationForStudent(a)).filter(Boolean)
+  };
+  const hasPublic=publishedDoc.comments.length>0||publishedDoc.annotations.length>0;
+  return {teacherDoc,publishedDoc,hasMeaningful,hasPublic};
+}
+
 export async function saveTeacherFeedback(
   database,
   teacherId,
   assignmentId,
   studentId,
-  {expected_teacher_revision,client_request_id,teacher_feedback=null,published_feedback=null,publish=false,lock=true},
+  {expected_teacher_revision,client_request_id,teacher_feedback=null,publish=false},
   now=Date.now()
 ){
   if(!validId(teacherId)||!validId(assignmentId)||!validId(studentId)||
@@ -959,7 +1059,7 @@ export async function saveTeacherFeedback(
   const db=primary(database);
   const existing=await db.prepare(`
     SELECT assignment_id,student_id,class_id,teacher_revision,last_teacher_request_id,
-           published_at,locked,teacher_feedback_data,published_feedback_data
+           published_at,locked,submitted_data,teacher_feedback_data,published_feedback_data
     FROM assignment_response_blobs
     WHERE assignment_id=? AND student_id=?
   `).bind(assignmentId,studentId).first();
@@ -982,27 +1082,35 @@ export async function saveTeacherFeedback(
       teacher_revision:existing.teacher_revision
     });
   }
-  const nextRevision=existing.teacher_revision+1;
-  const nextTeacherBlob=teacher_feedback!==null?await gzipJson(teacher_feedback):existing.teacher_feedback_data;
-  const nextPublishedBlob=publish
-    ?await gzipJson(published_feedback!==null?published_feedback:teacher_feedback)
-    :existing.published_feedback_data;
-  const nextPublishedAt=publish?(existing.published_at??now):existing.published_at;
-  const nextLocked=lock||publish||teacher_feedback!==null?1:existing.locked;
 
-  // Draft writes do not touch the published snapshot at all. On publication,
-  // use the teacher's next monotonic version as a student-visible token only
-  // when the published bytes change (safe for clients from before the rollout).
+  const submittedDoc=readSubmissionDocument(await gunzipJson(existing.submitted_data,null));
+  const incoming=teacher_feedback!==null
+    ?teacher_feedback
+    :readFeedbackDocument(await gunzipJson(existing.teacher_feedback_data,null));
+  const {teacherDoc,publishedDoc,hasMeaningful,hasPublic}=await validateTeacherFeedbackPayload(db,{
+    teacherId,classId:existing.class_id,assignmentId,studentId,submittedDoc,feedbackInput:incoming,publish:Boolean(publish),now
+  });
+  if(publish&&!hasPublic){
+    throw err('INVALID_REQUEST','Add public feedback before publishing.',400);
+  }
+
+  const nextRevision=existing.teacher_revision+1;
+  const nextTeacherBlob=await gzipJson(teacherDoc);
+  const nextPublishedBlob=publish?await gzipJson(publishedDoc):existing.published_feedback_data;
+  const nextPublishedAt=publish?(existing.published_at??now):existing.published_at;
+  // Meaningful feedback locks student editing permanently; empty saves never lock; deletion never unlocks.
+  const nextLocked=existing.locked||hasMeaningful?1:0;
+
   const publishedSet=publish?`published_feedback_data=?,published_at=?,
         published_feedback_revision=CASE WHEN published_feedback_data IS NOT ?
           THEN MAX(published_feedback_revision+1,teacher_revision+1)
           ELSE published_feedback_revision END,`:'';
   const publishedParams=publish?[nextPublishedBlob,nextPublishedAt,nextPublishedBlob]:[];
-  const teacherRefs=teacher_feedback!==null?await mediaReferenceSet(teacher_feedback):null;
-  const publishedRefs=publish?await mediaReferenceSet(published_feedback!==null?published_feedback:teacher_feedback):null;
-  const refSet=(teacherRefs?'teacher_asset_set_signature=?,teacher_asset_set_pending_ids=CASE WHEN teacher_asset_set_signature IS NOT ? THEN ? ELSE NULL END,':'')+
+  const teacherRefs=await mediaReferenceSet(teacherDoc);
+  const publishedRefs=publish?await mediaReferenceSet(publishedDoc):null;
+  const refSet='teacher_asset_set_signature=?,teacher_asset_set_pending_ids=CASE WHEN teacher_asset_set_signature IS NOT ? THEN ? ELSE NULL END,'+
     (publishedRefs?'published_asset_set_signature=?,published_asset_set_pending_ids=CASE WHEN published_asset_set_signature IS NOT ? THEN ? ELSE NULL END,':'');
-  const refParams=[...(teacherRefs?referenceUpdateParams(teacherRefs):[]),...(publishedRefs?referenceUpdateParams(publishedRefs):[])];
+  const refParams=[...referenceUpdateParams(teacherRefs),...(publishedRefs?referenceUpdateParams(publishedRefs):[])];
   const result=await db.prepare(`
     UPDATE assignment_response_blobs
     SET teacher_feedback_data=?,${publishedSet}${refSet}
@@ -1022,6 +1130,8 @@ export async function saveTeacherFeedback(
     teacher_revision:nextRevision,
     published_at:nextPublishedAt??null,
     locked:Boolean(nextLocked),
+    teacher_feedback_data:teacherDoc,
+    ...(publish?{published_feedback_data:publishedDoc}:{}),
     replayed:false
   };
 }
@@ -1030,124 +1140,81 @@ export async function saveTeacherFeedback(
 // 2. Lesson Comment Blobs (lesson_teacher_comment_blobs & lesson_student_comment_blobs)
 // ============================================================================
 
-function sanitizeQuestionForStudent(question){
-  if(!question||typeof question!=='object')return null;
-  const {correct_choice:_omit,correct_answer:_omit2,...safe}=question;
-  return safe;
+function readLessonCommentsDoc(raw){
+  if(raw&&typeof raw==='object'&&raw.schemaVersion===RECORD_SCHEMA_VERSION&&Array.isArray(raw.comments)){
+    return raw.comments;
+  }
+  return [];
 }
 
-function validateCommentArray(items,{requireTarget=false,allowFeedback=false}={}){
+function validateCanonicalLessonComments(items,{expectedOwner,authorId,authorRole,requireParentIn=null,now=Date.now()}){
   if(!Array.isArray(items)||items.length>MAX_COMMENTS_PER_BLOB){
     throw err('INVALID_REQUEST','Invalid comments array.',400);
   }
-  return items.map(item=>{
-    if(!item||typeof item!=='object'||!validId(item.id)){
-      throw err('INVALID_REQUEST','Each comment requires a valid id.',400);
+  const seen=new Set();
+  return items.map(raw=>{
+    if(!raw||typeof raw!=='object'||Array.isArray(raw)){
+      throw err('INVALID_REQUEST','Each comment must be a canonical Comment object.',400);
     }
-    let rich_text;
-    if(item.rich_text!==undefined){
-      try{rich_text=normalizeCommentRichText(item.rich_text);}
-      catch(e){throw err('INVALID_REQUEST',e.message,400);}
-    }
-    const body=rich_text?commentPlainText(rich_text).trim():typeof item.body==='string'?item.body.trim():'';
-    const asset_id=item.asset_id?String(item.asset_id):null;
-    if(asset_id&&!validId(asset_id))throw err('INVALID_REQUEST','Invalid comment asset_id.',400);
-    const comment_kind=item.comment_kind==='question'||item.comment_kind==='video'||item.comment_kind==='text'
-      ?item.comment_kind
-      :(asset_id?'video':'text');
-    const question=comment_kind==='question'&&item.question&&typeof item.question==='object'?item.question:null;
-    if(!body&&!asset_id&&!question)throw err('INVALID_REQUEST','Each comment must include text, a video, or a question.',400);
-    if(body.length>MAX_COMMENT_CHARS)throw err('INVALID_REQUEST',`Comment exceeds ${MAX_COMMENT_CHARS} characters.`,400);
-    const timestamp=item.timestamp===null||item.timestamp===undefined?null:Number(item.timestamp);
-    if(timestamp!==null&&(!Number.isFinite(timestamp)||timestamp<0)){
-      throw err('INVALID_REQUEST','Invalid comment timestamp.',400);
-    }
-    const status=item.status==='draft'?'draft':'published';
-    const created_at=Number.isSafeInteger(item.created_at)?item.created_at:Date.now();
-    const parent_comment_id=item.parent_comment_id?String(item.parent_comment_id):null;
-    if(parent_comment_id&&!validId(parent_comment_id))throw err('INVALID_REQUEST','Invalid parent_comment_id.',400);
-    if(requireTarget){
-      if(!validId(item.target_comment_id))throw err('INVALID_REQUEST','Teacher replies require target_comment_id.',400);
-      return {
-        id:item.id,
-        target_comment_id:item.target_comment_id,
-        timestamp,
-        body,
-        ...(rich_text?{rich_text}:{}),
-        asset_id,
-        status,
-        created_at
-      };
-    }
-    let feedback;
-    if(allowFeedback&&item.feedback!==undefined){
-      if(!asset_id)throw err('INVALID_REQUEST','Feedback requires a video.',400);
-      try{feedback=validateVideoFeedback(item.feedback);}catch(e){throw err('INVALID_REQUEST',e.message,400);}
-    }
-    return {
-      ...(feedback!==undefined?{feedback}:{}),
-      id:item.id,
-      timestamp,
-      parent_comment_id,
-      ...(typeof item.instruction==='boolean'?{instruction:item.instruction}:{}),
-      comment_kind,
-      ...(question?{question}:{}),
-      body,
-      ...(rich_text?{rich_text}:{}),
-      asset_id,
-      status,
-      created_at
+    const candidate={
+      ...raw,
+      owner:expectedOwner,
+      authorId,
+      authorRole,
+      purpose:'discussion',
+      status:raw.status==='draft'?'draft':'published',
+      createdAt:Number.isSafeInteger(raw.createdAt)?raw.createdAt:now,
+      updatedAt:Number.isSafeInteger(raw.updatedAt)?raw.updatedAt:now
     };
+    let validated;
+    try{
+      validated=validateComment(candidate,{expectedOwner,allowedPurposes:['discussion']});
+    }catch(e){
+      throw err('INVALID_REQUEST',e.message,400);
+    }
+    if(seen.has(validated.id))throw err('INVALID_REQUEST','Duplicate Comment ID.',400);
+    seen.add(validated.id);
+    if(requireParentIn!==null&&(!validated.parentId||!requireParentIn.has(validated.parentId))){
+      throw err('INVALID_REQUEST','Teacher lesson reply must reference an existing student comment.',400);
+    }
+    return validated;
   });
 }
 
-// Validate ownership, immutable file metadata and readiness once per save.
-async function validateCommentAttachments(db,authorId,items){
-  const nodes=items.flatMap(item=>commentAttachments(item.rich_text));
+async function validateCanonicalAttachments(db,authorId,records){
+  const nodes=records.flatMap(record=>commentAttachments(record?.content?.richText));
   if(!nodes.length)return '[]';
   const ids=[...new Set(nodes.map(n=>n.id))];
-  if(ids.length>100)throw err('INVALID_REQUEST','A comment thread supports up to 100 distinct attached files.',400);
+  if(ids.length>100)throw err('INVALID_REQUEST','A thread supports up to 100 distinct attached files.',400);
   const rows=new Map();
   for(let offset=0;offset<ids.length;offset+=80){
     const part=ids.slice(offset,offset+80);
-    const result=await db.prepare('SELECT id,filename,size FROM rich_text_attachments WHERE owner_id=? AND ready=1 AND id IN ('+part.map(()=>'?').join(',')+')').bind(authorId,...part).all();
+    const result=await db.prepare(
+      'SELECT id,filename,size FROM rich_text_attachments WHERE owner_id=? AND ready=1 AND id IN ('+part.map(()=>'?').join(',')+')'
+    ).bind(authorId,...part).all();
     for(const row of result.results||[])rows.set(row.id,row);
   }
   for(const node of nodes){
     const row=rows.get(node.id);
-    if(!row||row.filename!==node.name||row.size!==node.size)
+    if(!row||row.filename!==node.name||row.size!==node.size){
       throw err('ATTACHMENT_NOT_READY','An attachment is unavailable, unauthorized or still uploading.',409);
+    }
   }
-  return JSON.stringify(publishedCommentAttachmentIds(items));
+  return JSON.stringify(publishedCommentAttachmentIds(records.map(r=>({status:r.status,rich_text:r.content?.richText}))));
 }
 
-// Legacy rows are reply arrays; new rows retain two independent collections
-// in the existing teacher-owned compressed document. Never convert between them.
-function teacherThreadData(raw){
-  return Array.isArray(raw)?{replies:raw,evaluations:[]}:{replies:raw?.replies||[],evaluations:raw?.evaluations||[]};
-}
-function visibleEvaluations(entries,isTeacher){
-  return isTeacher?entries:entries.map(({target_comment_id,feedback})=>({target_comment_id,feedback:publicVideoFeedback(feedback)})).filter(x=>x.feedback.length);
-}
-function filterVisibleComments(items,{isAuthor,stripQuizKeys=false}={}){
+function filterVisibleLessonComments(items,{isAuthor,viewerId=null}={}){
   return (Array.isArray(items)?items:[])
-    .filter(item=>isAuthor||(item?.status??'published')!=='draft')
-    .map(item=>{
-      const normalized={...item,status:item?.status==='draft'?'draft':'published'};
-      if(!isAuthor&&normalized.feedback!==undefined)normalized.feedback=publicVideoFeedback(normalized.feedback);
-      if(stripQuizKeys&&normalized.question){
-        normalized.question=sanitizeQuestionForStudent(normalized.question);
-      }
-      return normalized;
-    });
+    .filter(item=>item&&(isAuthor||item.status==='published'||(viewerId!=null&&item.authorId===viewerId)))
+    .map(item=>isAuthor?item:projectCommentForStudent(item,{viewerStudentId:viewerId}))
+    .filter(Boolean);
 }
 
-// Stable across draft-only saves, teacher replies, and array reordering.
 async function publishedCommentMetadata(items){
-  const visible=filterVisibleComments(items,{isAuthor:false}).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
-  const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'
-    ?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
-  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(canonical(visible))));
+  const visible=(Array.isArray(items)?items:[])
+    .filter(item=>item&&item.status==='published')
+    .sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonicalJson(visible)));
   return {count:visible.length,signature:Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')};
 }
 
@@ -1356,15 +1423,11 @@ export async function canReadCommentVideo(database,userId,asset,{allowExpired=fa
       AND ((m.user_id IS NOT NULL AND b.student_data IS NOT NULL) OR s.student_id=?)
   `).bind(userId,allowExpired?1:0,asset.id,asset.owner_id,userId,userId,allowExpired?1:0,asset.id,asset.owner_id,userId,allowExpired?1:0,asset.id,asset.owner_id,userId).all()).results||[];
   for(const row of candidates){
-    const raw=await gunzipJson(row.data,[]);
-    const teacherData=row.scope==='reply'?teacherThreadData(raw):null;
-    const comments=filterVisibleComments(teacherData?teacherData.replies:raw,{isAuthor:false});
-    const evaluationClip=teacherData&&row.student_id===userId&&visibleEvaluations(teacherData.evaluations,false).some(e=>e.feedback.some(f=>f.clips.some(c=>c.asset_id===asset.id)));
-    const comment=comments.find(item=>item.asset_id===asset.id||item.feedback?.some(f=>f.clips.some(c=>c.asset_id===asset.id)));
-    if(!evaluationClip&&!comment)continue;
-    // Only identified feedback in the viewer's own thread can outlive enrollment.
-    // Unidentified legacy media still needs normal lesson access.
-    const returnedFeedback=evaluationClip||(teacherData&&row.student_id===userId&&validId(comment.id));
+    const raw=await gunzipJson(row.data,null);
+    const comments=filterVisibleLessonComments(readLessonCommentsDoc(raw),{isAuthor:false});
+    const matched=comments.find(item=>collectContentAssetIds(item.content).has(asset.id));
+    if(!matched)continue;
+    const returnedFeedback=row.scope==='reply'&&row.student_id===userId&&validId(matched.id);
     if(await canReadVideoRow(db,userId,row,cacheKey,returnedFeedback))return true;
   }
   return false;
@@ -1444,12 +1507,12 @@ export async function loadLessonComments(database,userId,lessonId,classId,{force
   const teacherId=teacherRow?.teacher_id||classTeacherId;
   const userNames=await resolveUserNames(db,[teacherId,...studentRows.map(r=>r.student_id)]);
 
-  const rawTeacherComments=includeTeacher&&teacherRow?await gunzipJson(teacherRow.teacher_comments_data,[]):[];
-  const teacherComments=filterVisibleComments(rawTeacherComments,{isAuthor:isTeacher,stripQuizKeys:!isTeacher});
+  const rawTeacherComments=includeTeacher&&teacherRow?readLessonCommentsDoc(await gunzipJson(teacherRow.teacher_comments_data,null)):[];
+  const teacherComments=filterVisibleLessonComments(rawTeacherComments,{isAuthor:isTeacher});
   const backfill=[];
   const studentThreads=await Promise.all(studentRows.map(async row=>{
-    const rawStudentComments=await gunzipJson(row.student_comments_data,[]);
-    const teacherData=teacherThreadData(await gunzipJson(row.teacher_replies_data,[]));
+    const rawStudentComments=readLessonCommentsDoc(await gunzipJson(row.student_comments_data,null));
+    const rawReplies=readLessonCommentsDoc(await gunzipJson(row.teacher_replies_data,null));
     if(isTeacher&&row.published_comment_count==null){
       const meta=await publishedCommentMetadata(rawStudentComments);
       backfill.push(db.prepare(`UPDATE lesson_student_comment_blobs SET published_comment_count=?,published_comment_signature=?
@@ -1462,9 +1525,8 @@ export async function loadLessonComments(database,userId,lessonId,classId,{force
       student_revision:row.student_revision,
       teacher_revision:row.teacher_revision,
       ...(isTeacher?{reviewed_at:row.reviewed_at??null}:{}),
-      comments:filterVisibleComments(rawStudentComments,{isAuthor:!isTeacher&&row.student_id===userId}),
-      teacher_replies:filterVisibleComments(teacherData.replies,{isAuthor:isTeacher}),
-      teacher_evaluations:isTeacher||row.student_id===userId?visibleEvaluations(teacherData.evaluations,isTeacher):[]
+      comments:filterVisibleLessonComments(rawStudentComments,{isAuthor:!isTeacher&&row.student_id===userId,viewerId:userId}),
+      replies:filterVisibleLessonComments(rawReplies,{isAuthor:isTeacher})
     };
   }));
   // Lazy one-time migration using the BLOBs already loaded for the teacher.
@@ -1526,75 +1588,11 @@ async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,n
   return {classRevision:row.class_revision,assignment:matchedItem.type==='assignment'?matchedItem:null};
 }
 
-async function studentThreadForSave(db,lessonId,studentId,assignment){
-  const questionIds=new Set((assignment?.comments??[])
-    .filter(c=>validId(c.id)&&c.comment_kind==='question'&&c.status!=='draft'&&c.timestamp!=null&&Number.isFinite(Number(c.timestamp)))
-    .map(c=>c.id));
-  const existing=await db.prepare(
-    'SELECT class_id,student_revision,last_student_request_id'+(questionIds.size?',student_comments_data':'')+
-    ' FROM lesson_student_comment_blobs WHERE lesson_id=? AND student_id=?'
-  ).bind(lessonId,studentId).first();
-  return {existing,questionIds};
-}
-
-// The player treats each published reply to a timed question as its answer.
-// A whole-thread save may reorder comments, but must preserve that reply.
-async function protectCheckpointAnswers(questionIds,existing,comments){
-  if(!questionIds.size)return;
-  const locked=()=>err('CHECKPOINT_LOCKED','This quiz checkpoint has already been submitted and locked.',409);
-  const isAnswer=c=>c.status!=='draft'&&questionIds.has(c.parent_comment_id);
-  const answers=new Map();
-  const idCounts=new Map();
-  for(const comment of comments){
-    idCounts.set(comment.id,(idCounts.get(comment.id)??0)+1);
-    if(!isAnswer(comment))continue;
-    if(answers.has(comment.parent_comment_id))throw locked();
-    answers.set(comment.parent_comment_id,comment);
-  }
-  for(const answer of answers.values()){
-    if(idCounts.get(answer.id)>1)throw locked();
-  }
-  for(const prior of await gunzipJson(existing?.student_comments_data,[])){
-    if(!isAnswer(prior))continue;
-    const next=answers.get(prior.parent_comment_id);
-    if(!next||canonicalJson(next)!==canonicalJson(prior))throw locked();
-  }
-}
-
-async function collectCommentAttemptStatements(db,{classId,lessonId,studentId,assignment,existing,rawComments,validated,now}){
-  if(!assignment)return [];
-  const priorComments=existing?await gunzipJson(existing.student_comments_data,[]):[];
-  const priorAssetIds=new Set((Array.isArray(priorComments)?priorComments:[]).map(c=>c?.asset_id).filter(Boolean));
-  const rawById=new Map((Array.isArray(rawComments)?rawComments:[]).filter(c=>c?.id).map(c=>[c.id,c]));
-  const attemptStmts=[];
-  for(const c of validated){
-    if(!c?.asset_id||priorAssetIds.has(c.asset_id))continue;
-    const raw=rawById.get(c.id);
-    const rawSource=raw?.recording_source;
-    const enforced=await enforceAndRecordVideoLimits(db,{
-      classId,
-      assignmentId:lessonId,
-      studentId,
-      matchedItem:assignment,
-      assetId:c.asset_id,
-      recordingSource:rawSource==='camera'||rawSource==='recorded'?'camera':'uploaded',
-      attemptId:raw?.attempt_id??null,
-      now
-    });
-    if(enforced.attemptStmt)attemptStmts.push(enforced.attemptStmt);
-  }
-  return attemptStmts;
-}
-
-async function commitAttemptStatements(db,attemptStmts){
-  if(attemptStmts.length)await db.batch(attemptStmts);
-}
-
 export async function saveStudentLessonComments(
   database,
   studentId,
   lessonId,
-  {class_id,assignment_version,expected_student_revision,client_request_id,comments},
+  {class_id,expected_student_revision,client_request_id,comments},
   now=Date.now()
 ){
   if(!validId(studentId)||!validId(lessonId)||!validId(class_id)||
@@ -1603,65 +1601,47 @@ export async function saveStudentLessonComments(
   }
   const db=primary(database);
   const {classRevision,assignment}=await verifyStudentCommentParticipation(db,studentId,class_id,lessonId,now);
-  if(assignment&&(!assignment_version||assignment_version!==assignment.definition_revision))
-    throw err('VERSION_MISMATCH','The assignment changed. Keep your work and contact your teacher.',409);
-  const validated=validateCommentArray(comments,{requireTarget:false});
-  const attachmentIds=await validateCommentAttachments(db,studentId,validated);
+  if(assignment){
+    throw err('FORBIDDEN','Assignments do not support lesson discussion comments. Submit responses through assignment responses.',403);
+  }
+  const expectedOwner={scope:'class',classId:class_id,itemId:lessonId,studentId};
+  const validated=validateCanonicalLessonComments(comments,{
+    expectedOwner,authorId:studentId,authorRole:'student',now
+  });
+  const attachmentIds=await validateCanonicalAttachments(db,studentId,validated);
 
-  const {existing,questionIds}=await studentThreadForSave(db,lessonId,studentId,assignment);
+  const existing=await db.prepare(
+    'SELECT class_id,student_revision,last_student_request_id FROM lesson_student_comment_blobs WHERE lesson_id=? AND student_id=?'
+  ).bind(lessonId,studentId).first();
   if(existing&&existing.class_id!==class_id)throw err('FORBIDDEN','This comment thread does not belong to this class.',403);
   if(existing&&existing.last_student_request_id===client_request_id){
     return {lesson_id:lessonId,student_id:studentId,student_revision:existing.student_revision,replayed:true};
   }
-  if(await assignmentReviewLocked(db,lessonId,studentId))throw reviewLockedError();
   const currentRev=existing?.student_revision??0;
   if(expected_student_revision!==currentRev){
     throw err('REVISION_CONFLICT','Your comments were updated on another device. Refresh and retry.',409,{
       student_revision:currentRev
     });
   }
-  await protectCheckpointAnswers(questionIds,existing,validated);
-  const attemptStmts=await collectCommentAttemptStatements(db,{
-    classId:class_id,lessonId,studentId,assignment,existing,rawComments:comments,validated,now
-  });
-  const compressed=await gzipJson(validated);
-  const refs=await mediaReferenceSet(validated);
+  const doc={schemaVersion:RECORD_SCHEMA_VERSION,comments:validated};
+  const compressed=await gzipJson(doc);
+  const refs=await mediaReferenceSet(doc);
   const published=await publishedCommentMetadata(validated);
   const nextRevision=currentRev+1;
-  let sources=[];
-  if(assignment&&!existing&&(assignment.source_deleted||linkedLibrarySourceIds(assignment).length)){
-    const prior=await db.prepare('SELECT 1 FROM assignment_response_blobs WHERE assignment_id=? AND student_id=?')
-      .bind(lessonId,studentId).first();
-    if(!prior)sources=await assertLinkedSourcesLive(db,assignment);
-  }
-  const liveGuard=sources.length?' AND (SELECT COUNT(*) FROM library_blobs WHERE entry_id IN (SELECT value FROM json_each(?)))=?':'';
-  const liveArgs=sources.length?[JSON.stringify(sources),sources.length]:[];
-  const write=async statement=>{
-    if(!assignment||!validated.length)return statement.run();
-    const start=db.prepare(`
-      INSERT OR IGNORE INTO assignment_response_blobs(assignment_id,student_id,class_id,assignment_version,started_at,updated_at)
-      SELECT lesson_id,student_id,class_id,?,?,? FROM lesson_student_comment_blobs
-      WHERE lesson_id=? AND student_id=? AND class_id=? AND last_student_request_id=? AND student_revision=?
-    `).bind(assignment_version,now,now,lessonId,studentId,class_id,client_request_id,nextRevision);
-    return (await db.batch([statement,start]))[0];
-  };
 
   if(!existing){
-    const result=await write(db.prepare(`
+    const result=await db.prepare(`
       INSERT INTO lesson_student_comment_blobs(
         lesson_id,student_id,class_id,student_revision,teacher_revision,
         last_student_request_id,student_comments_data,teacher_replies_data,updated_at,published_comment_count,published_comment_signature,student_attachment_ids,asset_set_signature,asset_set_pending_ids
       ) SELECT ?,?,?,1,0,?,?,NULL,?,?,?,?,?,?
-      WHERE ${studentWriteGuard} AND ${commentReviewGuard}${liveGuard}
+      WHERE ${studentWriteGuard} AND ${commentReviewGuard}
       ON CONFLICT(lesson_id,student_id) DO NOTHING
     `).bind(lessonId,studentId,class_id,client_request_id,compressed,now,published.count,published.signature,attachmentIds,refs.signature,refs.json,
-      class_id,studentId,classRevision,lessonId,lessonId,studentId,...liveArgs));
-    if(!result?.meta?.changes){
-      if(await assignmentReviewLocked(db,lessonId,studentId))throw reviewLockedError();
-      throw participationConflict();
-    }
+      class_id,studentId,classRevision,lessonId,lessonId,studentId).run();
+    if(!result?.meta?.changes)throw participationConflict();
   }else{
-    const result=await write(db.prepare(`
+    const result=await db.prepare(`
       UPDATE lesson_student_comment_blobs
       SET student_comments_data=?,student_revision=?,last_student_request_id=?,updated_at=?,
         reviewed_at=CASE WHEN published_comment_signature=? THEN reviewed_at ELSE NULL END,
@@ -1669,13 +1649,9 @@ export async function saveStudentLessonComments(
         asset_set_signature=?,asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END
       WHERE lesson_id=? AND student_id=? AND class_id=? AND student_revision=? AND ${studentWriteGuard} AND ${commentReviewGuard}
     `).bind(compressed,nextRevision,client_request_id,now,published.signature,published.count,published.signature,attachmentIds,...referenceUpdateParams(refs),lessonId,studentId,class_id,currentRev,
-      class_id,studentId,classRevision,lessonId,lessonId,studentId));
-    if(!result?.meta?.changes){
-      if(await assignmentReviewLocked(db,lessonId,studentId))throw reviewLockedError();
-      throw err('REVISION_CONFLICT','Comments changed concurrently.',409);
-    }
+      class_id,studentId,classRevision,lessonId,lessonId,studentId).run();
+    if(!result?.meta?.changes)throw err('REVISION_CONFLICT','Comments changed concurrently.',409);
   }
-  await commitAttemptStatements(db,attemptStmts);
   return {lesson_id:lessonId,student_id:studentId,student_revision:nextRevision,comments:validated,replayed:false};
 }
 
@@ -1694,8 +1670,11 @@ export async function saveTeacherLessonComments(
   if(!await isClassTeacher(db,teacherId,class_id)){
     throw err('FORBIDDEN','Only the class teacher can post class-wide lesson comments.',403);
   }
-  const validated=validateCommentArray(comments,{allowFeedback:true});
-  const attachmentIds=await validateCommentAttachments(db,teacherId,validated);
+  const expectedOwner={scope:'class',classId:class_id,itemId:lessonId};
+  const validated=validateCanonicalLessonComments(comments,{
+    expectedOwner,authorId:teacherId,authorRole:'teacher',now
+  });
+  const attachmentIds=await validateCanonicalAttachments(db,teacherId,validated);
 
   const existing=await db.prepare(
     'SELECT revision,last_request_id,comments_private FROM lesson_teacher_comment_blobs WHERE lesson_id=?'
@@ -1708,8 +1687,9 @@ export async function saveTeacherLessonComments(
     throw err('REVISION_CONFLICT','Teacher comments were updated on another device.',409,{revision:currentRev});
   }
   const nextPrivate=comments_private===undefined?(existing?.comments_private??0):(comments_private?1:0);
-  const compressed=await gzipJson(validated);
-  const refs=await mediaReferenceSet(validated);
+  const doc={schemaVersion:RECORD_SCHEMA_VERSION,comments:validated};
+  const compressed=await gzipJson(doc);
+  const refs=await mediaReferenceSet(doc);
   const nextRevision=currentRev+1;
 
   if(!existing){
@@ -1735,7 +1715,7 @@ export async function saveTeacherLessonReplies(
   teacherId,
   lessonId,
   studentId,
-  {class_id,expected_teacher_revision,client_request_id,replies,evaluation},
+  {class_id,expected_teacher_revision,client_request_id,replies},
   now=Date.now()
 ){
   if(!validId(teacherId)||!validId(lessonId)||!validId(studentId)||!validId(class_id)||
@@ -1749,12 +1729,12 @@ export async function saveTeacherLessonReplies(
   }
   const course=await gunzipJson(owned.teacher_data,null,MAX_CLASS_JSON_BYTES);
   const assignment=(course?.units||[]).flatMap(unit=>unit.items||[]).find(item=>item.id===lessonId&&item.type==='assignment');
-  const evaluating=evaluation!==undefined;
-  const validated=evaluating?null:validateCommentArray(replies,{requireTarget:true});
-  const attachmentIds=evaluating?null:await validateCommentAttachments(db,teacherId,validated);
+  if(assignment){
+    throw err('FORBIDDEN','Assignment feedback must be saved through assignment feedback, not lesson replies.',403);
+  }
 
   const existing=await db.prepare(
-    'SELECT teacher_revision,last_teacher_request_id,teacher_replies_data'+(evaluating?',student_comments_data,student_revision':'')+' FROM lesson_student_comment_blobs WHERE lesson_id=? AND student_id=? AND class_id=?'
+    'SELECT teacher_revision,last_teacher_request_id,student_comments_data FROM lesson_student_comment_blobs WHERE lesson_id=? AND student_id=? AND class_id=?'
   ).bind(lessonId,studentId,class_id).first();
   if(!existing)throw err('NOT_FOUND','Student comment thread not found.',404);
   if(existing.last_teacher_request_id===client_request_id){
@@ -1765,49 +1745,26 @@ export async function saveTeacherLessonReplies(
       teacher_revision:existing.teacher_revision
     });
   }
-  const stored=teacherThreadData(await gunzipJson(existing.teacher_replies_data,[]));
-  if(evaluating){
-    const target=evaluation?.target_comment_id;
-    if(!validId(target))throw err('INVALID_REQUEST','A feedback video comment ID is required.',400);
-    try{validateVideoFeedback(evaluation.feedback);}catch(e){throw err('INVALID_REQUEST',e.message,400);}
-    const studentComments=await gunzipJson(existing.student_comments_data,[]);
-    if(!studentComments.some(c=>c.id===target&&c.asset_id&&c.status!=='draft'))
-      throw err('NOT_FOUND','Student video not found.',404);
-    for(const entry of evaluation.feedback){
-      if(!entry.note?.trim()&&!entry.private_note?.trim()&&!entry.clips.length)
-        throw err('INVALID_REQUEST','Empty evaluation entry.',400);
-    }
-    const clipIds=[...new Set(evaluation.feedback.flatMap(f=>f.clips.map(c=>c.asset_id)))];
-    if(clipIds.length){
-      const ownedClips=await db.prepare('SELECT id FROM assets WHERE owner_id=? AND id IN (SELECT value FROM json_each(?))').bind(teacherId,JSON.stringify(clipIds)).all();
-      if((ownedClips.results||[]).length!==clipIds.length)throw err('FORBIDDEN','Feedback clip unavailable.',403);
-    }
-    stored.evaluations=stored.evaluations.filter(e=>e.target_comment_id!==target);
-    if(evaluation.feedback.length)stored.evaluations.push({target_comment_id:target,feedback:evaluation.feedback});
-  }else stored.replies=validated;
-  const compressed=await gzipJson(stored.evaluations.length?stored:stored.replies);
-  const refs=await mediaReferenceSet(stored);
+  const studentComments=readLessonCommentsDoc(await gunzipJson(existing.student_comments_data,null));
+  const studentCommentIds=new Set(studentComments.map(c=>c.id));
+  const expectedOwner={scope:'class',classId:class_id,itemId:lessonId,studentId};
+  const validated=validateCanonicalLessonComments(replies,{
+    expectedOwner,authorId:teacherId,authorRole:'teacher',requireParentIn:studentCommentIds,now
+  });
+  const attachmentIds=await validateCanonicalAttachments(db,teacherId,validated);
+  const doc={schemaVersion:RECORD_SCHEMA_VERSION,comments:validated};
+  const compressed=await gzipJson(doc);
+  const refs=await mediaReferenceSet(doc);
   const nextRevision=existing.teacher_revision+1;
-  const save=db.prepare(`
+  const result=await db.prepare(`
     UPDATE lesson_student_comment_blobs
-    SET teacher_replies_data=?,teacher_revision=?,last_teacher_request_id=?,updated_at=?,reply_attachment_ids=COALESCE(?,reply_attachment_ids),
+    SET teacher_replies_data=?,teacher_revision=?,last_teacher_request_id=?,updated_at=?,reply_attachment_ids=?,
         teacher_asset_set_signature=?,teacher_asset_set_pending_ids=CASE WHEN teacher_asset_set_signature IS NOT ? THEN ? ELSE NULL END
-    WHERE lesson_id=? AND student_id=? AND class_id=? AND teacher_revision=? ${evaluating?'AND student_revision=?':''}
-  `).bind(compressed,nextRevision,client_request_id,now,attachmentIds,...referenceUpdateParams(refs),lessonId,studentId,class_id,existing.teacher_revision,...(evaluating?[existing.student_revision]:[]));
-  // A nonempty assignment reply save and its permanent lock commit together.
-  // The request/revision predicate prevents a failed optimistic save from locking.
-  const result=assignment&&(evaluating?evaluation.feedback.length:validated.length)
-    ?(await db.batch([save,db.prepare(`
-      INSERT INTO assignment_response_blobs(assignment_id,student_id,class_id,assignment_version,started_at,locked,updated_at)
-      SELECT lesson_id,student_id,class_id,?,updated_at,1,? FROM lesson_student_comment_blobs
-      WHERE lesson_id=? AND student_id=? AND class_id=? AND teacher_revision=? AND last_teacher_request_id=?
-      ON CONFLICT(assignment_id,student_id) DO UPDATE SET locked=1,updated_at=excluded.updated_at
-      WHERE assignment_response_blobs.class_id=excluded.class_id AND assignment_response_blobs.locked=0
-    `).bind(String(assignment.definition_revision||assignment.version||'v1'),now,lessonId,studentId,class_id,nextRevision,client_request_id)]))[0]
-    :await save.run();
+    WHERE lesson_id=? AND student_id=? AND class_id=? AND teacher_revision=?
+  `).bind(compressed,nextRevision,client_request_id,now,attachmentIds,...referenceUpdateParams(refs),lessonId,studentId,class_id,existing.teacher_revision).run();
   if(!result?.meta?.changes)throw err('REVISION_CONFLICT','Teacher replies changed concurrently.',409);
 
-  return {lesson_id:lessonId,student_id:studentId,teacher_revision:nextRevision,...(evaluating?{teacher_evaluations:stored.evaluations}:{replies:validated}),replayed:false};
+  return {lesson_id:lessonId,student_id:studentId,teacher_revision:nextRevision,replies:validated,replayed:false};
 }
 
 export async function setLessonCommentPrivacy(database,teacherId,lessonId,classId,commentsPrivate,now=Date.now()){
@@ -1821,7 +1778,7 @@ export async function setLessonCommentPrivacy(database,teacherId,lessonId,classI
   const flag=commentsPrivate?1:0;
   const existing=await db.prepare('SELECT revision FROM lesson_teacher_comment_blobs WHERE lesson_id=?').bind(lessonId).first();
   if(!existing){
-    const empty=await gzipJson([]);
+    const empty=await gzipJson({schemaVersion:RECORD_SCHEMA_VERSION,comments:[]});
     await db.prepare(`
       INSERT INTO lesson_teacher_comment_blobs(
         lesson_id,class_id,teacher_id,revision,comments_private,teacher_comments_data,updated_at

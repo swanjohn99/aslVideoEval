@@ -988,9 +988,7 @@ async function handleResponseAndCommentRoutes(req,env,userId,route){
         expected_teacher_revision:body?.expected_teacher_revision,
         client_request_id:body?.client_request_id,
         teacher_feedback:body?.teacher_feedback??null,
-        published_feedback:body?.published_feedback??null,
-        publish:Boolean(body?.publish),
-        lock:body?.lock!==false
+        publish:Boolean(body?.publish)
       });
       return reply(receipt);
     }catch(e){return handleBlobError(e,'Teacher feedback save failed');}
@@ -1032,7 +1030,6 @@ async function handleResponseAndCommentRoutes(req,env,userId,route){
     try{
       const body=await readJsonBody(req);
       return reply(await saveStudentLessonComments(env.DB,userId,lessonId,{
-        assignment_version:body?.assignment_version,
         class_id:body?.class_id,
         expected_student_revision:body?.expected_student_revision,
         client_request_id:body?.client_request_id,
@@ -1060,7 +1057,7 @@ async function handleResponseAndCommentRoutes(req,env,userId,route){
   }
 
   // Lesson comments: teacher attached replies to a specific student's comments
-  const teacherRepliesMatch=/^\/lessons\/([^/]+)\/student-comments\/([^/]+)\/(replies|evaluations)$/.exec(route);
+  const teacherRepliesMatch=/^\/lessons\/([^/]+)\/student-comments\/([^/]+)\/replies$/.exec(route);
   if(teacherRepliesMatch){
     if(req.method!=='POST')return error('METHOD_NOT_ALLOWED','Method not allowed',405);
     const lessonId=decodeClassId(teacherRepliesMatch[1]);
@@ -1072,7 +1069,7 @@ async function handleResponseAndCommentRoutes(req,env,userId,route){
         class_id:body?.class_id,
         expected_teacher_revision:body?.expected_teacher_revision,
         client_request_id:body?.client_request_id,
-        ...(teacherRepliesMatch[3]==='evaluations'?{evaluation:body?.evaluation??null}:{replies:body?.replies})
+        replies:body?.replies
       }));
     }catch(e){return handleBlobError(e,'Teacher lesson replies save failed');}
   }
