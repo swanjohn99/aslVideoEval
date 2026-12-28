@@ -750,14 +750,14 @@ test('response-comment-blobs: linked sources, concurrent guard failure, comment 
   // Lesson comment -> no assignment attempt recorded
   const lessonRes=await saveStudentLessonComments(d1,'student-b','l1',{
     class_id:'c1',expected_student_revision:0,client_request_id:'lc-1',
-    comments:[{id:'cm-l1',body:'Lesson note',asset_id:'c-vid-1',created_at:3300}]
+    comments:[{id:'cm-l1',body:'',asset_id:'c-vid-1',created_at:3300}]
   },3300);
   assert.equal(lessonRes.student_revision,1);
 
   // Assignment comment with recorded video -> enforces continuous/time/attempt limits and commits attempt
   const c1=await saveStudentLessonComments(d1,'student-b','a-sub',{
     class_id:'c1',assignment_version:'v1',expected_student_revision:0,client_request_id:'ac-1',
-    comments:[{id:'cm-1',body:'Video 1',asset_id:'c-vid-1',recording_source:'recorded',created_at:3400}]
+    comments:[{id:'cm-1',body:'',asset_id:'c-vid-1',recording_source:'recorded',created_at:3400}]
   },3400);
   assert.equal(c1.student_revision,1);
   assert.equal((await loadStudentAssignmentAttempts(d1,'student-b','a-sub','c1')).attempts_used,1);
@@ -766,7 +766,7 @@ test('response-comment-blobs: linked sources, concurrent guard failure, comment 
   const c2=await saveStudentLessonComments(d1,'student-b','a-sub',{
     class_id:'c1',assignment_version:'v1',expected_student_revision:1,client_request_id:'ac-2',
     comments:[
-      {id:'cm-1',body:'Video 1 edited',asset_id:'c-vid-1',recording_source:'recorded',created_at:3400},
+      {id:'cm-1',body:'',asset_id:'c-vid-1',recording_source:'recorded',created_at:3400},
       {id:'cm-2',body:'Text only',asset_id:null,created_at:3410}
     ]
   },3410);
@@ -778,8 +778,8 @@ test('response-comment-blobs: linked sources, concurrent guard failure, comment 
     ()=>saveStudentLessonComments(d1,'student-b','a-sub',{
       class_id:'c1',assignment_version:'v1',expected_student_revision:2,client_request_id:'ac-3',
       comments:[
-        {id:'cm-1',body:'Video 1 edited',asset_id:'c-vid-1',recording_source:'recorded',created_at:3400},
-        {id:'cm-3',body:'Upload attempt',asset_id:'c-vid-2',recording_source:'uploaded',created_at:3420}
+        {id:'cm-1',body:'',asset_id:'c-vid-1',recording_source:'recorded',created_at:3400},
+        {id:'cm-3',body:'',asset_id:'c-vid-2',recording_source:'uploaded',created_at:3420}
       ]
     },3420),
     err=>err.status===400&&err.code==='CONTINUOUS_RECORDING_REQUIRED'

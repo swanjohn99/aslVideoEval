@@ -125,7 +125,7 @@ test('Studio opening descriptions and comments use the same safe text renderer',
     assert.equal(hasStudioText({is_prompt:true,description:[image]}),true);
     assert.equal(hasStudioText({is_prompt:true,asset_id:'video',description:[]}),false);
     assert.equal(hasStudioText({asset_id:'video',body:'Video comment'}),false);
-    assert.equal(hasStudioText({asset_id:'video',body:'A caption'}),true);
+    assert.equal(hasStudioText({asset_id:'video',body:'A caption'}),false);
     assert.equal(hasStudioText(null),false);
   }finally{if(original===undefined)delete globalThis.document;else globalThis.document=original;}
 });

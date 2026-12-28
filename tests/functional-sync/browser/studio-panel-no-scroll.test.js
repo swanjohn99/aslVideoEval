@@ -144,3 +144,26 @@ test('Quiz UI removes the Questions button, uses "Add quiz question", and gates 
   assert.match(quizJs, /discussion\.hasInstructionVideo/);
   assert.match(tpl, /Add quiz question/);
 });
+
+test('Video and text instructions/comments are authored, stored, and viewed separately', async () => {
+  const {hasStudioText} = await import('../../../web/studio-comment-rich-text.js');
+  const {saveTeacherLessonComments} = await import('../../../cloudflare/response-comment-blobs.js');
+  const unitJs = readWeb('unit-discussion.js');
+
+  assert.equal(hasStudioText({asset_id: 'vid-1', body: 'Caption'}), false);
+  assert.equal(hasStudioText({asset_id: null, body: 'Text only'}), true);
+  assert.match(unitJs, /Video and text must be posted separately/);
+  assert.match(unitJs, /function canEditComment\(item\)\{\s*return Boolean\(item&&!item\.asset_id/);
+
+  // Server rejects combined video + text comment payloads.
+  const stubDb = {prepare: () => ({bind: () => ({first: async () => ({ok: 1})})})};
+  await assert.rejects(
+    () => saveTeacherLessonComments(stubDb, 'teacher-1', 'lesson-1', {
+      class_id: 'c1',
+      expected_revision: 0,
+      client_request_id: 'sep-1',
+      comments: [{id: 'c-combined', asset_id: 'asset-1', body: 'Combined text', created_at: 100}]
+    }),
+    err => err.status === 400 && /stored separately/i.test(err.message)
+  );
+});
