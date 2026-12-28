@@ -1456,7 +1456,14 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   });
   previewButton?.addEventListener('click', () => {
     if (pendingPreviewUrl) {
-      openVideoPopup({file: pendingFile, src: pendingPreviewUrl, title: pendingFile?.name || 'Video preview', storage});
+      openVideoPopup({
+        file: pendingFile,
+        src: pendingPreviewUrl,
+        assetId: null,
+        title: pendingFile?.name || 'Video preview',
+        storage,
+        onUse: null
+      });
     }
   });
   removeVideoButton?.addEventListener('click', clearPendingVideo);
