@@ -4,6 +4,9 @@ import {AUTHORING_LOCK_PREFIX, authoringKey} from './studio-authoring-lock.js';
 export {AUTHORING_LOCK_PREFIX, authoringKey, isAuthoringLocked} from './studio-authoring-lock.js';
 
 const sessions = new WeakSet();
+let nextHistorySession = 0;
+const NAVIGATING_TIMEOUT_MS = 400;
+
 function backNotice({recording = false, saving = false, dirty = false} = {}) {
   if (recording) return 'Finish or cancel the recording before going back.';
   if (saving) return 'Please wait until saving finishes before going back.';
@@ -20,27 +23,58 @@ function bindBack({historyWindow, pendingWork, actions}, status, active, signal)
   if (!historyWindow || !actions.back) return () => { if (!blocked()) exit(); };
 
   const {history} = historyWindow;
-  const parentState = history.state;
+  const sessionId = ++nextHistorySession;
+  const enteredOnStale = history.state?.authoring === true;
+  const parentState = enteredOnStale ? null : history.state;
+  const entryState = () => ({authoring:true, authoringSession:sessionId});
+  const isOwnState = () =>
+    history.state?.authoring === true &&
+    history.state?.authoringSession === sessionId &&
+    !history.state?.recorder;
   let navigating = false;
-  const enter = () => history.pushState({authoring:true}, '');
-  enter();
-  historyWindow.addEventListener('popstate', () => {
-    if (history.state?.authoring === true) return;
+  let navigatingTimer = null;
+  const clearNavigating = () => {
     navigating = false;
-    if (blocked()) enter();
+    if (navigatingTimer !== null) {
+      clearTimeout(navigatingTimer);
+      navigatingTimer = null;
+    }
+  };
+  const pushEntry = () => history.pushState(entryState(), '');
+  if (enteredOnStale && typeof history.replaceState === 'function') {
+    history.replaceState(entryState(), '');
+  } else {
+    pushEntry();
+  }
+  historyWindow.addEventListener('popstate', () => {
+    clearNavigating();
+    if (isOwnState()) return;
+    if (blocked()) pushEntry();
     else exit();
   }, {signal});
   signal.addEventListener('abort', () => {
-    if (history.state?.authoring !== true) return;
+    const inFlight = navigating;
+    clearNavigating();
+    if (!isOwnState()) return;
     // Neutralize the abandoned entry before returning to the parent's entry.
     // A Back already requested by the button must not be requested twice.
-    history.replaceState(parentState, '');
-    if (!navigating) history.back();
+    history.replaceState?.(parentState, '');
+    if (!inFlight) history.back();
   }, {once:true});
   return () => {
     if (navigating || blocked()) return;
+    if (!isOwnState()) {
+      exit();
+      return;
+    }
     navigating = true;
-    history.back();
+    navigatingTimer = setTimeout(clearNavigating, NAVIGATING_TIMEOUT_MS);
+    /** @type {any} */ (navigatingTimer)?.unref?.();
+    try {
+      history.back();
+    } catch {
+      clearNavigating();
+    }
   };
 }
 
@@ -103,16 +137,18 @@ export async function mountAuthoring(root, options) {
       dispose();
       return null;
     }
-    suspendParent(root, options, signal);
     const status = root.querySelector('[data-authoring-status]');
     const back = root.querySelector('[data-authoring-back]');
+    // Push the Studio history entry before hiding the parent collapses its scroll height.
+    let pendingWork = options.pendingWork;
+    const requestBack = bindBack({...options, pendingWork:()=>pendingWork?.()}, status, active, signal);
+    suspendParent(root, options, signal);
     status.textContent = '';
     back.textContent = options.backLabel;
     root.querySelector('.authoring-header')?.toggleAttribute?.('data-read-only', Boolean(readOnly));
     fitPrototypeBanner(root, signal);
     root.hidden = root.inert = false;
-    const pendingWork = shell ? shell.bindStudioShell(root, options, active, signal) : options.pendingWork;
-    const requestBack = bindBack({...options, pendingWork}, status, active, signal);
+    if (shell) pendingWork = shell.bindStudioShell(root, options, active, signal);
     if (typeof options.actions?.back === 'function') back.addEventListener('click', requestBack, {signal});
     back.focus();
     return {active, dispose, readOnly};

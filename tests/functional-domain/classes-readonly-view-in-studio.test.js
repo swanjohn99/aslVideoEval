@@ -147,7 +147,7 @@ test('preview.js read-only Classes tab wires amber header, View in Studio, disab
         if (sel === 'button:disabled') return nodes.filter(n => n.disabled && n.tag === 'button');
         if (sel === '.teaching-class .row-menu') return [menuEl];
         if (sel === '.teaching-class') return [];
-        if (sel === '.hierarchy-row-actions button') return [rowActionBtn];
+        if (sel === '.hierarchy-row-actions button' || (sel === 'button' && this.tag === '.hierarchy-row-actions')) return [rowActionBtn];
         return [];
       },
       get firstElementChild() { return node; }
@@ -258,7 +258,12 @@ test('preview.js read-only Classes tab wires amber header, View in Studio, disab
   };
   const hooks = registerHooks({
     resolve(url, ctx, next) {
-      const src = (ctx.parentURL?.includes('/classes-data/preview.js') || ctx.parentURL?.includes('/classes-data/hierarchy-ui.js')) && doubles[url.split('/').at(-1).split('?')[0]];
+      const parent = ctx.parentURL || '';
+      const matchedParent = parent.includes('/classes-data/preview.js') ||
+        parent.includes('/classes-data/hierarchy-ui.js') ||
+        parent.includes('/classes-data/instructional-tree.js') ||
+        parent.includes('/classes-data/instructional-actions.js');
+      const src = matchedParent && doubles[url.split('/').at(-1).split('?')[0]];
       return src ? {shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(src)} : next(url, ctx);
     }
   });

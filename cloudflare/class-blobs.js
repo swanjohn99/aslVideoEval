@@ -9,6 +9,8 @@ import {validateScheduleHierarchy} from '../shared/classes-data/scheduling.js';
 import {isInactiveClass,projectStudentClass,collectStudentAssetIds} from '../shared/classes-data/class-projection.js';
 import {accessStatements,syncGuard,validateSync} from './assignment-sync.js';
 import {freezeClassLinks,isLinkedAssignment} from '../shared/classes-data/library-model.js';
+import {defaultAssessment} from '../shared/classes-data/instructional-content.js';
+import {defaultAccommodation,isDefaultAccommodation,validateAccommodation,resolveEffectiveAssessment} from '../shared/classes-data/accommodations.js';
 
 const MAX_CLASS_BLOB_BYTES=1_800_000;
 const MAX_CLASS_JSON_BYTES=10_000_000;
@@ -23,15 +25,67 @@ const invalidRequest=(message,code='INVALID_REQUEST',status=400)=>
 const validId=value=>typeof value==='string'&&value.length>0&&value.length<=128;
 const validActive=value=>value===0||value===1;
 const primary=db=>db.withSession?.('first-primary')??db;
+const isMissingAccommodationTable=error=>/no such table:\s*class_blob_assignment_(accommodations|attempts)/i.test(String(error?.message||''));
 
-function assignmentExistsInCourse(course,assignmentId){
-  if(!course||typeof course!=='object'||!Array.isArray(course.units))return false;
+function findAssignmentInCourse(course,assignmentId){
+  if(!course||typeof course!=='object'||!Array.isArray(course.units))return null;
   for(const unit of course.units){
     for(const item of Array.isArray(unit?.items)?unit.items:[]){
-      if(item?.type==='assignment'&&item.id===assignmentId)return true;
+      if(item?.type==='assignment'&&item.id===assignmentId)return item;
     }
   }
-  return false;
+  return null;
+}
+
+function assignmentExistsInCourse(course,assignmentId){
+  return Boolean(findAssignmentInCourse(course,assignmentId));
+}
+
+function accommodationFromRow(row){
+  if(!row||!row.max_attempts_mode)return defaultAccommodation();
+  return {
+    max_attempts_mode:row.max_attempts_mode,
+    max_attempts:row.max_attempts??null,
+    time_limit_mode:row.time_limit_mode,
+    time_limit_seconds:row.time_limit_seconds??null,
+    continuous_recording_mode:row.continuous_recording_mode
+  };
+}
+
+function applyStudentAccommodations(course,accommodationMap){
+  if(!course||typeof course!=='object'||!accommodationMap||accommodationMap.size===0)return course;
+  return {
+    ...course,
+    units:Array.isArray(course.units)?course.units.map(unit=>({
+      ...unit,
+      items:Array.isArray(unit?.items)?unit.items.map(item=>{
+        if(item?.type!=='assignment')return item;
+        const acc=accommodationMap.get(item.id);
+        if(!acc||isDefaultAccommodation(acc)||item.assessment?.type==='quiz')return item;
+        return {
+          ...item,
+          assessment:resolveEffectiveAssessment(item.assessment,acc)
+        };
+      }):[]
+    })):[]
+  };
+}
+
+async function loadStudentAccommodationsForClass(db,userId,classId){
+  const map=new Map();
+  try{
+    const {results}=await db.prepare(`
+      SELECT assignment_id,max_attempts_mode,max_attempts,time_limit_mode,time_limit_seconds,continuous_recording_mode
+      FROM class_blob_assignment_accommodations
+      WHERE class_id=? AND user_id=?
+    `).bind(classId,userId).all();
+    for(const row of results||[]){
+      map.set(row.assignment_id,accommodationFromRow(row));
+    }
+  }catch(error){
+    if(!isMissingAccommodationTable(error))throw error;
+  }
+  return map;
 }
 
 function filterDeniedAssignments(course,deniedIds){
@@ -775,11 +829,16 @@ export async function loadEnrolledStudentClass(database,userId,classId){
     WHERE m.user_id=? AND b.class_id=? AND b.student_data IS NOT NULL AND b.marked_for_deletion=0
   `).bind(userId,classId).first();
   if(!row)return null;
-  const deniedIds=await loadDeniedAssignmentIdsForClass(db,userId,classId);
+  const [deniedIds,accommodationMap]=await Promise.all([
+    loadDeniedAssignmentIdsForClass(db,userId,classId),
+    loadStudentAccommodationsForClass(db,userId,classId)
+  ]);
   let data=new Uint8Array(row.student_data);
-  if(deniedIds.size>0){
-    const course=await gunzipClassJson(data);
-    data=await gzipClassJson(canonicalJson(filterDeniedAssignments(course,deniedIds)));
+  if(deniedIds.size>0||accommodationMap.size>0){
+    let course=await gunzipClassJson(data);
+    if(deniedIds.size>0)course=filterDeniedAssignments(course,deniedIds);
+    if(accommodationMap.size>0)course=applyStudentAccommodations(course,accommodationMap);
+    data=await gzipClassJson(canonicalJson(course));
   }
   return {
     class_id:row.class_id,
@@ -1192,8 +1251,8 @@ export async function mutateTeacherAssignmentAccess(database,teacherId,classId,a
   `).bind(assignmentId,classId,teacherId).first();
   if(!owned)return null;
   if(Number(owned.active)!==1)throw readOnlyError('This class has ended. Assignment student access is read-only.');
-  let course=null;
-  try{course=owned.teacher_data?await gunzipClassJson(owned.teacher_data):null;}catch{}
+  let course;
+  try{course=owned.teacher_data?await gunzipClassJson(owned.teacher_data):null;}catch{course=null;}
   if(!assignmentExistsInCourse(course,assignmentId)){
     throw invalidRequest('Assignment not found in this class.','NOT_FOUND',404);
   }
@@ -1307,4 +1366,121 @@ export async function mutateTeacherAssignmentAccess(database,teacherId,classId,a
     activity,
     assignment_access:accessMap.get(classId)||{}
   };
+}
+
+export async function loadTeacherAssignmentAccommodations(database,teacherId,classId,assignmentId){
+  if(!validId(teacherId)||!validId(classId)||!validId(assignmentId))throw new TypeError('Invalid assignment accommodations lookup');
+  const db=primary(database);
+  const head=await db.prepare(`
+    SELECT b.class_id,b.active,b.teacher_data,(b.student_data IS NOT NULL) AS published,
+      EXISTS(SELECT 1 FROM class_blob_assignment_restrictions r WHERE r.class_id=b.class_id AND r.assignment_id=?) AS restricted
+    FROM class_blobs b
+    WHERE b.class_id=? AND b.teacher_id=? AND b.marked_for_deletion=0
+  `).bind(assignmentId,classId,teacherId).first();
+  if(!head)return null;
+  let course;
+  try{course=head.teacher_data?await gunzipClassJson(head.teacher_data):null;}catch{course=null;}
+  const item=findAssignmentInCourse(course,assignmentId);
+  if(!item)throw invalidRequest('Assignment not found in this class.','NOT_FOUND',404);
+  const isQuiz=item.assessment?.type==='quiz';
+  const defaults=isQuiz?item.assessment:(item.assessment?.type==='submission'?item.assessment:defaultAssessment('submission'));
+  const restricted=Boolean(head.restricted);
+  const {results}=await db.prepare(`
+    SELECT m.user_id,u.display_name,m.email,m.created_at,
+      (g.user_id IS NOT NULL) AS granted,
+      acc.max_attempts_mode,acc.max_attempts,acc.time_limit_mode,acc.time_limit_seconds,acc.continuous_recording_mode,
+      (SELECT COUNT(*) FROM class_blob_assignment_attempts att
+        WHERE att.class_id=m.class_id AND att.assignment_id=? AND att.student_id=m.user_id) AS attempts_used,
+      (resp.submitted_at IS NOT NULL) AS has_submission
+    FROM class_blob_memberships m
+    LEFT JOIN users u ON u.id=m.user_id
+    LEFT JOIN class_blob_assignment_grants g ON g.class_id=m.class_id AND g.assignment_id=? AND g.user_id=m.user_id
+    LEFT JOIN class_blob_assignment_accommodations acc ON acc.class_id=m.class_id AND acc.assignment_id=? AND acc.user_id=m.user_id
+    LEFT JOIN assignment_response_blobs resp ON resp.class_id=m.class_id AND resp.assignment_id=? AND resp.student_id=m.user_id
+    WHERE m.class_id=?
+    ORDER BY COALESCE(NULLIF(TRIM(u.display_name),''),m.email) COLLATE NOCASE ASC,m.created_at ASC
+  `).bind(assignmentId,assignmentId,assignmentId,assignmentId,classId).all();
+  return {
+    class_id:classId,
+    assignment_id:assignmentId,
+    editable:Number(head.active)===1&&!isQuiz,
+    is_quiz:isQuiz,
+    published:Boolean(head.published),
+    defaults,
+    members:(results||[]).map(row=>{
+      const accommodation=accommodationFromRow(row);
+      return {
+        user_id:row.user_id,
+        display_name:row.display_name||null,
+        email:row.email,
+        has_access:!restricted||Boolean(row.granted),
+        attempts_used:Number(row.attempts_used||0),
+        has_submission:Boolean(row.has_submission),
+        accommodation,
+        effective_assessment:isQuiz?defaults:resolveEffectiveAssessment(defaults,accommodation)
+      };
+    })
+  };
+}
+
+export async function saveTeacherAssignmentAccommodation(database,teacherId,/** @type {any} */ params={},now=Date.now()){
+  const {classId,assignmentId,userId,body}=params||{};
+  if(!validId(teacherId)||!validId(classId)||!validId(assignmentId)||!validId(userId)){
+    throw new TypeError('Invalid assignment accommodation update');
+  }
+  const db=primary(database);
+  const owned=await db.prepare(`
+    SELECT class_id,active,teacher_data
+    FROM class_blobs
+    WHERE class_id=? AND teacher_id=? AND marked_for_deletion=0
+  `).bind(classId,teacherId).first();
+  if(!owned)return null;
+  if(Number(owned.active)!==1)throw readOnlyError('This class has ended. Student accommodations are read-only.');
+  let course;
+  try{course=owned.teacher_data?await gunzipClassJson(owned.teacher_data):null;}catch{course=null;}
+  const item=findAssignmentInCourse(course,assignmentId);
+  if(!item)throw invalidRequest('Assignment not found in this class.','NOT_FOUND',404);
+  if(item.assessment?.type==='quiz'){
+    throw invalidRequest('Recording accommodations do not apply to video quizzes.');
+  }
+  const member=await db.prepare(
+    'SELECT user_id FROM class_blob_memberships WHERE class_id=? AND user_id=?'
+  ).bind(classId,userId).first();
+  if(!member)throw invalidRequest('Student is not enrolled in this class.','NOT_FOUND',404);
+
+  let validated;
+  try{validated=validateAccommodation(body);}
+  catch(error){throw invalidRequest(error.message||'Invalid accommodation settings.');}
+
+  const writeStmt=isDefaultAccommodation(validated)
+    ?db.prepare(
+      'DELETE FROM class_blob_assignment_accommodations WHERE class_id=? AND assignment_id=? AND user_id=?'
+    ).bind(classId,assignmentId,userId)
+    :db.prepare(`
+      INSERT INTO class_blob_assignment_accommodations(
+        class_id,assignment_id,user_id,
+        max_attempts_mode,max_attempts,time_limit_mode,time_limit_seconds,continuous_recording_mode,updated_at
+      ) VALUES(?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(class_id,assignment_id,user_id) DO UPDATE SET
+        max_attempts_mode=excluded.max_attempts_mode,
+        max_attempts=excluded.max_attempts,
+        time_limit_mode=excluded.time_limit_mode,
+        time_limit_seconds=excluded.time_limit_seconds,
+        continuous_recording_mode=excluded.continuous_recording_mode,
+        updated_at=excluded.updated_at
+    `).bind(
+      classId,assignmentId,userId,
+      validated.max_attempts_mode,validated.max_attempts,
+      validated.time_limit_mode,validated.time_limit_seconds,
+      validated.continuous_recording_mode,now
+    );
+
+  await db.batch([
+    writeStmt,
+    db.prepare(
+      'UPDATE class_blob_memberships SET assignment_access_revision=assignment_access_revision+1 WHERE class_id=? AND user_id=?'
+    ).bind(classId,userId)
+  ]);
+
+  return loadTeacherAssignmentAccommodations(db,teacherId,classId,assignmentId);
 }

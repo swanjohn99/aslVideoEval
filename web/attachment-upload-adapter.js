@@ -18,6 +18,9 @@ export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttac
   createTransport=createCloudflareMediaTransport,fetchImpl=(...args)=>fetch(...args)}={}){
   let session=null,owner=null,controller=null,running=null,timer=null,requested=false;
   let authPaused=new Set();
+  // IDs whose save was cancelled after staging. Never cleared: IDs are random
+  // and a scan that listed the record before it was discarded must skip it.
+  const discarded=new Set();
   const active=(s,o)=>session===s&&owner===o&&storage.mediaSession===s&&String(storage.user?.id||'')===o;
   const changed=()=>globalThis.window?.dispatchEvent(new Event('still-media-cache-changed'));
   // A reporter must never affect acceptance or scheduling, even if injected.
@@ -65,6 +68,77 @@ export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttac
         await activity(o,node,'warning','Upload not completed. Will retry automatically when connected. Your file is saved locally.');
       }
     }
+    async function preflightBatch(transport,batch){
+      try{
+        const result=await transport.preflightMedia({accountId:o,intents:batch.map(x=>x.intent),signal});
+        if(!Array.isArray(result?.results)||result.results.length!==batch.length)
+          throw Error('Invalid attachment preflight response.');
+        return result;
+      }catch(error){
+        // A malformed batch response does not prove that every file is bad.
+        // Isolate a permanent batch-level rejection to each file.
+        if(attachmentFailureKind(error)==='terminal'&&batch.length>1){
+          const results=[];
+          for(const {intent} of batch){
+            if(!current())return null;
+            try{
+              const single=await transport.preflightMedia({accountId:o,intents:[intent],signal});
+              results.push(single?.results?.[0]||{status:'error',message:'Invalid preflight response.',httpStatus:503});
+            }catch(e){results.push({status:'error',message:e.message,code:e.code,httpStatus:e.status});}
+          }
+          return {results};
+        }
+        for(const {node} of batch)await fail(node,error);
+        return null;
+      }
+    }
+    async function putAttachmentBlob(node,blob){
+      const response=await fetchImpl('/api/attachments/upload/'+encodeURIComponent(node.id),{
+        method:'PUT',credentials:'same-origin',signal,body:blob,
+        headers:{'Content-Type':'application/octet-stream','X-Attachment-Owner':o,
+          'X-Attachment-Name':encodeURIComponent(node.name),'X-Attachment-Size':String(node.size)}
+      });
+      if(!response.ok){
+        let body;try{body=await response.json();}catch{}
+        throw uploadError(typeof body?.error==='string'?body.error:'Attachment upload failed ('+response.status+').',response.status,body?.code);
+      }
+      const receipt=await response.json();
+      if(receipt?.id!==node.id||receipt.ready!==true)throw Error('Invalid attachment upload acknowledgement.');
+    }
+    async function uploadItem(node,preflight){
+      if(preflight?.status==='committed'&&preflight.id===node.id&&preflight.ready===true){
+        await s.store.markAttachmentSynced(node.id,o);changed();
+        if(current())await activity(o,node,'success','Uploaded successfully.');
+        return;
+      }
+      if(preflight?.status!=='upload_required')
+        throw uploadError(preflight?.message||'Attachment preflight failed.',preflight?.httpStatus,preflight?.code);
+      const blob=await s.store.readBlob(node.id,o);
+      if(!current())return;
+      if(!blob)throw uploadError('Local attachment bytes are missing.',null,'LOCAL_ATTACHMENT_MISSING');
+      await activity(o,node,'processing','Uploading attachment.');
+      if(!current()||discarded.has(node.id))return;
+      await putAttachmentBlob(node,blob);
+      if(!current()||discarded.has(node.id))return;
+      await s.store.markAttachmentSynced(node.id,o);changed();
+      if(current())await activity(o,node,'success','Uploaded successfully.');
+    }
+    async function prepareBatch(slice){
+      const batch=[];
+      for(const record of slice){
+        if(!current())return null;
+        const node=record.metadata.attachment;
+        if(discarded.has(node.id))continue;
+        try{
+          await activity(o,node,'processing','Preparing upload.');
+          const blob=await s.store.readBlob(node.id,o);
+          if(!blob)throw uploadError('Local attachment bytes are missing.',null,'LOCAL_ATTACHMENT_MISSING');
+          const {digestAlg,digest,size}=await s.store.fingerprintMedia(node.id,o);
+          batch.push({node,intent:{type:'attachment',id:node.id,filename:node.name,digestAlg,digest,size}});
+        }catch(error){await fail(node,error);}
+      }
+      return batch;
+    }
     const work=(async()=>{
       await s.ready;
       if(!current()||!s.store)return;
@@ -76,80 +150,23 @@ export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttac
         const failure=record.metadata?.attachmentFailure;
         if(failure&&!failure.reported&&current())await reportTerminal(record.metadata.attachment,failure);
       }
-      const records=pending.filter(record=>!record.metadata?.attachmentFailure&&!authPaused.has(record.id));
+      const records=pending.filter(record=>!record.metadata?.attachmentFailure&&!authPaused.has(record.id)&&!discarded.has(record.id));
       if(globalThis.navigator?.onLine===false){
         for(const record of records)if(current())await activity(o,record.metadata.attachment,'waiting','Waiting for internet connection. Your file is saved locally.');
         return;
       }
       const transport=createTransport();
       for(let offset=0;offset<records.length;offset+=20){
-        const batch=[];
-        for(const record of records.slice(offset,offset+20)){
-          if(!current())return;
-          const node=record.metadata.attachment;
-          try{
-            await activity(o,node,'processing','Preparing upload.');
-            const blob=await s.store.readBlob(node.id,o);
-            if(!blob)throw uploadError('Local attachment bytes are missing.',null,'LOCAL_ATTACHMENT_MISSING');
-            const {digestAlg,digest,size}=await s.store.fingerprintMedia(node.id,o);
-            batch.push({node,intent:{type:'attachment',id:node.id,filename:node.name,digestAlg,digest,size}});
-          }catch(error){await fail(node,error);}
-        }
-        if(!batch.length)continue;
-        if(!current())return;
-        let result;
-        try{
-          result=await transport.preflightMedia({accountId:o,intents:batch.map(x=>x.intent),signal});
-          if(!Array.isArray(result?.results)||result.results.length!==batch.length)
-            throw Error('Invalid attachment preflight response.');
-        }catch(error){
-          // A malformed batch response does not prove that every file is bad.
-          // Isolate a permanent batch-level rejection to each file.
-          if(attachmentFailureKind(error)==='terminal'&&batch.length>1){
-            result={results:[]};
-            for(const {intent} of batch){
-              if(!current())return;
-              try{
-                const single=await transport.preflightMedia({accountId:o,intents:[intent],signal});
-                result.results.push(single?.results?.[0]||{status:'error',message:'Invalid preflight response.',httpStatus:503});
-              }catch(e){result.results.push({status:'error',message:e.message,code:e.code,httpStatus:e.status});}
-            }
-          }else{
-            for(const {node} of batch)await fail(node,error);
-            continue;
-          }
-        }
+        const batch=await prepareBatch(records.slice(offset,offset+20));
+        if(!batch||!batch.length||!current())continue;
+        const result=await preflightBatch(transport,batch);
+        if(!result)continue;
         for(let index=0;index<batch.length;index++){
           if(!current())return;
-          const {node}=batch[index],preflight=result.results[index];
-          try{
-            if(preflight?.status==='committed'&&preflight.id===node.id&&preflight.ready===true){
-              await s.store.markAttachmentSynced(node.id,o);changed();
-              if(current())await activity(o,node,'success','Uploaded successfully.');
-              continue;
-            }
-            if(preflight?.status!=='upload_required')
-              throw uploadError(preflight?.message||'Attachment preflight failed.',preflight?.httpStatus,preflight?.code);
-            const blob=await s.store.readBlob(node.id,o);
-            if(!current())return;
-            if(!blob)throw uploadError('Local attachment bytes are missing.',null,'LOCAL_ATTACHMENT_MISSING');
-            await activity(o,node,'processing','Uploading attachment.');
-            if(!current())return;
-            const response=await fetchImpl('/api/attachments/upload/'+encodeURIComponent(node.id),{
-              method:'PUT',credentials:'same-origin',signal,body:blob,
-              headers:{'Content-Type':'application/octet-stream','X-Attachment-Owner':o,
-                'X-Attachment-Name':encodeURIComponent(node.name),'X-Attachment-Size':String(node.size)}
-            });
-            if(!response.ok){
-              let body;try{body=await response.json();}catch{}
-              throw uploadError(typeof body?.error==='string'?body.error:'Attachment upload failed ('+response.status+').',response.status,body?.code);
-            }
-            const receipt=await response.json();
-            if(receipt?.id!==node.id||receipt.ready!==true)throw Error('Invalid attachment upload acknowledgement.');
-            if(!current())return;
-            await s.store.markAttachmentSynced(node.id,o);changed();
-            if(current())await activity(o,node,'success','Uploaded successfully.');
-          }catch(error){await fail(node,error);}
+          const {node}=batch[index];
+          if(discarded.has(node.id))continue;
+          try{await uploadItem(node,result.results[index]);}
+          catch(error){await fail(node,error);}
         }
       }
     })();
@@ -162,6 +179,24 @@ export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttac
       }
     });
   }
+  async function prepareAttachmentFile(file,image,{signal,check,s,o}){
+    let notices=[];
+    const event={id:'image-preparation:'+crypto.randomUUID(),title:'Picture: '+(file.name||'picture')};
+    // No persistent source exists until staging. Report only settled outcomes
+    // so closing the tab cannot leave an immortal processing activity.
+    try{
+      if(image){
+        const prepared=await prepareImage(file instanceof File?file:new File([file],file.name||'picture',{type:file.type}),{signal});
+        check();file=prepared.file;notices=prepared.notices;
+      }else{await rejectUnsupportedAnimation(file);check();}
+      if(notices.length)await emit(o,{...event,status:'warning',message:notices.join(' ')});
+      return {file,notices};
+    }catch(error){
+      if(!signal.aborted&&active(s,o)&&attachmentFailureKind(error)!=='cancelled')
+        await emit(o,{...event,status:'error',message:(error.message||'Picture preparation failed.')+' Select the original or a different picture in the editor.'});
+      throw error;
+    }
+  }
   async function save(file,{signal:callerSignal,onImageNotice}={}){
     const s=session,o=owner;
     if(!s||!active(s,o))throw new Error('Sign in to attach a file.');
@@ -173,23 +208,9 @@ export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttac
     check();
     if(!(file instanceof Blob)||!file.size)throw Error('Choose a nonempty file.');
     const image=isAttachmentImage(file);
-    let notices=[];
-    {
-      const event={id:'image-preparation:'+crypto.randomUUID(),title:'Picture: '+(file.name||'picture')};
-      // No persistent source exists until staging. Report only settled outcomes
-      // so closing the tab cannot leave an immortal processing activity.
-      try{
-        if(image){
-          const prepared=await prepareImage(file instanceof File?file:new File([file],file.name||'picture',{type:file.type}),{signal});
-          check();file=prepared.file;notices=prepared.notices;
-        }else{await rejectUnsupportedAnimation(file);check();}
-        if(notices.length)await emit(o,{...event,status:'warning',message:notices.join(' ')});
-      }catch(error){
-        if(!signal.aborted&&active(s,o)&&attachmentFailureKind(error)!=='cancelled')
-          await emit(o,{...event,status:'error',message:(error.message||'Picture preparation failed.')+' Select the original or a different picture in the editor.'});
-        throw error;
-      }
-    }
+    const prepared=await prepareAttachmentFile(file,image,{signal,check,s,o});
+    file=prepared.file;
+    const notices=prepared.notices;
     const limit=image?IMAGE_MAX_BYTES:ATTACHMENT_MAX_BYTES;
     if(!file.size||file.size>limit)throw Error('Choose a file no larger than '+(limit/1048576)+' MiB.');
     const node={type:'attachment',id:'attachment:'+crypto.randomUUID(),
@@ -201,8 +222,14 @@ export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttac
     if(!s.store)throw new Error('Local file storage is unavailable.');
     await s.store.saveLocal({id:node.id,blob:file,owner:o,kind:'attachment-upload',
       metadata:{attachment:node,assetId:node.id,sourceKey:node.id,availableAt:node.created_at}});
-    if(!active(s,o))throw new Error('Account changed. The file remains in its original local account.');
-    check();
+    try{check();}catch(error){
+      // Cancelled while the write was in flight: the node is never returned, so
+      // no document can claim it. Remove it before any queue scan uploads it.
+      discarded.add(node.id);
+      try{await s.store.discardUnclaimedAttachment(node.id,o);}
+      catch(e){console.warn('Cancelled attachment cleanup:',e.message);}
+      throw error;
+    }
     storage.registerAttachment(node);changed();wake();
     for(const notice of notices)onImageNotice?.(notice);
     return node;

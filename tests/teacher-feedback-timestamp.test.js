@@ -99,6 +99,7 @@ test('evaluation row lives inside the seeker before playback controls, separate 
   const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
   const css=readFileSync(new URL('../web/unit-lesson-view.css',import.meta.url),'utf8');
   const editor=readFileSync(new URL('../web/teacher-studio-evaluation.js',import.meta.url),'utf8');
+  const timedMarkers=readFileSync(new URL('../web/studio-timed-markers.js',import.meta.url),'utf8');
   const discussion=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
   assert.match(html,/<div class="unit-timeline">[\s\S]*?<input type="range"[^>]*>[\s\S]*?<div class="timeline-markers" data-evaluation-markers[^>]*><\/div>\s*<\/div>\s*<div class="unit-controls transport">/);
   assert.doesNotMatch(discussion,/evaluationId|showEvaluation\(entry\)/);
@@ -106,7 +107,9 @@ test('evaluation row lives inside the seeker before playback controls, separate 
   assert.match(discussion,/range\.step=evaluationMode\?'0\.01':'0\.1'/);
   assert.match(editor,/const list=root\.querySelector\('\[data-evaluation-markers\]'\)/);
   assert.doesNotMatch(editor,/panel\.prepend\(add,list/);
-  assert.match(editor,/marker\.setAttribute\('aria-current','true'\)/);
+  assert.match(editor,/export \{renderTimedMarkers as renderEvaluationMarkers\};/);
+  assert.match(editor,/createTimedMarkerPlayback\(/);
+  assert.match(timedMarkers,/marker\.setAttribute\('aria-current',\s*'true'\)/);
   assert.match(css,/\[data-evaluation-markers\] button\.is-playback-feedback\[aria-current="true"\]/);
 });
 

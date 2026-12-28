@@ -16,7 +16,9 @@ test('Classes loads shared Classes presentation without legacy portal bootstrap'
   assert.doesNotMatch(html,/src="[^"]*cloud-portal\.js/);
   assert.match(entry,/createClassOrganizer/);
   assert.match(entry,/renderBrowserRows/);
-  assert.match(entry,/openNodeEditor/);
+  assert.match(entry,/openInstructionalNodeDialog/);
+  const actions=readFileSync(new URL('../../../web/classes-data/instructional-actions.js',import.meta.url),'utf8');
+  assert.match(actions,/openNodeEditor/);
   const scheduleView=readFileSync(new URL('../../../web/classes-data/views/schedule-section.js',import.meta.url),'utf8');
   assert.match(scheduleView,/createSliderPeriod/);
 });
@@ -127,17 +129,23 @@ test('shared schedule cell preserves the original clickable control and label',(
 
 test('Classes names edit while only the dedicated chevrons toggle branch expansion',()=>{
   const hierarchyUi=readFileSync(new URL('../../../web/classes-data/hierarchy-ui.js',import.meta.url),'utf8');
+  const tree=readFileSync(new URL('../../../web/classes-data/instructional-tree.js',import.meta.url),'utf8');
   const names=hierarchyUi.slice(hierarchyUi.indexOf('function configureNameTitle('),hierarchyUi.indexOf('export function createLinkedSourceBadge('));
   const branches=entry.slice(entry.indexOf('function branchRow('),entry.indexOf('function contentRow('));
   assert.match(names,/title\.textContent=titleText;\s*title\.onclick=onOpen;/);
   assert.doesNotMatch(names,/aria-expanded/);
-  assert.match(branches,/row\.querySelector\('\.accordion-toggle'\);expander\.onclick=toggle/);
+  assert.match(tree,/configureBranchExpander\(row\.querySelector\('\.accordion-toggle'\)/);
+  assert.match(tree,/expander\.onclick=onToggle;/);
+  assert.match(tree,/createNodeNameControl\(\{[\s\S]*?branch:true/);
+  assert.match(tree,/if\(panelId\)contents\.id=panelId;/);
   assert.match(branches,/const open=\(\)=>\{if\(enabled\)editDialog\(\{kind,item,course\}\);\}/);
-  assert.match(branches,/nameControl\(kind,item,open,enabled,true\)/);
+  assert.match(branches,/renderHierarchyBranchRow\(\{/);
+  assert.match(branches,/onToggle:toggle,/);
+  assert.match(branches,/onOpen:open,/);
   assert.match(branches,/Expand to show /);
   assert.match(branches,/Collapse to hide /);
   assert.match(branches,/kind==='class'\?'units':'lessons and assignments'/);
-  assert.match(entry,/contents\.id='unit-panel-'\+u\.id/);
+  assert.match(entry,/panelId:'unit-panel-'\+u\.id/);
   const browser=readFileSync(new URL('../../../web/class-browser.js',import.meta.url),'utf8');
   assert.match(browser,/expander\?\.getAttribute\('aria-expanded'\)\?\?title\?\.getAttribute\('aria-expanded'\)/);
 });
@@ -232,8 +240,10 @@ test('Classes enables Delete class for inactive classes while keeping edits and 
   const deleted=applyCommand(workspace,{type:'delete',target_id:'c-past'},{now:()=>now}).workspace;
   assert.deepEqual(deleted.classes,[]);
 
+  const actions=readFileSync(new URL('../../../web/classes-data/instructional-actions.js',import.meta.url),'utf8');
   assert.match(entry,/function options\(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,course=null\)/);
-  assert.match(entry,/Delete '\+kind,[^]+?!canDelete\]/);
+  assert.match(entry,/deleteNodeChoice\(\{kind,title:item\.title,disabled:!canDelete,/);
+  assert.match(actions,/export function deleteNodeChoice\([\s\S]*?'Delete '\+kind[\s\S]*?Boolean\(disabled\|\|locked\)/);
   assert.match(entry,/const canDeleteClass=canEdit\(\)&&!blocked&&!c\.archived_at;/);
   assert.match(entry,/branchRow\('class',c,c,expanded,toggle,enabled,canEdit\(\),cs,canDeleteClass,warnings\.length\)/);
 });
