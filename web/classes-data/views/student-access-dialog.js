@@ -154,7 +154,6 @@ export function openStudentAccessDialog({
   let loading=false;
   let mutating=false;
   let closed=false;
-  let bannerNotice='';
 
   const setError=message=>{
     const text=String(message||'').trim();
@@ -203,10 +202,6 @@ export function openStudentAccessDialog({
       stateBanner.hidden=false;
       stateBanner.dataset.tone='muted';
       stateBanner.textContent='This class has ended. Student access is read-only.';
-    }else if(bannerNotice){
-      stateBanner.hidden=false;
-      stateBanner.dataset.tone='success';
-      stateBanner.textContent=bannerNotice;
     }else{
       stateBanner.hidden=true;
       stateBanner.textContent='';
@@ -301,7 +296,6 @@ export function openStudentAccessDialog({
       return;
     }
     setError('');
-    bannerNotice='';
     mutating=true;
     renderState();
     try{
@@ -382,8 +376,6 @@ export function openStudentAccessDialog({
     setError('');
     try{
       await copyInvitation?.();
-      bannerNotice='Invitation link copied. Share it with your students by email.';
-      renderState();
     }catch(error){
       setError(error?.message||'Could not copy the invitation link.');
     }

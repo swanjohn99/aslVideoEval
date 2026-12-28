@@ -597,3 +597,29 @@ h4.hierarchy-heading { font-size: 1.05rem; }
   border:1px solid #d6b65c;
   border-radius:6px;
 }
+
+/* Shared non-blocking status toast for Classes, Libraries, and portal pages. */
+.toast {
+  position:fixed;
+  inset:auto auto 60px 50%;
+  transform:translateX(-50%);
+  margin:0;
+  border:0;
+  max-width:min(650px,94vw);
+  z-index:100;
+  background:var(--mint,var(--ui-mint,#075b9d));
+  color:var(--mint-ink,var(--ui-mint-ink,#fff));
+  border-radius:10px;
+  padding:13px 20px;
+  box-shadow:0 6px 30px #0008;
+  font-size:.9rem;
+  font-weight:500;
+  pointer-events:none;
+}
+.toast.error {
+  background:var(--ui-warning-surface,#fff3d6);
+  color:var(--ui-warning-text,#765015);
+}
+@media (max-width:800px) {
+  .toast { bottom:20px; }
+}

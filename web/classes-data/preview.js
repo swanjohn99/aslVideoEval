@@ -28,6 +28,7 @@ import {hydrateWorkspaceHeader} from '../workspace-header.js';
 import {startStudentClasses} from './student-classes-view.js';
 import {cloneHtmlTemplate} from './views/controls.js';
 import {classMatchSignature,renderSignature} from '../classes-render-reconcile.js';
+import {copyTextWithFeedback,showToast,INVITATION_COPY_SUCCESS,INVITATION_COPY_ERROR} from '../clipboard-feedback.js';
 
 const $=id=>document.getElementById(id);
 const el=(tag,cls='',value='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value)n.textContent=value;return n;};
@@ -437,33 +438,36 @@ function invitationDisabledReason(course,cs){
   if(!cs||cs.revision<1||cs.status!=='clean')return 'Wait until class changes are saved before copying the invitation link.';
   return '';
 }
-async function copyClassInvitation(course,{rethrow=false}={}){
+async function copyClassInvitation(course,{rethrow=false,notifyOnError=!rethrow}={}){
   const reason=invitationDisabledReason(courses().find(c=>c.id===course.id),classState(course.id));
   if(reason){
+    if(notifyOnError)showToast(reason,{error:true});
     if(rethrow)throw Error(reason);
-    error(reason);return;
+    return;
   }
   let invitation;
   try{invitation=await adapter.readInvitation(course.id);}
   catch(e){
     const msg=e.message||'Could not load the invitation link.';
+    if(notifyOnError)showToast(msg,{error:true});
     if(rethrow)throw Error(msg);
-    error(msg);return;
+    return;
   }
   const inviteUrl=invitation?.path?new URL(invitation.path,location.origin).href:invitation?.url;
   if(!inviteUrl){
-    if(rethrow)throw Error('Could not load the invitation link.');
-    error('Could not load the invitation link.');return;
-  }
-  try{
-    if(!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');
-    await navigator.clipboard.writeText(inviteUrl);
-    notice('Invitation link copied. Share it with your students by email.');
-  }catch{
-    const msg='Could not copy the invitation link. Allow clipboard access and try again.';
+    const msg='Could not load the invitation link.';
+    if(notifyOnError)showToast(msg,{error:true});
     if(rethrow)throw Error(msg);
-    error(msg);
+    return;
   }
+  const result=await copyTextWithFeedback(inviteUrl,{
+    successMessage:INVITATION_COPY_SUCCESS,
+    errorMessage:INVITATION_COPY_ERROR,
+    notify:showToast,
+    notifyOnError,
+    rethrow
+  });
+  if(result.ok)error('');
 }
 function options(kind,item,perms,cs=null,course=null){
   const choices=[];
