@@ -2,11 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
-  exportBranchToLibrary,
   instantiateFromLibrary,
   prepareLibraryCopy,
   prepareLibraryEntryForCreation,
-  prepareLibraryChildInsertion,
   collectLibraryTreeIds,
   validateLibraryEntry
 } from '../../../shared/classes-data/library-model.js';
@@ -18,8 +16,7 @@ import {
 } from '../../../web/classes-data/workspace-store.js';
 import {createClassesAdapter} from '../../../web/classes-data/classes-adapter.js';
 import {
-  createLibraryWorkspace,
-  libraryNamespace
+  createLibraryWorkspace
 } from '../../../web/classes-data/library-workspace.js';
 import {editLibraryTree} from '../../../web/class-library-ui.js';
 import {
@@ -756,7 +753,7 @@ test('Linked restrictions remain enforced on linked class instances while allowi
   assert.equal(next.classes[1].units.length, copied.units.length + 1, 'Copied instance updated independently');
 });
 
-test('Post-insertion visibility: selects Draft filter while preserving search/tag/favorites, warns only when hidden, leaves filters untouched on cancel/fail/zero, and never adds Draft filter to Libraries', async t => {
+test('Post-insertion visibility: selects Draft filter while preserving search/tag/favorites, warns only when hidden, leaves filters untouched on cancel/fail/zero, and never adds Draft filter to Libraries', async () => {
   // Simulate organizer state transitions using real organizerSelection + organizedClasses + searchTeachingClasses.
   const labels = [{id: 'tag-asl', name: 'ASL'}];
   const allPeriods = new Set(['current', 'past', 'future', 'archived', 'draft', 'inactive']);

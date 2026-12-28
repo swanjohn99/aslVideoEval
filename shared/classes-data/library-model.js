@@ -345,6 +345,11 @@ export function collisionSafeAllocator(allocate=newEntityId,excludeIds=null){
   };
 }
 
+/**
+ * @param {any} source
+ * @param {any} kind
+ * @param {{title?: any, tags?: any, favorite?: boolean, allocate?: any, excludeIds?: any}} [options]
+ */
 export function prepareLibraryEntryForCreation(source,kind,{title,tags,favorite,allocate=newEntityId,excludeIds=null}={}){
   oneOf(kind,LIBRARY_TYPES,'library_type');
   object(source,'creation source');
@@ -365,6 +370,11 @@ export function prepareLibraryEntryForCreation(source,kind,{title,tags,favorite,
   });
 }
 
+/**
+ * @param {any} child
+ * @param {any} parentKind
+ * @param {{mode?: string, allocate?: any, excludeIds?: any}} [options]
+ */
 export function prepareLibraryChildInsertion(child,parentKind,{mode='copy',allocate=newEntityId,excludeIds=null}={}){
   oneOf(mode,['link','copy'],'reuse mode');
   object(child,'library child');
@@ -568,6 +578,80 @@ async function materializeUnitFromEntry(unitNode,{
   return unit;
 }
 
+async function instantiateClassTemplate(validated,{mode,resolvedTitle,nextId,librariesById}){
+  const classId=nextId();
+  const rootLinked=mode==='link';
+  const rootChain=rootLinked?[validated.id]:[];
+  const units=[];
+  for(const u of arrays(validated.units)){
+    units.push(await materializeUnitFromEntry(u,{
+      courseId:classId,
+      parentLinked:rootLinked,
+      parentSourceChain:rootChain,
+      allocate:nextId,
+      librariesById
+    }));
+  }
+  const course={
+    id:classId,
+    title:resolvedTitle,
+    publication_state:'draft',
+    starts_at:null,
+    ends_at:null,
+    revision:0,
+    timezone:'UTC',
+    deadline_time:'23:59',
+    tags:[],
+    favorite:false,
+    units
+  };
+  if(rootLinked){
+    course.library_id=validated.id;
+    course.reuse_mode='link';
+    course.source={mode:'link',library_id:validated.id};
+    course.source_chain=[validated.id];
+    course.synced_library_revision=validated.revision??0;
+  }
+  return course;
+}
+
+async function instantiateUnitTemplate(validated,{mode,parentCourseId,resolvedTitle,nextId,librariesById}){
+  if(!parentCourseId)fail('parentCourseId is required to instantiate a unit');
+  const unitId=nextId();
+  const unitLinked=mode==='link';
+  const unitChain=unitLinked?[validated.id]:[];
+  const items=[];
+  for(const child of arrays(validated.items)){
+    items.push(await materializeChildFromTemplate(child,{
+      parentCourseId,
+      parentOccurrenceId:unitId,
+      parentLinked:unitLinked,
+      parentSourceChain:unitChain,
+      allocate:nextId,
+      librariesById
+    }));
+  }
+  const unit={
+    id:unitId,
+    title:resolvedTitle,
+    publication_state:'draft',
+    starts_at:null,
+    ends_at:null,
+    items
+  };
+  if(unitLinked){
+    unit.library_id=validated.id;
+    unit.reuse_mode='link';
+    unit.source={mode:'link',library_id:validated.id};
+    unit.source_chain=[validated.id];
+  }
+  return unit;
+}
+
+/**
+ * @param {any} entry
+ * @param {{mode?: string, parentCourseId?: any, parentOccurrenceId?: any, allocate?: any, title?: any, librariesById?: any, excludeIds?: any}} [options]
+ */
 export async function instantiateFromLibrary(entry,{
   mode='link',
   parentCourseId=null,
@@ -583,77 +667,14 @@ export async function instantiateFromLibrary(entry,{
   const excluded=new Set(excludeIds||[]);
   excluded.add(validated.id);
   const nextId=collisionSafeAllocator(allocate,excluded);
+  void parentOccurrenceId;
 
   if(validated.library_type==='class'){
-    const classId=nextId();
-    const rootLinked=mode==='link';
-    const rootChain=rootLinked?[validated.id]:[];
-    const units=[];
-    for(const u of arrays(validated.units)){
-      units.push(await materializeUnitFromEntry(u,{
-        courseId:classId,
-        parentLinked:rootLinked,
-        parentSourceChain:rootChain,
-        allocate:nextId,
-        librariesById
-      }));
-    }
-    const course={
-      id:classId,
-      title:resolvedTitle,
-      publication_state:'draft',
-      starts_at:null,
-      ends_at:null,
-      revision:0,
-      timezone:'UTC',
-      deadline_time:'23:59',
-      tags:[],
-      favorite:false,
-      units
-    };
-    if(rootLinked){
-      course.library_id=validated.id;
-      course.reuse_mode='link';
-      course.source={mode:'link',library_id:validated.id};
-      course.source_chain=[validated.id];
-      course.synced_library_revision=validated.revision??0;
-    }
-    return course;
+    return instantiateClassTemplate(validated,{mode,resolvedTitle,nextId,librariesById});
   }
-
   if(validated.library_type==='unit'){
-    if(!parentCourseId)fail('parentCourseId is required to instantiate a unit');
-    const unitId=nextId();
-    const unitLinked=mode==='link';
-    const unitChain=unitLinked?[validated.id]:[];
-    const items=[];
-    for(const child of arrays(validated.items)){
-      items.push(await materializeChildFromTemplate(child,{
-        parentCourseId,
-        parentOccurrenceId:unitId,
-        parentLinked:unitLinked,
-        parentSourceChain:unitChain,
-        allocate:nextId,
-        librariesById
-      }));
-    }
-    const unit={
-      id:unitId,
-      title:resolvedTitle,
-      publication_state:'draft',
-      starts_at:null,
-      ends_at:null,
-      items
-    };
-    if(unitLinked){
-      unit.library_id=validated.id;
-      unit.reuse_mode='link';
-      unit.source={mode:'link',library_id:validated.id};
-      unit.source_chain=[validated.id];
-    }
-    return unit;
+    return instantiateUnitTemplate(validated,{mode,parentCourseId,resolvedTitle,nextId,librariesById});
   }
-
   const occurrenceId=nextId();
   const itemType=validated.library_type==='assignment'?'assignment':'lesson';
   return materializeLeafItem({...validated,title:resolvedTitle},itemType,{

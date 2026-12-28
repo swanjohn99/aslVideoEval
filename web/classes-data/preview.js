@@ -887,6 +887,25 @@ function resolveItemUnit(kind,unit,course,item){
   if((kind!=='assignment'&&kind!=='lesson')||!item||unit)return unit;
   return course?.units?.find(u=>(u.items||u.content_items||[]).some(i=>i.id===item?.id));
 }
+async function createNodeFromDialog({kind,name,parent}){
+  const beforeIds=kind==='class'?new Set(courses().map(c=>c.id)):null;
+  const defaults=kind==='class'&&navigator.onLine!==false?await getNewClassSubmissionDefaults():{};
+  await command({type:'create',kind,...(parent?{target_id:parent.id}:{}),entity:{title:name,...defaults}});
+  if(kind==='class'){
+    const added=courses().filter(c=>!beforeIds.has(c.id)).map(c=>c.id);
+    await completeDraftClassAddition(added,'Class added successfully as a draft.');
+    return;
+  }
+  if(!parent)return;
+  const ownerCourse=kind==='unit'?parent:courses().find(c=>c.units.some(u=>u.id===parent.id));
+  const label=kind[0].toUpperCase()+kind.slice(1);
+  await completeNestedNodeAddition({
+    courseId:ownerCourse?.id||parent.id,
+    unitId:kind==='unit'?null:parent.id,
+    kind,
+    baseMessage:`${label} added successfully as a draft.`
+  });
+}
 /** @param {any} options */
 function editDialog({kind,item,unit,parent,course,renameOnly=false}){
   if(!canEdit()||course?.read_only||course?.archived_at)return;
@@ -905,22 +924,7 @@ function editDialog({kind,item,unit,parent,course,renameOnly=false}){
     if(!canEdit())throw Error('This workspace is read-only.');
     if(kind==='class'&&findCurrentClassNameMatch(courses(),name,{excludeId:item?.id,lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
     if(!item){
-      const beforeIds=kind==='class'?new Set(courses().map(c=>c.id)):null;
-      const defaults=kind==='class'&&navigator.onLine!==false?await getNewClassSubmissionDefaults():{};
-      await command({type:'create',kind,...(parent?{target_id:parent.id}:{}),entity:{title:name,...defaults}});
-      if(kind==='class'){
-        const added=courses().filter(c=>!beforeIds.has(c.id)).map(c=>c.id);
-        await completeDraftClassAddition(added,'Class added successfully as a draft.');
-      }else if(parent){
-        const ownerCourse=kind==='unit'?parent:courses().find(c=>c.units.some(u=>u.id===parent.id));
-        const label=kind[0].toUpperCase()+kind.slice(1);
-        await completeNestedNodeAddition({
-          courseId:ownerCourse?.id||parent.id,
-          unitId:kind==='unit'?null:parent.id,
-          kind,
-          baseMessage:`${label} added successfully as a draft.`
-        });
-      }
+      await createNodeFromDialog({kind,name,parent});
     }else if(renameOnly&&name!==item.title){
       await command({type:'rename',target_id:item.id,title:name});
     }else if(Object.keys(patch).length){

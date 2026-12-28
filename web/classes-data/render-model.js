@@ -90,23 +90,31 @@ function collectSubtreeIds(node,ids=[]){
   for(const child of [...arrays(node.units),...arrays(node.items)])collectSubtreeIds(child,ids);
   return ids;
 }
+function hasEntityId(workspace,inactiveClasses,entityId){
+  return Boolean(locate(workspace,entityId)||locateInClasses(inactiveClasses,entityId));
+}
 function hasSubtreeCollision(workspace,inactiveClasses,node){
   const ids=collectSubtreeIds(node);
   if(new Set(ids).size!==ids.length)return true;
-  for(const entityId of ids){
-    if(locate(workspace,entityId)||locateInClasses(inactiveClasses,entityId))return true;
-  }
-  return false;
+  return ids.some(entityId=>hasEntityId(workspace,inactiveClasses,entityId));
 }
 function allocateUniqueId(workspace,inactiveClasses,allocate,used=new Set()){
   for(let attempt=0;attempt<16;attempt++){
     const candidate=allocate();
-    if(typeof candidate==='string'&&candidate&&!used.has(candidate)&&!locate(workspace,candidate)&&!locateInClasses(inactiveClasses,candidate)){
+    if(typeof candidate==='string'&&candidate&&!used.has(candidate)&&!hasEntityId(workspace,inactiveClasses,candidate)){
       used.add(candidate);
       return candidate;
     }
   }
   fail('ID_COLLISION','Duplicate entity ID.');
+}
+function applyCopyCommand(workspace,inactiveClasses,entity,command,allocate){
+  const used=new Set();
+  const id=command.new_id||allocateUniqueId(workspace,inactiveClasses,allocate,used);
+  if(hasEntityId(workspace,inactiveClasses,id))fail('INVALID_EDIT','Duplicate copy ID.');
+  used.add(id);
+  const nextChildId=()=>allocateUniqueId(workspace,inactiveClasses,allocate,used);
+  workspace.classes.push(copyClass(entity,id,command.title||title(entity)+' copy',nextChildId));
 }
 export const findEntity=(workspace,id)=>locate(workspace,id)?.entity;
 const newId=()=>globalThis.crypto.randomUUID();
@@ -233,7 +241,7 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
       const value=copy(command.entity||{}),kind=command.kind;
       if(!['class','unit','lesson','assignment'].includes(kind))fail('INVALID_EDIT','Unknown content kind.');
       const id=value.id||allocateUniqueId(workspace,inactiveClasses,allocate);
-      if(locate(workspace,id)||locateInClasses(inactiveClasses,id))fail('INVALID_EDIT','Duplicate entity ID.');
+      if(hasEntityId(workspace,inactiveClasses,id))fail('INVALID_EDIT','Duplicate entity ID.');
       const record={starts_at:null,ends_at:null,...value,id,title:title(value),publication_state:'draft'};
       delete record.type;
       if(!record.title.trim())fail('INVALID_EDIT','Title is required.');
@@ -273,12 +281,7 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
       break;
     }
     case 'copy':need();if(hit.kind!=='class')fail('INVALID_EDIT','Copy requires a class.');
-      {const used=new Set();
-      const id=command.new_id||allocateUniqueId(workspace,inactiveClasses,allocate,used);
-      if(locate(workspace,id)||locateInClasses(inactiveClasses,id))fail('INVALID_EDIT','Duplicate copy ID.');
-      used.add(id);
-      const nextChildId=()=>allocateUniqueId(workspace,inactiveClasses,allocate,used);
-      workspace.classes.push(copyClass(entity,id,command.title||title(entity)+' copy',nextChildId));}break;
+      applyCopyCommand(workspace,inactiveClasses,entity,command,allocate);break;
     case 'delete':{
       need();
       if(hit.kind==='assignment'&&isLocked(entity.id)){

@@ -1,6 +1,6 @@
 import {cloneHtmlTemplate,button,el} from './classes-data/views/controls.js';
 import {createRowMenu,createAddNodeMenu,createLinkedSourceBadge,createTagPopoverEditor,hasHtmlTemplate as hasTemplate} from './classes-data/hierarchy-ui.js';
-import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog,savePreparedLibraryEntries,finalizeAdditiveInsertion} from './classes-data/instructional-actions.js';
+import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog,importPreparedLibraryEntries,finalizeAdditiveInsertion} from './classes-data/instructional-actions.js';
 import {contentKindIcon} from './class-browser.js';
 import {exportBranchToLibrary,validateLibraryEntry,collectLibraryTreeIds,collisionSafeAllocator,prepareLibraryEntryForCreation,prepareLibraryChildInsertion} from '../shared/classes-data/library-model.js';
 import {isDirectLink,formatDetachConfirmation} from '../shared/classes-data/instructional-permissions.js';
@@ -47,6 +47,14 @@ function insertLibraryChild(node,kind,command,{allocate,excludeIds}){
   const inserted=prepareLibraryChildInsertion(command.child,kind,{mode:command.mode,allocate,excludeIds});
   children(node).push(inserted);
 }
+function addLibraryChild(node,kind,command,nextId){
+  const type=command.kind;
+  if(!(kind==='class'&&type==='unit'||kind==='unit'&&['lesson','assignment'].includes(type)))throw Error('Invalid Library child type.');
+  const child={id:nextId(),slot_id:nextId(),title:String(command.title||'').trim()};
+  if(type==='unit')child.items=[];
+  else{child.type=type;child.comments=[];if(type==='assignment')child.expected_response_format='choice';}
+  children(node).push(child);
+}
 export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}={}){
   const next=structuredClone(entry);
   const existingIds=collectLibraryTreeIds(next);
@@ -78,14 +86,8 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
     case 'tags':
       if(parent)throw Error('Only Library entries can be tagged.');
       node.tags=command.tags;break;
-    case 'add':{
-      const type=command.kind;
-      if(!(kind==='class'&&type==='unit'||kind==='unit'&&['lesson','assignment'].includes(type)))throw Error('Invalid Library child type.');
-      const child={id:nextId(),slot_id:nextId(),title:String(command.title||'').trim()};
-      if(type==='unit')child.items=[];
-      else{child.type=type;child.comments=[];if(type==='assignment')child.expected_response_format='choice';}
-      children(node).push(child);break;
-    }
+    case 'add':
+      addLibraryChild(node,kind,command,nextId);break;
     case 'insert':
       insertLibraryChild(node,kind,command,{allocate,excludeIds:existingIds});break;
     case 'detach':{
@@ -712,19 +714,15 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
           uploadVideo:videoFile=>stageLibraryVideoLocally(storage,videoFile),
           onProgress:(index,total)=>{status.textContent='Importing '+index+' of '+total+'…';}
         });
-        let saved=[];
-        try{
-          saved=await savePreparedLibraryEntries({entries:imported.entries,type,workspace,backgroundCommit:true});
-        }catch(error){
-          const partial=Array.isArray(error?.savedEntries)?error.savedEntries:[];
-          if(partial.length){
-            await localCatalog();
-            reportAdded(partial.map(e=>e.id),'Imported '+partial.length+' of '+imported.entries.length+' entries before an error occurred.');
-          }
-          throw error;
-        }
-        await localCatalog();
-        reportAdded(saved.map(e=>e.id),(pendingSummary()||'Imported '+saved.length+' entries.')+(skippedCount?' ('+skippedCount+' identical skipped)':''));
+        await importPreparedLibraryEntries({
+          entries:imported.entries,
+          type,
+          workspace,
+          skippedCount,
+          onLocalSync:localCatalog,
+          pendingSummary,
+          onAdded:reportAdded
+        });
       });
     })();
   }

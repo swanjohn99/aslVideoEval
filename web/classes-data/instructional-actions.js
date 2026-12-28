@@ -45,7 +45,8 @@ async function persistCreatedLibraryEntry(workspace,entry,options){
   return workspace.save(entry,options);
 }
 
-export async function duplicateLibraryRootEntry({entry,workspace,allocate}={}){
+/** @param {{entry: any, workspace: any, allocate?: any}} options */
+export async function duplicateLibraryRootEntry({entry,workspace,allocate}){
   const duplicate=prepareLibraryEntryForCreation(
     entry,
     entry.library_type,
@@ -55,9 +56,10 @@ export async function duplicateLibraryRootEntry({entry,workspace,allocate}={}){
   return duplicate;
 }
 
-export async function savePreparedLibraryEntries({entries,type,workspace,backgroundCommit=true,allocate}={}){
+/** @param {{entries?: any[], type: string, workspace: any, backgroundCommit?: boolean, allocate?: any}} options */
+export async function savePreparedLibraryEntries({entries=[],type,workspace,backgroundCommit=true,allocate}){
   const saved=[];
-  for(const raw of entries||[]){
+  for(const raw of entries){
     try{
       const prepared=prepareLibraryEntryForCreation(raw,type,{
         tags:raw.tags,
@@ -74,6 +76,31 @@ export async function savePreparedLibraryEntries({entries,type,workspace,backgro
   return saved;
 }
 
+/** @param {{entries?: any[], type: string, workspace: any, skippedCount?: number, onLocalSync: () => Promise<any>, pendingSummary: () => string, onAdded: (ids: string[], message: string) => any}} options */
+export async function importPreparedLibraryEntries({entries=[],type,workspace,skippedCount=0,onLocalSync,pendingSummary,onAdded}){
+  try{
+    const saved=await savePreparedLibraryEntries({entries,type,workspace,backgroundCommit:true});
+    await onLocalSync();
+    const suffix=skippedCount?` (${skippedCount} identical skipped)`:'';
+    await onAdded(saved.map(e=>e.id),(pendingSummary()||`Imported ${saved.length} entries.`)+suffix);
+    return saved;
+  }catch(error){
+    const partial=Array.isArray(error?.savedEntries)?error.savedEntries:[];
+    if(partial.length){
+      await onLocalSync();
+      await onAdded(partial.map(e=>e.id),`Imported ${partial.length} of ${entries.length} entries before an error occurred.`);
+    }
+    throw error;
+  }
+}
+
+function countHiddenIds(ids,getVisibleIds){
+  if(typeof getVisibleIds!=='function')return 0;
+  const visible=new Set(getVisibleIds()||[]);
+  return ids.filter(id=>!visible.has(id)).length;
+}
+
+/** @param {{insertedIds?: any[], itemLabel?: string, pluralLabel?: string, baseMessage?: string, selectDraftFilter?: any, getVisibleIds?: any, onStatus?: any}} [options] */
 export function finalizeAdditiveInsertion({
   insertedIds=[],
   itemLabel='item',
@@ -89,24 +116,17 @@ export function finalizeAdditiveInsertion({
     return {selectedDraft:false,hiddenCount:0,message:baseMessage};
   }
   const selectedDraft=typeof selectDraftFilter==='function'?Boolean(selectDraftFilter()):false;
-  let hiddenCount=0;
-  if(typeof getVisibleIds==='function'){
-    const visible=new Set(getVisibleIds()||[]);
-    hiddenCount=ids.filter(id=>!visible.has(id)).length;
-  }
-  const count=ids.length;
-  const fallback=count===1
+  const hiddenCount=countHiddenIds(ids,getVisibleIds);
+  const lead=baseMessage||(ids.length===1
     ?`1 ${itemLabel} added successfully as a draft.`
-    :`${count} ${pluralLabel} added successfully as drafts.`;
-  const lead=baseMessage||fallback;
-  const suffix=hiddenCount>0
-    ?` Some newly added ${pluralLabel} may be hidden by your current filters.`
-    :'';
+    :`${ids.length} ${pluralLabel} added successfully as drafts.`);
+  const suffix=hiddenCount>0?` Some newly added ${pluralLabel} may be hidden by your current filters.`:'';
   const message=lead+suffix;
   onStatus?.(message);
   return {selectedDraft,hiddenCount,message};
 }
 
+/** @param {{entry: any, mode: string, title: any, canEdit?: () => boolean, getDefaults?: () => Promise<any>, instantiate: any, command: any, onAdded?: any}} options */
 export async function addClassFromLibraryAction({
   entry,
   mode,
@@ -116,7 +136,7 @@ export async function addClassFromLibraryAction({
   instantiate,
   command,
   onAdded=null
-}={}){
+}){
   if(!canEdit())throw Error('Workspace is read-only.');
   if(title===null||title===undefined)return false;
   const cleanTitle=String(title).trim();

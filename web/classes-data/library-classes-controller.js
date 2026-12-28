@@ -2,7 +2,7 @@
 // exact Classes UI shell, organizer, outline renderer, node editor, and menus.
 import {cloneHtmlTemplate,button,el} from './views/controls.js';
 import {createRowMenu,createAddNodeMenu} from './hierarchy-ui.js';
-import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,detachNodeChoice,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog,savePreparedLibraryEntries,finalizeAdditiveInsertion} from './instructional-actions.js';
+import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,detachNodeChoice,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog,importPreparedLibraryEntries,finalizeAdditiveInsertion} from './instructional-actions.js';
 import {createTreeExpansionState,renderHierarchyBranchRow,renderHierarchyContentRow,renderHierarchyItemsPanel,renderHierarchyUnitCard,renderHierarchyRootPanel} from './instructional-tree.js';
 import {isDirectLink,resolveInstructionalPermissions,formatDetachConfirmation} from '../../shared/classes-data/instructional-permissions.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
@@ -756,20 +756,15 @@ export function mountLibraryClassesView({
           uploadVideo:videoFile=>stageLibraryVideoLocally(storage,videoFile),
           onProgress:(i,total)=>setNotice(`Importing ${i} of ${total}…`)
         });
-        let saved=[];
-        try{
-          saved=await savePreparedLibraryEntries({entries:imported.entries,type,workspace,backgroundCommit:true});
-        }catch(error){
-          const partial=Array.isArray(error?.savedEntries)?error.savedEntries:[];
-          if(partial.length){
-            await localCatalog();
-            await reportAddedEntries(partial.map(e=>e.id),`Imported ${partial.length} of ${imported.entries.length} entries before an error occurred.`);
-          }
-          throw error;
-        }
-        await localCatalog();
-        const suffix=skippedCount?` (${skippedCount} identical skipped)`:'';
-        await reportAddedEntries(saved.map(e=>e.id),(pendingSummary()||`Imported ${saved.length} entries.`)+suffix);
+        await importPreparedLibraryEntries({
+          entries:imported.entries,
+          type,
+          workspace,
+          skippedCount,
+          onLocalSync:localCatalog,
+          pendingSummary,
+          onAdded:reportAddedEntries
+        });
       },async()=>{
         if(readOnly())throw Error('This Library tab is read-only.');
         if(!storage)throw Error('Import is unavailable.');
