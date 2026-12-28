@@ -1,3 +1,5 @@
+import {copyTextWithFeedback} from './clipboard-feedback.js';
+
 // Work stays on this device under its original identity. A sibling is never
 // inferred from a title or an access change.
 export function savedWorkRows(accountId,assignments,records,local){
@@ -41,7 +43,7 @@ export function savedWorkRows(accountId,assignments,records,local){
 }
 
 let unsubscribe,sequence=0;
-export function mountSavedWork({storage,accountId,classes,currentAssignment}){
+export function mountSavedWork({storage,accountId,classes,currentAssignment,notify}){
   const button=document.getElementById('saved-work'),dialog=document.getElementById('saved-work-dialog');
   if(!button||!dialog)return;
   unsubscribe?.();
@@ -80,8 +82,12 @@ export function mountSavedWork({storage,accountId,classes,currentAssignment}){
         copy.onclick=async()=>{
           if(!active()||!confirm('Have you reviewed the current instructions and confirmed with your teacher that you can reuse this work?'))return;
           input.select();
-          try{await navigator.clipboard.writeText(text);copy.textContent='Copied. Review before submitting.';}
-          catch{copy.textContent='Use the Copy command on the selected text.';}
+          const result=await copyTextWithFeedback(text,{
+            successMessage:'Saved work copied to clipboard. Review before submitting.',
+            errorMessage:'Could not copy saved work. Use the Copy command on the selected text.',
+            notify
+          });
+          copy.textContent=result.ok?'Copied. Review before submitting.':'Use the Copy command on the selected text.';
         };
         entry.append(input,copy);
       }

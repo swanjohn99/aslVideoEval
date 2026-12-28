@@ -8,6 +8,7 @@ import {createStudioNavigation, captureListPosition, restoreListPosition} from '
 import {getAccountStatus} from './submission-settings.js';
 import {mountAccountMenu,clearOfflineShells} from './account-menu.js';
 import {mountSavedWork} from './saved-work.js';
+import {createToastNotifier} from './clipboard-feedback.js';
 import {mountBackgroundActivity} from './background-activity-ui.js';
 import {displayScheduleDate} from './schedule-dates.js';
 import {studioAssignmentDeadline,studioMultiVersionGroups} from './studio-assignment-deadline.js';
@@ -449,7 +450,7 @@ function savedLibraryView() {
 }
 let libraryView = savedLibraryView();
 let referenceReplace = null, libraryClipId = null;
-let toastTimer, lastPositionSave = 0, bindCapture = null, detectedPad = null, testPadKey = '';
+let lastPositionSave = 0, bindCapture = null;
 let padFocused = false;
 let renderTask = null;
 let previewOverlays = [], previewTail = null, previewKey = '', previewWaiting = false, previewRaf = 0;
@@ -631,10 +632,7 @@ function button(label, handler, className = 'small') {
   const node = element('button', className, label); node.type = 'button';
   node.addEventListener('click', handler); return node;
 }
-function notify(message, error = false) {
-  $('toast').textContent = message; $('toast').classList.toggle('error', error); $('toast').hidden = false;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => {$('toast').hidden = true;}, error ? 9000 : 4000);
-}
+const notify = createToastNotifier({defaultDurationMs: 4000, errorDurationMs: 9000});
 const readWorkspace = (options = {}) => {
   if (isLmsTeacher || isLmsStudent) return storage.loadWorkspace(options);
   const folder = state?.session.source_folder ?? storedWindowView()?.session?.source_folder;
@@ -4102,7 +4100,7 @@ function applyWorkspace(data) {
     local:state, remote:data.state}) : null;
   state = rebased?.state || data.state;
   if(isLmsStudent&&storage?.studentResponseStore&&lmsUser?.id)
-    mountSavedWork({storage,accountId:lmsUser.id,classes:()=>lmsClassTree?.classes||[],currentAssignment});
+    mountSavedWork({storage,accountId:lmsUser.id,classes:()=>lmsClassTree?.classes||[],currentAssignment,notify});
   const restoredPendingLibrary = restorePendingLibrary();
   if (rebased?.conflicts?.length) console.warn('Foreground edits preserved over background media refresh:',rebased.conflicts);
   lastServerWorkspace = cloudStorage ? clone(data.state) : null;
@@ -5444,7 +5442,6 @@ async function boot() {
       if (!bindCapture) return false; const index = fresh.findIndex(Boolean);
       if (index >= 0) {const prior = state.session.gamepad[bindCapture] ?? DEFAULT_PAD[bindCapture]; const occupied = Object.keys(DEFAULT_PAD).find(key => key !== bindCapture && (state.session.gamepad[key] ?? DEFAULT_PAD[key]) === index); if (occupied) state.session.gamepad[occupied] = prior; state.session.gamepad[bindCapture] = index; bindCapture = null; dirty(); renderBindings(); notify('Controller mapping saved.');} return true;
     }, status: (pad, disconnected) => {
-      detectedPad = pad;
       $('pad-detail').textContent = pad ? `${pad.id} · ${pad.mapping || 'Device-specific mapping'} · last input shown below` : 'Connect your controller, then press a button with this app focused.';
       if (disconnected) {pausePreview(); correctionVideo.pause(); notify('Controller disconnected. Your place is saved; keyboard controls remain available.', true);} if (!isLmsStudent) applyShortcutLabels();
     }});
