@@ -3,6 +3,7 @@ import {clearMediaPlayer} from './media-session.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {studioMediaIntents} from './studio-media-intents.js';
+import {canonicalJson} from '../shared/classes-data/contracts.js';
 import {createTimedMarkerPlayback,renderTimedMarkers} from './studio-timed-markers.js';
 
 // Shared by editable and read-only Teacher Studio evaluation timelines.
@@ -17,6 +18,15 @@ function selectRecoveredSnapshot(saved,rows){
     if(revision>=best.revision)best={drafts:intent.drafts,base:intent.base,revision};
   }
   return best;
+}
+
+// Compare only entries that recovery could modify; list order and key order
+// are not conflicts, and a historical snapshot alone is not pending work.
+function hasRecoveryConflict(base,entries,drafts,rows){
+  if(!Array.isArray(base))return false;
+  const ids=new Set([...drafts.map(draft=>draft.id),...rows.map(row=>row.studioIntent.target.id)]);
+  return [...ids].some(id=>canonicalJson(base.find(entry=>entry.id===id)??null)!==
+    canonicalJson(entries.find(entry=>entry.id===id)??null));
 }
 
 // Reuse the original Evaluation panel markup without mounting its retired
@@ -88,9 +98,11 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
   async function restoreRecoveredDrafts(current,journal,saved,rows,retry){
     const {drafts,base,revision}=selectRecoveredSnapshot(saved,rows);
     draftRevision=Math.max(draftRevision,revision,Number(saved?.draftRevision)||0);
-    if(base&&JSON.stringify(base)!==JSON.stringify(context.entries)){
-      if(!retry)throw Error('Feedback changed. Pending video retained on this device. Use Retry pending feedback video to review.');
-      if(!confirm('Feedback changed. Restore the saved local draft and attach its video for review? Use Done to save only after reviewing the current feedback.'))return false;
+    if(hasRecoveryConflict(base,current.entries,drafts,rows)){
+      const message=rows.length?'Feedback changed. Pending video retained on this device. Use Retry pending feedback video to review.':
+        'Feedback changed. Unsaved feedback retained on this device. Use Review pending feedback to review.';
+      if(!retry)throw Error(message);
+      if(!confirm('Feedback changed. Restore the saved local draft for review? Use Done to save only after reviewing the current feedback.'))return false;
       draftRevision+=1;
       await journal.saveState({...saved,drafts,base:current.entries,draftRevision});
     }
@@ -109,11 +121,17 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     try{
       const saved=await journal.state(),rows=await journal.pending();
       if(destroyed||context!==current||!canEdit())return;
+      retryVideo.textContent=rows.length?'Retry pending feedback video':'Review pending feedback';
       if(!await restoreRecoveredDrafts(current,journal,saved,rows,retry))return;
-      if(!rows.length)return;
+      if(!rows.length){
+        retryVideo.hidden=true;
+        if(retry)report('Local feedback restored for review.');
+        return;
+      }
       retryVideo.hidden=false;
       for(const row of rows){
-        await attach({current,target:row.studioIntent.target},{file:{name:row.studioIntent.filename},row,journal,retry});
+        const target=pending.get(row.studioIntent.target.id)||row.studioIntent.target;
+        await attach({current,target},{file:{name:row.studioIntent.filename},row,journal,retry});
         if(destroyed||context!==current)return;
       }
       retryVideo.hidden=true;
@@ -264,7 +282,7 @@ export function mountTeacherEvaluation(root,{player,storage,notify,chooseLibrary
     const journal=mediaDrafts;
     const drafts=localDrafts(),base=structuredClone(current.entries),nextRevision=++draftRevision;
     const row=await journal.enqueue(file,{title:current.title,target:structuredClone(target),filename:file.name,drafts,base,draftRevision:nextRevision});
-    if(context===current){durableSnapshot=JSON.stringify(drafts);mediaWaiting=true;retryVideo.hidden=false;}
+    if(context===current){durableSnapshot=JSON.stringify(drafts);mediaWaiting=true;retryVideo.textContent='Retry pending feedback video';retryVideo.hidden=false;}
     return {row,journal};
   }
   async function resolveAttachedAsset(row,journal,saved,retry){
