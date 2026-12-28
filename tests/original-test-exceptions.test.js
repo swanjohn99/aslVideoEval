@@ -43,6 +43,7 @@ test('real Git merge fixture replaces only approved existing test files, never h
   mkdirSync(repo);
   const git = (...args) => execFileSync('git', args, {cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
   git('init', '-b', 'main');
+  git('config', '--local', 'core.autocrlf', 'false');
   git('config', 'user.name', 'Fixture');
   git('config', 'user.email', 'fixture@example.invalid');
   for (const dir of ['tests', 'web']) mkdirSync(join(repo, dir));

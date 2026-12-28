@@ -19,3 +19,9 @@ Before considering a default change, compare repeated real runs of both commands
 The structured Node test reporter loads by file URL, including when the workflow copies the runner outside the repository. npm dependencies still install from each proof revision's lockfile. On Windows, a direct runner invocation locates the npm CLI beside Node or on PATH. Use the npm-provided CLI path when available. Browser proof setup runs the revision's locked Playwright CLI directly. Linux retains installation of Chromium system dependencies, while Windows uses the host browser prerequisites.
 
 On Windows with Node 22.24.0, the unchanged harness passed all five tests with and without npm supplying its CLI path. A disposable Chromium proof verified the expected RED failure and GREEN success in separate worktrees. This fix addresses the runner portability failure from the full preflight comparison. The prototype mock imports, line endings, TypeScript scope paths and full-suite browser stalls are separate findings. Production acceptance uses the runner from the trusted base where available, so that base needs the reviewed fix before relying on it.
+
+## Windows fixture and scanner paths
+
+Prototype workflow fixtures pass the mocked API preload as a file URL so Node can import it on Windows. The original-test exception fixture sets LF behavior in its disposable repository and still asserts exact bytes. The TypeScript scanner reports scope paths with forward slashes, matching the path format used for its diagnostics and Git comparisons.
+
+The focused Windows run covered prototype refresh and sync, the original-test exception overlay, the absolute module boundaries and the scheduling caller checks. It went from eight failing cases before the fixes to all thirteen cases passing afterward. Existing assertions and test selection are unchanged.

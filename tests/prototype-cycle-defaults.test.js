@@ -4,6 +4,7 @@ import {execFileSync, spawnSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {directRefresh} from '../scripts/prototype-cycle.mjs';
 
 const prototypeHead = 'a'.repeat(40);
@@ -86,7 +87,7 @@ test('owner refresh with blank SHAs and no_unresolved_work=true resolves prototy
   writeFileSync(join(cwd, 'event'), JSON.stringify({inputs: {operation: 'refresh', expected_sha: '', integrated_sha: '', no_unresolved_work: 'true'}}));
   const mock = join(cwd, 'mock.mjs');
   writeFileSync(mock, '(' + mockRefreshGitHub.toString() + ')(' + JSON.stringify({main, old: prototypeHead, prHead: mergedPrHead}) + ')');
-  const result = spawnSync(process.execPath, ['--import', mock, resolve('scripts/prototype-cycle.mjs')], {
+  const result = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, resolve('scripts/prototype-cycle.mjs')], {
     cwd,
     encoding: 'utf8',
     env: {

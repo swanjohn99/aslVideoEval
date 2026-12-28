@@ -41,7 +41,7 @@ export function scan(root, settings = config) {
     }
     return {file,code:d.code,message:ts.flattenDiagnosticMessageText(d.messageText,' ').replaceAll(canonicalPath(root),'<root>').replaceAll(root,'<root>'),anchor,owner:owners.join('/'),line:source && d.start !== undefined ? source.getLineAndCharacterOfPosition(d.start).line+1:0};
   });
-  return {scope:[...scope].map(f=>relative(root,f)),findings};
+  return {scope:[...scope].map(f=>relative(root,f).replaceAll('\\','/')),findings};
 }
 export function compare(before, after, renames = new Map()) {
   const key = f => JSON.stringify([renames.get(f.file)||f.file,f.code,f.message,f.anchor,f.owner]);

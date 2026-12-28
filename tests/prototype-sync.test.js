@@ -4,6 +4,7 @@ import {execFileSync, spawnSync} from 'node:child_process';
 import {mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
 
 const original = 'a'.repeat(40);
 
@@ -50,7 +51,7 @@ function run(t, scenario, operation = 'sync') {
   writeFileSync(join(cwd, 'event'), JSON.stringify({inputs:{operation}}));
   const mock = join(cwd, 'mock.mjs');
   writeFileSync(mock, '(' + mockGitHub.toString() + ')(' + JSON.stringify({main, old:original, scenario}) + ')');
-  const result = spawnSync(process.execPath, ['--import', mock, resolve('scripts/prototype-cycle.mjs')], {
+  const result = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, resolve('scripts/prototype-cycle.mjs')], {
     cwd, encoding:'utf8', env:{...process.env, GITHUB_REF:'refs/heads/main', GITHUB_EVENT_NAME:'workflow_dispatch',
       GITHUB_EVENT_PATH:join(cwd, 'event'), GITHUB_ACTOR:'owner', GITHUB_REPOSITORY:'owner/repo',
       GITHUB_STEP_SUMMARY:join(cwd, 'summary'), GH_TOKEN:'synthetic'}
