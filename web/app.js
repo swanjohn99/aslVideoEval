@@ -2502,6 +2502,8 @@ function render() {
     welcome.querySelector('p').innerHTML = emptyMode === 'teacher'
       ? 'You are currently in Teacher mode. If you are a teacher, click on <strong>Classes</strong> and start creating teaching material.<br><br>If you are a student, select <strong>Switch to Student mode</strong> in your account menu to view the classes you are taking.'
       : 'You are currently in Student mode. You are not part of any class as a student.<br><br>If you are a teacher, select <strong>Switch to Teacher mode</strong> in your account menu to start creating assignments.';
+    const emptyRefresh = $('student-empty-refresh');
+    if (emptyRefresh) emptyRefresh.hidden = emptyMode !== 'student';
     document.querySelector('.workspace').classList.remove('with-feedback');
     $('submission-view').hidden = true;
     $('video-list-panel').hidden = true;
@@ -5509,22 +5511,25 @@ async function switchStudioView(next) {
   }
 }
 bindClick('classes-link', () => openCompanionTab(isLmsStudent?'/classes?view=participating':'/classes', 'clipresponse-classes', 'Classes'));
-bindClick('studio-panel-refresh', async () => {
-  const button=$('studio-panel-refresh');
-  if(button.disabled || studioTransition)return;
-  button.disabled=true;
+async function triggerManualStudioRefresh(button) {
+  if (!button || button.disabled || studioTransition) return;
+  button.disabled = true;
   try {
-    await refreshWithReleaseCheck(async()=>{
+    await refreshWithReleaseCheck(async () => {
       await refreshCloudWorkspace();
-      if(!studioTransition && !$('unit-discussion').hidden)unitDiscussion?.refresh?.();
-      if(!studioTransition && isLmsStudent && storage?.studentResponseStore){
-        await storage.studentResponseStore.sync().catch(()=>{});
-        for(const pane of document.querySelectorAll('.written-response>section'))void pane.refreshWriting?.();
+      if (!studioTransition && !$('unit-discussion').hidden) unitDiscussion?.refresh?.();
+      if (!studioTransition && isLmsStudent && storage?.studentResponseStore) {
+        await storage.studentResponseStore.sync().catch(() => {});
+        for (const pane of document.querySelectorAll('.written-response>section')) {
+          void /** @type {Element & {refreshWriting?: () => Promise<unknown>}} */ (pane).refreshWriting?.();
+        }
       }
       studioLiveSync?.noteManualRefresh?.();
     });
-  } finally {button.disabled=false;}
-});
+  } finally { button.disabled = false; }
+}
+bindClick('studio-panel-refresh', () => triggerManualStudioRefresh($('studio-panel-refresh')));
+bindClick('student-empty-refresh', () => triggerManualStudioRefresh($('student-empty-refresh')));
 bindClick('submission-mode', () => setSubmissionMode(!submissionMode));
 bindClick('submission-review', () => setSubmissionMode(false));
 bindClick('ready-review', () => {if (!canExport(submission())) {notify('Add a correction clip or written note before marking the review ready.', true); return;} remember(); submission().status = 'Ready'; dirty(); renderPlayer(); notify('Review marked ready. Publish it when the student should see the feedback.');});
