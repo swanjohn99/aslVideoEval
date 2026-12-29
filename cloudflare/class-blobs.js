@@ -5,7 +5,7 @@ import {canonicalClassAssetIds,isCanonicalClassAssetIds} from '../shared/classes
 import {syncMediaReferences,mediaReferenceSet,referenceUpdateParams} from './media-references.js';
 import {protectedAssignmentSnapshot} from '../shared/classes-data/model.js';
 import {canonicalJson} from '../shared/classes-data/contracts.js';
-import {validateScheduleHierarchy} from '../shared/classes-data/scheduling.js';
+import {validateClassDates,validateScheduleHierarchy} from '../shared/classes-data/scheduling.js';
 import {isInactiveClass,projectStudentClass,collectStudentAssetIds} from '../shared/classes-data/class-projection.js';
 import {accessStatements,syncGuard,validateSync} from './assignment-sync.js';
 import {freezeClassLinks,isLinkedAssignment} from '../shared/classes-data/library-model.js';
@@ -465,12 +465,18 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     if(![60,90,180,365,730].includes(incomingCourse.video_retention_days??60))throw Object.assign(new Error('Invalid retention policy'),{code:'INVALID_DOCUMENT',status:400});
     validateScheduleHierarchy(incomingCourse);
     active=isInactiveClass(incomingCourse,now)?0:1;
-    if(studentCourse)validateScheduleHierarchy(studentCourse);
+    if(studentCourse){
+      validateScheduleHierarchy(studentCourse);
+      if(['starts_at','ends_at','timezone'].some(key=>(studentCourse[key]??null)!==(incomingCourse[key]??null))){
+        throw invalidRequest('Student and teacher class schedules must agree.');
+      }
+    }
   }
 
   if(base_revision===0){
     if(sync_ops)throw invalidRequest('Cannot split a new class.');
     await validateIncoming();
+    validateClassDates(incomingCourse);
     const teacherRefs=await mediaReferenceSet(incomingCourse);
     const studentRevision=student_data?1:0;
     let receipt=null;
@@ -502,17 +508,12 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
       b.student_data IS NOT NULL AS was_published,
       EXISTS(SELECT 1 FROM class_blob_assignment_restrictions WHERE class_id=b.class_id) AS has_restrictions,
       CASE WHEN b.teacher_revision=? THEN b.student_data IS NOT ? ELSE 0 END AS student_changed,
-      CASE WHEN b.teacher_revision=? AND
-        (?=1 OR b.student_data IS NOT NULL OR COALESCE(a.activity_json,'{}')<>'{}'
-         OR EXISTS(SELECT 1 FROM lesson_teacher_comment_blobs WHERE class_id=b.class_id)
-         OR EXISTS(SELECT 1 FROM lesson_student_comment_blobs WHERE class_id=b.class_id)
-         OR EXISTS(SELECT 1 FROM class_blob_assignment_restrictions WHERE class_id=b.class_id))
-        THEN b.teacher_data END AS teacher_data,
+      CASE WHEN b.teacher_revision=? THEN b.teacher_data END AS teacher_data,
       a.activity_json
     FROM class_blobs b
     LEFT JOIN class_assignment_activity a ON a.class_id=b.class_id
     WHERE b.class_id=? AND b.teacher_id=? AND b.marked_for_deletion=0
-  `).bind(base_revision,student_data,base_revision,sync_ops?1:0,classId,teacherId).first();
+  `).bind(base_revision,student_data,base_revision,classId,teacherId).first();
   if(!existing)throw changed();
   if(existing.teacher_revision===revision&&existing.last_save_id===save_id){
     return {class_id:classId,revision:existing.teacher_revision,student_revision:existing.student_revision,active:existing.active,save_id};
@@ -522,7 +523,7 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   const teacherRefs=await mediaReferenceSet(incomingCourse);
 
   let grants=[];
-  if(sync_ops&&!existing.teacher_data)throw invalidRequest('Cannot verify the original class.');
+  if(!existing.teacher_data)throw invalidRequest('Cannot verify the original class.');
   const startedIds=startedAssignmentIds(existing.activity_json);
   let deletedIds=[], modifiedVersions=Object.create(null), removedLessonIds=[];
   if(existing.teacher_data){
@@ -532,6 +533,7 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     }catch{
       throw Object.assign(new Error('Invalid gzip teacher class document'),{code:'INVALID_DOCUMENT',status:400});
     }
+    validateClassDates(incomingCourse,existingCourse);
     if(sync_ops)grants=await validateSync(existingCourse,incomingCourse,studentCourse,sync_ops,now);
     if(sync_ops||existing.was_published||startedIds.size>0||existing.has_restrictions||existingCourse.units?.some(u=>u.items?.some(isLinkedAssignment))){
       ({deletedIds,modifiedVersions}=findChangedOrDeletedAssignments(existingCourse,incomingCourse,sync_ops));

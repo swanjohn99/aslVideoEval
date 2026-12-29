@@ -156,3 +156,23 @@ export function wholeScheduleWeeks(startDate, endDate) {
   const days = (Date.UTC(end.y, end.m - 1, end.d) - Date.UTC(start.y, start.m - 1, start.d)) / 86400000 + 1;
   return days > 0 && days % DAYS_PER_WEEK === 0 ? days / DAYS_PER_WEEK : null;
 }
+
+// Use calendar labels so DST and the class submission clock do not change the limit.
+export function latestClassEnd(startDate){
+  const date=new Date(startDate+'T00:00:00Z');
+  const day=date.getUTCDate();
+  date.setUTCMonth(date.getUTCMonth()+7,0);
+  date.setUTCDate(Math.min(day,date.getUTCDate()));
+  return date.toISOString().slice(0,10);
+}
+
+export function classDateError(start,end){
+  if(!start&&!end)return '';
+  if(!start)return 'Choose a class start date.';
+  if(!end)return 'Choose a class end date.';
+  if(end<start)return 'The class end date cannot precede the start date.';
+  const limit=latestClassEnd(start);
+  if(end<=limit)return '';
+  const label=new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(limit+'T00:00:00Z'));
+  return 'Classes can last up to six months. Choose an end date on or before '+label+'.';
+}

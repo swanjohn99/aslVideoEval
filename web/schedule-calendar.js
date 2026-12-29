@@ -1,4 +1,4 @@
-import {scheduleDate,inclusiveEndDate} from './schedule-dates.js';
+import {scheduleDate,classDateError} from './schedule-dates.js';
 import {cloneHtmlTemplate} from './classes-data/views/controls.js';
 // The calendar renders shared business-rule constraints; no independent date policy.
 export {scheduleConstraints} from '../shared/classes-data/scheduling.js';
@@ -37,7 +37,7 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
     button.onclick=()=>{if(active===side){close();return;}active=side;month=null;refresh(true);};
   }
   period.group.append(panel,status);
-  function other(side){return getValue(side==='start'?'end':'start');}
+  function other(side){return period.classSchedule?null:getValue(side==='start'?'end':'start');}
   function valueFor(side,date){return getValue(side,date);}
   function canChoose(side,date,constraints){try{return constraints.allowed(valueFor(side,date),side,other(side));}catch{return false;}}
   function close(){const previous=active;active=null;panel.hidden=true;for(const b of Object.values(buttons))b.setAttribute('aria-expanded','false');if(previous)buttons[previous].focus();}
@@ -92,6 +92,14 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
     done.before(...markerLegends);
   }
   panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}});
+  function warning(){
+    const c=getConstraints(),a=getValue('start'),b=getValue('end'),zone=getTimezone();
+    if(period.classSchedule){
+      const message=classDateError(scheduleDate(a,zone),scheduleDate(b,zone,true));
+      if(message)return message;
+    }
+    return c.allowed(a,'start',b)&&c.allowed(b,'end',a)?'':'Resolve conflicting schedule dates before saving.';
+  }
   function refresh(focus=false){
     const constraints=getConstraints(),zone=getTimezone();
     for(const side of ['start','end']){
@@ -106,18 +114,17 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
       clear[side].disabled=start.disabled||!date||!constraints.allowed(inherited,side,other(side));
       clear[side].title=clear[side].disabled&&date?'The inherited date would conflict with this schedule.':'Clear explicit date';
     }
-    const a=getValue('start'),b=getValue('end'),valid=constraints.allowed(a,'start',b)&&constraints.allowed(b,'end',a);
-    status.textContent=valid?'':'Resolve conflicting schedule dates before saving.';
+    const a=getValue('start');
+    status.textContent=warning();
+    const valid=!status.textContent;
     status.hidden=valid;
-    // Keep the duration control limited to whole weeks whose computed end is
-    // valid. The Clear button is the deliberate way to remove a stored end.
     const baseline=scheduleDate(a,zone),range=period.duration;
     if(baseline){
       const maxWeeks=period.maximumWeeks();
       const bounds=constraints.limits('end',a),weekFor=bound=>Math.round((Date.parse(boundaryDate(bound,zone))-Date.parse(baseline))/86400000)+1;
       let min=bounds.lower?Math.max(1,Math.floor(weekFor(bounds.lower)/7)):1;
       let max=bounds.upper?Math.min(maxWeeks,Math.ceil(weekFor(bounds.upper)/7)):maxWeeks;
-      const allowedWeek=w=>{try{return canChoose('end',inclusiveEndDate(baseline,w),constraints);}catch{return false;}};
+      const allowedWeek=w=>{try{return canChoose('end',period.sliderEnd(baseline,w),constraints);}catch{return false;}};
       while(min<=max&&!allowedWeek(min))min++;
       while(max>=min&&!allowedWeek(max))max--;
       range.disabled=start.disabled||min>max;
@@ -130,5 +137,10 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
     onChange(valid);
     return valid;
   }
-  return {refresh,valid:()=>{const c=getConstraints(),a=getValue('start'),b=getValue('end');return c.allowed(a,'start',b)&&c.allowed(b,'end',a);}};
+  return {refresh,valid:()=>!warning(),focusError(){
+    refresh();
+    const field=!start.value?buttons.start:buttons.end;
+    field.focus();
+    status.scrollIntoView({block:'nearest'});
+  }};
 }
