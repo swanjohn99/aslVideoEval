@@ -592,7 +592,7 @@ export async function loadStudentResponse(database,studentId,assignmentId){
   // Retained even after class removal per business-rules.md.
   const row=await db.prepare(`
     SELECT assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,
-           student_revision,published_feedback_revision AS teacher_revision,published_feedback_revision,published_at,locked,
+           student_revision,last_student_request_id,published_feedback_revision AS teacher_revision,published_feedback_revision,published_at,locked,
            submitted_data,published_feedback_data,updated_at
     FROM assignment_response_blobs
     WHERE assignment_id=? AND student_id=?
@@ -610,6 +610,7 @@ export async function loadStudentResponse(database,studentId,assignmentId){
     started_at:row.started_at,
     submitted_at:row.submitted_at??null,
     student_revision:row.student_revision,
+    last_student_request_id:row.last_student_request_id??null,
     teacher_revision:row.teacher_revision, // Legacy student clients compare this field.
     published_feedback_revision:row.published_feedback_revision,
     published_at:row.published_at??null,
@@ -943,7 +944,7 @@ export async function loadTeacherAssignmentResponses(database,teacherId,assignme
   // Zero BLOB reads for inbox/review list.
   const {results}=await db.prepare(`
     SELECT assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,
-           student_revision,teacher_revision,published_at,locked,updated_at
+           student_revision,teacher_revision,last_teacher_request_id,published_at,locked,updated_at
     FROM assignment_response_blobs
     WHERE assignment_id=? AND class_id=?
     ORDER BY COALESCE(submitted_at,started_at) DESC, student_id ASC
@@ -959,6 +960,7 @@ export async function loadTeacherAssignmentResponses(database,teacherId,assignme
     submitted_at:row.submitted_at??null,
     student_revision:row.student_revision,
     teacher_revision:row.teacher_revision,
+    last_teacher_request_id:row.last_teacher_request_id??null,
     published_at:row.published_at??null,
     locked:Boolean(row.locked),
     updated_at:row.updated_at
@@ -972,7 +974,7 @@ export async function loadTeacherStudentResponse(database,teacherId,assignmentId
   const db=primary(database);
   const row=await db.prepare(`
     SELECT assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,
-           student_revision,teacher_revision,published_at,locked,
+           student_revision,teacher_revision,last_teacher_request_id,published_at,locked,
            submitted_data,teacher_feedback_data,published_feedback_data,updated_at
     FROM assignment_response_blobs
     WHERE assignment_id=? AND student_id=?
@@ -995,6 +997,7 @@ export async function loadTeacherStudentResponse(database,teacherId,assignmentId
     submitted_at:row.submitted_at??null,
     student_revision:row.student_revision,
     teacher_revision:row.teacher_revision,
+    last_teacher_request_id:row.last_teacher_request_id??null,
     published_at:row.published_at??null,
     locked:Boolean(row.locked),
     submitted_data,
@@ -1137,12 +1140,19 @@ export async function saveTeacherFeedback(
     hasAccess:hasTeacherAccess
   }),'saveFeedbackDraft');
   if(existing.last_teacher_request_id===client_request_id){
+    const [teacher_feedback_data,published_feedback_data]=await Promise.all([
+      gunzipJson(existing.teacher_feedback_data,null),
+      gunzipJson(existing.published_feedback_data,null)
+    ]);
     return {
       assignment_id:existing.assignment_id,
       student_id:existing.student_id,
       teacher_revision:existing.teacher_revision,
+      last_teacher_request_id:existing.last_teacher_request_id,
       published_at:existing.published_at??null,
       locked:Boolean(existing.locked),
+      teacher_feedback_data,
+      ...(published_feedback_data?{published_feedback_data}:{}),
       replayed:true
     };
   }

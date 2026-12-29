@@ -295,10 +295,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     const snap = controller.snapshot();
     const canonicalFeedback = entry.teacherFeedbackDoc || {schemaVersion: RECORD_SCHEMA_VERSION, comments: [], annotations: []};
     const rev = entry.server?.teacher_revision ?? 0;
+    const lastTeacherRequestId = entry.server?.last_teacher_request_id ?? null;
     const pubAt = entry.server?.published_at ?? null;
     const locked = Boolean(entry.server?.locked);
     if (snap.identity?.assignmentId === String(selected.id) && snap.identity?.studentId === String(studentId)) {
-      controller.onWorkspaceUpdate({canonicalFeedback, teacherRevision: rev, publishedAt: pubAt, locked});
+      controller.onWorkspaceUpdate({canonicalFeedback, teacherRevision: rev, lastTeacherRequestId, publishedAt: pubAt, locked});
     } else {
       controller.open({
         accountId: userId,
@@ -307,12 +308,15 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         studentId,
         canonicalFeedback,
         teacherRevision: rev,
+        lastTeacherRequestId,
         publishedAt: pubAt,
         locked
       });
     }
     const latest = controller.snapshot();
-    if (latest.draft) entry.teacherFeedbackDoc = latest.draft;
+    entry.teacherFeedbackDoc = latest.conflicted
+      ? (latest.canonical || canonicalFeedback)
+      : (latest.draft || canonicalFeedback);
     return controller;
   }
 
@@ -1444,6 +1448,46 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         .filter(c => c.purpose === 'studentTimedComment');
       const feedbackDoc = isTeacher ? entry.teacherFeedbackDoc : entry.publishedFeedbackDoc;
       const generalFeedback = feedbackDoc?.comments || [];
+
+      if (isTeacher) {
+        const fbController = feedbackControllers.get(`${selected?.id || ''}:${studentId}`);
+        const fbSnap = fbController?.snapshot?.();
+        if (fbSnap?.conflicted) {
+          const notice = document.createElement('div');
+          notice.className = 'unit-feedback-conflict';
+          notice.dataset.testid = 'teacher-feedback-conflict';
+          notice.setAttribute('role', 'alert');
+          const msg = document.createElement('p');
+          msg.textContent = fbSnap.lastError || 'Another device changed this feedback. Your unsent local draft is preserved.';
+          const actions = document.createElement('div');
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'unit-text-button';
+          copyBtn.textContent = 'Copy local draft';
+          copyBtn.onclick = async () => {
+            const text = JSON.stringify(fbSnap.draft || {}, null, 2);
+            try {
+              await navigator.clipboard?.writeText?.(text);
+              say('Local feedback draft copied for comparison.');
+            } catch {
+              say('Copy failed. Review the preserved local draft before reloading.', true);
+            }
+          };
+          const reloadBtn = document.createElement('button');
+          reloadBtn.type = 'button';
+          reloadBtn.className = 'unit-text-button';
+          reloadBtn.textContent = 'Discard local draft & load latest';
+          reloadBtn.onclick = () => {
+            const resolved = fbController.reloadServer();
+            entry.teacherFeedbackDoc = resolved.canonical || entry.teacherFeedbackDoc;
+            renderComments();
+            say('Loaded latest saved feedback.');
+          };
+          actions.append(copyBtn, reloadBtn);
+          notice.append(msg, actions);
+          groupEl.append(notice);
+        }
+      }
 
       for (const sub of submissions) {
         groupEl.append(renderRecordCard(sub, {grouped: isTeacher, studentId, allowFeedbackAction: isTeacher}));

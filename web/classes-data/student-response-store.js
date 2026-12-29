@@ -132,7 +132,75 @@ export function createStudentResponseStore({
     }
   }
 
-  function mergeSavedReceipt(prev,receipt,extra={}){
+  const isValidRevision=value=>Number.isSafeInteger(value)&&value>=0;
+
+  function richTextToPlainText(nodes){
+    if(!Array.isArray(nodes))return '';
+    const parts=[];
+    const visit=node=>{
+      if(!node)return;
+      if(typeof node==='string'){parts.push(node);return;}
+      if(typeof node.text==='string')parts.push(node.text);
+      if(Array.isArray(node.children)){
+        for(const child of node.children)visit(child);
+        if(node.type==='paragraph')parts.push('\n');
+      }
+    };
+    for(const node of nodes)visit(node);
+    return parts.join('').trim();
+  }
+
+  function buildPreservedReview(item,patchToSend,error){
+    const comment=patchToSend?.appendComment||patchToSend?.updateComment||null;
+    const video=Array.isArray(comment?.content?.videos)?comment.content.videos[0]:null;
+    const body=richTextToPlainText(comment?.content?.richText)||'';
+    const kind=comment?.purpose==='videoSubmission'
+      ?'Video submission'
+      :comment?.purpose==='writtenSubmission'
+        ?'Written submission'
+        :comment?.purpose==='studentTimedComment'
+          ?'Submission comment'
+          :'Submission edit';
+    const assetId=typeof video?.assetId==='string'&&!video.assetId.startsWith('local:')?video.assetId:null;
+    return {
+      type:'patch_rejected',
+      kind,
+      ...(body?{body}:{}),
+      ...(assetId?{assetId}:{}),
+      ...(item.media_job_id?{jobId:item.media_job_id}:{}),
+      ...(patchToSend?.recordingSource?{recording_source:patchToSend.recordingSource}:{}),
+      client_request_id:item.client_request_id,
+      class_id:item.class_id,
+      assignment_version:item.assignment_version,
+      expected_student_revision:isValidRevision(item.expected_student_revision)?item.expected_student_revision:null,
+      depends_on_request_id:item.depends_on_request_id||null,
+      patch:patchToSend,
+      error:{
+        code:error?.code||null,
+        status:error?.status||409,
+        message:error?.message||'Submission could not be synchronized.'
+      },
+      failed_at:Date.now()
+    };
+  }
+
+  function advanceQueuedPatch(prev,acknowledgedRequestId,nextBaseRevision){
+    const list=Array.isArray(prev?.pending_patches)?[...prev.pending_patches]:[];
+    if(!list.length||list[0]?.client_request_id!==acknowledgedRequestId){
+      return prev;
+    }
+    const remaining=list.slice(1);
+    if(remaining.length&&remaining[0]?.depends_on_request_id===acknowledgedRequestId&&isValidRevision(nextBaseRevision)){
+      remaining[0]={
+        ...remaining[0],
+        expected_student_revision:nextBaseRevision,
+        depends_on_request_id:null
+      };
+    }
+    return {...(prev||{}),pending_patches:remaining};
+  }
+
+  function mergeSavedReceipt(prev,receipt,extra={},requestId=null){
     return {
       ...(prev||{}),
       server:{
@@ -143,6 +211,9 @@ export function createStudentResponseStore({
         started_at:receipt.started_at,
         submitted_at:receipt.submitted_at,
         student_revision:receipt.student_revision,
+        ...(receipt.last_student_request_id||requestId
+          ?{last_student_request_id:receipt.last_student_request_id||requestId}
+          :{}),
         locked:receipt.locked,
         submitted_data:receipt.submitted_data
       },
@@ -157,15 +228,90 @@ export function createStudentResponseStore({
     return video&&typeof video.assetId==='string'&&video.assetId.startsWith('local:')?video:null;
   }
 
-  async function queuePendingPatch({assignment_id,class_id,assignment_version,client_request_id,patch,media_job_id=null}){
-    await writeRecord(assignment_id,prev=>({
-      ...(prev||{}),
-      pending_patches:[...(prev?.pending_patches||[]),{
-        client_request_id,class_id,assignment_version,patch,media_job_id,queued_at:Date.now()
-      }]
-    }));
+  async function queuePendingPatch({
+    assignment_id,
+    class_id,
+    assignment_version,
+    client_request_id,
+    patch,
+    media_job_id=null,
+    expected_student_revision=null,
+    depends_on_request_id=null,
+    attempted=false
+  }){
+    let persistedExpected=null;
+    let persistedDependsOn=null;
+    await writeRecord(assignment_id,prev=>{
+      const prevQueue=Array.isArray(prev?.pending_patches)?prev.pending_patches:[];
+      const prevTail=prevQueue.length?prevQueue[prevQueue.length-1]:null;
+      persistedDependsOn=depends_on_request_id||(prevTail?prevTail.client_request_id:null);
+      persistedExpected=persistedDependsOn
+        ?null
+        :(isValidRevision(expected_student_revision)
+          ?expected_student_revision
+          :(isValidRevision(prev?.server?.student_revision)?prev.server.student_revision:0));
+      return {
+        ...(prev||{}),
+        pending_patches:[...prevQueue,{
+          client_request_id,
+          class_id,
+          assignment_version,
+          expected_student_revision:persistedExpected,
+          depends_on_request_id:persistedDependsOn,
+          attempted:Boolean(attempted),
+          patch,
+          media_job_id,
+          queued_at:Date.now()
+        }]
+      };
+    });
     emitChange({assignmentIds:[assignment_id],reason:'queued'});
-    return {queued:true,assignment_id,class_id,assignment_version,client_request_id,patch,media_job_id};
+    return {
+      queued:true,
+      assignment_id,
+      class_id,
+      assignment_version,
+      client_request_id,
+      expected_student_revision:persistedExpected,
+      depends_on_request_id:persistedDependsOn,
+      patch,
+      media_job_id
+    };
+  }
+
+  async function pauseRejectedChain(assignmentId,headItem,headPatch,error){
+    const newlyPreserved=[];
+    await writeRecord(assignmentId,prev=>{
+      const list=Array.isArray(prev?.pending_patches)?prev.pending_patches:[];
+      if(!list.length||list[0]?.client_request_id!==headItem.client_request_id)return prev;
+      const blockedIds=new Set([headItem.client_request_id]);
+      const preserved=[buildPreservedReview(list[0],headPatch,error)];
+      const remaining=[];
+      for(let i=1;i<list.length;i++){
+        const item=list[i];
+        if(item?.depends_on_request_id&&blockedIds.has(item.depends_on_request_id)){
+          blockedIds.add(item.client_request_id);
+          preserved.push(buildPreservedReview(item,item.patch,{
+            code:'PREDECESSOR_CONFLICT',
+            status:error?.status||409,
+            message:'Paused because an earlier offline submission conflicted with newer server changes.'
+          }));
+        }else{
+          remaining.push(item);
+        }
+      }
+      newlyPreserved.push(...preserved);
+      return {
+        ...(prev||{}),
+        pending_patches:remaining,
+        review:[...(prev?.review||[]),...preserved]
+      };
+    });
+    return newlyPreserved.map((preserved,idx)=>({
+      assignment_id:assignmentId,
+      error:idx===0?error:Object.assign(new Error(preserved.error.message),preserved.error),
+      preserved
+    }));
   }
 
   async function flushPendingPatches(assignmentId){
@@ -176,6 +322,46 @@ export function createStudentResponseStore({
       const queue=Array.isArray(record?.pending_patches)?record.pending_patches:[];
       if(!queue.length)return {flushed,rejected};
       const next=queue[0];
+
+      // Handle pending records lacking trustworthy revision metadata conservatively
+      // without inventing a base from the latest server snapshot.
+      if(next.depends_on_request_id||!isValidRevision(next.expected_student_revision)){
+        const err=Object.assign(
+          new Error('An offline submission is missing its base revision and was preserved for manual review.'),
+          {code:'MISSING_BASE_REVISION',status:409}
+        );
+        rejected.push(...await pauseRejectedChain(assignmentId,next,next.patch,err));
+        continue;
+      }
+
+      const serverRev=isValidRevision(record?.server?.student_revision)?record.server.student_revision:0;
+      const serverLastReq=typeof record?.server?.last_student_request_id==='string'&&record.server.last_student_request_id
+        ?record.server.last_student_request_id
+        :null;
+
+      // Reliable server receipt evidence confirms this exact request was already committed
+      // (lost acknowledgement). Advance the queue and unlock its causal successor.
+      if(serverLastReq&&serverLastReq===next.client_request_id){
+        await writeRecord(assignmentId,prev=>advanceQueuedPatch(prev,next.client_request_id,serverRev));
+        flushed=true;
+        continue;
+      }
+
+      // Compare against the persisted base revision; never substitute a newer server revision.
+      if(next.expected_student_revision!==serverRev){
+        // Only allow an exact-request idempotent replay when this patch was previously attempted
+        // and the server snapshot does not already identify a different winning request.
+        const canCheckLostAck=Boolean(next.attempted)&&!serverLastReq;
+        if(!canCheckLostAck){
+          const err=Object.assign(
+            new Error('A newer submission was saved from another device or tab. Your local draft is preserved.'),
+            {code:'REVISION_CONFLICT',status:409,student_revision:serverRev}
+          );
+          rejected.push(...await pauseRejectedChain(assignmentId,next,next.patch,err));
+          continue;
+        }
+      }
+
       let patchToSend=next.patch;
       const localVideo=pendingVideoAsset(patchToSend);
       if(localVideo){
@@ -203,7 +389,18 @@ export function createStudentResponseStore({
           return {...(prev||{}),pending_patches:list};
         });
       }
-      const expected=record?.server?.student_revision??0;
+
+      if(!next.attempted){
+        await writeRecord(assignmentId,prev=>{
+          const list=Array.isArray(prev?.pending_patches)?[...prev.pending_patches]:[];
+          if(list[0]?.client_request_id===next.client_request_id){
+            list[0]={...list[0],attempted:true};
+          }
+          return {...(prev||{}),pending_patches:list};
+        });
+      }
+
+      const expected=next.expected_student_revision;
       try{
         const receipt=await transport.saveResponse(assignmentId,{
           class_id:next.class_id,
@@ -212,9 +409,11 @@ export function createStudentResponseStore({
           client_request_id:next.client_request_id,
           patch:patchToSend
         });
-        await writeRecord(assignmentId,prev=>mergeSavedReceipt(prev,receipt,{
-          pending_patches:(prev?.pending_patches||[]).slice(1)
-        }));
+        await writeRecord(assignmentId,prev=>advanceQueuedPatch(
+          mergeSavedReceipt(prev,receipt,{},next.client_request_id),
+          next.client_request_id,
+          receipt.student_revision
+        ));
         flushed=true;
       }catch(error){
         // Attachments still uploading are transient: keep in queue for next sync.
@@ -222,27 +421,9 @@ export function createStudentResponseStore({
           return {flushed,rejected};
         }
         // 4xx rejection (including 409 conflicts/locks): never discard pending
-        // student work; preserve it in review[] before advancing the queue.
+        // student work; preserve it and any dependent queued patches in review[].
         if(error?.status&&error.status<500){
-          const preserved={
-            type:'patch_rejected',
-            client_request_id:next.client_request_id,
-            class_id:next.class_id,
-            assignment_version:next.assignment_version,
-            patch:patchToSend,
-            error:{
-              code:error.code||null,
-              status:error.status,
-              message:error.message||'Submission could not be synchronized.'
-            },
-            failed_at:Date.now()
-          };
-          await writeRecord(assignmentId,prev=>({
-            ...(prev||{}),
-            pending_patches:(prev?.pending_patches||[]).slice(1),
-            review:[...(prev?.review||[]),preserved]
-          }));
-          rejected.push({assignment_id:assignmentId,error,preserved});
+          rejected.push(...await pauseRejectedChain(assignmentId,next,patchToSend,error));
           continue;
         }
         // Offline or transient 5xx: preserve remaining patches for next sync.
@@ -449,10 +630,21 @@ export function createStudentResponseStore({
       client_request_id=stableId()
     }){
       const record=await readRecord(assignment_id);
-      const expected=expected_student_revision!==null?expected_student_revision:(record?.server?.student_revision??0);
+      const expected=isValidRevision(expected_student_revision)
+        ?expected_student_revision
+        :(isValidRevision(record?.server?.student_revision)?record.server.student_revision:0);
       const hasQueued=Array.isArray(record?.pending_patches)&&record.pending_patches.length>0;
       if(hasQueued||pendingVideoAsset(patch)){
-        return queuePendingPatch({assignment_id,class_id,assignment_version,client_request_id,patch,media_job_id});
+        return queuePendingPatch({
+          assignment_id,
+          class_id,
+          assignment_version,
+          client_request_id,
+          patch,
+          media_job_id,
+          expected_student_revision:hasQueued?null:expected,
+          attempted:false
+        });
       }
       try{
         const receipt=await transport.saveResponse(assignment_id,{
@@ -462,13 +654,22 @@ export function createStudentResponseStore({
           client_request_id,
           patch
         });
-        await writeRecord(assignment_id,prev=>mergeSavedReceipt(prev,receipt));
+        await writeRecord(assignment_id,prev=>mergeSavedReceipt(prev,receipt,{},client_request_id));
         emitChange({assignmentIds:[assignment_id],reason:'mutation'});
         return receipt;
       }catch(error){
         // Offline or transient 5xx: queue in IndexedDB for automatic replay on sync().
         if(!error?.status||error.status>=500){
-          return queuePendingPatch({assignment_id,class_id,assignment_version,client_request_id,patch,media_job_id});
+          return queuePendingPatch({
+            assignment_id,
+            class_id,
+            assignment_version,
+            client_request_id,
+            patch,
+            media_job_id,
+            expected_student_revision:expected,
+            attempted:true
+          });
         }
         throw error;
       }

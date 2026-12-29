@@ -7,6 +7,29 @@ import {
 } from '../shared/classes-data/studio-records.js';
 
 const copy = value => structuredClone(value);
+const isValidRevision = value => Number.isSafeInteger(value) && value >= 0;
+
+function canonicalJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
+  const keys = Object.keys(value).filter(k => value[k] !== undefined).sort();
+  return '{' + keys.map(k => JSON.stringify(k) + ':' + canonicalJson(value[k])).join(',') + '}';
+}
+
+function normalizePublishIds(publishIds) {
+  if (!Array.isArray(publishIds)) return null;
+  return publishIds.map(id => String(id));
+}
+
+function buildRequestSignature({expected_teacher_revision, teacher_feedback, publish, publish_all, publish_ids}) {
+  return canonicalJson({
+    expected_teacher_revision,
+    teacher_feedback,
+    publish: Boolean(publish),
+    publish_all: Boolean(publish_all),
+    publish_ids: Array.isArray(publish_ids) ? [...publish_ids] : null
+  });
+}
 
 const keyOf = ({accountId, classId, assignmentId, studentId}) =>
   'clipresponse:review-draft:v2:' + JSON.stringify([
@@ -91,6 +114,7 @@ export function createTeacherFeedbackController({
   let baseline = null;
   let draft = null;
   let teacherRevision = 0;
+  let baselineRevision = 0;
   let dirty = false;
   let conflict = false;
   let saving = false;
@@ -116,6 +140,7 @@ export function createTeacherFeedbackController({
       canonical: baseline && copy(baseline),
       draft: draft && copy(draft),
       teacherRevision,
+      baselineRevision,
       dirty,
       conflicted: conflict,
       saving,
@@ -132,11 +157,27 @@ export function createTeacherFeedbackController({
   function persistLocal() {
     if (!identity) throw new Error('No feedback session is open.');
     store.save(identity, {
-      baselineRevision: teacherRevision,
+      baselineRevision,
       document: copy(draft),
       dirty,
       pendingRequest: pendingRequest && copy(pendingRequest)
     });
+  }
+
+  function matchesAcceptedReceipt(savedPending, savedBase, lastTeacherRequestId) {
+    if (!savedPending || typeof savedPending.client_request_id !== 'string' || !savedPending.client_request_id) {
+      return false;
+    }
+    if (typeof lastTeacherRequestId !== 'string' || !lastTeacherRequestId) {
+      return false;
+    }
+    if (savedPending.client_request_id !== lastTeacherRequestId) {
+      return false;
+    }
+    if (savedPending.expected_teacher_revision !== undefined && savedPending.expected_teacher_revision !== savedBase) {
+      return false;
+    }
+    return true;
   }
 
   function open({
@@ -146,6 +187,7 @@ export function createTeacherFeedbackController({
     studentId,
     canonicalFeedback = {},
     teacherRevision: rev = 0,
+    lastTeacherRequestId = null,
     publishedAt: pubAt = null,
     locked: isLocked = false
   }) {
@@ -158,17 +200,57 @@ export function createTeacherFeedbackController({
       assignmentId: String(assignmentId),
       studentId: String(studentId)
     };
+    const serverRev = isValidRevision(Number(rev)) ? Number(rev) : 0;
     baseline = feedbackDocument(canonicalFeedback);
-    teacherRevision = Number(rev) || 0;
+    teacherRevision = serverRev;
+    baselineRevision = serverRev;
     publishedAt = pubAt ?? null;
     locked = Boolean(isLocked);
     const saved = store.load(identity);
-    draft = saved ? feedbackDocument(saved.document) : copy(baseline);
-    dirty = Boolean(saved?.dirty);
-    pendingRequest = saved?.pendingRequest || null;
-    conflict = false;
     saving = false;
     lastError = null;
+    conflict = false;
+    pendingRequest = null;
+    dirty = false;
+    draft = copy(baseline);
+
+    if (saved && (saved.dirty || saved.pendingRequest)) {
+      const savedBase = saved.baselineRevision;
+      const savedDoc = feedbackDocument(saved.document);
+      const savedPending = saved.pendingRequest ? copy(saved.pendingRequest) : null;
+      if (!isValidRevision(savedBase)) {
+        // Conservative handling: never invent a base revision for untrustworthy local records.
+        baselineRevision = null;
+        draft = savedDoc;
+        dirty = true;
+        pendingRequest = savedPending;
+        conflict = true;
+        lastError = 'Saved local feedback draft is missing revision metadata. Review and resolve before saving.';
+      } else if (savedBase === serverRev) {
+        baselineRevision = savedBase;
+        draft = savedDoc;
+        dirty = true;
+        pendingRequest = savedPending;
+        conflict = false;
+      } else if (matchesAcceptedReceipt(savedPending, savedBase, lastTeacherRequestId)) {
+        // Reliable server receipt confirms our exact pending request was already committed.
+        baselineRevision = serverRev;
+        draft = copy(baseline);
+        dirty = false;
+        pendingRequest = null;
+        conflict = false;
+        store.remove(identity);
+      } else {
+        // Server advanced independently; preserve both versions and block save/publish.
+        baselineRevision = savedBase;
+        draft = savedDoc;
+        dirty = true;
+        pendingRequest = savedPending;
+        conflict = true;
+        lastError = 'Another device changed this feedback. Review both versions before saving or publishing.';
+      }
+    }
+
     openedAt++;
     emit();
     return snapshot();
@@ -220,23 +302,51 @@ export function createTeacherFeedbackController({
     if (!identity || saving || conflict) {
       throw new Error('Feedback is busy or has an unresolved conflict.');
     }
+    if (!isValidRevision(baselineRevision)) {
+      conflict = true;
+      lastError = 'Saved local feedback draft is missing revision metadata. Review and resolve before saving.';
+      emit();
+      throw new Error(lastError);
+    }
     const captured = captureEditor(copy(draft));
     if (captured !== undefined) draft = feedbackDocument(captured);
     if (publish && !hasPublicFeedback(draft)) {
       throw new Error('Add public feedback before publishing.');
     }
-    const requestId = pendingRequest?.publish === publish && pendingRequest?.client_request_id
-      ? pendingRequest.client_request_id
-      : makeRequestId();
+    const normalizedPublish = Boolean(publish);
+    const normalizedPublishIds = normalizedPublish ? normalizePublishIds(publishIds) : null;
+    const normalizedPublishAll = Boolean(normalizedPublish && publishAll && !normalizedPublishIds);
+    const expectedRevision = baselineRevision;
+    const feedbackCopy = copy(draft);
+    const signature = buildRequestSignature({
+      expected_teacher_revision: expectedRevision,
+      teacher_feedback: feedbackCopy,
+      publish: normalizedPublish,
+      publish_all: normalizedPublishAll,
+      publish_ids: normalizedPublishIds
+    });
+    const canReuseRequest = Boolean(
+      pendingRequest?.client_request_id &&
+      typeof pendingRequest.payload_signature === 'string' &&
+      pendingRequest.payload_signature === signature
+    );
+    const requestId = canReuseRequest ? pendingRequest.client_request_id : makeRequestId();
     const payload = {
-      expected_teacher_revision: teacherRevision,
+      expected_teacher_revision: expectedRevision,
       client_request_id: requestId,
-      teacher_feedback: copy(draft),
-      publish: Boolean(publish),
-      publish_all: Boolean(publish && publishAll),
-      publish_ids: Array.isArray(publishIds) ? publishIds : null
+      teacher_feedback: feedbackCopy,
+      publish: normalizedPublish,
+      publish_all: normalizedPublishAll,
+      publish_ids: normalizedPublishIds
     };
-    pendingRequest = {client_request_id: requestId, publish: Boolean(publish)};
+    pendingRequest = {
+      client_request_id: requestId,
+      expected_teacher_revision: expectedRevision,
+      publish: normalizedPublish,
+      publish_all: normalizedPublishAll,
+      publish_ids: normalizedPublishIds,
+      payload_signature: signature
+    };
     dirty = true;
     saving = true;
     lastError = null;
@@ -247,10 +357,11 @@ export function createTeacherFeedbackController({
     try {
       const receipt = await sendFeedback(identity, payload);
       if (token !== openedAt) return snapshot();
-      teacherRevision = receipt.teacher_revision ?? teacherRevision + 1;
-      publishedAt = receipt.published_at ?? publishedAt;
-      locked = Boolean(receipt.locked || locked);
-      baseline = feedbackDocument(receipt.teacher_feedback_data || draft);
+      teacherRevision = isValidRevision(receipt?.teacher_revision) ? receipt.teacher_revision : expectedRevision + 1;
+      baselineRevision = teacherRevision;
+      publishedAt = receipt?.published_at ?? publishedAt;
+      locked = Boolean(receipt?.locked || locked);
+      baseline = feedbackDocument(receipt?.teacher_feedback_data || draft);
       draft = copy(baseline);
       dirty = false;
       pendingRequest = null;
@@ -263,22 +374,44 @@ export function createTeacherFeedbackController({
       if (token !== openedAt) return snapshot();
       saving = false;
       lastError = error?.message || 'Feedback save failed.';
-      if (error?.status === 409) conflict = true;
+      if (error?.status === 409) {
+        conflict = true;
+        if (isValidRevision(error?.teacher_revision)) {
+          teacherRevision = error.teacher_revision;
+        }
+      }
       persistLocal();
       emit();
       throw error;
     }
   }
 
-  function onWorkspaceUpdate({canonicalFeedback, teacherRevision: rev, publishedAt: pubAt, locked: isLocked} = {}) {
+  function onWorkspaceUpdate({canonicalFeedback, teacherRevision: rev, lastTeacherRequestId = null, publishedAt: pubAt, locked: isLocked} = {}) {
     if (!identity) return;
     if (pubAt !== undefined) publishedAt = pubAt;
     if (isLocked !== undefined) locked = Boolean(isLocked);
-    if (rev !== undefined && rev !== teacherRevision) {
+    const nextRev = rev !== undefined && isValidRevision(Number(rev)) ? Number(rev) : undefined;
+    if (nextRev !== undefined && nextRev !== teacherRevision) {
       if (dirty || pendingRequest || saving) {
-        conflict = true;
+        if (!saving && isValidRevision(baselineRevision) && matchesAcceptedReceipt(pendingRequest, baselineRevision, lastTeacherRequestId)) {
+          teacherRevision = nextRev;
+          baselineRevision = nextRev;
+          if (canonicalFeedback) baseline = feedbackDocument(canonicalFeedback);
+          draft = copy(baseline);
+          dirty = false;
+          pendingRequest = null;
+          conflict = false;
+          lastError = null;
+          store.remove(identity);
+        } else {
+          teacherRevision = nextRev;
+          if (canonicalFeedback) baseline = feedbackDocument(canonicalFeedback);
+          conflict = true;
+          lastError = 'Another device changed this feedback. Review both versions before saving or publishing.';
+        }
       } else {
-        teacherRevision = rev;
+        teacherRevision = nextRev;
+        baselineRevision = nextRev;
         baseline = feedbackDocument(canonicalFeedback || {});
         draft = copy(baseline);
       }
@@ -289,11 +422,17 @@ export function createTeacherFeedbackController({
     emit();
   }
 
-  function reloadServer({canonicalFeedback, teacherRevision: rev, publishedAt: pubAt, locked: isLocked}) {
+  function reloadServer({
+    canonicalFeedback = baseline,
+    teacherRevision: rev = teacherRevision,
+    publishedAt: pubAt,
+    locked: isLocked
+  } = {}) {
     if (saving) throw new Error('Wait for save to finish before reloading.');
     baseline = feedbackDocument(canonicalFeedback || {});
     draft = copy(baseline);
-    teacherRevision = Number(rev) || 0;
+    teacherRevision = isValidRevision(Number(rev)) ? Number(rev) : 0;
+    baselineRevision = teacherRevision;
     if (pubAt !== undefined) publishedAt = pubAt;
     if (isLocked !== undefined) locked = Boolean(isLocked);
     dirty = false;
