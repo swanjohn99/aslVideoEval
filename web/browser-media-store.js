@@ -10,6 +10,11 @@ const asPromise = request => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(request.error || new Error('IndexedDB request failed'));
 });
+export const DOMAIN_MEDIA_PIN_PREFIX = 'domain-pending:';
+export const isProtectedDomainPin = pin =>
+  typeof pin === 'string' &&
+  (pin.startsWith(DOMAIN_MEDIA_PIN_PREFIX) || pin.startsWith('student-submission:'));
+
 const makeKey = (owner, id) => String(owner) + ':' + String(id);
 const uuid = () => globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2) + Date.now().toString(36);
 
@@ -355,8 +360,18 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
 
   // Use an existing immutable media record without copying or rewriting its Blob.
   // Job, target attachment, and pins become visible in ONE committed transaction.
-  const attachmentEntry = (mediaId, jobId, destination, mutation) => ({
+  const domainPinForAttachment = (target, targetKey, attachment, mutation) => {
+    if (target?.kind === 'student-submission') {
+      return 'student-submission:' + targetKey + ':' + attachment;
+    }
+    if (mutation?.domainPin || mutation?.studioIntent) {
+      return DOMAIN_MEDIA_PIN_PREFIX + targetKey + ':' + attachment;
+    }
+    return 'attachment:' + targetKey + ':' + attachment;
+  };
+  const attachmentEntry = (mediaId, jobId, destination, mutation, pin = null) => ({
     mediaId, jobId, destination,
+    ...(pin ? {pin} : {}),
     ...(mutation.studioIntent ? {studioIntent: structuredClone(mutation.studioIntent)} : {})
   });
   function acceptMedia({mediaId, destination, target, mutation, owner} = {}) {
@@ -373,7 +388,9 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
       request.onsuccess = () => {
         if (request.result) {
           if (request.result.acceptanceFingerprint !== fingerprint) return fail(new Error('IDEMPOTENCY_KEY_REUSED'));
-          set({mediaId,jobId:String(requestId),localRevision:request.result.localRevision});
+          const attachment = mutation.attachment_token || destination.attachment_token || 'media';
+          const pin = domainPinForAttachment(target, targetKey, attachment, mutation);
+          set({mediaId,jobId:String(requestId),localRevision:request.result.localRevision,pin});
           return;
         }
         const check = media.get(mediaKey);
@@ -388,14 +405,12 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
               return fail(new Error('The target is locked for publication or timed final submission.'));
             const localRevision = (previous?.localRevision || 0) + 1;
             const attachment = mutation.attachment_token || destination.attachment_token || 'media';
-            const pin = target?.kind === 'student-submission'
-              ? 'student-submission:' + targetKey + ':' + attachment
-              : 'attachment:' + targetKey + ':' + attachment;
+            const pin = domainPinForAttachment(target, targetKey, attachment, mutation);
             saved.pins = [...new Set([...(saved.pins || []),'upload:' + key,pin])];
             saved.updatedAt = now();
             const record = previous || {key:targetKey,owner:account,target:targetName(target),createdAt:now()};
             record.localRevision = localRevision;
-            record.attachments = {...(record.attachments || {}),[attachment]:attachmentEntry(mediaId,String(requestId),destination,mutation)};
+            record.attachments = {...(record.attachments || {}),[attachment]:attachmentEntry(mediaId,String(requestId),destination,mutation,pin)};
             record.updatedAt = now();
             const job = {key,id:String(requestId),clientRequestId:String(requestId),owner:account,
               mediaId,destination,filename:mutation.filename || destination.filename || null,
@@ -405,7 +420,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
               stage:'local_persisted',status:'queued',attempts:0,nextAttemptAt:0,acknowledgedParts:[],
               acceptanceFingerprint:fingerprint,localRevision,createdAt:now(),updatedAt:now()};
             media.put(saved); jobs.add(job); drafts.put(record);
-            set({mediaId,jobId:job.id,localRevision});
+            set({mediaId,jobId:job.id,localRevision,pin});
           };
         };
       };
@@ -418,6 +433,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     const targetKey = draftKey(target, account);
     const pinsToDrop = new Set([
       'attachment:' + targetKey + ':' + attachmentToken,
+      DOMAIN_MEDIA_PIN_PREFIX + targetKey + ':' + attachmentToken,
       'student-submission:' + targetKey + ':' + attachmentToken
     ]);
     return transact(['media', 'drafts'], 'readwrite', (tx, set) => {
@@ -427,6 +443,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
       req.onsuccess = () => {
         const record = req.result;
         const entry = record?.attachments?.[attachmentToken] || null;
+        if (entry?.pin) pinsToDrop.add(entry.pin);
         const resolvedMediaId = mediaId || entry?.mediaId || null;
         if (record?.attachments && Object.prototype.hasOwnProperty.call(record.attachments, attachmentToken)) {
           const nextAttachments = {...record.attachments};
@@ -810,10 +827,9 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     // cleanup may remove ALL completed local videos (including synced
     // recordings with stale attachment pins); the general quota evictor keeps
     // its existing conservative behavior.
-    const hasProtectedSubmissionPin = media => (media.pins || []).some(pin =>
-      typeof pin === 'string' && pin.startsWith('student-submission:'));
+    const hasProtectedDomainPin = media => (media.pins || []).some(isProtectedDomainPin);
     const eligible = media => ['downloaded','synced'].includes(media.status) &&
-      !hasProtectedSubmissionPin(media) &&
+      !hasProtectedDomainPin(media) &&
       (allowCompleted || (media.disposable && !(media.pins || []).length));
     const account = ownerOf(owner);
     const [media, jobs] = await Promise.all([listMedia(account), listJobs(account)]);

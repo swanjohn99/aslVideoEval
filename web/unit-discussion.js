@@ -47,71 +47,37 @@ import {evaluateStudioPolicy} from '../shared/classes-data/studio-policy.js';
 import {buildAddInstructionPatch} from './studio-authoring-mutations.js';
 import {saveComposerDraft, loadComposerDraft, clearComposerDraft, hasUnsavedComposerDraft} from './studio-draft-state.js';
 import {createTeacherFeedbackController, createReviewDraftStore} from './teacher-feedback-controller.js';
-import {toLocalMediaRef} from './local-media.js';
+import {
+  buildStudioRecordOwner,
+  acceptStudioVideoMedia,
+  forgetPendingVideoAcceptance,
+  resolveCommentDeliveryState
+} from './classes-data/local-first-sync.js';
+
+export {buildStudioRecordOwner};
 
 export function resolveStudentSubmissionDeliveryState(record, {pendingPatches = [], review = [], online = globalThis.navigator?.onLine !== false} = {}) {
-  if (!record?.id) return {state: 'submitted', label: 'Submitted successfully', detail: '', clientRequestId: null};
-  const pending = (pendingPatches || []).find(item => {
-    const comment = item?.patch?.appendComment || item?.patch?.updateComment || null;
-    return comment?.id === record.id;
+  return resolveCommentDeliveryState(record, {
+    pendingItems: pendingPatches,
+    reviewItems: review,
+    online,
+    confirmedState: 'submitted',
+    confirmedLabel: 'Submitted successfully',
+    failedDetail: 'Could not synchronize this submission.',
+    reviewDetail: 'Open Saved work to compare or contact your teacher.'
   });
-  if (pending) {
-    if (pending.sync_state === 'failed') {
-      return {
-        state: 'failed',
-        label: 'Synchronization failed',
-        detail: pending.sync_error?.message || 'Could not synchronize this submission.',
-        jobId: pending.media_job_id || pending.sync_error?.jobId || null,
-        clientRequestId: pending.client_request_id || null
-      };
-    }
-    if (pending.sync_state === 'synchronizing') {
-      return {
-        state: 'synchronizing',
-        label: 'Synchronizing…',
-        detail: 'Uploading and synchronizing in the background.',
-        jobId: pending.media_job_id || null,
-        clientRequestId: pending.client_request_id || null
-      };
-    }
-    return {
-      state: 'local_saved',
-      label: 'Saved on this device',
-      detail: online ? 'Waiting to synchronize.' : 'Offline — will synchronize when reconnected.',
-      jobId: pending.media_job_id || null,
-      clientRequestId: pending.client_request_id || null
-    };
-  }
-  const preserved = (review || []).find(item => {
-    const comment = item?.patch?.appendComment || item?.patch?.updateComment || null;
-    return comment?.id === record.id;
-  });
-  if (preserved) {
-    return {
-      state: 'review',
-      label: 'Preserved for review',
-      detail: preserved.error?.message || 'Open Saved work to compare or contact your teacher.',
-      jobId: preserved.jobId || null,
-      clientRequestId: preserved.client_request_id || null
-    };
-  }
-  return {state: 'submitted', label: 'Submitted successfully', detail: '', jobId: null, clientRequestId: null};
 }
 
-const pendingVideoAcceptances = new WeakMap();
-
-export function buildStudioRecordOwner(selected, studentId = null) {
-  if (selected?.owner) {
-    return selected.owner.scope === 'class' && studentId != null && studentId !== '' && !selected.owner.studentId
-      ? {...selected.owner, studentId: String(studentId)}
-      : structuredClone(selected.owner);
-  }
-  return {
-    scope: 'class',
-    classId: String(selected?.class_id || 'unknown'),
-    itemId: String(selected?.id || 'unknown'),
-    ...(studentId != null && studentId !== '' ? {studentId: String(studentId)} : {})
-  };
+export function resolveLessonCommentDeliveryState(record, {pendingItems = [], reviewItems = [], online = globalThis.navigator?.onLine !== false} = {}) {
+  return resolveCommentDeliveryState(record, {
+    pendingItems,
+    reviewItems,
+    online,
+    confirmedState: 'posted',
+    confirmedLabel: 'Posted',
+    failedDetail: 'Could not synchronize this comment.',
+    reviewDetail: 'Open Saved work to compare or discard.'
+  });
 }
 
 function videoAcceptanceOpKey({userId, selected, mode, purpose, editingRecord, intent, capturedMs}) {
@@ -123,66 +89,11 @@ function videoAcceptanceOpKey({userId, selected, mode, purpose, editingRecord, i
     mode,
     purpose,
     editingRecord?.id ? String(editingRecord.id) : '',
-    purpose === 'studentTimedComment' ? String(intent?.parentId || '') : '',
-    purpose === 'studentTimedComment' ? String(intent?.videoInstanceId || '') : '',
-    purpose === 'studentTimedComment' ? (capturedMs ?? 0) : null
+    String(intent?.studentId || ''),
+    String(intent?.parentId || ''),
+    String(intent?.videoInstanceId || ''),
+    intent?.videoInstanceId ? (capturedMs ?? 0) : null
   ]);
-}
-
-function getPendingVideoAcceptance(file, opKey, requestedClientId = null) {
-  if (!file || typeof file !== 'object') return null;
-  const entry = pendingVideoAcceptances.get(file)?.get(opKey) || null;
-  if (!entry) return null;
-  if (requestedClientId && String(requestedClientId) !== entry.clientRequestId) return null;
-  return entry;
-}
-
-function rememberPendingVideoAcceptance(file, opKey, state) {
-  if (!file || typeof file !== 'object') return;
-  let byOp = pendingVideoAcceptances.get(file);
-  if (!byOp) {
-    byOp = new Map();
-    pendingVideoAcceptances.set(file, byOp);
-  }
-  byOp.set(opKey, state);
-}
-
-function forgetPendingVideoAcceptance(file, opKey) {
-  if (!file || typeof file !== 'object') return;
-  const byOp = pendingVideoAcceptances.get(file);
-  if (!byOp) return;
-  byOp.delete(opKey);
-  if (!byOp.size) pendingVideoAcceptances.delete(file);
-}
-
-async function findJournalAcceptedIntent(session, target, userId, requestedClientId) {
-  if (!requestedClientId || !session?.store?.getDraft) return null;
-  try {
-    const draft = await session.store.getDraft(target, userId);
-    const entry = draft?.attachments?.[String(requestedClientId)] || null;
-    const studioIntent = entry?.studioIntent;
-    if (!entry || !studioIntent || studioIntent.type !== 'student-submission' || !studioIntent.comment || !entry.mediaId) {
-      return null;
-    }
-    const clientRequestId = String(studioIntent.client_request_id || requestedClientId);
-    const mediaId = entry.mediaId;
-    return {
-      clientRequestId,
-      commentId: String(studioIntent.comment.id),
-      videoInstanceId: String(studioIntent.comment?.content?.videos?.[0]?.instanceId || ''),
-      mediaId,
-      localRef: toLocalMediaRef(mediaId),
-      jobId: entry.jobId || clientRequestId,
-      mediaAttachment: {target, attachmentToken: clientRequestId, mediaId, pin: null},
-      comment: structuredClone(studioIntent.comment),
-      recordingSource: studioIntent.recordingSource || 'uploaded',
-      attemptId: studioIntent.attemptId ?? null,
-      expectedStudentRevision: studioIntent.expected_student_revision ?? 0,
-      studioIntent: structuredClone(studioIntent)
-    };
-  } catch {
-    return null;
-  }
 }
 
 function buildStudentVideoComment({editingRecord, commentId, owner, userId, purpose, videoInstanceId, assetRef, intent, capturedMs, now}) {
@@ -212,15 +123,32 @@ function buildStudentVideoComment({editingRecord, commentId, owner, userId, purp
   };
 }
 
-function recordLocalMediaSummary(storage, localRef, jobId, file) {
-  storage.records?.set?.(localRef, {
-    id: localRef,
-    job_id: jobId,
-    kind: 'submission',
-    filename: file.name || 'submission.webm',
-    mime: file.type,
-    size: file.size
-  });
+function buildLessonVideoComment({editingRecord, commentId, owner, userId, isTeacher, videoInstanceId, assetRef, intent, capturedMs, now}) {
+  if (editingRecord) {
+    return {
+      ...editingRecord,
+      owner,
+      authorId: userId,
+      authorRole: isTeacher ? 'teacher' : 'student',
+      content: {richText: [], videos: [{instanceId: videoInstanceId, assetId: assetRef}]},
+      status: 'published',
+      updatedAt: now
+    };
+  }
+  return {
+    id: commentId,
+    owner,
+    authorId: userId,
+    authorRole: isTeacher ? 'teacher' : 'student',
+    purpose: 'discussion',
+    content: {richText: [], videos: [{instanceId: videoInstanceId, assetId: assetRef}]},
+    status: 'published',
+    parentId: intent?.parentId || null,
+    videoInstanceId: intent?.videoInstanceId || null,
+    timestampMs: intent?.videoInstanceId && capturedMs != null ? capturedMs : null,
+    createdAt: now,
+    updatedAt: now
+  };
 }
 
 /** @param {any} [args] */
@@ -245,7 +173,6 @@ export async function acceptStudentVideoSubmission({
     : (intent?.purpose === 'studentTimedComment' ? 'studentTimedComment' : 'videoSubmission');
   const assignmentVersion = selected.definition_revision || 'v1';
   const owner = buildStudioRecordOwner(selected, userId);
-  const session = storage?.mediaSession || null;
   const target = {accountId: String(userId), kind: 'student-submission', id: String(selected.id)};
   const destination = {
     kind: 'submission',
@@ -254,164 +181,43 @@ export async function acceptStudentVideoSubmission({
     class_id: String(selected.class_id || '')
   };
   const opKey = videoAcceptanceOpKey({userId, selected, mode, purpose, editingRecord, intent, capturedMs});
-  let acceptedOp = getPendingVideoAcceptance(file, opKey, ids?.clientRequestId);
-
-  if (session?.saveLocal && session?.acceptMedia) {
-    try {
-      if (typeof storage.waitForMediaQueue === 'function') await storage.waitForMediaQueue();
-      else await session.ready;
-      if (!acceptedOp && ids?.clientRequestId) {
-        acceptedOp = await findJournalAcceptedIntent(session, target, userId, ids.clientRequestId);
-      }
-      if (acceptedOp) {
-        const existingJob = acceptedOp.jobId && session.store?.getJob
-          ? await session.store.getJob(acceptedOp.jobId, userId)
-          : null;
-        if (!existingJob) {
-          const reaccepted = await session.acceptMedia({
-            mediaId: acceptedOp.mediaId,
-            destination,
-            target,
-            mutation: {
-              client_request_id: acceptedOp.clientRequestId,
-              attachment_token: acceptedOp.clientRequestId,
-              filename: file.name || 'submission.webm',
-              recordingSource: acceptedOp.recordingSource,
-              studioIntent: acceptedOp.studioIntent
-            }
-          });
-          acceptedOp = {
-            ...acceptedOp,
-            jobId: reaccepted?.jobId || acceptedOp.clientRequestId,
-            mediaAttachment: {
-              target,
-              attachmentToken: acceptedOp.clientRequestId,
-              mediaId: acceptedOp.mediaId,
-              pin: reaccepted?.pin || acceptedOp.mediaAttachment?.pin || null
-            }
-          };
-        }
-        rememberPendingVideoAcceptance(file, opKey, acceptedOp);
-        recordLocalMediaSummary(storage, acceptedOp.localRef, acceptedOp.jobId, file);
-      } else {
-        const clientRequestId = String(ids?.clientRequestId || uid());
-        const commentId = String(editingRecord?.id || ids?.commentId || uid());
-        const videoInstanceId = String(ids?.videoInstanceId || uid());
-        const recordingSource = file?.recordingSource === 'camera' || file?.recordingSource === 'recorded' ? 'camera' : 'uploaded';
-        const saved = await session.saveLocal({
-          blob: file,
-          kind: recordingSource === 'camera' ? 'recording' : 'upload',
-          context: {
-            assignment_id: selected.id,
-            class_id: selected.class_id,
-            client_request_id: clientRequestId
-          }
-        });
-        const mediaId = saved?.media?.id || saved?.id;
-        if (!mediaId) throw new Error('Local media storage did not return a media ID.');
-        const localRef = toLocalMediaRef(mediaId);
-        const comment = buildStudentVideoComment({
-          editingRecord,
-          commentId,
-          owner,
-          userId,
-          purpose,
-          videoInstanceId,
-          assetRef: localRef,
-          intent,
-          capturedMs,
-          now
-        });
-        const studioIntent = {
-          type: 'student-submission',
-          assignment_id: String(selected.id),
-          class_id: String(selected.class_id || ''),
-          assignment_version: assignmentVersion,
-          client_request_id: clientRequestId,
-          mode,
-          comment,
-          recordingSource,
-          attemptId: file?.evaluationAttemptId ?? null,
-          expected_student_revision: expectedStudentRevision
-        };
-        const accepted = await session.acceptMedia({
-          mediaId,
-          destination,
-          target,
-          mutation: {
-            client_request_id: clientRequestId,
-            attachment_token: clientRequestId,
-            filename: file.name || 'submission.webm',
-            recordingSource,
-            studioIntent
-          }
-        });
-        const jobId = accepted?.jobId || clientRequestId;
-        const mediaAttachment = {target, attachmentToken: clientRequestId, mediaId, pin: accepted?.pin || null};
-        acceptedOp = {
-          clientRequestId,
-          commentId,
-          videoInstanceId,
-          mediaId,
-          localRef,
-          jobId,
-          mediaAttachment,
-          comment,
-          recordingSource,
-          attemptId: file?.evaluationAttemptId ?? null,
-          expectedStudentRevision,
-          studioIntent
-        };
-        rememberPendingVideoAcceptance(file, opKey, acceptedOp);
-        storage.queueThumbnailsForJob?.(jobId, file);
-        recordLocalMediaSummary(storage, localRef, jobId, file);
-      }
-    } catch (error) {
-      throw new Error(
-        `Could not save video on this device (${error?.message || 'storage error'}). Your recording is still preserved; try again before closing.`,
-        {cause: error}
-      );
-    }
-  } else if (typeof storage?.saveVideo === 'function') {
-    if (!acceptedOp) {
-      const clientRequestId = String(ids?.clientRequestId || uid());
-      const commentId = String(editingRecord?.id || ids?.commentId || uid());
-      const videoInstanceId = String(ids?.videoInstanceId || uid());
-      const recordingSource = file?.recordingSource === 'camera' || file?.recordingSource === 'recorded' ? 'camera' : 'uploaded';
-      const saved = await storage.saveVideo(file, destination);
-      const localRef = saved.id;
-      const jobId = saved.job_id || null;
-      const comment = buildStudentVideoComment({
-        editingRecord,
-        commentId,
-        owner,
-        userId,
-        purpose,
-        videoInstanceId,
-        assetRef: localRef,
-        intent,
-        capturedMs,
-        now
-      });
-      acceptedOp = {
-        clientRequestId,
-        commentId,
-        videoInstanceId,
-        mediaId: null,
-        localRef,
-        jobId,
-        mediaAttachment: null,
-        comment,
-        recordingSource,
-        attemptId: file?.evaluationAttemptId ?? null,
-        expectedStudentRevision,
-        studioIntent: null
-      };
-      rememberPendingVideoAcceptance(file, opKey, acceptedOp);
-    }
-  } else {
-    throw new Error('Local video storage is unavailable. Your recording is still preserved; reload and try again.');
-  }
+  const acceptedOp = await acceptStudioVideoMedia({
+    file,
+    storage,
+    userId,
+    target,
+    destination,
+    opKey,
+    intentType: 'student-submission',
+    editingRecord,
+    expectedRevision: expectedStudentRevision,
+    ids,
+    saveLocalContext: {assignment_id: selected.id, class_id: selected.class_id},
+    buildComment: ({commentId, videoInstanceId, assetRef}) => buildStudentVideoComment({
+      editingRecord,
+      commentId,
+      owner,
+      userId,
+      purpose,
+      videoInstanceId,
+      assetRef,
+      intent,
+      capturedMs,
+      now
+    }),
+    buildStudioIntent: ({clientRequestId, comment, recordingSource, expectedRevision}) => ({
+      type: 'student-submission',
+      assignment_id: String(selected.id),
+      class_id: String(selected.class_id || ''),
+      assignment_version: assignmentVersion,
+      client_request_id: clientRequestId,
+      mode,
+      comment,
+      recordingSource,
+      attemptId: file?.evaluationAttemptId ?? null,
+      expected_student_revision: expectedRevision
+    })
+  });
 
   const {mediaId, localRef, jobId, clientRequestId, comment, mediaAttachment, recordingSource, attemptId} = acceptedOp;
 
@@ -433,7 +239,7 @@ export async function acceptStudentVideoSubmission({
     attemptId,
     mediaJobId: jobId,
     mediaAttachment,
-    expected_student_revision: acceptedOp.expectedStudentRevision,
+    expected_student_revision: acceptedOp.expectedRevision,
     client_request_id: clientRequestId
   });
   forgetPendingVideoAcceptance(file, opKey);
@@ -445,6 +251,127 @@ export async function acceptStudentVideoSubmission({
     }).catch(() => {});
   }
   return {comment, localRef, mediaId, jobId, clientRequestId, mediaAttachment, receipt};
+}
+
+/** @param {any} [args] */
+export async function acceptLessonVideoComment({
+  file,
+  storage,
+  commentController,
+  userId,
+  isTeacher = false,
+  selected,
+  intent = null,
+  capturedMs = null,
+  expectedRevision = 0,
+  now = Date.now(),
+  ids = null,
+  onBeforeStoreWrite = null
+} = {}) {
+  if (!file) throw new Error('Select or record a video before posting.');
+  if (!selected?.id || !userId) throw new Error('Lesson context is unavailable.');
+  const opts = studioCommentOptions(selected, {isTeacher});
+  if (!studioCommentFormatAllowed(opts, {video: true, text: false})) {
+    throw new Error('Video comments are disabled for this class.');
+  }
+  const editingRecord = intent?.editingRecord || null;
+  const mode = editingRecord ? 'update' : 'append';
+  const scope = isTeacher && intent?.studentId
+    ? 'replies'
+    : (isTeacher ? 'teacher' : 'student');
+  const ownerStudentId = scope === 'teacher'
+    ? null
+    : (isTeacher ? String(intent.studentId) : String(userId));
+  const owner = buildStudioRecordOwner(selected, ownerStudentId);
+  const target = {accountId: String(userId), kind: 'lesson-comment', id: String(selected.id)};
+  const destination = {
+    kind: 'comment',
+    filename: file.name || 'comment.webm',
+    lesson_id: String(selected.id),
+    class_id: String(selected.class_id || '')
+  };
+  const opKey = videoAcceptanceOpKey({
+    userId,
+    selected,
+    mode,
+    purpose: 'discussion',
+    editingRecord,
+    intent,
+    capturedMs
+  });
+  const acceptedOp = await acceptStudioVideoMedia({
+    file,
+    storage,
+    userId,
+    target,
+    destination,
+    opKey,
+    intentType: 'lesson-comment',
+    editingRecord,
+    expectedRevision,
+    ids,
+    saveLocalContext: {lesson_id: selected.id, class_id: selected.class_id},
+    buildComment: ({commentId, videoInstanceId, assetRef}) => buildLessonVideoComment({
+      editingRecord,
+      commentId,
+      owner,
+      userId,
+      isTeacher,
+      videoInstanceId,
+      assetRef,
+      intent,
+      capturedMs,
+      now
+    }),
+    buildStudioIntent: ({clientRequestId, comment, recordingSource, expectedRevision: expRev}) => ({
+      type: 'lesson-comment',
+      lesson_id: String(selected.id),
+      class_id: String(selected.class_id || ''),
+      scope,
+      student_id: ownerStudentId,
+      isTeacher: Boolean(isTeacher),
+      client_request_id: clientRequestId,
+      mode,
+      comment,
+      recordingSource,
+      expected_revision: expRev
+    })
+  });
+
+  const {mediaId, localRef, jobId, clientRequestId, comment, mediaAttachment} = acceptedOp;
+
+  if (typeof onBeforeStoreWrite === 'function') {
+    await onBeforeStoreWrite({mediaId, jobId, clientRequestId, comment, localRef, mediaAttachment});
+  }
+
+  if (!commentController) {
+    throw new Error('Local comment storage is unavailable.');
+  }
+  const receipt = mode === 'update'
+    ? await commentController.updateComment({
+        lessonId: selected.id,
+        classId: selected.class_id,
+        scope,
+        studentId: ownerStudentId,
+        comment,
+        expectedRevision: acceptedOp.expectedRevision,
+        clientRequestId,
+        mediaJobId: jobId,
+        mediaAttachment
+      })
+    : await commentController.appendComment({
+        lessonId: selected.id,
+        classId: selected.class_id,
+        scope,
+        studentId: ownerStudentId,
+        comment,
+        expectedRevision: acceptedOp.expectedRevision,
+        clientRequestId,
+        mediaJobId: jobId,
+        mediaAttachment
+      });
+  forgetPendingVideoAcceptance(file, opKey);
+  return {comment, localRef, mediaId, jobId, clientRequestId, mediaAttachment, scope, studentId: ownerStudentId, receipt};
 }
 
 /** @type {CloudflareStorage | undefined} */
@@ -494,7 +421,9 @@ export function resolveDiscussionCommentController({storage = null, userId = nul
     controller: createCommentController({
       accountId: userId,
       isTeacher: role,
-      request: requester
+      request: requester,
+      mediaStorage: storage,
+      mediaSession: storage?.mediaSession || null
     }),
     owned: true
   };
@@ -747,6 +676,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   let lessonStudentThreads = []; // [{ student_id, student_name, student_revision, teacher_revision, reviewed_at, comments, replies }]
   let lessonTeacherRevision = 0;
   let lessonCommentsPrivate = false;
+  let lessonPendingItems = [];
+  let lessonReviewItems = [];
   let assignmentResponsesByStudent = new Map(); // studentId -> { server, submittedComments, teacherFeedbackDoc, publishedFeedbackDoc }
   const feedbackControllers = new Map();
   let feedbackDraftStore = createFallbackDraftStore();
@@ -1517,6 +1448,94 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     );
   }
 
+  function isLessonDiscussionVideoIntent(intent = composerIntent) {
+    return Boolean(
+      !embedded &&
+      selected &&
+      !selected.is_assignment &&
+      intent?.purpose === 'discussion'
+    );
+  }
+
+  function lessonScopeContext(intent) {
+    if (isTeacher && intent?.studentId) {
+      const thread = lessonStudentThreads.find(t => t.student_id === intent.studentId);
+      return {
+        scope: 'replies',
+        studentId: String(intent.studentId),
+        expectedRevision: thread?.teacher_revision ?? 0
+      };
+    }
+    if (isTeacher) {
+      return {
+        scope: 'teacher',
+        studentId: null,
+        expectedRevision: lessonTeacherRevision
+      };
+    }
+    const ownThread = lessonStudentThreads.find(t => t.student_id === userId);
+    return {
+      scope: 'student',
+      studentId: String(userId),
+      expectedRevision: ownThread?.student_revision ?? 0
+    };
+  }
+
+  function applyLessonProjection(localData) {
+    if (!localData) return false;
+    const state = localData.state;
+    if (state) {
+      lessonTeacherComments = state.teacher_comments || [];
+      lessonStudentThreads = state.student_threads || [];
+      lessonTeacherRevision = state.teacher_revision ?? 0;
+      lessonCommentsPrivate = Boolean(state.comments_private);
+    }
+    lessonPendingItems = Array.isArray(localData.pendingItems) ? localData.pendingItems : [];
+    lessonReviewItems = Array.isArray(localData.reviewItems) ? localData.reviewItems : [];
+    return Boolean(state);
+  }
+
+  async function refreshLocalLessonProjection() {
+    if (!commentController || !selected || selected.is_assignment) return false;
+    if (typeof commentController.getLocalState === 'function') {
+      const localData = await commentController.getLocalState(selected.id, selected.class_id);
+      return applyLessonProjection(localData);
+    }
+    return false;
+  }
+
+  async function acceptAndDisplayLessonVideo(file) {
+    if (!selected || !composerIntent) throw new Error('Lesson context is unavailable.');
+    const intent = composerIntent;
+    const {expectedRevision} = lessonScopeContext(intent);
+    const result = await acceptLessonVideoComment({
+      file,
+      storage,
+      commentController,
+      userId,
+      isTeacher: Boolean(isTeacher),
+      selected,
+      intent,
+      capturedMs,
+      expectedRevision
+    });
+    await refreshLocalLessonProjection();
+    if (intent.editingRecord?.content?.videos?.length) {
+      closeComposer();
+    } else {
+      clearPendingVideo();
+    }
+    renderComments();
+    const videoPlacement = result.comment?.content?.videos?.[0] || null;
+    if (videoPlacement) {
+      loadStageVideo(result.comment, videoPlacement);
+    }
+    say(globalThis.navigator?.onLine === false
+      ? 'Video comment saved on this device. Will synchronize when reconnected.'
+      : 'Video comment saved on this device. Synchronizing…');
+    return result;
+  }
+
   async function acceptAndDisplayStudentVideo(file) {
     if (!selected || !composerIntent) throw new Error('Assignment context is unavailable.');
     const intent = composerIntent;
@@ -1782,70 +1801,149 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   }
 
   async function postLessonDiscussionComment(intent, comment) {
+    const {scope, studentId, expectedRevision} = lessonScopeContext(intent);
+    if (commentController?.appendComment && commentController?.updateComment) {
+      const args = {
+        lessonId: selected.id,
+        classId: selected.class_id,
+        scope,
+        studentId,
+        comment,
+        expectedRevision
+      };
+      return intent.editingRecord
+        ? commentController.updateComment(args)
+        : commentController.appendComment(args);
+    }
     const lessonPath = `/api/classes-data/lessons/${encodeURIComponent(selected.id)}`;
     if (isTeacher && intent.studentId) {
       const thread = lessonStudentThreads.find(t => t.student_id === intent.studentId);
+      const nextReplies = intent.editingRecord
+        ? (thread?.replies || []).map(r => (r.id === comment.id ? comment : r))
+        : [...(thread?.replies || []), comment];
       await commentController.request(`${lessonPath}/student-comments/${encodeURIComponent(intent.studentId)}/replies`, {
         method: 'POST',
         body: JSON.stringify({
           class_id: selected.class_id,
           expected_teacher_revision: thread?.teacher_revision ?? 0,
           client_request_id: uid(),
-          replies: [...(thread?.replies || []), comment]
+          replies: nextReplies
         })
       });
-      return;
+      return {queued: false};
     }
     if (isTeacher) {
+      const nextComments = intent.editingRecord
+        ? lessonTeacherComments.map(c => (c.id === comment.id ? comment : c))
+        : [...lessonTeacherComments, comment];
       await commentController.request(`${lessonPath}/teacher-comments`, {
         method: 'POST',
         body: JSON.stringify({
           class_id: selected.class_id,
           expected_revision: lessonTeacherRevision,
           client_request_id: uid(),
-          comments: [...lessonTeacherComments, comment]
+          comments: nextComments
         })
       });
-      return;
+      return {queued: false};
     }
     const ownThread = lessonStudentThreads.find(t => t.student_id === userId);
+    const nextComments = intent.editingRecord
+      ? (ownThread?.comments || []).map(c => (c.id === comment.id ? comment : c))
+      : [...(ownThread?.comments || []), comment];
     await commentController.request(`${lessonPath}/student-comments`, {
       method: 'POST',
       body: JSON.stringify({
         class_id: selected.class_id,
         expected_student_revision: ownThread?.student_revision ?? 0,
         client_request_id: uid(),
-        comments: [...(ownThread?.comments || []), comment]
+        comments: nextComments
       })
     });
+    return {queued: false};
+  }
+
+  async function deleteLessonDiscussionComment(record, studentId = null) {
+    if (!selected || !commentController) return;
+    const scope = isTeacher && studentId
+      ? 'replies'
+      : (isTeacher ? 'teacher' : 'student');
+    const targetStudentId = scope === 'teacher' ? null : String(studentId || userId);
+    const thread = targetStudentId ? lessonStudentThreads.find(t => t.student_id === targetStudentId) : null;
+    const expectedRevision = scope === 'teacher'
+      ? lessonTeacherRevision
+      : scope === 'replies'
+        ? (thread?.teacher_revision ?? 0)
+        : (thread?.student_revision ?? 0);
+    say('Removing comment…');
+    try {
+      if (commentController.deleteComment) {
+        await commentController.deleteComment({
+          lessonId: selected.id,
+          classId: selected.class_id,
+          scope,
+          studentId: targetStudentId,
+          commentId: record.id,
+          expectedRevision
+        });
+        await refreshLocalLessonProjection();
+        renderComments();
+        say(globalThis.navigator?.onLine === false
+          ? 'Deletion saved on this device. Will synchronize when reconnected.'
+          : 'Deletion saved on this device. Synchronizing…');
+      }
+    } catch (error) {
+      say(error?.message || 'Could not remove comment.', true);
+    }
   }
 
   async function submitLessonDiscussionComposer({intent, richText, hasText, uploadedAssetId, status, now, commentId}) {
-    const videos = uploadedAssetId ? [{instanceId: uid(), assetId: uploadedAssetId}] : [];
+    const orig = intent.editingRecord || null;
+    const videos = uploadedAssetId
+      ? [{instanceId: uid(), assetId: uploadedAssetId}]
+      : (orig?.content?.videos?.length && !hasText ? orig.content.videos : []);
     const opts = studioCommentOptions(selected, {isTeacher});
     if (!studioCommentFormatAllowed(opts, {video: videos.length > 0, text: hasText})) {
       throw new Error('This comment format is disabled for this class.');
     }
     const ownerStudentId = isTeacher && intent.studentId ? intent.studentId : (!isTeacher ? userId : null);
-    const comment = {
-      id: commentId,
-      owner: currentOwner(ownerStudentId),
-      authorId: userId,
-      authorRole: isTeacher ? 'teacher' : 'student',
-      purpose: 'discussion',
-      content: {richText, videos},
-      status,
-      parentId: intent.parentId || null,
-      videoInstanceId: intent.videoInstanceId || null,
-      timestampMs: intent.videoInstanceId && capturedMs != null ? capturedMs : null,
-      createdAt: now,
-      updatedAt: now
-    };
-    await postLessonDiscussionComment(intent, comment);
+    const comment = orig
+      ? {
+          ...orig,
+          owner: currentOwner(ownerStudentId),
+          authorId: userId,
+          authorRole: isTeacher ? 'teacher' : 'student',
+          content: {richText, videos},
+          status,
+          updatedAt: now
+        }
+      : {
+          id: commentId,
+          owner: currentOwner(ownerStudentId),
+          authorId: userId,
+          authorRole: isTeacher ? 'teacher' : 'student',
+          purpose: 'discussion',
+          content: {richText, videos},
+          status,
+          parentId: intent.parentId || null,
+          videoInstanceId: intent.videoInstanceId || null,
+          timestampMs: intent.videoInstanceId && capturedMs != null ? capturedMs : null,
+          createdAt: now,
+          updatedAt: now
+        };
+    const receipt = await postLessonDiscussionComment(intent, comment);
     if (hasText) clearActiveDraft(intent);
     closeComposer();
-    await loadComments({force: true});
-    say('Comment posted.');
+    if (receipt?.queued) {
+      await refreshLocalLessonProjection();
+      renderComments();
+      say(globalThis.navigator?.onLine === false
+        ? 'Comment saved on this device. Will synchronize when reconnected.'
+        : 'Comment saved on this device. Synchronizing…');
+    } else {
+      await loadComments({force: true});
+      say(orig ? 'Comment updated.' : 'Comment posted.');
+    }
   }
 
   async function submitComposer(status = 'published') {
@@ -1861,7 +1959,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       const {rich_text: rawRichText} = composerEditor.read();
       const isAssignmentSubmission = isAssignmentSubmissionIntent(intent);
       const isStudentAssignment = !embedded && !isTeacher && Boolean(selected?.is_assignment) && (isAssignmentSubmission || intent.purpose === 'studentTimedComment');
-      if (!isStudentAssignment) {
+      const isLessonDiscussion = !embedded && !selected?.is_assignment && intent.purpose === 'discussion';
+      if (!isStudentAssignment && !isLessonDiscussion) {
         await ensureCommentAttachmentsReady(storage, rawRichText);
       }
       const hasText = hasRichTextContent(rawRichText);
@@ -1878,7 +1977,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         throw new Error('Video and text comments must be submitted separately. Remove the video or clear the text.');
       }
       const richText = hasVideo ? [] : rawRichText;
-      const {uploadedAssetId, uploadedMediaJobId} = await savePendingComposerVideo({allowForegroundSync: !isStudentAssignment});
+      const {uploadedAssetId, uploadedMediaJobId} = await savePendingComposerVideo({allowForegroundSync: !isStudentAssignment && !isLessonDiscussion});
 
       if (isAssignmentSubmission || intent.purpose === 'studentTimedComment') {
         await submitStudentAssignmentComposer({intent, rawRichText, hasText, uploadedAssetId, uploadedMediaJobId, now, commentId});
@@ -1938,6 +2037,21 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       statusBadge.textContent = delivery.label;
       if (delivery.detail) statusBadge.title = delivery.detail;
       meta.append(statusBadge);
+    }
+    if (!embedded && !selected?.is_assignment && record.purpose === 'discussion' && record.authorId === userId) {
+      const delivery = resolveLessonCommentDeliveryState(record, {
+        pendingItems: lessonPendingItems,
+        reviewItems: lessonReviewItems
+      });
+      if (delivery.state !== 'posted') {
+        const statusBadge = document.createElement('span');
+        statusBadge.className = 'unit-comment-badge unit-delivery-status';
+        statusBadge.dataset.deliveryStatus = delivery.state;
+        statusBadge.dataset.testid = 'comment-delivery-status';
+        statusBadge.textContent = delivery.label;
+        if (delivery.detail) statusBadge.title = delivery.detail;
+        meta.append(statusBadge);
+      }
     }
     if (record.timestampMs != null) {
       const tsBtn = document.createElement('button');
@@ -2056,6 +2170,89 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     actions.append(delFbBtn);
   }
 
+  function appendLessonDiscussionActions(actions, record, studentId) {
+    if (embedded || selected?.is_assignment || record.purpose !== 'discussion') return;
+    const isOwn = record.authorId === userId && record.authorRole === (isTeacher ? 'teacher' : 'student');
+    if (isOwn) {
+      const delivery = resolveLessonCommentDeliveryState(record, {
+        pendingItems: lessonPendingItems,
+        reviewItems: lessonReviewItems
+      });
+      if (delivery.state === 'failed') {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'unit-text-button';
+        retryBtn.dataset.retryComment = record.id;
+        retryBtn.dataset.testid = 'retry-comment-sync';
+        retryBtn.textContent = 'Retry sync';
+        retryBtn.onclick = async () => {
+          retryBtn.disabled = true;
+          try {
+            if (delivery.jobId && typeof storage?.mediaSession?.retry === 'function') {
+              await storage.mediaSession.retry(delivery.jobId).catch(() => {});
+            }
+            await commentController?.flushPending?.({lessonId: selected.id, classId: selected.class_id});
+            say('Retrying synchronization…');
+          } catch (error) {
+            say(error?.message || 'Could not retry synchronization.', true);
+          } finally {
+            retryBtn.disabled = false;
+          }
+        };
+        actions.append(retryBtn);
+      }
+      const policy = currentPolicy();
+      const isVideoRecord = Boolean(record.content?.videos?.length);
+      const canEdit = isTeacher
+        ? policy.can('addDiscussionComment')
+        : (isVideoRecord ? policy.can('addVideoDiscussionComment') : policy.can('addTextDiscussionComment'));
+      if (canEdit) {
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'unit-text-button';
+        editBtn.dataset.editComment = record.id;
+        editBtn.textContent = 'Edit';
+        editBtn.onclick = () => openComposer({
+          purpose: 'discussion',
+          editingRecord: record,
+          parentId: record.parentId || null,
+          studentId: isTeacher && record.parentId ? (studentId || record.owner?.studentId || null) : null,
+          videoInstanceId: record.videoInstanceId || null,
+          timestampMs: record.timestampMs ?? null,
+          targetLabel: record.authorName || 'comment'
+        });
+        actions.append(editBtn);
+      }
+      if (isTeacher || policy.can('addDiscussionComment')) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'unit-text-button';
+        delBtn.dataset.deleteComment = record.id;
+        delBtn.textContent = 'Delete';
+        delBtn.onclick = () => {
+          if (confirm('Delete this comment?')) {
+            const replyStudentId = isTeacher && record.parentId ? (studentId || record.owner?.studentId || null) : null;
+            void deleteLessonDiscussionComment(record, replyStudentId);
+          }
+        };
+        actions.append(delBtn);
+      }
+    }
+    if (!record.parentId && currentPolicy().can('replyDiscussionComment')) {
+      const replyBtn = document.createElement('button');
+      replyBtn.type = 'button';
+      replyBtn.className = 'unit-text-button';
+      replyBtn.textContent = 'Reply';
+      replyBtn.onclick = () => openComposer({
+        purpose: 'discussion',
+        parentId: record.id,
+        studentId: isTeacher && record.authorRole === 'student' ? record.authorId : null,
+        targetLabel: record.authorName || 'comment'
+      });
+      actions.append(replyBtn);
+    }
+  }
+
   function renderRecordActions(record, {studentId, allowFeedbackAction}) {
     const actions = document.createElement('div');
     actions.className = 'unit-comment-actions';
@@ -2078,21 +2275,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     }
     appendStudentSubmissionActions(actions, record);
     appendTeacherFeedbackActions(actions, record, studentId);
-    if (!embedded && !selected?.is_assignment && !record.parentId && record.purpose === 'discussion') {
-      if (currentPolicy().can('replyDiscussionComment')) {
-        const replyBtn = document.createElement('button');
-        replyBtn.type = 'button';
-        replyBtn.className = 'unit-text-button';
-        replyBtn.textContent = 'Reply';
-        replyBtn.onclick = () => openComposer({
-          purpose: 'discussion',
-          parentId: record.id,
-          studentId: isTeacher && record.authorRole === 'student' ? record.authorId : null,
-          targetLabel: record.authorName || 'comment'
-        });
-        actions.append(replyBtn);
-      }
-    }
+    appendLessonDiscussionActions(actions, record, studentId);
     return actions;
   }
 
@@ -2406,12 +2589,24 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       }
       if (!commentController) return {changed: false};
       const path = `/api/classes-data/lessons/${encodeURIComponent(selected.id)}/comments?class_id=${encodeURIComponent(selected.class_id)}${selected.comments_private ? '&private=1' : ''}`;
+      // Immediately render cached + optimistic local state before waiting on network.
+      if (await refreshLocalLessonProjection()) {
+        renderComments();
+        if (localOnly) {
+          if (!silent) say('');
+          return {changed: true};
+        }
+      }
       const {state, changed} = await commentController.sync(path, {force, manifest});
       if (destroyed) return {changed: false};
-      lessonTeacherComments = state?.teacher_comments || [];
-      lessonStudentThreads = state?.student_threads || [];
-      lessonTeacherRevision = state?.teacher_revision ?? 0;
-      lessonCommentsPrivate = Boolean(state?.comments_private);
+      if (typeof commentController.getLocalState === 'function') {
+        await refreshLocalLessonProjection();
+      } else {
+        lessonTeacherComments = state?.teacher_comments || [];
+        lessonStudentThreads = state?.student_threads || [];
+        lessonTeacherRevision = state?.teacher_revision ?? 0;
+        lessonCommentsPrivate = Boolean(state?.comments_private);
+      }
       renderComments();
       if (!silent) say('');
       return {changed};
@@ -2518,16 +2713,18 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       const file = fileInput.files?.[0];
       fileInput.value = '';
       if (!file) return;
-      if (isStudentAssignmentVideoIntent()) {
+      if (isStudentAssignmentVideoIntent() || isLessonDiscussionVideoIntent()) {
+        const isLesson = isLessonDiscussionVideoIntent();
         openVideoPopup({
           file,
           src: null,
           assetId: null,
-          title: file.name || 'Review video before submitting',
+          title: file.name || (isLesson ? 'Review video before posting' : 'Review video before submitting'),
           storage,
           onUse: async acceptedFile => {
             acceptedFile.recordingSource = 'uploaded';
-            await acceptAndDisplayStudentVideo(acceptedFile);
+            if (isLesson) await acceptAndDisplayLessonVideo(acceptedFile);
+            else await acceptAndDisplayStudentVideo(acceptedFile);
           }
         });
         return;
@@ -2629,6 +2826,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     recordingActive = true;
     const isSub = isAssignmentSubmissionIntent(composerIntent);
     const isStudentVideo = isStudentAssignmentVideoIntent();
+    const isLessonVideo = isLessonDiscussionVideoIntent();
+    const immediateVideoAcceptance = isStudentVideo || isLessonVideo;
     const timeLimitSeconds = isSub
       ? (selected?.assessment?.time_limit_seconds ?? selected?.time_limit_seconds ?? null)
       : null;
@@ -2636,7 +2835,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       ? Boolean(selected?.assessment?.continuous_recording || selected?.continuous_recording_only)
       : false;
     void recordStudentSubmission({
-      submitLabel: isStudentVideo ? 'Use video' : 'Attach video',
+      submitLabel: immediateVideoAcceptance ? 'Use video' : 'Attach video',
       maxDurationSeconds: timeLimitSeconds,
       continuousRecordingOnly: continuousRecording,
       onClose: () => { recordingActive = false; },
@@ -2644,6 +2843,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         recordedFile.recordingSource = 'camera';
         if (isStudentVideo) {
           await acceptAndDisplayStudentVideo(recordedFile);
+          return;
+        }
+        if (isLessonVideo) {
+          await acceptAndDisplayLessonVideo(recordedFile);
           return;
         }
         clearPendingVideo();
@@ -2665,6 +2868,18 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       if (Array.isArray(detail?.assignmentIds) && detail.assignmentIds.includes(selected.id) &&
           ['sync', 'queued', 'status', 'review', 'refresh'].includes(detail.reason)) {
         void loadComments({silent: true, localOnly: detail.reason !== 'sync'});
+      }
+    })
+    : null;
+
+  const unsubscribeLessonComments = !embedded && commentController?.subscribe
+    ? commentController.subscribe(changedKey => {
+      if (destroyed || !selected || selected.is_assignment) return;
+      const expectedKey = JSON.stringify([selected.class_id, selected.id]);
+      if (changedKey === expectedKey) {
+        void refreshLocalLessonProjection().then(updated => {
+          if (updated && !destroyed) renderComments();
+        });
       }
     })
     : null;
@@ -2719,6 +2934,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       clearPendingVideo();
       composerEditor.cancelPending();
       unsubscribeStudentResponses?.();
+      unsubscribeLessonComments?.();
       if (ownsCommentController && !posting) commentController?.close();
       transportAbort.abort();
       teacherEvaluation?.destroy();

@@ -73,7 +73,18 @@ export class CloudflareStorage extends CloudCacheStorage {
     const requester=typeof request==='function'
       ? request
       : (path,options={})=>this.request(path,{cache:'no-store',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});
-    if(!this.commentControllers.has(role))this.commentControllers.set(role,createCommentController({accountId:this.user.id,isTeacher:role,request:requester,online:()=>!studioConnectivity.isOffline()}));
+    if(!this.commentControllers.has(role)){
+      const controller=createCommentController({
+        accountId:this.user.id,
+        isTeacher:role,
+        request:requester,
+        mediaStorage:this,
+        mediaSession:this.mediaSession,
+        online:()=>!studioConnectivity.isOffline()
+      });
+      this.commentControllers.set(role,controller);
+      void controller.recover().catch(()=>{});
+    }
     return this.commentControllers.get(role);
   }
   setUser(user,{playbackOnly=false}={}) {

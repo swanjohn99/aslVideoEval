@@ -1,200 +1,1144 @@
-// Shared, account-scoped Studio discussion synchronization for tabs and media worker.
-// Classes instructional content stays in the class store, never in this cache.
-import {createIndexedClassStorage,createMemoryClassStorage,classSyncChannelName} from './workspace-store.js';
+// Shared, account-scoped Studio discussion caching and local-first synchronization
+// for tabs and media worker. Classes instructional content stays in the class store,
+// never in this cache.
+import {createIndexedClassStorage, createMemoryClassStorage, classSyncChannelName} from './workspace-store.js';
+import {createPendingMediaResolver, subscribePendingMediaSync} from '../local-media.js';
+import {reportActivity} from '../background-activity.js';
+import {
+  createStableOperationId,
+  isValidRevision,
+  extractReviewContent,
+  applyCommentOperations,
+  computeQueuedRevisionLink,
+  advanceRevisionedQueue,
+  detectLostAcknowledgement,
+  partitionConflictedChain,
+  resolveQueuedEntryMedia,
+  releaseMediaAttachmentIfUnused,
+  recoverStudioMediaIntents
+} from './local-first-sync.js';
 
-const targetOf=path=>{
-  const url=new URL(path,'http://local');
-  const match=/^\/api\/classes-data\/lessons\/([^/]+)\/(.+)$/.exec(url.pathname);
-  if(!match)return null;
-  return {lesson:decodeURIComponent(match[1]),suffix:match[2],classId:url.searchParams.get('class_id'),private:url.searchParams.get('private')==='1'};
+const targetOf = path => {
+  const url = new URL(path, 'http://local');
+  const match = /^\/api\/classes-data\/lessons\/([^/]+)\/(.+)$/.exec(url.pathname);
+  if (!match) return null;
+  return {
+    lesson: decodeURIComponent(match[1]),
+    suffix: match[2],
+    classId: url.searchParams.get('class_id'),
+    private: url.searchParams.get('private') === '1'
+  };
 };
-const keyOf=(lesson,classId)=>JSON.stringify([classId,lesson]);
-const threadMap=state=>new Map((state?.student_threads||[]).map(t=>[t.student_id,t]));
-const sameThread=(a,b)=>a&&a.student_revision===b.student_revision&&a.teacher_revision===b.teacher_revision;
-const accessError=e=>[401,403,404].includes(e?.status);
-const offlineError=e=>e instanceof TypeError&&!e.status;
-const stateMatches=(state,meta)=>state&&state.comments_private===meta.comments_private;
-const validMeta=meta=>Array.isArray(meta?.student_revisions)&&Number.isSafeInteger(meta.teacher_revision)&&typeof meta.comments_private==='boolean';
+const keyOf = (lesson, classId) => JSON.stringify([classId, lesson]);
+const threadMap = state => new Map((state?.student_threads || []).map(t => [t.student_id, t]));
+const sameThread = (a, b) => a && a.student_revision === b.student_revision && a.teacher_revision === b.teacher_revision;
+const accessError = e => [401, 403, 404].includes(e?.status);
+const offlineError = e => e instanceof TypeError && !e.status;
+const stateMatches = (state, meta) => state && state.comments_private === meta.comments_private;
+const validMeta = meta => Array.isArray(meta?.student_revisions) && Number.isSafeInteger(meta.teacher_revision) && typeof meta.comments_private === 'boolean';
+const hasServerState = rec => Boolean(rec && typeof rec.teacher_revision === 'number' && !rec._serverCleared);
 
-export function createCommentController({accountId,isTeacher,request,storage=undefined,now=Date.now,origin=globalThis.location?.origin||'http://localhost',channelFactory=typeof BroadcastChannel==='function'?name=>new BroadcastChannel(name):null,locks=globalThis.navigator?.locks,online=()=>globalThis.navigator?.onLine!==false}){
-  if(!accountId)throw Error('Authenticated comment scope required');
-  if(typeof request!=='function')throw new TypeError('Comment controller requires a request function');
-  const namespace={environment:'studio-comments',origin,accountId:String(accountId),fixture:isTeacher?'teacher':'student',schema:3};
-  const db=storage||(globalThis.indexedDB?createIndexedClassStorage(namespace):createMemoryClassStorage());
-  const channel=channelFactory?.(classSyncChannelName(namespace));
-  const subscribers=new Set(),tails=new Map(),verified=new Map(),inFlight=new Map();
-  let closed=false;
-  const notify=key=>{if(!closed)channel?.postMessage({key});};
-  if(channel)channel.onmessage=({data})=>{if(!closed&&typeof data?.key==='string'){verified.delete(data.key);for(const fn of subscribers)fn(data.key);}};
-  function serialized(key,fn){
-    const previous=tails.get(key)||Promise.resolve();
-    const task=previous.catch(()=>{}).then(()=>{
-      if(closed)throw Error('Comment controller closed');
-      return locks?.request?locks.request(classSyncChannelName(namespace)+':'+key,fn):fn();
+export function commentScopeKey(scope, studentId = null) {
+  if (scope === 'teacher') return 'teacher';
+  if (scope === 'student') {
+    if (!studentId) throw new TypeError('Student comment scope requires a studentId.');
+    return `student:${String(studentId)}`;
+  }
+  if (scope === 'replies') {
+    if (!studentId) throw new TypeError('Teacher replies scope requires a studentId.');
+    return `replies:${String(studentId)}`;
+  }
+  throw new TypeError(`Invalid comment scope: ${scope}`);
+}
+
+function hasLocalWork(rec) {
+  if (!rec) return false;
+  const scopes = rec.pending_scopes || {};
+  for (const list of Object.values(scopes)) {
+    if (Array.isArray(list) && list.length > 0) return true;
+  }
+  return Array.isArray(rec.review) && rec.review.length > 0;
+}
+
+function preserveLocalWorkOnServerUpdate(previous, nextServer) {
+  if (!nextServer) {
+    if (!hasLocalWork(previous)) return null;
+    return {
+      lesson_id: previous.lesson_id,
+      class_id: previous.class_id,
+      _serverCleared: true,
+      pending_scopes: previous.pending_scopes || {},
+      review: previous.review || []
+    };
+  }
+  const merged = {...nextServer};
+  delete merged._serverCleared;
+  if (previous?.pending_scopes && Object.keys(previous.pending_scopes).length) {
+    merged.pending_scopes = previous.pending_scopes;
+  }
+  if (Array.isArray(previous?.review) && previous.review.length) {
+    merged.review = previous.review;
+  }
+  return merged;
+}
+
+function projectLessonState(record) {
+  if (!record) return null;
+  if (!hasServerState(record) && !hasLocalWork(record)) return null;
+  const base = hasServerState(record)
+    ? structuredClone(record)
+    : {
+        lesson_id: record.lesson_id,
+        class_id: record.class_id,
+        comments_private: false,
+        locked: false,
+        teacher_id: null,
+        teacher_name: 'Teacher',
+        teacher_revision: 0,
+        teacher_comments: [],
+        student_threads: [],
+        ...(record.pending_scopes ? {pending_scopes: structuredClone(record.pending_scopes)} : {}),
+        ...(record.review ? {review: structuredClone(record.review)} : {})
+      };
+  delete base._serverCleared;
+  const scopes = base.pending_scopes || {};
+  if (Array.isArray(scopes.teacher) && scopes.teacher.length) {
+    base.teacher_comments = applyCommentOperations(base.teacher_comments || [], scopes.teacher.map(i => i.operation));
+  }
+  const threads = Array.isArray(base.student_threads) ? base.student_threads : (base.student_threads = []);
+  for (const [scopeKey, queue] of Object.entries(scopes)) {
+    if (!Array.isArray(queue) || !queue.length) continue;
+    if (scopeKey.startsWith('student:')) {
+      const studentId = scopeKey.slice('student:'.length);
+      let thread = threads.find(t => t.student_id === studentId);
+      if (!thread) {
+        thread = {student_id: studentId, student_name: 'Student', student_revision: 0, teacher_revision: 0, comments: [], replies: []};
+        threads.push(thread);
+      }
+      thread.comments = applyCommentOperations(thread.comments || [], queue.map(i => i.operation));
+    } else if (scopeKey.startsWith('replies:')) {
+      const studentId = scopeKey.slice('replies:'.length);
+      let thread = threads.find(t => t.student_id === studentId);
+      if (!thread) {
+        thread = {student_id: studentId, student_name: 'Student', student_revision: 0, teacher_revision: 0, comments: [], replies: []};
+        threads.push(thread);
+      }
+      thread.replies = applyCommentOperations(thread.replies || [], queue.map(i => i.operation));
+    }
+  }
+  return base;
+}
+
+function getScopeServerState(record, scope, studentId) {
+  if (scope === 'teacher') {
+    return {
+      serverRev: isValidRevision(record?.teacher_revision) ? record.teacher_revision : 0,
+      serverLastReq: typeof record?.last_request_id === 'string' && record.last_request_id ? record.last_request_id : null,
+      serverItems: Array.isArray(record?.teacher_comments) ? record.teacher_comments : []
+    };
+  }
+  const thread = (record?.student_threads || []).find(t => t.student_id === studentId) || null;
+  if (scope === 'student') {
+    return {
+      serverRev: isValidRevision(thread?.student_revision) ? thread.student_revision : 0,
+      serverLastReq: typeof thread?.last_student_request_id === 'string' && thread.last_student_request_id ? thread.last_student_request_id : null,
+      serverItems: Array.isArray(thread?.comments) ? thread.comments : []
+    };
+  }
+  return {
+    serverRev: isValidRevision(thread?.teacher_revision) ? thread.teacher_revision : 0,
+    serverLastReq: typeof thread?.last_teacher_request_id === 'string' && thread.last_teacher_request_id ? thread.last_teacher_request_id : null,
+    serverItems: Array.isArray(thread?.replies) ? thread.replies : []
+  };
+}
+
+function buildScopeRequest(item, reconstructedItems) {
+  const lessonPath = `/api/classes-data/lessons/${encodeURIComponent(item.lesson_id)}`;
+  if (item.scope === 'teacher') {
+    return {
+      path: `${lessonPath}/teacher-comments`,
+      payload: {
+        class_id: item.class_id,
+        expected_revision: item.expected_revision,
+        client_request_id: item.client_request_id,
+        comments: reconstructedItems,
+        ...(item.comments_private !== undefined ? {comments_private: item.comments_private} : {})
+      }
+    };
+  }
+  if (item.scope === 'student') {
+    return {
+      path: `${lessonPath}/student-comments`,
+      payload: {
+        class_id: item.class_id,
+        expected_student_revision: item.expected_revision,
+        client_request_id: item.client_request_id,
+        comments: reconstructedItems
+      }
+    };
+  }
+  return {
+    path: `${lessonPath}/student-comments/${encodeURIComponent(item.student_id)}/replies`,
+    payload: {
+      class_id: item.class_id,
+      expected_teacher_revision: item.expected_revision,
+      client_request_id: item.client_request_id,
+      replies: reconstructedItems
+    }
+  };
+}
+
+function commentActivityTitle(operation) {
+  const comment = operation?.appendComment || operation?.updateComment || null;
+  if (comment?.content?.videos?.length) return 'Video comment';
+  if (operation?.deleteCommentId) return 'Delete comment';
+  return 'Lesson comment';
+}
+
+export function createCommentController({
+  accountId,
+  isTeacher,
+  request,
+  storage = undefined,
+  mediaStorage = null,
+  mediaSession = null,
+  resolveMedia = null,
+  eventTarget = globalThis.window,
+  autoFlush = true,
+  now = Date.now,
+  origin = globalThis.location?.origin || 'http://localhost',
+  channelFactory = typeof BroadcastChannel === 'function' ? name => new BroadcastChannel(name) : null,
+  locks = globalThis.navigator?.locks,
+  online = () => globalThis.navigator?.onLine !== false
+}) {
+  if (!accountId) throw Error('Authenticated comment scope required');
+  if (typeof request !== 'function') throw new TypeError('Comment controller requires a request function');
+  const ownerId = String(accountId);
+  const namespace = {environment: 'studio-comments', origin, accountId: ownerId, fixture: isTeacher ? 'teacher' : 'student', schema: 3};
+  const db = storage || (globalThis.indexedDB ? createIndexedClassStorage(namespace) : createMemoryClassStorage());
+  const channel = channelFactory?.(classSyncChannelName(namespace));
+  const subscribers = new Set();
+  const tails = new Map();
+  const verified = new Map();
+  const inFlight = new Map();
+  const inFlightFlushes = new Map();
+  const rescheduleFlushes = new Set();
+  let closed = false;
+  let mediaSyncSub = null;
+
+  const activeMediaSession = () => mediaSession || mediaStorage?.mediaSession || null;
+  const activeMediaResolver = typeof resolveMedia === 'function'
+    ? resolveMedia
+    : (mediaSession || mediaStorage)
+      ? createPendingMediaResolver({
+          storage: mediaStorage,
+          session: mediaSession,
+          owner: ownerId,
+          eventTarget,
+          missingJobMessage: 'Local video upload job is unavailable. Re-record or re-upload the video.'
+        })
+      : null;
+
+  const notifyLocal = key => {
+    if (closed) return;
+    for (const fn of [...subscribers]) {
+      try { fn(key); } catch (error) { console.warn('Comment subscriber error:', error?.message || error); }
+    }
+  };
+  const notify = key => {
+    if (closed) return;
+    notifyLocal(key);
+    try { channel?.postMessage?.({key}); } catch { /* ignore broadcast errors */ }
+  };
+  if (channel) {
+    channel.onmessage = ({data}) => {
+      if (!closed && typeof data?.key === 'string') {
+        verified.delete(data.key);
+        notifyLocal(data.key);
+      }
+    };
+  }
+
+  const reportCommentActivity = (requestId, status, title, message) => {
+    if (!requestId || !globalThis.indexedDB) return;
+    void reportActivity(ownerId, {
+      id: 'lesson-comment:' + String(requestId),
+      status,
+      title: title || 'Lesson comment',
+      message
     });
-    tails.set(key,task);
-    void task.finally(()=>{if(tails.get(key)===task)tails.delete(key);}).catch(()=>{});
+  };
+
+  function serialized(key, fn) {
+    const previous = tails.get(key) || Promise.resolve();
+    const task = previous.catch(() => {}).then(() => {
+      if (closed) throw Error('Comment controller closed');
+      return locks?.request ? locks.request(classSyncChannelName(namespace) + ':' + key, fn) : fn();
+    });
+    tails.set(key, task);
+    void task.finally(() => { if (tails.get(key) === task) tails.delete(key); }).catch(() => {});
     return task;
   }
-  const read=key=>db.readClass(key);
-  const put=(key,state)=>db.updateClass(key,()=>state);
-  async function synchronize(path,key,{local=false,force=false,manifest=null}={}){
-    let cached=await read(key);
-    const target=targetOf(path);
+
+  const read = key => db.readClass(key);
+  const putServer = (key, state) => db.updateClass(key, prev => preserveLocalWorkOnServerUpdate(prev, state));
+
+  function attachmentStillReferenced(rec, token, excludeRequestId = null) {
+    if (!token || !rec) return false;
+    for (const list of Object.values(rec.pending_scopes || {})) {
+      if ((list || []).some(item => item?.client_request_id !== excludeRequestId && item?.media_attachment?.attachmentToken === token)) {
+        return true;
+      }
+    }
+    return (rec.review || []).some(item => item?.client_request_id !== excludeRequestId && item?.media_attachment?.attachmentToken === token);
+  }
+
+  async function releaseCommentAttachment(lessonId, attachment, excludeRequestId = null) {
+    await releaseMediaAttachmentIfUnused({
+      session: activeMediaSession(),
+      ownerId,
+      attachment,
+      defaultTarget: {accountId: ownerId, kind: 'lesson-comment', id: String(lessonId)},
+      isStillReferenced: async token => {
+        const all = (await db.readAll()).classes || {};
+        return Object.values(all).some(rec => attachmentStillReferenced(rec, token, excludeRequestId));
+      }
+    });
+  }
+
+  function buildPreservedReview(item, operationToPreserve, error) {
+    const comment = operationToPreserve?.appendComment || operationToPreserve?.updateComment || null;
+    const {kind, body, assetId, localAssetId} = extractReviewContent(comment, operationToPreserve?.deleteCommentId ? 'Comment deletion' : 'Comment edit');
+    return {
+      type: 'comment_rejected',
+      kind,
+      ...(body ? {body} : {}),
+      ...(assetId ? {assetId} : {}),
+      ...(localAssetId ? {localAssetId} : {}),
+      ...(item.media_job_id ? {jobId: item.media_job_id} : {}),
+      ...(item.media_attachment ? {media_attachment: structuredClone(item.media_attachment)} : {}),
+      client_request_id: item.client_request_id,
+      lesson_id: item.lesson_id,
+      class_id: item.class_id,
+      scope: item.scope,
+      student_id: item.student_id || null,
+      expected_revision: isValidRevision(item.expected_revision) ? item.expected_revision : null,
+      depends_on_request_id: item.depends_on_request_id || null,
+      operation: operationToPreserve,
+      error: {
+        code: error?.code || null,
+        status: error?.status || 409,
+        message: error?.message || 'Comment could not be synchronized.'
+      },
+      failed_at: now()
+    };
+  }
+
+  async function synchronize(path, key, {local = false, force = false, manifest = null} = {}) {
+    let raw = await read(key);
+    let cached = hasServerState(raw) ? raw : null;
+    const target = targetOf(path);
     // A private assignment must never hydrate an older public scope.
-    if(target.private&&cached&&!cached.comments_private){await put(key,null);cached=null;}
-    if(local&&cached)return {state:cached,changed:false};
-    const hasManifest=Boolean(manifest&&validMeta(manifest)&&manifest.lesson_id===target.lesson&&manifest.class_id===target.classId);
-    if(!force&&!hasManifest&&isTeacher&&cached&&now()-(verified.get(key)||0)<5000)return {state:cached,changed:false};
-    if(!online()&&!hasManifest&&cached)return {state:cached,changed:false};
-    const query=path.indexOf('?');
-    const revisionPath=path.slice(0,query)+'/revisions'+path.slice(query);
+    if (target.private && cached && !cached.comments_private) {
+      await putServer(key, null);
+      raw = await read(key);
+      cached = null;
+    }
+    if (local) {
+      const projected = projectLessonState(raw);
+      if (projected) return {state: projected, changed: false};
+      if (cached) return {state: projectLessonState(cached), changed: false};
+    }
+    const hasManifest = Boolean(manifest && validMeta(manifest) && manifest.lesson_id === target.lesson && manifest.class_id === target.classId);
+    if (!force && !hasManifest && isTeacher && cached && now() - (verified.get(key) || 0) < 5000) {
+      return {state: projectLessonState(raw), changed: false};
+    }
+    if (!online() && !hasManifest && cached) {
+      return {state: projectLessonState(raw), changed: false};
+    }
+    const query = path.indexOf('?');
+    const revisionPath = path.slice(0, query) + '/revisions' + path.slice(query);
     // Cold load takes one request. Warm load reads metadata (or uses sync manifest) before any BLOB.
-    try{
-      if(!cached){
-        const state=await request(path);
-        await put(key,state);
-        verified.set(key,now());
-        return {state,changed:true};
+    try {
+      if (!cached) {
+        const state = await request(path);
+        const saved = await putServer(key, state);
+        verified.set(key, now());
+        return {state: projectLessonState(saved), changed: true};
       }
-      const meta=hasManifest?manifest:await request(revisionPath);
-      if(!validMeta(meta))throw Error('Invalid comment revision metadata');
-      if(!stateMatches(cached,meta)){
+      const meta = hasManifest ? manifest : await request(revisionPath);
+      if (!validMeta(meta)) throw Error('Invalid comment revision metadata');
+      if (!stateMatches(cached, meta)) {
         // Never render the formerly public dataset after a private scope change.
-        await put(key,null);
-        cached=null;
-        const state=await request(path);
-        await put(key,state);
-        verified.set(key,now());
-        return {state,changed:true};
+        await putServer(key, null);
+        cached = null;
+        const state = await request(path);
+        const saved = await putServer(key, state);
+        verified.set(key, now());
+        return {state: projectLessonState(saved), changed: true};
       }
-      const old=threadMap(cached);
-      const changedIds=meta.student_revisions.filter(t=>!sameThread(old.get(t.student_id),t)).map(t=>t.student_id);
-      const teacherChanged=cached.teacher_revision!==meta.teacher_revision;
-      const lockChanged=Boolean(cached.locked)!==Boolean(meta.locked);
-      const removedThreads=(cached.student_threads||[]).length!==meta.student_revisions.length||
-        meta.student_revisions.some(t=>!old.has(t.student_id));
-      const reviewChanged=isTeacher&&meta.student_revisions.some(t=>{
-        const prev=old.get(t.student_id);
-        return prev&&(prev.reviewed_at??null)!==(t.reviewed_at??null);
+      const old = threadMap(cached);
+      const changedIds = meta.student_revisions.filter(t => !sameThread(old.get(t.student_id), t)).map(t => t.student_id);
+      const teacherChanged = cached.teacher_revision !== meta.teacher_revision;
+      const lockChanged = Boolean(cached.locked) !== Boolean(meta.locked);
+      const removedThreads = (cached.student_threads || []).length !== meta.student_revisions.length ||
+        meta.student_revisions.some(t => !old.has(t.student_id));
+      const reviewChanged = isTeacher && meta.student_revisions.some(t => {
+        const prev = old.get(t.student_id);
+        return prev && (prev.reviewed_at ?? null) !== (t.reviewed_at ?? null);
       });
-      const anyChanged=lockChanged||teacherChanged||changedIds.length>0||removedThreads||reviewChanged;
-      if(!anyChanged){
-        verified.set(key,now());
-        return {state:cached,changed:false};
+      const anyChanged = lockChanged || teacherChanged || changedIds.length > 0 || removedThreads || reviewChanged;
+      if (!anyChanged) {
+        verified.set(key, now());
+        return {state: projectLessonState(raw), changed: false};
       }
-      let state=cached;
-      if(changedIds.length||teacherChanged){
-        if(changedIds.length>50){
-          state=await request(path);
-          await put(key,state);
-          verified.set(key,now());
-          return {state,changed:true};
+      let state = cached;
+      if (changedIds.length || teacherChanged) {
+        if (changedIds.length > 50) {
+          state = await request(path);
+          const saved = await putServer(key, state);
+          verified.set(key, now());
+          return {state: projectLessonState(saved), changed: true};
         }
-        const partial=await request(path+'&teacher='+(teacherChanged?'1':'0')+'&student_ids='+encodeURIComponent(changedIds.join(',')));
-        if(!stateMatches(partial,meta)||partial.teacher_revision!==meta.teacher_revision){
-          await put(key,null);
-          cached=null;
-          state=await request(path);
-          await put(key,state);
-          verified.set(key,now());
-          return {state,changed:true};
+        const partial = await request(path + '&teacher=' + (teacherChanged ? '1' : '0') + '&student_ids=' + encodeURIComponent(changedIds.join(',')));
+        if (!stateMatches(partial, meta) || partial.teacher_revision !== meta.teacher_revision) {
+          await putServer(key, null);
+          cached = null;
+          state = await request(path);
+          const saved = await putServer(key, state);
+          verified.set(key, now());
+          return {state: projectLessonState(saved), changed: true};
         }
-        const downloaded=threadMap(partial);
+        const downloaded = threadMap(partial);
         // A concurrent change may race the manifest. Never label stale data with
         // the new revision or silently retain a missing changed thread.
-        if(changedIds.some(id=>!downloaded.has(id))||
-           meta.student_revisions.some(t=>downloaded.has(t.student_id)&&!sameThread(downloaded.get(t.student_id),t))){
-          state=await request(path);
-          await put(key,state);
-          verified.set(key,now());
-          return {state,changed:true};
+        if (changedIds.some(id => !downloaded.has(id)) ||
+            meta.student_revisions.some(t => downloaded.has(t.student_id) && !sameThread(downloaded.get(t.student_id), t))) {
+          state = await request(path);
+          const saved = await putServer(key, state);
+          verified.set(key, now());
+          return {state: projectLessonState(saved), changed: true};
         }
-        for(const [id,t] of downloaded)old.set(id,t);
-        state={...cached,teacher_revision:partial.teacher_revision,
-          ...(teacherChanged?{teacher_comments:partial.teacher_comments,teacher_id:partial.teacher_id,teacher_name:partial.teacher_name}:{})};
+        for (const [id, t] of downloaded) old.set(id, t);
+        state = {
+          ...cached,
+          teacher_revision: partial.teacher_revision,
+          ...(teacherChanged ? {
+            teacher_comments: partial.teacher_comments,
+            teacher_id: partial.teacher_id,
+            teacher_name: partial.teacher_name,
+            ...(partial.last_request_id !== undefined ? {last_request_id: partial.last_request_id} : {})
+          } : {})
+        };
       }
-      state={...state,locked:Boolean(meta.locked),student_threads:meta.student_revisions.map(t=>{
-        const record=old.get(t.student_id);
-        return {...record,...(isTeacher?{reviewed_at:t.reviewed_at??null}:{})};
-      })};
-      await put(key,state);
-      verified.set(key,now());
-      return {state,changed:true};
-    }catch(e){
+      state = {
+        ...state,
+        locked: Boolean(meta.locked),
+        student_threads: meta.student_revisions.map(t => {
+          const record = old.get(t.student_id);
+          return {...record, ...(isTeacher ? {reviewed_at: t.reviewed_at ?? null} : {})};
+        })
+      };
+      const saved = await putServer(key, state);
+      verified.set(key, now());
+      return {state: projectLessonState(saved), changed: true};
+    } catch (e) {
       verified.delete(key);
-      if(accessError(e)){await put(key,null);if(cached)notify(key);}
-      if(!cached)e.cacheInvalidated=true;
+      if (accessError(e)) {
+        await putServer(key, null);
+        if (cached) notify(key);
+      }
+      if (!cached) e.cacheInvalidated = true;
       // Only a network failure permits the existing offline-access behavior.
-      else if(offlineError(e)&&cached&&(await read(key)))return {state:cached,changed:false};
+      else if (offlineError(e) && cached && hasServerState(await read(key))) {
+        return {state: projectLessonState(await read(key)), changed: false};
+      }
       throw e;
     }
   }
-  function runSync(path,options={}){
-    const target=targetOf(path);
-    if(!target?.classId||target.suffix!=='comments')throw Error('Invalid comment destination');
-    const key=keyOf(target.lesson,target.classId);
-    const hasManifest=Boolean(options.manifest&&validMeta(options.manifest));
-    if(hasManifest)return serialized(key,()=>synchronize(path,key,options));
-    const flightKey=JSON.stringify([path,Boolean(options.local),Boolean(options.force)]);
-    if(inFlight.has(flightKey))return inFlight.get(flightKey);
-    const task=serialized(key,()=>synchronize(path,key,options));
-    inFlight.set(flightKey,task);
-    void task.finally(()=>{if(inFlight.get(flightKey)===task)inFlight.delete(flightKey);}).catch(()=>{});
+
+  function runSync(path, options = {}) {
+    const target = targetOf(path);
+    if (!target?.classId || target.suffix !== 'comments') throw Error('Invalid comment destination');
+    const key = keyOf(target.lesson, target.classId);
+    const hasManifest = Boolean(options.manifest && validMeta(options.manifest));
+    if (hasManifest) return serialized(key, () => synchronize(path, key, options));
+    const flightKey = JSON.stringify([path, Boolean(options.local), Boolean(options.force)]);
+    if (inFlight.has(flightKey)) return inFlight.get(flightKey);
+    const task = serialized(key, () => synchronize(path, key, options));
+    inFlight.set(flightKey, task);
+    void task.finally(() => { if (inFlight.get(flightKey) === task) inFlight.delete(flightKey); }).catch(() => {});
     return task;
   }
-  function load(path,options={}){
-    return runSync(path,options).then(res=>res.state);
+
+  function load(path, options = {}) {
+    return runSync(path, options).then(res => res.state);
   }
-  function sync(path,options={}){
-    return runSync(path,options);
+
+  function sync(path, options = {}) {
+    return runSync(path, options);
   }
-  async function applyAck(key,target,body,ack){
-    if(ack.replayed){verified.delete(key);await put(key,null);return;}
-    await db.updateClass(key,current=>{
-      if(!current)return null;
-      const next=structuredClone(current);
-      if(target.suffix==='teacher-comments'){
-        if(next.teacher_revision!==body.expected_revision||!Array.isArray(ack.comments)||ack.comments_private!==next.comments_private)return null;
-        next.teacher_comments=ack.comments;next.teacher_revision=ack.revision;return next;
+
+  async function applyAck(key, target, body, ack) {
+    if (ack.replayed) { verified.delete(key); await putServer(key, null); return; }
+    await db.updateClass(key, current => {
+      if (!hasServerState(current)) return current;
+      const next = structuredClone(current);
+      if (target.suffix === 'teacher-comments') {
+        if (next.teacher_revision !== body.expected_revision || !Array.isArray(ack.comments) || ack.comments_private !== next.comments_private) {
+          return preserveLocalWorkOnServerUpdate(current, null);
+        }
+        next.teacher_comments = ack.comments;
+        next.teacher_revision = ack.revision;
+        if (body.client_request_id) next.last_request_id = body.client_request_id;
+        return next;
       }
-      const match=/^student-comments\/([^/]+)\/(replies|review)$/.exec(target.suffix);
-      const studentId=match?decodeURIComponent(match[1]):String(accountId);
-      let thread=next.student_threads.find(t=>t.student_id===studentId);
-      if(target.suffix==='student-comments'){
-        if((thread?.student_revision||0)!==body.expected_student_revision||!Array.isArray(ack.comments))return null;
-        if(!thread){thread={student_id:studentId,student_revision:0,teacher_revision:0,comments:[],replies:[]};next.student_threads.push(thread);}
-        thread.comments=ack.comments;thread.student_revision=ack.student_revision;
-      }else if(match?.[2]==='replies'){
-        if(!thread||thread.teacher_revision!==body.expected_teacher_revision||!Array.isArray(ack.replies))return null;
-        thread.replies=ack.replies;thread.teacher_revision=ack.teacher_revision;
-      }else if(match?.[2]==='review'){
-        if(!thread||thread.student_revision!==body.expected_student_revision)return null;
-        thread.reviewed_at=ack.reviewed_at;
+      const match = /^student-comments\/([^/]+)\/(replies|review)$/.exec(target.suffix);
+      const studentId = match ? decodeURIComponent(match[1]) : ownerId;
+      let thread = next.student_threads.find(t => t.student_id === studentId);
+      if (target.suffix === 'student-comments') {
+        if ((thread?.student_revision || 0) !== body.expected_student_revision || !Array.isArray(ack.comments)) {
+          return preserveLocalWorkOnServerUpdate(current, null);
+        }
+        if (!thread) {
+          thread = {student_id: studentId, student_revision: 0, teacher_revision: 0, comments: [], replies: []};
+          next.student_threads.push(thread);
+        }
+        thread.comments = ack.comments;
+        thread.student_revision = ack.student_revision;
+        if (body.client_request_id) thread.last_student_request_id = body.client_request_id;
+      } else if (match?.[2] === 'replies') {
+        if (!thread || thread.teacher_revision !== body.expected_teacher_revision || !Array.isArray(ack.replies)) {
+          return preserveLocalWorkOnServerUpdate(current, null);
+        }
+        thread.replies = ack.replies;
+        thread.teacher_revision = ack.teacher_revision;
+        if (body.client_request_id) thread.last_teacher_request_id = body.client_request_id;
+      } else if (match?.[2] === 'review') {
+        if (!thread || thread.student_revision !== body.expected_student_revision) {
+          return preserveLocalWorkOnServerUpdate(current, null);
+        }
+        thread.reviewed_at = ack.reviewed_at;
       }
       return next;
     });
   }
-  async function send(path,options={}){
-    const target=targetOf(path);
-    if(!target)return request(path,options);
-    if(target.suffix==='comments'&&(!options.method||options.method==='GET'))return load(path);
-    if(options.method!=='POST'||!(/^(teacher-comments|student-comments|student-comments\/[^/]+\/(replies|review))$/.test(target.suffix)))return request(path,options);
-    const body=JSON.parse(options.body),key=keyOf(target.lesson,body.class_id);
-    return serialized(key,async()=>{
+
+  async function send(path, options = {}) {
+    const target = targetOf(path);
+    if (!target) return request(path, options);
+    if (target.suffix === 'comments' && (!options.method || options.method === 'GET')) return load(path);
+    if (options.method !== 'POST' || !(/^(teacher-comments|student-comments|student-comments\/[^/]+\/(replies|review))$/.test(target.suffix))) {
+      return request(path, options);
+    }
+    const body = JSON.parse(options.body);
+    const key = keyOf(target.lesson, body.class_id);
+    return serialized(key, async () => {
       let ack;
-      try{ack=await request(path,options);}
-      catch(e){if(accessError(e)||e.status===409){verified.delete(key);await put(key,null);notify(key);}throw e;}
+      try { ack = await request(path, options); }
+      catch (e) {
+        if (accessError(e) || e.status === 409) {
+          verified.delete(key);
+          await putServer(key, null);
+          notify(key);
+        }
+        throw e;
+      }
       verified.delete(key);
-      await applyAck(key,target,body,ack);
+      await applyAck(key, target, body, ack);
       notify(key);
       return ack;
     });
   }
-  return {load,sync,request:send,
-    subscribe(fn){subscribers.add(fn);return ()=>subscribers.delete(fn);},
-    matches(path,key){const t=targetOf(path);return Boolean(t&&keyOf(t.lesson,t.classId)===key);},
-    invalidate(path){const t=targetOf(path);if(!t?.classId)return Promise.resolve();const key=keyOf(t.lesson,t.classId);verified.delete(key);return serialized(key,()=>put(key,null));},
-    close(){closed=true;subscribers.clear();channel?.close();db.close();}
+
+  async function updateHeadSyncState(key, scopeKey, requestId, syncState, syncError = null) {
+    let changed = false;
+    await db.updateClass(key, prev => {
+      if (!prev) return prev;
+      const scopes = {...(prev.pending_scopes || {})};
+      const list = Array.isArray(scopes[scopeKey]) ? [...scopes[scopeKey]] : [];
+      if (!list.length || list[0]?.client_request_id !== requestId) return prev;
+      const cur = list[0];
+      const sameState = cur.sync_state === syncState;
+      const sameErr = JSON.stringify(cur.sync_error || null) === JSON.stringify(syncError || null);
+      if (sameState && sameErr) return prev;
+      changed = true;
+      list[0] = {...cur, sync_state: syncState, sync_error: syncError};
+      scopes[scopeKey] = list;
+      return {...prev, pending_scopes: scopes};
+    });
+    if (changed) notify(key);
+  }
+
+  async function markHeadAttempted(key, scopeKey, requestId) {
+    await db.updateClass(key, prev => {
+      if (!prev) return prev;
+      const scopes = {...(prev.pending_scopes || {})};
+      const list = Array.isArray(scopes[scopeKey]) ? [...scopes[scopeKey]] : [];
+      if (!list.length || list[0]?.client_request_id !== requestId || list[0].attempted) return prev;
+      list[0] = {...list[0], attempted: true};
+      scopes[scopeKey] = list;
+      return {...prev, pending_scopes: scopes};
+    });
+  }
+
+  async function pauseRejectedChain(key, scopeKey, headItem, headOperation, error) {
+    const newlyPreserved = [];
+    await db.updateClass(key, prev => {
+      if (!prev) return prev;
+      const scopes = {...(prev.pending_scopes || {})};
+      const {preserved, remaining} = partitionConflictedChain(
+        scopes[scopeKey],
+        headItem.client_request_id,
+        error,
+        (item, itemErr, isHead) => buildPreservedReview(item, isHead ? headOperation : item.operation, itemErr)
+      );
+      if (!preserved.length) return prev;
+      newlyPreserved.push(...preserved);
+      if (remaining.length) scopes[scopeKey] = remaining;
+      else delete scopes[scopeKey];
+      return {
+        ...prev,
+        pending_scopes: scopes,
+        review: [...(prev.review || []), ...preserved]
+      };
+    });
+    for (const preserved of newlyPreserved) {
+      reportCommentActivity(
+        preserved.client_request_id,
+        'warning',
+        preserved.kind || 'Lesson comment',
+        'Preserved for review: ' + (preserved.error?.message || 'Could not synchronize.')
+      );
+    }
+    if (newlyPreserved.length) notify(key);
+    return newlyPreserved.map((preserved, idx) => ({
+      lesson_id: headItem.lesson_id,
+      class_id: headItem.class_id,
+      scope: headItem.scope,
+      student_id: headItem.student_id || null,
+      error: idx === 0 ? error : Object.assign(new Error(preserved.error.message), preserved.error),
+      preserved
+    }));
+  }
+
+  async function applyScopeAcknowledgement(key, scopeKey, item, ack, reconstructedItems) {
+    const nextRev = item.scope === 'teacher'
+      ? ack.revision
+      : item.scope === 'student'
+        ? ack.student_revision
+        : ack.teacher_revision;
+    await db.updateClass(key, prev => {
+      if (!prev) return prev;
+      const next = structuredClone(prev);
+      const scopes = {...(next.pending_scopes || {})};
+      const {queue: remaining} = advanceRevisionedQueue(
+        scopes[scopeKey],
+        item.client_request_id,
+        nextRev,
+        {revisionField: 'expected_revision'}
+      );
+      if (remaining.length) scopes[scopeKey] = remaining;
+      else delete scopes[scopeKey];
+      next.pending_scopes = scopes;
+
+      if (hasServerState(next)) {
+        if (item.scope === 'teacher') {
+          if (Array.isArray(ack.comments)) next.teacher_comments = ack.comments;
+          else if (!ack.replayed) next.teacher_comments = reconstructedItems;
+          if (isValidRevision(nextRev)) next.teacher_revision = nextRev;
+          if (typeof ack.comments_private === 'boolean') next.comments_private = ack.comments_private;
+          next.last_request_id = item.client_request_id;
+        } else {
+          const threads = Array.isArray(next.student_threads) ? next.student_threads : (next.student_threads = []);
+          let thread = threads.find(t => t.student_id === item.student_id);
+          if (!thread) {
+            thread = {student_id: item.student_id, student_name: 'Student', student_revision: 0, teacher_revision: 0, comments: [], replies: []};
+            threads.push(thread);
+          }
+          if (item.scope === 'student') {
+            if (Array.isArray(ack.comments)) thread.comments = ack.comments;
+            else if (!ack.replayed) thread.comments = reconstructedItems;
+            if (isValidRevision(nextRev)) thread.student_revision = nextRev;
+            thread.last_student_request_id = item.client_request_id;
+          } else {
+            if (Array.isArray(ack.replies)) thread.replies = ack.replies;
+            else if (!ack.replayed) thread.replies = reconstructedItems;
+            if (isValidRevision(nextRev)) thread.teacher_revision = nextRev;
+            thread.last_teacher_request_id = item.client_request_id;
+          }
+        }
+      }
+      return next;
+    });
+  }
+
+  async function flushScopeLoop(key, scopeKey) {
+    let flushed = false;
+    const rejected = [];
+    while (!closed) {
+      const record = await read(key);
+      const queue = Array.isArray(record?.pending_scopes?.[scopeKey]) ? record.pending_scopes[scopeKey] : [];
+      if (!queue.length) return {flushed, rejected};
+      const next = queue[0];
+
+      if (next.depends_on_request_id || !isValidRevision(next.expected_revision)) {
+        const err = Object.assign(
+          new Error('An offline comment is missing its base revision and was preserved for manual review.'),
+          {code: 'MISSING_BASE_REVISION', status: 409}
+        );
+        rejected.push(...await pauseRejectedChain(key, scopeKey, next, next.operation, err));
+        continue;
+      }
+
+      const {serverRev, serverLastReq, serverItems} = getScopeServerState(record, next.scope, next.student_id);
+      const ackCheck = detectLostAcknowledgement({
+        serverLastRequestId: serverLastReq,
+        clientRequestId: next.client_request_id,
+        serverRevision: serverRev,
+        expectedRevision: next.expected_revision,
+        attempted: next.attempted
+      });
+
+      if (ackCheck.alreadyCommitted) {
+        await db.updateClass(key, prev => {
+          if (!prev) return prev;
+          const scopes = {...(prev.pending_scopes || {})};
+          const {changed, queue: remaining} = advanceRevisionedQueue(
+            scopes[scopeKey],
+            next.client_request_id,
+            serverRev,
+            {revisionField: 'expected_revision'}
+          );
+          if (!changed) return prev;
+          if (remaining.length) scopes[scopeKey] = remaining;
+          else delete scopes[scopeKey];
+          return {...prev, pending_scopes: scopes};
+        });
+        if (next.media_attachment) {
+          await releaseCommentAttachment(next.lesson_id, next.media_attachment, next.client_request_id);
+        }
+        reportCommentActivity(next.client_request_id, 'success', commentActivityTitle(next.operation), 'Comment posted.');
+        flushed = true;
+        notify(key);
+        continue;
+      }
+
+      // Never reconstruct the full comment array against an unrelated server revision.
+      if (ackCheck.revisionMismatch) {
+        const err = Object.assign(
+          new Error('Newer comments were saved from another device or tab. Your local comment is preserved.'),
+          {code: 'REVISION_CONFLICT', status: 409, server_revision: serverRev}
+        );
+        rejected.push(...await pauseRejectedChain(key, scopeKey, next, next.operation, err));
+        continue;
+      }
+
+      const mediaResult = await resolveQueuedEntryMedia({
+        resolver: activeMediaResolver,
+        entry: next.operation,
+        onResolved: async resolvedOp => {
+          await db.updateClass(key, prev => {
+            if (!prev) return prev;
+            const scopes = {...(prev.pending_scopes || {})};
+            const list = Array.isArray(scopes[scopeKey]) ? [...scopes[scopeKey]] : [];
+            if (list[0]?.client_request_id === next.client_request_id) {
+              list[0] = {...list[0], operation: resolvedOp};
+              scopes[scopeKey] = list;
+              return {...prev, pending_scopes: scopes};
+            }
+            return prev;
+          });
+        }
+      });
+      if (!mediaResult.ready) {
+        if (mediaResult.status === 'failed' || mediaResult.status === 'unavailable') {
+          const errInfo = mediaResult.failure || {code: 'MEDIA_UPLOAD_FAILED', message: 'Media synchronization failed.', recoverable: true};
+          await updateHeadSyncState(key, scopeKey, next.client_request_id, 'failed', errInfo);
+          reportCommentActivity(
+            next.client_request_id,
+            'error',
+            commentActivityTitle(next.operation),
+            errInfo.message || 'Media upload failed. Your local recording is preserved.'
+          );
+        } else {
+          await updateHeadSyncState(key, scopeKey, next.client_request_id, online() ? 'synchronizing' : 'local_saved', null);
+        }
+        return {flushed, rejected};
+      }
+
+      if (!online()) {
+        await updateHeadSyncState(key, scopeKey, next.client_request_id, 'local_saved', null);
+        return {flushed, rejected};
+      }
+
+      const opToSend = mediaResult.entry;
+      await updateHeadSyncState(key, scopeKey, next.client_request_id, 'synchronizing', null);
+      await markHeadAttempted(key, scopeKey, next.client_request_id);
+
+      const reconstructedItems = applyCommentOperations(serverItems, [opToSend]);
+      const {path, payload} = buildScopeRequest(next, reconstructedItems);
+      try {
+        const ack = await request(path, {method: 'POST', body: JSON.stringify(payload)});
+        verified.delete(key);
+        await applyScopeAcknowledgement(key, scopeKey, next, ack, reconstructedItems);
+        if (next.media_attachment) {
+          await releaseCommentAttachment(next.lesson_id, next.media_attachment, next.client_request_id);
+        }
+        reportCommentActivity(next.client_request_id, 'success', commentActivityTitle(opToSend), 'Comment posted.');
+        flushed = true;
+        notify(key);
+      } catch (error) {
+        if (error?.code === 'ATTACHMENT_NOT_READY') {
+          await updateHeadSyncState(key, scopeKey, next.client_request_id, 'synchronizing', null);
+          return {flushed, rejected};
+        }
+        if (error?.status && error.status < 500) {
+          if (accessError(error)) {
+            verified.delete(key);
+            await putServer(key, null);
+          }
+          rejected.push(...await pauseRejectedChain(key, scopeKey, next, opToSend, error));
+          continue;
+        }
+        await updateHeadSyncState(key, scopeKey, next.client_request_id, 'local_saved', null);
+        return {flushed, rejected};
+      }
+    }
+    return {flushed, rejected};
+  }
+
+  function flushScope(lessonId, classId, scope, studentId = null) {
+    if (closed || !lessonId || !classId) return Promise.resolve({flushed: false, rejected: []});
+    const key = keyOf(lessonId, classId);
+    const scopeKey = commentScopeKey(scope, studentId);
+    const flightId = `${key}::${scopeKey}`;
+    const existing = inFlightFlushes.get(flightId);
+    if (existing) {
+      rescheduleFlushes.add(flightId);
+      return existing;
+    }
+    const task = flushScopeLoop(key, scopeKey).finally(() => {
+      inFlightFlushes.delete(flightId);
+      if (!closed && rescheduleFlushes.delete(flightId)) {
+        void flushScope(lessonId, classId, scope, studentId).catch(() => {});
+      }
+    });
+    inFlightFlushes.set(flightId, task);
+    return task;
+  }
+
+  async function flushPending(targetFilter = null) {
+    if (closed) return {flushed: false, rejected: []};
+    const all = (await db.readAll()).classes || {};
+    const tasks = [];
+    for (const rec of Object.values(all)) {
+      const scopes = rec?.pending_scopes || {};
+      for (const list of Object.values(scopes)) {
+        if (!Array.isArray(list) || !list.length) continue;
+        const head = list[0];
+        if (targetFilter?.lessonId && head.lesson_id !== targetFilter.lessonId) continue;
+        if (targetFilter?.classId && head.class_id !== targetFilter.classId) continue;
+        if (targetFilter?.scope && head.scope !== targetFilter.scope) continue;
+        if (targetFilter?.studentId && head.student_id !== targetFilter.studentId) continue;
+        tasks.push(flushScope(head.lesson_id, head.class_id, head.scope, head.student_id || null));
+      }
+    }
+    const settled = await Promise.allSettled(tasks);
+    let flushed = false;
+    const rejected = [];
+    for (const res of settled) {
+      if (res.status !== 'fulfilled') continue;
+      if (res.value.flushed) flushed = true;
+      if (res.value.rejected?.length) rejected.push(...res.value.rejected);
+    }
+    return {flushed, rejected};
+  }
+
+  async function queueMutation({
+    lessonId,
+    classId,
+    scope,
+    studentId = null,
+    operation,
+    expectedRevision = null,
+    dependsOnRequestId = null,
+    clientRequestId = createStableOperationId(),
+    mediaJobId = null,
+    mediaAttachment = null,
+    commentsPrivate = undefined,
+    attempted = false
+  }) {
+    if (!lessonId || !classId || !operation) {
+      throw new TypeError('queueMutation requires lessonId, classId, and operation.');
+    }
+    const resolvedStudentId = scope === 'teacher' ? null : String(studentId || ownerId);
+    const scopeKey = commentScopeKey(scope, resolvedStudentId);
+    const key = keyOf(lessonId, classId);
+    let persistedExpected = null;
+    let persistedDependsOn = null;
+    let existingItem = null;
+    let alreadyCommitted = false;
+
+    await db.updateClass(key, prev => {
+      const base = prev || {
+        lesson_id: String(lessonId),
+        class_id: String(classId),
+        _serverCleared: true,
+        pending_scopes: {},
+        review: []
+      };
+      const scopes = {...(base.pending_scopes || {})};
+      const prevQueue = Array.isArray(scopes[scopeKey]) ? scopes[scopeKey] : [];
+      const dupPending = prevQueue.find(i => i?.client_request_id === clientRequestId);
+      if (dupPending) {
+        existingItem = dupPending;
+        return prev;
+      }
+      const {serverRev, serverLastReq, serverItems} = getScopeServerState(base, scope, resolvedStudentId);
+      if (serverLastReq === clientRequestId) {
+        alreadyCommitted = true;
+        return prev;
+      }
+      const appendId = operation?.appendComment?.id || null;
+      if (appendId && serverItems.some(c => c?.id === appendId)) {
+        alreadyCommitted = true;
+        return prev;
+      }
+      const dupReview = (base.review || []).find(i => i?.client_request_id === clientRequestId);
+      if (dupReview) {
+        existingItem = dupReview;
+        return prev;
+      }
+      const linked = computeQueuedRevisionLink({
+        queue: prevQueue,
+        expectedRevision,
+        serverRevision: serverRev,
+        dependsOnRequestId
+      });
+      persistedExpected = linked.expectedRevision;
+      persistedDependsOn = linked.dependsOnRequestId;
+      scopes[scopeKey] = [...prevQueue, {
+        client_request_id: String(clientRequestId),
+        lesson_id: String(lessonId),
+        class_id: String(classId),
+        scope,
+        student_id: resolvedStudentId,
+        expected_revision: persistedExpected,
+        depends_on_request_id: persistedDependsOn,
+        attempted: Boolean(attempted),
+        sync_state: 'local_saved',
+        sync_error: null,
+        operation: structuredClone(operation),
+        ...(commentsPrivate !== undefined ? {comments_private: Boolean(commentsPrivate)} : {}),
+        media_job_id: mediaJobId,
+        ...(mediaAttachment ? {media_attachment: structuredClone(mediaAttachment)} : {}),
+        queued_at: now()
+      }];
+      return {...base, pending_scopes: scopes};
+    });
+
+    if (alreadyCommitted) {
+      if (mediaAttachment) {
+        await releaseCommentAttachment(lessonId, mediaAttachment, clientRequestId);
+      }
+      return {queued: false, alreadyCommitted: true, client_request_id: String(clientRequestId)};
+    }
+    if (existingItem) {
+      return {
+        queued: true,
+        local_saved: true,
+        deduped: true,
+        lesson_id: String(lessonId),
+        class_id: String(classId),
+        scope,
+        student_id: resolvedStudentId,
+        client_request_id: existingItem.client_request_id,
+        expected_revision: existingItem.expected_revision ?? null,
+        depends_on_request_id: existingItem.depends_on_request_id ?? null,
+        operation: existingItem.operation || operation,
+        media_job_id: existingItem.media_job_id ?? mediaJobId
+      };
+    }
+
+    reportCommentActivity(
+      clientRequestId,
+      online() ? 'queued' : 'waiting',
+      commentActivityTitle(operation),
+      online() ? 'Saved on this device. Synchronizing…' : 'Saved on this device. Will synchronize when online.'
+    );
+    notify(key);
+    if (autoFlush && online()) {
+      void flushScope(lessonId, classId, scope, resolvedStudentId).catch(() => {});
+    }
+    return {
+      queued: true,
+      local_saved: true,
+      lesson_id: String(lessonId),
+      class_id: String(classId),
+      scope,
+      student_id: resolvedStudentId,
+      client_request_id: String(clientRequestId),
+      expected_revision: persistedExpected,
+      depends_on_request_id: persistedDependsOn,
+      operation,
+      media_job_id: mediaJobId
+    };
+  }
+
+  async function recoverAcceptedMediaIntents() {
+    if (closed) return {recovered: 0, keys: []};
+    const recoveredKeys = new Set();
+    const recovered = await recoverStudioMediaIntents({
+      session: activeMediaSession(),
+      ownerId,
+      intentType: 'lesson-comment',
+      onIntent: async ({attachmentToken, entry, intent}) => {
+        if (!intent.lesson_id || !intent.class_id || !intent.comment || !intent.scope) return false;
+        if (Boolean(intent.isTeacher) !== Boolean(isTeacher)) return false;
+        const lessonId = String(intent.lesson_id);
+        const classId = String(intent.class_id);
+        const scope = intent.scope;
+        const studentId = scope === 'teacher' ? null : String(intent.student_id || ownerId);
+        const clientRequestId = String(intent.client_request_id || entry.jobId || attachmentToken);
+        const key = keyOf(lessonId, classId);
+        const rec = await read(key);
+        const {serverLastReq, serverItems} = getScopeServerState(rec, scope, studentId);
+        const alreadyOnServer = serverLastReq === clientRequestId ||
+          (intent.mode !== 'update' && serverItems.some(c => c?.id === intent.comment.id));
+        const target = {accountId: ownerId, kind: 'lesson-comment', id: lessonId};
+        const mediaAttachment = {target, attachmentToken, mediaId: entry.mediaId, pin: entry.pin || null};
+        if (alreadyOnServer) {
+          await releaseCommentAttachment(lessonId, mediaAttachment, clientRequestId);
+          return false;
+        }
+        const scopeKey = commentScopeKey(scope, studentId);
+        const alreadyQueued = (rec?.pending_scopes?.[scopeKey] || []).some(p => p?.client_request_id === clientRequestId);
+        const alreadyInReview = (rec?.review || []).some(r => r?.client_request_id === clientRequestId);
+        if (alreadyQueued || alreadyInReview) return false;
+        const operation = intent.mode === 'update'
+          ? {updateComment: intent.comment}
+          : {appendComment: intent.comment};
+        await queueMutation({
+          lessonId,
+          classId,
+          scope,
+          studentId,
+          operation,
+          expectedRevision: isValidRevision(intent.expected_revision) ? intent.expected_revision : null,
+          clientRequestId,
+          mediaJobId: entry.jobId || clientRequestId,
+          mediaAttachment,
+          attempted: false
+        });
+        recoveredKeys.add(key);
+        return true;
+      }
+    });
+    return {recovered, keys: [...recoveredKeys]};
+  }
+
+  async function recover() {
+    const recovered = await recoverAcceptedMediaIntents();
+    const flushed = online() ? await flushPending() : {flushed: false, rejected: []};
+    return {recovered, flushed};
+  }
+
+  async function getLocalState(lessonId, classId) {
+    const raw = await read(keyOf(lessonId, classId));
+    const projected = projectLessonState(raw);
+    const pendingItems = Object.values(raw?.pending_scopes || {}).flat();
+    const reviewItems = Array.isArray(raw?.review) ? raw.review : [];
+    return {state: projected, pendingItems, reviewItems};
+  }
+
+  async function listReviewItems() {
+    const all = (await db.readAll()).classes || {};
+    const items = [];
+    for (const rec of Object.values(all)) {
+      if (Array.isArray(rec?.review)) {
+        for (const item of rec.review) items.push(item);
+      }
+    }
+    return items;
+  }
+
+  async function discardReviewItem(lessonId, classId, clientRequestId) {
+    const key = keyOf(lessonId, classId);
+    let removed = null;
+    await db.updateClass(key, prev => {
+      if (!prev) return prev;
+      const list = Array.isArray(prev.review) ? prev.review : [];
+      const next = list.filter(item => {
+        if (item?.client_request_id === clientRequestId && !removed) {
+          removed = item;
+          return false;
+        }
+        return true;
+      });
+      if (!removed) return prev;
+      const updated = {...prev, review: next};
+      if (!hasServerState(updated) && !hasLocalWork(updated)) return null;
+      return updated;
+    });
+    if (removed?.media_attachment) {
+      await releaseCommentAttachment(lessonId, removed.media_attachment, clientRequestId);
+    }
+    if (removed) notify(key);
+    return Boolean(removed);
+  }
+
+  if (mediaSession || mediaStorage) {
+    mediaSyncSub = subscribePendingMediaSync({
+      storage: mediaStorage,
+      session: mediaSession,
+      owner: ownerId,
+      eventTarget,
+      onEvent: () => {
+        if (!closed) void flushPending().catch(() => {});
+      }
+    });
+  }
+
+  return {
+    load,
+    sync,
+    request: send,
+    queueMutation,
+    appendComment(args) {
+      return queueMutation({...args, operation: {appendComment: args.comment}});
+    },
+    updateComment(args) {
+      return queueMutation({...args, operation: {updateComment: args.comment}});
+    },
+    deleteComment(args) {
+      return queueMutation({...args, operation: {deleteCommentId: args.commentId}});
+    },
+    flushPending,
+    flushScope,
+    recover,
+    getLocalState,
+    listReviewItems,
+    discardReviewItem,
+    subscribe(fn) { subscribers.add(fn); return () => subscribers.delete(fn); },
+    matches(path, key) { const t = targetOf(path); return Boolean(t && keyOf(t.lesson, t.classId) === key); },
+    invalidate(path) {
+      const t = targetOf(path);
+      if (!t?.classId) return Promise.resolve();
+      const key = keyOf(t.lesson, t.classId);
+      verified.delete(key);
+      return serialized(key, () => putServer(key, null));
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      mediaSyncSub?.unsubscribe?.();
+      mediaSyncSub = null;
+      subscribers.clear();
+      inFlightFlushes.clear();
+      rescheduleFlushes.clear();
+      channel?.close?.();
+      db.close();
+    }
   };
 }

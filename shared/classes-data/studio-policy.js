@@ -64,6 +64,8 @@ function evaluateLessonDiscussionActions(ctx) {
       : 'Discussion is unavailable in authoring mode.';
     return {
       addDiscussionComment: deny(reason),
+      addVideoDiscussionComment: deny(reason),
+      addTextDiscussionComment: deny(reason),
       replyDiscussionComment: deny(reason),
       addTimedDiscussionComment: deny(reason)
     };
@@ -72,6 +74,8 @@ function evaluateLessonDiscussionActions(ctx) {
     const code = !hasAccess ? (accessCode || 'FORBIDDEN') : 'FORBIDDEN';
     return {
       addDiscussionComment: deny('You do not have access to this lesson.', {code, status: 403}),
+      addVideoDiscussionComment: deny('You do not have access to this lesson.', {code, status: 403}),
+      addTextDiscussionComment: deny('You do not have access to this lesson.', {code, status: 403}),
       replyDiscussionComment: deny('You do not have access to this lesson.', {code, status: 403}),
       addTimedDiscussionComment: deny('You do not have access to this lesson.', {code, status: 403})
     };
@@ -79,6 +83,8 @@ function evaluateLessonDiscussionActions(ctx) {
   if (readOnly) {
     return {
       addDiscussionComment: deny('This view is read-only.', {visible: true}),
+      addVideoDiscussionComment: deny('This view is read-only.', {visible: true}),
+      addTextDiscussionComment: deny('This view is read-only.', {visible: true}),
       replyDiscussionComment: deny('This view is read-only.', {visible: true}),
       addTimedDiscussionComment: deny('This view is read-only.', {visible: true})
     };
@@ -89,6 +95,8 @@ function evaluateLessonDiscussionActions(ctx) {
       const code = participationCode || 'PARTICIPATION_CLOSED';
       return {
         addDiscussionComment: deny(msg, {visible: true, code, status: 403}),
+        addVideoDiscussionComment: deny(msg, {visible: true, code, status: 403}),
+        addTextDiscussionComment: deny(msg, {visible: true, code, status: 403}),
         replyDiscussionComment: deny(msg, {visible: true, code, status: 403}),
         addTimedDiscussionComment: deny(msg, {visible: true, code, status: 403})
       };
@@ -99,12 +107,20 @@ function evaluateLessonDiscussionActions(ctx) {
       const msg = 'Student comments are disabled for this class.';
       return {
         addDiscussionComment: deny(msg, {visible: true}),
+        addVideoDiscussionComment: deny(msg, {visible: true}),
+        addTextDiscussionComment: deny(msg, {visible: true}),
         replyDiscussionComment: deny(msg, {visible: true}),
         addTimedDiscussionComment: deny(msg, {visible: true})
       };
     }
     return {
       addDiscussionComment: allow(),
+      addVideoDiscussionComment: allowVideo
+        ? allow()
+        : deny('Video comments are disabled for this class.', {visible: true}),
+      addTextDiscussionComment: allowText
+        ? allow()
+        : deny('Written comments are disabled for this class.', {visible: true}),
       replyDiscussionComment: allow(),
       addTimedDiscussionComment: ctx.selectedVideoInstanceId ? allow() : deny('Select a lesson video first.')
     };
@@ -112,6 +128,8 @@ function evaluateLessonDiscussionActions(ctx) {
   // Teacher in published lesson evaluation/participation view
   return {
     addDiscussionComment: allow(),
+    addVideoDiscussionComment: allow(),
+    addTextDiscussionComment: allow(),
     replyDiscussionComment: allow(),
     addTimedDiscussionComment: ctx.selectedVideoInstanceId ? allow() : deny('Select a lesson video first.')
   };

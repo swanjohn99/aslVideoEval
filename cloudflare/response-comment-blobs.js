@@ -1483,7 +1483,7 @@ async function authorizeThreadReader(db,userId,classId,lessonId,options){
 function loadBroadcast(db,lessonId,classId,ownThreadOnly,includeTeacher){
   if(ownThreadOnly)return null;
   return db.prepare(
-    'SELECT teacher_id,revision,comments_private,updated_at'+(includeTeacher?',teacher_comments_data':'')+' FROM lesson_teacher_comment_blobs WHERE lesson_id=? AND class_id=?'
+    'SELECT teacher_id,revision,comments_private,updated_at'+(includeTeacher?',last_request_id,teacher_comments_data':'')+' FROM lesson_teacher_comment_blobs WHERE lesson_id=? AND class_id=?'
   ).bind(lessonId,classId).first();
 }
 
@@ -1664,7 +1664,7 @@ export async function loadLessonComments(database,userId,lessonId,classId,{force
   const restricted=!isTeacher&&commentsPrivate;
   const clause=allowedIds===null?'':' AND student_id IN ('+allowedIds.map(()=>'?').join(',')+')';
   const studentRows=allowedIds?.length===0?[]:(await db.prepare(
-    'SELECT student_id,student_revision,teacher_revision,student_comments_data,teacher_replies_data,updated_at'+
+    'SELECT student_id,student_revision,teacher_revision,last_student_request_id,last_teacher_request_id,student_comments_data,teacher_replies_data,updated_at'+
     (isTeacher?',published_comment_count,reviewed_at':'')+
     ' FROM lesson_student_comment_blobs WHERE lesson_id=? AND class_id=?'+
     (restricted?' AND student_id=?':'')+clause+' ORDER BY student_id'
@@ -1690,6 +1690,8 @@ export async function loadLessonComments(database,userId,lessonId,classId,{force
       student_name:userNames.get(row.student_id)||'Student',
       student_revision:row.student_revision,
       teacher_revision:row.teacher_revision,
+      ...(!isTeacher&&row.student_id===userId&&row.last_student_request_id?{last_student_request_id:row.last_student_request_id}:{}),
+      ...(isTeacher&&row.last_teacher_request_id?{last_teacher_request_id:row.last_teacher_request_id}:{}),
       ...(isTeacher?{reviewed_at:row.reviewed_at??null}:{}),
       comments:filterVisibleLessonComments(rawStudentComments,{isAuthor:!isTeacher&&row.student_id===userId,viewerId:userId}),
       replies:filterVisibleLessonComments(rawReplies,{isAuthor:isTeacher})
@@ -1707,6 +1709,7 @@ export async function loadLessonComments(database,userId,lessonId,classId,{force
     teacher_id:teacherId,
     teacher_name:teacherId?(userNames.get(teacherId)||'Teacher'):'Teacher',
     teacher_revision:teacherRow?.revision??0,
+    ...(isTeacher&&teacherRow?.last_request_id?{last_request_id:teacherRow.last_request_id}:{}),
     teacher_comments:teacherComments,
     student_threads:studentThreads
   };
@@ -1756,7 +1759,35 @@ async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,n
     }
   });
   assertStudioActionAllowed(policy,'addDiscussionComment');
-  return {classRevision:row.class_revision,assignment:null};
+  return {classRevision:row.class_revision,assignment:null,policy};
+}
+
+function commentMutationSignature(comment){
+  if(!comment||typeof comment!=='object')return '';
+  return JSON.stringify({
+    id:comment.id||null,
+    purpose:comment.purpose||null,
+    status:comment.status||'published',
+    parentId:comment.parentId??null,
+    videoInstanceId:comment.videoInstanceId??null,
+    timestampMs:comment.timestampMs??null,
+    content:comment.content||null
+  });
+}
+
+function assertStudentCommentFormatPermissions(policy,validatedComments,existingComments=[]){
+  const existingById=new Map((existingComments||[]).map(c=>[c.id,commentMutationSignature(c)]));
+  for(const comment of validatedComments){
+    const prevSig=existingById.get(comment.id);
+    if(prevSig!==undefined&&prevSig===commentMutationSignature(comment)){
+      // Unchanged historical comment: keep viewable and never block an authorized mutation.
+      continue;
+    }
+    const hasVideo=Array.isArray(comment.content?.videos)&&comment.content.videos.length>0;
+    const hasText=Array.isArray(comment.content?.richText)&&comment.content.richText.length>0;
+    if(hasVideo)assertStudioActionAllowed(policy,'addVideoDiscussionComment');
+    if(hasText)assertStudioActionAllowed(policy,'addTextDiscussionComment');
+  }
 }
 
 export async function saveStudentLessonComments(
@@ -1771,7 +1802,7 @@ export async function saveStudentLessonComments(
     throw err('INVALID_REQUEST','Invalid student comment save request.',400);
   }
   const db=primary(database);
-  const {classRevision,assignment}=await verifyStudentCommentParticipation(db,studentId,class_id,lessonId,now);
+  const {classRevision,assignment,policy}=await verifyStudentCommentParticipation(db,studentId,class_id,lessonId,now);
   if(assignment){
     throw err('FORBIDDEN','Assignments do not support lesson discussion comments. Submit responses through assignment responses.',403);
   }
@@ -1782,7 +1813,7 @@ export async function saveStudentLessonComments(
   const attachmentIds=await validateCanonicalAttachments(db,studentId,validated);
 
   const existing=await db.prepare(
-    'SELECT class_id,student_revision,last_student_request_id FROM lesson_student_comment_blobs WHERE lesson_id=? AND student_id=?'
+    'SELECT class_id,student_revision,last_student_request_id,student_comments_data FROM lesson_student_comment_blobs WHERE lesson_id=? AND student_id=?'
   ).bind(lessonId,studentId).first();
   if(existing&&existing.class_id!==class_id)throw err('FORBIDDEN','This comment thread does not belong to this class.',403);
   if(existing&&existing.last_student_request_id===client_request_id){
@@ -1794,6 +1825,10 @@ export async function saveStudentLessonComments(
       student_revision:currentRev
     });
   }
+  const existingComments=existing?.student_comments_data
+    ?readLessonCommentsDoc(await gunzipJson(existing.student_comments_data,null))
+    :[];
+  assertStudentCommentFormatPermissions(policy,validated,existingComments);
   const doc={schemaVersion:RECORD_SCHEMA_VERSION,comments:validated};
   const compressed=await gzipJson(doc);
   const refs=await mediaReferenceSet(doc);

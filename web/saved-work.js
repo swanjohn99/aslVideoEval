@@ -2,16 +2,19 @@ import {copyTextWithFeedback} from './clipboard-feedback.js';
 
 // Work stays on this device under its original identity. A sibling is never
 // inferred from a title or an access change.
-export function savedWorkRows(accountId,assignments,records,local){
+export function savedWorkRows(accountId,assignments,records,local,commentReviewItems=[]){
   const versions=new Map(assignments.map(a=>[a.id,a.definition_revision]));
   const rows=[];
-  for(const [id,record] of Object.entries(records)){
-    for(const work of record.review||[])rows.push({...work,id});
+  for(const [id,record] of Object.entries(records||{})){
+    for(const work of record.review||[])rows.push({...work,id,source:'student-response'});
     for(const work of record.uploads||[]){
-      if(versions.get(id)!==work.assignment_version)rows.push({...work,id});
+      if(versions.get(id)!==work.assignment_version)rows.push({...work,id,source:'student-response'});
     }
     const quiz=record.pending_quiz;
-    if(quiz&&(quiz.paused||versions.get(id)!==quiz.assignment_version))rows.push({...quiz,id,kind:'Quiz'});
+    if(quiz&&(quiz.paused||versions.get(id)!==quiz.assignment_version))rows.push({...quiz,id,kind:'Quiz',source:'student-response'});
+  }
+  for(const work of commentReviewItems||[]){
+    rows.push({...work,id:work.lesson_id||work.id,source:'lesson-comment'});
   }
   for(let i=0;i<local.length;i++){
     const key=local.key(i);
@@ -42,27 +45,38 @@ export function savedWorkRows(accountId,assignments,records,local){
   return rows;
 }
 
-let unsubscribe,sequence=0;
+let unsubscribe,unsubscribeComments,sequence=0;
 export function mountSavedWork({storage,accountId,classes,currentAssignment,notify}){
   const button=document.getElementById('saved-work'),dialog=document.getElementById('saved-work-dialog');
   if(!button||!dialog)return;
   unsubscribe?.();
+  unsubscribeComments?.();
   const store=storage.studentResponseStore;
-  const active=()=>storage.user?.id===accountId&&storage.view==='participating'&&storage.studentResponseStore===store;
+  const isTeacherView=storage.view==='teaching';
+  const commentController=typeof storage.getCommentController==='function'
+    ? storage.getCommentController(isTeacherView)
+    : null;
+  const active=()=>storage.user?.id===accountId&&(isTeacherView
+    ? storage.view==='teaching'
+    : storage.view==='participating'&&storage.studentResponseStore===store);
   const read=async()=>{
-    const records=await store.hydrate();
-    const assignments=classes().flatMap(c=>c.units.flatMap(u=>u.assignments||[]));
-    return savedWorkRows(accountId,assignments,records,localStorage);
+    const records=store?.hydrate?await store.hydrate():{};
+    const commentReview=commentController?.listReviewItems?await commentController.listReviewItems():[];
+    const assignments=(classes?.()||[]).flatMap(c=>(c.units||[]).flatMap(u=>u.assignments||[]));
+    return savedWorkRows(accountId,assignments,records,localStorage,commentReview);
   };
   const update=async()=>{
     const token=++sequence;
     const rows=await read();
     if(!active()||token!==sequence)return;
     button.hidden=!rows.length;
-    button.textContent='Saved work ('+rows.length+') · Contact teacher';
+    button.textContent=isTeacherView
+      ? 'Saved work ('+rows.length+')'
+      : 'Saved work ('+rows.length+') · Contact teacher';
   };
   const refresh=()=>void update().catch(console.warn);
-  unsubscribe=store.subscribe(refresh);
+  unsubscribe=store?.subscribe?.(refresh)||null;
+  unsubscribeComments=commentController?.subscribe?.(refresh)||null;
   refresh();
   button.onclick=async()=>{
     const rows=await read();
@@ -91,9 +105,9 @@ export function mountSavedWork({storage,accountId,classes,currentAssignment,noti
         };
         entry.append(input,copy);
       }
-      const target=currentAssignment();
+      const target=currentAssignment?.();
       const preservedAssetId=work.asset_id||work.assetId||work.localAssetId||null;
-      if((preservedAssetId||work.jobId)&&target?.definition_revision&&target.can_submit!==false&&
+      if(work.source!=='lesson-comment'&&(preservedAssetId||work.jobId)&&target?.definition_revision&&target.can_submit!==false&&
          (!work.class_id||target.class_id===work.class_id)){
         const send=document.createElement('button');
         send.textContent='Submit video to '+target.title;
@@ -118,7 +132,9 @@ export function mountSavedWork({storage,accountId,classes,currentAssignment,noti
         };
         entry.append(send);
       }
-      if(work.client_request_id&&typeof store?.discardReviewItem==='function'){
+      const canDiscardComment=work.source==='lesson-comment'&&work.client_request_id&&typeof commentController?.discardReviewItem==='function';
+      const canDiscardSubmission=work.source!=='lesson-comment'&&work.client_request_id&&typeof store?.discardReviewItem==='function';
+      if(canDiscardComment||canDiscardSubmission){
         const discard=document.createElement('button');
         discard.type='button';
         discard.textContent='Discard saved work';
@@ -128,7 +144,9 @@ export function mountSavedWork({storage,accountId,classes,currentAssignment,noti
           if(!active()||!confirm('Discard this saved work permanently? This cannot be undone.'))return;
           discard.disabled=true;
           try{
-            const removed=await store.discardReviewItem(work.id,work.client_request_id);
+            const removed=canDiscardComment
+              ? await commentController.discardReviewItem(work.lesson_id||work.id,work.class_id,work.client_request_id)
+              : await store.discardReviewItem(work.id,work.client_request_id);
             if(removed){
               entry.remove();
               refresh();
