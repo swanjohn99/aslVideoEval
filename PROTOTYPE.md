@@ -20,6 +20,19 @@ No exploration has started. Existing rollout, release verification and storage
 are reused. No application data reset is authorized by ordinary deployment or
 cycle refresh. See [deployment and recovery](docs/prototype-deployment.md).
 
+### Freeze and integrate
+
+As repository owner, choose **Actions → Freeze Prototype → Run workflow** on
+`main`. Leave `expected_sha` blank. The existing **Owner prototype cycle**
+`freeze` option does the same thing. To require a particular revision, supply
+its full lowercase SHA. A mismatch stops the run before any tag is created.
+
+Check the run summary for success and the captured SHA. Run **Prototype
+Quality Audit** from `main` and verify its reported SHA matches. Use the
+[accepted tag for integration](docs/prototype-workflow.md#validated-prototype-integration-vpi).
+If freeze fails, inspect the branch and accepted tag before retrying.
+Freeze never requests a deployment.
+
 For refresh, enter the exact accepted prototype SHA in `expected_sha` and the
 merged integration PR head in `integrated_sha`. Confirm all work is resolved.
 The owner workflow checks ancestry, PR acceptance and open PRs in both
