@@ -62,6 +62,7 @@ function hasPendingMediaRefs(course){
   return refs.localVideos.size>0||refs.attachments.size>0;
 }
 
+/** @returns {Promise<{ready: true, changed: boolean, course: any} | {ready: false, status: string, course: any, mediaFailure?: any}>} */
 async function resolveCourseMediaCandidate(course,resolveMedia){
   if(!course||typeof course!=='object')return {ready:true,changed:false,course};
   if(!hasPendingMediaRefs(course))return {ready:true,changed:false,course};
@@ -93,6 +94,7 @@ async function resolveCourseMediaCandidate(course,resolveMedia){
   return {ready:true,changed:Boolean(resolved.changed),course:nextCourse};
 }
 
+/** @returns {Promise<{ready: true, record: any} | {ready: false, status: string, record: any, mediaFailure?: any}>} */
 async function resolveWorkingCourseMedia(classId,rec,classStore,resolveMedia){
   if(!rec?.working||rec.marked_for_deletion)return {ready:true,record:rec};
   const mediaState=await resolveCourseMediaCandidate(rec.working,resolveMedia);
