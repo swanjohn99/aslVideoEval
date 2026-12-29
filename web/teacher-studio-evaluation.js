@@ -492,6 +492,12 @@ export function mountTeacherEvaluation(root, {
     }
   }
 
+  function persistResultMessage(remove, nextStatus, queued) {
+    if (remove) return queued ? 'Removal saved on this device.' : 'Removed.';
+    if (nextStatus === 'published') return queued ? 'Saved on this device · Publishing…' : 'Published.';
+    return queued ? 'Saved on this device.' : 'Saved as draft.';
+  }
+
   async function persist({current, target}, nextStatus, remove = false) {
     if (!remove && nextStatus === 'published' && !hasPublicAnnotationContent(target)) {
       throw Error('Add public text or a video before publishing.');
@@ -501,8 +507,10 @@ export function mountTeacherEvaluation(root, {
     }
     const entry = {...structuredClone(target), status: nextStatus, updatedAt: Date.now()};
     report(remove ? 'Removing…' : 'Saving…');
-    const savedEntries = await current.save(entry, remove, current.entries);
+    const saveResult = await current.save(entry, remove, current.entries);
     if (destroyed || context !== current || !canView()) return false;
+    const savedEntries = Array.isArray(saveResult) ? saveResult : (saveResult?.entries || []);
+    const queued = Boolean(!Array.isArray(saveResult) && saveResult?.queued);
     const selectionStayed = item === target;
     pending.delete(entry.id);
     current.entries = savedEntries.sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0));
@@ -515,8 +523,28 @@ export function mountTeacherEvaluation(root, {
       select(entry);
     }
     await rememberDrafts();
-    report(remove ? 'Removed.' : nextStatus === 'draft' ? 'Saved as draft.' : 'Published.');
+    report(persistResultMessage(remove, nextStatus, queued));
     return selectionStayed;
+  }
+
+  async function attachLocalFeedbackVideo({current, target}, chosenFile) {
+    if (destroyed || context !== current || !canEdit()) throw Error('The selected video changed or is locked.');
+    const result = await current.acceptVideo({file: chosenFile, annotation: structuredClone(target)});
+    if (destroyed || context !== current) return;
+    const savedAnnotation = result?.annotation;
+    if (!savedAnnotation) return;
+    pending.delete(savedAnnotation.id);
+    if (Array.isArray(result.entries)) {
+      current.entries = result.entries.sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0));
+    }
+    if (item?.id === target.id) {
+      select(savedAnnotation);
+    } else {
+      renderTimeline();
+    }
+    report(savedAnnotation.status === 'published'
+      ? 'Feedback video saved on this device. Synchronizing…'
+      : 'Feedback video saved on this device as draft.');
   }
 
   async function queueClip({current, target}, chosenFile) {
@@ -659,6 +687,10 @@ export function mountTeacherEvaluation(root, {
       if (chosen && item === target) {
         void run(async operation => {
           report('Preparing feedback video…');
+          if (typeof operation.current?.acceptVideo === 'function') {
+            await attachLocalFeedbackVideo(operation, chosen);
+            return;
+          }
           await attach(operation, {file: chosen, ...await queueClip(operation, chosen)});
         });
       }
@@ -666,13 +698,20 @@ export function mountTeacherEvaluation(root, {
     $('editor-record').onclick = () => {
       void run(async operation => {
         recording = true;
+        const localAccept = typeof operation.current?.acceptVideo === 'function';
         let queued;
+        let recordedLocalFile = null;
         try {
           await new Promise((resolve, reject) => {
             void recordStudentSubmission({
-              submitLabel: 'Save',
+              submitLabel: localAccept ? 'Use video' : 'Save',
               onClose: resolve,
               onSubmit: async recordedFile => {
+                recordedFile.recordingSource = 'camera';
+                if (localAccept) {
+                  recordedLocalFile = recordedFile;
+                  return;
+                }
                 queued = {file: recordedFile, ...await queueClip(operation, recordedFile)};
               }
             }).catch(reject);
@@ -680,7 +719,8 @@ export function mountTeacherEvaluation(root, {
         } finally {
           recording = false;
         }
-        if (queued) await attach(operation, queued);
+        if (recordedLocalFile) await attachLocalFeedbackVideo(operation, recordedLocalFile);
+        else if (queued) await attach(operation, queued);
       });
     };
   }
@@ -780,7 +820,7 @@ export function mountTeacherEvaluation(root, {
     if (!close()) return {ok: false, activated: false};
     context = next;
     playback.syncTime(player.currentTime || 0);
-    mediaDrafts = allowAuthoring && storage.mediaSession?.userId
+    mediaDrafts = allowAuthoring && typeof context.acceptVideo !== 'function' && storage.mediaSession?.userId
       ? studioMediaIntents(storage.mediaSession, ['feedback', context.key])
       : null;
     return {ok: true, activated: true};

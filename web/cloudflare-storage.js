@@ -12,6 +12,7 @@ import {createOfflineMediaGrantStore} from './offline-media-grants.js';
 import {localThumbnailUrl} from './local-thumbnails.js';
 import {eligibleForAutomaticDownload, eligibleForLocalCleanup, readLocalVideoRetention, saveLocalVideoRetention, readNoAutoDownload, saveNoAutoDownload} from './local-video-retention.js';
 import {createCommentController} from './classes-data/comment-controller.js';
+import {createTeacherFeedbackStore} from './teacher-feedback-controller.js';
 import {createStudentStudioStore} from './classes-data/student-studio-store.js';
 import {createStudentResponseStore} from './classes-data/student-response-store.js';
 import {createTeacherStudioStore} from './classes-data/teacher-studio-store.js';
@@ -37,6 +38,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.revokedMedia = new Set();
     this.mediaSession = null;
     this.commentControllers = new Map();
+    this.teacherFeedbackStore = null;
     this.studentClassStore = null;
     this.studentResponseStore = null;
     this.lastStudentProjection = null;
@@ -87,10 +89,29 @@ export class CloudflareStorage extends CloudCacheStorage {
     }
     return this.commentControllers.get(role);
   }
+  getTeacherFeedbackStore(request){
+    if(!this.user?.id)throw Error('Sign in to access teacher feedback.');
+    const requester=typeof request==='function'
+      ? request
+      : (path,options={})=>this.request(path,{cache:'no-store',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});
+    if(!this.teacherFeedbackStore){
+      const store=createTeacherFeedbackStore({
+        accountId:this.user.id,
+        request:requester,
+        mediaStorage:this,
+        mediaSession:this.mediaSession,
+        online:()=>!studioConnectivity.isOffline()
+      });
+      this.teacherFeedbackStore=store;
+      void store.recover().catch(()=>{});
+    }
+    return this.teacherFeedbackStore;
+  }
   setUser(user,{playbackOnly=false}={}) {
     if (this.user?.id === user?.id) return;
     for(const controller of this.commentControllers.values())controller.close();
     this.commentControllers.clear();
+    this.teacherFeedbackStore?.close(); this.teacherFeedbackStore = null;
     this.mediaSession?.release();
     this.lifecycle?.dispose(); this.lifecycle=null;
     this.studentClassStore?.close(); this.studentClassStore = null;

@@ -46,7 +46,12 @@ import {
 import {evaluateStudioPolicy} from '../shared/classes-data/studio-policy.js';
 import {buildAddInstructionPatch} from './studio-authoring-mutations.js';
 import {saveComposerDraft, loadComposerDraft, clearComposerDraft, hasUnsavedComposerDraft} from './studio-draft-state.js';
-import {createTeacherFeedbackController, createReviewDraftStore} from './teacher-feedback-controller.js';
+import {
+  createTeacherFeedbackStore,
+  feedbackScopeKey,
+  resolveTeacherFeedbackDeliveryState
+} from './teacher-feedback-controller.js';
+export {resolveTeacherFeedbackDeliveryState};
 import {
   buildStudioRecordOwner,
   acceptStudioVideoMedia,
@@ -374,6 +379,246 @@ export async function acceptLessonVideoComment({
   return {comment, localRef, mediaId, jobId, clientRequestId, mediaAttachment, scope, studentId: ownerStudentId, receipt};
 }
 
+function buildGeneralFeedbackVideoComment({editingRecord, commentId, owner, userId, parentId, videoInstanceId, assetRef, now}) {
+  const nextStatus = editingRecord?.status === 'published' ? 'published' : 'draft';
+  if (editingRecord) {
+    return {
+      ...editingRecord,
+      owner,
+      authorId: userId,
+      authorRole: 'teacher',
+      purpose: 'generalFeedback',
+      content: {richText: [], videos: [{instanceId: videoInstanceId, assetId: assetRef}]},
+      status: nextStatus,
+      parentId: editingRecord.parentId || parentId,
+      videoInstanceId: null,
+      timestampMs: null,
+      updatedAt: now
+    };
+  }
+  return {
+    id: commentId,
+    owner,
+    authorId: userId,
+    authorRole: 'teacher',
+    purpose: 'generalFeedback',
+    content: {richText: [], videos: [{instanceId: videoInstanceId, assetId: assetRef}]},
+    status: nextStatus,
+    parentId,
+    videoInstanceId: null,
+    timestampMs: null,
+    createdAt: now,
+    updatedAt: now
+  };
+}
+
+function requireFeedbackStore(feedbackStore, storage, method) {
+  const store = feedbackStore || storage?.getTeacherFeedbackStore?.();
+  if (!store?.[method]) throw new Error('Local teacher feedback storage is unavailable.');
+  return store;
+}
+
+function feedbackMediaTarget(userId, selected, studentId, filename) {
+  const scopeKey = feedbackScopeKey(selected.id, studentId);
+  return {
+    target: {accountId: String(userId), kind: 'teacher-feedback', id: scopeKey},
+    destination: {
+      kind: 'correction',
+      filename: filename || 'feedback.webm',
+      assignment_id: String(selected.id),
+      class_id: String(selected.class_id || '')
+    },
+    saveLocalContext: {assignment_id: selected.id, class_id: selected.class_id, student_id: studentId}
+  };
+}
+
+/** @param {any} [args] */
+export async function acceptTeacherGeneralFeedbackVideo({
+  file,
+  storage,
+  feedbackStore,
+  userId,
+  selected,
+  studentId,
+  parentId,
+  editingRecord = null,
+  expectedTeacherRevision = 0,
+  now = Date.now(),
+  ids = null,
+  onBeforeStoreWrite = null
+} = {}) {
+  if (!file) throw new Error('Select or record a video before attaching feedback.');
+  if (!selected?.id || !userId || !studentId) throw new Error('Teacher feedback context is unavailable.');
+  const targetParentId = editingRecord?.parentId || parentId;
+  if (!targetParentId) throw new Error('General feedback requires a student submission target.');
+  const mode = editingRecord ? 'update' : 'append';
+  const owner = buildStudioRecordOwner(selected, studentId);
+  const {target, destination, saveLocalContext} = feedbackMediaTarget(userId, selected, studentId, file.name);
+  const opKey = videoAcceptanceOpKey({
+    userId,
+    selected,
+    mode,
+    purpose: 'generalFeedback',
+    editingRecord,
+    intent: {studentId, parentId: targetParentId},
+    capturedMs: null
+  });
+  const acceptedOp = await acceptStudioVideoMedia({
+    file,
+    storage,
+    userId,
+    target,
+    destination,
+    opKey,
+    intentType: 'teacher-feedback',
+    editingRecord,
+    expectedRevision: expectedTeacherRevision,
+    ids,
+    saveLocalContext,
+    buildComment: ({commentId, videoInstanceId, assetRef}) => buildGeneralFeedbackVideoComment({
+      editingRecord,
+      commentId,
+      owner,
+      userId,
+      parentId: targetParentId,
+      videoInstanceId,
+      assetRef,
+      now
+    }),
+    buildStudioIntent: ({clientRequestId, comment, recordingSource, expectedRevision}) => ({
+      type: 'teacher-feedback',
+      assignment_id: String(selected.id),
+      class_id: String(selected.class_id || ''),
+      student_id: String(studentId),
+      client_request_id: clientRequestId,
+      mode,
+      comment,
+      publish: false,
+      recordingSource,
+      expected_teacher_revision: expectedRevision
+    })
+  });
+
+  const {mediaId, localRef, jobId, clientRequestId, comment, mediaAttachment} = acceptedOp;
+  if (typeof onBeforeStoreWrite === 'function') {
+    await onBeforeStoreWrite({mediaId, jobId, clientRequestId, comment, localRef, mediaAttachment});
+  }
+  const store = requireFeedbackStore(feedbackStore, storage, 'upsertGeneralFeedback');
+  const receipt = await store.upsertGeneralFeedback({
+    classId: selected.class_id,
+    assignmentId: selected.id,
+    studentId,
+    comment,
+    publish: false,
+    expectedRevision: acceptedOp.expectedRevision,
+    clientRequestId,
+    mediaJobId: jobId,
+    mediaAttachment
+  });
+  forgetPendingVideoAcceptance(file, opKey);
+  return {comment, localRef, mediaId, jobId, clientRequestId, mediaAttachment, receipt};
+}
+
+function buildTimedFeedbackVideoAnnotation({annotation, owner, userId, videoInstanceId, assetRef, filename, now}) {
+  return {
+    ...structuredClone(annotation),
+    owner,
+    authorId: userId,
+    authorRole: 'teacher',
+    purpose: 'timedFeedback',
+    status: annotation.status === 'published' ? 'published' : 'draft',
+    content: {
+      richText: Array.isArray(annotation.content?.richText) ? structuredClone(annotation.content.richText) : [],
+      videos: [{instanceId: videoInstanceId, assetId: assetRef, title: filename || 'Teacher response'}]
+    },
+    updatedAt: now
+  };
+}
+
+/** @param {any} [args] */
+export async function acceptTeacherTimedFeedbackVideo({
+  file,
+  storage,
+  feedbackStore,
+  userId,
+  selected,
+  studentId,
+  annotation,
+  expectedTeacherRevision = 0,
+  now = Date.now(),
+  ids = null,
+  onBeforeStoreWrite = null
+} = {}) {
+  if (!file) throw new Error('Select or record a video before attaching timed feedback.');
+  if (!selected?.id || !userId || !studentId || !annotation?.id) {
+    throw new Error('Timed feedback context is unavailable.');
+  }
+  const owner = annotation.owner || buildStudioRecordOwner(selected, studentId);
+  const {target, destination, saveLocalContext} = feedbackMediaTarget(userId, selected, studentId, file.name);
+  const opKey = videoAcceptanceOpKey({
+    userId,
+    selected,
+    mode: 'update',
+    purpose: 'timedFeedback',
+    editingRecord: annotation,
+    intent: {studentId, videoInstanceId: annotation.videoInstanceId},
+    capturedMs: annotation.timestampMs ?? 0
+  });
+  const acceptedOp = await acceptStudioVideoMedia({
+    file,
+    storage,
+    userId,
+    target,
+    destination,
+    opKey,
+    intentType: 'teacher-feedback',
+    editingRecord: annotation,
+    expectedRevision: expectedTeacherRevision,
+    ids,
+    saveLocalContext,
+    buildComment: ({videoInstanceId, assetRef}) => buildTimedFeedbackVideoAnnotation({
+      annotation,
+      owner,
+      userId,
+      videoInstanceId,
+      assetRef,
+      filename: file.name,
+      now
+    }),
+    buildStudioIntent: ({clientRequestId, comment: builtAnnotation, recordingSource, expectedRevision}) => ({
+      type: 'teacher-feedback',
+      assignment_id: String(selected.id),
+      class_id: String(selected.class_id || ''),
+      student_id: String(studentId),
+      client_request_id: clientRequestId,
+      mode: 'update',
+      annotation: builtAnnotation,
+      publish: false,
+      recordingSource,
+      expected_teacher_revision: expectedRevision
+    })
+  });
+
+  const {mediaId, localRef, jobId, clientRequestId, comment: updatedAnnotation, mediaAttachment} = acceptedOp;
+  if (typeof onBeforeStoreWrite === 'function') {
+    await onBeforeStoreWrite({mediaId, jobId, clientRequestId, annotation: updatedAnnotation, localRef, mediaAttachment});
+  }
+  const store = requireFeedbackStore(feedbackStore, storage, 'upsertTimedFeedback');
+  const receipt = await store.upsertTimedFeedback({
+    classId: selected.class_id,
+    assignmentId: selected.id,
+    studentId,
+    annotation: updatedAnnotation,
+    publish: false,
+    expectedRevision: acceptedOp.expectedRevision,
+    clientRequestId,
+    mediaJobId: jobId,
+    mediaAttachment
+  });
+  forgetPendingVideoAcceptance(file, opKey);
+  return {annotation: updatedAnnotation, localRef, mediaId, jobId, clientRequestId, mediaAttachment, receipt};
+}
+
 /** @type {CloudflareStorage | undefined} */
 let defaultStorage;
 let playbackSpeed = 1;
@@ -427,6 +672,27 @@ export function resolveDiscussionCommentController({storage = null, userId = nul
     }),
     owned: true
   };
+}
+
+export function resolveTeacherFeedbackStore({storage = null, userId = null, isTeacher = false, request = apiJson, embedded = false} = {}) {
+  if (embedded || !isTeacher || !userId) return {store: null, owned: false};
+  const requester = typeof request === 'function' ? request : apiJson;
+  if (typeof storage?.getTeacherFeedbackStore === 'function' &&
+      storage.user?.id != null &&
+      String(storage.user.id) === String(userId)) {
+    return {
+      store: storage.getTeacherFeedbackStore(requester),
+      owned: false
+    };
+  }
+  const store = createTeacherFeedbackStore({
+    accountId: userId,
+    request: requester,
+    mediaStorage: storage,
+    mediaSession: storage?.mediaSession || null
+  });
+  void store.recover().catch(() => {});
+  return {store, owned: true};
 }
 
 function resolveDefaultDraftStorage() {
@@ -678,85 +944,51 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   let lessonCommentsPrivate = false;
   let lessonPendingItems = [];
   let lessonReviewItems = [];
-  let assignmentResponsesByStudent = new Map(); // studentId -> { server, submittedComments, teacherFeedbackDoc, publishedFeedbackDoc }
-  const feedbackControllers = new Map();
-  let feedbackDraftStore = createFallbackDraftStore();
+  let assignmentResponsesByStudent = new Map(); // studentId -> { server, submittedComments, teacherFeedbackDoc, publishedFeedbackDoc, feedbackServerDoc, feedbackPendingOps, feedbackReview }
 
-  function createFallbackDraftStore() {
-    try {
-      return createReviewDraftStore();
-    } catch {
-      const memory = new Map();
-      return createReviewDraftStore({
-        storage: {
-          getItem: k => memory.get(k) ?? null,
-          setItem: (k, v) => { memory.set(k, v); },
-          removeItem: k => { memory.delete(k); }
-        }
-      });
+  const {store: teacherFeedbackStore, owned: ownsTeacherFeedbackStore} = resolveTeacherFeedbackStore({
+    storage,
+    userId,
+    isTeacher: Boolean(isTeacher),
+    request: apiJson,
+    embedded
+  });
+
+  function applyFeedbackStoreStateToEntry(entry, state) {
+    if (!entry || !state) return;
+    entry.teacherFeedbackDoc = state.projected;
+    entry.feedbackServerDoc = state.serverDoc;
+    entry.feedbackPendingOps = state.pending_ops || [];
+    entry.feedbackReview = state.review || [];
+    if (state.server) {
+      entry.server = {
+        ...(entry.server || {}),
+        teacher_revision: state.teacherRevision,
+        published_at: state.publishedAt,
+        locked: state.locked,
+        ...(state.server.last_teacher_request_id ? {last_teacher_request_id: state.server.last_teacher_request_id} : {})
+      };
+      if (state.server.published_feedback_data) {
+        entry.publishedFeedbackDoc = state.server.published_feedback_data;
+      }
     }
   }
 
-  function getFeedbackController(studentId) {
-    const key = `${selected?.id || ''}:${studentId}`;
-    let controller = feedbackControllers.get(key);
-    if (!controller) {
-      controller = createTeacherFeedbackController({
-        store: feedbackDraftStore,
-        sendFeedback: (identity, payload) => apiJson(
-          `/api/classes-data/teacher/responses/${encodeURIComponent(identity.assignmentId)}/${encodeURIComponent(identity.studentId)}/feedback`,
-          {method: 'POST', body: JSON.stringify(payload)}
-        ),
-        onSaved: (receipt, snap) => {
-          const resp = assignmentResponsesByStudent.get(studentId);
-          if (!resp) return;
-          resp.server = {
-            ...(resp.server || {}),
-            teacher_revision: receipt.teacher_revision,
-            published_at: receipt.published_at,
-            locked: receipt.locked
-          };
-          resp.teacherFeedbackDoc = receipt.teacher_feedback_data || snap.draft;
-          if (receipt.published_feedback_data) resp.publishedFeedbackDoc = receipt.published_feedback_data;
-        }
-      });
-      feedbackControllers.set(key, controller);
-    }
-    return controller;
-  }
-
-  function feedbackSyncPayload(entry) {
-    const canonicalFeedback = entry.teacherFeedbackDoc || {schemaVersion: RECORD_SCHEMA_VERSION, comments: [], annotations: []};
-    return {
-      canonicalFeedback,
+  async function syncFeedbackStore(studentId, entry) {
+    if (!isTeacher || !selected?.is_assignment || !userId || !entry || !teacherFeedbackStore) return null;
+    const state = await teacherFeedbackStore.syncServerState({
+      classId: selected.class_id,
+      assignmentId: selected.id,
+      studentId,
+      canonicalFeedback: entry.teacherFeedbackDoc || {schemaVersion: RECORD_SCHEMA_VERSION, comments: [], annotations: []},
+      publishedFeedbackDoc: entry.publishedFeedbackDoc || null,
       teacherRevision: entry.server?.teacher_revision ?? 0,
       lastTeacherRequestId: entry.server?.last_teacher_request_id ?? null,
       publishedAt: entry.server?.published_at ?? null,
       locked: Boolean(entry.server?.locked)
-    };
-  }
-
-  function syncFeedbackController(studentId, entry) {
-    if (!isTeacher || !selected?.is_assignment || !userId || !entry) return null;
-    const controller = getFeedbackController(studentId);
-    const snap = controller.snapshot();
-    const payload = feedbackSyncPayload(entry);
-    if (snap.identity?.assignmentId === String(selected.id) && snap.identity?.studentId === String(studentId)) {
-      controller.onWorkspaceUpdate(payload);
-    } else {
-      controller.open({
-        accountId: userId,
-        classId: selected.class_id,
-        assignmentId: selected.id,
-        studentId,
-        ...payload
-      });
-    }
-    const latest = controller.snapshot();
-    entry.teacherFeedbackDoc = latest.conflicted
-      ? (latest.canonical || payload.canonicalFeedback)
-      : (latest.draft || payload.canonicalFeedback);
-    return controller;
+    });
+    applyFeedbackStoreStateToEntry(entry, state);
+    return state;
   }
 
   const say = (message, isError = false) => {
@@ -1106,6 +1338,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       canView: () => !destroyed && focusedVideoInstanceId === owner.videoInstanceId || !destroyed,
       canEdit: () => canEditAnnotations,
       seek: sec => seek(sec),
+      ...(isInstruction ? {} : {
+        acceptVideo: ({file: videoFile, annotation}) => acceptStudentTimedFeedbackVideo(studentId, videoFile, annotation)
+      }),
       save: async (annotation, remove) => {
         if (isInstruction) {
           const next = instructionAnnotations.filter(a => a.id !== annotation.id);
@@ -1121,32 +1356,68 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     }, {show: false});
   }
 
+  async function acceptStudentTimedFeedbackVideo(studentId, file, annotation) {
+    const resp = assignmentResponsesByStudent.get(studentId);
+    if (!resp) throw new Error('Student response not loaded.');
+    if (!teacherFeedbackStore) throw new Error('Teacher feedback session unavailable.');
+    const result = await acceptTeacherTimedFeedbackVideo({
+      file,
+      storage,
+      feedbackStore: teacherFeedbackStore,
+      userId,
+      selected,
+      studentId,
+      annotation,
+      expectedTeacherRevision: resp.server?.teacher_revision ?? 0
+    });
+    applyFeedbackStoreStateToEntry(resp, result.receipt?.state);
+    renderComments();
+    const entries = (resp.teacherFeedbackDoc?.annotations || []).filter(a => a.videoInstanceId === annotation.videoInstanceId);
+    return {annotation: result.annotation, entries, localRef: result.localRef, queued: Boolean(result.receipt?.queued)};
+  }
+
   async function saveStudentTimedFeedbackAnnotation(studentId, annotation, remove) {
     const resp = assignmentResponsesByStudent.get(studentId);
     if (!resp) throw new Error('Student response not loaded.');
-    const controller = syncFeedbackController(studentId, resp);
-    if (!controller) throw new Error('Teacher feedback session unavailable.');
-    if (remove) controller.deleteTimedFeedback(annotation.id);
-    else controller.upsertTimedFeedback(annotation);
-    const publish = annotation.status === 'published' && !remove;
-    const snap = publish
-      ? await controller.publish({publishAll: false, publishIds: [annotation.id]})
-      : await controller.saveDraft();
-    resp.teacherFeedbackDoc = snap.draft || resp.teacherFeedbackDoc;
+    if (!teacherFeedbackStore) throw new Error('Teacher feedback session unavailable.');
+    const receipt = remove
+      ? await teacherFeedbackStore.deleteTimedFeedback({
+          classId: selected.class_id,
+          assignmentId: selected.id,
+          studentId,
+          annotationId: annotation.id,
+          expectedRevision: resp.server?.teacher_revision ?? 0
+        })
+      : await teacherFeedbackStore.upsertTimedFeedback({
+          classId: selected.class_id,
+          assignmentId: selected.id,
+          studentId,
+          annotation,
+          publish: annotation.status === 'published',
+          expectedRevision: resp.server?.teacher_revision ?? 0
+        });
+    applyFeedbackStoreStateToEntry(resp, receipt?.state);
     renderComments();
-    return (resp.teacherFeedbackDoc?.annotations || []).filter(a => a.videoInstanceId === annotation.videoInstanceId);
+    const entries = (resp.teacherFeedbackDoc?.annotations || []).filter(a => a.videoInstanceId === annotation.videoInstanceId);
+    return {entries, queued: Boolean(receipt?.queued)};
   }
 
   async function publishGeneralFeedbackDraft(studentId, commentId) {
     const resp = assignmentResponsesByStudent.get(studentId);
-    if (!resp) return;
-    const controller = syncFeedbackController(studentId, resp);
-    if (!controller) return;
+    if (!resp || !teacherFeedbackStore) return;
     say('Publishing feedback…');
     try {
-      await controller.publish({publishAll: false, publishIds: [commentId]});
+      const receipt = await teacherFeedbackStore.publishFeedback({
+        classId: selected.class_id,
+        assignmentId: selected.id,
+        studentId,
+        publishAll: false,
+        publishIds: [commentId],
+        expectedRevision: resp.server?.teacher_revision ?? 0
+      });
+      applyFeedbackStoreStateToEntry(resp, receipt?.state);
       renderComments();
-      say('Feedback published.');
+      say(receipt?.queued ? 'Publication saved on this device. Synchronizing…' : 'Feedback published.');
     } catch (error) {
       say(error?.message || 'Could not publish feedback.', true);
     }
@@ -1154,15 +1425,19 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   async function deleteGeneralFeedbackRecord(studentId, commentId) {
     const resp = assignmentResponsesByStudent.get(studentId);
-    if (!resp) return;
-    const controller = syncFeedbackController(studentId, resp);
-    if (!controller) return;
+    if (!resp || !teacherFeedbackStore) return;
     say('Removing feedback…');
     try {
-      controller.deleteGeneralFeedback(commentId);
-      await controller.saveDraft();
+      const receipt = await teacherFeedbackStore.deleteGeneralFeedback({
+        classId: selected.class_id,
+        assignmentId: selected.id,
+        studentId,
+        commentId,
+        expectedRevision: resp.server?.teacher_revision ?? 0
+      });
+      applyFeedbackStoreStateToEntry(resp, receipt?.state);
       renderComments();
-      say('Feedback removed.');
+      say(receipt?.queued ? 'Removal saved on this device. Synchronizing…' : 'Feedback removed.');
     } catch (error) {
       say(error?.message || 'Could not remove feedback.', true);
     }
@@ -1457,6 +1732,16 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     );
   }
 
+  function isTeacherGeneralFeedbackVideoIntent(intent = composerIntent) {
+    return Boolean(
+      !embedded &&
+      isTeacher &&
+      selected?.is_assignment &&
+      intent?.purpose === 'generalFeedback' &&
+      intent?.studentId
+    );
+  }
+
   function lessonScopeContext(intent) {
     if (isTeacher && intent?.studentId) {
       const thread = lessonStudentThreads.find(t => t.student_id === intent.studentId);
@@ -1540,6 +1825,40 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     say(globalThis.navigator?.onLine === false
       ? 'Video comment saved on this device. Will synchronize when reconnected.'
       : 'Video comment saved on this device. Synchronizing…');
+    return result;
+  }
+
+  async function acceptAndDisplayTeacherGeneralVideo(file) {
+    if (!selected || !composerIntent?.studentId) throw new Error('Teacher feedback context is unavailable.');
+    const intent = composerIntent;
+    const studentId = intent.studentId;
+    const entry = assignmentResponsesByStudent.get(studentId);
+    if (!entry) throw new Error('Student submission not loaded.');
+    const result = await acceptTeacherGeneralFeedbackVideo({
+      file,
+      storage,
+      feedbackStore: teacherFeedbackStore,
+      userId,
+      selected,
+      studentId,
+      parentId: intent.parentId,
+      editingRecord: intent.editingRecord || null,
+      expectedTeacherRevision: entry.server?.teacher_revision ?? 0
+    });
+    applyFeedbackStoreStateToEntry(entry, result.receipt?.state);
+    if (intent.editingRecord?.content?.videos?.length) {
+      closeComposer();
+    } else {
+      clearPendingVideo();
+    }
+    renderComments();
+    const videoPlacement = result.comment?.content?.videos?.[0] || null;
+    if (videoPlacement) {
+      loadStageVideo(result.comment, videoPlacement);
+    }
+    say(globalThis.navigator?.onLine === false
+      ? 'Feedback video saved on this device as draft. Will synchronize when reconnected.'
+      : 'Feedback video saved on this device as draft. Synchronizing…');
     return result;
   }
 
@@ -1792,19 +2111,28 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     const studentId = params.intent.studentId;
     const entry = assignmentResponsesByStudent.get(studentId);
     if (!entry) throw new Error('Student submission not loaded.');
-    const controller = syncFeedbackController(studentId, entry);
-    if (!controller) throw new Error('Teacher feedback session unavailable.');
+    if (!teacherFeedbackStore) throw new Error('Teacher feedback session unavailable.');
     const record = buildGeneralFeedbackRecord(params);
-    controller.upsertGeneralFeedback(record);
-    if (record.status === 'published') {
-      await controller.publish({publishAll: false, publishIds: [record.id]});
-    } else {
-      await controller.saveDraft();
-    }
+    const shouldPublish = params.status === 'published' || record.status === 'published';
+    const receipt = await teacherFeedbackStore.upsertGeneralFeedback({
+      classId: selected.class_id,
+      assignmentId: selected.id,
+      studentId,
+      comment: record,
+      publish: shouldPublish,
+      expectedRevision: entry.server?.teacher_revision ?? 0
+    });
+    applyFeedbackStoreStateToEntry(entry, receipt?.state);
     if (params.hasText) clearActiveDraft(params.intent);
     closeComposer();
     renderComments();
-    say(record.status === 'published' ? 'Feedback published.' : 'Feedback saved as draft.');
+    if (receipt?.queued) {
+      say(shouldPublish
+        ? 'Feedback saved on this device · Publishing…'
+        : 'Feedback draft saved on this device.');
+    } else {
+      say(shouldPublish ? 'Feedback published.' : 'Feedback saved as draft.');
+    }
   }
 
   async function postLessonDiscussionComment(intent, comment) {
@@ -1953,6 +2281,14 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     }
   }
 
+  function isLocalFirstComposerIntent(intent) {
+    if (embedded) return false;
+    const isAssignmentSub = isAssignmentSubmissionIntent(intent);
+    if (!isTeacher && selected?.is_assignment && (isAssignmentSub || intent.purpose === 'studentTimedComment')) return true;
+    if (!selected?.is_assignment && intent.purpose === 'discussion') return true;
+    return Boolean(isTeacher && selected?.is_assignment && intent.purpose === 'generalFeedback');
+  }
+
   async function submitComposer(status = 'published') {
     if (posting || !composerIntent || !selected) return;
     if (composerEditor.hasPending?.()) {
@@ -1965,9 +2301,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       const intent = composerIntent;
       const {rich_text: rawRichText} = composerEditor.read();
       const isAssignmentSubmission = isAssignmentSubmissionIntent(intent);
-      const isStudentAssignment = !embedded && !isTeacher && Boolean(selected?.is_assignment) && (isAssignmentSubmission || intent.purpose === 'studentTimedComment');
-      const isLessonDiscussion = !embedded && !selected?.is_assignment && intent.purpose === 'discussion';
-      if (!isStudentAssignment && !isLessonDiscussion) {
+      const localFirst = isLocalFirstComposerIntent(intent);
+      if (!localFirst) {
         await ensureCommentAttachmentsReady(storage, rawRichText);
       }
       const hasText = hasRichTextContent(rawRichText);
@@ -1984,7 +2319,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         throw new Error('Video and text comments must be submitted separately. Remove the video or clear the text.');
       }
       const richText = hasVideo ? [] : rawRichText;
-      const {uploadedAssetId, uploadedMediaJobId} = await savePendingComposerVideo({allowForegroundSync: !isStudentAssignment && !isLessonDiscussion});
+      const {uploadedAssetId, uploadedMediaJobId} = await savePendingComposerVideo({allowForegroundSync: !localFirst});
 
       if (isAssignmentSubmission || intent.purpose === 'studentTimedComment') {
         await submitStudentAssignmentComposer({intent, rawRichText, hasText, uploadedAssetId, uploadedMediaJobId, now, commentId});
@@ -2005,6 +2340,62 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     if (record.purpose === 'videoSubmission') return 'Video submission';
     if (isGeneralFeedback(record)) return record.status === 'draft' ? 'Feedback · Draft' : 'Feedback';
     return '';
+  }
+
+  function makeDeliveryStatusBadge(delivery, testId) {
+    const statusBadge = document.createElement('span');
+    statusBadge.className = 'unit-comment-badge unit-delivery-status';
+    statusBadge.dataset.deliveryStatus = delivery.state;
+    statusBadge.dataset.testid = testId;
+    statusBadge.textContent = delivery.label;
+    if (delivery.detail) statusBadge.title = delivery.detail;
+    return statusBadge;
+  }
+
+  function appendStudentDeliveryBadge(meta, record) {
+    const studentEntry = assignmentResponsesByStudent.get(userId);
+    const delivery = resolveStudentSubmissionDeliveryState(record, {
+      pendingPatches: studentEntry?.pendingPatches || [],
+      review: studentEntry?.review || []
+    });
+    meta.append(makeDeliveryStatusBadge(delivery, 'submission-delivery-status'));
+  }
+
+  function appendTeacherFeedbackDeliveryBadge(meta, record) {
+    const fbStudentId = record.owner?.studentId || null;
+    const fbEntry = fbStudentId ? assignmentResponsesByStudent.get(fbStudentId) : null;
+    if (!fbEntry) return;
+    const delivery = resolveTeacherFeedbackDeliveryState(record, {
+      pendingOps: fbEntry.feedbackPendingOps || [],
+      review: fbEntry.feedbackReview || [],
+      serverDoc: fbEntry.feedbackServerDoc || null
+    });
+    if (!delivery.serverConfirmedPublished && delivery.state !== 'saved_draft') {
+      meta.append(makeDeliveryStatusBadge(delivery, 'feedback-delivery-status'));
+    }
+  }
+
+  function appendLessonDeliveryBadge(meta, record) {
+    const delivery = resolveLessonCommentDeliveryState(record, {
+      pendingItems: lessonPendingItems,
+      reviewItems: lessonReviewItems
+    });
+    if (delivery.state !== 'posted') {
+      meta.append(makeDeliveryStatusBadge(delivery, 'comment-delivery-status'));
+    }
+  }
+
+  function appendRecordDeliveryBadge(meta, record) {
+    if (embedded) return;
+    const isAssignment = Boolean(selected?.is_assignment);
+    if (!isTeacher && isAssignment && record.authorId === userId &&
+        (isStudentSubmission(record) || record.purpose === 'studentTimedComment')) {
+      appendStudentDeliveryBadge(meta, record);
+    } else if (isTeacher && isAssignment && isGeneralFeedback(record)) {
+      appendTeacherFeedbackDeliveryBadge(meta, record);
+    } else if (!isAssignment && record.purpose === 'discussion' && record.authorId === userId) {
+      appendLessonDeliveryBadge(meta, record);
+    }
   }
 
   function renderRecordMeta(record, grouped) {
@@ -2029,37 +2420,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       badge.textContent = badgeText;
       meta.append(badge);
     }
-    if (!embedded && !isTeacher && selected?.is_assignment &&
-        (isStudentSubmission(record) || record.purpose === 'studentTimedComment') &&
-        record.authorId === userId) {
-      const studentEntry = assignmentResponsesByStudent.get(userId);
-      const delivery = resolveStudentSubmissionDeliveryState(record, {
-        pendingPatches: studentEntry?.pendingPatches || [],
-        review: studentEntry?.review || []
-      });
-      const statusBadge = document.createElement('span');
-      statusBadge.className = 'unit-comment-badge unit-delivery-status';
-      statusBadge.dataset.deliveryStatus = delivery.state;
-      statusBadge.dataset.testid = 'submission-delivery-status';
-      statusBadge.textContent = delivery.label;
-      if (delivery.detail) statusBadge.title = delivery.detail;
-      meta.append(statusBadge);
-    }
-    if (!embedded && !selected?.is_assignment && record.purpose === 'discussion' && record.authorId === userId) {
-      const delivery = resolveLessonCommentDeliveryState(record, {
-        pendingItems: lessonPendingItems,
-        reviewItems: lessonReviewItems
-      });
-      if (delivery.state !== 'posted') {
-        const statusBadge = document.createElement('span');
-        statusBadge.className = 'unit-comment-badge unit-delivery-status';
-        statusBadge.dataset.deliveryStatus = delivery.state;
-        statusBadge.dataset.testid = 'comment-delivery-status';
-        statusBadge.textContent = delivery.label;
-        if (delivery.detail) statusBadge.title = delivery.detail;
-        meta.append(statusBadge);
-      }
-    }
+    appendRecordDeliveryBadge(meta, record);
     if (record.timestampMs != null) {
       const tsBtn = document.createElement('button');
       tsBtn.type = 'button';
@@ -2142,6 +2503,35 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   function appendTeacherFeedbackActions(actions, record, studentId) {
     if (embedded || !isTeacher || !selected?.is_assignment || !isGeneralFeedback(record) || !studentId) return;
+    const entry = assignmentResponsesByStudent.get(studentId);
+    const delivery = resolveTeacherFeedbackDeliveryState(record, {
+      pendingOps: entry?.feedbackPendingOps || [],
+      review: entry?.feedbackReview || [],
+      serverDoc: entry?.feedbackServerDoc || null
+    });
+    if (delivery.state === 'failed') {
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'unit-text-button';
+      retryBtn.dataset.retryFeedback = record.id;
+      retryBtn.dataset.testid = 'retry-feedback-sync';
+      retryBtn.textContent = 'Retry sync';
+      retryBtn.onclick = async () => {
+        retryBtn.disabled = true;
+        try {
+          if (delivery.jobId && typeof storage?.mediaSession?.retry === 'function') {
+            await storage.mediaSession.retry(delivery.jobId).catch(() => {});
+          }
+          await teacherFeedbackStore?.flushPending?.(selected.id, studentId);
+          say('Retrying feedback synchronization…');
+        } catch (error) {
+          say(error?.message || 'Could not retry feedback synchronization.', true);
+        } finally {
+          retryBtn.disabled = false;
+        }
+      };
+      actions.append(retryBtn);
+    }
     if (record.status === 'draft') {
       const pubBtn = document.createElement('button');
       pubBtn.type = 'button';
@@ -2339,22 +2729,21 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   function renderFeedbackConflictNotice(studentId, entry) {
     if (!isTeacher) return null;
-    const fbController = feedbackControllers.get(`${selected?.id || ''}:${studentId}`);
-    const fbSnap = fbController?.snapshot?.();
-    if (!fbSnap?.conflicted) return null;
+    const review = Array.isArray(entry?.feedbackReview) ? entry.feedbackReview : [];
+    if (!review.length) return null;
     const notice = document.createElement('div');
     notice.className = 'unit-feedback-conflict';
     notice.dataset.testid = 'teacher-feedback-conflict';
     notice.setAttribute('role', 'alert');
     const msg = document.createElement('p');
-    msg.textContent = fbSnap.lastError || 'Another device changed this feedback. Your unsent local draft is preserved.';
+    msg.textContent = review[0]?.error?.message || 'Another device changed this feedback. Your unsent local draft is preserved.';
     const actions = document.createElement('div');
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
     copyBtn.className = 'unit-text-button';
     copyBtn.textContent = 'Copy local draft';
     copyBtn.onclick = async () => {
-      const text = JSON.stringify(fbSnap.draft || {}, null, 2);
+      const text = JSON.stringify(review.map(r => r.operation), null, 2);
       try {
         await navigator.clipboard?.writeText?.(text);
         say('Local feedback draft copied for comparison.');
@@ -2366,9 +2755,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     reloadBtn.type = 'button';
     reloadBtn.className = 'unit-text-button';
     reloadBtn.textContent = 'Discard local draft & load latest';
-    reloadBtn.onclick = () => {
-      const resolved = fbController.reloadServer();
-      entry.teacherFeedbackDoc = resolved.canonical || entry.teacherFeedbackDoc;
+    reloadBtn.onclick = async () => {
+      if (!teacherFeedbackStore) return;
+      await teacherFeedbackStore.discardStudentReview(selected.id, studentId);
+      const state = await teacherFeedbackStore.getStudentState(selected.id, studentId);
+      applyFeedbackStoreStateToEntry(entry, state);
       renderComments();
       say('Loaded latest saved feedback.');
     };
@@ -2522,7 +2913,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         teacherFeedbackDoc: resp.teacher_feedback_data || emptyFeedback,
         publishedFeedbackDoc: resp.published_feedback_data || {schemaVersion: RECORD_SCHEMA_VERSION, comments: [], annotations: []}
       };
-      syncFeedbackController(meta.student_id, entryObj);
+      await syncFeedbackStore(meta.student_id, entryObj);
       nextMap.set(meta.student_id, entryObj);
     }
     return nextMap;
@@ -2730,17 +3121,19 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       const file = fileInput.files?.[0];
       fileInput.value = '';
       if (!file) return;
-      if (isStudentAssignmentVideoIntent() || isLessonDiscussionVideoIntent()) {
+      if (isStudentAssignmentVideoIntent() || isLessonDiscussionVideoIntent() || isTeacherGeneralFeedbackVideoIntent()) {
         const isLesson = isLessonDiscussionVideoIntent();
+        const isFeedback = isTeacherGeneralFeedbackVideoIntent();
         openVideoPopup({
           file,
           src: null,
           assetId: null,
-          title: file.name || (isLesson ? 'Review video before posting' : 'Review video before submitting'),
+          title: file.name || (isFeedback ? 'Review feedback video' : (isLesson ? 'Review video before posting' : 'Review video before submitting')),
           storage,
           onUse: async acceptedFile => {
             acceptedFile.recordingSource = 'uploaded';
-            if (isLesson) await acceptAndDisplayLessonVideo(acceptedFile);
+            if (isFeedback) await acceptAndDisplayTeacherGeneralVideo(acceptedFile);
+            else if (isLesson) await acceptAndDisplayLessonVideo(acceptedFile);
             else await acceptAndDisplayStudentVideo(acceptedFile);
           }
         });
@@ -2818,6 +3211,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         canView: () => true,
         canEdit: () => currentPolicy().can('addTimedFeedback'),
         seek: sec => seek(sec),
+        acceptVideo: ({file: videoFile, annotation}) => acceptStudentTimedFeedbackVideo(studentId, videoFile, annotation),
         save: (annotation, remove) => saveStudentTimedFeedbackAnnotation(studentId, annotation, remove)
       }, {createNew: true});
       return;
@@ -2844,7 +3238,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     const isSub = isAssignmentSubmissionIntent(composerIntent);
     const isStudentVideo = isStudentAssignmentVideoIntent();
     const isLessonVideo = isLessonDiscussionVideoIntent();
-    const immediateVideoAcceptance = isStudentVideo || isLessonVideo;
+    const isFeedbackVideo = isTeacherGeneralFeedbackVideoIntent();
+    const immediateVideoAcceptance = isStudentVideo || isLessonVideo || isFeedbackVideo;
     const timeLimitSeconds = isSub
       ? (selected?.assessment?.time_limit_seconds ?? selected?.time_limit_seconds ?? null)
       : null;
@@ -2864,6 +3259,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         }
         if (isLessonVideo) {
           await acceptAndDisplayLessonVideo(recordedFile);
+          return;
+        }
+        if (isFeedbackVideo) {
+          await acceptAndDisplayTeacherGeneralVideo(recordedFile);
           return;
         }
         clearPendingVideo();
@@ -2900,6 +3299,32 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       }
     })
     : null;
+
+  function subscribeTeacherFeedbackUpdates() {
+    if (embedded || !isTeacher || !teacherFeedbackStore?.subscribe) return null;
+    return teacherFeedbackStore.subscribe(detail => {
+      if (destroyed || !selected?.is_assignment) return;
+      if (detail?.assignmentId && String(detail.assignmentId) !== String(selected.id)) return;
+      const targetStudentIds = detail?.studentId
+        ? [String(detail.studentId)]
+        : [...assignmentResponsesByStudent.keys()];
+      void Promise.all(targetStudentIds.map(async sid => {
+        const entry = assignmentResponsesByStudent.get(sid);
+        if (!entry) return;
+        const state = await teacherFeedbackStore.getStudentState(selected.id, sid);
+        applyFeedbackStoreStateToEntry(entry, state);
+      })).then(() => {
+        if (!destroyed) {
+          renderComments();
+          if (focusedRecord?.purpose === 'videoSubmission' && focusedVideoInstanceId) {
+            syncEvaluationContext();
+          }
+        }
+      });
+    });
+  }
+
+  const unsubscribeTeacherFeedback = subscribeTeacherFeedbackUpdates();
 
   if (selected) applyEntry(selected);
 
@@ -2952,7 +3377,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       composerEditor.cancelPending();
       unsubscribeStudentResponses?.();
       unsubscribeLessonComments?.();
+      unsubscribeTeacherFeedback?.();
       if (ownsCommentController && !posting) commentController?.close();
+      if (ownsTeacherFeedbackStore && !posting) teacherFeedbackStore?.close();
       transportAbort.abort();
       teacherEvaluation?.destroy();
       stageDownload?.destroy();

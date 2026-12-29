@@ -40,22 +40,31 @@ export function richTextToPlainText(nodes) {
   return parts.join('').trim();
 }
 
+function reviewKindForRecord(comment, hasVideo) {
+  const purpose = comment?.purpose;
+  if (purpose === 'videoSubmission') return 'Video submission';
+  if (purpose === 'writtenSubmission') return 'Written submission';
+  if (purpose === 'studentTimedComment') return 'Submission comment';
+  if (purpose === 'generalFeedback') return hasVideo ? 'General feedback video' : 'General feedback';
+  if (purpose === 'timedFeedback') return 'Timed feedback';
+  if (purpose === 'discussion') return hasVideo ? 'Video comment' : 'Written comment';
+  return null;
+}
+
 export function extractReviewContent(comment, fallbackKind = 'Comment') {
   const video = Array.isArray(comment?.content?.videos) ? comment.content.videos[0] : null;
   const body = richTextToPlainText(comment?.content?.richText) || '';
-  const kind = comment?.purpose === 'videoSubmission'
-    ? 'Video submission'
-    : comment?.purpose === 'writtenSubmission'
-      ? 'Written submission'
-      : comment?.purpose === 'studentTimedComment'
-        ? 'Submission comment'
-        : comment?.purpose === 'discussion'
-          ? (video ? 'Video comment' : 'Written comment')
-          : fallbackKind;
+  const kind = reviewKindForRecord(comment, Boolean(video)) || fallbackKind;
   const rawAssetId = typeof video?.assetId === 'string' ? video.assetId : null;
-  const assetId = rawAssetId && !isLocalMediaId(rawAssetId) ? rawAssetId : null;
-  const localAssetId = rawAssetId && isLocalMediaId(rawAssetId) ? rawAssetId : null;
-  return {kind, body, assetId, localAssetId};
+  const isLocal = Boolean(rawAssetId && isLocalMediaId(rawAssetId));
+  const privateNote = typeof comment?.privateNote === 'string' && comment.privateNote ? comment.privateNote : null;
+  return {
+    kind,
+    body,
+    assetId: isLocal ? null : rawAssetId,
+    localAssetId: isLocal ? rawAssetId : null,
+    ...(privateNote ? {privateNote} : {})
+  };
 }
 
 /**
@@ -381,6 +390,29 @@ export function forgetPendingVideoAcceptance(file, opKey) {
   if (!byOp.size) pendingVideoAcceptances.delete(file);
 }
 
+function buildAcceptedJournalOp(entry, studioIntent, record, {target, requestedClientId}) {
+  const clientRequestId = String(studioIntent.client_request_id || requestedClientId);
+  const mediaId = entry.mediaId;
+  const videos = record?.content?.videos;
+  const expectedRevision = studioIntent.expected_revision ??
+    studioIntent.expected_teacher_revision ??
+    studioIntent.expected_student_revision ?? 0;
+  return {
+    clientRequestId,
+    commentId: String(record.id),
+    videoInstanceId: String(videos?.[0]?.instanceId || ''),
+    mediaId,
+    localRef: toLocalMediaRef(mediaId),
+    jobId: entry.jobId || clientRequestId,
+    mediaAttachment: {target, attachmentToken: clientRequestId, mediaId, pin: entry.pin || null},
+    comment: structuredClone(record),
+    recordingSource: studioIntent.recordingSource || 'uploaded',
+    attemptId: studioIntent.attemptId ?? null,
+    expectedRevision,
+    studioIntent: structuredClone(studioIntent)
+  };
+}
+
 export async function findJournalAcceptedIntent({
   session,
   target,
@@ -393,25 +425,11 @@ export async function findJournalAcceptedIntent({
     const draft = await session.store.getDraft(target, userId);
     const entry = draft?.attachments?.[String(requestedClientId)] || null;
     const studioIntent = entry?.studioIntent;
-    if (!entry || !studioIntent || studioIntent.type !== intentType || !studioIntent.comment || !entry.mediaId) {
+    const record = studioIntent?.comment || studioIntent?.annotation || null;
+    if (!entry || studioIntent?.type !== intentType || !record || !entry.mediaId) {
       return null;
     }
-    const clientRequestId = String(studioIntent.client_request_id || requestedClientId);
-    const mediaId = entry.mediaId;
-    return {
-      clientRequestId,
-      commentId: String(studioIntent.comment.id),
-      videoInstanceId: String(studioIntent.comment?.content?.videos?.[0]?.instanceId || ''),
-      mediaId,
-      localRef: toLocalMediaRef(mediaId),
-      jobId: entry.jobId || clientRequestId,
-      mediaAttachment: {target, attachmentToken: clientRequestId, mediaId, pin: entry.pin || null},
-      comment: structuredClone(studioIntent.comment),
-      recordingSource: studioIntent.recordingSource || 'uploaded',
-      attemptId: studioIntent.attemptId ?? null,
-      expectedRevision: studioIntent.expected_revision ?? studioIntent.expected_student_revision ?? 0,
-      studioIntent: structuredClone(studioIntent)
-    };
+    return buildAcceptedJournalOp(entry, studioIntent, record, {target, requestedClientId});
   } catch {
     return null;
   }
