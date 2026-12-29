@@ -98,6 +98,131 @@ export function resolveStudentSubmissionDeliveryState(record, {pendingPatches = 
   return {state: 'submitted', label: 'Submitted successfully', detail: '', jobId: null, clientRequestId: null};
 }
 
+const pendingVideoAcceptances = new WeakMap();
+
+export function buildStudioRecordOwner(selected, studentId = null) {
+  if (selected?.owner) {
+    return selected.owner.scope === 'class' && studentId != null && studentId !== '' && !selected.owner.studentId
+      ? {...selected.owner, studentId: String(studentId)}
+      : structuredClone(selected.owner);
+  }
+  return {
+    scope: 'class',
+    classId: String(selected?.class_id || 'unknown'),
+    itemId: String(selected?.id || 'unknown'),
+    ...(studentId != null && studentId !== '' ? {studentId: String(studentId)} : {})
+  };
+}
+
+function videoAcceptanceOpKey({userId, selected, mode, purpose, editingRecord, intent, capturedMs}) {
+  return JSON.stringify([
+    String(userId),
+    String(selected?.class_id || ''),
+    String(selected?.id || ''),
+    String(selected?.definition_revision || 'v1'),
+    mode,
+    purpose,
+    editingRecord?.id ? String(editingRecord.id) : '',
+    purpose === 'studentTimedComment' ? String(intent?.parentId || '') : '',
+    purpose === 'studentTimedComment' ? String(intent?.videoInstanceId || '') : '',
+    purpose === 'studentTimedComment' ? (capturedMs ?? 0) : null
+  ]);
+}
+
+function getPendingVideoAcceptance(file, opKey, requestedClientId = null) {
+  if (!file || typeof file !== 'object') return null;
+  const entry = pendingVideoAcceptances.get(file)?.get(opKey) || null;
+  if (!entry) return null;
+  if (requestedClientId && String(requestedClientId) !== entry.clientRequestId) return null;
+  return entry;
+}
+
+function rememberPendingVideoAcceptance(file, opKey, state) {
+  if (!file || typeof file !== 'object') return;
+  let byOp = pendingVideoAcceptances.get(file);
+  if (!byOp) {
+    byOp = new Map();
+    pendingVideoAcceptances.set(file, byOp);
+  }
+  byOp.set(opKey, state);
+}
+
+function forgetPendingVideoAcceptance(file, opKey) {
+  if (!file || typeof file !== 'object') return;
+  const byOp = pendingVideoAcceptances.get(file);
+  if (!byOp) return;
+  byOp.delete(opKey);
+  if (!byOp.size) pendingVideoAcceptances.delete(file);
+}
+
+async function findJournalAcceptedIntent(session, target, userId, requestedClientId) {
+  if (!requestedClientId || !session?.store?.getDraft) return null;
+  try {
+    const draft = await session.store.getDraft(target, userId);
+    const entry = draft?.attachments?.[String(requestedClientId)] || null;
+    const studioIntent = entry?.studioIntent;
+    if (!entry || !studioIntent || studioIntent.type !== 'student-submission' || !studioIntent.comment || !entry.mediaId) {
+      return null;
+    }
+    const clientRequestId = String(studioIntent.client_request_id || requestedClientId);
+    const mediaId = entry.mediaId;
+    return {
+      clientRequestId,
+      commentId: String(studioIntent.comment.id),
+      videoInstanceId: String(studioIntent.comment?.content?.videos?.[0]?.instanceId || ''),
+      mediaId,
+      localRef: toLocalMediaRef(mediaId),
+      jobId: entry.jobId || clientRequestId,
+      mediaAttachment: {target, attachmentToken: clientRequestId, mediaId, pin: null},
+      comment: structuredClone(studioIntent.comment),
+      recordingSource: studioIntent.recordingSource || 'uploaded',
+      attemptId: studioIntent.attemptId ?? null,
+      expectedStudentRevision: studioIntent.expected_student_revision ?? 0,
+      studioIntent: structuredClone(studioIntent)
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildStudentVideoComment({editingRecord, commentId, owner, userId, purpose, videoInstanceId, assetRef, intent, capturedMs, now}) {
+  if (editingRecord) {
+    return {
+      ...editingRecord,
+      owner,
+      authorId: userId,
+      authorRole: 'student',
+      content: {richText: [], videos: [{instanceId: videoInstanceId, assetId: assetRef}]},
+      updatedAt: now
+    };
+  }
+  return {
+    id: commentId,
+    owner,
+    authorId: userId,
+    authorRole: 'student',
+    purpose,
+    content: {richText: [], videos: [{instanceId: videoInstanceId, assetId: assetRef}]},
+    status: 'published',
+    parentId: purpose === 'studentTimedComment' ? (intent?.parentId || null) : null,
+    videoInstanceId: purpose === 'studentTimedComment' ? (intent?.videoInstanceId || null) : null,
+    timestampMs: purpose === 'studentTimedComment' ? (capturedMs ?? 0) : null,
+    createdAt: now,
+    updatedAt: now
+  };
+}
+
+function recordLocalMediaSummary(storage, localRef, jobId, file) {
+  storage.records?.set?.(localRef, {
+    id: localRef,
+    job_id: jobId,
+    kind: 'submission',
+    filename: file.name || 'submission.webm',
+    mime: file.type,
+    size: file.size
+  });
+}
+
 /** @param {any} [args] */
 export async function acceptStudentVideoSubmission({
   file,
@@ -118,22 +243,8 @@ export async function acceptStudentVideoSubmission({
   const purpose = editingRecord
     ? editingRecord.purpose
     : (intent?.purpose === 'studentTimedComment' ? 'studentTimedComment' : 'videoSubmission');
-  const clientRequestId = String(ids?.clientRequestId || uid());
-  const commentId = String(editingRecord?.id || ids?.commentId || uid());
-  const videoInstanceId = String(ids?.videoInstanceId || uid());
-  const recordingSource = file?.recordingSource === 'camera' || file?.recordingSource === 'recorded' ? 'camera' : 'uploaded';
   const assignmentVersion = selected.definition_revision || 'v1';
-  const owner = {
-    classId: selected.class_id || '',
-    itemType: 'assignment',
-    itemId: selected.id,
-    studentId: userId
-  };
-
-  let mediaId = null;
-  let localRef;
-  let jobId;
-  let mediaAttachment = null;
+  const owner = buildStudioRecordOwner(selected, userId);
   const session = storage?.mediaSession || null;
   const target = {accountId: String(userId), kind: 'student-submission', id: String(selected.id)};
   const destination = {
@@ -142,84 +253,119 @@ export async function acceptStudentVideoSubmission({
     assignment_id: String(selected.id),
     class_id: String(selected.class_id || '')
   };
+  const opKey = videoAcceptanceOpKey({userId, selected, mode, purpose, editingRecord, intent, capturedMs});
+  let acceptedOp = getPendingVideoAcceptance(file, opKey, ids?.clientRequestId);
 
-  const buildComment = assetRef => (editingRecord
-    ? {
-        ...editingRecord,
-        owner,
-        authorId: userId,
-        authorRole: 'student',
-        content: {richText: [], videos: [{instanceId: videoInstanceId, assetId: assetRef}]},
-        updatedAt: now
-      }
-    : {
-        id: commentId,
-        owner,
-        authorId: userId,
-        authorRole: 'student',
-        purpose,
-        content: {richText: [], videos: [{instanceId: videoInstanceId, assetId: assetRef}]},
-        status: 'published',
-        parentId: purpose === 'studentTimedComment' ? (intent?.parentId || null) : null,
-        videoInstanceId: purpose === 'studentTimedComment' ? (intent?.videoInstanceId || null) : null,
-        timestampMs: purpose === 'studentTimedComment' ? (capturedMs ?? 0) : null,
-        createdAt: now,
-        updatedAt: now
-      });
-
-  let comment;
   if (session?.saveLocal && session?.acceptMedia) {
     try {
       if (typeof storage.waitForMediaQueue === 'function') await storage.waitForMediaQueue();
       else await session.ready;
-      const saved = await session.saveLocal({
-        blob: file,
-        kind: recordingSource === 'camera' ? 'recording' : 'upload',
-        context: {
-          assignment_id: selected.id,
-          class_id: selected.class_id,
-          client_request_id: clientRequestId
+      if (!acceptedOp && ids?.clientRequestId) {
+        acceptedOp = await findJournalAcceptedIntent(session, target, userId, ids.clientRequestId);
+      }
+      if (acceptedOp) {
+        const existingJob = acceptedOp.jobId && session.store?.getJob
+          ? await session.store.getJob(acceptedOp.jobId, userId)
+          : null;
+        if (!existingJob) {
+          const reaccepted = await session.acceptMedia({
+            mediaId: acceptedOp.mediaId,
+            destination,
+            target,
+            mutation: {
+              client_request_id: acceptedOp.clientRequestId,
+              attachment_token: acceptedOp.clientRequestId,
+              filename: file.name || 'submission.webm',
+              recordingSource: acceptedOp.recordingSource,
+              studioIntent: acceptedOp.studioIntent
+            }
+          });
+          acceptedOp = {
+            ...acceptedOp,
+            jobId: reaccepted?.jobId || acceptedOp.clientRequestId,
+            mediaAttachment: {
+              target,
+              attachmentToken: acceptedOp.clientRequestId,
+              mediaId: acceptedOp.mediaId,
+              pin: reaccepted?.pin || acceptedOp.mediaAttachment?.pin || null
+            }
+          };
         }
-      });
-      mediaId = saved?.media?.id || saved?.id;
-      if (!mediaId) throw new Error('Local media storage did not return a media ID.');
-      localRef = toLocalMediaRef(mediaId);
-      comment = buildComment(localRef);
-      const studioIntent = {
-        type: 'student-submission',
-        assignment_id: String(selected.id),
-        class_id: String(selected.class_id || ''),
-        assignment_version: assignmentVersion,
-        client_request_id: clientRequestId,
-        mode,
-        comment,
-        recordingSource,
-        attemptId: file?.evaluationAttemptId ?? null,
-        expected_student_revision: expectedStudentRevision
-      };
-      const accepted = await session.acceptMedia({
-        mediaId,
-        destination,
-        target,
-        mutation: {
+        rememberPendingVideoAcceptance(file, opKey, acceptedOp);
+        recordLocalMediaSummary(storage, acceptedOp.localRef, acceptedOp.jobId, file);
+      } else {
+        const clientRequestId = String(ids?.clientRequestId || uid());
+        const commentId = String(editingRecord?.id || ids?.commentId || uid());
+        const videoInstanceId = String(ids?.videoInstanceId || uid());
+        const recordingSource = file?.recordingSource === 'camera' || file?.recordingSource === 'recorded' ? 'camera' : 'uploaded';
+        const saved = await session.saveLocal({
+          blob: file,
+          kind: recordingSource === 'camera' ? 'recording' : 'upload',
+          context: {
+            assignment_id: selected.id,
+            class_id: selected.class_id,
+            client_request_id: clientRequestId
+          }
+        });
+        const mediaId = saved?.media?.id || saved?.id;
+        if (!mediaId) throw new Error('Local media storage did not return a media ID.');
+        const localRef = toLocalMediaRef(mediaId);
+        const comment = buildStudentVideoComment({
+          editingRecord,
+          commentId,
+          owner,
+          userId,
+          purpose,
+          videoInstanceId,
+          assetRef: localRef,
+          intent,
+          capturedMs,
+          now
+        });
+        const studioIntent = {
+          type: 'student-submission',
+          assignment_id: String(selected.id),
+          class_id: String(selected.class_id || ''),
+          assignment_version: assignmentVersion,
           client_request_id: clientRequestId,
-          attachment_token: clientRequestId,
-          filename: file.name || 'submission.webm',
+          mode,
+          comment,
           recordingSource,
+          attemptId: file?.evaluationAttemptId ?? null,
+          expected_student_revision: expectedStudentRevision
+        };
+        const accepted = await session.acceptMedia({
+          mediaId,
+          destination,
+          target,
+          mutation: {
+            client_request_id: clientRequestId,
+            attachment_token: clientRequestId,
+            filename: file.name || 'submission.webm',
+            recordingSource,
+            studioIntent
+          }
+        });
+        const jobId = accepted?.jobId || clientRequestId;
+        const mediaAttachment = {target, attachmentToken: clientRequestId, mediaId, pin: accepted?.pin || null};
+        acceptedOp = {
+          clientRequestId,
+          commentId,
+          videoInstanceId,
+          mediaId,
+          localRef,
+          jobId,
+          mediaAttachment,
+          comment,
+          recordingSource,
+          attemptId: file?.evaluationAttemptId ?? null,
+          expectedStudentRevision,
           studioIntent
-        }
-      });
-      jobId = accepted?.jobId || clientRequestId;
-      mediaAttachment = {target, attachmentToken: clientRequestId, mediaId, pin: accepted?.pin || null};
-      storage.queueThumbnailsForJob?.(jobId, file);
-      storage.records?.set?.(localRef, {
-        id: localRef,
-        job_id: jobId,
-        kind: 'submission',
-        filename: file.name || 'submission.webm',
-        mime: file.type,
-        size: file.size
-      });
+        };
+        rememberPendingVideoAcceptance(file, opKey, acceptedOp);
+        storage.queueThumbnailsForJob?.(jobId, file);
+        recordLocalMediaSummary(storage, localRef, jobId, file);
+      }
     } catch (error) {
       throw new Error(
         `Could not save video on this device (${error?.message || 'storage error'}). Your recording is still preserved; try again before closing.`,
@@ -227,13 +373,47 @@ export async function acceptStudentVideoSubmission({
       );
     }
   } else if (typeof storage?.saveVideo === 'function') {
-    const saved = await storage.saveVideo(file, destination);
-    localRef = saved.id;
-    jobId = saved.job_id || null;
-    comment = buildComment(localRef);
+    if (!acceptedOp) {
+      const clientRequestId = String(ids?.clientRequestId || uid());
+      const commentId = String(editingRecord?.id || ids?.commentId || uid());
+      const videoInstanceId = String(ids?.videoInstanceId || uid());
+      const recordingSource = file?.recordingSource === 'camera' || file?.recordingSource === 'recorded' ? 'camera' : 'uploaded';
+      const saved = await storage.saveVideo(file, destination);
+      const localRef = saved.id;
+      const jobId = saved.job_id || null;
+      const comment = buildStudentVideoComment({
+        editingRecord,
+        commentId,
+        owner,
+        userId,
+        purpose,
+        videoInstanceId,
+        assetRef: localRef,
+        intent,
+        capturedMs,
+        now
+      });
+      acceptedOp = {
+        clientRequestId,
+        commentId,
+        videoInstanceId,
+        mediaId: null,
+        localRef,
+        jobId,
+        mediaAttachment: null,
+        comment,
+        recordingSource,
+        attemptId: file?.evaluationAttemptId ?? null,
+        expectedStudentRevision,
+        studioIntent: null
+      };
+      rememberPendingVideoAcceptance(file, opKey, acceptedOp);
+    }
   } else {
     throw new Error('Local video storage is unavailable. Your recording is still preserved; reload and try again.');
   }
+
+  const {mediaId, localRef, jobId, clientRequestId, comment, mediaAttachment, recordingSource, attemptId} = acceptedOp;
 
   if (typeof onBeforeStoreWrite === 'function') {
     await onBeforeStoreWrite({mediaId, jobId, clientRequestId, comment, localRef, mediaAttachment});
@@ -250,12 +430,13 @@ export async function acceptStudentVideoSubmission({
     assignment_version: assignmentVersion,
     comment,
     recordingSource,
-    attemptId: file?.evaluationAttemptId ?? null,
+    attemptId,
     mediaJobId: jobId,
     mediaAttachment,
-    expected_student_revision: expectedStudentRevision,
+    expected_student_revision: acceptedOp.expectedStudentRevision,
     client_request_id: clientRequestId
   });
+  forgetPendingVideoAcceptance(file, opKey);
   if (typeof store.markStarted === 'function') {
     void store.markStarted({
       assignment_id: selected.id,
@@ -761,13 +942,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   });
 
   function currentOwner(studentId = null) {
-    if (selected?.owner) return selected.owner;
-    return {
-      scope: 'class',
-      classId: selected?.class_id || 'unknown',
-      itemId: selected?.id || 'unknown',
-      ...(studentId ? {studentId} : {})
-    };
+    return buildStudioRecordOwner(selected, studentId);
   }
 
   function currentPolicyMode() {

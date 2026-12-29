@@ -306,8 +306,10 @@ export function createStudentResponseStore({
       await session.ready;
       const store=session.store;
       if(!store)return;
-      const record=await readRecord(assignmentId);
-      if(attachmentStillReferenced(record,attachment.attachmentToken,excludeRequestId))return;
+      const all=(await db.readAll()).classes||{};
+      for(const rec of Object.values(all)){
+        if(attachmentStillReferenced(rec,attachment.attachmentToken,excludeRequestId))return;
+      }
       const target=attachment.target||{accountId:ownerId,kind:'student-submission',id:assignmentId};
       if(typeof store.releaseDraftAttachment==='function'){
         await store.releaseDraftAttachment({
@@ -348,6 +350,11 @@ export function createStudentResponseStore({
         return prev;
       }
       if(prev?.server?.last_student_request_id===client_request_id){
+        alreadyCommitted=prev.server;
+        return prev;
+      }
+      const appendId=patch?.appendComment?.id||null;
+      if(appendId&&(prev?.server?.submitted_data?.comments||[]).some(c=>c?.id===appendId)){
         alreadyCommitted=prev.server;
         return prev;
       }
@@ -1121,6 +1128,9 @@ export function createStudentResponseStore({
         client_request_id,
         comment:{
           id:commentId,
+          owner:{scope:'class',classId:String(class_id),itemId:String(assignment_id),studentId:ownerId},
+          authorId:ownerId,
+          authorRole:'student',
           purpose:'writtenSubmission',
           content:{
             richText:Array.isArray(richText)?richText:createRichTextParagraph(text),
@@ -1150,6 +1160,9 @@ export function createStudentResponseStore({
         attemptId,
         comment:{
           id:commentId,
+          owner:{scope:'class',classId:String(class_id),itemId:String(assignment_id),studentId:ownerId},
+          authorId:ownerId,
+          authorRole:'student',
           purpose:'videoSubmission',
           content:{
             richText:Array.isArray(richText)?richText:[],

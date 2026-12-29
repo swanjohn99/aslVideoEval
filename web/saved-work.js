@@ -118,6 +118,30 @@ export function mountSavedWork({storage,accountId,classes,currentAssignment,noti
         };
         entry.append(send);
       }
+      if(work.client_request_id&&typeof store?.discardReviewItem==='function'){
+        const discard=document.createElement('button');
+        discard.type='button';
+        discard.textContent='Discard saved work';
+        discard.setAttribute('data-saved-work-discard',String(work.client_request_id));
+        discard.setAttribute('data-testid','discard-saved-work');
+        discard.onclick=async()=>{
+          if(!active()||!confirm('Discard this saved work permanently? This cannot be undone.'))return;
+          discard.disabled=true;
+          try{
+            const removed=await store.discardReviewItem(work.id,work.client_request_id);
+            if(removed){
+              entry.remove();
+              refresh();
+            }else{
+              discard.disabled=false;
+            }
+          }catch(error){
+            discard.textContent=(error?.message||'Could not discard saved work.')+' Retry';
+            discard.disabled=false;
+          }
+        };
+        entry.append(discard);
+      }
       list.append(entry);
     }
     dialog.showModal();
