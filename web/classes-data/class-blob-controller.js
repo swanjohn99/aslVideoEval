@@ -207,14 +207,16 @@ export function createClassBlobController({
       throw workspaceError('UNSUPPORTED','Preparing class changes is unavailable in this environment.');
     }
 
+    const unreadyMediaOutcome=(mediaState,record)=>({
+      status:mediaState.status,
+      record,
+      ...(mediaState.mediaFailure?{mediaFailure:mediaState.mediaFailure}:{})
+    });
+
     if(rec.outbox?.pending_media){
       let mediaState=await resolveCourseMediaCandidate(rec.outbox.proposed,resolveMedia);
       if(!mediaState.ready){
-        return {
-          status:mediaState.status,
-          record:rec,
-          ...(mediaState.mediaFailure?{mediaFailure:mediaState.mediaFailure}:{})
-        };
+        return unreadyMediaOutcome(mediaState,rec);
       }
       let effectiveSyncOps=rec.outbox.sync_ops||[];
       if(typeof revalidateSyncOps==='function'){
@@ -238,11 +240,7 @@ export function createClassBlobController({
         rec=latestRec;
         mediaState=await resolveCourseMediaCandidate(rec.outbox.proposed,resolveMedia);
         if(!mediaState.ready){
-          return {
-            status:mediaState.status,
-            record:rec,
-            ...(mediaState.mediaFailure?{mediaFailure:mediaState.mediaFailure}:{})
-          };
+          return unreadyMediaOutcome(mediaState,rec);
         }
       }
       const request=await prepareSave({...rec,working:mediaState.course});
