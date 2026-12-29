@@ -242,7 +242,7 @@ function indexAssignments(course){
 function findChangedOrDeletedAssignments(existingCourse,incomingCourse,ops){
   const existingMap=indexAssignments(existingCourse);
   const incomingMap=indexAssignments(incomingCourse);
-  const deletedIds=[], modifiedVersions=Object.create(null);
+  const deletedIds=[], protectedEditedIds=[], modifiedVersions=Object.create(null);
   for(const [assignmentId,oldInfo] of existingMap.entries()){
     const newInfo=incomingMap.get(assignmentId);
     if(!newInfo){
@@ -250,13 +250,16 @@ function findChangedOrDeletedAssignments(existingCourse,incomingCourse,ops){
     }else if(newInfo.unit_id!==oldInfo.unit_id||newInfo.snapshot!==oldInfo.snapshot){
       if(oldInfo.linked){
         if(!ops?.some(op=>op.id===assignmentId&&op.type==='in_place_protected'))throw assignmentLocked([assignmentId]);
-      }else modifiedVersions[assignmentId]=newInfo.definition_revision;
+      }else{
+        if(newInfo.snapshot!==oldInfo.snapshot)protectedEditedIds.push(assignmentId);
+        modifiedVersions[assignmentId]=newInfo.definition_revision;
+      }
     }else if(oldInfo.definition_revision!==newInfo.definition_revision){
       // Re-key existing responses when upgrading an unchanged legacy definition.
       modifiedVersions[assignmentId]=newInfo.definition_revision;
     }
   }
-  return {deletedIds,modifiedVersions};
+  return {deletedIds,protectedEditedIds,modifiedVersions};
 }
 
 function findRemovedLessonIds(existingCourse,incomingCourse){
@@ -525,7 +528,7 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   let grants=[];
   if(!existing.teacher_data)throw invalidRequest('Cannot verify the original class.');
   const startedIds=startedAssignmentIds(existing.activity_json);
-  let deletedIds=[], modifiedVersions=Object.create(null), removedLessonIds=[];
+  let deletedIds=[], protectedEditedIds=[], modifiedVersions=Object.create(null), removedLessonIds=[];
   if(existing.teacher_data){
     let existingCourse;
     try{
@@ -536,10 +539,14 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
     validateClassDates(incomingCourse,existingCourse);
     if(sync_ops)grants=await validateSync(existingCourse,incomingCourse,studentCourse,sync_ops,now);
     if(sync_ops||existing.was_published||startedIds.size>0||existing.has_restrictions||existingCourse.units?.some(u=>u.items?.some(isLinkedAssignment))){
-      ({deletedIds,modifiedVersions}=findChangedOrDeletedAssignments(existingCourse,incomingCourse,sync_ops));
+      ({deletedIds,protectedEditedIds,modifiedVersions}=findChangedOrDeletedAssignments(existingCourse,incomingCourse,sync_ops));
       const alreadyLocked=deletedIds.filter(id=>startedIds.has(id));
       if(alreadyLocked.length){
         throw assignmentLocked(alreadyLocked,'Cannot delete an assignment after students have started working on it.');
+      }
+      const lockedProtected=protectedEditedIds.filter(id=>startedIds.has(id));
+      if(lockedProtected.length){
+        throw assignmentLocked(lockedProtected,'Students have already started this assignment. Protected content cannot be edited in place.');
       }
     }
     removedLessonIds=findRemovedLessonIds(existingCourse,incomingCourse);
@@ -548,14 +555,19 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
   const studentChanged=Boolean(existing.student_changed);
   const nextStudentRevision=studentChanged?existing.student_revision+1:existing.student_revision;
 
-  // Build atomic SQL activity guard so a concurrent student start cannot be deleted.
+  // Build atomic SQL activity guard so a concurrent student start cannot be deleted or overwritten in place.
   let activityGuardSql='';
   let activityGuardParams=[];
-  if(deletedIds.length>0){
-    if(deletedIds.length<=MAX_INLINE_LOCK_IDS){
-      const placeholders=deletedIds.map(()=>'?').join(',');
-      activityGuardSql=` AND NOT EXISTS (SELECT 1 FROM assignment_response_blobs WHERE class_id=? AND assignment_id IN (${placeholders}))`;
-      activityGuardParams=[classId,...deletedIds];
+  const guardedIds=[...new Set([...deletedIds,...protectedEditedIds])];
+  if(guardedIds.length>0){
+    if(guardedIds.length<=MAX_INLINE_LOCK_IDS){
+      const placeholders=guardedIds.map(()=>'?').join(',');
+      activityGuardSql=` AND NOT EXISTS (
+        SELECT 1 FROM assignment_response_blobs WHERE class_id=? AND assignment_id IN (${placeholders})
+        UNION
+        SELECT 1 FROM lesson_student_comment_blobs WHERE class_id=? AND lesson_id IN (${placeholders})
+      )`;
+      activityGuardParams=[classId,...guardedIds,classId,...guardedIds];
     }else{
       activityGuardSql=' AND (SELECT COUNT(DISTINCT assignment_id) FROM assignment_response_blobs WHERE class_id=?)=?';
       activityGuardParams=[classId,startedIds.size];
@@ -630,6 +642,9 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
         const latestStarted=await loadStartedAssignmentIds(db,classId);
         const nowLocked=deletedIds.filter(id=>latestStarted.has(id));
         if(nowLocked.length)throw assignmentLocked(nowLocked,'Cannot delete an assignment after students have started working on it.');
+      }
+      if(protectedEditedIds.length>0&&head?.teacher_revision===base_revision){
+        throw assignmentLocked(protectedEditedIds,'Students have already started this assignment. Protected content cannot be edited in place.');
       }
       throw changed();
     }

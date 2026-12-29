@@ -11,6 +11,8 @@ import {browserSortHeader,decorateMenuIcons,renderBrowserRows,jumpToClassYear} f
 import {searchTeachingClasses,findCurrentClassNameMatch} from '../cloud-portal-order.js';
 import {classesOutlineSchedule} from '../schedule-summary.js';
 import {resolveInstructionalPermissions,formatDetachConfirmation} from '../../shared/classes-data/instructional-permissions.js';
+import {protectedContentChanged} from '../../shared/classes-data/protected-instructions.js';
+import {classifyDirectAssignmentEdit,formatSplitWarningCopy,formatSplitReminderCopy,formatBlockedSplitCopy} from '../../shared/classes-data/assignment-split-policy.js';
 import {createRowMenu,createAddNodeMenu} from './hierarchy-ui.js';
 import {ADD_TO_LIBRARY_LABEL,runAddToLibrary,addToLibraryChoice,detachNodeChoice,duplicateNodeChoice,deleteNodeChoice,openInstructionalNodeDialog,addClassFromLibraryAction,finalizeAdditiveInsertion} from './instructional-actions.js';
 import {createTreeExpansionState,renderHierarchyBranchRow,renderHierarchyContentRow,renderHierarchyItemsPanel,renderHierarchyUnitCard,renderHierarchyRootPanel} from './instructional-tree.js';
@@ -337,8 +339,103 @@ function confirmUnpublishIfLocked(kind,item,course){
   }
   return confirm(`"${item.title}" contains ${started.length} assignment${started.length===1?'':'s'} that students have already started. Unpublishing switches it to Draft and hides those assignments from students. Continue?`);
 }
-function hasProtectedAssignmentChanges(patch){
-  return Boolean(patch&&(Object.hasOwn(patch,'assessment')||Object.hasOwn(patch,'description')||Object.hasOwn(patch,'asset_id')||Object.hasOwn(patch,'comments')));
+function hasProtectedAssignmentChanges(item,patch){
+  if(!item||!patch||typeof patch!=='object')return false;
+  const candidate={...structuredClone(item),...structuredClone(patch)};
+  return protectedContentChanged(item,candidate);
+}
+function showProtectedSplitDialog({mode,copy}){
+  const tpl=document.getElementById('protected-assignment-split-template');
+  if(!tpl){
+    if(mode==='blocked'){
+      alert(`${copy.title}\n\n${copy.message}`);
+      return Promise.resolve(false);
+    }
+    return Promise.resolve(confirm(`${copy.title}\n\n${copy.countsLine}\n\n${copy.impactLead} ${copy.impactEmphasis}\n\n${copy.retainedNote}\n\n${copy.manualGuidance}`));
+  }
+  const dialog=cloneHtmlTemplate('protected-assignment-split-template');
+  dialog.querySelector('[data-split-title]').textContent=copy.title;
+  const countsEl=dialog.querySelector('[data-split-counts]');
+  const impactEl=dialog.querySelector('[data-split-impact]');
+  const retainedEl=dialog.querySelector('[data-split-retained]');
+  const manualEl=dialog.querySelector('[data-split-manual]');
+  const cancelBtn=dialog.querySelector('[data-split-cancel]');
+  const confirmBtn=dialog.querySelector('[data-split-confirm]');
+  if(mode==='blocked'){
+    countsEl.remove();
+    impactEl.textContent=copy.message;
+    retainedEl.remove();
+    manualEl.remove();
+    cancelBtn.remove();
+    confirmBtn.textContent='OK';
+  }else{
+    countsEl.textContent=copy.countsLine;
+    dialog.querySelector('[data-split-impact-lead]').textContent=copy.impactLead;
+    dialog.querySelector('[data-split-impact-emphasis]').textContent=copy.impactEmphasis;
+    retainedEl.textContent=copy.retainedNote;
+    manualEl.textContent=copy.manualGuidance;
+    cancelBtn.textContent=copy.cancelLabel||'Cancel';
+    confirmBtn.textContent=copy.confirmLabel||'Edit as new version';
+  }
+  return new Promise(resolve=>{
+    dialog.onclose=()=>{
+      const confirmed=mode==='confirm'&&dialog.returnValue==='confirm';
+      dialog.remove();
+      resolve(confirmed);
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+async function prepareProtectedAssignmentSession({course,unit,item,perms,entryPoint,existingSession=null}){
+  const isAssignment=item&&(item.kind==='assignment'||item.type==='assignment');
+  if(!isAssignment||!course||!unit||perms?.effectivelyLinked||!canEdit()||course.read_only||course.archived_at){
+    return {allowed:true,session:null};
+  }
+  if(entryPoint==='edit_in_studio'&&perms?.studio?.mode!=='edit'){
+    return {allowed:true,session:null};
+  }
+  if(existingSession&&existingSession.itemId===item.id){
+    if(existingSession.mode==='split'&&existingSession.confirmed)return {allowed:true,session:existingSession};
+    if(existingSession.mode==='in_place')return {allowed:true,session:existingSession};
+    if(existingSession.mode==='blocked_closed'||existingSession.mode==='blocked_no_eligible'){
+      if(entryPoint==='edit_in_studio'){
+        await showProtectedSplitDialog({mode:'blocked',copy:existingSession.blockedCopy});
+        return {allowed:false,session:existingSession};
+      }
+      return {allowed:true,session:existingSession};
+    }
+  }
+  const cs=classState(course.id);
+  if((cs?.revision??0)<1){
+    return {allowed:true,session:{itemId:item.id,mode:'in_place',confirmed:false}};
+  }
+  let participation;
+  try{
+    participation=await adapter.readParticipation(course.id,item.id);
+  }catch(err){
+    const reason=err?.message||'Go online to verify student participation before editing protected assignment instructions.';
+    if(entryPoint==='edit_in_studio'){
+      error(reason);
+      return {allowed:false,session:{itemId:item.id,mode:'unavailable',reason}};
+    }
+    return {allowed:true,session:{itemId:item.id,mode:'unavailable',reason}};
+  }
+  const classified=classifyDirectAssignmentEdit({course,unit,item,participation,now:adapter.now()});
+  if(classified.mode==='in_place'){
+    return {allowed:true,session:{itemId:item.id,mode:'in_place',confirmed:false,participation,partition:classified.partition}};
+  }
+  if(classified.mode==='blocked_closed'||classified.mode==='blocked_no_eligible'){
+    const blockedCopy=formatBlockedSplitCopy(classified);
+    if(entryPoint==='edit_in_studio'){
+      await showProtectedSplitDialog({mode:'blocked',copy:blockedCopy});
+      return {allowed:false,session:{itemId:item.id,mode:classified.mode,blockedCopy,participation,partition:classified.partition}};
+    }
+    return {allowed:true,session:{itemId:item.id,mode:classified.mode,blockedCopy,participation,partition:classified.partition}};
+  }
+  const confirmed=await showProtectedSplitDialog({mode:'confirm',copy:formatSplitWarningCopy(classified)});
+  if(!confirmed)return {allowed:false,canceled:true,session:null};
+  return {allowed:true,session:{itemId:item.id,mode:'split',confirmed:true,participation,partition:classified.partition}};
 }
 function lifecycle(kind,item,course,enabled,unit=null,graceCount=0){
   const host=cloneHtmlTemplate('hierarchy-lifecycle-template'),primary=host.querySelector('.lifecycle-primary-actions');
@@ -597,7 +694,7 @@ function branchRow(kind,item,course,expanded,toggle,cs=null,graceCount=0){
   });
 }
 const activeFocusElement=()=>document.activeElement instanceof HTMLElement?document.activeElement:null;
-async function openEmbeddedAuthoring(resolved,returnFocus=null){
+async function openEmbeddedAuthoring(resolved,returnFocus=null,splitSession=null){
   const root=document.querySelector('[data-authoring]');
   if(!root)throw Error('Embedded authoring view is unavailable.');
   closeEmbeddedAuthoring();
@@ -606,20 +703,29 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
   const parentRegions=[document.querySelector('.portal-topbar'),document.querySelector('main.cloud-main')].filter(Boolean);
   const breadcrumb=[resolved.course.title,resolved.unit.title,resolved.item.title].filter(Boolean).join(' / ');
   let currentTarget={accountId:resolved.source.accountId,kind:resolved.kind,classId:resolved.course.id,unitId:resolved.unit.id,itemId:resolved.item.id};
+  let activeSplitSession=splitSession;
   const readOnly=resolved.readOnly===true;
   const editor={
     getItem:()=>resolveClassesAuthoringSource({accountId:account,editable:canEdit(),dashboard:latest?.dashboard,classStates:latest?.classStates},{...currentTarget,requireEdit:true}).item,
     savePatch:async (patch,{active})=>{
       const result=await adapter.patchInstructionalContent(currentTarget,patch,{
         isActive:active,
-        onReplacementRequired:({item:lockedItem,participation})=>{
-          const count=Array.isArray(participation?.started)?participation.started.length:0;
-          const startedText=count>0?`${count} student${count===1?'':'s'} have`:'Students have';
-          return confirm(`${startedText} already started "${lockedItem.title}". Saving these protected changes will close this version to new submissions and create a new draft replacement starting with All students access. Continue?`);
-        }
+        splitConfirmed:Boolean(activeSplitSession?.confirmed&&currentTarget.itemId===activeSplitSession.itemId),
+        onReplacementRequired:({partition,retainedOnlyFormer})=>showProtectedSplitDialog({
+          mode:'confirm',
+          copy:formatSplitWarningCopy({partition,retainedOnlyFormer})
+        })
       });
       if(result.replaced&&result.item?.id){
         currentTarget={...currentTarget,itemId:result.item.id};
+        activeSplitSession={itemId:result.item.id,mode:'in_place',confirmed:false};
+        const reminder=formatSplitReminderCopy({
+          draftCount:result.splitSummary?.draftCount??0,
+          committed:result.committed!==false
+        });
+        reportStudioStatus(reminder);
+        const authoringStatus=root.querySelector('[data-authoring-status]');
+        if(authoringStatus)authoringStatus.textContent=reminder;
       }
       return result.item;
     },
@@ -634,7 +740,7 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
     source:resolved.source,
     item:resolved.item,
     readOnly,
-    isLocked:()=>Number(assignmentActivityFor(currentTarget.classId,currentTarget.itemId)?.students_started||0)>0,
+    isLocked:()=>false,
     canEdit:()=>Boolean(canEdit()&&account===resolved.source.accountId),
     parentSignal:parentController.signal,
     parentRegions,
@@ -661,13 +767,19 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null){
   authoringSession={...session,readOnly};
   return authoringSession;
 }
-function openInStudio({kind,item,unit,course,returnFocus}){
+async function openInStudio({kind,item,unit,course,returnFocus,splitSession=null}){
+  const perms=nodePermissions(kind,item,{course,unit});
+  if(kind==='assignment'&&perms.studio.mode==='edit'){
+    const prep=await prepareProtectedAssignmentSession({course,unit,item,perms,entryPoint:'edit_in_studio',existingSession:splitSession});
+    if(!prep.allowed)return null;
+    splitSession=prep.session;
+  }
   return launchClassesAuthoringSource({accountId:account,kind,classId:course.id,unitId:unit.id,itemId:item.id},{
     current:()=>({accountId:account,editable:canEdit(),readOnly:latest?.readOnly===true,dashboard:latest?.dashboard,classStates:latest?.classStates}),
     online:()=>navigator.onLine!==false,
     save:null,
     launch:null,
-    mount:resolved=>openEmbeddedAuthoring(resolved,returnFocus),
+    mount:resolved=>openEmbeddedAuthoring(resolved,returnFocus,splitSession),
     shouldMount:supportsEmbeddedClassesAuthoring
   });
 }
@@ -709,7 +821,7 @@ function contentRow(item,unit,course,match,graceCount=0){
     if(isLockedAssignment)pill.append(cloneHtmlTemplate('hierarchy-icon-lock-template'));
     pill.append(document.createTextNode(`${act.students_started} started · ${act.students_submitted} submitted`));
     pill.title=isLockedAssignment
-      ? 'Students have started this assignment. Protected content is locked; edits create a replacement.'
+      ? 'Students have started this assignment. Protected content edits create a new draft for unstarted students.'
       : 'No students have started this assignment yet.';
     nameExtras.push(activityRow);
   }
@@ -872,11 +984,12 @@ function renderRows(){
 function isStudioContent(kind,item,renameOnly){
   return Boolean(item&&!renameOnly&&(kind==='lesson'||kind==='assignment'));
 }
-function buildStudioDialogOption({kind,item,unit,course,renameOnly,returnFocus,perms}){
+function buildStudioDialogOption({kind,item,unit,course,renameOnly,returnFocus,perms,splitSession=null}){
   if(!isStudioContent(kind,item,renameOnly)||!unit||!course||!perms?.studio?.visible)return {};
+  const blockedReason=splitSession?.blockedCopy?.message||splitSession?.reason||'';
   return {
-    onEditInStudio:()=>run(()=>openInStudio({kind,item,unit,course,returnFocus})),
-    editInStudioDisabledReason:()=>nodePermissions(kind,item,{course,unit}).studio.reason,
+    onEditInStudio:()=>run(()=>openInStudio({kind,item,unit,course,returnFocus,splitSession})),
+    editInStudioDisabledReason:()=>blockedReason||nodePermissions(kind,item,{course,unit}).studio.reason,
     studioLabel:perms.studio.label,
     studioReadOnly:perms.studio.mode==='view'
   };
@@ -935,19 +1048,26 @@ async function createNodeFromDialog({kind,name,parent}){
   });
 }
 /** @param {any} options */
-function editDialog({kind,item,unit,parent,course,renameOnly=false}){
+async function editDialog({kind,item,unit,parent,course,renameOnly=false}){
   if(!canEdit()||course?.read_only||course?.archived_at)return;
   unit=resolveItemUnit(kind,unit,course,item);
   const {lockedActivity,perms} = dialogPermissions(kind,item,course,unit);
   if(item&&renameOnly&&!perms.actions.canRename)return;
   if(item&&!perms.actions.canOpenMetadataDialog)return;
   const returnFocus=activeFocusElement();
+  let splitSession=null;
+  if(kind==='assignment'&&item&&!renameOnly){
+    const prep=await prepareProtectedAssignmentSession({course,unit,item,perms,entryPoint:'edit_dialog'});
+    if(!prep.allowed)return;
+    splitSession=prep.session;
+  }
   const cs=dialogClassState(kind,item,course);
   const classOptions=classDialogOptions(kind,item,cs);
   const assignmentAccessOptions=assignmentDialogOptions(kind,item,course,renameOnly);
   const assignmentAccommodationsOptions=assignmentAccommodationsDialogOptions(kind,item,course,renameOnly);
-  const {onEditInStudio=null,editInStudioDisabledReason=null,studioLabel=null,studioReadOnly=false}=buildStudioDialogOption({kind,item,unit,course,renameOnly,returnFocus,perms});
-  openInstructionalNodeDialog({kind,item,course,unit,renameOnly,classOptions,assignmentAccessOptions,assignmentAccommodationsOptions,lockedActivity,canEdit,onEditInStudio,editInStudioDisabledReason,studioLabel,studioReadOnly,onDone:async ({name,patch,dateReset})=>{
+  const splitNotice=splitSession?.blockedCopy||null;
+  const {onEditInStudio=null,editInStudioDisabledReason=null,studioLabel=null,studioReadOnly=false}=buildStudioDialogOption({kind,item,unit,course,renameOnly,returnFocus,perms,splitSession});
+  openInstructionalNodeDialog({kind,item,course,unit,renameOnly,classOptions,assignmentAccessOptions,assignmentAccommodationsOptions,lockedActivity,splitNotice,canEdit,onEditInStudio,editInStudioDisabledReason,studioLabel,studioReadOnly,onDone:async ({name,patch,dateReset})=>{
     if(!canEdit())throw Error('This workspace is read-only.');
     if(kind==='class'&&findCurrentClassNameMatch(courses(),name,{excludeId:item?.id,lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
     if(!item){
@@ -955,10 +1075,24 @@ function editDialog({kind,item,unit,parent,course,renameOnly=false}){
     }else if(renameOnly&&name!==item.title){
       await command({type:'rename',target_id:item.id,title:name});
     }else if(dateReset||Object.keys(patch).length){
-      if(kind==='assignment'&&Number(lockedActivity?.students_started||0)>0&&hasProtectedAssignmentChanges(patch)){
-        const started=Number(lockedActivity.students_started);
-        if(!confirm(`${started} student${started===1?'':'s'} have already started "${item.title}". Saving these protected changes will close this version to new submissions and create a new draft replacement starting with All students access. Continue?`))return false;
-        await command({type:'replace',target_id:item.id,fields:patch});
+      if(kind==='assignment'&&hasProtectedAssignmentChanges(item,patch)){
+        const result=await adapter.patchInstructionalContent(
+          {accountId:account,kind:'assignment',classId:course.id,unitId:unit.id,itemId:item.id},
+          patch,
+          {
+            splitConfirmed:Boolean(splitSession?.confirmed&&splitSession.itemId===item.id),
+            onReplacementRequired:({partition,retainedOnlyFormer})=>showProtectedSplitDialog({
+              mode:'confirm',
+              copy:formatSplitWarningCopy({partition,retainedOnlyFormer})
+            })
+          }
+        );
+        if(result.replaced){
+          reportStudioStatus(formatSplitReminderCopy({
+            draftCount:result.splitSummary?.draftCount??0,
+            committed:result.committed!==false
+          }));
+        }
       }else{
         await command({type:'patch',target_id:item.id,fields:patch,dateReset});
       }
