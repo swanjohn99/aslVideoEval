@@ -62,8 +62,9 @@ export function createStudentResponseTransport({fetchImpl=globalThis.fetch}={}){
 export function createStudentResponseStore({
   accountId,
   origin=globalThis.location?.origin||'http://localhost',
-  storage,
+  storage=undefined,
   transport=createStudentResponseTransport(),
+  resolveLocalAsset=null,
   channelFactory=typeof globalThis.BroadcastChannel==='function'?name=>new globalThis.BroadcastChannel(name):null
 }){
   const namespace={environment:'student-responses',origin,accountId:String(accountId),fixture:'response-blobs',schema:3};
@@ -150,15 +151,21 @@ export function createStudentResponseStore({
     };
   }
 
-  async function queuePendingPatch({assignment_id,class_id,assignment_version,client_request_id,patch}){
+  function pendingVideoAsset(patch){
+    const comment=patch?.appendComment||patch?.updateComment||null;
+    const video=Array.isArray(comment?.content?.videos)?comment.content.videos[0]:null;
+    return video&&typeof video.assetId==='string'&&video.assetId.startsWith('local:')?video:null;
+  }
+
+  async function queuePendingPatch({assignment_id,class_id,assignment_version,client_request_id,patch,media_job_id=null}){
     await writeRecord(assignment_id,prev=>({
       ...(prev||{}),
       pending_patches:[...(prev?.pending_patches||[]),{
-        client_request_id,class_id,assignment_version,patch,queued_at:Date.now()
+        client_request_id,class_id,assignment_version,patch,media_job_id,queued_at:Date.now()
       }]
     }));
     emitChange({assignmentIds:[assignment_id],reason:'queued'});
-    return {queued:true,assignment_id,class_id,assignment_version,client_request_id,patch};
+    return {queued:true,assignment_id,class_id,assignment_version,client_request_id,patch,media_job_id};
   }
 
   async function flushPendingPatches(assignmentId){
@@ -169,6 +176,33 @@ export function createStudentResponseStore({
       const queue=Array.isArray(record?.pending_patches)?record.pending_patches:[];
       if(!queue.length)return {flushed,rejected};
       const next=queue[0];
+      let patchToSend=next.patch;
+      const localVideo=pendingVideoAsset(patchToSend);
+      if(localVideo){
+        if(typeof resolveLocalAsset!=='function')return {flushed,rejected};
+        let resolvedAssetId;
+        try{
+          resolvedAssetId=await resolveLocalAsset({
+            jobId:next.media_job_id||null,
+            localAssetId:localVideo.assetId
+          });
+        }catch{
+          return {flushed,rejected};
+        }
+        if(!resolvedAssetId||String(resolvedAssetId).startsWith('local:')){
+          return {flushed,rejected};
+        }
+        patchToSend=structuredClone(patchToSend);
+        const targetVideo=pendingVideoAsset(patchToSend);
+        if(targetVideo)targetVideo.assetId=resolvedAssetId;
+        await writeRecord(assignmentId,prev=>{
+          const list=Array.isArray(prev?.pending_patches)?[...prev.pending_patches]:[];
+          if(list[0]?.client_request_id===next.client_request_id){
+            list[0]={...list[0],patch:patchToSend};
+          }
+          return {...(prev||{}),pending_patches:list};
+        });
+      }
       const expected=record?.server?.student_revision??0;
       try{
         const receipt=await transport.saveResponse(assignmentId,{
@@ -176,21 +210,39 @@ export function createStudentResponseStore({
           assignment_version:next.assignment_version,
           expected_student_revision:expected,
           client_request_id:next.client_request_id,
-          patch:next.patch
+          patch:patchToSend
         });
         await writeRecord(assignmentId,prev=>mergeSavedReceipt(prev,receipt,{
           pending_patches:(prev?.pending_patches||[]).slice(1)
         }));
         flushed=true;
       }catch(error){
-        // Permanent 4xx rejection: drop the rejected patch from the queue so
-        // later patches are not blocked forever, and report it for caller UX.
+        // Attachments still uploading are transient: keep in queue for next sync.
+        if(error?.code==='ATTACHMENT_NOT_READY'){
+          return {flushed,rejected};
+        }
+        // 4xx rejection (including 409 conflicts/locks): never discard pending
+        // student work; preserve it in review[] before advancing the queue.
         if(error?.status&&error.status<500){
+          const preserved={
+            type:'patch_rejected',
+            client_request_id:next.client_request_id,
+            class_id:next.class_id,
+            assignment_version:next.assignment_version,
+            patch:patchToSend,
+            error:{
+              code:error.code||null,
+              status:error.status,
+              message:error.message||'Submission could not be synchronized.'
+            },
+            failed_at:Date.now()
+          };
           await writeRecord(assignmentId,prev=>({
             ...(prev||{}),
-            pending_patches:(prev?.pending_patches||[]).slice(1)
+            pending_patches:(prev?.pending_patches||[]).slice(1),
+            review:[...(prev?.review||[]),preserved]
           }));
-          rejected.push({assignment_id:assignmentId,error});
+          rejected.push({assignment_id:assignmentId,error,preserved});
           continue;
         }
         // Offline or transient 5xx: preserve remaining patches for next sync.
@@ -392,14 +444,15 @@ export function createStudentResponseStore({
       class_id,
       assignment_version,
       patch,
+      media_job_id=null,
       expected_student_revision=null,
       client_request_id=stableId()
     }){
       const record=await readRecord(assignment_id);
       const expected=expected_student_revision!==null?expected_student_revision:(record?.server?.student_revision??0);
       const hasQueued=Array.isArray(record?.pending_patches)&&record.pending_patches.length>0;
-      if(hasQueued){
-        return queuePendingPatch({assignment_id,class_id,assignment_version,client_request_id,patch});
+      if(hasQueued||pendingVideoAsset(patch)){
+        return queuePendingPatch({assignment_id,class_id,assignment_version,client_request_id,patch,media_job_id});
       }
       try{
         const receipt=await transport.saveResponse(assignment_id,{
@@ -415,7 +468,7 @@ export function createStudentResponseStore({
       }catch(error){
         // Offline or transient 5xx: queue in IndexedDB for automatic replay on sync().
         if(!error?.status||error.status>=500){
-          return queuePendingPatch({assignment_id,class_id,assignment_version,client_request_id,patch});
+          return queuePendingPatch({assignment_id,class_id,assignment_version,client_request_id,patch,media_job_id});
         }
         throw error;
       }
@@ -428,6 +481,7 @@ export function createStudentResponseStore({
       comment,
       recordingSource='uploaded',
       attemptId=null,
+      mediaJobId=null,
       expected_student_revision=null,
       client_request_id=stableId()
     }){
@@ -436,6 +490,29 @@ export function createStudentResponseStore({
         class_id,
         assignment_version,
         patch:{appendComment:comment,recordingSource,attemptId},
+        media_job_id:mediaJobId,
+        expected_student_revision,
+        client_request_id
+      });
+    },
+
+    async updateSubmissionComment({
+      assignment_id,
+      class_id,
+      assignment_version,
+      comment,
+      recordingSource='uploaded',
+      attemptId=null,
+      mediaJobId=null,
+      expected_student_revision=null,
+      client_request_id=stableId()
+    }){
+      return this.saveStudentPatch({
+        assignment_id,
+        class_id,
+        assignment_version,
+        patch:{updateComment:comment,recordingSource,attemptId},
+        media_job_id:mediaJobId,
         expected_student_revision,
         client_request_id
       });

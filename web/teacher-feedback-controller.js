@@ -44,6 +44,7 @@ export function hasMeaningfulFeedback(document) {
   return hasComment || hasAnnotation;
 }
 
+/** @param {{storage?: {getItem(k: string): string|null, setItem(k: string, v: string): void, removeItem(k: string): void}}} [options] */
 export function createReviewDraftStore({storage = globalThis.localStorage} = {}) {
   if (!storage) throw new Error('Local review persistence is unavailable.');
   return {
@@ -65,6 +66,16 @@ export function createReviewDraftStore({storage = globalThis.localStorage} = {})
   };
 }
 
+/**
+ * @param {{
+ *   store?: any,
+ *   sendFeedback?: (identity: any, payload: any) => Promise<any>,
+ *   captureEditor?: (doc: any) => any,
+ *   onChange?: (snap: any) => void,
+ *   onSaved?: (receipt: any, snap: any) => void,
+ *   makeRequestId?: () => string
+ * }} [options]
+ */
 export function createTeacherFeedbackController({
   store,
   sendFeedback,
