@@ -138,7 +138,7 @@ export function createStudentStudioStore({
   onRemovedAssets=null,
   now=()=>Date.now()
 }){
-  const namespace={environment:'student-studio',origin,accountId:String(accountId),fixture:'class-blobs',schema:1};
+  const namespace={environment:'student-studio',origin,accountId:String(accountId),fixture:'class-blobs',schema:2};
   const db=storage||createIndexedClassStorage(namespace);
   const lockName='clipresponse:student-class-sync:'+namespaceKey(namespace);
   const listeners=new Set();

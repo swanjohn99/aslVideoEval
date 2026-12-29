@@ -66,7 +66,7 @@ export function createStudentResponseStore({
   transport=createStudentResponseTransport(),
   channelFactory=typeof globalThis.BroadcastChannel==='function'?name=>new globalThis.BroadcastChannel(name):null
 }){
-  const namespace={environment:'student-responses',origin,accountId:String(accountId),fixture:'response-blobs',schema:2};
+  const namespace={environment:'student-responses',origin,accountId:String(accountId),fixture:'response-blobs',schema:3};
   const db=storage||createIndexedClassStorage(namespace);
   const startedInSession=new Set();
   const listeners=new Set();
