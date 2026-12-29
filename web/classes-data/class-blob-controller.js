@@ -62,7 +62,7 @@ function hasPendingMediaRefs(course){
   return refs.localVideos.size>0||refs.attachments.size>0;
 }
 
-/** @returns {Promise<{ready: boolean, changed: boolean, course: any, status?: string, mediaFailure?: any}>} */
+/** @returns {Promise<{ready: boolean, changed?: boolean, course: any, status?: string, mediaFailure?: any}>} */
 async function resolveCourseMediaCandidate(course,resolveMedia){
   if(!course||typeof course!=='object')return {ready:true,changed:false,course};
   if(!hasPendingMediaRefs(course))return {ready:true,changed:false,course};
