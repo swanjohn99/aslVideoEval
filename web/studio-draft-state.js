@@ -1,14 +1,23 @@
 // Local persistence and dirty-state helpers for Studio composer drafts and prompt editing.
+import {hasRichTextContent} from '../shared/classes-data/studio-records.js';
+
 const DRAFT_PREFIX = 'clipresponse:studio-composer-draft:';
+
+function draftRichText(draft) {
+  if (Array.isArray(draft?.rich_text)) return draft.rich_text;
+  if (Array.isArray(draft?.richText)) return draft.richText;
+  return null;
+}
 
 export function composerDraftKey(userId, targetId) {
   return `${DRAFT_PREFIX}${String(userId || '')}:${String(targetId || '')}`;
 }
 
 export function hasUnsavedComposerDraft(draft) {
-  if (!draft) return false;
+  if (!draft || typeof draft !== 'object') return false;
   return Boolean(
     String(draft.body || '').trim() ||
+    hasRichTextContent(draftRichText(draft)) ||
     draft.file ||
     draft.localId ||
     draft.jobId ||
@@ -17,11 +26,13 @@ export function hasUnsavedComposerDraft(draft) {
 }
 
 export function saveComposerDraft(storage, userId, targetId, draft, replyTarget = null) {
-  if (!storage || !targetId) return;
+  if (!storage || !userId || !targetId) return;
   const key = composerDraftKey(userId, targetId);
   const body = String(draft?.body || '');
+  const richText = draftRichText(draft);
   const hasContent = Boolean(
     body.trim() ||
+    hasRichTextContent(richText) ||
     draft?.localId ||
     draft?.jobId ||
     draft?.assetId ||
@@ -32,12 +43,18 @@ export function saveComposerDraft(storage, userId, targetId, draft, replyTarget 
       storage.removeItem(key);
       return;
     }
+    const timestamp = Number.isFinite(draft?.timestamp)
+      ? draft.timestamp
+      : (Number.isFinite(draft?.timestampMs) ? draft.timestampMs / 1000 : 0);
+    const captured = draft?.captured != null
+      ? Boolean(draft.captured)
+      : Number.isFinite(draft?.timestampMs);
     storage.setItem(key, JSON.stringify({
       body,
-      ...(draft?.assignmentVersion?{assignmentVersion:draft.assignmentVersion}:{}),
-      ...(Array.isArray(draft?.rich_text)?{rich_text:draft.rich_text}:{}),
-      timestamp: draft?.timestamp ?? 0,
-      captured: Boolean(draft?.captured),
+      ...(draft?.assignmentVersion ? {assignmentVersion: draft.assignmentVersion} : {}),
+      ...(richText ? {rich_text: richText} : {}),
+      timestamp,
+      captured,
       standalone: Boolean(draft?.standalone),
       instruction: draft?.instruction,
       parentId: draft?.parentId || null,
@@ -58,7 +75,7 @@ export function saveComposerDraft(storage, userId, targetId, draft, replyTarget 
 }
 
 export function loadComposerDraft(storage, userId, targetId) {
-  if (!storage || !targetId) return null;
+  if (!storage || !userId || !targetId) return null;
   try {
     const raw = storage.getItem(composerDraftKey(userId, targetId));
     if (!raw) return null;
@@ -71,7 +88,7 @@ export function loadComposerDraft(storage, userId, targetId) {
 }
 
 export function clearComposerDraft(storage, userId, targetId) {
-  if (!storage || !targetId) return;
+  if (!storage || !userId || !targetId) return;
   try {
     storage.removeItem(composerDraftKey(userId, targetId));
   } catch {}
