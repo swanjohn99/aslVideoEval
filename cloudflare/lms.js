@@ -1,7 +1,7 @@
 import {liveMediaUsageSql} from './media-access.js';
 import {retireDueMedia,processCanonicalMediaDeletions} from './media-deletion-service.js';
 import {mediaReferenceSet,referenceUpdateParams} from './media-references.js';
-import {canReadCommentVideo} from './response-comment-blobs.js';
+import {canReadAssignmentVideo,canReadCommentVideo} from './response-comment-blobs.js';
 import {sharedContentRoute} from './shared-content.js';
 import {isAttachmentId,ATTACHMENT_MAX_BYTES,attachmentNameFailure} from '../shared/classes-data/rich-text-attachment.js';
 import {uploadRichTextAttachment,attachmentPermission,serveRichTextAttachment,canonicalAttachmentFailure} from './rich-text-attachments.js';
@@ -157,8 +157,9 @@ export async function visibleAsset(env, user, id, {allowExpired=false}={}) {
       )
     )`, id, user.id, user.id, user.id, user.id);
   if (direct) return direct;
-  // Discussion videos and student class assets share lifecycle guards; verify
-  // published student class references with assignment restrictions before comments.
+  // Discussion, assignment response/feedback, and student class assets share
+  // lifecycle guards; verify published student class references with assignment
+  // restrictions before assignment responses and lesson comments.
   const candidate = await first(env, `SELECT a.*,o.object_key,o.digest_alg AS digestAlg,o.digest,${liveMediaUsageSql('a.id')} AS usage_live FROM assets a
     ${allowExpired?'LEFT JOIN':'JOIN'} media_objects o ON o.id=a.media_object_id AND o.state='ready'
     WHERE a.id=? AND ${allowExpired?'':"a.media_retired_at IS NULL AND "+liveMediaUsageSql('a.id')+' AND '}a.archive_deleted_at IS NULL ${allowExpired?'':'AND a.retention_deleted_at IS NULL'}
@@ -166,6 +167,7 @@ export async function visibleAsset(env, user, id, {allowExpired=false}={}) {
         WHERE mw.asset_id=a.id AND mw.status<>'committed')`, id);
   if (!candidate) return null;
   if (await hasAuthorizedStudentClassAsset(env.DB, user.id, id, {allowExpired})) return candidate;
+  if (await canReadAssignmentVideo(env.DB, user.id, candidate, {allowExpired})) return candidate;
   return await canReadCommentVideo(env.DB,user.id,candidate,{allowExpired}) ? candidate : null;
 }
 

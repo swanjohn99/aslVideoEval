@@ -3,6 +3,7 @@ import {commentAttachments,publishedCommentAttachmentIds} from '../shared/classe
 import {
   RECORD_SCHEMA_VERSION,
   collectContentAssetIds,
+  collectRecordAssetIds,
   hasMeaningfulAnnotation,
   hasPublicAnnotationContent,
   projectAnnotationForStudent,
@@ -1463,11 +1464,14 @@ async function authorizeThreadReader(db,userId,classId,lessonId,options){
     return await authorizeLessonReader(db,userId,classId,lessonId,options);
   }catch(error){
     if(error?.status!==403)throw error;
+    const commentJoin=options?.requireCommentBlob===false
+      ?''
+      :'JOIN lesson_student_comment_blobs s ON s.class_id=a.class_id AND s.lesson_id=a.assignment_id AND s.student_id=a.student_id';
     const retained=await db.prepare(`
       SELECT b.teacher_id FROM class_blob_invitation_removals r
       JOIN class_blobs b ON b.class_id=r.class_id AND b.marked_for_deletion=0
       JOIN assignment_response_blobs a ON a.class_id=r.class_id AND a.student_id=r.user_id
-      JOIN lesson_student_comment_blobs s ON s.class_id=a.class_id AND s.lesson_id=a.assignment_id AND s.student_id=a.student_id
+      ${commentJoin}
       WHERE r.class_id=? AND r.user_id=? AND a.assignment_id=?
         AND NOT EXISTS (SELECT 1 FROM class_blob_memberships m WHERE m.class_id=r.class_id AND m.user_id=r.user_id)
     `).bind(classId,userId,lessonId).first();
@@ -1494,6 +1498,62 @@ async function canReadVideoRow(db,userId,row,cacheKey,returnedFeedback){
     if(error?.status!==403)throw error;
     return false;
   }
+}
+
+// Authorize canonical assignment response and published teacher feedback videos
+// using existing media_references scopes and blob-level published status checks.
+export async function canReadAssignmentVideo(database,userId,asset,{allowExpired=false}={}){
+  const cacheKey=database?.[RAW_DB]||database;
+  const db=primary(database);
+  const candidates=(await db.prepare(`
+    SELECT r.class_id,r.assignment_id,r.student_id,b.teacher_id,
+           'submission' AS scope,r.submitted_data AS data
+    FROM assignment_response_blobs r
+    JOIN class_blobs b ON b.class_id=r.class_id AND b.marked_for_deletion=0
+    WHERE (? OR EXISTS(
+            SELECT 1 FROM media_references live
+            WHERE live.asset_id=?
+              AND live.source_type='assignment_response'
+              AND live.source_id=json_array(r.assignment_id,r.student_id)
+              AND live.retired_at IS NULL
+              AND (live.expires_at IS NULL OR live.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER))
+          ))
+      AND r.student_id=? AND b.teacher_id=? AND r.submitted_data IS NOT NULL
+    UNION ALL
+    SELECT r.class_id,r.assignment_id,r.student_id,b.teacher_id,
+           'feedback' AS scope,r.published_feedback_data AS data
+    FROM assignment_response_blobs r
+    JOIN class_blobs b ON b.class_id=r.class_id AND b.marked_for_deletion=0
+    WHERE (? OR EXISTS(
+            SELECT 1 FROM media_references live
+            WHERE live.asset_id=?
+              AND live.source_type='assignment_published_feedback'
+              AND live.source_id=json_array(r.assignment_id,r.student_id)
+              AND live.retired_at IS NULL
+              AND (live.expires_at IS NULL OR live.expires_at>CAST(unixepoch('subsec')*1000 AS INTEGER))
+          ))
+      AND r.student_id=? AND b.teacher_id=? AND r.published_feedback_data IS NOT NULL
+  `).bind(
+    allowExpired?1:0,asset.id,asset.owner_id,userId,
+    allowExpired?1:0,asset.id,userId,asset.owner_id
+  ).all()).results||[];
+  for(const row of candidates){
+    const raw=await gunzipJson(row.data,null);
+    if(row.scope==='submission'){
+      const doc=readSubmissionDocument(raw);
+      if(collectRecordAssetIds(doc.comments,{publishedOnly:true}).includes(asset.id))return true;
+      continue;
+    }
+    const doc=readFeedbackDocument(raw);
+    if(!collectRecordAssetIds([...doc.comments,...doc.annotations],{publishedOnly:true}).includes(asset.id))continue;
+    try{
+      await authorizeThreadReader(db,userId,row.class_id,row.assignment_id,{cacheKey,requireCommentBlob:false});
+      return true;
+    }catch(error){
+      if(error?.status!==403)throw error;
+    }
+  }
+  return false;
 }
 
 // The normal asset index contains class/library media, not discussion videos.
