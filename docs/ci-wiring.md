@@ -38,3 +38,9 @@ The six mapped browserless outcomes use synthetic data. Save/attach, guard behav
 Native coverage still includes pointer interception, focus restoration, multi-host routing, dialog stacking, media, IndexedDB durability, multi-tab ownership and offline recovery. The fixture's direct mount covers the shared Evaluation controller in a representative host. It does not reproduce the reported live #629 failure or establish multi-host equivalence. Interrupted opening and stale inner-visible/outer-closed recovery remain for separate host-specific validation. Keep actual quiz and navigation journeys in the #652 pilot and their existing native suites.
 
 Retire the report-only command by removing the #659 manifest and tooling after review. Any future rollout needs reviewed test mappings, a clean baseline, native parity, overlap against full runs and measured time on a quieter host. A locked dev-only DOM dependency belongs to this experiment and should be reviewed before a production port. No production acceptance receipt is generated.
+
+## Test dependency maintenance
+
+The browserless fixture uses LinkeDOM 0.18.15. Its declared HTML parser range still resolves the older DOM utilities, so a LinkeDOM-only override selects htmlparser2 12.0.0. The resulting lockfile uses css-what 8.1.0 and domutils 4.1.2. The repository dependency scan remains in force. Recheck the override when LinkeDOM supports a patched parser directly.
+
+The December 28, 2026 Windows check found no new dependency advisories against main at `6a5798d4`. The unchanged six-case wiring suite passed. [css-what advisory](https://github.com/advisories/GHSA-2xp8-p559-r942) [domutils advisory](https://github.com/advisories/GHSA-42h4-gpjh-8xhf)
