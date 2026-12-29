@@ -354,6 +354,16 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       return cur;
     },serial),
 
+    updatePendingLibrarySync:(classId,course,serial)=>mutateClass(classId,cur=>{
+      if(!cur?.outbox?.pending_media||['conflict','rejected'].includes(cur.outbox.status))
+        throw workspaceError('LOCAL_CHANGED','Staged Library/split update is no longer current.');
+      cur.outbox={
+        ...cur.outbox,
+        proposed:copy(course)
+      };
+      return cur;
+    },serial),
+
     finalizePendingLibrarySync:(classId,course,request,serial,releaseId)=>mutateClass(classId,cur=>{
       if(!cur?.outbox?.pending_media)
         throw workspaceError('LOCAL_CHANGED','Staged Library/split update is no longer current.');
