@@ -1,3 +1,4 @@
+import {planChildDates} from './child-dates.js';
 import {detachLinkInPlace} from '../../shared/classes-data/library-model.js';
 import {resolveInstructionalPermissions} from '../../shared/classes-data/instructional-permissions.js';
 import {searchTeachingClasses} from '../cloud-portal-order.js';
@@ -158,6 +159,22 @@ function copyClass(source,id,name,allocate){
   for(const rootKey of ['library_id','reuse_mode','source','template_slot_id','source_chain'])delete result[rootKey];
   result.title=name;delete result.name;result.revision=0;result.favorite=false;delete result.allow_content_export;return result;
 }
+function resetChildDates(hit,decision){
+  if(!['class','unit'].includes(hit.kind)||!['all','conflicts'].includes(decision.scope))fail('INVALID_EDIT','Invalid schedule reset.');
+  const current=planChildDates(hit.course,hit.entity)[decision.scope];
+  if(JSON.stringify(current)!==JSON.stringify(decision.entries))fail('INVALID_EDIT','Schedules changed. Review the dates again before saving.');
+  const ids=new Set(current.map(entry=>entry.id));
+  function reset(node){
+    if(ids.has(node.id)){
+      node.starts_at=node.ends_at=null;
+      delete node.start_origin;
+      delete node.end_origin;
+    }
+    for(const child of node.units??node.items??[])reset(child);
+  }
+  reset(hit.entity);
+}
+
 // Explicit commands are the only teacher mutation seam. Unknown operations
 // fail closed rather than allowing an accidental legacy API write.
 export function applyCommand(input,command,{allocate=newId,now=Date.now,inactiveClasses=[],lockedIds=new Set()}={}){
@@ -203,6 +220,7 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
       const oldZone=entity.timezone;
       if(hit.kind==='class'&&Object.hasOwn(fields,'timezone'))rebaseFutureSchedules(entity,oldZone,fields.timezone,now());
       patch(entity,fields);
+      if(command.dateReset)resetChildDates(hit,command.dateReset);
       if(Object.hasOwn(fields,'starts_at'))entity.start_origin='scheduled';
       if(Object.hasOwn(fields,'ends_at'))entity.end_origin='scheduled';
       if(entity.type==='assignment'){

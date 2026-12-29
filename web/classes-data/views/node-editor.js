@@ -2,7 +2,8 @@ import {isDirectLink} from '../../../shared/classes-data/instructional-permissio
 import {createAssessmentEditor} from '../assessment-editor.js';
 import {createScheduleSection} from './schedule-section.js';
 import {createClassSettingsSection} from './class-settings-section.js';
-import {cloneHtmlTemplate} from './controls.js';
+import {button,cloneHtmlTemplate} from './controls.js';
+import {planChildDates} from '../child-dates.js';
 
 export const isLinkedLibraryItem=isDirectLink;
 
@@ -125,6 +126,31 @@ const NODE_EDITOR_DEFAULTS={
   studioReadOnly:false
 };
 
+function confirmChildDates(plan,requestAll){
+  const dialog=cloneHtmlTemplate('child-date-reset-template');
+  const {all,conflicts}=plan;
+  const counts=['unit','lesson','assignment'].map(kind=>{
+    const count=conflicts.filter(entry=>entry.kind===kind).length;
+    return count?count+' '+kind+(count===1?'':'s'):'';
+  }).filter(Boolean);
+  dialog.querySelector('[data-reset-summary]').textContent=counts.length?
+    'Schedules outside the new dates — '+counts.join(', ')+'.':
+    'This will reset every scheduled item below this level and save your edits.';
+  dialog.querySelector('[data-all-count]').textContent=String(all.length);
+  dialog.querySelector('[data-conflict-count]').textContent=String(conflicts.length);
+  if(!conflicts.length)dialog.querySelector('[data-conflict-option]').remove();
+  if(requestAll)dialog.querySelector('input[value="all"]').checked=true;
+  return new Promise(resolve=>{
+    dialog.onclose=()=>{
+      const scope=dialog.querySelector('input:checked').value;
+      dialog.remove();
+      resolve(dialog.returnValue==='apply'?{scope,entries:plan[scope]}:null);
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
 export function openNodeEditor(options){
   const {kind,item,course,unit,renameOnly,mode,classOptions,assignmentAccessOptions,assignmentAccommodationsOptions,lockedActivity,canEdit,onDone,onEditInStudio,editInStudioDisabledReason,studioLabel,studioReadOnly}={...NODE_EDITOR_DEFAULTS,...options};
   if(!canEdit())return;
@@ -143,6 +169,16 @@ export function openNodeEditor(options){
   configureClassesAssignmentExtras({body,callout,mode,kind,item,renameOnly,lockedActivity,assignmentAccessOptions,assignmentAccommodationsOptions});
   const syncStudioLauncher=bindStudioAuthoringCallout({callout,kind,item,unit,course,renameOnly,canEdit,onEditInStudio,editInStudioDisabledReason,studioLabel,studioReadOnly,dialog});
   const save=dialog.querySelector('[data-save]'),cancel=dialog.querySelector('[data-cancel]'),close=dialog.querySelector('[data-close]');
+  const canReset=mode==='classes'&&item&&!renameOnly&&(kind==='unit'||kind==='class');
+  let requestAll=false;
+  if(canReset){
+    const reset=button('Reset all child dates…',()=>{
+      requestAll=true;
+      try{form.requestSubmit(save);}finally{requestAll=false;}
+    });
+    reset.dataset.resetChildDates='';
+    sections[0].element.append(reset);
+  }
   save.textContent=item?'Done':'Create '+kind;
   const values=()=>JSON.stringify([...body.querySelectorAll('input,select,textarea')].map(control=>[control.value,control.checked]));
   const originalValues=values();
@@ -172,7 +208,18 @@ export function openNodeEditor(options){
     try{
       const patch={};if(item&&name!==item.title)patch.title=name;
       for(const part of sections)Object.assign(patch,part.changedPatch());
-      if(await onDone({name,patch})!==false)dialog.close();
+      let dateReset;
+      if(canReset&&(requestAll||['starts_at','ends_at','timezone'].some(key=>Object.hasOwn(patch,key)))){
+        const plan=planChildDates(course,item,patch);
+        if(requestAll&&!plan.all.length){msg.textContent='There are no child dates to reset.';msg.scrollIntoView({block:'nearest'});return;}
+        if(requestAll||plan.conflicts.length){
+          msg.textContent='';
+          dateReset=await confirmChildDates(plan,requestAll);
+          if(!dateReset)return;
+          if(!canEdit())throw Error('This workspace is read-only.');
+        }
+      }
+      if(await onDone({name,patch,dateReset})!==false)dialog.close();
       else msg.textContent='Changes were not saved. Review and retry.';
     }catch(e){msg.textContent=e.message;}
     finally{saving=false;for(const [control,disabled] of controls)control.disabled=disabled;cancel.disabled=close.disabled=false;updateSave();}

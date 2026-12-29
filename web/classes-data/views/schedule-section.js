@@ -30,9 +30,11 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline,
   let updateDeadline=()=>{},calendar=null;
   let cachedZone,cachedConstraints;
   const now=Date.now();
+  // Child conflicts are reviewed on Done. Keep the parent's own limits in the editor.
+  const boundaryItem=kind==='class'?{...item,units:[]}:kind==='unit'?{...item,items:[],content_items:[]}:item;
   const getConstraints=()=>{
     const nextZone=currentZone();
-    if(!cachedConstraints||nextZone!==cachedZone){cachedZone=nextZone;cachedConstraints=scheduleConstraints({kind,item,course,unit,timezone:nextZone,originalTimezone:zone,now});}
+    if(!cachedConstraints||nextZone!==cachedZone){cachedZone=nextZone;cachedConstraints=scheduleConstraints({kind,item:boundaryItem,course,unit,timezone:nextZone,originalTimezone:zone,now});}
     return cachedConstraints;
   };
   function getValue(side,date){

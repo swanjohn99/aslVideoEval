@@ -467,6 +467,27 @@
       <div class="classes-deadline-preview" aria-live="polite"><div class="classes-deadline-stat"><span class="classes-stat-label">Due date</span><strong class="classes-stat-value" data-academic></strong></div><div class="classes-deadline-stat"><span class="classes-stat-label">Final submission date</span><strong class="classes-stat-value" data-cutoff></strong></div><p class="form-note classes-deadline-manual"></p></div>
     </div>
   </section>
+</template>
+<template id="child-date-reset-template">
+  <dialog class="library-choice-dialog" aria-labelledby="child-date-reset-title">
+    <form method="dialog">
+      <h2 id="child-date-reset-title">Review schedule changes</h2>
+      <p data-reset-summary></p>
+      <p>Resetting removes both start and end dates, including assignment due dates. These items will follow their parent’s schedule. Grace periods and manual submission closures stay in place.</p>
+      <label class="library-choice-card" data-conflict-option>
+        <input type="radio" name="resetDates" value="conflicts" checked>
+        <span><strong>Reset only conflicting schedules (<b data-conflict-count></b>)</strong><small>Keep all other dates.</small></span>
+      </label>
+      <label class="library-choice-card">
+        <input type="radio" name="resetDates" value="all">
+        <span><strong>Reset all child dates (<b data-all-count></b>)</strong><small>Include dates that still fit the new schedule.</small></span>
+      </label>
+      <div class="library-choice-actions">
+        <button class="secondary" type="submit" value="cancel">Cancel</button>
+        <button class="primary" type="submit" value="apply">Apply changes</button>
+      </div>
+    </form>
+  </dialog>
 </template><!-- /html-partial -->
 <!-- html-partial: schedule-slider.html --><template id="schedule-slider-template">
   <div class="schedule-slider-editor">

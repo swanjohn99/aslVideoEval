@@ -947,20 +947,20 @@ function editDialog({kind,item,unit,parent,course,renameOnly=false}){
   const assignmentAccessOptions=assignmentDialogOptions(kind,item,course,renameOnly);
   const assignmentAccommodationsOptions=assignmentAccommodationsDialogOptions(kind,item,course,renameOnly);
   const {onEditInStudio=null,editInStudioDisabledReason=null,studioLabel=null,studioReadOnly=false}=buildStudioDialogOption({kind,item,unit,course,renameOnly,returnFocus,perms});
-  openInstructionalNodeDialog({kind,item,course,unit,renameOnly,classOptions,assignmentAccessOptions,assignmentAccommodationsOptions,lockedActivity,canEdit,onEditInStudio,editInStudioDisabledReason,studioLabel,studioReadOnly,onDone:async ({name,patch})=>{
+  openInstructionalNodeDialog({kind,item,course,unit,renameOnly,classOptions,assignmentAccessOptions,assignmentAccommodationsOptions,lockedActivity,canEdit,onEditInStudio,editInStudioDisabledReason,studioLabel,studioReadOnly,onDone:async ({name,patch,dateReset})=>{
     if(!canEdit())throw Error('This workspace is read-only.');
     if(kind==='class'&&findCurrentClassNameMatch(courses(),name,{excludeId:item?.id,lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
     if(!item){
       await createNodeFromDialog({kind,name,parent});
     }else if(renameOnly&&name!==item.title){
       await command({type:'rename',target_id:item.id,title:name});
-    }else if(Object.keys(patch).length){
+    }else if(dateReset||Object.keys(patch).length){
       if(kind==='assignment'&&Number(lockedActivity?.students_started||0)>0&&hasProtectedAssignmentChanges(patch)){
         const started=Number(lockedActivity.students_started);
         if(!confirm(`${started} student${started===1?'':'s'} have already started "${item.title}". Saving these protected changes will close this version to new submissions and create a new draft replacement starting with All students access. Continue?`))return false;
         await command({type:'replace',target_id:item.id,fields:patch});
       }else{
-        await command({type:'patch',target_id:item.id,fields:patch});
+        await command({type:'patch',target_id:item.id,fields:patch,dateReset});
       }
     }
     return true;
