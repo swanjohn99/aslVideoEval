@@ -187,6 +187,7 @@ export function createClassBlobController({
     return data.classes?.[classId]||null;
   }
 
+  /** @returns {Promise<{status: string, record: any, mediaFailure?: any, receipt?: any, error?: any}>} */
   async function commitClassUnlocked(classId,{onSending,beforeCommit,afterCommit}={}){
     if(closed)throw workspaceError('CLOSED','Workspace closed.');
     let rec=await readRecord(classId);
