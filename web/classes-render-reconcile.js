@@ -3,43 +3,53 @@ export function renderSignature(value){
   try{return JSON.stringify(value)??null;}catch{return null;}
 }
 
+const ITEM_SUMMARY_KEYS=[
+  'id','type','title','name','publication_state','starts_at','ends_at','closes_at',
+  'grace_days','version','predecessor_id','group_id','definition_revision','library_id',
+  'reuse_mode','source_deleted','source_chain','comments_private','expected_response_format',
+  'response_mode_override','student_accommodations'
+];
+const UNIT_SUMMARY_KEYS=[
+  'id','title','name','publication_state','starts_at','ends_at',
+  'library_id','reuse_mode','source_deleted','source_chain'
+];
+const COURSE_SUMMARY_KEYS=[
+  'id','title','name','revision','status','publication_state','starts_at','ends_at',
+  'archived_at','read_only','inactive','favorite','tag_names','tags','schedule_timezone',
+  'timezone','submission_deadline_time','deadline_time','library_id','reuse_mode',
+  'source_deleted','source_chain','allow_video_comments','allow_text_comments',
+  'allow_content_export','video_retention_days','student_organization','library_type',
+  'asset_id','video_replaced_at','description'
+];
+
+const pickFields=(obj,keys)=>keys.map(k=>obj[k]??null);
+
 function itemSummary(item){
   return [
-    item.id,item.type,item.title??item.name??'',item.publication_state??'',
-    item.starts_at??null,item.ends_at??null,item.closes_at??null,item.grace_days??0,
-    item.version??null,item.predecessor_id??null,item.group_id??null,
-    item.definition_revision??null,item.library_id??null,item.reuse_mode??null,
-    item.source_deleted??false,item.source_chain??null,item.comments_private??null,
-    item.expected_response_format??null,item.response_mode_override??null,
+    pickFields(item,ITEM_SUMMARY_KEYS),
     item.assessment?.type??null,
     Array.isArray(item.comments)?item.comments.length:0,
-    Array.isArray(item.annotations)?item.annotations.length:0,
-    item.student_accommodations??null
+    Array.isArray(item.annotations)?item.annotations.length:0
+  ];
+}
+
+function unitSummary(unit,match,unitExpanded){
+  const m=match.units.get(unit.id);
+  const open=unitExpanded(unit,m);
+  const rawItems=unit.items||unit.content_items||[];
+  return [
+    pickFields(unit,UNIT_SUMMARY_KEYS),
+    rawItems.length,
+    open,
+    Boolean(m?.title),
+    open?[...(m?.items||[])]:[],
+    open?rawItems.map(itemSummary):[]
   ];
 }
 
 function courseSummary(c,expanded,match,unitExpanded){
-  const units=expanded?(c.units||[]).map(unit=>{
-    const m=match.units.get(unit.id),open=unitExpanded(unit,m);
-    const items=open?(unit.items||unit.content_items||[]).map(itemSummary):[];
-    return [
-      unit.id,unit.title??unit.name??'',unit.publication_state??'',
-      unit.starts_at??null,unit.ends_at??null,unit.library_id??null,
-      unit.reuse_mode??null,unit.source_deleted??false,unit.source_chain??null,
-      (unit.items||unit.content_items||[]).length,open,Boolean(m?.title),
-      open?[...(m?.items||[])]:[],items
-    ];
-  }):[];
-  return [
-    c.id,c.title??c.name??'',c.revision??null,c.status??'',c.publication_state??'',
-    c.starts_at??null,c.ends_at??null,c.archived_at??null,c.read_only??false,c.inactive??false,
-    c.favorite??false,c.tag_names??c.tags??null,c.schedule_timezone??c.timezone??null,
-    c.submission_deadline_time??c.deadline_time??null,c.library_id??null,c.reuse_mode??null,
-    c.source_deleted??false,c.source_chain??null,c.allow_video_comments??null,
-    c.allow_text_comments??null,c.allow_content_export??null,c.video_retention_days??null,
-    c.student_organization??null,c.library_type??null,c.asset_id??null,c.video_replaced_at??null,
-    c.description??null,c.units?.length??0,units
-  ];
+  const units=expanded?(c.units||[]).map(unit=>unitSummary(unit,match,unitExpanded)):[];
+  return [pickFields(c,COURSE_SUMMARY_KEYS),c.units?.length??0,units];
 }
 
 // Include search matches and expansion for every visible branch. Controllers

@@ -169,6 +169,40 @@ function matchingCreateReceipt(existing,{ownerId,entryId,libraryType,revision,sa
   return {entry_id:entryId,library_type:existing.library_type,revision:existing.revision,save_id:saveId,updated_at:existing.updated_at};
 }
 
+async function checkExistingLibraryHead(db,ownerId,entryId,{library_type,base_revision,revision,save_id}){
+  const existing=await db.prepare(
+    'SELECT owner_id,library_type,revision,last_save_id,updated_at FROM library_blobs WHERE entry_id=? AND owner_id=?'
+  ).bind(entryId,ownerId).first();
+  if(!existing)throw changed();
+  if(existing.revision===revision&&existing.last_save_id===save_id){
+    return {entry_id:entryId,library_type:existing.library_type,revision:existing.revision,save_id,updated_at:existing.updated_at};
+  }
+  if(existing.revision!==base_revision)throw changed();
+  if(existing.library_type!==library_type)throw invalid('Library entry type cannot change.');
+  return null;
+}
+
+async function insertNewLibraryEntry(db,{entryId,ownerId,library_type,revision,save_id,data,now,refs}){
+  try{
+    await db.prepare(`
+      INSERT INTO library_blobs(entry_id,owner_id,library_type,revision,last_save_id,data,updated_at,asset_set_signature,asset_set_pending_ids)
+      VALUES(?,?,?,?,?,?,?,?,?)
+    `).bind(entryId,ownerId,library_type,revision,save_id,data,now,refs.signature,refs.json).run();
+    return {entry_id:entryId,library_type,revision,save_id,updated_at:now};
+  }catch(error){
+    if(String(error).includes('Ready non-retired media required')){
+      throw invalid('Referenced media is no longer ready.',409);
+    }
+    const existing=await db.prepare(
+      'SELECT owner_id,library_type,revision,last_save_id,updated_at FROM library_blobs WHERE entry_id=?'
+    ).bind(entryId).first();
+    const replay=matchingCreateReceipt(existing,{ownerId,entryId,libraryType:library_type,revision,saveId:save_id});
+    if(replay)return replay;
+    if(existing||String(error).includes('WORKSPACE_CHANGED')||String(error).includes('UNIQUE'))throw changed();
+    throw error;
+  }
+}
+
 export async function saveTeacherLibraryEntry(database,ownerId,entryId,{library_type,base_revision,save_id,data},now=Date.now()){
   if(!validId(ownerId)||!validId(entryId)||!validId(save_id)||!LIBRARY_TYPES.includes(library_type)||
     !Number.isSafeInteger(base_revision)||base_revision<0||base_revision>=Number.MAX_SAFE_INTEGER||
@@ -180,15 +214,8 @@ export async function saveTeacherLibraryEntry(database,ownerId,entryId,{library_
   const revision=base_revision+1;
 
   if(base_revision>0){
-    const existing=await db.prepare(
-      'SELECT owner_id,library_type,revision,last_save_id,updated_at FROM library_blobs WHERE entry_id=? AND owner_id=?'
-    ).bind(entryId,ownerId).first();
-    if(!existing)throw changed();
-    if(existing.revision===revision&&existing.last_save_id===save_id){
-      return {entry_id:entryId,library_type:existing.library_type,revision:existing.revision,save_id,updated_at:existing.updated_at};
-    }
-    if(existing.revision!==base_revision)throw changed();
-    if(existing.library_type!==library_type)throw invalid('Library entry type cannot change.');
+    const replay=await checkExistingLibraryHead(db,ownerId,entryId,{library_type,base_revision,revision,save_id});
+    if(replay)return replay;
   }
 
   let doc;
@@ -209,24 +236,7 @@ export async function saveTeacherLibraryEntry(database,ownerId,entryId,{library_
   ]);
 
   if(base_revision===0){
-    try{
-      await db.prepare(`
-        INSERT INTO library_blobs(entry_id,owner_id,library_type,revision,last_save_id,data,updated_at,asset_set_signature,asset_set_pending_ids)
-        VALUES(?,?,?,?,?,?,?,?,?)
-      `).bind(entryId,ownerId,library_type,revision,save_id,data,now,refs.signature,refs.json).run();
-      return {entry_id:entryId,library_type,revision,save_id,updated_at:now};
-    }catch(error){
-      if(String(error).includes('Ready non-retired media required')){
-        throw invalid('Referenced media is no longer ready.',409);
-      }
-      const existing=await db.prepare(
-        'SELECT owner_id,library_type,revision,last_save_id,updated_at FROM library_blobs WHERE entry_id=?'
-      ).bind(entryId).first();
-      const replay=matchingCreateReceipt(existing,{ownerId,entryId,libraryType:library_type,revision,saveId:save_id});
-      if(replay)return replay;
-      if(existing||String(error).includes('WORKSPACE_CHANGED')||String(error).includes('UNIQUE'))throw changed();
-      throw error;
-    }
+    return insertNewLibraryEntry(db,{entryId,ownerId,library_type,revision,save_id,data,now,refs});
   }
 
   try{

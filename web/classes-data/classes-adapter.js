@@ -448,6 +448,28 @@ export function createClassesAdapter({
     }
   }
 
+  async function syncRemoteClassItems(remoteList){
+    const pendingDeferred={};
+    if(!remoteList.length)return;
+    let nextIndex=0;
+    const width=Math.min(4,remoteList.length);
+    await Promise.all(Array.from({length:width},async()=>{
+      while(nextIndex<remoteList.length&&!closed){
+        await syncRemoteClassItem(remoteList[nextIndex++],remoteList,pendingDeferred);
+      }
+    }));
+    if(owns()&&Object.keys(pendingDeferred).length){
+      meta=await classStore.setSyncMeta({library_deferred:{...meta.library_deferred,...pendingDeferred}});
+    }
+  }
+
+  async function flushProposedOutboxes(){
+    if(!owns())return;
+    for(const [id,record] of Object.entries(records)){
+      if(record.outbox?.proposed)await commitClassInternal(id);
+    }
+  }
+
   async function fresh({beforeFresh=undefined,activeOnly=true,recheck=true,skipHydrate=false}={}){
     if(owns()&&!skipHydrate)await hydrateLocal();
     if(!online()){
@@ -459,9 +481,7 @@ export function createClassesAdapter({
       if(proceed===false||closed)return snapshot();
     }
     try{
-      if(owns())for(const [id,record] of Object.entries(records)){
-        if(record.outbox?.proposed)await commitClassInternal(id);
-      }
+      await flushProposedOutboxes();
       const {revisions:remoteList,preserveInactive}=background?
         {revisions:await transport.readRevisions({active:1}),preserveInactive:true}:await readTeacherRevisionScope(
         transport,{activeOnly,cachedInactiveRevision:meta?.inactive_classes_revision});
@@ -477,20 +497,7 @@ export function createClassesAdapter({
 
       // Download only clean classes whose revision changed (or new remote classes).
       // Dirty / outbox classes are preserved untouched.
-      const pendingDeferred={};
-      if(remoteList.length){
-        let nextIndex=0;
-        const width=Math.min(4,remoteList.length);
-        await Promise.all(Array.from({length:width},async()=>{
-          while(nextIndex<remoteList.length&&!closed){
-            const item=remoteList[nextIndex++];
-            await syncRemoteClassItem(item,remoteList,pendingDeferred);
-          }
-        }));
-      }
-      if(owns()&&Object.keys(pendingDeferred).length){
-        meta=await classStore.setSyncMeta({library_deferred:{...meta.library_deferred,...pendingDeferred}});
-      }
+      await syncRemoteClassItems(remoteList);
       if(owns()&&Number.isSafeInteger(remoteList.library_revision)){
         const result=await reconcileLibraryChanges({revision:remoteList.library_revision,meta,records,activity:assignmentActivity,
           accountId:namespace.accountId,controller,canWrite:owns,now:now(),

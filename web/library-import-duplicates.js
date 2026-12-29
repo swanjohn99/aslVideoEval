@@ -240,23 +240,8 @@ function classifyArchiveEntry(seenByTitle, key, sig) {
   return 'new';
 }
 
-export async function analyzeLibraryZipDuplicates({
-  archiveEntries = [],
-  existingEntries = [],
-  archive = null,
-  storage = null,
-  libraryType = null,
-  resolveExistingEntry = async entry => entry
-} = {}) {
-  const localFp = createLocalMediaFingerprinter({storage});
-  const archiveFp = createArchiveMediaFingerprinter(archive);
+async function indexExistingEntriesByTitle({existingEntries, archiveTitleCounts, resolveExistingEntry, libraryType, localFp}) {
   const seenByTitle = new Map();
-  const archiveTitleCounts = new Map();
-  for (const raw of archiveEntries) {
-    const key = normalizeTitleKey(raw?.title);
-    archiveTitleCounts.set(key, (archiveTitleCounts.get(key) || 0) + 1);
-  }
-
   for (const rawExisting of existingEntries) {
     const rawKey = normalizeTitleKey(rawExisting?.title);
     if (!archiveTitleCounts.has(rawKey)) continue;
@@ -267,6 +252,31 @@ export async function analyzeLibraryZipDuplicates({
     if (!seenByTitle.has(key)) seenByTitle.set(key, new Set());
     seenByTitle.get(key).add(sig);
   }
+  return seenByTitle;
+}
+
+export async function analyzeLibraryZipDuplicates({
+  archiveEntries = [],
+  existingEntries = [],
+  archive = null,
+  storage = null,
+  libraryType = null,
+  resolveExistingEntry = async entry => entry
+} = {}) {
+  const localFp = createLocalMediaFingerprinter({storage});
+  const archiveFp = createArchiveMediaFingerprinter(archive);
+  const archiveTitleCounts = new Map();
+  for (const raw of archiveEntries) {
+    const key = normalizeTitleKey(raw?.title);
+    archiveTitleCounts.set(key, (archiveTitleCounts.get(key) || 0) + 1);
+  }
+  const seenByTitle = await indexExistingEntriesByTitle({
+    existingEntries,
+    archiveTitleCounts,
+    resolveExistingEntry,
+    libraryType,
+    localFp
+  });
 
   const items = [];
   const counts = {total: archiveEntries.length, newEntries: 0, identical: 0, sameTitleDifferentContent: 0};

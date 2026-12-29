@@ -103,19 +103,35 @@ export async function hasStudentAssignmentAccess(database,userId,classId,assignm
   return Boolean(row);
 }
 
-export async function loadDeniedAssignmentIdsForClass(database,userId,classId){
-  if(!validId(userId)||!validId(classId))return new Set();
-  const db=primary(database);
-  const {results}=await db.prepare(`
-    SELECT r.assignment_id
-    FROM class_blob_assignment_restrictions r
-    WHERE r.class_id=?
-      AND NOT EXISTS (
-        SELECT 1 FROM class_blob_assignment_grants g
-        WHERE g.class_id=r.class_id AND g.assignment_id=r.assignment_id AND g.user_id=?
-      )
-  `).bind(classId,userId).all();
-  return new Set((results||[]).map(row=>row.assignment_id).filter(validId));
+async function checkRestrictedClassAssetAccess(db,userId,assetId,classIds){
+  const placeholders=classIds.map(()=>'?').join(',');
+  const [blobRes,deniedRes]=await runBatch(db,[
+    db.prepare(`SELECT class_id,student_data FROM class_blobs WHERE class_id IN (${placeholders}) AND student_data IS NOT NULL AND marked_for_deletion=0`).bind(...classIds),
+    db.prepare(`
+      SELECT r.class_id,r.assignment_id
+      FROM class_blob_assignment_restrictions r
+      WHERE r.class_id IN (${placeholders})
+        AND NOT EXISTS (
+          SELECT 1 FROM class_blob_assignment_grants g
+          WHERE g.class_id=r.class_id AND g.assignment_id=r.assignment_id AND g.user_id=?
+        )
+    `).bind(...classIds,userId)
+  ]);
+  const deniedByClass=new Map();
+  for(const row of deniedRes?.results||[]){
+    if(!validId(row.assignment_id))continue;
+    let set=deniedByClass.get(row.class_id);
+    if(!set){set=new Set();deniedByClass.set(row.class_id,set);}
+    set.add(row.assignment_id);
+  }
+  const courses=await Promise.all((blobRes?.results||[]).map(async row=>row?.student_data
+    ?{classId:row.class_id,course:await gunzipClassJson(row.student_data)}:null));
+  for(const entry of courses){
+    if(!entry)continue;
+    const filtered=filterDeniedAssignments(entry.course,deniedByClass.get(entry.classId)||new Set());
+    if(collectStudentAssetIds(filtered).includes(assetId))return true;
+  }
+  return false;
 }
 
 export async function hasAuthorizedStudentClassAsset(database,userId,assetId,{allowExpired=false,requiredOwnerId=null}={}){
@@ -144,38 +160,7 @@ export async function hasAuthorizedStudentClassAsset(database,userId,assetId,{al
   `).bind(...bindings).all();
   if(!results?.length)return false;
   if(results.some(row=>Number(row.has_denied)===0))return true;
-  const classIds=results.map(row=>row.class_id);
-  const placeholders=classIds.map(()=>'?').join(',');
-  const [blobRes,deniedRes]=await runBatch(db,[
-    db.prepare(`SELECT class_id,student_data FROM class_blobs WHERE class_id IN (${placeholders}) AND student_data IS NOT NULL AND marked_for_deletion=0`).bind(...classIds),
-    db.prepare(`
-      SELECT r.class_id,r.assignment_id
-      FROM class_blob_assignment_restrictions r
-      WHERE r.class_id IN (${placeholders})
-        AND NOT EXISTS (
-          SELECT 1 FROM class_blob_assignment_grants g
-          WHERE g.class_id=r.class_id AND g.assignment_id=r.assignment_id AND g.user_id=?
-        )
-    `).bind(...classIds,userId)
-  ]);
-  const deniedByClass=new Map();
-  for(const row of deniedRes?.results||[]){
-    if(!validId(row.assignment_id))continue;
-    let set=deniedByClass.get(row.class_id);
-    if(!set){set=new Set();deniedByClass.set(row.class_id,set);}
-    set.add(row.assignment_id);
-  }
-  const courses=await Promise.all((blobRes?.results||[]).map(async row=>{
-    if(!row?.student_data)return null;
-    return {classId:row.class_id,course:await gunzipClassJson(row.student_data)};
-  }));
-  for(const entry of courses){
-    if(!entry)continue;
-    const deniedIds=deniedByClass.get(entry.classId)||new Set();
-    const filtered=filterDeniedAssignments(entry.course,deniedIds);
-    if(collectStudentAssetIds(filtered).includes(assetId))return true;
-  }
-  return false;
+  return checkRestrictedClassAssetAccess(db,userId,assetId,results.map(row=>row.class_id));
 }
 
 export async function loadTeacherClassAssignmentAccessMap(database,teacherId,{active=null,classId=null}={}){
@@ -1485,6 +1470,44 @@ export async function loadTeacherAssignmentAccommodations(database,teacherId,cla
   return buildTeacherAssignmentAccommodationsResponse(db,classId,assignmentId,head,item);
 }
 
+function buildAccommodationWriteStmt(db,{classId,assignmentId,userId,validated,now}){
+  if(isDefaultAccommodation(validated)){
+    return db.prepare(
+      'DELETE FROM class_blob_assignment_accommodations WHERE class_id=? AND assignment_id=? AND user_id=?'
+    ).bind(classId,assignmentId,userId);
+  }
+  return db.prepare(`
+      INSERT INTO class_blob_assignment_accommodations(
+        class_id,assignment_id,user_id,
+        max_attempts_mode,max_attempts,time_limit_mode,time_limit_seconds,continuous_recording_mode,updated_at
+      ) VALUES(?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(class_id,assignment_id,user_id) DO UPDATE SET
+        max_attempts_mode=excluded.max_attempts_mode,
+        max_attempts=excluded.max_attempts,
+        time_limit_mode=excluded.time_limit_mode,
+        time_limit_seconds=excluded.time_limit_seconds,
+        continuous_recording_mode=excluded.continuous_recording_mode,
+        updated_at=excluded.updated_at
+    `).bind(
+    classId,assignmentId,userId,
+    validated.max_attempts_mode,validated.max_attempts,
+    validated.time_limit_mode,validated.time_limit_seconds,
+    validated.continuous_recording_mode,now
+  );
+}
+
+async function decodeEditableAccommodationItem(owned,assignmentId){
+  if(Number(owned.active)!==1)throw readOnlyError('This class has ended. Student accommodations are read-only.');
+  let course;
+  try{course=owned.teacher_data?await gunzipClassJson(owned.teacher_data):null;}catch{course=null;}
+  const item=findAssignmentInCourse(course,assignmentId);
+  if(!item)throw invalidRequest('Assignment not found in this class.','NOT_FOUND',404);
+  if(item.assessment?.type==='quiz'){
+    throw invalidRequest('Recording accommodations do not apply to video quizzes.');
+  }
+  return item;
+}
+
 export async function saveTeacherAssignmentAccommodation(database,teacherId,/** @type {any} */ params={},now=Date.now()){
   const {classId,assignmentId,userId,body}=params||{};
   if(!validId(teacherId)||!validId(classId)||!validId(assignmentId)||!validId(userId)){
@@ -1504,43 +1527,14 @@ export async function saveTeacherAssignmentAccommodation(database,teacherId,/** 
   ]);
   const owned=ownedRes?.results?.[0];
   if(!owned)return null;
-  if(Number(owned.active)!==1)throw readOnlyError('This class has ended. Student accommodations are read-only.');
-  let course;
-  try{course=owned.teacher_data?await gunzipClassJson(owned.teacher_data):null;}catch{course=null;}
-  const item=findAssignmentInCourse(course,assignmentId);
-  if(!item)throw invalidRequest('Assignment not found in this class.','NOT_FOUND',404);
-  if(item.assessment?.type==='quiz'){
-    throw invalidRequest('Recording accommodations do not apply to video quizzes.');
-  }
+  const item=await decodeEditableAccommodationItem(owned,assignmentId);
   if(!memberRes?.results?.[0])throw invalidRequest('Student is not enrolled in this class.','NOT_FOUND',404);
 
   let validated;
   try{validated=validateAccommodation(body);}
   catch(error){throw invalidRequest(error.message||'Invalid accommodation settings.');}
 
-  const writeStmt=isDefaultAccommodation(validated)
-    ?db.prepare(
-      'DELETE FROM class_blob_assignment_accommodations WHERE class_id=? AND assignment_id=? AND user_id=?'
-    ).bind(classId,assignmentId,userId)
-    :db.prepare(`
-      INSERT INTO class_blob_assignment_accommodations(
-        class_id,assignment_id,user_id,
-        max_attempts_mode,max_attempts,time_limit_mode,time_limit_seconds,continuous_recording_mode,updated_at
-      ) VALUES(?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(class_id,assignment_id,user_id) DO UPDATE SET
-        max_attempts_mode=excluded.max_attempts_mode,
-        max_attempts=excluded.max_attempts,
-        time_limit_mode=excluded.time_limit_mode,
-        time_limit_seconds=excluded.time_limit_seconds,
-        continuous_recording_mode=excluded.continuous_recording_mode,
-        updated_at=excluded.updated_at
-    `).bind(
-      classId,assignmentId,userId,
-      validated.max_attempts_mode,validated.max_attempts,
-      validated.time_limit_mode,validated.time_limit_seconds,
-      validated.continuous_recording_mode,now
-    );
-
+  const writeStmt=buildAccommodationWriteStmt(db,{classId,assignmentId,userId,validated,now});
   await db.batch([
     writeStmt,
     db.prepare(
