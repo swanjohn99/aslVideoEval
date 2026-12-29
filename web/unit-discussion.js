@@ -1819,19 +1819,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     say('Instruction saved.');
   }
 
-  async function savePendingComposerVideo({allowForegroundSync = true} = {}) {
+  async function savePendingComposerVideo() {
     if (!pendingFile) return {uploadedAssetId: null, uploadedMediaJobId: null};
     const saved = await storage.saveVideo(pendingFile, {kind: 'submission', filename: pendingFile.name || 'clip.webm'});
-    const uploadedMediaJobId = saved.job_id || null;
-    if (allowForegroundSync && saved.job_id && globalThis.navigator?.onLine !== false && storage.mediaSession?.awaitSynced) {
-      try {
-        const synced = await storage.mediaSession.awaitSynced(saved.job_id);
-        return {uploadedAssetId: synced?.asset_id || synced?.asset?.id || saved.id, uploadedMediaJobId};
-      } catch {
-        return {uploadedAssetId: saved.id, uploadedMediaJobId};
-      }
-    }
-    return {uploadedAssetId: saved.id, uploadedMediaJobId};
+    return {uploadedAssetId: saved.id, uploadedMediaJobId: saved.job_id || null};
   }
 
   function isStudentAssignmentVideoIntent(intent = composerIntent) {
@@ -2488,7 +2479,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         throw new Error('Video and text comments must be submitted separately. Remove the video or clear the text.');
       }
       const richText = hasVideo ? [] : rawRichText;
-      const {uploadedAssetId, uploadedMediaJobId} = await savePendingComposerVideo({allowForegroundSync: !localFirst});
+      const {uploadedAssetId, uploadedMediaJobId} = await savePendingComposerVideo();
 
       if (isAssignmentSubmission || intent.purpose === 'studentTimedComment') {
         await submitStudentAssignmentComposer({intent, rawRichText, hasText, uploadedAssetId, uploadedMediaJobId, now, commentId});
@@ -3516,6 +3507,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         canView: () => true,
         canEdit: () => currentPolicy().can('addTimedInstruction'),
         seek: sec => seek(sec),
+        ...(typeof onAcceptTimedInstructionVideo === 'function'
+          ? {acceptVideo: ({file: videoFile, annotation}) => onAcceptTimedInstructionVideo({file: videoFile, annotation})}
+          : {}),
         save: async (annotation, remove) => {
           const next = instructionAnnotations.filter(a => a.id !== annotation.id);
           if (!remove) next.push(annotation);

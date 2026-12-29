@@ -178,25 +178,6 @@ export function createMediaSession({user, userId = undefined, storage = undefine
     userId: accountId, get store() {return playbackOnly ? null : localStore;}, get uploadManager() {return queue;},
     get playbackManager() {return player;}, get cachedPlayerFactory() {return cachedPlayerFactory;},
     get queueAvailable() {return !!queue?.enqueue;},
-    get commentQueueAvailable() {return !!queue?.supportsCommentPublication;},
-    async enqueueComment(blob,publication) {
-      assertOpen();await ready;assertOpen();
-      if(!queue?.supportsCommentPublication)throw Error('Background comment synchronization unavailable.');
-      let job;
-      try {
-        job=await queue.enqueue({blob,filename:blob.name||'video-feedback.webm',destination:{kind:'reference',filename:blob.name||'video-feedback.webm'},
-          commentPublication:{...publication,state:'queued'},clientRequestId:publication.record.commentId,mediaId:publication.record.commentId});
-      } catch(error) {
-        // A worker may terminate between the committed IndexedDB transaction
-        // and its reply. Reconcile the exact intent before reporting failure.
-        const existing=await localStore.getJob(publication.record.commentId,accountId);
-        const persisted=existing?.commentPublication;
-        if(!persisted||persisted.record.requestId!==publication.record.requestId||
-          persisted.target.id!==publication.target.id||persisted.target.class_id!==publication.target.class_id)throw error;
-        job=existing;reflectJob(job);
-      }
-      return {id:'local:'+job.mediaId,job_id:job.id};
-    },
     retryComment(id){assertOpen();return queue?.retryComment?.(id)||Promise.reject(Error('Reload to restart background synchronization'));},
     describeAsset(assetId) {
       const id = String(assetId), record = storage?.records?.get(id) || {};
