@@ -287,7 +287,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       const preservedDocs=[];
       for(const row of Object.values(all)){
         if(row?.id===entryId&&row?.status&&['conflict','rejected'].includes(row.status)&&row.bytes){
-          try{preservedDocs.push(await decodeTimed(row.bytes));}catch{}
+          try{preservedDocs.push(await decodeTimed(row.bytes));}catch{ /* Skip unreadable conflict bytes. */ }
         }
       }
       await releaseUnusedInstructionMediaPins({
@@ -298,7 +298,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
         activeDocs:committedDoc?[committedDoc]:[],
         preservedDocs
       });
-    }catch{}
+    }catch{ /* Best-effort pin cleanup after durable ack. */ }
   }
   function scheduleMediaFlush(id){
     if(closed||!resolveMedia||!online()||mediaWaiters.has(id))return;

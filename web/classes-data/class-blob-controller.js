@@ -220,7 +220,7 @@ export function createClassBlobController({
       const updated=await classStore.acknowledgeClassSave(classId,receipt,rec.serial);
       notify(classId,'saved');
       if(typeof onAcknowledged==='function'){
-        try{await onAcknowledged(classId,updated);}catch{}
+        try{await onAcknowledged(classId,updated);}catch{ /* Best-effort pin cleanup after durable ack. */ }
       }
       return {status:'saved',record:updated,receipt};
     }catch(error){

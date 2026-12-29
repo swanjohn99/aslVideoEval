@@ -443,14 +443,11 @@ async function recoverSingleDraftEntry({
   const latest = getItem();
   if (!latest) return {applied: false, skipped: true};
 
-  let patch = null;
-  if (intent.type === INSTRUCTION_INTENT_TYPES.REPLACE || (isLegacy && !intent.record)) {
-    patch = buildRecoveredReplacePatch(latest, intent, assetRef);
-  } else if (intent.type === INSTRUCTION_INTENT_TYPES.TIMED) {
-    patch = buildRecoveredTimedPatch(latest, intent, assetRef);
-  } else {
-    patch = buildRecoveredAddPatch(latest, intent, assetRef, source);
-  }
+  const patch = (intent.type === INSTRUCTION_INTENT_TYPES.REPLACE || (isLegacy && !intent.record))
+    ? buildRecoveredReplacePatch(latest, intent, assetRef)
+    : intent.type === INSTRUCTION_INTENT_TYPES.TIMED
+      ? buildRecoveredTimedPatch(latest, intent, assetRef)
+      : buildRecoveredAddPatch(latest, intent, assetRef, source);
 
   if (patch) {
     await applyPatch(patch, {intent, assetRef, entry, attachmentToken, draft});

@@ -40,7 +40,7 @@ export function createClassesAdapter({
   background=false,
   dashboard={},
   onChange=()=>{},
-  onError=()=>{},
+  onError=(error=null)=>{void error;},
   online=()=>globalThis.navigator?.onLine!==false,
   now:deviceNow=()=>Date.now()
 }){
