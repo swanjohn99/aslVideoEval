@@ -339,6 +339,49 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       return cur;
     },serial),
 
+    stagePendingLibrarySync:(classId,course,syncOps,serial,releaseId)=>mutateClass(classId,cur=>{
+      if(!cur||cur.dirty||cur.outbox)
+        throw workspaceError('LOCAL_CHANGED','The class changed while staging media.');
+      cur.outbox={
+        request:null,
+        proposed:copy(course),
+        sync_ops:copy(syncOps||[]),
+        status:'pending-media',
+        pending_media:true,
+        failure:null,
+        release_id:releaseId||null
+      };
+      return cur;
+    },serial),
+
+    finalizePendingLibrarySync:(classId,course,request,serial,releaseId)=>mutateClass(classId,cur=>{
+      if(!cur?.outbox?.pending_media)
+        throw workspaceError('LOCAL_CHANGED','Staged Library/split update is no longer current.');
+      validateFrozenSave(request,classId,cur);
+      cur.outbox={
+        request:copy(request),
+        proposed:copy(course),
+        sync_ops:cur.outbox.sync_ops?copy(cur.outbox.sync_ops):[],
+        status:'pending',
+        pending_media:false,
+        deferred_split:true,
+        failure:null,
+        release_id:releaseId||null
+      };
+      return cur;
+    },serial),
+
+    markPendingSyncConflict:(classId,failure,serial)=>mutateClass(classId,cur=>{
+      if(!cur?.outbox?.pending_media)
+        throw workspaceError('LOCAL_CHANGED','Staged Library/split update is no longer current.');
+      cur.outbox={
+        ...cur.outbox,
+        status:'conflict',
+        failure:failure?copy(failure):{code:'SPLIT_CONFLICT',message:'Student participation changed.'}
+      };
+      return cur;
+    },serial),
+
     freezeClassSave:async(classId,prepare,{releaseId=null}={})=>{
       check();
       const raw=typeof storage.readClass==='function'

@@ -12,6 +12,7 @@ import {
   acceptTimedInstructionVideo,
   buildInstructionOpKey,
   buildInstructionOwner,
+  markInstructionIntentPersisted,
   recoverInstructionMediaIntents,
   releaseUnusedInstructionMediaPins,
   resolveInstructionSyncStatus
@@ -188,6 +189,18 @@ export function bindStudioShell(root, options, active, signal) {
     return nextItem;
   };
 
+  const persistIntent = async attachmentToken => {
+    if (!session?.userId || !attachmentToken) return;
+    try {
+      await markInstructionIntentPersisted({
+        session,
+        ownerId: session.userId,
+        source,
+        attachmentToken
+      });
+    } catch { /* Best-effort persisted marker; confirmed asset check also protects pins. */ }
+  };
+
   const releaseUnusedPins = () => {
     if (!session?.userId) return;
     void releaseUnusedInstructionMediaPins({
@@ -195,8 +208,9 @@ export function bindStudioShell(root, options, active, signal) {
       ownerId: session.userId,
       workspace: source.workspace,
       documentId: source.documentId,
+      nodeId: source.nodeId,
       activeDocs: [item]
-    }).catch(() => {});
+    }).catch(() => { /* Best-effort item-scoped pin cleanup. */ });
   };
 
   const runRecovery = async () => {
@@ -274,6 +288,7 @@ export function bindStudioShell(root, options, active, signal) {
       authorId: String(source.accountId || 'teacher')
     });
     const nextItem = built.patch ? await updateInstruction(built.patch) : current;
+    await persistIntent(accepted.clientRequestId);
     forgetPendingVideoAcceptance(file, buildInstructionOpKey(source, accepted.commentId));
     report(syncStatusText(nextItem));
     const savedComment = (nextItem.comments || []).find(c => c?.id === accepted.commentId) || accepted.comment;
@@ -303,6 +318,7 @@ export function bindStudioShell(root, options, active, signal) {
       comments: Array.isArray(current.comments) ? current.comments : [],
       annotations: nextAnnotations
     });
+    await persistIntent(accepted.clientRequestId);
     forgetPendingVideoAcceptance(file, buildInstructionOpKey(source, `timed:${annotation.id}`));
     report(syncStatusText(nextItem));
     const entries = (nextItem.annotations || []).filter(a => a?.videoInstanceId === annotation.videoInstanceId);
@@ -345,6 +361,7 @@ export function bindStudioShell(root, options, active, signal) {
           detachAnnotations: dependentCount > 0
         });
         const nextItem = await updateInstruction(built.patch);
+        await persistIntent(accepted.clientRequestId);
         forgetPendingVideoAcceptance(file, buildInstructionOpKey(source, `${row.id}:replace:${accepted.videoInstanceId}`));
         releaseUnusedPins();
         report(syncStatusText(nextItem));

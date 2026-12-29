@@ -82,16 +82,81 @@ export function createClassesAdapter({
   };
   const activeReleaseId=typeof releaseId==='string'&&releaseId?releaseId:null;
   const isStaleOutbox=outbox=>Boolean(activeReleaseId&&outbox&&outbox.release_id!==activeReleaseId);
+  const sameIdSet=(a,b)=>{
+    const left=[...new Set((a||[]).map(String))].sort();
+    const right=[...new Set((b||[]).map(String))].sort();
+    return left.length===right.length&&left.every((v,i)=>v===right[i]);
+  };
+  const revalidateSyncOps=async(classId,rec,_course,syncOps)=>{
+    const directOps=(syncOps||[]).filter(op=>op?.type==='direct_split');
+    if(!directOps.length)return {status:'ok'};
+    if(!online()||typeof transport?.readParticipation!=='function'){
+      return {status:'awaiting-verification'};
+    }
+    const baseCourse=rec?.saved||rec?.working;
+    for(const op of directOps){
+      let unit=null,savedItem=null;
+      for(const u of baseCourse?.units||[]){
+        const found=(u.items||[]).find(i=>i?.id===op.id&&i?.type==='assignment');
+        if(found){unit=u;savedItem=found;break;}
+      }
+      if(!unit||!savedItem){
+        return {
+          status:'conflict',
+          failure:{code:'SPLIT_CONFLICT',message:'Original assignment changed while media was uploading. Your new assignment version is preserved for review.'}
+        };
+      }
+      let states;
+      try{
+        states=await transport.readParticipation(classId,[op.id]);
+      }catch{
+        return {status:'awaiting-verification'};
+      }
+      const state=Array.isArray(states)?states.find(entry=>entry?.id===op.id):null;
+      if(!state)return {status:'awaiting-verification'};
+      const participation={
+        ...state,
+        retained:Boolean(state.retained),
+        authorized:Array.isArray(state.authorized)?state.authorized:[],
+        started:Array.isArray(state.started)?state.started:[],
+        submitted:Array.isArray(state.submitted)?state.submitted:[]
+      };
+      const classified=classifyDirectAssignmentEdit({course:baseCourse,unit,item:savedItem,participation,now:now()});
+      const unchangedPartition=classified.mode==='split'&&
+        sameIdSet(classified.partition.startedIds,op.started)&&
+        sameIdSet(classified.partition.authorizedIds,op.authorized);
+      if(!unchangedPartition){
+        return {
+          status:'conflict',
+          failure:{code:'SPLIT_CONFLICT',message:'Student participation changed while media was uploading. Your new assignment version is preserved for review.'}
+        };
+      }
+    }
+    return {status:'ok'};
+  };
   const controller=createClassBlobController({
     namespace,
     classStore,
     transport,
     prepareSave:prepareSave?record=>prepareSave(record,now()):undefined,
     resolveMedia:activeMediaResolver,
+    revalidateSyncOps,
     onAcknowledged:async(classId,updated)=>{
       if(!activeMediaSession||!updated?.saved)return;
-      const activeDocs=Object.values(records).map(r=>r?.class_id===classId?updated.saved:r?.working).filter(Boolean);
-      const preservedDocs=Object.values(records).filter(r=>r?.outbox?.status==='conflict'||r?.outbox?.status==='rejected').map(r=>r.working).filter(Boolean);
+      const latest=await classStore.readClass?.(classId).catch(()=>null);
+      const activeDocs=[latest?.working,latest?.saved,latest?.outbox?.proposed,updated.saved,updated.working].filter(Boolean);
+      const preservedDocs=[];
+      for(const r of Object.values(records)){
+        if(!r)continue;
+        if(r.class_id!==classId){
+          if(r.working)activeDocs.push(r.working);
+          if(r.outbox?.proposed)activeDocs.push(r.outbox.proposed);
+        }
+        if(r.outbox?.status==='conflict'||r.outbox?.status==='rejected'){
+          if(r.working)preservedDocs.push(r.working);
+          if(r.outbox?.proposed)preservedDocs.push(r.outbox.proposed);
+        }
+      }
       await releaseUnusedInstructionMediaPins({
         session:activeMediaSession,
         ownerId:namespace.accountId,
@@ -136,6 +201,10 @@ export function createClassesAdapter({
           if(closed||!hydrated||!owns()||!autosave||!online())return;
           const candidates=new Set(pendingMediaClasses);
           for(const [id,rec] of Object.entries(records)){
+            if(rec?.outbox?.pending_media&&rec.outbox.status!=='conflict'&&rec.outbox.status!=='rejected'){
+              candidates.add(id);
+              continue;
+            }
             if(rec?.dirty&&!rec.outbox&&rec.working){
               const refs=collectLocalMediaRefs(rec.working);
               if(refs.localVideos.size>0||refs.attachments.size>0)candidates.add(id);
@@ -170,7 +239,7 @@ export function createClassesAdapter({
       const conflict=box?.status==='conflict'?box.failure:null;
       const rejected=box?.status==='rejected'?box.failure:null;
       const pending=Boolean(box&&!conflict&&!rejected);
-      const pendingMedia=pendingMediaClasses.has(id);
+      const pendingMedia=pendingMediaClasses.has(id)||Boolean(box?.pending_media&&!conflict&&!rejected);
       const mediaFailure=mediaFailures.get(id)||null;
       const awaitingParticipationVerification=Array.isArray(rec.awaiting_participation_verification)?[...rec.awaiting_participation_verification]:[];
       const libraryWarning=meta.library_warnings?.[id]||null;
@@ -949,7 +1018,25 @@ export function createClassesAdapter({
         const err=outcome.error||workspaceError('SPLIT_CONFLICT','Student participation changed. Refresh and retry.');
         return {retryableConflict:err.code==='SPLIT_CONFLICT',error:err};
       }
+      if(outcome.status==='pending-media'||outcome.status==='media-failed'){
+        applyOutcomeRecord(target.classId,outcome);
+        return {
+          result:{
+            snapshot:publish(deriveOverallStatus(outcome.status)),
+            originalItem:item,
+            item:replacement,
+            replaced:true,
+            unchanged:false,
+            committed:false,
+            pending:true,
+            pendingMedia:true,
+            ...(outcome.mediaFailure?{mediaFailure:outcome.mediaFailure}:{}),
+            splitSummary
+          }
+        };
+      }
       if(outcome.status==='saved'){
+        applyOutcomeRecord(target.classId,outcome);
         assignmentAccess[target.classId]={
           ...(assignmentAccess[target.classId]||{}),
           [item.id]:partition.startedCount,
@@ -1018,6 +1105,19 @@ export function createClassesAdapter({
       Object.assign(item,candidate);
       item.definition_revision=await definitionRevision(item);
       return finalizeInPlaceInstructionalSave(target,updatedCourse,item,options);
+    }
+    const shouldDefer=(deferParticipationVerification||options?.deferParticipationVerification===true)
+      &&options?.splitConfirmed!==true
+      &&options?.requireImmediateVerification!==true;
+    if(shouldDefer){
+      Object.assign(item,candidate);
+      item.definition_revision=await definitionRevision(item);
+      const nextAwaiting=[...new Set([...(rec.awaiting_participation_verification||[]),target.itemId])];
+      return finalizeInPlaceInstructionalSave(target,updatedCourse,item,{
+        ...options,
+        awaitingParticipationVerification:nextAwaiting,
+        scheduleVerificationCommit:true
+      });
     }
     let participation;
     try{
@@ -1109,6 +1209,9 @@ export function createClassesAdapter({
     const dirtySnapshot=publish(deriveOverallStatus('dirty'));
     if(autosave&&online()){
       if(awaiting&&!hasLocalMedia){
+        if(options?.scheduleVerificationCommit===true){
+          scheduleBackgroundCommit(target.classId);
+        }
         return {snapshot:dirtySnapshot,item,replaced:false,unchanged:false,committed:false,pending:true,awaitingParticipationVerification:true};
       }
       if(backgroundAutosave||options?.backgroundCommit===true){

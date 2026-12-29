@@ -51,37 +51,61 @@ function normalizeCommitReceipt(receipt,request){
   };
 }
 
+function hasLocalVideoRefs(course){
+  if(!course||typeof course!=='object')return false;
+  return collectLocalMediaRefs(course).localVideos.size>0;
+}
+
 function hasPendingMediaRefs(course){
   if(!course||typeof course!=='object')return false;
   const refs=collectLocalMediaRefs(course);
   return refs.localVideos.size>0||refs.attachments.size>0;
 }
 
-async function resolveWorkingCourseMedia(classId,rec,classStore,resolveMedia){
-  if(!rec?.working||rec.marked_for_deletion)return {ready:true,record:rec};
-  if(!hasPendingMediaRefs(rec.working))return {ready:true,record:rec};
-  if(typeof resolveMedia!=='function')return {ready:false,status:'pending-media',record:rec};
-  const resolved=await resolveMedia(rec.working,{wait:false});
+async function resolveCourseMediaCandidate(course,resolveMedia){
+  if(!course||typeof course!=='object')return {ready:true,changed:false,course};
+  if(!hasPendingMediaRefs(course))return {ready:true,changed:false,course};
+  if(typeof resolveMedia!=='function')return {ready:false,status:'pending-media',course};
+  const resolved=await resolveMedia(course,{wait:false});
   if(!resolved?.ready){
     if(resolved?.status==='failed'){
       const mediaFailure=resolved.failedVideos?.[0]||resolved.failedAttachments?.[0]||{
         code:'MEDIA_UPLOAD_FAILED',
         message:'Media upload failed.'
       };
-      return {ready:false,status:'media-failed',record:rec,mediaFailure};
+      return {ready:false,status:'media-failed',course,mediaFailure};
     }
-    return {ready:false,status:'pending-media',record:rec};
+    return {ready:false,status:'pending-media',course};
   }
-  if(!resolved.changed)return {ready:true,record:rec};
-  const nextCourse=resolved.entry;
-  for(const u of nextCourse.units||[]){
-    for(const item of u.items||[]){
-      if(item?.type==='assignment'){
-        item.definition_revision=await definitionRevision(item);
+  const nextCourse=resolved.changed?resolved.entry:course;
+  if(hasLocalVideoRefs(nextCourse)){
+    return {ready:false,status:'pending-media',course};
+  }
+  if(resolved.changed){
+    for(const u of nextCourse.units||[]){
+      for(const item of u.items||[]){
+        if(item?.type==='assignment'){
+          item.definition_revision=await definitionRevision(item);
+        }
       }
     }
   }
-  const updated=await classStore.editClass(classId,nextCourse,rec.serial,{
+  return {ready:true,changed:Boolean(resolved.changed),course:nextCourse};
+}
+
+async function resolveWorkingCourseMedia(classId,rec,classStore,resolveMedia){
+  if(!rec?.working||rec.marked_for_deletion)return {ready:true,record:rec};
+  const mediaState=await resolveCourseMediaCandidate(rec.working,resolveMedia);
+  if(!mediaState.ready){
+    return {
+      ready:false,
+      status:mediaState.status,
+      record:rec,
+      ...(mediaState.mediaFailure?{mediaFailure:mediaState.mediaFailure}:{})
+    };
+  }
+  if(!mediaState.changed)return {ready:true,record:rec};
+  const updated=await classStore.editClass(classId,mediaState.course,rec.serial,{
     awaitingParticipationVerification:rec.awaiting_participation_verification
   });
   return {ready:true,record:updated};
@@ -93,6 +117,7 @@ export function createClassBlobController({
   transport,
   prepareSave,
   resolveMedia=null,
+  revalidateSyncOps=null,
   onAcknowledged=null,
   releaseId=RELEASE_ID,
   online=()=>globalThis.navigator?.onLine!==false,
@@ -180,7 +205,30 @@ export function createClassBlobController({
       throw workspaceError('UNSUPPORTED','Preparing class changes is unavailable in this environment.');
     }
 
-    if(!rec.outbox){
+    if(rec.outbox?.pending_media){
+      const mediaState=await resolveCourseMediaCandidate(rec.outbox.proposed,resolveMedia);
+      if(!mediaState.ready){
+        return {
+          status:mediaState.status,
+          record:rec,
+          ...(mediaState.mediaFailure?{mediaFailure:mediaState.mediaFailure}:{})
+        };
+      }
+      if(typeof revalidateSyncOps==='function'){
+        const check=await revalidateSyncOps(classId,rec,mediaState.course,rec.outbox.sync_ops||[]);
+        if(check?.status==='conflict'){
+          const conflicted=await classStore.markPendingSyncConflict(classId,check.failure,rec.serial);
+          notify(classId,'conflict');
+          return {status:'conflict',record:conflicted,error:check.error};
+        }
+        if(check?.status==='awaiting-verification'){
+          return {status:'awaiting-verification',record:rec};
+        }
+      }
+      const request=await prepareSave({...rec,working:mediaState.course});
+      if(rec.outbox.sync_ops?.length)request.sync_ops=rec.outbox.sync_ops;
+      rec=await classStore.finalizePendingLibrarySync(classId,mediaState.course,request,rec.serial,activeReleaseId);
+    }else if(!rec.outbox){
       const mediaState=await resolveWorkingCourseMedia(classId,rec,classStore,resolveMedia);
       if(!mediaState.ready){
         return {
@@ -190,7 +238,7 @@ export function createClassBlobController({
         };
       }
       rec=mediaState.record;
-      if(rec.working&&!rec.marked_for_deletion&&collectLocalMediaRefs(rec.working).localVideos.size>0){
+      if(rec.working&&!rec.marked_for_deletion&&hasLocalVideoRefs(rec.working)){
         return {status:'pending-media',record:rec};
       }
       const prepareWithCurrentCode=async current=>{
@@ -209,7 +257,7 @@ export function createClassBlobController({
       if(!rec)return {status:'clean',record:null};
     }
     const box=rec.outbox;
-    if(!box)return {status:'clean',record:rec};
+    if(!box?.request)return {status:'clean',record:rec};
 
     onSending?.(classId,rec);
     beforeCommit?.(classId,rec);
@@ -224,11 +272,11 @@ export function createClassBlobController({
       }
       return {status:'saved',record:updated,receipt};
     }catch(error){
-      if(box.proposed&&error.status>=400&&error.status<500){
+      if(box.proposed&&!box.deferred_split&&error.status>=400&&error.status<500){
         const restored=await classStore.discardOutbox(classId,rec.serial);
         return {status:'deferred',record:restored,error};
       }
-      const nextStatus=error.code==='WORKSPACE_CHANGED'||error.code==='ASSIGNMENT_LOCKED'
+      const nextStatus=error.code==='WORKSPACE_CHANGED'||error.code==='ASSIGNMENT_LOCKED'||error.code==='SPLIT_CONFLICT'
         ?'conflict'
         :[400,413,415,422].includes(error.status)
           ?'rejected'
@@ -242,7 +290,7 @@ export function createClassBlobController({
           {code:error.code,message:error.message},
           rec.serial
         );
-      }catch{}
+      }catch{ /* Keep prior record snapshot if outbox moved concurrently. */ }
       notify(classId,nextStatus);
       onError?.(error);
       return {status:nextStatus,record:marked,error};
@@ -271,7 +319,7 @@ export function createClassBlobController({
         let rec=await readRecord(classId);
         if(cleanOnly&&(rec?.dirty||rec?.outbox))throw workspaceError('LOCAL_CHANGED','Save or discard class changes before applying Library updates.');
         if(rec?.outbox){
-          if(rec.outbox.status==='pending'&&online()&&transport?.commitClass&&prepareSave){
+          if((rec.outbox.status==='pending'||rec.outbox.pending_media)&&online()&&transport?.commitClass&&prepareSave){
             const flushed=await commitClassUnlocked(classId);
             rec=flushed.record;
           }
@@ -288,9 +336,19 @@ export function createClassBlobController({
         }
         if(mutation.unchanged)return {status:'clean',record:rec,result:mutation.result};
         if(mutation.sync_ops){
-          const request=await prepareSave({...rec,working:mutation.course});
+          const mediaState=await resolveCourseMediaCandidate(mutation.course,resolveMedia);
+          if(!mediaState.ready){
+            const staged=await classStore.stagePendingLibrarySync(classId,mutation.course,mutation.sync_ops,rec.serial,activeReleaseId);
+            notify(classId,mediaState.status);
+            return {
+              status:mediaState.status,
+              record:staged,
+              ...(mediaState.mediaFailure?{mediaFailure:mediaState.mediaFailure}:{})
+            };
+          }
+          const request=await prepareSave({...rec,working:mediaState.course});
           if(mutation.sync_ops.length)request.sync_ops=mutation.sync_ops;
-          await classStore.freezeLibrarySync(classId,mutation.course,request,rec.serial,activeReleaseId);
+          await classStore.freezeLibrarySync(classId,mediaState.course,request,rec.serial,activeReleaseId);
           return commitClassUnlocked(classId);
         }
         const edited=await classStore.editClass(classId,mutation.course,rec?.serial);
@@ -307,7 +365,7 @@ export function createClassBlobController({
             result:mutation.result
           };
         }
-        if(committed.status==='pending-offline'||committed.status==='pending'){
+        if(committed.status==='pending-offline'||committed.status==='pending'||committed.status==='pending-media'){
           return {
             status:committed.status,
             record:committed.record,

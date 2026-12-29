@@ -284,7 +284,14 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     if(!activeMediaSession)return;
     try{
       const all=(await readAll()).classes||{};
+      const latestRec=all[entryId]||await storage.readClass(entryId).catch(()=>null);
+      const activeDocs=[];
       const preservedDocs=[];
+      if(committedDoc)activeDocs.push(committedDoc);
+      for(const candidateBytes of [latestRec?.bytes,latestRec?.accepted_bytes,latestRec?.outbox?.bytes]){
+        if(!candidateBytes)continue;
+        try{activeDocs.push(await decodeTimed(candidateBytes));}catch{ /* Skip unreadable bytes. */ }
+      }
       for(const row of Object.values(all)){
         if(row?.id===entryId&&row?.status&&['conflict','rejected'].includes(row.status)&&row.bytes){
           try{preservedDocs.push(await decodeTimed(row.bytes));}catch{ /* Skip unreadable conflict bytes. */ }
@@ -295,7 +302,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
         ownerId:accountId,
         workspace:type,
         documentId:entryId,
-        activeDocs:committedDoc?[committedDoc]:[],
+        activeDocs,
         preservedDocs
       });
     }catch{ /* Best-effort pin cleanup after durable ack. */ }
@@ -480,6 +487,12 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       retry:status==='waiting'?'library-copy':null,jobId:rec.id,libraryType:type});
     try{
       if(closed)throw fail('Library workspace closed.','CLOSED');
+      if(!box.deleted){
+        const candidate=await decodeTimed(rec.bytes);
+        if(collectLocalMediaRefs(candidate).localVideos.size>0){
+          return {status:'pending',record:rec};
+        }
+      }
       await verifyCopyAccount();
       await markCopyAttempted(rec,box);
       const receipt=await transport.commit(box);

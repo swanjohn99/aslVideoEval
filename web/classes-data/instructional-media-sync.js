@@ -7,6 +7,7 @@
 import {
   collectLocalMediaRefs,
   extractConfirmedAssetId,
+  isLocalMediaId,
   parseLocalMediaId,
   toLocalMediaRef
 } from '../local-media.js';
@@ -416,6 +417,28 @@ async function markLegacyIntentCompleted(session, draft, entry) {
   );
 }
 
+export async function markInstructionIntentPersisted({
+  session,
+  ownerId,
+  source,
+  attachmentToken
+}) {
+  if (!session || !ownerId || !source || !attachmentToken) return false;
+  try {
+    await session.ready;
+  } catch {
+    return false;
+  }
+  const store = session.submissionJournal || session.store;
+  if (!store?.getDraft || !store?.saveDraft) return false;
+  const target = buildInstructionMediaTarget({...source, accountId: String(ownerId)});
+  const existing = await store.getDraft(target, String(ownerId));
+  const previous = existing?.studentDraft || {};
+  const persistedTokens = [...new Set([...(previous.persistedTokens || []), String(attachmentToken)])];
+  await store.saveDraft(target, {...previous, persistedTokens});
+  return true;
+}
+
 async function recoverSingleDraftEntry({
   draft,
   attachmentToken,
@@ -459,8 +482,10 @@ async function recoverSingleDraftEntry({
           attachmentToken,
           mediaId: entry.mediaId || null,
           owner: ownerId
-        }).catch(() => {});
+        }).catch(() => { /* Best-effort legacy attachment cleanup. */ });
       }
+    } else {
+      await markInstructionIntentPersisted({session, ownerId, source, attachmentToken});
     }
     return {applied: true, skipped: false};
   }
@@ -544,7 +569,54 @@ function collectReferencedMediaIds(docs) {
   return mediaIds;
 }
 
-function draftBelongsToDocument(draft, workspace, documentId) {
+function collectConfirmedRecordIds(docs) {
+  const confirmedById = new Map();
+  const visitRecord = rec => {
+    if (!rec?.id || !Array.isArray(rec?.content?.videos)) return;
+    const hasConfirmedVideo = rec.content.videos.some(v => v?.assetId && !isLocalMediaId(v.assetId));
+    if (!hasConfirmedVideo) return;
+    let instances = confirmedById.get(rec.id);
+    if (!instances) {
+      instances = new Set();
+      confirmedById.set(rec.id, instances);
+    }
+    for (const v of rec.content.videos) {
+      if (v?.instanceId && !isLocalMediaId(v.assetId)) instances.add(v.instanceId);
+    }
+  };
+  const walk = value => {
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item);
+      return;
+    }
+    if (Array.isArray(value.comments)) {
+      for (const c of value.comments) visitRecord(c);
+    }
+    if (Array.isArray(value.annotations)) {
+      for (const a of value.annotations) visitRecord(a);
+    }
+    for (const key of ['units', 'items']) {
+      if (Array.isArray(value[key])) walk(value[key]);
+    }
+  };
+  for (const doc of docs || []) walk(doc);
+  return confirmedById;
+}
+
+function isIntentConfirmedInDocs(intent, confirmedById) {
+  if (!intent || !confirmedById.size) return false;
+  if (intent.type === INSTRUCTION_INTENT_TYPES.REPLACE) {
+    const targetId = intent.targetCommentId || intent.rowId;
+    const instances = targetId ? confirmedById.get(targetId) : null;
+    if (!instances) return false;
+    return !intent.newVideoInstanceId || instances.has(intent.newVideoInstanceId);
+  }
+  const recId = intent.comment?.id || intent.annotation?.id || intent.record?.commentId;
+  return Boolean(recId && confirmedById.has(recId));
+}
+
+function draftBelongsToScope(draft, workspace, documentId, nodeId = null) {
   const target = draftTarget(draft);
   if (!target.id) return false;
   let parsed;
@@ -554,11 +626,13 @@ function draftBelongsToDocument(draft, workspace, documentId) {
     return false;
   }
   if (target.kind === INSTRUCTION_MEDIA_KIND && Array.isArray(parsed)) {
-    return parsed[0] === workspace && parsed[1] === documentId;
+    if (parsed[0] !== workspace || parsed[1] !== documentId) return false;
+    return nodeId == null || parsed[2] === nodeId;
   }
   if (target.kind === LEGACY_STUDIO_MEDIA_KIND && Array.isArray(parsed) && parsed[0] === 'instructions') {
     const src = parsed[1];
-    return src?.workspace === workspace && src?.documentId === documentId;
+    if (src?.workspace !== workspace || src?.documentId !== documentId) return false;
+    return nodeId == null || src?.nodeId === nodeId;
   }
   return false;
 }
@@ -568,8 +642,10 @@ export async function releaseUnusedInstructionMediaPins({
   ownerId,
   workspace,
   documentId,
+  nodeId = null,
   activeDocs = [],
-  preservedDocs = []
+  preservedDocs = [],
+  includeUnpersisted = false
 }) {
   if (!session || !ownerId || !workspace || !documentId) return 0;
   try {
@@ -580,13 +656,19 @@ export async function releaseUnusedInstructionMediaPins({
   const store = session.store;
   if (!store?.listDrafts) return 0;
   const stillReferenced = collectReferencedMediaIds([...activeDocs, ...preservedDocs]);
+  const confirmedById = collectConfirmedRecordIds(activeDocs);
   const drafts = await store.listDrafts(String(ownerId));
   let released = 0;
   for (const draft of drafts || []) {
-    if (!draftBelongsToDocument(draft, workspace, documentId)) continue;
+    if (!draftBelongsToScope(draft, workspace, documentId, nodeId)) continue;
     const target = draftTarget(draft, ownerId);
+    const persistedTokens = new Set(draft.studentDraft?.persistedTokens || []);
     for (const [attachmentToken, entry] of Object.entries(draft.attachments || {})) {
       if (!entry?.mediaId || stillReferenced.has(entry.mediaId)) continue;
+      const wasPersisted = includeUnpersisted ||
+        persistedTokens.has(attachmentToken) ||
+        isIntentConfirmedInDocs(entry.studioIntent, confirmedById);
+      if (!wasPersisted) continue;
       const didRelease = await releaseMediaAttachmentIfUnused({
         session,
         ownerId: String(ownerId),
