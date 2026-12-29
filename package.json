@@ -78,6 +78,7 @@
     "esbuild": "0.28.2",
     "eslint": "10.17.0",
     "eslint-plugin-sonarjs": "4.2.3",
+    "fake-indexeddb": "6.2.9",
     "globals": "16.5.0",
     "html-validate": "11.29.0",
     "jscpd": "4.3.0",
