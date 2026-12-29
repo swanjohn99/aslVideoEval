@@ -6,17 +6,14 @@ import {
   hasPublicAnnotationContent
 } from '../shared/classes-data/studio-records.js';
 import {
-  createIndexedClassStorage,
-  createMemoryClassStorage,
-  classSyncChannelName
-} from './classes-data/workspace-store.js';
-import {
   createPendingMediaResolver,
   subscribePendingMediaSync
 } from './local-media.js';
 import {reportActivity} from './background-activity.js';
 import {
   createStableOperationId,
+  createLocalFirstDomainStorage,
+  classSyncChannelName,
   isValidRevision,
   extractReviewContent,
   computeQueuedRevisionLink,
@@ -318,10 +315,7 @@ function defaultLegacyStorage() {
 }
 
 function defaultFeedbackStorage(namespace) {
-  if (globalThis.indexedDB) {
-    return createIndexedClassStorage(namespace);
-  }
-  return createMemoryClassStorage();
+  return createLocalFirstDomainStorage(namespace);
 }
 
 function createTransportSendFeedback(request) {

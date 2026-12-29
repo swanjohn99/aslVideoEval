@@ -3,6 +3,18 @@
 // Pure helpers + durable media acceptance/journal recovery over browser-media-store.
 import {uid} from '../core.js';
 import {isLocalMediaId, toLocalMediaRef} from '../local-media.js';
+import {
+  createIndexedClassStorage,
+  createMemoryClassStorage,
+  classSyncChannelName
+} from './workspace-store.js';
+
+export {classSyncChannelName};
+
+export function createLocalFirstDomainStorage(namespace, indexedDB = globalThis.indexedDB) {
+  if (indexedDB) return createIndexedClassStorage(namespace, indexedDB);
+  return createMemoryClassStorage();
+}
 
 export const createStableOperationId = () =>
   globalThis.crypto?.randomUUID?.() || uid();
