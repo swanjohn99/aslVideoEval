@@ -291,6 +291,18 @@ Owner agreement: December 22, 2026 implementation conversation (approved risk-ba
 | Deployed prototype auth origin pinning, HTML artifact parsing, `studio_view` validation, secret redaction, and logout cleanup | `tests/prototype-browser-auth.test.js`; `Static analysis fixtures` | Implemented (live prototype smoke run requires fresh 10-minute artifact) |
 | Visible desktop Chromium execution | Local Windows headed check; CI headless `PR acceptance` | macOS desktop headed execution pending local Mac verification |
 
+### Automatic prototype freeze (#655)
+
+The owner approved the scenarios, new file and mandatory PR selection in the December 27, 2026 implementation conversation. Run `node --test tests/prototype-freeze.test.js` in Static analysis fixtures. All six tests failed before implementation and passed unchanged afterward.
+
+| Scenario | Expected outcome | Evidence |
+| --- | --- | --- |
+| Omitted, blank or matching assertion | One remote read, exact accepted tag, input mode and result in summary, no deployment | Disposable Git transaction and simulated API |
+| Wrong actor or branch, malformed or stale input, missing or invalid remote, concurrent move, duplicate freeze | No unauthorized write or overwrite, concurrent work preserved | Same fixture, including Git conditional ref updates |
+| Dispatch defaults and audit after branch movement | Shared concurrency, blank default, accepted SHA pinned | Parsed workflows and executed audit pin step |
+
+Existing sync, refresh and GraphQL fixtures passed locally. Live owner dispatch and GitHub transaction behavior remain unverified. No application UI or deployment changes.
+
 ### Isolated prototype deployment and cycle (#522)
 
 Owner agreement: December 19, 2026 implementation conversation (“aprrove”);

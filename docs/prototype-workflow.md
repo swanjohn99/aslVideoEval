@@ -41,6 +41,7 @@ Use this path when porting an accepted, SHA-frozen `prototype` version that has 
 | Main PR acceptance gate | Mandatory | Mandatory |
 | Additional development | As required | Only for demonstrable integration gaps |
 
+- Use the SHA reported by **Freeze Prototype** and verify it matches the successful audit. Fetch `refs/tags/prototype-accepted/<SHA>` from origin and confirm `git rev-parse 'refs/tags/prototype-accepted/<SHA>^{commit}'` returns that exact SHA (replace `<SHA>` throughout). Stop on any discrepancy. Use that commit as the integration source even if the branch has moved.
 - Transfer validated runtime code and tests directly from the accepted `prototype` SHA instead of re-implementing features piecemeal.
 - Obtain one consolidated, scope-bound owner approval listing all existing test files to modify (within the 30-file cap) and post the exact `ORIGINAL-TEST-EXCEPTION` comment (`base`, `head`, `paths`, `reason`) on the PR.
 - Restrict additional edits to demonstrable integration gaps against newer `main` commits (for example, new lint rules, recently added tests, or behavior merged to `main` after `prototype` was cut).
