@@ -87,6 +87,7 @@ export function createScheduleSection(kind,item,course,{getTimezone,getDeadline,
     return patch;
   }
   const result={element:root,changedPatch,valid,refresh(){period.refresh();refreshClock();calendar.refresh();updateDeadline();}};
+  if(kind==='class')result.focusError=calendar.focusError;
   if(kind==='assignment'){
     const extension=cloneHtmlTemplate('classes-assignment-deadline-template');
     const $=selector=>extension.querySelector(selector);

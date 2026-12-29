@@ -2,7 +2,7 @@ import {detachLinkInPlace} from '../../shared/classes-data/library-model.js';
 import {resolveInstructionalPermissions} from '../../shared/classes-data/instructional-permissions.js';
 import {searchTeachingClasses} from '../cloud-portal-order.js';
 import {organizerSelection} from '../class-organization.js';
-import {validateScheduleHierarchy,refreshAssignmentCutoffs,rebaseFutureSchedules,initializePublishedStart,participationWindow} from '../../shared/classes-data/scheduling.js';
+import {initializeClassDates,validateClassDates,validateScheduleHierarchy,refreshAssignmentCutoffs,rebaseFutureSchedules,initializePublishedStart,participationWindow} from '../../shared/classes-data/scheduling.js';
 import {defaultAssessment,validateInstructionalContent} from '../../shared/classes-data/instructional-content.js';
 import {remapInstructionalRecords} from '../../shared/classes-data/studio-records.js';
 import {workspaceError} from './workspace-store.js';
@@ -342,14 +342,20 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
       if(operation==='draft')entity.publication_state='draft';
       if(operation==='publish'||operation==='publish_all'){
         const instant=now();
-        const initialize=record=>{
-          initializePublishedStart(hit.course,record,instant);
-          if(operation==='publish_all')for(const child of [...arrays(record.units),...arrays(record.items)])initialize(child);
+        initializeClassDates(hit.course,instant);
+        const publish=record=>{
+          if(record.publication_state!=='published'){
+            initializePublishedStart(hit.course,record,instant);
+            record.publication_state='published';
+          }
+          if(record.type==='assignment')validateInstructionalContent(record);
         };
-        initialize(entity);
-        entity.publication_state='published';
-        const check=record=>{if(record.type==='assignment')validateInstructionalContent({...record,publication_state:'published'});if(operation==='publish_all')for(const child of [...arrays(record.units),...arrays(record.items)])check(child);};
-        check(entity);
+        for(const {node} of hitAncestors)publish(node);
+        const publishTarget=record=>{
+          publish(record);
+          if(operation==='publish_all')for(const child of [...arrays(record.units),...arrays(record.items)])publishTarget(child);
+        };
+        publishTarget(entity);
       }
       if(operation==='reopen'){
         if(entity.type!=='assignment'||entity.close_origin!=='manual_close')fail('INVALID_EDIT','Only a manually closed assignment can be reopened.');
@@ -374,7 +380,9 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
   const createdCourses=workspace.classes.filter(c=>!input.classes.some(old=>old.id===c.id));
   for(const course of [...(changedCourse?[changedCourse]:[]),...createdCourses]){
     validateScheduleHierarchy(course);
-    refreshAssignmentCutoffs(course,course===changedCourse?previousCourse:null);
+    const previous=course===changedCourse?previousCourse:null;
+    validateClassDates(course,previous);
+    refreshAssignmentCutoffs(course,previous);
   }
   return {workspace};
 }

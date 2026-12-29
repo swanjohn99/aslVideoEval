@@ -94,11 +94,11 @@ const canEdit=()=>Boolean(writes&&latest?.editable&&!busy);
 const courses=()=>latest?.dashboard?.classes_teaching||[];
 const classState=id=>latest?.classStates?.[id]||null;
 const button=(label,fn,cls='secondary',disabled=false)=>{const b=el('button',cls,label);b.type='button';b.disabled=disabled;b.onclick=fn;return b;};
-const command=async value=>{
+const command=async (value,courseId=value.target_id)=>{
   if(!canEdit())throw Error('This workspace is read-only.');
   await adapter.edit(value);
   if(value.type==='lifecycle'){
-    const course=courses().find(c=>c.id===value.target_id);
+    const course=courses().find(c=>c.id===courseId);
     if(course)organizer.includeStatus(classFilterStatus(course));
   }
 };
@@ -350,8 +350,9 @@ function lifecycle(kind,item,course,enabled,unit=null,graceCount=0){
   date.title=[schedule.detail,schedule.explanation].filter(Boolean).join('\n');
   const visibleSchedule=[schedule.label,schedule.inheritance].filter(Boolean).join(' ');
   date.setAttribute('aria-label',(visibleSchedule?visibleSchedule+' — ':'')+'Edit schedule for '+item.title+', currently '+schedule.detail+(schedule.explanation?'. '+schedule.explanation:''));
+  const publishedPath=[course,unit,item].every(node=>!node||node.publication_state==='published');
   const status=menu(item.publication_state==='published'?'Published ▾':'Draft ▾',[
-    ['Publish',()=>command({type:'lifecycle',target_id:item.id,operation:'publish'}),!enabled||item.publication_state==='published',undefined,'publish-node'],
+    ['Publish',()=>command({type:'lifecycle',target_id:item.id,operation:'publish'},course.id),!enabled||publishedPath,undefined,'publish-node'],
     ['Draft',()=>{if(!confirmUnpublishIfLocked(kind,item,course))return;return command({type:'lifecycle',target_id:item.id,operation:'draft'});},!enabled||item.publication_state==='draft',undefined,'draft-node']
   ],'publication-status-menu');
   const target=status.querySelector('summary');target.className='browser-status-target';target.dataset.publicationState=item.publication_state;target.setAttribute('aria-label','Publication options for '+item.title+', currently '+item.publication_state);
@@ -364,7 +365,7 @@ function lifecycle(kind,item,course,enabled,unit=null,graceCount=0){
     target.setAttribute('aria-label',target.getAttribute('aria-label')+'. '+explanation);
   }
   primary.append(status);
-  if(kind==='class'||kind==='unit')primary.append(button('Publish All',()=>run(()=>command({type:'lifecycle',target_id:item.id,operation:'publish_all'})),'secondary',!enabled));
+  if(kind==='class'||kind==='unit')primary.append(button('Publish All',()=>run(()=>command({type:'lifecycle',target_id:item.id,operation:'publish_all'},course.id)),'secondary',!enabled));
   if(kind==='assignment'&&item.close_origin==='manual_close')primary.append(button('Reopen submissions',()=>run(()=>command({type:'lifecycle',target_id:item.id,operation:'reopen'})),'secondary',!enabled));
   else primary.append(button('Close for Submission',()=>run(()=>command({type:'lifecycle',target_id:item.id,operation:'close'})),'secondary',!enabled));
   return host;

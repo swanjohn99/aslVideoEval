@@ -157,12 +157,14 @@ export function openNodeEditor(options){
   document.body.append(dialog);
   dialog.onclose=()=>dialog.remove();
   let saving=false;
-  const updateSave=()=>{save.disabled=saving||!canEdit()||sections.some(part=>part.valid&&!part.valid());};
+  const updateSave=()=>{save.disabled=saving||!canEdit()||sections.some(part=>!part.focusError&&part.valid&&!part.valid());};
   dialog.addEventListener('classes-edit-access-change',()=>{syncStudioLauncher();updateSave();});
   form.addEventListener('schedule-validity-change',updateSave);updateSave();
   dialog.addEventListener('cancel',e=>{e.preventDefault();dismiss();});
   form.onsubmit=async e=>{
     e.preventDefault();if(!canEdit()||save.disabled)return;
+    const invalid=sections.find(part=>part.focusError&&!part.valid());
+    if(invalid){invalid.focusError();return;}
     const name=title.value.trim();if(!name){msg.textContent='Name is required.';return;}
     saving=true;save.disabled=cancel.disabled=close.disabled=true;msg.textContent='Saving changes… Please wait before closing.';
     const controls=[...body.querySelectorAll('input,select,textarea,button')].map(control=>[control,control.disabled]);

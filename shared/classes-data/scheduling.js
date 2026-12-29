@@ -1,5 +1,5 @@
 import {fail} from './contracts.js';
-import {shiftScheduledEndDays,rebaseCalendarTimezone,scheduleDate,scheduleTimestamp,calendarStartWithinEnd} from './schedule-dates.js';
+import {latestClassEnd,classDateError,shiftScheduledEndDays,rebaseCalendarTimezone,scheduleDate,scheduleTimestamp,calendarStartWithinEnd} from './schedule-dates.js';
 
 /**
  * @typedef {ScheduledItem & {id?: string, title?: string, name?: string, kind?: string, timezone?: string,
@@ -256,3 +256,30 @@ export function scheduleConstraints({kind,item,course,unit:parentUnit,timezone=c
     inherited:side=>(side==='start'?parentStart:parentEnd)?.value??null};
 }
 
+
+export function initializeClassDates(course,instant){
+  const zone=course.timezone||'UTC';
+  if(course.starts_at==null){
+    course.starts_at=instant;
+    course.start_origin='publish';
+  }
+  if(course.ends_at==null){
+    const limit=latestClassEnd(scheduleDate(course.starts_at,zone));
+    course.ends_at=scheduleTimestamp(limit,zone,true,course.deadline_time||'23:59');
+    course.end_origin='publish';
+  }
+}
+
+// Validate writes separately from hierarchy reads so legacy schedules remain readable.
+export function validateClassDates(course,previous=null){
+  const {starts_at:start,ends_at:end,timezone:zone,publication_state:state}=course;
+  if(previous&&previous.starts_at===start&&previous.ends_at===end&&previous.timezone===zone&&
+     (state!=='published'||previous.publication_state==='published'))return;
+  if(start==null&&end==null){
+    if(previous?.starts_at!=null||previous?.ends_at!=null)fail('Class dates cannot be cleared.','INVALID_SCHEDULE');
+    if(state==='published')fail('Published classes require start and end dates.','INVALID_SCHEDULE');
+    return;
+  }
+  const message=classDateError(scheduleDate(start,zone||'UTC'),scheduleDate(end,zone||'UTC',true));
+  if(message)fail(message,'INVALID_SCHEDULE',{entity_ids:[course.id]});
+}
