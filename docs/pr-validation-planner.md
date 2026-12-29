@@ -26,3 +26,27 @@ Start with README.md as the only ordinary prose exemption. Read policy from the 
 A standalone bundle requires full validation under #639. Adding an article cannot remove that obligation under strict path monotonicity. Before enabling shortcuts, decide whether verified deterministic regeneration can discharge a separate conditional obligation. Never assume a bundle matches based on its name.
 
 Record the failing assertion on the unchanged tooling and the identical passing test after implementation. Verify hosted selection and record results in the functional coverage matrix. This change has no user interface, student data, browser behavior or manual judgment scenarios. Freshness execution, link checks, original replay and enforcement belong to the later PRs.
+
+## Part 2: focused content checks
+
+The owner approved this matrix in the #639 implementation conversation on December 27, 2026. Use new automated Node tests in test:quality. No changes to existing tests or the 15-article requirement.
+
+| Risk | Expected result and automated evidence |
+| --- | --- |
+| Mixed PR hides a broken README link or whitespace defect | Reject missing targets, bad Markdown fragments, escapes and introduced whitespace. Ignore external links and fenced examples. |
+| Help source drifts from the bundle | Reject stale, mixed and hand-edited outputs without writing files. Propagate focused test failures. |
+| Different local and hosted outcomes | Run the same command on the same Git history with both environments. Require the expected obligations and successful focused tests. |
+| Incorrect evidence reuse | Reject stale head input. A content run emits no full receipt. Even a verified full receipt must leave content checks active. |
+| Mixed original replay | Compile candidate articles against the candidate bundle in the original worktree. Retain base tests and helpers. |
+
+The CLI and Git integration tests cover deterministic tooling. There are no new browser interactions or manual scenarios. Part 3 owns routing and any new authority to skip jobs.
+
+### Running content checks
+
+From a clean committed checkout with the target history available, run `node scripts/preflight-plan.mjs --check-content "$(git rev-parse origin/main)" "$(git rev-parse HEAD)"`. Full local preflight runs this command and captures the plan and results in `test-results/preflight/pr-content.log`. A failure prevents a new full receipt. The standalone command never writes a receipt.
+
+The hosted verifier runs the target revision's content checker even when a receipt covers the heavy jobs. During the initial rollout, the reporting-only target can validate this tooling PR because its trusted plan contains exactly `full`. Other obligations require the checker on the target. Existing full job selection stays in effect.
+
+- **Docs** checks introduced whitespace and local inline links, images and reference definitions in the changed README. It checks tracked targets and fragments on ordinary Markdown ATX headings. It ignores external URLs and code examples. It does not implement a complete GitHub Markdown renderer, custom HTML anchors or a repository-wide inbound link scan.
+- **Help** runs `npm run help:check` and `node --test tests/functional-domain/help-center.test.js`. Regenerate changes during authoring only. The checker never updates the bundle.
+- **Full** stays independent of content validation. A bundle change still carries both full and Help obligations. Quick, VPI and prototype modes do not use this new command.

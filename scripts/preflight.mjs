@@ -142,10 +142,7 @@ async function full() {
     return;
   }
   const candidate = execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
-  const report = spawnSync(process.execPath, ['scripts/preflight-plan.mjs', '--report', targetCommit, candidate],
-    {encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit']});
-  if (report.status === 0 && report.stdout) console.log(report.stdout.trimEnd());
-  else console.warn('No PR validation report. Continuing full acceptance.');
+  check('pr-content', process.execPath, ['scripts/preflight-plan.mjs', '--check-content', targetCommit, candidate]);
   const results = {};
   const groups = plan(source, originalCommands);
   execute(groups, undefined, results);
