@@ -69,6 +69,17 @@ function renderGuidanceContent({titleEl, bodyEl, retryBtn, guidance}) {
   }
 }
 
+/**
+ * @param {{
+ *   button?: any,
+ *   dialog?: any,
+ *   getContext?: (() => any)|null,
+ *   readEditContext?: any,
+ *   readParticipation?: any,
+ *   isOnline?: () => boolean,
+ *   onClose?: (() => void)|null
+ * }} [options]
+ */
 export function mountHowToEditDialog({
   button,
   dialog,
@@ -218,6 +229,7 @@ export function mountHowToEditDialog({
   }, {signal: abort.signal});
 
   return {
+    /** @param {{visible?: boolean, itemKey?: string}} [state] */
     sync({visible, itemKey = ''} = {}) {
       button.hidden = !visible;
       if (!visible || (activeKey && itemKey !== activeKey)) {
