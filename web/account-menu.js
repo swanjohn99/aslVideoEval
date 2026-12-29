@@ -97,6 +97,21 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
   menu.className = 'account-menu';
   const summary = doc.createElement('summary');
   summary.setAttribute('aria-label', 'Account options');
+  const prototypeTooltip = () => {
+    const {prototypeCommit, prototypeDeployed} = doc.body?.dataset || {};
+    return prototypeCommit && prototypeDeployed
+      ? `PROTOTYPE — Experimental site · Commit ${prototypeCommit} · Deployed ${prototypeDeployed}`
+      : '';
+  };
+  const syncPrototypeTooltip = () => {
+    const tip = prototypeTooltip();
+    if (tip) summary.title = tip;
+    else {
+      summary.title = '';
+      summary.removeAttribute?.('title');
+    }
+  };
+  syncPrototypeTooltip();
   const panel = doc.createElement('div');
   panel.className = 'account-menu-panel';
   const identity = doc.createElement('div');
@@ -197,10 +212,11 @@ export function mountAccountMenu(host, {onSignOut = signOutAccount, actions = []
       defaults.hidden=!(user&&teacher&&Object.hasOwn(user,'default_schedule_timezone'));
       defaults.textContent=defaultSubmissionLabel(user);
       host.hidden = !user;
-      if (!user) {close(); summary.textContent = identity.textContent = ''; summary.setAttribute('aria-label', 'Account options'); return;}
+      if (!user) {close(); summary.textContent = identity.textContent = ''; summary.setAttribute('aria-label', 'Account options'); summary.title = ''; summary.removeAttribute?.('title'); return;}
       const account = accountIdentity(user);
       summary.textContent = account.initials;
       summary.setAttribute('aria-label', account.initials ? account.initials + ' · Account options' : 'Account options');
+      syncPrototypeTooltip();
       identity.textContent = account.label;
     },
     close,
