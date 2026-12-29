@@ -79,6 +79,100 @@ async function apiJson(path, options = {}) {
   return body;
 }
 
+export function resolveDiscussionCommentController({storage, userId, isTeacher = false, request = apiJson, embedded = false} = {}) {
+  if (embedded || !userId) return {controller: null, owned: false};
+  const role = Boolean(isTeacher);
+  const requester = typeof request === 'function' ? request : apiJson;
+  if (typeof storage?.getCommentController === 'function' &&
+      storage.user?.id != null &&
+      String(storage.user.id) === String(userId)) {
+    return {
+      controller: storage.getCommentController(role, requester),
+      owned: false
+    };
+  }
+  return {
+    controller: createCommentController({
+      accountId: userId,
+      isTeacher: role,
+      request: requester
+    }),
+    owned: true
+  };
+}
+
+function resolveDefaultDraftStorage() {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function composerDraftTargetId(selected, intent, {isTeacher = false} = {}) {
+  if (!selected?.id || !intent || intent.editingRecord || intent.purpose === 'videoSubmission') return null;
+  const purpose = intent.purpose === 'submission' ? 'writtenSubmission' : (intent.purpose || 'default');
+  return JSON.stringify([
+    'v2',
+    String(selected.class_id || ''),
+    String(selected.id),
+    isTeacher ? 'teacher' : 'student',
+    String(purpose),
+    String(intent.studentId || ''),
+    String(intent.parentId || ''),
+    String(intent.videoInstanceId || '')
+  ]);
+}
+
+export function buildComposerDraftPayload({read = null, bodyValue = '', capturedMs = null, selected = null, intent = null, pendingFile = null} = {}) {
+  const richText = Array.isArray(read?.rich_text) ? read.rich_text : [];
+  const body = String(read?.body || bodyValue || '');
+  const hasTimestamp = Boolean(intent?.videoInstanceId && Number.isFinite(capturedMs));
+  const draft = {
+    body,
+    rich_text: richText,
+    ...(selected?.is_assignment ? {assignmentVersion: selected.definition_revision || 'v1'} : {}),
+    timestamp: hasTimestamp ? convertMsToSeconds(capturedMs) : 0,
+    captured: hasTimestamp,
+    parentId: intent?.parentId || null,
+    ...(pendingFile ? {file: pendingFile} : {})
+  };
+  const replyTarget = (intent?.parentId || intent?.studentId) && hasUnsavedComposerDraft(draft)
+    ? {
+        student_id: intent.studentId || null,
+        comment_id: intent.parentId || null,
+        author_name: intent.targetLabel || ''
+      }
+    : null;
+  return {draft, replyTarget};
+}
+
+export function restoreComposerDraftPayload(saved, {selected = null, intent = null} = {}) {
+  if (!saved || typeof saved !== 'object') {
+    return {rich_text: [], capturedMs: null, versionMismatch: false, replyTarget: null};
+  }
+  const richText = Array.isArray(saved.rich_text)
+    ? saved.rich_text
+    : Array.isArray(saved.richText)
+      ? saved.richText
+      : createRichTextParagraph(saved.body || '');
+  const restoredMs = intent?.videoInstanceId && saved.captured && Number.isFinite(saved.timestamp)
+    ? convertSecondsToMs(saved.timestamp)
+    : null;
+  const versionMismatch = Boolean(
+    selected?.is_assignment &&
+    saved.assignmentVersion &&
+    selected.definition_revision &&
+    saved.assignmentVersion !== selected.definition_revision
+  );
+  return {
+    rich_text: richText,
+    capturedMs: restoredMs,
+    versionMismatch,
+    replyTarget: saved.replyTarget || null
+  };
+}
+
 function createVideoThumbnailTile({assetId, storage, label, timestampSec = null, active = false, onClick}) {
   const tile = document.createElement('button');
   tile.type = 'button';
@@ -129,6 +223,7 @@ function normalizeDiscussionOptions(options = {}) {
     isTeacher: false,
     userId: null,
     storage: undefined,
+    draftStorage: undefined,
     stageHeaderTarget: null,
     onStageTargetChange: null,
     mode: 'evaluation',
@@ -151,6 +246,7 @@ function normalizeDiscussionOptions(options = {}) {
     if (merged[key] === undefined) merged[key] = value;
   }
   merged.storage = options.storage ?? (defaultStorage ??= new CloudflareStorage());
+  merged.draftStorage = options.draftStorage ?? resolveDefaultDraftStorage();
   return merged;
 }
 
@@ -164,6 +260,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     isTeacher,
     userId,
     storage,
+    draftStorage,
     onSaveInstructionRecords,
     onQueueInstructionVideo,
     onReviewCounts,
@@ -338,16 +435,13 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     statusEl.classList.toggle('error', Boolean(isError));
   };
 
-  function initCommentController() {
-    if (embedded || !userId) return null;
-    return storage.getCommentController?.() || createCommentController({
-      accountId: userId,
-      isTeacher: Boolean(isTeacher),
-      request: apiJson
-    });
-  }
-
-  const commentController = initCommentController();
+  const {controller: commentController, owned: ownsCommentController} = resolveDiscussionCommentController({
+    storage,
+    userId,
+    isTeacher: Boolean(isTeacher),
+    request: apiJson,
+    embedded
+  });
 
   function initComposerEditor() {
     const editor = createCommentEditor({
@@ -815,21 +909,33 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     }
   }
 
-  function draftKey() {
+  function draftTargetId(intent = composerIntent) {
     if (!selected || !userId) return null;
-    return JSON.stringify(['studio-composer-v2', userId, selected.class_id, selected.id, composerIntent?.purpose || 'default', composerIntent?.parentId || '']);
+    return composerDraftTargetId(selected, intent, {isTeacher});
+  }
+
+  function currentComposerDraftPayload() {
+    return buildComposerDraftPayload({
+      read: composerEditor.read(),
+      bodyValue: bodyInput?.value || '',
+      capturedMs,
+      selected,
+      intent: composerIntent,
+      pendingFile
+    });
   }
 
   function persistDraft() {
-    const key = draftKey();
-    if (!key) return;
-    const read = composerEditor.read();
-    saveComposerDraft(key, {
-      body: read.body || bodyInput?.value || '',
-      richText: read.rich_text,
-      timestampMs: capturedMs,
-      parentId: composerIntent?.parentId || null
-    });
+    const targetId = draftTargetId();
+    if (!draftStorage || !userId || !targetId) return;
+    const {draft, replyTarget} = currentComposerDraftPayload();
+    saveComposerDraft(draftStorage, userId, targetId, draft, replyTarget);
+  }
+
+  function clearActiveDraft(intent = composerIntent) {
+    const targetId = draftTargetId(intent);
+    if (!draftStorage || !userId || !targetId) return;
+    clearComposerDraft(draftStorage, userId, targetId);
   }
 
   function clearPendingVideo() {
@@ -869,11 +975,20 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   }
 
   function restoreComposerDraftContent(intent) {
-    const saved = intent.editingRecord ? null : loadComposerDraft(draftKey());
+    const targetId = draftTargetId(intent);
+    const saved = intent.editingRecord || !targetId ? null : loadComposerDraft(draftStorage, userId, targetId);
     if (intent.editingRecord?.content?.richText?.length) {
       composerEditor.set({rich_text: intent.editingRecord.content.richText});
     } else if (saved) {
-      composerEditor.set({rich_text: saved.richText || createRichTextParagraph(saved.body || '')});
+      const restored = restoreComposerDraftPayload(saved, {selected, intent});
+      composerEditor.set({rich_text: restored.rich_text});
+      if (restored.capturedMs != null) {
+        capturedMs = restored.capturedMs;
+        if (capturedLabel) capturedLabel.textContent = `At ${time(convertMsToSeconds(capturedMs))}`;
+      }
+      if (restored.versionMismatch) {
+        say('Draft restored from an earlier assignment version. Review before submitting.');
+      }
     } else {
       composerEditor.set({rich_text: []});
     }
@@ -959,7 +1074,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         instructionComments = workingComments;
       }
       await onQueueInstructionVideo(pendingFile, {commentId, richText: [], body: '', status, createdAt: now + 1});
-      clearComposerDraft(draftKey());
+      if (hasText) clearActiveDraft();
       closeComposer();
       renderComments();
       if (latestTextRecord) loadStageVideo(latestTextRecord, null);
@@ -976,7 +1091,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       await onSaveInstructionRecords({comments: workingComments, annotations: instructionAnnotations});
     }
     instructionComments = workingComments;
-    clearComposerDraft(draftKey());
+    if (hasText) clearActiveDraft();
     closeComposer();
     renderComments();
     if (latestVideoRecord && videoPlacement) loadStageVideo(latestVideoRecord, videoPlacement);
@@ -1157,7 +1272,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       teacherFeedbackDoc: entry?.teacherFeedbackDoc || null,
       publishedFeedbackDoc: entry?.publishedFeedbackDoc || null
     });
-    clearComposerDraft(draftKey());
+    if (params.hasText) clearActiveDraft(params.intent);
     closeComposer();
     renderComments();
     say(submissionSavedMessage(anyQueued, params.intent.editingRecord));
@@ -1199,7 +1314,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     } else {
       await controller.saveDraft();
     }
-    clearComposerDraft(draftKey());
+    if (params.hasText) clearActiveDraft(params.intent);
     closeComposer();
     renderComments();
     say(record.status === 'published' ? 'Feedback published.' : 'Feedback saved as draft.');
@@ -1266,7 +1381,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       updatedAt: now
     };
     await postLessonDiscussionComment(intent, comment);
-    clearComposerDraft(draftKey());
+    if (hasText) clearActiveDraft(intent);
     closeComposer();
     await loadComments({force: true});
     say('Comment posted.');
@@ -1855,8 +1970,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     closeComposerButton?.addEventListener('click', closeComposer);
     cancelReplyButton?.addEventListener('click', () => {
       if (composerIntent) {
-        composerIntent = {...composerIntent, parentId: null, studentId: null};
+        const previousIntent = composerIntent;
+        clearActiveDraft(previousIntent);
+        composerIntent = {...composerIntent, parentId: null, studentId: null, targetLabel: ''};
         if (replyBanner) replyBanner.hidden = true;
+        persistDraft();
       }
     });
     captureButton?.addEventListener('click', () => {
@@ -2020,7 +2138,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       return Boolean(
         posting ||
         recordingActive ||
-        (composerOpen && (pendingFile || hasUnsavedComposerDraft(draftKey()))) ||
+        (composerOpen && (pendingFile || hasUnsavedComposerDraft(currentComposerDraftPayload().draft))) ||
         teacherEvaluation?.hasPendingWork?.()
       );
     },
@@ -2050,7 +2168,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       clearPendingVideo();
       composerEditor.cancelPending();
       unsubscribeStudentResponses?.();
-      if (!storage.getCommentController && !posting) commentController?.close();
+      if (ownsCommentController && !posting) commentController?.close();
       transportAbort.abort();
       teacherEvaluation?.destroy();
       stageDownload?.destroy();

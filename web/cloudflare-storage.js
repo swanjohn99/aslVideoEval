@@ -17,6 +17,7 @@ import {createStudentResponseStore} from './classes-data/student-response-store.
 import {createTeacherStudioStore} from './classes-data/teacher-studio-store.js';
 import {projectStudentStudioData,projectTeacherStudioData,findTeacherStudioDraftTarget} from './classes-data/student-studio-projection.js';
 import {isAuthoringLocked} from './studio-authoring-lock.js';
+import {MEDIA_SYNC_EVENTS, isLocalMediaId, toLocalMediaRef, readLocalMediaBlob, dispatchMediaSyncEvent} from './local-media.js';
 
 export async function probeVideo(blob) {
   // MediaRecorder WebM files can report Infinity in an HTMLVideoElement.
@@ -69,7 +70,10 @@ export class CloudflareStorage extends CloudCacheStorage {
   getCommentController(isTeacher,request){
     if(!this.user?.id)throw Error('Sign in to access comments.');
     const role=Boolean(isTeacher);
-    if(!this.commentControllers.has(role))this.commentControllers.set(role,createCommentController({accountId:this.user.id,isTeacher:role,request,online:()=>!studioConnectivity.isOffline()}));
+    const requester=typeof request==='function'
+      ? request
+      : (path,options={})=>this.request(path,{cache:'no-store',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});
+    if(!this.commentControllers.has(role))this.commentControllers.set(role,createCommentController({accountId:this.user.id,isTeacher:role,request:requester,online:()=>!studioConnectivity.isOffline()}));
     return this.commentControllers.get(role);
   }
   setUser(user,{playbackOnly=false}={}) {
@@ -252,7 +256,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     await this.waitForMediaQueue();
     if (!this.mediaSession?.queueAvailable) throw new Error('Local video storage is unavailable.');
     const receipt = await this.mediaSession.enqueue(blob, details);
-    const localId = 'local:' + receipt.job.mediaId;
+    const localId = toLocalMediaRef(receipt.job.mediaId);
+    const ownerId = this.user?.id ?? null;
     this.queueThumbnailsForJob(receipt.job_id, blob);
     this.records.set(localId, {id:localId,job_id:receipt.job_id,kind:details.kind,
       filename:details.filename || blob.name || 'Video',mime:blob.type,size:blob.size});
@@ -261,7 +266,7 @@ export class CloudflareStorage extends CloudCacheStorage {
       if (!assetId) return;
       const record=this.records.get(localId);
       if(record) this.records.set(assetId,{...record,...result.asset,id:assetId});
-      window.dispatchEvent(new CustomEvent('still-video-saved', {detail:{localId,assetId,jobId:receipt.job_id,details}}));
+      dispatchMediaSyncEvent(MEDIA_SYNC_EVENTS.VIDEO_SAVED, {accountId:ownerId,localId,assetId,jobId:receipt.job_id,details});
     }).catch(() => {});
     return {id:localId,job_id:receipt.job_id,local:true};
   }
@@ -582,7 +587,14 @@ export class CloudflareStorage extends CloudCacheStorage {
     return session.playbackManager.resolveBlob(session.describeAsset(node.id));
   }
   async videoBlob(id) {
-    if(this.lifecycle && String(id).startsWith('local:')) return this.lifecycle.localBlob(id);
+    if (isLocalMediaId(String(id))) {
+      if (this.lifecycle) return this.lifecycle.localBlob(id);
+      return readLocalMediaBlob(String(id), {
+        session: this.mediaSession,
+        owner: this.user?.id,
+        expectedOwner: () => this.user?.id
+      });
+    }
     const session = this.mediaSession;
     await session?.ready;
     if (session === this.mediaSession && session?.playbackManager?.resolveBlob) {
@@ -707,16 +719,35 @@ export class CloudflareStorage extends CloudCacheStorage {
     return {deletedBytes,eligible:allowed.length};
   }
   async bindPlayer(element, assetId, options = {}) {
-    const deferred = !String(assetId).startsWith('local:') && !options.userInitiated &&
+    const localRef = isLocalMediaId(String(assetId));
+    const deferred = !localRef && !options.userInitiated &&
       !(await this.shouldAutoLoad(assetId));
     if (deferred) options.onDeferred?.(assetId);
-    if(this.lifecycle && String(assetId).startsWith('local:'))
-      return bindMediaPlayer(element,assetId,{fallback:id=>this.lifecycle.localUrl(id),...options});
+    if (localRef) {
+      if (this.lifecycle) {
+        return bindMediaPlayer(element, assetId, {fallback: id => this.lifecycle.localUrl(id), ...options});
+      }
+      return bindMediaPlayer(element, assetId, {session: this.mediaSession, ...options});
+    }
     return bindMediaPlayer(element, assetId, {session:this.mediaSession,
       fallback:id => this.cachedPlaybackUrl(id), deferDownload:deferred, ...options});
   }
   async cachedPlaybackUrl(id, {automatic = false} = {}) {
-    if(this.lifecycle && String(id).startsWith('local:')) return this.lifecycle.localUrl(id);
+    if (isLocalMediaId(String(id))) {
+      if (this.lifecycle) return this.lifecycle.localUrl(id);
+      if (this.mediaUrls.has(id)) return this.mediaUrls.get(id);
+      const ownerId = this.user?.id;
+      const session = this.mediaSession;
+      if (!session?.acquireUrl) throw new Error('Local video storage is unavailable.');
+      const lease = await session.acquireUrl(String(id));
+      if (session !== this.mediaSession || ownerId !== this.user?.id) {
+        lease.release?.();
+        throw new Error('This video is no longer available to this account.');
+      }
+      this.mediaLeases.set(id, lease);
+      this.mediaUrls.set(id, lease.url);
+      return lease.url;
+    }
     if (automatic && !await this.shouldAutoLoad(id)) return null;
     if (this.mediaUrls.has(id)) {
       await this.authorizeMedia(id);
@@ -753,9 +784,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     // Pending feedback and Library entries both point at the same IndexedDB
     // media ID. Use its local URL; never ask the remote playback manager to
     // authorize/download a local: identifier or enqueue a second upload.
-    if (String(id).startsWith('local:')) {
-      if (!this.lifecycle) throw new Error('Local video storage is unavailable.');
-      await this.lifecycle.localUrl(id);
+    if (isLocalMediaId(String(id))) {
+      await this.cachedPlaybackUrl(id);
       return;
     }
     // An Attach click is another explicit cache trigger, just like Preview.

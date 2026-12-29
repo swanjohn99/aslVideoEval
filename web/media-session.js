@@ -1,6 +1,14 @@
 import {createOfflineMediaGrantStore} from './offline-media-grants.js';
 import {studioConnectivity} from './studio-connectivity.js';
 import {createWorkerUploadManager} from './media-sync-worker-client.js';
+import {
+  MEDIA_SYNC_EVENTS,
+  isLocalMediaId,
+  toLocalMediaRef,
+  extractConfirmedAssetId,
+  acquireLocalMediaUrl,
+  dispatchMediaSyncEvent
+} from './local-media.js';
 
 // PR4 adapter. All PR2/PR3 factories are injected or loaded lazily: a standalone
 // PR4 checkout must not import modules that have not yet merged.
@@ -18,11 +26,23 @@ export function createMediaSession({user, userId = undefined, storage = undefine
   const reflectJob = job => {
     if (closed || !job?.id) return;
     const previous = jobs.get(job.id);
+    const assetId = extractConfirmedAssetId(job);
     jobs.set(job.id, {id:job.id,direction:'upload',name:job.filename||'Video',status:job.status,error:job.lastError||null,details:job.destination,stage:job.stage,updatedAt:job.updatedAt||Date.now(),durable:true,
-      ...(job.commentPublication?{commentPublication:job.commentPublication,mediaId:job.mediaId}:{}),
+      ...(job.mediaId?{mediaId:job.mediaId}:{}),
+      ...(assetId?{assetId}:{}),
+      ...(job.commentPublication?{commentPublication:job.commentPublication}:{}),
       ...(job.commentResult?{commentResult:job.commentResult}:{})});
     emit();
-    if(job.status==='synced'&&!job.commentPublication&&previous?.status!=='synced')globalThis.window?.dispatchEvent(new Event('still-media-synced'));
+    if (job.status==='synced'&&!job.commentPublication&&previous?.status!=='synced') {
+      dispatchMediaSyncEvent(MEDIA_SYNC_EVENTS.VIDEO_SYNCED, {
+        kind:'video',
+        accountId,
+        jobId:job.id,
+        mediaId:job.mediaId||null,
+        localId:job.mediaId?toLocalMediaRef(job.mediaId):null,
+        assetId
+      });
+    }
   };
   const emit = () => {for (const fn of [...listeners]) {try {fn(session.snapshot());} catch (error) {console.error(error);}}};
   const assertOpen = () => {if (closed) throw new Error('Media session ended. Sign in again.');};
@@ -279,6 +299,13 @@ export function createMediaSession({user, userId = undefined, storage = undefine
     async acquireUrl(assetId, {signal} = {}) {
       assertOpen(); await ready; assertOpen();
       const id = String(assetId), token = 'download:' + id;
+      if (isLocalMediaId(id)) {
+        return acquireLocalMediaUrl(id, {
+          session,
+          owner: accountId,
+          expectedOwner: () => (closed ? '' : accountId)
+        });
+      }
       if (player?.acquireUrl) {
         jobs.set(token, {id:token, name:id, direction:'download', status:'downloading'}); emit();
         const asset = session.describeAsset(id);
@@ -337,7 +364,8 @@ export async function bindMediaPlayer(element, assetId, {session, fallback, onEr
   playerBindings.set(element, state);
   if (element?.dataset && assetId) element.dataset.mediaAssetId=String(assetId);
   if (!assetId || !element) return state;
-  if (deferDownload && typeof document !== 'undefined') {
+  const localRef = isLocalMediaId(String(assetId));
+  if (deferDownload && !localRef && typeof document !== 'undefined') {
     const action = document.createElement('button');
     action.type = 'button';
     action.className = 'media-manual-play';
@@ -383,7 +411,7 @@ export async function bindMediaPlayer(element, assetId, {session, fallback, onEr
   }
   await session?.ready;
   if (disposed || playerBindings.get(element) !== state) return state;
-  if (session?.cachedPlayerFactory && session.playbackManager) {
+  if (!localRef && session?.cachedPlayerFactory && session.playbackManager) {
     // Use PR3's authoritative player when available; its own spinner,
     // source-generation guard, and URL lease cleanup replace the fallback.
     if (typeof document !== 'undefined' && !document.querySelector('link[data-cached-player]')) {

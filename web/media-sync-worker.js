@@ -6,6 +6,7 @@ import {studioConnectivity} from './studio-connectivity.js';
 import {createTeacherStudioStore,createTeacherBlobTransport} from './classes-data/teacher-studio-store.js';
 import {createCommentController} from './classes-data/comment-controller.js';
 import {publishTeacherVideoComment,commentRetryable} from './comment-sync.js';
+import {extractConfirmedAssetId} from './local-media.js';
 
 let store,manager,accountId,teacherStore,commentController,channel,started=false,stopped=false,timer=null,running=null,again=false;
 const publicationAbort=new AbortController(),reported=new Map();
@@ -15,8 +16,10 @@ function report(job,{broadcast=true}={}){
   // Do not clone the manifest, receipts, or upload internals into the UI on
   // every acknowledged part. Only status and immutable comment identity travel.
   const previous=reported.get(job.id);
+  const assetId=job.status==='synced'?extractConfirmedAssetId(job):null;
   const view={id:job.id,filename:job.filename,status:job.status,stage:job.stage,lastError:job.lastError,updatedAt:job.updatedAt,
     destination:job.destination,mediaId:job.mediaId,
+    ...(assetId?{assetId}:{}),
     ...(job.commentPublication?{commentPublication:job.commentPublication}:{}),
     ...(job.commentResult?{commentResult:job.commentResult}:{})};
   if(job.commentPublication?.state==='synced'&&previous&&previous.commentPublication?.state!=='synced'&&!view.commentResult)view.commentResult={};

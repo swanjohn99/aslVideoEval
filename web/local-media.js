@@ -1,0 +1,375 @@
+// Shared local-media reference contract, immediate local:<mediaId> playback,
+// non-blocking pending-media resolution, and sync notification recovery.
+
+export const LOCAL_MEDIA_PREFIX = 'local:';
+export const ATTACHMENT_ID_PREFIX = 'attachment:';
+
+export const MEDIA_SYNC_EVENTS = Object.freeze({
+  VIDEO_SYNCED: 'still-media-synced',
+  VIDEO_SAVED: 'still-video-saved',
+  CACHE_CHANGED: 'still-media-cache-changed'
+});
+
+const ATTACHMENT_POLL_MS = 500;
+const ATTACHMENT_WAIT_TIMEOUT_MS = 120_000;
+
+export function isLocalMediaId(value) {
+  return typeof value === 'string' &&
+    value.startsWith(LOCAL_MEDIA_PREFIX) &&
+    value.length > LOCAL_MEDIA_PREFIX.length;
+}
+
+export function toLocalMediaRef(mediaId) {
+  if (isLocalMediaId(mediaId)) return mediaId;
+  const id = String(mediaId || '').trim();
+  if (!id) throw new TypeError('A nonempty local media ID is required.');
+  return `${LOCAL_MEDIA_PREFIX}${id}`;
+}
+
+export function parseLocalMediaId(value) {
+  return isLocalMediaId(value) ? value.slice(LOCAL_MEDIA_PREFIX.length) : null;
+}
+
+export function isAttachmentNode(node) {
+  return Boolean(
+    node &&
+    typeof node === 'object' &&
+    !Array.isArray(node) &&
+    node.type === 'attachment' &&
+    typeof node.id === 'string' &&
+    node.id.startsWith(ATTACHMENT_ID_PREFIX)
+  );
+}
+
+export function collectLocalMediaRefs(value, out = {localVideos: new Set(), attachments: new Set()}) {
+  if (!value || typeof value !== 'object') return out;
+  if (Array.isArray(value)) {
+    for (const item of value) collectLocalMediaRefs(item, out);
+    return out;
+  }
+  if (isAttachmentNode(value)) {
+    out.attachments.add(value.id);
+    return out;
+  }
+  if (isLocalMediaId(value.asset_id)) out.localVideos.add(value.asset_id);
+  if (isLocalMediaId(value.assetId)) out.localVideos.add(value.assetId);
+  for (const child of Object.values(value)) collectLocalMediaRefs(child, out);
+  return out;
+}
+
+export function rewriteLocalVideoIds(value, replacements) {
+  if (!replacements?.size || !value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(item => rewriteLocalVideoIds(item, replacements));
+  const out = {};
+  for (const [key, child] of Object.entries(value)) {
+    if ((key === 'asset_id' || key === 'assetId') && typeof child === 'string' && replacements.has(child)) {
+      out[key] = replacements.get(child);
+      continue;
+    }
+    out[key] = rewriteLocalVideoIds(child, replacements);
+  }
+  return out;
+}
+
+function extractCandidateId(value) {
+  if (typeof value === 'string') return value;
+  if (!value || typeof value !== 'object') return null;
+  const direct = value.asset_id ?? value.assetId;
+  if (typeof direct === 'string' && direct) return direct;
+  const sources = [
+    value.asset,
+    value.receipt,
+    value.receipt?.asset,
+    value.result,
+    value.result?.asset,
+    value.outcome,
+    value.outcome?.asset,
+    value.outcome?.committed_receipt,
+    value.outcome?.committedReceipt,
+    value.outcome?.canonical_receipt,
+    value.outcome?.workflow?.committed_receipt,
+    value.committed_receipt,
+    value.committedReceipt,
+    value.canonical_receipt
+  ];
+  for (const source of sources) {
+    if (!source || typeof source !== 'object') continue;
+    const candidate = source.asset_id ?? source.assetId ?? source.id;
+    if (typeof candidate === 'string' && candidate) return candidate;
+  }
+  return null;
+}
+
+export function extractConfirmedAssetId(value) {
+  const id = extractCandidateId(value);
+  return id && !isLocalMediaId(id) ? id : null;
+}
+
+export function dispatchMediaSyncEvent(name, detail = null, eventTarget = globalThis.window) {
+  if (!eventTarget?.dispatchEvent || !name) return;
+  try {
+    const event = detail && typeof CustomEvent === 'function'
+      ? new CustomEvent(name, {detail})
+      : new Event(name);
+    eventTarget.dispatchEvent(event);
+  } catch {
+    // Advisory notification; durable state in IndexedDB remains authoritative.
+  }
+}
+
+export async function readLocalMediaBlob(localRef, {session, owner, expectedOwner} = {}) {
+  const mediaId = parseLocalMediaId(localRef);
+  if (!mediaId) throw new TypeError('A local:<mediaId> reference is required.');
+  if (!session) throw new Error('Local media storage is unavailable.');
+  await session.ready;
+  const account = String(owner ?? session.userId ?? '');
+  if (!account) throw new Error('An authenticated account is required for local playback.');
+  if (typeof expectedOwner === 'function' && String(expectedOwner() ?? '') !== account) {
+    throw new Error('Local recording is unavailable for this account.');
+  }
+  if (!session.store?.readBlob) throw new Error('Local media store is unavailable.');
+  const blob = await session.store.readBlob(mediaId, account);
+  if (typeof expectedOwner === 'function' && String(expectedOwner() ?? '') !== account) {
+    throw new Error('Local recording is unavailable for this account.');
+  }
+  if (!blob) throw new Error('Local recording is unavailable for this account.');
+  return blob;
+}
+
+export async function acquireLocalMediaUrl(localRef, {
+  session,
+  owner,
+  expectedOwner,
+  createObjectURL = blob => URL.createObjectURL(blob),
+  revokeObjectURL = url => URL.revokeObjectURL(url)
+} = {}) {
+  const mediaId = parseLocalMediaId(localRef);
+  const blob = await readLocalMediaBlob(localRef, {session, owner, expectedOwner});
+  const url = createObjectURL(blob);
+  let released = false;
+  return {
+    url,
+    local: true,
+    mediaId,
+    release() {
+      if (released) return;
+      released = true;
+      try { revokeObjectURL(url); } catch {}
+    }
+  };
+}
+
+async function resolveVideoId(localId, {storage, session, owner, jobs, aliases, wait, missingJobMessage}) {
+  const mediaId = parseLocalMediaId(localId);
+  if (!mediaId) return null;
+  const media = session.store?.getMedia ? await session.store.getMedia(mediaId, owner) : null;
+  const fromMedia = extractConfirmedAssetId(media);
+  if (fromMedia) return fromMedia;
+  const job = jobs.find(row => row?.mediaId === mediaId) || null;
+  const fromJob = extractConfirmedAssetId(job);
+  if (fromJob) return fromJob;
+  const alias = aliases.find(row => row?.mediaId === mediaId) || null;
+  const fromAlias = extractConfirmedAssetId(alias);
+  if (fromAlias) return fromAlias;
+  if (!wait) return null;
+  const jobId = job?.id || storage?.records?.get?.(localId)?.job_id || null;
+  if (!jobId) {
+    throw Object.assign(new Error(missingJobMessage), {status: 422});
+  }
+  if (job?.status === 'failed' && typeof session.retry === 'function') {
+    await session.retry(jobId);
+  }
+  if (typeof session.awaitSynced !== 'function') return null;
+  const synced = await session.awaitSynced(jobId);
+  return extractConfirmedAssetId(synced);
+}
+
+async function waitForAttachmentSync(attId, {storage, session, owner, eventTarget = globalThis.window}) {
+  const deadline = Date.now() + ATTACHMENT_WAIT_TIMEOUT_MS;
+  storage?.attachmentUploads?.wake?.();
+  for (;;) {
+    if (storage?.user?.id != null && String(storage.user.id) !== String(owner)) return false;
+    const rec = await session.store.getMedia(attId, owner);
+    if (!rec || rec.kind !== 'attachment-upload' || rec.status === 'synced') return true;
+    if (rec.metadata?.attachmentFailure) {
+      throw Object.assign(new Error(rec.metadata.attachmentFailure.message || 'Attachment upload failed.'), {status: 422});
+    }
+    if (Date.now() >= deadline) return false;
+    await new Promise(resolve => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        eventTarget?.removeEventListener?.(MEDIA_SYNC_EVENTS.CACHE_CHANGED, done);
+        resolve();
+      };
+      const timer = setTimeout(done, ATTACHMENT_POLL_MS);
+      if (typeof timer === 'object' && typeof timer?.unref === 'function') timer.unref();
+      eventTarget?.addEventListener?.(MEDIA_SYNC_EVENTS.CACHE_CHANGED, done, {once: true});
+    });
+  }
+}
+
+async function resolveLocalVideos(localVideos, ctx) {
+  const replacements = new Map();
+  const pendingVideos = [];
+  if (!localVideos.size) return {replacements, pendingVideos};
+  const jobs = ctx.session.store?.listJobs && ctx.owner ? await ctx.session.store.listJobs(ctx.owner) : [];
+  const aliases = ctx.session.store?.listAssetAliases && ctx.owner ? await ctx.session.store.listAssetAliases(ctx.owner) : [];
+  for (const localId of localVideos) {
+    const serverAssetId = await resolveVideoId(localId, {...ctx, jobs, aliases});
+    if (!serverAssetId) {
+      pendingVideos.push(localId);
+      if (ctx.wait) return {replacements: null, pendingVideos};
+      continue;
+    }
+    replacements.set(localId, serverAssetId);
+  }
+  return {replacements: pendingVideos.length ? null : replacements, pendingVideos};
+}
+
+async function resolvePendingAttachments(attachments, ctx) {
+  const pendingAttachments = [];
+  if (!attachments.size || !ctx.session.store?.getMedia || !ctx.owner) {
+    return {ready: true, pendingAttachments};
+  }
+  for (const attId of attachments) {
+    const rec = await ctx.session.store.getMedia(attId, ctx.owner);
+    if (rec?.kind !== 'attachment-upload' || rec.status === 'synced') continue;
+    if (rec.metadata?.attachmentFailure) {
+      throw Object.assign(new Error(rec.metadata.attachmentFailure.message || 'Attachment upload failed.'), {status: 422});
+    }
+    if (!ctx.wait) {
+      pendingAttachments.push(attId);
+      continue;
+    }
+    const synced = await waitForAttachmentSync(attId, ctx);
+    if (!synced) {
+      pendingAttachments.push(attId);
+      return {ready: false, pendingAttachments};
+    }
+  }
+  return {ready: pendingAttachments.length === 0, pendingAttachments};
+}
+
+export function createPendingMediaResolver({
+  storage = null,
+  session: explicitSession = null,
+  owner: explicitOwner = null,
+  eventTarget = globalThis.window,
+  missingJobMessage = 'Local video upload job is unavailable.'
+} = {}) {
+  return async function resolveMedia(entry, {wait = false} = {}) {
+    const {localVideos, attachments} = collectLocalMediaRefs(entry);
+    if (!localVideos.size && !attachments.size) {
+      return {ready: true, changed: false, entry, pendingVideos: [], pendingAttachments: [], replacements: new Map()};
+    }
+    const session = explicitSession || storage?.mediaSession || null;
+    const owner = explicitOwner ?? storage?.user?.id ?? session?.userId ?? null;
+    if (!session) {
+      return {
+        ready: localVideos.size === 0,
+        changed: false,
+        entry,
+        pendingVideos: [...localVideos],
+        pendingAttachments: [],
+        replacements: new Map()
+      };
+    }
+    await session.ready;
+    const ctx = {storage, session, owner, wait, eventTarget, missingJobMessage};
+    const {replacements, pendingVideos} = await resolveLocalVideos(localVideos, ctx);
+    if (wait && !replacements) {
+      return {ready: false, changed: false, entry, pendingVideos, pendingAttachments: [...attachments], replacements: new Map()};
+    }
+    const attachmentState = await resolvePendingAttachments(attachments, ctx);
+    if (!replacements || !attachmentState.ready) {
+      return {
+        ready: false,
+        changed: false,
+        entry,
+        pendingVideos,
+        pendingAttachments: attachmentState.pendingAttachments,
+        replacements: new Map()
+      };
+    }
+    if (!replacements.size) {
+      return {ready: true, changed: false, entry, pendingVideos: [], pendingAttachments: [], replacements};
+    }
+    return {
+      ready: true,
+      changed: true,
+      entry: rewriteLocalVideoIds(entry, replacements),
+      pendingVideos: [],
+      pendingAttachments: [],
+      replacements
+    };
+  };
+}
+
+export function subscribePendingMediaSync({
+  storage = null,
+  session: explicitSession = null,
+  owner: explicitOwner = null,
+  onEvent = () => {},
+  eventTarget = globalThis.window
+} = {}) {
+  const resolver = createPendingMediaResolver({storage, session: explicitSession, owner: explicitOwner, eventTarget});
+  let disposed = false;
+  const activeOwner = () => {
+    const id = explicitOwner ?? storage?.user?.id ?? explicitSession?.userId ?? storage?.mediaSession?.userId ?? null;
+    return id != null ? String(id) : null;
+  };
+  const notify = detail => {
+    if (disposed) return;
+    const expected = activeOwner();
+    if (detail?.accountId != null && expected != null && String(detail.accountId) !== expected) return;
+    try { onEvent(detail || {type: 'change'}); } catch (error) { console.error(error); }
+  };
+  const onVideoSynced = event => notify({type: MEDIA_SYNC_EVENTS.VIDEO_SYNCED, ...(event?.detail || {})});
+  const onVideoSaved = event => notify({type: MEDIA_SYNC_EVENTS.VIDEO_SAVED, ...(event?.detail || {})});
+  const onCacheChanged = event => notify({type: MEDIA_SYNC_EVENTS.CACHE_CHANGED, ...(event?.detail || {})});
+  const onOnline = () => notify({type: 'online'});
+
+  eventTarget?.addEventListener?.(MEDIA_SYNC_EVENTS.VIDEO_SYNCED, onVideoSynced);
+  eventTarget?.addEventListener?.(MEDIA_SYNC_EVENTS.VIDEO_SAVED, onVideoSaved);
+  eventTarget?.addEventListener?.(MEDIA_SYNC_EVENTS.CACHE_CHANGED, onCacheChanged);
+  eventTarget?.addEventListener?.('online', onOnline);
+
+  const session = explicitSession || storage?.mediaSession || null;
+  const seenSynced = new Set();
+  const unsubscribeSession = typeof session?.subscribe === 'function'
+    ? session.subscribe(snapshot => {
+        if (disposed || !Array.isArray(snapshot?.jobs)) return;
+        for (const job of snapshot.jobs) {
+          if (job?.status === 'synced' && !seenSynced.has(job.id)) {
+            seenSynced.add(job.id);
+            notify({
+              type: 'session-job-synced',
+              accountId: snapshot.userId,
+              jobId: job.id,
+              mediaId: job.mediaId || null,
+              localId: job.mediaId ? toLocalMediaRef(job.mediaId) : null,
+              assetId: extractConfirmedAssetId(job)
+            });
+          }
+        }
+      })
+    : null;
+
+  return {
+    reconcile(entry) {
+      return resolver(entry, {wait: false});
+    },
+    unsubscribe() {
+      if (disposed) return;
+      disposed = true;
+      eventTarget?.removeEventListener?.(MEDIA_SYNC_EVENTS.VIDEO_SYNCED, onVideoSynced);
+      eventTarget?.removeEventListener?.(MEDIA_SYNC_EVENTS.VIDEO_SAVED, onVideoSaved);
+      eventTarget?.removeEventListener?.(MEDIA_SYNC_EVENTS.CACHE_CHANGED, onCacheChanged);
+      eventTarget?.removeEventListener?.('online', onOnline);
+      unsubscribeSession?.();
+    }
+  };
+}
