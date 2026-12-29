@@ -388,7 +388,9 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
               return fail(new Error('The target is locked for publication or timed final submission.'));
             const localRevision = (previous?.localRevision || 0) + 1;
             const attachment = mutation.attachment_token || destination.attachment_token || 'media';
-            const pin = 'attachment:' + targetKey + ':' + attachment;
+            const pin = target?.kind === 'student-submission'
+              ? 'student-submission:' + targetKey + ':' + attachment
+              : 'attachment:' + targetKey + ':' + attachment;
             saved.pins = [...new Set([...(saved.pins || []),'upload:' + key,pin])];
             saved.updatedAt = now();
             const record = previous || {key:targetKey,owner:account,target:targetName(target),createdAt:now()};
@@ -405,6 +407,47 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
             media.put(saved); jobs.add(job); drafts.put(record);
             set({mediaId,jobId:job.id,localRevision});
           };
+        };
+      };
+    });
+  }
+
+  function releaseDraftAttachment({target, attachmentToken, mediaId = null, owner} = {}) {
+    if (!target || !attachmentToken) throw new TypeError('Releasing a draft attachment requires target and attachmentToken.');
+    const account = ownerOf(owner ?? target.accountId);
+    const targetKey = draftKey(target, account);
+    const pinsToDrop = new Set([
+      'attachment:' + targetKey + ':' + attachmentToken,
+      'student-submission:' + targetKey + ':' + attachmentToken
+    ]);
+    return transact(['media', 'drafts'], 'readwrite', (tx, set) => {
+      const drafts = tx.objectStore('drafts');
+      const mediaStore = tx.objectStore('media');
+      const req = drafts.get(targetKey);
+      req.onsuccess = () => {
+        const record = req.result;
+        const entry = record?.attachments?.[attachmentToken] || null;
+        const resolvedMediaId = mediaId || entry?.mediaId || null;
+        if (record?.attachments && Object.prototype.hasOwnProperty.call(record.attachments, attachmentToken)) {
+          const nextAttachments = {...record.attachments};
+          delete nextAttachments[attachmentToken];
+          record.attachments = nextAttachments;
+          record.updatedAt = now();
+          drafts.put(record);
+        }
+        if (!resolvedMediaId) {
+          set(Boolean(entry));
+          return;
+        }
+        const mReq = mediaStore.get(makeKey(account, resolvedMediaId));
+        mReq.onsuccess = () => {
+          const media = mReq.result;
+          if (media && Array.isArray(media.pins) && media.pins.some(p => pinsToDrop.has(p))) {
+            media.pins = media.pins.filter(p => !pinsToDrop.has(p));
+            media.updatedAt = now();
+            mediaStore.put(media);
+          }
+          set(true);
         };
       };
     });
@@ -767,7 +810,10 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     // cleanup may remove ALL completed local videos (including synced
     // recordings with stale attachment pins); the general quota evictor keeps
     // its existing conservative behavior.
+    const hasProtectedSubmissionPin = media => (media.pins || []).some(pin =>
+      typeof pin === 'string' && pin.startsWith('student-submission:'));
     const eligible = media => ['downloaded','synced'].includes(media.status) &&
+      !hasProtectedSubmissionPin(media) &&
       (allowCompleted || (media.disposable && !(media.pins || []).length));
     const account = ownerOf(owner);
     const [media, jobs] = await Promise.all([listMedia(account), listJobs(account)]);
@@ -798,7 +844,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     return bytes;
   }
 
-  return { open, saveLocal, replaceRecoveryRecording, readRecoveryRecording, clearRecoveryRecording, markAttachmentSynced, markAttachmentFailed, discardUnclaimedAttachment, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
+  return { open, saveLocal, replaceRecoveryRecording, readRecoveryRecording, clearRecoveryRecording, markAttachmentSynced, markAttachmentFailed, discardUnclaimedAttachment, acceptMedia, releaseDraftAttachment, saveDraft, readDraft, getDraft, listDrafts,
     requestDone, requestSubmit, requestPublish, acknowledgeAction,clearResetFinalIntent,
     stageFinalIntent, readFinalIntent, markFinalAcknowledged, pinOrdinaryPayload, markOrdinaryRejected, getAssetAlias,
     readBlob, fingerprintMedia, promoteFingerprint, attachCachedFingerprint, getMedia, getJob, listJobs, listMedia, listAssetAliases, addPin, removePin,

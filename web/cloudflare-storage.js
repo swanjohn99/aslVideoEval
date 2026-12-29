@@ -120,12 +120,11 @@ export class CloudflareStorage extends CloudCacheStorage {
       });
       this.studentResponseStore = createStudentResponseStore({
         accountId:user.id,
-        resolveLocalAsset: async ({jobId}) => {
-          if (!jobId || !this.mediaSession?.awaitSynced) return null;
-          const synced = await this.mediaSession.awaitSynced(jobId);
-          return synced?.asset_id || synced?.asset?.id || synced?.receipt?.asset_id || null;
-        }
+        mediaStorage:this,
+        mediaSession:this.mediaSession,
+        online:()=>!studioConnectivity.isOffline()
       });
+      void this.studentResponseStore.recover().catch(error => console.warn('Student response recovery deferred:', error?.message || error));
       this.teacherClassStore = createTeacherStudioStore({
         accountId:user.id,
         onChange:detail=>{

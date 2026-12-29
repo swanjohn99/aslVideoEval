@@ -159,29 +159,70 @@ export async function acquireLocalMediaUrl(localRef, {
   };
 }
 
+function isTerminalVideoJob(job) {
+  if (!job) return false;
+  return job.stage === 'terminal_failure' ||
+    job.stage === 'authentication_required' ||
+    (job.status === 'failed' && job.stage !== 'retry_wait');
+}
+
 async function resolveVideoId(localId, {storage, session, owner, jobs, aliases, wait, missingJobMessage}) {
   const mediaId = parseLocalMediaId(localId);
-  if (!mediaId) return null;
+  if (!mediaId) return {status: 'uploading', assetId: null};
   const media = session.store?.getMedia ? await session.store.getMedia(mediaId, owner) : null;
   const fromMedia = extractConfirmedAssetId(media);
-  if (fromMedia) return fromMedia;
-  const job = jobs.find(row => row?.mediaId === mediaId) || null;
+  if (fromMedia) return {status: 'ready', assetId: fromMedia};
+  const storedJobId = storage?.records?.get?.(localId)?.job_id || null;
+  const job = jobs.find(row => row?.mediaId === mediaId || (storedJobId && row?.id === storedJobId)) || null;
   const fromJob = extractConfirmedAssetId(job);
-  if (fromJob) return fromJob;
+  if (fromJob) return {status: 'ready', assetId: fromJob};
   const alias = aliases.find(row => row?.mediaId === mediaId) || null;
   const fromAlias = extractConfirmedAssetId(alias);
-  if (fromAlias) return fromAlias;
-  if (!wait) return null;
-  const jobId = job?.id || storage?.records?.get?.(localId)?.job_id || null;
+  if (fromAlias) return {status: 'ready', assetId: fromAlias};
+  if (!wait) {
+    if (isTerminalVideoJob(job)) {
+      return {
+        status: 'failed',
+        assetId: null,
+        failure: {
+          id: localId,
+          mediaId,
+          jobId: job.id || storedJobId || null,
+          stage: job.stage || 'terminal_failure',
+          code: job.stage === 'authentication_required' ? 'AUTH_REQUIRED' : 'MEDIA_UPLOAD_FAILED',
+          message: job.lastError || 'Video upload failed.',
+          recoverable: Boolean(media)
+        }
+      };
+    }
+    if (!job && !storedJobId && !media) {
+      return {
+        status: 'unavailable',
+        assetId: null,
+        failure: {
+          id: localId,
+          mediaId,
+          jobId: null,
+          stage: 'missing',
+          code: 'MEDIA_UNAVAILABLE',
+          message: missingJobMessage,
+          recoverable: false
+        }
+      };
+    }
+    return {status: 'uploading', assetId: null};
+  }
+  const jobId = job?.id || storedJobId || null;
   if (!jobId) {
     throw Object.assign(new Error(missingJobMessage), {status: 422});
   }
   if (job?.status === 'failed' && typeof session.retry === 'function') {
     await session.retry(jobId);
   }
-  if (typeof session.awaitSynced !== 'function') return null;
+  if (typeof session.awaitSynced !== 'function') return {status: 'uploading', assetId: null};
   const synced = await session.awaitSynced(jobId);
-  return extractConfirmedAssetId(synced);
+  const syncedAssetId = extractConfirmedAssetId(synced);
+  return {status: syncedAssetId ? 'ready' : 'uploading', assetId: syncedAssetId};
 }
 
 async function waitForAttachmentSync(attId, {storage, session, owner, eventTarget = globalThis.window}) {
@@ -214,31 +255,52 @@ async function waitForAttachmentSync(attId, {storage, session, owner, eventTarge
 async function resolveLocalVideos(localVideos, ctx) {
   const replacements = new Map();
   const pendingVideos = [];
-  if (!localVideos.size) return {replacements, pendingVideos};
+  const failedVideos = [];
+  const unavailableVideos = [];
+  if (!localVideos.size) return {replacements, pendingVideos, failedVideos, unavailableVideos};
   const jobs = ctx.session.store?.listJobs && ctx.owner ? await ctx.session.store.listJobs(ctx.owner) : [];
   const aliases = ctx.session.store?.listAssetAliases && ctx.owner ? await ctx.session.store.listAssetAliases(ctx.owner) : [];
   for (const localId of localVideos) {
-    const serverAssetId = await resolveVideoId(localId, {...ctx, jobs, aliases});
-    if (!serverAssetId) {
-      pendingVideos.push(localId);
-      if (ctx.wait) return {replacements: null, pendingVideos};
+    const resolved = await resolveVideoId(localId, {...ctx, jobs, aliases});
+    if (resolved.assetId) {
+      replacements.set(localId, resolved.assetId);
       continue;
     }
-    replacements.set(localId, serverAssetId);
+    if (resolved.status === 'failed') {
+      failedVideos.push(resolved.failure);
+      continue;
+    }
+    if (resolved.status === 'unavailable') {
+      unavailableVideos.push(resolved.failure);
+      continue;
+    }
+    pendingVideos.push(localId);
+    if (ctx.wait) return {replacements: null, pendingVideos, failedVideos, unavailableVideos};
   }
-  return {replacements: pendingVideos.length ? null : replacements, pendingVideos};
+  const allResolved = pendingVideos.length === 0 && failedVideos.length === 0 && unavailableVideos.length === 0;
+  return {replacements: allResolved ? replacements : null, pendingVideos, failedVideos, unavailableVideos};
 }
 
 async function resolvePendingAttachments(attachments, ctx) {
   const pendingAttachments = [];
+  const failedAttachments = [];
   if (!attachments.size || !ctx.session.store?.getMedia || !ctx.owner) {
-    return {ready: true, pendingAttachments};
+    return {ready: true, pendingAttachments, failedAttachments};
   }
   for (const attId of attachments) {
     const rec = await ctx.session.store.getMedia(attId, ctx.owner);
     if (rec?.kind !== 'attachment-upload' || rec.status === 'synced') continue;
     if (rec.metadata?.attachmentFailure) {
-      throw Object.assign(new Error(rec.metadata.attachmentFailure.message || 'Attachment upload failed.'), {status: 422});
+      if (ctx.wait) {
+        throw Object.assign(new Error(rec.metadata.attachmentFailure.message || 'Attachment upload failed.'), {status: 422});
+      }
+      failedAttachments.push({
+        id: attId,
+        code: rec.metadata.attachmentFailure.code || 'ATTACHMENT_UPLOAD_FAILED',
+        message: rec.metadata.attachmentFailure.message || 'Attachment upload failed.',
+        recoverable: true
+      });
+      continue;
     }
     if (!ctx.wait) {
       pendingAttachments.push(attId);
@@ -247,10 +309,10 @@ async function resolvePendingAttachments(attachments, ctx) {
     const synced = await waitForAttachmentSync(attId, ctx);
     if (!synced) {
       pendingAttachments.push(attId);
-      return {ready: false, pendingAttachments};
+      return {ready: false, pendingAttachments, failedAttachments};
     }
   }
-  return {ready: pendingAttachments.length === 0, pendingAttachments};
+  return {ready: pendingAttachments.length === 0 && failedAttachments.length === 0, pendingAttachments, failedAttachments};
 }
 
 export function createPendingMediaResolver({
@@ -263,46 +325,117 @@ export function createPendingMediaResolver({
   return async function resolveMedia(entry, {wait = false} = {}) {
     const {localVideos, attachments} = collectLocalMediaRefs(entry);
     if (!localVideos.size && !attachments.size) {
-      return {ready: true, changed: false, entry, pendingVideos: [], pendingAttachments: [], replacements: new Map()};
-    }
-    const session = explicitSession || storage?.mediaSession || null;
-    const owner = explicitOwner ?? storage?.user?.id ?? session?.userId ?? null;
-    if (!session) {
       return {
-        ready: localVideos.size === 0,
+        ready: true,
+        status: 'ready',
         changed: false,
         entry,
-        pendingVideos: [...localVideos],
+        pendingVideos: [],
         pendingAttachments: [],
+        failedVideos: [],
+        failedAttachments: [],
         replacements: new Map()
       };
     }
-    await session.ready;
+    const session = explicitSession || storage?.mediaSession || null;
+    const owner = explicitOwner ?? storage?.user?.id ?? session?.userId ?? null;
+    if (!session || !owner) {
+      return {
+        ready: false,
+        status: 'unavailable',
+        changed: false,
+        entry,
+        pendingVideos: [...localVideos],
+        pendingAttachments: [...attachments],
+        failedVideos: [],
+        failedAttachments: [],
+        replacements: new Map()
+      };
+    }
+    try {
+      await session.ready;
+    } catch {
+      return {
+        ready: false,
+        status: 'unavailable',
+        changed: false,
+        entry,
+        pendingVideos: [...localVideos],
+        pendingAttachments: [...attachments],
+        failedVideos: [],
+        failedAttachments: [],
+        replacements: new Map()
+      };
+    }
+    if (!session.store) {
+      return {
+        ready: false,
+        status: 'unavailable',
+        changed: false,
+        entry,
+        pendingVideos: [...localVideos],
+        pendingAttachments: [...attachments],
+        failedVideos: [],
+        failedAttachments: [],
+        replacements: new Map()
+      };
+    }
     const ctx = {storage, session, owner, wait, eventTarget, missingJobMessage};
-    const {replacements, pendingVideos} = await resolveLocalVideos(localVideos, ctx);
+    const {replacements, pendingVideos, failedVideos, unavailableVideos} = await resolveLocalVideos(localVideos, ctx);
     if (wait && !replacements) {
-      return {ready: false, changed: false, entry, pendingVideos, pendingAttachments: [...attachments], replacements: new Map()};
+      return {
+        ready: false,
+        status: failedVideos.length ? 'failed' : (unavailableVideos.length ? 'unavailable' : 'uploading'),
+        changed: false,
+        entry,
+        pendingVideos,
+        pendingAttachments: [...attachments],
+        failedVideos,
+        failedAttachments: [],
+        replacements: new Map()
+      };
     }
     const attachmentState = await resolvePendingAttachments(attachments, ctx);
     if (!replacements || !attachmentState.ready) {
+      const status = failedVideos.length || attachmentState.failedAttachments.length
+        ? 'failed'
+        : unavailableVideos.length
+          ? 'unavailable'
+          : 'uploading';
       return {
         ready: false,
+        status,
         changed: false,
         entry,
         pendingVideos,
         pendingAttachments: attachmentState.pendingAttachments,
+        failedVideos: [...failedVideos, ...unavailableVideos],
+        failedAttachments: attachmentState.failedAttachments,
         replacements: new Map()
       };
     }
     if (!replacements.size) {
-      return {ready: true, changed: false, entry, pendingVideos: [], pendingAttachments: [], replacements};
+      return {
+        ready: true,
+        status: 'ready',
+        changed: false,
+        entry,
+        pendingVideos: [],
+        pendingAttachments: [],
+        failedVideos: [],
+        failedAttachments: [],
+        replacements
+      };
     }
     return {
       ready: true,
+      status: 'ready',
       changed: true,
       entry: rewriteLocalVideoIds(entry, replacements),
       pendingVideos: [],
       pendingAttachments: [],
+      failedVideos: [],
+      failedAttachments: [],
       replacements
     };
   };

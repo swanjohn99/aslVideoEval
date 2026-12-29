@@ -92,7 +92,8 @@ export function mountSavedWork({storage,accountId,classes,currentAssignment,noti
         entry.append(input,copy);
       }
       const target=currentAssignment();
-      if((work.asset_id||work.assetId||work.jobId)&&target?.definition_revision&&target.can_submit!==false&&
+      const preservedAssetId=work.asset_id||work.assetId||work.localAssetId||null;
+      if((preservedAssetId||work.jobId)&&target?.definition_revision&&target.can_submit!==false&&
          (!work.class_id||target.class_id===work.class_id)){
         const send=document.createElement('button');
         send.textContent='Submit video to '+target.title;
@@ -101,12 +102,18 @@ export function mountSavedWork({storage,accountId,classes,currentAssignment,noti
             !confirm('Have you reviewed the current instructions for '+target.title+' and confirmed with your teacher that you want to submit this recording?'))return;
           send.disabled=true;
           try{
-            const result=work.jobId&&!work.assetId?await storage.mediaSession.awaitSynced(work.jobId):null;
-            const asset_id=work.asset_id||work.assetId||result?.asset_id||result?.asset?.id||result?.receipt?.asset_id;
+            const asset_id=preservedAssetId;
             if(!active()||!asset_id||currentAssignment()!==target)throw Error('Reopen the assignment to retry.');
-            await store.submitVideo({assignment_id:target.id,class_id:target.class_id,
-              assignment_version:target.definition_revision,asset_id,recording_source:work.recording_source});
-            send.textContent='Video submitted';
+            const receipt=await store.submitVideo({
+              assignment_id:target.id,
+              class_id:target.class_id,
+              assignment_version:target.definition_revision,
+              asset_id,
+              recording_source:work.recording_source,
+              mediaJobId:work.jobId||null,
+              mediaAttachment:work.media_attachment||null
+            });
+            send.textContent=receipt?.queued?'Saved on this device · Synchronizing…':'Video submitted';
           }catch(error){send.textContent=error.message+' Retry';send.disabled=false;}
         };
         entry.append(send);

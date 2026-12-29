@@ -47,6 +47,222 @@ import {evaluateStudioPolicy} from '../shared/classes-data/studio-policy.js';
 import {buildAddInstructionPatch} from './studio-authoring-mutations.js';
 import {saveComposerDraft, loadComposerDraft, clearComposerDraft, hasUnsavedComposerDraft} from './studio-draft-state.js';
 import {createTeacherFeedbackController, createReviewDraftStore} from './teacher-feedback-controller.js';
+import {toLocalMediaRef} from './local-media.js';
+
+export function resolveStudentSubmissionDeliveryState(record, {pendingPatches = [], review = [], online = globalThis.navigator?.onLine !== false} = {}) {
+  if (!record?.id) return {state: 'submitted', label: 'Submitted successfully', detail: '', clientRequestId: null};
+  const pending = (pendingPatches || []).find(item => {
+    const comment = item?.patch?.appendComment || item?.patch?.updateComment || null;
+    return comment?.id === record.id;
+  });
+  if (pending) {
+    if (pending.sync_state === 'failed') {
+      return {
+        state: 'failed',
+        label: 'Synchronization failed',
+        detail: pending.sync_error?.message || 'Could not synchronize this submission.',
+        jobId: pending.media_job_id || pending.sync_error?.jobId || null,
+        clientRequestId: pending.client_request_id || null
+      };
+    }
+    if (pending.sync_state === 'synchronizing') {
+      return {
+        state: 'synchronizing',
+        label: 'Synchronizing…',
+        detail: 'Uploading and synchronizing in the background.',
+        jobId: pending.media_job_id || null,
+        clientRequestId: pending.client_request_id || null
+      };
+    }
+    return {
+      state: 'local_saved',
+      label: 'Saved on this device',
+      detail: online ? 'Waiting to synchronize.' : 'Offline — will synchronize when reconnected.',
+      jobId: pending.media_job_id || null,
+      clientRequestId: pending.client_request_id || null
+    };
+  }
+  const preserved = (review || []).find(item => {
+    const comment = item?.patch?.appendComment || item?.patch?.updateComment || null;
+    return comment?.id === record.id;
+  });
+  if (preserved) {
+    return {
+      state: 'review',
+      label: 'Preserved for review',
+      detail: preserved.error?.message || 'Open Saved work to compare or contact your teacher.',
+      jobId: preserved.jobId || null,
+      clientRequestId: preserved.client_request_id || null
+    };
+  }
+  return {state: 'submitted', label: 'Submitted successfully', detail: '', jobId: null, clientRequestId: null};
+}
+
+export async function acceptStudentVideoSubmission({
+  file,
+  storage,
+  userId,
+  selected,
+  intent = null,
+  capturedMs = null,
+  expectedStudentRevision = 0,
+  now = Date.now(),
+  ids = null,
+  onBeforeStoreWrite = null
+} = {}) {
+  if (!file) throw new Error('Select or record a video before submitting.');
+  if (!selected?.id || !userId) throw new Error('Assignment context is unavailable.');
+  const editingRecord = intent?.editingRecord || null;
+  const mode = editingRecord ? 'update' : 'append';
+  const purpose = editingRecord
+    ? editingRecord.purpose
+    : (intent?.purpose === 'studentTimedComment' ? 'studentTimedComment' : 'videoSubmission');
+  const clientRequestId = String(ids?.clientRequestId || uid());
+  const commentId = String(editingRecord?.id || ids?.commentId || uid());
+  const videoInstanceId = String(ids?.videoInstanceId || uid());
+  const recordingSource = file?.recordingSource === 'camera' || file?.recordingSource === 'recorded' ? 'camera' : 'uploaded';
+  const assignmentVersion = selected.definition_revision || 'v1';
+  const owner = {
+    classId: selected.class_id || '',
+    itemType: 'assignment',
+    itemId: selected.id,
+    studentId: userId
+  };
+
+  let mediaId = null;
+  let localRef = null;
+  let jobId = null;
+  let mediaAttachment = null;
+  const session = storage?.mediaSession || null;
+  const target = {accountId: String(userId), kind: 'student-submission', id: String(selected.id)};
+  const destination = {
+    kind: 'submission',
+    filename: file.name || 'submission.webm',
+    assignment_id: String(selected.id),
+    class_id: String(selected.class_id || '')
+  };
+
+  const buildComment = assetRef => (editingRecord
+    ? {
+        ...editingRecord,
+        owner,
+        authorId: userId,
+        authorRole: 'student',
+        content: {richText: [], videos: [{instanceId: videoInstanceId, assetId: assetRef}]},
+        updatedAt: now
+      }
+    : {
+        id: commentId,
+        owner,
+        authorId: userId,
+        authorRole: 'student',
+        purpose,
+        content: {richText: [], videos: [{instanceId: videoInstanceId, assetId: assetRef}]},
+        status: 'published',
+        parentId: purpose === 'studentTimedComment' ? (intent?.parentId || null) : null,
+        videoInstanceId: purpose === 'studentTimedComment' ? (intent?.videoInstanceId || null) : null,
+        timestampMs: purpose === 'studentTimedComment' ? (capturedMs ?? 0) : null,
+        createdAt: now,
+        updatedAt: now
+      });
+
+  let comment = null;
+  if (session?.saveLocal && session?.acceptMedia) {
+    try {
+      if (typeof storage.waitForMediaQueue === 'function') await storage.waitForMediaQueue();
+      else await session.ready;
+      const saved = await session.saveLocal({
+        blob: file,
+        kind: recordingSource === 'camera' ? 'recording' : 'upload',
+        context: {
+          assignment_id: selected.id,
+          class_id: selected.class_id,
+          client_request_id: clientRequestId
+        }
+      });
+      mediaId = saved?.media?.id || saved?.id;
+      if (!mediaId) throw new Error('Local media storage did not return a media ID.');
+      localRef = toLocalMediaRef(mediaId);
+      comment = buildComment(localRef);
+      const studioIntent = {
+        type: 'student-submission',
+        assignment_id: String(selected.id),
+        class_id: String(selected.class_id || ''),
+        assignment_version: assignmentVersion,
+        client_request_id: clientRequestId,
+        mode,
+        comment,
+        recordingSource,
+        attemptId: file?.evaluationAttemptId ?? null,
+        expected_student_revision: expectedStudentRevision
+      };
+      const accepted = await session.acceptMedia({
+        mediaId,
+        destination,
+        target,
+        mutation: {
+          client_request_id: clientRequestId,
+          attachment_token: clientRequestId,
+          filename: file.name || 'submission.webm',
+          recordingSource,
+          studioIntent
+        }
+      });
+      jobId = accepted?.jobId || clientRequestId;
+      mediaAttachment = {target, attachmentToken: clientRequestId, mediaId, pin: accepted?.pin || null};
+      storage.queueThumbnailsForJob?.(jobId, file);
+      storage.records?.set?.(localRef, {
+        id: localRef,
+        job_id: jobId,
+        kind: 'submission',
+        filename: file.name || 'submission.webm',
+        mime: file.type,
+        size: file.size
+      });
+    } catch (error) {
+      throw new Error(
+        `Could not save video on this device (${error?.message || 'storage error'}). Your recording is still preserved; try again before closing.`
+      );
+    }
+  } else if (typeof storage?.saveVideo === 'function') {
+    const saved = await storage.saveVideo(file, destination);
+    localRef = saved.id;
+    jobId = saved.job_id || null;
+    comment = buildComment(localRef);
+  } else {
+    throw new Error('Local video storage is unavailable. Your recording is still preserved; reload and try again.');
+  }
+
+  if (typeof onBeforeStoreWrite === 'function') {
+    await onBeforeStoreWrite({mediaId, jobId, clientRequestId, comment, localRef, mediaAttachment});
+  }
+
+  const store = storage?.studentResponseStore || null;
+  if (!store) {
+    throw new Error('Local student response storage is unavailable.');
+  }
+  const storeMethod = mode === 'update' ? store.updateSubmissionComment : store.appendSubmissionComment;
+  const receipt = await storeMethod.call(store, {
+    assignment_id: selected.id,
+    class_id: selected.class_id,
+    assignment_version: assignmentVersion,
+    comment,
+    recordingSource,
+    attemptId: file?.evaluationAttemptId ?? null,
+    mediaJobId: jobId,
+    mediaAttachment,
+    expected_student_revision: expectedStudentRevision,
+    client_request_id: clientRequestId
+  });
+  if (typeof store.markStarted === 'function') {
+    void store.markStarted({
+      assignment_id: selected.id,
+      class_id: selected.class_id,
+      assignment_version: assignmentVersion
+    }).catch(() => {});
+  }
+  return {comment, localRef, mediaId, jobId, clientRequestId, mediaAttachment, receipt};
+}
 
 /** @type {CloudflareStorage | undefined} */
 let defaultStorage;
@@ -1099,11 +1315,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     say('Instruction saved.');
   }
 
-  async function savePendingComposerVideo() {
+  async function savePendingComposerVideo({allowForegroundSync = true} = {}) {
     if (!pendingFile) return {uploadedAssetId: null, uploadedMediaJobId: null};
     const saved = await storage.saveVideo(pendingFile, {kind: 'submission', filename: pendingFile.name || 'clip.webm'});
     const uploadedMediaJobId = saved.job_id || null;
-    if (saved.job_id && globalThis.navigator?.onLine !== false && storage.mediaSession?.awaitSynced) {
+    if (allowForegroundSync && saved.job_id && globalThis.navigator?.onLine !== false && storage.mediaSession?.awaitSynced) {
       try {
         const synced = await storage.mediaSession.awaitSynced(saved.job_id);
         return {uploadedAssetId: synced?.asset_id || synced?.asset?.id || saved.id, uploadedMediaJobId};
@@ -1112,6 +1328,63 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       }
     }
     return {uploadedAssetId: saved.id, uploadedMediaJobId};
+  }
+
+  function isStudentAssignmentVideoIntent(intent = composerIntent) {
+    return Boolean(
+      !embedded &&
+      !isTeacher &&
+      selected?.is_assignment &&
+      intent &&
+      (isAssignmentSubmissionIntent(intent) || intent.purpose === 'studentTimedComment')
+    );
+  }
+
+  async function acceptAndDisplayStudentVideo(file) {
+    if (!selected || !composerIntent) throw new Error('Assignment context is unavailable.');
+    const intent = composerIntent;
+    const entry = assignmentResponsesByStudent.get(userId);
+    const expectedRevision = entry?.server?.student_revision ?? 0;
+    const result = await acceptStudentVideoSubmission({
+      file,
+      storage,
+      userId,
+      selected,
+      intent,
+      capturedMs,
+      expectedStudentRevision: expectedRevision
+    });
+    const record = await storage?.studentResponseStore?.getResponse?.(selected.id, {refresh: false});
+    const server = record?.server || entry?.server || null;
+    const pendingPatches = record?.pending_patches || [];
+    const review = record?.review || entry?.review || [];
+    const mergedComments = record
+      ? applyPendingStudentPatches(server?.submitted_data?.comments || [], pendingPatches)
+      : (intent.editingRecord
+          ? (entry?.submittedComments || []).map(c => (c.id === result.comment.id ? result.comment : c))
+          : [...(entry?.submittedComments || []), result.comment]);
+    assignmentResponsesByStudent.set(userId, {
+      server,
+      submittedComments: mergedComments,
+      pendingPatches,
+      review,
+      teacherFeedbackDoc: entry?.teacherFeedbackDoc || null,
+      publishedFeedbackDoc: server?.published_feedback_data || entry?.publishedFeedbackDoc || null
+    });
+    if (intent.editingRecord?.purpose === 'videoSubmission') {
+      closeComposer();
+    } else {
+      clearPendingVideo();
+    }
+    renderComments();
+    const videoPlacement = result.comment?.content?.videos?.[0] || null;
+    if (videoPlacement) {
+      loadStageVideo(result.comment, videoPlacement);
+    }
+    say(globalThis.navigator?.onLine === false
+      ? 'Video saved on this device. Will synchronize when reconnected.'
+      : 'Video saved on this device. Synchronizing…');
+    return result;
   }
 
   function buildEditedStudentSubmissionItem({orig, rawRichText, hasText, uploadedAssetId, uploadedMediaJobId, now}) {
@@ -1243,7 +1516,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   }
 
   function submissionSavedMessage(anyQueued, editingRecord) {
-    if (anyQueued) return 'Saved offline. Will submit when reconnected.';
+    if (anyQueued) {
+      return globalThis.navigator?.onLine === false
+        ? 'Saved on this device. Will synchronize when reconnected.'
+        : 'Saved on this device. Synchronizing…';
+    }
     return editingRecord ? 'Response updated.' : 'Response submitted.';
   }
 
@@ -1266,11 +1543,18 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         currentComments = receipt.submitted_data?.comments || currentComments;
       }
     }
+    const latestRecord = await storage?.studentResponseStore?.getResponse?.(selected.id, {refresh: false});
+    const pendingPatches = latestRecord?.pending_patches || entry?.pendingPatches || [];
+    const review = latestRecord?.review || entry?.review || [];
     assignmentResponsesByStudent.set(userId, {
-      server: currentServer,
-      submittedComments: currentComments,
+      server: latestRecord?.server || currentServer,
+      submittedComments: latestRecord
+        ? applyPendingStudentPatches(latestRecord?.server?.submitted_data?.comments || [], pendingPatches)
+        : currentComments,
+      pendingPatches,
+      review,
       teacherFeedbackDoc: entry?.teacherFeedbackDoc || null,
-      publishedFeedbackDoc: entry?.publishedFeedbackDoc || null
+      publishedFeedbackDoc: latestRecord?.server?.published_feedback_data || entry?.publishedFeedbackDoc || null
     });
     if (params.hasText) clearActiveDraft(params.intent);
     closeComposer();
@@ -1389,15 +1673,23 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   async function submitComposer(status = 'published') {
     if (posting || !composerIntent || !selected) return;
+    if (composerEditor.hasPending?.()) {
+      say('Wait for attached files to finish preparing before submitting.', true);
+      return;
+    }
     posting = true;
     say('Saving…');
     try {
+      const intent = composerIntent;
       const {rich_text: rawRichText} = composerEditor.read();
-      await ensureCommentAttachmentsReady(storage, rawRichText);
+      const isAssignmentSubmission = isAssignmentSubmissionIntent(intent);
+      const isStudentAssignment = !embedded && !isTeacher && Boolean(selected?.is_assignment) && (isAssignmentSubmission || intent.purpose === 'studentTimedComment');
+      if (!isStudentAssignment) {
+        await ensureCommentAttachmentsReady(storage, rawRichText);
+      }
       const hasText = hasRichTextContent(rawRichText);
       const hasVideo = Boolean(pendingFile);
       if (!hasText && !hasVideo) throw new Error('Enter text, attach a file, or add a video.');
-      const intent = composerIntent;
       const now = Date.now();
       const commentId = uid();
 
@@ -1405,12 +1697,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         await submitInstructionComposer({rawRichText, hasText, hasVideo, status, now, commentId});
         return;
       }
-      const isAssignmentSubmission = isAssignmentSubmissionIntent(intent);
       if (!isAssignmentSubmission && hasText && hasVideo) {
         throw new Error('Video and text comments must be submitted separately. Remove the video or clear the text.');
       }
       const richText = hasVideo ? [] : rawRichText;
-      const {uploadedAssetId, uploadedMediaJobId} = await savePendingComposerVideo();
+      const {uploadedAssetId, uploadedMediaJobId} = await savePendingComposerVideo({allowForegroundSync: !isStudentAssignment});
 
       if (isAssignmentSubmission || intent.purpose === 'studentTimedComment') {
         await submitStudentAssignmentComposer({intent, rawRichText, hasText, uploadedAssetId, uploadedMediaJobId, now, commentId});
@@ -1455,6 +1746,22 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       badge.textContent = badgeText;
       meta.append(badge);
     }
+    if (!embedded && !isTeacher && selected?.is_assignment &&
+        (isStudentSubmission(record) || record.purpose === 'studentTimedComment') &&
+        record.authorId === userId) {
+      const studentEntry = assignmentResponsesByStudent.get(userId);
+      const delivery = resolveStudentSubmissionDeliveryState(record, {
+        pendingPatches: studentEntry?.pendingPatches || [],
+        review: studentEntry?.review || []
+      });
+      const statusBadge = document.createElement('span');
+      statusBadge.className = 'unit-comment-badge unit-delivery-status';
+      statusBadge.dataset.deliveryStatus = delivery.state;
+      statusBadge.dataset.testid = 'submission-delivery-status';
+      statusBadge.textContent = delivery.label;
+      if (delivery.detail) statusBadge.title = delivery.detail;
+      meta.append(statusBadge);
+    }
     if (record.timestampMs != null) {
       const tsBtn = document.createElement('button');
       tsBtn.type = 'button';
@@ -1484,8 +1791,38 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   }
 
   function appendStudentSubmissionActions(actions, record) {
-    if (embedded || isTeacher || !selected?.is_assignment || !isStudentSubmission(record) || record.authorId !== userId) return;
+    if (embedded || isTeacher || !selected?.is_assignment || record.authorId !== userId) return;
     const studentEntry = assignmentResponsesByStudent.get(userId);
+    if (isStudentSubmission(record) || record.purpose === 'studentTimedComment') {
+      const delivery = resolveStudentSubmissionDeliveryState(record, {
+        pendingPatches: studentEntry?.pendingPatches || [],
+        review: studentEntry?.review || []
+      });
+      if (delivery.state === 'failed') {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'unit-text-button';
+        retryBtn.dataset.retrySubmission = record.id;
+        retryBtn.dataset.testid = 'retry-submission-sync';
+        retryBtn.textContent = 'Retry sync';
+        retryBtn.onclick = async () => {
+          retryBtn.disabled = true;
+          try {
+            if (delivery.jobId && typeof storage?.mediaSession?.retry === 'function') {
+              await storage.mediaSession.retry(delivery.jobId).catch(() => {});
+            }
+            await storage?.studentResponseStore?.flushPending?.(selected.id);
+            say('Retrying synchronization…');
+          } catch (error) {
+            say(error?.message || 'Could not retry synchronization.', true);
+          } finally {
+            retryBtn.disabled = false;
+          }
+        };
+        actions.append(retryBtn);
+      }
+    }
+    if (!isStudentSubmission(record)) return;
     const policy = currentPolicy({studentLocked: Boolean(studentEntry?.server?.locked)});
     const canEdit = record.purpose === 'writtenSubmission'
       ? policy.can('editWrittenSubmission')
@@ -1695,6 +2032,17 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       }
       const conflictNotice = renderFeedbackConflictNotice(studentId, entry);
       if (conflictNotice) groupEl.append(conflictNotice);
+      if (!isTeacher && studentId === userId && Array.isArray(entry.review) && entry.review.length > 0) {
+        const reviewNotice = document.createElement('div');
+        reviewNotice.className = 'unit-feedback-conflict';
+        reviewNotice.dataset.testid = 'student-submission-review-notice';
+        reviewNotice.setAttribute('role', 'status');
+        const firstErr = entry.review[0]?.error?.message || 'A submission could not synchronize automatically.';
+        const p = document.createElement('p');
+        p.textContent = `Preserved for review (${entry.review.length}): ${firstErr} Open Saved work to compare or contact your teacher.`;
+        reviewNotice.append(p);
+        groupEl.append(reviewNotice);
+      }
 
       const submissions = (entry.submittedComments || [])
         .filter(isStudentSubmission)
@@ -1832,17 +2180,21 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     return merged;
   }
 
-  async function loadStudentAssignmentResponses() {
+  async function loadStudentAssignmentResponses({localOnly = false} = {}) {
     const nextMap = new Map();
     const emptyFeedback = {schemaVersion: RECORD_SCHEMA_VERSION, comments: [], annotations: []};
     if (storage?.studentResponseStore?.getResponse) {
-      const record = await storage.studentResponseStore.getResponse(selected.id, {refresh: true});
+      const record = await storage.studentResponseStore.getResponse(selected.id, {refresh: !localOnly});
       const server = record?.server || null;
-      const mergedComments = applyPendingStudentPatches(server?.submitted_data?.comments || [], record?.pending_patches);
-      if (server || mergedComments.length) {
+      const pendingPatches = record?.pending_patches || [];
+      const review = record?.review || [];
+      const mergedComments = applyPendingStudentPatches(server?.submitted_data?.comments || [], pendingPatches);
+      if (server || mergedComments.length || review.length) {
         nextMap.set(userId, {
           server,
           submittedComments: mergedComments,
+          pendingPatches,
+          review,
           teacherFeedbackDoc: null,
           publishedFeedbackDoc: server?.published_feedback_data || emptyFeedback
         });
@@ -1854,6 +2206,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       nextMap.set(userId, {
         server: res.response,
         submittedComments: res.response.submitted_data?.comments || [],
+        pendingPatches: [],
+        review: [],
         teacherFeedbackDoc: null,
         publishedFeedbackDoc: res.response.published_feedback_data || emptyFeedback
       });
@@ -1861,14 +2215,14 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     return nextMap;
   }
 
-  async function loadComments({silent = false, force = false, manifest = null} = {}) {
+  async function loadComments({silent = false, force = false, manifest = null, localOnly = false} = {}) {
     if (destroyed || !selected || embedded) return {changed: false};
     if (!silent) say('Loading…');
     try {
       if (selected.is_assignment) {
         assignmentResponsesByStudent = isTeacher
           ? await loadTeacherAssignmentResponses()
-          : await loadStudentAssignmentResponses();
+          : await loadStudentAssignmentResponses({localOnly});
         renderComments();
         if (!silent) say('');
         return {changed: true};
@@ -1987,6 +2341,20 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       const file = fileInput.files?.[0];
       fileInput.value = '';
       if (!file) return;
+      if (isStudentAssignmentVideoIntent()) {
+        openVideoPopup({
+          file,
+          src: null,
+          assetId: null,
+          title: file.name || 'Review video before submitting',
+          storage,
+          onUse: async acceptedFile => {
+            acceptedFile.recordingSource = 'uploaded';
+            await acceptAndDisplayStudentVideo(acceptedFile);
+          }
+        });
+        return;
+      }
       clearPendingVideo();
       pendingFile = file;
       pendingPreviewUrl = URL.createObjectURL(file);
@@ -2083,6 +2451,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   function handleRecordButtonClick() {
     recordingActive = true;
     const isSub = isAssignmentSubmissionIntent(composerIntent);
+    const isStudentVideo = isStudentAssignmentVideoIntent();
     const timeLimitSeconds = isSub
       ? (selected?.assessment?.time_limit_seconds ?? selected?.time_limit_seconds ?? null)
       : null;
@@ -2090,13 +2459,17 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       ? Boolean(selected?.assessment?.continuous_recording || selected?.continuous_recording_only)
       : false;
     void recordStudentSubmission({
-      submitLabel: 'Attach video',
+      submitLabel: isStudentVideo ? 'Use video' : 'Attach video',
       maxDurationSeconds: timeLimitSeconds,
       continuousRecordingOnly: continuousRecording,
       onClose: () => { recordingActive = false; },
       onSubmit: async recordedFile => {
-        clearPendingVideo();
         recordedFile.recordingSource = 'camera';
+        if (isStudentVideo) {
+          await acceptAndDisplayStudentVideo(recordedFile);
+          return;
+        }
+        clearPendingVideo();
         pendingFile = recordedFile;
         pendingPreviewUrl = URL.createObjectURL(recordedFile);
         if (videoSelectedEl) videoSelectedEl.textContent = recordedFile.name || 'Recorded video';
@@ -2112,8 +2485,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   const unsubscribeStudentResponses = !embedded && !isTeacher && storage?.studentResponseStore?.subscribe
     ? storage.studentResponseStore.subscribe(detail => {
       if (destroyed || !selected?.is_assignment) return;
-      if (Array.isArray(detail?.assignmentIds) && detail.assignmentIds.includes(selected.id) && detail.reason === 'sync') {
-        void loadComments({silent: true});
+      if (Array.isArray(detail?.assignmentIds) && detail.assignmentIds.includes(selected.id) &&
+          ['sync', 'queued', 'status', 'review', 'refresh'].includes(detail.reason)) {
+        void loadComments({silent: true, localOnly: detail.reason !== 'sync'});
       }
     })
     : null;

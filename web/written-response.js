@@ -216,11 +216,18 @@ async function mountBlobWrittenResponse(root,{assignment,accountId,studentRespon
    pendingRequestId=null;pendingText=null;
    delete pane.dataset.sessionDirty;
    clearLocal();
-   renderServerState({
-    ...receipt,
-    published_feedback_data:(await studentResponseStore.getResponse(assignment.id))?.server?.published_feedback_data??null
-   });
-   status.textContent='Written response submitted.';
+   if(receipt?.queued){
+    status.textContent=globalThis.navigator?.onLine===false
+     ?'Saved on this device. Will synchronize when online.'
+     :'Saved on this device. Synchronizing…';
+    void hydrate(false);
+   }else{
+    renderServerState({
+     ...receipt,
+     published_feedback_data:(await studentResponseStore.getResponse(assignment.id))?.server?.published_feedback_data??null
+    });
+    status.textContent='Written response submitted.';
+   }
   }catch(error){
    if(error.code==='REVISION_CONFLICT'||error.code==='VERSION_MISMATCH'||error.code==='SUBMISSION_LOCKED'){
     pendingRequestId=null;pendingText=null;
