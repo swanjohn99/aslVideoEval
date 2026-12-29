@@ -116,6 +116,7 @@ export function createClassBlobController({
   };
 
   async function readRecord(classId){
+    if(typeof classStore.readClass==='function')return classStore.readClass(classId);
     const data=await classStore.hydrate();
     return data.classes?.[classId]||null;
   }
@@ -124,7 +125,8 @@ export function createClassBlobController({
     if(closed)throw workspaceError('CLOSED','Workspace closed.');
     let rec=await readRecord(classId);
     if(!rec)return {status:'clean',record:null};
-    if(isStaleOutbox(rec.outbox)&&typeof classStore.discardOutbox==='function'){
+    const rehashAll=isStaleOutbox(rec.outbox);
+    if(rehashAll&&typeof classStore.discardOutbox==='function'){
       rec=await classStore.discardOutbox(classId,rec.serial);
     }
     if(rec.outbox&&['conflict','rejected'].includes(rec.outbox.status)){
@@ -144,7 +146,9 @@ export function createClassBlobController({
         if(current.working&&!current.marked_for_deletion){
           for(const u of current.working.units||[]){
             for(const item of u.items||[]){
-              if(item.type==='assignment')item.definition_revision=await definitionRevision(item);
+              if(item.type==='assignment'&&(rehashAll||!item.definition_revision)){
+                item.definition_revision=await definitionRevision(item);
+              }
             }
           }
         }

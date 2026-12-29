@@ -30,15 +30,23 @@ export function createLibraryDecoder(){
   }
 }
 
-export function inWorker(message,transfer=[],session=null){
+const defaultWorkerSession={worker:null,url:null};
+let defaultWorkerTail=Promise.resolve(),defaultWorkerIdle;
+
+function runInWorker(message,transfer=[],session=null){
   return new Promise((resolve,reject)=>{
     const url=globalThis.location?.pathname.startsWith('/library')
       ?new URL('../library-compression-worker.js',import.meta.url)
       :new URL('./workspace-compression-worker.js',import.meta.url);
+    if(session?.worker&&session.url&&session.url!==url.href){
+      session.worker.terminate();
+      session.worker=null;
+      session.url=null;
+    }
     const worker=session?.worker||new Worker(url,{type:'module'});
     const finish=(fn,value)=>{
-      if(session&&fn===resolve)session.worker=worker;
-      else{worker.terminate();if(session)session.worker=null;}
+      if(session&&fn===resolve){session.worker=worker;session.url=url.href;}
+      else{worker.terminate();if(session){session.worker=null;session.url=null;}}
       fn(value);
     };
     worker.onmessage=({data})=>data.error?finish(reject,Object.assign(Error(data.error.message),{code:data.error.code,status:data.error.status})):finish(resolve,data.result);
@@ -46,6 +54,24 @@ export function inWorker(message,transfer=[],session=null){
     worker.onmessageerror=()=>finish(reject,Error('Invalid compression worker response'));
     try{worker.postMessage(message,transfer);}catch(e){finish(reject,e);}
   });
+}
+
+export function inWorker(message,transfer=[],session=null){
+  if(session)return runInWorker(message,transfer,session);
+  const result=defaultWorkerTail.then(()=>{
+    clearTimeout(defaultWorkerIdle);
+    return runInWorker(message,transfer,defaultWorkerSession);
+  });
+  const release=()=>{
+    defaultWorkerIdle=setTimeout(()=>{
+      defaultWorkerSession.worker?.terminate();
+      defaultWorkerSession.worker=null;
+      defaultWorkerSession.url=null;
+    },5000);
+    defaultWorkerIdle.unref?.();
+  };
+  defaultWorkerTail=result.then(release,release);
+  return result;
 }
 
 export async function prepareClassSave(record,now=Date.now()) {

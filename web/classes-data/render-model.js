@@ -161,8 +161,18 @@ function copyClass(source,id,name,allocate){
 // Explicit commands are the only teacher mutation seam. Unknown operations
 // fail closed rather than allowing an accidental legacy API write.
 export function applyCommand(input,command,{allocate=newId,now=Date.now,inactiveClasses=[],lockedIds=new Set()}={}){
-  const workspace=copy(input);
+  const workspace={...input,classes:Array.isArray(input?.classes)?input.classes.slice():[]};
   let hit=command.target_id?locate(workspace,command.target_id):null;
+  let previousCourse=null;
+  if(hit&&command.type!=='copy'){
+    const courseIndex=workspace.classes.indexOf(hit.course);
+    previousCourse=hit.course;
+    const clonedCourse=copy(hit.course);
+    workspace.classes[courseIndex]=clonedCourse;
+    hit=hit.kind==='class'
+      ?{kind:'class',course:clonedCourse,parent:null,entity:clonedCourse,records:workspace.classes,index:courseIndex}
+      :locateInClasses([clonedCourse],command.target_id);
+  }
   const inactiveHit=!hit&&command.target_id?locateInClasses(inactiveClasses,command.target_id):null;
   if(command.target_id&&!hit){
     if(inactiveHit){
@@ -196,7 +206,6 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
     if(perms.directLink&&command.type==='rename'&&!perms.actions.canRename)fail('READ_ONLY','Rename linked content at its Library source.');
     if(perms.effectivelyLinked&&command.type==='replace')fail('READ_ONLY','Edit linked content at its Library source.');
   }
-  const previousCourse=hit?.course?copy(hit.course):null;
   const need=()=>{if(!entity)fail('INVALID_EDIT','A target is required.');};
   switch(command.type){
     case 'patch':{
@@ -361,7 +370,7 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
     }
     default:fail('UNSUPPORTED_COMMAND','No experimental mapping for '+command.type);
   }
-  const changedCourse=hit?.course&&workspace.classes.find(c=>c.id===hit.course.id);
+  const changedCourse=command.type!=='copy'&&hit?.course&&workspace.classes.find(c=>c.id===hit.course.id);
   const createdCourses=workspace.classes.filter(c=>!input.classes.some(old=>old.id===c.id));
   for(const course of [...(changedCourse?[changedCourse]:[]),...createdCourses]){
     validateScheduleHierarchy(course);

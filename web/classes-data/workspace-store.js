@@ -22,7 +22,7 @@ export function namespaceKey(namespace){
 /** @param {{accountId: string | number, origin?: string}} options */
 export function teacherClassNamespace({accountId,origin=globalThis.location?.origin||'http://localhost'}={}){
   // Scoped storage epoch for canonical Comment/Annotation class records.
-  return {environment:'staging-classes2',origin,accountId:String(accountId),fixture:'basic',schema:4};
+  return {environment:'staging-classes2',origin,accountId:String(accountId),fixture:'basic',schema:5};
 }
 
 export function classSyncChannelName(namespace){
@@ -192,6 +192,15 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
     return data;
   };
 
+  const readClass=async classId=>{
+    check();
+    const raw=typeof storage.readClass==='function'
+      ?await storage.readClass(classId)
+      :(await storage.readAll()).classes?.[classId]??null;
+    check();
+    return raw?normalizeClassRecord(raw):null;
+  };
+
   const mutateClass=async(classId,fn,serial)=>{
     check();
     const result=await storage.updateClass(classId,current=>{
@@ -231,6 +240,7 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
 
   return {
     hydrate,
+    readClass,
     installCleanClass:(classId,course,meta={},serial)=>mutateClass(classId,cur=>{
       if(cur&&(cur.dirty||cur.outbox))throw workspaceError('LOCAL_CHANGED','Unsaved class changes retained.');
       return cleanClassRecord(classId,course,meta,cur);
@@ -315,8 +325,10 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
 
     freezeClassSave:async(classId,prepare,{releaseId=null}={})=>{
       check();
-      const all=await storage.readAll();
-      const cur=normalizeClassRecord(all.classes[classId]);
+      const raw=typeof storage.readClass==='function'
+        ?await storage.readClass(classId)
+        :(await storage.readAll()).classes?.[classId]??null;
+      const cur=normalizeClassRecord(raw);
       if(!cur||cur.outbox||!cur.dirty)return cur?copy(cur):null;
       const request=await prepare(copy(cur));
       const validSavePayload=request?.action==='save'&&

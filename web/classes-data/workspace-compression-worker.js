@@ -27,7 +27,7 @@ async function gzipJsonBytes(jsonText){
 }
 
 export async function encodeClass(course,now=Date.now()){
-  const validated=await validateSingleClass(structuredClone(course));
+  const validated=await validateSingleClass(course);
   const teacher_bytes=await gzipJsonBytes(JSON.stringify(validated));
   const active=isInactiveClass(validated,now)?0:1;
   const studentObj=projectStudentClass(validated);

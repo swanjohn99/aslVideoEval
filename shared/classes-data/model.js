@@ -185,13 +185,13 @@ export function* classRecords(course) {
   }
 }
 
-export async function* validateClass(records, {seen = new Set(), verifyDefinitions = true} = {}) {
+export async function* validateClass(records, {seen = new Set(), verifyDefinitions = true, clone = true} = {}) {
   let course = null;
   let unit = null;
   for await (const record of records) {
     keys(record, ['kind', 'parent_id', 'value']);
     const v = record.value;
-    canonicalJson(v);
+    if (clone) canonicalJson(v);
     if (record.kind === 'class') {
       if (course || record.parent_id !== null) fail('Invalid class root');
       course = classHeader(v);
@@ -209,7 +209,7 @@ export async function* validateClass(records, {seen = new Set(), verifyDefinitio
     }
     if (seen.has(v.id)) fail('Duplicate entity ID', 'INVALID_DOCUMENT', {entity_ids: [v.id]});
     seen.add(v.id);
-    yield JSON.parse(canonicalJson(record));
+    yield clone ? JSON.parse(canonicalJson(record)) : record;
   }
   if (!course) fail('Missing class root');
 }
@@ -217,7 +217,7 @@ export async function* validateClass(records, {seen = new Set(), verifyDefinitio
 export async function validateSingleClass(course, {validateSchedule = true} = {}) {
   object(course, 'class');
   const seen = new Set();
-  for await (const record of validateClass(classRecords(course), {seen})) {
+  for await (const record of validateClass(classRecords(course), {seen, clone: false})) {
     void record;
   }
   if (validateSchedule) validateScheduleHierarchy(course);
@@ -232,7 +232,7 @@ export async function validateWorkspace(v) {
   array(v.classes, () => {});
   const seen = new Set();
   for (const course of v.classes) {
-    for await (const record of validateClass(classRecords(course), {seen})) {
+    for await (const record of validateClass(classRecords(course), {seen, clone: false})) {
       void record;
     }
     validateScheduleHierarchy(course);

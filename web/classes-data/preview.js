@@ -96,11 +96,15 @@ const classState=id=>latest?.classStates?.[id]||null;
 const button=(label,fn,cls='secondary',disabled=false)=>{const b=el('button',cls,label);b.type='button';b.disabled=disabled;b.onclick=fn;return b;};
 const command=async value=>{if(!canEdit())throw Error('This workspace is read-only.');await adapter.edit(value);};
 
+let refreshQueued=false;
 function refreshOrganizer(){
   if(!adapter||!latest?.dashboard)return Promise.resolve();
+  if(refreshQueued)return loadChain;
+  refreshQueued=true;
   loadChain=loadChain.catch(()=>{}).then(async()=>{
+    refreshQueued=false;
     await organizer.load(account,'teaching',courses());organizerReady=true;renderRows();
-  }).catch(e=>error(e.message));
+  }).catch(e=>{refreshQueued=false;error(e.message);});
   return loadChain;
 }
 function visibleClassIds(){
@@ -268,6 +272,12 @@ async function confirmAndDetach(kind,item,perms){
   if(!confirm(formatDetachConfirmation(kind,item,{workspace:'classes'})))return;
   await command({type:'detach',target_id:item.id});
 }
+function runMenuAction(fn){
+  try{
+    const result=fn();
+    if(result&&typeof result.then==='function')return run(()=>result);
+  }catch(e){error(e.message);}
+}
 function addMenu(kind,parent,enabled){
   return createAddNodeMenu({
     kind,
@@ -287,7 +297,7 @@ function addMenu(kind,parent,enabled){
         baseMessage:`${label} added successfully as a draft.`
       });
     }}),
-    run
+    run:runMenuAction
   });
 }
 function assignmentActivityFor(courseId,assignmentId){
@@ -841,7 +851,12 @@ function renderRows(){
       menu.querySelector(':scope > .row-menu-options').setAttribute('inert','');
     }
   }
-  for(const card of host.querySelectorAll('.teaching-class')){const title=card.querySelector('.class-accordion-row .accordion-name-button'),full=card.querySelector('.hierarchy-full-title');if(title&&full){const hidden=title.clientWidth===0||title.scrollWidth<=title.clientWidth;if(full.hidden!==hidden)full.hidden=hidden;}}
+  const titleVisibility=[];
+  for(const card of host.querySelectorAll('.teaching-class')){
+    const title=card.querySelector('.class-accordion-row .accordion-name-button'),full=card.querySelector('.hierarchy-full-title');
+    if(title&&full)titleVisibility.push([full,title.clientWidth===0||title.scrollWidth<=title.clientWidth]);
+  }
+  for(const [full,hidden] of titleVisibility){if(full.hidden!==hidden)full.hidden=hidden;}
   const status=$('class-search-status'),label=query()?results.length+' matching classes':'';
   if(status.textContent!==label)status.textContent=label;
 }
@@ -940,7 +955,7 @@ function editDialog({kind,item,unit,parent,course,renameOnly=false}){
         await command({type:'patch',target_id:item.id,fields:patch});
       }
     }
-    refreshOrganizer();return true;
+    return true;
   }});
 }
 async function readStatusOrRedirect(){
@@ -1053,6 +1068,7 @@ async function start(){
     store:createClassStore(namespace),
     transport:createPreviewTransport(account),
     prepareSave:prepareClassSave,
+    backgroundAutosave:true,
     onChange:receive,
     onError:e=>error(e.message)
   });

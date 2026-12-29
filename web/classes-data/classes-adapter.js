@@ -24,6 +24,7 @@ export function createClassesAdapter({
   transport,
   prepareSave,
   autosave=true,
+  backgroundAutosave=false,
   releaseId=RELEASE_ID,
   // Preserve the existing cross-tab lock while pre-rename tabs may still be open.
   gate=createActiveAppSession({prefix:'clipresponse:classes2:'}),
@@ -280,6 +281,20 @@ export function createClassesAdapter({
     return outcome.status;
   }
 
+  function scheduleBackgroundCommit(classId){
+    void serial(async()=>{
+      if(!owns()||!online())return;
+      const rec=records[classId];
+      if(!rec||(!rec.dirty&&!rec.outbox))return;
+      await commitClassInternal(classId);
+      if(meta.library_deferred?.[classId]!=null&&!records[classId]?.dirty){
+        await fresh();
+        return;
+      }
+      publish(deriveOverallStatus('saved'));
+    }).catch(()=>{});
+  }
+
   async function saveInternal(targetClassId){
     requireEdit();
     const ids=targetClassId
@@ -528,12 +543,16 @@ export function createClassesAdapter({
         return publish(deriveOverallStatus('clean'));
       }
       records[targetClassId]=next;
-      publish(deriveOverallStatus('dirty'));
+      const dirtySnapshot=publish(deriveOverallStatus('dirty'));
       if(autosave&&online()){
+        if(backgroundAutosave){
+          scheduleBackgroundCommit(targetClassId);
+          return dirtySnapshot;
+        }
         await commitClassInternal(targetClassId);
         return publish(deriveOverallStatus('saved'));
       }
-      return snapshot();
+      return dirtySnapshot;
     }
 
     const existingIds=new Set(Object.keys(records));
@@ -548,9 +567,15 @@ export function createClassesAdapter({
     }
     if(!affectedClass)throw workspaceError('INVALID_EDIT','Could not determine modified class.');
 
-    for(const u of affectedClass.units||[]){
-      for(const item of u.items||[]){
-        if(item.type==='assignment')item.definition_revision=await definitionRevision(item);
+    const needsAllHashes=['copy','create_from_library','insert_from_library','detach'].includes(command.type);
+    const needsTargetedHash=(command.type==='create'&&command.kind==='assignment')||['patch','rename','replace'].includes(command.type);
+    if(needsAllHashes||needsTargetedHash){
+      for(const u of affectedClass.units||[]){
+        for(const item of u.items||[]){
+          if(item.type==='assignment'&&(needsAllHashes||!item.definition_revision||item.id===command.target_id)){
+            item.definition_revision=await definitionRevision(item);
+          }
+        }
       }
     }
 
@@ -559,14 +584,18 @@ export function createClassesAdapter({
     records[affectedClass.id]=await persistClassMutation(affectedClass,isClassCreate||isClassCopy);
     if((isClassCreate||isClassCopy||command.type==='insert_from_library')&&hasLibraryReferences(affectedClass))meta=await classStore.setSyncMeta({library_deferred:{...meta.library_deferred,[affectedClass.id]:meta.library_revision??0}});
     notifyClassUpdated(affectedClass.id,'edited');
-    publish(deriveOverallStatus('dirty'));
+    const dirtySnapshot=publish(deriveOverallStatus('dirty'));
 
     if(autosave&&online()){
+      if(backgroundAutosave){
+        scheduleBackgroundCommit(affectedClass.id);
+        return dirtySnapshot;
+      }
       await commitClassInternal(affectedClass.id);
       if(meta.library_deferred?.[affectedClass.id]!=null&&!records[affectedClass.id]?.dirty)return fresh();
       return publish(deriveOverallStatus('saved'));
     }
-    return snapshot();
+    return dirtySnapshot;
   });}
 
   function validateInstructionalTarget(target,options,rec){
@@ -929,7 +958,13 @@ export function createClassesAdapter({
     loadAssignmentAccommodations,
     saveAssignmentAccommodation,
     snapshot,
-    organizer:(view='teaching')=>organizerData(snapshot().dashboard?.classes_teaching||[],meta.organizer_preferences?.[view]||null,view),
+    organizer:(view='teaching')=>{
+      if(!hydrated)return organizerData([],meta.organizer_preferences?.[view]||null,view);
+      const {active,inactive}=visibleClasses(!owns());
+      const inactiveIds=new Set(inactive.map(c=>c.id));
+      const all=[...active.filter(c=>!inactiveIds.has(c.id)),...inactive];
+      return organizerData(all,meta.organizer_preferences?.[view]||null,view);
+    },
     setOrganizerPreferences:(view,value)=>serial(async()=>{
       requireEdit();
       meta=await classStore.setOrganizerPreferences(view,value);
