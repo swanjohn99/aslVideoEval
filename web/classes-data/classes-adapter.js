@@ -170,27 +170,28 @@ export function createClassesAdapter({
     revalidateSyncOps,
     onAcknowledged:async(classId,updated)=>{
       if(!activeMediaSession||!updated?.saved)return;
-      const latest=await classStore.readClass?.(classId).catch(()=>null);
-      const activeDocs=[latest?.working,latest?.saved,latest?.outbox?.proposed,updated.saved,updated.working].filter(Boolean);
-      const preservedDocs=[];
-      for(const r of Object.values(records)){
-        if(!r)continue;
-        if(r.class_id!==classId){
-          if(r.working)activeDocs.push(r.working);
-          if(r.outbox?.proposed)activeDocs.push(r.outbox.proposed);
-        }
-        if(r.outbox?.status==='conflict'||r.outbox?.status==='rejected'){
-          if(r.working)preservedDocs.push(r.working);
-          if(r.outbox?.proposed)preservedDocs.push(r.outbox.proposed);
-        }
-      }
       await releaseUnusedInstructionMediaPins({
         session:activeMediaSession,
         ownerId:namespace.accountId,
         workspace:'classes',
         documentId:classId,
-        activeDocs,
-        preservedDocs
+        readDocs:async()=>{
+          const latest=await classStore.readClass?.(classId).catch(()=>null);
+          const activeDocs=[latest?.working,latest?.saved,latest?.outbox?.proposed,updated.saved,updated.working].filter(Boolean);
+          const preservedDocs=[];
+          for(const r of Object.values(records)){
+            if(!r)continue;
+            if(r.class_id!==classId){
+              if(r.working)activeDocs.push(r.working);
+              if(r.outbox?.proposed)activeDocs.push(r.outbox.proposed);
+            }
+            if(r.outbox?.status==='conflict'||r.outbox?.status==='rejected'){
+              if(r.working)preservedDocs.push(r.working);
+              if(r.outbox?.proposed)preservedDocs.push(r.outbox.proposed);
+            }
+          }
+          return {activeDocs,preservedDocs};
+        }
       });
     },
     releaseId:activeReleaseId,

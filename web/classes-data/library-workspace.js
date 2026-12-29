@@ -286,27 +286,28 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
   async function releasePinsForEntry(entryId,committedDoc){
     if(!activeMediaSession)return;
     try{
-      const all=(await readAll()).classes||{};
-      const latestRec=all[entryId]||await storage.readClass(entryId).catch(()=>null);
-      const activeDocs=[];
-      const preservedDocs=[];
-      if(committedDoc)activeDocs.push(committedDoc);
-      for(const candidateBytes of [latestRec?.bytes,latestRec?.accepted_bytes,latestRec?.outbox?.bytes]){
-        if(!candidateBytes)continue;
-        try{activeDocs.push(await decodeTimed(candidateBytes));}catch{ /* Skip unreadable bytes. */ }
-      }
-      for(const row of Object.values(all)){
-        if(row?.id===entryId&&row?.status&&['conflict','rejected'].includes(row.status)&&row.bytes){
-          try{preservedDocs.push(await decodeTimed(row.bytes));}catch{ /* Skip unreadable conflict bytes. */ }
-        }
-      }
       await releaseUnusedInstructionMediaPins({
         session:activeMediaSession,
         ownerId:accountId,
         workspace:type,
         documentId:entryId,
-        activeDocs,
-        preservedDocs
+        readDocs:async()=>{
+          const all=(await readAll()).classes||{};
+          const latestRec=all[entryId]||await storage.readClass(entryId).catch(()=>null);
+          const activeDocs=[];
+          const preservedDocs=[];
+          if(committedDoc)activeDocs.push(committedDoc);
+          for(const candidateBytes of [latestRec?.bytes,latestRec?.accepted_bytes,latestRec?.outbox?.bytes]){
+            if(!candidateBytes)continue;
+            try{activeDocs.push(await decodeTimed(candidateBytes));}catch{ /* Skip unreadable bytes. */ }
+          }
+          for(const row of Object.values(all)){
+            if(row?.id===entryId&&row?.status&&['conflict','rejected'].includes(row.status)&&row.bytes){
+              try{preservedDocs.push(await decodeTimed(row.bytes));}catch{ /* Skip unreadable conflict bytes. */ }
+            }
+          }
+          return {activeDocs,preservedDocs};
+        }
       });
     }catch{ /* Best-effort pin cleanup after durable ack. */ }
   }
@@ -384,6 +385,12 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     const knownRev=knownLibraryRevision((await readAll()).meta);
     const baseRev=validRevision(box.base_library_revision)?box.base_library_revision:Math.max(knownRev,0);
     const commitRev=validRevision(receipt.library_revision)?receipt.library_revision:Math.max(knownRev,baseRev+1);
+    const preCurrent=await storage.readClass(rec.id);
+    const isSuperseded=Boolean(preCurrent&&preCurrent.outbox?.save_id!==box.save_id);
+    if(!isSuperseded){
+      const committedDoc=!box.deleted&&rec.bytes?await decodeTimed(rec.bytes).catch(()=>null):null;
+      await releasePinsForEntry(rec.id,committedDoc);
+    }
     let superseded=false;
     const next=await storage.updateClass(rec.id,current=>{
       if(!current)return null;
@@ -415,8 +422,6 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       try{changes?.postMessage(message);}catch{ /* Save succeeded. Cross-tab notification is best effort. */ }
       void Promise.resolve().then(()=>onSaved(message)).catch(()=>{});
     }
-    const committedDoc=next?.bytes?await decodeTimed(next.bytes).catch(()=>null):null;
-    await releasePinsForEntry(rec.id,committedDoc);
     return {status:'saved',record:next};
   }
   async function applyCommitError(rec,box,error){

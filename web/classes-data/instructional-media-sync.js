@@ -667,6 +667,7 @@ export async function releaseUnusedInstructionMediaPins({
   nodeId = null,
   activeDocs = [],
   preservedDocs = [],
+  readDocs = null,
   includeUnpersisted = false
 }) {
   if (!session || !ownerId || !workspace || !documentId) return 0;
@@ -677,9 +678,15 @@ export async function releaseUnusedInstructionMediaPins({
   }
   const store = session.store;
   if (!store?.listDrafts) return 0;
-  const stillReferenced = collectReferencedMediaIds([...activeDocs, ...preservedDocs]);
-  const confirmedById = collectConfirmedRecordIds(activeDocs);
+  // Snapshot persistedTokens BEFORE reading durable workspace docs so a concurrent
+  // write(doc) -> markInstructionIntentPersisted() cannot expose a persisted token
+  // against a stale pre-write document snapshot.
   const drafts = await store.listDrafts(String(ownerId));
+  const resolved = typeof readDocs === 'function' ? await readDocs() : null;
+  const resolvedActive = resolved?.activeDocs ?? activeDocs;
+  const resolvedPreserved = resolved?.preservedDocs ?? preservedDocs;
+  const stillReferenced = collectReferencedMediaIds([...resolvedActive, ...resolvedPreserved]);
+  const confirmedById = collectConfirmedRecordIds(resolvedActive);
   let released = 0;
   for (const draft of drafts || []) {
     if (!draftBelongsToScope(draft, workspace, documentId, nodeId)) continue;

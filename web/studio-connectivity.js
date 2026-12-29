@@ -1,6 +1,16 @@
+export const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
+export const STARTUP_AUTH_TIMEOUT_MS = 5000;
+
+export function isConnectivityError(error, nav = globalThis.navigator) {
+  if (Number.isInteger(error?.status)) return false;
+  if (nav?.onLine === false) return true;
+  return Boolean(error && error.name !== 'AbortError' &&
+    (error.name === 'TimeoutError' || error.name === 'TypeError' || error.code === 'NETWORK_ERROR'));
+}
+
 // Bound control-plane reads and writes, never media transfers. Abort the
 // underlying request as well as releasing callers of non-cooperative transports.
-export async function boundedFetch(fetcher,path,options={},timeout=30000){
+export async function boundedFetch(fetcher,path,options={},timeout=DEFAULT_REQUEST_TIMEOUT_MS){
   const deadline=AbortSignal.timeout(timeout);
   const signal=options.signal?AbortSignal.any([options.signal,deadline]):deadline;
   signal.throwIfAborted();
@@ -14,8 +24,9 @@ export async function boundedFetch(fetcher,path,options={},timeout=30000){
 }
 
 export async function workspaceFetch(path,options={}){
+  const {timeout=DEFAULT_REQUEST_TIMEOUT_MS,...fetchOptions}=options;
   try{
-    const response=await boundedFetch(globalThis.fetch,path,options);
+    const response=await boundedFetch(globalThis.fetch,path,fetchOptions,timeout);
     if(response.status===401)globalThis.window?.dispatchEvent?.(new Event('still-sign-in-required'));
     else if(studioConnectivity.isOffline())void studioConnectivity.probe();
     else studioConnectivity.reportSuccess();
@@ -53,8 +64,7 @@ export function createStudioConnectivity({navigator: nav = globalThis.navigator,
     return () => listeners.delete(listener);
   };
   function reportFailure(error) {
-    if (nav?.onLine === false || (error?.name !== 'AbortError' &&
-      (error?.name === 'TimeoutError' || error?.name === 'TypeError' || error?.code === 'NETWORK_ERROR')))
+    if (isConnectivityError(error, nav))
       update(true);
   }
   function reportSuccess() {

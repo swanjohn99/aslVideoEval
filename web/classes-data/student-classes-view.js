@@ -1,5 +1,6 @@
 import {openClassArchiveExport} from '../class-archive-api.js';
 import {refreshWithReleaseCheck} from '../release-guard.js';
+import {studioConnectivity} from '../studio-connectivity.js';
 // Student Classes view: read-only published/inactive class tree with personal tags & favorites.
 // Shares the per-class student IndexedDB cache (student-studio-store.js) with Student Studio
 // and persists personal tags/favorites separately (student-preferences-store.js).
@@ -146,7 +147,7 @@ export async function startStudentClasses({
     if(!s){label='';}
     else if(s.status==='saving'){label='Saving tags…';}
     else if(s.conflict){label='Tag conflict · Local changes kept';tone='warning';}
-    else if(s.status==='pending-offline'||(s.dirty&&navigator.onLine===false)){label='Tags saved locally · Offline';tone='warning';}
+    else if(s.status==='pending-offline'||(s.dirty&&studioConnectivity.isOffline())){label='Tags saved locally · Offline';tone='warning';}
     else if(s.status==='error'&&s.dirty){label='Tag save pending · Retry when online';tone='warning';}
     else if(s.dirty){label='Saving tags…';}
     else if(s.status==='saved'||s.revision>0){label='Tags saved';tone='success';}
@@ -541,7 +542,7 @@ export async function startStudentClasses({
     if(!silent)onError('');
     renderPreferenceStatus();
     try{
-      if(navigator.onLine===false){
+      if(studioConnectivity.isOffline()){
         setNotice('Offline · Showing cached classes and local tags.');
         return;
       }
@@ -573,6 +574,13 @@ export async function startStudentClasses({
     renderConflictBanner();
     setNotice('Offline · Showing cached classes. Tag edits save locally and sync when reconnected.');
   };
+  const onConnectivityChange=()=>{
+    renderPreferenceStatus();
+    renderConflictBanner();
+    if(studioConnectivity.isOffline()){
+      setNotice('Offline · Showing cached classes. Tag edits save locally and sync when reconnected.');
+    }
+  };
   const onOnline=()=>{
     renderPreferenceStatus();
     renderConflictBanner();
@@ -583,18 +591,19 @@ export async function startStudentClasses({
     void classStore.hydrate().then(applyClasses).catch(error=>onError(error.message));
   });
   const onFocus=()=>{
-    if(document.hidden||navigator.onLine===false)return;
+    if(document.hidden||studioConnectivity.isOffline())return;
     void refreshAll({maxAgeMs:SYNC_FOREGROUND_MAX_AGE_MS,silent:true});
   };
   const onVisibility=()=>{
     if(document.visibilityState==='hidden')void prefsStore.flush();
     else{
       void classStore.hydrate().then(applyClasses).catch(error=>onError(error.message));
-      if(navigator.onLine!==false)void refreshAll({maxAgeMs:SYNC_FOREGROUND_MAX_AGE_MS,silent:true});
+      if(!studioConnectivity.isOffline())void refreshAll({maxAgeMs:SYNC_FOREGROUND_MAX_AGE_MS,silent:true});
     }
   };
   const detachListeners=()=>{
     window.removeEventListener('offline',onOffline);
+    window.removeEventListener('still-studio-connectivity-change',onConnectivityChange);
     window.removeEventListener('still-studio-online',onOnline);
     window.removeEventListener('focus',onFocus);
     document.removeEventListener('visibilitychange',onVisibility);
@@ -611,6 +620,7 @@ export async function startStudentClasses({
     prefsStore.close();
   };
   window.addEventListener('offline',onOffline);
+  window.addEventListener('still-studio-connectivity-change',onConnectivityChange);
   window.addEventListener('still-studio-online',onOnline);
   window.addEventListener('focus',onFocus);
   document.addEventListener('visibilitychange',onVisibility);
@@ -627,7 +637,7 @@ export async function startStudentClasses({
   renderConflictBanner();
   applyClasses(cachedClasses);
 
-  if(navigator.onLine===false){
+  if(studioConnectivity.isOffline()){
     setNotice(projectedCourses.length||cachedClasses.lastSyncedAt
       ? `Offline · Showing ${projectedCourses.length} cached class${projectedCourses.length===1?'':'es'}.`
       : 'Offline with no cached classes yet. Open My Classes online once to sync.');

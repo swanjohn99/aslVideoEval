@@ -12,7 +12,7 @@ async function response(path,options={}){
   return r;
 }
 
-export async function request(path){return (await response(path)).json();}
+export async function request(path,options={}){return (await response(path,options)).json();}
 
 // A workspace can serialize a burst of decodes through one module worker.
 export function createLibraryDecoder(){

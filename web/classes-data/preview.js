@@ -3,6 +3,8 @@ import {openLibraryPicker} from '../class-library-ui.js';
 import {createClassStore,teacherClassNamespace} from './workspace-store.js';
 import {createClassesAdapter} from './classes-adapter.js';
 import {request,createPreviewTransport,prepareClassSave} from './preview-transport.js';
+import {CLASSES_OFFLINE_ACCOUNT_MARKER,resolveClassesShellSession} from './classes-shell-session.js';
+import {studioConnectivity} from '../studio-connectivity.js';
 import {registerClassesOffline} from './offline-shell.js';
 import {refreshWithReleaseCheck} from '../release-guard.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
@@ -182,7 +184,7 @@ function renderSaveStatus(){
   else if(savingWorkspace||s?.sending||s?.status==='sending'){label='Saving changes…';}
   else if(s?.conflictCount>0){label=`Conflict on ${s.conflictCount} class${s.conflictCount===1?'':'es'} · Local changes retained`;tone='warning';}
   else if(s?.rejectedCount>0){label=`Save rejected on ${s.rejectedCount} class${s.rejectedCount===1?'':'es'}`;tone='warning';}
-  else if(s?.status==='pending-offline'||(s?.dirty&&navigator.onLine===false)){label=`Saved locally (${s.dirtyCount}) · Not synced`;tone='warning';}
+  else if(s?.status==='pending-offline'||(s?.dirty&&studioConnectivity.isOffline())){label=`Saved locally (${s.dirtyCount}) · Not synced`;tone='warning';}
   else if(s?.pending){label='Save not confirmed · Retry to verify';tone='warning';}
   else if(s?.dirty){label=`${s.dirtyCount} unsaved class${s.dirtyCount===1?'':'es'}`;tone='warning';}
   else if(last){label='All changes saved';tone='success';}
@@ -219,7 +221,7 @@ function workspaceNoticeText(){
 function renderControls(){
   document.querySelector('.portal-topbar')?.toggleAttribute('data-read-only',latest?.readOnly===true);
   renderSaveStatus();
-  const offline=navigator.onLine===false;
+  const offline=studioConnectivity.isOffline();
   const editableNow=Boolean(writes&&latest&&!latest.readOnly);
   const showSave=editableNow&&(offline||latest.saveableCount>0);
   const showDiscard=editableNow&&(offline||latest.canDiscard);
@@ -1094,9 +1096,9 @@ async function editDialog({kind,item,unit,parent,course,renameOnly=false}){
     return true;
   }});
 }
-async function readStatusOrRedirect(){
+async function readStatusOrRedirect(options={}){
   try{
-    return await request('/status');
+    return await request('/status',options);
   }catch(e){
     if(e?.status===401){
       location.assign('/login?next='+encodeURIComponent('/classes'+location.search));
@@ -1106,6 +1108,7 @@ async function readStatusOrRedirect(){
   }
 }
 let studentMode=false;
+let stopWatchingAccount=null;
 function resolveClassesMode(user){
   const explicit=new URLSearchParams(location.search).get('view');
   if(explicit==='participating')return 'participating';
@@ -1118,11 +1121,6 @@ function readEmbeddedShellUser(){
   if(!rawUser)return null;
   try{return JSON.parse(rawUser);}catch{return null;}
 }
-function hasVerifiedOfflineShellAccount(marker){
-  let verified=null;
-  try{verified=localStorage.getItem(marker);}catch{ /* Require an online identity check. */ }
-  return Boolean(verified&&verified===account);
-}
 function applyOnlineShellStatus(initialStatus,cachedShell){
   shellAccountMatches=!cachedShell||account===initialStatus.account_id;
   account=initialStatus.account_id;
@@ -1134,27 +1132,46 @@ function applyOnlineShellStatus(initialStatus,cachedShell){
   return parsedUser;
 }
 async function resolveShellSession(){
-  let parsedUser=readEmbeddedShellUser();
-  let initialStatus=null;
+  const parsedUser=readEmbeddedShellUser();
   const cachedShell=Boolean(globalThis.navigator?.serviceWorker?.controller?.scriptURL?.endsWith('/classes-offline-sw.js'));
-  const marker='clipresponse:classes-offline-account';
-  if(cachedShell&&navigator.onLine===false&&!hasVerifiedOfflineShellAccount(marker)){
-    notice('Open Classes online with your account before using this workspace offline.');
-    return null;
-  }
-  if(!account||(cachedShell&&navigator.onLine!==false)){
-    if(navigator.onLine===false){notice('Open Classes online once before using this workspace offline.');return null;}
-    initialStatus=await readStatusOrRedirect();
-    if(!initialStatus){
-      try{localStorage.removeItem(marker);}catch{ /* Storage unavailable. */ }
-      return null;
+  const resolved=await resolveClassesShellSession({
+    account,
+    parsedUser,
+    cachedShell,
+    marker:CLASSES_OFFLINE_ACCOUNT_MARKER,
+    readStatus:readStatusOrRedirect,
+    onNotice:notice,
+    onApplyOnlineStatus:applyOnlineShellStatus
+  });
+  if(!resolved)return null;
+  account=resolved.account;
+  shellAccountMatches=resolved.shellAccountMatches;
+  return {parsedUser:resolved.parsedUser,initialStatus:resolved.initialStatus};
+}
+function watchClassesAccount(accountId){
+  stopWatchingAccount?.();
+  stopWatchingAccount=studioConnectivity.watchAccount(accountId);
+  const expired=()=>{
+    try{localStorage.removeItem(CLASSES_OFFLINE_ACCOUNT_MARKER);}catch{ /* Offline storage may be unavailable. */ }
+    closeEmbeddedAuthoring();
+    disposeAuthoringMedia();
+    location.reload();
+  };
+  const storageChanged=event=>{
+    if((event.key===CLASSES_OFFLINE_ACCOUNT_MARKER||event.key===null)&&event.newValue!==String(accountId)){
+      closeEmbeddedAuthoring();
+      disposeAuthoringMedia();
+      location.reload();
     }
-    parsedUser=applyOnlineShellStatus(initialStatus,cachedShell);
-  }
-  if(globalThis.navigator?.onLine===true&&account){
-    try{localStorage.setItem(marker,String(account));}catch{shellAccountMatches=false;}
-  }
-  return {parsedUser,initialStatus};
+  };
+  window.addEventListener('still-sign-in-required',expired,{once:true});
+  window.addEventListener('storage',storageChanged);
+  const prevStop=stopWatchingAccount;
+  stopWatchingAccount=()=>{
+    prevStop?.();
+    window.removeEventListener('still-sign-in-required',expired);
+    window.removeEventListener('storage',storageChanged);
+  };
 }
 async function start(){
   // Authenticated account identity is embedded in the shell so IndexedDB and
@@ -1164,6 +1181,7 @@ async function start(){
   const resolvedSession=await resolveShellSession();
   if(!resolvedSession)return;
   let {parsedUser,initialStatus}=resolvedSession;
+  watchClassesAccount(account);
   mountBackgroundActivity($('background-activity'),{accountId:account});
   if(resolveClassesMode(parsedUser)==='participating'){
     studentMode=true;
@@ -1223,7 +1241,7 @@ $('add-class-from-library').onclick=()=>canEdit()&&run(()=>openLibraryPicker({ca
     mode,
     title,
     canEdit,
-    getDefaults:()=>navigator.onLine===false?Promise.resolve({}):getNewClassSubmissionDefaults(),
+    getDefaults:()=>studioConnectivity.isOffline()?Promise.resolve({}):getNewClassSubmissionDefaults(),
     instantiate:(source,opts)=>libraries().instantiate(source,opts),
     command,
     onAdded:async course=>{
@@ -1241,8 +1259,10 @@ $('discard-reload').onclick=()=>run(()=>{
 $('correct').onclick=()=>run(()=>serverAction(()=>adapter.correctRejected()));
 $('class-search').oninput=()=>{if(studentMode)return;treeState.clearSearch();renderRows();};
 document.addEventListener('click',e=>{for(const d of document.querySelectorAll('.row-menu[open]'))if(!d.contains(e.target))d.open=false;});
-window.addEventListener('offline',()=>{if(!studentMode){renderControls();renderRows();}});
-window.addEventListener('online',()=>{
+const onConnectivityChange=()=>{if(!studentMode){renderControls();renderRows();}};
+window.addEventListener('offline',onConnectivityChange);
+window.addEventListener('still-studio-connectivity-change',onConnectivityChange);
+window.addEventListener('still-studio-online',()=>{
   if(studentMode)return;
   renderControls();
   if(!adapter||!latest?.dashboard)return;
@@ -1254,7 +1274,7 @@ window.addEventListener('online',()=>{
 window.addEventListener('beforeunload',e=>{
   if(!studentMode&&(latest?.dirty||latest?.pending)){e.preventDefault();e.returnValue='';}
 });
-window.addEventListener('pagehide',()=>{if(!studentMode){cancelAuthoringPreload?.();closeEmbeddedAuthoring();disposeAuthoringMedia();clearTimeout(teacherBoundaryTimer);organizer.dispose();libraryCatalog?.close();adapter?.close();}});
+window.addEventListener('pagehide',()=>{stopWatchingAccount?.();stopWatchingAccount=null;if(!studentMode){cancelAuthoringPreload?.();closeEmbeddedAuthoring();disposeAuthoringMedia();clearTimeout(teacherBoundaryTimer);organizer.dispose();libraryCatalog?.close();adapter?.close();}});
 hydrateWorkspaceHeader(document.querySelector('.portal-topbar'),{workspace:'classes'});
 decorateMenuIcons(document.querySelector('.portal-topbar'));
 bindStudioLink($('classes-back'),{preserveTarget:true,allowSameTabFallback:false,getAccountId:()=>account||null,onStatus:reportStudioStatus});

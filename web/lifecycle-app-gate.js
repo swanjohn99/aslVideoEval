@@ -3,7 +3,7 @@
 // The D1 capability endpoint, not a browser feature flag, decides activation.
 import {createActiveAppSession,isClipResponseAppPath,isClipResponseStudioPath,mountActiveAppNotice} from './active-app-session.js';
 import {assertContentLifecycleCapabilities} from './lifecycle-contracts.js';
-import {workspaceFetch,studioConnectivity} from './studio-connectivity.js';
+import {boundedFetch,isConnectivityError,STARTUP_AUTH_TIMEOUT_MS,workspaceFetch,studioConnectivity} from './studio-connectivity.js';
 import {releaseStudioWindowName} from './studio-tab.js';
 
 function showBlockedNotice({session,accountId,onReady,document,window,surface}){
@@ -39,6 +39,8 @@ export async function runGuardedLifecycleApp({
   initialize=null,
   pathname=globalThis.location?.pathname||'',
   fetchImpl=workspaceFetch,offlineUser=null,
+  startupAuthTimeoutMs=STARTUP_AUTH_TIMEOUT_MS,
+  connectivity=studioConnectivity,
   document=globalThis.document,window=globalThis.window,
   locks=globalThis.navigator?.locks,
   createSession=options=>createActiveAppSession(options),
@@ -63,9 +65,14 @@ export async function runGuardedLifecycleApp({
   try{
     if(offlineUser?.id&&window?.localStorage?.getItem(marker)===String(offlineUser.id))identity=offlineUser;
   }catch{ /* Offline storage may be unavailable. */ }
-  if(!identity||!studioConnectivity.isOffline()){
+  if(!identity||!connectivity.isOffline()){
+    const startupSignal=identity&&Number.isFinite(startupAuthTimeoutMs)&&startupAuthTimeoutMs>0
+      ?AbortSignal.timeout(startupAuthTimeoutMs):null;
+    const fetchStartup=path=>startupSignal
+      ?boundedFetch(fetchImpl,path,{...requestOptions,signal:startupSignal},startupAuthTimeoutMs)
+      :fetchImpl(path,requestOptions);
     try{
-      const authResponse=await fetchImpl('/api/auth/status',requestOptions);
+      const authResponse=await fetchStartup('/api/auth/status');
       if(authResponse.status===401)return signIn();
       if(!authResponse.ok){
         const body=await authResponse.json().catch(()=>null);
@@ -75,7 +82,7 @@ export async function runGuardedLifecycleApp({
       const user=(await authResponse.json()).user;
       if(!user?.id)return signIn();
       if(identity?.id!==user.id)identity=null;
-      const response=await fetchImpl('/api/lifecycle/capabilities',requestOptions);
+      const response=await fetchStartup('/api/lifecycle/capabilities');
       if(response.status===401)return signIn();
       if(!response.ok)throw new Error('Cannot verify server lifecycle policy.');
       const caps=await response.json();
@@ -89,7 +96,9 @@ export async function runGuardedLifecycleApp({
       identity=user;
       confirmed=true;
     }catch(error){
-      if(!identity||!studioConnectivity.isOffline()||!['TypeError','TimeoutError'].includes(error.name))throw error;
+      const transportFailure=isConnectivityError(error,window?.navigator??globalThis.navigator);
+      if(transportFailure)connectivity.reportFailure(error);
+      if(!identity||!transportFailure)throw error;
     }
   }
   if(confirmed){
@@ -101,7 +110,7 @@ export async function runGuardedLifecycleApp({
       window?.localStorage?.setItem(marker,String(identity.id));
     }catch{ /* Offline storage may be unavailable. */ }
   }
-  const unwatch=studioConnectivity.watchAccount(identity.id);
+  const unwatch=connectivity.watchAccount(identity.id);
   const expired=()=>{
     try{window.localStorage.removeItem(marker);}catch{ /* Offline storage may be unavailable. */ }
     window?.dispatchEvent?.(new Event('still-account-ended'));
