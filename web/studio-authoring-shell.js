@@ -18,6 +18,7 @@ import {
   resolveInstructionSyncStatus
 } from './classes-data/instructional-media-sync.js';
 import {ADD_TO_LIBRARY_LABEL, formatLibraryCopyStatus} from './classes-data/instructional-actions.js';
+import {showToast} from './clipboard-feedback.js';
 
 function ownerForSource(source, item) {
   return buildInstructionOwner(source, item);
@@ -58,7 +59,7 @@ function hasUnresolvedLocalMedia(item) {
   return refs.localVideos.size > 0 || refs.attachments.size > 0;
 }
 
-function bindAddToLibraryButton(root, {addToLibrary, canWrite, isSyncingMedia, hasPendingMedia, isBusy, report, signal}) {
+function bindAddToLibraryButton(root, {addToLibrary, kind = '', canWrite, isSyncingMedia, hasPendingMedia, isBusy, report, notify = showToast, signal}) {
   const copy = document.createElement('button');
   copy.type = 'button';
   copy.className = 'secondary';
@@ -72,11 +73,17 @@ function bindAddToLibraryButton(root, {addToLibrary, canWrite, isSyncingMedia, h
   copy.onclick = async () => {
     if (!canWrite() || copy.disabled) return;
     if (isSyncingMedia() || hasPendingMedia()) {
-      report(isSyncingMedia() ? 'Wait for the video to finish synchronizing before copying.' : 'Retry pending media before copying.');
+      const message = isSyncingMedia()
+        ? 'Wait for the video to finish synchronizing before copying.'
+        : 'Retry pending media before copying.';
+      report(message);
+      notify?.(message, {error: true});
       return;
     }
     if (isBusy()) {
-      report('Finish the current instruction edit before copying. You do not need to save the parent workspace.');
+      const message = 'Finish the current instruction edit before copying. You do not need to save the parent workspace.';
+      report(message);
+      notify?.(message, {error: true});
       return;
     }
     copy.disabled = true;
@@ -84,8 +91,14 @@ function bindAddToLibraryButton(root, {addToLibrary, canWrite, isSyncingMedia, h
       const result = await addToLibrary();
       if (signal.aborted) return;
       report(formatLibraryCopyStatus(result));
+      const isError = result?.status !== 'saved' && result?.status !== 'pending';
+      notify?.(formatLibraryCopyStatus(result, kind), {error: isError});
     } catch (error) {
-      if (!signal.aborted) report(error.message);
+      if (!signal.aborted) {
+        const message = error?.message || 'Library copy needs attention. See Activity.';
+        report(message);
+        notify?.(message, {error: true});
+      }
     } finally {
       copy.disabled = false;
     }
@@ -425,8 +438,10 @@ export function bindStudioShell(root, options, active, signal) {
   mountAuthoringQuiz({root, stage, entry, readOnly: true, report, signal});
 
   if (!readOnly && options.actions?.addToLibrary) {
+    const copyKind = source.kind || item.library_type || item.type || (entry.is_assignment ? 'assignment' : 'lesson');
     bindAddToLibraryButton(root, {
       addToLibrary: options.actions.addToLibrary,
+      kind: copyKind,
       canWrite,
       isSyncingMedia: () => hasUnresolvedLocalMedia(item),
       hasPendingMedia: () => !retryMedia.hidden,
