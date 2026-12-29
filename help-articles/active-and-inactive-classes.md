@@ -8,7 +8,7 @@ summary: Understand when a published class stays active past its end date, what 
 
 ## Scheduling and publishing a class {#class-schedule}
 
-You can leave both dates blank in a draft. When you choose a start date, the editor suggests an end date 16 weeks into the class. Use the duration slider or choose an end date up to six calendar months after the start. Once saved, you can change either date while the class is editable, but you cannot clear them. If a warning appears, correct the dates before choosing **Done**.
+You can leave both dates blank in a draft. When you choose a start date, the editor suggests an end date 16 weeks into the class. Use the duration slider or choose an end date up to six calendar months after the start. Once saved, you can change either date while the class is editable, but you cannot clear them. You can select future dates even when a unit, lesson or assignment conflicts. The warning identifies the conflicting date. Adjust the class dates or edit the affected item first, then choose **Done**.
 
 Publishing a lesson or assignment also publishes its unit and class. Publishing a unit also publishes its class. **Publish All** includes everything under the selected class or unit. Other drafts stay hidden. Previously published material can become visible again when you publish its parent.
 

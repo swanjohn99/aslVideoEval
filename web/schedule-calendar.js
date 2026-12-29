@@ -36,10 +36,17 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
     input.hidden=true;input.parentElement.after(button);buttons[side]=button;
     button.onclick=()=>{if(active===side){close();return;}active=side;month=null;refresh(true);};
   }
-  period.group.append(panel,status);
-  function other(side){return period.classSchedule?null:getValue(side==='start'?'end':'start');}
+  if(period.classSchedule){
+    panel.querySelector('.schedule-calendar-legend').remove();
+    period.group.append(status,panel);
+  }else period.group.append(panel,status);
+  function other(side){return getValue(side==='start'?'end':'start');}
   function valueFor(side,date){return getValue(side,date);}
-  function canChoose(side,date,constraints){try{return constraints.allowed(valueFor(side,date),side,other(side));}catch{return false;}}
+  function canChoose(side,date,constraints){
+    // Class conflicts are reported after selection, including across month boundaries.
+    if(period.classSchedule)return true;
+    try{return constraints.allowed(valueFor(side,date),side,other(side));}catch{return false;}
+  }
   function close(){const previous=active;active=null;panel.hidden=true;for(const b of Object.values(buttons))b.setAttribute('aria-expanded','false');if(previous)buttons[previous].focus();}
   function choose(date){
     const side=active;if(!canChoose(side,date,getConstraints()))return;
@@ -50,7 +57,7 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
     return Array.from({length:count},(_,i)=>dayOffset(date,i)).some(d=>canChoose(side,d,constraints));
   }
   function renderCalendar(constraints){
-    const side=active,zone=getTimezone(),bounds=constraints.limits(side,other(side));
+    const side=active,zone=getTimezone(),bounds=period.classSchedule?{lower:null,upper:null}:constraints.limits(side,other(side));
     if(!month){
       let date=inputs[side].value||scheduleDate(constraints.inherited(side),zone,side==='end')||scheduleDate(Date.now(),zone);
       if(bounds.lower&&date<boundaryDate(bounds.lower,zone))date=boundaryDate(bounds.lower,zone);
@@ -92,11 +99,23 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
     done.before(...markerLegends);
   }
   panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}});
+  let errorSide='end';
   function warning(){
     const c=getConstraints(),a=getValue('start'),b=getValue('end'),zone=getTimezone();
     if(period.classSchedule){
       const message=classDateError(scheduleDate(a,zone),scheduleDate(b,zone,true));
+      errorSide=a==null?'start':'end';
       if(message)return message;
+      for(const side of ['start','end']){
+        const value=side==='start'?a:b;
+        const [conflict]=c.violations(value,side,other(side));
+        if(!conflict)continue;
+        errorSide=side;
+        if(conflict.kind==='self')return 'The class must end after it starts.';
+        const relation=side==='start'?'after':'before';
+        return 'The class cannot '+side+' '+relation+' the '+conflict.label.toLowerCase()+' on '+formatDate(boundaryDate(conflict,zone))+'.';
+      }
+      return '';
     }
     return c.allowed(a,'start',b)&&c.allowed(b,'end',a)?'':'Resolve conflicting schedule dates before saving.';
   }
@@ -124,7 +143,7 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
       const bounds=constraints.limits('end',a),weekFor=bound=>Math.round((Date.parse(boundaryDate(bound,zone))-Date.parse(baseline))/86400000)+1;
       let min=bounds.lower?Math.max(1,Math.floor(weekFor(bounds.lower)/7)):1;
       let max=bounds.upper?Math.min(maxWeeks,Math.ceil(weekFor(bounds.upper)/7)):maxWeeks;
-      const allowedWeek=w=>{try{return canChoose('end',period.sliderEnd(baseline,w),constraints);}catch{return false;}};
+      const allowedWeek=w=>{try{return constraints.allowed(valueFor('end',period.sliderEnd(baseline,w)),'end',a);}catch{return false;}};
       while(min<=max&&!allowedWeek(min))min++;
       while(max>=min&&!allowedWeek(max))max--;
       range.disabled=start.disabled||min>max;
@@ -139,8 +158,7 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
   }
   return {refresh,valid:()=>!warning(),focusError(){
     refresh();
-    const field=!start.value?buttons.start:buttons.end;
-    field.focus();
+    buttons[errorSide].focus();
     status.scrollIntoView({block:'nearest'});
   }};
 }
