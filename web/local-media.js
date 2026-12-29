@@ -339,46 +339,27 @@ export function createPendingMediaResolver({
     }
     const session = explicitSession || storage?.mediaSession || null;
     const owner = explicitOwner ?? storage?.user?.id ?? session?.userId ?? null;
+    const unavailableResult = () => ({
+      ready: false,
+      status: 'unavailable',
+      changed: false,
+      entry,
+      pendingVideos: [...localVideos],
+      pendingAttachments: [...attachments],
+      failedVideos: [],
+      failedAttachments: [],
+      replacements: new Map()
+    });
     if (!session || !owner) {
-      return {
-        ready: false,
-        status: 'unavailable',
-        changed: false,
-        entry,
-        pendingVideos: [...localVideos],
-        pendingAttachments: [...attachments],
-        failedVideos: [],
-        failedAttachments: [],
-        replacements: new Map()
-      };
+      return unavailableResult();
     }
     try {
       await session.ready;
     } catch {
-      return {
-        ready: false,
-        status: 'unavailable',
-        changed: false,
-        entry,
-        pendingVideos: [...localVideos],
-        pendingAttachments: [...attachments],
-        failedVideos: [],
-        failedAttachments: [],
-        replacements: new Map()
-      };
+      return unavailableResult();
     }
     if (!session.store) {
-      return {
-        ready: false,
-        status: 'unavailable',
-        changed: false,
-        entry,
-        pendingVideos: [...localVideos],
-        pendingAttachments: [...attachments],
-        failedVideos: [],
-        failedAttachments: [],
-        replacements: new Map()
-      };
+      return unavailableResult();
     }
     const ctx = {storage, session, owner, wait, eventTarget, missingJobMessage};
     const {replacements, pendingVideos, failedVideos, unavailableVideos} = await resolveLocalVideos(localVideos, ctx);

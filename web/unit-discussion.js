@@ -98,6 +98,7 @@ export function resolveStudentSubmissionDeliveryState(record, {pendingPatches = 
   return {state: 'submitted', label: 'Submitted successfully', detail: '', jobId: null, clientRequestId: null};
 }
 
+/** @param {any} [args] */
 export async function acceptStudentVideoSubmission({
   file,
   storage,
@@ -130,8 +131,8 @@ export async function acceptStudentVideoSubmission({
   };
 
   let mediaId = null;
-  let localRef = null;
-  let jobId = null;
+  let localRef;
+  let jobId;
   let mediaAttachment = null;
   const session = storage?.mediaSession || null;
   const target = {accountId: String(userId), kind: 'student-submission', id: String(selected.id)};
@@ -166,7 +167,7 @@ export async function acceptStudentVideoSubmission({
         updatedAt: now
       });
 
-  let comment = null;
+  let comment;
   if (session?.saveLocal && session?.acceptMedia) {
     try {
       if (typeof storage.waitForMediaQueue === 'function') await storage.waitForMediaQueue();
@@ -221,7 +222,8 @@ export async function acceptStudentVideoSubmission({
       });
     } catch (error) {
       throw new Error(
-        `Could not save video on this device (${error?.message || 'storage error'}). Your recording is still preserved; try again before closing.`
+        `Could not save video on this device (${error?.message || 'storage error'}). Your recording is still preserved; try again before closing.`,
+        {cause: error}
       );
     }
   } else if (typeof storage?.saveVideo === 'function') {
