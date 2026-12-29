@@ -416,6 +416,9 @@ async function prepareProtectedAssignmentSession({course,unit,item,perms,entryPo
   }catch(err){
     const reason=err?.message||'Go online to verify student participation before editing protected assignment instructions.';
     if(entryPoint==='edit_in_studio'){
+      if(navigator.onLine===false){
+        return {allowed:true,session:{itemId:item.id,mode:'awaiting_verification',reason}};
+      }
       error(reason);
       return {allowed:false,session:{itemId:item.id,mode:'unavailable',reason}};
     }
@@ -1211,6 +1214,7 @@ async function start(){
     transport:createPreviewTransport(account),
     prepareSave:prepareClassSave,
     backgroundAutosave:true,
+    mediaStorage:getAuthoringMedia(),
     onChange:receive,
     onError:e=>error(e.message)
   });

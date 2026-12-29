@@ -1,5 +1,6 @@
-// Reuse the account-scoped media journal for recoverable Studio operations.
-// The attachment intent and upload job are accepted in the same transaction.
+// Legacy compatibility helper retained for existing evaluation recovery tests.
+// Production instructional authoring paths now use
+// web/classes-data/instructional-media-sync.js (no foreground upload wait).
 import {reportActivity} from './background-activity.js';
 
 export function studioMediaIntents(session, scope) {

@@ -4,6 +4,7 @@
 // Uses per-class Web Locks (with an in-process fallback) and a shared BroadcastChannel so
 // Classes and Studio tabs stay strictly serialized and synchronized in both directions.
 import {definitionRevision} from '../../shared/classes-data/model.js';
+import {collectLocalMediaRefs} from '../local-media.js';
 import {
   classSyncChannelName,
   namespaceKey,
@@ -50,11 +51,49 @@ function normalizeCommitReceipt(receipt,request){
   };
 }
 
+function hasPendingMediaRefs(course){
+  if(!course||typeof course!=='object')return false;
+  const refs=collectLocalMediaRefs(course);
+  return refs.localVideos.size>0||refs.attachments.size>0;
+}
+
+async function resolveWorkingCourseMedia(classId,rec,classStore,resolveMedia){
+  if(!rec?.working||rec.marked_for_deletion)return {ready:true,record:rec};
+  if(!hasPendingMediaRefs(rec.working))return {ready:true,record:rec};
+  if(typeof resolveMedia!=='function')return {ready:false,status:'pending-media',record:rec};
+  const resolved=await resolveMedia(rec.working,{wait:false});
+  if(!resolved?.ready){
+    if(resolved?.status==='failed'){
+      const mediaFailure=resolved.failedVideos?.[0]||resolved.failedAttachments?.[0]||{
+        code:'MEDIA_UPLOAD_FAILED',
+        message:'Media upload failed.'
+      };
+      return {ready:false,status:'media-failed',record:rec,mediaFailure};
+    }
+    return {ready:false,status:'pending-media',record:rec};
+  }
+  if(!resolved.changed)return {ready:true,record:rec};
+  const nextCourse=resolved.entry;
+  for(const u of nextCourse.units||[]){
+    for(const item of u.items||[]){
+      if(item?.type==='assignment'){
+        item.definition_revision=await definitionRevision(item);
+      }
+    }
+  }
+  const updated=await classStore.editClass(classId,nextCourse,rec.serial,{
+    awaitingParticipationVerification:rec.awaiting_participation_verification
+  });
+  return {ready:true,record:updated};
+}
+
 export function createClassBlobController({
   namespace,
   classStore,
   transport,
   prepareSave,
+  resolveMedia=null,
+  onAcknowledged=null,
   releaseId=RELEASE_ID,
   online=()=>globalThis.navigator?.onLine!==false,
   onUpdate=()=>{},
@@ -142,6 +181,18 @@ export function createClassBlobController({
     }
 
     if(!rec.outbox){
+      const mediaState=await resolveWorkingCourseMedia(classId,rec,classStore,resolveMedia);
+      if(!mediaState.ready){
+        return {
+          status:mediaState.status,
+          record:mediaState.record,
+          ...(mediaState.mediaFailure?{mediaFailure:mediaState.mediaFailure}:{})
+        };
+      }
+      rec=mediaState.record;
+      if(rec.working&&!rec.marked_for_deletion&&collectLocalMediaRefs(rec.working).localVideos.size>0){
+        return {status:'pending-media',record:rec};
+      }
       const prepareWithCurrentCode=async current=>{
         if(current.working&&!current.marked_for_deletion){
           for(const u of current.working.units||[]){
@@ -168,13 +219,16 @@ export function createClassBlobController({
       const receipt=normalizeCommitReceipt(rawReceipt,box.request);
       const updated=await classStore.acknowledgeClassSave(classId,receipt,rec.serial);
       notify(classId,'saved');
+      if(typeof onAcknowledged==='function'){
+        try{await onAcknowledged(classId,updated);}catch{ /* Best-effort pin cleanup after durable ack. */ }
+      }
       return {status:'saved',record:updated,receipt};
     }catch(error){
       if(box.proposed&&error.status>=400&&error.status<500){
         const restored=await classStore.discardOutbox(classId,rec.serial);
         return {status:'deferred',record:restored,error};
       }
-      const nextStatus=error.code==='WORKSPACE_CHANGED'
+      const nextStatus=error.code==='WORKSPACE_CHANGED'||error.code==='ASSIGNMENT_LOCKED'
         ?'conflict'
         :[400,413,415,422].includes(error.status)
           ?'rejected'

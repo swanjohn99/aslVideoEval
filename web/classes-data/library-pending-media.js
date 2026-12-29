@@ -17,6 +17,6 @@ export function createLibraryMediaResolver({storage} = {}) {
   });
   return async function resolveMedia(entry, {wait = false} = {}) {
     const result = await resolvePending(entry, {wait});
-    return {ready: result.ready, changed: result.changed, entry: result.entry};
+    return {...result, ready: result.ready, changed: result.changed, entry: result.entry};
   };
 }

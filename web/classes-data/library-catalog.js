@@ -8,25 +8,25 @@ import {INSTRUCTIONAL_LIBRARY_TYPES,LIBRARY_TYPES,computeDeletionImpact,instanti
  * @param {{accountId: string, authorize?: (write: boolean) => Promise<boolean>, canWrite?: (type: string) => boolean, canExport?: () => boolean, onSaved?: (message: object) => void}} options
  */
 /**
- * @param {{accountId: string, authorize?: (write: boolean) => Promise<boolean>, canWrite?: (type: string) => boolean, canExport?: () => boolean, onSaved?: (message: object) => void, resolveMedia?: any}} options
+ * @param {{accountId: string, authorize?: (write: boolean) => Promise<boolean>, canWrite?: (type: string) => boolean, canExport?: () => boolean, onSaved?: (message: object) => void, resolveMedia?: any, mediaStorage?: any, mediaSession?: any}} options
  */
-export function createLibraryCatalog({accountId,authorize,canWrite=()=>false,canExport=()=>false,onSaved,resolveMedia=null}){
+export function createLibraryCatalog({accountId,authorize,canWrite=()=>false,canExport=()=>false,onSaved,resolveMedia=null,mediaStorage=null,mediaSession=null}){
   const workspaces=new Map();
   const workspace=type=>{
     if(!LIBRARY_TYPES.includes(type))throw Error('Invalid Library type');
-    if(!workspaces.has(type))workspaces.set(type,createLibraryWorkspace({accountId,type,authorize,canWrite:()=>canWrite(type),canAddCopy:canExport,onSaved,resolveMedia}));
+    if(!workspaces.has(type))workspaces.set(type,createLibraryWorkspace({accountId,type,authorize,canWrite:()=>canWrite(type),canAddCopy:canExport,onSaved,resolveMedia,mediaStorage,mediaSession}));
     return workspaces.get(type);
   };
   // Export is a separate destination edit: acquire its existing gate without disturbing a live editor.
-  async function save(entry){
+  async function save(entry,options=undefined){
     const type=entry.library_type,ws=workspace(type);
-    if(canWrite(type))return ws.save(entry);
+    if(canWrite(type))return ws.save(entry,options);
     if(!canExport())throw Error('This workspace is read-only.');
     const gate=createActiveAppSession({prefix:libraryLockPrefix(type)});
     if(!await gate.acquire(accountId))throw Error('Close the other editor for this Library before adding content.');
-    const destination=createLibraryWorkspace({accountId,type,authorize,onSaved,resolveMedia,
+    const destination=createLibraryWorkspace({accountId,type,authorize,onSaved,resolveMedia,mediaStorage,mediaSession,
       canWrite:()=>gate.snapshot().active&&canExport()});
-    try{return await destination.save(entry);}
+    try{return await destination.save(entry,options);}
     finally{destination.close();gate.release();}
   }
   async function entries(type,{refresh=true}={}){

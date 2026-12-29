@@ -97,7 +97,7 @@ function normalizeSavedLibraryNode(node) {
 }
 
 /**
- * @param {{accountId?: string, workspace?: any, entryId?: string, nodeId?: string, patch?: any, isActive?: () => boolean, now?: number}} [options]
+ * @param {{accountId?: string, workspace?: any, entryId?: string, nodeId?: string, patch?: any, isActive?: () => boolean, now?: number, backgroundCommit?: boolean}} [options]
  */
 export async function saveLibraryAuthoringPatch({
   accountId,
@@ -106,7 +106,8 @@ export async function saveLibraryAuthoringPatch({
   nodeId = entryId,
   patch = {},
   isActive = () => true,
-  now = Date.now()
+  now = Date.now(),
+  backgroundCommit = false
 } = {}) {
   assertEditable({workspace, canEdit: isActive});
   await assertNotBlocked(workspace, entryId);
@@ -117,7 +118,7 @@ export async function saveLibraryAuthoringPatch({
   resolveLibraryAuthoringSource({accountId, entry, nodeId});
   patch = libraryAssessmentPatch(patch);
   const next = patchLibraryEntryContent(entry, patch, {nodeId, now});
-  const result = await workspace.save(next);
+  const result = await workspace.save(next, backgroundCommit ? {backgroundCommit: true} : undefined);
   if (result?.status === 'conflict' || result?.status === 'rejected') {
     throw Error(result.error?.message || 'Could not save Library changes.');
   }
@@ -126,6 +127,7 @@ export async function saveLibraryAuthoringPatch({
   return {
     item: normalizeSavedLibraryNode(resolved.node),
     entry: savedDoc,
-    status: result?.status
+    status: result?.status,
+    pending: result?.status === 'pending'
   };
 }

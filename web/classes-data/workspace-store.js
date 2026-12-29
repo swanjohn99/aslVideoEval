@@ -4,6 +4,11 @@
 
 const copy=value=>structuredClone(value);
 function normalizeClassRecord(record){
+  if(record&&typeof record==='object'){
+    if(!Array.isArray(record.awaiting_participation_verification)){
+      record.awaiting_participation_verification=[];
+    }
+  }
   return record;
 }
 
@@ -238,6 +243,7 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       dirty:false,
       marked_for_deletion:false,
       outbox:null,
+      awaiting_participation_verification:[],
       last_server_save:cur?.last_server_save||null,
       serial:cur?.serial??0
     };
@@ -279,15 +285,19 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
         dirty:true,
         marked_for_deletion:false,
         outbox:null,
+        awaiting_participation_verification:[],
         last_server_save:null,
         serial:0
       };
     }),
 
-    editClass:(classId,course,serial)=>mutateClass(classId,cur=>{
+    editClass:(classId,course,serial,options={})=>mutateClass(classId,cur=>{
       if(cur?.outbox)throw workspaceError('SAVE_PENDING','Finish or discard the pending save for this class.');
       if(!course||course.id!==classId)throw workspaceError('INVALID_EDIT','Invalid class identity.');
       const baseRevision=cur?.revision??0;
+      const awaiting=options?.awaitingParticipationVerification!==undefined
+        ? [...new Set((options.awaitingParticipationVerification||[]).map(String).filter(Boolean))]
+        : [...(cur?.awaiting_participation_verification||[])];
       return {
         class_id:classId,
         working:{...copy(course),revision:baseRevision},
@@ -300,6 +310,7 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
         dirty:true,
         marked_for_deletion:false,
         outbox:null,
+        awaiting_participation_verification:awaiting,
         last_server_save:cur?.last_server_save||null,
         serial:cur?.serial??0
       };
@@ -359,6 +370,23 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       return cur;
     },serial),
 
+    setClassVerificationConflict:(classId,failure,serial)=>mutateClass(classId,cur=>{
+      if(!cur)throw workspaceError('NOT_FOUND','Class no longer exists.');
+      cur.outbox={
+        request:{
+          class_id:classId,
+          base_revision:cur.revision,
+          save_id:'verification-conflict:'+classId,
+          action:'save'
+        },
+        status:'conflict',
+        failure:failure?copy(failure):{code:'ASSIGNMENT_LOCKED',message:'Student participation changed.'},
+        release_id:null,
+        verification_conflict:true
+      };
+      return cur;
+    },serial),
+
     acknowledgeClassSave:(classId,receipt,serial)=>mutateClass(classId,cur=>{
       const req=cur?.outbox?.request;
       if(!req||receipt.save_id!==req.save_id||receipt.revision!==req.base_revision+1)
@@ -377,6 +405,7 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
         dirty:false,
         marked_for_deletion:false,
         outbox:null,
+        awaiting_participation_verification:[],
         last_server_save:{save_id:receipt.save_id,committed_revision:receipt.revision,accepted_at:Date.now()},
         serial:cur.serial
       };

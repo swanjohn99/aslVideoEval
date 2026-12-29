@@ -4,19 +4,22 @@ import {mountUnitDiscussion} from './unit-discussion.js';
 import {mountStudioLayout} from './studio-layout.js';
 import {buildAddInstructionPatch, buildReplaceVideoPatch} from './studio-authoring-mutations.js';
 import {mountAuthoringQuiz} from './studio-authoring-quiz.js';
-import {studioMediaIntents} from './studio-media-intents.js';
+import {collectLocalMediaRefs, parseLocalMediaId} from './local-media.js';
+import {forgetPendingVideoAcceptance} from './classes-data/local-first-sync.js';
+import {
+  acceptInstructionVideo,
+  acceptInstructionVideoReplacement,
+  acceptTimedInstructionVideo,
+  buildInstructionOpKey,
+  buildInstructionOwner,
+  recoverInstructionMediaIntents,
+  releaseUnusedInstructionMediaPins,
+  resolveInstructionSyncStatus
+} from './classes-data/instructional-media-sync.js';
 import {ADD_TO_LIBRARY_LABEL, formatLibraryCopyStatus} from './classes-data/instructional-actions.js';
 
 function ownerForSource(source, item) {
-  if (source.workspace === 'classes') {
-    return {scope: 'class', classId: source.documentId, itemId: item.id};
-  }
-  return {
-    scope: 'library',
-    libraryType: source.workspace,
-    entryId: source.documentId,
-    itemId: item.id
-  };
+  return buildInstructionOwner(source, item);
 }
 
 function instructionEntry(item, source, locked) {
@@ -49,6 +52,11 @@ function moveAccountActions(root, signal) {
   }
 }
 
+function hasUnresolvedLocalMedia(item) {
+  const refs = collectLocalMediaRefs(item);
+  return refs.localVideos.size > 0 || refs.attachments.size > 0;
+}
+
 function bindAddToLibraryButton(root, {addToLibrary, canWrite, isSyncingMedia, hasPendingMedia, isBusy, report, signal}) {
   const copy = document.createElement('button');
   copy.type = 'button';
@@ -63,7 +71,7 @@ function bindAddToLibraryButton(root, {addToLibrary, canWrite, isSyncingMedia, h
   copy.onclick = async () => {
     if (!canWrite() || copy.disabled) return;
     if (isSyncingMedia() || hasPendingMedia()) {
-      report(isSyncingMedia() ? 'Wait for the video to finish saving before copying.' : 'Select Retry pending video before copying.');
+      report(isSyncingMedia() ? 'Wait for the video to finish synchronizing before copying.' : 'Retry pending media before copying.');
       return;
     }
     if (isBusy()) {
@@ -83,6 +91,33 @@ function bindAddToLibraryButton(root, {addToLibrary, canWrite, isSyncingMedia, h
   };
 }
 
+function syncStatusText(item, {online = globalThis.navigator?.onLine !== false, mediaStatus = null} = {}) {
+  const pendingLocal = hasUnresolvedLocalMedia(item);
+  return resolveInstructionSyncStatus({
+    dirty: pendingLocal,
+    pending: pendingLocal,
+    mediaStatus: mediaStatus || (pendingLocal ? 'uploading' : null),
+    online
+  }).label;
+}
+
+async function retryFailedItemMedia(session, item) {
+  if (!session?.store?.listJobs || !session.userId || typeof session.retry !== 'function') return 0;
+  const refs = collectLocalMediaRefs(item);
+  const mediaIds = new Set([...refs.localVideos].map(parseLocalMediaId).filter(Boolean));
+  if (!mediaIds.size) return 0;
+  await session.ready;
+  const jobs = await session.store.listJobs(session.userId);
+  let retried = 0;
+  for (const job of jobs || []) {
+    if (job?.mediaId && mediaIds.has(job.mediaId) && job.status === 'failed') {
+      await session.retry(job.id);
+      retried++;
+    }
+  }
+  return retried;
+}
+
 export function bindStudioShell(root, options, active, signal) {
   const {source, editor, readOnly, isLocked} = options;
   const {mode, storage, initialItem} = readOnly
@@ -100,126 +135,185 @@ export function bindStudioShell(root, options, active, signal) {
   moveAccountActions(root, signal);
 
   let item = initialItem;
-  let saving = false;
+  let activeSaveCount = 0;
+  let saveChain = Promise.resolve();
+  let replacing = false;
   const canWrite = () => !readOnly && active();
   const entry = instructionEntry(item, source, isLocked?.());
+  const session = storage?.mediaSession;
+  const report = message => { if (!signal.aborted && status) status.textContent = message; };
 
-  const save = async patch => {
-    if (!canWrite() || saving) throw Error('This item is busy or no longer editable.');
-    const latest = editor.getItem();
-    if (latest.id !== item.id ||
-        JSON.stringify(latest.comments || []) !== JSON.stringify(item.comments || []) ||
-        JSON.stringify(latest.annotations || []) !== JSON.stringify(item.annotations || [])) {
-      throw Error('Instructions changed. Reopen Studio before saving.');
-    }
-    saving = true;
-    try {
-      item = await editor.savePatch(patch, {signal, active: canWrite});
-      return item;
-    } finally {
-      saving = false;
-    }
+  const save = patch => {
+    const run = saveChain.then(async () => {
+      if (!canWrite() || signal.aborted) throw Error('This item is no longer editable.');
+      const latest = editor.getItem();
+      if (latest.id !== item.id) {
+        throw Error('Instructions changed. Reopen Studio before saving.');
+      }
+      activeSaveCount++;
+      try {
+        const nextItem = await editor.savePatch(patch, {signal, active: canWrite});
+        item = nextItem;
+        return nextItem;
+      } finally {
+        activeSaveCount--;
+      }
+    });
+    saveChain = run.catch(() => {});
+    return run;
   };
 
-  let replacing = false;
-  const session = storage?.mediaSession;
-  const mediaIntents = readOnly || !session?.userId ? null : studioMediaIntents(session, ['instructions', source]);
   const retryMedia = document.createElement('button');
   retryMedia.type = 'button';
   retryMedia.textContent = 'Retry pending video';
   retryMedia.hidden = true;
   status.after(retryMedia);
   signal.addEventListener('abort', () => retryMedia.remove(), {once: true});
-  let recovering = false;
-  let syncingMedia = false;
+
+  const applySavedInstructionState = nextItem => {
+    if (signal.aborted || !nextItem) return;
+    const next = instructionEntry(nextItem, source, isLocked?.());
+    discussion.updateEntry({...next, id: next.id || entry.id});
+    entry.id = next.id;
+    entry.comments = next.comments;
+    entry.annotations = next.annotations;
+  };
 
   const updateInstruction = async patch => {
     if (!patch || !canWrite() || isLocked?.()) {
       throw Error('Instructions are no longer editable. The pending video is retained.');
     }
-    await save(patch);
-    if (signal.aborted) return;
-    const next = instructionEntry(item, source, isLocked?.());
-    discussion.updateEntry({...next, id: entry.id});
-    entry.comments = next.comments;
-    entry.annotations = next.annotations;
+    const nextItem = await save(patch);
+    applySavedInstructionState(nextItem);
+    return nextItem;
   };
 
-  async function applyPendingMediaIntent(intent, assetId, reviewChanges) {
-    const latest = editor.getItem();
-    const targetId = intent.record?.commentId || intent.rowId;
-    const existing = (latest.comments || []).find(comment => comment.id === targetId);
-    if (existing?.content?.videos?.some(v => v.assetId === assetId)) return true;
-    if (JSON.stringify(latest) !== JSON.stringify(intent.base)) {
-      if (!reviewChanges) {
-        throw Error('Instructions changed. Pending video retained on this device. Use Retry pending video to review.');
-      }
-      if (!intent.record && !existing) {
-        throw Error('The original instruction was removed. The pending video remains on this device.');
-      }
-      if (!confirm('Apply the pending video to this original item using its current instructions?')) return false;
-      item = latest;
-    }
-    if (!intent.record) {
-      const built = buildReplaceVideoPatch(latest, intent.rowId, {
-        assetId,
-        videoInstanceId: intent.videoInstanceId || null,
-        detachAnnotations: Boolean(intent.detachAnnotations)
-      });
-      await updateInstruction(built.patch);
-      return true;
-    }
-    const built = buildAddInstructionPatch(latest, {
-      id: intent.record.commentId,
-      richText: [],
-      body: '',
-      assetId,
-      status: intent.record.status || 'published',
-      createdAt: intent.record.createdAt
-    }, {
-      owner: entry.owner,
-      authorId: source.accountId || 'teacher'
-    });
-    await updateInstruction(built.patch);
-    return true;
-  }
+  const releaseUnusedPins = () => {
+    if (!session?.userId) return;
+    void releaseUnusedInstructionMediaPins({
+      session,
+      ownerId: session.userId,
+      workspace: source.workspace,
+      documentId: source.documentId,
+      activeDocs: [item]
+    }).catch(() => {});
+  };
 
-  async function resumeMedia(reviewChanges = false) {
-    if (!mediaIntents || recovering || !canWrite()) return;
-    recovering = true;
+  const runRecovery = async () => {
+    if (readOnly || !session?.userId || !canWrite()) return;
     try {
-      const pending = await mediaIntents.pending();
-      if (!canWrite()) return;
-      retryMedia.hidden = !pending.length;
-      if (pending.length) syncingMedia = true;
-      for (const row of pending) {
-        status.textContent = 'Video saved locally. Synchronizing… You may go Back and reopen this item to resume.';
-        const assetId = await mediaIntents.resolve(row, {retry: reviewChanges});
-        if (!canWrite()) return;
-        if (!await applyPendingMediaIntent(row.studioIntent, assetId, reviewChanges)) return;
-        await mediaIntents.complete(row);
-        if (!canWrite()) return;
+      await recoverInstructionMediaIntents({
+        storage,
+        source,
+        getItem: () => {
+          try { return editor.getItem(); } catch { return item; }
+        },
+        applyPatch: async patch => {
+          await updateInstruction(patch);
+        },
+        isActive: canWrite,
+        onStatus: ({recovered}) => {
+          if (recovered > 0) report(syncStatusText(item));
+        }
+      });
+    } catch (error) {
+      if (canWrite()) {
+        report(error?.message || 'Could not recover pending media.');
+        retryMedia.hidden = false;
+      }
+    }
+  };
+
+  retryMedia.onclick = async () => {
+    if (!canWrite()) return;
+    try {
+      await retryFailedItemMedia(session, item);
+      await runRecovery();
+      await editor.retrySync?.();
+      if (!signal.aborted) {
         retryMedia.hidden = true;
-        status.textContent = 'Video saved.';
+        report(syncStatusText(item));
       }
     } catch (error) {
       if (canWrite()) {
-        status.textContent = error.message;
+        report(error?.message || 'Retry failed.');
         retryMedia.hidden = false;
       }
-    } finally {
-      recovering = false;
-      syncingMedia = false;
     }
+  };
+
+  if (!readOnly && session?.userId) {
+    void runRecovery();
   }
 
-  retryMedia.onclick = () => void resumeMedia(true);
-  if (mediaIntents) void resumeMedia();
+  const acceptAndInsertInstructionVideo = async (file, record = {}) => {
+    if (!canWrite() || isLocked?.()) throw Error('Instructions are locked.');
+    const latest = editor.getItem();
+    const accepted = await acceptInstructionVideo({
+      file,
+      storage,
+      source,
+      item: latest,
+      owner: entry.owner,
+      commentId: record?.commentId || null,
+      videoInstanceId: record?.videoInstanceId || null,
+      createdAt: record?.createdAt || Date.now(),
+      status: record?.status || 'published'
+    });
+    const current = editor.getItem();
+    const built = buildAddInstructionPatch(current, {
+      id: accepted.commentId,
+      videoInstanceId: accepted.videoInstanceId,
+      richText: [],
+      body: '',
+      assetId: accepted.localRef,
+      status: accepted.comment.status,
+      createdAt: accepted.comment.createdAt
+    }, {
+      owner: entry.owner,
+      authorId: String(source.accountId || 'teacher')
+    });
+    const nextItem = built.patch ? await updateInstruction(built.patch) : current;
+    forgetPendingVideoAcceptance(file, buildInstructionOpKey(source, accepted.commentId));
+    report(syncStatusText(nextItem));
+    const savedComment = (nextItem.comments || []).find(c => c?.id === accepted.commentId) || accepted.comment;
+    return {
+      item: nextItem,
+      comment: savedComment,
+      videoPlacement: savedComment?.content?.videos?.[0] || null,
+      accepted
+    };
+  };
+
+  const acceptAndInsertTimedInstructionVideo = async ({file, annotation}) => {
+    if (!canWrite() || isLocked?.()) throw Error('Instructions are locked.');
+    const latest = editor.getItem();
+    const accepted = await acceptTimedInstructionVideo({
+      file,
+      storage,
+      source,
+      item: latest,
+      annotation
+    });
+    const current = editor.getItem();
+    const nextAnnotations = (Array.isArray(current.annotations) ? current.annotations : [])
+      .filter(a => a?.id !== accepted.comment.id);
+    nextAnnotations.push(accepted.comment);
+    const nextItem = await updateInstruction({
+      comments: Array.isArray(current.comments) ? current.comments : [],
+      annotations: nextAnnotations
+    });
+    forgetPendingVideoAcceptance(file, buildInstructionOpKey(source, `timed:${annotation.id}`));
+    report(syncStatusText(nextItem));
+    const entries = (nextItem.annotations || []).filter(a => a?.videoInstanceId === annotation.videoInstanceId);
+    return {annotation: accepted.comment, entries, item: nextItem};
+  };
 
   const replaceVideo = row => {
     const placement = row?.content?.videos?.[0];
     if (!placement) return;
-    const dependentCount = (item.annotations || []).filter(a => a?.videoInstanceId === placement.instanceId).length;
+    const latestBeforeConfirm = editor.getItem();
+    const dependentCount = (latestBeforeConfirm.annotations || []).filter(a => a?.videoInstanceId === placement.instanceId).length;
     const message = dependentCount > 0
       ? `Replace this video? This will remove ${dependentCount} timed instruction${dependentCount === 1 ? '' : 's'} attached to it.`
       : 'Replace this video?';
@@ -231,22 +325,32 @@ export function bindStudioShell(root, options, active, signal) {
       if (!file || !canWrite() || replacing || isLocked?.()) return;
       if (!confirm(message)) return;
       replacing = true;
-      status.textContent = 'Uploading replacement…';
+      report('Saving replacement on this device…');
       try {
-        if ((await mediaIntents.pending()).length) {
-          throw Error('Finish or retry the pending video replacement first.');
-        }
-        await mediaIntents.enqueue(file, {
-          title: item.title,
+        const current = editor.getItem();
+        const accepted = await acceptInstructionVideoReplacement({
+          file,
+          storage,
+          source,
+          item: current,
           rowId: row.id,
-          videoInstanceId: placement.instanceId,
-          detachAnnotations: dependentCount > 0,
-          base: structuredClone(editor.getItem())
+          oldVideoInstanceId: placement.instanceId,
+          detachAnnotations: dependentCount > 0
         });
-        replacing = false;
-        void resumeMedia();
+        const afterAccept = editor.getItem();
+        const built = buildReplaceVideoPatch(afterAccept, row.id, {
+          assetId: accepted.localRef,
+          videoInstanceId: placement.instanceId,
+          newVideoInstanceId: accepted.videoInstanceId,
+          detachAnnotations: dependentCount > 0
+        });
+        const nextItem = await updateInstruction(built.patch);
+        forgetPendingVideoAcceptance(file, buildInstructionOpKey(source, `${row.id}:replace:${accepted.videoInstanceId}`));
+        releaseUnusedPins();
+        report(syncStatusText(nextItem));
       } catch (error) {
-        status.textContent = error.message;
+        report(error?.message || 'Could not replace video.');
+        retryMedia.hidden = false;
       } finally {
         replacing = false;
       }
@@ -273,18 +377,9 @@ export function bindStudioShell(root, options, active, signal) {
     storage,
     stageHeaderTarget: header ? stageMeta : null,
     isQuizMode: () => false,
-    onQueueInstructionVideo: readOnly ? null : async (file, record) => {
-      if (!canWrite() || isLocked?.()) throw Error('Instructions are locked.');
-      if ((await mediaIntents.pending()).length) {
-        throw Error('Finish or retry the pending instruction video first.');
-      }
-      await mediaIntents.enqueue(file, {
-        title: item.title,
-        record,
-        base: structuredClone(editor.getItem())
-      });
-      void resumeMedia();
-    },
+    onAcceptInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
+    onAcceptTimedInstructionVideo: readOnly ? null : acceptAndInsertTimedInstructionVideo,
+    onQueueInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
     onInstructionAction(row, actions) {
       if (!row?.content?.videos?.length) return;
       const button = document.createElement('button');
@@ -294,21 +389,21 @@ export function bindStudioShell(root, options, active, signal) {
       button.textContent = 'Replace video';
       button.onclick = event => {
         event.stopPropagation();
-        if (canWrite() && !discussion.hasPendingWork()) replaceVideo(row);
-        else status.textContent = 'Finish your current edit first.';
+        if (canWrite() && !replacing) replaceVideo(row);
+        else report('Finish your current edit first.');
       };
       actions.append(button);
     },
     onSaveInstructionRecords: readOnly ? null : async ({comments, annotations}) => {
-      await save({comments, annotations});
-      entry.comments = comments;
-      entry.annotations = annotations;
+      const nextItem = await save({comments, annotations});
+      entry.comments = nextItem.comments || comments;
+      entry.annotations = nextItem.annotations || annotations;
+      releaseUnusedPins();
     }
   });
   signal.addEventListener('abort', () => discussion.destroy(), {once: true});
   mountStudioLayout(root.querySelector('.workspace'), signal);
 
-  const report = message => { status.textContent = message; };
   // Video quiz authoring is explicitly deferred: preserve approved UI controls disabled.
   mountAuthoringQuiz({root, stage, entry, readOnly: true, report, signal});
 
@@ -316,16 +411,16 @@ export function bindStudioShell(root, options, active, signal) {
     bindAddToLibraryButton(root, {
       addToLibrary: options.actions.addToLibrary,
       canWrite,
-      isSyncingMedia: () => syncingMedia,
+      isSyncingMedia: () => hasUnresolvedLocalMedia(item),
       hasPendingMedia: () => !retryMedia.hidden,
-      isBusy: () => saving || replacing || syncingMedia || !retryMedia.hidden || discussion.hasPendingWork(),
+      isBusy: () => activeSaveCount > 0 || replacing || hasUnresolvedLocalMedia(item) || !retryMedia.hidden || discussion.hasPendingWork(),
       report,
       signal
     });
   }
   return () => ({
     recording: discussion.isRecording(),
-    saving: saving || replacing,
+    saving: activeSaveCount > 0 || replacing,
     dirty: discussion.hasPendingWork()
   });
 }

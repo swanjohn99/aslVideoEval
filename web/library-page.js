@@ -72,7 +72,7 @@ async function boot(user=null){
   const start=async acquired=>{
     const owns=()=>acquired&&sessionActive()&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id));
     catalog=createLibraryCatalog({accountId:identity.id,authorize,onSaved:isResponse?undefined:()=>syncLibraryClasses(identity.id),
-      canWrite:kind=>kind===blobType&&owns(),canExport:owns,resolveMedia:createLibraryMediaResolver({storage})});
+      canWrite:kind=>kind===blobType&&owns(),canExport:owns,resolveMedia:createLibraryMediaResolver({storage}),mediaStorage:storage});
     workspace=catalog.workspace(blobType);
     async function resume(){
       if(!owns()||isResponse)return;
@@ -123,7 +123,8 @@ async function openLibraryAuthoring(target){
         entryId:resolved.source.documentId,
         nodeId:resolved.source.nodeId,
         patch,
-        isActive:active
+        isActive:active,
+        backgroundCommit:true
       });
       currentItem=result.item;
       void libraryBrowser?.syncLocal?.();
