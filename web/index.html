@@ -358,6 +358,7 @@
     </button>
     </h2>
     <button type="button" class="quiet small unit-add-instruction unit-fixed-add-instruction" data-fixed-add-instruction data-add-instruction data-authoring-text aria-controls="unit-stage-composer" hidden>+ Add instruction</button>
+    <button type="button" class="quiet small unit-how-to-edit" data-how-to-edit data-testid="how-to-edit-button" hidden><span aria-hidden="true">ⓘ</span> How to edit</button>
     </div>
     </div>
     </header>
@@ -379,6 +380,19 @@
     </div>
     </div>
     </aside>
+    <dialog class="unit-how-to-edit-dialog" data-how-to-edit-dialog data-testid="how-to-edit-dialog" aria-labelledby="unit-how-to-edit-title">
+    <div class="unit-how-to-edit-card">
+    <header class="unit-how-to-edit-header">
+    <h2 id="unit-how-to-edit-title" data-how-to-edit-title>How to edit</h2>
+    <button type="button" class="quiet small unit-how-to-edit-close" data-how-to-edit-close data-testid="how-to-edit-close">Close</button>
+    </header>
+    <div class="unit-how-to-edit-body" data-how-to-edit-body></div>
+    <footer class="unit-how-to-edit-footer">
+    <button type="button" class="quiet small" data-how-to-edit-retry data-testid="how-to-edit-retry" hidden>Retry</button>
+    <button type="button" class="primary small" data-how-to-edit-close-bottom>Close</button>
+    </footer>
+    </div>
+    </dialog>
   </template><!-- /html-partial -->
   <template id="studio-content-card-template">
     <button type="button" class="teacher-content-button" aria-controls="unit-comments-panel">

@@ -1389,6 +1389,18 @@ export function createCommentController({
     request: send,
     queueMutation,
     appendComment(args) {
+      if (args?.scope === 'teacher') {
+        return Promise.reject(Object.assign(
+          new Error('Teachers cannot post standalone lesson comments. Reply to a student comment instead.'),
+          {code: 'FORBIDDEN', status: 403}
+        ));
+      }
+      if (args?.scope === 'replies' && (!args?.studentId || !args?.comment?.parentId)) {
+        return Promise.reject(Object.assign(
+          new Error('Teacher lesson replies must target a student comment.'),
+          {code: 'INVALID_REQUEST', status: 400}
+        ));
+      }
       return queueMutation({...args, operation: {appendComment: args.comment}});
     },
     updateComment(args) {

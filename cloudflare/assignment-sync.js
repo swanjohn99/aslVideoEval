@@ -37,6 +37,7 @@ export async function loadParticipation(db,owner,classId,ids){
     ),
     submitted_eligible AS (SELECT id,uid FROM eligible INTERSECT SELECT id,uid FROM submitted_work)
     SELECT t.id,EXISTS(SELECT 1 FROM work WHERE id=t.id) AS retained,
+      EXISTS(SELECT 1 FROM class_blob_assignment_restrictions r WHERE r.class_id=(SELECT cid FROM scope) AND r.assignment_id=t.id) AS restricted,
       (SELECT json_group_array(uid) FROM eligible WHERE id=t.id) AS authorized,
       (SELECT json_group_array(uid) FROM participating WHERE id=t.id) AS started,
       (SELECT json_group_array(uid) FROM submitted_eligible WHERE id=t.id) AS submitted
@@ -45,6 +46,7 @@ export async function loadParticipation(db,owner,classId,ids){
   return results.map(row=>({
     ...row,
     retained:Boolean(row.retained),
+    restricted:Boolean(row.restricted),
     authorized:JSON.parse(row.authorized),
     started:JSON.parse(row.started),
     submitted:JSON.parse(row.submitted)
