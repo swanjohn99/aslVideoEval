@@ -271,6 +271,10 @@ The owner approved the tooling scenarios in the implementation conversation on 2
 
 The owner approved the [scenario matrix](pr-validation-planner.md) in the [#650](https://github.com/swanjohn99/aslVideoEval/pull/650) implementation conversation on December 27, 2026. Seven automated tests in `tests/pr-validation-plan.test.js` run through `test:quality`. They cover check combinations, monotonicity, protected paths, Git history, moves, file modes, base isolation and report parity. The unchanged planner failed the report assertion at RED. All seven passed locally at GREEN. Actual hosted reporting requires the planner on the target branch. No browser or manual scenarios apply.
 
+### Focused content checks (#639, part 2)
+
+The owner approved the [Part 2 scenario matrix](pr-validation-planner.md) in the implementation conversation for [#651](https://github.com/swanjohn99/aslVideoEval/pull/651) on December 27, 2026. Six new automated tests in `tests/pr-content.test.js` are selected by `test:quality`. Five failed on the original tooling, including the mixed broken-link assertion. Original replay already passed. All six passed locally after implementation. A separate local run of the workflow step with a mixed change passed the real Help suite, then rejected a stale bundle. Check the PR for hosted results. No browser or manual scenarios apply.
+
 ## Commands and CI scope
 
 ### Live browser test reporting (#568)
@@ -296,6 +300,18 @@ Owner agreement: December 22, 2026 implementation conversation (approved risk-ba
 | Bypass prevention across isolated and manual suites while keeping PR-acceptance scripts and existing tests untouched | `tests/browser-launch.test.js`, `tests/browser-test-runner.test.js`, `tests/quality-automation.test.js`, `tests/pr-test-inventory.test.js`; `Browserless acceptance` & `Static analysis fixtures` | Implemented |
 | Deployed prototype auth origin pinning, HTML artifact parsing, `studio_view` validation, secret redaction, and logout cleanup | `tests/prototype-browser-auth.test.js`; `Static analysis fixtures` | Implemented (live prototype smoke run requires fresh 10-minute artifact) |
 | Visible desktop Chromium execution | Local Windows headed check; CI headless `PR acceptance` | macOS desktop headed execution pending local Mac verification |
+
+### Automatic prototype freeze (#655)
+
+The owner approved the scenarios, new file and mandatory PR selection in the December 27, 2026 implementation conversation. Run `node --test tests/prototype-freeze.test.js` in Static analysis fixtures. All six tests failed before implementation and passed unchanged afterward.
+
+| Scenario | Expected outcome | Evidence |
+| --- | --- | --- |
+| Omitted, blank or matching assertion | One remote read, exact accepted tag, input mode and result in summary, no deployment | Disposable Git transaction and simulated API |
+| Wrong actor or branch, malformed or stale input, missing or invalid remote, concurrent move, duplicate freeze | No unauthorized write or overwrite, concurrent work preserved | Same fixture, including Git conditional ref updates |
+| Dispatch defaults and audit after branch movement | Shared concurrency, blank default, accepted SHA pinned | Parsed workflows and executed audit pin step |
+
+Existing sync, refresh and GraphQL fixtures passed locally. Live owner dispatch and GitHub transaction behavior remain unverified. No application UI or deployment changes.
 
 ### Isolated prototype deployment and cycle (#522)
 
