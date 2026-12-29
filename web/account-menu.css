@@ -3,6 +3,8 @@
 .account-menu-host[hidden]{display:none!important}
 .account-menu{position:relative}
 .account-menu>summary{display:grid;place-items:center;box-sizing:border-box;min-width:40px;height:40px;padding:0 .35rem;border:1px solid #9aafc0;border-radius:50%;background:#e9f1f8;color:#174d76;font-weight:700;cursor:pointer;list-style:none}
+body[data-prototype-build] .account-menu>summary{background:#ffdf75;border-color:#b77920;color:#171717}
+body[data-prototype-build] .account-menu>summary:hover{background:#f7d052}
 .account-menu>summary::-webkit-details-marker{display:none}
 .account-menu-panel{position:absolute;z-index:100;top:calc(100% + 5px);right:0;display:grid;gap:.5rem;box-sizing:border-box;width:min(260px,calc(100vw - 32px));padding:.7rem;border:1px solid #9aafc0;border-radius:10px;background:#fff;box-shadow:0 8px 24px #17324d24;color:#17324d;text-align:left}
 .account-menu:not([open])>.account-menu-panel{display:none}
