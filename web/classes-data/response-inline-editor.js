@@ -92,12 +92,7 @@ export function createResponseInlineEditor({
   onNotify = () => {}
 }) {
   const entryKey = entry?.id || 'new-response-' + crypto.randomUUID();
-  const draft = {
-    title: String(entry?.title || ''),
-    description: Array.isArray(entry?.description) ? structuredClone(entry.description) : [],
-    asset_id: entry?.asset_id || null,
-    video_replaced_at: entry?.video_replaced_at ?? undefined
-  };
+  const draft = responseDraft(entry);
   const initialSnapshot = isNew ? '' : snapshotDraft(draft);
   let saving = false;
   let disposed = false;
@@ -383,4 +378,14 @@ export function createResponseInlineEditor({
       video.load();
     }
   };
+}
+
+function responseDraft(entry) {
+  const draft = {
+    title: String(entry?.title || ''),
+    description: Array.isArray(entry?.description) ? structuredClone(entry.description) : [],
+    asset_id: entry?.asset_id || null,
+    video_replaced_at: entry?.video_replaced_at ?? undefined
+  };
+  return draft;
 }

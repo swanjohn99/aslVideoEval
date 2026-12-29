@@ -44,9 +44,7 @@ export function createClassesAdapter({
     clockSample={server,local:monotonic()};
     return server;
   }:null;
-  const classStore=store||createClassStore(namespace,{
-    ...(globalThis.indexedDB?{}:{storage:createMemoryClassStorage()})
-  });
+  const classStore=store||defaultClassStore(namespace);
   let records={},meta={organizer_preferences:{}},assignmentActivity={},assignmentAccess={},hydrated=false,editable=false,closed=false,status='idle',queue=Promise.resolve();
   const sendingClasses=new Set();
   const memberCounts=new Map();
@@ -517,6 +515,58 @@ export function createClassesAdapter({
     return classStore.editClass(affectedClass.id,affectedClass,prevRec.serial);
   }
 
+  async function deleteEmptyClass(targetClassId) {
+    const targetRec=records[targetClassId];
+    const next=await classStore.markClassForDeletion(targetClassId,targetRec.serial);
+    if(next===null){
+      delete records[targetClassId];
+      return publish(deriveOverallStatus('clean'));
+    }
+    records[targetClassId]=next;
+    const dirtySnapshot=publish(deriveOverallStatus('dirty'));
+    if(autosave&&online()){
+      if(backgroundAutosave){
+        scheduleBackgroundCommit(targetClassId);
+        return dirtySnapshot;
+      }
+      await commitClassInternal(targetClassId);
+      return publish(deriveOverallStatus('saved'));
+    }
+    return dirtySnapshot;
+  }
+
+  async function refreshDefinitions(affectedClass,command) {
+    const needsAllHashes=['copy','create_from_library','insert_from_library','detach'].includes(command.type);
+    const needsTargetedHash=(command.type==='create'&&command.kind==='assignment')||['patch','rename','replace'].includes(command.type);
+    if(needsAllHashes||needsTargetedHash){
+      for(const u of affectedClass.units||[]){
+        for(const item of u.items||[]){
+          if(item.type==='assignment'&&(needsAllHashes||!item.definition_revision||item.id===command.target_id)){
+            item.definition_revision=await definitionRevision(item);
+          }
+        }
+      }
+    }
+  }
+
+  async function saveEditedClass(affectedClass,command,isClassCreate,isClassCopy) {
+    records[affectedClass.id]=await persistClassMutation(affectedClass,isClassCreate||isClassCopy);
+    if((isClassCreate||isClassCopy||command.type==='insert_from_library')&&hasLibraryReferences(affectedClass))meta=await classStore.setSyncMeta({library_deferred:{...meta.library_deferred,[affectedClass.id]:meta.library_revision??0}});
+    notifyClassUpdated(affectedClass.id,'edited');
+    const dirtySnapshot=publish(deriveOverallStatus('dirty'));
+
+    if(autosave&&online()){
+      if(backgroundAutosave){
+        scheduleBackgroundCommit(affectedClass.id);
+        return dirtySnapshot;
+      }
+      await commitClassInternal(affectedClass.id);
+      if(meta.library_deferred?.[affectedClass.id]!=null&&!records[affectedClass.id]?.dirty)return fresh();
+      return publish(deriveOverallStatus('saved'));
+    }
+    return dirtySnapshot;
+  }
+
   async function edit(command){return serial(async()=>{
     requireEdit();
     if(!hydrated)throw workspaceError('INVALID_STATE','Workspace is not loaded.');
@@ -536,23 +586,7 @@ export function createClassesAdapter({
     }
 
     if(isClassDelete&&classLockedIds.size===0){
-      const targetRec=records[targetClassId];
-      const next=await classStore.markClassForDeletion(targetClassId,targetRec.serial);
-      if(next===null){
-        delete records[targetClassId];
-        return publish(deriveOverallStatus('clean'));
-      }
-      records[targetClassId]=next;
-      const dirtySnapshot=publish(deriveOverallStatus('dirty'));
-      if(autosave&&online()){
-        if(backgroundAutosave){
-          scheduleBackgroundCommit(targetClassId);
-          return dirtySnapshot;
-        }
-        await commitClassInternal(targetClassId);
-        return publish(deriveOverallStatus('saved'));
-      }
-      return dirtySnapshot;
+      return deleteEmptyClass(targetClassId);
     }
 
     const existingIds=new Set(Object.keys(records));
@@ -567,35 +601,10 @@ export function createClassesAdapter({
     }
     if(!affectedClass)throw workspaceError('INVALID_EDIT','Could not determine modified class.');
 
-    const needsAllHashes=['copy','create_from_library','insert_from_library','detach'].includes(command.type);
-    const needsTargetedHash=(command.type==='create'&&command.kind==='assignment')||['patch','rename','replace'].includes(command.type);
-    if(needsAllHashes||needsTargetedHash){
-      for(const u of affectedClass.units||[]){
-        for(const item of u.items||[]){
-          if(item.type==='assignment'&&(needsAllHashes||!item.definition_revision||item.id===command.target_id)){
-            item.definition_revision=await definitionRevision(item);
-          }
-        }
-      }
-    }
-
+    await refreshDefinitions(affectedClass,command);
     if(['create_from_library','insert_from_library','detach'].includes(command.type))await validateSingleClass(affectedClass);
     requireEdit();
-    records[affectedClass.id]=await persistClassMutation(affectedClass,isClassCreate||isClassCopy);
-    if((isClassCreate||isClassCopy||command.type==='insert_from_library')&&hasLibraryReferences(affectedClass))meta=await classStore.setSyncMeta({library_deferred:{...meta.library_deferred,[affectedClass.id]:meta.library_revision??0}});
-    notifyClassUpdated(affectedClass.id,'edited');
-    const dirtySnapshot=publish(deriveOverallStatus('dirty'));
-
-    if(autosave&&online()){
-      if(backgroundAutosave){
-        scheduleBackgroundCommit(affectedClass.id);
-        return dirtySnapshot;
-      }
-      await commitClassInternal(affectedClass.id);
-      if(meta.library_deferred?.[affectedClass.id]!=null&&!records[affectedClass.id]?.dirty)return fresh();
-      return publish(deriveOverallStatus('saved'));
-    }
-    return dirtySnapshot;
+    return saveEditedClass(affectedClass,command,isClassCreate,isClassCopy);
   });}
 
   function validateInstructionalTarget(target,options,rec){
@@ -973,4 +982,8 @@ export function createClassesAdapter({
     search:(query,periods)=>searchWorkspace(snapshot().dashboard?.classes_teaching||[],query,periods),
     close(){closed=true;libraryChanges?.close();controller.close();gate.release();classStore.close?.();}
   };
+}
+
+function defaultClassStore(namespace){
+  return createClassStore(namespace,globalThis.indexedDB?{}:{storage:createMemoryClassStorage()});
 }

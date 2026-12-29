@@ -174,36 +174,9 @@ function buildIndicator({activeLinkBoundary, controllingAncestor, kind, node}) {
  * }} [context]
  */
 export function resolveInstructionalPermissions(context = {}) {
-  const workspace = INSTRUCTIONAL_WORKSPACES.has(context.workspace) ? context.workspace : 'classes';
-  const isClasses = workspace === 'classes';
-  const kind = NODE_KINDS.has(context.kind) ? context.kind : (context.node?.library_type || context.node?.type || 'class');
-  const node = context.node || null;
-  const ancestors = Array.isArray(context.ancestors) ? context.ancestors : [];
-  const isRoot = context.isRoot !== undefined ? Boolean(context.isRoot) : ancestors.length === 0;
-  const workspaceReadOnly = Boolean(context.workspaceReadOnly);
-  const workspaceEditable = context.workspaceEditable !== undefined ? Boolean(context.workspaceEditable) : !workspaceReadOnly;
-  const classReadOnly = isClasses && Boolean(context.classReadOnly);
-  const classArchived = isClasses && Boolean(context.classArchived);
-  const blocked = Boolean(context.blocked);
-  const lockedActivity = isClasses && kind === 'assignment' && Boolean(context.lockedActivity);
-  const hasMaterializedContent = context.hasMaterializedContent !== undefined
-    ? Boolean(context.hasMaterializedContent)
-    : Array.isArray(node?.comments);
-
-  const directLink = isDirectLink(node);
-  const controllingAncestor = findControllingLinkedAncestor(ancestors);
-  const hasLinkedAncestor = Boolean(controllingAncestor);
-  const effectivelyLinked = directLink || hasLinkedAncestor;
-  const activeLinkBoundary = directLink && !hasLinkedAncestor;
-  const inheritedLock = hasLinkedAncestor;
-
-  const fullReadOnly = workspaceReadOnly || !workspaceEditable || classReadOnly;
-  const mode = fullReadOnly
-    ? NODE_MODES.READ_ONLY
-    : effectivelyLinked
-      ? NODE_MODES.LINKED
-      : NODE_MODES.READ_WRITE;
-
+  const {workspace, isClasses, kind, node, ancestors, isRoot} = instructionalContext(context);
+  const {workspaceReadOnly, workspaceEditable, classReadOnly, classArchived, blocked, lockedActivity, hasMaterializedContent} = editingContext(context, isClasses, kind, node);
+  const {directLink, controllingAncestor, hasLinkedAncestor, effectivelyLinked, activeLinkBoundary, inheritedLock, fullReadOnly, mode} = linkContext(node, ancestors, workspaceReadOnly, workspaceEditable, classReadOnly);
   const canMutateContext = !fullReadOnly && !blocked;
   const canMutateWorkspace = !workspaceReadOnly && workspaceEditable && !blocked;
   const isLeaf = kind === 'lesson' || kind === 'assignment';
@@ -221,33 +194,8 @@ export function resolveInstructionalPermissions(context = {}) {
     canMutateContext
   });
 
-  const canRename = isClasses
-    ? canMutateContext && (kind === 'class' ? true : !effectivelyLinked)
-    : canMutateContext && !effectivelyLinked;
-  const canAddChild = (kind === 'class' || kind === 'unit') && mode === NODE_MODES.READ_WRITE && !blocked;
-  const canReorder = isClasses
-    ? (kind === 'class' || kind === 'unit') && mode === NODE_MODES.READ_WRITE && !blocked
-    : !isRoot && canMutateContext && !hasLinkedAncestor;
-
-  const index = Number.isInteger(context.index) ? context.index : -1;
-  const siblingCount = Number.isInteger(context.siblingCount) ? context.siblingCount : 0;
-  const canMoveUp = canReorder && index > 0;
-  const canMoveDown = canReorder && siblingCount > 0 && index >= 0 && index < siblingCount - 1;
-
-  const canDelete = isClasses
-    ? (kind === 'class'
-      ? canMutateWorkspace && !classArchived && !hasLinkedAncestor
-      : canMutateContext && !hasLinkedAncestor && !lockedActivity)
-    : (isRoot ? canMutateContext : canMutateContext && !hasLinkedAncestor);
-
-  const canDuplicate = isClasses
-    ? kind === 'class' && canMutateWorkspace
-    : (isRoot ? canMutateContext : canMutateContext && !effectivelyLinked);
-
-  const canAddToLibrary = isClasses
-    ? (kind === 'class' ? canMutateWorkspace : canMutateContext && !effectivelyLinked)
-    : (!isRoot && canMutateContext && !effectivelyLinked);
-
+  const {canRename, canAddChild, canReorder, canMoveUp, canMoveDown} = treeActions(context, {canMutateContext, isClasses, kind, effectivelyLinked, mode, blocked, isRoot, hasLinkedAncestor});
+  const {canDelete, canDuplicate, canAddToLibrary} = copyAndDeleteActions({isClasses, kind, canMutateWorkspace, classArchived, hasLinkedAncestor, canMutateContext, lockedActivity, isRoot, effectivelyLinked});
   const showDetach = !isLibraryRoot && activeLinkBoundary;
   const canDetach = showDetach && canMutateContext;
   const detachDisabledReason = buildDetachDisabledReason({
@@ -258,24 +206,8 @@ export function resolveInstructionalPermissions(context = {}) {
     isLibraryRoot
   });
 
-  const canEditSchedule = isClasses && canMutateContext;
-  const canEditPublication = isClasses && canMutateContext;
-  const canEditGracePeriod = isClasses && kind === 'assignment' && canMutateContext;
-  const canEditStudentAccess = isClasses && (kind === 'class' || kind === 'assignment') && canMutateContext;
-  const canEditAccommodations = isClasses && kind === 'assignment' && canMutateContext;
-  const canEditResponseFormatOverride = isClasses && kind === 'assignment' && canMutateContext;
-  const canEditClassSettings = isClasses && kind === 'class' && canMutateContext;
-  const canOpenMetadataDialog = isClasses
-    ? canMutateContext
-    : canMutateContext && !effectivelyLinked;
-
-  const controllingBoundary = controllingAncestor || (directLink ? {
-    kind,
-    node,
-    id: node?.id ?? null,
-    title: String(node?.title || node?.name || '').trim(),
-    libraryId: node?.library_id ?? null
-  } : null);
+  const {canEditSchedule, canEditPublication, canEditGracePeriod, canEditStudentAccess, canEditAccommodations, canEditResponseFormatOverride, canEditClassSettings, canOpenMetadataDialog} = metadataActions(isClasses, kind, canMutateContext, effectivelyLinked);
+  const controllingBoundary = controllingAncestor || (directLink ? normalizeAncestor({kind, node}) : null);
 
   return {
     workspace,
@@ -370,4 +302,89 @@ export function formatDetachConfirmation(kind, node, {workspace = 'classes'} = {
     details.push(`${independentLinkedCount} independently linked child item${independentLinkedCount === 1 ? '' : 's'} will remain linked and can be detached separately.`);
   }
   return `Detach "${title}" from the Library?\n\n${details.join(' ')}`;
+}
+
+function instructionalContext(context) {
+  const workspace = INSTRUCTIONAL_WORKSPACES.has(context.workspace) ? context.workspace : 'classes';
+  const isClasses = workspace === 'classes';
+  const kind = NODE_KINDS.has(context.kind) ? context.kind : (context.node?.library_type || context.node?.type || 'class');
+  const node = context.node || null;
+  const ancestors = Array.isArray(context.ancestors) ? context.ancestors : [];
+  const isRoot = context.isRoot !== undefined ? Boolean(context.isRoot) : ancestors.length === 0;
+  return {workspace, isClasses, kind, node, ancestors, isRoot};
+}
+
+function editingContext(context, isClasses, kind, node) {
+  const workspaceReadOnly = Boolean(context.workspaceReadOnly);
+  const workspaceEditable = context.workspaceEditable !== undefined ? Boolean(context.workspaceEditable) : !workspaceReadOnly;
+  const classReadOnly = isClasses && Boolean(context.classReadOnly);
+  const classArchived = isClasses && Boolean(context.classArchived);
+  const blocked = Boolean(context.blocked);
+  const lockedActivity = isClasses && kind === 'assignment' && Boolean(context.lockedActivity);
+  const hasMaterializedContent = context.hasMaterializedContent !== undefined
+    ? Boolean(context.hasMaterializedContent)
+    : Array.isArray(node?.comments);
+  return {workspaceReadOnly, workspaceEditable, classReadOnly, classArchived, blocked, lockedActivity, hasMaterializedContent};
+}
+
+function linkContext(node, ancestors, workspaceReadOnly, workspaceEditable, classReadOnly) {
+  const directLink = isDirectLink(node);
+  const controllingAncestor = findControllingLinkedAncestor(ancestors);
+  const hasLinkedAncestor = Boolean(controllingAncestor);
+  const effectivelyLinked = directLink || hasLinkedAncestor;
+  const activeLinkBoundary = directLink && !hasLinkedAncestor;
+  const inheritedLock = hasLinkedAncestor;
+
+  const fullReadOnly = workspaceReadOnly || !workspaceEditable || classReadOnly;
+  const mode = fullReadOnly
+    ? NODE_MODES.READ_ONLY
+    : effectivelyLinked
+      ? NODE_MODES.LINKED
+      : NODE_MODES.READ_WRITE;
+  return {directLink, controllingAncestor, hasLinkedAncestor, effectivelyLinked, activeLinkBoundary, inheritedLock, fullReadOnly, mode};
+}
+
+function treeActions(context, {canMutateContext, isClasses, kind, effectivelyLinked, mode, blocked, isRoot, hasLinkedAncestor}) {
+  const canRename = canMutateContext && (isClasses && kind === 'class' || !effectivelyLinked);
+  const canAddChild = (kind === 'class' || kind === 'unit') && mode === NODE_MODES.READ_WRITE && !blocked;
+  const canReorder = isClasses
+    ? canAddChild
+    : !isRoot && canMutateContext && !hasLinkedAncestor;
+
+  const index = Number.isInteger(context.index) ? context.index : -1;
+  const siblingCount = Number.isInteger(context.siblingCount) ? context.siblingCount : 0;
+  const canMoveUp = canReorder && index > 0;
+  const canMoveDown = canReorder && siblingCount > 0 && index >= 0 && index < siblingCount - 1;
+  return {canRename, canAddChild, canReorder, canMoveUp, canMoveDown};
+}
+
+function copyAndDeleteActions({isClasses, kind, canMutateWorkspace, classArchived, hasLinkedAncestor, canMutateContext, lockedActivity, isRoot, effectivelyLinked}) {
+  const canDelete = isClasses
+    ? (kind === 'class'
+      ? canMutateWorkspace && !classArchived && !hasLinkedAncestor
+      : canMutateContext && !hasLinkedAncestor && !lockedActivity)
+    : (isRoot ? canMutateContext : canMutateContext && !hasLinkedAncestor);
+
+  const canDuplicate = isClasses
+    ? kind === 'class' && canMutateWorkspace
+    : (isRoot ? canMutateContext : canMutateContext && !effectivelyLinked);
+
+  const canAddToLibrary = isClasses
+    ? (kind === 'class' ? canMutateWorkspace : canMutateContext && !effectivelyLinked)
+    : (!isRoot && canMutateContext && !effectivelyLinked);
+  return {canDelete, canDuplicate, canAddToLibrary};
+}
+
+function metadataActions(isClasses, kind, canMutateContext, effectivelyLinked) {
+  const canEditSchedule = isClasses && canMutateContext;
+  const canEditPublication = isClasses && canMutateContext;
+  const canEditGracePeriod = isClasses && kind === 'assignment' && canMutateContext;
+  const canEditStudentAccess = isClasses && (kind === 'class' || kind === 'assignment') && canMutateContext;
+  const canEditAccommodations = isClasses && kind === 'assignment' && canMutateContext;
+  const canEditResponseFormatOverride = isClasses && kind === 'assignment' && canMutateContext;
+  const canEditClassSettings = isClasses && kind === 'class' && canMutateContext;
+  const canOpenMetadataDialog = isClasses
+    ? canMutateContext
+    : canMutateContext && !effectivelyLinked;
+  return {canEditSchedule, canEditPublication, canEditGracePeriod, canEditStudentAccess, canEditAccommodations, canEditResponseFormatOverride, canEditClassSettings, canOpenMetadataDialog};
 }

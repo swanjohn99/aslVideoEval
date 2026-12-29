@@ -19,8 +19,7 @@ import {createTimedMarkerPlayback, renderTimedMarkers} from './studio-timed-mark
 
 export {renderTimedMarkers as renderEvaluationMarkers};
 
-const FEEDBACK_LIBRARY_DEFERRED_REASON =
-  'Teacher Feedback Library is temporarily unavailable while Studio is updated.';
+import {FEEDBACK_LIBRARY_DEFERRED_REASON} from './studio-workspace-responses.js';
 
 function selectRecoveredSnapshot(saved, rows) {
   let best = Array.isArray(saved?.drafts)
@@ -226,6 +225,10 @@ export function mountTeacherEvaluation(root, {
     return true;
   }
 
+  function canRecoverVideo(current) {
+    return !destroyed && context === current && canEdit();
+  }
+
   async function recoverVideos(current, retry = false) {
     if (!mediaDrafts || busy || !canEdit()) return;
     const journal = mediaDrafts;
@@ -237,7 +240,7 @@ export function mountTeacherEvaluation(root, {
     try {
       const saved = await journal.state();
       const rows = await journal.pending();
-      if (destroyed || context !== current || !canEdit()) return;
+      if (!canRecoverVideo(current)) return;
       retryVideo.textContent = rows.length ? 'Retry pending feedback video' : 'Review pending feedback';
       if (!await restoreRecoveredDrafts(current, journal, saved, rows, retry)) return;
       if (!rows.length) {

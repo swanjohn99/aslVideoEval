@@ -56,6 +56,14 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
     const date=m+'-01',count=new Date(Date.UTC(Number(m.slice(0,4)),Number(m.slice(5)),0)).getUTCDate();
     return Array.from({length:count},(_,i)=>dayOffset(date,i)).some(d=>canChoose(side,d,constraints));
   }
+  function updateMonthButtons(bounds,zone,side,constraints) {
+    for(const [b,delta] of [[prev,-1],[next,1]]){
+      const target=monthOffset(month,delta),limit=delta<0?bounds.lower:bounds.upper;
+      b.disabled=target<'1900-01'||target>'9998-12'||Boolean(limit&&(delta<0?target<boundaryDate(limit,zone).slice(0,7):target>boundaryDate(limit,zone).slice(0,7)))||Boolean(limit&&target===boundaryDate(limit,zone).slice(0,7)&&!calendarMonthHasChoices(target,side,constraints));
+      b.onclick=()=>{month=target;renderCalendar(getConstraints());b.focus();};
+    }
+  }
+
   function renderCalendar(constraints){
     const side=active,zone=getTimezone(),bounds=period.classSchedule?{lower:null,upper:null}:constraints.limits(side,other(side));
     if(!month){
@@ -69,11 +77,7 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
     for(const legend of markerLegends)legend.remove();
     markerLegends=[];
     heading.textContent=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(month+'-01T12:00:00Z'));
-    for(const [b,delta] of [[prev,-1],[next,1]]){
-      const target=monthOffset(month,delta),limit=delta<0?bounds.lower:bounds.upper;
-      b.disabled=target<'1900-01'||target>'9998-12'||Boolean(limit&&(delta<0?target<boundaryDate(limit,zone).slice(0,7):target>boundaryDate(limit,zone).slice(0,7)))||Boolean(limit&&target===boundaryDate(limit,zone).slice(0,7)&&!calendarMonthHasChoices(target,side,constraints));
-      b.onclick=()=>{month=target;renderCalendar(getConstraints());b.focus();};
-    }
+    updateMonthButtons(bounds,zone,side,constraints);
     const first=month+'-01',offset=new Date(first+'T12:00:00Z').getUTCDay();
     for(let i=0;i<offset;i++)grid.append(el('span'));
     const count=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).getUTCDate();

@@ -8,10 +8,6 @@ export function listQuizVideoCandidates() {
   return [];
 }
 
-export function isQuizAssignment() {
-  return false;
-}
-
 export function quizSwitchBlocker() {
   return QUIZ_CONTROLS_DEFERRED_REASON;
 }

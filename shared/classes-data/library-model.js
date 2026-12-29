@@ -473,24 +473,9 @@ async function materializeLeafItem(entry,itemType,{
     comments:materialized.comments,
     ...(materialized.annotations.length?{annotations:materialized.annotations}:{})
   };
-  if(existingItem&&own(existingItem,'start_origin'))item.start_origin=existingItem.start_origin;
-  if(existingItem&&own(existingItem,'end_origin'))item.end_origin=existingItem.end_origin;
-  if(itemType==='assignment'&&mode!=='copy')item.expected_response_format=entry.expected_response_format||'choice';
-  if(itemType==='lesson'&&existingItem&&own(existingItem,'comments_private'))item.comments_private=Boolean(existingItem.comments_private);
-  if(slotId)item.template_slot_id=slotId;
-  if(sourceChain?.length)item.source_chain=[...sourceChain];
-  if(mode==='link'&&libraryId){
-    item.library_id=libraryId;
-    item.reuse_mode='link';
-    item.source={mode:'link',library_id:libraryId};
-  }
+  applyLeafMetadata(item,entry,existingItem,{itemType,mode,slotId,sourceChain,libraryId});
   if(itemType==='assignment'){
-    item.group_id=existingItem?.group_id??occurrenceId;
-    item.version=existingItem?.version??1;
-    item.predecessor_id=existingItem?.predecessor_id??null;
-    item.grace_days=existingItem?.grace_days??0;
-    item.closes_at=existingItem?.closes_at??null;
-    item.close_origin=existingItem?.close_origin??null;
+    applyAssignmentScheduleAndVersion(item,existingItem,occurrenceId);
     const override=existingItem&&own(existingItem,'response_mode_override')
       ?existingItem.response_mode_override
       :(mode!=='copy'?null:undefined);
@@ -1159,4 +1144,27 @@ export function computeDeletionImpact({activeClasses=[],targetLibraryId,now=Date
     affected_class_ids:[...affectedClassIds],
     affected_occurrence_ids:[...affectedOccurrenceIds]
   };
+}
+
+function applyLeafMetadata(item,entry,existingItem,{itemType,mode,slotId,sourceChain,libraryId}) {
+  if(existingItem&&own(existingItem,'start_origin'))item.start_origin=existingItem.start_origin;
+  if(existingItem&&own(existingItem,'end_origin'))item.end_origin=existingItem.end_origin;
+  if(itemType==='assignment'&&mode!=='copy')item.expected_response_format=entry.expected_response_format||'choice';
+  if(itemType==='lesson'&&existingItem&&own(existingItem,'comments_private'))item.comments_private=Boolean(existingItem.comments_private);
+  if(slotId)item.template_slot_id=slotId;
+  if(sourceChain?.length)item.source_chain=[...sourceChain];
+  if(mode==='link'&&libraryId){
+    item.library_id=libraryId;
+    item.reuse_mode='link';
+    item.source={mode:'link',library_id:libraryId};
+  }
+}
+
+function applyAssignmentScheduleAndVersion(item,existingItem,occurrenceId) {
+  item.group_id=existingItem?.group_id??occurrenceId;
+  item.version=existingItem?.version??1;
+  item.predecessor_id=existingItem?.predecessor_id??null;
+  item.grace_days=existingItem?.grace_days??0;
+  item.closes_at=existingItem?.closes_at??null;
+  item.close_origin=existingItem?.close_origin??null;
 }

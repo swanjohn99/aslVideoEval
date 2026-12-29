@@ -195,17 +195,7 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
     classArchived:Boolean(hit.course?.archived_at),
     lockedActivity:hit.kind==='assignment'&&isLocked(entity.id)
   }):null;
-  const administration=new Set(['title','starts_at','ends_at','grace_days','closes_at','close_origin','assessment','response_mode_override','timezone','deadline_time','allow_content_export','video_retention_days','allow_video_comments','allow_text_comments','comments_private']);
-  if(hit&&['create','insert_from_library','reorder'].includes(command.type)&&perms.effectivelyLinked)fail('READ_ONLY','Detach the linked ancestor before changing its tree.');
-  if(hit&&['rename','patch','replace','delete','detach'].includes(command.type)){
-    if(perms.hasLinkedAncestor&&['delete','detach','replace','rename'].includes(command.type))fail('LINKED_ANCESTOR','Detach the linked ancestor before changing its content.');
-    if(perms.effectivelyLinked&&command.type==='patch'){
-      if(Object.keys(command.fields||{}).some(key=>!administration.has(key)||key==='title'&&hit.kind!=='class'))fail('READ_ONLY','Edit instructional content at its original Library source.');
-      if(command.fields?.assessment&&command.fields.assessment.type!=='submission')fail('READ_ONLY','Edit quiz content at its Library source.');
-    }
-    if(perms.directLink&&command.type==='rename'&&!perms.actions.canRename)fail('READ_ONLY','Rename linked content at its Library source.');
-    if(perms.effectivelyLinked&&command.type==='replace')fail('READ_ONLY','Edit linked content at its Library source.');
-  }
+  checkLinkedCommand(hit,command,perms);
   const need=()=>{if(!entity)fail('INVALID_EDIT','A target is required.');};
   switch(command.type){
     case 'patch':{
@@ -223,41 +213,7 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
     }
     case 'replace':{
       need();
-      if(hit.kind!=='assignment')fail('INVALID_EDIT','Replacement requires an assignment.');
-      const instant=now();
-      // Close the previous version to new submissions.
-      entity.closes_at=Math.min(participationWindow(hit.course,hit.parent,entity).cutoff??instant,instant);
-      entity.close_origin='manual_close';
-      // Build the draft replacement as an independent new version (defaults to All students).
-      const replacementId=command.new_id||allocate();
-      if(locate(workspace,replacementId))fail('INVALID_EDIT','Duplicate replacement ID.');
-      const nextVersion=Math.max(1,Number(entity.version)||1)+1;
-      const remappedReplacement=remapInstructionalRecords(entity.comments,entity.annotations,{
-        allocate,
-        newOwner:{scope:'class',classId:hit.course.id,itemId:replacementId}
-      });
-      const replacement={
-        ...copy(entity),
-        id:replacementId,
-        publication_state:'draft',
-        group_id:entity.group_id||entity.id,
-        version:nextVersion,
-        predecessor_id:entity.id,
-        closes_at:null,
-        close_origin:null,
-        comments:remappedReplacement.comments,
-        ...(remappedReplacement.annotations.length?{annotations:remappedReplacement.annotations}:{})
-      };
-      if(!remappedReplacement.annotations.length)delete replacement.annotations;
-      delete replacement.submission_student_ids;
-      delete replacement.definition_revision;
-      const fields=command.fields||{};
-      patch(replacement,fields);
-      if(Object.hasOwn(fields,'starts_at'))replacement.start_origin='scheduled';
-      if(Object.hasOwn(fields,'ends_at'))replacement.end_origin='scheduled';
-      if(Object.hasOwn(fields,'closes_at'))replacement.close_origin='manual_close';
-      validateInstructionalContent(replacement);
-      hit.records.splice(hit.index+1,0,replacement);
+      replaceAssignment(hit,command,workspace,allocate,now);
       break;
     }
     case 'rename':need();if(!String(command.title||'').trim())fail('INVALID_EDIT','Title is required.');entity.title=command.title.trim();delete entity.name;break;
@@ -385,4 +341,57 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
     refreshAssignmentCutoffs(course,previous);
   }
   return {workspace};
+}
+
+function checkLinkedCommand(hit,command,perms) {
+  const administration=new Set(['title','starts_at','ends_at','grace_days','closes_at','close_origin','assessment','response_mode_override','timezone','deadline_time','allow_content_export','video_retention_days','allow_video_comments','allow_text_comments','comments_private']);
+  if(hit&&['create','insert_from_library','reorder'].includes(command.type)&&perms.effectivelyLinked)fail('READ_ONLY','Detach the linked ancestor before changing its tree.');
+  if(hit&&['rename','patch','replace','delete','detach'].includes(command.type)){
+    if(perms.hasLinkedAncestor&&['delete','detach','replace','rename'].includes(command.type))fail('LINKED_ANCESTOR','Detach the linked ancestor before changing its content.');
+    if(perms.effectivelyLinked&&command.type==='patch'){
+      if(Object.keys(command.fields||{}).some(key=>!administration.has(key)||key==='title'&&hit.kind!=='class'))fail('READ_ONLY','Edit instructional content at its original Library source.');
+      if(command.fields?.assessment&&command.fields.assessment.type!=='submission')fail('READ_ONLY','Edit quiz content at its Library source.');
+    }
+    if(perms.directLink&&command.type==='rename'&&!perms.actions.canRename)fail('READ_ONLY','Rename linked content at its Library source.');
+    if(perms.effectivelyLinked&&command.type==='replace')fail('READ_ONLY','Edit linked content at its Library source.');
+  }
+}
+
+function replaceAssignment(hit,command,workspace,allocate,now) {
+  const {entity}=hit;
+  if(hit.kind!=='assignment')fail('INVALID_EDIT','Replacement requires an assignment.');
+  const instant=now();
+  // Close the previous version to new submissions.
+  entity.closes_at=Math.min(participationWindow(hit.course,hit.parent,entity).cutoff??instant,instant);
+  entity.close_origin='manual_close';
+  // Build the draft replacement as an independent new version (defaults to All students).
+  const replacementId=command.new_id||allocate();
+  if(locate(workspace,replacementId))fail('INVALID_EDIT','Duplicate replacement ID.');
+  const nextVersion=Math.max(1,Number(entity.version)||1)+1;
+  const remappedReplacement=remapInstructionalRecords(entity.comments,entity.annotations,{
+    allocate,
+    newOwner:{scope:'class',classId:hit.course.id,itemId:replacementId}
+  });
+  const replacement={
+    ...copy(entity),
+    id:replacementId,
+    publication_state:'draft',
+    group_id:entity.group_id||entity.id,
+    version:nextVersion,
+    predecessor_id:entity.id,
+    closes_at:null,
+    close_origin:null,
+    comments:remappedReplacement.comments,
+    ...(remappedReplacement.annotations.length?{annotations:remappedReplacement.annotations}:{})
+  };
+  if(!remappedReplacement.annotations.length)delete replacement.annotations;
+  delete replacement.submission_student_ids;
+  delete replacement.definition_revision;
+  const fields=command.fields||{};
+  patch(replacement,fields);
+  if(Object.hasOwn(fields,'starts_at'))replacement.start_origin='scheduled';
+  if(Object.hasOwn(fields,'ends_at'))replacement.end_origin='scheduled';
+  if(Object.hasOwn(fields,'closes_at'))replacement.close_origin='manual_close';
+  validateInstructionalContent(replacement);
+  hit.records.splice(hit.index+1,0,replacement);
 }

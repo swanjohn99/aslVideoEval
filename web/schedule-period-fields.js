@@ -105,18 +105,26 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
     return classSchedule&&step===rangeMax?latestClassEnd(a):inclusiveEndDate(a,step);
   }
   const typicalMax=kind==='class'?20:8,labels=kind==='class'?[4,8,16,20]:[1,2,4,8];
-  function refresh(){
-    const a=(preventive?getDurationStart?.():null)||startInput.value,b=endInput.value||(preventive?getDurationEnd?.():'')||'',days=inclusiveDays(a,b),max=classSchedule&&a?
-      Math.ceil(inclusiveDays(a,latestClassEnd(a))/7):Math.max(typicalMax,Math.ceil(days/7)||0);
+  function updateDurationText(days,a,b) {
+    const w=Math.floor(days/7),d=days%7;
+    readout.textContent=days>0?[w?w+' week'+(w===1?'':'s'):'',d?d+' day'+(d===1?'':'s'):''].filter(Boolean).join(', '):!a?(b?'Select a start date':'Not scheduled'):!b?(kind==='assignment'?'No due date':'Ongoing'):'Invalid date range';
+  }
+
+  function updateSliderRange(max) {
     if(max!==rangeMax){
       rangeMax=max;duration.max=String(max);
       const tickValues=max<=104?Array.from({length:max+1},(_,i)=>i):[0,...labels,max];
       ticks.replaceChildren(...[...new Set(tickValues)].map(value=>{const option=node('option');option.value=String(value);return option;}));
       marks.replaceChildren(...labels.map(value=>{const mark=node('span',value+'w');mark.setAttribute('style','left:'+(value/max*100)+'%');return mark;}));
     }
+  }
+
+  function refresh(){
+    const a=(preventive?getDurationStart?.():null)||startInput.value,b=endInput.value||(preventive?getDurationEnd?.():'')||'',days=inclusiveDays(a,b),max=classSchedule&&a?
+      Math.ceil(inclusiveDays(a,latestClassEnd(a))/7):Math.max(typicalMax,Math.ceil(days/7)||0);
+    updateSliderRange(max);
     duration.value=String(classSchedule&&a&&b===latestClassEnd(a)?max:days>0?Math.max(1,Math.round(days/7)):0);
-    const w=Math.floor(days/7),d=days%7;
-    readout.textContent=days>0?[w?w+' week'+(w===1?'':'s'):'',d?d+' day'+(d===1?'':'s'):''].filter(Boolean).join(', '):!a?(b?'Select a start date':'Not scheduled'):!b?(kind==='assignment'?'No due date':'Ongoing'):'Invalid date range';
+    updateDurationText(days,a,b);
     duration.setAttribute('aria-valuetext',readout.textContent);
     endInput.min=preventive?'':a||'';endInput.disabled=locked;duration.disabled=locked||!a;
     clearStart.disabled=locked||!startInput.value;clearEnd.disabled=locked||!endInput.value;startInput.disabled=locked;

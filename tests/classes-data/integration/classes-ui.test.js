@@ -66,7 +66,7 @@ test('Classes outer schedule labels use the published start immediately, includi
     const next=applyCommand(workspace,{type:'lifecycle',target_id:id,operation:'publish'},{now:()=>now}).workspace;
     const c=renderWorkspace(next).classes_teaching[0],u=c.units[0];
     const row=kind==='class'?c:kind==='unit'?u:u.content_items.find(i=>i.id===id);
-    assert.equal(classesScheduleRange(kind,row,timezone,'en-US'),'Dec 4, 2026 to '+(kind==='assignment'?'No due date':'No end date'));
+    assert.equal(classesScheduleRange(kind,row,timezone,'en-US'),'Dec 4, 2026 to '+(kind==='class'?'Jun 4, 2027':kind==='assignment'?'No due date':'No end date'));
     assert.equal(row.starts_at,now);
     const fields=classesScheduleFields(kind,row,c);
     assert.equal(fields.start,now);
@@ -74,8 +74,8 @@ test('Classes outer schedule labels use the published start immediately, includi
     assert.equal(scheduleDate(fields.start,fields.timezone),'2026-12-04');
     assert.equal(fields.endKey,'ends_at');
     assert.equal(fields.endLabel,kind==='assignment'?'Due date':'End date');
-    assert.equal(classesScheduleRange(kind,{...row,starts_at:null},timezone,'en-US'),'Set dates');
-    const dated=applyCommand(workspace,{type:'patch',target_id:id,fields:{starts_at:now+86400000}}).workspace;
+    assert.equal(classesScheduleRange(kind,{...row,starts_at:null,ends_at:null},timezone,'en-US'),'Set dates');
+    const dated=applyCommand(workspace,{type:'patch',target_id:id,fields:{starts_at:now+86400000,...(kind==='class'?{ends_at:now+86400000*10}:{})}}).workspace;
     const published=applyCommand(dated,{type:'lifecycle',target_id:id,operation:'publish'},{now:()=>now}).workspace;
     const pc=renderWorkspace(published).classes_teaching[0],pu=pc.units[0];
     const scheduled=kind==='class'?pc:kind==='unit'?pu:pu.content_items.find(i=>i.id===id);
@@ -92,7 +92,7 @@ test('Classes outer schedule labels use the published start immediately, includi
     const c=renderWorkspace(published).classes_teaching[0],u=c.units[0];
     const affected=target_id==='c'?[c,u,...u.content_items]:[u,...u.content_items];
     assert.ok(affected.every(node=>node.starts_at===now));
-    if(target_id==='u')assert.equal(c.starts_at,null);
+    if(target_id==='u')assert.equal(c.starts_at,now);
   }
   const end=Date.UTC(2026,11,12,5);
   assert.equal(classesScheduleRange('unit',{starts_at:now,ends_at:end},timezone,'en-US'),'Dec 4, 2026 to Dec 11, 2026');

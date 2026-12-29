@@ -2,7 +2,6 @@
 // Student archive integration for rewritten Studio Comments and Annotations is
 // deferred to a subsequent phase. Do not emit or consume retired record formats.
 
-export const STUDENT_ARCHIVE_FORMAT_VERSION = 2;
 export const STUDENT_ARCHIVE_DEFERRED_REASON =
   'Student class archive export is temporarily unavailable while Studio content storage is updated.';
 

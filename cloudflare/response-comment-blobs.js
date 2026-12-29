@@ -117,19 +117,17 @@ async function loadStudentAssignmentContext(db,studentId,classId,assignmentId=nu
   return row;
 }
 
-function validateAssignmentParticipation(course,assignmentId,assignmentVersion,now,assignmentAccessible=true,{locked=false}={}){
-  let matchedUnit=null;
-  let matchedItem=null;
+function findCourseItem(course,itemId,type=null){
   for(const unit of Array.isArray(course?.units)?course.units:[]){
     for(const item of Array.isArray(unit?.items)?unit.items:[]){
-      if(item?.type==='assignment'&&item.id===assignmentId){
-        matchedUnit=unit;
-        matchedItem=item;
-        break;
-      }
+      if(item?.id===itemId&&(!type||item.type===type))return {matchedUnit:unit,matchedItem:item};
     }
-    if(matchedItem)break;
   }
+  return {matchedUnit:null,matchedItem:null};
+}
+
+function validateAssignmentParticipation(course,assignmentId,assignmentVersion,now,assignmentAccessible){
+  const {matchedUnit,matchedItem}=findCourseItem(course,assignmentId,'assignment');
   const itemPublished=Boolean(matchedUnit&&matchedItem&&isPublished(course,matchedUnit,matchedItem));
   const windowStatus=itemPublished?scheduleStatus(participationWindow(course,matchedUnit,matchedItem),now):'closed';
   const policy=evaluateStudioPolicy({
@@ -144,7 +142,7 @@ function validateAssignmentParticipation(course,assignmentId,assignmentVersion,n
       ?'This assignment is not open for participation yet.'
       :'This assignment is closed for new submissions.',
     participationCode:windowStatus==='upcoming'?'PARTICIPATION_NOT_OPEN':'PARTICIPATION_CLOSED',
-    assignmentLockedForStudent:Boolean(locked)
+    assignmentLockedForStudent:false
   });
   assertStudioActionAllowed(policy,'addWrittenSubmission');
   if(matchedItem.definition_revision&&assignmentVersion!==matchedItem.definition_revision){
@@ -1007,30 +1005,7 @@ export async function loadTeacherStudentResponse(database,teacherId,assignmentId
   };
 }
 
-async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId,studentId,submittedDoc,feedbackInput,publish,publishAll=false,publishIds=null,now}){
-  if(!feedbackInput||typeof feedbackInput!=='object'||Array.isArray(feedbackInput)){
-    throw err('INVALID_REQUEST','Canonical teacher feedback payload is required.',400);
-  }
-  const publishIdSet=Array.isArray(publishIds)&&publishIds.length?new Set(publishIds):null;
-  const shouldPublishRecord=(raw,allowPromote)=>{
-    if(raw?.status==='published')return true;
-    if(!publish||!allowPromote)return false;
-    if(publishAll)return true;
-    if(publishIdSet&&raw?.id&&publishIdSet.has(raw.id))return true;
-    return false;
-  };
-  const owner={scope:'class',classId,itemId:assignmentId,studentId};
-  const submittedComments=submittedDoc.comments.filter(c=>c.status==='published');
-  const submissionIds=new Set(
-    submittedComments
-      .filter(c=>c.purpose==='writtenSubmission'||c.purpose==='videoSubmission')
-      .map(c=>c.id)
-  );
-  const rawComments=Array.isArray(feedbackInput.comments)?feedbackInput.comments:[];
-  const rawAnnotations=Array.isArray(feedbackInput.annotations)?feedbackInput.annotations:[];
-  if(rawComments.length>MAX_COMMENTS_PER_BLOB||rawAnnotations.length>MAX_ANNOTATIONS_PER_BLOB){
-    throw err('INVALID_REQUEST','Feedback exceeds maximum record count.',400);
-  }
+function validateFeedbackComments(rawComments,submissionIds,{owner,teacherId,now,shouldPublishRecord}){
   const comments=[];
   const seenComments=new Set();
   for(const raw of rawComments){
@@ -1059,7 +1034,10 @@ async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId
     seenComments.add(validated.id);
     comments.push(validated);
   }
+  return comments;
+}
 
+function validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,teacherId,now,shouldPublishRecord}){
   const annotations=[];
   const seenAnnotations=new Set();
   for(const raw of rawAnnotations){
@@ -1085,7 +1063,35 @@ async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId
     seenAnnotations.add(validated.id);
     annotations.push(validated);
   }
+  return annotations;
+}
 
+async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId,studentId,submittedDoc,feedbackInput,publish,publishAll=false,publishIds=null,now}){
+  if(!feedbackInput||typeof feedbackInput!=='object'||Array.isArray(feedbackInput)){
+    throw err('INVALID_REQUEST','Canonical teacher feedback payload is required.',400);
+  }
+  const publishIdSet=Array.isArray(publishIds)&&publishIds.length?new Set(publishIds):null;
+  const shouldPublishRecord=(raw,allowPromote)=>{
+    if(raw?.status==='published')return true;
+    if(!publish||!allowPromote)return false;
+    if(publishAll)return true;
+    if(publishIdSet&&raw?.id&&publishIdSet.has(raw.id))return true;
+    return false;
+  };
+  const owner={scope:'class',classId,itemId:assignmentId,studentId};
+  const submittedComments=submittedDoc.comments.filter(c=>c.status==='published');
+  const submissionIds=new Set(
+    submittedComments
+      .filter(c=>c.purpose==='writtenSubmission'||c.purpose==='videoSubmission')
+      .map(c=>c.id)
+  );
+  const rawComments=Array.isArray(feedbackInput.comments)?feedbackInput.comments:[];
+  const rawAnnotations=Array.isArray(feedbackInput.annotations)?feedbackInput.annotations:[];
+  if(rawComments.length>MAX_COMMENTS_PER_BLOB||rawAnnotations.length>MAX_ANNOTATIONS_PER_BLOB){
+    throw err('INVALID_REQUEST','Feedback exceeds maximum record count.',400);
+  }
+  const comments=validateFeedbackComments(rawComments,submissionIds,{owner,teacherId,now,shouldPublishRecord});
+  const annotations=validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,teacherId,now,shouldPublishRecord});
   const clipAssetIds=[...new Set([
     ...comments.flatMap(c=>c.content.videos.map(v=>v.assetId)),
     ...annotations.flatMap(a=>a.content.videos.map(v=>v.assetId))
@@ -1664,13 +1670,7 @@ async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,n
   if(course.publication_state!=='published'){
     throw err('FORBIDDEN','This class is not published.',403);
   }
-  let matchedUnit=null,matchedItem=null;
-  for(const unit of Array.isArray(course.units)?course.units:[]){
-    for(const item of Array.isArray(unit?.items)?unit.items:[]){
-      if(item?.id===lessonId){matchedUnit=unit;matchedItem=item;break;}
-    }
-    if(matchedItem)break;
-  }
+  const {matchedUnit,matchedItem}=findCourseItem(course,lessonId);
   if(!matchedUnit||!matchedItem){
     throw err('FORBIDDEN','This published item is unavailable.',403);
   }
@@ -1691,8 +1691,8 @@ async function verifyStudentCommentParticipation(db,studentId,classId,lessonId,n
     participationReason:status==='upcoming'?'Participation is not open yet.':'This item is closed for participation.',
     participationCode:status==='upcoming'?'PARTICIPATION_NOT_OPEN':'PARTICIPATION_CLOSED',
     commentPreferences:{
-      allowVideo:course?.allow_video_comments!==false&&matchedItem?.allow_video_comments!==false,
-      allowText:course?.allow_text_comments!==false&&matchedItem?.allow_text_comments!==false
+      allowVideo:course.allow_video_comments!==false&&matchedItem.allow_video_comments!==false,
+      allowText:course.allow_text_comments!==false&&matchedItem.allow_text_comments!==false
     }
   });
   assertStudioActionAllowed(policy,'addDiscussionComment');

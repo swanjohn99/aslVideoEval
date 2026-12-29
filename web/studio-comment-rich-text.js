@@ -1,24 +1,7 @@
-import {normalizeCommentRichText,commentPlainText,commentPreview,commentAttachments,attachmentMime} from '../shared/classes-data/comment-rich-text.js';
+import {normalizeCommentRichText,commentPlainText,commentAttachments,attachmentMime} from '../shared/classes-data/comment-rich-text.js';
 import {attachmentSize,validAttachmentNode,collectAttachmentNodes} from './rich-text-attachment.js';
 import {appendRichTextPicture} from './rich-text-picture.js';
 import {hasTeachingDescription} from './teaching-description.js';
-export {commentPreview};
-export function renderCommentPreview(container,item){
-  const text=document.createElement('span');text.className='studio-preview-text';text.textContent=commentPreview(item);container.replaceChildren(text);
-  const counts={image:0,pdf:0,audio:0};
-  for(const node of commentAttachments(item?.rich_text||item?.description)){
-    const mime=attachmentMime(node.name);
-    if(mime.startsWith('image/'))counts.image++;
-    else if(mime.startsWith('audio/'))counts.audio++;
-    else counts.pdf++;
-  }
-  const assets=document.createElement('span');assets.className='studio-preview-assets';
-  for(const [kind,icon,label] of [['image','▧','Picture'],['pdf','▤','PDF'],['audio','♫','Audio']]){
-    if(!counts[kind])continue;
-    const chip=document.createElement('span');chip.textContent=icon+' '+counts[kind];chip.title=counts[kind]+' '+label;chip.setAttribute('aria-label',chip.title);assets.append(chip);
-  }
-  if(assets.childElementCount)container.append(assets);
-}
 function attachmentElement(node,{storage,editing=false,onError=()=>{},onChange=()=>{}}={}){
   const chip=document.createElement('span');chip.className='studio-comment-attachment';chip.contentEditable='false';chip.dataset.commentAttachment=JSON.stringify(node);
   const mime=attachmentMime(node.name)||'application/octet-stream';
@@ -113,15 +96,7 @@ function appendNodes(parent,nodes,options){
 export function renderCommentRichText(container,item,options={}){
   container.replaceChildren();
   if(item?.is_prompt){
-    const nodes=legacyDescriptionNodes(item.description);
-    const storage=options.storage;
-    for(const node of collectAttachmentNodes(nodes))storage?.registerAttachment?.(node);
-    appendNodes(container,nodes,{...options,editing:false});
-    for(const node of collectAttachmentNodes(nodes)){
-      if(storage?.isAutomaticMediaAllowed?.(node.id)&&globalThis.navigator?.onLine!==false)
-        void storage.cacheMediaOnDemand(node.id,{automatic:true}).catch(()=>{});
-    }
-    if(typeof item.description==='string')container.textContent=item.description;
+    renderPrompt(container,item,options);
     return;
   }
   try{
@@ -227,4 +202,16 @@ export async function ensureCommentAttachmentsReady(storage,nodes){
       throw Error('Attachments are still uploading. The local draft is preserved; retry Save when the upload completes.');
     }
   }
+}
+
+function renderPrompt(container,item,options) {
+  const nodes=legacyDescriptionNodes(item.description);
+  const storage=options.storage;
+  for(const node of collectAttachmentNodes(nodes))storage?.registerAttachment?.(node);
+  appendNodes(container,nodes,{...options,editing:false});
+  for(const node of collectAttachmentNodes(nodes)){
+    if(storage?.isAutomaticMediaAllowed?.(node.id)&&globalThis.navigator?.onLine!==false)
+      void storage.cacheMediaOnDemand(node.id,{automatic:true}).catch(()=>{});
+  }
+  if(typeof item.description==='string')container.textContent=item.description;
 }

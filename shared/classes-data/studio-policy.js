@@ -122,7 +122,6 @@ function evaluateAssignmentStudentActions(ctx) {
     role, mode, itemType, hasAccess, accessCode, isPublished,
     participationOpen, participationReason, participationCode,
     assignmentLockedForStudent, maxAttempts, attemptCount, continuousRecording, readOnly,
-    selectedRecord, selectedVideoInstanceId, commentPreferences, viewerId
   } = ctx;
   if (role !== 'student' || itemType !== 'assignment' || mode === 'authoring') {
     return {
@@ -205,16 +204,7 @@ function evaluateAssignmentStudentActions(ctx) {
     : addVideoSubmission;
   const editVideoSubmission = addVideoSubmission;
 
-  const isOwnVideoSubmission = selectedRecord?.purpose === 'videoSubmission' &&
-    selectedRecord.authorId === viewerId &&
-    Boolean(selectedVideoInstanceId);
-  const allowCommentFormat = (commentPreferences?.allowVideo !== false) || (commentPreferences?.allowText !== false);
-  const addStudentTimedComment = !isOwnVideoSubmission
-    ? deny('Select your own submitted video to add a timed comment.')
-    : !allowCommentFormat
-      ? deny('Student comments are disabled for this class.', {visible: true})
-      : allow();
-
+  const addStudentTimedComment = studentTimedCommentDecision(ctx);
   return {
     addWrittenSubmission,
     editWrittenSubmission,
@@ -362,4 +352,17 @@ export function assertStudioActionAllowed(policy, actionName) {
     throw error;
   }
   return true;
+}
+
+function studentTimedCommentDecision({selectedRecord, selectedVideoInstanceId, commentPreferences, viewerId}) {
+  const isOwnVideoSubmission = selectedRecord?.purpose === 'videoSubmission' &&
+    selectedRecord.authorId === viewerId &&
+    Boolean(selectedVideoInstanceId);
+  const allowCommentFormat = (commentPreferences?.allowVideo !== false) || (commentPreferences?.allowText !== false);
+  const addStudentTimedComment = !isOwnVideoSubmission
+    ? deny('Select your own submitted video to add a timed comment.')
+    : !allowCommentFormat
+      ? deny('Student comments are disabled for this class.', {visible: true})
+      : allow();
+  return addStudentTimedComment;
 }

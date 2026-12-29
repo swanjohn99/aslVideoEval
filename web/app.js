@@ -2496,19 +2496,7 @@ function render() {
   $('video-path').hidden = !!emptyMode;
   if (emptyMode && unitDiscussion) {unitDiscussion.destroy(); unitDiscussion = null;}
   if (emptyMode) {
-    welcome.querySelector('p').innerHTML = emptyMode === 'teacher'
-      ? 'You are currently in Teacher mode. If you are a teacher, click on <strong>Classes</strong> and start creating teaching material.<br><br>If you are a student, select <strong>Switch to Student mode</strong> in your account menu to view the classes you are taking.'
-      : 'You are currently in Student mode. You are not part of any class as a student.<br><br>If you are a teacher, select <strong>Switch to Teacher mode</strong> in your account menu to start creating assignments.';
-    const emptyRefresh = $('student-empty-refresh');
-    if (emptyRefresh) emptyRefresh.hidden = emptyMode !== 'student';
-    document.querySelector('.workspace').classList.remove('with-feedback');
-    $('submission-view').hidden = true;
-    $('video-list-panel').hidden = true;
-    $('review-stage').hidden = true;
-    $('unit-discussion').hidden = true;
-    $('feedback-panel').hidden = true;
-    document.querySelector('.workspace').classList.add('teacher-empty-workspace');
-    video.pause();
+    renderEmptyClasses(welcome, emptyMode);
     return;
   }
   document.querySelector('.workspace').classList.remove('teacher-empty-workspace');
@@ -6403,3 +6391,19 @@ mountStudioLayout(document.querySelector('.workspace'));
     resize(event.key === 'Home' ? min : event.key === 'End' ? max : current + (event.key === 'ArrowLeft' ? 24 : -24));
   });
 })();
+
+function renderEmptyClasses(welcome, emptyMode) {
+  welcome.querySelector('p').innerHTML = emptyMode === 'teacher'
+    ? 'You are currently in Teacher mode. If you are a teacher, click on <strong>Classes</strong> and start creating teaching material.<br><br>If you are a student, select <strong>Switch to Student mode</strong> in your account menu to view the classes you are taking.'
+    : 'You are currently in Student mode. You are not part of any class as a student.<br><br>If you are a teacher, select <strong>Switch to Teacher mode</strong> in your account menu to start creating assignments.';
+  const emptyRefresh = $('student-empty-refresh');
+  if (emptyRefresh) emptyRefresh.hidden = emptyMode !== 'student';
+  document.querySelector('.workspace').classList.remove('with-feedback');
+  $('submission-view').hidden = true;
+  $('video-list-panel').hidden = true;
+  $('review-stage').hidden = true;
+  $('unit-discussion').hidden = true;
+  $('feedback-panel').hidden = true;
+  document.querySelector('.workspace').classList.add('teacher-empty-workspace');
+  if (video instanceof HTMLVideoElement) video.pause();
+}

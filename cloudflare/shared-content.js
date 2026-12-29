@@ -30,15 +30,6 @@ const json = (body, status = 200) => Response.json(body, {status, headers: {'Cac
 const id = () => crypto.randomUUID();
 const parse = value => JSON.parse(value || '{}');
 
-export const assignmentDefaults = () => ({
-  extra_time_seconds: null,
-  max_attempts: 1,
-  continuous_recording_only: false,
-  text_response_required: false,
-  video_response_required: true,
-  target: ''
-});
-
 function validateAuthoredRecords(rawComments, rawAnnotations) {
   const comments = [];
   const seenComments = new Set();

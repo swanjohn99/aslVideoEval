@@ -51,18 +51,18 @@ Separate D1 and IndexedDB storage ownership is preserved without schema resets:
 ## 5. Documented Integration Points for Deferred Features
 
 1. **Video Quiz Subsystem (Authoring, Student Playback, Scoring, Attempts)**:
-   - `shared/classes-data/studio-records.js`: `ANNOTATION_PURPOSES` reserves `'quizQuestion'` (currently rejected at `validateAnnotation`).
+   - `shared/classes-data/studio-records.js`: `validateAnnotation` reserves `'quizQuestion'` (currently rejected at `validateAnnotation`).
    - `shared/classes-data/studio-policy.js`: `quizMode` and `addQuizQuestion` return disabled decisions with `DEFERRED_QUIZ_REASON`.
    - `web/studio-authoring-quiz.js`: `mountAuthoringQuiz` preserves approved UI controls in a disabled state.
    - `web/quiz-student.js` (`mountStudentQuiz`) and `web/quiz-teacher-answers.js` (`mountTeacherQuizAnswers`): render deferred status notices without calling retired `/api/assignments/.../quiz` endpoints.
    - `web/quiz-core.js`: retained unreferenced in runtime to preserve the protected `tests/quiz-core.test.js` prototype control until Phase 2.
 2. **Teacher Feedback Library Integration**:
-   - `web/studio-workspace-responses.js`: `workspaceResponses` returns disabled `{choose, save, busy}` with `FEEDBACK_LIBRARY_DEFERRED_REASON`.
+   - `web/studio-workspace-responses.js`: defines `FEEDBACK_LIBRARY_DEFERRED_REASON` for the disabled controls.
    - `web/teacher-studio-evaluation.js`: `#studio-evaluation-editor-library` and `#studio-evaluation-feedback-save-library` remain in the approved `#feedback-panel` template and are disabled.
 3. **ZIP Import / Export for Affected Instructional Libraries**:
    - `web/teaching-library-transfer.js`: `assertLibraryZipEnabled(libraryType)` gates `exportLibraryZip`, `preflightLibraryZip`, `previewLibraryZip`, and `importLibraryZip` for `class`, `unit`, `lesson`, and `assignment` with `ZIP_TRANSFER_DEFERRED` (`ZIP_TRANSFER_DEFERRED_REASON`), while keeping `web/library-zip.js` container infrastructure intact.
 4. **Student Class Archive for Affected Content**:
-   - `shared/classes-data/class-archive-projection.js`: `STUDENT_ARCHIVE_FORMAT_VERSION = 2` and `projectClassArchive` throw `ARCHIVE_DEFERRED` (`STUDENT_ARCHIVE_DEFERRED_REASON`).
+   - `shared/classes-data/class-archive-projection.js`: `projectClassArchive` throws `ARCHIVE_DEFERRED` (`STUDENT_ARCHIVE_DEFERRED_REASON`).
    - `cloudflare/class-archive.js`: `loadClassArchiveManifest` throws `503 ARCHIVE_DEFERRED`, preserving `resolveArchiveMediaDescriptors` and `verifyArchiveFinalizeMedia` for Phase 2.
 
 ## 6. Remaining Limitations & Storage Reset Requirements

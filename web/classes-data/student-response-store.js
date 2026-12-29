@@ -150,7 +150,7 @@ export function createStudentResponseStore({
     return parts.join('').trim();
   }
 
-  function buildPreservedReview(item,patchToSend,error){
+  function reviewContent(patchToSend) {
     const comment=patchToSend?.appendComment||patchToSend?.updateComment||null;
     const video=Array.isArray(comment?.content?.videos)?comment.content.videos[0]:null;
     const body=richTextToPlainText(comment?.content?.richText)||'';
@@ -162,6 +162,11 @@ export function createStudentResponseStore({
           ?'Submission comment'
           :'Submission edit';
     const assetId=typeof video?.assetId==='string'&&!video.assetId.startsWith('local:')?video.assetId:null;
+    return {kind,body,assetId};
+  }
+
+  function buildPreservedReview(item,patchToSend,error){
+    const {kind,body,assetId} = reviewContent(patchToSend);
     return {
       type:'patch_rejected',
       kind,
@@ -314,6 +319,57 @@ export function createStudentResponseStore({
     }));
   }
 
+  async function resolveQueuedVideo(assignmentId,next) {
+    let patchToSend=next.patch;
+    const localVideo=pendingVideoAsset(patchToSend);
+    if(localVideo){
+      if(typeof resolveLocalAsset!=='function')return null;
+      let resolvedAssetId;
+      try{
+        resolvedAssetId=await resolveLocalAsset({
+          jobId:next.media_job_id||null,
+          localAssetId:localVideo.assetId
+        });
+      }catch{
+        return null;
+      }
+      if(!resolvedAssetId||String(resolvedAssetId).startsWith('local:')){
+        return null;
+      }
+      patchToSend=structuredClone(patchToSend);
+      const targetVideo=pendingVideoAsset(patchToSend);
+      if(targetVideo)targetVideo.assetId=resolvedAssetId;
+      await writeRecord(assignmentId,prev=>{
+        const list=Array.isArray(prev?.pending_patches)?[...prev.pending_patches]:[];
+        if(list[0]?.client_request_id===next.client_request_id){
+          list[0]={...list[0],patch:patchToSend};
+        }
+        return {...(prev||{}),pending_patches:list};
+      });
+    }
+    return patchToSend;
+  }
+
+  function queuedServerState(record) {
+    const serverRev=isValidRevision(record?.server?.student_revision)?record.server.student_revision:0;
+    const serverLastReq=typeof record?.server?.last_student_request_id==='string'&&record.server.last_student_request_id
+      ?record.server.last_student_request_id
+      :null;
+    return {serverRev,serverLastReq};
+  }
+
+  async function markPatchAttempted(assignmentId,next) {
+    if(!next.attempted){
+      await writeRecord(assignmentId,prev=>{
+        const list=Array.isArray(prev?.pending_patches)?[...prev.pending_patches]:[];
+        if(list[0]?.client_request_id===next.client_request_id){
+          list[0]={...list[0],attempted:true};
+        }
+        return {...(prev||{}),pending_patches:list};
+      });
+    }
+  }
+
   async function flushPendingPatches(assignmentId){
     let flushed=false;
     const rejected=[];
@@ -334,11 +390,7 @@ export function createStudentResponseStore({
         continue;
       }
 
-      const serverRev=isValidRevision(record?.server?.student_revision)?record.server.student_revision:0;
-      const serverLastReq=typeof record?.server?.last_student_request_id==='string'&&record.server.last_student_request_id
-        ?record.server.last_student_request_id
-        :null;
-
+      const {serverRev,serverLastReq} = queuedServerState(record);
       // Reliable server receipt evidence confirms this exact request was already committed
       // (lost acknowledgement). Advance the queue and unlock its causal successor.
       if(serverLastReq&&serverLastReq===next.client_request_id){
@@ -348,58 +400,19 @@ export function createStudentResponseStore({
       }
 
       // Compare against the persisted base revision; never substitute a newer server revision.
-      if(next.expected_student_revision!==serverRev){
-        // Only allow an exact-request idempotent replay when this patch was previously attempted
-        // and the server snapshot does not already identify a different winning request.
-        const canCheckLostAck=Boolean(next.attempted)&&!serverLastReq;
-        if(!canCheckLostAck){
-          const err=Object.assign(
-            new Error('A newer submission was saved from another device or tab. Your local draft is preserved.'),
-            {code:'REVISION_CONFLICT',status:409,student_revision:serverRev}
-          );
-          rejected.push(...await pauseRejectedChain(assignmentId,next,next.patch,err));
-          continue;
-        }
+      const canCheckLostAck=Boolean(next.attempted)&&!serverLastReq;
+      if(next.expected_student_revision!==serverRev&&!canCheckLostAck){
+        const err=Object.assign(
+          new Error('A newer submission was saved from another device or tab. Your local draft is preserved.'),
+          {code:'REVISION_CONFLICT',status:409,student_revision:serverRev}
+        );
+        rejected.push(...await pauseRejectedChain(assignmentId,next,next.patch,err));
+        continue;
       }
 
-      let patchToSend=next.patch;
-      const localVideo=pendingVideoAsset(patchToSend);
-      if(localVideo){
-        if(typeof resolveLocalAsset!=='function')return {flushed,rejected};
-        let resolvedAssetId;
-        try{
-          resolvedAssetId=await resolveLocalAsset({
-            jobId:next.media_job_id||null,
-            localAssetId:localVideo.assetId
-          });
-        }catch{
-          return {flushed,rejected};
-        }
-        if(!resolvedAssetId||String(resolvedAssetId).startsWith('local:')){
-          return {flushed,rejected};
-        }
-        patchToSend=structuredClone(patchToSend);
-        const targetVideo=pendingVideoAsset(patchToSend);
-        if(targetVideo)targetVideo.assetId=resolvedAssetId;
-        await writeRecord(assignmentId,prev=>{
-          const list=Array.isArray(prev?.pending_patches)?[...prev.pending_patches]:[];
-          if(list[0]?.client_request_id===next.client_request_id){
-            list[0]={...list[0],patch:patchToSend};
-          }
-          return {...(prev||{}),pending_patches:list};
-        });
-      }
-
-      if(!next.attempted){
-        await writeRecord(assignmentId,prev=>{
-          const list=Array.isArray(prev?.pending_patches)?[...prev.pending_patches]:[];
-          if(list[0]?.client_request_id===next.client_request_id){
-            list[0]={...list[0],attempted:true};
-          }
-          return {...(prev||{}),pending_patches:list};
-        });
-      }
-
+      const patchToSend=await resolveQueuedVideo(assignmentId,next);
+      if(!patchToSend)return {flushed,rejected};
+      await markPatchAttempted(assignmentId,next);
       const expected=next.expected_student_revision;
       try{
         const receipt=await transport.saveResponse(assignmentId,{
@@ -430,6 +443,71 @@ export function createStudentResponseStore({
         return {flushed,rejected};
       }
     }
+  }
+
+  function matchesResponseRevision(localMap,meta) {
+    const existing=localMap[meta.assignment_id]?.server;
+    const upToDate=existing&&
+      existing.student_revision===meta.student_revision&&
+      (meta.published_feedback_revision===undefined
+        ? existing.teacher_revision===meta.teacher_revision
+        : existing.published_feedback_revision===meta.published_feedback_revision)&&
+      existing.class_id===meta.class_id&&
+      (existing.started_at??null)===(meta.started_at??null)&&
+      (existing.submitted_at??null)===(meta.submitted_at??null)&&
+      (existing.published_at??null)===(meta.published_at??null)&&
+      Boolean(existing.locked)===Boolean(meta.locked)&&
+      existing.assignment_version===meta.assignment_version;
+    return upToDate;
+  }
+
+  async function flushLocalResponses(classId,changedIds,rejected) {
+    let changed=false;
+    // Flush any offline start signals and queued submission patches.
+    const latestMap=(await db.readAll()).classes||{};
+    for(const [assignmentId,record] of Object.entries(latestMap)){
+      if(record?.pending_start&&(!classId||record.pending_start.class_id===classId)){
+        try{
+          const res=await flushPendingStart(assignmentId);
+          if(res.flushed){changed=true;changedIds.add(assignmentId);}
+          else if(res.rejected){changed=true;changedIds.add(assignmentId);rejected.push({assignment_id:assignmentId,error:res.error});}
+        }catch{}
+      }
+      const pendingPatches=Array.isArray(record?.pending_patches)?record.pending_patches:[];
+      if(pendingPatches.length&&(!classId||pendingPatches.some(p=>p.class_id===classId))){
+        try{
+          const res=await flushPendingPatches(assignmentId);
+          if(res.flushed){changed=true;changedIds.add(assignmentId);}
+          if(res.rejected.length){changed=true;changedIds.add(assignmentId);rejected.push(...res.rejected);}
+        }catch{}
+      }
+    }
+    return changed;
+  }
+
+  async function pruneServerSnapshots(remoteList,changedIds) {
+    let changed=false;
+    // Clear locally cached server snapshots when an assignment response was
+    // permanently deleted on the server, while keeping unsent written drafts
+    // and unstarted offline pending starts and submissions for flush below.
+    const remoteIds=new Set(remoteList.map(meta=>meta.assignment_id));
+    const pruneMap=(await db.readAll()).classes||{};
+    for(const [assignmentId,record] of Object.entries(pruneMap)){
+      if(remoteIds.has(assignmentId))continue;
+      if(record?.server){
+        await writeRecord(assignmentId,prev=>{
+          if(!prev)return null;
+          const {server,...localWork}=prev;
+          return Object.keys(localWork).length?localWork:null;
+        });
+        changed=true;
+        changedIds.add(assignmentId);
+      }
+    }
+    if(Number.isSafeInteger(remoteList.sync_revision)&&remoteList.sync_revision>=0){
+      await db.updateMeta(meta=>({...meta,response_sync_revision:remoteList.sync_revision}));
+    }
+    return changed;
   }
 
   return {
@@ -497,18 +575,7 @@ export function createStudentResponseStore({
       const rejected=[];
 
       for(const meta of remoteList){
-        const existing=localMap[meta.assignment_id]?.server;
-        const upToDate=existing&&
-          existing.student_revision===meta.student_revision&&
-          (meta.published_feedback_revision===undefined
-            ? existing.teacher_revision===meta.teacher_revision
-            : existing.published_feedback_revision===meta.published_feedback_revision)&&
-          existing.class_id===meta.class_id&&
-          (existing.started_at??null)===(meta.started_at??null)&&
-          (existing.submitted_at??null)===(meta.submitted_at??null)&&
-          (existing.published_at??null)===(meta.published_at??null)&&
-          Boolean(existing.locked)===Boolean(meta.locked)&&
-          existing.assignment_version===meta.assignment_version;
+        const upToDate = matchesResponseRevision(localMap,meta);
         if(upToDate){
           if(meta.started_at&&localMap[meta.assignment_id]?.pending_start){
             await writeRecord(meta.assignment_id,prev=>({...(prev||{}),pending_start:null}));
@@ -528,48 +595,10 @@ export function createStudentResponseStore({
       }
 
       if(!classId&&complete&&!remoteList.unchanged){
-        // Clear locally cached server snapshots when an assignment response was
-        // permanently deleted on the server, while keeping unsent written drafts
-        // and unstarted offline pending_start/pending_quiz items for flush below.
-        const remoteIds=new Set(remoteList.map(meta=>meta.assignment_id));
-        const pruneMap=(await db.readAll()).classes||{};
-        for(const [assignmentId,record] of Object.entries(pruneMap)){
-          if(remoteIds.has(assignmentId))continue;
-          if(record?.server){
-            await writeRecord(assignmentId,prev=>{
-              if(!prev)return null;
-              const {server,...localWork}=prev;
-              return Object.keys(localWork).length?localWork:null;
-            });
-            changed=true;
-            changedIds.add(assignmentId);
-          }
-        }
-        if(Number.isSafeInteger(remoteList.sync_revision)&&remoteList.sync_revision>=0){
-          await db.updateMeta(meta=>({...meta,response_sync_revision:remoteList.sync_revision}));
-        }
+        if(await pruneServerSnapshots(remoteList,changedIds))changed=true;
       }
 
-      // Flush any offline start signals and queued submission patches.
-      const latestMap=(await db.readAll()).classes||{};
-      for(const [assignmentId,record] of Object.entries(latestMap)){
-        if(record?.pending_start&&(!classId||record.pending_start.class_id===classId)){
-          try{
-            const res=await flushPendingStart(assignmentId);
-            if(res.flushed){changed=true;changedIds.add(assignmentId);}
-            else if(res.rejected){changed=true;changedIds.add(assignmentId);rejected.push({assignment_id:assignmentId,error:res.error});}
-          }catch{}
-        }
-        const pendingPatches=Array.isArray(record?.pending_patches)?record.pending_patches:[];
-        if(pendingPatches.length&&(!classId||pendingPatches.some(p=>p.class_id===classId))){
-          try{
-            const res=await flushPendingPatches(assignmentId);
-            if(res.flushed){changed=true;changedIds.add(assignmentId);}
-            if(res.rejected.length){changed=true;changedIds.add(assignmentId);rejected.push(...res.rejected);}
-          }catch{}
-        }
-      }
-
+      if(await flushLocalResponses(classId,changedIds,rejected))changed=true;
       const resultMap=(await db.readAll()).classes||{};
       if(changed&&changedIds.size){
         emitChange({assignmentIds:[...changedIds],reason:'sync'});

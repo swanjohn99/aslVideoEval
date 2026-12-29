@@ -1079,7 +1079,7 @@ test('library-classes-controller covers add unit, add child menu, offline/error 
           return {
             shortCircuit: true,
             url: 'data:text/javascript,' + encodeURIComponent(
-              'export function createClassOrganizer(){let list=[];return {async load(_a,_v,courses){list=courses||[];},dispose(){},classes:()=>list,sortFor:()=>"manual",rowRenderContext:()=>null,favorite:()=>document.createElement("button"),associations:()=>document.createElement("span")};}'
+              'export function createClassOrganizer(){let list=[];return {async load(_a,_v,courses){list=courses||[];},dispose(){},classes:()=>list,sortFor:()=>"manual",rowRenderContext:()=>null,includeStatus(){},favorite:()=>document.createElement("button"),associations:()=>document.createElement("span")};}'
             )
           };
         }
@@ -1297,7 +1297,7 @@ test('preview.js covers accommodations dialog, organizer extras, outline downloa
     'classes-adapter.js': 'export const createClassesAdapter=fixture.adapter;',
     'preview-transport.js': 'export const request=fixture.request,createPreviewTransport=()=>({}),prepareClassSave=null;',
     'workspace-store.js': 'export const teacherClassNamespace=()=>({}),createClassStore=()=>({});',
-    'class-organizer-ui.js': 'export const createClassOrganizer=()=>({load(){},dispose(){},classes:()=>fixture.getCourses(),sortFor:()=>"manual",rowRenderContext:()=>null,showDraft(){},favorite:()=>fixture.el("button"),associations:()=>fixture.el("span")});',
+    'class-organizer-ui.js': 'export const createClassOrganizer=()=>({load(){},dispose(){},classes:()=>fixture.getCourses(),sortFor:()=>"manual",rowRenderContext:()=>null,showDraft(){},includeStatus(){},favorite:()=>fixture.el("button"),associations:()=>fixture.el("span")});',
     'class-browser.js': 'export const browserSortHeader=null,contentKindIcon=()=>fixture.el("span"),decorateMenuIcons=()=>{},renderBrowserRows=(host,rows,render)=>rows.forEach(r=>host.append(render(r))),jumpToClassYear=null,decorateTeacherContentRow=()=>{},sortBrowserItems=items=>items||[];',
     'student-access-dialog.js': 'export const openStudentAccessDialog=()=>{};',
     'student-accommodations-dialog.js': 'export const openStudentAccommodationsDialog=opts=>fixture.captureAccDialog(opts);',

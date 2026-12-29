@@ -11,7 +11,9 @@ test('A linked class snapshot exposes only its saved study instructions',()=>{
   const target={accountId:'teacher',classId:'c',unitId:'u',itemId:'a',kind:'assignment'};
   const state={accountId:'teacher',classStates:{c:{revision:1}},
     dashboard:{classes_teaching:[{id:'c',units:[{id:'u',content_items:[item]}]}]}};
-  assert.throws(()=>resolveClassesAuthoringSource({...state,editable:true},target),/no longer available/);
+  const editableView=resolveClassesAuthoringSource({...state,editable:true},target);
+  assert.equal(editableView.readOnly,true);
+  assert.throws(()=>resolveClassesAuthoringSource({...state,editable:true},{...target,requireEdit:true}),/no longer available/);
   let resolved;
   try{
     resolved=resolveClassesAuthoringSource({...state,readOnly:true},target);

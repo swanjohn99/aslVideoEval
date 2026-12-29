@@ -59,14 +59,6 @@ export function hasPublicFeedback(document) {
   return hasComment || hasAnnotation;
 }
 
-export function hasMeaningfulFeedback(document) {
-  if (!document || typeof document !== 'object') return false;
-  const hasComment = Array.isArray(document.comments) && document.comments.length > 0;
-  const hasAnnotation = Array.isArray(document.annotations) &&
-    document.annotations.some(a => hasMeaningfulAnnotation(a, {includePrivate: true}));
-  return hasComment || hasAnnotation;
-}
-
 /** @param {{storage?: {getItem(k: string): string|null, setItem(k: string, v: string): void, removeItem(k: string): void}}} [options] */
 export function createReviewDraftStore({storage = globalThis.localStorage} = {}) {
   if (!storage) throw new Error('Local review persistence is unavailable.');
@@ -298,7 +290,7 @@ export function createTeacherFeedbackController({
     });
   }
 
-  async function commit({publish = false, publishAll = false, publishIds = null} = {}) {
+  function prepareFeedbackDraft(publish) {
     if (!identity || saving || conflict) {
       throw new Error('Feedback is busy or has an unresolved conflict.');
     }
@@ -313,6 +305,9 @@ export function createTeacherFeedbackController({
     if (publish && !hasPublicFeedback(draft)) {
       throw new Error('Add public feedback before publishing.');
     }
+  }
+
+  function prepareFeedbackRequest(publish, publishAll, publishIds) {
     const normalizedPublish = Boolean(publish);
     const normalizedPublishIds = normalizedPublish ? normalizePublishIds(publishIds) : null;
     const normalizedPublishAll = Boolean(normalizedPublish && publishAll && !normalizedPublishIds);
@@ -347,6 +342,27 @@ export function createTeacherFeedbackController({
       publish_ids: normalizedPublishIds,
       payload_signature: signature
     };
+    return {payload, expectedRevision};
+  }
+
+  function acceptFeedbackReceipt(receipt, expectedRevision) {
+    teacherRevision = isValidRevision(receipt?.teacher_revision) ? receipt.teacher_revision : expectedRevision + 1;
+    baselineRevision = teacherRevision;
+    publishedAt = receipt?.published_at ?? publishedAt;
+    locked = Boolean(receipt?.locked || locked);
+    baseline = feedbackDocument(receipt?.teacher_feedback_data || draft);
+    draft = copy(baseline);
+    dirty = false;
+    pendingRequest = null;
+    saving = false;
+    store.remove(identity);
+    emit();
+    onSaved(receipt, snapshot());
+  }
+
+  async function commit({publish = false, publishAll = false, publishIds = null} = {}) {
+    prepareFeedbackDraft(publish);
+    const {payload, expectedRevision} = prepareFeedbackRequest(publish, publishAll, publishIds);
     dirty = true;
     saving = true;
     lastError = null;
@@ -357,18 +373,7 @@ export function createTeacherFeedbackController({
     try {
       const receipt = await sendFeedback(identity, payload);
       if (token !== openedAt) return snapshot();
-      teacherRevision = isValidRevision(receipt?.teacher_revision) ? receipt.teacher_revision : expectedRevision + 1;
-      baselineRevision = teacherRevision;
-      publishedAt = receipt?.published_at ?? publishedAt;
-      locked = Boolean(receipt?.locked || locked);
-      baseline = feedbackDocument(receipt?.teacher_feedback_data || draft);
-      draft = copy(baseline);
-      dirty = false;
-      pendingRequest = null;
-      saving = false;
-      store.remove(identity);
-      emit();
-      onSaved(receipt, snapshot());
+      acceptFeedbackReceipt(receipt, expectedRevision);
       return snapshot();
     } catch (error) {
       if (token !== openedAt) return snapshot();
@@ -386,13 +391,22 @@ export function createTeacherFeedbackController({
     }
   }
 
+  function workspaceRevision(rev) {
+    const nextRev = rev !== undefined && isValidRevision(Number(rev)) ? Number(rev) : undefined;
+    return nextRev;
+  }
+
+  function hasLocalFeedback() {
+    return dirty || pendingRequest || saving;
+  }
+
   function onWorkspaceUpdate({canonicalFeedback, teacherRevision: rev, lastTeacherRequestId = null, publishedAt: pubAt, locked: isLocked} = {}) {
     if (!identity) return;
     if (pubAt !== undefined) publishedAt = pubAt;
     if (isLocked !== undefined) locked = Boolean(isLocked);
-    const nextRev = rev !== undefined && isValidRevision(Number(rev)) ? Number(rev) : undefined;
+    const nextRev = workspaceRevision(rev);
     if (nextRev !== undefined && nextRev !== teacherRevision) {
-      if (dirty || pendingRequest || saving) {
+      if (hasLocalFeedback()) {
         if (!saving && isValidRevision(baselineRevision) && matchesAcceptedReceipt(pendingRequest, baselineRevision, lastTeacherRequestId)) {
           teacherRevision = nextRev;
           baselineRevision = nextRev;

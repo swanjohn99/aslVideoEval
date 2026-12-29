@@ -185,6 +185,12 @@ export function* classRecords(course) {
   }
 }
 
+async function verifyItemDefinition(v) {
+  if (v.type === 'assignment' && await definitionRevision(v) !== v.definition_revision) {
+    fail('Instruction definition hash mismatch', 'INVALID_DOCUMENT', {entity_ids: [v.id]});
+  }
+}
+
 export async function* validateClass(records, {seen = new Set(), verifyDefinitions = true, clone = true} = {}) {
   let course = null;
   let unit = null;
@@ -201,9 +207,7 @@ export async function* validateClass(records, {seen = new Set(), verifyDefinitio
     } else if (record.kind === 'item') {
       if (!unit || record.parent_id !== unit.id) fail('Item parent or order mismatch');
       itemHeader(v, course.id);
-      if (v.type === 'assignment' && verifyDefinitions && await definitionRevision(v) !== v.definition_revision) {
-        fail('Instruction definition hash mismatch', 'INVALID_DOCUMENT', {entity_ids: [v.id]});
-      }
+      if (verifyDefinitions) await verifyItemDefinition(v);
     } else {
       fail('Unknown record kind');
     }

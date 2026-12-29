@@ -346,7 +346,7 @@ function lifecycle(kind,item,course,enabled,unit=null,graceCount=0){
   const date=host.querySelector('.schedule-date-button');date.onclick=()=>editDialog({kind,item,course,unit});date.disabled=!enabled;
   date.querySelector('.classes-outline-date-range').textContent=schedule.label;
   const label=date.querySelector('.classes-outline-inheritance');
-  if(schedule.inheritance){label.textContent=schedule.inheritance;label.dataset.align=schedule.alignment;}else label.remove();
+  if(schedule.inheritance){label.before(' ');label.textContent=schedule.inheritance;label.dataset.align=schedule.alignment;}else label.remove();
   date.title=[schedule.detail,schedule.explanation].filter(Boolean).join('\n');
   const visibleSchedule=[schedule.label,schedule.inheritance].filter(Boolean).join(' ');
   date.setAttribute('aria-label',(visibleSchedule?visibleSchedule+' — ':'')+'Edit schedule for '+item.title+', currently '+schedule.detail+(schedule.explanation?'. '+schedule.explanation:''));
@@ -938,8 +938,7 @@ async function createNodeFromDialog({kind,name,parent}){
 function editDialog({kind,item,unit,parent,course,renameOnly=false}){
   if(!canEdit()||course?.read_only||course?.archived_at)return;
   unit=resolveItemUnit(kind,unit,course,item);
-  const lockedActivity=kind==='assignment'&&item&&course?assignmentActivityFor(course.id,item.id):null;
-  const perms=item?nodePermissions(kind,item,{course,unit,lockedActivity:Number(lockedActivity?.students_started||0)>0}):null;
+  const {lockedActivity,perms} = dialogPermissions(kind,item,course,unit);
   if(item&&renameOnly&&!perms.actions.canRename)return;
   if(item&&!perms.actions.canOpenMetadataDialog)return;
   const returnFocus=activeFocusElement();
@@ -1133,3 +1132,9 @@ bindStudioLink($('classes-back'),{preserveTarget:true,allowSameTabFallback:false
 bindStudioLink(document.querySelector('.portal-topbar a.brand'),{getUrl:()=>$('classes-back')?.getAttribute('href')||'/studio',preserveTarget:true,allowSameTabFallback:false,getAccountId:()=>account||null,onStatus:reportStudioStatus});
 run(start);
 registerClassesOffline(ready=>{offlineShellReady=ready;if(!studentMode)renderOfflineReadiness();});
+
+function dialogPermissions(kind,item,course,unit) {
+  const lockedActivity=kind==='assignment'&&item&&course?assignmentActivityFor(course.id,item.id):null;
+  const perms=item?nodePermissions(kind,item,{course,unit,lockedActivity:Number(lockedActivity?.students_started||0)>0}):null;
+  return {lockedActivity,perms};
+}

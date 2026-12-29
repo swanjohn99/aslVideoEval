@@ -46,6 +46,13 @@ export function createToastNotifier({
     hideToastElement(ensureElement());
   }
 
+  function showToastPopover(el) {
+    if (typeof el.showPopover === 'function') {
+      if (el.getAttribute?.('popover') !== 'manual') el.setAttribute?.('popover', 'manual');
+      try { el.showPopover(); } catch { /* ignore when popover API is unavailable in state */ }
+    }
+  }
+
   /**
    * @param {string} [message]
    * @param {boolean | {error?: boolean, durationMs?: number}} [optionsOrError]
@@ -72,11 +79,7 @@ export function createToastNotifier({
     el.textContent = String(message ?? '');
     el.hidden = false;
 
-    if (typeof el.showPopover === 'function') {
-      if (el.getAttribute?.('popover') !== 'manual') el.setAttribute?.('popover', 'manual');
-      try { el.showPopover(); } catch { /* ignore when popover API is unavailable in state */ }
-    }
-
+    showToastPopover(el);
     if (durationMs > 0) {
       timerId = setTimer(() => {
         timerId = null;

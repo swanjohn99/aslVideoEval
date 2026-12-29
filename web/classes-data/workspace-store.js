@@ -217,6 +217,12 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
     return result===null?null:copy(result);
   };
 
+  function snapshotMetadata(cur,count,updatedAt){
+    return {
+      member_count:Number.isSafeInteger(count)&&count>=0?count:(cur?.member_count??0),
+      updated_at:updatedAt!==undefined?updatedAt:(cur?.updated_at??null)
+    };
+  }
   const cleanClassRecord=(classId,course,{revision=0,active=1,student_revision=0,member_count=undefined,updated_at=undefined}={},cur=null)=>{
     if(!course||course.id!==classId||!Number.isSafeInteger(revision)||revision<1)
       throw workspaceError('INVALID_SNAPSHOT','Invalid class snapshot.');
@@ -228,8 +234,7 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       revision,
       active:active===0?0:1,
       student_revision:Number.isSafeInteger(student_revision)?student_revision:0,
-      member_count:Number.isSafeInteger(member_count)&&member_count>=0?member_count:(cur?.member_count??0),
-      updated_at:updated_at!==undefined?updated_at:(cur?.updated_at??null),
+      ...snapshotMetadata(cur,member_count,updated_at),
       dirty:false,
       marked_for_deletion:false,
       outbox:null,
@@ -331,14 +336,7 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       const cur=normalizeClassRecord(raw);
       if(!cur||cur.outbox||!cur.dirty)return cur?copy(cur):null;
       const request=await prepare(copy(cur));
-      const validSavePayload=request?.action==='save'&&
-        (request.active===0||request.active===1)&&
-        request.teacher_bytes instanceof Uint8Array&&request.teacher_bytes.byteLength>0&&
-        (request.student_bytes===null||(request.student_bytes instanceof Uint8Array&&request.student_bytes.byteLength>0));
-      if(!request||!request.save_id||request.class_id!==classId||request.base_revision!==cur.revision||
-        (request.action==='save'&&!validSavePayload)||
-        (request.action!=='save'&&request.action!=='delete'))
-        throw workspaceError('INVALID_SAVE','Invalid frozen class save.');
+      validateFrozenSave(request,classId,cur);
       return mutateClass(classId,next=>{
         if(!next||next.outbox||!next.dirty)return next;
         next.outbox={request:copy(request),status:'pending',failure:null,release_id:releaseId||null};
@@ -480,4 +478,15 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
 
     close(){closed=true;storage.close?.();}
   };
+}
+
+function validateFrozenSave(request,classId,cur) {
+  const validSavePayload=request?.action==='save'&&
+    (request.active===0||request.active===1)&&
+    request.teacher_bytes instanceof Uint8Array&&request.teacher_bytes.byteLength>0&&
+    (request.student_bytes===null||(request.student_bytes instanceof Uint8Array&&request.student_bytes.byteLength>0));
+  if(!request||!request.save_id||request.class_id!==classId||request.base_revision!==cur.revision||
+    (request.action==='save'&&!validSavePayload)||
+    (request.action!=='save'&&request.action!=='delete'))
+    throw workspaceError('INVALID_SAVE','Invalid frozen class save.');
 }

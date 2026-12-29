@@ -30,13 +30,6 @@ export const COMMENT_PURPOSES = Object.freeze([
   'generalFeedback'
 ]);
 
-// quizQuestion is reserved for the deferred Phase 2 quiz integration point.
-export const ANNOTATION_PURPOSES = Object.freeze([
-  'timedInstruction',
-  'timedFeedback',
-  'quizQuestion'
-]);
-
 export const ACTIVE_ANNOTATION_PURPOSES = Object.freeze([
   'timedInstruction',
   'timedFeedback'
@@ -231,6 +224,11 @@ function validateCommentPurposeConstraints(comment) {
     if (!hasMeaningfulContent(content)) fail('Discussion comment requires content.');
     return;
   }
+  if (purpose === 'writtenSubmission' || purpose === 'videoSubmission') return validateSubmission(comment);
+  validateTargetedComment(comment);
+}
+
+function validateSubmission({purpose, authorRole, content, parentId, videoInstanceId, timestampMs}) {
   if (purpose === 'writtenSubmission') {
     if (authorRole !== 'student') fail('Written submissions must be student-authored.');
     if (parentId !== null || videoInstanceId !== null || timestampMs !== null) {
@@ -248,6 +246,9 @@ function validateCommentPurposeConstraints(comment) {
     if (content.videos.length !== 1) fail('Video submission requires exactly one primary video placement.');
     return;
   }
+}
+
+function validateTargetedComment({purpose, authorRole, content, parentId, videoInstanceId, timestampMs}) {
   if (purpose === 'studentTimedComment') {
     if (authorRole !== 'student') fail('Student timed comments must be student-authored.');
     if (parentId === null || videoInstanceId === null || timestampMs === null) {
@@ -347,25 +348,7 @@ export function validateAnnotation(record, {
     createdAt,
     updatedAt
   };
-  if (own(record, 'endTimestampMs') && record.endTimestampMs !== null) {
-    const endMs = integer(record.endTimestampMs, 'Annotation endTimestampMs', timestampMs);
-    if (maxDurationMs !== null && endMs > maxDurationMs) {
-      fail('Annotation endTimestampMs exceeds verified video duration.');
-    }
-    validated.endTimestampMs = endMs;
-  }
-  if (own(record, 'category') && record.category !== null) {
-    string(record.category, 'Annotation category');
-    validated.category = record.category.slice(0, 120);
-  }
-  if (own(record, 'label') && record.label !== null) {
-    string(record.label, 'Annotation label');
-    validated.label = record.label.slice(0, 200);
-  }
-  if (own(record, 'privateNote') && record.privateNote !== null) {
-    string(record.privateNote, 'Annotation privateNote');
-    validated.privateNote = record.privateNote.slice(0, 4000);
-  }
+  validateAnnotationDetails(record, validated, timestampMs, maxDurationMs);
   if (!hasMeaningfulAnnotation(validated, {includePrivate: true})) {
     fail('Annotation requires public content or a private note.');
   }
@@ -539,4 +522,26 @@ export function createRichTextParagraph(text) {
 export function commentDisplayText(comment) {
   if (!comment || typeof comment !== 'object') return '';
   return commentPlainText(comment.content?.richText || []).trim();
+}
+
+function validateAnnotationDetails(record, validated, timestampMs, maxDurationMs) {
+  if (own(record, 'endTimestampMs') && record.endTimestampMs !== null) {
+    const endMs = integer(record.endTimestampMs, 'Annotation endTimestampMs', timestampMs);
+    if (maxDurationMs !== null && endMs > maxDurationMs) {
+      fail('Annotation endTimestampMs exceeds verified video duration.');
+    }
+    validated.endTimestampMs = endMs;
+  }
+  if (own(record, 'category') && record.category !== null) {
+    string(record.category, 'Annotation category');
+    validated.category = record.category.slice(0, 120);
+  }
+  if (own(record, 'label') && record.label !== null) {
+    string(record.label, 'Annotation label');
+    validated.label = record.label.slice(0, 200);
+  }
+  if (own(record, 'privateNote') && record.privateNote !== null) {
+    string(record.privateNote, 'Annotation privateNote');
+    validated.privateNote = record.privateNote.slice(0, 4000);
+  }
 }

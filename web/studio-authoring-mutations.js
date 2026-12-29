@@ -4,9 +4,6 @@
 import {
   createRichTextParagraph,
   hasMeaningfulContent,
-  resolveVideoPlacement,
-  validateAnnotation,
-  validateAnnotationTarget,
   validateComment
 } from '../shared/classes-data/studio-records.js';
 import {assertStudioActionAllowed, evaluateStudioPolicy} from '../shared/classes-data/studio-policy.js';
@@ -176,14 +173,7 @@ export function buildReplaceVideoPatch(item, targetId, {
   if (!nextAssetId) throw mutationError('INVALID_REQUEST', 'Replacement video assetId is required.');
   const existing = Array.isArray(item?.comments) ? item.comments : [];
   const target = existing.find(comment => comment?.id === id);
-  if (!target || target.purpose !== 'instruction' || !target.content?.videos?.length) {
-    throw mutationError('NOT_FOUND', 'Instruction video not found.');
-  }
-  const oldPlacement = videoInstanceId
-    ? target.content.videos.find(v => v.instanceId === videoInstanceId)
-    : target.content.videos[0];
-  if (!oldPlacement) throw mutationError('NOT_FOUND', 'Video placement not found.');
-
+  const oldPlacement = replacementPlacement(target, videoInstanceId);
   const policy = authoringPolicy(item, {
     selectedRecord: target,
     selectedVideoInstanceId: oldPlacement.instanceId,
@@ -228,65 +218,13 @@ export function buildReplaceVideoPatch(item, targetId, {
   };
 }
 
-export function buildAddTimedInstructionPatch(item, entry = {}, {
-  owner = null,
-  authorId = 'teacher',
-  now = Date.now(),
-  readOnly = false
-} = {}) {
-  const videoInstanceId = nonEmpty(entry.videoInstanceId);
-  const policy = authoringPolicy(item, {selectedVideoInstanceId: videoInstanceId, readOnly});
-  assertStudioActionAllowed(policy, 'addTimedInstruction');
-
-  const comments = Array.isArray(item?.comments) ? item.comments : [];
-  const annotations = Array.isArray(item?.annotations) ? item.annotations : [];
-  const id = nonEmpty(entry.id) || newId();
-  const found = annotations.find(a => a?.id === id);
-  if (found) return {unchanged: true, annotation: found, patch: null};
-
-  const resolved = resolveVideoPlacement(comments, videoInstanceId);
-  if (!resolved || resolved.comment.purpose !== 'instruction') {
-    throw mutationError('NOT_FOUND', 'Target instructional video placement not found.');
+function replacementPlacement(target, videoInstanceId) {
+  if (!target || target.purpose !== 'instruction' || !target.content?.videos?.length) {
+    throw mutationError('NOT_FOUND', 'Instruction video not found.');
   }
-
-  const annotation = validateAnnotation({
-    id,
-    owner: defaultOwnerFor(item, owner),
-    authorId,
-    authorRole: 'teacher',
-    purpose: 'timedInstruction',
-    videoInstanceId,
-    timestampMs: Math.max(0, Math.round(Number(entry.timestampMs ?? 0))),
-    ...(entry.endTimestampMs != null ? {endTimestampMs: Math.round(Number(entry.endTimestampMs))} : {}),
-    ...(entry.label ? {label: String(entry.label)} : {}),
-    ...(entry.category ? {category: String(entry.category)} : {}),
-    ...(entry.privateNote ? {privateNote: String(entry.privateNote)} : {}),
-    content: {
-      richText: normalizeRichTextInput(entry),
-      videos: Array.isArray(entry.videos) ? structuredClone(entry.videos) : []
-    },
-    status: entry.status === 'draft' ? 'draft' : 'published',
-    createdAt: Number.isSafeInteger(entry.createdAt) ? entry.createdAt : now,
-    updatedAt: now
-  }, {allowedPurposes: ['timedInstruction']});
-
-  validateAnnotationTarget(annotation, comments);
-
-  return {
-    unchanged: false,
-    annotation,
-    patch: {annotations: [...structuredClone(annotations), annotation]}
-  };
-}
-
-export function buildDeleteTimedInstructionPatch(item, annotationId, {readOnly = false} = {}) {
-  const id = nonEmpty(annotationId);
-  const policy = authoringPolicy(item, {readOnly});
-  assertStudioActionAllowed(policy, 'deleteTimedInstruction');
-  const existing = Array.isArray(item?.annotations) ? item.annotations : [];
-  if (!existing.some(a => a?.id === id)) throw mutationError('NOT_FOUND', 'Timed instruction not found.');
-  return {
-    unchanged: false,
-    patch: {annotations: existing.filter(a => a?.id !== id).map(a => structuredClone(a))}
-  };
+  const oldPlacement = videoInstanceId
+    ? target.content.videos.find(v => v.instanceId === videoInstanceId)
+    : target.content.videos[0];
+  if (!oldPlacement) throw mutationError('NOT_FOUND', 'Video placement not found.');
+  return oldPlacement;
 }
