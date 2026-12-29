@@ -268,7 +268,10 @@
   flex:0 0 auto;
 }
 /* Standalone authoring replaces only stage content, not its header or thread. */
-.unit-watch.composer-standalone>:is([data-focused-text],.unit-player,.unit-timeline,.unit-controls,.unit-markers,[data-quiz-checkpoint]){
+.unit-watch.composer-standalone>:is([data-assignment-notice],[data-focused-text],.unit-player,.unit-timeline,.unit-controls,.unit-markers,[data-quiz-checkpoint]){
+  display:none!important;
+}
+.unit-watch.composer-standalone [data-stage-author]{
   display:none!important;
 }
 .unit-watch.composer-standalone>.unit-stage-composer{
@@ -353,6 +356,20 @@
 .unit-comment{cursor:pointer;transition:border-color .15s ease,background-color .15s ease}
 .unit-comment.selected{border-color:var(--mint);box-shadow:0 0 0 1px var(--mint)}
 .unit-comment.is-draft{border-style:dashed;opacity:.85}
+.unit-instructions-list,.unit-student-group{
+  display:flex;flex-direction:column;gap:8px;min-width:0;
+}
+.unit-instructions-list[hidden]{display:none!important}
+.unit-comment-meta{
+  display:flex;align-items:center;flex-wrap:wrap;gap:6px;
+  font-size:.74rem;color:var(--muted);
+}
+.unit-comment-body{
+  margin:4px 0 0;font-size:.84rem;overflow-wrap:anywhere;
+}
+.unit-comment-reply{
+  margin-inline-start:14px;border-inline-start:2px solid var(--muted);
+}
 .unit-draft-badge{
   color:var(--warm);border:1px solid var(--warm);border-radius:999px;
   padding:1px 6px;font-size:.6rem;font-weight:600;

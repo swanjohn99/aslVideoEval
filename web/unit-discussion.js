@@ -180,6 +180,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   root.replaceChildren(tpl.content.cloneNode(true));
 
   const $ = selector => root.querySelector(selector);
+  const watchEl = $('.unit-watch');
   const player = $('[data-authoring-player]');
   const playerShell = $('.unit-player');
   const range = $('.unit-timeline input[type="range"]');
@@ -586,7 +587,15 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     if (emptyEl) emptyEl.hidden = hasVideo || hasText;
   }
 
+  function syncSelectedCardState() {
+    if (!commentsContainer) return;
+    for (const card of commentsContainer.querySelectorAll('[data-comment-id]')) {
+      card.classList.toggle('selected', Boolean(focusedRecord && card.dataset.commentId === focusedRecord.id));
+    }
+  }
+
   function loadStageVideo(record, placement) {
+    if (composerOpen) closeComposer();
     focusedRecord = record || null;
     focusedVideoInstanceId = placement?.instanceId || null;
     const assetId = placement?.assetId || '';
@@ -616,6 +625,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     syncEvaluationContext();
     renderOrdinaryMarkers();
     syncActionButtons();
+    syncSelectedCardState();
     onStageTargetChange?.();
   }
 
@@ -623,6 +633,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     if (!focusedTextSection || !focusedTextBody) return false;
     const hasText = Boolean(record && hasMeaningfulContent({richText: record.content?.richText || [], videos: []}));
     focusedTextSection.hidden = !hasText;
+    focusedTextSection.classList.toggle('is-instruction', Boolean(hasText && record?.purpose === 'instruction'));
     if (focusedTextHeading) focusedTextHeading.hidden = true;
     focusedTextBody.replaceChildren();
     if (hasText) {
@@ -871,6 +882,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   function openComposer(intent) {
     composerIntent = intent;
     composerOpen = true;
+    const standalone = true;
+    watchEl?.classList.add('composer-open');
+    watchEl?.classList.toggle('composer-standalone', standalone);
+    if (standalone) player.pause();
     form.hidden = false;
     openComposerButton?.setAttribute('aria-expanded', 'true');
     configureComposerHeader(intent);
@@ -895,6 +910,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   function closeComposer() {
     composerOpen = false;
     composerIntent = null;
+    watchEl?.classList.remove('composer-open', 'composer-standalone');
     form.hidden = true;
     openComposerButton?.setAttribute('aria-expanded', 'false');
     clearPendingVideo();
@@ -922,6 +938,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     const authorId = userId || 'teacher';
     const isReadOnly = readOnly || (embedded && !canWrite?.());
     let workingComments = [...instructionComments];
+    let latestTextRecord = null;
     let latestVideoRecord = null;
     let videoPlacement = null;
 
@@ -931,7 +948,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         {id: hasVideo ? uid() : commentId, richText: rawRichText, status, createdAt: now},
         {owner, authorId, now, readOnly: isReadOnly}
       );
-      if (built.patch?.comments) workingComments = built.patch.comments;
+      if (built.patch?.comments) {
+        workingComments = built.patch.comments;
+        latestTextRecord = built.comment || null;
+      }
     }
     if (pendingFile && onQueueInstructionVideo) {
       if (hasText && onSaveInstructionRecords) {
@@ -942,6 +962,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       clearComposerDraft(draftKey());
       closeComposer();
       renderComments();
+      if (latestTextRecord) loadStageVideo(latestTextRecord, null);
       say('Video saved locally. Synchronizing…');
       return;
     }
@@ -959,6 +980,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     closeComposer();
     renderComments();
     if (latestVideoRecord && videoPlacement) loadStageVideo(latestVideoRecord, videoPlacement);
+    else if (latestTextRecord) loadStageVideo(latestTextRecord, null);
     say('Instruction saved.');
   }
 
@@ -1447,10 +1469,15 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   function renderRecordCard(record, {grouped = false, studentId = null, allowFeedbackAction = false} = {}) {
     const card = document.createElement('article');
-    card.className = 'unit-comment-card';
+    const instruction = record.purpose === 'instruction';
+    card.className = `unit-comment unit-comment-card${instruction ? ' is-instruction' : ' is-discussion-comment'}${focusedRecord?.id === record.id ? ' selected' : ''}`;
     card.dataset.commentId = record.id;
     card.dataset.commentPurpose = record.purpose;
     if (record.status === 'draft') card.classList.add('is-draft');
+    card.addEventListener('click', event => {
+      if (event.target instanceof Element && event.target.closest('button, a, input, textarea, select')) return;
+      loadStageVideo(record, record.content?.videos?.[0] || null);
+    });
     card.append(renderRecordMeta(record, grouped));
 
     const isVideoRecord = Boolean(record.content?.videos?.length);
@@ -1464,7 +1491,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       card.append(createVideoThumbnailTile({
         assetId: placement.assetId,
         storage,
-        label: placement.title || (record.purpose === 'instruction' ? 'Instruction video' : 'Video'),
+        label: placement.title || (instruction ? 'Instruction video' : 'Video'),
         active: focusedVideoInstanceId === placement.instanceId,
         onClick: () => loadStageVideo(record, placement)
       }));
