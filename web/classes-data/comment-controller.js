@@ -85,7 +85,7 @@ function scopeBaselineFromServer(record, scope, studentId) {
     : null;
 }
 
-function mergeMonotonicServerState(previous, nextServer) {
+function mergeMonotonicServerState(previous, nextServer, {preserveMissingThreads = null} = {}) {
   const merged = structuredClone(nextServer);
   delete merged._serverCleared;
   const privacyChanged = hasServerState(previous) && previous.comments_private !== merged.comments_private;
@@ -117,18 +117,14 @@ function mergeMonotonicServerState(previous, nextServer) {
     ? new Map((previous.student_threads || []).map(t => [t.student_id, t]))
     : new Map();
   const candidateIds = new Set([...nextThreads.keys()]);
-  // Include any student thread with a strictly newer committed baseline or
-  // higher cached revision so a late refresh never drops a newly committed thread.
-  for (const sk of Object.keys(prevBaselines)) {
-    if (sk.startsWith('student:')) candidateIds.add(sk.slice('student:'.length));
-    else if (sk.startsWith('replies:')) candidateIds.add(sk.slice('replies:'.length));
-  }
-  for (const [id, pt] of prevThreads) {
-    if (!nextThreads.has(id) && ((pt.student_revision || 0) > 0 || (pt.teacher_revision || 0) > 0)) {
-      // Only preserve a missing thread if it has an authoritative local commit receipt
-      // (meaning a stale GET raced our commit), never resurrect a server-deleted thread.
-      if (pt.last_student_request_id || pt.last_teacher_request_id) {
-        candidateIds.add(id);
+  // Only retain a thread omitted from `nextServer` when a local commit for that
+  // thread occurred concurrently after this refresh started. A historical
+  // `last_*_request_id` on a cached thread must never override an authoritative
+  // server thread removal.
+  if (preserveMissingThreads?.size) {
+    for (const studentId of preserveMissingThreads) {
+      if (prevThreads.has(studentId) || prevBaselines[`student:${studentId}`] || prevBaselines[`replies:${studentId}`]) {
+        candidateIds.add(studentId);
       }
     }
   }
@@ -182,7 +178,7 @@ function mergeMonotonicServerState(previous, nextServer) {
   return merged;
 }
 
-function preserveLocalWorkOnServerUpdate(previous, nextServer) {
+function preserveLocalWorkOnServerUpdate(previous, nextServer, options = {}) {
   if (!nextServer) {
     if (!hasLocalWork(previous)) return null;
     return {
@@ -193,7 +189,7 @@ function preserveLocalWorkOnServerUpdate(previous, nextServer) {
       review: previous.review || []
     };
   }
-  const merged = mergeMonotonicServerState(previous, nextServer);
+  const merged = mergeMonotonicServerState(previous, nextServer, options);
   if (previous?.pending_scopes && Object.keys(previous.pending_scopes).length) {
     merged.pending_scopes = previous.pending_scopes;
   }
@@ -379,8 +375,27 @@ export function createCommentController({
   const inFlight = new Map();
   const inFlightFlushes = new Map();
   const rescheduleFlushes = new Set();
+  const localThreadCommits = new Map();
+  let commitEpoch = 0;
   let closed = false;
   let mediaSyncSub = null;
+
+  const markLocalThreadCommit = (key, studentId) => {
+    commitEpoch++;
+    if (studentId != null && studentId !== '') {
+      localThreadCommits.set(`${key}::${String(studentId)}`, commitEpoch);
+    }
+  };
+  const recentCommittedThreadsSince = (key, sinceEpoch) => {
+    const prefix = `${key}::`;
+    const recent = new Set();
+    for (const [entryKey, epoch] of localThreadCommits) {
+      if (entryKey.startsWith(prefix) && epoch > sinceEpoch) {
+        recent.add(entryKey.slice(prefix.length));
+      }
+    }
+    return recent;
+  };
 
   const activeMediaSession = () => mediaSession || mediaStorage?.mediaSession || null;
   const activeMediaResolver = typeof resolveMedia === 'function'
@@ -437,7 +452,7 @@ export function createCommentController({
   }
 
   const read = key => db.readClass(key);
-  const putServer = (key, state) => db.updateClass(key, prev => preserveLocalWorkOnServerUpdate(prev, state));
+  const putServer = (key, state, options = {}) => db.updateClass(key, prev => preserveLocalWorkOnServerUpdate(prev, state, options));
 
   function attachmentStillReferenced(rec, token, excludeRequestId = null) {
     if (!token || !rec) return false;
@@ -515,11 +530,15 @@ export function createCommentController({
     const query = path.indexOf('?');
     const revisionPath = path.slice(0, query) + '/revisions' + path.slice(query);
     const projectOpts = {viewerId: ownerId, isTeacher: Boolean(isTeacher), commentsPrivate: Boolean(target.private)};
+    const syncStartEpoch = commitEpoch;
+    const putSyncedServer = state => putServer(key, state, {
+      preserveMissingThreads: recentCommittedThreadsSince(key, syncStartEpoch)
+    });
     // Cold load takes one request. Warm load reads metadata (or uses sync manifest) before any BLOB.
     try {
       if (!cached) {
         const state = await request(path);
-        const saved = await putServer(key, state);
+        const saved = await putSyncedServer(state);
         verified.set(key, now());
         return {state: projectLessonState(saved, projectOpts), changed: true};
       }
@@ -530,7 +549,7 @@ export function createCommentController({
         await putServer(key, null);
         cached = null;
         const state = await request(path);
-        const saved = await putServer(key, state);
+        const saved = await putSyncedServer(state);
         verified.set(key, now());
         return {state: projectLessonState(saved, projectOpts), changed: true};
       }
@@ -553,7 +572,7 @@ export function createCommentController({
       if (changedIds.length || teacherChanged) {
         if (changedIds.length > 50) {
           state = await request(path);
-          const saved = await putServer(key, state);
+          const saved = await putSyncedServer(state);
           verified.set(key, now());
           return {state: projectLessonState(saved, projectOpts), changed: true};
         }
@@ -562,7 +581,7 @@ export function createCommentController({
           await putServer(key, null);
           cached = null;
           state = await request(path);
-          const saved = await putServer(key, state);
+          const saved = await putSyncedServer(state);
           verified.set(key, now());
           return {state: projectLessonState(saved, projectOpts), changed: true};
         }
@@ -572,7 +591,7 @@ export function createCommentController({
         if (changedIds.some(id => !downloaded.has(id)) ||
             meta.student_revisions.some(t => downloaded.has(t.student_id) && !sameThread(downloaded.get(t.student_id), t))) {
           state = await request(path);
-          const saved = await putServer(key, state);
+          const saved = await putSyncedServer(state);
           verified.set(key, now());
           return {state: projectLessonState(saved, projectOpts), changed: true};
         }
@@ -596,7 +615,7 @@ export function createCommentController({
           return {...record, ...(isTeacher ? {reviewed_at: t.reviewed_at ?? null} : {})};
         })
       };
-      const saved = await putServer(key, state);
+      const saved = await putSyncedServer(state);
       verified.set(key, now());
       return {state: projectLessonState(saved, projectOpts), changed: true};
     } catch (e) {
@@ -779,15 +798,23 @@ export function createCommentController({
     }));
   }
 
-  async function applyScopeAcknowledgement(key, scopeKey, item, ack, authoritativeItems) {
-    const nextRev = item.scope === 'teacher'
+  async function applyScopeAcknowledgement(key, scopeKey, item, ack, authoritativeItems, {
+    queueAdvanceRevision = null,
+    baselineLastRequestId = item.client_request_id
+  } = {}) {
+    const serverRevToStore = item.scope === 'teacher'
       ? ack.revision
       : item.scope === 'student'
         ? ack.student_revision
         : ack.teacher_revision;
-    const incomingBaseline = isValidRevision(nextRev) && Array.isArray(authoritativeItems)
-      ? {revision: nextRev, items: structuredClone(authoritativeItems), lastRequestId: item.client_request_id}
+    // Dependent queued mutations MUST advance strictly to the revision at which
+    // `item` was accepted, never to an unrelated newer remote revision obtained
+    // from a subsequent GET.
+    const nextQueueRev = isValidRevision(queueAdvanceRevision) ? queueAdvanceRevision : serverRevToStore;
+    const incomingBaseline = isValidRevision(serverRevToStore) && Array.isArray(authoritativeItems)
+      ? {revision: serverRevToStore, items: structuredClone(authoritativeItems), lastRequestId: baselineLastRequestId || null}
       : null;
+    markLocalThreadCommit(key, item.student_id);
     await db.updateClass(key, prev => {
       if (!prev) return prev;
       const next = structuredClone(prev);
@@ -795,7 +822,7 @@ export function createCommentController({
       const {queue: remaining} = advanceRevisionedQueue(
         scopes[scopeKey],
         item.client_request_id,
-        nextRev,
+        nextQueueRev,
         {revisionField: 'expected_revision'}
       );
       if (remaining.length) scopes[scopeKey] = remaining;
@@ -832,7 +859,7 @@ export function createCommentController({
       } else {
         // Establish an authoritative per-scope baseline when the full lesson cache
         // is initially empty or invalidated so dependent queued operations can
-        // reconstruct the exact comment array safely against nextRev.
+        // reconstruct the exact comment array safely against nextQueueRev.
         const baselines = {...(next.scope_baselines || {})};
         baselines[scopeKey] = selectMonotonicScopeBaseline(baselines[scopeKey] || null, incomingBaseline);
         next.scope_baselines = baselines;
@@ -841,15 +868,23 @@ export function createCommentController({
     });
   }
 
-  async function hydrateAuthoritativeScopeForReplay(key, item, expectedNextRev, record) {
+  async function hydrateAuthoritativeScopeForReplay(key, item, acceptedRev, record) {
     const query = `?class_id=${encodeURIComponent(item.class_id)}${record?.comments_private ? '&private=1' : ''}`;
     const fullPath = `/api/classes-data/lessons/${encodeURIComponent(item.lesson_id)}/comments${query}`;
+    const syncStartEpoch = commitEpoch;
     const fetched = await request(fullPath);
     if (!fetched || typeof fetched !== 'object') return null;
-    const saved = await putServer(key, fetched);
+    const saved = await putServer(key, fetched, {
+      preserveMissingThreads: recentCommittedThreadsSince(key, syncStartEpoch)
+    });
     const scopeState = getScopeServerState(saved, item.scope, item.student_id);
-    if (scopeState.serverLastReq === item.client_request_id || (isValidRevision(expectedNextRev) && scopeState.serverRev >= expectedNextRev)) {
-      return {revision: scopeState.serverRev, items: scopeState.serverItems};
+    if (scopeState.serverLastReq === item.client_request_id || (isValidRevision(acceptedRev) && scopeState.serverRev >= acceptedRev)) {
+      return {
+        revision: scopeState.serverRev,
+        acceptedRevision: isValidRevision(acceptedRev) ? acceptedRev : scopeState.serverRev,
+        lastRequestId: scopeState.serverLastReq,
+        items: scopeState.serverItems
+      };
     }
     return null;
   }
@@ -979,6 +1014,8 @@ export function createCommentController({
         });
         let finalAck = ack;
         let authoritativeItems = replayCheck.items;
+        let queueAdvanceRevision = ackRev;
+        let baselineLastRequestId = next.client_request_id;
         if (replayCheck.status === 'fetch_required') {
           let hydrated = null;
           try {
@@ -998,6 +1035,12 @@ export function createCommentController({
             return {flushed, rejected};
           }
           authoritativeItems = hydrated.items;
+          // Keep the revision at which `next` was accepted (`hydrated.acceptedRevision`)
+          // separate from any newer remote revision (`hydrated.revision`) observed by GET.
+          queueAdvanceRevision = hydrated.acceptedRevision;
+          baselineLastRequestId = hydrated.revision === hydrated.acceptedRevision
+            ? next.client_request_id
+            : (hydrated.lastRequestId || null);
           finalAck = {
             ...ack,
             ...(next.scope === 'teacher'
@@ -1007,7 +1050,10 @@ export function createCommentController({
                 : {teacher_revision: hydrated.revision})
           };
         }
-        await applyScopeAcknowledgement(key, scopeKey, next, finalAck, authoritativeItems);
+        await applyScopeAcknowledgement(key, scopeKey, next, finalAck, authoritativeItems, {
+          queueAdvanceRevision,
+          baselineLastRequestId
+        });
         if (next.media_attachment) {
           await releaseCommentAttachment(next.lesson_id, next.media_attachment, next.client_request_id);
         }
