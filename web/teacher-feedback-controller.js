@@ -394,6 +394,48 @@ function removeLegacyKeyQuietly(legacyStorage, legacyKey) {
   try { legacyStorage?.removeItem?.(legacyKey); } catch { /* ignore */ }
 }
 
+function buildLegacyDraftSignature({savedBase, savedDoc, savedPending}) {
+  return canonicalJson({
+    baselineRevision: isValidRevision(savedBase) ? savedBase : null,
+    document: savedDoc,
+    publish: Boolean(savedPending?.publish),
+    publish_all: Boolean(savedPending?.publish_all),
+    publish_ids: Array.isArray(savedPending?.publish_ids) ? [...savedPending.publish_ids] : null
+  });
+}
+
+function isLegacyDraftAlreadyMigrated(prev, {clientRequestId, legacySignature}) {
+  if (!prev) return false;
+  if (Array.isArray(prev.migrated_legacy_signatures) && prev.migrated_legacy_signatures.includes(legacySignature)) {
+    return true;
+  }
+  const matches = item =>
+    (clientRequestId && item?.client_request_id === clientRequestId) ||
+    (legacySignature && item?.legacy_signature === legacySignature);
+  return (prev.pending_ops || []).some(matches) || (prev.review || []).some(matches);
+}
+
+function buildLegacyOpItem({classId, assignmentId, studentId, savedDoc, savedBase, savedPending, clientRequestId, legacySignature}) {
+  return {
+    client_request_id: clientRequestId,
+    class_id: String(classId),
+    assignment_id: String(assignmentId),
+    student_id: String(studentId),
+    expected_teacher_revision: isValidRevision(savedBase) ? savedBase : null,
+    depends_on_request_id: null,
+    attempted: Boolean(savedPending),
+    sync_state: 'local_saved',
+    sync_error: null,
+    operation: {replaceDocument: savedDoc},
+    publish: Boolean(savedPending?.publish),
+    publish_all: Boolean(savedPending?.publish_all),
+    publish_ids: Array.isArray(savedPending?.publish_ids) ? [...savedPending.publish_ids] : null,
+    media_job_id: null,
+    legacy_signature: legacySignature,
+    queued_at: Date.now()
+  };
+}
+
 function emptyScopeRecord(assignmentId, studentId, classId) {
   return {
     assignment_id: String(assignmentId),
@@ -568,6 +610,48 @@ export function createTeacherFeedbackStore(options = {}) {
     );
   }
 
+  function buildMigratedScopeState(base, {classId, opItem, savedBase, legacySignature, hasServer, serverRev}) {
+    const isConflict = !isValidRevision(savedBase) || (hasServer && savedBase !== serverRev);
+    const migratedSigs = [...new Set([...(base.migrated_legacy_signatures || []), legacySignature])];
+    const nextClassId = base.class_id || String(classId);
+    if (isConflict) {
+      const msg = !isValidRevision(savedBase)
+        ? 'Saved local feedback draft is missing revision metadata. Review and resolve before saving.'
+        : 'Another device changed this feedback. Review both versions before saving or publishing.';
+      const reviewItem = {...buildFeedbackReviewItem(opItem, {code: 'REVISION_CONFLICT', status: 409, message: msg}), legacy_signature: legacySignature};
+      return {...base, class_id: nextClassId, migrated_legacy_signatures: migratedSigs, review: [...(base.review || []), reviewItem]};
+    }
+    const prevQueue = Array.isArray(base.pending_ops) ? base.pending_ops : [];
+    const linked = computeQueuedRevisionLink({queue: prevQueue, expectedRevision: savedBase, serverRevision: hasServer ? serverRev : savedBase});
+    return {
+      ...base,
+      class_id: nextClassId,
+      migrated_legacy_signatures: migratedSigs,
+      pending_ops: [...prevQueue, {...opItem, expected_teacher_revision: linked.expectedRevision, depends_on_request_id: linked.dependsOnRequestId}]
+    };
+  }
+
+  function applyLegacyMigrationInScope(prev, params) {
+    const {classId, assignmentId, studentId, savedBase, savedPending, clientRequestId, legacySignature} = params;
+    const base = prev || emptyScopeRecord(assignmentId, studentId, classId);
+    const hasServer = Boolean(base.server && isValidRevision(base.server.teacher_revision));
+    const serverRev = hasServer ? base.server.teacher_revision : null;
+    const serverLastReq = base.server?.last_teacher_request_id || null;
+    if (hasServer && isValidRevision(savedBase) && savedBase !== serverRev &&
+        matchesAcceptedReceipt(savedPending, savedBase, serverLastReq)) {
+      return {migrated: false, next: prev};
+    }
+    if (serverLastReq === clientRequestId ||
+        isLegacyDraftAlreadyMigrated(base, {clientRequestId: savedPending?.client_request_id || clientRequestId, legacySignature})) {
+      return {migrated: false, next: prev};
+    }
+    const opItem = buildLegacyOpItem(params);
+    return {
+      migrated: true,
+      next: buildMigratedScopeState(base, {classId, opItem, savedBase, legacySignature, hasServer, serverRev})
+    };
+  }
+
   async function migrateLegacyDraftForIdentity({classId, assignmentId, studentId}) {
     const legacyKey = keyOf({accountId: ownerId, classId, assignmentId, studentId});
     const {exists, saved, malformed} = parseLegacyDraft(legacyStorage, legacyKey);
@@ -577,62 +661,22 @@ export function createTeacherFeedbackStore(options = {}) {
       return false;
     }
     const scopeKey = feedbackScopeKey(assignmentId, studentId);
-    const existing = await readScope(scopeKey);
-    const serverRev = isValidRevision(existing?.server?.teacher_revision) ? existing.server.teacher_revision : 0;
     const savedBase = saved.baselineRevision;
     const savedPending = saved.pendingRequest || null;
+    const savedDoc = feedbackDocument(saved.document);
     const clientRequestId = String(savedPending?.client_request_id || makeRequestId());
-    const alreadyAccepted = isValidRevision(savedBase) && savedBase !== serverRev &&
-      matchesAcceptedReceipt(savedPending, savedBase, existing?.server?.last_teacher_request_id || null);
-    if (alreadyAccepted || isRequestTracked(existing, clientRequestId)) {
-      removeLegacyKeyQuietly(legacyStorage, legacyKey);
-      return false;
-    }
-    await persistMigratedLegacyDraft({scopeKey, classId, assignmentId, studentId, saved, savedBase, savedPending, clientRequestId, serverRev, hasServer: Boolean(existing?.server)});
-    removeLegacyKeyQuietly(legacyStorage, legacyKey);
-    emitChange({assignmentId: String(assignmentId), studentId: String(studentId), reason: 'legacy-migrated'});
-    return true;
-  }
-
-  async function persistMigratedLegacyDraft({scopeKey, classId, assignmentId, studentId, saved, savedBase, savedPending, clientRequestId, serverRev, hasServer}) {
-    const opItem = {
-      client_request_id: clientRequestId,
-      class_id: String(classId),
-      assignment_id: String(assignmentId),
-      student_id: String(studentId),
-      expected_teacher_revision: isValidRevision(savedBase) ? savedBase : null,
-      depends_on_request_id: null,
-      attempted: Boolean(savedPending),
-      sync_state: 'local_saved',
-      sync_error: null,
-      operation: {replaceDocument: feedbackDocument(saved.document)},
-      publish: Boolean(savedPending?.publish),
-      publish_all: Boolean(savedPending?.publish_all),
-      publish_ids: Array.isArray(savedPending?.publish_ids) ? [...savedPending.publish_ids] : null,
-      media_job_id: null,
-      queued_at: Date.now()
-    };
-    const isConflict = !isValidRevision(savedBase) || (hasServer && savedBase !== serverRev);
+    const legacySignature = buildLegacyDraftSignature({savedBase, savedDoc, savedPending});
+    let migrated = false;
     await writeScope(scopeKey, prev => {
-      const base = prev || emptyScopeRecord(assignmentId, studentId, classId);
-      if (isConflict) {
-        const msg = !isValidRevision(savedBase)
-          ? 'Saved local feedback draft is missing revision metadata. Review and resolve before saving.'
-          : 'Another device changed this feedback. Review both versions before saving or publishing.';
-        return {
-          ...base,
-          class_id: base.class_id || String(classId),
-          review: [...(base.review || []), buildFeedbackReviewItem(opItem, {code: 'REVISION_CONFLICT', status: 409, message: msg})]
-        };
-      }
-      const prevQueue = Array.isArray(base.pending_ops) ? base.pending_ops : [];
-      const linked = computeQueuedRevisionLink({queue: prevQueue, expectedRevision: savedBase, serverRevision: serverRev});
-      return {
-        ...base,
-        class_id: base.class_id || String(classId),
-        pending_ops: [...prevQueue, {...opItem, expected_teacher_revision: linked.expectedRevision, depends_on_request_id: linked.dependsOnRequestId}]
-      };
+      const res = applyLegacyMigrationInScope(prev, {classId, assignmentId, studentId, savedDoc, savedBase, savedPending, clientRequestId, legacySignature});
+      migrated = res.migrated;
+      return res.next;
     });
+    removeLegacyKeyQuietly(legacyStorage, legacyKey);
+    if (migrated) {
+      emitChange({assignmentId: String(assignmentId), studentId: String(studentId), reason: 'legacy-migrated'});
+    }
+    return migrated;
   }
 
   async function migrateAllLegacyDrafts() {
@@ -696,9 +740,6 @@ export function createTeacherFeedbackStore(options = {}) {
       newlyPreserved.push(...preserved);
       return {
         ...(prev || {}),
-        ...(error?.status === 409 && isValidRevision(error?.teacher_revision) && prev?.server
-          ? {server: {...prev.server, teacher_revision: Math.max(prev.server.teacher_revision || 0, error.teacher_revision)}}
-          : {}),
         pending_ops: remaining,
         review: [...(prev?.review || []), ...preserved]
       };
@@ -845,8 +886,15 @@ export function createTeacherFeedbackStore(options = {}) {
       );
       return {outcome: 'rejected', rejected: await pauseRejectedChain(scopeKey, next, next.operation, err)};
     }
-    const serverRev = isValidRevision(record?.server?.teacher_revision) ? record.server.teacher_revision : 0;
-    const serverLastReq = record?.server?.last_teacher_request_id || null;
+    const hasServerBaseline = Boolean(record?.server && isValidRevision(record.server.teacher_revision));
+    if (!hasServerBaseline) {
+      if (next.expected_teacher_revision === 0 || next.operation?.replaceDocument) {
+        return {outcome: 'proceed'};
+      }
+      return {outcome: 'stop'};
+    }
+    const serverRev = record.server.teacher_revision;
+    const serverLastReq = record.server.last_teacher_request_id || null;
     const ackCheck = detectLostAcknowledgement({
       serverLastRequestId: serverLastReq,
       clientRequestId: next.client_request_id,
