@@ -95,13 +95,16 @@ function mountAccommodationsCallout(callout, assignmentAccommodationsOptions) {
   callout.before(accCallout);
 }
 
-function configureClassesAssignmentExtras({body,callout,mode,kind,item,renameOnly,lockedActivity,assignmentAccessOptions,assignmentAccommodationsOptions}){
+function configureClassesAssignmentExtras({body,callout,mode,kind,item,renameOnly,lockedActivity,splitNotice,assignmentAccessOptions,assignmentAccommodationsOptions}){
   const banner=body.querySelector('.classes-lock-banner');
   const isClassesAssignment=mode!=='library'&&kind==='assignment'&&Boolean(item)&&!renameOnly;
   const started=Number(lockedActivity?.students_started||0);
-  if(isClassesAssignment&&started>0){
-    const submitted=Number(lockedActivity.students_submitted||0);
-    banner.querySelector('strong').textContent=`Students have started this assignment (${started} started · ${submitted} submitted).`;
+  if(isClassesAssignment&&(started>0||splitNotice)){
+    const submitted=Number(lockedActivity?.students_submitted||0);
+    banner.querySelector('strong').textContent=splitNotice?.title
+      || `Students have started this assignment (${started} started · ${submitted} submitted).`;
+    const note=banner.querySelector('p');
+    if(note&&splitNotice?.message)note.textContent=splitNotice.message;
   }else banner.remove();
   if(!isClassesAssignment)return;
   if(assignmentAccessOptions)mountAccessCallout(callout,assignmentAccessOptions);
@@ -120,6 +123,7 @@ const NODE_EDITOR_DEFAULTS={
   assignmentAccessOptions:null,
   assignmentAccommodationsOptions:null,
   lockedActivity:null,
+  splitNotice:null,
   onEditInStudio:null,
   editInStudioDisabledReason:null,
   studioLabel:null,
@@ -152,7 +156,7 @@ function confirmChildDates(plan,requestAll){
 }
 
 export function openNodeEditor(options){
-  const {kind,item,course,unit,renameOnly,mode,classOptions,assignmentAccessOptions,assignmentAccommodationsOptions,lockedActivity,canEdit,onDone,onEditInStudio,editInStudioDisabledReason,studioLabel,studioReadOnly}={...NODE_EDITOR_DEFAULTS,...options};
+  const {kind,item,course,unit,renameOnly,mode,classOptions,assignmentAccessOptions,assignmentAccommodationsOptions,lockedActivity,splitNotice,canEdit,onDone,onEditInStudio,editInStudioDisabledReason,studioLabel,studioReadOnly}={...NODE_EDITOR_DEFAULTS,...options};
   if(!canEdit())return;
   const dialog=cloneHtmlTemplate('classes-node-editor-template'),form=dialog.querySelector('form'),body=dialog.querySelector('.class-settings-body'),msg=body.querySelector('[role="alert"]');
   const headingText=(renameOnly?'Rename ':item?'Edit ':'Create ')+kind;
@@ -166,7 +170,7 @@ export function openNodeEditor(options){
   const sections=composeNodeSections({kind,item,course,unit,renameOnly,classOptions,mode});
   const callout=body.querySelector('[data-editor-section="studio-authoring"]');
   callout.before(...sections.map(s=>s.element));
-  configureClassesAssignmentExtras({body,callout,mode,kind,item,renameOnly,lockedActivity,assignmentAccessOptions,assignmentAccommodationsOptions});
+  configureClassesAssignmentExtras({body,callout,mode,kind,item,renameOnly,lockedActivity,splitNotice,assignmentAccessOptions,assignmentAccommodationsOptions});
   const syncStudioLauncher=bindStudioAuthoringCallout({callout,kind,item,unit,course,renameOnly,canEdit,onEditInStudio,editInStudioDisabledReason,studioLabel,studioReadOnly,dialog});
   const save=dialog.querySelector('[data-save]'),cancel=dialog.querySelector('[data-cancel]'),close=dialog.querySelector('[data-close]');
   const canReset=mode==='classes'&&item&&!renameOnly&&(kind==='unit'||kind==='class');

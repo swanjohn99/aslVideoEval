@@ -1,6 +1,5 @@
 import {reconcileLibraryChanges,hasLibraryReferences} from './library-reconciliation.js';
 import {definitionRevision,validateSingleClass} from '../../shared/classes-data/model.js';
-import {participationWindow} from '../../shared/classes-data/scheduling.js';
 import {filterTeacherStudioClasses,isInactiveClass} from '../../shared/classes-data/class-projection.js';
 import {createClassStore,createMemoryClassStorage,namespaceKey,workspaceError} from './workspace-store.js';
 import {createClassBlobController} from './class-blob-controller.js';
@@ -9,6 +8,9 @@ import {createActiveAppSession} from '../active-app-session.js';
 import {renderWorkspace,applyCommand,organizerData,searchWorkspace} from './render-model.js';
 import {applyInstructionalPatch,assertInstructionalPatchAllowed} from './classes-instructional-patch.js';
 import {resolveInstructionalPermissions} from '../../shared/classes-data/instructional-permissions.js';
+import {protectedContentChanged} from '../../shared/classes-data/protected-instructions.js';
+import {classifyDirectAssignmentEdit,formatBlockedSplitCopy} from '../../shared/classes-data/assignment-split-policy.js';
+import {remapInstructionalRecords} from '../../shared/classes-data/studio-records.js';
 import {RELEASE_ID} from '../release-id.js';
 
 // Use a fresh Worker instant for time-stamped online actions. Offline edits
@@ -650,7 +652,7 @@ export function createClassesAdapter({
   }
 
   async function verifyAssignmentParticipation(target,options){
-    if(options?.verifiedUnlocked===true)return {retained:false,authorized:[],started:[]};
+    if(options?.verifiedUnlocked===true)return {retained:false,authorized:[],started:[],submitted:[]};
     const check=options?.verifyParticipation||transport?.readParticipation||null;
     if(!online()||typeof check!=='function'){
       throw workspaceError('PROTECTED_WRITE_DISABLED','Go online to verify student participation before editing protected assignment instructions.');
@@ -669,59 +671,208 @@ export function createClassesAdapter({
     if(!state){
       throw workspaceError('PROTECTED_WRITE_DISABLED','Refresh to verify student participation before editing protected assignment instructions.');
     }
-    return state;
+    return {
+      ...state,
+      retained:Boolean(state.retained),
+      authorized:Array.isArray(state.authorized)?state.authorized:[],
+      started:Array.isArray(state.started)?state.started:[],
+      submitted:Array.isArray(state.submitted)?state.submitted:[]
+    };
   }
 
-  async function replaceProtectedAssignment(updatedCourse,unit,item,patch,options){
-    const instant=now();
-    item.closes_at=Math.min(participationWindow(updatedCourse,unit,item).cutoff??instant,instant);
-    item.close_origin='manual_close';
+  async function buildDirectSplitReplacement(updatedCourse,unit,item,candidate,options){
     const replacementId=options?.allocateReplacementId?.()||crypto.randomUUID();
     const nextVersion=Math.max(1,Number(item.version)||1)+1;
+    const remapped=remapInstructionalRecords(candidate.comments,candidate.annotations,{
+      newOwner:{scope:'class',classId:updatedCourse.id,itemId:replacementId}
+    });
     const replacement={
-      ...structuredClone(item),
+      ...structuredClone(candidate),
       id:replacementId,
       publication_state:'draft',
       group_id:item.group_id||item.id,
       version:nextVersion,
       predecessor_id:item.id,
       closes_at:null,
-      close_origin:null
+      close_origin:null,
+      comments:remapped.comments,
+      ...(remapped.annotations.length?{annotations:remapped.annotations}:{})
     };
+    if(!remapped.annotations.length)delete replacement.annotations;
     delete replacement.submission_student_ids;
     delete replacement.definition_revision;
-    const patched=applyInstructionalPatch(replacement,patch,instant);
     replacement.definition_revision=await definitionRevision(replacement);
     unit.items.splice(unit.items.indexOf(item)+1,0,replacement);
-    return {originalItem:item,item:patched.item,unchanged:false,replaced:true};
+    return replacement;
   }
 
-  async function applyProtectedAssignmentPatch({updatedCourse,unit,item,target,patch,options}){
-    const participation=await verifyAssignmentParticipation(target,options);
-    if(participation.retained){
-      const confirmed=typeof options?.onReplacementRequired==='function'
-        ? await options.onReplacementRequired({item:structuredClone(item),participation})
-        : false;
-      requireEdit();
-      if(options?.isActive&&!options.isActive()){
-        throw workspaceError('STALE_SESSION','Authoring session is no longer active.');
+  async function commitDirectSplit({target,updatedCourse,item,replacement,partition}){
+    const sync_ops=[{
+      type:'direct_split',
+      id:item.id,
+      newId:replacement.id,
+      authorized:partition.authorizedIds,
+      started:partition.startedIds
+    }];
+    const splitSummary={
+      originalId:item.id,
+      replacementId:replacement.id,
+      originalCount:partition.startedCount,
+      draftCount:partition.notStartedCount,
+      assignedCount:partition.assignedCount
+    };
+    const rec=records[target.classId];
+    if(autosave&&prepareSave&&transport?.commitClass){
+      if(rec.dirty&&!rec.outbox){
+        const flushed=await commitClassInternal(target.classId);
+        if(flushed!=='saved'){
+          throw workspaceError('PROTECTED_WRITE_DISABLED','Save or resolve pending class changes online before splitting a started assignment.');
+        }
       }
-      if(!confirmed){
-        throw workspaceError('ASSIGNMENT_LOCKED','Students have already started this assignment. Protected instructions cannot be edited in place.');
+      const outcome=await controller.editAndCommitClass(target.classId,async ()=>({
+        course:updatedCourse,
+        sync_ops
+      }),{autosave:true});
+      if(outcome.record)records[target.classId]=outcome.record;
+      if(outcome.status==='deferred'){
+        const err=outcome.error||workspaceError('SPLIT_CONFLICT','Student participation changed. Refresh and retry.');
+        return {retryableConflict:err.code==='SPLIT_CONFLICT',error:err};
       }
-      return replaceProtectedAssignment(updatedCourse,unit,item,patch,options);
+      if(outcome.status==='saved'){
+        assignmentAccess[target.classId]={
+          ...(assignmentAccess[target.classId]||{}),
+          [item.id]:partition.startedCount,
+          [replacement.id]:partition.notStartedCount
+        };
+        if(owns()){
+          await classStore.setSyncMeta?.({assignment_access_by_class:assignmentAccess}).catch(()=>{});
+        }
+        return {
+          result:{
+            snapshot:publish(deriveOverallStatus('saved')),
+            originalItem:item,
+            item:replacement,
+            replaced:true,
+            unchanged:false,
+            committed:true,
+            splitSummary
+          }
+        };
+      }
+      if(outcome.status==='pending'||outcome.status==='pending-offline'){
+        return {
+          result:{
+            snapshot:publish(deriveOverallStatus(outcome.status)),
+            originalItem:item,
+            item:replacement,
+            replaced:true,
+            unchanged:false,
+            committed:false,
+            pending:true,
+            splitSummary
+          }
+        };
+      }
+      throw outcome.error||workspaceError('SPLIT_CONFLICT','Could not save the new assignment version. Refresh and retry.');
     }
-    const patched=applyInstructionalPatch(item,patch,now());
-    if(patched.unchanged)return {item:patched.item,replaced:false,unchanged:true};
-    item.definition_revision=await definitionRevision(item);
-    return {item:patched.item,replaced:false,unchanged:false};
+    records[target.classId]=await classStore.editClass(target.classId,updatedCourse,rec.serial);
+    assignmentAccess[target.classId]={
+      ...(assignmentAccess[target.classId]||{}),
+      [item.id]:partition.startedCount,
+      [replacement.id]:partition.notStartedCount
+    };
+    notifyClassUpdated(target.classId,'edited');
+    return {
+      result:{
+        snapshot:publish(deriveOverallStatus('dirty')),
+        originalItem:item,
+        item:replacement,
+        replaced:true,
+        unchanged:false,
+        committed:false,
+        splitSummary
+      }
+    };
   }
 
-  async function applyUnprotectedItemPatch(item,patch){
-    const patched=applyInstructionalPatch(item,patch,now());
-    if(patched.unchanged)return {item:patched.item,replaced:false,unchanged:true};
-    if(item.type==='assignment')item.definition_revision=await definitionRevision(item);
-    return {item:patched.item,replaced:false,unchanged:false};
+  async function applyProtectedAssignmentPatch({target,patch,options,attempt=0}){
+    const rec=records[target.classId];
+    const updatedCourse=structuredClone(rec.working);
+    const {unit,item}=resolvePatchItem(updatedCourse,target);
+    const candidate=structuredClone(item);
+    const patched=applyInstructionalPatch(candidate,patch,now());
+    if(patched.unchanged)return {snapshot:snapshot(),item,replaced:false,unchanged:true};
+    const protectedChanged=protectedContentChanged(item,candidate);
+    if(!protectedChanged){
+      Object.assign(item,candidate);
+      item.definition_revision=await definitionRevision(item);
+      return finalizeInPlaceInstructionalSave(target,updatedCourse,item,options);
+    }
+    const participation=await verifyAssignmentParticipation(target,options);
+    const classified=classifyDirectAssignmentEdit({course:updatedCourse,unit,item,participation,now:now()});
+    if(classified.mode==='in_place'){
+      Object.assign(item,candidate);
+      item.definition_revision=await definitionRevision(item);
+      return finalizeInPlaceInstructionalSave(target,updatedCourse,item,options);
+    }
+    if(classified.mode==='blocked_closed'||classified.mode==='blocked_no_eligible'){
+      throw workspaceError('ASSIGNMENT_LOCKED',formatBlockedSplitCopy(classified).message);
+    }
+    const confirmed=options?.splitConfirmed===true
+      ? true
+      : typeof options?.onReplacementRequired==='function'
+        ? await options.onReplacementRequired({
+            item:structuredClone(item),
+            participation,
+            partition:classified.partition,
+            retainedOnlyFormer:classified.retainedOnlyFormer
+          })
+        : false;
+    requireEdit();
+    if(options?.isActive&&!options.isActive()){
+      throw workspaceError('STALE_SESSION','Authoring session is no longer active.');
+    }
+    if(!confirmed){
+      throw workspaceError('ASSIGNMENT_LOCKED','Students have already started this assignment. Protected instructions cannot be edited in place.');
+    }
+    const replacement=await buildDirectSplitReplacement(updatedCourse,unit,item,candidate,options);
+    requireEdit();
+    if(options?.isActive&&!options.isActive()){
+      throw workspaceError('STALE_SESSION','Authoring session is no longer active.');
+    }
+    const splitOutcome=await commitDirectSplit({
+      target,
+      updatedCourse,
+      item,
+      replacement,
+      partition:classified.partition
+    });
+    if(splitOutcome.retryableConflict&&attempt<1){
+      return applyProtectedAssignmentPatch({
+        target,
+        patch,
+        options:{...options,splitConfirmed:true},
+        attempt:attempt+1
+      });
+    }
+    if(splitOutcome.error)throw splitOutcome.error;
+    return splitOutcome.result;
+  }
+
+  async function finalizeInPlaceInstructionalSave(target,updatedCourse,item,options){
+    requireEdit();
+    if(options?.isActive&&!options.isActive()){
+      throw workspaceError('STALE_SESSION','Authoring session is no longer active.');
+    }
+    const rec=records[target.classId];
+    records[target.classId]=await classStore.editClass(target.classId,updatedCourse,rec.serial);
+    notifyClassUpdated(target.classId,'edited');
+    publish(deriveOverallStatus('dirty'));
+    if(autosave&&online()){
+      const commitStatus=await commitClassInternal(target.classId);
+      return {snapshot:publish(deriveOverallStatus(commitStatus==='saved'?'saved':commitStatus)),item,replaced:false,unchanged:false,committed:commitStatus==='saved',pending:commitStatus!=='saved'};
+    }
+    return {snapshot:snapshot(),item,replaced:false,unchanged:false,committed:false};
   }
 
   async function patchInstructionalContent(target,patch={},options={}){return serial(async()=>{
@@ -731,24 +882,15 @@ export function createClassesAdapter({
     const rec=records[target?.classId];
     validateInstructionalTarget(target,options,rec);
     const updatedCourse=structuredClone(rec.working);
-    const {unit,item}=resolvePatchItem(updatedCourse,target);
+    const {item}=resolvePatchItem(updatedCourse,target);
     const needsParticipationCheck=item.type==='assignment'&&((rec.revision??0)>=1||Boolean(rec.saved));
-    const outcome=needsParticipationCheck
-      ? await applyProtectedAssignmentPatch({updatedCourse,unit,item,target,patch,options})
-      : await applyUnprotectedItemPatch(item,patch);
-    if(outcome.unchanged)return {snapshot:snapshot(),...outcome};
-    requireEdit();
-    if(options?.isActive&&!options.isActive()){
-      throw workspaceError('STALE_SESSION','Authoring session is no longer active.');
+    if(needsParticipationCheck){
+      return applyProtectedAssignmentPatch({target,patch,options});
     }
-    records[target.classId]=await classStore.editClass(target.classId,updatedCourse,rec.serial);
-    notifyClassUpdated(target.classId,'edited');
-    publish(deriveOverallStatus('dirty'));
-    if(autosave&&online()){
-      await commitClassInternal(target.classId);
-      return {snapshot:publish(deriveOverallStatus('saved')),...outcome};
-    }
-    return {snapshot:snapshot(),...outcome};
+    const patched=applyInstructionalPatch(item,patch,now());
+    if(patched.unchanged)return {snapshot:snapshot(),item:patched.item,replaced:false,unchanged:true};
+    if(item.type==='assignment')item.definition_revision=await definitionRevision(item);
+    return finalizeInPlaceInstructionalSave(target,updatedCourse,patched.item,options);
   });}
 
   async function save(classId){return serial(async()=>{
@@ -943,8 +1085,34 @@ export function createClassesAdapter({
     return transport.saveAssignmentAccommodation(classId,assignmentId,userId,body);
   }
 
+  async function readAssignmentParticipation(classId,itemId){
+    if(closed)throw workspaceError('CLOSED','Workspace closed.');
+    if(!online()||typeof transport?.readParticipation!=='function'){
+      throw workspaceError('PROTECTED_WRITE_DISABLED','Go online to verify student participation before editing protected assignment instructions.');
+    }
+    let states;
+    try{
+      states=await transport.readParticipation(classId,[itemId]);
+    }catch(error){
+      throw workspaceError('PROTECTED_WRITE_DISABLED',error?.message||'Could not verify student participation before editing protected assignment instructions.');
+    }
+    const state=Array.isArray(states)?states.find(entry=>entry?.id===itemId):null;
+    if(!state){
+      throw workspaceError('PROTECTED_WRITE_DISABLED','Refresh to verify student participation before editing protected assignment instructions.');
+    }
+    return {
+      ...state,
+      retained:Boolean(state.retained),
+      authorized:Array.isArray(state.authorized)?state.authorized:[],
+      started:Array.isArray(state.started)?state.started:[],
+      submitted:Array.isArray(state.submitted)?state.submitted:[]
+    };
+  }
+
   return {
     load,
+    now,
+    readParticipation:readAssignmentParticipation,
     librarySource(classId){
       requireEdit();
       const rec=records[classId];

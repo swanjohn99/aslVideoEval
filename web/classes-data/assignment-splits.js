@@ -1,6 +1,6 @@
 import {isLinkedAssignment,preservedAssignment,reconcileClassAgainstLibraries} from '../../shared/classes-data/library-model.js';
 import {protectedContentChanged} from '../../shared/classes-data/protected-instructions.js';
-import {participationWindow} from '../../shared/classes-data/scheduling.js';
+import {isAssignmentOpenForSplit,partitionAssignmentAudience} from '../../shared/classes-data/assignment-split-policy.js';
 import {validateInstructionalContent} from '../../shared/classes-data/instructional-content.js';
 
 export async function prepareLibrarySync(input,participation){
@@ -35,8 +35,8 @@ export async function planAssignmentSync(before,course,readParticipation,now,all
       ops.push({type:'in_place_protected',id:item.id});
       continue;
     }
-    const {cutoff}=participationWindow(before,old.unit,old.item);
-    const newId=(cutoff==null||now<cutoff)&&started.length<authorized.length?allocate():null;
+    const partition=partitionAssignmentAudience({authorized,started});
+    const newId=isAssignmentOpenForSplit(before,old.unit,old.item,now)&&partition.notStartedCount>0?allocate():null;
     const original=preservedAssignment(old.item,Boolean(newId));
     const siblings=[original];
     if(newId){
@@ -45,7 +45,7 @@ export async function planAssignmentSync(before,course,readParticipation,now,all
       siblings.push(replacement);
     }
     unit.items.splice(unit.items.indexOf(item),1,...siblings);
-    ops.push({type:'split',id:item.id,newId,authorized,started});
+    ops.push({type:'split',id:item.id,newId,authorized:partition.authorizedIds,started:partition.startedIds});
   }
   return ops;
 }

@@ -231,7 +231,7 @@ export function applyCommand(input,command,{allocate=newId,now=Date.now,inactive
     }
     case 'replace':{
       need();
-      replaceAssignment(hit,command,workspace,allocate,now);
+      replaceAssignment(hit,command,workspace,allocate);
       break;
     }
     case 'rename':need();if(!String(command.title||'').trim())fail('INVALID_EDIT','Title is required.');entity.title=command.title.trim();delete entity.name;break;
@@ -375,14 +375,10 @@ function checkLinkedCommand(hit,command,perms) {
   }
 }
 
-function replaceAssignment(hit,command,workspace,allocate,now) {
+function replaceAssignment(hit,command,workspace,allocate) {
   const {entity}=hit;
   if(hit.kind!=='assignment')fail('INVALID_EDIT','Replacement requires an assignment.');
-  const instant=now();
-  // Close the previous version to new submissions.
-  entity.closes_at=Math.min(participationWindow(hit.course,hit.parent,entity).cutoff??instant,instant);
-  entity.close_origin='manual_close';
-  // Build the draft replacement as an independent new version (defaults to All students).
+  // Keep the original assignment open and untouched; build an independent sibling draft.
   const replacementId=command.new_id||allocate();
   if(locate(workspace,replacementId))fail('INVALID_EDIT','Duplicate replacement ID.');
   const nextVersion=Math.max(1,Number(entity.version)||1)+1;

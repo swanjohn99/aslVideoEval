@@ -373,7 +373,7 @@
     <form>
       <header class="class-settings-head"><div><p class="eyebrow"></p><h2></h2></div><button type="button" class="quiet" data-close>×</button></header>
       <div class="class-settings-body">
-        <div class="classes-lock-banner" role="note"><strong></strong><p>Title and schedule updates save on this version. Changing protected assignment settings will close this version to new submissions and create a new draft replacement starting with All students access.</p></div>
+        <div class="classes-lock-banner" role="note"><strong></strong><p>Administrative settings save on this version. Saving changes to protected assignment content creates a new draft for students who haven’t started while keeping participating students on the original.</p></div>
         <section class="class-settings-section" data-editor-section="details"><h3>Details</h3><label><span data-name-label>Name</span><input data-name required maxlength="200"></label></section>
         <section class="class-settings-section classes-studio-callout" data-editor-section="studio-authoring"><h3>Studio content</h3><p></p><button type="button" class="secondary" data-edit-studio>Edit in Studio</button></section>
         <p class="form-note" role="alert"></p>
@@ -746,4 +746,19 @@
 </template><!-- /html-partial -->
 <script type="module" src="/classes-data/preview.js"></script><!-- html-partial: library-confirmation-dialogs.html --><template id="library-impact-dialog-template"><dialog class="library-impact-dialog" aria-labelledby="library-impact-heading"><form method="dialog"><h2 id="library-impact-heading">Save a new version?</h2><p>Students have already started this assignment. Saving these changes will create a new version in the units below.</p><p><strong>Already started:</strong> Students can finish using their original version.</p><p><strong>Not started:</strong> Students receive the updated version.</p><h3>Affected units</h3><ul class="library-impact-list"></ul><div class="library-choice-actions"><button type="submit" value="cancel" class="secondary">Cancel</button><button type="submit" value="confirm" class="primary">Save new version</button></div></form></dialog></template>
 <template id="library-choice-dialog-template"><dialog class="library-choice-dialog" aria-labelledby="library-choice-heading"><form method="dialog"><h2 id="library-choice-heading" data-choice-title></h2><p data-choice-entry></p><p data-choice-question></p><label class="library-choice-card"><input type="radio" name="reuse" value="link" checked><span><strong>Use original</strong><small>Changes made in the library will automatically appear in this class.</small><small>Best for teaching the same material in multiple classes.</small><small data-choice-students hidden>Students who have already started keep their original version.</small></span></label><label class="library-choice-card"><input type="radio" name="reuse" value="copy"><span><strong>Make a separate copy</strong><small data-choice-copy></small><small>Best for adapting material to a particular class.</small></span></label><div class="library-choice-actions"><button type="button" class="secondary" data-choice-cancel>Cancel</button><button type="submit" class="primary" data-choice-submit></button></div></form></dialog></template><!-- /html-partial -->
+<template id="protected-assignment-split-template">
+  <dialog class="library-impact-dialog protected-assignment-split-dialog" aria-labelledby="protected-split-heading">
+    <form method="dialog">
+      <h2 id="protected-split-heading" data-split-title></h2>
+      <p class="form-note" data-split-counts></p>
+      <p data-split-impact><span data-split-impact-lead></span> <strong data-split-impact-emphasis></strong></p>
+      <p data-split-retained></p>
+      <p class="form-note" data-split-manual></p>
+      <div class="library-choice-actions">
+        <button type="submit" value="cancel" class="secondary" data-split-cancel>Cancel</button>
+        <button type="submit" value="confirm" class="primary" data-split-confirm>Edit as new version</button>
+      </div>
+    </form>
+  </dialog>
+</template>
 </body></html>
