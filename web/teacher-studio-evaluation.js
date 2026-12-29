@@ -70,6 +70,8 @@ export function mountTeacherEvaluation(root, {
   const source = root.ownerDocument.getElementById('feedback-panel');
   if (!source) return null;
   const panel = source.cloneNode(true);
+  // Navigation temporarily makes the source inert; the mounted panel must not inherit that lock.
+  panel.removeAttribute('inert');
   const fields = new Map([...panel.querySelectorAll('[id]')].map(node => [node.id, node]));
   for (const [id, node] of fields) node.id = 'studio-evaluation-' + id;
   for (const label of panel.querySelectorAll('label[for]')) label.htmlFor = 'studio-evaluation-' + label.htmlFor;
