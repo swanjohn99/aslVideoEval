@@ -1,3 +1,4 @@
+import {studioConnectivity} from './studio-connectivity.js';
 import {activitySummary,mediaActivities,watchActivities,reportActivity,libraryWritesAvailable} from './background-activity.js';
 
 import {createLibraryWorkspace} from './classes-data/library-workspace.js';
@@ -50,7 +51,7 @@ function focusAfterDismiss(list,previousIds,dismissedIndex,fallback){
   fallback?.focus();
 }
 
-export function mountBackgroundActivity(host,{session,connectivity,accountId=session?.userId}){
+export function mountBackgroundActivity(host,{session,connectivity=studioConnectivity,accountId=session?.userId}){
   if(!accountId||!host)return ()=>{};
   const doc=host.ownerDocument;
   const button=host.querySelector('[data-activity-toggle]'),panel=host.querySelector('[data-activity-panel]');

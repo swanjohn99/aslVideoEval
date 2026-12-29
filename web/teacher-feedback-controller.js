@@ -559,6 +559,7 @@ export function createTeacherFeedbackStore(options = {}) {
   };
 
   async function readScope(scopeKey) {
+    if(db.readClass)return db.readClass(scopeKey);
     const all = await db.readAll();
     return all.classes?.[scopeKey] || null;
   }
@@ -1159,6 +1160,29 @@ export function createTeacherFeedbackStore(options = {}) {
       return raw.classes || {};
     },
 
+    // Keep accepted student content beside its feedback scope. Never project
+    // this teacher-only record into the participating response store.
+    async cachedResponses(classId,assignmentId){
+      const result=new Map();
+      for(const row of Object.values((await db.readAll()).classes||{})){
+        if(row.class_id!==String(classId)||row.assignment_id!==String(assignmentId)||!row.submission)continue;
+        const state=buildStudentStateSnapshot(row,assignmentId,row.student_id);
+        result.set(row.student_id,{server:{...row.submission,...state.server},
+          submittedComments:row.submission.submitted_data?.comments||[],
+          teacherFeedbackDoc:state.projected,feedbackServerDoc:state.serverDoc,
+          feedbackPendingOps:state.pending_ops,feedbackReview:state.review,
+          publishedFeedbackDoc:state.server?.published_feedback_data});
+      }
+      return result;
+    },
+    async pruneResponses(classId,assignmentId,visible){
+      const rows=(await db.readAll()).classes||{};
+      for(const [key,row] of Object.entries(rows)){
+        if(row.class_id!==String(classId)||row.assignment_id!==String(assignmentId)||!row.submission||visible.has(row.student_id))continue;
+        await writeScope(key,current=>current?{...current,submission:null}:null);
+      }
+    },
+
     async getStudentState(assignmentId, studentId) {
       const scopeKey = feedbackScopeKey(assignmentId, studentId);
       const record = await readScope(scopeKey);
@@ -1169,6 +1193,7 @@ export function createTeacherFeedbackStore(options = {}) {
       classId,
       assignmentId,
       studentId,
+      submission = null,
       canonicalFeedback = {},
       publishedFeedbackDoc = null,
       teacherRevision = 0,
@@ -1191,6 +1216,10 @@ export function createTeacherFeedbackStore(options = {}) {
           publishedFeedbackDoc
         });
         let nextState = {...base, class_id: base.class_id || (classId ? String(classId) : ''), server: nextServer};
+        if(submission&&Number(submission.student_revision)>=Number(base.submission?.student_revision??0)){
+          const {teacher_feedback_data,published_feedback_data,...accepted}=submission;
+          nextState.submission=accepted;
+        }
         const head = Array.isArray(nextState.pending_ops) ? nextState.pending_ops[0] : null;
         if (head && nextServer?.last_teacher_request_id === head.client_request_id) {
           nextState = advanceHead(nextState, head.client_request_id, nextServer.teacher_revision);

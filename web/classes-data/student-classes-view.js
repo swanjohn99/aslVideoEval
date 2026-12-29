@@ -595,7 +595,7 @@ export async function startStudentClasses({
   };
   const detachListeners=()=>{
     window.removeEventListener('offline',onOffline);
-    window.removeEventListener('online',onOnline);
+    window.removeEventListener('still-studio-online',onOnline);
     window.removeEventListener('focus',onFocus);
     document.removeEventListener('visibilitychange',onVisibility);
     window.removeEventListener('pagehide',onPageHide);
@@ -611,7 +611,7 @@ export async function startStudentClasses({
     prefsStore.close();
   };
   window.addEventListener('offline',onOffline);
-  window.addEventListener('online',onOnline);
+  window.addEventListener('still-studio-online',onOnline);
   window.addEventListener('focus',onFocus);
   document.addEventListener('visibilitychange',onVisibility);
   window.addEventListener('pagehide',onPageHide);
@@ -628,7 +628,7 @@ export async function startStudentClasses({
   applyClasses(cachedClasses);
 
   if(navigator.onLine===false){
-    setNotice(projectedCourses.length
+    setNotice(projectedCourses.length||cachedClasses.lastSyncedAt
       ? `Offline · Showing ${projectedCourses.length} cached class${projectedCourses.length===1?'':'es'}.`
       : 'Offline with no cached classes yet. Open My Classes online once to sync.');
   }else{

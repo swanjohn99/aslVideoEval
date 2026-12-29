@@ -1,5 +1,6 @@
 // Runs the 4 instructional Libraries (Class, Unit, Lesson, Assignment) through the
 // exact Classes UI shell, organizer, outline renderer, node editor, and menus.
+import {studioConnectivity} from '../studio-connectivity.js';
 import {cloneHtmlTemplate,button,el} from './views/controls.js';
 import {createRowMenu,createAddNodeMenu} from './hierarchy-ui.js';
 import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,detachNodeChoice,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog,importPreparedLibraryEntries,finalizeAdditiveInsertion} from './instructional-actions.js';
@@ -222,7 +223,9 @@ export function mountLibraryClassesView({
     return {entries:await workspace.list(),pending:rows.filter(rec=>rec.outbox)};
   }
   async function localCatalog(){
-    applyCatalog(await readCatalog());
+    const snapshot=await readCatalog();
+    applyCatalog(snapshot);
+    return snapshot.initialized;
   }
   const normalizedCourses=()=>entries.map(e=>normalizeEntryAsCourse(e,type));
 
@@ -722,9 +725,9 @@ export function mountLibraryClassesView({
 
   async function hydrateCachedForRefresh(offline){
     if(organizerReady&&!offline)return true;
-    await localCatalog();
+    const initialized=await localCatalog();
     if(closed)return false;
-    if(organizerReady||entries.length||pending.size)await refreshOrganizer();
+    if(initialized||organizerReady||entries.length||pending.size)await refreshOrganizer();
     return true;
   }
 
@@ -741,13 +744,15 @@ export function mountLibraryClassesView({
     setNotice(pendingSummary()||`${entries.length} saved ${pluralType(type,entries.length)} in ${heading}.`);
   }
 
+  let refreshPending=false;
   async function refresh(){
-    if(closed||busy||syncing)return;
+    if(closed||busy)return;
+    if(syncing){refreshPending=true;return;}
     const start=performance.now();
     syncing=true;
     setError('');
     renderControls();
-    const offline=navigator.onLine===false;
+    const offline=studioConnectivity.isOffline();
     try{
       if(!await hydrateCachedForRefresh(offline))return;
       if(offline){
@@ -762,6 +767,7 @@ export function mountLibraryClassesView({
     }finally{
       syncing=false;
       if(!closed)renderControls();
+      if(refreshPending){refreshPending=false;void refresh();}
       libraryTiming('refresh',start);
     }
   }

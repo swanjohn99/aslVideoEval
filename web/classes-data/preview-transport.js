@@ -1,9 +1,10 @@
+import {workspaceFetch} from '../studio-connectivity.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
 
 const api='/api/classes-data';
 
 async function response(path,options={}){
-  const r=await fetch(api+path,{credentials:'same-origin',cache:'no-store',...options});
+  const r=await workspaceFetch(api+path,{credentials:'same-origin',cache:'no-store',...options});
   if(!r.ok){
     const e=(await r.json().catch(()=>({}))).error||{};
     throw Object.assign(Error(e.message||'Classes request failed'),e,{status:r.status});
@@ -96,7 +97,7 @@ export function createPreviewTransport(){
   return {
     readParticipation,
     async readServerTime(){
-      const r=await fetch('/api/release',{cache:'no-store',credentials:'same-origin'});
+      const r=await workspaceFetch('/api/release',{cache:'no-store',credentials:'same-origin'});
       if(!r.ok)throw Error('Could not verify server time. Try again or work offline.');
       const {server_now}=await r.json();
       if(!Number.isSafeInteger(server_now)||server_now<=0)throw Error('Server time unavailable. Refresh to update ClipResponse.');
@@ -129,7 +130,7 @@ export function createPreviewTransport(){
       return data?.classes&&typeof data.classes==='object'?data.classes:{};
     },
     async readClass(classId){
-      const res=await fetch(api+'/teacher/classes/'+encodeURIComponent(classId),{credentials:'same-origin',cache:'no-store'});
+      const res=await workspaceFetch(api+'/teacher/classes/'+encodeURIComponent(classId),{credentials:'same-origin',cache:'no-store'});
       if(res.status===404)return null;
       if(!res.ok){
         const e=(await res.json().catch(()=>({}))).error||{};

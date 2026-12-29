@@ -1,9 +1,11 @@
 import {mountBackgroundActivity} from './background-activity-ui.js';
 import {libraryWritesAvailable} from './background-activity.js';
-import {syncLibraryClasses} from './classes-data/library-background-sync.js';
+import {syncLibraryClasses,recoverLibraryInstructions} from './classes-data/library-background-sync.js';
 import * as libraryWorkspaceModule from './classes-data/library-workspace.js';
 const {libraryLockPrefix}=libraryWorkspaceModule;
 import {createActiveAppSession,mountActiveAppNotice} from './active-app-session.js';
+import {studioConnectivity} from './studio-connectivity.js';
+import {createRecovery} from './studio-startup.js';
 import {registerLibraryOffline} from './classes-data/offline-shell.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
 import {mountClassLibrary} from './class-library-ui.js';
@@ -47,7 +49,7 @@ const marker='clipresponse:library-offline-account';
 function lastOfflineAccount(){try{return localStorage.getItem(marker);}catch{return null;}}
 function embeddedUser(){try{return JSON.parse(document.querySelector('meta[name="library-user"]')?.content||'null');}catch{return null;}}
 async function authorize(write=true){
-  if(navigator.onLine===false)return false;
+  if(studioConnectivity.isOffline())return false;
   let allowed=false;
   await refreshWithReleaseCheck(async()=>{
     const status=await getAccountStatus();
@@ -58,14 +60,15 @@ async function authorize(write=true){
   return allowed;
 }
 async function boot(user=null){
-  const offline=navigator.onLine===false;
+  const offline=studioConnectivity.isOffline();
   const startAccount=performance.now();
   const status=user?{user}:await getAccountStatus();
   libraryTiming('account',startAccount);
   if(!status.user){location.replace('/login?next='+encodeURIComponent(libraryUrl(type)));return;}
   identity=status.user;
-  mountBackgroundActivity(document.getElementById('background-activity'),{accountId:identity.id});
   storage.setUser(identity);
+  const disposeActivity=mountBackgroundActivity(document.getElementById('background-activity'),{session:storage.mediaSession,accountId:identity.id});
+  window.addEventListener('still-account-ended',()=>{closeEmbeddedAuthoring();storage.setUser(null);},{once:true});
   account.setUser(identity,{teacher:true});
   const isResponse=blobType==='response';
   session=createActiveAppSession({prefix:libraryLockPrefix(blobType),onChange:s=>{if(s.state==='lost'){closeEmbeddedAuthoring();location.reload();}}});
@@ -81,14 +84,16 @@ async function boot(user=null){
       finally{libraryTiming('class-sync',start);}
     }
     if(acquired&&!isResponse)void resume();
-    if(!isResponse)window.addEventListener('online',resume);
+    const reconnect=()=>{if(!isResponse)void resume();};
+    window.addEventListener('still-studio-online',reconnect);
     if(!offline){try{localStorage.setItem(marker,String(identity.id));}catch{}void registerLibraryOffline();}
     window.addEventListener('storage',event=>{
       if(event.key===marker&&event.newValue!==String(identity.id)){closeEmbeddedAuthoring();location.reload();}
     });
-    window.addEventListener('pagehide',()=>{authoring.cancelPreload?.();closeEmbeddedAuthoring();catalog.close();session.release();},{once:true});
+    window.addEventListener('pagehide',()=>{authoring.cancelPreload?.();closeEmbeddedAuthoring();window.removeEventListener('still-studio-online',reconnect);catalog.close();disposeActivity();storage.setUser(null);session.release();},{once:true});
     window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
     await mount();
+    if(owns())void recoverLibraryInstructions(storage,workspace,blobType).catch(console.warn);
     authoring.cancelPreload?.();
     if(!isResponse)authoring.cancelPreload=scheduleAuthoringPreload({enabled:owns(),win:window});
   };
@@ -189,16 +194,22 @@ async function mount(){
     notify('');
   }
   libraryBrowser=browser;
-  window.addEventListener('online',()=>{if(!authoring.session)void refreshWithReleaseCheck(browser.refresh);});
-  window.addEventListener('focus',()=>{if(!authoring.session)void refreshWithReleaseCheck(browser.refresh);});
+  const refresh=createRecovery(async()=>{
+    if(!authoring.session&&!studioConnectivity.isOffline())await refreshWithReleaseCheck(browser.refresh);
+  });
+  const wake=()=>void refresh().catch(error=>notify(error.message,true));
+  window.addEventListener('still-studio-online',wake);
+  window.addEventListener('focus',wake);
+  window.addEventListener('pagehide',()=>{
+    window.removeEventListener('still-studio-online',wake);
+    window.removeEventListener('focus',wake);
+  },{once:true});
 }
 async function start(){
-  if(navigator.onLine===false){
-    const user=embeddedUser();
-    if(!user?.id||String(user.id)!==lastOfflineAccount())throw Error('Open this Library online with your account before using it offline.');
-    return boot(user);
-  }
-  return refreshWithReleaseCheck(()=>runGuardedLifecycleApp({initialize:()=>boot(),pathname:'/library'}));
+  // The release guard already checks on page load. Local hydration does not
+  // depend on its response. Server commits still call authorize().
+  return runGuardedLifecycleApp({initialize:gate=>boot(gate.user?.submission_defaults_pending?null:gate.user),
+    offlineUser:embeddedUser(),pathname:'/library'});
 }
 void start()
   .catch(error=>notify('Unable to open Library: '+error.message,true));

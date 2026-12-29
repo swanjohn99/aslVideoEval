@@ -12,6 +12,7 @@ export function createStudioLiveSync({
   getTarget = null,
   onSync = null,
   fetchImpl = globalThis.fetch,
+  listenOnline = true,
   win = globalThis.window,
   doc = globalThis.document,
   nav = globalThis.navigator,
@@ -41,7 +42,7 @@ export function createStudioLiveSync({
   let lastActivityAt = now();
   let lastCheckAt = 0;
   let lastCheckedKey = null;
-  let inFlight = null;
+  let inFlight = null, pendingReason=null;
   const etagByKey = new Map();
 
   const isTabFocused = () => {
@@ -129,7 +130,10 @@ export function createStudioLiveSync({
       schedule();
       return {deduped: true};
     }
-    if (inFlight) return inFlight;
+    if (inFlight) {
+      if(!passiveReasons&&reason!=='poll')pendingReason=reason;
+      return inFlight;
+    }
 
     clearTimer();
     const task = (async () => {
@@ -173,7 +177,9 @@ export function createStudioLiveSync({
         return {error: error?.message || 'Sync check failed'};
       } finally {
         if (inFlight === task) inFlight = null;
-        schedule();
+        const next=pendingReason;pendingReason=null;
+        if(next&&!stopped)void runCheck(next);
+        else schedule();
       }
     })();
     inFlight = task;
@@ -241,7 +247,7 @@ export function createStudioLiveSync({
       lastActivityAt = now();
       win?.addEventListener?.('focus', onFocus);
       win?.addEventListener?.('blur', onBlur);
-      win?.addEventListener?.('online', onOnline);
+      if(listenOnline)win?.addEventListener?.('online', onOnline);
       win?.addEventListener?.('offline', onOffline);
       doc?.addEventListener?.('visibilitychange', onVisibilityChange);
       for (const evt of activityEvents) {
@@ -288,7 +294,7 @@ export function createStudioLiveSync({
       clearTimer();
       win?.removeEventListener?.('focus', onFocus);
       win?.removeEventListener?.('blur', onBlur);
-      win?.removeEventListener?.('online', onOnline);
+      if(listenOnline)win?.removeEventListener?.('online', onOnline);
       win?.removeEventListener?.('offline', onOffline);
       doc?.removeEventListener?.('visibilitychange', onVisibilityChange);
       for (const evt of activityEvents) {

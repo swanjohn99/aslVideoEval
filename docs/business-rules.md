@@ -193,6 +193,10 @@ Lessons support instruction and discussion. Assignments support instruction, pri
 
 ## Automatic synchronization in Studio and Classes
 
+- After account and workspace access checks, show the saved workspace even when the last successful synchronization found no items. A device with no saved copy needs a connection for its first download. Teacher Evaluation uses accepted instructional content. Uncommitted author changes stay in the editable workspace.
+- Reconnecting resumes eligible saved work even after leaving its editor. Keep conflicts for review and protected edits pending verification. Offline access cannot start a timed attempt or grant new permissions. Apply server denials when received.
+- Preserve active drafts, recordings and playback during ordinary refresh. Retry a missing linked destination after synchronization only while the user has not navigated elsewhere.
+
 - Users in Student Studio and Teacher Studio receive published comments, teacher replies, timestamped comments, instruction and class/schedule updates, quiz progress and evaluation locks, and published feedback automatically without pressing F5.
 - Periodic automatic checks run only while the browser tab is visible and focused, online, recently active, not recording, and viewing open active published content.
 - Closed items, ended or inactive classes, historical assignment reviews, empty unit contexts, and collapsed Teacher Studio navigation panels do not run periodic background checks; they check for updates on foreground focus, visibility return, reconnection, or re-expansion. Local student archives, draft items, and Library views do not run live class polling.

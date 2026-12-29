@@ -1,3 +1,4 @@
+import {workspaceFetch} from '../studio-connectivity.js';
 // Local-first IndexedDB store and revision-based sync client for student
 // assignment_response_blobs (canonical writtenSubmission, videoSubmission,
 // studentTimedComment, and published teacher feedback).
@@ -40,7 +41,7 @@ async function apiJson(fetchImpl,path,options={}){
   return body;
 }
 
-export function createStudentResponseTransport({fetchImpl=globalThis.fetch}={}){
+export function createStudentResponseTransport({fetchImpl=workspaceFetch}={}){
   return {
     async readRevisions(classId=null,{knownRevision=null}={}){
       const query=classId?'?class_id='+encodeURIComponent(classId):
@@ -145,12 +146,24 @@ export function createStudentResponseStore({
   };
 
   async function readRecord(assignmentId){
+    if(db.readClass)return db.readClass(assignmentId);
     const all=await db.readAll();
     return all.classes?.[assignmentId]||null;
   }
 
   async function writeRecord(assignmentId,updater){
     return db.updateClass(assignmentId,updater);
+  }
+
+  function acceptRefresh(prev,remote,baseline){
+    if(closed)return prev;
+    const current=prev?.server;
+    if(current&&(
+      current.student_revision>remote.student_revision||
+      current.teacher_revision>remote.teacher_revision||
+      (current.assignment_version!==remote.assignment_version&&current.assignment_version!==baseline?.assignment_version)
+    ))return prev;
+    return {...(prev||{}),server:remote,pending_start:remote.started_at?null:(prev?.pending_start??null)};
   }
 
   async function flushPendingStart(assignmentId){
@@ -856,7 +869,7 @@ export function createStudentResponseStore({
           const previous=await readRecord(assignmentId);
           const remote=await transport.readResponse(assignmentId);
           if(remote){
-            await writeRecord(assignmentId,prev=>({...(prev||{}),server:remote,pending_start:remote.started_at?null:(prev?.pending_start??null)}));
+            await writeRecord(assignmentId,prev=>acceptRefresh(prev,remote,previous?.server));
             if(JSON.stringify(previous?.server||null)!==JSON.stringify(remote)){
               emitChange({assignmentIds:[assignmentId],reason:'refresh'});
             }
@@ -892,7 +905,7 @@ export function createStudentResponseStore({
         }
         const full=await transport.readResponse(meta.assignment_id);
         if(full){
-          await writeRecord(meta.assignment_id,prev=>({...(prev||{}),server:full,pending_start:full.started_at?null:(prev?.pending_start??null)}));
+          await writeRecord(meta.assignment_id,prev=>acceptRefresh(prev,full,localMap[meta.assignment_id]?.server));
           changed=true;
           changedIds.add(meta.assignment_id);
         }else{

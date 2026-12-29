@@ -1,6 +1,7 @@
 // Studio discussion, authoring, submission, and evaluation coordinator.
 // Rebuilt around canonical Comment and Annotation records, centralized studio-policy
 // decisions, and approved #studio-discussion-template DOM hooks.
+import {studioConnectivity,workspaceFetch} from './studio-connectivity.js';
 import {composerModeLabels} from './studio-composer-labels.js';
 export {composerModeLabels};
 import {attachPlaybackSpeedControls} from './playback-speed.js';
@@ -637,7 +638,7 @@ const formatShortDate = value => {
 };
 
 async function apiJson(path, options = {}) {
-  const response = await fetch(path, {
+  const response = await workspaceFetch(path, {
     credentials: 'same-origin',
     cache: 'no-store',
     ...options,
@@ -1058,6 +1059,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       classId: selected.class_id,
       assignmentId: selected.id,
       studentId,
+      submission: entry.server,
       canonicalFeedback: entry.teacherFeedbackDoc || {schemaVersion: RECORD_SCHEMA_VERSION, comments: [], annotations: []},
       publishedFeedbackDoc: entry.publishedFeedbackDoc || null,
       teacherRevision: entry.server?.teacher_revision ?? 0,
@@ -1915,11 +1917,12 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   async function refreshLocalLessonProjection() {
     if (!commentController || !selected || selected.is_assignment) return false;
+    const target=selected;
     if (typeof commentController.getLocalState === 'function') {
       const localData = await commentController.getLocalState(selected.id, selected.class_id, {
         commentsPrivate: Boolean(selected.comments_private)
       });
-      return applyLessonProjection(localData);
+      return !destroyed&&target===selected&&applyLessonProjection(localData);
     }
     return false;
   }
@@ -3185,27 +3188,34 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     syncActionButtons();
   }
 
-  async function loadTeacherAssignmentResponses() {
-    const listRes = await apiJson(
-      `/api/classes-data/teacher/responses/${encodeURIComponent(selected.id)}?class_id=${encodeURIComponent(selected.class_id)}`
-    );
-    const nextMap = new Map();
-    for (const meta of listRes.responses || []) {
-      const fullRes = await apiJson(
-        `/api/classes-data/teacher/responses/${encodeURIComponent(selected.id)}/${encodeURIComponent(meta.student_id)}`
-      );
-      const resp = fullRes.response;
-      if (!resp) continue;
-      const emptyFeedback = {schemaVersion: RECORD_SCHEMA_VERSION, comments: [], annotations: []};
-      const entryObj = {
-        server: {...meta, ...resp},
-        submittedComments: resp.submitted_data?.comments || [],
-        teacherFeedbackDoc: resp.teacher_feedback_data || emptyFeedback,
-        publishedFeedbackDoc: resp.published_feedback_data || {schemaVersion: RECORD_SCHEMA_VERSION, comments: [], annotations: []}
-      };
-      await syncFeedbackStore(meta.student_id, entryObj);
-      nextMap.set(meta.student_id, entryObj);
+  async function loadTeacherAssignmentResponses(target,cached,current) {
+    const route='/api/classes-data/teacher/responses/'+encodeURIComponent(target.id);
+    const {responses=[]}=await apiJson(route+'?class_id='+encodeURIComponent(target.class_id));
+    if(!current())return cached;
+    const visible=new Set(responses.map(row=>String(row.student_id)));
+    await teacherFeedbackStore?.pruneResponses?.(target.class_id,target.id,visible);
+    const nextMap=new Map([...cached].filter(([id])=>visible.has(id)));
+    const queue=responses.values();
+    async function readStudent(){
+      for(const meta of queue){
+        if(!current())return;
+        const prior=cached.get(meta.student_id)?.server;
+        if(prior&&prior.student_revision===meta.student_revision&&prior.teacher_revision===meta.teacher_revision&&
+            prior.updated_at===meta.updated_at&&prior.assignment_version===meta.assignment_version){
+          nextMap.get(meta.student_id).server={...prior,...meta};
+          continue;
+        }
+        const {response}=await apiJson(route+'/'+encodeURIComponent(meta.student_id));
+        if(!current())return;
+        if(!response){nextMap.delete(meta.student_id);continue;}
+        const empty={schemaVersion:RECORD_SCHEMA_VERSION,comments:[],annotations:[]};
+        const entry={server:{...meta,...response},submittedComments:response.submitted_data?.comments||[],
+          teacherFeedbackDoc:response.teacher_feedback_data||empty,publishedFeedbackDoc:response.published_feedback_data||empty};
+        await syncFeedbackStore(meta.student_id,entry);
+        nextMap.set(meta.student_id,entry);
+      }
     }
+    await Promise.all(Array.from({length:Math.min(4,responses.length)},readStudent));
     return nextMap;
   }
 
@@ -3263,30 +3273,46 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     return nextMap;
   }
 
+  let responseGeneration=0;
   async function loadComments({silent = false, force = false, manifest = null, localOnly = false} = {}) {
     if (destroyed || !selected || embedded) return {changed: false};
+    const target=selected,generation=++responseGeneration;
+    const current=()=>!destroyed&&selected===target&&generation===responseGeneration;
     if (!silent) say('Loading…');
     try {
       if (selected.is_assignment) {
-        assignmentResponsesByStudent = isTeacher
-          ? await loadTeacherAssignmentResponses()
-          : await loadStudentAssignmentResponses({localOnly});
+        const cached=isTeacher
+          ? await teacherFeedbackStore?.cachedResponses?.(target.class_id,target.id)||new Map()
+          : await loadStudentAssignmentResponses({localOnly:true});
+        if(!current())return {changed:false};
+        assignmentResponsesByStudent=cached;
         renderComments();
-        if (!silent) say('');
-        return {changed: true};
+        if(!silent)say('');
+        if(localOnly||studioConnectivity.isOffline())return {changed:true};
+        const fresh=isTeacher?await loadTeacherAssignmentResponses(target,cached,current)
+          :await loadStudentAssignmentResponses();
+        if(!current())return {changed:false};
+        assignmentResponsesByStudent=fresh;
+        renderComments();
+        return {changed:true};
       }
       if (!commentController) return {changed: false};
       const path = `/api/classes-data/lessons/${encodeURIComponent(selected.id)}/comments?class_id=${encodeURIComponent(selected.class_id)}${selected.comments_private ? '&private=1' : ''}`;
       // Immediately render cached + optimistic local state before waiting on network.
       if (await refreshLocalLessonProjection()) {
+        if(!current())return {changed:false};
         renderComments();
         if (localOnly) {
           if (!silent) say('');
           return {changed: true};
         }
       }
+      if(!current()||localOnly||studioConnectivity.isOffline()){
+        if(current()&&!silent)say('Offline. Showing work saved on this device.');
+        return {changed:false};
+      }
       const {state, changed} = await commentController.sync(path, {force, manifest});
-      if (destroyed) return {changed: false};
+      if (!current()) return {changed: false};
       if (typeof commentController.getLocalState === 'function') {
         await refreshLocalLessonProjection();
       } else {
@@ -3299,6 +3325,12 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       if (!silent) say('');
       return {changed};
     } catch (error) {
+      if(!current())return {changed:false};
+      if(target.is_assignment&&[401,403,404].includes(error?.status)){
+        assignmentResponsesByStudent.clear();
+        renderComments();
+        if(isTeacher)await teacherFeedbackStore?.pruneResponses?.(target.class_id,target.id,new Set());
+      }
       if (!destroyed && !selected?.is_assignment && ([401, 403, 404].includes(error?.status) || error?.cacheInvalidated)) {
         lessonTeacherComments = [];
         lessonStudentThreads = [];
@@ -3587,7 +3619,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       if (destroyed || !selected?.is_assignment) return;
       if (Array.isArray(detail?.assignmentIds) && detail.assignmentIds.includes(selected.id) &&
           ['sync', 'queued', 'status', 'review', 'refresh'].includes(detail.reason)) {
-        void loadComments({silent: true, localOnly: detail.reason !== 'sync'});
+        void loadComments({silent: true, localOnly: true});
       }
     })
     : null;
@@ -3630,6 +3662,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   const unsubscribeTeacherFeedback = subscribeTeacherFeedbackUpdates();
 
+  const resumeDiscussion=()=>void loadComments({silent:true});
+  if(!embedded)globalThis.window?.addEventListener?.('still-studio-online',resumeDiscussion);
   if (selected) applyEntry(selected);
 
   return {
@@ -3675,6 +3709,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       // Quiz mode is deferred; no-op.
     },
     destroy() {
+      globalThis.window?.removeEventListener?.('still-studio-online',resumeDiscussion);
       destroyed = true;
       clearTimeout(participationTimer);
       clearPendingVideo();

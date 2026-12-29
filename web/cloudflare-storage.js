@@ -7,7 +7,8 @@ import {forgetLocalThumbnail} from './local-thumbnails.js';
 import {inspectVideoBlob} from './media-inspection.js';
 import {createLifecycleClient} from './lifecycle-client.js?v=20261122-local-library';
 import {createMediaSession, bindMediaPlayer, clearMediaPlayer} from './media-session.js';
-import {studioConnectivity} from './studio-connectivity.js';
+import {createRecovery} from './studio-startup.js';
+import {studioConnectivity,workspaceFetch} from './studio-connectivity.js';
 import {createOfflineMediaGrantStore} from './offline-media-grants.js';
 import {localThumbnailUrl} from './local-thumbnails.js';
 import {eligibleForAutomaticDownload, eligibleForLocalCleanup, readLocalVideoRetention, saveLocalVideoRetention, readNoAutoDownload, saveNoAutoDownload} from './local-video-retention.js';
@@ -86,7 +87,7 @@ export class CloudflareStorage extends CloudCacheStorage {
         online:()=>!studioConnectivity.isOffline()
       });
       this.commentControllers.set(role,controller);
-      void controller.recover().catch(()=>{});
+
     }
     return this.commentControllers.get(role);
   }
@@ -104,12 +105,14 @@ export class CloudflareStorage extends CloudCacheStorage {
         online:()=>!studioConnectivity.isOffline()
       });
       this.teacherFeedbackStore=store;
-      void store.recover().catch(()=>{});
+
     }
     return this.teacherFeedbackStore;
   }
   setUser(user,{playbackOnly=false}={}) {
     if (this.user?.id === user?.id) return;
+    this.stopRecovery?.();
+    this.stopRecovery=null;
     for(const controller of this.commentControllers.values())controller.close();
     this.commentControllers.clear();
     this.teacherFeedbackStore?.close(); this.teacherFeedbackStore = null;
@@ -128,6 +131,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.dispose();
     // A pending download must never be reused under a different account.
     this.mediaDownloads.clear();
+    this.records.clear();
     this.user = user;
     this.localVideoRetentionDays = readLocalVideoRetention(user?.id);
     this.noAutoVideoDownload = readNoAutoDownload(user?.id);
@@ -141,10 +145,11 @@ export class CloudflareStorage extends CloudCacheStorage {
       this.studentClassStore = createStudentStudioStore({
         accountId:user.id,
         onRemovedAssets: async ids => {
-          for (const id of ids) await this.evictMedia(id);
+          for (const id of ids)if(user===this.user)await this.evictMedia(id);
         }
       });
       this.studentClassStore.subscribe(detail=>{
+        if(user!==this.user)return;
         this.lastStudentSyncAt=Math.max(this.lastStudentSyncAt,Number(detail.syncedAt||0));
         if(detail.changed){
           this.lastStudentProjection=null;
@@ -157,10 +162,10 @@ export class CloudflareStorage extends CloudCacheStorage {
         mediaSession:this.mediaSession,
         online:()=>!studioConnectivity.isOffline()
       });
-      void this.studentResponseStore.recover().catch(error => console.warn('Student response recovery deferred:', error?.message || error));
       this.teacherClassStore = createTeacherStudioStore({
         accountId:user.id,
         onChange:detail=>{
+          if(user!==this.user)return;
           if (Number(detail?.syncedAt || 0) > this.lastTeacherSyncAt) {
             this.lastTeacherSyncAt = Number(detail.syncedAt);
           }
@@ -175,7 +180,26 @@ export class CloudflareStorage extends CloudCacheStorage {
       this.removePendingWarning = () => {};
     }
   }
+  // Only the Studio lock holder starts response and discussion recovery.
+  startStudioRecovery(connectivity=studioConnectivity){
+    if(this.stopRecovery||!this.user?.id)return;
+    const owner=this.user;
+    const stores=[this.studentResponseStore,this.getCommentController(false),
+      this.getCommentController(true),this.getTeacherFeedbackStore()];
+    const runs=stores.map(store=>createRecovery(async()=>{
+      if(owner===this.user)await store.recover();
+    }));
+    let initial=true;
+    this.stopRecovery=connectivity.subscribe(offline=>{
+      if(!initial&&offline)return;
+      initial=false;
+      for(const run of runs)void run().catch(error=>console.warn('Recovery deferred:',error.message));
+    });
+  }
   async request(path, options = {}) {
+    if(studioConnectivity.isOffline()&&!(path==='/api/student/submit'&&options.body instanceof Blob)){
+      throw Object.assign(new Error('Offline: cloud operation deferred until connectivity returns.'),{code:'OFFLINE'});
+    }
     if(/\/api\/assignments\/[^/]+\/evaluation-attempts$/.test(path) && options.method==='POST') {
       const assignmentId=path.split('/')[3], body=JSON.parse(options.body);
       const attempt=await this.lifecycle.json(`/api/student/assignments/${assignmentId}/attempts`,
@@ -193,21 +217,12 @@ export class CloudflareStorage extends CloudCacheStorage {
         evaluation_manifest:headers.get('X-Evaluation-Manifest')?JSON.parse(decodeURIComponent(headers.get('X-Evaluation-Manifest'))):undefined});
 
     }
-    if (studioConnectivity.isOffline()) {
-      const error = new Error('Offline: cloud operation deferred until connectivity returns.');
-      error.code = 'OFFLINE';
-      throw error;
-    }
-    let response;
-    try {
-      response = await fetch(path, {credentials: 'same-origin', ...options});
-      studioConnectivity.reportSuccess();
-    } catch (error) {
-      studioConnectivity.reportFailure(error);
-      throw error;
-    }
+    const owner=this.user;
+    const response=await workspaceFetch(path,{credentials:'same-origin',...options});
+    if(this.user!==owner)throw new DOMException('Account changed','AbortError');
     let result;
     try {result = await response.json();} catch {throw new Error(`The Cloudflare request failed (${response.status}).`);}
+    if(this.user!==owner)throw new DOMException('Account changed','AbortError');
     if (!response.ok) {
       const error = new Error(result.error?.message || result.error || `The Cloudflare request failed (${response.status}).`);
       error.code=result.error?.code || result.code;
@@ -303,43 +318,46 @@ export class CloudflareStorage extends CloudCacheStorage {
     return {id:localId,job_id:receipt.job_id,local:true};
   }
   async loadStudentClassBlobs({sync = true, maxAgeMs = 0, syncResponses = true} = {}) {
-    if (!this.studentClassStore) throw new Error('Sign in is required.');
+    const store=this.studentClassStore;
+    if (!store) throw new Error('Sign in is required.');
     let snapshot;
     if (sync && !studioConnectivity.isOffline()) {
       try {
-        snapshot = await this.studentClassStore.sync({maxAgeMs});
-        studioConnectivity.reportSuccess();
+        snapshot = await store.sync({maxAgeMs});
+        if(store!==this.studentClassStore)throw new DOMException('Account changed','AbortError');
         if (syncResponses) {
           void this.studentResponseStore?.sync().catch(error => console.warn('Student response sync deferred:', error.message));
         }
       } catch (error) {
-        if (error?.status && error.status < 500) throw error;
+        if (error?.name==='AbortError'||(error?.status && error.status < 500)) throw error;
         studioConnectivity.reportFailure(error);
-        snapshot = await this.studentClassStore.hydrate();
+        snapshot = await store.hydrate();
       }
     } else {
-      snapshot = await this.studentClassStore.hydrate();
+      snapshot = await store.hydrate();
     }
+    if(store!==this.studentClassStore)throw new DOMException('Account changed','AbortError');
     this.lastStudentSyncAt=Math.max(this.lastStudentSyncAt,Number(snapshot.lastSyncedAt||0));
     const projected = projectStudentStudioData(snapshot.courses, snapshot.assets);
     this.lastStudentProjection = projected;
     return projected;
   }
   async loadTeacherClassBlobs({sync = true, activeOnly = false} = {}) {
-    if (!this.teacherClassStore) throw new Error('Sign in is required.');
+    const store=this.teacherClassStore;
+    if (!store) throw new Error('Sign in is required.');
     let snapshot;
     if (sync && !studioConnectivity.isOffline()) {
       try {
-        snapshot = await this.teacherClassStore.sync({activeOnly, acceptedOnly: true});
-        studioConnectivity.reportSuccess();
+        snapshot = await store.sync({activeOnly, acceptedOnly: true});
       } catch (error) {
-        if (error?.status && error.status < 500) throw error;
+        if (error?.name==='AbortError'||(error?.status && error.status < 500)) throw error;
         studioConnectivity.reportFailure(error);
-        snapshot = await this.teacherClassStore.hydrate({acceptedOnly: true});
+        snapshot = await store.hydrate({acceptedOnly: true});
       }
     } else {
-      snapshot = await this.teacherClassStore.hydrate({acceptedOnly: true});
+      snapshot = await store.hydrate({acceptedOnly: true});
     }
+    if(store!==this.teacherClassStore)throw new DOMException('Account changed','AbortError');
     if (Number(snapshot?.lastSyncedAt || 0) > this.lastTeacherSyncAt) {
       this.lastTeacherSyncAt = Number(snapshot.lastSyncedAt);
     }
@@ -424,10 +442,11 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.pendingOperationalState = {view: 'teaching', promise};
     return promise;
   }
-  async loadWorkspace({skipOperational = false} = {}) {
+  async loadWorkspace({skipOperational = false,localOnly=false} = {}) {
+    const owner=this.user;
     let data;
     if (this.view === 'participating') {
-      const projected = this.lastStudentProjection || await this.loadStudentClassBlobs({sync: !studioConnectivity.isOffline()});
+      const projected = this.lastStudentProjection || await this.loadStudentClassBlobs({sync: !localOnly&&!studioConnectivity.isOffline()});
       this.lastStudentProjection = null;
       const mergedAssets = new Map();
       for (const asset of projected.assets || []) if (asset?.id) mergedAssets.set(asset.id, asset);
@@ -464,10 +483,10 @@ export class CloudflareStorage extends CloudCacheStorage {
         not_submitted: []
       };
     } else {
-      const projected = this.lastTeacherProjection || await this.loadTeacherClassBlobs({sync: !studioConnectivity.isOffline()});
+      const projected = this.lastTeacherProjection || await this.loadTeacherClassBlobs({sync: !localOnly&&!studioConnectivity.isOffline()});
       this.lastTeacherProjection = null;
       let operational = null;
-      if (!skipOperational && !studioConnectivity.isOffline()) {
+      if (!skipOperational && !localOnly && !studioConnectivity.isOffline()) {
         try {
           if (this.pendingOperationalState?.view === 'teaching') {
             const pending = this.pendingOperationalState.promise;
@@ -522,8 +541,10 @@ export class CloudflareStorage extends CloudCacheStorage {
         not_submitted: []
       };
     }
+    if(owner!==this.user)throw new DOMException('Account changed','AbortError');
     this.records = new Map(data.assets.map(asset => [asset.id, asset]));
     if(this.lifecycle) await this.lifecycle.hydrate(data);
+    if(owner!==this.user)throw new DOMException('Account changed','AbortError');
     this.records = new Map(data.assets.map(asset => [asset.id, asset]));
     if (this.localVideoRetentionDays != null &&
         Date.now() - this.lastLocalCleanupAt > 6 * 60 * 60 * 1000) {
@@ -571,8 +592,10 @@ export class CloudflareStorage extends CloudCacheStorage {
     // the user's previously downloaded bytes are still available locally.
     const query = version ? '?version=' + encodeURIComponent(version) : '';
     const path=isAttachmentId(id)?'/api/attachments/permission/'+encodeURIComponent(id):'/api/media/cached/'+encodeURIComponent(id)+'/permission';
-    const response = await fetch(path+query, {
+    const owner=this.user;
+    const response = await workspaceFetch(path+query, {
       method: 'GET', credentials: 'same-origin', cache: 'no-store'});
+    if(owner!==this.user)throw new DOMException('Account changed','AbortError');
     if (!response.ok) {
       // The media permission route explicitly returns 403 for unavailable or
       // unauthorized assets. A 404 can instead mean a missing API route;
@@ -804,7 +827,10 @@ export class CloudflareStorage extends CloudCacheStorage {
     }
     if (automatic && !await this.shouldAutoLoad(id)) return null;
     if (this.mediaUrls.has(id)) {
-      await this.authorizeMedia(id);
+      if(this.mediaSession?.playbackManager){
+        const lease=await this.mediaSession.acquireUrl(id);
+        lease.release?.();
+      }else await this.authorizeMedia(id);
       return this.mediaUrls.get(id);
     }
     if (!this.mediaDownloads.has(id)) {

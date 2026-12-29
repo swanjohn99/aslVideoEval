@@ -100,6 +100,8 @@ export function createCachedPlayer({
         return null;
       }
       disconnectVideo();
+      if(current)current.retryOnline=['OFFLINE_NOT_CACHED','OFFLINE_GRANT_EXPIRED','NETWORK_ERROR'].includes(error.code)||
+        ['TypeError','TimeoutError'].includes(error.name);
       publish('error', error.message || 'Video could not be loaded.');
       onError(error);
       throw error;
@@ -108,6 +110,10 @@ export function createCachedPlayer({
       if (request === generation) controller = null;
     }
   }
+  function reconnect(){
+    if(!destroyed&&state==='error'&&current?.retryOnline)void retry().catch(()=>{});
+  }
+  globalThis.window?.addEventListener?.('still-studio-online',reconnect);
   function retry() {
     if (destroyed) return Promise.reject(new Error('Cached player has been destroyed.'));
     if (!current) return Promise.reject(new Error('No video to retry.'));
@@ -143,6 +149,7 @@ export function createCachedPlayer({
     if (destroyed) return;
     stop();
     destroyed = true;
+    globalThis.window?.removeEventListener?.('still-studio-online',reconnect);
     unsubscribe();
     video.removeEventListener?.('error', handleVideoError);
     if (ownedStatus) statusElement.remove();

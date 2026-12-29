@@ -1,3 +1,4 @@
+import {studioConnectivity,workspaceFetch} from '../studio-connectivity.js';
 // Shared Phase 3 storage/transport for reusable instructional blobs. No legacy writes.
 import {createIndexedClassStorage,teacherClassNamespace,namespaceKey,workspaceError} from './workspace-store.js';
 import {withClassLock} from './class-blob-controller.js';
@@ -27,7 +28,7 @@ export const libraryLockPrefix=type=>'clipresponse:library-workspace:'+type+':';
 const base='/api/classes-data/teacher/library/';
 const validRevision=n=>Number.isSafeInteger(n)&&n>=0;
 const fail=(message,code)=>workspaceError(code,message);
-export function createLibraryTransport({accountId=undefined,fetchImpl=(...args)=>fetch(...args)}={}){
+export function createLibraryTransport({accountId=undefined,fetchImpl=workspaceFetch}={}){
   const request=async(path,options={})=>{
     const res=await fetchImpl(base+path,{credentials:'same-origin',cache:'no-store',...options});
     if(!res.ok){const body=await res.json().catch(()=>({}));throw Object.assign(Error(body.error?.message||'Library request failed'),{status:res.status,code:body.error?.code});}
@@ -95,7 +96,7 @@ function libraryChannel(name){
 export function createLibraryWorkspace({accountId=undefined,type=undefined,origin=undefined,namespace=libraryNamespace({accountId,type,origin}),
   storage=createIndexedClassStorage(namespace,globalThis.indexedDB,{recordStore:'libraryEntries'}),
   transport=createLibraryTransport({accountId}),encode=entry=>inWorker({operation:'encodeLibraryEntry',entry}),
-  decode=createLibraryDecoder(),concurrency=4,online=()=>globalThis.navigator?.onLine!==false,
+  decode=createLibraryDecoder(),concurrency=4,online=()=>!studioConnectivity.isOffline(),
   authorize=defaultAuthorize,canWrite=defaultCanWrite,canAddCopy=defaultCanAddCopy,onSaved=defaultOnSaved,
   resolveMedia=null,mediaStorage=null,mediaSession=null,eventTarget=globalThis.window,saveId=()=>crypto.randomUUID(),releaseId=RELEASE_ID}={}){
   const activeMediaSession=mediaSession||mediaStorage?.mediaSession||null;
@@ -108,8 +109,10 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     try{return await fn();}
     finally{libraryTiming(name,start);}
   };
+  let initialized=false;
   async function readAll(reconcile=null){
     const result=await measure('storage',()=>storage.readAll(reconcile));
+    initialized=validRevision(result.meta?.library_revision);
     libraryTiming('bytes',performance.now(),Object.values(result.classes).reduce((n,r)=>n+(r.bytes?.byteLength||0)+(r.accepted_bytes?.byteLength||0),0));
     return result;
   }
@@ -227,7 +230,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       if(closed)throw fail('Library workspace closed.','CLOSED');
       if(!rec.deleted)result.push(await doc(rec));
     }
-    return {version,entries:result.sort((a,b)=>a.title.localeCompare(b.title)),pending:rows.filter(r=>r.outbox)};
+    return {version,initialized:initialized||readerRevision>=0||rows.length>0,entries:result.sort((a,b)=>a.title.localeCompare(b.title)),pending:rows.filter(r=>r.outbox)};
   }
   const list=async ()=>(await catalog()).entries;
   async function verify(write=true){
@@ -327,8 +330,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
             cur=await storage.updateClass(id,row=>row?.outbox?.save_id===targetSaveId
               ?{...row,bytes:nextBytes,outbox:{...row.outbox,bytes:nextBytes}}:row);
           }
-          await verify();
-          await commit(cur);
+          if(cur.outbox.save_id===targetSaveId)scheduleBackgroundCommit(id,targetSaveId);
         });
       }catch(error){
         if(closed||isReadOnly())return;
@@ -545,15 +547,22 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     });
   }
   const hasPendingOutbox=current=>Boolean(current?.outbox&&(current.outbox.addCopy||current.attempted!==false));
-  function scheduleBackgroundCommit(id,saveIdToken){
-    void (async()=>{
+  const activeCommits=new Map();
+  function scheduleBackgroundCommit(id,saveIdToken,verified=false){
+    const active=activeCommits.get(id);
+    if(active){
+      if(active.token!==saveIdToken)active.next=saveIdToken;
+      return active.task;
+    }
+    const entry={token:saveIdToken,next:null,task:null};
+    const task=(async()=>{
       if(closed||!online())return;
       let prepared=null;
       try{
+        if(!verified)await verify();
         prepared=await locked(async()=>{
           const current=await storage.readClass(id);
-          if(!current?.outbox||current.outbox.save_id!==saveIdToken)return null;
-          await verify();
+          if(!current?.outbox||current.status!=='pending'||current.outbox.save_id!==saveIdToken)return null;
           return prepareAndMarkAttempted(current);
         });
       }catch{
@@ -569,7 +578,13 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
         if(closed)return;
         await locked(()=>applyCommitError(prepared.rec,prepared.box,error)).catch(()=>{});
       }
-    })();
+    })().finally(()=>{
+      activeCommits.delete(id);
+      if(entry.next&&!closed)return scheduleBackgroundCommit(id,entry.next);
+    });
+    entry.task=task;
+    activeCommits.set(id,entry);
+    return task;
   }
   async function dispatchMutatedSave(rec,box,backgroundCommit){
     if(!online())return {status:'pending',record:rec};
@@ -622,12 +637,12 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     if(isReadOnly())return refreshReader(providedManifest);
     if(!online())return catalog();
     await verify();
-    const before=flush?await measure('outbox',()=>locked(async()=>{
-      const snapshot=await readAll();
-      const queue=Object.values(snapshot.classes).filter(rec=>rec.outbox&&rec.status==='pending');
-      for(const rec of queue)await (isAdditiveCopy(rec)?commitCopy(rec):commit(rec));
-      return queue.length?readAll():snapshot;
-    })):await readAll();
+    const before=await readAll();
+    if(flush){
+      const queue=Object.values(before.classes).filter(rec=>rec.outbox&&rec.status==='pending');
+      await measure('outbox',()=>Promise.all(queue.map(rec=>isAdditiveCopy(rec)
+        ?resumeCopies(rec.id):scheduleBackgroundCommit(rec.id,rec.outbox.save_id,true))));
+    }
     const manifest=providedManifest||await fetchManifest();
     const ids=manifestEntries(manifest,type);
     if(manifest.library_revision<knownLibraryRevision(before.meta))return catalog();
@@ -713,7 +728,14 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
         }
       })
     : null;
-  return {catalog,refreshCatalog,list,records,refresh,isReadOnly,addCopy,resumeCopies,
+  async function recover(){
+    if(isReadOnly()||!online())return;
+    const pending=(await cachedRecords()).filter(row=>row.status==='pending'&&row.outbox&&!isAdditiveCopy(row));
+    if(!pending.length)return;
+    await verify();
+    await Promise.allSettled(pending.map(row=>scheduleBackgroundCommit(row.id,row.outbox.save_id,true)));
+  }
+  return {catalog,refreshCatalog,list,records,refresh,isReadOnly,addCopy,resumeCopies,recover,
     watchCopies(listener){copyListeners.add(listener);return ()=>copyListeners.delete(listener);},
     watchUpdates(listener){updateListeners.add(listener);return ()=>updateListeners.delete(listener);},
     create:(entry,options)=>mutate(entry,false,{...options,createOnly:true}),

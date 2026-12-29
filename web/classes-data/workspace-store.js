@@ -126,6 +126,15 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
     });
   }
 
+  async function readMeta(){
+    const db=await open();
+    return new Promise((resolve,reject)=>{
+      const tx=db.transaction('meta','readonly'),request=tx.objectStore('meta').get('meta');
+      tx.oncomplete=()=>resolve(request.result||emptyMeta());
+      tx.onabort=()=>reject(tx.error||workspaceError('STORAGE_ABORTED','Workspace storage aborted.'));
+    });
+  }
+
   async function readClass(classId){
     const db=await open();
     return new Promise((resolve,reject)=>{
@@ -179,6 +188,7 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
 
   return {
     readAll,
+    readMeta,
     readClass,
     updateClass,
     updateMeta,
@@ -251,6 +261,10 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
 
   return {
     hydrate,
+    async readMeta(){
+      check();
+      return storage.readMeta?storage.readMeta():(await hydrate()).meta;
+    },
     readClass,
     installCleanClass:(classId,course,meta={},serial)=>mutateClass(classId,cur=>{
       if(cur&&(cur.dirty||cur.outbox))throw workspaceError('LOCAL_CHANGED','Unsaved class changes retained.');

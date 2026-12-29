@@ -445,9 +445,10 @@ export function createLifecycleClient(storage) {
         }
       }
     }
-    const drafts=await session.store.listDrafts(accountId);
+    const [drafts,localMedia,jobs]=await Promise.all([
+      session.store.listDrafts(accountId),session.store.listMedia(accountId),session.store.listJobs(accountId)
+    ]);
     retainedDrafts=drafts;
-    const localMedia=await session.store.listMedia(accountId),jobs=await session.store.listJobs(accountId);
     for(const media of localMedia) {
       const job=jobs.find(j=>j.mediaId===media.id);
       if(!job)continue;

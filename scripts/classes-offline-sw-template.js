@@ -2,6 +2,7 @@
 const CACHE=__CLASSES_CACHE__;
 const ASSETS=__CLASSES_ASSETS__;
 // Retain the existing cache family so activation removes obsolete releases.
+const RELEASE=__SHELL_RELEASE__;
 const PREFIX='clipresponse-classes2-shell-';
 const PAGES=new Set(['/classes','/classes/','/classes.html']);
 const assets=new Set(ASSETS);
@@ -37,7 +38,15 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
   const cache=await caches.open(CACHE);
   try{
     await cache.addAll(['/classes',...ASSETS].map(path=>new Request(path,{cache:'reload',credentials:'same-origin'})));
-    if(!usableShell(await cache.match('/classes')))throw Error('Invalid Classes offline shell');
+    const shell=await cache.match('/classes');
+    if(!usableShell(shell))throw Error('Invalid Classes offline shell');
+    const release=shell.headers.get(releaseHeader);
+    if(RELEASE&&release!==RELEASE)throw Error('Shell changed during installation');
+    for(const path of ASSETS){
+      const asset=await cache.match(path);
+      const version=asset?.headers.get(releaseHeader);
+      if(!asset?.ok||asset.redirected||(RELEASE&&version!==RELEASE)||(release&&version&&version!==release))throw Error('Incomplete or mixed offline release');
+    }
   }catch(error){await caches.delete(CACHE);throw error;}
 })()));
 // Do not skipWaiting: keep the old release intact while its pages are open.
@@ -80,6 +89,9 @@ self.addEventListener('fetch',event=>{
     // An invalid shell cannot certify that its cached dependencies are safe.
     if(!usableShell(await cachedResponse('/classes')))return fetch(request);
     const cached=await cachedResponse(request);
-    return (cached?.ok&&!cached.redirected?cached:undefined)||fetch(request);
+    if(cached?.ok&&!cached.redirected)return cached;
+    const fresh=await fetch(request);
+    if(RELEASE&&fresh.headers.get(releaseHeader)!==RELEASE)return Response.error();
+    return fresh;
   })());
 });

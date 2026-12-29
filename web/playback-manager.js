@@ -192,14 +192,40 @@ export function createPlaybackManager({
     }
     return false;
   }
+  async function revalidateGrant({asset,info}){
+    const current=()=>!destroyed&&account===info.accountId&&activeSources.get(info.identity)===info.key;
+    try{
+      const result=await authorize(asset,{});
+      if(!current())return;
+      if(result===false||result?.allowed===false)invalidateAsset(info.assetId,{reason:'revoked'});
+      else if(result?.grant)await saveGrant({...info,grant:result.grant});
+    }catch(error){
+      if(current()&&([401,403].includes(error?.status)||error?.code==='REVOKED'))
+        invalidateAsset(info.assetId,{reason:'revoked'});
+    }
+  }
   async function runJob(job) {
     notify(job, {phase: 'checking'});
-    const offline = await authorization(job);
-    assertCurrent(job);
     const key = job.info;
+    let granted=false;
+    try{granted=await offlineAuthorization(job);}
+    catch(error){
+      if(isOffline()||error.code!=='OFFLINE_GRANT_EXPIRED')throw error;
+    }
+    if(!granted)await authorization(job);
+    assertCurrent(job);
     const cached = completeBlob(await store.readBlob({assetId: key.assetId, version: key.version, accountId: key.accountId}));
     assertCurrent(job);
-    if (cached) { notify(job, {phase: 'cached', loaded: cached.size, total: cached.size}); return cached; }
+    if(cached){
+      // The signed lease already authorizes these exact bytes. A subsequent
+      // denial still stops active players via the existing invalidation path.
+      if(granted&&!isOffline())void revalidateGrant(job);
+      notify(job,{phase:'cached',loaded:cached.size,total:cached.size});
+      return cached;
+    }
+    if(granted&&!isOffline())await authorization(job);
+    assertCurrent(job);
+    const offline=isOffline();
     if(!offline && job.fingerprint && store.attachCachedFingerprint){
       const reused=completeBlob(await store.attachCachedFingerprint({...key,...job.fingerprint}));
       assertCurrent(job);

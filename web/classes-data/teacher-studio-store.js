@@ -1,3 +1,4 @@
+import {workspaceFetch} from '../studio-connectivity.js';
 import {classSaveOptions} from './preview-transport.js';
 // Local-first per-class IndexedDB store and sync client for Teacher Studio (class_blobs).
 // Queries teacher classes (including drafts) and downloads teacher_data blobs
@@ -45,7 +46,7 @@ function encodeTeacherClassInWorker(course,now=Date.now()){
 }
 
 export function createTeacherBlobTransport({
-  fetchImpl=globalThis.fetch,
+  fetchImpl=workspaceFetch,
   decode=decodeTeacherClassInWorker,
   encode=encodeTeacherClassInWorker
 }={}){
@@ -234,7 +235,7 @@ export function createTeacherStudioStore({
     },
 
     async readOperationalMetadata(){
-      return (await classStore.hydrate()).meta?.operational_metadata??null;
+      return (await classStore.readMeta())?.operational_metadata??null;
     },
 
     async cacheOperationalMetadata(value){
@@ -248,7 +249,7 @@ export function createTeacherStudioStore({
     /** @param {{activeOnly?: boolean, forceAssets?: boolean, acceptedOnly?: boolean}} [options] */
     async sync({activeOnly=false,forceAssets=false,acceptedOnly}={}){
       // Flush any previously queued outbox saves before pulling remote updates.
-      if(online()&&transport.commitClass){
+      if(!acceptedOnly&&online()&&transport.commitClass){
         const beforeSync=await classStore.hydrate();
         const pendingOutboxIds=Object.keys(beforeSync.classes||{}).filter(id=>{
           const rec=beforeSync.classes[id];

@@ -1,3 +1,4 @@
+import {boundedFetch} from './studio-connectivity.js';
 import {RELEASE_ID} from './release-id.js';
 
 export const RELEASE_HEADER = 'X-ClipResponse-Release';
@@ -285,7 +286,7 @@ export function installReleaseGuard({
     if (!force && timestamp - lastCheckAt < focusThrottleMs) return;
     lastCheckAt = timestamp;
     try {
-      const response = await nativeFetch('/api/release', {
+      const response = await boundedFetch(nativeFetch,'/api/release', {
         method: 'GET',
         cache: 'no-store',
         credentials: 'same-origin',

@@ -3,8 +3,9 @@
 import {assertContentLifecycleCapabilities} from './lifecycle-contracts.js';
 
 export const ACTIVITY_TTL = 24 * 60 * 60 * 1000;
+import {workspaceFetch} from './studio-connectivity.js';
 export async function libraryWritesAvailable(){
-  const response=await fetch('/api/lifecycle/capabilities',{credentials:'same-origin',cache:'no-store'});
+  const response=await workspaceFetch('/api/lifecycle/capabilities',{credentials:'same-origin',cache:'no-store'});
   if(!response.ok)return false;
   const caps=await response.json();assertContentLifecycleCapabilities(caps);
   return caps.writes_available===true;

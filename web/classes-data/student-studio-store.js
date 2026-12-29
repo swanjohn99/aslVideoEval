@@ -1,3 +1,4 @@
+import {workspaceFetch} from '../studio-connectivity.js';
 // Local-first per-class IndexedDB store and sync client for Student Studio (class_blobs).
 // Reuses the Classes per-class IndexedDB storage and browser Web Worker gunzip.
 import {createIndexedClassStorage, classSyncChannelName, namespaceKey} from './workspace-store.js';
@@ -63,7 +64,7 @@ function decodeInWorker(bytes){
   });
 }
 
-export function createStudentBlobTransport({fetchImpl=globalThis.fetch,decode=decodeInWorker}={}){
+export function createStudentBlobTransport({fetchImpl=workspaceFetch,decode=decodeInWorker}={}){
   return {
     async readRevisions(){
       const res=await fetchImpl(API_PREFIX+'/student/classes/revisions?asset_revisions=1',{credentials:'same-origin',cache:'no-store'});

@@ -1,3 +1,5 @@
+import {studioConnectivity} from '../studio-connectivity.js';
+import {createRecovery} from '../studio-startup.js';
 import {reconcileLibraryChanges,hasLibraryReferences} from './library-reconciliation.js';
 import {definitionRevision,validateSingleClass} from '../../shared/classes-data/model.js';
 import {filterTeacherStudioClasses,isInactiveClass} from '../../shared/classes-data/class-projection.js';
@@ -12,7 +14,7 @@ import {protectedContentChanged} from '../../shared/classes-data/protected-instr
 import {classifyDirectAssignmentEdit,formatBlockedSplitCopy} from '../../shared/classes-data/assignment-split-policy.js';
 import {remapInstructionalRecords} from '../../shared/classes-data/studio-records.js';
 import {collectLocalMediaRefs,createPendingMediaResolver,subscribePendingMediaSync} from '../local-media.js';
-import {releaseUnusedInstructionMediaPins,resolveInstructionSyncStatus} from './instructional-media-sync.js';
+import {pendingInstructionSources,recoverInstructionMediaIntents,releaseUnusedInstructionMediaPins,resolveInstructionSyncStatus} from './instructional-media-sync.js';
 import {RELEASE_ID} from '../release-id.js';
 
 // Use a fresh Worker instant for time-stamped online actions. Offline edits
@@ -41,7 +43,7 @@ export function createClassesAdapter({
   dashboard={},
   onChange=()=>{},
   onError=(error=null)=>{void error;},
-  online=()=>globalThis.navigator?.onLine!==false,
+  online=()=>!studioConnectivity.isOffline(),
   now:deviceNow=()=>Date.now()
 }){
   let clockSample=null;
@@ -371,7 +373,8 @@ export function createClassesAdapter({
       classStates,
       assignmentActivity:structuredClone(assignmentActivity),
       assignmentAccess:structuredClone(assignmentAccess),
-      dashboard:rendered,
+      dashboard:!online()&&!meta.last_synced_at&&!stateList.length?null:rendered,
+      initialized:Boolean(meta.last_synced_at||stateList.length),
       studioClasses:filterTeacherStudioClasses(savedAll)
     };
   }
@@ -678,7 +681,7 @@ export function createClassesAdapter({
 
   async function pruneDeletedCleanClass(id,rec,remoteIds,preserveInactive){
     if(preserveInactive&&rec.active===0)return;
-    if(!remoteIds.has(id)&&!rec.dirty&&!rec.outbox){
+    if(!remoteIds.has(id)&&!rec.dirty&&!rec.outbox&&records[id]===rec){
       if(owns())await classStore.removeCleanClass(id,rec.serial);
       delete records[id];
       memberCounts.delete(id);
@@ -718,6 +721,7 @@ export function createClassesAdapter({
       memberCounts.set(item.class_id,item.member_count);
     }
     const local=records[item.class_id];
+    if(local&&local.revision>item.revision)return;
     if(local&&(local.dirty||local.outbox)){
       await maybeUpdateClassMeta(local,item);
       return;
@@ -728,7 +732,7 @@ export function createClassesAdapter({
     }
     const fetched=await transport.readClass(item.class_id);
     if(closed)throw workspaceError('CLOSED','Workspace closed.');
-    if(!fetched)return;
+    if(!fetched||records[item.class_id]!==local)return;
     if(owns()){
       records[item.class_id]=await classStore.installCleanClass(item.class_id,fetched.course,{
         revision:fetched.revision,
@@ -775,10 +779,10 @@ export function createClassesAdapter({
     }
   }
 
-  async function fresh({beforeFresh,activeOnly=true,recheck=true}={}){
-    if(owns())await hydrateLocal();
+  async function fresh({beforeFresh,activeOnly=true,recheck=true,alreadyHydrated=false}={}){
+    if(!alreadyHydrated&&owns())await hydrateLocal();
     if(!online()){
-      await hydrateOfflineReader();
+      if(!alreadyHydrated)await hydrateOfflineReader();
       return publish(hydrated?(owns()?deriveOverallStatus('offline'):'read-only'):'offline');
     }
     if(beforeFresh){
@@ -786,8 +790,11 @@ export function createClassesAdapter({
       if(proceed===false||closed)return snapshot();
     }
     try{
+      const baseline=new Map(Object.entries(records));
       if(owns())for(const [id,record] of Object.entries(records)){
-        if(record.outbox?.proposed){
+        if(backgroundAutosave&&autosave&&(record.dirty||record.outbox)){
+          scheduleBackgroundCommit(id);
+        }else if(record.outbox?.proposed){
           if(record.outbox.pending_media&&backgroundAutosave){
             scheduleBackgroundCommit(id);
           }else{
@@ -805,6 +812,7 @@ export function createClassesAdapter({
       const remoteIds=new Set(remoteList.map(r=>r.class_id));
       // Remove clean local classes that were deleted on the server.
       for(const [id,rec] of Object.entries(records)){
+        if(backgroundCommits.has(id)||baseline.get(id)!==rec)continue;
         await pruneDeletedCleanClass(id,rec,remoteIds,preserveInactive);
       }
 
@@ -828,12 +836,44 @@ export function createClassesAdapter({
     }
   }
 
+  // Do not keep the local command queue behind a network read. The store's
+  // serial checks still guard each installation against intervening edits.
+  async function recoverInstructions(){
+    if(!owns()||!mediaStorage)return;
+    for(const source of await pendingInstructionSources(mediaStorage,'classes')){
+      const classId=source.documentId,itemId=source.nodeId;
+      const course=effectiveWorkingCourse(records[classId]);
+      const unit=course?.units?.find(row=>row.items?.some(item=>item.id===itemId));
+      if(!unit)continue;
+      const getItem=()=>effectiveWorkingCourse(records[classId])?.units?.find(row=>row.id===unit.id)
+        ?.items?.find(item=>item.id===itemId);
+      const target={classId,itemId,kind:getItem()?.type,unitId:unit.id,accountId:source.accountId};
+      await recoverInstructionMediaIntents({storage:mediaStorage,source,getItem,isActive:owns,
+        applyPatch:patch=>patchInstructionalContent(target,patch,{isActive:owns,deferParticipationVerification:true})
+      }).catch(onError);
+    }
+  }
+  let verifyStartup;
+  const refreshCached=createRecovery(async()=>{
+    if(closed)return;
+    await recoverInstructions();
+    await fresh({beforeFresh:verifyStartup,alreadyHydrated:true});
+  });
+  const reconnect=()=>void refreshCached().catch(onError);
   async function load(options={}){return serial(async()=>{
     editable=await gate.acquire(namespaceKey(namespace));
     if(closed){gate.release();return;}
     await hydrateLocal();
-    publish(owns()?deriveOverallStatus('cached'):'read-only');
-    return fresh(options);
+    const local=publish(owns()?deriveOverallStatus('cached'):'read-only');
+    if(backgroundAutosave&&!background){
+      verifyStartup=options.beforeFresh;
+      eventTarget?.addEventListener?.('still-studio-online',reconnect);
+      if(local.initialized){
+        reconnect();
+        return local;
+      }
+    }
+    return fresh({...options,alreadyHydrated:true});
   });}
 
   async function persistClassMutation(affectedClass,isCreate){
@@ -1590,6 +1630,16 @@ export function createClassesAdapter({
 
   return {
     load,
+    async recover(){
+      if(!online()||!await gate.acquire(namespaceKey(namespace)))return;
+      editable=true;
+      await hydrateLocal();
+      await recoverInstructions();
+      await Promise.allSettled(Object.entries(records).map(async([id,rec])=>{
+        if((rec.dirty||rec.outbox)&&!['conflict','rejected'].includes(rec.outbox?.status))
+          await commitClassInternal(id);
+      }));
+    },
     now,
     readParticipation:readAssignmentParticipation,
     librarySource(classId){
@@ -1628,7 +1678,7 @@ export function createClassesAdapter({
       return snapshot();
     }),
     search:(query,periods)=>searchWorkspace(snapshot().dashboard?.classes_teaching||[],query,periods),
-    close(){closed=true;mediaSyncSub?.unsubscribe?.();pendingMediaClasses.clear();mediaFailures.clear();backgroundCommits.clear();libraryChanges?.close();controller.close();gate.release();classStore.close?.();}
+    close(){closed=true;eventTarget?.removeEventListener?.('still-studio-online',reconnect);mediaSyncSub?.unsubscribe?.();pendingMediaClasses.clear();mediaFailures.clear();backgroundCommits.clear();libraryChanges?.close();controller.close();gate.release();classStore.close?.();}
   };
 }
 

@@ -105,7 +105,7 @@ export function createMediaSession({user, userId = undefined, storage = undefine
         };
         const playbackStore = {
           async readBlob({assetId, version, accountId: owner}) {
-            // Playback authorization runs BEFORE this lookup. A canonical
+            // A verified grant or online permission precedes this lookup. A canonical
             // committed-asset alias can reuse retained immutable upload bytes.
             const alias = await localStore.getAssetAlias?.(assetId, owner);
             if (alias?.mediaId) {
@@ -416,7 +416,7 @@ export async function bindMediaPlayer(element, assetId, {session, fallback, onEr
     // source-generation guard, and URL lease cleanup replace the fallback.
     if (typeof document !== 'undefined' && !document.querySelector('link[data-cached-player]')) {
       const stylesheet = document.createElement('link');
-      stylesheet.rel = 'stylesheet'; stylesheet.href = '/cached-player.css';
+      stylesheet.rel = 'stylesheet'; stylesheet.href = new URL('./cached-player.css',import.meta.url).href;
       stylesheet.dataset.cachedPlayer = 'true';
       document.head.append(stylesheet);
     }

@@ -3,6 +3,7 @@
 // The D1 capability endpoint, not a browser feature flag, decides activation.
 import {createActiveAppSession,isClipResponseAppPath,isClipResponseStudioPath,mountActiveAppNotice} from './active-app-session.js';
 import {assertContentLifecycleCapabilities} from './lifecycle-contracts.js';
+import {workspaceFetch,studioConnectivity} from './studio-connectivity.js';
 import {releaseStudioWindowName} from './studio-tab.js';
 
 function showBlockedNotice({session,accountId,onReady,document,window,surface}){
@@ -37,7 +38,7 @@ function maintenance({document,window}){
 export async function runGuardedLifecycleApp({
   initialize,
   pathname=globalThis.location?.pathname||'',
-  fetchImpl=globalThis.fetch?.bind(globalThis),
+  fetchImpl=workspaceFetch,offlineUser=null,
   document=globalThis.document,window=globalThis.window,
   locks=globalThis.navigator?.locks,
   createSession=options=>createActiveAppSession(options),
@@ -49,36 +50,71 @@ export async function runGuardedLifecycleApp({
   }
   if(!fetchImpl)throw new Error('Cannot verify lifecycle capabilities.');
   const requestOptions={credentials:'same-origin',cache:'no-store'};
+  const marker=isClipResponseStudioPath(pathname)?'clipresponse:studio-offline-account':'clipresponse:library-offline-account';
   const signIn=()=>{
+    try{window.localStorage.removeItem(marker);}catch{}
     const destination=(window?.location?.pathname||pathname)+(window?.location?.search||'')+(window?.location?.hash||'');
     window.location.replace('/login?next='+encodeURIComponent(destination));
     return 'sign-in';
   };
   // Capabilities are authenticated. A D1 reset or expired cookie must send
   // the visitor to the unguarded login shell before any app controllers boot.
-  const authResponse=await fetchImpl('/api/auth/status',requestOptions);
-  if(authResponse.status===401)return signIn();
-  if(!authResponse.ok){
-    const body=await authResponse.json().catch(()=>null);
-    const message=body?.error?.message||body?.error;
-    throw new Error('Authentication state could not be verified (HTTP '+authResponse.status+').'+(typeof message==='string'?' '+message:''));
+  let identity=null,confirmed=false;
+  try{
+    if(offlineUser?.id&&window?.localStorage?.getItem(marker)===String(offlineUser.id))identity=offlineUser;
+  }catch{}
+  if(!identity||!studioConnectivity.isOffline()){
+    try{
+      const authResponse=await fetchImpl('/api/auth/status',requestOptions);
+      if(authResponse.status===401)return signIn();
+      if(!authResponse.ok){
+        const body=await authResponse.json().catch(()=>null);
+        const message=body?.error?.message||body?.error;
+        throw new Error('Authentication state could not be verified (HTTP '+authResponse.status+').'+(typeof message==='string'?' '+message:''));
+      }
+      const user=(await authResponse.json()).user;
+      if(!user?.id)return signIn();
+      if(identity?.id!==user.id)identity=null;
+      const response=await fetchImpl('/api/lifecycle/capabilities',requestOptions);
+      if(response.status===401)return signIn();
+      if(!response.ok)throw new Error('Cannot verify server lifecycle policy.');
+      const caps=await response.json();
+      assertContentLifecycleCapabilities(caps);
+      if(caps.protocol_version!==2||!caps.required_capabilities?.manifest_sha256||
+          !caps.required_capabilities?.persistent_uploads||!caps.required_capabilities?.single_active_tab)
+        throw new Error('This client does not support the server lifecycle contract.');
+      if(!caps.writes_available){
+        onMaintenance({document,window});return 'maintenance';
+      }
+      identity=user;
+      confirmed=true;
+    }catch(error){
+      if(!identity||!studioConnectivity.isOffline()||!['TypeError','TimeoutError'].includes(error.name))throw error;
+    }
   }
-  const identity=(await authResponse.json()).user;
-  if(!identity?.id)return signIn();
-  const response=await fetchImpl('/api/lifecycle/capabilities',requestOptions);
-  // A session may expire or be revoked between the two requests.
-  if(response.status===401)return signIn();
-  if(!response.ok)throw new Error('Cannot verify server lifecycle policy.');
-  const caps=await response.json();
-  assertContentLifecycleCapabilities(caps);
-  if(caps.protocol_version!==2||!caps.required_capabilities?.manifest_sha256||
-      !caps.required_capabilities?.persistent_uploads||!caps.required_capabilities?.single_active_tab)
-    throw new Error('This client does not support the server lifecycle contract.');
-  if(!caps.writes_available){
-    onMaintenance({document,window});return 'maintenance';
+  if(confirmed){
+    try{
+      for(const surface of ['classes','library','studio']){
+        const key='clipresponse:'+surface+'-offline-account';
+        if(window?.localStorage?.getItem(key)!==String(identity.id))window?.localStorage?.removeItem(key);
+      }
+      window?.localStorage?.setItem(marker,String(identity.id));
+    }catch{}
   }
+  const unwatch=studioConnectivity.watchAccount(identity.id);
+  const expired=()=>{
+    try{window.localStorage.removeItem(marker);}catch{}
+    window?.dispatchEvent?.(new Event('still-account-ended'));
+    window.location.reload();
+  };
+  window?.addEventListener?.('pagehide',()=>{
+    if(isClipResponseStudioPath(pathname))close();
+    unwatch();
+    window?.removeEventListener?.('still-sign-in-required',expired);
+  },{once:true});
+  window?.addEventListener?.('still-sign-in-required',expired,{once:true});
   if(!isClipResponseStudioPath(pathname)){
-    await initialize({accountId:identity.id});return 'started';
+    await initialize({user:identity,accountId:identity.id});return 'started';
   }
   let started=false,closed=false;
   const session=createSession({locks,onChange:snapshot=>{
@@ -88,12 +124,16 @@ export async function runGuardedLifecycleApp({
     }
   }});
   const close=()=>{closed=true;releaseStudioWindowName(window);session.release();};
-  window?.addEventListener?.('pagehide',close,{once:true});
   window?.addEventListener?.('pageshow',event=>{if(event.persisted)window.location.reload();});
+  window?.addEventListener?.('storage',event=>{
+    if(!closed&&(event.key===marker||event.key===null)&&event.newValue!==String(identity.id)){
+      close();window?.dispatchEvent?.(new Event('still-account-ended'));window.location.reload();
+    }
+  });
   const begin=async()=>{
-    if(started)return;
+    if(started||closed)return;
     started=true;
-    try{await initialize({accountId:identity.id,session,release:close});}
+    try{await initialize({user:identity,accountId:identity.id,session,release:close});}
     catch(error){close();throw error;}
   };
   if(await session.acquire(identity.id)){await begin();return 'started';}

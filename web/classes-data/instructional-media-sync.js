@@ -495,6 +495,27 @@ async function recoverSingleDraftEntry({
   return {applied: false, skipped: true};
 }
 
+// Discover only interrupted acceptances. Persisted tokens must never replay
+// an instruction the author subsequently removed.
+export async function pendingInstructionSources(storage,workspace){
+  const session=storage?.mediaSession;
+  await session?.ready;
+  const owner=String(storage?.user?.id||'');
+  if(!owner||!session?.store?.listDrafts)return [];
+  const sources=new Map();
+  for(const draft of await session.store.listDrafts(owner)){
+    const target=draftTarget(draft,owner);
+    if(target.accountId!==owner||target.kind!==INSTRUCTION_MEDIA_KIND)continue;
+    const persisted=new Set(draft.studentDraft?.persistedTokens||[]);
+    for(const [token,entry] of Object.entries(draft.attachments||{})){
+      const source=entry.studioIntent?.source;
+      if(persisted.has(token)||source?.workspace!==workspace||String(source.accountId)!==owner)continue;
+      if(target.id===buildInstructionMediaTarget(source).id)sources.set(target.id,source);
+    }
+  }
+  return [...sources.values()];
+}
+
 export async function recoverInstructionMediaIntents({
   storage,
   source,
@@ -536,6 +557,7 @@ export async function recoverInstructionMediaIntents({
       if (target.accountId && target.accountId !== ownerId) continue;
       for (const [attachmentToken, entry] of Object.entries(draft?.attachments || {})) {
         const intent = entry?.studioIntent;
+        if (draft.studentDraft?.persistedTokens?.includes(attachmentToken)) continue;
         if (!isIntentForSource(draft, intent, source, expectedTargetId, legacyTargetId)) continue;
         const outcome = await recoverSingleDraftEntry({
           draft, attachmentToken, entry, session, ownerId, source, jobs, aliases, getItem, applyPatch, isActive

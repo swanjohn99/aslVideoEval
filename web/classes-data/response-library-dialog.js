@@ -216,21 +216,34 @@ export function createResponseLibraryDialog({
     for (const entry of visible) ui.listHost.append(renderEntryRow(entry));
   }
 
+  let refreshGeneration=0;
   async function refresh() {
+    const generation=++refreshGeneration;
     setStatus('Loading Teacher Response Library…');
     try {
       const cat = ensureCatalog();
-      entries = await cat.entries('response', {refresh: navigator.onLine !== false});
+      const current=()=>generation===refreshGeneration&&cat===catalog&&catalogAccountId===storage.user?.id;
+      const cached=await cat.entries('response',{refresh:false});
+      if(!current())return;
+      entries=cached;
+      renderTags();
+      renderList();
+      if(navigator.onLine===false){setStatus('Offline. Showing saved feedback.');return;}
+      const fresh=await cat.entries('response',{refresh:true});
+      if(!current())return;
+      entries=fresh;
       renderTags();
       renderList();
       setStatus(entries.length ? `${entries.length} saved feedback ${entries.length === 1 ? 'entry' : 'entries'}.` : '');
     } catch (err) {
+      if(generation!==refreshGeneration)return;
       setStatus('Unable to load Teacher Response Library: ' + (err?.message || err), true);
     }
   }
 
   function close({confirmDirty = true} = {}) {
     if (!closeEditor({confirmDirty})) return false;
+    refreshGeneration++;
     if (onClose) onClose();
     else if (dialog.open) dialog.close();
     return true;
@@ -269,6 +282,7 @@ export function createResponseLibraryDialog({
     close,
     setUser() {
       if (catalog && catalogAccountId !== (storage?.user?.id || null)) {
+        refreshGeneration++;
         catalog.close();
         catalog = null;
         catalogAccountId = null;

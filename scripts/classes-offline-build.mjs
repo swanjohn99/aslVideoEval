@@ -1,4 +1,4 @@
-import {readFile,writeFile} from 'node:fs/promises';
+import {readFile,writeFile,realpath} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {build} from 'esbuild';
 import {join,relative,resolve} from 'node:path';
@@ -8,7 +8,7 @@ import {join,relative,resolve} from 'node:path';
 // relative imports (e.g. ../../shared/classes-data/ -> /shared/classes-data/),
 // and include local worker entry points referenced with new URL(..., import.meta.url).
 async function buildOffline(root='dist',page='classes'){
-  const absRoot=resolve(root);
+  const absRoot=await realpath(root);
   const origin='https://classes.invalid', urls=new Set(), scripts=new Set();
   const pathFor=url=>join(absRoot,new URL(url,origin).pathname);
   async function add(ref,from='/'+page){
@@ -37,7 +37,7 @@ async function buildOffline(root='dist',page='classes'){
       });
     }
   };
-  const html=await readFile(join(absRoot,page+'.html'),'utf8');
+  const html=await readFile(join(absRoot,page==='studio'?'index.html':page+'.html'),'utf8');
   for(const m of html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g))await add(m[1]);
   const processed=new Set();
   while([...scripts].some(s=>!processed.has(s))){
@@ -59,14 +59,12 @@ async function buildOffline(root='dist',page='classes'){
   const assets=[...urls].sort(), hash=createHash('sha256').update(html);
   for(const url of assets)hash.update(url).update(await readFile(pathFor(url)));
   let template=await readFile('scripts/classes-offline-sw-template.js','utf8');
-  const prefix=page==='library'?'clipresponse-library-shell-':'clipresponse-classes2-shell-';
-  if(page==='library')template=template.replaceAll('clipresponse-classes2-shell-',prefix).replaceAll('/classes','/library').replaceAll('Classes','Library')
-    // Always check online navigation identity before falling back to the cached shell.
-    .replace('if(shell&&!reload)return shell;','')
-    .replace('    return online;',`    if(usableShell(online)){
-      try{await (await caches.open(CACHE)).put('/library',online.clone());}catch{}
-    }
-    return online;`);
+  const prefix=page==='classes'?'clipresponse-classes2-shell-':'clipresponse-'+page+'-shell-';
+  if(page!=='classes')template=template.replaceAll('clipresponse-classes2-shell-',prefix)
+    .replaceAll('/classes','/'+page).replaceAll('Classes',page==='library'?'Library':'Studio');
+  const releaseSource=assets.includes('/release-id.js')?await readFile(pathFor('/release-id.js'),'utf8'):'';
+  const release=releaseSource.match(/RELEASE_ID\s*=\s*"([a-f0-9]{64})"/)?.[1]||null;
+  template=template.replace('__SHELL_RELEASE__',JSON.stringify(release));
   hash.update(template);
   await writeFile(join(absRoot,page+'-offline-sw.js'),template.replace('__CLASSES_CACHE__',JSON.stringify(prefix+hash.digest('hex'))).replace('__CLASSES_ASSETS__',JSON.stringify(assets)));
   return assets;
@@ -78,5 +76,7 @@ export async function buildClassesOffline(root='dist'){
   // Small test fixtures may contain only the Classes shell.
   const library=await readFile(join(root,'library.html')).then(()=>true,error=>{if(error.code==='ENOENT')return false;throw error;});
   if(library)await buildOffline(root,'library');
+  const studio=await readFile(join(root,'index.html')).then(()=>true,error=>{if(error.code==='ENOENT')return false;throw error;});
+  if(studio)await buildOffline(root,'studio');
   return assets;
 }
