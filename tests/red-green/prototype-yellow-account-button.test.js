@@ -35,12 +35,6 @@ function fakeElement(tag, doc) {
 test('prototype indicator replaces sticky banner with yellow account button and tooltip', () => {
   const sha = 'a'.repeat(40);
   const time = '2026-12-19T23:00:00.000Z';
-  const out = prototypeBanner('<!doctype html><html><body><main></main></body></html>', sha, time);
-  assert.equal(out.includes('data-prototype-banner'), false);
-  assert.match(out, /data-prototype-build="1"/);
-  assert.match(out, new RegExp(`data-prototype-commit="${sha}"`));
-  assert.match(out, new RegExp(`data-prototype-deployed="${time}"`));
-  assert.match(out, /#ffdf75/);
 
   const doc = {
     body: {dataset: {prototypeBuild: '1', prototypeCommit: sha, prototypeDeployed: time}},
@@ -69,4 +63,11 @@ test('prototype indicator replaces sticky banner with yellow account button and 
   menu.setUser({display_name: 'Test Educator', email: 'te@example.com'}, {teacher: true});
   assert.equal(summary.title, '');
   menu.destroy();
+
+  const out = prototypeBanner('<!doctype html><html><body><main></main></body></html>', sha, time);
+  assert.equal(out.includes('data-prototype-banner'), false);
+  assert.match(out, /data-prototype-build="1"/);
+  assert.match(out, new RegExp(`data-prototype-commit="${sha}"`));
+  assert.match(out, new RegExp(`data-prototype-deployed="${time}"`));
+  assert.match(out, /#ffdf75/);
 });
