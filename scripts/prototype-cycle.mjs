@@ -145,6 +145,37 @@ async function refresh({event, actor, captured, head, tag, createTag, freeze}) {
   ].join('\n\n'));
 }
 
+async function freezePrototype(input, {head, freeze, tag}) {
+  const assertion = typeof input === 'string' ? input.trim() : input;
+  const automatic = assertion === undefined || assertion === '';
+  let resolved;
+  let result = 'Failed before creating a tag';
+  try {
+    const tip = await head('prototype').catch(cause => {
+      throw Error('Cannot resolve remote prototype HEAD. Check branch existence and repository access.', {cause});
+    });
+    if (typeof tip !== 'string' || !validSha(tip) || tip === zero)
+      throw Error('Cannot resolve remote prototype HEAD. Verify refs/heads/prototype and retry.');
+    resolved = tip;
+    if (!automatic && (typeof assertion !== 'string' || !validSha(assertion)))
+      throw Error('Supply a full 40-character lowercase SHA or leave expected_sha blank.');
+    if (!automatic && assertion !== resolved)
+      throw Error('Expected SHA differs from remote prototype HEAD. Review the current commit before retrying.');
+
+    result = 'Failed to confirm freeze. Inspect the accepted tag before retrying.';
+    await freeze(resolved);
+    if (await tag('prototype-accepted/' + resolved) !== resolved) throw Error('Frozen SHA verification failed.');
+    result = 'Success';
+  } finally {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+      '## Prototype freeze',
+      'Remote prototype HEAD: ' + (resolved || 'unavailable'),
+      'Input: ' + (automatic ? 'automatic capture' : 'explicit assertion'),
+      'Result: ' + result, ''
+    ].join('\n\n'));
+  }
+}
+
 async function main() {
   if (process.env.GITHUB_REF !== 'refs/heads/main' || process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch')
     throw Error('Cycle management is owner-triggered on main only.');
@@ -155,8 +186,7 @@ async function main() {
   const captured = execFileSync('git', ['rev-parse','HEAD'], {encoding:'utf8'}).trim();
   const head = async name => (await github('git/ref/heads/' + name)).object.sha;
   if (await head('main') !== captured) throw Error('Main advanced; rerun the current main workflow.');
-  const mode = event.inputs.operation;
-  const expected = event.inputs.expected_sha;
+  const mode = process.argv[2] === '--freeze' ? 'freeze' : event.inputs.operation;
   const tag = async name => (await github('git/ref/tags/' + name)).object.sha;
   const createTag = async (name, value) => github('git/refs', {method:'POST', body:JSON.stringify({ref:'refs/tags/' + name,sha:value})});
   const requireNoOutgoingPR = async () => {
@@ -190,10 +220,7 @@ async function main() {
       {name:'refs/heads/prototype', beforeOid:current, afterOid:captured, force:false}
     ]);
   } else if (mode === 'freeze') {
-    if (!validSha(expected)) throw Error('An exact accepted prototype SHA is required.');
-    await freeze(expected);
-    if (await tag('prototype-accepted/' + expected) !== expected) throw Error('Frozen SHA verification failed.');
-    return;
+    return freezePrototype(event.inputs?.expected_sha, {head, freeze, tag});
   } else if (mode === 'refresh') {
     await refresh({event, actor, captured, head, tag, createTag, freeze});
   } else throw Error('Select initialize, sync, freeze or refresh.');

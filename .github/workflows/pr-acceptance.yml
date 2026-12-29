@@ -25,20 +25,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Report PR validation requirements
-        if: github.event_name == 'pull_request'
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          PLANNER="$RUNNER_TEMP/preflight-plan.mjs"
-          REPORT="$RUNNER_TEMP/pr-validation.json"
-          if git show "$BASE:scripts/preflight-plan.mjs" > "$PLANNER" &&
-             node "$PLANNER" --report "$BASE" "$HEAD_SHA" > "$REPORT" && test -s "$REPORT"; then
-            cat "$REPORT"
-          else
-            echo "PR validation report unavailable on this base. Existing acceptance applies."
-          fi
       - id: verify
         name: Check preflight receipt
         env:
@@ -51,6 +37,25 @@ jobs:
             cp scripts/preflight-receipt.mjs "$VERIFIER"
           fi
           node "$VERIFIER" verify
+      - name: Validate documentation and Help independently of receipts
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'HEAD^' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -o pipefail
+          BASE=$(git rev-parse --verify "$BASE_REF^{commit}")
+          PLANNER="$RUNNER_TEMP/preflight-plan.mjs"
+          git show "$BASE:scripts/preflight-plan.mjs" > "$PLANNER"
+          if git cat-file -e "$BASE:scripts/pr-content.mjs" 2>/dev/null; then
+            git show "$BASE:scripts/pr-content.mjs" > "$RUNNER_TEMP/pr-content.mjs"
+            node "$PLANNER" --check-content "$BASE" "$HEAD_SHA" | tee "$RUNNER_TEMP/content.log"
+            grep -Fxq 'PR content checks passed' "$RUNNER_TEMP/content.log"
+          else
+            # Bootstrap on the reporting-only base. Never waive a content obligation.
+            node "$PLANNER" --report "$BASE" "$HEAD_SHA" > "$RUNNER_TEMP/report.json"
+            cat "$RUNNER_TEMP/report.json"
+            node -e 'const plan = require(process.argv[1]); if (plan.checks.length !== 1 || plan.checks[0] !== "full") throw Error("Base content checker required")' "$RUNNER_TEMP/report.json"
+          fi
   acceptance:
     name: Browserless acceptance
     needs: [verify-preflight]
@@ -137,7 +142,7 @@ jobs:
       - run: npm run test:quality
       - run: node --test tests/browser-launch.test.js
       - run: node --test tests/prototype-preflight.test.js tests/prototype-preflight-workflow.test.js tests/prototype-preflight-opt-in.test.js
-      - run: node --test tests/deployment-isolation.test.js tests/deployment-controls.test.js tests/deployment-policy-help-articles.test.js tests/prototype-target.test.js tests/prototype-cycle.test.js tests/prototype-cycle-graphql.test.js tests/prototype-sync.test.js tests/prototype-cycle-defaults.test.js
+      - run: node --test tests/deployment-isolation.test.js tests/deployment-controls.test.js tests/deployment-policy-help-articles.test.js tests/prototype-target.test.js tests/prototype-cycle.test.js tests/prototype-cycle-graphql.test.js tests/prototype-sync.test.js tests/prototype-cycle-defaults.test.js tests/prototype-freeze.test.js
       - run: node --test tests/prototype-login-workflow.test.js
       - run: node --test tests/prototype-login-generator.test.js
       - run: node --test tests/protected-code-audit.test.js tests/original-test-integrity.test.js tests/original-mapped-browser.test.js tests/original-workflow-compatibility.test.js tests/original-test-exceptions.test.js tests/test-integrity-report.test.js
