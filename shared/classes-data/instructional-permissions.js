@@ -80,6 +80,8 @@ function buildStudioPermission({
   workspaceReadOnly,
   classReadOnly,
   blocked,
+  fullReadOnly,
+  allowPendingStudioEdit,
   canMutateContext
 }) {
   if (!isLeaf) {
@@ -99,8 +101,9 @@ function buildStudioPermission({
   const studioMode = mode === NODE_MODES.READ_WRITE ? 'edit' : 'view';
   const label = studioMode === 'edit' ? 'Edit in Studio' : 'View in Studio';
   if (studioMode === 'edit') {
+    const studioCanEdit = canMutateContext || (allowPendingStudioEdit && !fullReadOnly && !effectivelyLinked);
     let reason = '';
-    if (!canMutateContext) {
+    if (!studioCanEdit) {
       if (workspaceReadOnly) {
         reason = isClasses
           ? 'This Classes tab is read-only. Use the active Classes editor tab to edit in Studio.'
@@ -113,7 +116,7 @@ function buildStudioPermission({
           : 'Resolve or wait for the pending save on this entry before editing in Studio.';
       }
     }
-    return {visible: true, mode: 'edit', label, enabled: canMutateContext, readOnly: false, reason};
+    return {visible: true, mode: 'edit', label, enabled: studioCanEdit, readOnly: false, reason};
   }
   if (isClasses && effectivelyLinked && !hasMaterializedContent) {
     return {
@@ -167,6 +170,7 @@ function buildIndicator({activeLinkBoundary, controllingAncestor, kind, node}) {
  *   classReadOnly?: boolean,
  *   classArchived?: boolean,
  *   blocked?: boolean,
+ *   allowPendingStudioEdit?: boolean,
  *   lockedActivity?: boolean,
  *   hasMaterializedContent?: boolean,
  *   index?: number,
@@ -175,7 +179,7 @@ function buildIndicator({activeLinkBoundary, controllingAncestor, kind, node}) {
  */
 export function resolveInstructionalPermissions(context = {}) {
   const {workspace, isClasses, kind, node, ancestors, isRoot} = instructionalContext(context);
-  const {workspaceReadOnly, workspaceEditable, classReadOnly, classArchived, blocked, lockedActivity, hasMaterializedContent} = editingContext(context, isClasses, kind, node);
+  const {workspaceReadOnly, workspaceEditable, classReadOnly, classArchived, blocked, allowPendingStudioEdit, lockedActivity, hasMaterializedContent} = editingContext(context, isClasses, kind, node);
   const {directLink, controllingAncestor, hasLinkedAncestor, effectivelyLinked, activeLinkBoundary, inheritedLock, fullReadOnly, mode} = linkContext(node, ancestors, workspaceReadOnly, workspaceEditable, classReadOnly);
   const canMutateContext = !fullReadOnly && !blocked;
   const canMutateWorkspace = !workspaceReadOnly && workspaceEditable && !blocked;
@@ -191,6 +195,8 @@ export function resolveInstructionalPermissions(context = {}) {
     workspaceReadOnly,
     classReadOnly,
     blocked,
+    fullReadOnly,
+    allowPendingStudioEdit,
     canMutateContext
   });
 
@@ -320,11 +326,12 @@ function editingContext(context, isClasses, kind, node) {
   const classReadOnly = isClasses && Boolean(context.classReadOnly);
   const classArchived = isClasses && Boolean(context.classArchived);
   const blocked = Boolean(context.blocked);
+  const allowPendingStudioEdit = isClasses && kind === 'assignment' && Boolean(context.allowPendingStudioEdit);
   const lockedActivity = isClasses && kind === 'assignment' && Boolean(context.lockedActivity);
   const hasMaterializedContent = context.hasMaterializedContent !== undefined
     ? Boolean(context.hasMaterializedContent)
     : Array.isArray(node?.comments);
-  return {workspaceReadOnly, workspaceEditable, classReadOnly, classArchived, blocked, lockedActivity, hasMaterializedContent};
+  return {workspaceReadOnly, workspaceEditable, classReadOnly, classArchived, blocked, allowPendingStudioEdit, lockedActivity, hasMaterializedContent};
 }
 
 function linkContext(node, ancestors, workspaceReadOnly, workspaceEditable, classReadOnly) {

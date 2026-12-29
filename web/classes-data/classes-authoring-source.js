@@ -69,9 +69,44 @@ export function supportsEmbeddedClassesAuthoring(resolved){
   return resolved?.kind==='lesson'||resolved?.kind==='assignment';
 }
 
-export function studioDisabledReason({editable,course,state}){
+export function isPendingStagedSplitReplacement(state,itemId){
+  if(!state||!itemId||state.conflict||state.rejected||state.sending)return false;
+  return Array.isArray(state.stagedSplitReplacementIds)&&state.stagedSplitReplacementIds.includes(itemId);
+}
+
+export function resolveClassesNodePermissions(kind,item,{
+  course=null,
+  unit=null,
+  classState=null,
+  workspaceReadOnly=false,
+  workspaceEditable=true,
+  lockedActivity=false
+}={}){
+  const owner=kind==='class'?item:course;
+  const blocked=Boolean(classState&&(classState.conflict||classState.rejected||classState.pending||classState.sending));
+  const allowPendingStudioEdit=kind==='assignment'&&isPendingStagedSplitReplacement(classState,item?.id);
+  const classReadOnly=Boolean(owner?.read_only||owner?.archived_at);
+  const ancestors=kind==='class'?[]:kind==='unit'?[{kind:'class',node:owner}]:[{kind:'class',node:owner},{kind:'unit',node:unit}];
+  return resolveInstructionalPermissions({
+    workspace:'classes',
+    kind,
+    node:item,
+    ancestors,
+    workspaceReadOnly:workspaceReadOnly===true,
+    workspaceEditable:workspaceEditable===true,
+    classReadOnly,
+    classArchived:Boolean(owner?.archived_at),
+    blocked,
+    allowPendingStudioEdit,
+    lockedActivity,
+    hasMaterializedContent:Array.isArray(item?.comments)
+  });
+}
+
+export function studioDisabledReason({editable,course,state,item=null}){
   if(!editable)return 'This Classes tab is read-only. Use the active Classes editor tab to edit in Studio.';
   if(course?.read_only||course?.archived_at)return 'Archived or ended classes are read-only.';
+  if(item&&isPendingStagedSplitReplacement(state,item.id))return '';
   if(state&&(state.conflict||state.rejected||state.pending||state.sending))return 'Resolve the save issue for this class before editing in Studio.';
   return '';
 }

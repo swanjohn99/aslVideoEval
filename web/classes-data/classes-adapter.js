@@ -241,13 +241,12 @@ export function createClassesAdapter({
     : null;
 
   const effectiveWorkingCourse=rec=>rec?.outbox?.proposed||rec?.working||null;
-  const isStagedPendingSplitReplacement=(rec,target)=>Boolean(
-    rec?.outbox?.pending_media&&
-    rec.outbox.status!=='conflict'&&
-    rec.outbox.status!=='rejected'&&
-    rec.outbox.proposed&&
-    (rec.outbox.sync_ops||[]).some(op=>op?.type==='direct_split'&&op.newId===target?.itemId)
-  );
+  const stagedPendingSplitReplacementIds=rec=>{
+    const box=rec?.outbox;
+    if(!box?.pending_media||!box.proposed||['conflict','rejected'].includes(box.status))return [];
+    return [...new Set((box.sync_ops||[]).filter(op=>op?.type==='direct_split'&&op.newId).map(op=>op.newId))];
+  };
+  const isStagedPendingSplitReplacement=(rec,target)=>stagedPendingSplitReplacementIds(rec).includes(target?.itemId);
 
   function visibleClasses(useSavedOnly=false){
     const active=[],inactive=[];
@@ -315,6 +314,7 @@ export function createClassesAdapter({
         pendingMedia,
         mediaFailure,
         awaitingParticipationVerification,
+        stagedSplitReplacementIds:stagedPendingSplitReplacementIds(rec),
         sending,
         marked_for_deletion:Boolean(rec.marked_for_deletion),
         conflict,
@@ -1563,6 +1563,9 @@ export function createClassesAdapter({
 
   async function readAssignmentParticipation(classId,itemId){
     if(closed)throw workspaceError('CLOSED','Workspace closed.');
+    if(isStagedPendingSplitReplacement(records[classId],{itemId})){
+      return {id:itemId,retained:false,authorized:[],started:[],submitted:[]};
+    }
     if(!online()||typeof transport?.readParticipation!=='function'){
       throw workspaceError('PROTECTED_WRITE_DISABLED','Go online to verify student participation before editing protected assignment instructions.');
     }

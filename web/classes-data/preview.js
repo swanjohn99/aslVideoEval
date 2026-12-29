@@ -10,13 +10,13 @@ import {classFilterStatus,sortBrowserItems,teacherGraceWarnings,teacherClassBoun
 import {browserSortHeader,decorateMenuIcons,renderBrowserRows,jumpToClassYear} from '../class-browser.js';
 import {searchTeachingClasses,findCurrentClassNameMatch} from '../cloud-portal-order.js';
 import {classesOutlineSchedule} from '../schedule-summary.js';
-import {resolveInstructionalPermissions,formatDetachConfirmation} from '../../shared/classes-data/instructional-permissions.js';
+import {formatDetachConfirmation} from '../../shared/classes-data/instructional-permissions.js';
 import {protectedContentChanged} from '../../shared/classes-data/protected-instructions.js';
 import {classifyDirectAssignmentEdit,formatSplitWarningCopy,formatSplitReminderCopy,formatBlockedSplitCopy} from '../../shared/classes-data/assignment-split-policy.js';
 import {createRowMenu,createAddNodeMenu} from './hierarchy-ui.js';
 import {ADD_TO_LIBRARY_LABEL,runAddToLibrary,addToLibraryChoice,detachNodeChoice,duplicateNodeChoice,deleteNodeChoice,openInstructionalNodeDialog,addClassFromLibraryAction,finalizeAdditiveInsertion} from './instructional-actions.js';
 import {createTreeExpansionState,renderHierarchyBranchRow,renderHierarchyContentRow,renderHierarchyItemsPanel,renderHierarchyUnitCard,renderHierarchyRootPanel} from './instructional-tree.js';
-import {launchClassesAuthoringSource,resolveClassesAuthoringSource,supportsEmbeddedClassesAuthoring} from './classes-authoring-source.js';
+import {isPendingStagedSplitReplacement,launchClassesAuthoringSource,resolveClassesAuthoringSource,resolveClassesNodePermissions,supportsEmbeddedClassesAuthoring} from './classes-authoring-source.js';
 import {mountAuthoring} from '../studio-authoring.js';
 import {scheduleAuthoringPreload} from '../studio-authoring-preload.js';
 import {CloudflareStorage} from '../cloudflare-storage.js';
@@ -258,22 +258,13 @@ function menu(label,choices,cls=''){
 }
 function nodePermissions(kind,item,{course=null,unit=null,lockedActivity=false}={}){
   const owner=kind==='class'?item:course;
-  const cs=owner?classState(owner.id):null;
-  const blocked=Boolean(cs&&(cs.conflict||cs.rejected||cs.pending||cs.sending));
-  const classReadOnly=Boolean(owner?.read_only||owner?.archived_at);
-  const ancestors=kind==='class'?[]:kind==='unit'?[{kind:'class',node:owner}]:[{kind:'class',node:owner},{kind:'unit',node:unit}];
-  return resolveInstructionalPermissions({
-    workspace:'classes',
-    kind,
-    node:item,
-    ancestors,
+  return resolveClassesNodePermissions(kind,item,{
+    course,
+    unit,
+    classState:owner?classState(owner.id):null,
     workspaceReadOnly:latest?.readOnly===true,
     workspaceEditable:canEdit(),
-    classReadOnly,
-    classArchived:Boolean(owner?.archived_at),
-    blocked,
-    lockedActivity,
-    hasMaterializedContent:Array.isArray(item?.comments)
+    lockedActivity
   });
 }
 async function confirmAndDetach(kind,item,perms){
@@ -407,7 +398,7 @@ async function prepareProtectedAssignmentSession({course,unit,item,perms,entryPo
     }
   }
   const cs=classState(course.id);
-  if((cs?.revision??0)<1){
+  if((cs?.revision??0)<1||isPendingStagedSplitReplacement(cs,item.id)){
     return {allowed:true,session:{itemId:item.id,mode:'in_place',confirmed:false}};
   }
   let participation;
