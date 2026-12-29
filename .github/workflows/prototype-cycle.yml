@@ -8,7 +8,9 @@ on:
         description: Use sync to catch up with main or refresh after reviewed integration
         options: [initialize, sync, freeze, refresh]
       expected_sha:
-        description: Accepted prototype SHA (required for freeze; blank uses current prototype HEAD for refresh)
+        description: Optional prototype HEAD assertion for freeze or confirmed refresh
+        required: false
+        default: ''
         type: string
       integrated_sha:
         description: Merged PR head that passed PR acceptance (blank auto-resolves latest merged PR on main when no_unresolved_work is checked)
