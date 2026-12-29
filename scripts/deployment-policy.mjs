@@ -9,23 +9,55 @@ const sha = /^[a-f0-9]{40}$/;
 const git = (cwd, ...args) => execFileSync('git', args, {cwd, encoding:'utf8', maxBuffer:32*1024*1024}).trim();
 const executableInputs = new Set(['web/lifecycle-contracts.js', 'shared/lifecycle-contracts.js', 'cloudflare/protected-release-assets.js']);
 
+const rootDocumentation = new Set(['PROTOTYPE.md', 'CODEMAP.md', 'README.md', 'HOSTED.md', 'R2.md']);
+
+function rejection(path, before = '100644', after = '100644') {
+  if (path.split('/').includes('AGENTS.md')) return 'agent instructions require review';
+  if (executableInputs.has(path)) return 'reviewed executable input';
+  if (path.split('/').some(part => part.startsWith('.'))) return 'hidden or workflow path requires review';
+  if (/(?:^|\/)(?:package(?:-lock)?\.json|.*\.config\.[^/]+)$/.test(path))
+    return 'package or configuration file requires review';
+
+  if (rootDocumentation.has(path) || path.startsWith('docs/') || /^help-articles\/[^/]+\.md$/.test(path)) {
+    if (![before, after].every(mode => mode === '100644' || mode === '000000'))
+      return 'documentation must be a regular non-executable file (100644)';
+    return null;
+  }
+  if (/^(?:web\/|shared\/|cloudflare\/|slide-recorder\/src\/|tests\/)/.test(path) ||
+      /^migrations-personal\/[^/]+\.sql$/.test(path) || path === 'slide-recorder/index.html') return null;
+  return 'outside the candidate path allowlist';
+}
+
 export function candidateData(path) {
-  if (executableInputs.has(path) || path.split('/').some(part => part.startsWith('.')) ||
-      /(?:^|\/)(?:package(?:-lock)?\.json|.*\.config\.[^/]+)$/.test(path)) return false;
-  return /^(?:web\/|shared\/|cloudflare\/|slide-recorder\/src\/)/.test(path) ||
-    /^migrations-personal\/[^/]+\.sql$/.test(path) || /^help-articles\/[^/]+\.md$/.test(path) ||
-    path === 'slide-recorder/index.html' ||
-    /^(?:docs\/|tests\/)/.test(path) || path === 'PROTOTYPE.md';
+  return rejection(path) === null;
+}
+
+function changedInputs(cwd, baseline, candidate) {
+  // Treat renames as a deletion and an addition so both paths are evaluated.
+  const records = git(cwd, 'diff', '--raw', '-z', '--no-renames', '--no-ext-diff',
+    '--ignore-submodules=none', baseline, candidate, '--').split('\0');
+  if (records.pop() !== '' || records.length % 2) throw Error('Incomplete deployment input diff.');
+  const blocked = [];
+  for (let i = 0; i < records.length; i += 2) {
+    const modes = /^:(\d{6}) (\d{6}) [a-f0-9]+ [a-f0-9]+ [ADMT]$/.exec(records[i]);
+    const path = records[i + 1];
+    if (!modes || !path) throw Error('Invalid deployment input diff entry.');
+    const reason = rejection(path, modes[1], modes[2]);
+    if (reason) blocked.push(JSON.stringify(path) + ': ' + reason);
+  }
+  return blocked;
 }
 
 export function verifyDeploymentControls(cwd, baseline, candidate) {
   if (!sha.test(baseline) || !sha.test(candidate)) throw Error('Exact deployment SHAs required.');
-  const paths = git(cwd, 'diff', '--name-only', '--no-renames', '-z', baseline, candidate).split('\0').filter(Boolean);
-  const blocked = paths.filter(path => !candidateData(path));
-  if (blocked.length) throw Error('Unapproved deployment executable input: ' + blocked.join(', '));
+  const blocked = changedInputs(cwd, baseline, candidate);
   const tree = git(cwd, 'ls-tree', '-rz', candidate).split('\0').filter(Boolean);
-  if (tree.some(entry => !entry.startsWith('100644 ') && !entry.startsWith('100755 ')))
-    throw Error('Deployment candidates cannot contain symlinks or submodules.');
+  const special = tree.filter(entry => !entry.startsWith('100644 ') && !entry.startsWith('100755 '));
+  if (special.length) {
+    const paths = special.map(entry => JSON.stringify(entry.slice(entry.indexOf('\t') + 1)));
+    throw Error('Deployment candidates cannot contain symlinks or submodules: ' + paths.join(', '));
+  }
+  if (blocked.length) throw Error('Unapproved deployment inputs:\n' + blocked.join('\n'));
   if (git(cwd, 'status', '--porcelain', '--untracked-files=all')) throw Error('Deployment checkout must be clean.');
   return {baseline, candidate};
 }
