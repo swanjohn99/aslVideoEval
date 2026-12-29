@@ -3,9 +3,6 @@
 // so editing or syncing one class never rewrites other classes.
 
 const copy=value=>structuredClone(value);
-function normalizeClassRecord(record){
-  return record;
-}
 
 export function workspaceError(code,message){
   return Object.assign(new Error(message),{code});
@@ -36,6 +33,7 @@ export function createMemoryClassStorage(){
   let meta=emptyMeta();
   return {
     async readClass(id){return classes.has(id)?copy(classes.get(id)):null;},
+    async readMeta(){return copy(meta);},
     async readAll(reconcile=null){
       const out={};
       for(const [id,rec] of classes.entries())out[id]=copy(rec);
@@ -96,7 +94,7 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
       const classStore=tx.objectStore(recordStore),metaStore=tx.objectStore('meta');
       const classes=Object.create(null);
       let meta=emptyMeta(),failure;
-      tx.oncomplete=()=>resolve({classes:copy(classes),meta:copy(meta)});
+      tx.oncomplete=()=>resolve({classes,meta});
       tx.onabort=()=>reject(failure||tx.error||workspaceError('STORAGE_ABORTED','Workspace storage aborted.'));
       tx.onerror=()=>{};
       // Queue metadata first so reconciliation can run synchronously in the
@@ -125,7 +123,16 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
     const db=await open();
     return new Promise((resolve,reject)=>{
       const tx=db.transaction(recordStore,'readonly'),req=tx.objectStore(recordStore).get(classId);
-      tx.oncomplete=()=>resolve(req.result==null?null:copy(req.result));
+      tx.oncomplete=()=>resolve(req.result==null?null:req.result);
+      tx.onabort=()=>reject(tx.error||workspaceError('STORAGE_ABORTED','Workspace storage aborted.'));
+    });
+  }
+
+  async function readMeta(){
+    const db=await open();
+    return new Promise((resolve,reject)=>{
+      const tx=db.transaction('meta','readonly'),req=tx.objectStore('meta').get('meta');
+      tx.oncomplete=()=>resolve(req.result?req.result:emptyMeta());
       tx.onabort=()=>reject(tx.error||workspaceError('STORAGE_ABORTED','Workspace storage aborted.'));
     });
   }
@@ -136,14 +143,14 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
     return new Promise((resolve,reject)=>{
       const tx=db.transaction(recordStore,'readwrite'),store=tx.objectStore(recordStore);
       let result=null,failure;
-      tx.oncomplete=()=>resolve(result===null?null:copy(result));
+      tx.oncomplete=()=>resolve(result===null?null:result);
       tx.onabort=()=>reject(failure||tx.error||workspaceError('STORAGE_ABORTED','Workspace storage aborted.'));
       tx.onerror=()=>{};
       const req=store.get(classId);
       req.onsuccess=()=>{
         try{
           if(closed)throw workspaceError('CLOSED','Workspace closed.');
-          const current=req.result?copy(req.result):null;
+          const current=req.result??null;
           result=change(current);
           if(result===null)store.delete(classId);
           else store.put(result,classId);
@@ -158,14 +165,14 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
     return new Promise((resolve,reject)=>{
       const tx=db.transaction('meta','readwrite'),store=tx.objectStore('meta');
       let result,failure;
-      tx.oncomplete=()=>resolve(copy(result));
+      tx.oncomplete=()=>resolve(result);
       tx.onabort=()=>reject(failure||tx.error||workspaceError('STORAGE_ABORTED','Workspace storage aborted.'));
       tx.onerror=()=>{};
       const req=store.get('meta');
       req.onsuccess=()=>{
         try{
           if(closed)throw workspaceError('CLOSED','Workspace closed.');
-          result=change(req.result?copy(req.result):emptyMeta());
+          result=change(req.result??emptyMeta());
           store.put(result,'meta');
         }catch(error){failure=error;tx.abort();}
       };
@@ -175,6 +182,7 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
   return {
     readAll,
     readClass,
+    readMeta,
     updateClass,
     updateMeta,
     close(){closed=true;opening?.then(db=>db.close(),()=>{});}
@@ -187,9 +195,17 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
   const check=()=>{if(closed)throw workspaceError('CLOSED','Workspace closed.');};
 
   const hydrate=async()=>{
-    check();const data=copy(await storage.readAll());check();
-    for(const record of Object.values(data.classes||{}))normalizeClassRecord(record);
+    check();const data=await storage.readAll();check();
     return data;
+  };
+
+  const readMeta=async()=>{
+    check();
+    const meta=typeof storage.readMeta==='function'
+      ?await storage.readMeta()
+      :(await storage.readAll()).meta??emptyMeta();
+    check();
+    return meta;
   };
 
   const readClass=async classId=>{
@@ -198,7 +214,7 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       ?await storage.readClass(classId)
       :(await storage.readAll()).classes?.[classId]??null;
     check();
-    return raw?normalizeClassRecord(raw):null;
+    return raw??null;
   };
 
   const mutateClass=async(classId,fn,serial)=>{
@@ -207,14 +223,13 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       check();
       if(serial!==undefined&&((current?.serial??0)!==serial))
         throw workspaceError('LOCAL_CHANGED','Local class changed.');
-      const next=fn(normalizeClassRecord(current));
+      const next=fn(current);
       if(next===null)return null;
-      normalizeClassRecord(next);
       next.serial=(current?.serial??0)+1;
       return next;
     });
     check();
-    return result===null?null:copy(result);
+    return result===null?null:result;
   };
 
   function snapshotMetadata(cur,count,updatedAt){
@@ -226,11 +241,11 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
   const cleanClassRecord=(classId,course,{revision=0,active=1,student_revision=0,member_count=undefined,updated_at=undefined}={},cur=null)=>{
     if(!course||course.id!==classId||!Number.isSafeInteger(revision)||revision<1)
       throw workspaceError('INVALID_SNAPSHOT','Invalid class snapshot.');
-    const snapshot={...copy(course),revision};
+    const working={...copy(course),revision};
     return {
       class_id:classId,
-      working:copy(snapshot),
-      saved:copy(snapshot),
+      working,
+      saved:copy(working),
       revision,
       active:active===0?0:1,
       student_revision:Number.isSafeInteger(student_revision)?student_revision:0,
@@ -245,6 +260,7 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
 
   return {
     hydrate,
+    readMeta,
     readClass,
     installCleanClass:(classId,course,meta={},serial)=>mutateClass(classId,cur=>{
       if(cur&&(cur.dirty||cur.outbox))throw workspaceError('LOCAL_CHANGED','Unsaved class changes retained.');
@@ -330,10 +346,9 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
 
     freezeClassSave:async(classId,prepare,{releaseId=null}={})=>{
       check();
-      const raw=typeof storage.readClass==='function'
+      const cur=typeof storage.readClass==='function'
         ?await storage.readClass(classId)
         :(await storage.readAll()).classes?.[classId]??null;
-      const cur=normalizeClassRecord(raw);
       if(!cur||cur.outbox||!cur.dirty)return cur?copy(cur):null;
       const request=await prepare(copy(cur));
       validateFrozenSave(request,classId,cur);
@@ -364,11 +379,11 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       if(!req||receipt.save_id!==req.save_id||receipt.revision!==req.base_revision+1)
         throw workspaceError('INVALID_RECEIPT','Save acknowledgment does not match request.');
       if(receipt.deleted||req.action==='delete')return null;
-      const committed={...copy(cur.outbox.proposed||cur.working),revision:receipt.revision};
+      const working={...copy(cur.outbox.proposed||cur.working),revision:receipt.revision};
       return {
         class_id:classId,
-        working:copy(committed),
-        saved:copy(committed),
+        working,
+        saved:copy(working),
         revision:receipt.revision,
         active:receipt.active===0?0:1,
         student_revision:Number.isSafeInteger(receipt.student_revision)?receipt.student_revision:cur.student_revision,
@@ -393,7 +408,7 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
         };
       });
       check();
-      return result===null?null:copy(result);
+      return result===null?null:result;
     },
 
     releaseRejectedClass:(classId,serial)=>mutateClass(classId,cur=>{

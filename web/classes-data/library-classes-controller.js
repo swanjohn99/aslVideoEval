@@ -872,10 +872,11 @@ export function mountLibraryClassesView({
     })();
   };
   ui.searchInput.oninput=()=>{treeState.clearSearch();renderRows();};
+  const docEvents=new AbortController();
   document.addEventListener('click',e=>{
     const target=e.target instanceof Node?e.target:null;
     for(const d of document.querySelectorAll('.row-menu[open]'))if(!target||!d.contains(target))d.removeAttribute('open');
-  });
+  },{signal:docEvents.signal});
 
   let copyUpdates=Promise.resolve(),updateVersion=0;
   const refreshFromLocalChange=()=>{
@@ -883,13 +884,17 @@ export function mountLibraryClassesView({
     copyUpdates=copyUpdates.then(async()=>{
       // A save or import can finish its last catalog read before the copy arrives.
       let currentRun;
+      let changed=false;
       do{
         while(busy&&!closed)await activeRun;
         currentRun=activeRun;
         if(closed||version!==updateVersion)return;
+        const prevVersion=catalogVersion;
+        const prevPending=pendingSummary();
         await localCatalog();
+        if(catalogVersion!==prevVersion||pendingSummary()!==prevPending)changed=true;
       }while(currentRun!==activeRun);
-      if(closed||version!==updateVersion)return;
+      if(closed||version!==updateVersion||!changed)return;
       await refreshOrganizer();
       setNotice(pendingSummary()||`${entries.length} saved ${pluralType(type,entries.length)} in ${heading}.`);
     }).catch(error=>{if(!closed)setError(error.message);});
@@ -903,6 +908,6 @@ export function mountLibraryClassesView({
     isBusy:()=>busy,
     refresh,
     syncLocal,
-    dispose(){closed=true;closeInlineEditor({confirmDirty:false});unwatchCopies?.();unwatchUpdates?.();organizer.dispose();}
+    dispose(){closed=true;docEvents.abort();closeInlineEditor({confirmDirty:false});unwatchCopies?.();unwatchUpdates?.();organizer.dispose();}
   };
 }

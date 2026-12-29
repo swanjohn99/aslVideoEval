@@ -133,8 +133,9 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     }catch(error){cancel();throw error;}
     finally{lifetime.signal.removeEventListener('abort',cancel);}
   }
+  const readMeta=()=>typeof storage.readMeta==='function'?measure('storage',()=>storage.readMeta()):readAll().then(r=>r.meta);
   const knownLibraryRevision=meta=>validRevision(meta?.library_revision)?meta.library_revision:-1;
-  const currentBaseRevision=async()=>Math.max(knownLibraryRevision((await readAll()).meta),0);
+  const currentBaseRevision=async()=>Math.max(knownLibraryRevision(await readMeta()),0);
   const protectedByRevision=(rec,manifestRevision)=>Boolean(rec&&validRevision(rec.min_delete_revision)&&manifestRevision<rec.min_delete_revision);
   let closed=false,readerSnapshot=null,readerRevision=-1;
   const isReadOnly=()=>closed||!canWrite();
@@ -190,14 +191,15 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     const {id,revision,bytes}=record;
     const hit=cache.get(id);
     // Media resolution can change draft bytes without changing revision or save ID.
-    if(hit&&bytes instanceof Uint8Array&&hit.revision===revision&&hit.bytes.length===bytes.length&&hit.bytes.every((v,i)=>v===bytes[i])){
+    if(hit&&bytes instanceof Uint8Array&&hit.revision===revision&&
+      (hit.bytes===bytes||(hit.bytes.length===bytes.length&&hit.bytes.every((v,i)=>v===bytes[i])))){
       return structuredClone(hit.entry);
     }
     const entry=await decodeTimed(bytes);
     if(entry.id!==id||entry.library_type!==type)throw Error('Library cache identity mismatch');
     version++;
     const value={...entry,revision};
-    const size=bytes instanceof Uint8Array?bytes.byteLength+JSON.stringify(value).length*2:Infinity;
+    const size=bytes instanceof Uint8Array?bytes.byteLength*3:Infinity;
     const prior=cache.get(id);
     if(prior){cache.delete(id);weight-=prior.size;}
     if(!closed&&size<=8_000_000){
@@ -340,7 +342,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
         (box.deleted?receipt.deleted!==true:receipt.revision!==box.revision+1||receipt.library_type!==type))
         throw Error('Library save acknowledgment did not match the frozen request');
       check();
-      const knownRev=knownLibraryRevision((await readAll()).meta);
+      const knownRev=knownLibraryRevision(await readMeta());
       const baseRev=validRevision(box.base_library_revision)?box.base_library_revision:Math.max(knownRev,0);
       const commitRev=validRevision(receipt.library_revision)?receipt.library_revision:Math.max(knownRev,baseRev+1);
       const next=await storage.updateClass(rec.id,current=>{
@@ -350,12 +352,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       await storage.updateMeta(meta=>({...meta,library_revision:Math.max(knownLibraryRevision(meta),commitRev)}));
       notify();
       void reportSave(rec.id,'success','Library changes saved.');
-      if(box.propagate!==false){
-        const message={type:'library-saved',libraryEntryId:rec.id,libraryType:type,
-          revision:receipt.revision,protectedContentChanged:box.protectedContentChanged};
-        try{changes?.postMessage(message);}catch{ /* Save succeeded. Cross-tab notification is best effort. */ }
-        void Promise.resolve().then(()=>onSaved(message)).catch(()=>{});
-      }
+      if(box.propagate!==false)broadcastSaved(rec.id,receipt.revision,box.protectedContentChanged);
       return {status:'saved',record:next};
     }catch(error){
       // A released editor cannot change the durable outbox, even after a lost response.
@@ -385,7 +382,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     }
   }
   async function finishCopyCommit(rec,box,receipt,reportCopy){
-    const knownRev=knownLibraryRevision((await readAll()).meta);
+    const knownRev=knownLibraryRevision(await readMeta());
     const baseRev=validRevision(box.base_library_revision)?box.base_library_revision:Math.max(knownRev,0);
     const commitRev=validRevision(receipt.library_revision)?receipt.library_revision:Math.max(knownRev,baseRev+1);
     const next=await storage.updateClass(rec.id,current=>{
@@ -610,6 +607,11 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     async get(id){
       if(isReadOnly())return getAccepted(id);
       const rec=await storage.readClass(id);return rec&&!rec.deleted?doc(rec):null;
+    },
+    async isBlocked(id){
+      if(isReadOnly())return false;
+      const rec=await storage.readClass(id);
+      return Boolean(rec?.outbox&&rec.attempted!==false);
     },
     close(){closed=true;lifetime.abort();cache.clear();copyListeners.clear();updateListeners.clear();mediaWaiters.clear();channel?.close();changes?.close();storage.close?.();}};
 }

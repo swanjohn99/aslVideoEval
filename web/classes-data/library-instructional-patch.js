@@ -1,6 +1,6 @@
 import {libraryNode} from './library-catalog.js';
 import {validateAssessment} from '../../shared/classes-data/instructional-content.js';
-import {validateAnnotation, validateAnnotationTarget, validateComment} from '../../shared/classes-data/studio-records.js';
+import {indexVideoPlacements, validateAnnotation, validateAnnotationTarget, validateComment} from '../../shared/classes-data/studio-records.js';
 
 const LIBRARY_INSTRUCTIONAL_PATCH_KEYS = Object.freeze(['title', 'comments', 'annotations', 'assessment']);
 
@@ -37,9 +37,10 @@ export function patchLibraryEntryContent(document, patch = {}, {nodeId = null, n
     node.comments = nextComments;
   }
   if (Object.hasOwn(patch, 'annotations')) {
+    const placements = indexVideoPlacements(nextComments);
     node.annotations = (Array.isArray(patch.annotations) ? patch.annotations : []).map(a => {
       const validated = validateAnnotation(a, {allowedPurposes: ['timedInstruction']});
-      validateAnnotationTarget(validated, nextComments);
+      validateAnnotationTarget(validated, placements);
       return validated;
     });
   }

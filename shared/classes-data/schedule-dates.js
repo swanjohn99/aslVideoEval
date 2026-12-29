@@ -63,22 +63,34 @@ export function scheduleTimestamp(value,timezone='UTC',end=false,deadlineTime='0
   // Start at local midnight. A midnight deadline ends the selected calendar day.
   return localScheduleTimestamp(value,timezone,end?hour:0,end?minute:0,end&&deadline==='00:00'?1:0);
 }
-function localScheduleTimestamp(value,timezone,hour,minute,nextDay=0){
-  const {y,m,d}=parseDate(value);
-  const target=Date.UTC(y,m-1,d+nextDay,hour,minute);
+function resolveLocalInstant(target,timezone,{maxGapMs=Infinity,errorMessage='This local time is unavailable.'}={}){
+  if(timezone==='UTC')return target;
+  const probeOffset=t=>wall(parts(t,timezone))-t;
+  const o0=probeOffset(target);
+  const oBefore=probeOffset(target-86400000);
+  const oAfter=probeOffset(target+86400000);
+  if(o0===oBefore&&o0===oAfter){
+    const instant=target-o0;
+    if(wall(parts(instant,timezone))===target)return instant;
+  }
   // Find the offsets on both sides of a DST transition, including half-hour
   // changes. Repeated local times choose the earlier instant; nonexistent
   // times move forward by the gap (the usual compatible DST policy).
-  const offsets=new Set();
+  const offsets=new Set([o0,oBefore,oAfter]);
   for(let hours=-36;hours<=36;hours+=6){
-    const t=target+hours*3600000;offsets.add(wall(parts(t,timezone))-t);
+    const t=target+hours*3600000;offsets.add(probeOffset(t));
   }
   const candidates=[...offsets].map(offset=>{const instant=target-offset;return {instant,local:wall(parts(instant,timezone))};});
   const exact=candidates.filter(c=>c.local===target).sort((a,b)=>a.instant-b.instant)[0];
   if(exact)return exact.instant;
   const later=candidates.filter(c=>c.local>target).sort((a,b)=>a.local-b.local||a.instant-b.instant)[0];
-  if(later&&later.local-target<86400000)return later.instant;
-  throw new RangeError('This date is not available in the class timezone.');
+  if(later&&later.local-target<maxGapMs)return later.instant;
+  throw new RangeError(errorMessage);
+}
+function localScheduleTimestamp(value,timezone,hour,minute,nextDay=0){
+  const {y,m,d}=parseDate(value);
+  const target=Date.UTC(y,m-1,d+nextDay,hour,minute);
+  return resolveLocalInstant(target,timezone,{maxGapMs:86400000,errorMessage:'This date is not available in the class timezone.'});
 }
 // A scheduled end at the first instant of the next local day belongs to the
 // preceding calendar day, even when a DST transition skipped midnight.
@@ -107,12 +119,8 @@ export function shiftCalendarDays(timestamp,days,timezone='UTC'){
   if(timestamp==null)return null;
   const p=parts(Number(timestamp),timezone);
   const target=Date.UTC(p.year,p.month-1,p.day+days,p.hour,p.minute,p.second);
-  const offsets=new Set();
-  for(let h=-36;h<=36;h+=6){const t=target+h*3600000;offsets.add(wall(parts(t,timezone))-t);}
-  const candidates=[...offsets].map(offset=>{const instant=target-offset;return {instant,local:wall(parts(instant,timezone))};});
-  const chosen=candidates.filter(c=>c.local===target).sort((a,b)=>a.instant-b.instant)[0]||candidates.filter(c=>c.local>target).sort((a,b)=>a.local-b.local)[0];
-  if(!chosen)throw new RangeError('This local time is unavailable.');
-  return chosen.instant+((Number(timestamp)%1000)+1000)%1000;
+  const instant=resolveLocalInstant(target,timezone);
+  return instant+((Number(timestamp)%1000)+1000)%1000;
 }
 
 // Preserve local wall time when a class changes timezone, including first-publish
@@ -120,12 +128,8 @@ export function shiftCalendarDays(timestamp,days,timezone='UTC'){
 export function rebaseCalendarTimezone(timestamp,fromTimezone,toTimezone){
   if(timestamp==null)return null;
   const p=parts(Number(timestamp),fromTimezone);
-  const target=wall(p),offsets=new Set();
-  for(let h=-36;h<=36;h+=6){const t=target+h*3600000;offsets.add(wall(parts(t,toTimezone))-t);}
-  const candidates=[...offsets].map(offset=>{const instant=target-offset;return {instant,local:wall(parts(instant,toTimezone))};});
-  const chosen=candidates.filter(c=>c.local===target).sort((a,b)=>a.instant-b.instant)[0]||candidates.filter(c=>c.local>target).sort((a,b)=>a.local-b.local||a.instant-b.instant)[0];
-  if(!chosen)throw new RangeError('This local time is unavailable.');
-  return chosen.instant+((Number(timestamp)%1000)+1000)%1000;
+  const instant=resolveLocalInstant(wall(p),toTimezone);
+  return instant+((Number(timestamp)%1000)+1000)%1000;
 }
 
 export const DAYS_PER_WEEK = 7;

@@ -356,9 +356,26 @@ export function validateAnnotation(record, {
   return validated;
 }
 
+// Build a lookup map from immutable videoInstanceId to {comment, placement}.
+export function indexVideoPlacements(comments) {
+  const index = new Map();
+  if (!Array.isArray(comments)) return index;
+  for (const comment of comments) {
+    if (!comment || !Array.isArray(comment.content?.videos)) continue;
+    for (const placement of comment.content.videos) {
+      if (typeof placement?.instanceId === 'string' && placement.instanceId && !index.has(placement.instanceId)) {
+        index.set(placement.instanceId, {comment, placement});
+      }
+    }
+  }
+  return index;
+}
+
 // Sole video placement resolver by immutable videoInstanceId.
 export function resolveVideoPlacement(comments, videoInstanceId) {
-  if (!Array.isArray(comments) || typeof videoInstanceId !== 'string' || !videoInstanceId) return null;
+  if (typeof videoInstanceId !== 'string' || !videoInstanceId) return null;
+  if (comments instanceof Map) return comments.get(videoInstanceId) || null;
+  if (!Array.isArray(comments)) return null;
   for (const comment of comments) {
     if (!comment || !Array.isArray(comment.content?.videos)) continue;
     for (const placement of comment.content.videos) {
@@ -386,6 +403,38 @@ export function validateAnnotationTarget(annotation, comments) {
     fail('Annotation timestampMs exceeds target video duration.');
   }
   return resolved;
+}
+
+export function validateInstructionRecords(node, expectedOwner, {
+  commentsLabel = 'comments',
+  annotationsLabel = 'annotations'
+} = {}) {
+  const comments = [];
+  const seenCommentIds = new Set();
+  if (own(node, 'comments')) {
+    array(node.comments, c => {
+      const validated = validateComment(c, {
+        expectedOwner,
+        allowedPurposes: ['instruction']
+      });
+      if (seenCommentIds.has(validated.id)) fail('Duplicate instruction Comment ID');
+      seenCommentIds.add(validated.id);
+      comments.push(validated);
+    }, commentsLabel, 500);
+  }
+  if (own(node, 'annotations')) {
+    const placements = indexVideoPlacements(comments);
+    const seenAnnotationIds = new Set();
+    array(node.annotations, a => {
+      const validated = validateAnnotation(a, {
+        expectedOwner,
+        allowedPurposes: ['timedInstruction']
+      });
+      if (seenAnnotationIds.has(validated.id)) fail('Duplicate instruction Annotation ID');
+      seenAnnotationIds.add(validated.id);
+      validateAnnotationTarget(validated, placements);
+    }, annotationsLabel, 500);
+  }
 }
 
 export function collectContentAssetIds(content, out = new Set()) {

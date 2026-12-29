@@ -21,9 +21,7 @@ import {hasClassEnded} from './class-projection.js';
 import {definitionRevision, newEntityId} from './model.js';
 import {
   remapInstructionalRecords,
-  validateAnnotation,
-  validateAnnotationTarget,
-  validateComment
+  validateInstructionRecords
 } from './studio-records.js';
 import {isDirectLink} from './instructional-permissions.js';
 
@@ -68,31 +66,7 @@ function rejectForbiddenFields(node,context){
 }
 
 function validateLibraryInstructions(node, expectedOwner) {
-  const comments = [];
-  const seenCommentIds = new Set();
-  if (own(node, 'comments')) {
-    array(node.comments, c => {
-      const validated = validateComment(c, {
-        expectedOwner,
-        allowedPurposes: ['instruction']
-      });
-      if (seenCommentIds.has(validated.id)) fail('Duplicate instruction Comment ID');
-      seenCommentIds.add(validated.id);
-      comments.push(validated);
-    }, 'comments', 500);
-  }
-  const seenAnnotationIds = new Set();
-  if (own(node, 'annotations')) {
-    array(node.annotations, a => {
-      const validated = validateAnnotation(a, {
-        expectedOwner,
-        allowedPurposes: ['timedInstruction']
-      });
-      if (seenAnnotationIds.has(validated.id)) fail('Duplicate instruction Annotation ID');
-      seenAnnotationIds.add(validated.id);
-      validateAnnotationTarget(validated, comments);
-    }, 'annotations', 500);
-  }
+  validateInstructionRecords(node, expectedOwner);
 }
 
 function validateLibraryTags(tags){
@@ -174,7 +148,7 @@ function validateLibraryUnitContent(node,context,{requireSlot=false,seenSlots=nu
   },'items',500);
 }
 
-export function validateLibraryEntry(entry){
+export function validateLibraryEntry(entry, {clone = true, canonicalize = true} = {}){
   rejectForbiddenFields(entry,'library entry');
   object(entry,'library entry');
   oneOf(entry.library_type,LIBRARY_TYPES,'library_type');
@@ -219,8 +193,8 @@ export function validateLibraryEntry(entry){
       oneOf(entry.expected_response_format,EXPECTED_RESPONSE_MODES,'expected_response_format');
     }
   }
-  canonicalJson(entry);
-  return copy(entry);
+  if(canonicalize)canonicalJson(entry);
+  return clone?copy(entry):entry;
 }
 
 function exportReusableRecords(node,newOwner,allocate){
@@ -790,11 +764,23 @@ export async function reconcileClassAgainstLibraries({
   if(hasClassEnded(course,now)){
     return {changed:false,revisionUpdated:false,blocked:false,course,removedLessonIds:[],warnings:[]};
   }
-  const isStarted=itemId=>startedAssignmentIds instanceof Set
-    ?startedAssignmentIds.has(itemId)
-    :Array.isArray(startedAssignmentIds)&&startedAssignmentIds.includes(itemId);
+  const startedSet=startedAssignmentIds instanceof Set
+    ?startedAssignmentIds
+    :Array.isArray(startedAssignmentIds)?new Set(startedAssignmentIds):null;
+  const isStarted=itemId=>Boolean(startedSet?.has(itemId));
   const removedLessonIds=[];
   const warnings=[];
+
+  const retainOrRemoveItem=(item,targetList)=>{
+    if(independent(item)){targetList.push(item);return;}
+    if(item.type==='assignment'&&isStarted(item.id)){
+      const next=copy(item);
+      next.source_deleted=true;
+      targetList.push(next);
+    }else if(item.type==='lesson'){
+      removedLessonIds.push(item.id);
+    }
+  };
 
   const reconcileLeaf=async(existingItem,entry,{libraryId=null,slotId=null,sourceChain=null,keepTitle=false}={})=>{
     if(independent(existingItem))return existingItem;
@@ -828,16 +814,7 @@ export async function reconcileClassAgainstLibraries({
   const reconcileLinkedUnit=async(existingUnit,unitEntry,{parentLinked=false,slotId=null,parentChain=[]}={})=>{
     if(!unitEntry){
       const retained=[];
-      for(const item of arrays(existingUnit.items)){
-        if(independent(item)){retained.push(item);continue;}
-        if(item.type==='assignment'&&isStarted(item.id)){
-          const next=copy(item);
-          next.source_deleted=true;
-          retained.push(next);
-        }else if(item.type==='lesson'){
-          removedLessonIds.push(item.id);
-        }
-      }
+      for(const item of arrays(existingUnit.items))retainOrRemoveItem(item,retained);
       if(!retained.length)return null;
       const shell=copy(existingUnit);
       shell.source_deleted=true;
@@ -882,14 +859,7 @@ export async function reconcileClassAgainstLibraries({
     }
     for(const leftover of arrays(existingUnit.items)){
       if(seenIds.has(leftover.id))continue;
-      if(independent(leftover)){nextItems.push(leftover);continue;}
-      if(leftover.type==='assignment'&&isStarted(leftover.id)){
-        const next=copy(leftover);
-        next.source_deleted=true;
-        nextItems.push(next);
-      }else if(leftover.type==='lesson'){
-        removedLessonIds.push(leftover.id);
-      }
+      retainOrRemoveItem(leftover,nextItems);
     }
     const nextUnit=copy(existingUnit);
     delete nextUnit.source_deleted;
@@ -903,23 +873,14 @@ export async function reconcileClassAgainstLibraries({
     return nextUnit;
   };
 
-  let nextCourse=copy(course);
+  const nextCourse=course;
   if(isDirectLink(course)){
     const classEntry=resolveLibraryEntry(librariesById,course.library_id);
     if(!classEntry){
       const retainedUnits=[];
       for(const unit of arrays(course.units)){
         const retainedItems=[];
-        for(const item of arrays(unit.items)){
-          if(independent(item)){retainedItems.push(item);continue;}
-          if(item.type==='assignment'&&isStarted(item.id)){
-            const next=copy(item);
-            next.source_deleted=true;
-            retainedItems.push(next);
-          }else if(item.type==='lesson'){
-            removedLessonIds.push(item.id);
-          }
-        }
+        for(const item of arrays(unit.items))retainOrRemoveItem(item,retainedItems);
         if(retainedItems.length){
           const shell=copy(unit);
           shell.source_deleted=true;
@@ -999,14 +960,7 @@ export async function reconcileClassAgainstLibraries({
           if(existingUnit){
             for(const leftover of arrays(existingUnit.items)){
               if(seenItemIds.has(leftover.id))continue;
-              if(independent(leftover)){nextItems.push(leftover);continue;}
-              if(leftover.type==='assignment'&&isStarted(leftover.id)){
-                const next=copy(leftover);
-                next.source_deleted=true;
-                nextItems.push(next);
-              }else if(leftover.type==='lesson'){
-                removedLessonIds.push(leftover.id);
-              }
+              retainOrRemoveItem(leftover,nextItems);
             }
           }
           const builtUnit=existingUnit?copy(existingUnit):{
@@ -1028,14 +982,7 @@ export async function reconcileClassAgainstLibraries({
         const retained=[];
         for(const item of arrays(leftoverUnit.items)){
           if(seenItemIds.has(item.id))continue;
-          if(independent(item)){retained.push(item);continue;}
-          if(item.type==='assignment'&&isStarted(item.id)){
-            const next=copy(item);
-            next.source_deleted=true;
-            retained.push(next);
-          }else if(item.type==='lesson'){
-            removedLessonIds.push(item.id);
-          }
+          retainOrRemoveItem(item,retained);
         }
         if(retained.length){
           const shell=copy(leftoverUnit);
@@ -1093,10 +1040,10 @@ export async function reconcileClassAgainstLibraries({
 
   refreshAssignmentCutoffs(nextCourse,inputCourse);
 
-  const beforeComparable=copy(inputCourse);
-  const afterComparable=copy(nextCourse);
-  delete beforeComparable.synced_library_revision;
-  delete afterComparable.synced_library_revision;
+  const {synced_library_revision:_beforeRev,...beforeComparable}=inputCourse;
+  const {synced_library_revision:_afterRev,...afterComparable}=nextCourse;
+  void _beforeRev;
+  void _afterRev;
   const contentChanged=canonicalJson(beforeComparable)!==canonicalJson(afterComparable);
 
   const revisionUpdated=libraryRevision!=null&&nextCourse.synced_library_revision!==libraryRevision;

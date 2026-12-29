@@ -157,12 +157,10 @@ const organizerOperations={
   async setTags(id,tags){
     requireEditableClass(id);
     await command({type:'tags',target_id:id,tags});
-    refreshOrganizer();
   },
   async setFavorite(id,favorite){
     requireEditableClass(id);
     await command({type:'favorite',target_id:id,favorite});
-    refreshOrganizer();
     return {favorite};
   }
 };

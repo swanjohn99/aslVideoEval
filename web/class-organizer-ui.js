@@ -8,8 +8,23 @@ import {renderSignature} from './classes-render-reconcile.js';
 const button=(text,click)=>{const node=cloneHtmlTemplate('organizer-filter-button-template');node.textContent=text;node.onclick=click;return node;};
 export function createClassOrganizer({host,operations,onChange,onClearSearch=()=>{},beforeChange=()=>true,onError,inactiveOnly=false,hideStatuses=false,onJump=()=>{},publishedLabel=null}) {
   let account=null,view='teaching',labels=[],memberships=[],favorites=[],selection=organizerSelection(null,[],view),courses=[],order='desc',jumpYear='all';
-  let saving=Promise.resolve(),unsynced=false,syncError=false,version=0,metadataBusy=false,activePicker=null,tagResize=null;
+  let saving=Promise.resolve(),unsynced=false,syncError=false,version=0,metadataBusy=false,activePicker=null;
   let renderedSignature=null,renderedChildren=[];
+  let labelsByClassId=new Map(),countByLabelId=new Map();
+  function rebuildIndexes(){
+    const labelById=new Map(labels.map(l=>[l.id,l]));
+    const courseIds=new Set(courses.map(c=>c.id));
+    labelsByClassId=new Map();
+    countByLabelId=new Map();
+    for(const m of memberships){
+      const label=labelById.get(m.label_id);
+      if(!label)continue;
+      let list=labelsByClassId.get(m.class_id);
+      if(!list){list=[];labelsByClassId.set(m.class_id,list);}
+      if(!list.includes(label))list.push(label);
+      if(courseIds.has(m.class_id))countByLabelId.set(m.label_id,(countByLabelId.get(m.label_id)||0)+1);
+    }
+  }
   const resolveFavorites=remote=>view==='participating'&&courses.some(c=>c.student_organization)
     ?courses.filter(c=>c.student_organization?.favorite).map(c=>c.id)
     :remote.favorites||[];
@@ -19,6 +34,7 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     courses=inactiveOnly?nextCourses.filter(c=>c.student_organization?.active===false):nextCourses;
     const remote=await operations.getOrganization();
     labels=remote.labels;memberships=remote.memberships;favorites=resolveFavorites(remote);
+    rebuildIndexes();
     const rawSelection=inactiveOnly?{...selection,statuses:['inactive'],range:account===nextAccount&&selection.statuses.includes('inactive')?selection.range:'all'}:unsynced?selection:remote.selection;
     selection=organizerSelection(hideStatuses?{...rawSelection,statuses:[]}:rawSelection,labels,view);
     if(hideStatuses)selection={...selection,statuses:[]};
@@ -50,7 +66,7 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     host.hidden=false;host.classList.add('class-organization-scope');
     if(signature!=null&&signature===renderedSignature&&renderedChildren.length===host.children.length&&renderedChildren.every((node,i)=>host.children[i]===node))return;
     const focus=host.contains(document.activeElement)?document.activeElement.dataset.organizerFocus:null;
-    tagResize?.disconnect();tagResize=null;host.replaceChildren();
+    host.replaceChildren();
     const toolbar=cloneHtmlTemplate('organizer-status-toolbar-template');
     const group=toolbar.querySelector('.organizer-tabs');
     function bindFilter(node,text,pressed,key,action){
@@ -136,11 +152,10 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     const reset=tagHead.querySelector('[data-reset]');reset.dataset.organizerFocus='reset';reset.onclick=()=>{if(metadataBusy||!beforeChange())return;onClearSearch();change({statuses:[],tagIds:[],favoritesOnly:false,range:'all',from:'',to:''});};
     host.append(tagHead);
     const tags=cloneHtmlTemplate('organizer-tags-template');
-    const courseIds=new Set(courses.map(c=>c.id));
     for(const label of labels){
       const selected=selection.tagIds.includes(label.id);
       if(!selection.tagsExpanded&&!selected)continue;
-      const count=memberships.filter(m=>m.label_id===label.id&&courseIds.has(m.class_id)).length;
+      const count=countByLabelId.get(label.id)||0;
       const node=selection.tagsExpanded?tagFilterButton({tag:label.name,count,key:label.id,selected,onToggle:()=>change({tagIds:toggle(selection.tagIds,label.id)})}):button(label.name+' ×',()=>change({tagIds:toggle(selection.tagIds,label.id)}));
       if(!selection.tagsExpanded){node.className='secondary';node.setAttribute('aria-label','Remove tag filter '+label.name);}
       node.dataset.organizerFocus='tag:'+label.id;tags.append(node);
@@ -152,10 +167,11 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
   }
   async function reloadLabels(){
     const remote=await operations.getOrganization();labels=remote.labels;memberships=remote.memberships;favorites=resolveFavorites(remote);
+    rebuildIndexes();
     const next=organizerSelection(selection,labels,view);if(JSON.stringify(next)!==JSON.stringify(selection)){selection=next;save();}
     render();onChange();
   }
-  function assigned(course){return labels.filter(label=>memberships.some(m=>m.label_id===label.id&&m.class_id===course.id));}
+  function assigned(course){return labelsByClassId.get(course.id)||[];}
   function openTagPicker(course,anchor){
     if(metadataBusy||!beforeChange())return;
     if(activePicker&&activePicker()===false)return;
@@ -239,5 +255,5 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     const alreadyDraft=selection.statuses.length===1&&selection.statuses[0]==='draft';
     return change({statuses:['draft']})&&!alreadyDraft;
   }
-  return {load,assigned,rowRenderContext(course){return {account,view,tags:assigned(course),favorite:favorites.includes(course.id),metadataBusy};},dispose(){activePicker?.();tagResize?.disconnect();renderedSignature=null;renderedChildren=[];host.replaceChildren();},associations,mountTags,favorite,resetToReveal,showDraft,includeStatus,sortFor:level=>selection.sort[level],setSort:(level,key)=>change({sort:{...selection.sort,[level]:nextSort(selection.sort[level],key)}}),sortItems:(items,level)=>sortBrowserItems(items,selection.sort[level],level),classes:()=>sortBrowserItems(organizedClasses(courses,selection,memberships,Date.now(),favorites,order),selection.sort.classes,'classes'),get view(){return view;},badge(course){const span=document.createElement('span');span.className='content-badge';const count=openAssignmentCount(course);span.textContent=classFilterStatus(course)==='inactive'?`${count} open assignment${count===1?'':'s'}`:'';return span;}};
+  return {load,assigned,rowRenderContext(course){return {account,view,tags:assigned(course),favorite:favorites.includes(course.id),metadataBusy};},dispose(){activePicker?.();renderedSignature=null;renderedChildren=[];host.replaceChildren();},associations,mountTags,favorite,resetToReveal,showDraft,includeStatus,sortFor:level=>selection.sort[level],setSort:(level,key)=>change({sort:{...selection.sort,[level]:nextSort(selection.sort[level],key)}}),sortItems:(items,level)=>sortBrowserItems(items,selection.sort[level],level),classes:()=>sortBrowserItems(organizedClasses(courses,selection,memberships,Date.now(),favorites,order),selection.sort.classes,'classes'),get view(){return view;},badge(course){const span=document.createElement('span');span.className='content-badge';const count=openAssignmentCount(course);span.textContent=classFilterStatus(course)==='inactive'?`${count} open assignment${count===1?'':'s'}`:'';return span;}};
 }

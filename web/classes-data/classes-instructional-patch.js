@@ -1,5 +1,5 @@
 import {validateAssessment} from '../../shared/classes-data/instructional-content.js';
-import {validateAnnotation, validateAnnotationTarget, validateComment} from '../../shared/classes-data/studio-records.js';
+import {indexVideoPlacements, validateAnnotation, validateAnnotationTarget, validateComment} from '../../shared/classes-data/studio-records.js';
 
 const patchError = (code, message) => Object.assign(new Error(message), {code});
 
@@ -37,9 +37,10 @@ export function applyInstructionalPatch(item, patch = {}, _now = Date.now()) {
 
   let nextAnnotations = Array.isArray(item.annotations) ? structuredClone(item.annotations) : [];
   if (patch.annotations !== undefined) {
+    const placements = indexVideoPlacements(nextComments);
     nextAnnotations = patch.annotations.map(a => {
       const validated = validateAnnotation(a, {allowedPurposes: ['timedInstruction']});
-      validateAnnotationTarget(validated, nextComments);
+      validateAnnotationTarget(validated, placements);
       return validated;
     });
   }

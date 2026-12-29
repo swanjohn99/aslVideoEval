@@ -270,13 +270,16 @@ export function createClassBlobController({
 
     async flushPending({classIds}={}){
       if(closed||!online()||!transport?.commitClass||!prepareSave)return [];
-      const local=await classStore.hydrate();
-      const targetIds=Array.isArray(classIds)
-        ?classIds
-        :Object.keys(local.classes||{}).filter(id=>{
+      let targetIds;
+      if(Array.isArray(classIds)){
+        targetIds=classIds;
+      }else{
+        const local=await classStore.hydrate();
+        targetIds=Object.keys(local.classes||{}).filter(id=>{
           const rec=local.classes[id];
           return rec&&(rec.dirty||rec.outbox)&&!['conflict','rejected'].includes(rec.outbox?.status);
         });
+      }
       const outcomes=[];
       for(const classId of targetIds){
         if(closed)break;

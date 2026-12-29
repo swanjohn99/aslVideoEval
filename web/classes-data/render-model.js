@@ -19,14 +19,16 @@ function aliases(value,position){
     publication_state:value.publication_state??'draft'};
 }
 function renderItem(item,position){
-  const result=aliases(item,position);
+  const {replacement_children,...rest}=item;
+  const result=aliases(rest,position);
   result.kind=item.type;result.content_type=item.type;
-  result.replacement_children=arrays(item.replacement_children).map(renderItem);
+  result.replacement_children=arrays(replacement_children).map(renderItem);
   return result;
 }
 function renderUnit(unit,position){
-  const items=arrays(unit.items).map(renderItem);
-  return {...aliases(unit,position),content_items:items,
+  const {items:rawItems,...rest}=unit;
+  const items=arrays(rawItems).map(renderItem);
+  return {...aliases(rest,position),items,content_items:items,
     lessons:items.filter(i=>i.type==='lesson'),assignments:items.filter(i=>i.type==='assignment'),
     lessons_revision:unit.lessons_revision??unit.revision??0};
 }
@@ -42,8 +44,9 @@ export function renderClass(course,position,now=Date.now(),{readOnly=false}={}){
   const past=readOnly||isInactiveClass(course,now);
   const status=course.archived_at?'archived':course.publication_state==='draft'?'draft':
     course.starts_at!=null&&course.starts_at>now?'future':past?'past':'current';
-  return {...aliases(course,position),status,read_only:past,inactive:past,timing_revision:course.timing_revision??course.revision??0,
-    units:arrays(course.units).map(renderUnit),tag_names:arrays(course.tags).map(t=>typeof t==='string'?t:t.name),
+  const {units:rawUnits,...rest}=course;
+  return {...aliases(rest,position),status,read_only:past,inactive:past,timing_revision:course.timing_revision??course.revision??0,
+    units:arrays(rawUnits).map(renderUnit),tag_names:arrays(course.tags).map(t=>typeof t==='string'?t:t.name),
     schedule_timezone:course.timezone,submission_timezone:course.timezone,submission_deadline_time:course.deadline_time};
 }
 export function renderWorkspace(workspace,dashboard={},inactiveWorkspace=null,now=Date.now()){
@@ -92,18 +95,32 @@ function collectSubtreeIds(node,ids=[]){
   for(const child of [...arrays(node.units),...arrays(node.items)])collectSubtreeIds(child,ids);
   return ids;
 }
+function collectWorkspaceIds(workspace,inactiveClasses){
+  const ids=new Set();
+  const walk=records=>{
+    for(const entity of arrays(records)){
+      if(typeof entity?.id==='string'&&entity.id)ids.add(entity.id);
+      walk(entity?.units);
+      walk(entity?.items);
+    }
+  };
+  walk(workspace?.classes);
+  walk(inactiveClasses);
+  return ids;
+}
 function hasEntityId(workspace,inactiveClasses,entityId){
   return Boolean(locate(workspace,entityId)||locateInClasses(inactiveClasses,entityId));
 }
 function hasSubtreeCollision(workspace,inactiveClasses,node){
   const ids=collectSubtreeIds(node);
   if(new Set(ids).size!==ids.length)return true;
-  return ids.some(entityId=>hasEntityId(workspace,inactiveClasses,entityId));
+  const existing=collectWorkspaceIds(workspace,inactiveClasses);
+  return ids.some(entityId=>existing.has(entityId));
 }
-function allocateUniqueId(workspace,inactiveClasses,allocate,used=new Set()){
+function allocateUniqueId(workspace,inactiveClasses,allocate,used=collectWorkspaceIds(workspace,inactiveClasses)){
   for(let attempt=0;attempt<16;attempt++){
     const candidate=allocate();
-    if(typeof candidate==='string'&&candidate&&!used.has(candidate)&&!hasEntityId(workspace,inactiveClasses,candidate)){
+    if(typeof candidate==='string'&&candidate&&!used.has(candidate)){
       used.add(candidate);
       return candidate;
     }
@@ -111,9 +128,9 @@ function allocateUniqueId(workspace,inactiveClasses,allocate,used=new Set()){
   fail('ID_COLLISION','Duplicate entity ID.');
 }
 function applyCopyCommand(workspace,inactiveClasses,entity,command,allocate){
-  const used=new Set();
+  const used=collectWorkspaceIds(workspace,inactiveClasses);
   const id=command.new_id||allocateUniqueId(workspace,inactiveClasses,allocate,used);
-  if(hasEntityId(workspace,inactiveClasses,id))fail('INVALID_EDIT','Duplicate copy ID.');
+  if(command.new_id&&used.has(id))fail('INVALID_EDIT','Duplicate copy ID.');
   used.add(id);
   const nextChildId=()=>allocateUniqueId(workspace,inactiveClasses,allocate,used);
   workspace.classes.push(copyClass(entity,id,command.title||title(entity)+' copy',nextChildId));

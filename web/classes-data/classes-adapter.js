@@ -386,7 +386,7 @@ export function createClassesAdapter({
     };
   }
 
-  async function syncRemoteClassItem(item,remoteList){
+  async function syncRemoteClassItem(item,remoteList,pendingDeferred){
     if(Number.isSafeInteger(item.member_count)&&item.member_count>=0){
       memberCounts.set(item.class_id,item.member_count);
     }
@@ -410,7 +410,7 @@ export function createClassesAdapter({
         member_count:item.member_count??0,
         updated_at:item.updated_at??null
       },local?.serial);
-      if(hasLibraryReferences(fetched.course))meta=await classStore.setSyncMeta({library_deferred:{...meta.library_deferred,[item.class_id]:remoteList.library_revision??0}});
+      if(hasLibraryReferences(fetched.course))pendingDeferred[item.class_id]=remoteList.library_revision??0;
     }else{
       records[item.class_id]=buildReadOnlyRecord(item,fetched);
     }
@@ -448,8 +448,8 @@ export function createClassesAdapter({
     }
   }
 
-  async function fresh({beforeFresh,activeOnly=true,recheck=true}={}){
-    if(owns())await hydrateLocal();
+  async function fresh({beforeFresh=undefined,activeOnly=true,recheck=true,skipHydrate=false}={}){
+    if(owns()&&!skipHydrate)await hydrateLocal();
     if(!online()){
       await hydrateOfflineReader();
       return publish(hydrated?(owns()?deriveOverallStatus('offline'):'read-only'):'offline');
@@ -477,7 +477,20 @@ export function createClassesAdapter({
 
       // Download only clean classes whose revision changed (or new remote classes).
       // Dirty / outbox classes are preserved untouched.
-      for(const item of remoteList)await syncRemoteClassItem(item,remoteList);
+      const pendingDeferred={};
+      if(remoteList.length){
+        let nextIndex=0;
+        const width=Math.min(4,remoteList.length);
+        await Promise.all(Array.from({length:width},async()=>{
+          while(nextIndex<remoteList.length&&!closed){
+            const item=remoteList[nextIndex++];
+            await syncRemoteClassItem(item,remoteList,pendingDeferred);
+          }
+        }));
+      }
+      if(owns()&&Object.keys(pendingDeferred).length){
+        meta=await classStore.setSyncMeta({library_deferred:{...meta.library_deferred,...pendingDeferred}});
+      }
       if(owns()&&Number.isSafeInteger(remoteList.library_revision)){
         const result=await reconcileLibraryChanges({revision:remoteList.library_revision,meta,records,activity:assignmentActivity,
           accountId:namespace.accountId,controller,canWrite:owns,now:now(),
@@ -500,7 +513,7 @@ export function createClassesAdapter({
     if(closed){gate.release();return;}
     await hydrateLocal();
     publish(owns()?deriveOverallStatus('cached'):'read-only');
-    return fresh(options);
+    return fresh({...options,skipHydrate:true});
   });}
 
   async function persistClassMutation(affectedClass,isCreate){
