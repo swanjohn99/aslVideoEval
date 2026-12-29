@@ -5,6 +5,7 @@ import {createCloudflareMediaTransport} from './cloudflare-media-transport.js';
 import {prepareAttachmentImage} from './image-optimization-client.js';
 import {isAttachmentImage,rejectUnsupportedAnimation} from './image-optimization.js';
 import {reportActivity} from './background-activity.js';
+import {MEDIA_SYNC_EVENTS,dispatchMediaSyncEvent} from './local-media.js';
 
 export function attachmentFailureKind(error){
   if(error?.code==='IMAGE_CANCELLED'||error?.name==='AbortError')return 'cancelled';
@@ -22,7 +23,7 @@ export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttac
   // and a scan that listed the record before it was discarded must skip it.
   const discarded=new Set();
   const active=(s,o)=>session===s&&owner===o&&storage.mediaSession===s&&String(storage.user?.id||'')===o;
-  const changed=()=>globalThis.window?.dispatchEvent(new Event('still-media-cache-changed'));
+  const changed=(detail=null)=>dispatchMediaSyncEvent(MEDIA_SYNC_EVENTS.CACHE_CHANGED,detail);
   // A reporter must never affect acceptance or scheduling, even if injected.
   const emit=async(o,event)=>{try{return await report(o,event)!==false;}catch{return false;}};
   const activity=(o,node,status,message)=>emit(o,{id:'attachment-upload:'+node.id,title:'Attachment: '+node.name,status,message});
@@ -107,7 +108,8 @@ export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttac
     }
     async function uploadItem(node,preflight){
       if(preflight?.status==='committed'&&preflight.id===node.id&&preflight.ready===true){
-        await s.store.markAttachmentSynced(node.id,o);changed();
+        await s.store.markAttachmentSynced(node.id,o);
+        changed({kind:'attachment',accountId:o,attachmentId:node.id,status:'synced'});
         if(current())await activity(o,node,'success','Uploaded successfully.');
         return;
       }
@@ -120,7 +122,8 @@ export function createAttachmentUploadAdapter(storage,{prepareImage=prepareAttac
       if(!current()||discarded.has(node.id))return;
       await putAttachmentBlob(node,blob);
       if(!current()||discarded.has(node.id))return;
-      await s.store.markAttachmentSynced(node.id,o);changed();
+      await s.store.markAttachmentSynced(node.id,o);
+      changed({kind:'attachment',accountId:o,attachmentId:node.id,status:'synced'});
       if(current())await activity(o,node,'success','Uploaded successfully.');
     }
     async function prepareBatch(slice){
