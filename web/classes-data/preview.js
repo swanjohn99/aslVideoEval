@@ -851,10 +851,11 @@ function renderRows(){
       menu.querySelector(':scope > .row-menu-options').setAttribute('inert','');
     }
   }
+  /** @type {Array<[HTMLElement, boolean]>} */
   const titleVisibility=[];
   for(const card of host.querySelectorAll('.teaching-class')){
     const title=card.querySelector('.class-accordion-row .accordion-name-button'),full=card.querySelector('.hierarchy-full-title');
-    if(title&&full)titleVisibility.push([full,title.clientWidth===0||title.scrollWidth<=title.clientWidth]);
+    if(title&&full instanceof HTMLElement)titleVisibility.push([full,title.clientWidth===0||title.scrollWidth<=title.clientWidth]);
   }
   for(const [full,hidden] of titleVisibility){if(full.hidden!==hidden)full.hidden=hidden;}
   const status=$('class-search-status'),label=query()?results.length+' matching classes':'';

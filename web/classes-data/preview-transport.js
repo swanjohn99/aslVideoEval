@@ -68,7 +68,7 @@ export function inWorker(message,transfer=[],session=null){
       defaultWorkerSession.worker=null;
       defaultWorkerSession.url=null;
     },5000);
-    defaultWorkerIdle.unref?.();
+    /** @type {any} */ (defaultWorkerIdle)?.unref?.();
   };
   defaultWorkerTail=result.then(release,release);
   return result;
