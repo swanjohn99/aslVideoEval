@@ -713,6 +713,50 @@ function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId}){
     applied=true;
   }
 
+  if(patch.updateComment!==undefined){
+    const raw=patch.updateComment;
+    if(!raw||typeof raw!=='object'||Array.isArray(raw)||!validId(raw.id)){
+      throw err('INVALID_REQUEST','Invalid submission comment update.',400);
+    }
+    const idx=nextComments.findIndex(c=>c.id===raw.id);
+    if(idx===-1)throw err('NOT_FOUND','Submission entry not found.',404);
+    const existing=nextComments[idx];
+    const candidate={
+      ...existing,
+      ...raw,
+      id:existing.id,
+      owner,
+      authorId:studentId,
+      authorRole:'student',
+      purpose:existing.purpose,
+      status:raw.status==='draft'?'draft':'published',
+      createdAt:existing.createdAt,
+      updatedAt:now
+    };
+    let validated;
+    try{
+      validated=validateComment(candidate,{
+        expectedOwner:owner,
+        allowedPurposes:['writtenSubmission','videoSubmission','studentTimedComment']
+      });
+    }catch(e){
+      throw err('INVALID_REQUEST',e.message,400);
+    }
+    if(validated.purpose==='videoSubmission'){
+      const prevAssetId=existing.content?.videos?.[0]?.assetId||null;
+      const nextAssetId=validated.content.videos[0].assetId;
+      if(nextAssetId!==prevAssetId){
+        videoSubmission={
+          assetId:nextAssetId,
+          recordingSource:patch.recordingSource==='camera'?'camera':'uploaded',
+          attemptId:patch.attemptId??null
+        };
+      }
+    }
+    nextComments[idx]=validated;
+    applied=true;
+  }
+
   if(patch.deleteCommentId!==undefined){
     if(!validId(patch.deleteCommentId))throw err('INVALID_REQUEST','Invalid comment ID.',400);
     const idx=nextComments.findIndex(c=>c.id===patch.deleteCommentId);
@@ -725,7 +769,7 @@ function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId}){
   }
 
   if(!applied){
-    throw err('INVALID_REQUEST','Submission must include a canonical appendComment or deleteCommentId operation.',400);
+    throw err('INVALID_REQUEST','Submission must include a canonical appendComment, updateComment, or deleteCommentId operation.',400);
   }
   return {nextData:{schemaVersion:RECORD_SCHEMA_VERSION,comments:nextComments},videoSubmission};
 }
@@ -1137,18 +1181,24 @@ export async function saveTeacherFeedback(
 
   const nextRevision=existing.teacher_revision+1;
   const nextTeacherBlob=await gzipJson(teacherDoc);
-  const nextPublishedBlob=publish?await gzipJson(publishedDoc):existing.published_feedback_data;
+  const existingPublishedDoc=existing.published_feedback_data!==null
+    ?readFeedbackDocument(await gunzipJson(existing.published_feedback_data,null))
+    :null;
+  const publishedProjectionChanged=existingPublishedDoc!==null&&
+    canonicalJson(publishedDoc)!==canonicalJson(existingPublishedDoc);
+  const updatePublished=Boolean(publish||publishedProjectionChanged);
+  const nextPublishedBlob=updatePublished?await gzipJson(publishedDoc):existing.published_feedback_data;
   const nextPublishedAt=publish?(existing.published_at??now):existing.published_at;
   // Meaningful feedback locks student editing permanently; empty saves never lock; deletion never unlocks.
   const nextLocked=existing.locked||hasMeaningful?1:0;
 
-  const publishedSet=publish?`published_feedback_data=?,published_at=?,
+  const publishedSet=updatePublished?`published_feedback_data=?,published_at=?,
         published_feedback_revision=CASE WHEN published_feedback_data IS NOT ?
           THEN MAX(published_feedback_revision+1,teacher_revision+1)
           ELSE published_feedback_revision END,`:'';
-  const publishedParams=publish?[nextPublishedBlob,nextPublishedAt,nextPublishedBlob]:[];
+  const publishedParams=updatePublished?[nextPublishedBlob,nextPublishedAt,nextPublishedBlob]:[];
   const teacherRefs=await mediaReferenceSet(teacherDoc);
-  const publishedRefs=publish?await mediaReferenceSet(publishedDoc):null;
+  const publishedRefs=updatePublished?await mediaReferenceSet(publishedDoc):null;
   const refSet='teacher_asset_set_signature=?,teacher_asset_set_pending_ids=CASE WHEN teacher_asset_set_signature IS NOT ? THEN ? ELSE NULL END,'+
     (publishedRefs?'published_asset_set_signature=?,published_asset_set_pending_ids=CASE WHEN published_asset_set_signature IS NOT ? THEN ? ELSE NULL END,':'');
   const refParams=[...referenceUpdateParams(teacherRefs),...(publishedRefs?referenceUpdateParams(publishedRefs):[])];
@@ -1172,7 +1222,7 @@ export async function saveTeacherFeedback(
     published_at:nextPublishedAt??null,
     locked:Boolean(nextLocked),
     teacher_feedback_data:teacherDoc,
-    ...(publish?{published_feedback_data:publishedDoc}:{}),
+    ...(updatePublished?{published_feedback_data:publishedDoc}:{}),
     replayed:false
   };
 }

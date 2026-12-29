@@ -121,13 +121,16 @@ function evaluateAssignmentStudentActions(ctx) {
   const {
     role, mode, itemType, hasAccess, accessCode, isPublished,
     participationOpen, participationReason, participationCode,
-    assignmentLockedForStudent, maxAttempts, attemptCount, readOnly,
+    assignmentLockedForStudent, maxAttempts, attemptCount, continuousRecording, readOnly,
     selectedRecord, selectedVideoInstanceId, commentPreferences, viewerId
   } = ctx;
   if (role !== 'student' || itemType !== 'assignment' || mode === 'authoring') {
     return {
       addWrittenSubmission: deny('Only students can submit assignment responses.'),
+      editWrittenSubmission: deny('Only students can edit assignment responses.'),
       addVideoSubmission: deny('Only students can submit assignment responses.'),
+      uploadVideoSubmission: deny('Only students can upload assignment videos.'),
+      editVideoSubmission: deny('Only students can edit assignment responses.'),
       addStudentTimedComment: deny('Only students can add timed comments to their own submission videos.')
     };
   }
@@ -135,7 +138,10 @@ function evaluateAssignmentStudentActions(ctx) {
     const msg = 'This published assignment is unavailable.';
     return {
       addWrittenSubmission: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404}),
+      editWrittenSubmission: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404}),
       addVideoSubmission: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404}),
+      uploadVideoSubmission: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404}),
+      editVideoSubmission: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404}),
       addStudentTimedComment: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404})
     };
   }
@@ -144,7 +150,10 @@ function evaluateAssignmentStudentActions(ctx) {
     const code = accessCode || 'NOT_ELIGIBLE';
     return {
       addWrittenSubmission: deny(msg, {code, status: 403}),
+      editWrittenSubmission: deny(msg, {code, status: 403}),
       addVideoSubmission: deny(msg, {code, status: 403}),
+      uploadVideoSubmission: deny(msg, {code, status: 403}),
+      editVideoSubmission: deny(msg, {code, status: 403}),
       addStudentTimedComment: deny(msg, {code, status: 403})
     };
   }
@@ -152,7 +161,10 @@ function evaluateAssignmentStudentActions(ctx) {
     const msg = 'This view is read-only.';
     return {
       addWrittenSubmission: deny(msg, {visible: true}),
+      editWrittenSubmission: deny(msg, {visible: true}),
       addVideoSubmission: deny(msg, {visible: true}),
+      uploadVideoSubmission: deny(msg, {visible: true}),
+      editVideoSubmission: deny(msg, {visible: true}),
       addStudentTimedComment: deny(msg, {visible: true})
     };
   }
@@ -160,7 +172,10 @@ function evaluateAssignmentStudentActions(ctx) {
     const msg = 'Your teacher has started evaluating or locked this assignment. Your local draft is preserved.';
     return {
       addWrittenSubmission: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409}),
+      editWrittenSubmission: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409}),
       addVideoSubmission: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409}),
+      uploadVideoSubmission: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409}),
+      editVideoSubmission: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409}),
       addStudentTimedComment: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409})
     };
   }
@@ -169,7 +184,10 @@ function evaluateAssignmentStudentActions(ctx) {
     const code = participationCode || 'PARTICIPATION_CLOSED';
     return {
       addWrittenSubmission: deny(msg, {visible: true, code, status: 403}),
+      editWrittenSubmission: deny(msg, {visible: true, code, status: 403}),
       addVideoSubmission: deny(msg, {visible: true, code, status: 403}),
+      uploadVideoSubmission: deny(msg, {visible: true, code, status: 403}),
+      editVideoSubmission: deny(msg, {visible: true, code, status: 403}),
       addStudentTimedComment: deny(msg, {visible: true, code, status: 403})
     };
   }
@@ -178,9 +196,14 @@ function evaluateAssignmentStudentActions(ctx) {
   const attemptsExhausted = maxAttempts != null && attemptCount >= maxAttempts;
 
   const addWrittenSubmission = allow();
+  const editWrittenSubmission = allow();
   const addVideoSubmission = attemptsExhausted
     ? deny('You have used all allowed video attempts.', {visible: true, code: 'ATTEMPT_LIMIT_REACHED', status: 409})
     : allow();
+  const uploadVideoSubmission = continuousRecording
+    ? deny('This assignment requires continuous camera recording. Video uploads are not allowed.', {visible: true, code: 'CONTINUOUS_RECORDING_REQUIRED', status: 400})
+    : addVideoSubmission;
+  const editVideoSubmission = addVideoSubmission;
 
   const isOwnVideoSubmission = selectedRecord?.purpose === 'videoSubmission' &&
     selectedRecord.authorId === viewerId &&
@@ -192,7 +215,14 @@ function evaluateAssignmentStudentActions(ctx) {
       ? deny('Student comments are disabled for this class.', {visible: true})
       : allow();
 
-  return {addWrittenSubmission, addVideoSubmission, addStudentTimedComment};
+  return {
+    addWrittenSubmission,
+    editWrittenSubmission,
+    addVideoSubmission,
+    uploadVideoSubmission,
+    editVideoSubmission,
+    addStudentTimedComment
+  };
 }
 
 function evaluateTeacherFeedbackActions(ctx) {
@@ -266,6 +296,7 @@ function evaluateTeacherFeedbackActions(ctx) {
  *   responseMode?: 'video'|'written'|'both'|'choice',
  *   maxAttempts?: number|null,
  *   attemptCount?: number,
+ *   continuousRecording?: boolean,
  *   selectedRecord?: any,
  *   selectedVideoInstanceId?: string|null,
  *   hasPublishableFeedback?: boolean,
@@ -291,6 +322,7 @@ export function evaluateStudioPolicy(context = {}) {
     responseMode: context.responseMode || 'choice',
     maxAttempts: context.maxAttempts ?? null,
     attemptCount: Number(context.attemptCount || 0),
+    continuousRecording: Boolean(context.continuousRecording),
     selectedRecord: context.selectedRecord || null,
     selectedVideoInstanceId: context.selectedVideoInstanceId || null,
     hasPublishableFeedback: Boolean(context.hasPublishableFeedback),
