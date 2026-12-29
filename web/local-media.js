@@ -154,7 +154,7 @@ export async function acquireLocalMediaUrl(localRef, {
     release() {
       if (released) return;
       released = true;
-      try { revokeObjectURL(url); } catch {}
+      try { revokeObjectURL(url); } catch { /* ignore revoke errors */ }
     }
   };
 }

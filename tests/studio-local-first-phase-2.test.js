@@ -336,7 +336,18 @@ test('3. Shared local-media: immediate local:<mediaId> playback while upload is 
 
   assert.equal(extractConfirmedAssetId(await mediaStore.listJobs('user-1').then(rows => rows[0])), 'asset-srv-1');
 
-  const syncSub = subscribePendingMediaSync({session, owner: 'user-1', eventTarget: events});
+  const receivedEvents = [];
+  const syncSub = subscribePendingMediaSync({
+    session,
+    owner: 'user-1',
+    eventTarget: events,
+    onEvent: detail => receivedEvents.push(detail)
+  });
+  events.dispatchEvent(new CustomEvent(MEDIA_SYNC_EVENTS.VIDEO_SYNCED, {
+    detail: {accountId: 'user-1', localId: localRef, assetId: 'asset-srv-1'}
+  }));
+  assert.equal(receivedEvents.length, 1);
+  assert.equal(receivedEvents[0].type, MEDIA_SYNC_EVENTS.VIDEO_SYNCED);
   const recovered = await syncSub.reconcile(doc);
   assert.equal(recovered.ready, true);
   assert.equal(recovered.changed, true);

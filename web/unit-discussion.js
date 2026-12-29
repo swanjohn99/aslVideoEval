@@ -79,7 +79,7 @@ async function apiJson(path, options = {}) {
   return body;
 }
 
-export function resolveDiscussionCommentController({storage, userId, isTeacher = false, request = apiJson, embedded = false} = {}) {
+export function resolveDiscussionCommentController({storage = null, userId = null, isTeacher = false, request = apiJson, embedded = false} = {}) {
   if (embedded || !userId) return {controller: null, owned: false};
   const role = Boolean(isTeacher);
   const requester = typeof request === 'function' ? request : apiJson;

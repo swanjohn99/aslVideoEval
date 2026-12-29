@@ -727,7 +727,7 @@ export class CloudflareStorage extends CloudCacheStorage {
       if (this.lifecycle) {
         return bindMediaPlayer(element, assetId, {fallback: id => this.lifecycle.localUrl(id), ...options});
       }
-      return bindMediaPlayer(element, assetId, {session: this.mediaSession, ...options});
+      return bindMediaPlayer(element, assetId, {session: this.mediaSession, fallback: id => this.cachedPlaybackUrl(id), ...options});
     }
     return bindMediaPlayer(element, assetId, {session:this.mediaSession,
       fallback:id => this.cachedPlaybackUrl(id), deferDownload:deferred, ...options});
