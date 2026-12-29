@@ -112,7 +112,7 @@ export function validationPlan(base, head) {
 }
 
 // Keep this module self-contained. Only the target revision supplies classification rules.
-async function reportValidation(base, head) {
+async function reportValidation(base, head, validate) {
   if (!commitId.test(base) || !commitId.test(head)) throw Error('Expected commit IDs');
   const path = 'scripts/preflight-plan.mjs';
   const entry = git('ls-tree', base, '--', path).toString();
@@ -120,16 +120,19 @@ async function reportValidation(base, head) {
   const source = git('show', base + ':' + path);
   const policy = await import('data:text/javascript;base64,' + source.toString('base64'));
   const report = policy.validationPlan(base, head);
-  console.error('PR validation (report only): %d paths, %s', report.paths.length,
+  console.error('PR validation (%s): %d paths, %s', validate ? 'content checks' : 'report only', report.paths.length,
     report.checks.join(', ') || 'no changes');
   console.log(JSON.stringify(report));
+  return report;
 }
 
-if (process.argv[2] === '--report' && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (['--report', '--check-content'].includes(process.argv[2]) && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    await reportValidation(process.argv[3], process.argv[4]);
-  } catch {
-    console.error('PR validation report unavailable: check base policy and Git history. Existing acceptance applies.');
+    const validate = process.argv[2] === '--check-content';
+    const report = await reportValidation(process.argv[3], process.argv[4], validate);
+    if (validate) (await import('./pr-content.mjs')).checkContent(report);
+  } catch (error) {
+    console.error('PR validation unavailable or failed:', error.stdout || error.message);
     process.exitCode = 1;
   }
 }
