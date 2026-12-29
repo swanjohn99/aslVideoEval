@@ -107,6 +107,75 @@ export function renderCommentRichText(container,item,options={}){
   }catch{}
   container.textContent=String(item?.body||'');
 }
+
+function appendPreviewInlineNodes(parent, nodes, attachments) {
+  for (const node of nodes) {
+    if (node.type === 'text') {
+      parent.append(document.createTextNode(node.text));
+      continue;
+    }
+    if (node.type === 'attachment') {
+      attachments.push(node.name || 'Attachment');
+      continue;
+    }
+    if (node.type === 'img') {
+      attachments.push(node.alt || 'Image');
+      continue;
+    }
+    if (node.type === 'br') {
+      parent.append(document.createTextNode(' '));
+      continue;
+    }
+    if (node.type === 'a') {
+      const link = document.createElement('a');
+      link.href = node.href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      if (node.children) appendPreviewInlineNodes(link, node.children, attachments);
+      parent.append(link);
+      continue;
+    }
+    if (node.children) {
+      if (['p', 'li'].includes(node.type) && parent.childNodes.length > 0) {
+        parent.append(document.createTextNode(' '));
+      }
+      appendPreviewInlineNodes(parent, node.children, attachments);
+    }
+  }
+}
+
+export function renderCommentSidePreview(container, item) {
+  container.replaceChildren();
+  const wrapper = document.createElement('div');
+  wrapper.className = 'studio-comment-preview';
+  const textEl = document.createElement('div');
+  textEl.className = 'studio-preview-text unit-comment-preview';
+  const attachments = [];
+  try {
+    const nodes = Array.isArray(item) ? item : (Array.isArray(item?.rich_text) ? item.rich_text : null);
+    if (nodes) {
+      appendPreviewInlineNodes(textEl, normalizeCommentRichText(nodes), attachments);
+    } else {
+      textEl.textContent = String(item?.body || '');
+    }
+  } catch {
+    textEl.textContent = String(item?.body || '');
+  }
+  if (textEl.textContent?.trim() || textEl.querySelector('a')) {
+    wrapper.append(textEl);
+  }
+  if (attachments.length) {
+    const assetsEl = document.createElement('div');
+    assetsEl.className = 'studio-preview-assets';
+    for (const label of attachments) {
+      const badge = document.createElement('span');
+      badge.textContent = `📎 ${label}`;
+      assetsEl.append(badge);
+    }
+    wrapper.append(assetsEl);
+  }
+  container.append(wrapper);
+}
 /** @param {{onChange?: (value: any) => void, onError?: (message: string) => void, onPendingChange?: (pending: boolean) => void, storage?: any, canAttach?: () => boolean}} [options] */
 export function createCommentEditor({onChange=()=>{},onError=()=>{},onPendingChange=()=>{},storage,canAttach=()=>true}={}){
   const element=document.createElement('div');element.className='studio-rich-comment-editor';

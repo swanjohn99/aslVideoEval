@@ -1874,25 +1874,32 @@ export async function saveTeacherLessonComments(
   }
   const db=primary(database);
   const hasTeacherAccess=await isClassTeacher(db,teacherId,class_id);
-  assertStudioActionAllowed(evaluateStudioPolicy({
-    role:'teacher',
-    mode:'evaluation',
-    itemType:'lesson',
-    isPublished:true,
-    hasAccess:hasTeacherAccess
-  }),'addDiscussionComment');
+  if(!hasTeacherAccess){
+    throw err('FORBIDDEN','Only the class teacher can update teacher lesson comments.',403);
+  }
   const expectedOwner={scope:'class',classId:class_id,itemId:lessonId};
   const validated=validateCanonicalLessonComments(comments,{
     expectedOwner,authorId:teacherId,authorRole:'teacher',now
   });
-  const attachmentIds=await validateCanonicalAttachments(db,teacherId,validated);
 
   const existing=await db.prepare(
-    'SELECT revision,last_request_id,comments_private FROM lesson_teacher_comment_blobs WHERE lesson_id=?'
+    'SELECT revision,last_request_id,comments_private,teacher_comments_data FROM lesson_teacher_comment_blobs WHERE lesson_id=?'
   ).bind(lessonId).first();
   if(existing&&existing.last_request_id===client_request_id){
     return {lesson_id:lessonId,revision:existing.revision,comments_private:Boolean(existing.comments_private),replayed:true};
   }
+  const existingComments=existing?readLessonCommentsDoc(await gunzipJson(existing.teacher_comments_data,null)):[];
+  const existingIds=new Set(existingComments.map(c=>c.id));
+  if(!existing||validated.some(c=>!existingIds.has(c.id))){
+    assertStudioActionAllowed(evaluateStudioPolicy({
+      role:'teacher',
+      mode:'evaluation',
+      itemType:'lesson',
+      isPublished:true,
+      hasAccess:hasTeacherAccess
+    }),'addDiscussionComment');
+  }
+  const attachmentIds=await validateCanonicalAttachments(db,teacherId,validated);
   const currentRev=existing?.revision??0;
   if(expected_revision!==currentRev){
     throw err('REVISION_CONFLICT','Teacher comments were updated on another device.',409,{revision:currentRev});

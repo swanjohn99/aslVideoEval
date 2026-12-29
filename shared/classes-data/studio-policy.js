@@ -125,13 +125,14 @@ function evaluateLessonDiscussionActions(ctx) {
       addTimedDiscussionComment: ctx.selectedVideoInstanceId ? allow() : deny('Select a lesson video first.')
     };
   }
-  // Teacher in published lesson evaluation/participation view
+  // Teacher in published lesson evaluation/participation view: replies only.
+  const standaloneDeniedReason = 'Teachers can reply to student comments in Evaluation. Author lesson instructions in Classes or the Library.';
   return {
-    addDiscussionComment: allow(),
-    addVideoDiscussionComment: allow(),
-    addTextDiscussionComment: allow(),
+    addDiscussionComment: deny(standaloneDeniedReason),
+    addVideoDiscussionComment: deny(standaloneDeniedReason),
+    addTextDiscussionComment: deny(standaloneDeniedReason),
     replyDiscussionComment: allow(),
-    addTimedDiscussionComment: ctx.selectedVideoInstanceId ? allow() : deny('Select a lesson video first.')
+    addTimedDiscussionComment: deny(standaloneDeniedReason)
   };
 }
 
@@ -344,6 +345,9 @@ export function evaluateStudioPolicy(context = {}) {
     ...evaluateAssignmentStudentActions(ctx),
     ...evaluateTeacherFeedbackActions(ctx),
     // Explicitly deferred subsystems: preserve UI controls, disable actions.
+    showHowToEdit: (ctx.role === 'teacher' && ctx.mode === 'evaluation' && !ctx.readOnly)
+      ? allow()
+      : deny('How to edit guidance is available in Teacher Evaluation.'),
     quizMode: deny(DEFERRED_QUIZ_REASON, {visible: ctx.role === 'teacher' && ctx.mode === 'authoring' && ctx.itemType === 'assignment'}),
     addQuizQuestion: deny(DEFERRED_QUIZ_REASON, {visible: false}),
     feedbackLibrary: deny(DEFERRED_FEEDBACK_LIBRARY_REASON, {visible: ctx.role === 'teacher' && ctx.mode === 'evaluation'})

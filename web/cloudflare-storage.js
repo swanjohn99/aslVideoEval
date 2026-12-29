@@ -19,6 +19,7 @@ import {createTeacherStudioStore} from './classes-data/teacher-studio-store.js';
 import {projectStudentStudioData,projectTeacherStudioData,findTeacherStudioDraftTarget} from './classes-data/student-studio-projection.js';
 import {isAuthoringLocked} from './studio-authoring-lock.js';
 import {MEDIA_SYNC_EVENTS, isLocalMediaId, toLocalMediaRef, readLocalMediaBlob, dispatchMediaSyncEvent} from './local-media.js';
+import {readParticipation} from './classes-data/preview-transport.js';
 
 export async function probeVideo(blob) {
   // MediaRecorder WebM files can report Infinity in an HTMLVideoElement.
@@ -366,6 +367,31 @@ export class CloudflareStorage extends CloudCacheStorage {
       return null;
     }
     return found;
+  }
+  async readTeacherEditContext(classId, itemId) {
+    if (!this.teacherClassStore || !classId || !itemId) return null;
+    const snapshot = await this.teacherClassStore.hydrate({acceptedOnly: true});
+    const course = (snapshot.courses || []).find(c => c?.id === classId) || null;
+    if (!course) return null;
+    for (const unit of course.units || []) {
+      const item = (unit.items || []).find(i => i?.id === itemId) || null;
+      if (item) return {course, unit, item};
+    }
+    return null;
+  }
+  async readAssignmentParticipation(classId, assignmentId) {
+    if (globalThis.navigator?.onLine === false) {
+      throw new Error('Go online to verify student participation.');
+    }
+    if (!classId || !assignmentId) {
+      throw new Error('Assignment context is unavailable.');
+    }
+    const states = await readParticipation(classId, [assignmentId]);
+    const match = Array.isArray(states) ? states.find(s => s?.id === assignmentId) : null;
+    if (!match) {
+      throw new Error('Could not verify student participation for this assignment.');
+    }
+    return match;
   }
   async readTeacherWorkspaceMetadata(){
     const store=this.teacherClassStore;

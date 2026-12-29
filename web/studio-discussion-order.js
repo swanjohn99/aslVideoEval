@@ -20,11 +20,11 @@ export function isGeneralFeedback(record) {
   return Boolean(record && record.purpose === 'generalFeedback');
 }
 
-// Private student views already identify the viewer; teacher review groups identify their student once.
+// Private student views already identify the viewer; grouped views identify each student once.
 export function showStudioCommentAuthor(record, {isAssignment = false, commentsPrivate = false, isTeacher = false, grouped = false, viewerId = null} = {}) {
   if (!record || isStudioInstruction(record)) return false;
   if (record.authorRole === 'teacher') return true;
-  if (isTeacher && grouped) return false;
+  if (grouped) return false;
   return !(!isTeacher && (isAssignment || commentsPrivate) && viewerId != null && record.authorId === viewerId);
 }
 
@@ -143,4 +143,70 @@ export function studioParticipationNextChange(item, {isTeacher = false, now = Da
   const start = studioParticipationStart(item, {isTeacher, now});
   const cutoff = assignmentCutoff(item, {isTeacher});
   return nextScheduleBoundary([start, cutoff], now);
+}
+
+function latestVisibleStudentActivity(comments) {
+  let latest = 0;
+  for (const comment of comments) {
+    latest = Math.max(latest, Number(comment?.createdAt) || 0);
+  }
+  return latest;
+}
+
+function normalizeStudentThreadsById(studentThreads = [], {excludeDrafts = false} = {}) {
+  const byId = new Map();
+  for (const thread of studentThreads || []) {
+    if (!thread?.student_id) continue;
+    const studentId = String(thread.student_id);
+    const visibleComments = (thread.comments || []).filter(c => c && (!excludeDrafts || c.status !== 'draft'));
+    if (!visibleComments.length) continue;
+    const visibleReplies = (thread.replies || []).filter(Boolean);
+    const existing = byId.get(studentId);
+    if (!existing) {
+      byId.set(studentId, {
+        studentId,
+        studentName: String(thread.student_name || 'Student'),
+        studentRevision: thread.student_revision ?? 0,
+        teacherRevision: thread.teacher_revision ?? 0,
+        reviewedAt: thread.reviewed_at ?? null,
+        comments: [...visibleComments],
+        replies: [...visibleReplies]
+      });
+    } else {
+      existing.comments.push(...visibleComments);
+      existing.replies.push(...visibleReplies);
+      existing.studentRevision = Math.max(existing.studentRevision, thread.student_revision ?? 0);
+      existing.teacherRevision = Math.max(existing.teacherRevision, thread.teacher_revision ?? 0);
+    }
+  }
+  return [...byId.values()].map(group => ({
+    ...group,
+    reviewed: group.reviewedAt != null,
+    latest: latestVisibleStudentActivity(group.comments),
+    entries: orderDiscussionThreads([...group.comments, ...group.replies])
+  }));
+}
+
+export function groupPrivateLessonReviews(studentThreads = []) {
+  const groups = normalizeStudentThreadsById(studentThreads, {excludeDrafts: true})
+    .sort((a, b) =>
+      Number(a.reviewed) - Number(b.reviewed) ||
+      (a.reviewed ? Number(b.reviewedAt) - Number(a.reviewedAt) : b.latest - a.latest) ||
+      a.studentName.localeCompare(b.studentName) ||
+      a.studentId.localeCompare(b.studentId)
+    );
+  const reviewed = groups.filter(g => g.reviewed).length;
+  return {
+    groups,
+    counts: {remaining: groups.length - reviewed, reviewed, unknown: 0}
+  };
+}
+
+export function groupPublicLessonDiscussion({teacherComments = [], studentThreads = []} = {}) {
+  const groups = normalizeStudentThreadsById(studentThreads, {excludeDrafts: false})
+    .sort((a, b) => b.latest - a.latest || a.studentId.localeCompare(b.studentId));
+  return {
+    groups,
+    legacyTeacherComments: orderDiscussionThreads((teacherComments || []).filter(Boolean))
+  };
 }
