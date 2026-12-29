@@ -27,10 +27,10 @@ export async function resolveClassesShellSession({
   storage=globalThis.localStorage,
   navigator=globalThis.navigator,
   connectivity=studioConnectivity,
-  readStatus,
+  readStatus=null,
   startupAuthTimeoutMs=STARTUP_AUTH_TIMEOUT_MS,
-  onNotice=()=>{},
-  onApplyOnlineStatus=()=>parsedUser
+  onNotice=(message='')=>{void message;},
+  onApplyOnlineStatus=(status=null,isCached=false)=>{void status;void isCached;return parsedUser;}
 }={}){
   const verifiedOffline=hasVerifiedOfflineAccount(storage,marker,account);
   const offline=Boolean(connectivity?.isOffline?.()||navigator?.onLine===false);

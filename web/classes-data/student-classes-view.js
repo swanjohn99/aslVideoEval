@@ -575,11 +575,9 @@ export async function startStudentClasses({
     setNotice('Offline · Showing cached classes. Tag edits save locally and sync when reconnected.');
   };
   const onConnectivityChange=()=>{
+    if(studioConnectivity.isOffline()){onOffline();return;}
     renderPreferenceStatus();
     renderConflictBanner();
-    if(studioConnectivity.isOffline()){
-      setNotice('Offline · Showing cached classes. Tag edits save locally and sync when reconnected.');
-    }
   };
   const onOnline=()=>{
     renderPreferenceStatus();
