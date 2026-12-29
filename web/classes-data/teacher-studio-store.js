@@ -139,10 +139,10 @@ export function createTeacherBlobTransport({
 export function createTeacherStudioStore({
   accountId,
   origin=globalThis.location?.origin||'http://localhost',
-  namespace,
-  storage,
+  namespace=undefined,
+  storage=undefined,
   transport=createTeacherBlobTransport(),
-  encode,
+  encode=undefined,
   releaseId=RELEASE_ID,
   online=()=>globalThis.navigator?.onLine!==false,
   locks=globalThis.navigator?.locks,

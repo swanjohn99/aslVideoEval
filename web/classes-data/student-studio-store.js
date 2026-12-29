@@ -132,7 +132,7 @@ export function createStudentBlobTransport({fetchImpl=workspaceFetch,decode=deco
 export function createStudentStudioStore({
   accountId,
   origin=globalThis.location?.origin||'http://localhost',
-  storage,
+  storage=undefined,
   transport=createStudentBlobTransport(),
   lockManager=globalThis.navigator?.locks,
   channelFactory=typeof globalThis.BroadcastChannel==='function'?name=>new globalThis.BroadcastChannel(name):null,

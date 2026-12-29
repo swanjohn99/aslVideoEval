@@ -36,7 +36,7 @@ function maintenance({document,window}){
  * @returns {Promise<'started'|'blocked'|'maintenance'|'sign-in'>}
  */
 export async function runGuardedLifecycleApp({
-  initialize,
+  initialize=null,
   pathname=globalThis.location?.pathname||'',
   fetchImpl=workspaceFetch,offlineUser=null,
   document=globalThis.document,window=globalThis.window,
@@ -52,7 +52,7 @@ export async function runGuardedLifecycleApp({
   const requestOptions={credentials:'same-origin',cache:'no-store'};
   const marker=isClipResponseStudioPath(pathname)?'clipresponse:studio-offline-account':'clipresponse:library-offline-account';
   const signIn=()=>{
-    try{window.localStorage.removeItem(marker);}catch{}
+    try{window.localStorage.removeItem(marker);}catch{ /* Offline storage may be unavailable. */ }
     const destination=(window?.location?.pathname||pathname)+(window?.location?.search||'')+(window?.location?.hash||'');
     window.location.replace('/login?next='+encodeURIComponent(destination));
     return 'sign-in';
@@ -62,7 +62,7 @@ export async function runGuardedLifecycleApp({
   let identity=null,confirmed=false;
   try{
     if(offlineUser?.id&&window?.localStorage?.getItem(marker)===String(offlineUser.id))identity=offlineUser;
-  }catch{}
+  }catch{ /* Offline storage may be unavailable. */ }
   if(!identity||!studioConnectivity.isOffline()){
     try{
       const authResponse=await fetchImpl('/api/auth/status',requestOptions);
@@ -99,11 +99,11 @@ export async function runGuardedLifecycleApp({
         if(window?.localStorage?.getItem(key)!==String(identity.id))window?.localStorage?.removeItem(key);
       }
       window?.localStorage?.setItem(marker,String(identity.id));
-    }catch{}
+    }catch{ /* Offline storage may be unavailable. */ }
   }
   const unwatch=studioConnectivity.watchAccount(identity.id);
   const expired=()=>{
-    try{window.localStorage.removeItem(marker);}catch{}
+    try{window.localStorage.removeItem(marker);}catch{ /* Offline storage may be unavailable. */ }
     window?.dispatchEvent?.(new Event('still-account-ended'));
     window.location.reload();
   };

@@ -51,7 +51,7 @@ function focusAfterDismiss(list,previousIds,dismissedIndex,fallback){
   fallback?.focus();
 }
 
-export function mountBackgroundActivity(host,{session,connectivity=studioConnectivity,accountId=session?.userId}){
+export function mountBackgroundActivity(host,{session=null,connectivity=studioConnectivity,accountId=session?.userId}){
   if(!accountId||!host)return ()=>{};
   const doc=host.ownerDocument;
   const button=host.querySelector('[data-activity-toggle]'),panel=host.querySelector('[data-activity-panel]');

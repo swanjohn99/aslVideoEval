@@ -26,7 +26,7 @@ export async function lifecycleActionTime(command,{online,now,readServerTime}){
 }
 export function createClassesAdapter({
   namespace,
-  store,
+  store=null,
   transport,
   prepareSave,
   autosave=true,
@@ -779,7 +779,7 @@ export function createClassesAdapter({
     }
   }
 
-  async function fresh({beforeFresh,activeOnly=true,recheck=true,alreadyHydrated=false}={}){
+  async function fresh({beforeFresh=null,activeOnly=true,recheck=true,alreadyHydrated=false}={}){
     if(!alreadyHydrated&&owns())await hydrateLocal();
     if(!online()){
       if(!alreadyHydrated)await hydrateOfflineReader();

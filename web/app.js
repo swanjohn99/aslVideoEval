@@ -146,7 +146,7 @@ const timedPlayback = createTimedPlayback({student: video, teacher: $('timed-tea
   onError: message => notify(message, true), onLayout: () => applyVideoAspect()});
 const dialogs = [...document.querySelectorAll('dialog')];
 let showingCorrection = false;
-let state, revision = 0, assets = new Map(), capabilities = {}, undoHistory = [];
+let state, revision = 0, assets = new Map(), undoHistory = [];
 let lmsClassTree = null, lmsDashboard = null, lmsClassId = null, lmsRequestedAssignment = null, lmsUser = null, isLmsTeacher = false, isLmsStudent = location.pathname === '/student';
 let allParticipating = false, promotedParticipatingAssignment = null;
 let resetTeacherSidebarScroll = false;
@@ -5302,7 +5302,7 @@ async function boot() {
       $('library-cleanup').hidden = true; $('library-cleanup').disabled = true;
       $('library-help').textContent = 'Reviews and recordings stay on this computer. Archive clips that should no longer appear in the library.';
     }
-    let data = await readWorkspace({localOnly:true}); state = data.state; revision = data.revision; capabilities = data.capabilities;
+    let data = await readWorkspace({localOnly:true}); state = data.state; revision = data.revision;
     if(cloudStorage)lastServerWorkspace=clone(state);
     ({unitLessons}=workspaceUnitEntries(data));
     selectedUnitLesson = requestedUnitLessonId ? unitLessons.find(item=>item.id===requestedUnitLessonId)||null : null;
@@ -6230,7 +6230,7 @@ async function refreshCloudWorkspace({reason = 'manual',localOnly=false} = {}) {
       if(target){
         pendingStartupLink=false;
         applyWorkspace(fresh);
-        await requestStudioNavigation(target.itemId?target:studioResolve(target.kind,target,false));
+        await requestStudioNavigation('itemId' in target?target:studioResolve(target.kind,target,false));
         return true;
       }
     }

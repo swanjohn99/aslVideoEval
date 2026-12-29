@@ -31,6 +31,17 @@ export async function probeVideo(blob) {
   });
 }
 
+function workspaceDefaults(){
+  return {
+    r2_hierarchy: true,
+    source_folder: '',
+    output_folder: 'Chrome local storage',
+    categories: ['General feedback', 'Handshape', 'Orientation', 'Location', 'Movement', 'Facial marker', 'Grammar', 'Use of space', 'Sentence meaning', 'Fluency'],
+    purposes: ['Correction', 'Practice suggestion', 'Question', 'Strength'],
+    not_submitted: []
+  };
+}
+
 export class CloudflareStorage extends CloudCacheStorage {
   constructor() {
     super();
@@ -475,12 +486,7 @@ export class CloudflareStorage extends CloudCacheStorage {
           cloudflare: true, r2: true, cleanup: false, delete_library: false,
           open_folder: false, ffmpeg: false, ffprobe: false
         },
-        r2_hierarchy: true,
-        source_folder: '',
-        output_folder: 'Chrome local storage',
-        categories: ['General feedback', 'Handshape', 'Orientation', 'Location', 'Movement', 'Facial marker', 'Grammar', 'Use of space', 'Sentence meaning', 'Fluency'],
-        purposes: ['Correction', 'Practice suggestion', 'Question', 'Strength'],
-        not_submitted: []
+        ...workspaceDefaults()
       };
     } else {
       const projected = this.lastTeacherProjection || await this.loadTeacherClassBlobs({sync: !localOnly&&!studioConnectivity.isOffline()});
@@ -533,12 +539,7 @@ export class CloudflareStorage extends CloudCacheStorage {
           cloudflare: true, r2: true, cleanup: false, delete_library: true,
           open_folder: false, ffmpeg: false, ffprobe: false
         },
-        r2_hierarchy: true,
-        source_folder: '',
-        output_folder: 'Chrome local storage',
-        categories: ['General feedback', 'Handshape', 'Orientation', 'Location', 'Movement', 'Facial marker', 'Grammar', 'Use of space', 'Sentence meaning', 'Fluency'],
-        purposes: ['Correction', 'Practice suggestion', 'Question', 'Strength'],
-        not_submitted: []
+        ...workspaceDefaults()
       };
     }
     if(owner!==this.user)throw new DOMException('Account changed','AbortError');

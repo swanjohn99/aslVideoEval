@@ -15,7 +15,7 @@ export function createStudioLiveSync({
   listenOnline = true,
   win = globalThis.window,
   doc = globalThis.document,
-  nav = globalThis.navigator,
+  nav = /** @type {{onLine:boolean}} */ (globalThis.navigator),
   now = () => Date.now(),
   random = Math.random,
   setTimeoutImpl = globalThis.setTimeout,

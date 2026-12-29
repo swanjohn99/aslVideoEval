@@ -40,6 +40,7 @@ export function createMemoryClassStorage(){
   const classes=new Map();
   let meta=emptyMeta();
   return {
+    async readMeta(){return copy(meta);},
     async readClass(id){return classes.has(id)?copy(classes.get(id)):null;},
     async readAll(reconcile=null){
       const out={};
