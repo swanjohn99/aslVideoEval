@@ -723,11 +723,8 @@ export class CloudflareStorage extends CloudCacheStorage {
     const deferred = !localRef && !options.userInitiated &&
       !(await this.shouldAutoLoad(assetId));
     if (deferred) options.onDeferred?.(assetId);
-    if (localRef) {
-      if (this.lifecycle) {
-        return bindMediaPlayer(element, assetId, {fallback: id => this.lifecycle.localUrl(id), ...options});
-      }
-      return bindMediaPlayer(element, assetId, {session: this.mediaSession, fallback: id => this.cachedPlaybackUrl(id), ...options});
+    if (this.lifecycle && localRef) {
+      return bindMediaPlayer(element, assetId, {fallback: id => this.lifecycle.localUrl(id), ...options});
     }
     return bindMediaPlayer(element, assetId, {session:this.mediaSession,
       fallback:id => this.cachedPlaybackUrl(id), deferDownload:deferred, ...options});
