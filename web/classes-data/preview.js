@@ -64,8 +64,8 @@ const libraries=()=>libraryCatalog||(libraryCatalog=createLibraryCatalog({accoun
     const status=await readStatusOrRedirect();
     return status?.account_id===account&&(!write||status.writes_available===true);
   }}));
-function reportLibraryCopy(source,kind,options={}){
-  return runAddToLibrary({catalog:libraries(),source,kind,options,includeKindInStatus:true,onStatus:reportStudioStatus});
+function reportLibraryCopy(source,kind,options={},feedback={}){
+  return runAddToLibrary({catalog:libraries(),source,kind,options,includeKindInStatus:true,onStatus:reportStudioStatus,...feedback});
 }
 let shellAccountMatches=true;
 let adapter,latest=null,account,writes=false,offlineShellReady=false,busy=false,savingWorkspace=false,organizerReady=false,loadChain=Promise.resolve(),prefValue=null;
@@ -728,7 +728,7 @@ async function openEmbeddedAuthoring(resolved,returnFocus=null,splitSession=null
   };
   const addToLibrary=()=>{
     const node=adapter.librarySource(currentTarget.classId).units.flatMap(u=>u.items).find(i=>i.id===currentTarget.itemId);
-    return reportLibraryCopy(node,currentTarget.kind);
+    return reportLibraryCopy(node,currentTarget.kind,{},{notify:null});
   };
   const session=await mountAuthoring(root,{
     source:resolved.source,

@@ -2,6 +2,7 @@
 // Explicit context adapters supply workspace-specific mutation and policy rules.
 import {openNodeEditor} from './hierarchy-ui.js';
 import {prepareLibraryEntryForCreation} from '../../shared/classes-data/library-model.js';
+import {showToast} from '../clipboard-feedback.js';
 
 export const ADD_TO_LIBRARY_LABEL='Add to Library';
 
@@ -15,14 +16,21 @@ export function formatLibraryCopyStatus(result,kind=''){
   return result?.error?.message||'Copy needs attention. See Activity.';
 }
 
-export async function runAddToLibrary({catalog,source,kind,options={},includeKindInStatus=false,onStatus}){
-  const result=await catalog.addCopy(source,kind,options);
-  if(result?.status!=='saved'&&result?.status!=='pending'){
-    throw Error(result?.error?.message||'Library copy needs attention. See Activity.');
+export async function runAddToLibrary({catalog,source,kind,options={},includeKindInStatus=false,onStatus,notify=showToast}){
+  try{
+    const result=await catalog.addCopy(source,kind,options);
+    if(result?.status!=='saved'&&result?.status!=='pending'){
+      throw Error(result?.error?.message||'Library copy needs attention. See Activity.');
+    }
+    const message=formatLibraryCopyStatus(result,includeKindInStatus?kind:'');
+    onStatus?.(message,result);
+    notify?.(formatLibraryCopyStatus(result,kind),{error:false});
+    return result;
+  }catch(error){
+    const message=error?.message||'Library copy needs attention. See Activity.';
+    notify?.(message,{error:true});
+    throw error;
   }
-  const message=formatLibraryCopyStatus(result,includeKindInStatus?kind:'');
-  onStatus?.(message,result);
-  return result;
 }
 
 export function addToLibraryChoice({disabled,onAdd,testId='add-to-library'}){
