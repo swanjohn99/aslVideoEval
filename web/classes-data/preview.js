@@ -6,7 +6,7 @@ import {request,createPreviewTransport,prepareClassSave} from './preview-transpo
 import {registerClassesOffline} from './offline-shell.js';
 import {refreshWithReleaseCheck} from '../release-guard.js';
 import {createClassOrganizer} from '../class-organizer-ui.js';
-import {sortBrowserItems,teacherGraceWarnings,teacherClassBoundary} from '../class-organization.js';
+import {classFilterStatus,sortBrowserItems,teacherGraceWarnings,teacherClassBoundary} from '../class-organization.js';
 import {browserSortHeader,decorateMenuIcons,renderBrowserRows,jumpToClassYear} from '../class-browser.js';
 import {searchTeachingClasses,findCurrentClassNameMatch} from '../cloud-portal-order.js';
 import {classesOutlineSchedule} from '../schedule-summary.js';
@@ -94,7 +94,14 @@ const canEdit=()=>Boolean(writes&&latest?.editable&&!busy);
 const courses=()=>latest?.dashboard?.classes_teaching||[];
 const classState=id=>latest?.classStates?.[id]||null;
 const button=(label,fn,cls='secondary',disabled=false)=>{const b=el('button',cls,label);b.type='button';b.disabled=disabled;b.onclick=fn;return b;};
-const command=async value=>{if(!canEdit())throw Error('This workspace is read-only.');await adapter.edit(value);};
+const command=async value=>{
+  if(!canEdit())throw Error('This workspace is read-only.');
+  await adapter.edit(value);
+  if(value.type==='lifecycle'){
+    const course=courses().find(c=>c.id===value.target_id);
+    if(course)organizer.includeStatus(classFilterStatus(course));
+  }
+};
 
 let refreshQueued=false;
 function refreshOrganizer(){
@@ -112,12 +119,12 @@ function visibleClassIds(){
 }
 async function completeDraftClassAddition(insertedIds,baseMessage){
   await refreshOrganizer();
+  if(insertedIds.length)organizer.includeStatus('draft');
   return finalizeAdditiveInsertion({
     insertedIds,
     itemLabel:'class',
     pluralLabel:'classes',
     baseMessage,
-    selectDraftFilter:()=>organizer.showDraft(),
     getVisibleIds:visibleClassIds,
     onStatus:reportStudioStatus
   });

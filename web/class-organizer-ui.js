@@ -229,10 +229,15 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
       }catch(error){onError(error.message);}finally{metadataBusy=false;node.disabled=false;onChange();}
     }});
   }
+  function includeStatus(status){
+    const {statuses}=selection;
+    if(view!=='teaching'||hideStatuses||!statuses.length||statuses.includes(status))return false;
+    return change({statuses:[...statuses,status]});
+  }
   function showDraft(){
     if(view!=='teaching'||hideStatuses)return false;
     const alreadyDraft=selection.statuses.length===1&&selection.statuses[0]==='draft';
     return change({statuses:['draft']})&&!alreadyDraft;
   }
-  return {load,assigned,rowRenderContext(course){return {account,view,tags:assigned(course),favorite:favorites.includes(course.id),metadataBusy};},dispose(){activePicker?.();tagResize?.disconnect();renderedSignature=null;renderedChildren=[];host.replaceChildren();},associations,mountTags,favorite,resetToReveal,showDraft,sortFor:level=>selection.sort[level],setSort:(level,key)=>change({sort:{...selection.sort,[level]:nextSort(selection.sort[level],key)}}),sortItems:(items,level)=>sortBrowserItems(items,selection.sort[level],level),classes:()=>sortBrowserItems(organizedClasses(courses,selection,memberships,Date.now(),favorites,order),selection.sort.classes,'classes'),get view(){return view;},badge(course){const span=document.createElement('span');span.className='content-badge';const count=openAssignmentCount(course);span.textContent=classFilterStatus(course)==='inactive'?`${count} open assignment${count===1?'':'s'}`:'';return span;}};
+  return {load,assigned,rowRenderContext(course){return {account,view,tags:assigned(course),favorite:favorites.includes(course.id),metadataBusy};},dispose(){activePicker?.();tagResize?.disconnect();renderedSignature=null;renderedChildren=[];host.replaceChildren();},associations,mountTags,favorite,resetToReveal,showDraft,includeStatus,sortFor:level=>selection.sort[level],setSort:(level,key)=>change({sort:{...selection.sort,[level]:nextSort(selection.sort[level],key)}}),sortItems:(items,level)=>sortBrowserItems(items,selection.sort[level],level),classes:()=>sortBrowserItems(organizedClasses(courses,selection,memberships,Date.now(),favorites,order),selection.sort.classes,'classes'),get view(){return view;},badge(course){const span=document.createElement('span');span.className='content-badge';const count=openAssignmentCount(course);span.textContent=classFilterStatus(course)==='inactive'?`${count} open assignment${count===1?'':'s'}`:'';return span;}};
 }
