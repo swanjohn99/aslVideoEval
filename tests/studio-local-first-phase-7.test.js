@@ -52,6 +52,8 @@ import {buildClassesOffline} from '../scripts/classes-offline-build.mjs';
 import {realpath,mkdtemp,cp,rm,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {studioAssets} from '../web/studio-shell-assets.js';
+import {installStudioWorker} from '../web/studio-shell.js';
 import {runInNewContext} from 'node:vm';
 
 const ownerGate=active=>({acquire:async()=>active,snapshot:()=>({active}),release(){}});
@@ -264,12 +266,17 @@ test('built shell installs actual module and worker dependencies, ignores APIs a
   await cp('shared',join(root,'shared'),{recursive:true});
   async function install(page){
     const listeners={},paths=[],keys=[];
-    const cache={addAll:async requests=>paths.push(...requests.map(req=>req.url)),
+    const cache={addAll:async requests=>paths.push(...requests.map(req=>req.url.replace('https://example.org',''))),
       match:async path=>({ok:true,url:'https://example.org'+path,headers:new Headers({'Content-Type':'text/html'})})};
     const self={location:{origin:'https://example.org'},addEventListener:(name,fn)=>{listeners[name]=fn;}};
-    const caches={open:async key=>{keys.push(key);return cache;}};
-    const script=await readFile(join(root,page+'-offline-sw.js'),'utf8');
-    runInNewContext(script,{self,caches,URL,Request:class{constructor(url){this.url=url;}}});
+    const caches={delete:async()=>true,open:async key=>{keys.push(key);return cache;}};
+    const script=page==='studio'?null:await readFile(join(root,page+'-offline-sw.js'),'utf8');
+    if(page==='studio'){
+      const release=await readFile(join(root,'release-id.js'),'utf8');
+      cache.match=async path=>({ok:true,url:'https://example.org'+path,headers:new Headers({
+        'Content-Type':'text/html','X-ClipResponse-Release':release.trim()})});
+      installStudioWorker({...self,caches},release.trim(),studioAssets);
+    }else runInNewContext(script,{self,caches,URL,Request:class{constructor(url){this.url=url;}}});
     let ready;
     listeners.install({waitUntil:p=>{ready=p;}});
     await ready;
@@ -282,11 +289,13 @@ test('built shell installs actual module and worker dependencies, ignores APIs a
     return keys[0];
   }
   await buildClassesOffline(root);
-  const before=await install('studio');
+  await writeFile(join(root,'release-id.js'),'release-a');
   await install('library');await install('classes');
-  const source=join(root,'studio-startup.js');
-  await writeFile(source,(await readFile(source,'utf8'))+'\n');
-  await buildClassesOffline(root);
+  await cp(join(root,'index.html'),join(root,'classes.html'));
+  const dependencies=await buildClassesOffline(root);
+  assert.deepEqual(studioAssets,dependencies);
+  const before=await install('studio');
+  await writeFile(join(root,'release-id.js'),'release-b');
   assert.notEqual(await install('studio'),before);
 });
 

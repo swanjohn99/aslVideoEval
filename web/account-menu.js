@@ -15,6 +15,12 @@ export async function clearOfflineShells(){
   try{localStorage.removeItem('clipresponse:studio-offline-account');}catch{}
   try{localStorage.removeItem('clipresponse:library-offline-account');}catch{}
   try{localStorage.removeItem('clipresponse:classes-offline-account');}catch{ /* Continue clearing caches if storage is unavailable. */ }
+  try{
+    for(const registration of await navigator.serviceWorker.getRegistrations()){
+      if(['/classes','/library','/studio'].includes(new URL(registration.scope).pathname))
+        await registration.unregister();
+    }
+  }catch{}
   try{for(const key of await caches.keys())if(key.startsWith('clipresponse-studio-shell-')||key.startsWith('clipresponse-library-shell-')||key.startsWith('clipresponse-classes2-shell-'))await caches.delete(key);}catch{}
 }
 

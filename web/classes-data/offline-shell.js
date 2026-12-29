@@ -2,7 +2,7 @@ const enabled=()=>['clipresponse-staging.michelle-boruah.workers.dev',
   'clipresponse-prototype.michelle-boruah.workers.dev'].includes(location.hostname)&&navigator.serviceWorker;
 export async function registerStudioOffline(){
   if(!enabled())return;
-  try{await navigator.serviceWorker.register('/studio-offline-sw.js',{scope:'/studio',updateViaCache:'none'});}catch{}
+  try{await navigator.serviceWorker.register('/studio-offline-sw.js',{scope:'/studio',type:'module',updateViaCache:'none'});}catch{}
 }
 export async function registerClassesOffline(onReady=()=>{}){
   if(!enabled()){onReady(false);return;}

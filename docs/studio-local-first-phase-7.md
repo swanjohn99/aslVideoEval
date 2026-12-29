@@ -17,7 +17,7 @@ Online identity and lifecycle checks remain startup dependencies. A controlled C
 
 ## Release and browser verification
 
-The builder follows HTML, scripts, templates, CSS and worker dependencies for separate Classes, Library and Studio caches on prototype and staging. Canonical routes are /classes, /library and /studio. API responses and media bypass the shell. Installation validates HTML and asset releases. Explicit reload can contact the server. Browser storage eviction or a missing account marker can require an online visit.
+The existing builder produces Classes and Library workers. Studio imports the built release ID in a module worker. Refresh studio-shell-assets.js when its dependency graph changes. The browserless test compares it with the same builder using index.html as input. Canonical routes are /classes, /library and /studio. API responses and media bypass the shell. Studio installation validates HTML and asset releases. Classes and Library retain the existing generated installation and navigation checks. Explicit reload can contact the server. Browser storage eviction or a missing account marker can require an online visit.
 
 Run the browserless suite with `node --test tests/studio-local-first-phase-7.test.js` alongside the earlier domain suites. It exercises production boundaries with controlled promises and generated workers. It does not establish end-to-end rendering or real browser lifecycle behavior.
 
