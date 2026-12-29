@@ -1489,6 +1489,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       lessonStudentThreads = state.student_threads || [];
       lessonTeacherRevision = state.teacher_revision ?? 0;
       lessonCommentsPrivate = Boolean(state.comments_private);
+    } else {
+      lessonTeacherComments = [];
+      lessonStudentThreads = [];
+      lessonTeacherRevision = 0;
+      lessonCommentsPrivate = Boolean(selected?.comments_private);
     }
     lessonPendingItems = Array.isArray(localData.pendingItems) ? localData.pendingItems : [];
     lessonReviewItems = Array.isArray(localData.reviewItems) ? localData.reviewItems : [];
@@ -1498,7 +1503,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   async function refreshLocalLessonProjection() {
     if (!commentController || !selected || selected.is_assignment) return false;
     if (typeof commentController.getLocalState === 'function') {
-      const localData = await commentController.getLocalState(selected.id, selected.class_id);
+      const localData = await commentController.getLocalState(selected.id, selected.class_id, {
+        commentsPrivate: Boolean(selected.comments_private)
+      });
       return applyLessonProjection(localData);
     }
     return false;
@@ -2611,6 +2618,16 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       if (!silent) say('');
       return {changed};
     } catch (error) {
+      if (!destroyed && !selected?.is_assignment && ([401, 403, 404].includes(error?.status) || error?.cacheInvalidated)) {
+        lessonTeacherComments = [];
+        lessonStudentThreads = [];
+        lessonTeacherRevision = 0;
+        lessonCommentsPrivate = Boolean(selected?.comments_private);
+        if (typeof commentController?.getLocalState === 'function') {
+          await refreshLocalLessonProjection();
+        }
+        renderComments();
+      }
       if (!silent) say(error?.message || 'Could not load discussion.', true);
       return {changed: false};
     }
@@ -2877,8 +2894,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       if (destroyed || !selected || selected.is_assignment) return;
       const expectedKey = JSON.stringify([selected.class_id, selected.id]);
       if (changedKey === expectedKey) {
-        void refreshLocalLessonProjection().then(updated => {
-          if (updated && !destroyed) renderComments();
+        void refreshLocalLessonProjection().then(() => {
+          if (!destroyed) renderComments();
         });
       }
     })

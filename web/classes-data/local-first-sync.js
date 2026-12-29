@@ -163,6 +163,64 @@ export function detectLostAcknowledgement({
 }
 
 /**
+ * Determines whether a mutation acknowledgement (including a `replayed: true`
+ * lost-acknowledgement response that omits the full collection) has a safe
+ * authoritative collection to advance the cached baseline, or whether the
+ * caller must fetch authoritative server state first.
+ */
+export function resolveReplayBaseline({
+  ack,
+  ackItems = null,
+  reconstructedItems = null,
+  hasCachedBaseline = false,
+  cachedRevision = null,
+  expectedRevision = null,
+  nextRevision = null
+}) {
+  if (Array.isArray(ackItems)) {
+    return {status: 'ready', items: ackItems};
+  }
+  if (!ack?.replayed) {
+    return {status: 'ready', items: Array.isArray(reconstructedItems) ? reconstructedItems : []};
+  }
+  if (
+    hasCachedBaseline &&
+    isValidRevision(cachedRevision) &&
+    isValidRevision(expectedRevision) &&
+    isValidRevision(nextRevision) &&
+    cachedRevision === expectedRevision &&
+    nextRevision === expectedRevision + 1 &&
+    Array.isArray(reconstructedItems)
+  ) {
+    return {status: 'ready', items: reconstructedItems};
+  }
+  return {status: 'fetch_required', items: null};
+}
+
+/**
+ * Picks the monotonically newer revisioned scope state so a late refresh or
+ * delayed acknowledgement never rolls back a newer cached revision or
+ * overwrites newer accepted content.
+ */
+export function selectMonotonicScopeBaseline(current, incoming) {
+  const curValid = Boolean(current && isValidRevision(current.revision) && Array.isArray(current.items));
+  const incValid = Boolean(incoming && isValidRevision(incoming.revision) && Array.isArray(incoming.items));
+  if (!curValid) return incValid ? incoming : null;
+  if (!incValid) return current;
+  if (current.revision > incoming.revision) {
+    return current;
+  }
+  if (incoming.revision > current.revision) {
+    return incoming;
+  }
+  return {
+    revision: incoming.revision,
+    items: incoming.items,
+    lastRequestId: incoming.lastRequestId || current.lastRequestId || null
+  };
+}
+
+/**
  * Separates a rejected head item and all of its transitively dependent
  * successors (`depends_on_request_id`) into `preserved`, leaving any
  * independent items in `remaining`.
