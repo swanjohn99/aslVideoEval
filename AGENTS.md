@@ -20,6 +20,33 @@ Confirm the actual branch/ref and its tip first, then read only the guides that 
 - **Protect data, access control, and student work:** Preserve server-enforced authorization, atomic saves, conflict detection, and accepted student work. Never run destructive deployments, data resets, or replacement of populated resources without explicit task-specific authorization.
 - **Git and check integrity:** Never force-push, rewrite history, push a detached HEAD, change remotes or global Git config, or bypass hooks or failing checks.
 
+## AI agent attribution on GitHub (all branches)
+
+Begin every new AI-authored GitHub issue description, PR description, issue comment, PR conversation comment, inline code-review comment/reply, and review submission (where a text body is supported) with a standalone Markdown attribution line, followed by a blank line and the message body:
+
+```markdown
+**Agent: <Provider> | <Cloud/Local/Unknown> [| <local hostname>] [| <agent application>]**
+```
+
+Examples:
+- `**Agent: ChatGPT | Cloud**`
+- `**Agent: Google | Cloud | Antigravity**`
+- `**Agent: OpenAI | Local | Windows-PC | Codex**`
+- `**Agent: Anthropic | Local | Mac-M4 | Claude Code**`
+- `**Agent: OpenAI | Local | Unknown | Codex**`
+- `**Agent: Unknown | Unknown**`
+
+Rules:
+- **Provider** (mandatory): high-level provider identity (e.g. `ChatGPT`/`OpenAI`, `Google`, `Anthropic`); no model versions required.
+- **Environment** (mandatory): `Cloud` (hosted service/remote VM), `Local` (user's own machine), or `Unknown`—classify where the agent actually executes, not LLM inference or GitHub.
+- **Local hostname**: required for `Local` using the short machine name from `hostname` (no domain suffix, IP, username, or paths), or `Unknown` if unavailable. Omit ephemeral cloud hostnames.
+- **Agent application** (optional): e.g. `Codex`, `Antigravity`, `Claude Code`, `Cursor`; never substitute application for provider.
+- **Fallbacks & hygiene**: never guess missing fields—use `Unknown`. Each posting agent identifies itself; preserve original attribution when editing an existing comment, and post a separate comment for substantive work by another agent. Do not expose credentials, environment dumps, IP addresses, or unnecessary paths. Human comments and non-AI CI/bot messages are exempt; no retroactive edits required.
+
+Usage:
+- **Local / Cloud with shell (`gh`):** `node scripts/agent-comment.mjs --provider <Provider> --env <Cloud|Local|Unknown> [--app <App>] [--issue <n> | --pr <n>] [--body <text> | --body-file <path|->]`. Local hostname is auto-detected (or `Unknown` if unavailable); omit `--issue`/`--pr` (or pass `--format-only`) to emit formatted Markdown for PR descriptions, reviews, or other APIs.
+- **Connector-only (no shell/helper):** manually prepend the identical `**Agent: ...**` line and a blank line before posting via the GitHub connector/API.
+
 ## Stable UI controls
 
 - Preserve DOM structure, IDs, functional classes, data attributes and event bindings during cosmetic edits wherever practical. Explain necessary structural changes in the PR. Apply the same convention to templates and dynamically rendered controls.
