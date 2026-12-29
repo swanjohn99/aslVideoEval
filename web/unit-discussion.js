@@ -825,6 +825,8 @@ function normalizeDiscussionOptions(options = {}) {
     onInstructionAction: null,
     onSaveInstructionRecords: null,
     onQueueInstructionVideo: null,
+    onAcceptInstructionVideo: null,
+    onAcceptTimedInstructionVideo: null,
     fromClasses: false,
     backHref: null,
     backLabel: 'Back to Classes',
@@ -857,6 +859,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     draftStorage,
     onSaveInstructionRecords,
     onQueueInstructionVideo,
+    onAcceptInstructionVideo,
+    onAcceptTimedInstructionVideo,
     onReviewCounts,
     getFeedbackShortcuts,
     stageHeaderTarget = null,
@@ -1338,9 +1342,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       canView: () => !destroyed && focusedVideoInstanceId === owner.videoInstanceId || !destroyed,
       canEdit: () => canEditAnnotations,
       seek: sec => seek(sec),
-      ...(isInstruction ? {} : {
-        acceptVideo: ({file: videoFile, annotation}) => acceptStudentTimedFeedbackVideo(studentId, videoFile, annotation)
-      }),
+      ...(isInstruction
+        ? (typeof onAcceptTimedInstructionVideo === 'function'
+            ? {acceptVideo: ({file: videoFile, annotation}) => onAcceptTimedInstructionVideo({file: videoFile, annotation})}
+            : {})
+        : {acceptVideo: ({file: videoFile, annotation}) => acceptStudentTimedFeedbackVideo(studentId, videoFile, annotation)}),
       save: async (annotation, remove) => {
         if (isInstruction) {
           const next = instructionAnnotations.filter(a => a.id !== annotation.id);
@@ -1672,12 +1678,20 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         await onSaveInstructionRecords({comments: workingComments, annotations: instructionAnnotations});
         instructionComments = workingComments;
       }
-      await onQueueInstructionVideo(pendingFile, {commentId, richText: [], body: '', status, createdAt: now + 1});
+      const queued = await onQueueInstructionVideo(pendingFile, {commentId, richText: [], body: '', status, createdAt: now + 1});
+      if (Array.isArray(queued?.item?.comments)) {
+        instructionComments = queued.item.comments.filter(c => c && c.purpose === 'instruction');
+      } else if (queued?.comment && !instructionComments.some(c => c?.id === queued.comment.id)) {
+        instructionComments = [...instructionComments, queued.comment];
+      }
       if (hasText) clearActiveDraft();
       closeComposer();
       renderComments();
-      if (latestTextRecord) loadStageVideo(latestTextRecord, null);
-      say('Video saved locally. Synchronizing…');
+      if (queued?.comment && queued?.videoPlacement) loadStageVideo(queued.comment, queued.videoPlacement);
+      else if (latestTextRecord) loadStageVideo(latestTextRecord, null);
+      say(globalThis.navigator?.onLine === false
+        ? 'Instruction video saved on this device. Will synchronize when reconnected.'
+        : 'Instruction video saved on this device. Synchronizing…');
       return;
     }
     if (pendingFile) {
@@ -1742,6 +1756,16 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     );
   }
 
+  function isInstructionVideoIntent(intent = composerIntent) {
+    return Boolean(
+      embedded &&
+      isTeacher &&
+      selected &&
+      intent?.purpose === 'instruction' &&
+      (typeof onAcceptInstructionVideo === 'function' || typeof onQueueInstructionVideo === 'function')
+    );
+  }
+
   function lessonScopeContext(intent) {
     if (isTeacher && intent?.studentId) {
       const thread = lessonStudentThreads.find(t => t.student_id === intent.studentId);
@@ -1794,6 +1818,47 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       return applyLessonProjection(localData);
     }
     return false;
+  }
+
+  async function acceptAndDisplayInstructionVideo(file) {
+    if (!selected || !composerIntent) throw new Error('Instruction context is unavailable.');
+    const handler = typeof onAcceptInstructionVideo === 'function'
+      ? onAcceptInstructionVideo
+      : onQueueInstructionVideo;
+    if (typeof handler !== 'function') throw new Error('Instruction video saving is unavailable.');
+    const result = await handler(file, {
+      commentId: uid(),
+      videoInstanceId: uid(),
+      richText: [],
+      body: '',
+      status: 'published',
+      createdAt: Date.now()
+    });
+    if (Array.isArray(result?.item?.comments)) {
+      instructionComments = result.item.comments.filter(c => c && c.purpose === 'instruction');
+    } else if (result?.comment && !instructionComments.some(c => c?.id === result.comment.id)) {
+      instructionComments = [...instructionComments, result.comment];
+    }
+    if (Array.isArray(result?.item?.annotations)) {
+      instructionAnnotations = result.item.annotations.filter(a => a && a.purpose === 'timedInstruction');
+    }
+    // Preserve any unfinished written draft in the composer across video acceptance.
+    const hasDraft = composerOpen && hasUnsavedComposerDraft(currentComposerDraftPayload().draft);
+    if (!hasDraft) {
+      closeComposer();
+    } else {
+      clearPendingVideo();
+    }
+    renderComments();
+    const acceptedComment = result?.comment || null;
+    const videoPlacement = result?.videoPlacement || acceptedComment?.content?.videos?.[0] || null;
+    if (acceptedComment && videoPlacement) {
+      loadStageVideo(acceptedComment, videoPlacement);
+    }
+    say(globalThis.navigator?.onLine === false
+      ? 'Instruction video saved on this device. Will synchronize when reconnected.'
+      : 'Instruction video saved on this device. Synchronizing…');
+    return result;
   }
 
   async function acceptAndDisplayLessonVideo(file) {
@@ -3121,18 +3186,20 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       const file = fileInput.files?.[0];
       fileInput.value = '';
       if (!file) return;
-      if (isStudentAssignmentVideoIntent() || isLessonDiscussionVideoIntent() || isTeacherGeneralFeedbackVideoIntent()) {
+      if (isStudentAssignmentVideoIntent() || isLessonDiscussionVideoIntent() || isTeacherGeneralFeedbackVideoIntent() || isInstructionVideoIntent()) {
         const isLesson = isLessonDiscussionVideoIntent();
         const isFeedback = isTeacherGeneralFeedbackVideoIntent();
+        const isInstruction = isInstructionVideoIntent();
         openVideoPopup({
           file,
           src: null,
           assetId: null,
-          title: file.name || (isFeedback ? 'Review feedback video' : (isLesson ? 'Review video before posting' : 'Review video before submitting')),
+          title: file.name || (isInstruction ? 'Review instruction video' : (isFeedback ? 'Review feedback video' : (isLesson ? 'Review video before posting' : 'Review video before submitting'))),
           storage,
           onUse: async acceptedFile => {
             acceptedFile.recordingSource = 'uploaded';
-            if (isFeedback) await acceptAndDisplayTeacherGeneralVideo(acceptedFile);
+            if (isInstruction) await acceptAndDisplayInstructionVideo(acceptedFile);
+            else if (isFeedback) await acceptAndDisplayTeacherGeneralVideo(acceptedFile);
             else if (isLesson) await acceptAndDisplayLessonVideo(acceptedFile);
             else await acceptAndDisplayStudentVideo(acceptedFile);
           }
@@ -3239,7 +3306,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     const isStudentVideo = isStudentAssignmentVideoIntent();
     const isLessonVideo = isLessonDiscussionVideoIntent();
     const isFeedbackVideo = isTeacherGeneralFeedbackVideoIntent();
-    const immediateVideoAcceptance = isStudentVideo || isLessonVideo || isFeedbackVideo;
+    const isInstructionVideo = isInstructionVideoIntent();
+    const immediateVideoAcceptance = isStudentVideo || isLessonVideo || isFeedbackVideo || isInstructionVideo;
     const timeLimitSeconds = isSub
       ? (selected?.assessment?.time_limit_seconds ?? selected?.time_limit_seconds ?? null)
       : null;
@@ -3253,6 +3321,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       onClose: () => { recordingActive = false; },
       onSubmit: async recordedFile => {
         recordedFile.recordingSource = 'camera';
+        if (isInstructionVideo) {
+          await acceptAndDisplayInstructionVideo(recordedFile);
+          return;
+        }
         if (isStudentVideo) {
           await acceptAndDisplayStudentVideo(recordedFile);
           return;

@@ -542,9 +542,15 @@ export function mountTeacherEvaluation(root, {
     } else {
       renderTimeline();
     }
-    report(savedAnnotation.status === 'published'
-      ? 'Feedback video saved on this device. Synchronizing…'
-      : 'Feedback video saved on this device as draft.');
+    if (current.purpose === 'timedInstruction') {
+      report(globalThis.navigator?.onLine === false
+        ? 'Timed instruction video saved on this device.'
+        : 'Timed instruction video saved on this device. Synchronizing…');
+    } else {
+      report(savedAnnotation.status === 'published'
+        ? 'Feedback video saved on this device. Synchronizing…'
+        : 'Feedback video saved on this device as draft.');
+    }
   }
 
   async function queueClip({current, target}, chosenFile) {

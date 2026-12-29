@@ -248,10 +248,10 @@ export function mountLibraryClassesView({
     return work;
   }
 
-  async function mutateEntry(entry,command){
+  async function mutateEntry(entry,command,{backgroundCommit=false}={}){
     if(readOnly())throw Error('This Library tab is read-only.');
     const next=editLibraryTree(entry,command);
-    await workspace.save(next);
+    await workspace.save(next,backgroundCommit?{backgroundCommit:true}:undefined);
     treeState.openRoots.add(entry.id);
     if((command.type==='add'||command.type==='insert'||command.type==='duplicate')&&entry.library_type==='class'){
       if(command.id!==entry.id)treeState.openUnits.add(command.id);
@@ -554,12 +554,12 @@ export function mountLibraryClassesView({
       onSave:async fields=>{
         if(isNew){
           const created=prepareLibraryEntryForCreation(fields,'response');
-          await (typeof workspace.create==='function'?workspace.create(created):workspace.save(created));
+          await (typeof workspace.create==='function'?workspace.create(created,{backgroundCommit:true}):workspace.save(created,{backgroundCommit:true}));
           closeInlineEditor({confirmDirty:false});
           await localCatalog();
-          await reportAddedEntries([created.id],pendingSummary()||'Feedback saved.');
+          await reportAddedEntries([created.id],pendingSummary()||'Feedback saved on this device.');
         }else{
-          await mutateEntry(entry,{type:'patch',id:entry.id,fields});
+          await mutateEntry(entry,{type:'patch',id:entry.id,fields},{backgroundCommit:true});
           closeInlineEditor({confirmDirty:false});
           renderRows();
         }

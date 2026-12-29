@@ -164,6 +164,7 @@ export function buildDeleteInstructionPatch(item, targetId, {locked = false, rea
 export function buildReplaceVideoPatch(item, targetId, {
   assetId = null,
   videoInstanceId = null,
+  newVideoInstanceId = null,
   detachAnnotations = false,
   now = Date.now(),
   readOnly = false
@@ -191,7 +192,7 @@ export function buildReplaceVideoPatch(item, targetId, {
   }
 
   // Always mint a new immutable instanceId on replacement, even for identical bytes.
-  const freshInstanceId = newId();
+  const freshInstanceId = nonEmpty(newVideoInstanceId) || newId();
   const nextVideos = target.content.videos.map(v =>
     v.instanceId === oldPlacement.instanceId
       ? {instanceId: freshInstanceId, assetId: nextAssetId}
