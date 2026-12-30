@@ -1017,8 +1017,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   function selectQuizStudentForReview(studentId) {
     if (!isTeacher || embedded || !selected?.is_assignment) return;
-    selectedQuizStudentId = studentId && assignmentResponsesByStudent.has(studentId) ? studentId : null;
-    if (selectedQuizStudentId) {
+    const nextStudentId = studentId && assignmentResponsesByStudent.has(studentId) ? studentId : null;
+    if (nextStudentId === selectedQuizStudentId) return;
+    if (nextStudentId) {
       const currentHasQuiz = Boolean(
         focusedRecord?.purpose === 'instruction' &&
         focusedVideoInstanceId &&
@@ -1033,12 +1034,17 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
           );
           const placement = targetInst?.content?.videos?.find(v => v.instanceId === firstQuizAnn.videoInstanceId) || null;
           if (targetInst && placement) {
+            if (teacherEvaluation && !teacherEvaluation.close()) return;
+            selectedQuizStudentId = nextStudentId;
             loadStageVideo(targetInst, placement);
+            renderComments();
+            return;
           }
         }
       }
     }
-    syncEvaluationContext();
+    if (!syncEvaluationContext({reviewStudentId: nextStudentId})) return;
+    selectedQuizStudentId = nextStudentId;
     renderComments();
   }
 
@@ -1664,17 +1670,17 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     appendStudioMarkers(markersEl, timed, player.duration || 1, seek);
   }
 
-  function syncEvaluationContext() {
-    if (!teacherEvaluation) return;
+  function syncEvaluationContext({reviewStudentId = selectedQuizStudentId} = {}) {
+    if (!teacherEvaluation) return true;
     if (!focusedVideoInstanceId || !focusedRecord) {
       teacherEvaluation.close(true);
-      return;
+      return true;
     }
     const isInstruction = focusedRecord.purpose === 'instruction';
     const isVideoSub = focusedRecord.purpose === 'videoSubmission';
     if (!isInstruction && !isVideoSub) {
       teacherEvaluation.close(true);
-      return;
+      return true;
     }
     const policy = currentPolicy({record: focusedRecord, videoInstanceId: focusedVideoInstanceId});
     const studentId = isVideoSub ? focusedRecord.authorId : null;
@@ -1688,25 +1694,26 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       ? policy.can(instructionPurpose === 'quizQuestion' ? 'addQuizQuestion' : 'addTimedInstruction')
       : policy.can('addTimedFeedback');
 
+    const targetStudentId = reviewStudentId || null;
     const isTeacherQuizReview = Boolean(
       !embedded &&
       isTeacher &&
       selected?.is_assignment &&
       isInstruction &&
       instructionPurpose === 'quizQuestion' &&
-      selectedQuizStudentId &&
-      assignmentResponsesByStudent.has(selectedQuizStudentId)
+      targetStudentId &&
+      assignmentResponsesByStudent.has(targetStudentId)
     );
     if (isTeacherQuizReview) {
-      const studentResp = assignmentResponsesByStudent.get(selectedQuizStudentId);
+      const studentResp = assignmentResponsesByStudent.get(targetStudentId);
       const answersList = studentResp?.server?.submitted_data?.quizAnswers || [];
       const answersMap = new Map(answersList.filter(a => a?.questionId).map(a => [a.questionId, a]));
       const correctnessMap = computeQuizCorrectness(instructionAnnotations, answersList);
       const publishedQuizEntries = currentEntries.filter(a => a && a.purpose === 'quizQuestion' && a.status === 'published');
-      teacherEvaluation.open({
-        key: JSON.stringify([selected.id, focusedVideoInstanceId, selectedQuizStudentId]),
+      return teacherEvaluation.open({
+        key: JSON.stringify([selected.id, focusedVideoInstanceId, targetStudentId]),
         title: selected.title || 'Studio',
-        owner: currentOwner(selectedQuizStudentId),
+        owner: currentOwner(targetStudentId),
         authorId: userId || 'teacher',
         purpose: 'timedFeedback',
         isQuizReview: true,
@@ -1717,22 +1724,21 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         getQuizAnswer: questionId => answersMap.get(questionId) || null,
         getQuizCorrectness: questionId => correctnessMap[questionId] ?? null,
         getQuestionFeedback: questionId =>
-          (assignmentResponsesByStudent.get(selectedQuizStudentId)?.teacherFeedbackDoc?.annotations || [])
+          (assignmentResponsesByStudent.get(targetStudentId)?.teacherFeedbackDoc?.annotations || [])
             .find(a => a && a.purpose === 'timedFeedback' && a.questionId === questionId) || null,
         seek: sec => seek(sec),
         acceptVideo: async ({file: videoFile, annotation}) => {
-          const res = await acceptStudentTimedFeedbackVideo(selectedQuizStudentId, videoFile, annotation);
+          const res = await acceptStudentTimedFeedbackVideo(targetStudentId, videoFile, annotation);
           return {...res, entries: publishedQuizEntries};
         },
         save: async (annotation, remove) => {
-          const res = await saveStudentTimedFeedbackAnnotation(selectedQuizStudentId, annotation, remove);
+          const res = await saveStudentTimedFeedbackAnnotation(targetStudentId, annotation, remove);
           return {entries: publishedQuizEntries, queued: res.queued};
         }
       }, {show: false});
-      return;
     }
 
-    teacherEvaluation.open({
+    return teacherEvaluation.open({
       key,
       title: selected.title || 'Studio',
       owner,
@@ -1796,6 +1802,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   }
 
   async function acceptStudentTimedFeedbackVideo(studentId, file, annotation) {
+    if (annotation?.owner?.studentId && String(annotation.owner.studentId) !== String(studentId)) {
+      throw new Error('Feedback target student mismatch.');
+    }
     const resp = assignmentResponsesByStudent.get(studentId);
     if (!resp) throw new Error('Student response not loaded.');
     if (!teacherFeedbackStore) throw new Error('Teacher feedback session unavailable.');
@@ -1816,6 +1825,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   }
 
   async function saveStudentTimedFeedbackAnnotation(studentId, annotation, remove) {
+    if (annotation?.owner?.studentId && String(annotation.owner.studentId) !== String(studentId)) {
+      throw new Error('Feedback target student mismatch.');
+    }
     const resp = assignmentResponsesByStudent.get(studentId);
     if (!resp) throw new Error('Student response not loaded.');
     if (!teacherFeedbackStore) throw new Error('Teacher feedback session unavailable.');
