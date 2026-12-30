@@ -4,9 +4,9 @@ import {
   RECORD_SCHEMA_VERSION,
   collectContentAssetIds,
   collectRecordAssetIds,
-  hasCanonicalQuizQuestions,
   hasMeaningfulAnnotation,
   hasPublicAnnotationContent,
+  isCanonicalQuizAssignment,
   projectAnnotationForStudent,
   projectCommentForStudent,
   resolveVideoPlacement,
@@ -391,7 +391,7 @@ export async function loadStudentAssignmentAttempts(database,studentId,assignmen
 }
 
 async function verifyAttemptStartEligibility(db,{studentId,assignmentId,assignmentVersion,matchedItem}){
-  if(hasCanonicalQuizQuestions(matchedItem)){
+  if(isCanonicalQuizAssignment(matchedItem)){
     throw err('INVALID_REQUEST','Recording attempts do not apply to video quizzes.',400);
   }
   const priorResp=await db.prepare(
@@ -935,7 +935,7 @@ export async function saveStudentResponse(
     liveSourceIds=await assertLinkedSourcesLive(db,matchedItem);
   }
 
-  const isQuizAssignment=hasCanonicalQuizQuestions(matchedItem,{publishedOnly:true});
+  const isQuizAssignment=isCanonicalQuizAssignment(matchedItem);
   const studentPolicy=evaluateStudioPolicy({
     role:'student',
     mode:'participation',

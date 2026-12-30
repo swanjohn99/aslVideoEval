@@ -488,6 +488,7 @@ async function materializeLeafItem(entry,itemType,{
   applyLeafMetadata(item,entry,existingItem,{itemType,mode,slotId,sourceChain,libraryId});
   if(itemType==='assignment'){
     applyAssignmentScheduleAndVersion(item,existingItem,occurrenceId);
+    if(entry.quiz_mode===true)item.quiz_mode=true;
     const override=existingItem&&own(existingItem,'response_mode_override')
       ?existingItem.response_mode_override
       :(mode!=='copy'?null:undefined);

@@ -1,5 +1,5 @@
 import {isDirectLink} from '../../../shared/classes-data/instructional-permissions.js';
-import {hasCanonicalQuizQuestions} from '../../../shared/classes-data/studio-records.js';
+import {isCanonicalQuizAssignment} from '../../../shared/classes-data/studio-records.js';
 import {createAssessmentEditor} from '../assessment-editor.js';
 import {createScheduleSection} from './schedule-section.js';
 import {createClassSettingsSection} from './class-settings-section.js';
@@ -23,7 +23,7 @@ export function studioEditUrl({kind,item,unit,course}){
 }
 
 function composeLibraryNodeSections(kind,item,factories){
-  return kind==='assignment'&&!hasCanonicalQuizQuestions(item)?[(factories.assessment||createAssessmentEditor)(item,{libraryMode:true})]:[];
+  return kind==='assignment'&&!isCanonicalQuizAssignment(item)?[(factories.assessment||createAssessmentEditor)(item,{libraryMode:true})]:[];
 }
 function resolveInheritedResponseMode(item){
   return item.expected_response_format??(item.response_mode_override===null?item.assessment?.response_mode:null);
@@ -38,7 +38,7 @@ export function composeNodeSections({kind,item,course,unit,renameOnly=false,clas
   const sections=[schedule];
   if(classSettings){sections.push(classSettings);classSettings.element?.addEventListener?.('input',()=>schedule.refresh?.());classSettings.element?.addEventListener?.('change',()=>schedule.refresh?.());}
   if(kind==='assignment'){
-    if(!hasCanonicalQuizQuestions(item)){
+    if(!isCanonicalQuizAssignment(item)){
       sections.push((factories.assessment||createAssessmentEditor)(item,{inheritedResponseMode:resolveInheritedResponseMode(item)}));
     }
     sections.push(schedule.assignmentDeadline);
@@ -111,7 +111,7 @@ function configureClassesAssignmentExtras({body,callout,mode,kind,item,renameOnl
   }else banner.remove();
   if(!isClassesAssignment)return;
   if(assignmentAccessOptions)mountAccessCallout(callout,assignmentAccessOptions);
-  if(!hasCanonicalQuizQuestions(item)&&assignmentAccommodationsOptions){
+  if(!isCanonicalQuizAssignment(item)&&assignmentAccommodationsOptions){
     mountAccommodationsCallout(callout,assignmentAccommodationsOptions);
   }
 }

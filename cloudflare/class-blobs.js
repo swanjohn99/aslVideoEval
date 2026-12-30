@@ -10,7 +10,7 @@ import {isInactiveClass,projectStudentClass,collectStudentAssetIds} from '../sha
 import {accessStatements,syncGuard,validateSync} from './assignment-sync.js';
 import {freezeClassLinks,isLinkedAssignment} from '../shared/classes-data/library-model.js';
 import {defaultAssessment} from '../shared/classes-data/instructional-content.js';
-import {hasCanonicalQuizQuestions} from '../shared/classes-data/studio-records.js';
+import {isCanonicalQuizAssignment} from '../shared/classes-data/studio-records.js';
 import {defaultAccommodation,isDefaultAccommodation,validateAccommodation,resolveEffectiveAssessment} from '../shared/classes-data/accommodations.js';
 
 const MAX_CLASS_BLOB_BYTES=1_800_000;
@@ -62,7 +62,7 @@ function applyStudentAccommodations(course,accommodationMap){
       items:Array.isArray(unit?.items)?unit.items.map(item=>{
         if(item?.type!=='assignment')return item;
         const acc=accommodationMap.get(item.id);
-        if(!acc||isDefaultAccommodation(acc)||hasCanonicalQuizQuestions(item))return item;
+        if(!acc||isDefaultAccommodation(acc)||isCanonicalQuizAssignment(item))return item;
         return {
           ...item,
           assessment:resolveEffectiveAssessment(item.assessment,acc)
@@ -1400,7 +1400,7 @@ export async function loadTeacherAssignmentAccommodations(database,teacherId,cla
   try{course=head.teacher_data?await gunzipClassJson(head.teacher_data):null;}catch{course=null;}
   const item=findAssignmentInCourse(course,assignmentId);
   if(!item)throw invalidRequest('Assignment not found in this class.','NOT_FOUND',404);
-  const isQuiz=hasCanonicalQuizQuestions(item);
+  const isQuiz=isCanonicalQuizAssignment(item);
   const defaults=item.assessment?.type==='submission'?item.assessment:defaultAssessment('submission');
   const restricted=Boolean(head.restricted);
   const {results}=await db.prepare(`
@@ -1458,7 +1458,7 @@ export async function saveTeacherAssignmentAccommodation(database,teacherId,/** 
   try{course=owned.teacher_data?await gunzipClassJson(owned.teacher_data):null;}catch{course=null;}
   const item=findAssignmentInCourse(course,assignmentId);
   if(!item)throw invalidRequest('Assignment not found in this class.','NOT_FOUND',404);
-  if(hasCanonicalQuizQuestions(item)){
+  if(isCanonicalQuizAssignment(item)){
     throw invalidRequest('Recording accommodations do not apply to video quizzes.');
   }
   const member=await db.prepare(

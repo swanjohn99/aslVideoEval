@@ -5,7 +5,7 @@ import {contentKindIcon} from './class-browser.js';
 import {exportBranchToLibrary,validateLibraryEntry,collectLibraryTreeIds,collisionSafeAllocator,prepareLibraryEntryForCreation,prepareLibraryChildInsertion} from '../shared/classes-data/library-model.js';
 import {isDirectLink,formatDetachConfirmation} from '../shared/classes-data/instructional-permissions.js';
 import {EXPECTED_RESPONSE_FORMAT_OPTIONS} from '../shared/classes-data/instructional-content.js';
-import {hasCanonicalQuizQuestions} from '../shared/classes-data/studio-records.js';
+import {isCanonicalQuizAssignment} from '../shared/classes-data/studio-records.js';
 import {libraryStudioUrl} from './classes-data/library-catalog.js';
 import {libraryStudioDisabledReason} from './classes-data/library-authoring-source.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
@@ -40,7 +40,7 @@ const directLink=isDirectLink;
 const children=node=>node.units||node.items||[];
 function applyLibraryPatch(node,kind,fields){
   if(Object.hasOwn(fields,'title'))node.title=String(fields.title||'').trim();
-  if(kind==='assignment'&&!hasCanonicalQuizQuestions(node)&&Object.hasOwn(fields,'expected_response_format')){
+  if(kind==='assignment'&&!isCanonicalQuizAssignment(node)&&Object.hasOwn(fields,'expected_response_format')){
     node.expected_response_format=fields.expected_response_format;
   }
   if(kind==='response'){
@@ -82,7 +82,7 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
     case 'rename':
       node.title=String(command.title||'').trim();break;
     case 'format':
-      if(kind!=='assignment'||hasCanonicalQuizQuestions(node))throw Error('Only submission assignments have a response format.');
+      if(kind!=='assignment'||isCanonicalQuizAssignment(node))throw Error('Only submission assignments have a response format.');
       node.expected_response_format=command.value;break;
     case 'patch':
       applyLibraryPatch(node,kind,command.fields||{});break;
@@ -243,7 +243,7 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
     if(isUnit)row.append(addChildMenu(node,'assignment'),addChildMenu(node,'lesson'));
     else{
       edit(node,row);
-      if(nodeKind==='assignment'&&!hasCanonicalQuizQuestions(node))row.append(editButton('Edit',event=>openEdit(node,{returnFocus:event.currentTarget}),'primary'));
+      if(nodeKind==='assignment'&&!isCanonicalQuizAssignment(node))row.append(editButton('Edit',event=>openEdit(node,{returnFocus:event.currentTarget}),'primary'));
     }
     row.append(createRowMenu('More options ⌄',menuChoices));
   };
@@ -279,7 +279,7 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
   if(entry.library_type==='class')actions.append(addChildMenu(entry,'unit'));
   if(entry.library_type==='unit')actions.append(addChildMenu(entry,'assignment'),addChildMenu(entry,'lesson'));
   edit(entry,actions);
-  if(entry.library_type==='assignment'&&!hasCanonicalQuizQuestions(entry)){
+  if(entry.library_type==='assignment'&&!isCanonicalQuizAssignment(entry)){
     actions.append(editButton('Edit settings',event=>openEdit(entry,{returnFocus:event.currentTarget}),'primary','edit-library-settings'));
   }
   actions.append(
@@ -495,7 +495,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       return items+' '+(items===1?'item':'items');
     }
     if(entry.library_type==='assignment'){
-      if(hasCanonicalQuizQuestions(entry))return 'Assignment · Quiz';
+      if(isCanonicalQuizAssignment(entry))return 'Assignment · Quiz';
       const fmt=EXPECTED_RESPONSE_FORMAT_OPTIONS.find(([val])=>val===(entry.expected_response_format||'choice'))?.[1];
       return fmt?'Assignment · '+fmt:'Assignment';
     }

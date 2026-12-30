@@ -8,7 +8,8 @@ import {createStudentResponseStore} from '../../../web/classes-data/student-resp
 import {applyInstructionalPatch} from '../../../web/classes-data/classes-instructional-patch.js';
 import {patchLibraryEntryContent} from '../../../web/classes-data/library-instructional-patch.js';
 import {createRichTextParagraph} from '../../../shared/classes-data/studio-records.js';
-import {defaultAssessment} from '../../../shared/classes-data/instructional-content.js';
+import {defaultAssessment, validateInstructionalContent} from '../../../shared/classes-data/instructional-content.js';
+import {instantiateFromLibrary} from '../../../shared/classes-data/library-model.js';
 
 const migrations = await Promise.all([
   '0127_class_blobs.sql',
@@ -328,4 +329,149 @@ test('studentResponseStore.submitQuizAnswer validates 4000-char limit locally an
   assert.equal(record.server.submitted_data.quizAnswers[0].selectedOptionId, 'opt-a');
   assert.equal(record.server.submitted_at, null);
   store.close();
+});
+
+test('instantiateFromLibrary preserves empty quiz_mode on copied and linked assignments', async () => {
+  const libAssignment = {
+    id: 'lib-a1',
+    library_type: 'assignment',
+    title: 'Empty Quiz Template',
+    revision: 1,
+    tags: [],
+    favorite: false,
+    expected_response_format: 'choice',
+    quiz_mode: true,
+    comments: [{
+      id: 'lc1',
+      owner: {scope: 'library', libraryType: 'assignment', entryId: 'lib-a1', itemId: 'lib-a1'},
+      authorId: 'teacher-1',
+      authorRole: 'teacher',
+      purpose: 'instruction',
+      content: {richText: [], videos: [{instanceId: 'lvi1', assetId: 'asset-v1'}]},
+      status: 'published',
+      parentId: null,
+      videoInstanceId: null,
+      timestampMs: null,
+      createdAt: 1000,
+      updatedAt: 1000
+    }]
+  };
+  let seq = 1;
+  const allocate = () => `occ-${seq++}`;
+  const copied = await instantiateFromLibrary(libAssignment, {
+    parentCourseId: 'c1',
+    mode: 'copy',
+    allocate
+  });
+  const linked = await instantiateFromLibrary(libAssignment, {
+    parentCourseId: 'c1',
+    mode: 'link',
+    allocate
+  });
+  assert.equal(copied.quiz_mode, true);
+  assert.equal(linked.quiz_mode, true);
+});
+
+test('empty quiz assignments can be saved as draft but cannot be published until a published question exists', () => {
+  const baseAssignment = {
+    id: 'a-draft',
+    type: 'assignment',
+    title: 'Draft Quiz',
+    publication_state: 'draft',
+    quiz_mode: true,
+    assessment: defaultAssessment('submission'),
+    comments: [],
+    annotations: []
+  };
+  // Allowed as draft with 0 questions
+  assert.doesNotThrow(() => validateInstructionalContent(baseAssignment));
+
+  // Blocked when published with 0 questions
+  assert.throws(
+    () => validateInstructionalContent({...baseAssignment, publication_state: 'published'}),
+    /Cannot publish a quiz assignment until at least one published quiz question exists/
+  );
+
+  // Still blocked when published with only a draft question
+  assert.throws(
+    () => validateInstructionalContent({
+      ...baseAssignment,
+      publication_state: 'published',
+      annotations: [{id: 'q1', purpose: 'quizQuestion', status: 'draft'}]
+    }),
+    /Cannot publish a quiz assignment until at least one published quiz question exists/
+  );
+
+  // Allowed when published with at least one published quizQuestion
+  assert.doesNotThrow(() => validateInstructionalContent({
+    ...baseAssignment,
+    publication_state: 'published',
+    annotations: [{id: 'q1', purpose: 'quizQuestion', status: 'published'}]
+  }));
+});
+
+test('saveStudentResponse rejects ordinary submissions whenever quiz_mode is enabled even with zero questions', async () => {
+  const {db, sqlite} = await makeQuizEnv();
+  const course = {
+    id: 'c2',
+    title: 'ASL 2',
+    publication_state: 'published',
+    starts_at: 1000,
+    ends_at: 9999999999999,
+    units: [{
+      id: 'u2',
+      title: 'Unit 2',
+      publication_state: 'published',
+      starts_at: 1000,
+      ends_at: 9999999999999,
+      items: [{
+        id: 'a-empty-quiz',
+        type: 'assignment',
+        title: 'Empty Quiz Mode Assignment',
+        publication_state: 'published',
+        starts_at: 1000,
+        ends_at: 9999999999999,
+        closes_at: 9999999999999,
+        definition_revision: 'rev1',
+        quiz_mode: true,
+        comments: [],
+        annotations: [],
+        assessment: defaultAssessment('submission')
+      }]
+    }]
+  };
+  const teacherBlob = await gzipJsonBytes(course);
+  sqlite.prepare(`
+    INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,last_save_id,teacher_data,student_data,marked_for_deletion,updated_at)
+    VALUES ('c2','teacher-1',1,1,1,'save-2',?,?,0,1000)
+  `).run(teacherBlob, teacherBlob);
+  sqlite.prepare(`
+    INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES ('m2','c2','s@example.edu','student-1',1000)
+  `).run();
+
+  await assert.rejects(
+    () => saveStudentResponse(db, 'student-1', 'a-empty-quiz', {
+      class_id: 'c2',
+      assignment_version: 'rev1',
+      expected_student_revision: 0,
+      client_request_id: 'req-ord',
+      patch: {
+        appendComment: {
+          id: 's1',
+          owner: {scope: 'class', classId: 'c2', itemId: 'a-empty-quiz', studentId: 'student-1'},
+          authorId: 'student-1',
+          authorRole: 'student',
+          purpose: 'writtenSubmission',
+          content: {richText: [createRichTextParagraph('Ordinary submission')], videos: []},
+          status: 'published',
+          parentId: null,
+          videoInstanceId: null,
+          timestampMs: null,
+          createdAt: 2000,
+          updatedAt: 2000
+        }
+      }
+    }, 2000),
+    err => err.status === 403
+  );
 });
