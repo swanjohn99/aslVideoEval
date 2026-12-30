@@ -911,7 +911,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
           if (targetInst && placement) {
             if (teacherEvaluation && !teacherEvaluation.close()) return;
             selectedQuizStudentId = nextStudentId;
-            loadStageVideo(targetInst, placement);
+            loadStageVideo(targetInst, placement, {preserveQuizStudent: true});
             renderComments();
             return;
           }
@@ -920,6 +920,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     }
     if (!syncEvaluationContext({reviewStudentId: nextStudentId})) return;
     selectedQuizStudentId = nextStudentId;
+    updateStageHeaderAndText(Boolean(focusedVideoInstanceId));
     renderComments();
   }
 
@@ -1457,7 +1458,12 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   function updateStageHeaderAndText(hasVideo) {
     const stageAuthor = $('[data-stage-author]');
     if (stageAuthor) {
-      const authorLabel = studioStageAuthor(focusedRecord, Boolean(focusedRecord));
+      const reviewingStudent = isTeacher && selectedQuizStudentId && focusedRecord?.purpose === 'instruction'
+        ? assignmentResponsesByStudent.get(selectedQuizStudentId)
+        : null;
+      const authorLabel = reviewingStudent
+        ? (reviewingStudent.server?.student_name || 'Student')
+        : studioStageAuthor(focusedRecord, Boolean(focusedRecord));
       stageAuthor.textContent = authorLabel;
       stageAuthor.hidden = !authorLabel;
     }
@@ -1474,12 +1480,18 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   function syncSelectedCardState() {
     if (!commentsContainer) return;
+    const reviewingQuizStudent = Boolean(isTeacher && selectedQuizStudentId);
     for (const card of commentsContainer.querySelectorAll('[data-comment-id]')) {
-      card.classList.toggle('selected', Boolean(focusedRecord && card.dataset.commentId === focusedRecord.id));
+      card.classList.toggle('selected', Boolean(!reviewingQuizStudent && focusedRecord && card.dataset.commentId === focusedRecord.id));
     }
   }
 
-  function loadStageVideo(record, placement) {
+  function loadStageVideo(record, placement, {preserveQuizStudent = false} = {}) {
+    const clearingQuizStudent = Boolean(!preserveQuizStudent && selectedQuizStudentId);
+    if (clearingQuizStudent) {
+      if (teacherEvaluation && !teacherEvaluation.close()) return;
+      selectedQuizStudentId = null;
+    }
     if (composerOpen) closeComposer();
     focusedRecord = record || null;
     focusedVideoInstanceId = placement?.instanceId || null;
@@ -1511,7 +1523,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     renderOrdinaryMarkers();
     enforceStudentQuizGate();
     syncActionButtons();
-    syncSelectedCardState();
+    if (clearingQuizStudent) renderComments();
+    else syncSelectedCardState();
     onStageTargetChange?.();
   }
 
@@ -1610,6 +1623,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       }, {show: false});
     }
 
+    const isStudentQuizContext = !embedded && !isTeacher && isInstruction && instructionPurpose === 'quizQuestion';
     return teacherEvaluation.open({
       key,
       title: selected.title || 'Studio',
@@ -1620,9 +1634,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       entries: currentEntries,
       canView: () => !destroyed && focusedVideoInstanceId === owner.videoInstanceId || !destroyed,
       canEdit: () => canEditAnnotations,
-      getQuizAnswer: questionId => answeredQuizAnswers.get(questionId) || null,
-      getQuizCorrectness: questionId => quizCorrectnessByQuestionId.get(questionId) ?? null,
-      getPublishedQuestionFeedback: (!embedded && !isTeacher && isInstruction && instructionPurpose === 'quizQuestion')
+      getQuizAnswer: isStudentQuizContext ? (questionId => answeredQuizAnswers.get(questionId) || null) : null,
+      getQuizCorrectness: isStudentQuizContext ? (questionId => quizCorrectnessByQuestionId.get(questionId) ?? null) : null,
+      getPublishedQuestionFeedback: isStudentQuizContext
         ? questionId =>
             (assignmentResponsesByStudent.get(userId)?.publishedFeedbackDoc?.annotations || [])
               .find(a => a && a.purpose === 'timedFeedback' && a.questionId === questionId) || null
@@ -2941,7 +2955,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         durationMs: placement.durationMs ?? null,
         dateText: i === 0 ? dateText : '',
         statusNode,
-        active: focusedVideoInstanceId === placement.instanceId,
+        active: !(isTeacher && selectedQuizStudentId) && focusedVideoInstanceId === placement.instanceId,
         onClick: () => loadStageVideo(record, placement)
       }));
     }
@@ -2952,7 +2966,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     const card = document.createElement('article');
     const instruction = record.purpose === 'instruction';
     const isVideoRecord = Boolean(record.content?.videos?.length);
-    card.className = `unit-comment unit-comment-card${instruction ? ' is-instruction' : ' is-discussion-comment'}${isVideoRecord ? ' is-video-entry' : ' is-text-entry'}${focusedRecord?.id === record.id ? ' selected' : ''}`;
+    const isSelectedCard = Boolean(!(isTeacher && selectedQuizStudentId) && focusedRecord?.id === record.id);
+    card.className = `unit-comment unit-comment-card${instruction ? ' is-instruction' : ' is-discussion-comment'}${isVideoRecord ? ' is-video-entry' : ' is-text-entry'}${isSelectedCard ? ' selected' : ''}`;
     card.dataset.commentId = record.id;
     card.dataset.commentPurpose = record.purpose;
     card.tabIndex = 0;
@@ -3580,7 +3595,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       syncActionButtons();
       onStageTargetChange?.();
     } else {
-      loadStageVideo(retainedRecord, retainedPlacement);
+      loadStageVideo(retainedRecord, retainedPlacement, {preserveQuizStudent: true});
     }
   }
 
