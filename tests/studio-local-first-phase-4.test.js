@@ -18,7 +18,7 @@ import {
 } from '../web/local-media.js';
 import {saveComposerDraft, loadComposerDraft} from '../web/studio-draft-state.js';
 import {savedWorkRows} from '../web/saved-work.js';
-import {validateComment, createRichTextParagraph} from '../shared/classes-data/studio-records.js';
+import {RECORD_SCHEMA_VERSION, validateComment, createRichTextParagraph} from '../shared/classes-data/studio-records.js';
 import {
   loadLessonComments,
   loadLessonCommentRevisions,
@@ -276,18 +276,18 @@ test('1 & 3. Immediate local video acceptance with upload indefinitely stalled; 
 
 test('2. Written comments & rich-text attachments saved while network stalled; reopening cached lesson renders immediately', async t => {
   const idb = new IDBFactory();
-  const mediaStore = createBrowserMediaStore({indexedDB: idb, dbName: 'p4-media-2', accountId: 'teacher-1'});
+  const mediaStore = createBrowserMediaStore({indexedDB: idb, dbName: 'p4-media-2', accountId: 'student-a'});
   t.after(() => mediaStore.close());
-  const session = makeFakeSession(mediaStore, 'teacher-1');
+  const session = makeFakeSession(mediaStore, 'student-a');
   const eventTarget = new EventTarget();
-  const commentDb = createIndexedClassStorage({environment: 'studio-comments', origin: 'http://test', accountId: 'teacher-1', fixture: 'teacher', schema: 3}, idb);
+  const commentDb = createIndexedClassStorage({environment: 'studio-comments', origin: 'http://test', accountId: 'student-a', fixture: 'student', schema: 3}, idb);
   t.after(() => commentDb.close());
 
   // Stage an unsynced rich-text attachment in browser-media-store.
   await mediaStore.saveLocal({
     id: 'attachment:att-1',
     blob: new Blob(['pdf-bytes'], {type: 'application/pdf'}),
-    owner: 'teacher-1',
+    owner: 'student-a',
     kind: 'attachment-upload',
     metadata: {attachment: true}
   });
@@ -295,8 +295,8 @@ test('2. Written comments & rich-text attachments saved while network stalled; r
   let allowNetwork = false;
   const serverPayloads = [];
   const controller = createCommentController({
-    accountId: 'teacher-1',
-    isTeacher: true,
+    accountId: 'student-a',
+    isTeacher: false,
     storage: commentDb,
     mediaSession: session,
     eventTarget,
@@ -307,7 +307,7 @@ test('2. Written comments & rich-text attachments saved while network stalled; r
       if (opts?.method === 'POST') {
         const body = JSON.parse(opts.body);
         serverPayloads.push(body);
-        return {revision: body.expected_revision + 1, comments_private: false, comments: body.comments};
+        return {student_revision: body.expected_student_revision + 1, comments: body.comments};
       }
       return {lesson_id: 'l1', class_id: 'c1', comments_private: false, teacher_revision: 0, teacher_comments: [], student_threads: []};
     }
@@ -315,10 +315,10 @@ test('2. Written comments & rich-text attachments saved while network stalled; r
   t.after(() => controller.close());
 
   const comment = {
-    id: 'tc-att-1',
-    owner: buildStudioRecordOwner({class_id: 'c1', id: 'l1'}),
-    authorId: 'teacher-1',
-    authorRole: 'teacher',
+    id: 'sc-att-1',
+    owner: buildStudioRecordOwner({class_id: 'c1', id: 'l1'}, 'student-a'),
+    authorId: 'student-a',
+    authorRole: 'student',
     purpose: 'discussion',
     content: {
       richText: [
@@ -338,15 +338,15 @@ test('2. Written comments & rich-text attachments saved while network stalled; r
   await controller.appendComment({
     lessonId: 'l1',
     classId: 'c1',
-    scope: 'teacher',
+    scope: 'student', studentId: 'student-a',
     comment,
     expectedRevision: 0
   });
 
   // Reopening the cached lesson while network is stalled renders immediately from IndexedDB.
   const reopened = await controller.load('/api/classes-data/lessons/l1/comments?class_id=c1', {local: true});
-  assert.equal(reopened.teacher_comments.length, 1);
-  assert.equal(reopened.teacher_comments[0].id, 'tc-att-1');
+  assert.equal(reopened.student_threads[0].comments.length, 1);
+  assert.equal(reopened.student_threads[0].comments[0].id, 'sc-att-1');
   assert.equal(serverPayloads.length, 0);
 
   // Even when online, server sync stays deferred while attachment is still uploading.
@@ -355,15 +355,54 @@ test('2. Written comments & rich-text attachments saved while network stalled; r
   assert.equal(serverPayloads.length, 0);
 
   // Once attachment finishes uploading, sync completes automatically on notification.
-  await mediaStore.markAttachmentSynced('attachment:att-1', 'teacher-1');
-  dispatchMediaSyncEvent(MEDIA_SYNC_EVENTS.CACHE_CHANGED, {accountId: 'teacher-1', attachmentId: 'attachment:att-1'}, eventTarget);
+  await mediaStore.markAttachmentSynced('attachment:att-1', 'student-a');
+  dispatchMediaSyncEvent(MEDIA_SYNC_EVENTS.CACHE_CHANGED, {accountId: 'student-a', attachmentId: 'attachment:att-1'}, eventTarget);
   await controller.flushPending();
   assert.equal(serverPayloads.length, 1);
-  assert.equal(serverPayloads[0].comments[0].id, 'tc-att-1');
+  assert.equal(serverPayloads[0].comments[0].id, 'sc-att-1');
 });
 
-test('4 & 5. Teacher comments, student comments, replies, timestamped comments, editing and deletion sync across real server blobs', async t => {
+test('Teacher standalone text, video and timestamp posts are forbidden locally and on the server', async t => {
   const {db} = await setupServerDb(t);
+  const controller = createCommentController({
+    accountId: 'teacher-1', isTeacher: true, storage: createMemoryClassStorage(),
+    channelFactory: null, autoFlush: false, request: () => assert.fail('Unexpected network request')
+  });
+  t.after(() => controller.close());
+  const forbidden = {code: 'FORBIDDEN', status: 403};
+  for (const fields of [
+    {id: 'text', text: 'Standalone'},
+    {id: 'video', videoAssetId: 'asset-1'},
+    {id: 'timestamp', text: 'At 10s', targetVideoInstanceId: 'inst-v1', timestampMs: 10000}
+  ]) {
+    const comment = makeLessonComment({...fields, authorId: 'teacher-1', authorRole: 'teacher'});
+    await assert.rejects(controller.appendComment({
+      lessonId: 'l1', classId: 'c1', scope: 'teacher', comment, expectedRevision: 0
+    }), forbidden);
+    await assert.rejects(saveTeacherLessonComments(db, 'teacher-1', 'l1', {
+      class_id: 'c1', expected_revision: 0, client_request_id: fields.id, comments: [comment]
+    }, 6000), forbidden);
+  }
+  await assert.rejects(acceptLessonVideoComment({
+    file: new Blob(['video'], {type: 'video/webm'}), commentController: controller,
+    userId: 'teacher-1', isTeacher: true, selected: {id: 'l1', class_id: 'c1'},
+    intent: {purpose: 'discussion'}
+  }), forbidden);
+  assert.equal((await controller.getLocalState('l1', 'c1')).pendingItems.length, 0);
+  assert.equal((await loadLessonComments(db, 'teacher-1', 'l1', 'c1')).teacher_revision, 0);
+});
+
+test('4 & 5. Historical teacher edits and deletion, student timestamp posts and replies sync across real server blobs', async t => {
+  const {db, sqlite} = await setupServerDb(t);
+  // Existing teacher posts predate the reply-only policy.
+  const t1 = makeLessonComment({id: 'tc-1', authorId: 'teacher-1', authorRole: 'teacher', text: 'Welcome to Lesson 1'});
+  const t2 = makeLessonComment({id: 'tc-2', authorId: 'teacher-1', authorRole: 'teacher', text: 'Temporary note'});
+  const bytes = await gzipJsonBytes({schemaVersion: RECORD_SCHEMA_VERSION, comments: [t1, t2]});
+  sqlite.prepare(`
+    INSERT INTO lesson_teacher_comment_blobs(
+      lesson_id, class_id, teacher_id, revision, last_request_id, comments_private, teacher_comments_data, updated_at
+    ) VALUES('l1', 'c1', 'teacher-1', 1, 'historical', 0, ?, 5000)
+  `).run(bytes);
   const teacherRequest = async (path, opts = {}) => {
     if (path.includes('/revisions?')) {
       return loadLessonCommentRevisions(db, 'teacher-1', 'l1', 'c1');
@@ -400,18 +439,13 @@ test('4 & 5. Teacher comments, student comments, replies, timestamped comments, 
   await teacherCtrl.load('/api/classes-data/lessons/l1/comments?class_id=c1');
   await studentCtrl.load('/api/classes-data/lessons/l1/comments?class_id=c1');
 
-  // 1) Teacher posts broadcast comment, then edits it, then deletes a second comment.
-  const t1 = makeLessonComment({id: 'tc-1', authorId: 'teacher-1', authorRole: 'teacher', text: 'Welcome to Lesson 1'});
-  const t2 = makeLessonComment({id: 'tc-2', authorId: 'teacher-1', authorRole: 'teacher', text: 'Temporary note'});
-  await teacherCtrl.appendComment({lessonId: 'l1', classId: 'c1', scope: 'teacher', comment: t1, expectedRevision: 0});
-  await teacherCtrl.appendComment({lessonId: 'l1', classId: 'c1', scope: 'teacher', comment: t2});
   await teacherCtrl.updateComment({lessonId: 'l1', classId: 'c1', scope: 'teacher', comment: {...t1, content: {richText: createRichTextParagraph('Welcome to Lesson 1 (edited)'), videos: []}}});
   await teacherCtrl.deleteComment({lessonId: 'l1', classId: 'c1', scope: 'teacher', commentId: 'tc-2'});
   const tFlush = await teacherCtrl.flushPending();
   assert.equal(tFlush.flushed, true);
   assert.equal(tFlush.rejected.length, 0);
 
-  // 2) Student posts a timestamped comment and edits it.
+  // 2) Student posts a timestamped comment.
   const s1 = makeLessonComment({
     id: 'sc-1', authorId: 'student-a', authorRole: 'student', studentId: 'student-a',
     text: 'Question at 10s', targetVideoInstanceId: 'inst-v1', timestampMs: 10000
@@ -432,6 +466,7 @@ test('4 & 5. Teacher comments, student comments, replies, timestamped comments, 
 
   // Verify final server state.
   const serverState = await loadLessonComments(db, 'teacher-1', 'l1', 'c1');
+  assert.equal(serverState.teacher_revision, 3);
   assert.equal(serverState.teacher_comments.length, 1);
   assert.equal(serverState.teacher_comments[0].content.richText[0].children[0].text, 'Welcome to Lesson 1 (edited)');
   assert.equal(serverState.student_threads.length, 1);
@@ -674,6 +709,7 @@ test('9. Independent synchronization of unrelated threads and scopes', async t =
   t.after(() => mediaStore.close());
   const session = makeFakeSession(mediaStore, 'teacher-1');
 
+  const historical = makeLessonComment({id: 'tb-1', authorId: 'teacher-1', authorRole: 'teacher', text: 'Original'});
   const syncedScopes = [];
   const controller = createCommentController({
     accountId: 'teacher-1',
@@ -695,7 +731,7 @@ test('9. Independent synchronization of unrelated threads and scopes', async t =
         return {teacher_revision: body.expected_teacher_revision + 1, replies: body.replies};
       }
       return {
-        lesson_id: 'l1', class_id: 'c1', comments_private: false, teacher_revision: 0, teacher_comments: [],
+        lesson_id: 'l1', class_id: 'c1', comments_private: false, teacher_revision: 1, teacher_comments: [historical],
         student_threads: [
           {student_id: 'student-a', student_revision: 1, teacher_revision: 0, comments: [{id: 'sa-1'}], replies: []},
           {student_id: 'student-b', student_revision: 1, teacher_revision: 0, comments: [{id: 'sb-1'}], replies: []}
@@ -721,19 +757,19 @@ test('9. Independent synchronization of unrelated threads and scopes', async t =
     expectedRevision: 0
   });
 
-  // Queue a written reply to student-b AND a teacher broadcast comment.
+  // Queue a written reply to student-b and edit a historical teacher post.
   await controller.appendComment({
     lessonId: 'l1', classId: 'c1', scope: 'replies', studentId: 'student-b',
     comment: makeLessonComment({id: 'rb-1', authorId: 'teacher-1', authorRole: 'teacher', studentId: 'student-b', parentId: 'sb-1', text: 'Nice work Bob!'}),
     expectedRevision: 0
   });
-  await controller.appendComment({
+  await controller.updateComment({
     lessonId: 'l1', classId: 'c1', scope: 'teacher',
-    comment: makeLessonComment({id: 'tb-1', authorId: 'teacher-1', authorRole: 'teacher', text: 'Class announcement'}),
-    expectedRevision: 0
+    comment: makeLessonComment({id: 'tb-1', authorId: 'teacher-1', authorRole: 'teacher', text: 'Updated announcement'}),
+    expectedRevision: 1
   });
 
-  // Flushing syncs teacher broadcast and student-b reply without being blocked by student-a's stalled video!
+  // Flushing syncs the historical edit and student-b reply without being blocked by student-a's stalled video!
   await controller.flushPending();
   assert.deepEqual(syncedScopes.sort(), ['replies:student-b', 'teacher']);
   const local = await controller.getLocalState('l1', 'c1');
@@ -832,7 +868,7 @@ test('11. Per-format authorization in verifyStudentCommentParticipation preserve
   }, 10004);
   assert.equal(okVideo.student_revision, 3);
 
-  // Disabling both blocks student comments, while teacher comments still succeed.
+  // Disabling both blocks student comments, while teacher replies still succeed.
   await setPrefs(false, false);
   await assert.rejects(
     saveStudentLessonComments(db, 'student-a', 'l1', {
@@ -840,9 +876,9 @@ test('11. Per-format authorization in verifyStudentCommentParticipation preserve
     }, 10005),
     err => err.status === 403
   );
-  const teacherOk = await saveTeacherLessonComments(db, 'teacher-1', 'l1', {
-    class_id: 'c1', expected_revision: 0, client_request_id: 'teacher-still-ok',
-    comments: [makeLessonComment({id: 't-ok', authorId: 'teacher-1', authorRole: 'teacher', text: 'Teacher unaffected'})]
+  const teacherOk = await saveTeacherLessonReplies(db, 'teacher-1', 'l1', 'student-a', {
+    class_id: 'c1', expected_teacher_revision: 0, client_request_id: 'teacher-still-ok',
+    replies: [makeLessonComment({id: 't-ok', studentId: 'student-a', parentId: histText.id, authorId: 'teacher-1', authorRole: 'teacher', text: 'Teacher unaffected'})]
   }, 10006);
-  assert.equal(teacherOk.revision, 1);
+  assert.equal(teacherOk.teacher_revision, 1);
 });

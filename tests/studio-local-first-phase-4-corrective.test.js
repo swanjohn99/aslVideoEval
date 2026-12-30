@@ -9,7 +9,7 @@ import {createRichTextParagraph} from '../shared/classes-data/studio-records.js'
 import {
   loadLessonComments,
   loadLessonCommentRevisions,
-  saveTeacherLessonComments
+  saveStudentLessonComments
 } from '../cloudflare/response-comment-blobs.js';
 
 const m0127 = await readFile(new URL('../migrations-personal/0127_class_blobs.sql', import.meta.url), 'utf8');
@@ -191,23 +191,28 @@ test('1. Authoritative server removal of a thread with historical request receip
   const initial = await controller.load(path);
   assert.deepEqual(initial.student_threads.map(th => th.student_id), ['student-a', 'student-b']);
 
-  // Also queue an unsent local teacher comment so we verify unsent work stays preserved separately.
+  // Also queue an unsent local teacher reply so we verify unsent work stays preserved separately.
   await controller.appendComment({
     lessonId: 'l1',
     classId: 'c1',
-    scope: 'teacher',
-    comment: makeTeacherComment('t-unsent', 'Unsent local note'),
-    expectedRevision: 1
+    scope: 'replies',
+    studentId: 'student-b',
+    comment: {
+      ...makeTeacherComment('t-unsent', 'Unsent local note'),
+      owner: buildStudioRecordOwner({class_id: 'c1', id: 'l1'}, 'student-b'),
+      parentId: 'b-1'
+    },
+    expectedRevision: 0
   });
 
   // 2) Authoritatively remove student-a from the server revision list.
   serverState.student_threads = serverState.student_threads.filter(th => th.student_id !== 'student-a');
 
   // 3) Refresh: student-a MUST disappear (historical last_*_request_id must not resurrect it),
-  //    student-b remains, and the unsent local teacher comment is still preserved!
+  //    student-b remains, and the unsent local teacher reply is still preserved!
   const refreshed = await controller.load(path, {force: true});
   assert.deepEqual(refreshed.student_threads.map(th => th.student_id), ['student-b']);
-  assert.ok(refreshed.teacher_comments.some(c => c.id === 't-unsent'));
+  assert.ok(refreshed.student_threads[0].replies.some(c => c.id === 't-unsent' && c.parentId === 'b-1'));
   const local = await controller.getLocalState('l1', 'c1');
   assert.equal(local.pendingItems.length, 1);
   assert.equal(local.pendingItems[0].operation.appendComment.id, 't-unsent');
@@ -216,28 +221,37 @@ test('1. Authoritative server removal of a thread with historical request receip
 test('2. Replay ack + GET with concurrent remote edit to A preserves remote edit and moves dependent local edit to review[]', async t => {
   const {db} = await setupServerDb(t);
 
-  const commentA = makeTeacherComment('comment-a', 'Original A', 5000);
-  const localEditA = makeTeacherComment('comment-a', 'Local edit to A', 5100);
-  const remoteEditA = makeTeacherComment('comment-a', 'Remote edit to A from device B', 5200);
+  const commentA = {
+    id: 'comment-a',
+    owner: buildStudioRecordOwner({class_id: 'c1', id: 'l1'}, 'student-a'),
+    authorId: 'student-a', authorRole: 'student', purpose: 'discussion', status: 'published',
+    content: {richText: createRichTextParagraph('Original A'), videos: []},
+    parentId: null, videoInstanceId: null, timestampMs: null, createdAt: 5000, updatedAt: 5000
+  };
+  const edit = (text, updatedAt) => ({
+    ...commentA, content: {richText: createRichTextParagraph(text), videos: []}, updatedAt
+  });
+  const localEditA = edit('Local edit to A', 5100);
+  const remoteEditA = edit('Remote edit to A from device B', 5200);
 
   let dropFirstPostAck = true;
   let injectRemoteEditBeforeGet = false;
   let replaySeen = false;
 
   const controller = createCommentController({
-    accountId: 'teacher-1',
-    isTeacher: true,
+    accountId: 'student-a',
+    isTeacher: false,
     storage: createMemoryClassStorage(),
     channelFactory: null,
     online: () => true,
     autoFlush: false,
     request: async (reqPath, opts = {}) => {
       if (reqPath.includes('/revisions?')) {
-        return loadLessonCommentRevisions(db, 'teacher-1', 'l1', 'c1');
+        return loadLessonCommentRevisions(db, 'student-a', 'l1', 'c1');
       }
       if (opts.method === 'POST') {
         const body = JSON.parse(opts.body);
-        const ack = await saveTeacherLessonComments(db, 'teacher-1', 'l1', body, 6000);
+        const ack = await saveStudentLessonComments(db, 'student-a', 'l1', body, 6000);
         if (dropFirstPostAck) {
           dropFirstPostAck = false;
           throw new TypeError('Simulated dropped acknowledgement for create A');
@@ -252,14 +266,14 @@ test('2. Replay ack + GET with concurrent remote edit to A preserves remote edit
       }
       if (injectRemoteEditBeforeGet) {
         injectRemoteEditBeforeGet = false;
-        await saveTeacherLessonComments(db, 'teacher-1', 'l1', {
+        await saveStudentLessonComments(db, 'student-a', 'l1', {
           class_id: 'c1',
-          expected_revision: 1,
+          expected_student_revision: 1,
           client_request_id: 'remote-device-b-edit',
           comments: [remoteEditA]
         }, 6100);
       }
-      return loadLessonComments(db, 'teacher-1', 'l1', 'c1');
+      return loadLessonComments(db, 'student-a', 'l1', 'c1');
     }
   });
   t.after(() => controller.close());
@@ -269,7 +283,7 @@ test('2. Replay ack + GET with concurrent remote edit to A preserves remote edit
   await controller.appendComment({
     lessonId: 'l1',
     classId: 'c1',
-    scope: 'teacher',
+    scope: 'student', studentId: 'student-a',
     comment: commentA,
     expectedRevision: 0,
     clientRequestId: 'req-create-a'
@@ -277,7 +291,7 @@ test('2. Replay ack + GET with concurrent remote edit to A preserves remote edit
   await controller.updateComment({
     lessonId: 'l1',
     classId: 'c1',
-    scope: 'teacher',
+    scope: 'student', studentId: 'student-a',
     comment: localEditA,
     clientRequestId: 'req-edit-a'
   });
@@ -296,16 +310,16 @@ test('2. Replay ack + GET with concurrent remote edit to A preserves remote edit
   assert.equal(res.rejected[0].preserved.expected_revision, 1);
 
   // Remote edit from device B MUST survive untouched on the server!
-  const serverState = await loadLessonComments(db, 'teacher-1', 'l1', 'c1');
-  assert.equal(serverState.teacher_revision, 2);
-  assert.equal(serverState.teacher_comments.length, 1);
-  assert.equal(serverState.teacher_comments[0].content.richText[0].children[0].text, 'Remote edit to A from device B');
+  const serverState = await loadLessonComments(db, 'student-a', 'l1', 'c1');
+  assert.equal(serverState.student_threads[0].student_revision, 2);
+  assert.equal(serverState.student_threads[0].comments.length, 1);
+  assert.equal(serverState.student_threads[0].comments[0].content.richText[0].children[0].text, 'Remote edit to A from device B');
 
   // Local queue is empty, local cache reflects remote edit at rev 2, and local edit is preserved in review[].
   const local = await controller.getLocalState('l1', 'c1');
   assert.equal(local.pendingItems.length, 0);
-  assert.equal(local.state.teacher_revision, 2);
-  assert.equal(local.state.teacher_comments[0].content.richText[0].children[0].text, 'Remote edit to A from device B');
+  assert.equal(local.state.student_threads[0].student_revision, 2);
+  assert.equal(local.state.student_threads[0].comments[0].content.richText[0].children[0].text, 'Remote edit to A from device B');
   assert.equal(local.reviewItems.length, 1);
   assert.equal(local.reviewItems[0].client_request_id, 'req-edit-a');
   assert.equal(local.reviewItems[0].body, 'Local edit to A');

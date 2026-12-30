@@ -12,7 +12,6 @@ import {
   loadLessonComments,
   loadLessonCommentRevisions,
   saveStudentLessonComments,
-  saveTeacherLessonComments,
   saveTeacherLessonReplies
 } from '../cloudflare/response-comment-blobs.js';
 
@@ -151,7 +150,7 @@ function makeComment({id, authorId, authorRole, studentId = null, text = 'Commen
   };
 }
 
-test('1 & 2. Lost ack on A followed by direct retry without refresh preserves BOTH A and B and releases pins cleanly across teacher, student, and replies scopes', async t => {
+test('1 & 2. Lost ack on A followed by direct retry without refresh preserves BOTH A and B and releases pins cleanly for student posts and teacher replies', async t => {
   const {db} = await setupServerDb(t);
 
   // Seed a student comment so teacher replies have a valid parentId.
@@ -163,16 +162,6 @@ test('1 & 2. Lost ack on A followed by direct retry without refresh preserves BO
   }, 4000);
 
   const scopes = [
-    {
-      label: 'teacher',
-      accountId: 'teacher-1',
-      isTeacher: true,
-      scope: 'teacher',
-      studentId: null,
-      parentId: null,
-      expectedRev: 0,
-      readServerItems: async () => (await loadLessonComments(db, 'teacher-1', 'l1', 'c1')).teacher_comments
-    },
     {
       label: 'student',
       accountId: 'student-a',
@@ -216,9 +205,7 @@ test('1 & 2. Lost ack on A followed by direct retry without refresh preserves BO
         if (opts.method === 'POST') {
           const body = JSON.parse(opts.body);
           let ack;
-          if (path.includes('/teacher-comments')) {
-            ack = await saveTeacherLessonComments(db, cfg.accountId, 'l1', body, 6000);
-          } else if (path.includes('/replies')) {
+          if (path.includes('/replies')) {
             ack = await saveTeacherLessonReplies(db, cfg.accountId, 'l1', cfg.studentId, body, 6000);
           } else {
             ack = await saveStudentLessonComments(db, cfg.accountId, 'l1', body, 6000);
@@ -296,15 +283,17 @@ test('1 & 2. Lost ack on A followed by direct retry without refresh preserves BO
 test('1b. Replay ack with invalidated cache refuses to advance until authoritative collection is fetched; preserves pin on fetch failure', async t => {
   const {db} = await setupServerDb(t);
   const idb = new IDBFactory();
-  const mediaStore = createBrowserMediaStore({indexedDB: idb, dbName: 'p4f-media-replay-invalidated', accountId: 'teacher-1'});
+  const mediaStore = createBrowserMediaStore({indexedDB: idb, dbName: 'p4f-media-replay-invalidated', accountId: 'student-a'});
   t.after(() => mediaStore.close());
-  const session = makeFakeSession(mediaStore, 'teacher-1');
+  const session = makeFakeSession(mediaStore, 'student-a');
 
   let dropFirstAck = true;
   let failGet = true;
+  let replayed = false;
+  let failedReplayGet = false;
   const controller = createCommentController({
-    accountId: 'teacher-1',
-    isTeacher: true,
+    accountId: 'student-a',
+    isTeacher: false,
     storage: createMemoryClassStorage(),
     mediaSession: session,
     channelFactory: null,
@@ -312,15 +301,19 @@ test('1b. Replay ack with invalidated cache refuses to advance until authoritati
     autoFlush: false,
     request: async (path, opts = {}) => {
       if (opts.method === 'POST') {
-        const ack = await saveTeacherLessonComments(db, 'teacher-1', 'l1', JSON.parse(opts.body), 6000);
+        const ack = await saveStudentLessonComments(db, 'student-a', 'l1', JSON.parse(opts.body), 6000);
+        if (ack.replayed) replayed = true;
         if (dropFirstAck) {
           dropFirstAck = false;
           throw new TypeError('Dropped ack');
         }
         return ack;
       }
-      if (failGet) throw new TypeError('GET unavailable');
-      return loadLessonComments(db, 'teacher-1', 'l1', 'c1');
+      if (failGet) {
+        failedReplayGet = replayed;
+        throw new TypeError('GET unavailable');
+      }
+      return loadLessonComments(db, 'student-a', 'l1', 'c1');
     }
   });
   t.after(() => controller.close());
@@ -331,73 +324,78 @@ test('1b. Replay ack with invalidated cache refuses to advance until authoritati
     file: fileA,
     storage: {mediaSession: session, records: new Map()},
     commentController: controller,
-    userId: 'teacher-1',
-    isTeacher: true,
-    selected: {id: 'l1', class_id: 'c1'},
+    userId: 'student-a',
+    isTeacher: false,
+    selected: {id: 'l1', class_id: 'c1', allow_video_comments: true},
     intent: {purpose: 'discussion'},
     expectedRevision: 0
   });
-  const commentB = makeComment({id: 'inv-b', authorId: 'teacher-1', authorRole: 'teacher', text: 'Comment B'});
-  await controller.appendComment({lessonId: 'l1', classId: 'c1', scope: 'teacher', comment: commentB});
-  await mediaStore.completeJob(acceptedA.jobId, {asset_id: 'asset-inv-A'}, 'teacher-1');
+  const commentB = makeComment({id: 'inv-b', authorId: 'student-a', authorRole: 'student', studentId: 'student-a', text: 'Comment B'});
+  await controller.appendComment({lessonId: 'l1', classId: 'c1', scope: 'student', studentId: 'student-a', comment: commentB});
+  await mediaStore.completeJob(acceptedA.jobId, {asset_id: 'asset-inv-A'}, 'student-a');
 
   // First flush: A commits on server, ack drops. Cache is still empty (unhydrated).
   await controller.flushPending();
   // Second flush: A gets {replayed: true, revision: 1} with no cached baseline AND GET fails.
   // Controller MUST NOT advance queue or drop A's media pin!
   await controller.flushPending();
+  assert.equal(failedReplayGet, true);
   assert.equal((await controller.getLocalState('l1', 'c1')).pendingItems.length, 2);
-  assert.ok(((await mediaStore.getMedia(acceptedA.mediaId, 'teacher-1')).pins || []).some(isProtectedDomainPin));
+  assert.ok(((await mediaStore.getMedia(acceptedA.mediaId, 'student-a')).pins || []).some(isProtectedDomainPin));
 
   // Third flush: GET now succeeds -> hydrates authoritative collection, advances A, releases A's pin, and commits B!
   failGet = false;
   const res = await controller.flushPending();
   assert.equal(res.rejected.length, 0);
   assert.equal((await controller.getLocalState('l1', 'c1')).pendingItems.length, 0);
-  assert.equal(((await mediaStore.getMedia(acceptedA.mediaId, 'teacher-1')).pins || []).some(isProtectedDomainPin), false);
+  assert.equal(((await mediaStore.getMedia(acceptedA.mediaId, 'student-a')).pins || []).some(isProtectedDomainPin), false);
 
-  const serverState = await loadLessonComments(db, 'teacher-1', 'l1', 'c1');
-  const ids = serverState.teacher_comments.map(c => c.id);
+  const serverState = await loadLessonComments(db, 'student-a', 'l1', 'c1');
+  const ids = serverState.student_threads[0].comments.map(c => c.id);
   assert.deepEqual(ids, [acceptedA.comment.id, 'inv-b']);
 });
 
 test('3. Empty or invalidated cache establishes valid local server baseline on first commit so dependent mutations succeed', async t => {
   const {db} = await setupServerDb(t);
   const controller = createCommentController({
-    accountId: 'teacher-1',
-    isTeacher: true,
+    accountId: 'student-a',
+    isTeacher: false,
     storage: createMemoryClassStorage(),
     channelFactory: null,
     online: () => true,
     autoFlush: false,
     request: async (path, opts = {}) => {
       if (opts.method === 'POST') {
-        return saveTeacherLessonComments(db, 'teacher-1', 'l1', JSON.parse(opts.body), 6000);
+        return saveStudentLessonComments(db, 'student-a', 'l1', JSON.parse(opts.body), 6000);
       }
-      return loadLessonComments(db, 'teacher-1', 'l1', 'c1');
+      return loadLessonComments(db, 'student-a', 'l1', 'c1');
     }
   });
   t.after(() => controller.close());
 
   // Never called load() -> cache is completely empty!
-  const c1 = makeComment({id: 'empty-1', authorId: 'teacher-1', authorRole: 'teacher', text: 'First on empty cache'});
-  const c2 = makeComment({id: 'empty-2', authorId: 'teacher-1', authorRole: 'teacher', text: 'Second dependent on first'});
-  await controller.appendComment({lessonId: 'l1', classId: 'c1', scope: 'teacher', comment: c1, expectedRevision: 0});
-  await controller.appendComment({lessonId: 'l1', classId: 'c1', scope: 'teacher', comment: c2});
+  const c1 = makeComment({id: 'empty-1', authorId: 'student-a', authorRole: 'student', studentId: 'student-a', text: 'First on empty cache'});
+  const c2 = makeComment({id: 'empty-2', authorId: 'student-a', authorRole: 'student', studentId: 'student-a', text: 'Second dependent on first'});
+  await controller.appendComment({lessonId: 'l1', classId: 'c1', scope: 'student', studentId: 'student-a', comment: c1, expectedRevision: 0});
+  await controller.appendComment({lessonId: 'l1', classId: 'c1', scope: 'student', studentId: 'student-a', comment: c2});
 
   const res = await controller.flushPending();
   assert.equal(res.flushed, true);
   assert.equal(res.rejected.length, 0);
   assert.equal((await controller.getLocalState('l1', 'c1')).pendingItems.length, 0);
 
-  const serverState = await loadLessonComments(db, 'teacher-1', 'l1', 'c1');
-  assert.deepEqual(serverState.teacher_comments.map(c => c.id), ['empty-1', 'empty-2']);
+  const serverState = await loadLessonComments(db, 'student-a', 'l1', 'c1');
+  assert.deepEqual(serverState.student_threads[0].comments.map(c => c.id), ['empty-1', 'empty-2']);
 });
 
 test('4. Late concurrent refresh never rolls back a newer committed revision or overwrites newer accepted comments', async t => {
   let resolveStaleGet;
   const staleGetPromise = new Promise(r => { resolveStaleGet = r; });
+  let signalGetStarted;
+  const getStarted = new Promise(resolve => { signalGetStarted = resolve; });
   let coldDone = false;
+  const original = makeComment({id: 'historical', authorId: 'teacher-1', authorRole: 'teacher', text: 'Original'});
+  const edit = text => ({...original, content: {richText: createRichTextParagraph(text), videos: []}});
 
   const controller = createCommentController({
     accountId: 'teacher-1',
@@ -412,8 +410,8 @@ test('4. Late concurrent refresh never rolls back a newer committed revision or 
         return {revision: body.expected_revision + 1, comments_private: false, comments: body.comments};
       }
       if (path.includes('/revisions?')) {
-        // Trigger a partial/full fetch for teacher_revision 1 while a mutation races to rev 2.
-        return {lesson_id: 'l1', class_id: 'c1', comments_private: false, teacher_revision: 1, student_revisions: []};
+        // Trigger a partial/full fetch for teacher_revision 2 while a mutation races to rev 3.
+        return {lesson_id: 'l1', class_id: 'c1', comments_private: false, teacher_revision: 2, student_revisions: []};
       }
       if (!coldDone) {
         coldDone = true;
@@ -421,46 +419,51 @@ test('4. Late concurrent refresh never rolls back a newer committed revision or 
           lesson_id: 'l1',
           class_id: 'c1',
           comments_private: false,
-          teacher_revision: 0,
-          teacher_comments: [],
+          teacher_revision: 1,
+          teacher_comments: [original],
           student_threads: []
         };
       }
+      signalGetStarted();
       return staleGetPromise;
     }
   });
   t.after(() => controller.close());
 
-  // 1) Initial cache at revision 0.
+  // 1) Initial cache at revision 1.
   await controller.load('/api/classes-data/lessons/l1/comments?class_id=c1');
 
-  // 2) Start a slow forced refresh that saw teacher_revision: 1 in manifest and awaits GET.
+  // 2) Ensure the refresh is waiting on the revision 2 GET before either edit is queued.
   const slowSync = controller.sync('/api/classes-data/lessons/l1/comments?class_id=c1', {force: true});
+  await getStarted;
 
-  // 3) Meanwhile, queue and commit two sequential teacher comments (rev 0 -> 1 -> 2).
-  const c1 = makeComment({id: 'rev-1-comment', authorId: 'teacher-1', authorRole: 'teacher', text: 'Committed at rev 1'});
-  const c2 = makeComment({id: 'newer-rev-2', authorId: 'teacher-1', authorRole: 'teacher', text: 'Committed at rev 2'});
-  await controller.appendComment({lessonId: 'l1', classId: 'c1', scope: 'teacher', comment: c1, expectedRevision: 0});
-  await controller.appendComment({lessonId: 'l1', classId: 'c1', scope: 'teacher', comment: c2});
+  // 3) Meanwhile, queue and commit two edits to a historical comment (rev 1 -> 2 -> 3).
+  await controller.updateComment({lessonId: 'l1', classId: 'c1', scope: 'teacher', comment: edit('First edit'), expectedRevision: 1});
+  await controller.updateComment({lessonId: 'l1', classId: 'c1', scope: 'teacher', comment: edit('Latest edit')});
   const flushRes = await controller.flushPending();
   assert.equal(flushRes.flushed, true);
   assert.equal(flushRes.rejected.length, 0);
 
-  // 4) Now the slow GET finally resolves with stale revision 1 (missing newer-rev-2).
+  const committed = await controller.getLocalState('l1', 'c1');
+  assert.equal(committed.pendingItems.length, 0);
+  assert.deepEqual(committed.state.teacher_comments, [edit('Latest edit')]);
+
+  // 4) Now the slow GET finally resolves with stale revision 2.
   resolveStaleGet({
     lesson_id: 'l1',
     class_id: 'c1',
     comments_private: false,
-    teacher_revision: 1,
-    teacher_comments: [c1],
+    teacher_revision: 2,
+    teacher_comments: [edit('First edit')],
     student_threads: []
   });
   await slowSync;
 
-  // Cached state MUST stay at revision 2 and MUST preserve newer-rev-2!
+  // Cached state MUST stay at revision 3 and preserve the latest edit!
   const local = await controller.getLocalState('l1', 'c1');
-  assert.equal(local.state.teacher_revision, 2);
-  assert.deepEqual(local.state.teacher_comments.map(c => c.id), ['rev-1-comment', 'newer-rev-2']);
+  assert.equal(local.pendingItems.length, 0);
+  assert.equal(local.state.teacher_revision, 3);
+  assert.deepEqual(local.state.teacher_comments, [edit('Latest edit')]);
 });
 
 test('5. Privacy transition and 403 revocation clear unauthorized server content while preserving unsent local work', async t => {
