@@ -1,0 +1,8 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": ["web/teaching-library-transfer.js", "web/library-import-duplicates.js"],
+  "reason": "Exercise current instructional video, attachments, and quiz annotations through export, duplicate preview, and import.",
+  "name": "Instructional ZIPs round-trip canonical media and compare quiz content",
+  "message": "RED-GREEN: ZIP packages canonical instructional video"
+}
