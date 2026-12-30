@@ -1,3 +1,4 @@
+import {acquire, bounded, cleanup} from '../../../scripts/offline-lifecycle.mjs';
 import {launchBrowser} from '../../../scripts/browser-launch.cjs';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
@@ -21,14 +22,25 @@ export async function browserFixture(t, engine = chromium) {
     try {res.setHeader('Content-Type', 'application/javascript'); res.end(await readFile(file));}
     catch {res.writeHead(404); res.end();}
   });
-  await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
-  t.after(() => new Promise(resolveClose => {server.close(resolveClose); server.closeAllConnections();}));
+  let browser, context;
+  t.after(() => cleanup([
+    ['close context', () => context?.close()],
+    ['close browser', () => browser?.close(), 30000],
+    ['close HTTP server', () => new Promise((done, reject) => {
+      if (!server.listening) return done();
+      server.close(error => error ? reject(error) : done());
+      server.closeAllConnections();
+    })]
+  ]));
+  await bounded('listen on loopback', () => new Promise((done, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', done);
+  }));
   const installed = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
   const executablePath = engine === chromium && !existsSync(chromium.executablePath()) && process.platform === 'win32' && existsSync(installed) ? installed : undefined;
-  const browser = await launchBrowser(engine, executablePath ? {executablePath} : {});
-  t.after(() => browser.close());
-  const context = await browser.newContext();
-  const page = await context.newPage();
+  browser = await acquire('launch browser', () => launchBrowser(engine, executablePath ? {executablePath} : {}), 45000);
+  context = await acquire('create context', () => browser.newContext());
+  const page = await acquire('open page', () => context.newPage());
   const origin = 'http://127.0.0.1:' + server.address().port;
   await page.goto(origin + '/fixture');
   return {page, context, origin};

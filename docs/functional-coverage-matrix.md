@@ -1,5 +1,7 @@
 # Functional coverage matrix
 
+[Offline Chromium supervision #683](ci-offline.md) covers discovery, timing, timeout, cleanup, failure propagation, interruption and preflight mapping. The owner approved these scenarios and both fixture lifecycle edits in chat on December 29, 2026. Hosted acceptance and full preflight remain separate evidence.
+
 [Deployment documentation boundary #669](ci-deployment-docs.md#evidence) — owner-approved Git policy scenarios. Local incident verification passed. Hosted promotion and deployment evidence remain pending.
 
 [Rapid acceptance pilot #652](ci-rapid.md) — owner approved the local pilot scenarios in the #640 orchestration conversation on 2026-12-27. **Verified in fixtures:** quiz switch cancellation, confirmation and denial, persistence and rejected saves, and fail-closed reporting for missing evidence, changed criteria and combined revisions. **Pending on the pinned application checkout:** the unchanged native #635 toggle, Questions panel and reload journey. Production enforcement remains outside the pilot.
