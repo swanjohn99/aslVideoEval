@@ -454,6 +454,13 @@ export function mountAuthoringQuiz({
     promptInput.focus();
   }
 
+  function hasActiveInstructionVideo() {
+    if (!listQuizVideoCandidates(currentItem()).length) return false;
+    return typeof discussion?.hasInstructionVideo === 'function'
+      ? Boolean(discussion.hasInstructionVideo())
+      : true;
+  }
+
   async function handleModeSwitch({targetType, targetKind}) {
     const item = currentItem();
     const blocker = quizSwitchBlocker(item, {readOnly, isLocked: Boolean(isLocked?.())});
@@ -462,16 +469,19 @@ export function mountAuthoringQuiz({
       refresh();
       return false;
     }
-    if (requiresModeSwitchConfirmation(item, targetType, targetKind)) {
+    const currentlyQuiz = isQuizAssignment(item);
+    const switchingQuizToggle = (targetType === 'quiz' && !currentlyQuiz) || (targetType === 'submission' && currentlyQuiz);
+    if (switchingQuizToggle || requiresModeSwitchConfirmation(item, targetType, targetKind)) {
       const msg = targetType === 'quiz'
-        ? 'Switching to quiz mode will discard incompatible submission settings or timed instructions without converting them. Continue?'
-        : 'Turning off quiz mode will discard all quiz questions without converting them. Continue?';
+        ? 'Enabling Quiz mode will destroy incompatible submission settings and timed instructions without converting them. Continue?'
+        : 'Unchecking Quiz mode will destroy all quiz questions without converting them. Continue?';
       if (typeof confirm === 'function' && !confirm(msg)) {
         refresh();
         return false;
       }
     }
     saving = true;
+    modeToggle.disabled = true;
     try {
       const patch = buildAssignmentTypeSwitchPatch(item, {
         targetType,
@@ -482,7 +492,7 @@ export function mountAuthoringQuiz({
       closeEditor();
       refresh();
       discussion?.syncQuizMode?.();
-      report(targetType === 'quiz' ? 'Quiz mode enabled.' : 'Switched to submission mode.');
+      report(targetType === 'quiz' ? 'Quiz mode enabled.' : 'Quiz mode disabled.');
       return true;
     } catch (error) {
       report(error?.message || 'Could not switch assignment mode.');
@@ -490,6 +500,7 @@ export function mountAuthoringQuiz({
       return false;
     } finally {
       saving = false;
+      refresh();
     }
   }
 
@@ -511,15 +522,19 @@ export function mountAuthoringQuiz({
     const policy = currentPolicy();
     const quizActive = isQuizAssignment(item);
     const kind = quizKindOf(item) || 'video';
-    bar.hidden = !isAssignment;
+    const videoOnStage = hasActiveInstructionVideo();
+    bar.hidden = !isAssignment || !videoOnStage;
     modeToggle.checked = quizActive;
-    modeToggle.disabled = !policy.can('quizMode');
-    modeToggle.title = policy.reason('quizMode');
-    kindSelect.hidden = !quizActive;
+    modeToggle.disabled = saving || !policy.can('quizMode');
+    modeToggle.title = policy.reason('quizMode') ||
+      (quizActive
+        ? 'Uncheck to turn off Quiz mode (destroys quiz questions)'
+        : 'Check to turn on Quiz mode (destroys timed instructions and submission settings)');
+    kindSelect.hidden = !quizActive || !videoOnStage;
     kindSelect.value = kind;
-    kindSelect.disabled = !policy.can('quizMode');
-    addQuestionBtn.hidden = !quizActive;
-    addQuestionBtn.disabled = !policy.can('addQuizQuestion');
+    kindSelect.disabled = saving || !policy.can('quizMode');
+    addQuestionBtn.hidden = !quizActive || !videoOnStage;
+    addQuestionBtn.disabled = saving || !policy.can('addQuizQuestion');
     addQuestionBtn.title = policy.reason('addQuizQuestion');
     renderQuestionList();
   }
