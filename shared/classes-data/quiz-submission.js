@@ -84,18 +84,23 @@ export function isQuizAnswerValidForQuestion(answer, questionAnn) {
   return text.length > 0 && text.length <= MAX_WRITTEN_QUIZ_ANSWER_LENGTH;
 }
 
-/**
- * Evaluates whether every published quiz question across every instructional video
- * has a valid answer. Draft questions are never counted.
- */
-export function evaluateQuizCompletion(itemOrAnnotations, quizAnswers) {
-  const questions = publishedQuizQuestions(itemOrAnnotations);
+function indexQuizAnswers(quizAnswers) {
   const byQuestionId = new Map();
   for (const ans of Array.isArray(quizAnswers) ? quizAnswers : []) {
     if (ans?.questionId && !byQuestionId.has(ans.questionId)) {
       byQuestionId.set(ans.questionId, ans);
     }
   }
+  return byQuestionId;
+}
+
+/**
+ * Evaluates whether every published quiz question across every instructional video
+ * has a valid answer. Draft questions are never counted.
+ */
+export function evaluateQuizCompletion(itemOrAnnotations, quizAnswers) {
+  const questions = publishedQuizQuestions(itemOrAnnotations);
+  const byQuestionId = indexQuizAnswers(quizAnswers);
   const missingQuestionIds = [];
   let answeredCount = 0;
   for (const q of questions) {
@@ -125,7 +130,7 @@ export function evaluateQuizCompletion(itemOrAnnotations, quizAnswers) {
  * - 'submitting_local' : Submitted locally, awaiting synchronization
  * - 'submitted'        : Submitted successfully (server-confirmed)
  */
-export function computeQuizLifecycleState({itemOrAnnotations, server = null, pendingPatches = [], review = []} = {}) {
+export function computeQuizLifecycleState({itemOrAnnotations = null, server = null, pendingPatches = [], review = []} = {}) {
   const mergedByQuestionId = new Map();
   for (const ans of server?.submitted_data?.quizAnswers || []) {
     if (ans?.questionId) mergedByQuestionId.set(ans.questionId, ans);
@@ -170,12 +175,7 @@ export function computeQuizLifecycleState({itemOrAnnotations, server = null, pen
  */
 export function computeQuizCorrectness(itemOrAnnotations, quizAnswers) {
   const questions = publishedQuizQuestions(itemOrAnnotations);
-  const byQuestionId = new Map();
-  for (const ans of Array.isArray(quizAnswers) ? quizAnswers : []) {
-    if (ans?.questionId && !byQuestionId.has(ans.questionId)) {
-      byQuestionId.set(ans.questionId, ans);
-    }
-  }
+  const byQuestionId = indexQuizAnswers(quizAnswers);
   const result = {};
   for (const q of questions) {
     if (q.question?.format !== 'multiple_choice') continue;

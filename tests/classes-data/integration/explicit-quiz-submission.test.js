@@ -699,4 +699,3 @@ test('failed explicit submission preserves student answers and submission intent
   assert.ok(lifecycle.failedSubmitReview);
   store.close();
 });
-

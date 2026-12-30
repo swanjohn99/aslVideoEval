@@ -1328,7 +1328,7 @@ export async function saveTeacherFeedback(
     hasAccess:hasTeacherAccess
   }),'saveFeedbackDraft');
   const submittedDoc=readSubmissionDocument(await gunzipJson(existing.submitted_data,null));
-  const shouldCheckQuiz=existing.submitted_at==null||(Array.isArray(submittedDoc.quizAnswers)&&submittedDoc.quizAnswers.length>0);
+  const shouldCheckQuiz=existing.submitted_at==null||('quizAnswers' in submittedDoc&&Array.isArray(submittedDoc.quizAnswers)&&submittedDoc.quizAnswers.length>0);
   const matchedQuizItem=shouldCheckQuiz?await loadClassAssignmentItem(db,existing.class_id,assignmentId):null;
   const quizItem=matchedQuizItem&&isCanonicalQuizAssignment(matchedQuizItem)?matchedQuizItem:null;
   if(existing.submitted_at==null&&quizItem){
