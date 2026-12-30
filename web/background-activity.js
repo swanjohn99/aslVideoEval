@@ -86,19 +86,17 @@ export function mediaActivities(snapshot,offline,now=Date.now()){
   const rows=[];
   for(const job of snapshot?.jobs||[]){
     if(job.status==='discarded')continue;
-    const publication=job.commentPublication;
-    const publishing=job.status==='synced'&&publication&&publication.state!=='synced';
-    const failed=publishing?publication.state==='failed':job.status==='failed';
-    const retrying=publishing?publication.state==='retrying':job.stage==='retry_wait'||job.status==='retrying';
-    const success=job.status==='synced'&&!publishing;
+    const failed=job.status==='failed';
+    const retrying=job.stage==='retry_wait'||job.status==='retrying';
+    const success=job.status==='synced';
     if(success&&(!job.updatedAt||now-job.updatedAt>=ACTIVITY_TTL))continue;
     const status=success?'success':failed&&!retrying?'error':offline?'waiting':retrying?'warning':job.status==='queued'?'queued':'processing';
-    const name=job.direction==='download'?'Video download':job.type==='attachment'?'Attachment upload':publishing?'Comment publication':'Video upload';
-    const reason=publishing?publication.error:job.error;
-    const message=status==='waiting'?'Waiting for internet connection.':status==='warning'?'Will retry automatically.':status==='error'?'Could not complete.':status==='success'?'Completed.':status==='queued'?'Waiting to start.':publishing?'Saving comment to server.':'In progress.';
+    const name=job.direction==='download'?'Video download':job.type==='attachment'?'Attachment upload':'Video upload';
+    const reason=job.error;
+    const message=status==='waiting'?'Waiting for internet connection.':status==='warning'?'Will retry automatically.':status==='error'?'Could not complete.':status==='success'?'Completed.':status==='queued'?'Waiting to start.':'In progress.';
     rows.push({id:'media:'+job.id,title:name+(job.direction==='download'?'':': '+(job.name||'Video')),status,message,
       details:reason||'',updatedAt:job.updatedAt||0,
-      retry:status==='error'&&job.durable&&job.direction==='upload'?(publishing?'comment':'upload'):null,jobId:job.id});
+      retry:status==='error'&&job.durable&&job.direction==='upload'?'upload':null,jobId:job.id});
   }
   if(snapshot?.error)rows.push({id:'media:service',title:'Background synchronization unavailable',status:'error',message:'Try reopening Studio.',details:snapshot.error});
   return rows;

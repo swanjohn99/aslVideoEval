@@ -5,8 +5,6 @@ import {uid, DEFAULT_KEYS} from './core.js';
 import {clearMediaPlayer} from './media-session.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
 import {recordStudentSubmission} from './student-recorder.js';
-import {studioMediaIntents} from './studio-media-intents.js';
-import {canonicalJson} from '../shared/classes-data/contracts.js';
 import {
   commentDisplayText,
   convertMsToSeconds,
@@ -20,28 +18,6 @@ import {createTimedMarkerPlayback, renderTimedMarkers} from './studio-timed-mark
 export {renderTimedMarkers as renderEvaluationMarkers};
 
 import {FEEDBACK_LIBRARY_DEFERRED_REASON} from './studio-workspace-responses.js';
-
-function selectRecoveredSnapshot(saved, rows) {
-  let best = Array.isArray(saved?.drafts)
-    ? {drafts: saved.drafts, base: saved.base, revision: Number(saved.draftRevision) || 0}
-    : {drafts: [], base: undefined, revision: -1};
-  for (const row of rows) {
-    const intent = row.studioIntent;
-    if (!Array.isArray(intent?.drafts)) continue;
-    const revision = Number(intent.draftRevision) || 0;
-    if (revision >= best.revision) best = {drafts: intent.drafts, base: intent.base, revision};
-  }
-  return best;
-}
-
-function hasRecoveryConflict(base, entries, drafts, rows) {
-  if (!Array.isArray(base)) return false;
-  const ids = new Set([...drafts.map(draft => draft.id), ...rows.map(row => row.studioIntent.target.id)]);
-  return [...ids].some(id =>
-    canonicalJson(base.find(entry => entry.id === id) ?? null) !==
-    canonicalJson(entries.find(entry => entry.id === id) ?? null)
-  );
-}
 
 function makeDraftAnnotation({owner, authorId, purpose, videoInstanceId, timestampMs}) {
   const now = Date.now();
@@ -138,17 +114,7 @@ export function mountTeacherEvaluation(root, {
   let destroyed = false;
   let renderedEditable = null;
   const pending = new Map();
-  let mediaDrafts = null;
-  let durableSnapshot = null;
-  let draftRevision = 0;
   let activeOperation = null;
-  let mediaWaiting = false;
-
-  const retryVideo = root.ownerDocument.createElement('button');
-  retryVideo.type = 'button';
-  retryVideo.textContent = 'Retry pending feedback video';
-  retryVideo.hidden = true;
-  status.after(retryVideo);
 
   const handoff = createFeedbackHandoff({
     main: player,
@@ -180,99 +146,6 @@ export function mountTeacherEvaluation(root, {
       pending.delete(item.id);
     }
   }
-
-  function localDrafts() {
-    const drafts = new Map(pending);
-    if (changed()) drafts.set(item.id, structuredClone(item));
-    return [...drafts.values()];
-  }
-
-  const recoverable = () => durableSnapshot !== null && JSON.stringify(localDrafts()) === durableSnapshot;
-
-  async function rememberDrafts() {
-    if (!mediaDrafts) return;
-    const journal = mediaDrafts;
-    const current = context;
-    const drafts = localDrafts();
-    const base = current.entries;
-    const previous = await journal.state();
-    const nextRevision = Math.max(draftRevision, Number(previous.draftRevision) || 0) + 1;
-    await journal.saveState({...previous, drafts, base, draftRevision: nextRevision});
-    if (context === current) {
-      draftRevision = nextRevision;
-      durableSnapshot = JSON.stringify(drafts);
-    }
-  }
-
-  async function restoreRecoveredDrafts(current, journal, saved, rows, retry) {
-    const {drafts, base, revision} = selectRecoveredSnapshot(saved, rows);
-    draftRevision = Math.max(draftRevision, revision, Number(saved?.draftRevision) || 0);
-    if (hasRecoveryConflict(base, current.entries, drafts, rows)) {
-      const message = rows.length
-        ? 'Feedback changed. Pending video retained on this device. Use Retry pending feedback video to review.'
-        : 'Feedback changed. Unsaved feedback retained on this device. Use Review pending feedback to review.';
-      if (!retry) throw Error(message);
-      if (!confirm('Feedback changed. Restore the saved local draft for review? Use Done to save only after reviewing the current feedback.')) {
-        return false;
-      }
-      draftRevision += 1;
-      await journal.saveState({...saved, drafts, base: current.entries, draftRevision});
-    }
-    if (!changed() && !pending.size) {
-      for (const draft of drafts) pending.set(draft.id, draft);
-      if (item && pending.has(item.id)) select(pending.get(item.id));
-      else renderTimeline();
-      durableSnapshot = JSON.stringify(localDrafts());
-    }
-    return true;
-  }
-
-  function canRecoverVideo(current) {
-    return !destroyed && context === current && canEdit();
-  }
-
-  async function recoverVideos(current, retry = false) {
-    if (!mediaDrafts || busy || !canEdit()) return;
-    const journal = mediaDrafts;
-    const operation = {current, recovery: true};
-    busy = true;
-    mediaWaiting = true;
-    activeOperation = operation;
-    updateEditorControls();
-    try {
-      const saved = await journal.state();
-      const rows = await journal.pending();
-      if (!canRecoverVideo(current)) return;
-      retryVideo.textContent = rows.length ? 'Retry pending feedback video' : 'Review pending feedback';
-      if (!await restoreRecoveredDrafts(current, journal, saved, rows, retry)) return;
-      if (!rows.length) {
-        retryVideo.hidden = true;
-        if (retry) report('Local feedback restored for review.');
-        return;
-      }
-      retryVideo.hidden = false;
-      for (const row of rows) {
-        const target = pending.get(row.studioIntent.target.id) || row.studioIntent.target;
-        await attach({current, target}, {file: {name: row.studioIntent.filename}, row, journal, retry});
-        if (destroyed || context !== current) return;
-      }
-      retryVideo.hidden = true;
-    } catch (error) {
-      if (!destroyed && context === current) {
-        report(error.message, true);
-        retryVideo.hidden = false;
-      }
-    } finally {
-      if (activeOperation === operation) {
-        busy = false;
-        mediaWaiting = false;
-        activeOperation = null;
-        if (!destroyed) updateEditorControls();
-      }
-    }
-  }
-
-  retryVideo.onclick = () => void recoverVideos(context, true);
 
   function select(entry, automatic = false) {
     item = structuredClone(entry);
@@ -402,9 +275,7 @@ export function mountTeacherEvaluation(root, {
   }
 
   function hasPendingWork() {
-    if (busy && !mediaWaiting) return true;
-    if (mediaWaiting && (recoverable() || (!changed() && !pending.size))) return false;
-    return !recoverable() && (busy || changed() || pending.size > 0);
+    return busy || changed() || pending.size > 0;
   }
 
   function create() {
@@ -447,12 +318,8 @@ export function mountTeacherEvaluation(root, {
     hide();
     context = null;
     pending.clear();
-    mediaDrafts = null;
-    durableSnapshot = null;
-    draftRevision = 0;
     activeOperation = null;
     busy = false;
-    mediaWaiting = false;
     playback.reset(0);
     list.replaceChildren();
     list.hidden = true;
@@ -472,7 +339,6 @@ export function mountTeacherEvaluation(root, {
     if (!canMutate() || !item) return;
     const operation = {current: context, target: item};
     busy = true;
-    mediaWaiting = false;
     activeOperation = operation;
     updateEditorControls();
     try {
@@ -482,7 +348,6 @@ export function mountTeacherEvaluation(root, {
     } finally {
       if (activeOperation === operation) {
         busy = false;
-        mediaWaiting = false;
         activeOperation = null;
         if (!destroyed) {
           if (item && renderedEditable !== canEdit()) render();
@@ -522,13 +387,13 @@ export function mountTeacherEvaluation(root, {
     } else {
       select(entry);
     }
-    await rememberDrafts();
     report(persistResultMessage(remove, nextStatus, queued));
     return selectionStayed;
   }
 
   async function attachLocalFeedbackVideo({current, target}, chosenFile) {
     if (destroyed || context !== current || !canEdit()) throw Error('The selected video changed or is locked.');
+    if (typeof current.acceptVideo !== 'function') throw Error('Video acceptance is unavailable.');
     const result = await current.acceptVideo({file: chosenFile, annotation: structuredClone(target)});
     if (destroyed || context !== current) return;
     const savedAnnotation = result?.annotation;
@@ -553,72 +418,12 @@ export function mountTeacherEvaluation(root, {
     }
   }
 
-  async function queueClip({current, target}, chosenFile) {
-    if (destroyed || context !== current || !canEdit()) throw Error('The selected video changed or is locked.');
-    if (!mediaDrafts) return {saved: await storage.saveVideo(chosenFile, {kind: 'reference', filename: chosenFile.name || 'feedback.webm'})};
-    const journal = mediaDrafts;
-    const drafts = localDrafts();
-    const base = structuredClone(current.entries);
-    const nextRevision = ++draftRevision;
-    const row = await journal.enqueue(chosenFile, {
-      title: current.title,
-      target: structuredClone(target),
-      filename: chosenFile.name,
-      drafts,
-      base,
-      draftRevision: nextRevision
-    });
-    if (context === current) {
-      durableSnapshot = JSON.stringify(drafts);
-      mediaWaiting = true;
-      retryVideo.textContent = 'Retry pending feedback video';
-      retryVideo.hidden = false;
-    }
-    return {row, journal};
-  }
-
-  async function resolveAttachedAsset(row, journal, saved, retry) {
-    if (row) return journal.resolve(row, {retry});
-    const synced = saved.job_id ? await storage.mediaSession.awaitSynced(saved.job_id) : null;
-    return synced?.asset_id || synced?.asset?.id || synced?.receipt?.asset_id || saved.id;
-  }
-
-  async function attach({current, target}, {file: chosenFile, saved, row, journal, retry = false}) {
-    if (destroyed || context !== current) return;
-    report(row ? 'Video saved locally. Synchronizing… Reopen this video to resume.' : 'Synchronizing feedback video…');
-    const assetId = await resolveAttachedAsset(row, journal, saved, retry);
-    if (!assetId || String(assetId).startsWith('local:')) throw Error('The feedback video has not synchronized.');
-    if (destroyed || context !== current) return;
-    if (!canEdit()) throw Error('The selected video changed or is locked.');
-    const placement = {instanceId: uid(), assetId, title: chosenFile.name || 'Teacher response'};
-    if (item?.id === target.id) {
-      item.content.videos = [placement];
-      item.updatedAt = Date.now();
-      render();
-    } else {
-      const next = structuredClone(target);
-      next.content.videos = [placement];
-      next.updatedAt = Date.now();
-      pending.set(target.id, next);
-      renderTimeline();
-    }
-    if (journal) {
-      const nextRevision = ++draftRevision;
-      await journal.complete(row, {drafts: localDrafts(), base: current.entries, draftRevision: nextRevision});
-      if (context !== current) return;
-      durableSnapshot = JSON.stringify(localDrafts());
-      retryVideo.hidden = true;
-    }
-    report('Feedback video attached.');
-  }
-
   async function done(operation) {
     if (!canEdit()) throw Error('The selected video changed or is locked.');
     if (!hasContent(item) && !context.entries.some(e => e.id === item.id)) {
       pending.delete(item.id);
       item = null;
       original = '';
-      await rememberDrafts();
     } else if (hasContent(item)) {
       if (changed() || pending.has(item.id) || !context.entries.some(e => e.id === item.id)) {
         const selectionStayed = await persist(operation, item.status === 'published' ? 'published' : 'draft');
@@ -675,7 +480,6 @@ export function mountTeacherEvaluation(root, {
             item = null;
             original = '';
             render();
-            await rememberDrafts();
           }
         });
       }
@@ -693,32 +497,22 @@ export function mountTeacherEvaluation(root, {
       if (chosen && item === target) {
         void run(async operation => {
           report('Preparing feedback video…');
-          if (typeof operation.current?.acceptVideo === 'function') {
-            await attachLocalFeedbackVideo(operation, chosen);
-            return;
-          }
-          await attach(operation, {file: chosen, ...await queueClip(operation, chosen)});
+          await attachLocalFeedbackVideo(operation, chosen);
         });
       }
     };
     $('editor-record').onclick = () => {
       void run(async operation => {
         recording = true;
-        const localAccept = typeof operation.current?.acceptVideo === 'function';
-        let queued;
         let recordedLocalFile = null;
         try {
           await new Promise((resolve, reject) => {
             void recordStudentSubmission({
-              submitLabel: localAccept ? 'Use video' : 'Save',
+              submitLabel: 'Use video',
               onClose: resolve,
               onSubmit: async recordedFile => {
                 recordedFile.recordingSource = 'camera';
-                if (localAccept) {
-                  recordedLocalFile = recordedFile;
-                  return;
-                }
-                queued = {file: recordedFile, ...await queueClip(operation, recordedFile)};
+                recordedLocalFile = recordedFile;
               }
             }).catch(reject);
           });
@@ -726,7 +520,6 @@ export function mountTeacherEvaluation(root, {
           recording = false;
         }
         if (recordedLocalFile) await attachLocalFeedbackVideo(operation, recordedLocalFile);
-        else if (queued) await attach(operation, queued);
       });
     };
   }
@@ -821,15 +614,12 @@ export function mountTeacherEvaluation(root, {
   function activateContext(next) {
     if (context?.key === next.key) {
       if (!canEdit() || (!changed() && !pending.size)) refreshContext(next);
-      return {ok: true, activated: false};
+      return true;
     }
-    if (!close()) return {ok: false, activated: false};
+    if (!close()) return false;
     context = next;
     playback.syncTime(player.currentTime || 0);
-    mediaDrafts = allowAuthoring && typeof context.acceptVideo !== 'function' && storage.mediaSession?.userId
-      ? studioMediaIntents(storage.mediaSession, ['feedback', context.key])
-      : null;
-    return {ok: true, activated: true};
+    return true;
   }
 
   function showEvaluationEntry({createNew, entryId}) {
@@ -856,18 +646,10 @@ export function mountTeacherEvaluation(root, {
     panel,
     open(next, {createNew = false, entryId = null, show = true} = {}) {
       if (destroyed || busy || (createNew && (!allowAuthoring || !next.canEdit()))) return false;
-      const {ok, activated} = activateContext(next);
-      if (!ok) return false;
-      if (!show) {
-        renderTimeline();
-        if (activated && mediaDrafts) void recoverVideos(context);
-        return true;
-      }
-      try {
-        return showEvaluationEntry({createNew, entryId});
-      } finally {
-        if (activated && mediaDrafts) void recoverVideos(context);
-      }
+      if (!activateContext(next)) return false;
+      if (show) return showEvaluationEntry({createNew, entryId});
+      renderTimeline();
+      return true;
     },
     close,
     hasPendingWork,

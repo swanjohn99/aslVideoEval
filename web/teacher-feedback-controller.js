@@ -27,7 +27,7 @@ import {
 } from './classes-data/local-first-sync.js';
 
 const copy = value => structuredClone(value);
-const LEGACY_DRAFT_PREFIX = 'clipresponse:review-draft:v2:';
+const REVIEW_DRAFT_PREFIX = 'clipresponse:review-draft:v2:';
 
 function canonicalJson(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -52,7 +52,7 @@ function buildRequestSignature({expected_teacher_revision, teacher_feedback, pub
 }
 
 const keyOf = ({accountId, classId, assignmentId, studentId}) =>
-  LEGACY_DRAFT_PREFIX + JSON.stringify([
+  REVIEW_DRAFT_PREFIX + JSON.stringify([
     String(accountId),
     String(classId),
     String(assignmentId),
@@ -306,14 +306,6 @@ function feedbackActivityTitle(item) {
   return 'Teacher feedback';
 }
 
-function defaultLegacyStorage() {
-  try {
-    return globalThis.localStorage || null;
-  } catch {
-    return null;
-  }
-}
-
 function defaultFeedbackStorage(namespace) {
   return createLocalFirstDomainStorage(namespace);
 }
@@ -382,60 +374,6 @@ function openFeedbackChannel(channelFactory, namespace, onMessage) {
   }
 }
 
-function parseLegacyDraft(legacyStorage, legacyKey) {
-  if (!legacyStorage?.getItem) return {exists: false, saved: null};
-  let raw;
-  try { raw = legacyStorage.getItem(legacyKey); } catch { return {exists: false, saved: null}; }
-  if (!raw) return {exists: false, saved: null};
-  try { return {exists: true, saved: JSON.parse(raw)}; } catch { return {exists: true, saved: null, malformed: true}; }
-}
-
-function removeLegacyKeyQuietly(legacyStorage, legacyKey) {
-  try { legacyStorage?.removeItem?.(legacyKey); } catch { /* ignore */ }
-}
-
-function buildLegacyDraftSignature({savedBase, savedDoc, savedPending}) {
-  return canonicalJson({
-    baselineRevision: isValidRevision(savedBase) ? savedBase : null,
-    document: savedDoc,
-    publish: Boolean(savedPending?.publish),
-    publish_all: Boolean(savedPending?.publish_all),
-    publish_ids: Array.isArray(savedPending?.publish_ids) ? [...savedPending.publish_ids] : null
-  });
-}
-
-function isLegacyDraftAlreadyMigrated(prev, {clientRequestId, legacySignature}) {
-  if (!prev) return false;
-  if (Array.isArray(prev.migrated_legacy_signatures) && prev.migrated_legacy_signatures.includes(legacySignature)) {
-    return true;
-  }
-  const matches = item =>
-    (clientRequestId && item?.client_request_id === clientRequestId) ||
-    (legacySignature && item?.legacy_signature === legacySignature);
-  return (prev.pending_ops || []).some(matches) || (prev.review || []).some(matches);
-}
-
-function buildLegacyOpItem({classId, assignmentId, studentId, savedDoc, savedBase, savedPending, clientRequestId, legacySignature}) {
-  return {
-    client_request_id: clientRequestId,
-    class_id: String(classId),
-    assignment_id: String(assignmentId),
-    student_id: String(studentId),
-    expected_teacher_revision: isValidRevision(savedBase) ? savedBase : null,
-    depends_on_request_id: null,
-    attempted: Boolean(savedPending),
-    sync_state: 'local_saved',
-    sync_error: null,
-    operation: {replaceDocument: savedDoc},
-    publish: Boolean(savedPending?.publish),
-    publish_all: Boolean(savedPending?.publish_all),
-    publish_ids: Array.isArray(savedPending?.publish_ids) ? [...savedPending.publish_ids] : null,
-    media_job_id: null,
-    legacy_signature: legacySignature,
-    queued_at: Date.now()
-  };
-}
-
 function emptyScopeRecord(assignmentId, studentId, classId) {
   return {
     assignment_id: String(assignmentId),
@@ -499,7 +437,6 @@ function normalizeStoreOptions(options) {
     ownerId: String(accountId),
     origin: options.origin || globalThis.location?.origin || 'http://localhost',
     storage: options.storage,
-    legacyStorage: options.legacyStorage !== undefined ? options.legacyStorage : defaultLegacyStorage(),
     sendFeedback: options.sendFeedback !== undefined ? options.sendFeedback : (hasReq ? createTransportSendFeedback(options.request) : null),
     readFeedback: options.readFeedback !== undefined ? options.readFeedback : (hasReq ? createTransportReadFeedback(options.request) : null),
     mediaStorage: options.mediaStorage || null,
@@ -520,7 +457,7 @@ function normalizeStoreOptions(options) {
  */
 export function createTeacherFeedbackStore(options = {}) {
   const cfg = normalizeStoreOptions(options);
-  const {ownerId, origin, storage, legacyStorage, sendFeedback, readFeedback, mediaStorage, mediaSession, resolveMedia, eventTarget, online, autoFlush, makeRequestId, channelFactory} = cfg;
+  const {ownerId, origin, storage, sendFeedback, readFeedback, mediaStorage, mediaSession, resolveMedia, eventTarget, online, autoFlush, makeRequestId, channelFactory} = cfg;
   const namespace = {environment: 'teacher-feedback', origin, accountId: ownerId, fixture: 'feedback-blobs', schema: 1};
   const db = storage || defaultFeedbackStorage(namespace);
   const listeners = new Set();
@@ -609,95 +546,6 @@ export function createTeacherFeedbackStore(options = {}) {
       (existing?.pending_ops || []).some(p => p?.client_request_id === clientRequestId) ||
       (existing?.review || []).some(r => r?.client_request_id === clientRequestId)
     );
-  }
-
-  function buildMigratedScopeState(base, {classId, opItem, savedBase, legacySignature, hasServer, serverRev}) {
-    const isConflict = !isValidRevision(savedBase) || (hasServer && savedBase !== serverRev);
-    const migratedSigs = [...new Set([...(base.migrated_legacy_signatures || []), legacySignature])];
-    const nextClassId = base.class_id || String(classId);
-    if (isConflict) {
-      const msg = !isValidRevision(savedBase)
-        ? 'Saved local feedback draft is missing revision metadata. Review and resolve before saving.'
-        : 'Another device changed this feedback. Review both versions before saving or publishing.';
-      const reviewItem = {...buildFeedbackReviewItem(opItem, {code: 'REVISION_CONFLICT', status: 409, message: msg}), legacy_signature: legacySignature};
-      return {...base, class_id: nextClassId, migrated_legacy_signatures: migratedSigs, review: [...(base.review || []), reviewItem]};
-    }
-    const prevQueue = Array.isArray(base.pending_ops) ? base.pending_ops : [];
-    const linked = computeQueuedRevisionLink({queue: prevQueue, expectedRevision: savedBase, serverRevision: hasServer ? serverRev : savedBase});
-    return {
-      ...base,
-      class_id: nextClassId,
-      migrated_legacy_signatures: migratedSigs,
-      pending_ops: [...prevQueue, {...opItem, expected_teacher_revision: linked.expectedRevision, depends_on_request_id: linked.dependsOnRequestId}]
-    };
-  }
-
-  function applyLegacyMigrationInScope(prev, params) {
-    const {classId, assignmentId, studentId, savedBase, savedPending, clientRequestId, legacySignature} = params;
-    const base = prev || emptyScopeRecord(assignmentId, studentId, classId);
-    const hasServer = Boolean(base.server && isValidRevision(base.server.teacher_revision));
-    const serverRev = hasServer ? base.server.teacher_revision : null;
-    const serverLastReq = base.server?.last_teacher_request_id || null;
-    if (hasServer && isValidRevision(savedBase) && savedBase !== serverRev &&
-        matchesAcceptedReceipt(savedPending, savedBase, serverLastReq)) {
-      return {migrated: false, next: prev};
-    }
-    if (serverLastReq === clientRequestId ||
-        isLegacyDraftAlreadyMigrated(base, {clientRequestId: savedPending?.client_request_id || clientRequestId, legacySignature})) {
-      return {migrated: false, next: prev};
-    }
-    const opItem = buildLegacyOpItem(params);
-    return {
-      migrated: true,
-      next: buildMigratedScopeState(base, {classId, opItem, savedBase, legacySignature, hasServer, serverRev})
-    };
-  }
-
-  async function migrateLegacyDraftForIdentity({classId, assignmentId, studentId}) {
-    const legacyKey = keyOf({accountId: ownerId, classId, assignmentId, studentId});
-    const {exists, saved, malformed} = parseLegacyDraft(legacyStorage, legacyKey);
-    if (!exists || malformed) return false;
-    if (!saved || (!saved.dirty && !saved.pendingRequest)) {
-      removeLegacyKeyQuietly(legacyStorage, legacyKey);
-      return false;
-    }
-    const scopeKey = feedbackScopeKey(assignmentId, studentId);
-    const savedBase = saved.baselineRevision;
-    const savedPending = saved.pendingRequest || null;
-    const savedDoc = feedbackDocument(saved.document);
-    const clientRequestId = String(savedPending?.client_request_id || makeRequestId());
-    const legacySignature = buildLegacyDraftSignature({savedBase, savedDoc, savedPending});
-    let migrated = false;
-    await writeScope(scopeKey, prev => {
-      const res = applyLegacyMigrationInScope(prev, {classId, assignmentId, studentId, savedDoc, savedBase, savedPending, clientRequestId, legacySignature});
-      migrated = res.migrated;
-      return res.next;
-    });
-    removeLegacyKeyQuietly(legacyStorage, legacyKey);
-    if (migrated) {
-      emitChange({assignmentId: String(assignmentId), studentId: String(studentId), reason: 'legacy-migrated'});
-    }
-    return migrated;
-  }
-
-  async function migrateAllLegacyDrafts() {
-    if (!legacyStorage || typeof legacyStorage.length !== 'number' || typeof legacyStorage.key !== 'function') return 0;
-    const keys = [];
-    for (let i = 0; i < legacyStorage.length; i++) {
-      const k = legacyStorage.key(i);
-      if (k && k.startsWith(LEGACY_DRAFT_PREFIX)) keys.push(k);
-    }
-    let count = 0;
-    for (const k of keys) {
-      try {
-        const parsed = JSON.parse(k.slice(LEGACY_DRAFT_PREFIX.length));
-        if (!Array.isArray(parsed) || parsed.length !== 4) continue;
-        const [acc, classId, assignmentId, studentId] = parsed;
-        if (String(acc) !== ownerId) continue;
-        if (await migrateLegacyDraftForIdentity({classId, assignmentId, studentId})) count++;
-      } catch { /* ignore malformed key */ }
-    }
-    return count;
   }
 
   async function updateHeadSyncState(scopeKey, requestId, syncState, syncError = null) {
@@ -1235,10 +1083,6 @@ export function createTeacherFeedbackStore(options = {}) {
         reportFeedbackActivity(rel.requestId, 'success', 'Teacher feedback', 'Feedback synchronized.');
       }
 
-      if (classId) {
-        await migrateLegacyDraftForIdentity({classId, assignmentId, studentId});
-      }
-
       const latest = await readScope(scopeKey);
       return buildStudentStateSnapshot(latest, assignmentId, studentId);
     },
@@ -1392,12 +1236,11 @@ export function createTeacherFeedbackStore(options = {}) {
     },
 
     async recover() {
-      const migrated = await migrateAllLegacyDrafts().catch(() => 0);
       const recovered = await recoverAcceptedMediaIntents().catch(() => ({recovered: 0, scopes: []}));
       const flushed = online() && typeof sendFeedback === 'function'
         ? await flushAllPending()
         : {changed: false, scopes: [], rejected: []};
-      return {migrated, recovered, flushed};
+      return {recovered, flushed};
     },
 
     async listReviewItems() {

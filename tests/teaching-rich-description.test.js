@@ -29,36 +29,26 @@ test('malformed nodes do not falsely count as description content',()=>{
 
 test('teaching Libraries use a navigable full page instead of a modal',()=>{
   const html=readFileSync(new URL('../web/library.html',import.meta.url),'utf8');
-  const library=readFileSync(new URL('../web/teaching-library.js',import.meta.url),'utf8');
-  const markup=readFileSync(new URL('../web/templates/teaching-library.html',import.meta.url),'utf8');
-  assert.match(library,/mountTeachingLibrary/);
-  assert.match(markup,/teaching-library-page/);
+  const library=readFileSync(new URL('../web/library-page.js',import.meta.url),'utf8');
+  const controller=readFileSync(new URL('../web/classes-data/library-classes-controller.js',import.meta.url),'utf8');
+  assert.match(library,/mountLibraryClassesView\(/);
+  assert.match(html,/teaching-library-page/);
   assert.doesNotMatch(html,/id="teaching-library-dialog"/);
-  assert.match(markup,/teaching-library-close[\s\S]*Back to Classes/);
-  assert.match(library,/page\.hidden\s*=\s*false/);
-  assert.match(library,/onClose\?\.\(\{navigate,selectingEntry\}\)/);
+  assert.match(html,/teaching-library-close[\s\S]*Back to Classes/);
+  assert.match(controller,/href:'\/classes'/);
   assert.doesNotMatch(library,/page\.showModal\(\)/);
-  assert.match(library,/choiceDialog\.showModal\(\)/);
 });
 
-test('lesson editing requires explicit Save or Copy and offers duplicate-title recovery',()=>{
-  const markup=readFileSync(new URL('../web/templates/teaching-library.html',import.meta.url),'utf8');
-  const editor=readFileSync(new URL('../web/teaching-library.js',import.meta.url),'utf8');
-  for(const id of ['teaching-library-save','teaching-library-duplicate',
-    'teaching-library-clear','teaching-library-open-existing','teaching-library-title-help'])
-    assert.ok(markup.includes(id),`library markup contains ${id}`);
-  assert.match(markup,/teaching-library-new-entry/);
-  assert.match(markup,/Extra Options/);
-  assert.doesNotMatch(markup,/teaching-library-grid-view/);
-  assert.doesNotMatch(markup,/teaching-library-add-to-library/);
-  assert.match(editor,/const dirty = \(\) => snapshot\(editor\)!==baseline/);
-  assert.match(editor,/function clearEditor\(/);
-  assert.match(editor,/function openExisting\(/);
-  assert.match(editor,/const conflict=duplicate\(editor\.title,editor\.id\)/);
-  assert.match(editor,/if\(!studioAuthored\(\)&&!mediaExists\(editor\)&&!hasTeachingDescription\(editor\.description\)\)/);
-  assert.doesNotMatch(editor,/function newEntry\(/);
-  assert.doesNotMatch(editor,/function saveMetadata\(/);
-  assert.doesNotMatch(editor,/function addToLibrary\(/);
+test('Library supports explicit response saves, template copies and skipping identical imports',async()=>{
+  const controller=readFileSync(new URL('../web/classes-data/library-classes-controller.js',import.meta.url),'utf8');
+  assert.match(controller,/createResponseInlineEditor\([\s\S]*onSave:async fields/);
+  assert.match(controller,/duplicateLibraryRootEntry\(\{entry,workspace\}\)/);
+  const {analyzeLibraryZipDuplicates,selectLibraryImportEntries}=await import('../web/library-import-duplicates.js');
+  const entry={title:'Handshape',library_type:'response',description:[{type:'text',text:'Same'}]};
+  const entries=[entry,{...entry,description:[{type:'text',text:'Different'}]}];
+  const duplicates=await analyzeLibraryZipDuplicates({archiveEntries:entries,existingEntries:[entry]});
+  assert.deepEqual(selectLibraryImportEntries({entries,duplicates},{skipIdentical:true}),{selectedIndices:[1],skippedCount:1});
+  assert.deepEqual(selectLibraryImportEntries({entries,duplicates},{skipIdentical:false}),{selectedIndices:[0,1],skippedCount:0});
 });
 
 test('shared rich-text controls preserve focus, dispatch changes and respect locks',()=>{
@@ -93,7 +83,7 @@ test('shared rich-text controls preserve focus, dispatch changes and respect loc
 });
 
 test('all teaching rich-text editors delegate toolbar commands to the common editor',()=>{
-  for(const file of ['lesson-content-editor.js','teaching-library.js']){
+  for(const file of ['classes-data/response-inline-editor.js']){
     const source=readFileSync(new URL('../web/'+file,import.meta.url),'utf8');
     assert.match(source,/createTeachingDescriptionEditor\(/);
     assert.match(source,/toolbar:\s*\{/);
@@ -136,7 +126,7 @@ test('Studio has a single mounted text panel for opening prompts and selected co
   assert.equal((html.match(/data-focused-text hidden/g)||[]).length,1);
   assert.doesNotMatch(html,/data-description-body/);
   assert.doesNotMatch(studio,/renderVideoTextContent|data-description-body/);
-  assert.ok(studio.includes('renderStageText(focusedComment||buildPromptComment(selected,blobState))'));
-  assert.ok(studio.includes('renderStageText(buildPromptComment(next,null))'));
-  assert.ok(studio.includes('renderCommentRichText(container,projected'));
+  assert.match(studio,/renderStageText\(focusedRecord\)/);
+  assert.match(studio,/renderStageText\(retainedRecord\)/);
+  assert.match(studio,/renderCommentRichText\(focusedTextBody, \{rich_text: record.content.richText\}/);
 });

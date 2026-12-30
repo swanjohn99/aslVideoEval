@@ -6,7 +6,6 @@ import {IDBFactory} from 'fake-indexeddb';
 import {createIndexedClassStorage} from '../web/classes-data/workspace-store.js';
 import {
   createTeacherFeedbackStore,
-  createReviewDraftStore,
   feedbackDocument
 } from '../web/teacher-feedback-controller.js';
 import {buildStudioRecordOwner} from '../web/unit-discussion.js';
@@ -143,17 +142,6 @@ async function setupServerDb(t) {
   return {sqlite, db};
 }
 
-function makeMemoryStorage() {
-  const map = new Map();
-  return {
-    get length() { return map.size; },
-    key(i) { return [...map.keys()][i] ?? null; },
-    getItem(k) { return map.has(k) ? map.get(k) : null; },
-    setItem(k, v) { map.set(k, String(v)); },
-    removeItem(k) { map.delete(k); }
-  };
-}
-
 function makeIdbStorage(idb, fixture) {
   return createIndexedClassStorage(
     {environment: 'teacher-feedback', origin: 'https://app.test', accountId: 'teacher-1', fixture, schema: 1},
@@ -186,7 +174,6 @@ test('1. Revision consistency: 409 in pauseRejectedChain never advances cached r
   const store = createTeacherFeedbackStore({
     accountId: 'teacher-1',
     storage: makeIdbStorage(idb, 'p5c-t1'),
-    legacyStorage: makeMemoryStorage(),
     autoFlush: false,
     sendFeedback: async (identity, payload) => {
       sentRevisions.push(payload.expected_teacher_revision);
@@ -268,7 +255,7 @@ test('1. Revision consistency: 409 in pauseRejectedChain never advances cached r
   assert.deepEqual(finalRow.teacher_feedback_data.comments.map(c => c.id), ['remote-1', 'local-3']);
 });
 
-test('2. Cold-start migration distinguishes unknown server baseline from confirmed rev 0 without false conflicts while preserving revision validation', async t => {
+test('2. Cold-start recovery retains the cached revision and detects stale writes', async t => {
   const {db} = await setupServerDb(t);
   const idb = new IDBFactory();
 
@@ -286,211 +273,59 @@ test('2. Cold-start migration distinguishes unknown server baseline from confirm
     teacher_feedback: feedbackDocument({comments: [c1, c2]})
   }, 3200);
 
-  // Cold start: empty IndexedDB (unknown server baseline) + legacy dirty draft at baselineRevision = 2
-  const legacyStorage = makeMemoryStorage();
-  const draftStore = createReviewDraftStore({storage: legacyStorage});
-  const c3 = makeGeneralFeedback({id: 'legacy-rev2', text: 'Cold-start legacy edit on rev 2', now: 3300});
-  draftStore.save(
-    {accountId: 'teacher-1', classId: 'c1', assignmentId: 'a1', studentId: 'student-a'},
-    {
-      baselineRevision: 2,
-      document: feedbackDocument({comments: [c1, c2, c3]}),
-      dirty: true,
-      pendingRequest: null
-    }
-  );
-
-  const store = createTeacherFeedbackStore({
-    accountId: 'teacher-1',
-    storage: makeIdbStorage(idb, 'p5c-t2a'),
-    legacyStorage,
-    autoFlush: false,
-    sendFeedback: async (identity, payload) =>
+  const scope = {classId: 'c1', assignmentId: 'a1', studentId: 'student-a'};
+  const open = fixture => createTeacherFeedbackStore({
+    accountId: 'teacher-1', storage: makeIdbStorage(idb, fixture), autoFlush: false,
+    sendFeedback: (identity, payload) =>
       saveTeacherFeedback(db, 'teacher-1', identity.assignmentId, identity.studentId, payload, Date.now())
   });
-  t.after(() => store.close());
-
-  // recover() migrates and flushes against real D1 rev 2 -> rev 3 with zero false conflicts
-  const rec = await store.recover();
-  assert.equal(rec.migrated, 1);
-  assert.equal(rec.flushed.rejected.length, 0);
-
-  const st = await store.getStudentState('a1', 'student-a');
-  assert.equal(st.review.length, 0, 'cold-start nonzero baseline must not generate a false conflict');
-  assert.equal(st.pending_ops.length, 0);
-  assert.equal(st.teacherRevision, 3);
-  assert.deepEqual(st.serverDoc.comments.map(c => c.id), ['srv-1', 'srv-2', 'legacy-rev2']);
-  assert.equal(legacyStorage.length, 0);
-
-  // Confirmed rev 0 + legacy draft claiming baselineRevision 2 MUST still conflict (revision validation preserved)
-  const legacyStorage2 = makeMemoryStorage();
-  createReviewDraftStore({storage: legacyStorage2}).save(
-    {accountId: 'teacher-1', classId: 'c1', assignmentId: 'a1', studentId: 'student-a'},
-    {
-      baselineRevision: 2,
-      document: feedbackDocument({comments: [c3]}),
-      dirty: true,
-      pendingRequest: null
+  for (const revision of [2, 0]) {
+    const fixture = 'cold-' + revision;
+    const first = open(fixture);
+    await first.syncServerState({...scope, canonicalFeedback: {comments: revision ? [c1, c2] : []}, teacherRevision: revision});
+    await first.upsertGeneralFeedback({...scope, comment: makeGeneralFeedback({id: 'local', text: 'Offline edit', now: 3300})});
+    first.close();
+    const store = open(fixture);
+    t.after(() => store.close());
+    const rec = await store.recover();
+    const st = await store.getStudentState('a1', 'student-a');
+    assert.equal(st.pending_ops.length, 0);
+    if (revision === 2) {
+      assert.equal(rec.flushed.rejected.length, 0);
+      assert.equal(st.review.length, 0);
+      assert.equal(st.teacherRevision, 3);
+      assert.deepEqual(st.serverDoc.comments.map(c => c.id), ['srv-1', 'srv-2', 'local']);
+    } else {
+      assert.equal(rec.flushed.rejected.length, 1);
+      assert.equal(st.review.length, 1);
+      assert.equal(st.teacherRevision, 0);
+      await store.recover();
+      assert.equal((await store.listReviewItems()).length, 1);
     }
-  );
-  const store2 = createTeacherFeedbackStore({
-    accountId: 'teacher-1',
-    storage: makeIdbStorage(idb, 'p5c-t2b'),
-    legacyStorage: legacyStorage2,
-    autoFlush: false,
-    sendFeedback: async () => new Promise(() => {})
-  });
-  t.after(() => store2.close());
-  const st2 = await store2.syncServerState({
-    classId: 'c1',
-    assignmentId: 'a1',
-    studentId: 'student-a',
-    canonicalFeedback: {},
-    teacherRevision: 0
-  });
-  assert.equal(st2.review.length, 1, 'confirmed rev 0 vs baselineRevision 2 must be flagged as conflict');
-  assert.equal(st2.pending_ops.length, 0);
-
-  // Missing baselineRevision on cold start MUST still be flagged as conflict (revision validation preserved)
-  const legacyStorage3 = makeMemoryStorage();
-  createReviewDraftStore({storage: legacyStorage3}).save(
-    {accountId: 'teacher-1', classId: 'c1', assignmentId: 'a1', studentId: 'student-a'},
-    {
-      baselineRevision: null,
-      document: feedbackDocument({comments: [c3]}),
-      dirty: true,
-      pendingRequest: null
-    }
-  );
-  const store3 = createTeacherFeedbackStore({
-    accountId: 'teacher-1',
-    storage: makeIdbStorage(idb, 'p5c-t2c'),
-    legacyStorage: legacyStorage3,
-    autoFlush: false,
-    sendFeedback: async () => new Promise(() => {})
-  });
-  t.after(() => store3.close());
-  await store3.recover();
-  const st3 = await store3.getStudentState('a1', 'student-a');
-  assert.equal(st3.review.length, 1, 'missing baselineRevision must still be preserved in review[]');
-  assert.equal(st3.pending_ops.length, 0);
+  }
 });
 
-test('3. Idempotent migration under concurrent recover() and syncServerState() for drafts both without and with existing request IDs', async t => {
-  const idb = new IDBFactory();
-
-  // Case 3a: Dirty draft WITHOUT existing pendingRequest.client_request_id
-  const legacyNoReq = makeMemoryStorage();
-  const commentNoReq = makeGeneralFeedback({id: 'gf-no-req', text: 'Dirty draft without request ID', now: 4000});
-  createReviewDraftStore({storage: legacyNoReq}).save(
-    {accountId: 'teacher-1', classId: 'c1', assignmentId: 'a1', studentId: 'student-a'},
-    {
-      baselineRevision: 0,
-      document: feedbackDocument({comments: [commentNoReq]}),
-      dirty: true,
-      pendingRequest: null
-    }
-  );
-  let seq = 0;
-  const storeA = createTeacherFeedbackStore({
-    accountId: 'teacher-1',
-    storage: makeIdbStorage(idb, 'p5c-t3a'),
-    legacyStorage: legacyNoReq,
-    autoFlush: false,
-    online: () => false,
-    makeRequestId: () => `gen-req-${++seq}`,
-    sendFeedback: async () => new Promise(() => {})
-  });
-  t.after(() => storeA.close());
-
-  await Promise.all([
-    storeA.recover(),
-    storeA.syncServerState({classId: 'c1', assignmentId: 'a1', studentId: 'student-a', canonicalFeedback: {}, teacherRevision: 0}),
-    storeA.recover()
-  ]);
-  const stA = await storeA.getStudentState('a1', 'student-a');
-  assert.equal(stA.pending_ops.length, 1, 'concurrent migration without request ID must insert exactly one operation');
-  assert.equal(stA.review.length, 0);
-  assert.equal(legacyNoReq.length, 0);
-
-  // Case 3b: Draft WITH existing pendingRequest.client_request_id
-  const legacyWithReq = makeMemoryStorage();
-  const commentWithReq = makeGeneralFeedback({id: 'gf-with-req', text: 'Draft with request ID', now: 4100});
-  createReviewDraftStore({storage: legacyWithReq}).save(
-    {accountId: 'teacher-1', classId: 'c1', assignmentId: 'a1', studentId: 'student-a'},
-    {
-      baselineRevision: 0,
-      document: feedbackDocument({comments: [commentWithReq]}),
-      dirty: true,
-      pendingRequest: {
-        client_request_id: 'stable-legacy-req-1',
-        expected_teacher_revision: 0,
-        publish: true,
-        publish_all: false,
-        publish_ids: ['gf-with-req']
-      }
-    }
-  );
-  const storeB = createTeacherFeedbackStore({
-    accountId: 'teacher-1',
-    storage: makeIdbStorage(idb, 'p5c-t3b'),
-    legacyStorage: legacyWithReq,
-    autoFlush: false,
-    online: () => false,
-    sendFeedback: async () => new Promise(() => {})
-  });
-  t.after(() => storeB.close());
-
-  await Promise.all([
-    storeB.recover(),
-    storeB.syncServerState({classId: 'c1', assignmentId: 'a1', studentId: 'student-a', canonicalFeedback: {}, teacherRevision: 0}),
-    storeB.recover()
-  ]);
-  const stB = await storeB.getStudentState('a1', 'student-a');
-  assert.equal(stB.pending_ops.length, 1, 'concurrent migration with request ID must insert exactly one operation');
-  assert.equal(stB.pending_ops[0].client_request_id, 'stable-legacy-req-1');
-  assert.equal(stB.pending_ops[0].publish, true);
-  assert.deepEqual(stB.pending_ops[0].publish_ids, ['gf-with-req']);
-  assert.equal(legacyWithReq.length, 0);
-
-  // Case 3c: Concurrent migration of conflicted draft without request ID
-  const legacyConflict = makeMemoryStorage();
-  createReviewDraftStore({storage: legacyConflict}).save(
-    {accountId: 'teacher-1', classId: 'c1', assignmentId: 'a1', studentId: 'student-a'},
-    {
-      baselineRevision: 0,
-      document: feedbackDocument({comments: [commentNoReq]}),
-      dirty: true,
-      pendingRequest: null
-    }
-  );
-  const storeC = createTeacherFeedbackStore({
-    accountId: 'teacher-1',
-    storage: makeIdbStorage(idb, 'p5c-t3c'),
-    legacyStorage: legacyConflict,
-    autoFlush: false,
-    online: () => false,
-    sendFeedback: async () => new Promise(() => {})
-  });
-  t.after(() => storeC.close());
-
-  await storeC.syncServerState({classId: 'c1', assignmentId: 'a1', studentId: 'student-a', canonicalFeedback: {}, teacherRevision: 2});
-  // Re-insert legacy draft to simulate concurrent recover + hydration race against rev 2
-  createReviewDraftStore({storage: legacyConflict}).save(
-    {accountId: 'teacher-1', classId: 'c1', assignmentId: 'a1', studentId: 'student-a'},
-    {
-      baselineRevision: 0,
-      document: feedbackDocument({comments: [commentNoReq]}),
-      dirty: true,
-      pendingRequest: null
-    }
-  );
-  await Promise.all([
-    storeC.recover(),
-    storeC.syncServerState({classId: 'c1', assignmentId: 'a1', studentId: 'student-a', canonicalFeedback: {}, teacherRevision: 2}),
-    storeC.recover()
-  ]);
-  const stC = await storeC.getStudentState('a1', 'student-a');
-  assert.equal(stC.review.length, 1, 'concurrent conflicted migration must insert exactly one review item');
-  assert.equal(stC.pending_ops.length, 0);
+test('3. Concurrent startup and hydration preserve one pending operation and its request ID', async t => {
+  const scope = {classId: 'c1', assignmentId: 'a1', studentId: 'student-a'};
+  for (const clientRequestId of [undefined, 'stable-request']) {
+    const store = createTeacherFeedbackStore({
+      accountId: 'teacher-1', storage: makeIdbStorage(new IDBFactory(), 'concurrent'),
+      online: () => false, autoFlush: false
+    });
+    t.after(() => store.close());
+    const edit = {...scope, comment: makeGeneralFeedback({id: 'pending'}), clientRequestId};
+    await store.upsertGeneralFeedback(edit);
+    const before = await store.getStudentState('a1', 'student-a');
+    const id = before.pending_ops[0].client_request_id;
+    assert.ok(id);
+    if (clientRequestId) assert.equal(id, clientRequestId);
+    await Promise.all([
+      store.recover(), store.syncServerState({...scope, canonicalFeedback: {}, teacherRevision: 0}),
+      store.upsertGeneralFeedback({...edit, clientRequestId: id}), store.recover()
+    ]);
+    const after = await store.getStudentState('a1', 'student-a');
+    assert.deepEqual(after.pending_ops.map(op => op.client_request_id), [id]);
+    assert.deepEqual(after.projected.comments.map(c => c.id), ['pending']);
+    assert.equal(after.review.length, 0);
+  }
 });

@@ -4,8 +4,7 @@ const DATABASE_VERSION = 1;
 const DB_NAME = 'clipresponse-media-content-addressed';
 import {DIGEST_ALG, CHUNK_BYTES, hashChunk, computeContentFingerprint} from '../shared/media-fingerprint.js';
 const sameKey = (a,b) => Array.isArray(a) && Array.isArray(b) && a.length===b.length && a.every((v,i)=>v===b[i]);
-const pendingJob = job => !['synced','discarded'].includes(job.status) ||
-  (job.status!=='discarded' && job.commentPublication && job.commentPublication.state!=='synced');
+const pendingJob = job => !['synced','discarded'].includes(job.status);
 const asPromise = request => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(request.error || new Error('IndexedDB request failed'));
@@ -761,7 +760,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
           const media = mediaRequest.result;
           jobs.delete(key);
           if (media) {
-            media.pins = (media.pins || []).filter(pin => pin !== 'upload:' + key && pin !== 'comment:' + job.id);
+            media.pins = (media.pins || []).filter(pin => pin !== 'upload:' + key);
             // A second job can own the same logical recording.
             const others=jobs.getAll();
             others.onsuccess=()=>{

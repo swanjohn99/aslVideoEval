@@ -29,11 +29,9 @@ export function createMediaSession({user, userId = undefined, storage = undefine
     const assetId = extractConfirmedAssetId(job);
     jobs.set(job.id, {id:job.id,direction:'upload',name:job.filename||'Video',status:job.status,error:job.lastError||null,details:job.destination,stage:job.stage,updatedAt:job.updatedAt||Date.now(),durable:true,
       ...(job.mediaId?{mediaId:job.mediaId}:{}),
-      ...(assetId?{assetId}:{}),
-      ...(job.commentPublication?{commentPublication:job.commentPublication}:{}),
-      ...(job.commentResult?{commentResult:job.commentResult}:{})});
+      ...(assetId?{assetId}:{})});
     emit();
-    if (job.status==='synced'&&!job.commentPublication&&previous?.status!=='synced') {
+    if (job.status==='synced'&&previous?.status!=='synced') {
       dispatchMediaSyncEvent(MEDIA_SYNC_EVENTS.VIDEO_SYNCED, {
         kind:'video',
         accountId,
@@ -67,7 +65,7 @@ export function createMediaSession({user, userId = undefined, storage = undefine
       for (const job of await localStore.listJobs(accountId)) {
         jobs.set(job.id, {id:job.id, direction:'upload', name:job.filename || 'Video',
           status:job.status, error:job.lastError || null, details:job.destination,stage:job.stage,updatedAt:job.updatedAt||0,durable:true,
-          ...(job.commentPublication?{commentPublication:job.commentPublication,mediaId:job.mediaId}:{})});
+          ...(job.mediaId?{mediaId:job.mediaId}:{})});
       }
       emit();
     }
@@ -178,7 +176,6 @@ export function createMediaSession({user, userId = undefined, storage = undefine
     userId: accountId, get store() {return playbackOnly ? null : localStore;}, get uploadManager() {return queue;},
     get playbackManager() {return player;}, get cachedPlayerFactory() {return cachedPlayerFactory;},
     get queueAvailable() {return !!queue?.enqueue;},
-    retryComment(id){assertOpen();return queue?.retryComment?.(id)||Promise.reject(Error('Reload to restart background synchronization'));},
     describeAsset(assetId) {
       const id = String(assetId), record = storage?.records?.get(id) || {};
       return {...record, assetId:id,

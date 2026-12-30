@@ -22,7 +22,6 @@ import {mountStudentQuiz} from '../../web/quiz-student.js';
 import {createClassOrganizer} from '../../web/class-organizer-ui.js';
 import {openStudentAccessDialog} from '../../web/classes-data/views/student-access-dialog.js';
 import {createLibraryWorkspace} from '../../web/classes-data/library-workspace.js';
-import {createTeachingLibrary} from '../../web/teaching-library.js';
 
 function makeDomNode(tag = 'div', text = '') {
   const attrs = new Map();
@@ -431,7 +430,6 @@ test('web/media-session.js initializeUploads handles worker failure, upload mana
               destination: 'lesson',
               stage: 'upload',
               updatedAt: 100,
-              commentPublication: {commentId: 'c1'},
               mediaId: 'm1'
             }];
           },
@@ -1453,6 +1451,7 @@ test('web/teaching-library.js handles all-skipped import, invalid video upload, 
     saveVideo: async () => ({id: 'loc-1', job_id: 'job-1'})
   };
 
+  const {createTeachingLibrary} = await import('../../web/teaching-library.js');
   const lib = createTeachingLibrary({
     storage,
     request: storage.request,

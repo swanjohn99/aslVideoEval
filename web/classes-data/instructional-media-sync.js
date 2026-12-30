@@ -1,4 +1,4 @@
-// Shared local-first instructional media acceptance, legacy recovery,
+// Shared local-first instructional media acceptance, interrupted acceptance recovery,
 // domain pin lifecycle, and truthful sync status mapping across Classes
 // and all four instructional Libraries.
 //
@@ -25,7 +25,6 @@ import {
 } from './local-first-sync.js';
 
 export const INSTRUCTION_MEDIA_KIND = 'instruction-media';
-export const LEGACY_STUDIO_MEDIA_KIND = 'studio-media';
 
 export const INSTRUCTION_INTENT_TYPES = Object.freeze({
   ADD: 'instruction-video',
@@ -309,8 +308,8 @@ function hasVideoPlacement(comment, assetRef, instanceId = null) {
 }
 
 function buildRecoveredAddPatch(latest, intent, assetRef, source) {
-  const comment = intent.comment || intent.record;
-  const commentId = comment?.id || intent.record?.commentId;
+  const comment = intent.comment;
+  const commentId = comment?.id;
   if (!commentId) return null;
   if ((latest.comments || []).some(c => c?.id === commentId)) return null;
   const built = buildAddInstructionPatch(latest, {
@@ -319,7 +318,7 @@ function buildRecoveredAddPatch(latest, intent, assetRef, source) {
     richText: [],
     body: '',
     assetId: assetRef,
-    status: comment?.status || intent.record?.status || 'published',
+    status: comment?.status || 'published',
     createdAt: comment?.createdAt || intent.createdAt || Date.now()
   }, {
     owner: comment?.owner || buildInstructionOwner(source, latest),
@@ -329,13 +328,13 @@ function buildRecoveredAddPatch(latest, intent, assetRef, source) {
 }
 
 function buildRecoveredReplacePatch(latest, intent, assetRef) {
-  const targetId = intent.targetCommentId || intent.rowId;
+  const targetId = intent.targetCommentId;
   if (!targetId) return null;
   const existing = (latest.comments || []).find(c => c?.id === targetId);
   if (!existing) return null;
   const newInstanceId = intent.newVideoInstanceId || null;
   if (hasVideoPlacement(existing, assetRef, newInstanceId)) return null;
-  const oldInstanceId = intent.replacedVideoInstanceId || intent.videoInstanceId || null;
+  const oldInstanceId = intent.replacedVideoInstanceId || null;
   if (oldInstanceId && !existing.content?.videos?.some(v => v?.instanceId === oldInstanceId)) {
     // Original video placement was already replaced by a newer video; do not overwrite.
     return null;
@@ -392,29 +391,14 @@ function draftTarget(draft, fallbackOwnerId = null) {
   };
 }
 
-function isIntentForSource(draft, intent, source, expectedTargetId, legacyTargetId) {
+function isIntentForSource(draft, intent, source, expectedTargetId) {
   if (!intent) return false;
   const target = draftTarget(draft);
   if (target.kind === INSTRUCTION_MEDIA_KIND && target.id === expectedTargetId) {
     return Object.values(INSTRUCTION_INTENT_TYPES).includes(intent.type) &&
       (!intent.source || sourceMatches(intent.source, source));
   }
-  if (target.kind === LEGACY_STUDIO_MEDIA_KIND && target.id === legacyTargetId) {
-    return true;
-  }
   return false;
-}
-
-async function markLegacyIntentCompleted(session, draft, entry) {
-  const journal = session.submissionJournal || session.store;
-  if (!journal?.saveDraft) return;
-  const target = draftTarget(draft);
-  const previous = draft.studentDraft || {};
-  const completed = [...new Set([...(previous.completed || []), entry.jobId])];
-  await journal.saveDraft(
-    {accountId: target.accountId, kind: target.kind, id: target.id},
-    {...previous, completed}
-  );
 }
 
 export async function markInstructionIntentPersisted({
@@ -453,20 +437,14 @@ async function recoverSingleDraftEntry({
   isActive
 }) {
   if (!isActive()) return {applied: false, skipped: false};
-  const target = draftTarget(draft, ownerId);
-  const intent = entry?.studioIntent;
-  const isLegacy = target.kind === LEGACY_STUDIO_MEDIA_KIND;
-  if (isLegacy) {
-    const completed = new Set(draft.studentDraft?.completed || []);
-    if (completed.has(entry.jobId)) return {applied: false, skipped: true};
-  }
+  const intent = entry.studioIntent;
   const assetRef = await resolveBestAssetRef({session, ownerId, entry, jobs, aliases});
   if (!assetRef || !isActive()) return {applied: false, skipped: true};
 
   const latest = getItem();
   if (!latest) return {applied: false, skipped: true};
 
-  const patch = (intent.type === INSTRUCTION_INTENT_TYPES.REPLACE || (isLegacy && !intent.record))
+  const patch = intent.type === INSTRUCTION_INTENT_TYPES.REPLACE
     ? buildRecoveredReplacePatch(latest, intent, assetRef)
     : intent.type === INSTRUCTION_INTENT_TYPES.TIMED
       ? buildRecoveredTimedPatch(latest, intent, assetRef)
@@ -474,23 +452,8 @@ async function recoverSingleDraftEntry({
 
   if (patch) {
     await applyPatch(patch, {intent, assetRef, entry, attachmentToken, draft});
-    if (isLegacy) {
-      await markLegacyIntentCompleted(session, draft, entry);
-      if (typeof session.store?.releaseDraftAttachment === 'function') {
-        await session.store.releaseDraftAttachment({
-          target: {accountId: target.accountId, kind: target.kind, id: target.id},
-          attachmentToken,
-          mediaId: entry.mediaId || null,
-          owner: ownerId
-        }).catch(() => { /* Best-effort legacy attachment cleanup. */ });
-      }
-    } else {
-      await markInstructionIntentPersisted({session, ownerId, source, attachmentToken});
-    }
+    await markInstructionIntentPersisted({session, ownerId, source, attachmentToken});
     return {applied: true, skipped: false};
-  }
-  if (isLegacy) {
-    await markLegacyIntentCompleted(session, draft, entry);
   }
   return {applied: false, skipped: true};
 }
@@ -543,7 +506,6 @@ export async function recoverInstructionMediaIntents({
       return {recovered: 0, skipped: 0};
     }
     const expectedTargetId = buildInstructionMediaTarget(source).id;
-    const legacyTargetId = JSON.stringify(['instructions', source]);
     const [drafts, jobs, aliases] = await Promise.all([
       session.store.listDrafts(ownerId),
       session.store.listJobs ? session.store.listJobs(ownerId) : [],
@@ -558,7 +520,7 @@ export async function recoverInstructionMediaIntents({
       for (const [attachmentToken, entry] of Object.entries(draft?.attachments || {})) {
         const intent = entry?.studioIntent;
         if (draft.studentDraft?.persistedTokens?.includes(attachmentToken)) continue;
-        if (!isIntentForSource(draft, intent, source, expectedTargetId, legacyTargetId)) continue;
+        if (!isIntentForSource(draft, intent, source, expectedTargetId)) continue;
         const outcome = await recoverSingleDraftEntry({
           draft, attachmentToken, entry, session, ownerId, source, jobs, aliases, getItem, applyPatch, isActive
         });
@@ -629,12 +591,12 @@ function collectConfirmedRecordIds(docs) {
 function isIntentConfirmedInDocs(intent, confirmedById) {
   if (!intent || !confirmedById.size) return false;
   if (intent.type === INSTRUCTION_INTENT_TYPES.REPLACE) {
-    const targetId = intent.targetCommentId || intent.rowId;
+    const targetId = intent.targetCommentId;
     const instances = targetId ? confirmedById.get(targetId) : null;
     if (!instances) return false;
     return !intent.newVideoInstanceId || instances.has(intent.newVideoInstanceId);
   }
-  const recId = intent.comment?.id || intent.annotation?.id || intent.record?.commentId;
+  const recId = intent.comment?.id || intent.annotation?.id;
   return Boolean(recId && confirmedById.has(recId));
 }
 
@@ -650,11 +612,6 @@ function draftBelongsToScope(draft, workspace, documentId, nodeId = null) {
   if (target.kind === INSTRUCTION_MEDIA_KIND && Array.isArray(parsed)) {
     if (parsed[0] !== workspace || parsed[1] !== documentId) return false;
     return nodeId == null || parsed[2] === nodeId;
-  }
-  if (target.kind === LEGACY_STUDIO_MEDIA_KIND && Array.isArray(parsed) && parsed[0] === 'instructions') {
-    const src = parsed[1];
-    if (src?.workspace !== workspace || src?.documentId !== documentId) return false;
-    return nodeId == null || src?.nodeId === nodeId;
   }
   return false;
 }

@@ -209,15 +209,13 @@ test('preloadAuthoringModules memoizes side-effect-free imports and scheduleAuth
   const second = preloadAuthoringModules();
   assert.equal(first, second, 'default preload must memoize into a single promise');
   const loaded = await first;
-  assert.equal(typeof loaded.instructions.authoringInstructionRows, 'function');
   assert.equal(typeof loaded.editor.bindStudioShell, 'function');
 
   // Custom loaders path
   const custom = await preloadAuthoringModules({
-    loadInstructions: async () => ({ok: 'i'}),
     loadEditor: async () => ({ok: 'e'})
   });
-  assert.deepEqual(custom, {instructions: {ok: 'i'}, editor: {ok: 'e'}});
+  assert.deepEqual(custom, {editor: {ok: 'e'}});
 
   // Disabled / read-only never schedules
   let called = 0;
@@ -310,15 +308,15 @@ test('Classes and Library offline service workers include the complete Authoring
     const requiredAuthoringAssets = [
       '/studio-authoring.js',
       '/studio-authoring.css',
-      '/studio-authoring-instructions.js',
+      '/classes-data/instructional-media-sync.js',
       '/studio-authoring-shell.js',
       '/studio-authoring-lock.js',
       '/studio-authoring-mutations.js',
       '/studio-transport.js',
       '/studio-workspace-responses.js',
-      '/studio-media-intents.js',
+      '/classes-data/local-first-sync.js',
+      '/teacher-feedback-controller.js',
       '/unit-discussion.js',
-      '/studio-question-controls.js',
       '/studio-comment-rich-text.js',
       '/studio-composer-labels.js',
       '/student-recorder.js',

@@ -7,7 +7,6 @@ import {createBrowserMediaStore, DOMAIN_MEDIA_PIN_PREFIX, isProtectedDomainPin} 
 import {createIndexedClassStorage} from '../web/classes-data/workspace-store.js';
 import {
   createTeacherFeedbackStore,
-  createReviewDraftStore,
   feedbackDocument,
   resolveTeacherFeedbackDeliveryState
 } from '../web/teacher-feedback-controller.js';
@@ -250,7 +249,6 @@ test('1. Immediate local video acceptance (general & timed) while upload/server 
   const feedbackStore = createTeacherFeedbackStore({
     accountId: 'teacher-1',
     storage: makeIdbStorage(idb, 'teacher-1', 'p5-t1'),
-    legacyStorage: makeMemoryStorage(),
     mediaStorage: storage,
     mediaSession: session,
     sendFeedback: async (identity, payload) => {
@@ -341,7 +339,6 @@ test('2. Real D1 saveTeacherFeedback: draft save locks student & stays private; 
   const feedbackStore = createTeacherFeedbackStore({
     accountId: 'teacher-1',
     storage: makeIdbStorage(idb, 'teacher-1', 'p5-t2'),
-    legacyStorage: makeMemoryStorage(),
     autoFlush: false,
     sendFeedback: async (identity, payload) => saveTeacherFeedback(db, 'teacher-1', identity.assignmentId, identity.studentId, payload, 4000)
   });
@@ -427,7 +424,6 @@ test('3. Publication ordering with pending video upload, missed-notification rec
   const feedbackStore = createTeacherFeedbackStore({
     accountId: 'teacher-1',
     storage: makeIdbStorage(idb, 'teacher-1', 'p5-t3'),
-    legacyStorage: makeMemoryStorage(),
     mediaStorage: storage,
     mediaSession: session,
     eventTarget,
@@ -498,7 +494,6 @@ test('4. Interrupted acceptance, retry idempotency, and startup intent recovery 
   const feedbackStore = createTeacherFeedbackStore({
     accountId: 'teacher-1',
     storage: dbStorage,
-    legacyStorage: makeMemoryStorage(),
     mediaStorage: storage,
     mediaSession: session,
     autoFlush: false,
@@ -555,7 +550,6 @@ test('5. Lost server acknowledgement advances queue without duplicate and unlock
   const feedbackStore = createTeacherFeedbackStore({
     accountId: 'teacher-1',
     storage: makeIdbStorage(idb, 'teacher-1', 'p5-t5'),
-    legacyStorage: makeMemoryStorage(),
     autoFlush: false,
     sendFeedback: async (identity, payload) => {
       const receipt = await saveTeacherFeedback(db, 'teacher-1', identity.assignmentId, identity.studentId, payload, 6000);
@@ -599,7 +593,6 @@ test('6. Concurrent edit conflict preserves dependent chain in review[], retains
   const feedbackStore = createTeacherFeedbackStore({
     accountId: 'teacher-1',
     storage: makeIdbStorage(idb, 'teacher-1', 'p5-t6'),
-    legacyStorage: makeMemoryStorage(),
     mediaStorage: storage,
     mediaSession: session,
     autoFlush: false,
@@ -662,28 +655,18 @@ test('6. Concurrent edit conflict preserves dependent chain in review[], retains
   assert.equal(mediaRec.pins.some(isProtectedDomainPin), false);
 });
 
-test('7. Legacy localStorage draft migration & monotonic refresh safety', async t => {
+test('7. IndexedDB draft survives reopening and monotonic refresh', async t => {
   const idb = new IDBFactory();
-  const legacyStorage = makeMemoryStorage();
-  const draftStore = createReviewDraftStore({storage: legacyStorage});
-  const legacyComment = makeGeneralFeedback({id: 'legacy-gf', text: 'Pre-Phase-5 localStorage draft'});
-  draftStore.save(
-    {accountId: 'teacher-1', classId: 'c1', assignmentId: 'a1', studentId: 'student-a'},
-    {
-      baselineRevision: 0,
-      document: feedbackDocument({comments: [legacyComment]}),
-      dirty: true,
-      pendingRequest: {client_request_id: 'legacy-req-1', expected_teacher_revision: 0, publish: false}
-    }
-  );
-
-  const feedbackStore = createTeacherFeedbackStore({
-    accountId: 'teacher-1',
-    storage: makeIdbStorage(idb, 'teacher-1', 'p5-t7'),
-    legacyStorage,
-    autoFlush: false,
-    sendFeedback: async () => new Promise(() => {})
+  const open = () => createTeacherFeedbackStore({
+    accountId: 'teacher-1', storage: makeIdbStorage(idb, 'teacher-1', 'p5-t7'), autoFlush: false
   });
+  const first = open();
+  await first.upsertGeneralFeedback({
+    classId: 'c1', assignmentId: 'a1', studentId: 'student-a', clientRequestId: 'draft-req-1',
+    comment: makeGeneralFeedback({id: 'draft-gf', text: 'Local draft'})
+  });
+  first.close();
+  const feedbackStore = open();
   t.after(() => feedbackStore.close());
 
   const st = await feedbackStore.syncServerState({
@@ -694,10 +677,8 @@ test('7. Legacy localStorage draft migration & monotonic refresh safety', async 
     teacherRevision: 0
   });
   assert.equal(st.pending_ops.length, 1);
-  assert.equal(st.pending_ops[0].client_request_id, 'legacy-req-1');
-  assert.equal(st.projected.comments[0].id, 'legacy-gf');
-  assert.equal(legacyStorage.length, 0, 'legacy localStorage key removed after IndexedDB commit');
-
+  assert.equal(st.pending_ops[0].client_request_id, 'draft-req-1');
+  assert.equal(st.projected.comments[0].id, 'draft-gf');
   // Monotonic refresh: newer server rev 3 is never rolled back by stale rev 1
   const rev3Comment = makeGeneralFeedback({id: 'rev3-gf', text: 'Newer server feedback', status: 'published'});
   await feedbackStore.syncServerState({
@@ -728,7 +709,6 @@ test('8. Independent student synchronization and account isolation', async t => 
   const store1 = createTeacherFeedbackStore({
     accountId: 'teacher-1',
     storage: makeIdbStorage(idb, 'teacher-1', 'p5-t8'),
-    legacyStorage: makeMemoryStorage(),
     mediaStorage: storage,
     mediaSession: session,
     autoFlush: false,
@@ -737,7 +717,6 @@ test('8. Independent student synchronization and account isolation', async t => 
   const store2 = createTeacherFeedbackStore({
     accountId: 'teacher-2',
     storage: makeIdbStorage(idb, 'teacher-2', 'p5-t8'),
-    legacyStorage: makeMemoryStorage(),
     autoFlush: false,
     sendFeedback: async () => new Promise(() => {})
   });

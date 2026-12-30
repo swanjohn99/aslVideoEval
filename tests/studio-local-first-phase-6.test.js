@@ -18,7 +18,6 @@ import {
   buildInstructionOwner,
   INSTRUCTION_INTENT_TYPES,
   INSTRUCTION_MEDIA_KIND,
-  LEGACY_STUDIO_MEDIA_KIND,
   recoverInstructionMediaIntents,
   releaseUnusedInstructionMediaPins,
   resolveInstructionSyncStatus
@@ -825,29 +824,20 @@ test('Scenario 20: independent Classes and Library entries synchronize without b
 });
 
 // ---------------------------------------------------------------------------
-// Scenarios 21–24: Legacy intents, protections, offline #674 & race revalidation
+// Scenarios 21–24: Interrupted intents, protections, offline #674 & race revalidation
 // ---------------------------------------------------------------------------
-test('Scenario 21: legacy studio-media pending instructional intents recover correctly', async () => {
+test('Scenario 21: interrupted instructional acceptance survives a failed patch and replays once', async () => {
   const media = makeMediaStorage({accountId: 'teacher-1'});
   const source = {accountId: 'teacher-1', workspace: 'classes', documentId: 'c1', nodeId: 'lesson-1'};
-  const saved = await media.session.saveLocal({blob: makeVideoBlob('legacy'), kind: 'upload'});
-  const legacyTarget = {accountId: 'teacher-1', kind: LEGACY_STUDIO_MEDIA_KIND, id: JSON.stringify(['instructions', source])};
-  await media.session.acceptMedia({
-    mediaId: saved.media.id,
-    destination: {kind: 'reference', filename: 'legacy.webm'},
-    target: legacyTarget,
-    mutation: {
-      client_request_id: 'legacy-req-1',
-      attachment_token: 'legacy-req-1',
-      filename: 'legacy.webm',
-      studioIntent: {
-        title: 'Legacy Lesson',
-        record: {commentId: 'legacy-comment-1', status: 'published', createdAt: 42}
-      }
-    }
+  let item = {id: 'lesson-1', type: 'lesson', title: 'Lesson', comments: [], annotations: []};
+  const saved = await acceptInstructionVideo({
+    file: makeVideoBlob('retry'), storage: media.storage, source, item, commentId: 'retry-comment'
   });
-
-  let item = {id: 'lesson-1', type: 'lesson', title: 'Legacy Lesson', comments: [], annotations: []};
+  await assert.rejects(recoverInstructionMediaIntents({
+    storage: media.storage, source, getItem: () => item,
+    applyPatch: () => { throw Error('Interrupted patch'); }
+  }), /Interrupted patch/);
+  assert.ok((await media.session.store.getMedia(saved.mediaId, 'teacher-1')).pins.some(isProtectedDomainPin));
   const recovered = await recoverInstructionMediaIntents({
     storage: media.storage,
     source,
@@ -855,8 +845,8 @@ test('Scenario 21: legacy studio-media pending instructional intents recover cor
     applyPatch: patch => { item = {...item, ...patch}; }
   });
   assert.equal(recovered.recovered, 1);
-  assert.equal(item.comments[0].id, 'legacy-comment-1');
-  assert.equal(item.comments[0].content.videos[0].assetId, `local:${saved.media.id}`);
+  assert.equal(item.comments[0].id, 'retry-comment');
+  assert.equal(item.comments[0].content.videos[0].assetId, `local:${saved.mediaId}`);
 
   // Second recovery is idempotent
   const second = await recoverInstructionMediaIntents({

@@ -192,7 +192,7 @@ test('late student read cannot roll an accepted response back',async()=>{
 
 test('teacher submissions and feedback reopen locally and disappear after removal',async()=>{
   const storage=createMemoryClassStorage();
-  const open=()=>createTeacherFeedbackStore({storage,accountId,legacyStorage:null,channelFactory:null});
+  const open=()=>createTeacherFeedbackStore({storage,accountId,channelFactory:null});
   const first=open();
   const args={classId:'c',assignmentId:'a',studentId:'s',teacherRevision:2};
   await first.syncServerState({...args,submission:{student_revision:2,submitted_data:{comments:[{id:'mine'}]}}});

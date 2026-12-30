@@ -1,3 +1,4 @@
+import {RECORD_SCHEMA_VERSION} from '../shared/classes-data/studio-records.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -33,7 +34,7 @@ test('account changes during media initialization abort the upload', async () =>
 });
 
 test('all user-facing video players avoid direct /media streaming URLs', () => {
-  const files = ['web/app.js', 'web/quiz-student.js', 'web/lesson-content-editor.js', 'web/cloud-portal.js'];
+  const files = ['web/app.js', 'web/quiz-student.js', 'web/classes-data/response-inline-editor.js', 'web/unit-discussion.js', 'web/cloud-portal.js'];
   for (const file of files) {
     const source = readFileSync(new URL('../' + file, import.meta.url), 'utf8');
     assert.doesNotMatch(source, /(?:video|player|lessonVideo)\.src\s*=\s*['"`]\/media\//,
@@ -159,6 +160,7 @@ test('video and cache permission share one indexed asset authorization query', a
     CREATE TABLE authored_revisions(id TEXT, video_asset_id TEXT, assignment_settings_json TEXT DEFAULT '{}');
     CREATE TABLE media_references(asset_id TEXT, source_id TEXT, source_type TEXT);
     CREATE TABLE attachment_upload_generations(id TEXT, released_at INTEGER, fenced_at INTEGER, expires_at INTEGER);
+    CREATE TABLE class_blob_invitation_removals(class_id TEXT, user_id TEXT);
     CREATE TABLE class_blob_memberships(class_id TEXT, user_id TEXT);
     CREATE TABLE class_blobs(class_id TEXT, teacher_id TEXT, student_data BLOB, marked_for_deletion INTEGER, student_revision INTEGER DEFAULT 1);
     CREATE TABLE class_blob_assignment_restrictions(class_id TEXT, assignment_id TEXT, updated_at INTEGER);
@@ -168,7 +170,7 @@ test('video and cache permission share one indexed asset authorization query', a
       comments_private INTEGER, teacher_comments_data BLOB);
     CREATE TABLE lesson_student_comment_blobs(class_id TEXT, lesson_id TEXT, student_id TEXT,
       student_comments_data BLOB, teacher_replies_data BLOB);
-    CREATE TABLE assignment_response_blobs(assignment_id TEXT, student_id TEXT, locked INTEGER);
+    CREATE TABLE assignment_response_blobs(assignment_id TEXT, student_id TEXT, locked INTEGER, class_id TEXT, submitted_data BLOB, published_feedback_data BLOB);
     CREATE TABLE offline_media_signing_keys(id INTEGER PRIMARY KEY, private_jwk TEXT, public_jwk TEXT);
     INSERT INTO assets VALUES ('clip','owner',NULL,'physical','video/mp4','clip.mp4',5,NULL);
     INSERT INTO authored_revisions(id,video_asset_id) VALUES ('revision','clip');
@@ -279,18 +281,21 @@ test('video and cache permission share one indexed asset authorization query', a
     const source=id==='instruction'?'assignment':JSON.stringify([id==='public-video'?'lesson':'assignment','student']);
     db.prepare('INSERT INTO media_references(asset_id,source_id,source_type) VALUES (?,?,?)').run(id,source,scope);
   }
-  const studentComments = gzip([
-    {asset_id:'submission',status:'published'},
-    {asset_id:'draft',status:'draft'},
-    {asset_id:'other-owned',status:'published'}
-  ]);
+  const comments = (...assets) => gzip({
+    schemaVersion: RECORD_SCHEMA_VERSION,
+    comments: assets.map(id => ({
+      id, status: id === 'draft' ? 'draft' : 'published',
+      content: {richText: [], videos: [{instanceId: 'placement-' + id, assetId: id}]}
+    }))
+  });
+  const studentComments = comments('submission', 'draft', 'other-owned');
   db.prepare("INSERT INTO lesson_student_comment_blobs VALUES ('class','assignment','student',?,?)")
-    .run(studentComments,gzip([{asset_id:'reply',status:'published'}]));
+    .run(studentComments,comments('reply'));
   db.prepare("INSERT INTO lesson_teacher_comment_blobs VALUES ('class','assignment','teacher',0,?)")
-    .run(gzip([{asset_id:'instruction',status:'published'}]));
+    .run(comments('instruction'));
   db.prepare("INSERT INTO lesson_student_comment_blobs VALUES ('class','lesson','student',?,NULL)")
-    .run(gzip([{asset_id:'public-video',status:'published'}]));
-  db.exec("INSERT INTO assignment_response_blobs VALUES ('assignment','student',0)");
+    .run(comments('public-video'));
+  db.exec("INSERT INTO assignment_response_blobs(assignment_id,student_id,locked) VALUES ('assignment','student',0)");
   await check('teacher',true,'submission',false);
   db.exec("UPDATE assignment_response_blobs SET locked=1");
   await check('teacher',true,'submission',false);
@@ -318,6 +323,6 @@ test('video and cache permission share one indexed asset authorization query', a
   await check('student',false,'reply');
   await check('teacher',true,'submission',false); // teacher retains submitted work
   db.prepare("UPDATE lesson_student_comment_blobs SET student_comments_data=? WHERE lesson_id='assignment'")
-    .run(gzip([]));
+    .run(comments());
   await check('teacher',false,'submission');
 });

@@ -75,7 +75,7 @@ export function mountBackgroundActivity(host,{session=null,connectivity=studioCo
         if(closed||busy.has(row.id))return;
         busy.add(row.id);actionError='';render();
         try{if(row.retry==='library-copy')await resumeLibraryCopies(accountId,row.libraryType,row.jobId);
-          else await (row.retry==='comment'?session.retryComment(row.jobId):session.retry(row.jobId));}
+          else await session.retry(row.jobId);}
         catch{actionError='Could not restart this task. Connect and try again.';}
         finally{busy.delete(row.id);if(!closed)render();}
       };
