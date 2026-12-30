@@ -28,7 +28,7 @@ function instructionEntry(item, source, locked) {
   const comments = (Array.isArray(item.comments) ? item.comments : [])
     .filter(c => c && c.purpose === 'instruction');
   const annotations = (Array.isArray(item.annotations) ? item.annotations : [])
-    .filter(a => a && a.purpose === 'timedInstruction');
+    .filter(a => a && (a.purpose === 'timedInstruction' || a.purpose === 'quizQuestion'));
   return {
     id: item.id,
     title: item.title,

@@ -28,7 +28,13 @@ export function mountAuthoringQuiz({
   const editableAssignment = Boolean(isAssignment && !readOnly && doc);
   const checkpointDialog = stage?.querySelector?.('[data-checkpoint-editor]') || {open: false};
 
-  let quizMode = false;
+  const currentItem = () => (typeof getItem === 'function' ? getItem() : null) || entry || {};
+
+  let quizMode = Boolean(
+    isAssignment &&
+    (Array.isArray(currentItem().annotations) ? currentItem().annotations : [])
+      .some(a => a && a.purpose === 'quizQuestion')
+  );
   let saving = false;
   let bar = null;
   let modeToggle = null;
@@ -38,8 +44,6 @@ export function mountAuthoringQuiz({
       ? discussion.hasInstructionVideo()
       : false
   );
-
-  const currentItem = () => (typeof getItem === 'function' ? getItem() : null) || entry || {};
 
   const syncVisibility = () => {
     if (!bar || !modeToggle) return;
@@ -116,6 +120,41 @@ export function mountAuthoringQuiz({
           discussion?.syncQuizMode?.();
           report?.('Quiz mode enabled.');
         } else {
+          const item = currentItem();
+          const currentAnnotations = Array.isArray(item.annotations) ? item.annotations : [];
+          const quizCount = currentAnnotations.filter(a => a && a.purpose === 'quizQuestion').length;
+          if (quizCount > 0) {
+            const warning = `Disabling Quiz mode will delete ${quizCount} existing quiz question${quizCount === 1 ? '' : 's'}. Continue?`;
+            if (typeof confirm === 'function' && !confirm(warning)) {
+              modeToggle.checked = true;
+              return;
+            }
+            if (typeof updateInstruction === 'function') {
+              saving = true;
+              syncVisibility();
+              try {
+                discussion?.evaluationPanel?.close?.(true);
+                const latest = currentItem();
+                const nextAnnotations = (Array.isArray(latest.annotations) ? latest.annotations : [])
+                  .filter(a => !a || a.purpose !== 'quizQuestion');
+                await updateInstruction({
+                  comments: Array.isArray(latest.comments) ? latest.comments : [],
+                  annotations: nextAnnotations
+                });
+                releaseUnusedPins?.();
+              } catch (error) {
+                quizMode = true;
+                modeToggle.checked = true;
+                report?.(error?.message || 'Could not delete existing quiz questions.');
+                saving = false;
+                syncVisibility();
+                discussion?.syncQuizMode?.();
+                return;
+              } finally {
+                saving = false;
+              }
+            }
+          }
           quizMode = false;
           syncVisibility();
           discussion?.syncQuizMode?.();

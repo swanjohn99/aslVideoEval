@@ -30,10 +30,45 @@ function makeDraftAnnotation({owner, authorId, purpose, videoInstanceId, timesta
     videoInstanceId,
     timestampMs,
     content: {richText: [], videos: []},
+    ...(purpose === 'quizQuestion'
+      ? {question: {format: 'multiple_choice', options: [], correctOptionId: null}}
+      : {}),
     status: 'draft',
     createdAt: now,
     updatedAt: now
   };
+}
+
+function parseQuizChoiceLines(rawText, existingOptions = []) {
+  const lines = String(rawText || '')
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean);
+  return lines.map((text, index) => ({
+    id: existingOptions[index]?.id || uid(),
+    text: text.slice(0, 500)
+  }));
+}
+
+function normalizeQuizQuestionForSave(question) {
+  const format = question?.format === 'written' ? 'written' : 'multiple_choice';
+  if (format === 'written') return {format: 'written'};
+  const options = Array.isArray(question?.options)
+    ? question.options.filter(o => o && typeof o.text === 'string' && o.text.trim())
+    : [];
+  const validIds = new Set(options.map(o => o.id));
+  const correctOptionId = question?.correctOptionId && validIds.has(question.correctOptionId)
+    ? question.correctOptionId
+    : null;
+  return {format: 'multiple_choice', options, correctOptionId};
+}
+
+function isQuizAnnotationReady(annotation) {
+  if (!annotation || annotation.purpose !== 'quizQuestion') return true;
+  if (!commentDisplayText(annotation)) return false;
+  const q = normalizeQuizQuestionForSave(annotation.question);
+  if (q.format === 'multiple_choice' && q.options.length < 2) return false;
+  return true;
 }
 
 export function mountTeacherEvaluation(root, {
@@ -104,6 +139,70 @@ export function mountTeacherEvaluation(root, {
   file.hidden = true;
   panel.prepend(file);
 
+  // Quiz question fields injected inside the slide panel (hidden unless purpose === 'quizQuestion').
+  const doc = root.ownerDocument;
+  const timeRow = $('feedback-start').closest('.feedback-timestamp');
+  const timeLabel = timeRow?.querySelector('label');
+  const defaultTimeLabel = timeLabel?.textContent || 'Feedback at';
+  const noteLabel = $('feedback-text-editor')?.querySelector('label');
+  const noteLabelTextNode = noteLabel
+    ? ([...noteLabel.childNodes].find(n => n.nodeType === 3 && n.textContent.trim()) || noteLabel.insertBefore(doc.createTextNode('Text feedback optional'), noteLabel.firstChild))
+    : null;
+  const defaultNoteLabel = noteLabelTextNode?.textContent || 'Text feedback optional';
+  const captureTimeBtn = doc.createElement('button');
+  captureTimeBtn.type = 'button';
+  captureTimeBtn.className = 'quiet small';
+  captureTimeBtn.textContent = 'Use player time';
+  captureTimeBtn.dataset.evalQuizCapture = '1';
+  captureTimeBtn.hidden = true;
+  timeRow?.append(captureTimeBtn);
+
+  const quizFields = doc.createElement('div');
+  quizFields.className = 'authoring-quiz-form';
+  quizFields.dataset.evalQuizFields = '1';
+  quizFields.hidden = true;
+  quizFields.innerHTML = `
+    <label>Question type
+      <select data-eval-quiz-format data-testid="eval-quiz-format">
+        <option value="multiple_choice">Multiple choice</option>
+        <option value="written">Written response</option>
+      </select>
+    </label>
+    <div data-eval-quiz-mc>
+      <label>Choices (one per line)
+        <textarea rows="3" data-eval-quiz-choices data-testid="eval-quiz-choices" placeholder="Option A&#10;Option B"></textarea>
+      </label>
+      <label>Correct choice
+        <select data-eval-quiz-correct data-testid="eval-quiz-correct"></select>
+      </label>
+    </div>`;
+  $('feedback-text-editor')?.after(quizFields);
+  const quizFormatSelect = quizFields.querySelector('[data-eval-quiz-format]');
+  const quizMcBox = quizFields.querySelector('[data-eval-quiz-mc]');
+  const quizChoicesInput = quizFields.querySelector('[data-eval-quiz-choices]');
+  const quizCorrectSelect = quizFields.querySelector('[data-eval-quiz-correct]');
+
+  const evalAbort = new AbortController();
+  const isQuizContext = () => context?.purpose === 'quizQuestion' || item?.purpose === 'quizQuestion';
+  let manualTimestamp = false;
+  let isNewQuizDraft = false;
+
+  function syncQuizCorrectSelect(options, selectedId) {
+    quizCorrectSelect.replaceChildren();
+    const noneOpt = doc.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = options.length ? 'No auto-graded key' : 'Add at least 2 choices above';
+    quizCorrectSelect.append(noneOpt);
+    quizCorrectSelect.disabled = !options.length || !canMutate();
+    options.forEach((opt, idx) => {
+      const o = doc.createElement('option');
+      o.value = opt.id;
+      o.textContent = `${idx + 1}. ${opt.text}`;
+      quizCorrectSelect.append(o);
+    });
+    quizCorrectSelect.value = selectedId && options.some(o => o.id === selectedId) ? selectedId : '';
+  }
+
   let recording = false;
   let removeClipButton = null;
   let uploadTarget = null;
@@ -148,6 +247,8 @@ export function mountTeacherEvaluation(root, {
   }
 
   function select(entry, automatic = false) {
+    manualTimestamp = false;
+    isNewQuizDraft = Boolean(entry?.purpose === 'quizQuestion' && !context?.entries?.some(e => e.id === entry.id));
     item = structuredClone(entry);
     original = snapshot();
     render(automatic);
@@ -190,22 +291,35 @@ export function mountTeacherEvaluation(root, {
 
   function updateEditorControls() {
     const locked = !canMutate();
+    const quizMode = isQuizContext();
     for (const id of ['feedback-start', 'feedback-note', 'private-note']) $(id).readOnly = locked;
     for (const id of ['editor-upload', 'editor-record', 'done-feedback', 'remove-feedback']) $(id).disabled = locked;
     $('editor-library').disabled = true;
     $('feedback-save-library').disabled = true;
-    publish.disabled = locked || !hasPublicAnnotationContent(item);
+    captureTimeBtn.disabled = locked;
+    quizFormatSelect.disabled = locked;
+    quizChoicesInput.readOnly = locked;
+    quizCorrectSelect.disabled = locked || !(item?.question?.options?.length);
+    publish.disabled = locked || !hasPublicAnnotationContent(item) || (quizMode && !isQuizAnnotationReady(item));
     if (removeClipButton) removeClipButton.disabled = locked;
   }
 
   function render(automatic = false) {
     renderTimeline();
     const editable = canEdit();
+    const quizMode = isQuizContext();
     renderedEditable = editable;
-    $('feedback-clip-edit-controls').hidden = !editable;
+    $('feedback-clip-edit-controls').hidden = !editable || quizMode;
+    $('feedback-clip-preview').hidden = quizMode;
     $('feedback-text-editor').hidden = !editable;
     $('published-feedback-text').hidden = editable;
     $('private-note').closest('details').hidden = !allowAuthoring;
+    captureTimeBtn.hidden = !editable || !quizMode;
+    quizFields.hidden = !editable || !quizMode;
+    if (timeLabel) timeLabel.textContent = quizMode ? 'Quiz at' : defaultTimeLabel;
+    if (noteLabelTextNode) noteLabelTextNode.textContent = quizMode ? 'Question prompt' : defaultNoteLabel;
+    const noteOptional = noteLabel?.querySelector('.optional');
+    if (noteOptional) noteOptional.hidden = quizMode;
     removeClipButton = null;
     updateEditorControls();
     $('no-feedback').hidden = Boolean(item);
@@ -226,8 +340,30 @@ export function mountTeacherEvaluation(root, {
     $('done-feedback').hidden = !editable;
     $('done-feedback').textContent = 'Done';
     $('remove-feedback').hidden = !editable;
+    $('remove-feedback').textContent = quizMode ? 'Remove Quiz' : 'Remove Feedback';
     publish.hidden = !editable || item.status === 'published';
-    $('feedback-save-library').hidden = !editable;
+    $('feedback-save-library').hidden = !editable || quizMode;
+
+    if (quizMode) {
+      const q = normalizeQuizQuestionForSave(item.question);
+      item.question = q;
+      quizFormatSelect.value = q.format;
+      quizMcBox.hidden = q.format !== 'multiple_choice';
+      if (q.format === 'multiple_choice') {
+        const lines = q.options.map(o => o.text).join('\n');
+        if (quizChoicesInput.value.trim() !== lines.trim()) quizChoicesInput.value = lines;
+        syncQuizCorrectSelect(q.options, q.correctOptionId);
+      } else {
+        quizChoicesInput.value = '';
+        syncQuizCorrectSelect([], null);
+      }
+      clearMediaPlayer(preview);
+      preview.pause();
+      preview.removeAttribute('src');
+      preview.load();
+      preview.dataset.evaluationAsset = '';
+      return;
+    }
 
     const clip = item.content?.videos?.[0] || null;
     const attached = $('attached-clips');
@@ -364,6 +500,16 @@ export function mountTeacherEvaluation(root, {
   }
 
   async function persist({current, target}, nextStatus, remove = false) {
+    if (!remove && target?.purpose === 'quizQuestion') {
+      if (!commentDisplayText(target)) {
+        throw Error('Enter a question prompt before saving.');
+      }
+      const q = normalizeQuizQuestionForSave(target.question);
+      if (q.format === 'multiple_choice' && q.options.length < 2) {
+        throw Error('Add at least 2 choices (one per line) for a multiple-choice question.');
+      }
+      target.question = q;
+    }
     if (!remove && nextStatus === 'published' && !hasPublicAnnotationContent(target)) {
       throw Error('Add public text or a video before publishing.');
     }
@@ -441,10 +587,68 @@ export function mountTeacherEvaluation(root, {
   };
 
   if (allowAuthoring) {
+    const syncPlayerTimeToQuiz = () => {
+      if (destroyed || panel.hidden || !item || !isQuizContext() || !isNewQuizDraft || manualTimestamp || !canMutate()) return;
+      const at = Math.max(0, Math.min(Number.isFinite(player.duration) ? player.duration : Infinity, player.currentTime || 0));
+      item.timestampMs = convertSecondsToMs(at);
+      $('feedback-start').value = convertMsToSeconds(item.timestampMs).toFixed(2);
+      renderTimeline();
+    };
+    player.addEventListener('timeupdate', syncPlayerTimeToQuiz, {signal: evalAbort.signal});
+    player.addEventListener('seeking', syncPlayerTimeToQuiz, {signal: evalAbort.signal});
+    player.addEventListener('pause', syncPlayerTimeToQuiz, {signal: evalAbort.signal});
+
+    captureTimeBtn.onclick = () => {
+      if (!canMutate() || !item) return;
+      const at = Math.max(0, Math.min(Number.isFinite(player.duration) ? player.duration : Infinity, player.currentTime || 0));
+      manualTimestamp = false;
+      item.timestampMs = convertSecondsToMs(at);
+      item.updatedAt = Date.now();
+      $('feedback-start').value = convertMsToSeconds(item.timestampMs).toFixed(2);
+      renderTimeline();
+    };
+    quizFormatSelect.onchange = () => {
+      if (!canMutate() || !item || !isQuizContext()) return;
+      const nextFormat = quizFormatSelect.value === 'written' ? 'written' : 'multiple_choice';
+      if (nextFormat === 'written') {
+        item.question = {format: 'written'};
+      } else {
+        const options = parseQuizChoiceLines(quizChoicesInput.value, item.question?.options || []);
+        item.question = {format: 'multiple_choice', options, correctOptionId: null};
+      }
+      item.updatedAt = Date.now();
+      quizMcBox.hidden = nextFormat !== 'multiple_choice';
+      syncQuizCorrectSelect(item.question.options || [], item.question.correctOptionId || null);
+      updateEditorControls();
+    };
+    quizChoicesInput.oninput = () => {
+      if (!canMutate() || !item || !isQuizContext()) return;
+      const prev = item.question?.options || [];
+      const options = parseQuizChoiceLines(quizChoicesInput.value, prev);
+      const prevCorrect = item.question?.correctOptionId || null;
+      const correctOptionId = prevCorrect && options.some(o => o.id === prevCorrect) ? prevCorrect : null;
+      item.question = {format: 'multiple_choice', options, correctOptionId};
+      item.updatedAt = Date.now();
+      syncQuizCorrectSelect(options, correctOptionId);
+      updateEditorControls();
+    };
+    quizCorrectSelect.onchange = () => {
+      if (!canMutate() || !item || !isQuizContext()) return;
+      const options = item.question?.options || [];
+      const selectedId = quizCorrectSelect.value || null;
+      item.question = {
+        format: 'multiple_choice',
+        options,
+        correctOptionId: selectedId && options.some(o => o.id === selectedId) ? selectedId : null
+      };
+      item.updatedAt = Date.now();
+      updateEditorControls();
+    };
     $('feedback-start').onchange = () => {
       if (!canMutate() || !item) return;
       const value = Number($('feedback-start').value);
       if (Number.isFinite(value) && value >= 0 && (!Number.isFinite(player.duration) || value <= player.duration)) {
+        manualTimestamp = true;
         item.timestampMs = convertSecondsToMs(value);
         item.updatedAt = Date.now();
         renderTimeline();
@@ -657,6 +861,7 @@ export function mountTeacherEvaluation(root, {
     renderTimeline,
     destroy() {
       destroyed = true;
+      evalAbort.abort();
       close(true);
       handoff.destroy();
       playback.destroy();

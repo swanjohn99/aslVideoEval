@@ -83,10 +83,13 @@ function validateLibraryInstructions(node, expectedOwner) {
   }
   const seenAnnotationIds = new Set();
   if (own(node, 'annotations')) {
+    const allowedPurposes = (expectedOwner?.libraryType === 'assignment' || node?.type === 'assignment')
+      ? ['timedInstruction', 'quizQuestion']
+      : ['timedInstruction'];
     array(node.annotations, a => {
       const validated = validateAnnotation(a, {
         expectedOwner,
-        allowedPurposes: ['timedInstruction']
+        allowedPurposes
       });
       if (seenAnnotationIds.has(validated.id)) fail('Duplicate instruction Annotation ID');
       seenAnnotationIds.add(validated.id);
@@ -225,7 +228,7 @@ export function validateLibraryEntry(entry){
 
 function exportReusableRecords(node,newOwner,allocate){
   const comments=arrays(node?.comments).filter(c=>c&&c.purpose==='instruction');
-  const annotations=arrays(node?.annotations).filter(a=>a&&a.purpose==='timedInstruction');
+  const annotations=arrays(node?.annotations).filter(a=>a&&(a.purpose==='timedInstruction'||a.purpose==='quizQuestion'));
   const remapped=remapInstructionalRecords(comments,annotations,{allocate,newOwner});
   return {
     comments:remapped.comments,
@@ -458,7 +461,7 @@ async function materializeLeafItem(entry,itemType,{
 }){
   const targetOwner=parentCourseId?{scope:'class',classId:parentCourseId,itemId:occurrenceId}:null;
   const rawComments=arrays(entry.comments).filter(c=>c&&c.purpose==='instruction');
-  const rawAnnotations=arrays(entry.annotations).filter(a=>a&&a.purpose==='timedInstruction');
+  const rawAnnotations=arrays(entry.annotations).filter(a=>a&&(a.purpose==='timedInstruction'||a.purpose==='quizQuestion'));
   const materialized=targetOwner
     ?remapInstructionalRecords(rawComments,rawAnnotations,{allocate,newOwner:targetOwner})
     :{comments:copy(rawComments),annotations:copy(rawAnnotations)};

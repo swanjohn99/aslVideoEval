@@ -32,6 +32,7 @@ export const COMMENT_PURPOSES = Object.freeze([
 
 export const ACTIVE_ANNOTATION_PURPOSES = Object.freeze([
   'timedInstruction',
+  'quizQuestion',
   'timedFeedback'
 ]);
 
@@ -75,7 +76,8 @@ const ANNOTATION_OPTIONAL_KEYS = Object.freeze([
   'endTimestampMs',
   'category',
   'label',
-  'privateNote'
+  'privateNote',
+  'question'
 ]);
 
 const VIDEO_PLACEMENT_REQUIRED = Object.freeze(['instanceId', 'assetId']);
@@ -321,9 +323,6 @@ export function validateAnnotation(record, {
   }
   id(record.authorId, 'Annotation authorId');
   oneOf(record.authorRole, AUTHOR_ROLES, 'Annotation authorRole');
-  if (record.purpose === 'quizQuestion') {
-    fail('Quiz question annotations are deferred and not enabled in this Studio build.');
-  }
   oneOf(record.purpose, allowedPurposes, 'Annotation purpose');
   if (record.authorRole !== 'teacher') fail('Annotations must be teacher-authored.');
   id(record.videoInstanceId, 'Annotation videoInstanceId');
@@ -373,8 +372,8 @@ export function resolveVideoPlacement(comments, videoInstanceId) {
 export function validateAnnotationTarget(annotation, comments) {
   const resolved = resolveVideoPlacement(comments, annotation.videoInstanceId);
   if (!resolved) fail('Annotation references unknown videoInstanceId.');
-  if (annotation.purpose === 'timedInstruction' && resolved.comment.purpose !== 'instruction') {
-    fail('timedInstruction must target an instructional video placement.');
+  if ((annotation.purpose === 'timedInstruction' || annotation.purpose === 'quizQuestion') && resolved.comment.purpose !== 'instruction') {
+    fail(`${annotation.purpose} must target an instructional video placement.`);
   }
   if (annotation.purpose === 'timedFeedback' && resolved.comment.purpose !== 'videoSubmission') {
     fail('timedFeedback must target a student videoSubmission video placement.');
@@ -458,6 +457,15 @@ export function projectAnnotationForStudent(annotation) {
   if (annotation.endTimestampMs != null) out.endTimestampMs = annotation.endTimestampMs;
   if (annotation.category !== undefined) out.category = annotation.category;
   if (annotation.label !== undefined) out.label = annotation.label;
+  if (annotation.purpose === 'quizQuestion' && annotation.question && typeof annotation.question === 'object') {
+    const projectedQuestion = {format: annotation.question.format};
+    if (annotation.question.format === 'multiple_choice') {
+      projectedQuestion.options = Array.isArray(annotation.question.options)
+        ? annotation.question.options.map(opt => ({id: opt.id, text: opt.text}))
+        : [];
+    }
+    out.question = projectedQuestion;
+  }
   return out;
 }
 
@@ -524,6 +532,44 @@ export function commentDisplayText(comment) {
   return commentPlainText(comment.content?.richText || []).trim();
 }
 
+function validateAnnotationQuestion(question) {
+  object(question, 'Annotation question');
+  keys(question, ['format'], ['options', 'correctOptionId'], 'Annotation question');
+  oneOf(question.format, ['multiple_choice', 'written'], 'Annotation question format');
+  if (question.format === 'multiple_choice') {
+    if (!Array.isArray(question.options) || question.options.length < 2) {
+      fail('Multiple-choice quiz questions require at least 2 options.');
+    }
+    const seenOptionIds = new Set();
+    const options = [];
+    array(question.options, opt => {
+      object(opt, 'quiz option');
+      keys(opt, ['id', 'text'], [], 'quiz option');
+      id(opt.id, 'quiz option id');
+      string(opt.text, 'quiz option text');
+      const text = opt.text.trim();
+      if (!text || text.length > 500) fail('Quiz option text must be between 1 and 500 characters.');
+      if (seenOptionIds.has(opt.id)) fail('Duplicate quiz option ID.');
+      seenOptionIds.add(opt.id);
+      options.push({id: opt.id, text});
+    }, 'quiz options', 20);
+    const correctOptionId = own(question, 'correctOptionId')
+      ? nullable(question.correctOptionId, value => id(value, 'correctOptionId'))
+      : null;
+    if (correctOptionId !== null && !seenOptionIds.has(correctOptionId)) {
+      fail('correctOptionId must reference one of the question options.');
+    }
+    return {format: 'multiple_choice', options, correctOptionId};
+  }
+  if (own(question, 'options') && question.options !== null && question.options.length > 0) {
+    fail('Written quiz questions cannot define multiple-choice options.');
+  }
+  if (own(question, 'correctOptionId') && question.correctOptionId !== null) {
+    fail('Written quiz questions cannot define correctOptionId.');
+  }
+  return {format: 'written'};
+}
+
 function validateAnnotationDetails(record, validated, timestampMs, maxDurationMs) {
   if (own(record, 'endTimestampMs') && record.endTimestampMs !== null) {
     const endMs = integer(record.endTimestampMs, 'Annotation endTimestampMs', timestampMs);
@@ -543,5 +589,13 @@ function validateAnnotationDetails(record, validated, timestampMs, maxDurationMs
   if (own(record, 'privateNote') && record.privateNote !== null) {
     string(record.privateNote, 'Annotation privateNote');
     validated.privateNote = record.privateNote.slice(0, 4000);
+  }
+  if (record.purpose === 'quizQuestion') {
+    if (!own(record, 'question') || !record.question) {
+      fail('quizQuestion annotation requires a question payload.');
+    }
+    validated.question = validateAnnotationQuestion(record.question);
+  } else if (own(record, 'question') && record.question !== null && record.question !== undefined) {
+    fail('Only quizQuestion annotations can define a question payload.');
   }
 }

@@ -38,7 +38,7 @@ export function patchLibraryEntryContent(document, patch = {}, {nodeId = null, n
   }
   if (Object.hasOwn(patch, 'annotations')) {
     node.annotations = (Array.isArray(patch.annotations) ? patch.annotations : []).map(a => {
-      const validated = validateAnnotation(a, {allowedPurposes: ['timedInstruction']});
+      const validated = validateAnnotation(a, {allowedPurposes: ['timedInstruction', 'quizQuestion']});
       validateAnnotationTarget(validated, nextComments);
       return validated;
     });

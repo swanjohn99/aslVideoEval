@@ -54,7 +54,7 @@ function validateAuthoredRecords(rawComments, rawAnnotations) {
     for (const item of rawAnnotations) {
       let validated;
       try {
-        validated = validateAnnotation(item, {allowedPurposes: ['timedInstruction']});
+        validated = validateAnnotation(item, {allowedPurposes: ['timedInstruction', 'quizQuestion']});
         validateAnnotationTarget(validated, comments);
       } catch (error) {
         fail(error.message);
