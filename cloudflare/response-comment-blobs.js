@@ -1185,9 +1185,31 @@ function validateFeedbackComments(rawComments,submissionIds,{owner,teacherId,now
   return comments;
 }
 
-function validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,teacherId,now,shouldPublishRecord}){
+function validateQuizQuestionFeedbackTarget(validated,quizItem,seenQuestionIds){
+  if(!validated.questionId){
+    throw err('INVALID_REQUEST','Quiz feedback annotations must target a published written quiz question.',400);
+  }
+  const annotations=Array.isArray(quizItem?.annotations)?quizItem.annotations:[];
+  const questionAnn=annotations.find(a=>a&&a.id===validated.questionId&&a.purpose==='quizQuestion'&&a.status==='published');
+  if(!questionAnn||!questionAnn.question){
+    throw err('INVALID_REQUEST','Quiz feedback must reference a published quiz question on this assignment.',400);
+  }
+  if(questionAnn.question.format!=='written'){
+    throw err('INVALID_REQUEST','Multiple-choice quiz questions are automatically evaluated and do not accept manual timed feedback.',400);
+  }
+  if(validated.videoInstanceId!==questionAnn.videoInstanceId||validated.timestampMs!==questionAnn.timestampMs){
+    throw err('INVALID_REQUEST','Quiz feedback timestamps are fixed and inherited from the instructional video question.',400);
+  }
+  if(seenQuestionIds.has(validated.questionId)){
+    throw err('INVALID_REQUEST','Duplicate feedback annotation for the same quiz question.',400);
+  }
+  seenQuestionIds.add(validated.questionId);
+}
+
+function validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,teacherId,now,shouldPublishRecord,quizItem=null}){
   const annotations=[];
   const seenAnnotations=new Set();
+  const seenQuestionIds=new Set();
   for(const raw of rawAnnotations){
     const hasPublic=hasPublicAnnotationContent(raw);
     const createdAt=Number.isSafeInteger(raw?.createdAt)?raw.createdAt:now;
@@ -1204,8 +1226,16 @@ function validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,tea
     let validated;
     try{
       validated=validateAnnotation(candidate,{expectedOwner:owner,allowedPurposes:['timedFeedback']});
-      validateAnnotationTarget(validated,submittedComments);
+      if(quizItem){
+        validateQuizQuestionFeedbackTarget(validated,quizItem,seenQuestionIds);
+      }else{
+        if(validated.questionId){
+          throw new Error('Quiz questionId feedback is only valid on video quiz assignments.');
+        }
+        validateAnnotationTarget(validated,submittedComments);
+      }
     }catch(e){
+      if(e?.code&&e?.status)throw e;
       throw err('INVALID_REQUEST',e.message,400);
     }
     if(seenAnnotations.has(validated.id))throw err('INVALID_REQUEST','Duplicate timedFeedback Annotation ID.',400);
@@ -1215,7 +1245,7 @@ function validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,tea
   return annotations;
 }
 
-async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId,studentId,submittedDoc,feedbackInput,publish,publishAll=false,publishIds=null,now}){
+async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId,studentId,submittedDoc,feedbackInput,publish,publishAll=false,publishIds=null,quizItem=null,now}){
   if(!feedbackInput||typeof feedbackInput!=='object'||Array.isArray(feedbackInput)){
     throw err('INVALID_REQUEST','Canonical teacher feedback payload is required.',400);
   }
@@ -1234,13 +1264,16 @@ async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId
       .filter(c=>c.purpose==='writtenSubmission'||c.purpose==='videoSubmission')
       .map(c=>c.id)
   );
+  if(quizItem){
+    submissionIds.add(assignmentId);
+  }
   const rawComments=Array.isArray(feedbackInput.comments)?feedbackInput.comments:[];
   const rawAnnotations=Array.isArray(feedbackInput.annotations)?feedbackInput.annotations:[];
   if(rawComments.length>MAX_COMMENTS_PER_BLOB||rawAnnotations.length>MAX_ANNOTATIONS_PER_BLOB){
     throw err('INVALID_REQUEST','Feedback exceeds maximum record count.',400);
   }
   const comments=validateFeedbackComments(rawComments,submissionIds,{owner,teacherId,now,shouldPublishRecord});
-  const annotations=validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,teacherId,now,shouldPublishRecord});
+  const annotations=validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,teacherId,now,shouldPublishRecord,quizItem});
   const clipAssetIds=[...new Set([
     ...comments.flatMap(c=>c.content.videos.map(v=>v.assetId)),
     ...annotations.flatMap(a=>a.content.videos.map(v=>v.assetId))
@@ -1294,7 +1327,11 @@ export async function saveTeacherFeedback(
     isPublished:true,
     hasAccess:hasTeacherAccess
   }),'saveFeedbackDraft');
-  if(existing.submitted_at==null&&await isQuizAssignmentInClass(db,existing.class_id,assignmentId)){
+  const submittedDoc=readSubmissionDocument(await gunzipJson(existing.submitted_data,null));
+  const shouldCheckQuiz=existing.submitted_at==null||(Array.isArray(submittedDoc.quizAnswers)&&submittedDoc.quizAnswers.length>0);
+  const matchedQuizItem=shouldCheckQuiz?await loadClassAssignmentItem(db,existing.class_id,assignmentId):null;
+  const quizItem=matchedQuizItem&&isCanonicalQuizAssignment(matchedQuizItem)?matchedQuizItem:null;
+  if(existing.submitted_at==null&&quizItem){
     throw err('QUIZ_NOT_SUBMITTED','Cannot evaluate or lock a quiz before the student submits it.',409);
   }
   if(existing.last_teacher_request_id===client_request_id){
@@ -1320,7 +1357,6 @@ export async function saveTeacherFeedback(
     });
   }
 
-  const submittedDoc=readSubmissionDocument(await gunzipJson(existing.submitted_data,null));
   const incoming=teacher_feedback!==null
     ?teacher_feedback
     :readFeedbackDocument(await gunzipJson(existing.teacher_feedback_data,null));
@@ -1334,6 +1370,7 @@ export async function saveTeacherFeedback(
     publish:Boolean(publish),
     publishAll:Boolean(publish_all),
     publishIds:Array.isArray(publish_ids)?publish_ids:null,
+    quizItem,
     now
   });
   if(publish){
