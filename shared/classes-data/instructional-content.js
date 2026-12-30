@@ -104,7 +104,7 @@ export function validateInstructionalContent(item) {
     isCanonicalQuizAssignment(item) &&
     !hasCanonicalQuizQuestions(item, {publishedOnly: true})
   ) {
-    fail('Cannot publish a quiz assignment until at least one published quiz question exists.');
+    fail('A published quiz must have at least one published question. Add a question, turn off Quiz mode, or change the assignment to Draft.');
   }
   return item;
 }

@@ -1,5 +1,6 @@
 // Studio assignment authoring Quiz mode toggle.
 import {evaluateStudioPolicy} from '../shared/classes-data/studio-policy.js';
+import {hasCanonicalQuizQuestions} from '../shared/classes-data/studio-records.js';
 
 function createEl(doc, tag, className = '', text = '') {
   const el = doc.createElement(tag);
@@ -138,6 +139,16 @@ export function mountAuthoringQuiz({
             modeToggle.checked = false;
             return;
           }
+          const requiresPublishedQuestion = item.publication_state === 'published' &&
+            !hasCanonicalQuizQuestions(item, {publishedOnly: true});
+          if (requiresPublishedQuestion) {
+            discussion?.evaluationPanel?.close?.(true);
+            quizMode = true;
+            syncVisibility();
+            discussion?.syncQuizMode?.();
+            report?.('Quiz mode enabled. Add and publish a question, turn off Quiz mode, or change the assignment to Draft to save.');
+            return;
+          }
           await applyQuizModeChange({
             nextMode: true,
             removePurpose: 'timedInstruction',
@@ -152,6 +163,14 @@ export function mountAuthoringQuiz({
               modeToggle.checked = true;
               return;
             }
+          }
+          if (item.quiz_mode !== true && quizCount === 0) {
+            discussion?.evaluationPanel?.close?.(true);
+            quizMode = false;
+            syncVisibility();
+            discussion?.syncQuizMode?.();
+            report?.('Quiz mode disabled.');
+            return;
           }
           await applyQuizModeChange({
             nextMode: false,
