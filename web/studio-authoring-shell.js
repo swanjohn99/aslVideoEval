@@ -430,9 +430,17 @@ export function bindStudioShell(root, options, active, signal) {
       actions.append(button);
     },
     onSaveInstructionRecords: readOnly ? null : async ({comments, annotations}) => {
-      const nextItem = await save({comments, annotations});
+      const inQuizMode = Boolean(quizAuthoring?.isQuizMode?.());
+      const nextAnnotations = inQuizMode
+        ? (Array.isArray(annotations) ? annotations : []).filter(a => !a || a.purpose !== 'timedInstruction')
+        : annotations;
+      const patch = inQuizMode
+        ? {comments, annotations: nextAnnotations, quiz_mode: true}
+        : {comments, annotations: nextAnnotations};
+      const nextItem = await save(patch);
       entry.comments = nextItem.comments || comments;
-      entry.annotations = nextItem.annotations || annotations;
+      entry.annotations = nextItem.annotations || nextAnnotations;
+      if (inQuizMode) entry.quiz_mode = true;
       releaseUnusedPins();
     }
   });

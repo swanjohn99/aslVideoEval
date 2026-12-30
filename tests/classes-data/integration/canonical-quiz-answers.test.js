@@ -387,9 +387,10 @@ test('empty quiz assignments can be saved as draft but cannot be published until
   assert.doesNotThrow(() => validateInstructionalContent(baseAssignment));
 
   // Blocked when published with 0 questions
+  const expectedMsg = /A published quiz must have at least one published question\. Add a question, turn off Quiz mode, or change the assignment to Draft\./;
   assert.throws(
     () => validateInstructionalContent({...baseAssignment, publication_state: 'published'}),
-    /Cannot publish a quiz assignment until at least one published quiz question exists/
+    expectedMsg
   );
 
   // Still blocked when published with only a draft question
@@ -399,7 +400,7 @@ test('empty quiz assignments can be saved as draft but cannot be published until
       publication_state: 'published',
       annotations: [{id: 'q1', purpose: 'quizQuestion', status: 'draft'}]
     }),
-    /Cannot publish a quiz assignment until at least one published quiz question exists/
+    expectedMsg
   );
 
   // Allowed when published with at least one published quizQuestion
@@ -407,6 +408,14 @@ test('empty quiz assignments can be saved as draft but cannot be published until
     ...baseAssignment,
     publication_state: 'published',
     annotations: [{id: 'q1', purpose: 'quizQuestion', status: 'published'}]
+  }));
+
+  // Published quiz -> disable Quiz mode (and remove questions) saves as ordinary assignment
+  assert.doesNotThrow(() => validateInstructionalContent({
+    ...baseAssignment,
+    publication_state: 'published',
+    quiz_mode: false,
+    annotations: []
   }));
 });
 
