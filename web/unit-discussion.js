@@ -3701,7 +3701,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     },
     syncQuizMode() {
       if (!destroyed) {
-        syncPolicyControls();
+        syncActionButtons();
         onStageTargetChange?.();
       }
     },
