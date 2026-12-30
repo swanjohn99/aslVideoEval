@@ -10,6 +10,9 @@ import {patchLibraryEntryContent} from '../../../web/classes-data/library-instru
 import {createRichTextParagraph} from '../../../shared/classes-data/studio-records.js';
 import {defaultAssessment, validateInstructionalContent} from '../../../shared/classes-data/instructional-content.js';
 import {instantiateFromLibrary} from '../../../shared/classes-data/library-model.js';
+import {definitionRevision, validateSingleClass} from '../../../shared/classes-data/model.js';
+import {applyCommand} from '../../../web/classes-data/render-model.js';
+import {mountAuthoringQuiz} from '../../../web/studio-authoring-quiz.js';
 
 const migrations = await Promise.all([
   '0127_class_blobs.sql',
@@ -483,4 +486,196 @@ test('saveStudentResponse rejects ordinary submissions whenever quiz_mode is ena
     }, 2000),
     err => err.status === 403
   );
+});
+
+async function makeValidatedClassWithAssignment({publicationState = 'draft', quizMode = true, annotations = []} = {}) {
+  const start = 1767225600000;
+  const end = start + 30 * 86400000;
+  const owner = {scope: 'class', classId: 'c-pub', itemId: 'a-pub'};
+  const item = {
+    id: 'a-pub',
+    type: 'assignment',
+    title: 'Quiz Assignment',
+    publication_state: publicationState,
+    starts_at: start,
+    ends_at: end,
+    closes_at: end,
+    group_id: 'g-pub',
+    version: 1,
+    predecessor_id: null,
+    grace_days: 0,
+    close_origin: 'scheduled',
+    comments: [{
+      id: 'ic-1',
+      owner,
+      authorId: 'teacher-1',
+      authorRole: 'teacher',
+      purpose: 'instruction',
+      content: {richText: [], videos: [{instanceId: 'vi-1', assetId: 'asset-v1'}]},
+      status: 'published',
+      parentId: null,
+      videoInstanceId: null,
+      timestampMs: null,
+      createdAt: start,
+      updatedAt: start
+    }],
+    ...(annotations.length ? {annotations} : {}),
+    ...(quizMode ? {quiz_mode: true} : {}),
+    assessment: defaultAssessment('submission'),
+    definition_revision: ''
+  };
+  item.definition_revision = await definitionRevision(item);
+  return {
+    id: 'c-pub',
+    title: 'ASL 101',
+    revision: 1,
+    publication_state: publicationState,
+    starts_at: start,
+    ends_at: end,
+    timezone: 'UTC',
+    deadline_time: '23:59',
+    tags: [],
+    favorite: false,
+    units: [{
+      id: 'u-pub',
+      title: 'Unit 1',
+      publication_state: publicationState,
+      starts_at: start,
+      ends_at: end,
+      items: [item]
+    }]
+  };
+}
+
+test('Classes lifecycle publish and publish_all block empty draft quizzes with required message', async () => {
+  const expectedMsg = /A published quiz must have at least one published question\. Add a question, turn off Quiz mode, or change the assignment to Draft\./;
+  const draftCourse = await makeValidatedClassWithAssignment({publicationState: 'draft', quizMode: true, annotations: []});
+  const workspace = {schema_version: 2, classes: [draftCourse]};
+
+  assert.throws(
+    () => applyCommand(workspace, {type: 'lifecycle', target_id: 'a-pub', operation: 'publish'}),
+    expectedMsg
+  );
+  assert.throws(
+    () => applyCommand(workspace, {type: 'lifecycle', target_id: 'c-pub', operation: 'publish_all'}),
+    expectedMsg
+  );
+});
+
+test('applyInstructionalPatch + validateSingleClass blocks deleting last published question on published quiz but allows disabling Quiz mode', async () => {
+  const expectedMsg = /A published quiz must have at least one published question\. Add a question, turn off Quiz mode, or change the assignment to Draft\./;
+  const owner = {scope: 'class', classId: 'c-pub', itemId: 'a-pub'};
+  const publishedQ = {
+    id: 'q-pub-1',
+    owner,
+    authorId: 'teacher-1',
+    authorRole: 'teacher',
+    purpose: 'quizQuestion',
+    videoInstanceId: 'vi-1',
+    timestampMs: 2000,
+    content: {richText: createRichTextParagraph('What sign is this?'), videos: []},
+    question: {format: 'written'},
+    status: 'published',
+    createdAt: 1767225600000,
+    updatedAt: 1767225600000
+  };
+
+  // Published quiz -> delete last published question -> blocked on class save validation
+  const courseDelete = await makeValidatedClassWithAssignment({
+    publicationState: 'published',
+    quizMode: true,
+    annotations: [publishedQ]
+  });
+  const itemDelete = courseDelete.units[0].items[0];
+  applyInstructionalPatch(itemDelete, {comments: itemDelete.comments, annotations: [], quiz_mode: true});
+  itemDelete.definition_revision = await definitionRevision(itemDelete);
+  await assert.rejects(() => validateSingleClass(courseDelete, {validateSchedule: false}), expectedMsg);
+
+  // Published quiz -> disable Quiz mode and remove questions -> allowed as ordinary assignment
+  const courseDisable = await makeValidatedClassWithAssignment({
+    publicationState: 'published',
+    quizMode: true,
+    annotations: [publishedQ]
+  });
+  const itemDisable = courseDisable.units[0].items[0];
+  applyInstructionalPatch(itemDisable, {comments: itemDisable.comments, annotations: [], quiz_mode: false});
+  itemDisable.definition_revision = await definitionRevision(itemDisable);
+  await assert.doesNotReject(() => validateSingleClass(courseDisable, {validateSchedule: false}));
+  assert.equal('quiz_mode' in itemDisable, false);
+});
+
+test('mountAuthoringQuiz allows in-session Quiz mode toggle on published assignment without immediate failing save', async () => {
+  const listeners = new Map();
+  const makeNode = tag => ({
+    tagName: tag.toUpperCase(),
+    className: '',
+    textContent: '',
+    type: '',
+    checked: false,
+    disabled: false,
+    hidden: false,
+    title: '',
+    dataset: {},
+    children: [],
+    append(...nodes) { this.children.push(...nodes); },
+    setAttribute() {},
+    remove() {},
+    addEventListener(event, fn) { listeners.set(event, fn); }
+  });
+  const headerHost = makeNode('div');
+  const doc = {createElement: makeNode};
+  const root = {
+    ownerDocument: doc,
+    querySelector: sel => (sel === '[data-authoring-stage-meta]' ? headerHost : null)
+  };
+  const stage = {ownerDocument: doc, querySelector: () => null};
+  let updateCalls = 0;
+  let syncCalls = 0;
+  let lastMessage = '';
+  const origConfirm = globalThis.confirm;
+  globalThis.confirm = () => true;
+  try {
+    const publishedItem = {
+      id: 'a-pub',
+      is_assignment: true,
+      publication_state: 'published',
+      comments: [],
+      annotations: []
+    };
+    const quiz = mountAuthoringQuiz({
+      root,
+      stage,
+      entry: publishedItem,
+      readOnly: false,
+      isLocked: () => false,
+      getItem: () => publishedItem,
+      updateInstruction: async () => { updateCalls += 1; },
+      discussion: {
+        hasInstructionVideo: () => true,
+        evaluationPanel: {close() {}},
+        syncQuizMode: () => { syncCalls += 1; }
+      },
+      report: msg => { lastMessage = msg; }
+    });
+    const checkbox = headerHost.children[0].children[0].children[0];
+    const onChange = listeners.get('change');
+    assert.ok(onChange);
+
+    // Enabling Quiz mode on a published assignment with 0 questions stays in-session (no immediate save)
+    checkbox.checked = true;
+    await onChange();
+    assert.equal(quiz.isQuizMode(), true);
+    assert.equal(updateCalls, 0);
+    assert.equal(syncCalls, 1);
+    assert.match(lastMessage, /Add and publish a question/);
+
+    // Disabling Quiz mode before saving reverts locally without calling updateInstruction
+    checkbox.checked = false;
+    await onChange();
+    assert.equal(quiz.isQuizMode(), false);
+    assert.equal(updateCalls, 0);
+    assert.equal(syncCalls, 2);
+  } finally {
+    globalThis.confirm = origConfirm;
+  }
 });
