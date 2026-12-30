@@ -565,7 +565,7 @@ function collectConfirmedRecordIds(docs) {
       confirmedById.set(rec.id, instances);
     }
     for (const v of rec.content.videos) {
-      if (v?.instanceId && !isLocalMediaId(v.assetId)) instances.add(v.instanceId);
+      if (v?.instanceId && v.assetId && !isLocalMediaId(v.assetId)) instances.add(v.instanceId);
     }
   };
   const walk = value => {
@@ -624,6 +624,7 @@ export async function releaseUnusedInstructionMediaPins({
   nodeId = null,
   activeDocs = [],
   preservedDocs = [],
+  confirmedDoc = null,
   readDocs = null,
   includeUnpersisted = false
 }) {
@@ -644,12 +645,22 @@ export async function releaseUnusedInstructionMediaPins({
   const resolvedPreserved = resolved?.preservedDocs ?? preservedDocs;
   const stillReferenced = collectReferencedMediaIds([...resolvedActive, ...resolvedPreserved]);
   const confirmedById = collectConfirmedRecordIds(resolvedActive);
+  const acknowledgedById = collectConfirmedRecordIds([confirmedDoc]);
   let released = 0;
   for (const draft of drafts || []) {
     if (!draftBelongsToScope(draft, workspace, documentId, nodeId)) continue;
     const target = draftTarget(draft, ownerId);
     const persistedTokens = new Set(draft.studentDraft?.persistedTokens || []);
     for (const [attachmentToken, entry] of Object.entries(draft.attachments || {})) {
+      const intent = entry?.studioIntent;
+      const record = intent?.comment || intent?.annotation;
+      const instanceId = intent?.newVideoInstanceId || record?.content?.videos?.[0]?.instanceId;
+      // Report completion only for the exact placement in the acknowledged
+      // document, never merely because the upload or local workspace is ready.
+      if (instanceId && acknowledgedById.get(record?.id)?.has(instanceId)) {
+        reportInstructionMediaActivity(ownerId, entry.jobId || intent.client_request_id,
+          intent.title, 'success', 'Instruction synchronized.');
+      }
       if (!entry?.mediaId || stillReferenced.has(entry.mediaId)) continue;
       const wasPersisted = includeUnpersisted ||
         persistedTokens.has(attachmentToken) ||
