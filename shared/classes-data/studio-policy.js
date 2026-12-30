@@ -313,39 +313,20 @@ function evaluateTeacherFeedbackActions(ctx) {
       toggleReviewDone: deny(reason, {visible: true})
     };
   }
-  const isQuiz = Boolean(ctx.isQuizAssignment);
-  if (isQuiz && ctx.quizCompleted === false) {
-    const reason = 'Feedback can be added once the student completes the quiz.';
-    return {
-      addGeneralFeedback: deny(reason, {visible: true, code: 'QUIZ_IN_PROGRESS', status: 409}),
-      editGeneralFeedback: deny(reason, {code: 'QUIZ_IN_PROGRESS', status: 409}),
-      deleteGeneralFeedback: deny(reason, {code: 'QUIZ_IN_PROGRESS', status: 409}),
-      addTimedFeedback: deny(reason, {visible: true, code: 'QUIZ_IN_PROGRESS', status: 409}),
-      editTimedFeedback: deny(reason, {code: 'QUIZ_IN_PROGRESS', status: 409}),
-      deleteTimedFeedback: deny(reason, {code: 'QUIZ_IN_PROGRESS', status: 409}),
-      saveFeedbackDraft: deny(reason, {code: 'QUIZ_IN_PROGRESS', status: 409}),
-      publishFeedback: deny(reason, {visible: true, code: 'QUIZ_IN_PROGRESS', status: 409}),
-      toggleReviewDone: allow()
-    };
-  }
   const isSubmissionEntry = selectedRecord?.purpose === 'writtenSubmission' || selectedRecord?.purpose === 'videoSubmission';
   const isVideoSubmission = selectedRecord?.purpose === 'videoSubmission' && Boolean(selectedVideoInstanceId);
-  const isQuizQuestionTarget = isQuiz && Boolean(
-    selectedRecord?.purpose === 'quizQuestion' ||
-    (selectedRecord?.purpose === 'instruction' && selectedVideoInstanceId)
-  );
 
   return {
-    addGeneralFeedback: (isSubmissionEntry || isQuiz)
+    addGeneralFeedback: isSubmissionEntry
       ? allow()
       : deny('Select a student written or video submission to add feedback.'),
     editGeneralFeedback: allow(),
     deleteGeneralFeedback: allow(),
-    addTimedFeedback: (isVideoSubmission || isQuizQuestionTarget)
+    addTimedFeedback: isVideoSubmission
       ? allow()
       : deny('Select a student video submission to add timed feedback.'),
-    editTimedFeedback: (isVideoSubmission || isQuizQuestionTarget) ? allow() : deny('Select a student video submission first.'),
-    deleteTimedFeedback: (isVideoSubmission || isQuizQuestionTarget) ? allow() : deny('Select a student video submission first.'),
+    editTimedFeedback: isVideoSubmission ? allow() : deny('Select a student video submission first.'),
+    deleteTimedFeedback: isVideoSubmission ? allow() : deny('Select a student video submission first.'),
     saveFeedbackDraft: allow(),
     publishFeedback: hasPublishableFeedback
       ? allow()
@@ -380,8 +361,7 @@ function evaluateTeacherFeedbackActions(ctx) {
  *   viewerId?: string|null,
  *   readOnly?: boolean,
  *   isQuizAssignment?: boolean,
- *   isQuizMode?: boolean,
- *   quizCompleted?: boolean
+ *   isQuizMode?: boolean
  * }} context
  */
 export function evaluateStudioPolicy(context = {}) {
@@ -409,8 +389,7 @@ export function evaluateStudioPolicy(context = {}) {
     viewerId: context.viewerId ?? null,
     readOnly: Boolean(context.readOnly) || context.mode === 'readonly',
     isQuizAssignment: Boolean(context.isQuizAssignment),
-    isQuizMode: Boolean(context.isQuizMode),
-    quizCompleted: context.quizCompleted !== false
+    isQuizMode: Boolean(context.isQuizMode)
   };
 
   const canAnswerQuiz = Boolean(
