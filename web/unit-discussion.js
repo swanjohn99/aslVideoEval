@@ -992,24 +992,16 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   const overlayVideo = $('[data-overlay-video]');
   const overlayTitle = $('[data-overlay-title]');
 
-  const quizCheckpointEl = $('[data-quiz-checkpoint]');
-  const checkpointTimeEl = $('[data-checkpoint-time]');
-  const checkpointPromptEl = $('[data-checkpoint-prompt]');
-  const checkpointChoicesEl = $('[data-checkpoint-choices]');
-  const checkpointTextEl = $('[data-checkpoint-text]');
-  const checkpointSubmitBtn = $('[data-checkpoint-submit]');
-
   function hideDeferredQuizControls() {
+    const quizCheckpoint = $('[data-quiz-checkpoint]');
     const questionBox = $('[data-question-box]');
-    if (quizCheckpointEl) quizCheckpointEl.hidden = true;
+    if (quizCheckpoint) quizCheckpoint.hidden = true;
     if (questionBox) questionBox.hidden = true;
   }
 
   hideDeferredQuizControls();
 
   const answeredQuizAnswers = new Map();
-  let activeCheckpointId = null;
-  let submittingCheckpoint = false;
 
   function collectPersistedQuizAnswers() {
     const out = new Map();
@@ -1332,55 +1324,40 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       .sort((a, b) => a.at_seconds - b.at_seconds || String(a.id).localeCompare(String(b.id)));
   }
 
-  function hideQuizCheckpoint() {
-    activeCheckpointId = null;
-    if (quizCheckpointEl) quizCheckpointEl.hidden = true;
-  }
-
-  function renderQuizCheckpoint(question) {
-    if (!quizCheckpointEl || !question) return;
-    if (activeCheckpointId === question.id && !quizCheckpointEl.hidden) return;
-    activeCheckpointId = question.id;
-    quizCheckpointEl.hidden = false;
-    if (checkpointTimeEl) checkpointTimeEl.textContent = time(question.at_seconds);
-    if (checkpointPromptEl) checkpointPromptEl.textContent = commentDisplayText(question) || 'Quiz question';
-    const isMc = question.question?.format === 'multiple_choice' && Array.isArray(question.question?.options) && question.question.options.length > 0;
-    if (checkpointChoicesEl) {
-      checkpointChoicesEl.replaceChildren();
-      checkpointChoicesEl.hidden = !isMc;
-      if (isMc) {
-        const doc = root.ownerDocument || document;
-        for (const opt of question.question.options) {
-          const label = doc.createElement('label');
-          label.className = 'student-quiz-choice';
-          const radio = doc.createElement('input');
-          radio.type = 'radio';
-          radio.name = `studio-quiz-checkpoint-${question.id}`;
-          radio.value = opt.id;
-          const span = doc.createElement('span');
-          span.textContent = opt.text;
-          label.append(radio, span);
-          checkpointChoicesEl.append(label);
-        }
-      }
+  async function submitStudentQuizAnswer(question, quizAnswer) {
+    if (!selected || !question) return;
+    const version = String(selected.definition_revision || selected.content_revision_id || selected.version || 'v1');
+    if (storage?.studentResponseStore?.submitQuizAnswer) {
+      await storage.studentResponseStore.submitQuizAnswer({
+        assignment_id: selected.id,
+        class_id: selected.class_id,
+        assignment_version: version,
+        quizAnswer
+      });
+    } else {
+      const rec = assignmentResponsesByStudent.get(userId);
+      const expectedRev = rec?.server?.student_revision ?? 0;
+      await apiJson(`/api/classes-data/student/responses/${encodeURIComponent(selected.id)}`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          class_id: selected.class_id,
+          assignment_version: version,
+          expected_student_revision: expectedRev,
+          client_request_id: globalThis.crypto?.randomUUID?.() || `quiz-${Date.now()}`,
+          patch: {quizAnswer}
+        })
+      });
     }
-    if (checkpointTextEl) {
-      checkpointTextEl.hidden = isMc;
-      checkpointTextEl.value = '';
-    }
+    if (destroyed) return;
+    answeredQuizAnswers.set(question.id, quizAnswer);
   }
 
   function enforceStudentQuizGate({fromPlay = false} = {}) {
     const questions = activeStudentQuizQuestions();
-    if (!questions.length) {
-      hideQuizCheckpoint();
-      return;
-    }
+    if (!questions.length) return;
     const pending = nextUnansweredQuestion(questions, answeredQuizIdSet());
-    if (!pending) {
-      hideQuizCheckpoint();
-      return;
-    }
+    if (!pending) return;
     const current = Number(player.currentTime) || 0;
     if (current > pending.at_seconds + 0.08) {
       player.currentTime = pending.at_seconds;
@@ -1388,82 +1365,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     }
     if ((Number(player.currentTime) || 0) >= pending.at_seconds - 0.06) {
       if (!player.paused || fromPlay) player.pause();
-      renderQuizCheckpoint(pending);
-    } else if (activeCheckpointId) {
-      hideQuizCheckpoint();
+      teacherEvaluation?.showEntry?.(pending.id);
     }
   }
-
-  checkpointSubmitBtn?.addEventListener('click', async () => {
-    if (submittingCheckpoint || !selected) return;
-    const questions = activeStudentQuizQuestions();
-    const pending = questions.find(q => q.id === activeCheckpointId) || nextUnansweredQuestion(questions, answeredQuizIdSet());
-    if (!pending) {
-      hideQuizCheckpoint();
-      return;
-    }
-    const isMc = pending.question?.format === 'multiple_choice' && Array.isArray(pending.question?.options) && pending.question.options.length > 0;
-    let selectedOptionId = null;
-    let textAnswer = null;
-    if (isMc) {
-      const chosen = checkpointChoicesEl?.querySelector('input[type="radio"]:checked');
-      if (!chosen?.value) {
-        say('Select an answer choice to continue.', true);
-        return;
-      }
-      selectedOptionId = chosen.value;
-    } else {
-      const trimmed = checkpointTextEl?.value.trim() || '';
-      if (!trimmed) {
-        say('Enter an answer to continue.', true);
-        return;
-      }
-      textAnswer = trimmed;
-    }
-    const quizAnswer = {
-      questionId: pending.id,
-      format: isMc ? 'multiple_choice' : 'written',
-      selectedOptionId,
-      textAnswer,
-      answeredAt: Date.now()
-    };
-    submittingCheckpoint = true;
-    checkpointSubmitBtn.disabled = true;
-    try {
-      const version = String(selected.definition_revision || selected.content_revision_id || selected.version || 'v1');
-      if (storage?.studentResponseStore?.submitQuizAnswer) {
-        await storage.studentResponseStore.submitQuizAnswer({
-          assignment_id: selected.id,
-          class_id: selected.class_id,
-          assignment_version: version,
-          quizAnswer
-        });
-      } else {
-        const rec = assignmentResponsesByStudent.get(userId);
-        const expectedRev = rec?.server?.student_revision ?? 0;
-        await apiJson(`/api/classes-data/student/responses/${encodeURIComponent(selected.id)}`, {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            class_id: selected.class_id,
-            assignment_version: version,
-            expected_student_revision: expectedRev,
-            client_request_id: globalThis.crypto?.randomUUID?.() || `quiz-${Date.now()}`,
-            patch: {quizAnswer}
-          })
-        });
-      }
-      if (destroyed) return;
-      answeredQuizAnswers.set(pending.id, quizAnswer);
-      hideQuizCheckpoint();
-      say('Answer saved. You may continue watching.');
-    } catch (error) {
-      if (!destroyed) say(error?.message || 'Could not save your answer.', true);
-    } finally {
-      submittingCheckpoint = false;
-      if (checkpointSubmitBtn) checkpointSubmitBtn.disabled = false;
-    }
-  }, {signal: transportAbort.signal});
 
   function seek(seconds) {
     if (!Number.isFinite(seconds) || seconds < 0) return false;
@@ -1587,16 +1491,6 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     if (!markersEl) return;
     markersEl.replaceChildren();
     if (!focusedVideoInstanceId) return;
-    const quizQuestions = activeStudentQuizQuestions();
-    if (quizQuestions.length) {
-      const quizMarkers = quizQuestions.map(q => ({
-        id: q.id,
-        timestamp: q.at_seconds,
-        body: commentDisplayText(q) || 'Quiz checkpoint'
-      }));
-      appendStudioMarkers(markersEl, quizMarkers, player.duration || 1, seek);
-      return;
-    }
     const timed = allVisibleComments()
       .filter(c => c.videoInstanceId === focusedVideoInstanceId && c.timestampMs != null)
       .map(c => ({
@@ -1627,11 +1521,6 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     const owner = currentOwner(studentId);
     const key = JSON.stringify([selected.id, focusedVideoInstanceId]);
     const currentEntries = activeAnnotationsForVideo(focusedVideoInstanceId);
-    const hasStudentQuizGate = !embedded && !isTeacher && isInstruction && currentEntries.some(a => a.purpose === 'quizQuestion');
-    if (hasStudentQuizGate) {
-      teacherEvaluation.close(true);
-      return;
-    }
     const instructionPurpose = (embedded && options.isQuizMode?.()) || currentEntries.some(a => a.purpose === 'quizQuestion')
       ? 'quizQuestion'
       : 'timedInstruction';
@@ -1646,6 +1535,29 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       entries: currentEntries,
       canView: () => !destroyed && focusedVideoInstanceId === owner.videoInstanceId || !destroyed,
       canEdit: () => canEditAnnotations,
+      getQuizAnswer: questionId => answeredQuizAnswers.get(questionId) || null,
+      canAnswerQuiz: () => Boolean(
+        !embedded &&
+        !isTeacher &&
+        selected?.is_assignment &&
+        selected?.can_submit !== false &&
+        !selected?.closed &&
+        !selected?.scheduled &&
+        !assignmentResponsesByStudent.get(userId)?.server?.locked
+      ),
+      submitQuizAnswer: (!embedded && !isTeacher && isInstruction && instructionPurpose === 'quizQuestion')
+        ? submitStudentQuizAnswer
+        : null,
+      resolveSelectableEntry: (!embedded && !isTeacher && isInstruction && instructionPurpose === 'quizQuestion')
+        ? targetEntry => {
+            const questions = activeStudentQuizQuestions();
+            const pendingQ = nextUnansweredQuestion(questions, answeredQuizIdSet());
+            if (pendingQ && convertMsToSeconds(targetEntry?.timestampMs) > pendingQ.at_seconds + 0.08) {
+              return pendingQ;
+            }
+            return targetEntry;
+          }
+        : null,
       seek: sec => seek(sec),
       ...(isInstruction
         ? (typeof onAcceptTimedInstructionVideo === 'function'
@@ -3606,7 +3518,6 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     selected = nextEntry ? structuredClone(nextEntry) : null;
     if (switchingEntry) {
       answeredQuizAnswers.clear();
-      hideQuizCheckpoint();
     }
     instructionComments = (Array.isArray(selected?.comments) ? selected.comments : [])
       .filter(c => c && isStudioInstruction(c));
