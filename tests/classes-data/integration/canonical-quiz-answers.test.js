@@ -176,7 +176,7 @@ test('quiz_mode persists on assignment patches before any quizQuestion exists', 
   assert.equal(Object.hasOwn(disabled, 'quiz_mode'), false);
 });
 
-test('saveStudentResponse locks quiz answers, sets submitted_at only on completion, enforces 4000-char limit, and blocks ordinary submissions', async () => {
+test('saveStudentResponse locks quiz answers, requires explicit submitQuiz to set submitted_at, enforces 4000-char limit, and blocks ordinary submissions', async () => {
   const {db} = await makeQuizEnv();
 
   // 1. First checkpoint answer sets started_at but leaves submitted_at null (2 published questions total).
@@ -261,7 +261,7 @@ test('saveStudentResponse locks quiz answers, sets submitted_at only on completi
     err => err.code === 'INVALID_REQUEST' && err.status === 400
   );
 
-  // 5. Answering the final checkpoint marks submitted_at.
+  // 5. Answering the final checkpoint leaves submitted_at null until explicit submission.
   const second = await saveStudentResponse(db, 'student-1', 'a1', {
     class_id: 'c1',
     assignment_version: 'rev1',
@@ -278,8 +278,20 @@ test('saveStudentResponse locks quiz answers, sets submitted_at only on completi
     }
   }, 3000);
   assert.equal(second.started_at, 2000);
-  assert.equal(second.submitted_at, 3000);
+  assert.equal(second.submitted_at, null);
   assert.equal(second.submitted_data.quizAnswers.length, 2);
+
+  // 6. Explicit submission sets submitted_at using authoritative server time.
+  const finalized = await saveStudentResponse(db, 'student-1', 'a1', {
+    class_id: 'c1',
+    assignment_version: 'rev1',
+    expected_student_revision: 2,
+    client_request_id: 'req-3',
+    patch: {submitQuiz: true}
+  }, 3500);
+  assert.equal(finalized.started_at, 2000);
+  assert.equal(finalized.submitted_at, 3500);
+  assert.equal(finalized.submitted_data.quizAnswers.length, 2);
 });
 
 test('studentResponseStore.submitQuizAnswer validates 4000-char limit locally and persists quizAnswer through sync', async () => {

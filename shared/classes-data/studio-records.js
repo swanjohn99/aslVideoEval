@@ -77,7 +77,8 @@ const ANNOTATION_OPTIONAL_KEYS = Object.freeze([
   'category',
   'label',
   'privateNote',
-  'question'
+  'question',
+  'questionId'
 ]);
 
 const VIDEO_PLACEMENT_REQUIRED = Object.freeze(['instanceId', 'assetId']);
@@ -476,6 +477,7 @@ export function projectAnnotationForStudent(annotation) {
   if (annotation.endTimestampMs != null) out.endTimestampMs = annotation.endTimestampMs;
   if (annotation.category !== undefined) out.category = annotation.category;
   if (annotation.label !== undefined) out.label = annotation.label;
+  if (annotation.questionId !== undefined) out.questionId = annotation.questionId;
   if (annotation.purpose === 'quizQuestion' && annotation.question && typeof annotation.question === 'object') {
     const projectedQuestion = {format: annotation.question.format};
     if (annotation.question.format === 'multiple_choice') {
@@ -616,5 +618,11 @@ function validateAnnotationDetails(record, validated, timestampMs, maxDurationMs
     validated.question = validateAnnotationQuestion(record.question);
   } else if (own(record, 'question') && record.question !== null && record.question !== undefined) {
     fail('Only quizQuestion annotations can define a question payload.');
+  }
+  if (own(record, 'questionId') && record.questionId !== null && record.questionId !== undefined) {
+    if (record.purpose !== 'timedFeedback') {
+      fail('Only timedFeedback annotations can reference a quiz questionId.');
+    }
+    validated.questionId = id(record.questionId, 'Annotation questionId');
   }
 }

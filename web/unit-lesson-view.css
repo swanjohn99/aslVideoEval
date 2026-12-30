@@ -640,3 +640,46 @@
 .unit-how-to-edit-footer button{
   min-height:36px;padding:6px 14px;font-weight:600;
 }
+
+/* Student video quiz explicit submission & post-submission MC correctness */
+.unit-quiz-submission-card{
+  display:flex;flex-direction:column;gap:8px;padding:12px 14px;
+  border:1px solid var(--line);border-radius:10px;background:var(--soft);
+}
+.unit-quiz-submission-status{
+  margin:0;font-size:.9rem;font-weight:500;color:var(--text);
+}
+.unit-quiz-submission-card [data-submit-quiz]{
+  align-self:flex-start;
+}
+.unit-quiz-correctness-correct{
+  color:var(--ui-success-text, #166534);font-weight:600;
+}
+.unit-quiz-correctness-incorrect{
+  color:var(--ui-danger-text, #b91c1c);font-weight:600;
+}
+.unit-checkpoint-choice.is-quiz-correct{
+  border-color:var(--ui-success-text, #166534);
+}
+.unit-checkpoint-choice.is-quiz-incorrect{
+  border-color:var(--ui-danger-text, #b91c1c);
+}
+.unit-discussion [data-evaluation-markers] button.is-quiz-correct{
+  border-color:var(--ui-success-text, #166534);color:var(--ui-success-text, #166534);
+}
+.unit-discussion [data-evaluation-markers] button.is-quiz-incorrect{
+  border-color:var(--ui-danger-text, #b91c1c);color:var(--ui-danger-text, #b91c1c);
+}
+.unit-quiz-review-card{
+  display:flex;flex-direction:column;gap:6px;padding:10px 12px;
+  border:1px solid var(--line);border-radius:10px;background:var(--soft);
+}
+.unit-quiz-review-card.is-selected{
+  border-color:var(--mint);background:var(--panel);
+}
+.unit-quiz-review-header{
+  display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;
+}
+.unit-quiz-review-select{
+  font-weight:600;padding:0;text-align:left;
+}
