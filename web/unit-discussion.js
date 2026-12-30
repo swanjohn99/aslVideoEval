@@ -1521,9 +1521,6 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       return;
     }
     const policy = currentPolicy({record: focusedRecord, videoInstanceId: focusedVideoInstanceId});
-    const canEditAnnotations = isInstruction
-      ? policy.can('addTimedInstruction')
-      : policy.can('addTimedFeedback');
     const studentId = isVideoSub ? focusedRecord.authorId : null;
     const owner = currentOwner(studentId);
     const key = JSON.stringify([selected.id, focusedVideoInstanceId]);
@@ -1531,6 +1528,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     const instructionPurpose = (embedded && options.isQuizMode?.()) || currentEntries.some(a => a.purpose === 'quizQuestion')
       ? 'quizQuestion'
       : 'timedInstruction';
+    const canEditAnnotations = isInstruction
+      ? policy.can(instructionPurpose === 'quizQuestion' ? 'addQuizQuestion' : 'addTimedInstruction')
+      : policy.can('addTimedFeedback');
 
     teacherEvaluation.open({
       key,
@@ -1543,15 +1543,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       canView: () => !destroyed && focusedVideoInstanceId === owner.videoInstanceId || !destroyed,
       canEdit: () => canEditAnnotations,
       getQuizAnswer: questionId => answeredQuizAnswers.get(questionId) || null,
-      canAnswerQuiz: () => Boolean(
-        !embedded &&
-        !isTeacher &&
-        selected?.is_assignment &&
-        selected?.can_submit !== false &&
-        !selected?.closed &&
-        !selected?.scheduled &&
-        !assignmentResponsesByStudent.get(userId)?.server?.locked
-      ),
+      canAnswerQuiz: () => currentPolicy({
+        record: focusedRecord,
+        videoInstanceId: focusedVideoInstanceId,
+        studentLocked: Boolean(assignmentResponsesByStudent.get(userId)?.server?.locked)
+      }).can('answerQuizQuestion'),
       submitQuizAnswer: (!embedded && !isTeacher && isInstruction && instructionPurpose === 'quizQuestion')
         ? submitStudentQuizAnswer
         : null,
@@ -3653,7 +3649,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         videoInstanceId: focusedVideoInstanceId,
         entries: activeAnnotationsForVideo(focusedVideoInstanceId),
         canView: () => true,
-        canEdit: () => currentPolicy().can('addTimedInstruction'),
+        canEdit: () => currentPolicy().can(purpose === 'quizQuestion' ? 'addQuizQuestion' : 'addTimedInstruction'),
         seek: sec => seek(sec),
         ...(typeof onAcceptTimedInstructionVideo === 'function'
           ? {acceptVideo: ({file: videoFile, annotation}) => onAcceptTimedInstructionVideo({file: videoFile, annotation})}

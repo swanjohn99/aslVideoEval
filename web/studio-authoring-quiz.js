@@ -1,4 +1,5 @@
 // Studio assignment authoring Quiz mode toggle.
+import {evaluateStudioPolicy} from '../shared/classes-data/studio-policy.js';
 
 function createEl(doc, tag, className = '', text = '') {
   const el = doc.createElement(tag);
@@ -42,14 +43,29 @@ export function mountAuthoringQuiz({
       : false
   );
 
+  const currentQuizPolicy = () => {
+    const videoVisible = hasActiveInstructionVideo();
+    return evaluateStudioPolicy({
+      role: 'teacher',
+      mode: readOnly ? 'readonly' : 'authoring',
+      itemType: isAssignment ? 'assignment' : 'lesson',
+      isOwnerEditable: !readOnly,
+      hasActivityLock: Boolean(isLocked?.()),
+      readOnly: Boolean(readOnly),
+      selectedRecord: videoVisible ? {purpose: 'instruction'} : null,
+      selectedVideoInstanceId: videoVisible ? 'active' : null,
+      isQuizMode: quizMode
+    });
+  };
+
   const syncVisibility = () => {
     if (!bar || !modeToggle) return;
-    const videoVisible = hasActiveInstructionVideo();
-    const locked = Boolean(isLocked?.());
-    bar.hidden = !videoVisible;
+    const policy = currentQuizPolicy();
+    const dec = policy.actions.quizMode;
+    bar.hidden = !dec.visible;
     if (!saving) modeToggle.checked = quizMode;
-    modeToggle.disabled = saving || locked;
-    modeToggle.title = locked ? 'Quiz mode cannot be changed while this assignment is locked.' : '';
+    modeToggle.disabled = saving || !dec.enabled;
+    modeToggle.title = dec.reason;
   };
 
   if (editableAssignment) {
@@ -72,7 +88,7 @@ export function mountAuthoringQuiz({
       headerHost.append(bar);
 
       modeToggle.addEventListener('change', async () => {
-        if (saving || Boolean(isLocked?.())) {
+        if (saving || !currentQuizPolicy().can('quizMode')) {
           modeToggle.checked = quizMode;
           return;
         }

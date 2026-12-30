@@ -678,7 +678,8 @@ function validateQuizAnswerPatch(raw,matchedItem,now){
       format:'multiple_choice',
       selectedOptionId:raw.selectedOptionId,
       textAnswer:null,
-      answeredAt
+      answeredAt,
+      locked:true
     };
   }
   const text=typeof raw.textAnswer==='string'?raw.textAnswer.trim():'';
@@ -690,8 +691,17 @@ function validateQuizAnswerPatch(raw,matchedItem,now){
     format:'written',
     selectedOptionId:null,
     textAnswer:text,
-    answeredAt
+    answeredAt,
+    locked:true
   };
+}
+
+function isQuizCompleted(matchedItem,quizAnswers){
+  const publishedQuestions=(Array.isArray(matchedItem?.annotations)?matchedItem.annotations:[])
+    .filter(a=>a&&a.purpose==='quizQuestion'&&a.status==='published');
+  if(!publishedQuestions.length)return false;
+  const answeredIds=new Set((Array.isArray(quizAnswers)?quizAnswers:[]).map(a=>a?.questionId).filter(Boolean));
+  return publishedQuestions.every(q=>answeredIds.has(q.id));
 }
 
 function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,matchedItem=null}){
@@ -711,8 +721,10 @@ function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,mat
   if(patch.quizAnswer!==undefined){
     const validatedAnswer=validateQuizAnswerPatch(patch.quizAnswer,matchedItem,now);
     const existingIdx=nextQuizAnswers.findIndex(a=>a&&a.questionId===validatedAnswer.questionId);
-    if(existingIdx>=0)nextQuizAnswers[existingIdx]=validatedAnswer;
-    else nextQuizAnswers.push(validatedAnswer);
+    if(existingIdx>=0){
+      throw err('QUIZ_ANSWER_LOCKED','This quiz question has already been answered and cannot be changed.',409);
+    }
+    nextQuizAnswers.push(validatedAnswer);
     applied=true;
   }
 
@@ -923,10 +935,33 @@ export async function saveStudentResponse(
     liveSourceIds=await assertLinkedSourcesLive(db,matchedItem);
   }
 
+  const isQuizAssignment=hasCanonicalQuizQuestions(matchedItem,{publishedOnly:true});
+  const studentPolicy=evaluateStudioPolicy({
+    role:'student',
+    mode:'participation',
+    itemType:'assignment',
+    isPublished:true,
+    hasAccess:true,
+    participationOpen:true,
+    assignmentLockedForStudent:Boolean(existing?.locked),
+    isQuizAssignment
+  });
+  if(patch&&typeof patch==='object'&&!Array.isArray(patch)){
+    if(patch.quizAnswer!==undefined){
+      assertStudioActionAllowed(studentPolicy,'answerQuizQuestion');
+    }
+    if(patch.appendComment!==undefined||patch.updateComment!==undefined||patch.deleteCommentId!==undefined){
+      assertStudioActionAllowed(studentPolicy,'addWrittenSubmission');
+    }
+  }
+
   const currentData=existing?await gunzipJson(existing.submitted_data,null):null;
   const {nextData,videoSubmission}=applyStudentPatch(currentData,patch,now,{
     classId:class_id,assignmentId,studentId,matchedItem
   });
+  const submittedAt=isQuizAssignment
+    ?(isQuizCompleted(matchedItem,nextData.quizAnswers)?(existing?.submitted_at??now):null)
+    :now;
   await validateCanonicalAttachments(db,studentId,nextData.comments);
   const attemptStmt=await prepareVideoAttemptStatement(db,{
     classId:class_id,assignmentId,studentId,matchedItem,videoSubmission,now
@@ -946,7 +981,7 @@ export async function saveStudentResponse(
       ) SELECT ?,?,?,?,?,?,1,0,?,NULL,0,?,NULL,NULL,?,?,?
       WHERE ${studentWriteGuard}${sourceGuardSql}
       ON CONFLICT(assignment_id,student_id) DO NOTHING
-    `).bind(assignmentId,studentId,class_id,assignment_version,now,now,client_request_id,compressed,now,refs.signature,refs.json,
+    `).bind(assignmentId,studentId,class_id,assignment_version,now,submittedAt,client_request_id,compressed,now,refs.signature,refs.json,
       class_id,studentId,context.class_revision,assignmentId,...sourceGuardArgs).run();
     if(!inserted?.meta?.changes){
       if(liveSourceIds.length)await assertLinkedSourcesLive(db,matchedItem);
@@ -974,7 +1009,7 @@ export async function saveStudentResponse(
           asset_set_signature=?,asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END
       WHERE assignment_id=? AND student_id=? AND class_id=? AND assignment_version=?
         AND student_revision=? AND locked=0 AND ${studentWriteGuard}
-    `).bind(compressed,now,nextRevision,client_request_id,now,...referenceUpdateParams(refs),assignmentId,studentId,class_id,assignment_version,currentRev,
+    `).bind(compressed,submittedAt,nextRevision,client_request_id,now,...referenceUpdateParams(refs),assignmentId,studentId,class_id,assignment_version,currentRev,
       class_id,studentId,context.class_revision,assignmentId).run();
     if(!result?.meta?.changes){
       throw participationConflict();
@@ -988,7 +1023,7 @@ export async function saveStudentResponse(
     class_id,
     assignment_version,
     started_at:existing?.started_at??now,
-    submitted_at:now,
+    submitted_at:submittedAt,
     student_revision:nextRevision,
     locked:false,
     submitted_data:nextData,
