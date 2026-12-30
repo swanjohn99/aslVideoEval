@@ -185,7 +185,7 @@ export function mountTeacherEvaluation(root, {
   const evalAbort = new AbortController();
   const isQuizContext = () => context?.purpose === 'quizQuestion' || item?.purpose === 'quizQuestion';
   let manualTimestamp = false;
-  let isNewQuizDraft = false;
+  let isNewDraft = false;
 
   function syncQuizCorrectSelect(options, selectedId) {
     quizCorrectSelect.replaceChildren();
@@ -248,7 +248,7 @@ export function mountTeacherEvaluation(root, {
 
   function select(entry, automatic = false) {
     manualTimestamp = false;
-    isNewQuizDraft = Boolean(entry?.purpose === 'quizQuestion' && !context?.entries?.some(e => e.id === entry.id));
+    isNewDraft = Boolean(entry && !context?.entries?.some(e => e.id === entry.id));
     item = structuredClone(entry);
     original = snapshot();
     render(automatic);
@@ -314,7 +314,7 @@ export function mountTeacherEvaluation(root, {
     $('feedback-text-editor').hidden = !editable;
     $('published-feedback-text').hidden = editable;
     $('private-note').closest('details').hidden = !allowAuthoring;
-    captureTimeBtn.hidden = !editable || !quizMode;
+    captureTimeBtn.hidden = !editable;
     quizFields.hidden = !editable || !quizMode;
     if (timeLabel) timeLabel.textContent = quizMode ? 'Quiz at' : defaultTimeLabel;
     if (noteLabelTextNode) noteLabelTextNode.textContent = quizMode ? 'Question prompt' : defaultNoteLabel;
@@ -587,16 +587,16 @@ export function mountTeacherEvaluation(root, {
   };
 
   if (allowAuthoring) {
-    const syncPlayerTimeToQuiz = () => {
-      if (destroyed || panel.hidden || !item || !isQuizContext() || !isNewQuizDraft || manualTimestamp || !canMutate()) return;
+    const syncPlayerTimeToDraft = () => {
+      if (destroyed || panel.hidden || !item || !isNewDraft || manualTimestamp || !canMutate()) return;
       const at = Math.max(0, Math.min(Number.isFinite(player.duration) ? player.duration : Infinity, player.currentTime || 0));
       item.timestampMs = convertSecondsToMs(at);
       $('feedback-start').value = convertMsToSeconds(item.timestampMs).toFixed(2);
       renderTimeline();
     };
-    player.addEventListener('timeupdate', syncPlayerTimeToQuiz, {signal: evalAbort.signal});
-    player.addEventListener('seeking', syncPlayerTimeToQuiz, {signal: evalAbort.signal});
-    player.addEventListener('pause', syncPlayerTimeToQuiz, {signal: evalAbort.signal});
+    player.addEventListener('timeupdate', syncPlayerTimeToDraft, {signal: evalAbort.signal});
+    player.addEventListener('seeking', syncPlayerTimeToDraft, {signal: evalAbort.signal});
+    player.addEventListener('pause', syncPlayerTimeToDraft, {signal: evalAbort.signal});
 
     captureTimeBtn.onclick = () => {
       if (!canMutate() || !item) return;
