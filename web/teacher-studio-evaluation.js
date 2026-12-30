@@ -311,7 +311,10 @@ export function mountTeacherEvaluation(root, {
   function renderTimeline() {
     if (!canView()) return;
     const {all, unsaved} = timelineEntries();
-    renderTimedMarkers(list, all, {selectedId: item?.id, unsavedIds: unsaved, onSelect: selectMarker});
+    const getQuizCorrectness = isQuizContext() && !canEdit()
+      ? id => context?.getQuizCorrectness?.(id) ?? null
+      : null;
+    renderTimedMarkers(list, all, {selectedId: item?.id, unsavedIds: unsaved, getQuizCorrectness, onSelect: selectMarker});
     playback.syncPausedMarker();
   }
 
@@ -392,8 +395,10 @@ export function mountTeacherEvaluation(root, {
       preview.dataset.evaluationAsset = '';
       if (!editable) {
         const existingAnswer = context?.getQuizAnswer?.(item.id) || null;
-        const canAnswer = !existingAnswer && Boolean(context?.canAnswerQuiz?.()) && typeof context?.submitQuizAnswer === 'function';
         const isMc = item.question?.format === 'multiple_choice' && Array.isArray(item.question?.options) && item.question.options.length > 0;
+        const quizSubmitted = Boolean(context?.isQuizSubmitted?.());
+        const correctness = isMc && quizSubmitted ? (context?.getQuizCorrectness?.(item.id) ?? null) : null;
+        const canAnswer = !existingAnswer && !quizSubmitted && Boolean(context?.canAnswerQuiz?.()) && typeof context?.submitQuizAnswer === 'function';
         quizStudentPrompt.textContent = displayNote || 'Quiz question';
         quizStudentChoices.replaceChildren();
         quizStudentChoices.hidden = !isMc;
@@ -401,11 +406,16 @@ export function mountTeacherEvaluation(root, {
           for (const opt of item.question.options) {
             const label = doc.createElement('label');
             label.className = 'unit-checkpoint-choice';
+            const isSelected = existingAnswer?.selectedOptionId === opt.id;
+            if (isSelected && correctness && typeof correctness.isCorrect === 'boolean') {
+              label.classList.add(correctness.isCorrect ? 'is-quiz-correct' : 'is-quiz-incorrect');
+              label.dataset.quizCorrectness = correctness.isCorrect ? 'correct' : 'incorrect';
+            }
             const radio = doc.createElement('input');
             radio.type = 'radio';
             radio.name = `eval-quiz-answer-${item.id}`;
             radio.value = opt.id;
-            radio.checked = existingAnswer?.selectedOptionId === opt.id;
+            radio.checked = isSelected;
             radio.disabled = !canAnswer || submittingQuizAnswer;
             const span = doc.createElement('span');
             span.textContent = opt.text;
@@ -418,8 +428,21 @@ export function mountTeacherEvaluation(root, {
         quizStudentText.disabled = !canAnswer || submittingQuizAnswer;
         quizStudentSubmit.hidden = !canAnswer;
         quizStudentSubmit.disabled = submittingQuizAnswer;
+        quizStudentStatus.classList.remove('unit-quiz-correctness-correct', 'unit-quiz-correctness-incorrect');
+        delete quizStudentStatus.dataset.quizCorrectness;
         if (existingAnswer) {
-          quizStudentStatus.textContent = 'Answer submitted.';
+          if (isMc && correctness && typeof correctness.isCorrect === 'boolean') {
+            quizStudentStatus.textContent = correctness.isCorrect ? 'Correct' : 'Incorrect';
+            quizStudentStatus.dataset.quizCorrectness = correctness.isCorrect ? 'correct' : 'incorrect';
+            quizStudentStatus.classList.add(
+              correctness.isCorrect ? 'unit-quiz-correctness-correct' : 'unit-quiz-correctness-incorrect'
+            );
+          } else {
+            quizStudentStatus.textContent = quizSubmitted ? 'Answer submitted.' : 'Answer saved.';
+          }
+          quizStudentStatus.hidden = false;
+        } else if (quizSubmitted) {
+          quizStudentStatus.textContent = 'Quiz submitted.';
           quizStudentStatus.hidden = false;
         } else if (!canAnswer && typeof context?.submitQuizAnswer === 'function') {
           quizStudentStatus.textContent = 'This assignment is not accepting answers.';

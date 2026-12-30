@@ -7,7 +7,7 @@ import {commentDisplayText, convertMsToSeconds} from '../shared/classes-data/stu
 const startSeconds = entry => convertMsToSeconds(entry?.timestampMs ?? 0);
 const endSeconds = entry => entry?.endTimestampMs != null ? convertMsToSeconds(entry.endTimestampMs) : startSeconds(entry);
 
-export function renderTimedMarkers(list, entries, {selectedId = null, unsavedIds = new Set(), onSelect} = {}) {
+export function renderTimedMarkers(list, entries, {selectedId = null, unsavedIds = new Set(), getQuizCorrectness = null, onSelect} = {}) {
   if (!list) return;
   const focused = list.ownerDocument?.activeElement?.dataset?.feedbackId;
   list.replaceChildren();
@@ -19,9 +19,18 @@ export function renderTimedMarkers(list, entries, {selectedId = null, unsavedIds
     const end = endSeconds(entry);
     const label = clock(start) + (end > start ? '–' + clock(end) : '');
     const state = unsavedIds.has(entry.id) ? 'Unsaved' : entry.status === 'draft' ? 'Draft' : '';
+    const correctness = typeof getQuizCorrectness === 'function' ? getQuizCorrectness(entry.id) : null;
+    const correctnessText = correctness && typeof correctness.isCorrect === 'boolean'
+      ? (correctness.isCorrect ? 'Correct' : 'Incorrect')
+      : '';
+    if (correctnessText) {
+      marker.dataset.quizCorrectness = correctness.isCorrect ? 'correct' : 'incorrect';
+      marker.classList.add(correctness.isCorrect ? 'is-quiz-correct' : 'is-quiz-incorrect');
+    }
     const note = commentDisplayText(entry) || entry.label || '';
-    marker.textContent = label + (state ? ' · ' + state : '');
-    marker.title = label + (state ? ' · ' + state : '') + (note ? ' · ' + note : '');
+    const suffix = [state, correctnessText].filter(Boolean).join(' · ');
+    marker.textContent = label + (suffix ? ' · ' + suffix : '');
+    marker.title = label + (suffix ? ' · ' + suffix : '') + (note ? ' · ' + note : '');
     marker.setAttribute('aria-pressed', String(selectedId === entry.id));
     marker.onclick = () => onSelect?.(entry);
     list.append(marker);

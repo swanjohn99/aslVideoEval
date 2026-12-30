@@ -16,6 +16,11 @@ import {
   validateComment
 } from '../shared/classes-data/studio-records.js';
 import {assertStudioActionAllowed,evaluateStudioPolicy} from '../shared/classes-data/studio-policy.js';
+import {
+  computeQuizCorrectness,
+  evaluateQuizCompletion,
+  validateQuizAnswer
+} from '../shared/classes-data/quiz-submission.js';
 // Strictly single-writer per-participant compressed blob persistence in D1:
 // - assignment_response_blobs (submitted_data | teacher_feedback_data | published_feedback_data)
 // - lesson_teacher_comment_blobs (teacher_comments_data + comments_private)
@@ -127,6 +132,29 @@ function findCourseItem(course,itemId,type=null){
     }
   }
   return {matchedUnit:null,matchedItem:null};
+}
+
+async function loadClassAssignmentItem(db,classId,assignmentId){
+  const classRow=await db.prepare(
+    'SELECT teacher_data FROM class_blobs WHERE class_id=? AND marked_for_deletion=0'
+  ).bind(classId).first();
+  if(!classRow?.teacher_data)return null;
+  const course=await gunzipJson(classRow.teacher_data,null,MAX_CLASS_JSON_BYTES);
+  return findCourseItem(course,assignmentId,'assignment').matchedItem;
+}
+
+async function isQuizAssignmentInClass(db,classId,assignmentId){
+  const item=await loadClassAssignmentItem(db,classId,assignmentId);
+  return Boolean(item&&isCanonicalQuizAssignment(item));
+}
+
+async function loadQuizCorrectnessForResponse(db,classId,assignmentId,submittedAt,submittedData,matchedItem=null){
+  if(submittedAt==null)return null;
+  const answers=Array.isArray(submittedData?.quizAnswers)?submittedData.quizAnswers:[];
+  if(!answers.length)return null;
+  const item=matchedItem||await loadClassAssignmentItem(db,classId,assignmentId);
+  if(!item||!isCanonicalQuizAssignment(item))return null;
+  return computeQuizCorrectness(item,answers);
 }
 
 function validateAssignmentParticipation(course,assignmentId,assignmentVersion,now,assignmentAccessible){
@@ -603,6 +631,9 @@ export async function loadStudentResponse(database,studentId,assignmentId){
     gunzipJson(row.submitted_data,null),
     gunzipJson(row.published_feedback_data,null)
   ]);
+  const quiz_correctness=await loadQuizCorrectnessForResponse(
+    db,row.class_id,row.assignment_id,row.submitted_at,submitted_data
+  );
   return {
     assignment_id:row.assignment_id,
     student_id:row.student_id,
@@ -617,6 +648,7 @@ export async function loadStudentResponse(database,studentId,assignmentId){
     published_at:row.published_at??null,
     locked:Boolean(row.locked),
     submitted_data,
+    ...(quiz_correctness!==null?{quiz_correctness}:{}),
     published_feedback_data,
     updated_at:row.updated_at
   };
@@ -652,59 +684,6 @@ function readFeedbackDocument(raw){
   };
 }
 
-function validateQuizAnswerPatch(raw,matchedItem,now){
-  if(!raw||typeof raw!=='object'||Array.isArray(raw)||!validId(raw.questionId)){
-    throw err('INVALID_REQUEST','Invalid quiz answer payload.',400);
-  }
-  const annotations=Array.isArray(matchedItem?.annotations)?matchedItem.annotations:[];
-  const questionAnn=annotations.find(a=>a&&a.id===raw.questionId&&a.purpose==='quizQuestion'&&a.status==='published');
-  if(!questionAnn||!questionAnn.question){
-    throw err('NOT_FOUND','Quiz question not found on this assignment.',404);
-  }
-  const format=questionAnn.question.format==='written'?'written':'multiple_choice';
-  if(raw.format!==format){
-    throw err('INVALID_REQUEST','Quiz answer format does not match the question.',400);
-  }
-  const answeredAt=Number.isSafeInteger(raw.answeredAt)&&raw.answeredAt>=0?raw.answeredAt:now;
-  if(format==='multiple_choice'){
-    if(!validId(raw.selectedOptionId)){
-      throw err('INVALID_REQUEST','Select a valid answer option.',400);
-    }
-    const validOption=(questionAnn.question.options||[]).some(opt=>opt&&opt.id===raw.selectedOptionId);
-    if(!validOption){
-      throw err('INVALID_REQUEST','Selected option does not exist on this question.',400);
-    }
-    return {
-      questionId:raw.questionId,
-      format:'multiple_choice',
-      selectedOptionId:raw.selectedOptionId,
-      textAnswer:null,
-      answeredAt,
-      locked:true
-    };
-  }
-  const text=typeof raw.textAnswer==='string'?raw.textAnswer.trim():'';
-  if(!text||text.length>4000){
-    throw err('INVALID_REQUEST','Written quiz answer must be between 1 and 4000 characters.',400);
-  }
-  return {
-    questionId:raw.questionId,
-    format:'written',
-    selectedOptionId:null,
-    textAnswer:text,
-    answeredAt,
-    locked:true
-  };
-}
-
-function isQuizCompleted(matchedItem,quizAnswers){
-  const publishedQuestions=(Array.isArray(matchedItem?.annotations)?matchedItem.annotations:[])
-    .filter(a=>a&&a.purpose==='quizQuestion'&&a.status==='published');
-  if(!publishedQuestions.length)return false;
-  const answeredIds=new Set((Array.isArray(quizAnswers)?quizAnswers:[]).map(a=>a?.questionId).filter(Boolean));
-  return publishedQuestions.every(q=>answeredIds.has(q.id));
-}
-
 function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,matchedItem=null}){
   const doc=readSubmissionDocument(current);
   const nextComments=structuredClone(doc.comments);
@@ -713,14 +692,32 @@ function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,mat
     throw err('INVALID_REQUEST','Submission payload is required.',400);
   }
   if(patch.quiz!==undefined){
-    throw err('INVALID_REQUEST','Legacy quiz submission payloads are not supported; submit answers using patch.quizAnswer.',400);
+    throw err('INVALID_REQUEST','Legacy quiz submission payloads are not supported; submit answers using patch.quizAnswer and finalize with patch.submitQuiz.',400);
   }
   const owner={scope:'class',classId,itemId:assignmentId,studentId};
   let videoSubmission=null;
+  let explicitQuizSubmit=false;
   let applied=false;
 
+  if(patch.submitQuiz!==undefined){
+    if(patch.submitQuiz!==true){
+      throw err('INVALID_REQUEST','Invalid quiz submission payload.',400);
+    }
+    if(patch.quizAnswer!==undefined||patch.appendComment!==undefined||patch.updateComment!==undefined||patch.deleteCommentId!==undefined){
+      throw err('INVALID_REQUEST','Explicit quiz submission cannot be combined with other patch operations.',400);
+    }
+    const completion=evaluateQuizCompletion(matchedItem,nextQuizAnswers);
+    if(!completion.isComplete){
+      throw err('QUIZ_INCOMPLETE','Answer every required question before submitting this quiz.',400,{
+        missing_question_ids:completion.missingQuestionIds
+      });
+    }
+    explicitQuizSubmit=true;
+    applied=true;
+  }
+
   if(patch.quizAnswer!==undefined){
-    const validatedAnswer=validateQuizAnswerPatch(patch.quizAnswer,matchedItem,now);
+    const validatedAnswer=validateQuizAnswer(patch.quizAnswer,matchedItem,now);
     const existingIdx=nextQuizAnswers.findIndex(a=>a&&a.questionId===validatedAnswer.questionId);
     if(existingIdx>=0){
       throw err('QUIZ_ANSWER_LOCKED','This quiz question has already been answered and cannot be changed.',409);
@@ -840,7 +837,7 @@ function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,mat
   }
 
   if(!applied){
-    throw err('INVALID_REQUEST','Submission must include a canonical appendComment, updateComment, deleteCommentId, or quizAnswer operation.',400);
+    throw err('INVALID_REQUEST','Submission must include a canonical appendComment, updateComment, deleteCommentId, quizAnswer, or submitQuiz operation.',400);
   }
   return {
     nextData:{
@@ -848,7 +845,8 @@ function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,mat
       comments:nextComments,
       ...(nextQuizAnswers.length?{quizAnswers:nextQuizAnswers}:{})
     },
-    videoSubmission
+    videoSubmission,
+    explicitQuizSubmit
   };
 }
 
@@ -892,6 +890,10 @@ export async function saveStudentResponse(
 
   // Idempotent retry of the exact latest accepted student request.
   if(existing&&existing.last_student_request_id===client_request_id){
+    const submitted_data=await gunzipJson(existing.submitted_data,null);
+    const quiz_correctness=await loadQuizCorrectnessForResponse(
+      db,existing.class_id,existing.assignment_id,existing.submitted_at,submitted_data
+    );
     return {
       assignment_id:existing.assignment_id,
       student_id:existing.student_id,
@@ -901,7 +903,8 @@ export async function saveStudentResponse(
       submitted_at:existing.submitted_at,
       student_revision:existing.student_revision,
       locked:Boolean(existing.locked),
-      submitted_data:await gunzipJson(existing.submitted_data,null),
+      submitted_data,
+      ...(quiz_correctness!==null?{quiz_correctness}:{}),
       replayed:true
     };
   }
@@ -921,6 +924,28 @@ export async function saveStudentResponse(
       server_assignment_version:existing.assignment_version
     });
   }
+  // Idempotent duplicate explicit quiz submission after server confirmation.
+  if(existing&&existing.submitted_at!=null&&patch&&typeof patch==='object'&&!Array.isArray(patch)&&patch.submitQuiz===true){
+    if(await isQuizAssignmentInClass(db,class_id,assignmentId)){
+      const submitted_data=await gunzipJson(existing.submitted_data,null);
+      const quiz_correctness=await loadQuizCorrectnessForResponse(
+        db,existing.class_id,existing.assignment_id,existing.submitted_at,submitted_data
+      );
+      return {
+        assignment_id:existing.assignment_id,
+        student_id:existing.student_id,
+        class_id:existing.class_id,
+        assignment_version:existing.assignment_version,
+        started_at:existing.started_at,
+        submitted_at:existing.submitted_at,
+        student_revision:existing.student_revision,
+        locked:Boolean(existing.locked),
+        submitted_data,
+        ...(quiz_correctness!==null?{quiz_correctness}:{}),
+        replayed:true
+      };
+    }
+  }
   const currentRev=existing?.student_revision??0;
   if(expected_student_revision!==currentRev){
     throw err('REVISION_CONFLICT','A newer submission was saved from another device or tab. Your local draft is preserved.',409,{
@@ -938,6 +963,7 @@ export async function saveStudentResponse(
   }
 
   const isQuizAssignment=isCanonicalQuizAssignment(matchedItem);
+  const quizAlreadySubmitted=Boolean(isQuizAssignment&&existing?.submitted_at!=null);
   const studentPolicy=evaluateStudioPolicy({
     role:'student',
     mode:'participation',
@@ -946,11 +972,15 @@ export async function saveStudentResponse(
     hasAccess:true,
     participationOpen:true,
     assignmentLockedForStudent:Boolean(existing?.locked),
-    isQuizAssignment
+    isQuizAssignment,
+    quizSubmitted:quizAlreadySubmitted
   });
   if(patch&&typeof patch==='object'&&!Array.isArray(patch)){
     if(patch.quizAnswer!==undefined){
       assertStudioActionAllowed(studentPolicy,'answerQuizQuestion');
+    }
+    if(patch.submitQuiz!==undefined){
+      assertStudioActionAllowed(studentPolicy,'submitQuiz');
     }
     if(patch.appendComment!==undefined||patch.updateComment!==undefined||patch.deleteCommentId!==undefined){
       assertStudioActionAllowed(studentPolicy,'addWrittenSubmission');
@@ -958,11 +988,11 @@ export async function saveStudentResponse(
   }
 
   const currentData=existing?await gunzipJson(existing.submitted_data,null):null;
-  const {nextData,videoSubmission}=applyStudentPatch(currentData,patch,now,{
+  const {nextData,videoSubmission,explicitQuizSubmit}=applyStudentPatch(currentData,patch,now,{
     classId:class_id,assignmentId,studentId,matchedItem
   });
   const submittedAt=isQuizAssignment
-    ?(isQuizCompleted(matchedItem,nextData.quizAnswers)?(existing?.submitted_at??now):null)
+    ?(explicitQuizSubmit?(existing?.submitted_at??now):(existing?.submitted_at??null))
     :now;
   await validateCanonicalAttachments(db,studentId,nextData.comments);
   const attemptStmt=await prepareVideoAttemptStatement(db,{
@@ -995,11 +1025,17 @@ export async function saveStudentResponse(
         throw err('FORBIDDEN','This response does not belong to this class.',403);
       }
       if(raced.assignment_id!==null&&raced.last_student_request_id===client_request_id){
+        const racedData=await gunzipJson(raced.submitted_data,null);
+        const racedCorrectness=await loadQuizCorrectnessForResponse(
+          db,class_id,assignmentId,raced.submitted_at,racedData,matchedItem
+        );
         return {
           assignment_id:assignmentId,student_id:studentId,class_id,
           assignment_version:raced.assignment_version,started_at:raced.started_at,
           submitted_at:raced.submitted_at,student_revision:raced.student_revision,
-          locked:Boolean(raced.locked),submitted_data:await gunzipJson(raced.submitted_data,null),replayed:true
+          locked:Boolean(raced.locked),submitted_data:racedData,
+          ...(racedCorrectness!==null?{quiz_correctness:racedCorrectness}:{}),
+          replayed:true
         };
       }
       throw participationConflict();
@@ -1019,6 +1055,9 @@ export async function saveStudentResponse(
   }
   await runAttemptStatement(attemptStmt);
 
+  const quiz_correctness=isQuizAssignment&&submittedAt!=null
+    ?computeQuizCorrectness(matchedItem,nextData.quizAnswers)
+    :null;
   return {
     assignment_id:assignmentId,
     student_id:studentId,
@@ -1029,6 +1068,7 @@ export async function saveStudentResponse(
     student_revision:nextRevision,
     locked:false,
     submitted_data:nextData,
+    ...(quiz_correctness!==null?{quiz_correctness}:{}),
     replayed:false
   };
 }
@@ -1041,12 +1081,14 @@ export async function loadTeacherAssignmentResponses(database,teacherId,assignme
   if(!await isClassTeacher(db,teacherId,classId)){
     throw err('FORBIDDEN','Only the class teacher can view student responses.',403);
   }
-  // Zero BLOB reads for inbox/review list.
+  const isQuiz=await isQuizAssignmentInClass(db,classId,assignmentId);
+  const visibilitySql=isQuiz?' AND submitted_at IS NOT NULL':'';
+  // Zero response BLOB reads for inbox/review list.
   const {results}=await db.prepare(`
     SELECT assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,
            student_revision,teacher_revision,last_teacher_request_id,published_at,locked,updated_at
     FROM assignment_response_blobs
-    WHERE assignment_id=? AND class_id=?
+    WHERE assignment_id=? AND class_id=?${visibilitySql}
     ORDER BY COALESCE(submitted_at,started_at) DESC, student_id ASC
   `).bind(assignmentId,classId).all();
   const names=await resolveUserNames(db,(results||[]).map(r=>r.student_id));
@@ -1082,6 +1124,9 @@ export async function loadTeacherStudentResponse(database,teacherId,assignmentId
   if(!row)return null;
   if(!await isClassTeacher(db,teacherId,row.class_id)){
     throw err('FORBIDDEN','Only the class teacher can view this response.',403);
+  }
+  if(row.submitted_at==null&&await isQuizAssignmentInClass(db,row.class_id,assignmentId)){
+    return null;
   }
   const [submitted_data,teacher_feedback_data,published_feedback_data]=await Promise.all([
     gunzipJson(row.submitted_data,null),
@@ -1235,7 +1280,7 @@ export async function saveTeacherFeedback(
   }
   const db=primary(database);
   const existing=await db.prepare(`
-    SELECT assignment_id,student_id,class_id,teacher_revision,last_teacher_request_id,
+    SELECT assignment_id,student_id,class_id,submitted_at,teacher_revision,last_teacher_request_id,
            published_at,locked,submitted_data,teacher_feedback_data,published_feedback_data
     FROM assignment_response_blobs
     WHERE assignment_id=? AND student_id=?
@@ -1249,6 +1294,9 @@ export async function saveTeacherFeedback(
     isPublished:true,
     hasAccess:hasTeacherAccess
   }),'saveFeedbackDraft');
+  if(existing.submitted_at==null&&await isQuizAssignmentInClass(db,existing.class_id,assignmentId)){
+    throw err('QUIZ_NOT_SUBMITTED','Cannot evaluate or lock a quiz before the student submits it.',409);
+  }
   if(existing.last_teacher_request_id===client_request_id){
     const [teacher_feedback_data,published_feedback_data]=await Promise.all([
       gunzipJson(existing.teacher_feedback_data,null),

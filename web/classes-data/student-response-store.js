@@ -200,7 +200,15 @@ export function createStudentResponseStore({
 
   function buildPreservedReview(item,patchToSend,error){
     const comment=patchToSend?.appendComment||patchToSend?.updateComment||null;
-    const {kind,body,assetId,localAssetId}=extractReviewContent(comment,'Submission edit');
+    const fallbackKind=patchToSend?.submitQuiz===true
+      ?'Quiz submission'
+      :patchToSend?.quizAnswer
+        ?'Quiz answer'
+        :'Submission edit';
+    const extracted=extractReviewContent(comment,fallbackKind);
+    const kind=extracted.kind;
+    const body=extracted.body||(patchToSend?.quizAnswer?.textAnswer||null);
+    const {assetId,localAssetId}=extracted;
     return {
       type:'patch_rejected',
       kind,
@@ -226,6 +234,7 @@ export function createStudentResponseStore({
   }
 
   function submissionTitle(patch){
+    if(patch?.submitQuiz)return 'Quiz submission';
     if(patch?.quizAnswer)return 'Quiz answer';
     const comment=patch?.appendComment||patch?.updateComment||null;
     if(comment?.purpose==='videoSubmission')return 'Video submission';
@@ -259,7 +268,8 @@ export function createStudentResponseStore({
           ?{last_student_request_id:receipt.last_student_request_id||requestId}
           :{}),
         locked:receipt.locked,
-        submitted_data:receipt.submitted_data
+        submitted_data:receipt.submitted_data,
+        ...(receipt.quiz_correctness?{quiz_correctness:receipt.quiz_correctness}:{})
       },
       pending_start:null,
       ...extra
@@ -317,12 +327,19 @@ export function createStudentResponseStore({
     let alreadyCommitted=null;
     await writeRecord(assignment_id,prev=>{
       const prevQueue=Array.isArray(prev?.pending_patches)?prev.pending_patches:[];
-      const dupPending=prevQueue.find(item=>item?.client_request_id===client_request_id);
+      const dupPending=prevQueue.find(item=>
+        item?.client_request_id===client_request_id||
+        (patch?.submitQuiz===true&&item?.patch?.submitQuiz===true)
+      );
       if(dupPending){
         existingItem=dupPending;
         return prev;
       }
       if(prev?.server?.last_student_request_id===client_request_id){
+        alreadyCommitted=prev.server;
+        return prev;
+      }
+      if(patch?.submitQuiz===true&&prev?.server?.submitted_at!=null){
         alreadyCommitted=prev.server;
         return prev;
       }
@@ -1065,6 +1082,10 @@ export function createStudentResponseStore({
       if(!quizAnswer||typeof quizAnswer!=='object'||!quizAnswer.questionId){
         throw Object.assign(new Error('Invalid quiz answer payload.'),{code:'INVALID_REQUEST'});
       }
+      const existing=await readRecord(assignment_id);
+      if(existing?.server?.submitted_at!=null||(existing?.pending_patches||[]).some(p=>p?.patch?.submitQuiz===true)){
+        throw Object.assign(new Error('This quiz has already been submitted.'),{code:'QUIZ_ALREADY_SUBMITTED',status:409});
+      }
       if(quizAnswer.format==='written'){
         const trimmed=typeof quizAnswer.textAnswer==='string'?quizAnswer.textAnswer.trim():'';
         if(!trimmed||trimmed.length>4000){
@@ -1082,6 +1103,26 @@ export function createStudentResponseStore({
         class_id,
         assignment_version,
         patch:{quizAnswer},
+        expected_student_revision,
+        client_request_id
+      });
+    },
+
+    async submitQuiz({
+      assignment_id,
+      class_id,
+      assignment_version,
+      expected_student_revision=null,
+      client_request_id=stableId()
+    }){
+      if(!assignment_id||!class_id||!assignment_version){
+        throw Object.assign(new Error('Invalid quiz submission request.'),{code:'INVALID_REQUEST',status:400});
+      }
+      return this.saveStudentPatch({
+        assignment_id,
+        class_id,
+        assignment_version,
+        patch:{submitQuiz:true},
         expected_student_revision,
         client_request_id
       });

@@ -361,7 +361,8 @@ function evaluateTeacherFeedbackActions(ctx) {
  *   viewerId?: string|null,
  *   readOnly?: boolean,
  *   isQuizAssignment?: boolean,
- *   isQuizMode?: boolean
+ *   isQuizMode?: boolean,
+ *   quizSubmitted?: boolean
  * }} context
  */
 export function evaluateStudioPolicy(context = {}) {
@@ -389,10 +390,11 @@ export function evaluateStudioPolicy(context = {}) {
     viewerId: context.viewerId ?? null,
     readOnly: Boolean(context.readOnly) || context.mode === 'readonly',
     isQuizAssignment: Boolean(context.isQuizAssignment),
-    isQuizMode: Boolean(context.isQuizMode)
+    isQuizMode: Boolean(context.isQuizMode),
+    quizSubmitted: Boolean(context.quizSubmitted)
   };
 
-  const canAnswerQuiz = Boolean(
+  const canParticipateInQuiz = Boolean(
     ctx.role === 'student' &&
     ctx.mode === 'participation' &&
     ctx.itemType === 'assignment' &&
@@ -403,6 +405,9 @@ export function evaluateStudioPolicy(context = {}) {
     !ctx.assignmentLockedForStudent &&
     ctx.participationOpen
   );
+  const canAnswerQuiz = canParticipateInQuiz && !ctx.quizSubmitted;
+  const canSubmitQuiz = canParticipateInQuiz && !ctx.quizSubmitted;
+  const quizVisible = Boolean(ctx.role === 'student' && ctx.itemType === 'assignment' && ctx.isQuizAssignment);
 
   const actions = {
     ...evaluateAuthoringActions(ctx),
@@ -412,9 +417,18 @@ export function evaluateStudioPolicy(context = {}) {
     ...evaluateTeacherFeedbackActions(ctx),
     answerQuizQuestion: canAnswerQuiz
       ? allow()
-      : deny(ctx.participationReason || 'This quiz is not accepting answers.', {
-          visible: Boolean(ctx.role === 'student' && ctx.itemType === 'assignment' && ctx.isQuizAssignment)
-        }),
+      : ctx.quizSubmitted && quizVisible
+        ? deny('This quiz has already been submitted.', {visible: true, code: 'QUIZ_ALREADY_SUBMITTED', status: 409})
+        : deny(ctx.participationReason || 'This quiz is not accepting answers.', {
+            visible: quizVisible
+          }),
+    submitQuiz: canSubmitQuiz
+      ? allow()
+      : ctx.quizSubmitted && quizVisible
+        ? deny('This quiz has already been submitted.', {visible: true, code: 'QUIZ_ALREADY_SUBMITTED', status: 409})
+        : deny(ctx.participationReason || 'This quiz cannot be submitted right now.', {
+            visible: quizVisible
+          }),
     showHowToEdit: (ctx.role === 'teacher' && ctx.mode === 'evaluation' && !ctx.readOnly)
       ? allow()
       : deny('How to edit guidance is available in Teacher Evaluation.'),
