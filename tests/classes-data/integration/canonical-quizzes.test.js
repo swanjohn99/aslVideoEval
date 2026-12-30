@@ -248,7 +248,7 @@ async function seedQuizClass(db, assignment, {classId = 'class-1', teacherId = '
   return {course, studentCourse, definitionRev: assignment.definition_revision};
 }
 
-test('Scenario 1 & 2: Quiz mode confirmed changes mode; cancelled preserves original content', () => {
+test('Scenario 1 & 2: Quiz mode confirmed changes mode (both check and uncheck destroy incompatible data); cancelled preserves original content', () => {
   const item = {
     id: 'assign-1',
     type: 'assignment',
@@ -261,12 +261,20 @@ test('Scenario 1 & 2: Quiz mode confirmed changes mode; cancelled preserves orig
   const snapshotBefore = structuredClone(item);
   // Cancelled switch: no mutation applied.
   assert.deepEqual(item, snapshotBefore);
-  // Confirmed switch to video quiz: assessment becomes quiz, incompatible timedInstructions cleared, instruction comments preserved.
-  const patch = buildQuizModeSwitchPatch(item, {targetType: 'quiz', quizKind: 'video'});
-  assert.equal(patch.assessment.type, 'quiz');
-  assert.equal(patch.assessment.quiz_kind, 'video');
-  assert.equal(patch.annotations.length, 0);
-  assert.equal(patch.comments.length, 1);
+  // Confirmed check (submission -> quiz): assessment becomes quiz, incompatible timedInstructions destroyed, instruction comments preserved.
+  const checkPatch = buildQuizModeSwitchPatch(item, {targetType: 'quiz', quizKind: 'video'});
+  assert.equal(checkPatch.assessment.type, 'quiz');
+  assert.equal(checkPatch.assessment.quiz_kind, 'video');
+  assert.equal(checkPatch.annotations.length, 0);
+  assert.equal(checkPatch.comments.length, 1);
+
+  // Confirmed uncheck (quiz -> submission): assessment becomes submission, quiz questions destroyed, instruction comments preserved.
+  const quizItem = makeVideoQuizAssignment();
+  assert.equal(listQuizQuestions(quizItem).length, 2);
+  const uncheckPatch = buildQuizModeSwitchPatch(quizItem, {targetType: 'submission'});
+  assert.equal(uncheckPatch.assessment.type, 'submission');
+  assert.equal(uncheckPatch.annotations.filter(a => a.purpose === 'quizQuestion').length, 0);
+  assert.equal(uncheckPatch.comments.length, 1);
 });
 
 test('Scenario 3 & 4: Video quiz resolves comment-native video; non-video quiz requires no video', () => {

@@ -411,6 +411,7 @@ export function bindStudioShell(root, options, active, signal) {
     userId: source.accountId,
     storage,
     stageHeaderTarget: header ? stageMeta : null,
+    onStageTargetChange: () => quizAuthoring?.syncVisibility?.(),
     isQuizMode: () => Boolean(quizAuthoring?.isQuizMode?.()),
     onAcceptInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
     onAcceptTimedInstructionVideo: readOnly ? null : acceptAndInsertTimedInstructionVideo,
