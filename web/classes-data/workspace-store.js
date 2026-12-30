@@ -42,7 +42,6 @@ export function createMemoryClassStorage(){
   return {
     async readMeta(){return copy(meta);},
     async readClass(id){return classes.has(id)?copy(classes.get(id)):null;},
-    async readMeta(){return copy(meta);},
     async readAll(reconcile=null){
       const out={};
       for(const [id,rec] of classes.entries())out[id]=copy(rec);
@@ -146,15 +145,6 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
     });
   }
 
-  async function readMeta(){
-    const db=await open();
-    return new Promise((resolve,reject)=>{
-      const tx=db.transaction('meta','readonly'),req=tx.objectStore('meta').get('meta');
-      tx.oncomplete=()=>resolve(req.result?req.result:emptyMeta());
-      tx.onabort=()=>reject(tx.error||workspaceError('STORAGE_ABORTED','Workspace storage aborted.'));
-    });
-  }
-
   async function updateClass(classId,change){
     const db=await open();
     if(closed)throw workspaceError('CLOSED','Workspace closed.');
@@ -201,7 +191,6 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
     readAll,
     readMeta,
     readClass,
-    readMeta,
     updateClass,
     updateMeta,
     close(){closed=true;opening?.then(db=>db.close(),()=>{});}

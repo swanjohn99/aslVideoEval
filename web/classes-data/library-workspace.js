@@ -450,7 +450,6 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       box=prepared.box;
       const receipt=await transport.commit(box);
       return await applyCommitReceipt(rec,box,receipt);
->>>>>>> perf/classes-library-optimizations
     }catch(error){
       return applyCommitError(rec,box,error);
     }
