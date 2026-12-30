@@ -1303,7 +1303,13 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   function activeAnnotationsForVideo(videoInstanceId) {
     if (!videoInstanceId) return [];
-    const inst = instructionAnnotations.filter(a => a.videoInstanceId === videoInstanceId);
+    const inst = instructionAnnotations.filter(a => {
+      if (a.videoInstanceId !== videoInstanceId) return false;
+      if (embedded && selected?.is_assignment) {
+        return a.purpose === (options.isQuizMode?.() ? 'quizQuestion' : 'timedInstruction');
+      }
+      return true;
+    });
     if (inst.length || embedded || !selected?.is_assignment) return inst;
     for (const entry of assignmentResponsesByStudent.values()) {
       const fb = isTeacher ? entry.teacherFeedbackDoc : entry.publishedFeedbackDoc;
@@ -1547,10 +1553,13 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         : {acceptVideo: ({file: videoFile, annotation}) => acceptStudentTimedFeedbackVideo(studentId, videoFile, annotation)}),
       save: async (annotation, remove) => {
         if (isInstruction) {
-          const next = instructionAnnotations.filter(a => a.id !== annotation.id);
+          const isQuizSave = Boolean(embedded && options.isQuizMode?.());
+          const next = instructionAnnotations.filter(a =>
+            a.id !== annotation.id && (!isQuizSave || a.purpose !== 'timedInstruction')
+          );
           if (!remove) next.push(annotation);
           if (onSaveInstructionRecords) {
-            await onSaveInstructionRecords({comments: instructionComments, annotations: next});
+            await onSaveInstructionRecords({comments: instructionComments, annotations: next, isQuizSave});
           }
           instructionAnnotations = next;
           return next.filter(a => a.videoInstanceId === focusedVideoInstanceId);
@@ -3633,10 +3642,13 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
           ? {acceptVideo: ({file: videoFile, annotation}) => onAcceptTimedInstructionVideo({file: videoFile, annotation})}
           : {}),
         save: async (annotation, remove) => {
-          const next = instructionAnnotations.filter(a => a.id !== annotation.id);
+          const isQuizSave = Boolean(embedded && options.isQuizMode?.());
+          const next = instructionAnnotations.filter(a =>
+            a.id !== annotation.id && (!isQuizSave || a.purpose !== 'timedInstruction')
+          );
           if (!remove) next.push(annotation);
           if (onSaveInstructionRecords) {
-            await onSaveInstructionRecords({comments: instructionComments, annotations: next});
+            await onSaveInstructionRecords({comments: instructionComments, annotations: next, isQuizSave});
           }
           instructionAnnotations = next;
           return next.filter(a => a.videoInstanceId === focusedVideoInstanceId);
