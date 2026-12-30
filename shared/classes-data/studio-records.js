@@ -77,7 +77,8 @@ const ANNOTATION_OPTIONAL_KEYS = Object.freeze([
   'category',
   'label',
   'privateNote',
-  'question'
+  'question',
+  'questionId'
 ]);
 
 const VIDEO_PLACEMENT_REQUIRED = Object.freeze(['instanceId', 'assetId']);
@@ -217,7 +218,76 @@ export function isCanonicalQuizAssignment(item) {
   return item.quiz_mode === true || hasCanonicalQuizQuestions(item);
 }
 
-function validateCommentPurposeConstraints(comment) {
+/**
+ * Pure derived indication for teacher review of a student's quiz answer.
+ * Never persists grades, points, scores, or separate correctness records.
+ */
+export function deriveQuizAnswerStatus(questionAnnotation, studentAnswer = null) {
+  const question = questionAnnotation?.question || {};
+  const format = question.format === 'multiple_choice' ? 'multiple_choice' : 'written';
+  const options = format === 'multiple_choice' && Array.isArray(question.options) ? question.options : [];
+  const correctOptionId = format === 'multiple_choice' && typeof question.correctOptionId === 'string' && question.correctOptionId
+    ? question.correctOptionId
+    : null;
+  const correctOption = correctOptionId ? options.find(opt => opt.id === correctOptionId) : null;
+  const correctAnswerText = correctOption ? correctOption.text : null;
+
+  if (!studentAnswer || typeof studentAnswer !== 'object') {
+    return {
+      status: 'unanswered',
+      label: 'Unanswered',
+      format,
+      options,
+      selectedOptionId: null,
+      correctOptionId,
+      studentAnswerText: null,
+      correctAnswerText
+    };
+  }
+
+  if (format === 'multiple_choice') {
+    const selectedOptionId = typeof studentAnswer.selectedOptionId === 'string' ? studentAnswer.selectedOptionId : null;
+    const selectedOption = selectedOptionId ? options.find(opt => opt.id === selectedOptionId) : null;
+    const studentAnswerText = selectedOption ? selectedOption.text : selectedOptionId;
+    if (correctOptionId) {
+      const isCorrect = selectedOptionId === correctOptionId;
+      return {
+        status: isCorrect ? 'correct' : 'incorrect',
+        label: isCorrect ? 'Correct' : 'Incorrect',
+        format,
+        options,
+        selectedOptionId,
+        correctOptionId,
+        studentAnswerText,
+        correctAnswerText
+      };
+    }
+    return {
+      status: 'review_required',
+      label: 'Needs review',
+      format,
+      options,
+      selectedOptionId,
+      correctOptionId: null,
+      studentAnswerText,
+      correctAnswerText: null
+    };
+  }
+
+  const textAnswer = typeof studentAnswer.textAnswer === 'string' ? studentAnswer.textAnswer.trim() : '';
+  return {
+    status: textAnswer ? 'review_required' : 'unanswered',
+    label: textAnswer ? 'Needs review' : 'Unanswered',
+    format: 'written',
+    options: [],
+    selectedOptionId: null,
+    correctOptionId: null,
+    studentAnswerText: textAnswer || null,
+    correctAnswerText: null
+  };
+}
+
+function validateCommentPurposeConstraints(comment, options = {}) {
   const {purpose, authorRole, content, parentId, videoInstanceId, timestampMs} = comment;
   if (timestampMs !== null && videoInstanceId === null) {
     fail('Comment timestampMs requires videoInstanceId.');
@@ -239,7 +309,7 @@ function validateCommentPurposeConstraints(comment) {
     return;
   }
   if (purpose === 'writtenSubmission' || purpose === 'videoSubmission') return validateSubmission(comment);
-  validateTargetedComment(comment);
+  validateTargetedComment(comment, options);
 }
 
 function validateSubmission({purpose, authorRole, content, parentId, videoInstanceId, timestampMs}) {
@@ -262,7 +332,7 @@ function validateSubmission({purpose, authorRole, content, parentId, videoInstan
   }
 }
 
-function validateTargetedComment({purpose, authorRole, content, parentId, videoInstanceId, timestampMs}) {
+function validateTargetedComment({purpose, authorRole, content, parentId, videoInstanceId, timestampMs}, {allowQuizOverallFeedback = false} = {}) {
   if (purpose === 'studentTimedComment') {
     if (authorRole !== 'student') fail('Student timed comments must be student-authored.');
     if (parentId === null || videoInstanceId === null || timestampMs === null) {
@@ -273,7 +343,7 @@ function validateTargetedComment({purpose, authorRole, content, parentId, videoI
   }
   if (purpose === 'generalFeedback') {
     if (authorRole !== 'teacher') fail('General feedback must be teacher-authored.');
-    if (parentId === null) fail('General feedback requires a parentId referencing a student submission.');
+    if (parentId === null && !allowQuizOverallFeedback) fail('General feedback requires a parentId referencing a student submission.');
     if (videoInstanceId !== null || timestampMs !== null) {
       fail('General feedback cannot carry a video timestamp target.');
     }
@@ -281,7 +351,7 @@ function validateTargetedComment({purpose, authorRole, content, parentId, videoI
   }
 }
 
-export function validateComment(record, {expectedOwner = null, allowedPurposes = COMMENT_PURPOSES} = {}) {
+export function validateComment(record, {expectedOwner = null, allowedPurposes = COMMENT_PURPOSES, allowQuizOverallFeedback = false} = {}) {
   keys(record, COMMENT_KEYS, COMMENT_OPTIONAL_KEYS, 'Comment');
   id(record.id, 'Comment id');
   const owner = validateOwner(record.owner);
@@ -317,7 +387,7 @@ export function validateComment(record, {expectedOwner = null, allowedPurposes =
       ? {authorName: record.authorName.trim().slice(0, 120)}
       : {})
   };
-  validateCommentPurposeConstraints(validated);
+  validateCommentPurposeConstraints(validated, {allowQuizOverallFeedback});
   canonicalJson(validated);
   return validated;
 }
@@ -468,6 +538,7 @@ export function projectAnnotationForStudent(annotation) {
   };
   if (annotation.endTimestampMs != null) out.endTimestampMs = annotation.endTimestampMs;
   if (annotation.category !== undefined) out.category = annotation.category;
+  if (annotation.questionId) out.questionId = annotation.questionId;
   if (annotation.label !== undefined) out.label = annotation.label;
   if (annotation.purpose === 'quizQuestion' && annotation.question && typeof annotation.question === 'object') {
     const projectedQuestion = {format: annotation.question.format};
@@ -609,5 +680,12 @@ function validateAnnotationDetails(record, validated, timestampMs, maxDurationMs
     validated.question = validateAnnotationQuestion(record.question);
   } else if (own(record, 'question') && record.question !== null && record.question !== undefined) {
     fail('Only quizQuestion annotations can define a question payload.');
+  }
+  if (own(record, 'questionId') && record.questionId !== null && record.questionId !== undefined) {
+    if (record.purpose !== 'timedFeedback') {
+      fail('Only timedFeedback annotations can reference a questionId.');
+    }
+    id(record.questionId, 'Annotation questionId');
+    validated.questionId = record.questionId;
   }
 }

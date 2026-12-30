@@ -313,20 +313,25 @@ function evaluateTeacherFeedbackActions(ctx) {
       toggleReviewDone: deny(reason, {visible: true})
     };
   }
+  const isQuiz = Boolean(ctx.isQuizAssignment);
   const isSubmissionEntry = selectedRecord?.purpose === 'writtenSubmission' || selectedRecord?.purpose === 'videoSubmission';
   const isVideoSubmission = selectedRecord?.purpose === 'videoSubmission' && Boolean(selectedVideoInstanceId);
+  const isQuizQuestionTarget = isQuiz && Boolean(
+    selectedRecord?.purpose === 'quizQuestion' ||
+    (selectedRecord?.purpose === 'instruction' && selectedVideoInstanceId)
+  );
 
   return {
-    addGeneralFeedback: isSubmissionEntry
+    addGeneralFeedback: (isSubmissionEntry || isQuiz)
       ? allow()
       : deny('Select a student written or video submission to add feedback.'),
     editGeneralFeedback: allow(),
     deleteGeneralFeedback: allow(),
-    addTimedFeedback: isVideoSubmission
+    addTimedFeedback: (isVideoSubmission || isQuizQuestionTarget)
       ? allow()
       : deny('Select a student video submission to add timed feedback.'),
-    editTimedFeedback: isVideoSubmission ? allow() : deny('Select a student video submission first.'),
-    deleteTimedFeedback: isVideoSubmission ? allow() : deny('Select a student video submission first.'),
+    editTimedFeedback: (isVideoSubmission || isQuizQuestionTarget) ? allow() : deny('Select a student video submission first.'),
+    deleteTimedFeedback: (isVideoSubmission || isQuizQuestionTarget) ? allow() : deny('Select a student video submission first.'),
     saveFeedbackDraft: allow(),
     publishFeedback: hasPublishableFeedback
       ? allow()

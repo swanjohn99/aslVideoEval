@@ -1105,7 +1105,7 @@ export async function loadTeacherStudentResponse(database,teacherId,assignmentId
   };
 }
 
-function validateFeedbackComments(rawComments,submissionIds,{owner,teacherId,now,shouldPublishRecord}){
+function validateFeedbackComments(rawComments,submissionIds,{owner,teacherId,now,shouldPublishRecord,isQuiz=false}){
   const comments=[];
   const seenComments=new Set();
   for(const raw of rawComments){
@@ -1123,12 +1123,20 @@ function validateFeedbackComments(rawComments,submissionIds,{owner,teacherId,now
     };
     let validated;
     try{
-      validated=validateComment(candidate,{expectedOwner:owner,allowedPurposes:['generalFeedback']});
+      validated=validateComment(candidate,{
+        expectedOwner:owner,
+        allowedPurposes:['generalFeedback'],
+        allowQuizOverallFeedback:isQuiz
+      });
     }catch(e){
       throw err('INVALID_REQUEST',e.message,400);
     }
     if(seenComments.has(validated.id))throw err('INVALID_REQUEST','Duplicate generalFeedback Comment ID.',400);
-    if(!submissionIds.has(validated.parentId)){
+    if(isQuiz){
+      if(validated.parentId!==null){
+        throw err('INVALID_REQUEST','Overall quiz feedback must not target a submission parentId.',400);
+      }
+    }else if(!submissionIds.has(validated.parentId)){
       throw err('INVALID_REQUEST','General feedback parentId must reference a published student submission.',400);
     }
     seenComments.add(validated.id);
@@ -1137,9 +1145,15 @@ function validateFeedbackComments(rawComments,submissionIds,{owner,teacherId,now
   return comments;
 }
 
-function validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,teacherId,now,shouldPublishRecord}){
+function validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,teacherId,now,shouldPublishRecord,isQuiz=false,matchedItem=null}){
   const annotations=[];
   const seenAnnotations=new Set();
+  const quizQuestionsById=new Map(
+    (isQuiz&&Array.isArray(matchedItem?.annotations)?matchedItem.annotations:[])
+      .filter(a=>a&&a.purpose==='quizQuestion')
+      .map(a=>[a.id,a])
+  );
+  const instructionComments=isQuiz&&Array.isArray(matchedItem?.comments)?matchedItem.comments:[];
   for(const raw of rawAnnotations){
     const hasPublic=hasPublicAnnotationContent(raw);
     const candidate={
@@ -1155,7 +1169,27 @@ function validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,tea
     let validated;
     try{
       validated=validateAnnotation(candidate,{expectedOwner:owner,allowedPurposes:['timedFeedback']});
-      validateAnnotationTarget(validated,submittedComments);
+      if(isQuiz){
+        if(!validated.questionId){
+          throw new Error('Quiz question feedback requires a canonical questionId.');
+        }
+        const question=quizQuestionsById.get(validated.questionId);
+        if(!question){
+          throw new Error('Quiz question feedback references an unknown quiz question.');
+        }
+        if(validated.videoInstanceId!==question.videoInstanceId||validated.timestampMs!==question.timestampMs){
+          throw new Error('Quiz question feedback must match the question videoInstanceId and timestampMs.');
+        }
+        const resolved=resolveVideoPlacement(instructionComments,validated.videoInstanceId);
+        if(!resolved||resolved.comment?.purpose!=='instruction'){
+          throw new Error('Quiz question feedback must target an instructional video placement.');
+        }
+      }else{
+        if(validated.questionId){
+          throw new Error('questionId is only allowed for quiz assignment feedback.');
+        }
+        validateAnnotationTarget(validated,submittedComments);
+      }
     }catch(e){
       throw err('INVALID_REQUEST',e.message,400);
     }
@@ -1166,7 +1200,7 @@ function validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,tea
   return annotations;
 }
 
-async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId,studentId,submittedDoc,feedbackInput,publish,publishAll=false,publishIds=null,now}){
+async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId,studentId,submittedDoc,feedbackInput,publish,publishAll=false,publishIds=null,now,isQuiz=false,matchedItem=null}){
   if(!feedbackInput||typeof feedbackInput!=='object'||Array.isArray(feedbackInput)){
     throw err('INVALID_REQUEST','Canonical teacher feedback payload is required.',400);
   }
@@ -1190,8 +1224,8 @@ async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId
   if(rawComments.length>MAX_COMMENTS_PER_BLOB||rawAnnotations.length>MAX_ANNOTATIONS_PER_BLOB){
     throw err('INVALID_REQUEST','Feedback exceeds maximum record count.',400);
   }
-  const comments=validateFeedbackComments(rawComments,submissionIds,{owner,teacherId,now,shouldPublishRecord});
-  const annotations=validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,teacherId,now,shouldPublishRecord});
+  const comments=validateFeedbackComments(rawComments,submissionIds,{owner,teacherId,now,shouldPublishRecord,isQuiz});
+  const annotations=validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,teacherId,now,shouldPublishRecord,isQuiz,matchedItem});
   const clipAssetIds=[...new Set([
     ...comments.flatMap(c=>c.content.videos.map(v=>v.assetId)),
     ...annotations.flatMap(a=>a.content.videos.map(v=>v.assetId))
@@ -1269,6 +1303,12 @@ export async function saveTeacherFeedback(
   }
 
   const submittedDoc=readSubmissionDocument(await gunzipJson(existing.submitted_data,null));
+  const classRow=await db.prepare(
+    'SELECT teacher_data FROM class_blobs WHERE class_id=? AND marked_for_deletion=0'
+  ).bind(existing.class_id).first();
+  const classDoc=classRow?.teacher_data?await gunzipJson(classRow.teacher_data,null,MAX_CLASS_JSON_BYTES):null;
+  const {matchedItem}=findCourseItem(classDoc,assignmentId,'assignment');
+  const isQuiz=isCanonicalQuizAssignment(matchedItem);
   const incoming=teacher_feedback!==null
     ?teacher_feedback
     :readFeedbackDocument(await gunzipJson(existing.teacher_feedback_data,null));
@@ -1282,7 +1322,9 @@ export async function saveTeacherFeedback(
     publish:Boolean(publish),
     publishAll:Boolean(publish_all),
     publishIds:Array.isArray(publish_ids)?publish_ids:null,
-    now
+    now,
+    isQuiz,
+    matchedItem
   });
   if(publish){
     assertStudioActionAllowed(evaluateStudioPolicy({
