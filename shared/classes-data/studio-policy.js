@@ -186,8 +186,7 @@ function evaluateAssignmentStudentActions(ctx) {
       editWrittenSubmission: deny('Only students can edit assignment responses.'),
       addVideoSubmission: deny('Only students can submit assignment responses.'),
       uploadVideoSubmission: deny('Only students can upload assignment videos.'),
-      editVideoSubmission: deny('Only students can edit assignment responses.'),
-      addStudentTimedComment: deny('Only students can add timed comments to their own submission videos.')
+      editVideoSubmission: deny('Only students can edit assignment responses.')
     };
   }
   if (!isPublished) {
@@ -197,8 +196,7 @@ function evaluateAssignmentStudentActions(ctx) {
       editWrittenSubmission: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404}),
       addVideoSubmission: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404}),
       uploadVideoSubmission: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404}),
-      editVideoSubmission: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404}),
-      addStudentTimedComment: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404})
+      editVideoSubmission: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404})
     };
   }
   if (!hasAccess) {
@@ -209,8 +207,7 @@ function evaluateAssignmentStudentActions(ctx) {
       editWrittenSubmission: deny(msg, {code, status: 403}),
       addVideoSubmission: deny(msg, {code, status: 403}),
       uploadVideoSubmission: deny(msg, {code, status: 403}),
-      editVideoSubmission: deny(msg, {code, status: 403}),
-      addStudentTimedComment: deny(msg, {code, status: 403})
+      editVideoSubmission: deny(msg, {code, status: 403})
     };
   }
   if (readOnly) {
@@ -220,8 +217,7 @@ function evaluateAssignmentStudentActions(ctx) {
       editWrittenSubmission: deny(msg, {visible: true}),
       addVideoSubmission: deny(msg, {visible: true}),
       uploadVideoSubmission: deny(msg, {visible: true}),
-      editVideoSubmission: deny(msg, {visible: true}),
-      addStudentTimedComment: deny(msg, {visible: true})
+      editVideoSubmission: deny(msg, {visible: true})
     };
   }
   if (assignmentLockedForStudent) {
@@ -231,8 +227,7 @@ function evaluateAssignmentStudentActions(ctx) {
       editWrittenSubmission: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409}),
       addVideoSubmission: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409}),
       uploadVideoSubmission: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409}),
-      editVideoSubmission: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409}),
-      addStudentTimedComment: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409})
+      editVideoSubmission: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409})
     };
   }
   if (!participationOpen) {
@@ -243,8 +238,7 @@ function evaluateAssignmentStudentActions(ctx) {
       editWrittenSubmission: deny(msg, {visible: true, code, status: 403}),
       addVideoSubmission: deny(msg, {visible: true, code, status: 403}),
       uploadVideoSubmission: deny(msg, {visible: true, code, status: 403}),
-      editVideoSubmission: deny(msg, {visible: true, code, status: 403}),
-      addStudentTimedComment: deny(msg, {visible: true, code, status: 403})
+      editVideoSubmission: deny(msg, {visible: true, code, status: 403})
     };
   }
   if (ctx.isQuizAssignment) {
@@ -254,8 +248,7 @@ function evaluateAssignmentStudentActions(ctx) {
       editWrittenSubmission: deny(msg),
       addVideoSubmission: deny(msg),
       uploadVideoSubmission: deny(msg),
-      editVideoSubmission: deny(msg),
-      addStudentTimedComment: deny(msg)
+      editVideoSubmission: deny(msg)
     };
   }
   // Expected response format (responseMode) is instructional guidance only;
@@ -272,14 +265,37 @@ function evaluateAssignmentStudentActions(ctx) {
     : addVideoSubmission;
   const editVideoSubmission = addVideoSubmission;
 
-  const addStudentTimedComment = studentTimedCommentDecision(ctx);
   return {
     addWrittenSubmission,
     editWrittenSubmission,
     addVideoSubmission,
     uploadVideoSubmission,
-    editVideoSubmission,
-    addStudentTimedComment
+    editVideoSubmission
+  };
+}
+
+function evaluateAssignmentCommentActions(ctx) {
+  const block = ctx.role !== 'student' || ctx.itemType !== 'assignment' || ctx.mode !== 'participation'
+    ? 'Only students can comment in their own assignment thread.'
+    : !ctx.isPublished || !ctx.hasAccess ? 'This assignment is unavailable.'
+      : ctx.readOnly ? 'This view is read-only.'
+        : ctx.participationCode === 'PARTICIPATION_NOT_OPEN' ? 'This assignment has not opened yet.'
+          : ctx.isQuizAssignment ? 'Quiz answers are separate from assignment comments.' : '';
+  const allowedFormat = ctx.commentPreferences.allowVideo !== false || ctx.commentPreferences.allowText !== false;
+  const target = ctx.selectedRecord;
+  const ownTarget = target?.status === 'published' &&
+    (target.authorRole === 'student' && target.authorId === ctx.viewerId &&
+      ['writtenSubmission','videoSubmission','studentTimedComment','discussion'].includes(target.purpose) ||
+      target.authorRole === 'teacher' && target.purpose === 'generalFeedback' && target.owner?.studentId === ctx.viewerId);
+  const unavailable = block || (!allowedFormat ? 'Student comments are disabled for this class.' : '');
+  return {
+    addStudentTimedComment: unavailable ? deny(unavailable, {visible: true}) : studentTimedCommentDecision(ctx),
+    replyAssignmentComment: unavailable ? deny(unavailable, {visible: true}) :
+      ownTarget ? allow() : deny('Select a published submission or comment in your thread.'),
+    addTextAssignmentComment: unavailable || ctx.commentPreferences.allowText === false
+      ? deny(unavailable || 'Text comments are disabled for this class.') : allow(),
+    addVideoAssignmentComment: unavailable || ctx.commentPreferences.allowVideo === false
+      ? deny(unavailable || 'Video comments are disabled for this class.') : allow()
   };
 }
 
@@ -409,6 +425,7 @@ export function evaluateStudioPolicy(context = {}) {
     ...evaluateQuizAuthoringActions(ctx),
     ...evaluateLessonDiscussionActions(ctx),
     ...evaluateAssignmentStudentActions(ctx),
+    ...evaluateAssignmentCommentActions(ctx),
     ...evaluateTeacherFeedbackActions(ctx),
     answerQuizQuestion: canAnswerQuiz
       ? allow()
@@ -445,7 +462,7 @@ export function assertStudioActionAllowed(policy, actionName) {
 }
 
 function studentTimedCommentDecision({selectedRecord, selectedVideoInstanceId, commentPreferences, viewerId}) {
-  const isOwnVideoSubmission = selectedRecord?.purpose === 'videoSubmission' &&
+  const isOwnVideoSubmission = selectedRecord?.purpose === 'videoSubmission' && selectedRecord.status === 'published' &&
     selectedRecord.authorId === viewerId &&
     Boolean(selectedVideoInstanceId);
   const allowCommentFormat = (commentPreferences?.allowVideo !== false) || (commentPreferences?.allowText !== false);

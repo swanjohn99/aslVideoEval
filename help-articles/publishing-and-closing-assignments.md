@@ -19,4 +19,4 @@ If students have already started or submitted an assignment, unpublishing it (or
 
 ## Closing submissions manually {#manual-closure}
 
-You can close an assignment manually to stop new submissions earlier without changing its due date or grace period. Manual closure stays in effect across other schedule edits until you deliberately reopen the assignment.
+You can close an assignment manually to stop new submissions earlier without changing its due date or grace period. Manual closure stays in effect across other schedule edits until you deliberately reopen the assignment. Students with published submissions can still reply and add timed comments when their access and class comment permissions allow; comments do not count as new submissions.

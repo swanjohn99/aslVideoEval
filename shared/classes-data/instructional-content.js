@@ -46,7 +46,7 @@ export function summarizeAssignmentNotice(assessmentOrEntry) {
     restrictions.push(count === 1 ? '1 attempt only' : `${count} attempts max`);
   }
   const noticeItems = [
-    ...(responseFormatLabel ? [`Expected response: ${responseFormatLabel}`] : []),
+    ...(responseFormatLabel ? [`Expected submission: ${responseFormatLabel.replace('response', 'submission')}`] : []),
     ...restrictions
   ];
   return {

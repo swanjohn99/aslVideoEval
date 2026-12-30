@@ -230,7 +230,7 @@ export function createStudentResponseStore({
     const comment=patch?.appendComment||patch?.updateComment||null;
     if(comment?.purpose==='videoSubmission')return 'Video submission';
     if(comment?.purpose==='writtenSubmission')return 'Written submission';
-    if(comment?.purpose==='studentTimedComment')return 'Submission comment';
+    if(comment?.purpose==='studentTimedComment'||comment?.purpose==='discussion')return 'Assignment comment';
     return 'Student submission';
   }
 
@@ -565,7 +565,7 @@ export function createStudentResponseStore({
         if(next.media_attachment){
           await releaseSubmissionAttachment(assignmentId,next.media_attachment,next.client_request_id);
         }
-        reportSubmissionActivity(next.client_request_id,'success',submissionTitle(next.patch),'Submitted successfully.');
+        reportSubmissionActivity(next.client_request_id,'success',submissionTitle(next.patch),submissionTitle(next.patch)==='Assignment comment'?'Comment posted.':'Submitted successfully.');
         flushed=true;
         continue;
       }
@@ -620,7 +620,7 @@ export function createStudentResponseStore({
         if(next.media_attachment){
           await releaseSubmissionAttachment(assignmentId,next.media_attachment,next.client_request_id);
         }
-        reportSubmissionActivity(next.client_request_id,'success',submissionTitle(patchToSend),'Submitted successfully.');
+        reportSubmissionActivity(next.client_request_id,'success',submissionTitle(patchToSend),submissionTitle(patchToSend)==='Assignment comment'?'Comment posted.':'Submitted successfully.');
         flushed=true;
       }catch(error){
         // Attachments still uploading are transient: keep in queue for next sync.

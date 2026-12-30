@@ -67,13 +67,15 @@ import {
 
 export {buildStudioRecordOwner};
 
+const isAssignmentConversation = record => record?.purpose === 'studentTimedComment' || record?.purpose === 'discussion';
+
 export function resolveStudentSubmissionDeliveryState(record, {pendingPatches = [], review = [], online = globalThis.navigator?.onLine !== false} = {}) {
   return resolveCommentDeliveryState(record, {
     pendingItems: pendingPatches,
     reviewItems: review,
     online,
     confirmedState: 'submitted',
-    confirmedLabel: 'Submitted successfully',
+    confirmedLabel: isAssignmentConversation(record) ? 'Comment posted' : 'Submitted successfully',
     failedDetail: 'Could not synchronize this submission.',
     reviewDetail: 'Open Saved work to compare or contact your teacher.'
   });
@@ -126,7 +128,7 @@ function buildStudentVideoComment({editingRecord, commentId, owner, userId, purp
     purpose,
     content: {richText: [], videos: [{instanceId: videoInstanceId, assetId: assetRef}]},
     status: 'published',
-    parentId: purpose === 'studentTimedComment' ? (intent?.parentId || null) : null,
+    parentId: isAssignmentConversation({purpose}) ? (intent?.parentId || null) : null,
     videoInstanceId: purpose === 'studentTimedComment' ? (intent?.videoInstanceId || null) : null,
     timestampMs: purpose === 'studentTimedComment' ? (capturedMs ?? 0) : null,
     createdAt: now,
@@ -181,12 +183,13 @@ export async function acceptStudentVideoSubmission({
   const mode = editingRecord ? 'update' : 'append';
   const purpose = editingRecord
     ? editingRecord.purpose
-    : (intent?.purpose === 'studentTimedComment' ? 'studentTimedComment' : 'videoSubmission');
+    : (isAssignmentConversation(intent) ? intent.purpose : 'videoSubmission');
+  if (isAssignmentConversation({purpose}) && !studioCommentOptions(selected).video) throw new Error('Video comments are disabled for this class.');
   const assignmentVersion = selected.definition_revision || 'v1';
   const owner = buildStudioRecordOwner(selected, userId);
   const target = {accountId: String(userId), kind: 'student-submission', id: String(selected.id)};
   const destination = {
-    kind: 'submission',
+    kind: isAssignmentConversation({purpose}) ? 'reference' : 'submission',
     filename: file.name || 'submission.webm',
     assignment_id: String(selected.id),
     class_id: String(selected.class_id || '')
@@ -1320,6 +1323,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       hasAccess: true,
       isOwnerEditable: embedded && !readOnly && writable,
       participationOpen: !startBlocked && !endBlocked,
+      participationCode: startBlocked ? 'PARTICIPATION_NOT_OPEN' : endBlocked ? 'PARTICIPATION_CLOSED' : undefined,
       participationReason: studioParticipationMessage(selected, {isTeacher}),
       assignmentLockedForStudent: Boolean(studentLocked),
       ...currentItemPolicy(),
@@ -1892,7 +1896,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     configureComposerHeader(intent);
 
     const isSubmission = isAssignmentSubmissionIntent(intent);
-    if (saveDraftButton) saveDraftButton.hidden = isSubmission;
+    if (saveDraftButton) saveDraftButton.hidden = isSubmission || Boolean(selected?.is_assignment && isAssignmentConversation(intent));
 
     const opts = studioCommentOptions(selected, {isTeacher, isSubmission});
     const studentEntry = !isTeacher && isSubmission ? assignmentResponsesByStudent.get(userId) : null;
@@ -2005,7 +2009,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       !isTeacher &&
       selected?.is_assignment &&
       intent &&
-      (isAssignmentSubmissionIntent(intent) || intent.purpose === 'studentTimedComment')
+      (isAssignmentSubmissionIntent(intent) || isAssignmentConversation(intent))
     );
   }
 
@@ -2269,7 +2273,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       return [buildEditedStudentSubmissionItem({orig: intent.editingRecord, rawRichText, hasText, uploadedAssetId, uploadedMediaJobId, now})];
     }
     const recordingSource = pendingFile?.recordingSource || 'uploaded';
-    if (intent.purpose === 'studentTimedComment') {
+    if (isAssignmentConversation(intent)) {
       return [{
         mode: 'append',
         comment: {
@@ -2277,15 +2281,15 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
           owner: currentOwner(userId),
           authorId: userId,
           authorRole: 'student',
-          purpose: 'studentTimedComment',
+          purpose: intent.purpose,
           content: {
             richText: uploadedAssetId ? [] : rawRichText,
             videos: uploadedAssetId ? [{instanceId: uid(), assetId: uploadedAssetId}] : []
           },
           status: 'published',
           parentId: intent.parentId,
-          videoInstanceId: intent.videoInstanceId,
-          timestampMs: capturedMs ?? 0,
+          videoInstanceId: intent.videoInstanceId || null,
+          timestampMs: intent.videoInstanceId ? (capturedMs ?? 0) : null,
           createdAt: now,
           updatedAt: now
         },
@@ -2407,7 +2411,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     closeComposer();
     renderComments();
     if (queuedReceipts.length) sayQueued(queuedReceipts);
-    else say(params.intent.editingRecord ? 'Response updated.' : 'Response submitted.');
+    else say(isAssignmentConversation(params.intent) ? 'Comment posted.' : params.intent.editingRecord ? 'Submission updated.' : 'Submission submitted.');
   }
 
   function buildGeneralFeedbackRecord({intent, richText, hasText, uploadedAssetId, status, now, commentId}) {
@@ -2602,7 +2606,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   function isLocalFirstComposerIntent(intent) {
     if (embedded) return false;
     const isAssignmentSub = isAssignmentSubmissionIntent(intent);
-    if (!isTeacher && selected?.is_assignment && (isAssignmentSub || intent.purpose === 'studentTimedComment')) return true;
+    if (!isTeacher && selected?.is_assignment && (isAssignmentSub || isAssignmentConversation(intent))) return true;
     if (!selected?.is_assignment && intent.purpose === 'discussion') return true;
     return Boolean(isTeacher && selected?.is_assignment && intent.purpose === 'generalFeedback');
   }
@@ -2625,6 +2629,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       }
       const hasText = hasRichTextContent(rawRichText);
       const hasVideo = Boolean(pendingFile);
+      if (selected?.is_assignment && !isTeacher && isAssignmentConversation(intent) &&
+          !studioCommentFormatAllowed(studioCommentOptions(selected), {text: hasText, video: hasVideo})) {
+        throw new Error('This comment format is disabled for this class.');
+      }
       if (!hasText && !hasVideo) throw new Error('Enter text, attach a file, or add a video.');
       const now = Date.now();
       const commentId = uid();
@@ -2639,7 +2647,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       const richText = hasVideo ? [] : rawRichText;
       const {uploadedAssetId, uploadedMediaJobId} = await savePendingComposerVideo();
 
-      if (isAssignmentSubmission || intent.purpose === 'studentTimedComment') {
+      if (isAssignmentSubmission || (selected?.is_assignment && isAssignmentConversation(intent))) {
         await submitStudentAssignmentComposer({intent, rawRichText, hasText, uploadedAssetId, uploadedMediaJobId, now, commentId});
       } else if (intent.purpose === 'generalFeedback') {
         await submitGeneralFeedbackComposer({intent, richText, hasText, uploadedAssetId, status, now, commentId});
@@ -2657,6 +2665,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     if (record.purpose === 'writtenSubmission') return 'Written submission';
     if (record.purpose === 'videoSubmission') return 'Video submission';
     if (isGeneralFeedback(record)) return record.status === 'draft' ? 'Feedback · Draft' : 'Feedback';
+    if (selected?.is_assignment && isAssignmentConversation(record)) return 'Comment';
     return '';
   }
 
@@ -2707,7 +2716,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     if (embedded) return;
     const isAssignment = Boolean(selected?.is_assignment);
     if (!isTeacher && isAssignment && record.authorId === userId &&
-        (isStudentSubmission(record) || record.purpose === 'studentTimedComment')) {
+        (isStudentSubmission(record) || isAssignmentConversation(record))) {
       appendStudentDeliveryBadge(meta, record);
     } else if (isTeacher && isAssignment && isGeneralFeedback(record)) {
       appendTeacherFeedbackDeliveryBadge(meta, record);
@@ -2783,7 +2792,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   function appendStudentSubmissionActions(actions, record) {
     if (embedded || isTeacher || !selected?.is_assignment || record.authorId !== userId) return;
     const studentEntry = assignmentResponsesByStudent.get(userId);
-    if (isStudentSubmission(record) || record.purpose === 'studentTimedComment') {
+    if (isStudentSubmission(record) || isAssignmentConversation(record)) {
       const delivery = resolveStudentSubmissionDeliveryState(record, {
         pendingPatches: studentEntry?.pendingPatches || [],
         review: studentEntry?.review || []
@@ -3004,6 +3013,19 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       });
       actions.append(fbBtn);
     }
+    if (!embedded && !isTeacher && selected?.is_assignment && currentPolicy({record}).can('replyAssignmentComment')) {
+      const replyBtn = document.createElement('button');
+      replyBtn.type = 'button';
+      replyBtn.className = 'unit-text-button';
+      replyBtn.dataset.replyAssignment = record.id;
+      replyBtn.textContent = 'Reply';
+      replyBtn.onclick = () => openComposer({
+        purpose: 'discussion',
+        parentId: record.id,
+        targetLabel: isGeneralFeedback(record) ? 'teacher feedback' : isStudentSubmission(record) ? 'submission' : 'comment'
+      });
+      actions.append(replyBtn);
+    }
     appendStudentSubmissionActions(actions, record);
     appendTeacherFeedbackActions(actions, record, studentId);
     appendLessonDiscussionActions(actions, record, studentId);
@@ -3208,29 +3230,19 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         groupEl.append(reviewNotice);
       }
 
-      const timedStudentComments = (entry.submittedComments || [])
-        .filter(c => c.purpose === 'studentTimedComment');
+      const studentComments = (entry.submittedComments || []).filter(isAssignmentConversation);
       const feedbackDoc = isTeacher ? entry.teacherFeedbackDoc : entry.publishedFeedbackDoc;
-      const generalFeedback = feedbackDoc?.comments || [];
-
-      for (let i = 0; i < submissions.length; i += 1) {
-        const sub = submissions[i];
-        groupEl.append(renderRecordCard(sub, {
-          grouped: isTeacher,
+      const records = orderDiscussionThreads([...submissions, ...studentComments, ...(feedbackDoc?.comments || [])]);
+      for (const record of records) {
+        const submission = isStudentSubmission(record);
+        const card = renderRecordCard(record, {
+          grouped: isTeacher || !submission,
           studentId,
-          allowFeedbackAction: isTeacher,
-          integratedAuthorName: isTeacher && i === 0 ? studentName : ''
-        }));
-        for (const timed of timedStudentComments.filter(t => t.parentId === sub.id)) {
-          const timedEl = renderRecordCard(timed, {grouped: true, studentId});
-          timedEl.classList.add('unit-comment-reply');
-          groupEl.append(timedEl);
-        }
-        for (const reply of generalFeedback.filter(f => f.parentId === sub.id)) {
-          const replyEl = renderRecordCard(reply, {grouped: true, studentId});
-          replyEl.classList.add('unit-comment-reply');
-          groupEl.append(replyEl);
-        }
+          allowFeedbackAction: isTeacher && submission,
+          integratedAuthorName: isTeacher && record.id === submissions[0]?.id ? studentName : ''
+        });
+        if (!submission) card.classList.add('unit-comment-reply');
+        groupEl.append(card);
       }
       frag.append(groupEl);
     }
@@ -3509,7 +3521,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       discussionHeading.textContent = embedded
         ? 'Instructions'
         : selected?.is_assignment
-          ? (isTeacher ? 'Student Submissions' : 'Your responses')
+          ? (isTeacher ? 'Student Submissions' : 'Your submissions')
           : 'Discussion';
     }
     if (quickBar) quickBar.hidden = embedded;
@@ -3713,6 +3725,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       return;
     }
     if (selected?.is_assignment && !isTeacher && focusedRecord?.purpose === 'videoSubmission') {
+      if (!currentPolicy().can('addStudentTimedComment')) return;
       openComposer({
         purpose: 'studentTimedComment',
         parentId: focusedRecord.id,

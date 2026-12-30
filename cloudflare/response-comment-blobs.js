@@ -105,12 +105,13 @@ async function loadStudentAssignmentContext(db,studentId,classId,assignmentId=nu
       SELECT b.teacher_revision AS class_revision,
         ${accessSql},
         CASE WHEN r.assignment_id IS NULL OR (
-          r.class_id=b.class_id AND r.locked=0
+          r.class_id=b.class_id
           AND r.last_student_request_id IS NOT ?
           AND r.assignment_version=? AND r.student_revision=?
         ) THEN b.teacher_data ELSE NULL END AS teacher_data,
         r.assignment_id,r.student_id,r.class_id,r.assignment_version,r.started_at,
-        r.submitted_at,r.student_revision,r.last_student_request_id,r.locked,r.submitted_data
+        r.submitted_at,r.student_revision,r.last_student_request_id,r.locked,r.submitted_data,
+         r.published_feedback_data,r.published_feedback_revision
       FROM class_blob_memberships m
       JOIN class_blobs b ON b.class_id=m.class_id
       LEFT JOIN assignment_response_blobs r ON r.assignment_id=? AND r.student_id=m.user_id
@@ -129,7 +130,7 @@ function findCourseItem(course,itemId,type=null){
   return {matchedUnit:null,matchedItem:null};
 }
 
-function validateAssignmentParticipation(course,assignmentId,assignmentVersion,now,assignmentAccessible){
+function validateAssignmentParticipation(course,assignmentId,assignmentVersion,now,assignmentAccessible,conversation=null){
   const {matchedUnit,matchedItem}=findCourseItem(course,assignmentId,'assignment');
   const itemPublished=Boolean(matchedUnit&&matchedItem&&isPublished(course,matchedUnit,matchedItem));
   const windowStatus=itemPublished?scheduleStatus(participationWindow(course,matchedUnit,matchedItem),now):'closed';
@@ -145,9 +146,23 @@ function validateAssignmentParticipation(course,assignmentId,assignmentVersion,n
       ?'This assignment is not open for participation yet.'
       :'This assignment is closed for new submissions.',
     participationCode:windowStatus==='upcoming'?'PARTICIPATION_NOT_OPEN':'PARTICIPATION_CLOSED',
-    assignmentLockedForStudent:false
+    assignmentLockedForStudent:false,
+    ...(conversation?{
+      isQuizAssignment:isCanonicalQuizAssignment(matchedItem),
+      selectedRecord:conversation.target,
+      selectedVideoInstanceId:conversation.comment.videoInstanceId,
+      viewerId:conversation.studentId,
+      commentPreferences:{
+        allowVideo:course?.allow_video_comments!==false&&matchedItem?.allow_video_comments!==false,
+        allowText:course?.allow_text_comments!==false&&matchedItem?.allow_text_comments!==false
+      }
+    }:{})
   });
-  assertStudioActionAllowed(policy,'addWrittenSubmission');
+  if(conversation){
+    assertStudioActionAllowed(policy,conversation.comment.purpose==='studentTimedComment'?'addStudentTimedComment':'replyAssignmentComment');
+    if(conversation.comment.content?.videos?.length)assertStudioActionAllowed(policy,'addVideoAssignmentComment');
+    if(conversation.comment.content?.richText?.length)assertStudioActionAllowed(policy,'addTextAssignmentComment');
+  }else assertStudioActionAllowed(policy,'addWrittenSubmission');
   if(matchedItem.definition_revision&&assignmentVersion!==matchedItem.definition_revision){
     throw err('VERSION_MISMATCH','This assignment was updated. Your local draft is preserved so you can review and copy your work.',409,{
       server_assignment_version:matchedItem.definition_revision
@@ -447,9 +462,21 @@ export async function startStudentAssignmentAttempt(database,studentId,assignmen
   }
   const db=primary(database);
   const context=await loadStudentAssignmentContext(db,studentId,class_id,assignmentId,null);
+  const currentData=existing?await gunzipJson(existing.submitted_data,null):null;
+  let conversation=null;
+  if(conversational){
+    const ownComments=readSubmissionDocument(currentData).comments;
+    const publishedFeedback=appended.purpose==='discussion'&&existing
+      ?readFeedbackDocument(await gunzipJson(existing.published_feedback_data,null)).comments:[];
+    const target=[...ownComments,...publishedFeedback].find(c=>c.id===appended.parentId&&c.status==='published');
+    if(!existing||!target||!ownComments.some(c=>c.status==='published'&&['writtenSubmission','videoSubmission'].includes(c.purpose))){
+      throw err('INVALID_REQUEST','Assignment comments require an existing published submission and reply target.',400);
+    }
+    conversation={comment:appended,target,studentId};
+  }
   const matchedItem=validateAssignmentParticipation(
     await gunzipJson(context.teacher_data,null,MAX_CLASS_JSON_BYTES),
-    assignmentId,assignment_version,now,Boolean(context.assignment_accessible)
+    assignmentId,assignment_version,now,Boolean(context.assignment_accessible),conversation
   );
   const liveSourceIds=await verifyAttemptStartEligibility(db,{
     studentId,assignmentId,assignmentVersion:assignment_version,matchedItem
@@ -705,7 +732,7 @@ function isQuizCompleted(matchedItem,quizAnswers){
   return publishedQuestions.every(q=>answeredIds.has(q.id));
 }
 
-function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,matchedItem=null}){
+function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,matchedItem=null,conversation=null}){
   const doc=readSubmissionDocument(current);
   const nextComments=structuredClone(doc.comments);
   const nextQuizAnswers=structuredClone('quizAnswers' in doc&&Array.isArray(doc.quizAnswers)?doc.quizAnswers:[]);
@@ -748,13 +775,16 @@ function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,mat
     try{
       validated=validateComment(candidate,{
         expectedOwner:owner,
-        allowedPurposes:['writtenSubmission','videoSubmission','studentTimedComment']
+        allowedPurposes:['writtenSubmission','videoSubmission','studentTimedComment',...(conversation?['discussion']:[])]
       });
     }catch(e){
       throw err('INVALID_REQUEST',e.message,400);
     }
     if(nextComments.some(c=>c.id===validated.id)){
       throw err('INVALID_REQUEST','Duplicate submission entry ID.',409);
+    }
+    if(validated.purpose==='discussion'&&(!conversation||!validated.parentId||validated.videoInstanceId!==null||validated.timestampMs!==null||validated.status!=='published')){
+      throw err('INVALID_REQUEST','Assignment replies require an existing published parent and no video timestamp.',400);
     }
     if(validated.purpose==='studentTimedComment'){
       const parent=nextComments.find(c=>c.id===validated.parentId&&c.purpose==='videoSubmission');
@@ -906,7 +936,12 @@ export async function saveStudentResponse(
     };
   }
 
-  if(existing?.locked){
+  const appended=patch?.appendComment;
+  const conversational=appended?.purpose==='studentTimedComment'||appended?.purpose==='discussion';
+  if(conversational&&(patch.updateComment!==undefined||patch.deleteCommentId!==undefined||patch.quizAnswer!==undefined||patch.quiz!==undefined)){
+    throw err('INVALID_REQUEST','Assignment comments must be saved separately from submission changes.',400);
+  }
+  if(existing?.locked&&!conversational){
     assertStudioActionAllowed(evaluateStudioPolicy({
       role:'student',
       mode:'participation',
@@ -952,18 +987,26 @@ export async function saveStudentResponse(
     if(patch.quizAnswer!==undefined){
       assertStudioActionAllowed(studentPolicy,'answerQuizQuestion');
     }
-    if(patch.appendComment!==undefined||patch.updateComment!==undefined||patch.deleteCommentId!==undefined){
+    if(!conversation&&(patch.appendComment!==undefined||patch.updateComment!==undefined||patch.deleteCommentId!==undefined)){
       assertStudioActionAllowed(studentPolicy,'addWrittenSubmission');
     }
   }
 
-  const currentData=existing?await gunzipJson(existing.submitted_data,null):null;
   const {nextData,videoSubmission}=applyStudentPatch(currentData,patch,now,{
-    classId:class_id,assignmentId,studentId,matchedItem
+    classId:class_id,assignmentId,studentId,matchedItem,conversation
   });
-  const submittedAt=isQuizAssignment
+  const submittedAt=conversation?existing.submitted_at:isQuizAssignment
     ?(isQuizCompleted(matchedItem,nextData.quizAnswers)?(existing?.submitted_at??now):null)
     :now;
+  if(conversation){
+    const clips=nextData.comments.find(c=>c.id===appended.id)?.content.videos.map(v=>v.assetId)||[];
+    const clipIds=[...new Set(clips)];
+    if(clipIds.length){
+      const owned=await db.prepare('SELECT id FROM assets WHERE owner_id=? AND id IN (SELECT value FROM json_each(?))')
+        .bind(studentId,JSON.stringify(clipIds)).all();
+      if((owned.results||[]).length!==clipIds.length)throw err('FORBIDDEN','Comment video unavailable.',403);
+    }
+  }
   await validateCanonicalAttachments(db,studentId,nextData.comments);
   const attemptStmt=await prepareVideoAttemptStatement(db,{
     classId:class_id,assignmentId,studentId,matchedItem,videoSubmission,now
@@ -1010,9 +1053,9 @@ export async function saveStudentResponse(
       SET submitted_data=?,submitted_at=?,student_revision=?,last_student_request_id=?,updated_at=?,
           asset_set_signature=?,asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END
       WHERE assignment_id=? AND student_id=? AND class_id=? AND assignment_version=?
-        AND student_revision=? AND locked=0 AND ${studentWriteGuard}
+        AND student_revision=? AND ${conversation?'locked=? AND published_feedback_revision=?':'locked=0'} AND ${studentWriteGuard}
     `).bind(compressed,submittedAt,nextRevision,client_request_id,now,...referenceUpdateParams(refs),assignmentId,studentId,class_id,assignment_version,currentRev,
-      class_id,studentId,context.class_revision,assignmentId).run();
+      ...(conversation?[Number(Boolean(existing.locked)),existing.published_feedback_revision]:[]),class_id,studentId,context.class_revision,assignmentId).run();
     if(!result?.meta?.changes){
       throw participationConflict();
     }
@@ -1027,7 +1070,7 @@ export async function saveStudentResponse(
     started_at:existing?.started_at??now,
     submitted_at:submittedAt,
     student_revision:nextRevision,
-    locked:false,
+    locked:Boolean(existing?.locked),
     submitted_data:nextData,
     replayed:false
   };
