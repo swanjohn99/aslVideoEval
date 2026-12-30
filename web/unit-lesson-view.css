@@ -451,6 +451,7 @@
   display:flex;align-items:center;gap:8px;padding:6px 10px;
   border:1px solid var(--line);border-radius:8px;cursor:pointer;font-size:.84rem;
 }
+.unit-checkpoint-choice input[type="radio"]{width:auto;flex:none;margin:0}
 .unit-checkpoint-actions{display:flex;justify-content:flex-end}
 .unit-question-box{
   margin-top:4px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;
