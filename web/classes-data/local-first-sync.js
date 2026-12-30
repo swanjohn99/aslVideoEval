@@ -64,10 +64,8 @@ function reviewKindForRecord(comment, hasVideo) {
   const purpose = comment?.purpose;
   if (purpose === 'videoSubmission') return 'Video submission';
   if (purpose === 'writtenSubmission') return 'Written submission';
-  if (purpose === 'studentTimedComment') return 'Submission comment';
-  if (purpose === 'generalFeedback') return hasVideo ? 'General feedback video' : 'General feedback';
   if (purpose === 'timedFeedback') return 'Timed feedback';
-  if (purpose === 'discussion') return hasVideo ? 'Video comment' : 'Written comment';
+  if (purpose === 'discussion') return hasVideo ? 'Video reply' : 'Written reply';
   return null;
 }
 

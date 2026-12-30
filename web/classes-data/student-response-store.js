@@ -239,7 +239,6 @@ export function createStudentResponseStore({
     const comment=patch?.appendComment||patch?.updateComment||null;
     if(comment?.purpose==='videoSubmission')return 'Video submission';
     if(comment?.purpose==='writtenSubmission')return 'Written submission';
-    if(comment?.purpose==='studentTimedComment')return 'Submission comment';
     return 'Student submission';
   }
 

@@ -25,9 +25,7 @@ export const COMMENT_PURPOSES = Object.freeze([
   'instruction',
   'discussion',
   'writtenSubmission',
-  'videoSubmission',
-  'studentTimedComment',
-  'generalFeedback'
+  'videoSubmission'
 ]);
 
 export const ACTIVE_ANNOTATION_PURPOSES = Object.freeze([
@@ -247,7 +245,6 @@ function validateCommentPurposeConstraints(comment) {
     return;
   }
   if (purpose === 'writtenSubmission' || purpose === 'videoSubmission') return validateSubmission(comment);
-  validateTargetedComment(comment);
 }
 
 function validateSubmission({purpose, authorRole, content, parentId, videoInstanceId, timestampMs}) {
@@ -267,25 +264,6 @@ function validateSubmission({purpose, authorRole, content, parentId, videoInstan
     }
     if (content.videos.length !== 1) fail('Video submission requires exactly one primary video placement.');
     return;
-  }
-}
-
-function validateTargetedComment({purpose, authorRole, content, parentId, videoInstanceId, timestampMs}) {
-  if (purpose === 'studentTimedComment') {
-    if (authorRole !== 'student') fail('Student timed comments must be student-authored.');
-    if (parentId === null || videoInstanceId === null || timestampMs === null) {
-      fail('Student timed comment requires parentId, videoInstanceId, and timestampMs.');
-    }
-    if (!hasMeaningfulContent(content)) fail('Student timed comment requires content.');
-    return;
-  }
-  if (purpose === 'generalFeedback') {
-    if (authorRole !== 'teacher') fail('General feedback must be teacher-authored.');
-    if (parentId === null) fail('General feedback requires a parentId referencing a student submission.');
-    if (videoInstanceId !== null || timestampMs !== null) {
-      fail('General feedback cannot carry a video timestamp target.');
-    }
-    if (!hasMeaningfulContent(content)) fail('General feedback requires content.');
   }
 }
 

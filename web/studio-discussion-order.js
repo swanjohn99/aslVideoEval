@@ -136,7 +136,7 @@ export function studioResponseButtonLabel(item, options = {}) {
   const end = studioParticipationEnd(item, options);
   return end !== null
     ? 'Ended on ' + formatScheduleDay(end, item.schedule_timezone || 'UTC', item.cutoff_is_scheduled ?? (item.close_origin !== 'manual_close'))
-    : '+ Add response';
+    : '+ Submit assignment';
 }
 
 export function studioParticipationNextChange(item, {isTeacher = false, now = Date.now()} = {}) {
