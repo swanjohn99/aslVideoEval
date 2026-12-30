@@ -5,12 +5,6 @@ import {setImmediate as settle} from 'node:timers/promises';
 
 import {mountStudentQuiz} from '../../web/quiz-student.js';
 import {mountAuthoringQuiz} from '../../web/studio-authoring-quiz.js';
-import {
-  bindAssessmentQuizPanel,
-  buildAssignmentTypeSwitchPatch,
-  discardTimedInstructionsForQuiz,
-  quizSwitchBlocker
-} from '../../web/studio-question-controls.js';
 import {createTimedMarkerPlayback, renderTimedMarkers} from '../../web/studio-timed-markers.js';
 import {
   mountTeacherEvaluation,
@@ -661,117 +655,6 @@ test('web/studio-timed-markers.js covers marker rendering, focus restore, playba
   assert.equal(gatedPlayer.paused, true);
 
   gatedCtrl.destroy();
-});
-
-// 3. web/studio-question-controls.js: switch helpers, discardTimedInstructionsForQuiz, row seek, captureTime, openNewAt, openEditById
-test('web/studio-question-controls.js covers quiz switch helpers and panel controls', async () => {
-  const doc = makeDoc();
-
-  // discardTimedInstructionsForQuiz
-  assert.deepEqual(discardTimedInstructionsForQuiz(null), []);
-  const kept = discardTimedInstructionsForQuiz([
-    null,
-    'bad',
-    {id: 'c-q', is_teacher: true, is_study_material: true, comment_kind: 'question', body: 'Drop'},
-    {id: 'c-t', is_teacher: true, is_study_material: true, timestamp: 5, body: 'Drop timed'},
-    {id: 'c-s', is_teacher: true, is_study_material: true, body: 'Keep general', feedback: [{id: 'f1'}]},
-    {id: 'c-stu', is_teacher: false, student_id: 's1', timestamp: 3, body: 'Keep student'}
-  ]);
-  assert.equal(kept.length, 2);
-  assert.equal(kept[0].id, 'c-s');
-  assert.equal(Object.hasOwn(kept[0], 'feedback'), false);
-  assert.equal(kept[1].id, 'c-stu');
-
-  // quizSwitchBlocker
-  assert.match(quizSwitchBlocker({type: 'lesson'}, 'quiz'), /only be changed on assignments/);
-  assert.match(quizSwitchBlocker({type: 'assignment', locked: true}, 'quiz'), /student has started/);
-  assert.match(quizSwitchBlocker({type: 'assignment'}, 'quiz', {locked: true}), /student has started/);
-  assert.match(quizSwitchBlocker({type: 'assignment', response_mode: 'video'}, 'quiz'), /Legacy assignments/);
-  assert.match(quizSwitchBlocker({type: 'assignment'}, 'invalid'), /Unsupported assignment type/);
-  assert.match(quizSwitchBlocker({type: 'assignment', publication_state: 'published'}, 'quiz'), /Add an instruction video/);
-  assert.equal(quizSwitchBlocker({type: 'assignment', publication_state: 'draft'}, 'quiz'), '');
-
-  // buildAssignmentTypeSwitchPatch
-  assert.throws(
-    () => buildAssignmentTypeSwitchPatch({type: 'assignment', student_started: true}, 'quiz'),
-    err => err.code === 'READ_ONLY'
-  );
-  assert.throws(
-    () => buildAssignmentTypeSwitchPatch({type: 'lesson'}, 'quiz'),
-    err => err.code === 'INVALID_REQUEST'
-  );
-  const pubQuiz = buildAssignmentTypeSwitchPatch({
-    type: 'assignment',
-    publication_state: 'published',
-    asset_id: 'v1',
-    comments: [{id: 'c1', timestamp: 2}]
-  }, 'quiz');
-  assert.equal(pubQuiz.staged, true);
-  assert.equal(pubQuiz.patch, null);
-  assert.deepEqual(pubQuiz.comments, []);
-
-  const draftQuiz = buildAssignmentTypeSwitchPatch({
-    type: 'assignment',
-    publication_state: 'draft',
-    comments: [{id: 'c1', timestamp: 2}]
-  }, 'quiz');
-  assert.equal(draftQuiz.staged, false);
-  assert.equal(draftQuiz.patch.assessment.type, 'quiz');
-
-  const toSub = buildAssignmentTypeSwitchPatch({type: 'assignment', publication_state: 'draft'}, 'submission');
-  assert.equal(toSub.staged, false);
-  assert.equal(toSub.patch.assessment.type, 'submission');
-
-  // bindAssessmentQuizPanel: row time seek, captureTime, openNewAt, openEditById
-  const template = buildQuizHostTemplate(doc);
-  const frag = template.content.cloneNode(true);
-  const host = frag.querySelector('[data-quiz-panel-host]');
-  const seeks = [];
-  let item = {
-    id: 'a1',
-    type: 'assignment',
-    publication_state: 'draft',
-    assessment: {
-      type: 'quiz',
-      written_response_enabled: false,
-      questions: [
-        {id: 'q1', timestamp_ms: 4500, type: 'multiple_choice', question: 'What sign?', choices: ['Hello', 'Bye'], correct_choice: 0}
-      ]
-    }
-  };
-  const ac = new AbortController();
-  const panel = bindAssessmentQuizPanel(host, {
-    getItem: () => item,
-    getPlayerSeconds: () => 12.345,
-    canEdit: () => true,
-    active: () => true,
-    signal: ac.signal,
-    onSavePatch: async patch => { item = {...item, ...patch}; return item; },
-    onSeek: (sec, q) => seeks.push([sec, q.id])
-  });
-
-  panel.refresh(item);
-  const rowTimeBtn = host.querySelector('[data-authoring-quiz-row-time]');
-  assert.ok(rowTimeBtn);
-  rowTimeBtn.click();
-  assert.deepEqual(seeks, [[4.5, 'q1']]);
-
-  panel.openNewAt(3.25);
-  assert.equal(host.querySelector('[data-authoring-quiz-seconds]').value, '3.25');
-
-  host.querySelector('[data-authoring-quiz-capture]').click();
-  assert.equal(host.querySelector('[data-authoring-quiz-seconds]').value, '12.35');
-  assert.equal(panel.isDirty(), true);
-  panel.closeForm();
-
-  panel.openEditById('q1');
-  assert.equal(host.querySelector('[data-authoring-quiz-prompt]').value, 'What sign?');
-  panel.openEditById('missing');
-  item = {...item, assessment: {type: 'submission'}};
-  panel.openEditById('q1');
-  panel.setDisabled(true);
-  panel.reset();
-  ac.abort();
 });
 
 // 4. web/studio-authoring-quiz.js: full lifecycle (editable, staged published, read-only, errors, abort)

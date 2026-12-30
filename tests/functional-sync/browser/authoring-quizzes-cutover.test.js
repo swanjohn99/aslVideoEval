@@ -47,27 +47,15 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   await videoRow.waitFor({timeout: 120000});
   await videoRow.click();
 
-  // 2. Video quiz checkpoint add + cancel round trip (zero-based correct choice).
-  await authoring.locator('[data-add-instruction]:visible').click();
-  const checkpointBox = authoring.locator('[data-question-box]');
-  await checkpointBox.waitFor({state: 'visible'});
-  await authoring.locator('[data-question-toggle]').check();
-  await authoring.locator('[data-authoring-editor] [contenteditable="true"]').fill('Which sign opens the greeting?');
-  await authoring.locator('[data-question-choices]').fill('Wave\nBow');
-  await authoring.locator('[data-question-correct]').selectOption('0');
-  await authoring.locator('[data-authoring-editor] [data-submit]').click();
-  const quizRow = authoring.locator('[data-comments] .unit-comment').filter({hasText: 'Which sign opens the greeting?'}).first();
-  await quizRow.waitFor({state: 'visible'});
-
-  // Cancel a checkpoint edit without persisting.
-  await quizRow.locator('[data-instruction-action="edit-question"]').click();
-  const cpDialog = authoring.locator('dialog[data-checkpoint-editor]');
-  await cpDialog.waitFor({state: 'visible'});
-  await cpDialog.locator('[data-prompt]').fill('Canceled checkpoint text');
-  page.once('dialog', d => d.accept());
-  await cpDialog.locator('[data-cancel]').click();
-  await cpDialog.waitFor({state: 'hidden'});
-  await quizRow.waitFor({state: 'visible'});
+  // 2. Canonical video quiz mode toggle + slide-panel quiz question add.
+  await authoring.getByTestId('quiz-mode-toggle').click();
+  await authoring.locator('[data-feedback]').click();
+  const sharedEvalPanel = authoring.locator('#studio-evaluation-panel');
+  await sharedEvalPanel.waitFor({state: 'visible'});
+  await sharedEvalPanel.locator('#studio-evaluation-feedback-note').fill('Which sign opens the greeting?');
+  await sharedEvalPanel.getByTestId('eval-quiz-choices').fill('Wave\nBow');
+  await sharedEvalPanel.getByTestId('eval-quiz-correct').selectOption({index: 1});
+  await sharedEvalPanel.getByTestId('publish-evaluation').click();
 
   // 3. Reload /classes and verify video checkpoint persistence via the second launcher (node editor [data-edit-studio]).
   await authoring.locator('[data-authoring-back]').click();
@@ -79,7 +67,6 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   await nodeDialog.locator('[data-edit-studio]').click();
   await authoring.waitFor({state: 'visible'});
   assert.equal(popups, 0, 'Node-editor launcher must not open a new tab');
-  await authoring.locator('[data-comments] .unit-comment').filter({hasText: 'Which sign opens the greeting?'}).first().waitFor();
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
 

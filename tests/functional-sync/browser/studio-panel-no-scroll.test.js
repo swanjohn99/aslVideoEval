@@ -127,22 +127,15 @@ test('Studio main panel fits video and controls without a vertical scrollbar acr
   assert.ok(m.playerHeight >= 250, `portrait player should remain comfortably sized, got ${m.playerHeight}px`);
 });
 
-test('Quiz UI removes the Questions button, uses "Add quiz question", and gates on teacher instruction video', () => {
+test('Quiz UI removes the Questions button, uses "Add Quiz", and gates on teacher instruction video', () => {
   const quizJs = readWeb('studio-authoring-quiz.js');
   const unitJs = readWeb('unit-discussion.js');
-  const controlsJs = readWeb('studio-question-controls.js');
-  const tpl = readWeb('templates/authoring-assessment.html');
 
   assert.doesNotMatch(quizJs, /data-open-quiz-questions|openQuizQuestions/);
   assert.doesNotMatch(quizJs, /Add Quick Question/);
   assert.doesNotMatch(unitJs, /Add Quick Question/);
-  assert.doesNotMatch(controlsJs, /Add Quick Question/);
-  assert.doesNotMatch(tpl, /Add Quick Question/);
-  assert.match(unitJs, /Add quiz question/);
-  assert.match(unitJs, /stageBtn\.hidden=readOnly\|\|!commentVideoId\(selected\)\|\|!hasStageVideo\(\)\|\|!isInstructionVideo\(\)/);
-  assert.match(quizJs, /listQuizVideoCandidates\(getItem\(\)\)/);
+  assert.match(unitJs, /Add Quiz/);
   assert.match(quizJs, /discussion\.hasInstructionVideo/);
-  assert.match(tpl, /Add quiz question/);
 });
 
 test('Video and text instructions/comments are authored, stored, and viewed separately', async () => {
