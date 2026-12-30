@@ -212,6 +212,11 @@ export function hasCanonicalQuizQuestions(item, {publishedOnly = false} = {}) {
   );
 }
 
+export function isCanonicalQuizAssignment(item) {
+  if (!item || typeof item !== 'object') return false;
+  return item.quiz_mode === true || hasCanonicalQuizQuestions(item);
+}
+
 function validateCommentPurposeConstraints(comment) {
   const {purpose, authorRole, content, parentId, videoInstanceId, timestampMs} = comment;
   if (timestampMs !== null && videoInstanceId === null) {

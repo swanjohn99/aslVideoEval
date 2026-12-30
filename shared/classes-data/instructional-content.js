@@ -1,7 +1,7 @@
 // Shared, JSON-native instructional content contracts. No browser or Worker I/O.
 // Single canonical assessment policy validator (video quizzes use quizQuestion annotations).
 import {keys, object, oneOf, integer, bool, nullable, own, fail, canonicalJson} from './contracts.js';
-import {hasCanonicalQuizQuestions} from './studio-records.js';
+import {hasCanonicalQuizQuestions, isCanonicalQuizAssignment} from './studio-records.js';
 
 export const isInstructionalContent = kind => kind === 'lesson' || kind === 'assignment';
 
@@ -24,7 +24,7 @@ const RESPONSE_FORMAT_LABELS = new Map(EXPECTED_RESPONSE_FORMAT_OPTIONS);
 export const expectedResponseFormatLabel = mode => RESPONSE_FORMAT_LABELS.get(mode) ?? null;
 
 export function summarizeAssignmentNotice(assessmentOrEntry) {
-  if (hasCanonicalQuizQuestions(assessmentOrEntry)) {
+  if (isCanonicalQuizAssignment(assessmentOrEntry)) {
     return {responseFormatLabel: null, restrictions: [], hasRestrictions: false, noticeItems: [], summaryText: ''};
   }
   const assessment = assessmentOrEntry?.type === 'submission'
@@ -97,6 +97,14 @@ export function validateInstructionalContent(item) {
       fail('Only assignments can define an assessment.');
     }
     validateAssessment(item.assessment);
+  }
+  if (
+    item?.type === 'assignment' &&
+    item.publication_state === 'published' &&
+    isCanonicalQuizAssignment(item) &&
+    !hasCanonicalQuizQuestions(item, {publishedOnly: true})
+  ) {
+    fail('Cannot publish a quiz assignment until at least one published quiz question exists.');
   }
   return item;
 }
