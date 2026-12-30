@@ -24,17 +24,6 @@ async function open(page,area){
       const learner={user_id:'test',display_name:'Practice student'};
       openStudentAccessDialog({kind:'class',published:true,loadAccess:async()=>({removed_members:[learner]}),
         restoreMember:async id=>{await write(id);return {members:[learner]};}});
-    }else if(area==='quiz'){
-      const {bindAssessmentQuizPanel}=await import('/studio-question-controls.js');
-      const host=document.createElement('section');
-      host.append(document.querySelector('[data-quiz-panel]').content.cloneNode(true));
-      const quizHost=host.querySelector('[data-quiz-panel-host]');
-      if(quizHost)quizHost.hidden=false;
-      document.body.append(host);
-      const item={id:'practice',type:'assignment',assessment:{type:'quiz',questions:[]}};
-      const panel=bindAssessmentQuizPanel(host,{getItem:()=>item,onSavePatch:patch=>write(patch.assessment.questions[0].question)});
-      panel.refresh(item);
-
     }else if(area==='tags'){
       const {createClassOrganizer}=await import('/class-organizer-ui.js');
       const host=document.createElement('div');
@@ -70,7 +59,6 @@ const cases={
   settings:['dialog[open] [name=deadline]','13:00','dialog[open] button[type=submit]','dialog[open] button[type=button]'],
   access:[null,'test','[data-denied-list] [data-action]','dialog[open] [data-footer-close]'],
   tags:['#class-tag-new-tag-input',['Practice'],'#class-tag-save-tags','#class-tag-cancel-tags'],
-  quiz:['[data-authoring-assessment-quiz] [data-authoring-quiz-prompt]','First sign?','[data-authoring-assessment-quiz] [data-authoring-quiz-save]','[data-authoring-assessment-quiz] [data-authoring-quiz-cancel]'],
   rename:['.library-inline-rename input','After','.library-inline-rename [type=submit]','.library-inline-rename [type=button]']
 };
 for(const [area,[input,value,save,cancel]] of Object.entries(cases)){
@@ -83,11 +71,6 @@ for(const [area,[input,value,save,cancel]] of Object.entries(cases)){
     await open(page,area);
     if(area==='tags')await page.locator('.library-edit-tags').click();
     if(area==='rename')await page.locator('[data-entry-id=sample] .library-rename-trigger').click();
-    if(area==='quiz'){
-      await page.locator('[data-authoring-assessment-quiz] [data-authoring-quiz-add]').click();
-      await page.locator('[data-authoring-assessment-quiz] [data-authoring-quiz-choices]').fill('Hello\nGoodbye');
-      await page.locator('[data-authoring-assessment-quiz] [data-authoring-quiz-correct]').selectOption('0');
-    }
     if(input)await page.locator(input).fill(String(value));
     if(area==='tags')await page.locator('#class-tag-add-tag').click();
     const button=page.locator(save);
@@ -99,8 +82,7 @@ for(const [area,[input,value,save,cancel]] of Object.entries(cases)){
     if(await dismiss.isEnabled())await dismiss.click();
     if(area==='access')await page.locator('dialog[open] [data-close]').click();
     if(node===cases[area])assert.ok(await page.locator('dialog[open] [data-close]').isDisabled());
-    const form=area==='quiz'?page.locator('[data-authoring-quiz-form]'):
-      area==='rename'?page.locator('.library-inline-rename'):null;
+    const form=area==='rename'?page.locator('.library-inline-rename'):null;
     if(form){
       // Disabled fields lose focus. Direct the key to the inline form that owns Escape.
       await form.evaluate(el=>{

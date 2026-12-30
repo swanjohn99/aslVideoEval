@@ -225,6 +225,7 @@ export function createStudentResponseStore({
   }
 
   function submissionTitle(patch){
+    if(patch?.quizAnswer)return 'Quiz answer';
     const comment=patch?.appendComment||patch?.updateComment||null;
     if(comment?.purpose==='videoSubmission')return 'Video submission';
     if(comment?.purpose==='writtenSubmission')return 'Written submission';
@@ -1045,6 +1046,39 @@ export function createStudentResponseStore({
         patch:{updateComment:comment,recordingSource,attemptId},
         media_job_id:mediaJobId,
         media_attachment:mediaAttachment,
+        expected_student_revision,
+        client_request_id
+      });
+    },
+
+    async submitQuizAnswer({
+      assignment_id,
+      class_id,
+      assignment_version,
+      quizAnswer,
+      expected_student_revision=null,
+      client_request_id=stableId()
+    }){
+      if(!quizAnswer||typeof quizAnswer!=='object'||!quizAnswer.questionId){
+        throw Object.assign(new Error('Invalid quiz answer payload.'),{code:'INVALID_REQUEST'});
+      }
+      if(quizAnswer.format==='written'){
+        const trimmed=typeof quizAnswer.textAnswer==='string'?quizAnswer.textAnswer.trim():'';
+        if(!trimmed||trimmed.length>4000){
+          throw Object.assign(new Error('Written quiz answer must be between 1 and 4000 characters.'),{code:'INVALID_REQUEST'});
+        }
+        quizAnswer={...quizAnswer,textAnswer:trimmed,selectedOptionId:null};
+      }else if(quizAnswer.format==='multiple_choice'){
+        if(!quizAnswer.selectedOptionId){
+          throw Object.assign(new Error('Select a valid answer option.'),{code:'INVALID_REQUEST'});
+        }
+        quizAnswer={...quizAnswer,textAnswer:null};
+      }
+      return this.saveStudentPatch({
+        assignment_id,
+        class_id,
+        assignment_version,
+        patch:{quizAnswer},
         expected_student_revision,
         client_request_id
       });

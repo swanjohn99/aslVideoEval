@@ -6,6 +6,7 @@ import {composerModeLabels} from './studio-composer-labels.js';
 export {composerModeLabels};
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {createCommentController} from './classes-data/comment-controller.js';
+import {clampQuizSeek, nextUnansweredQuestion} from './quiz-core.js';
 import {mountTeacherEvaluation} from './teacher-studio-evaluation.js';
 import {DEFAULT_KEYS, uid} from './core.js';
 import {appendStudioMarkers, time, bindStudioTransport, updateStudioTimeline, updateStudioPlayback} from './studio-transport.js';
@@ -42,6 +43,7 @@ import {
   convertMsToSeconds,
   convertSecondsToMs,
   createRichTextParagraph,
+  hasCanonicalQuizQuestions,
   hasMeaningfulContent,
   hasRichTextContent,
   resolveVideoPlacement
@@ -991,14 +993,32 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   const overlayVideo = $('[data-overlay-video]');
   const overlayTitle = $('[data-overlay-title]');
 
-  function hideDeferredQuizControls() {
-    const quizCheckpoint = $('[data-quiz-checkpoint]');
-    const questionBox = $('[data-question-box]');
-    if (quizCheckpoint) quizCheckpoint.hidden = true;
-    if (questionBox) questionBox.hidden = true;
+  const answeredQuizAnswers = new Map();
+
+  function collectPersistedQuizAnswers() {
+    const out = new Map();
+    if (!selected?.is_assignment || isTeacher || !userId) return out;
+    const rec = assignmentResponsesByStudent.get(userId);
+    for (const ans of rec?.server?.submitted_data?.quizAnswers || []) {
+      if (ans?.questionId) out.set(ans.questionId, ans);
+    }
+    for (const pendingItem of rec?.pendingPatches || []) {
+      const qa = pendingItem?.patch?.quizAnswer;
+      if (qa?.questionId) out.set(qa.questionId, qa);
+    }
+    return out;
   }
 
-  hideDeferredQuizControls();
+  function syncAnsweredQuizAnswers() {
+    answeredQuizAnswers.clear();
+    for (const [qId, ans] of collectPersistedQuizAnswers()) {
+      answeredQuizAnswers.set(qId, ans);
+    }
+  }
+
+  function answeredQuizIdSet() {
+    return new Set(answeredQuizAnswers.keys());
+  }
 
   let selected = initialEntry ? structuredClone(initialEntry) : null;
   let destroyed = false;
@@ -1238,6 +1258,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     const startBlocked = studioParticipationStart(selected, {isTeacher}) !== null;
     const endBlocked = studioParticipationEnd(selected, {isTeacher}) !== null;
     const writable = Boolean(canWrite?.());
+    const quizAssignment = Boolean(isAssignment && (
+      hasCanonicalQuizQuestions(selected, {publishedOnly: !embedded && !isTeacher}) ||
+      instructionAnnotations.some(a => a && a.purpose === 'quizQuestion' && (embedded || isTeacher || a.status === 'published'))
+    ));
     return evaluateStudioPolicy({
       role: isTeacher ? 'teacher' : 'student',
       mode: currentPolicyMode(),
@@ -1253,7 +1277,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       selectedVideoInstanceId: videoInstanceId,
       hasPublishableFeedback,
       viewerId: userId,
-      readOnly: readOnly || (embedded && !writable)
+      readOnly: readOnly || (embedded && !writable),
+      isQuizAssignment: quizAssignment,
+      isQuizMode: Boolean(options.isQuizMode?.())
     });
   }
 
@@ -1287,10 +1313,58 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     return [];
   }
 
+  function activeStudentQuizQuestions() {
+    if (embedded || isTeacher || !selected?.is_assignment) return [];
+    if (focusedRecord?.purpose !== 'instruction' || !focusedVideoInstanceId) return [];
+    return instructionAnnotations
+      .filter(a => a && a.purpose === 'quizQuestion' && a.status === 'published' && a.videoInstanceId === focusedVideoInstanceId)
+      .map(a => ({...a, at_seconds: convertMsToSeconds(a.timestampMs)}))
+      .sort((a, b) => a.at_seconds - b.at_seconds || String(a.id).localeCompare(String(b.id)));
+  }
+
+  async function submitStudentQuizAnswer(question, quizAnswer) {
+    if (!selected || !question) return;
+    if (!storage?.studentResponseStore?.submitQuizAnswer) {
+      throw new Error('Student response store is unavailable.');
+    }
+    const version = String(selected.definition_revision || selected.content_revision_id || selected.version || 'v1');
+    await storage.studentResponseStore.submitQuizAnswer({
+      assignment_id: selected.id,
+      class_id: selected.class_id,
+      assignment_version: version,
+      quizAnswer
+    });
+    if (destroyed) return;
+    answeredQuizAnswers.set(question.id, quizAnswer);
+  }
+
+  function enforceStudentQuizGate({fromPlay = false} = {}) {
+    const questions = activeStudentQuizQuestions();
+    if (!questions.length) return;
+    const pending = nextUnansweredQuestion(questions, answeredQuizIdSet());
+    if (!pending) return;
+    const current = Number(player.currentTime) || 0;
+    if (current > pending.at_seconds + 0.08) {
+      player.currentTime = pending.at_seconds;
+      updateTimeline();
+    }
+    if ((Number(player.currentTime) || 0) >= pending.at_seconds - 0.06) {
+      if (!player.paused || fromPlay) player.pause();
+      teacherEvaluation?.showEntry?.(pending.id);
+    }
+  }
+
   function seek(seconds) {
     if (!Number.isFinite(seconds) || seconds < 0) return false;
-    player.currentTime = Math.min(Number.isFinite(player.duration) ? player.duration : seconds, seconds);
+    const questions = activeStudentQuizQuestions();
+    let target = Math.min(Number.isFinite(player.duration) ? player.duration : seconds, seconds);
+    if (questions.length) {
+      const pending = nextUnansweredQuestion(questions, answeredQuizIdSet());
+      target = clampQuizSeek(target, pending, Number.isFinite(player.duration) && player.duration > 0 ? player.duration : Math.max(target, pending?.at_seconds || 0));
+    }
+    player.currentTime = target;
     updateTimeline();
+    enforceStudentQuizGate();
     return true;
   }
 
@@ -1305,12 +1379,23 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     updateStudioPlayback($, player);
   }
 
-  player.addEventListener('timeupdate', updateTimeline, {signal: transportAbort.signal});
+  player.addEventListener('timeupdate', () => {
+    updateTimeline();
+    enforceStudentQuizGate();
+  }, {signal: transportAbort.signal});
+  player.addEventListener('seeking', () => {
+    enforceStudentQuizGate();
+    updateTimeline();
+  }, {signal: transportAbort.signal});
   player.addEventListener('loadedmetadata', () => {
     updateTimeline();
     renderOrdinaryMarkers();
+    enforceStudentQuizGate();
   }, {signal: transportAbort.signal});
-  player.addEventListener('play', updatePlayback, {signal: transportAbort.signal});
+  player.addEventListener('play', () => {
+    enforceStudentQuizGate({fromPlay: true});
+    updatePlayback();
+  }, {signal: transportAbort.signal});
   player.addEventListener('pause', updatePlayback, {signal: transportAbort.signal});
 
   function updateStageHeaderAndText(hasVideo) {
@@ -1368,6 +1453,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     updateStageHeaderAndText(hasVideo);
     syncEvaluationContext();
     renderOrdinaryMarkers();
+    enforceStudentQuizGate();
     syncActionButtons();
     syncSelectedCardState();
     onStageTargetChange?.();
@@ -1413,24 +1499,46 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       return;
     }
     const policy = currentPolicy({record: focusedRecord, videoInstanceId: focusedVideoInstanceId});
-    const canEditAnnotations = isInstruction
-      ? policy.can('addTimedInstruction')
-      : policy.can('addTimedFeedback');
     const studentId = isVideoSub ? focusedRecord.authorId : null;
     const owner = currentOwner(studentId);
     const key = JSON.stringify([selected.id, focusedVideoInstanceId]);
     const currentEntries = activeAnnotationsForVideo(focusedVideoInstanceId);
+    const instructionPurpose = (embedded && options.isQuizMode?.()) || currentEntries.some(a => a.purpose === 'quizQuestion')
+      ? 'quizQuestion'
+      : 'timedInstruction';
+    const canEditAnnotations = isInstruction
+      ? policy.can(instructionPurpose === 'quizQuestion' ? 'addQuizQuestion' : 'addTimedInstruction')
+      : policy.can('addTimedFeedback');
 
     teacherEvaluation.open({
       key,
       title: selected.title || 'Studio',
       owner,
       authorId: userId || 'teacher',
-      purpose: isInstruction ? 'timedInstruction' : 'timedFeedback',
+      purpose: isInstruction ? instructionPurpose : 'timedFeedback',
       videoInstanceId: focusedVideoInstanceId,
       entries: currentEntries,
       canView: () => !destroyed && focusedVideoInstanceId === owner.videoInstanceId || !destroyed,
       canEdit: () => canEditAnnotations,
+      getQuizAnswer: questionId => answeredQuizAnswers.get(questionId) || null,
+      canAnswerQuiz: () => currentPolicy({
+        record: focusedRecord,
+        videoInstanceId: focusedVideoInstanceId,
+        studentLocked: Boolean(assignmentResponsesByStudent.get(userId)?.server?.locked)
+      }).can('answerQuizQuestion'),
+      submitQuizAnswer: (!embedded && !isTeacher && isInstruction && instructionPurpose === 'quizQuestion')
+        ? submitStudentQuizAnswer
+        : null,
+      resolveSelectableEntry: (!embedded && !isTeacher && isInstruction && instructionPurpose === 'quizQuestion')
+        ? targetEntry => {
+            const questions = activeStudentQuizQuestions();
+            const pendingQ = nextUnansweredQuestion(questions, answeredQuizIdSet());
+            if (pendingQ && convertMsToSeconds(targetEntry?.timestampMs) > pendingQ.at_seconds + 0.08) {
+              return pendingQ;
+            }
+            return targetEntry;
+          }
+        : null,
       seek: sec => seek(sec),
       ...(isInstruction
         ? (typeof onAcceptTimedInstructionVideo === 'function'
@@ -1561,7 +1669,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         if (isTeacher) {
           openComposerButton.hidden = true;
         } else {
-          openComposerButton.hidden = false;
+          const submissionVisible = Boolean(
+            policy.actions.addWrittenSubmission?.visible || policy.actions.addVideoSubmission?.visible
+          );
+          openComposerButton.hidden = !submissionVisible;
           openComposerButton.textContent = studioResponseButtonLabel(selected, {isTeacher});
           const canSubmit = policy.can('addWrittenSubmission') || policy.can('addVideoSubmission');
           openComposerButton.disabled = !canSubmit;
@@ -1586,10 +1697,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
     if (feedbackButton) {
       if (embedded) {
-        const dec = policy.actions.addTimedInstruction;
+        const quizActive = Boolean(options.isQuizMode?.());
+        const dec = quizActive ? policy.actions.addQuizQuestion : policy.actions.addTimedInstruction;
         feedbackButton.hidden = !dec.visible;
         feedbackButton.disabled = !dec.enabled;
-        feedbackButton.textContent = 'Add timed instruction';
+        feedbackButton.textContent = quizActive ? 'Add Quiz' : 'Add timed instruction';
         feedbackButton.title = dec.reason;
       } else if (isAssignment && isTeacher) {
         const dec = policy.actions.addTimedFeedback;
@@ -1938,7 +2050,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       instructionComments = [...instructionComments, result.comment];
     }
     if (Array.isArray(result?.item?.annotations)) {
-      instructionAnnotations = result.item.annotations.filter(a => a && a.purpose === 'timedInstruction');
+      instructionAnnotations = result.item.annotations.filter(a => a && (a.purpose === 'timedInstruction' || a.purpose === 'quizQuestion'));
     }
     // Preserve any unfinished written draft in the composer across video acceptance.
     const hasDraft = composerOpen && hasUnsavedComposerDraft(currentComposerDraftPayload().draft);
@@ -3238,7 +3350,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       const pendingPatches = record?.pending_patches || [];
       const review = record?.review || [];
       const mergedComments = applyPendingStudentPatches(server?.submitted_data?.comments || [], pendingPatches);
-      if (server || mergedComments.length || review.length) {
+      if (server || mergedComments.length || pendingPatches.length || review.length) {
         nextMap.set(userId, {
           server,
           submittedComments: mergedComments,
@@ -3277,6 +3389,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
           : await loadStudentAssignmentResponses({localOnly:true});
         if(!current())return {changed:false};
         assignmentResponsesByStudent=cached;
+        syncAnsweredQuizAnswers();
+        enforceStudentQuizGate();
         renderComments();
         if(!silent)say('');
         if(localOnly||studioConnectivity.isOffline())return {changed:true};
@@ -3284,6 +3398,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
           :await loadStudentAssignmentResponses();
         if(!current())return {changed:false};
         assignmentResponsesByStudent=fresh;
+        syncAnsweredQuizAnswers();
+        enforceStudentQuizGate();
         renderComments();
         return {changed:true};
       }
@@ -3376,17 +3492,22 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       syncEvaluationContext();
       renderOrdinaryMarkers();
       syncActionButtons();
+      onStageTargetChange?.();
     } else {
       loadStageVideo(retainedRecord, retainedPlacement);
     }
   }
 
   function applyEntry(nextEntry) {
+    const switchingEntry = (nextEntry?.id ?? null) !== (selected?.id ?? null);
     selected = nextEntry ? structuredClone(nextEntry) : null;
+    if (switchingEntry) {
+      answeredQuizAnswers.clear();
+    }
     instructionComments = (Array.isArray(selected?.comments) ? selected.comments : [])
       .filter(c => c && isStudioInstruction(c));
     instructionAnnotations = (Array.isArray(selected?.annotations) ? selected.annotations : [])
-      .filter(a => a && a.purpose === 'timedInstruction');
+      .filter(a => a && (a.purpose === 'timedInstruction' || a.purpose === 'quizQuestion'));
     updateEntryChrome();
 
     clearTimeout(participationTimer);
@@ -3496,16 +3617,17 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   function handleFeedbackButtonClick() {
     if (embedded) {
+      const purpose = options.isQuizMode?.() ? 'quizQuestion' : 'timedInstruction';
       teacherEvaluation?.open({
         key: JSON.stringify([selected.id, focusedVideoInstanceId]),
         title: selected.title || 'Instruction',
         owner: currentOwner(),
         authorId: userId || 'teacher',
-        purpose: 'timedInstruction',
+        purpose,
         videoInstanceId: focusedVideoInstanceId,
         entries: activeAnnotationsForVideo(focusedVideoInstanceId),
         canView: () => true,
-        canEdit: () => currentPolicy().can('addTimedInstruction'),
+        canEdit: () => currentPolicy().can(purpose === 'quizQuestion' ? 'addQuizQuestion' : 'addTimedInstruction'),
         seek: sec => seek(sec),
         ...(typeof onAcceptTimedInstructionVideo === 'function'
           ? {acceptVideo: ({file: videoFile, annotation}) => onAcceptTimedInstructionVideo({file: videoFile, annotation})}
@@ -3700,7 +3822,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       if (!destroyed) seek(seconds);
     },
     syncQuizMode() {
-      // Quiz mode is deferred; no-op.
+      if (!destroyed) {
+        syncEvaluationContext();
+        syncActionButtons();
+        onStageTargetChange?.();
+      }
     },
     destroy() {
       globalThis.window?.removeEventListener?.('still-studio-online',resumeDiscussion);

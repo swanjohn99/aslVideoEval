@@ -33,7 +33,7 @@ export function instructionSnapshot(item) {
 
   const annotations = array(item?.annotations)
     .map(projectAnnotationForStudent)
-    .filter(a => a && a.purpose === 'timedInstruction')
+    .filter(a => a && (a.purpose === 'timedInstruction' || a.purpose === 'quizQuestion'))
     .map(a => ({
       id: a.id,
       purpose: a.purpose,
@@ -41,6 +41,7 @@ export function instructionSnapshot(item) {
       timestampMs: a.timestampMs,
       ...(a.endTimestampMs != null ? {endTimestampMs: a.endTimestampMs} : {}),
       ...(a.label !== undefined ? {label: a.label} : {}),
+      ...(a.question !== undefined ? {question: a.question} : {}),
       richText: rich(a.content?.richText),
       videos: normalizedVideos(a.content?.videos)
     }));

@@ -1,0 +1,331 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {DatabaseSync} from 'node:sqlite';
+import {saveStudentResponse} from '../../../cloudflare/response-comment-blobs.js';
+import {createMemoryClassStorage} from '../../../web/classes-data/workspace-store.js';
+import {createStudentResponseStore} from '../../../web/classes-data/student-response-store.js';
+import {applyInstructionalPatch} from '../../../web/classes-data/classes-instructional-patch.js';
+import {patchLibraryEntryContent} from '../../../web/classes-data/library-instructional-patch.js';
+import {createRichTextParagraph} from '../../../shared/classes-data/studio-records.js';
+import {defaultAssessment} from '../../../shared/classes-data/instructional-content.js';
+
+const migrations = await Promise.all([
+  '0127_class_blobs.sql',
+  '0128_class_blob_invitations.sql',
+  '0129_class_blob_assets.sql',
+  '0130_response_and_comment_blobs.sql',
+  '0137_student_thread_reviews.sql',
+  '0131_assignment_activity_index.sql',
+  '0133_class_assignment_activity.sql',
+  '0136_d1_read_efficiency_followup.sql',
+  '0141_studio_comment_attachments.sql',
+  '0140_student_visible_feedback_revision.sql',
+  '9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzz_assignment_student_access.sql'
+].map(name => readFile(new URL(`../../../migrations-personal/${name}`, import.meta.url), 'utf8')));
+
+function d1(sqlDb) {
+  return {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          const stmt = sqlDb.prepare(sql);
+          return {
+            async first() { return stmt.get(...args) ?? null; },
+            async all() { return {results: stmt.all(...args)}; },
+            async run() {
+              const res = stmt.run(...args);
+              return {success: true, meta: {changes: res.changes}};
+            }
+          };
+        }
+      };
+    },
+    async batch(stmts) {
+      const out = [];
+      for (const s of stmts) out.push(await s.run());
+      return out;
+    }
+  };
+}
+
+async function gzipJsonBytes(value) {
+  const stream = new Blob([new TextEncoder().encode(JSON.stringify(value))])
+    .stream()
+    .pipeThrough(new CompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function makeQuizEnv() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(`
+    CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, display_name TEXT, studio_view TEXT, onboarding_pending INTEGER DEFAULT 0);
+    CREATE TABLE assets (id TEXT PRIMARY KEY, owner_id TEXT, status TEXT);
+    CREATE TABLE rich_text_attachments (id TEXT PRIMARY KEY, owner_id TEXT, status TEXT);
+  `);
+  for (const sql of migrations) sqlite.exec(sql);
+  sqlite.prepare('INSERT INTO users(id,email,display_name) VALUES (?,?,?)').run('teacher-1', 't@example.edu', 'Teacher');
+  sqlite.prepare('INSERT INTO users(id,email,display_name) VALUES (?,?,?)').run('student-1', 's@example.edu', 'Student');
+
+  const owner = {scope: 'class', classId: 'c1', itemId: 'a1'};
+  const courseDoc = {
+    id: 'c1',
+    title: 'ASL 101',
+    publication_state: 'published',
+    starts_at: 1000,
+    ends_at: null,
+    timezone: 'UTC',
+    deadline_time: '23:59',
+    units: [{
+      id: 'u1',
+      title: 'Unit 1',
+      publication_state: 'published',
+      starts_at: null,
+      ends_at: null,
+      items: [{
+        id: 'a1',
+        type: 'assignment',
+        title: 'Video Quiz 1',
+        publication_state: 'published',
+        starts_at: null,
+        ends_at: null,
+        group_id: 'g1',
+        version: 1,
+        predecessor_id: null,
+        grace_days: 0,
+        closes_at: null,
+        close_origin: null,
+        definition_revision: 'rev1',
+        quiz_mode: true,
+        assessment: defaultAssessment('submission'),
+        comments: [{
+          id: 'inst-1',
+          owner,
+          authorId: 'teacher-1',
+          authorRole: 'teacher',
+          purpose: 'instruction',
+          content: {richText: [], videos: [{instanceId: 'vid-1', assetId: 'asset-1'}]},
+          status: 'published',
+          parentId: null,
+          videoInstanceId: null,
+          timestampMs: null,
+          createdAt: 1000,
+          updatedAt: 1000
+        }],
+        annotations: [
+          {
+            id: 'q1',
+            owner,
+            authorId: 'teacher-1',
+            authorRole: 'teacher',
+            purpose: 'quizQuestion',
+            videoInstanceId: 'vid-1',
+            timestampMs: 3000,
+            content: {richText: createRichTextParagraph('First sign?'), videos: []},
+            question: {format: 'multiple_choice', options: [{id: 'opt-a', text: 'Hello'}, {id: 'opt-b', text: 'Thanks'}], correctOptionId: 'opt-a'},
+            status: 'published',
+            createdAt: 1000,
+            updatedAt: 1000
+          },
+          {
+            id: 'q2',
+            owner,
+            authorId: 'teacher-1',
+            authorRole: 'teacher',
+            purpose: 'quizQuestion',
+            videoInstanceId: 'vid-1',
+            timestampMs: 7000,
+            content: {richText: createRichTextParagraph('Explain the movement.'), videos: []},
+            question: {format: 'written'},
+            status: 'published',
+            createdAt: 1000,
+            updatedAt: 1000
+          }
+        ]
+      }]
+    }]
+  };
+
+  const bytes = await gzipJsonBytes(courseDoc);
+  sqlite.prepare(`
+    INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,last_save_id,teacher_data,student_data,marked_for_deletion,updated_at)
+    VALUES ('c1','teacher-1',1,1,1,'save-1',?,?,0,1000)
+  `).run(bytes, bytes);
+  sqlite.prepare(`
+    INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES ('m1','c1','s@example.edu','student-1',1000)
+  `).run();
+
+  return {db: d1(sqlite), sqlite};
+}
+
+test('quiz_mode persists on assignment patches before any quizQuestion exists', () => {
+  const classItem = {id: 'a1', type: 'assignment', comments: [], annotations: []};
+  applyInstructionalPatch(classItem, {comments: [], annotations: [], quiz_mode: true});
+  assert.equal(classItem.quiz_mode, true);
+  applyInstructionalPatch(classItem, {comments: [], annotations: [], quiz_mode: false});
+  assert.equal(Object.hasOwn(classItem, 'quiz_mode'), false);
+
+  const libDoc = {id: 'a1', library_type: 'assignment', title: 'Quiz', comments: [], annotations: []};
+  const enabled = patchLibraryEntryContent(libDoc, {comments: [], annotations: [], quiz_mode: true});
+  assert.equal(enabled.quiz_mode, true);
+  const disabled = patchLibraryEntryContent(enabled, {comments: [], annotations: [], quiz_mode: false});
+  assert.equal(Object.hasOwn(disabled, 'quiz_mode'), false);
+});
+
+test('saveStudentResponse locks quiz answers, sets submitted_at only on completion, enforces 4000-char limit, and blocks ordinary submissions', async () => {
+  const {db} = await makeQuizEnv();
+
+  // 1. First checkpoint answer sets started_at but leaves submitted_at null (2 published questions total).
+  const first = await saveStudentResponse(db, 'student-1', 'a1', {
+    class_id: 'c1',
+    assignment_version: 'rev1',
+    expected_student_revision: 0,
+    client_request_id: 'req-1',
+    patch: {
+      quizAnswer: {
+        questionId: 'q1',
+        format: 'multiple_choice',
+        selectedOptionId: 'opt-a',
+        textAnswer: null,
+        answeredAt: 2000
+      }
+    }
+  }, 2000);
+  assert.equal(first.started_at, 2000);
+  assert.equal(first.submitted_at, null);
+  assert.equal(first.submitted_data.quizAnswers.length, 1);
+  assert.equal(first.submitted_data.quizAnswers[0].locked, true);
+
+  // 2. Re-submitting an answer for the same question is rejected with 409 QUIZ_ANSWER_LOCKED.
+  await assert.rejects(
+    () => saveStudentResponse(db, 'student-1', 'a1', {
+      class_id: 'c1',
+      assignment_version: 'rev1',
+      expected_student_revision: 1,
+      client_request_id: 'req-overwrite',
+      patch: {
+        quizAnswer: {
+          questionId: 'q1',
+          format: 'multiple_choice',
+          selectedOptionId: 'opt-b',
+          textAnswer: null,
+          answeredAt: 2500
+        }
+      }
+    }, 2500),
+    err => err.code === 'QUIZ_ANSWER_LOCKED' && err.status === 409
+  );
+
+  // 3. Ordinary written submission on a canonical quiz assignment is denied by policy.
+  await assert.rejects(
+    () => saveStudentResponse(db, 'student-1', 'a1', {
+      class_id: 'c1',
+      assignment_version: 'rev1',
+      expected_student_revision: 1,
+      client_request_id: 'req-ordinary',
+      patch: {
+        appendComment: {
+          id: 'sub-1',
+          purpose: 'writtenSubmission',
+          content: {richText: createRichTextParagraph('Not allowed'), videos: []},
+          parentId: null,
+          videoInstanceId: null,
+          timestampMs: null
+        }
+      }
+    }, 2600),
+    err => err.code === 'FORBIDDEN' && err.status === 403
+  );
+
+  // 4. Written answer exceeding 4000 characters is rejected.
+  await assert.rejects(
+    () => saveStudentResponse(db, 'student-1', 'a1', {
+      class_id: 'c1',
+      assignment_version: 'rev1',
+      expected_student_revision: 1,
+      client_request_id: 'req-too-long',
+      patch: {
+        quizAnswer: {
+          questionId: 'q2',
+          format: 'written',
+          selectedOptionId: null,
+          textAnswer: 'x'.repeat(4001),
+          answeredAt: 2700
+        }
+      }
+    }, 2700),
+    err => err.code === 'INVALID_REQUEST' && err.status === 400
+  );
+
+  // 5. Answering the final checkpoint marks submitted_at.
+  const second = await saveStudentResponse(db, 'student-1', 'a1', {
+    class_id: 'c1',
+    assignment_version: 'rev1',
+    expected_student_revision: 1,
+    client_request_id: 'req-2',
+    patch: {
+      quizAnswer: {
+        questionId: 'q2',
+        format: 'written',
+        selectedOptionId: null,
+        textAnswer: 'Palm outward with gentle wave.',
+        answeredAt: 3000
+      }
+    }
+  }, 3000);
+  assert.equal(second.started_at, 2000);
+  assert.equal(second.submitted_at, 3000);
+  assert.equal(second.submitted_data.quizAnswers.length, 2);
+});
+
+test('studentResponseStore.submitQuizAnswer validates 4000-char limit locally and persists quizAnswer through sync', async () => {
+  const {db} = await makeQuizEnv();
+  const storage = createMemoryClassStorage();
+  const store = createStudentResponseStore({
+    ownerId: 'student-1',
+    storage,
+    online: () => true,
+    transport: {
+      async fetchResponse() { return null; },
+      async saveResponse(assignmentId, payload) {
+        return saveStudentResponse(db, 'student-1', assignmentId, payload, 4000);
+      }
+    }
+  });
+
+  await assert.rejects(
+    () => store.submitQuizAnswer({
+      assignment_id: 'a1',
+      class_id: 'c1',
+      assignment_version: 'rev1',
+      quizAnswer: {
+        questionId: 'q2',
+        format: 'written',
+        selectedOptionId: null,
+        textAnswer: 'a'.repeat(4001),
+        answeredAt: 4000
+      }
+    }),
+    err => err.code === 'INVALID_REQUEST'
+  );
+
+  await store.submitQuizAnswer({
+    assignment_id: 'a1',
+    class_id: 'c1',
+    assignment_version: 'rev1',
+    quizAnswer: {
+      questionId: 'q1',
+      format: 'multiple_choice',
+      selectedOptionId: 'opt-a',
+      textAnswer: null,
+      answeredAt: 4000
+    }
+  });
+  await store.flushPending('a1');
+
+  const record = await store.getResponse('a1', {refresh: false});
+  assert.equal(record.server.submitted_data.quizAnswers.length, 1);
+  assert.equal(record.server.submitted_data.quizAnswers[0].selectedOptionId, 'opt-a');
+  assert.equal(record.server.submitted_at, null);
+  store.close();
+});

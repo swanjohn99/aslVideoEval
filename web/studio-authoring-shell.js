@@ -28,7 +28,7 @@ function instructionEntry(item, source, locked) {
   const comments = (Array.isArray(item.comments) ? item.comments : [])
     .filter(c => c && c.purpose === 'instruction');
   const annotations = (Array.isArray(item.annotations) ? item.annotations : [])
-    .filter(a => a && a.purpose === 'timedInstruction');
+    .filter(a => a && (a.purpose === 'timedInstruction' || a.purpose === 'quizQuestion'));
   return {
     id: item.id,
     title: item.title,
@@ -392,11 +392,15 @@ export function bindStudioShell(root, options, active, signal) {
   const stageMeta = root.ownerDocument.createElement('div');
   stageMeta.className = 'authoring-stage-meta';
   stageMeta.dataset.authoringStageMeta = '1';
+  const stageTitle = root.ownerDocument.createElement('span');
+  stageTitle.dataset.authoringStageTitle = '1';
+  stageMeta.append(stageTitle);
   const headerActions = header?.querySelector('[data-authoring-actions]');
   if (headerActions) headerActions.before(stageMeta);
   else header?.append(stageMeta);
   signal.addEventListener('abort', () => stageMeta.remove(), {once: true});
 
+  let quizAuthoring = null;
   const discussion = mountUnitDiscussion(stage, {
     entry,
     mode,
@@ -405,8 +409,9 @@ export function bindStudioShell(root, options, active, signal) {
     isTeacher: true,
     userId: source.accountId,
     storage,
-    stageHeaderTarget: header ? stageMeta : null,
-    isQuizMode: () => false,
+    stageHeaderTarget: header ? stageTitle : null,
+    onStageTargetChange: () => quizAuthoring?.syncVisibility?.(),
+    isQuizMode: () => Boolean(quizAuthoring?.isQuizMode?.()),
     onAcceptInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
     onAcceptTimedInstructionVideo: readOnly ? null : acceptAndInsertTimedInstructionVideo,
     onQueueInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
@@ -434,8 +439,22 @@ export function bindStudioShell(root, options, active, signal) {
   signal.addEventListener('abort', () => discussion.destroy(), {once: true});
   mountStudioLayout(root.querySelector('.workspace'), signal);
 
-  // Video quiz authoring is explicitly deferred: preserve approved UI controls disabled.
-  mountAuthoringQuiz({root, stage, entry, readOnly: true, report, signal});
+  quizAuthoring = mountAuthoringQuiz({
+    root,
+    stage,
+    entry,
+    readOnly,
+    isLocked,
+    getItem: () => {
+      try { return editor ? editor.getItem() : item; } catch { return item; }
+    },
+    updateInstruction: readOnly ? null : updateInstruction,
+    releaseUnusedPins: readOnly ? null : releaseUnusedPins,
+    discussion,
+    report,
+    signal
+  });
+  discussion.syncQuizMode?.();
 
   if (!readOnly && options.actions?.addToLibrary) {
     const copyKind = source.kind || item.library_type || item.type || (entry.is_assignment ? 'assignment' : 'lesson');
@@ -445,14 +464,14 @@ export function bindStudioShell(root, options, active, signal) {
       canWrite,
       isSyncingMedia: () => hasUnresolvedLocalMedia(item),
       hasPendingMedia: () => !retryMedia.hidden,
-      isBusy: () => activeSaveCount > 0 || replacing || hasUnresolvedLocalMedia(item) || !retryMedia.hidden || discussion.hasPendingWork(),
+      isBusy: () => activeSaveCount > 0 || replacing || Boolean(quizAuthoring?.isSaving?.()) || hasUnresolvedLocalMedia(item) || !retryMedia.hidden || discussion.hasPendingWork(),
       report,
       signal
     });
   }
   return () => ({
     recording: discussion.isRecording(),
-    saving: activeSaveCount > 0 || replacing,
+    saving: activeSaveCount > 0 || replacing || Boolean(quizAuthoring?.isSaving?.()),
     dirty: discussion.hasPendingWork()
   });
 }

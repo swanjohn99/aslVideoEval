@@ -34,7 +34,7 @@ test('account changes during media initialization abort the upload', async () =>
 });
 
 test('all user-facing video players avoid direct /media streaming URLs', () => {
-  const files = ['web/app.js', 'web/quiz-student.js', 'web/classes-data/response-inline-editor.js', 'web/unit-discussion.js', 'web/cloud-portal.js'];
+  const files = ['web/app.js', 'web/classes-data/response-inline-editor.js', 'web/unit-discussion.js', 'web/cloud-portal.js'];
   for (const file of files) {
     const source = readFileSync(new URL('../' + file, import.meta.url), 'utf8');
     assert.doesNotMatch(source, /(?:video|player|lessonVideo)\.src\s*=\s*['"`]\/media\//,

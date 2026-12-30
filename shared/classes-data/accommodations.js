@@ -58,7 +58,6 @@ export function validateAccommodation(input){
 }
 
 export function resolveEffectiveAssessment(baseAssessment,accommodation){
-  if(baseAssessment?.type==='quiz')return structuredClone(baseAssessment);
   const base=baseAssessment?.type==='submission'
     ?baseAssessment
     :defaultAssessment('submission');

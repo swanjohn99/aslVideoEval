@@ -6,8 +6,46 @@ const allow = () => ({visible: true, enabled: true, reason: '', code: null, stat
 const deny = (reason, {visible = false, code = 'FORBIDDEN', status = 403} = {}) =>
   ({visible, enabled: false, reason, code, status});
 
-const DEFERRED_QUIZ_REASON = 'Video quizzes are temporarily unavailable while Studio is updated.';
 const DEFERRED_FEEDBACK_LIBRARY_REASON = 'Teacher Feedback Library is temporarily unavailable while Studio is updated.';
+
+function evaluateQuizAuthoringActions(ctx) {
+  const {role, mode, itemType, isOwnerEditable, hasActivityLock, readOnly, selectedRecord, selectedVideoInstanceId, isQuizMode} = ctx;
+  const isAuthoringAssignment = role === 'teacher' && mode === 'authoring' && itemType === 'assignment';
+  if (!isAuthoringAssignment) {
+    return {
+      quizMode: deny('Quiz mode is only available when authoring an assignment.'),
+      addQuizQuestion: deny('Quiz questions can only be authored on an assignment.')
+    };
+  }
+  const hasInstructionVideo = Boolean(selectedRecord?.purpose === 'instruction' && selectedVideoInstanceId);
+  if (!hasInstructionVideo) {
+    return {
+      quizMode: deny('Select an instructional video to configure Quiz mode.'),
+      addQuizQuestion: deny('Select an instructional video to add a quiz question.')
+    };
+  }
+  const lockedByReadOnly = readOnly || !isOwnerEditable;
+  if (lockedByReadOnly) {
+    const reason = readOnly ? 'This view is read-only.' : 'This item is linked or not editable here.';
+    return {
+      quizMode: deny(reason, {visible: !readOnly}),
+      addQuizQuestion: deny(reason, {visible: !readOnly && Boolean(isQuizMode)})
+    };
+  }
+  if (hasActivityLock) {
+    const reason = 'Quiz mode cannot be changed while this assignment is locked.';
+    return {
+      quizMode: deny(reason, {visible: true}),
+      addQuizQuestion: deny(reason, {visible: Boolean(isQuizMode)})
+    };
+  }
+  return {
+    quizMode: allow(),
+    addQuizQuestion: isQuizMode
+      ? allow()
+      : deny('Enable Quiz mode before adding a quiz question.')
+  };
+}
 
 function evaluateAuthoringActions(ctx) {
   const {role, mode, itemType, isOwnerEditable, hasActivityLock, readOnly, selectedRecord, selectedVideoInstanceId} = ctx;
@@ -209,6 +247,17 @@ function evaluateAssignmentStudentActions(ctx) {
       addStudentTimedComment: deny(msg, {visible: true, code, status: 403})
     };
   }
+  if (ctx.isQuizAssignment) {
+    const msg = 'This video quiz is answered at its checkpoints rather than through an ordinary submission.';
+    return {
+      addWrittenSubmission: deny(msg),
+      editWrittenSubmission: deny(msg),
+      addVideoSubmission: deny(msg),
+      uploadVideoSubmission: deny(msg),
+      editVideoSubmission: deny(msg),
+      addStudentTimedComment: deny(msg)
+    };
+  }
   // Expected response format (responseMode) is instructional guidance only;
   // students always retain access to both written and video submission formats.
   const attemptsExhausted = maxAttempts != null && attemptCount >= maxAttempts;
@@ -310,7 +359,9 @@ function evaluateTeacherFeedbackActions(ctx) {
  *   selectedVideoInstanceId?: string|null,
  *   hasPublishableFeedback?: boolean,
  *   viewerId?: string|null,
- *   readOnly?: boolean
+ *   readOnly?: boolean,
+ *   isQuizAssignment?: boolean,
+ *   isQuizMode?: boolean
  * }} context
  */
 export function evaluateStudioPolicy(context = {}) {
@@ -336,20 +387,37 @@ export function evaluateStudioPolicy(context = {}) {
     selectedVideoInstanceId: context.selectedVideoInstanceId || null,
     hasPublishableFeedback: Boolean(context.hasPublishableFeedback),
     viewerId: context.viewerId ?? null,
-    readOnly: Boolean(context.readOnly) || context.mode === 'readonly'
+    readOnly: Boolean(context.readOnly) || context.mode === 'readonly',
+    isQuizAssignment: Boolean(context.isQuizAssignment),
+    isQuizMode: Boolean(context.isQuizMode)
   };
+
+  const canAnswerQuiz = Boolean(
+    ctx.role === 'student' &&
+    ctx.mode === 'participation' &&
+    ctx.itemType === 'assignment' &&
+    ctx.isQuizAssignment &&
+    ctx.isPublished &&
+    ctx.hasAccess &&
+    !ctx.readOnly &&
+    !ctx.assignmentLockedForStudent &&
+    ctx.participationOpen
+  );
 
   const actions = {
     ...evaluateAuthoringActions(ctx),
+    ...evaluateQuizAuthoringActions(ctx),
     ...evaluateLessonDiscussionActions(ctx),
     ...evaluateAssignmentStudentActions(ctx),
     ...evaluateTeacherFeedbackActions(ctx),
-    // Explicitly deferred subsystems: preserve UI controls, disable actions.
+    answerQuizQuestion: canAnswerQuiz
+      ? allow()
+      : deny(ctx.participationReason || 'This quiz is not accepting answers.', {
+          visible: Boolean(ctx.role === 'student' && ctx.itemType === 'assignment' && ctx.isQuizAssignment)
+        }),
     showHowToEdit: (ctx.role === 'teacher' && ctx.mode === 'evaluation' && !ctx.readOnly)
       ? allow()
       : deny('How to edit guidance is available in Teacher Evaluation.'),
-    quizMode: deny(DEFERRED_QUIZ_REASON, {visible: ctx.role === 'teacher' && ctx.mode === 'authoring' && ctx.itemType === 'assignment'}),
-    addQuizQuestion: deny(DEFERRED_QUIZ_REASON, {visible: false}),
     feedbackLibrary: deny(DEFERRED_FEEDBACK_LIBRARY_REASON, {visible: ctx.role === 'teacher' && ctx.mode === 'evaluation'})
   };
 

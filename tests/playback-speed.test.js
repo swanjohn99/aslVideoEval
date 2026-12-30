@@ -66,8 +66,6 @@ test('all ordinary player entry points use shared speed controls',async()=>{
   }
   assert.doesNotMatch(read('student-recorder.js'),/createUploaderPlayerActions/);
   assert.match(read('unified-recorder.js'),/previewSpeeds\.hidden = !ready && !saving/);
-  assert.match(read('quiz-student.js'),/clearMediaPlayer\(/);
-  assert.doesNotMatch(read('quiz-student.js'),/player\.controls\s*=\s*true/);
   assert.doesNotMatch(read('timed-evaluation.js'),/attachPlaybackSpeedControls/);
 });
 

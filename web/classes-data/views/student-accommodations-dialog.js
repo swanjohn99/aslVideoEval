@@ -15,7 +15,7 @@ function memberLabel(member){
 }
 
 function defaultSummaryText(defaults){
-  if(!defaults||defaults.type==='quiz')return 'Video quiz';
+  if(!defaults)return 'Video quiz';
   const parts=[];
   parts.push(defaults.timed_recording&&defaults.time_limit_seconds
     ? `Time limit: ${formatDurationBrief(defaults.time_limit_seconds)}`

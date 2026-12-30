@@ -14,6 +14,7 @@ import {searchTeachingClasses,findCurrentClassNameMatch} from '../cloud-portal-o
 import {classesOutlineSchedule} from '../schedule-summary.js';
 import {formatDetachConfirmation} from '../../shared/classes-data/instructional-permissions.js';
 import {protectedContentChanged} from '../../shared/classes-data/protected-instructions.js';
+import {hasCanonicalQuizQuestions} from '../../shared/classes-data/studio-records.js';
 import {classifyDirectAssignmentEdit,formatSplitWarningCopy,formatSplitReminderCopy,formatBlockedSplitCopy} from '../../shared/classes-data/assignment-split-policy.js';
 import {createRowMenu,createAddNodeMenu} from './hierarchy-ui.js';
 import {ADD_TO_LIBRARY_LABEL,runAddToLibrary,addToLibraryChoice,detachNodeChoice,duplicateNodeChoice,deleteNodeChoice,openInstructionalNodeDialog,addClassFromLibraryAction,finalizeAdditiveInsertion} from './instructional-actions.js';
@@ -1010,7 +1011,7 @@ function assignmentDialogOptions(kind,item,course,renameOnly){
   };
 }
 function assignmentAccommodationsDialogOptions(kind,item,course,renameOnly){
-  if(kind!=='assignment'||!item||!course||renameOnly||item.assessment?.type==='quiz')return undefined;
+  if(kind!=='assignment'||!item||!course||renameOnly||hasCanonicalQuizQuestions(item))return undefined;
   return {
     onOpenAccommodations:()=>{openAssignmentAccommodations(item,course);}
   };

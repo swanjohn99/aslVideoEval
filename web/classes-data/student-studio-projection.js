@@ -14,21 +14,23 @@ function classCategory(course,now){
   return 'current';
 }
 
-function projectAssessmentFields(assessment){
-  if(assessment?.type==='quiz'){
+function projectAssessmentFields(assessment, annotations = []){
+  const canonicalQuizQuestions = Array.isArray(annotations)
+    ? annotations.filter(a => a && a.purpose === 'quizQuestion')
+    : [];
+  if(canonicalQuizQuestions.length > 0){
     return {
-      quiz_question_count:Array.isArray(assessment.questions)?assessment.questions.length:0,
+      is_canonical_quiz:true,
       text_response_required:false,
       video_response_required:false,
       extra_time_seconds:null,
       continuous_recording_only:false,
-      max_attempts:1
+      max_attempts:null
     };
   }
   if(assessment?.type==='submission'){
     const mode=assessment.response_mode||'choice';
     return {
-      quiz_question_count:0,
       response_mode:mode,
       text_response_required:true,
       video_response_required:true,
@@ -38,7 +40,6 @@ function projectAssessmentFields(assessment){
     };
   }
   return {
-    quiz_question_count:0,
     response_mode:'choice',
     text_response_required:true,
     video_response_required:true,
@@ -161,7 +162,7 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
           const {start:effectiveStart,end:dueAt,cutoff:closesAt}=participationWindow(course,unit,item);
           const scheduled=effectiveStart!==null&&now<effectiveStart;
           const closed=closesAt!==null&&now>=closesAt;
-          const assessmentFields=projectAssessmentFields(item.assessment);
+          const assessmentFields=projectAssessmentFields(item.assessment, studyAnnotations);
           const videoAsset = instructionVideo(studyComments);
           const groupId=item.group_id??item.id;
           const {activity,studentsStarted,studentsSubmitted} = assignmentActivity(item);

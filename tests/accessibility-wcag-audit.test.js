@@ -163,51 +163,8 @@ test('WCAG 2.2 A/AA browser audit: routes, dialogs, quiz semantics, reflow, text
   await sPage.waitForTimeout(1000);
   await assertWcagClean(sPage, 'Student Studio', {includeBestPracticeHeading: true});
 
-  // Quiz semantics (1.3.1, 3.3.2, 4.1.3)
-  await sPage.goto('/classes');
-  await sPage.evaluate(async () => {
-    const {mountStudentQuiz} = await import('/quiz-student.js');
-    document.body.replaceChildren();
-    const main = document.createElement('main');
-    const h1 = document.createElement('h1'); h1.textContent = 'Quiz Audit';
-    const host = document.createElement('div');
-    main.append(h1, host); document.body.append(main);
-    await mountStudentQuiz(host, {
-      id: 'q-audit', class_id: 'c-audit', class_blobs: true, definition_revision: 'v1', video_asset_id: 'v1', can_submit: true,
-      assessment: {
-        type: 'quiz',
-        questions: [
-          {id: 'mc1', timestamp_ms: 0, type: 'multiple_choice', question: 'Select handshape', choices: ['A', 'B']},
-          {id: 'wr1', timestamp_ms: 0, type: 'open_ended', question: 'Explain facial grammar'},
-        ],
-      },
-    }, {
-      user: {id: 'stu1'},
-      studentResponseStore: {
-        async getResponse() { return null; },
-        async markStarted() {},
-        async submitQuizCheckpoint() { return {offline: false}; },
-        subscribe() { return () => {}; },
-      },
-      async bindPlayer() {},
-    });
-  });
-  await sPage.locator('fieldset.student-quiz-fieldset legend').waitFor();
-  await sPage.locator('input[type="radio"][name="quiz-answer"]').first().check();
-  await sPage.locator('button[type="submit"]').click();
-  await sPage.locator('textarea').waitFor();
-  const quizDom = await sPage.evaluate(() => {
-    const ta = document.querySelector('textarea');
-    const status = document.querySelector('[data-status]');
-    return {
-      hasLabel: Boolean(ta?.id && document.querySelector(`label[for="${ta.id}"]`)),
-      statusRole: status?.getAttribute('role'),
-      statusLive: status?.getAttribute('aria-live'),
-    };
-  });
-  assert.deepEqual(quizDom, {hasLabel: true, statusRole: 'status', statusLive: 'polite'});
-
   // Rich-text author-supplied alt (1.1.1)
+  await sPage.goto('/classes');
   const altCheck = await sPage.evaluate(async () => {
     const {renderCommentRichText} = await import('/studio-comment-rich-text.js');
     const div = document.createElement('div');

@@ -83,10 +83,13 @@ function validateLibraryInstructions(node, expectedOwner) {
   }
   const seenAnnotationIds = new Set();
   if (own(node, 'annotations')) {
+    const allowedPurposes = (expectedOwner?.libraryType === 'assignment' || node?.type === 'assignment')
+      ? ['timedInstruction', 'quizQuestion']
+      : ['timedInstruction'];
     array(node.annotations, a => {
       const validated = validateAnnotation(a, {
         expectedOwner,
-        allowedPurposes: ['timedInstruction']
+        allowedPurposes
       });
       if (seenAnnotationIds.has(validated.id)) fail('Duplicate instruction Annotation ID');
       seenAnnotationIds.add(validated.id);
@@ -129,7 +132,7 @@ function validateLibraryItemContent(node,context,{requireSlot=false,seenSlots=nu
   }
   const required=requireSlot?['id','slot_id','type','title']:['id','type','title'];
   const optional=node.type==='assignment'
-    ?['comments','annotations','expected_response_format']
+    ?['comments','annotations','quiz_mode','expected_response_format']
     :['comments','annotations'];
   keys(node,required,optional,context);
   id(node.id,context+' id');
@@ -144,6 +147,9 @@ function validateLibraryItemContent(node,context,{requireSlot=false,seenSlots=nu
   if(!node.title.trim())fail('Empty title');
   const expectedOwner=rootOwner?{...rootOwner,itemId:node.id}:null;
   validateLibraryInstructions(node,expectedOwner);
+  if(node.type==='assignment'&&own(node,'quiz_mode')){
+    bool(node.quiz_mode,'quiz_mode');
+  }
   if(node.type==='assignment'&&own(node,'expected_response_format')){
     oneOf(node.expected_response_format,EXPECTED_RESPONSE_MODES,'expected_response_format');
   }
@@ -182,7 +188,7 @@ export function validateLibraryEntry(entry){
   let extraReq=[],extraOpt=[];
   if(entry.library_type==='class')extraReq=['units'];
   else if(entry.library_type==='unit')extraReq=['items'];
-  else if(entry.library_type==='assignment')extraOpt=['comments','annotations','expected_response_format'];
+  else if(entry.library_type==='assignment')extraOpt=['comments','annotations','quiz_mode','expected_response_format'];
   else if(entry.library_type==='response')extraOpt=['description','asset_id','video_replaced_at'];
   else extraOpt=['comments','annotations'];
 
@@ -215,6 +221,9 @@ export function validateLibraryEntry(entry){
   }else{
     const rootOwner={scope:'library',libraryType:entry.library_type,entryId:entry.id,itemId:entry.id};
     validateLibraryInstructions(entry,rootOwner);
+    if(entry.library_type==='assignment'&&own(entry,'quiz_mode')){
+      bool(entry.quiz_mode,'quiz_mode');
+    }
     if(entry.library_type==='assignment'&&own(entry,'expected_response_format')){
       oneOf(entry.expected_response_format,EXPECTED_RESPONSE_MODES,'expected_response_format');
     }
@@ -225,7 +234,7 @@ export function validateLibraryEntry(entry){
 
 function exportReusableRecords(node,newOwner,allocate){
   const comments=arrays(node?.comments).filter(c=>c&&c.purpose==='instruction');
-  const annotations=arrays(node?.annotations).filter(a=>a&&a.purpose==='timedInstruction');
+  const annotations=arrays(node?.annotations).filter(a=>a&&(a.purpose==='timedInstruction'||a.purpose==='quizQuestion'));
   const remapped=remapInstructionalRecords(comments,annotations,{allocate,newOwner});
   return {
     comments:remapped.comments,
@@ -236,6 +245,9 @@ function exportReusableRecords(node,newOwner,allocate){
 function exportAssignmentPayload(node,newOwner,allocate){
   /** @type {any} */
   const out=exportReusableRecords(node,newOwner,allocate);
+  if(own(node,'quiz_mode')&&node.quiz_mode===true){
+    out.quiz_mode=true;
+  }
   if(own(node,'expected_response_format')&&VALID_RESPONSE_MODES.includes(node.expected_response_format)){
     out.expected_response_format=node.expected_response_format;
   }else if(node.assessment?.type==='submission'){
@@ -458,7 +470,7 @@ async function materializeLeafItem(entry,itemType,{
 }){
   const targetOwner=parentCourseId?{scope:'class',classId:parentCourseId,itemId:occurrenceId}:null;
   const rawComments=arrays(entry.comments).filter(c=>c&&c.purpose==='instruction');
-  const rawAnnotations=arrays(entry.annotations).filter(a=>a&&a.purpose==='timedInstruction');
+  const rawAnnotations=arrays(entry.annotations).filter(a=>a&&(a.purpose==='timedInstruction'||a.purpose==='quizQuestion'));
   const materialized=targetOwner
     ?remapInstructionalRecords(rawComments,rawAnnotations,{allocate,newOwner:targetOwner})
     :{comments:copy(rawComments),annotations:copy(rawAnnotations)};

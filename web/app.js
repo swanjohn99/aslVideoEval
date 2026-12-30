@@ -39,10 +39,8 @@ import {hasPublishedStudentFeedback, isPublishedReviewViewer, resetStudentFeedba
 import {mountUnitDiscussion} from './unit-discussion.js?v=20261211-shared-evaluation';
 import {mountStudioLayout} from './studio-layout.js?v=20261208-studio-layout';
 import {placeContentPanel, renderVideoTextContent} from './teaching-description.js';
-import {mountStudentQuiz} from './quiz-student.js';
 import {mountStudentAssignmentReview,clearStudentAssignmentReview} from './student-assignment-review.js';
 import {mountMediaAvailability} from './media-availability-ui.js';
-import {mountTeacherQuizAnswers} from './quiz-teacher-answers.js';
 import {rebaseMediaWorkspace} from './workspace-media-rebase.js';
 import {clearMediaPlayer, requestMediaPlayerPlay} from './media-session.js';
 import {createLibraryPreviewPlayer} from './library-preview.js';
@@ -408,26 +406,6 @@ let studentMediaPrefetch = null;
 let archiveViewing = false;
 let studentOfflineTargetIds = [], offlineReadinessRevision = 0, offlineReadinessTimer = null;
 let submissionMode = false, submissionRenderToken = 0;
-let activeTeacherQuizId = null, hiddenTeacherQuizStage = [];
-function clearTeacherQuizSheet() {
-  if (!activeTeacherQuizId) return;
-  $('teacher-quiz-sheet')?.remove();
-  for (const [child, wasHidden] of hiddenTeacherQuizStage) child.hidden = wasHidden;
-  hiddenTeacherQuizStage = [];
-  activeTeacherQuizId = null;
-}
-function showTeacherQuizSheet(assignment) {
-  const stage = $('review-stage');
-  if (activeTeacherQuizId === assignment.id && $('teacher-quiz-sheet')?.isConnected) return;
-  clearTeacherQuizSheet();
-  hiddenTeacherQuizStage = [...stage.children].map(child => [child, child.hidden]);
-  for (const [child] of hiddenTeacherQuizStage) child.hidden = true;
-  const sheet = element('section', 'teacher-quiz-sheet'); sheet.id = 'teacher-quiz-sheet';
-  sheet.style.cssText = 'padding:20px;overflow:auto;max-height:75vh;width:100%';
-  placeContentPanel(stage, {nodes: [sheet]});
-  activeTeacherQuizId = assignment.id;
-  void mountTeacherQuizAnswers(sheet, assignment);
-}
 let studentAssignmentDetailsOpen = false;
 let selectedAsset = null, markedIn = null, markedOut = null, looping = false;
 let authorizedReviewSource = null, syncReviewDownload = () => {};
@@ -2368,14 +2346,6 @@ function renderStudentAssignmentLanding() {
     fallback: assignmentDescriptionFallback(context.assignment)
   });
   const timed = context.assignment.extra_time_seconds !== null && context.assignment.extra_time_seconds !== undefined;
-  if (context.assignment.quiz_question_count > 0) {
-    const quizRoot = element('section', 'student-quiz-root');
-    // The quiz owns every control and question checkpoint inside this slot.
-    assignmentVideoNodes.push(quizRoot);
-    displayDescription(true);
-    void mountStudentQuiz(quizRoot, context.assignment, storage);
-    return;
-  }
   if (context.assignment.video_asset_id && !timed) {
     const assetId = context.assignment.video_asset_id;
     const lessonVideo = document.createElement('video');
@@ -2511,7 +2481,7 @@ function render() {
   if(!studioTabbed()||(!studioEmptyContext&&studioKind==='assignments'))alignSubmissionToFolder(); applyPreferences();
   if(studioTabbed()&&studioEmptyContext&&!studioDraftTarget){
     if(unitDiscussion){unitDiscussion.destroy();unitDiscussion=null;}
-    clearPublishedFeedbackUi();clearTeacherQuizSheet();video.pause();correctionVideo.pause();clearMediaPlayer(video);
+    clearPublishedFeedbackUi();video.pause();correctionVideo.pause();clearMediaPlayer(video);
     const workspace=document.querySelector('.workspace');workspace.classList.remove('with-feedback','unit-discussion-active');
     for(const id of ['submission-view','review-stage','feedback-panel','unit-discussion'])$(id).hidden=true;
     $('video-list-panel').hidden=false;
@@ -2567,7 +2537,6 @@ function render() {
   workspace.classList.toggle('unit-discussion-active', unifiedThreadActive);
   if (unifiedThreadActive) {
     clearPublishedFeedbackUi();
-    clearTeacherQuizSheet();
     workspace.classList.remove('with-feedback');
     const reviewStage = $('review-stage');
     reviewStage.hidden = true;
@@ -2605,14 +2574,6 @@ function render() {
     if (!isLmsStudent) applyShortcutLabels();
     return;
   }
-  const selectedQuiz = cloudStorage && isLmsTeacher ? lmsAssignmentContext(state?.session.assignment_id)?.assignment : null;
-  if (selectedQuiz && Number(selectedQuiz.quiz_question_count || 0) > 0) {
-    video.pause(); correctionVideo.pause();
-    $('feedback-panel').hidden = true;
-    renderProgress(view); renderTeacherClassPath(); showTeacherQuizSheet(selectedQuiz); if (!isLmsStudent) applyShortcutLabels();
-    return;
-  }
-  clearTeacherQuizSheet();
   renderStudentAssignmentLanding();
   const publishedHasFeedback = publishedPlayback(view.submission) && hasPublishedStudentFeedback(view.submission);
   if (cloudStorage && (isLmsStudent || publishedPlayback(view.submission)) && !publishedHasFeedback) clearPublishedFeedbackUi();

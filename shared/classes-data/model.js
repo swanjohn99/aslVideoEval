@@ -40,6 +40,7 @@ const libraryLinkFields = ['library_id', 'reuse_mode', 'source', 'template_slot_
 const protectedAssignmentFields = ['assignment_metadata', 'assessment', 'comments', 'annotations'];
 const additionalAssignmentFields = [
   ...protectedAssignmentFields,
+  'quiz_mode',
   'expected_response_format',
   'response_mode_override',
   ...libraryLinkFields
@@ -118,10 +119,11 @@ function validateItemInstructions(v, courseId) {
   }
   const seenAnnotationIds = new Set();
   if (own(v, 'annotations')) {
+    const allowedPurposes = v.type === 'assignment' ? ['timedInstruction', 'quizQuestion'] : ['timedInstruction'];
     array(v.annotations, a => {
       const validated = validateAnnotation(a, {
         expectedOwner,
-        allowedPurposes: ['timedInstruction']
+        allowedPurposes
       });
       if (seenAnnotationIds.has(validated.id)) fail('Duplicate instruction Annotation ID');
       seenAnnotationIds.add(validated.id);
@@ -143,6 +145,9 @@ function itemHeader(v, courseId) {
   if (v.type === 'lesson' && own(v, 'comments_private')) bool(v.comments_private, 'comments_private');
   validateItemInstructions(v, courseId);
   validateLibraryLinkFields(v);
+  if (v.type === 'assignment' && own(v, 'quiz_mode')) {
+    bool(v.quiz_mode, 'quiz_mode');
+  }
   if (v.type === 'assignment' && own(v, 'expected_response_format')) {
     oneOf(v.expected_response_format, ['video', 'written', 'both', 'choice'], 'expected_response_format');
   }

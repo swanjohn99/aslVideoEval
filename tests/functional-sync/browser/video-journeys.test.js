@@ -143,19 +143,18 @@ test('students encounter stored checkpoints in order and answered checkpoints st
   const [instruction] = item.comments.filter(c => c.asset_id);
   await acceptedBytes(context, instruction.asset_id, await videoPayload('standard'));
   await page.locator(tile).click();
-  const box = page.locator('#unit-discussion [data-quiz-checkpoint]');
+  const box = page.locator('#studio-evaluation-panel [data-eval-quiz-student-view]');
   const answers = [];
   for (const q of questions) {
     assert.equal(q.parent_comment_id, instruction.id);
     await seek(page, q.timestamp - 1);
     await page.locator(player).evaluate(el => el.play());
     await box.waitFor();
-    assert.equal(await box.locator('[data-checkpoint-prompt]').textContent(), q.question.prompt);
+    assert.equal(await box.locator('[data-eval-quiz-student-prompt]').textContent(), q.question.prompt);
     assert.equal(await page.locator(player).evaluate(el => el.paused), true);
     await atTime(page, q.timestamp);
-    await box.locator('input[value="0"]').check();
-    await box.locator('[data-checkpoint-submit]').click();
-    await box.waitFor({state: 'hidden'});
+    await box.locator('input[type="radio"]').first().check();
+    await box.locator('[data-testid="eval-quiz-student-submit"]').click();
     await advancing(page, q.timestamp);
     answers.push([q.id, q.timestamp, 'Standard']);
   }

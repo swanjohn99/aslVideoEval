@@ -197,10 +197,9 @@ test('mountWrittenResponse reacts to studentResponseStore changes without clobbe
   assert.ok(feedbackSection.children.some(c => c.textContent === 'Published feedback from teacher'));
 });
 
-test('Studio discussion, quiz, classes view, and app shell implement non-destructive in-place updates', async () => {
-  const [discussionSrc, quizSrc, classesViewSrc, appSrc] = await Promise.all([
+test('Studio discussion, classes view, and app shell implement non-destructive in-place updates', async () => {
+  const [discussionSrc, classesViewSrc, appSrc] = await Promise.all([
     '../web/unit-discussion.js',
-    '../web/quiz-student.js',
     '../web/classes-data/student-classes-view.js',
     '../web/app.js'
   ].map(p => readFile(new URL(p, import.meta.url), 'utf8')));
@@ -214,10 +213,6 @@ test('Studio discussion, quiz, classes view, and app shell implement non-destruc
   assert.match(discussionSrc, /error\?\.status === 409[\s\S]*?loadComments\(\{force: true\}\)/);
   assert.match(discussionSrc, /updateEntry\(next\)/);
   assert.match(discussionSrc, /syncSilent\(manifest = null\)/);
-
-  // quiz-student: feedback slot and reactive response subscription
-  assert.match(quizSrc, /data-quiz-feedback/);
-  assert.match(quizSrc, /storage\.studentResponseStore\?\.subscribe/);
 
   // student-classes-view: focus & foreground visibility triggers silent refresh
   assert.match(classesViewSrc, /window\.addEventListener\('focus',onFocus\)/);

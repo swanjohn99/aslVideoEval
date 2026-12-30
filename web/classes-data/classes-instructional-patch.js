@@ -38,7 +38,7 @@ export function applyInstructionalPatch(item, patch = {}, _now = Date.now()) {
   let nextAnnotations = Array.isArray(item.annotations) ? structuredClone(item.annotations) : [];
   if (patch.annotations !== undefined) {
     nextAnnotations = patch.annotations.map(a => {
-      const validated = validateAnnotation(a, {allowedPurposes: ['timedInstruction']});
+      const validated = validateAnnotation(a, {allowedPurposes: ['timedInstruction', 'quizQuestion']});
       validateAnnotationTarget(validated, nextComments);
       return validated;
     });
@@ -49,6 +49,16 @@ export function applyInstructionalPatch(item, patch = {}, _now = Date.now()) {
   }
   if (patch.annotations !== undefined) {
     item.annotations = nextAnnotations;
+  }
+  if (patch.quiz_mode !== undefined) {
+    if (item.type !== 'assignment') {
+      throw patchError('INVALID_REQUEST', 'Quiz mode can only be saved on assignments.');
+    }
+    if (typeof patch.quiz_mode !== 'boolean') {
+      throw patchError('INVALID_REQUEST', 'quiz_mode must be a boolean.');
+    }
+    if (patch.quiz_mode) item.quiz_mode = true;
+    else delete item.quiz_mode;
   }
   applyAssessmentPatch(item, patch.assessment);
   return {item, unchanged: false};

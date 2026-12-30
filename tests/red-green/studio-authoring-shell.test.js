@@ -14,7 +14,6 @@ test('Instructional workspaces ship an inert Studio Authoring shell', async () =
     assert.equal(new Set(ids).size, ids.length, page);
     if (page === 'index.html') {
       assert.equal(document.querySelector('[data-authoring]'), null);
-      assert.ok(document.querySelector('#studio-discussion-template [data-question-box]'));
     } else {
       const shells = document.querySelectorAll('section[data-authoring][hidden][inert]');
       assert.equal(shells.length, 1, 'RED-GREEN: initial workspace HTML contains one hidden inert Authoring section');
@@ -22,7 +21,7 @@ test('Instructional workspaces ship an inert Studio Authoring shell', async () =
       assert.equal(root.closest('template'), null);
       assert.match(root.querySelector('h1').textContent, /Studio/);
       assert.match(root.querySelector('button[data-authoring-back]').textContent, /Back/);
-      for (const hook of ['status', 'editor', 'loading', 'error', 'quiz']) {
+      for (const hook of ['status', 'editor', 'loading', 'error']) {
         assert.ok(root.querySelector('[data-authoring-' + hook + ']'), hook);
       }
       for (const action of ['text', 'upload', 'record']) {
@@ -30,7 +29,6 @@ test('Instructional workspaces ship an inert Studio Authoring shell', async () =
       }
       assert.ok(root.querySelector('video[data-authoring-player][preload="none"]'));
       assert.equal(root.querySelector('video[src], source, script'), null);
-      assert.ok(root.querySelector('[data-authoring-quiz] [data-question-toggle]'));
       assert.ok(root.querySelector('#unit-discussion'));
       assert.ok(root.querySelector('template#studio-discussion-template'));
       assert.ok(root.querySelector('template[data-quiz-panel]'));
