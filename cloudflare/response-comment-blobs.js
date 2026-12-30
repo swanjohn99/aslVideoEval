@@ -632,7 +632,11 @@ function readSubmissionDocument(raw){
   if(!raw||typeof raw!=='object'||raw.schemaVersion!==RECORD_SCHEMA_VERSION||!Array.isArray(raw.comments)){
     return emptySubmissionDocument();
   }
-  return {schemaVersion:RECORD_SCHEMA_VERSION,comments:raw.comments};
+  return {
+    schemaVersion:RECORD_SCHEMA_VERSION,
+    comments:raw.comments,
+    ...(Array.isArray(raw.quizAnswers)&&raw.quizAnswers.length?{quizAnswers:raw.quizAnswers}:{})
+  };
 }
 
 function readFeedbackDocument(raw){
@@ -646,9 +650,53 @@ function readFeedbackDocument(raw){
   };
 }
 
-function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId}){
+function validateQuizAnswerPatch(raw,matchedItem,now){
+  if(!raw||typeof raw!=='object'||Array.isArray(raw)||!validId(raw.questionId)){
+    throw err('INVALID_REQUEST','Invalid quiz answer payload.',400);
+  }
+  const annotations=Array.isArray(matchedItem?.annotations)?matchedItem.annotations:[];
+  const questionAnn=annotations.find(a=>a&&a.id===raw.questionId&&a.purpose==='quizQuestion'&&a.status==='published');
+  if(!questionAnn||!questionAnn.question){
+    throw err('NOT_FOUND','Quiz question not found on this assignment.',404);
+  }
+  const format=questionAnn.question.format==='written'?'written':'multiple_choice';
+  if(raw.format!==format){
+    throw err('INVALID_REQUEST','Quiz answer format does not match the question.',400);
+  }
+  const answeredAt=Number.isSafeInteger(raw.answeredAt)&&raw.answeredAt>=0?raw.answeredAt:now;
+  if(format==='multiple_choice'){
+    if(!validId(raw.selectedOptionId)){
+      throw err('INVALID_REQUEST','Select a valid answer option.',400);
+    }
+    const validOption=(questionAnn.question.options||[]).some(opt=>opt&&opt.id===raw.selectedOptionId);
+    if(!validOption){
+      throw err('INVALID_REQUEST','Selected option does not exist on this question.',400);
+    }
+    return {
+      questionId:raw.questionId,
+      format:'multiple_choice',
+      selectedOptionId:raw.selectedOptionId,
+      textAnswer:null,
+      answeredAt
+    };
+  }
+  const text=typeof raw.textAnswer==='string'?raw.textAnswer.trim():'';
+  if(!text||text.length>4000){
+    throw err('INVALID_REQUEST','Written quiz answer must be between 1 and 4000 characters.',400);
+  }
+  return {
+    questionId:raw.questionId,
+    format:'written',
+    selectedOptionId:null,
+    textAnswer:text,
+    answeredAt
+  };
+}
+
+function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,matchedItem=null}){
   const doc=readSubmissionDocument(current);
   const nextComments=structuredClone(doc.comments);
+  const nextQuizAnswers=structuredClone(Array.isArray(doc.quizAnswers)?doc.quizAnswers:[]);
   if(!patch||typeof patch!=='object'||Array.isArray(patch)){
     throw err('INVALID_REQUEST','Submission payload is required.',400);
   }
@@ -658,6 +706,14 @@ function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId}){
   const owner={scope:'class',classId,itemId:assignmentId,studentId};
   let videoSubmission=null;
   let applied=false;
+
+  if(patch.quizAnswer!==undefined){
+    const validatedAnswer=validateQuizAnswerPatch(patch.quizAnswer,matchedItem,now);
+    const existingIdx=nextQuizAnswers.findIndex(a=>a&&a.questionId===validatedAnswer.questionId);
+    if(existingIdx>=0)nextQuizAnswers[existingIdx]=validatedAnswer;
+    else nextQuizAnswers.push(validatedAnswer);
+    applied=true;
+  }
 
   if(patch.appendComment!==undefined){
     const raw=patch.appendComment;
@@ -769,9 +825,16 @@ function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId}){
   }
 
   if(!applied){
-    throw err('INVALID_REQUEST','Submission must include a canonical appendComment, updateComment, or deleteCommentId operation.',400);
+    throw err('INVALID_REQUEST','Submission must include a canonical appendComment, updateComment, deleteCommentId, or quizAnswer operation.',400);
   }
-  return {nextData:{schemaVersion:RECORD_SCHEMA_VERSION,comments:nextComments},videoSubmission};
+  return {
+    nextData:{
+      schemaVersion:RECORD_SCHEMA_VERSION,
+      comments:nextComments,
+      ...(nextQuizAnswers.length?{quizAnswers:nextQuizAnswers}:{})
+    },
+    videoSubmission
+  };
 }
 
 async function prepareVideoAttemptStatement(db,{classId,assignmentId,studentId,matchedItem,videoSubmission,now}){
@@ -861,7 +924,7 @@ export async function saveStudentResponse(
 
   const currentData=existing?await gunzipJson(existing.submitted_data,null):null;
   const {nextData,videoSubmission}=applyStudentPatch(currentData,patch,now,{
-    classId:class_id,assignmentId,studentId
+    classId:class_id,assignmentId,studentId,matchedItem
   });
   await validateCanonicalAttachments(db,studentId,nextData.comments);
   const attemptStmt=await prepareVideoAttemptStatement(db,{

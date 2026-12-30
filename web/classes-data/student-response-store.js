@@ -225,6 +225,7 @@ export function createStudentResponseStore({
   }
 
   function submissionTitle(patch){
+    if(patch?.quizAnswer)return 'Quiz answer';
     const comment=patch?.appendComment||patch?.updateComment||null;
     if(comment?.purpose==='videoSubmission')return 'Video submission';
     if(comment?.purpose==='writtenSubmission')return 'Written submission';
@@ -1045,6 +1046,24 @@ export function createStudentResponseStore({
         patch:{updateComment:comment,recordingSource,attemptId},
         media_job_id:mediaJobId,
         media_attachment:mediaAttachment,
+        expected_student_revision,
+        client_request_id
+      });
+    },
+
+    async submitQuizAnswer({
+      assignment_id,
+      class_id,
+      assignment_version,
+      quizAnswer,
+      expected_student_revision=null,
+      client_request_id=stableId()
+    }){
+      return this.saveStudentPatch({
+        assignment_id,
+        class_id,
+        assignment_version,
+        patch:{quizAnswer},
         expected_student_revision,
         client_request_id
       });

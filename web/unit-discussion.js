@@ -1007,8 +1007,34 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   hideDeferredQuizControls();
 
-  const answeredQuizIds = new Set();
+  const answeredQuizAnswers = new Map();
   let activeCheckpointId = null;
+  let submittingCheckpoint = false;
+
+  function collectPersistedQuizAnswers() {
+    const out = new Map();
+    if (!selected?.is_assignment || isTeacher || !userId) return out;
+    const rec = assignmentResponsesByStudent.get(userId);
+    for (const ans of rec?.server?.submitted_data?.quizAnswers || []) {
+      if (ans?.questionId) out.set(ans.questionId, ans);
+    }
+    for (const pendingItem of rec?.pendingPatches || []) {
+      const qa = pendingItem?.patch?.quizAnswer;
+      if (qa?.questionId) out.set(qa.questionId, qa);
+    }
+    return out;
+  }
+
+  function syncAnsweredQuizAnswers() {
+    answeredQuizAnswers.clear();
+    for (const [qId, ans] of collectPersistedQuizAnswers()) {
+      answeredQuizAnswers.set(qId, ans);
+    }
+  }
+
+  function answeredQuizIdSet() {
+    return new Set(answeredQuizAnswers.keys());
+  }
 
   let selected = initialEntry ? structuredClone(initialEntry) : null;
   let destroyed = false;
@@ -1350,7 +1376,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       hideQuizCheckpoint();
       return;
     }
-    const pending = nextUnansweredQuestion(questions, answeredQuizIds);
+    const pending = nextUnansweredQuestion(questions, answeredQuizIdSet());
     if (!pending) {
       hideQuizCheckpoint();
       return;
@@ -1368,27 +1394,75 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     }
   }
 
-  checkpointSubmitBtn?.addEventListener('click', () => {
+  checkpointSubmitBtn?.addEventListener('click', async () => {
+    if (submittingCheckpoint || !selected) return;
     const questions = activeStudentQuizQuestions();
-    const pending = questions.find(q => q.id === activeCheckpointId) || nextUnansweredQuestion(questions, answeredQuizIds);
+    const pending = questions.find(q => q.id === activeCheckpointId) || nextUnansweredQuestion(questions, answeredQuizIdSet());
     if (!pending) {
       hideQuizCheckpoint();
       return;
     }
     const isMc = pending.question?.format === 'multiple_choice' && Array.isArray(pending.question?.options) && pending.question.options.length > 0;
+    let selectedOptionId = null;
+    let textAnswer = null;
     if (isMc) {
       const chosen = checkpointChoicesEl?.querySelector('input[type="radio"]:checked');
-      if (!chosen) {
+      if (!chosen?.value) {
         say('Select an answer choice to continue.', true);
         return;
       }
-    } else if (!checkpointTextEl?.value.trim()) {
-      say('Enter an answer to continue.', true);
-      return;
+      selectedOptionId = chosen.value;
+    } else {
+      const trimmed = checkpointTextEl?.value.trim() || '';
+      if (!trimmed) {
+        say('Enter an answer to continue.', true);
+        return;
+      }
+      textAnswer = trimmed;
     }
-    answeredQuizIds.add(pending.id);
-    hideQuizCheckpoint();
-    say('Answer recorded. You may continue watching.');
+    const quizAnswer = {
+      questionId: pending.id,
+      format: isMc ? 'multiple_choice' : 'written',
+      selectedOptionId,
+      textAnswer,
+      answeredAt: Date.now()
+    };
+    submittingCheckpoint = true;
+    checkpointSubmitBtn.disabled = true;
+    try {
+      const version = String(selected.definition_revision || selected.content_revision_id || selected.version || 'v1');
+      if (storage?.studentResponseStore?.submitQuizAnswer) {
+        await storage.studentResponseStore.submitQuizAnswer({
+          assignment_id: selected.id,
+          class_id: selected.class_id,
+          assignment_version: version,
+          quizAnswer
+        });
+      } else {
+        const rec = assignmentResponsesByStudent.get(userId);
+        const expectedRev = rec?.server?.student_revision ?? 0;
+        await apiJson(`/api/classes-data/student/responses/${encodeURIComponent(selected.id)}`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            class_id: selected.class_id,
+            assignment_version: version,
+            expected_student_revision: expectedRev,
+            client_request_id: globalThis.crypto?.randomUUID?.() || `quiz-${Date.now()}`,
+            patch: {quizAnswer}
+          })
+        });
+      }
+      if (destroyed) return;
+      answeredQuizAnswers.set(pending.id, quizAnswer);
+      hideQuizCheckpoint();
+      say('Answer saved. You may continue watching.');
+    } catch (error) {
+      if (!destroyed) say(error?.message || 'Could not save your answer.', true);
+    } finally {
+      submittingCheckpoint = false;
+      if (checkpointSubmitBtn) checkpointSubmitBtn.disabled = false;
+    }
   }, {signal: transportAbort.signal});
 
   function seek(seconds) {
@@ -1396,7 +1470,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     const questions = activeStudentQuizQuestions();
     let target = Math.min(Number.isFinite(player.duration) ? player.duration : seconds, seconds);
     if (questions.length) {
-      const pending = nextUnansweredQuestion(questions, answeredQuizIds);
+      const pending = nextUnansweredQuestion(questions, answeredQuizIdSet());
       target = clampQuizSeek(target, pending, Number.isFinite(player.duration) && player.duration > 0 ? player.duration : Math.max(target, pending?.at_seconds || 0));
     }
     player.currentTime = target;
@@ -3379,7 +3453,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       const pendingPatches = record?.pending_patches || [];
       const review = record?.review || [];
       const mergedComments = applyPendingStudentPatches(server?.submitted_data?.comments || [], pendingPatches);
-      if (server || mergedComments.length || review.length) {
+      if (server || mergedComments.length || pendingPatches.length || review.length) {
         nextMap.set(userId, {
           server,
           submittedComments: mergedComments,
@@ -3418,6 +3492,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
           : await loadStudentAssignmentResponses({localOnly:true});
         if(!current())return {changed:false};
         assignmentResponsesByStudent=cached;
+        syncAnsweredQuizAnswers();
+        enforceStudentQuizGate();
         renderComments();
         if(!silent)say('');
         if(localOnly||studioConnectivity.isOffline())return {changed:true};
@@ -3425,6 +3501,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
           :await loadStudentAssignmentResponses();
         if(!current())return {changed:false};
         assignmentResponsesByStudent=fresh;
+        syncAnsweredQuizAnswers();
+        enforceStudentQuizGate();
         renderComments();
         return {changed:true};
       }
@@ -3524,7 +3602,12 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   }
 
   function applyEntry(nextEntry) {
+    const switchingEntry = (nextEntry?.id ?? null) !== (selected?.id ?? null);
     selected = nextEntry ? structuredClone(nextEntry) : null;
+    if (switchingEntry) {
+      answeredQuizAnswers.clear();
+      hideQuizCheckpoint();
+    }
     instructionComments = (Array.isArray(selected?.comments) ? selected.comments : [])
       .filter(c => c && isStudioInstruction(c));
     instructionAnnotations = (Array.isArray(selected?.annotations) ? selected.annotations : [])
