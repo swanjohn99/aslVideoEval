@@ -1279,7 +1279,8 @@ export async function saveTeacherFeedback(
   const classDoc=classRow?.teacher_data?await gunzipJson(classRow.teacher_data,null,MAX_CLASS_JSON_BYTES):null;
   const {matchedItem}=findCourseItem(classDoc,assignmentId,'assignment');
   const isQuiz=isCanonicalQuizAssignment(matchedItem);
-  const quizCompleted=!isQuiz||existing.submitted_at!=null||isQuizCompleted(matchedItem,submittedDoc.quizAnswers);
+  const submittedQuizAnswers='quizAnswers' in submittedDoc&&Array.isArray(submittedDoc.quizAnswers)?submittedDoc.quizAnswers:[];
+  const quizCompleted=!isQuiz||existing.submitted_at!=null||isQuizCompleted(matchedItem,submittedQuizAnswers);
   assertStudioActionAllowed(evaluateStudioPolicy({
     role:'teacher',
     mode:'evaluation',
