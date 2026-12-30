@@ -1011,7 +1011,7 @@ function assignmentDialogOptions(kind,item,course,renameOnly){
   };
 }
 function assignmentAccommodationsDialogOptions(kind,item,course,renameOnly){
-  if(kind!=='assignment'||!item||!course||renameOnly||item.assessment?.type==='quiz'||hasCanonicalQuizQuestions(item))return undefined;
+  if(kind!=='assignment'||!item||!course||renameOnly||hasCanonicalQuizQuestions(item))return undefined;
   return {
     onOpenAccommodations:()=>{openAssignmentAccommodations(item,course);}
   };

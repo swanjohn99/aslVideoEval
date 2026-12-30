@@ -368,7 +368,6 @@ function checkLinkedCommand(hit,command,perms) {
     if(perms.hasLinkedAncestor&&['delete','detach','replace','rename'].includes(command.type))fail('LINKED_ANCESTOR','Detach the linked ancestor before changing its content.');
     if(perms.effectivelyLinked&&command.type==='patch'){
       if(Object.keys(command.fields||{}).some(key=>!administration.has(key)||key==='title'&&hit.kind!=='class'))fail('READ_ONLY','Edit instructional content at its original Library source.');
-      if(command.fields?.assessment&&command.fields.assessment.type!=='submission')fail('READ_ONLY','Edit quiz content at its Library source.');
     }
     if(perms.directLink&&command.type==='rename'&&!perms.actions.canRename)fail('READ_ONLY','Rename linked content at its Library source.');
     if(perms.effectivelyLinked&&command.type==='replace')fail('READ_ONLY','Edit linked content at its Library source.');

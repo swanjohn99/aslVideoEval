@@ -30,16 +30,6 @@ function projectAssessmentFields(assessment, annotations = []){
       max_attempts:null
     };
   }
-  if(assessment?.type==='quiz'){
-    return {
-      quiz_question_count:Array.isArray(assessment.questions)?assessment.questions.length:0,
-      text_response_required:false,
-      video_response_required:false,
-      extra_time_seconds:null,
-      continuous_recording_only:false,
-      max_attempts:1
-    };
-  }
   if(assessment?.type==='submission'){
     const mode=assessment.response_mode||'choice';
     return {

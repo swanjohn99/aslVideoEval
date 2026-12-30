@@ -62,7 +62,7 @@ function applyStudentAccommodations(course,accommodationMap){
       items:Array.isArray(unit?.items)?unit.items.map(item=>{
         if(item?.type!=='assignment')return item;
         const acc=accommodationMap.get(item.id);
-        if(!acc||isDefaultAccommodation(acc)||item.assessment?.type==='quiz'||hasCanonicalQuizQuestions(item))return item;
+        if(!acc||isDefaultAccommodation(acc)||hasCanonicalQuizQuestions(item))return item;
         return {
           ...item,
           assessment:resolveEffectiveAssessment(item.assessment,acc)
@@ -1400,8 +1400,8 @@ export async function loadTeacherAssignmentAccommodations(database,teacherId,cla
   try{course=head.teacher_data?await gunzipClassJson(head.teacher_data):null;}catch{course=null;}
   const item=findAssignmentInCourse(course,assignmentId);
   if(!item)throw invalidRequest('Assignment not found in this class.','NOT_FOUND',404);
-  const isQuiz=item.assessment?.type==='quiz'||hasCanonicalQuizQuestions(item);
-  const defaults=isQuiz?item.assessment:(item.assessment?.type==='submission'?item.assessment:defaultAssessment('submission'));
+  const isQuiz=hasCanonicalQuizQuestions(item);
+  const defaults=item.assessment?.type==='submission'?item.assessment:defaultAssessment('submission');
   const restricted=Boolean(head.restricted);
   const {results}=await db.prepare(`
     SELECT m.user_id,u.display_name,m.email,m.created_at,
@@ -1458,7 +1458,7 @@ export async function saveTeacherAssignmentAccommodation(database,teacherId,/** 
   try{course=owned.teacher_data?await gunzipClassJson(owned.teacher_data):null;}catch{course=null;}
   const item=findAssignmentInCourse(course,assignmentId);
   if(!item)throw invalidRequest('Assignment not found in this class.','NOT_FOUND',404);
-  if(item.assessment?.type==='quiz'||hasCanonicalQuizQuestions(item)){
+  if(hasCanonicalQuizQuestions(item)){
     throw invalidRequest('Recording accommodations do not apply to video quizzes.');
   }
   const member=await db.prepare(

@@ -23,7 +23,7 @@ export function studioEditUrl({kind,item,unit,course}){
 }
 
 function composeLibraryNodeSections(kind,item,factories){
-  return kind==='assignment'&&!item.quiz&&!hasCanonicalQuizQuestions(item)?[(factories.assessment||createAssessmentEditor)(item,{libraryMode:true})]:[];
+  return kind==='assignment'&&!hasCanonicalQuizQuestions(item)?[(factories.assessment||createAssessmentEditor)(item,{libraryMode:true})]:[];
 }
 function resolveInheritedResponseMode(item){
   return item.expected_response_format??(item.response_mode_override===null?item.assessment?.response_mode:null);
@@ -111,7 +111,7 @@ function configureClassesAssignmentExtras({body,callout,mode,kind,item,renameOnl
   }else banner.remove();
   if(!isClassesAssignment)return;
   if(assignmentAccessOptions)mountAccessCallout(callout,assignmentAccessOptions);
-  if(item.assessment?.type!=='quiz'&&!hasCanonicalQuizQuestions(item)&&assignmentAccommodationsOptions){
+  if(!hasCanonicalQuizQuestions(item)&&assignmentAccommodationsOptions){
     mountAccommodationsCallout(callout,assignmentAccommodationsOptions);
   }
 }

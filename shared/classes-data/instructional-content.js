@@ -27,7 +27,7 @@ export function summarizeAssignmentNotice(assessmentOrEntry) {
   if (hasCanonicalQuizQuestions(assessmentOrEntry)) {
     return {responseFormatLabel: null, restrictions: [], hasRestrictions: false, noticeItems: [], summaryText: ''};
   }
-  const assessment = assessmentOrEntry?.type === 'submission' || assessmentOrEntry?.type === 'quiz'
+  const assessment = assessmentOrEntry?.type === 'submission'
     ? assessmentOrEntry
     : assessmentOrEntry?.assessment ?? null;
   if (!assessment || assessment.type !== 'submission') {
@@ -59,9 +59,7 @@ export function summarizeAssignmentNotice(assessmentOrEntry) {
 }
 
 export function defaultAssessment(type = 'submission') {
-  if (type === 'quiz') {
-    fail('Legacy quiz assessment objects are not supported; author video quizzes using quizQuestion annotations.');
-  }
+  oneOf(type, ['submission'], 'assessment type');
   return {
     type: 'submission',
     response_mode: 'choice',
@@ -74,9 +72,6 @@ export function defaultAssessment(type = 'submission') {
 
 export function validateAssessment(value) {
   object(value, 'assessment');
-  if (value.type === 'quiz') {
-    fail('Legacy quiz assessment objects are not supported; author video quizzes using quizQuestion annotations.');
-  }
   oneOf(value.type, ['submission'], 'assessment type');
   keys(
     value,

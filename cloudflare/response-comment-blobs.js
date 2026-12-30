@@ -391,7 +391,7 @@ export async function loadStudentAssignmentAttempts(database,studentId,assignmen
 }
 
 async function verifyAttemptStartEligibility(db,{studentId,assignmentId,assignmentVersion,matchedItem}){
-  if(matchedItem.assessment?.type==='quiz'||hasCanonicalQuizQuestions(matchedItem)){
+  if(hasCanonicalQuizQuestions(matchedItem)){
     throw err('INVALID_REQUEST','Recording attempts do not apply to video quizzes.',400);
   }
   const priorResp=await db.prepare(
