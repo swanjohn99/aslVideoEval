@@ -167,6 +167,15 @@
   flex:0 0 auto;max-width:100%;margin:0;min-height:32px;padding:5px 9px;font-size:.8rem;
 }
 .unit-fixed-add-instruction[hidden]{display:none!important}
+.unit-header-reply-button{
+  margin-left:auto;flex:0 0 auto;min-height:30px;padding:4px 10px;
+  font-size:.8rem;font-weight:600;color:var(--text);white-space:nowrap;
+  border-radius:6px;
+}
+.unit-header-reply-button:hover:not(:disabled){background:var(--soft)}
+.unit-header-reply-button:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.unit-header-reply-button[aria-expanded="true"]{box-shadow:0 0 0 2px var(--warm)}
+.unit-header-reply-button[hidden]{display:none!important}
 .unit-submissions-heading{font-size:.82rem;font-weight:600;margin:3px 2px 0;padding:4px 0;border-bottom:1px solid var(--line)}
 .unit-discussion .unit-status{min-height:0;margin:0;font-size:.74rem}
 .unit-discussion .unit-status:empty{display:none}

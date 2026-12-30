@@ -972,6 +972,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   const instructionsToggle = $('[data-instructions-toggle]');
   const instructionsChevron = $('[data-instructions-chevron]');
   const instructionsHeadingWrap = $('[data-assignment-instructions-heading]');
+  const commentsHeadTop = $('.unit-comments-head-top');
   const discussionHeading = $('[data-discussion-heading]');
   const quickBar = $('[data-quick-bar]');
   const replyBanner = $('[data-reply-banner]');
@@ -1896,6 +1897,68 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     }
   }
 
+  function placeOpenComposerButton(container, className) {
+    if (container && openComposerButton.parentElement !== container) {
+      container.append(openComposerButton);
+    }
+    openComposerButton.className = className;
+  }
+
+  function syncOpenComposerButton(policy, isAssignment) {
+    if (!openComposerButton) return;
+    if (embedded) {
+      placeOpenComposerButton(quickBar, 'primary small');
+      openComposerButton.hidden = true;
+      return;
+    }
+    if (isAssignment) {
+      placeOpenComposerButton(quickBar, 'primary small');
+      if (isTeacher) {
+        openComposerButton.hidden = true;
+        return;
+      }
+      const submissionVisible = Boolean(
+        policy.actions.addWrittenSubmission?.visible || policy.actions.addVideoSubmission?.visible
+      );
+      openComposerButton.hidden = !submissionVisible;
+      openComposerButton.textContent = studioResponseButtonLabel(selected, {isTeacher});
+      const canSubmit = policy.can('addWrittenSubmission') || policy.can('addVideoSubmission');
+      openComposerButton.disabled = !canSubmit;
+      openComposerButton.title = canSubmit ? '' : (policy.reason('addWrittenSubmission') || policy.reason('addVideoSubmission'));
+      return;
+    }
+    placeOpenComposerButton(commentsHeadTop, 'unit-text-button unit-header-reply-button');
+    const dec = policy.actions.addDiscussionComment;
+    openComposerButton.hidden = !dec.visible;
+    openComposerButton.textContent = 'Reply';
+    openComposerButton.disabled = !dec.enabled;
+    openComposerButton.title = dec.reason;
+  }
+
+  function syncFeedbackButton(policy, isAssignment) {
+    if (!feedbackButton) return;
+    let dec;
+    let label;
+    if (embedded) {
+      const quizActive = Boolean(options.isQuizMode?.());
+      dec = quizActive ? policy.actions.addQuizQuestion : policy.actions.addTimedInstruction;
+      label = quizActive ? 'Add Quiz' : 'Add timed instruction';
+    } else if (isAssignment && isTeacher) {
+      dec = policy.actions.addTimedFeedback;
+      label = 'Add Timed Feedback';
+    } else if (isAssignment) {
+      dec = policy.actions.addStudentTimedComment;
+      label = 'Add timed comment';
+    } else {
+      dec = policy.actions.addTimedDiscussionComment;
+      label = 'Reply with Timestamp';
+    }
+    feedbackButton.hidden = !dec.visible;
+    feedbackButton.disabled = !dec.enabled;
+    feedbackButton.textContent = label;
+    feedbackButton.title = dec.reason;
+  }
+
   function syncActionButtons() {
     if (!selected) return;
     const isAssignment = Boolean(selected.is_assignment);
@@ -1911,32 +1974,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       fixedAddInstructionButton.title = dec.reason;
     }
 
-    if (openComposerButton) {
-      if (embedded) {
-        openComposerButton.hidden = true;
-      } else if (isAssignment) {
-        if (isTeacher) {
-          openComposerButton.hidden = true;
-        } else {
-          const submissionVisible = Boolean(
-            policy.actions.addWrittenSubmission?.visible || policy.actions.addVideoSubmission?.visible
-          );
-          openComposerButton.hidden = !submissionVisible;
-          openComposerButton.textContent = studioResponseButtonLabel(selected, {isTeacher});
-          const canSubmit = policy.can('addWrittenSubmission') || policy.can('addVideoSubmission');
-          openComposerButton.disabled = !canSubmit;
-          openComposerButton.title = canSubmit ? '' : (policy.reason('addWrittenSubmission') || policy.reason('addVideoSubmission'));
-        }
-      } else {
-        const dec = policy.actions.addDiscussionComment;
-        openComposerButton.hidden = !dec.visible;
-        openComposerButton.textContent = '+ Add comment';
-        openComposerButton.disabled = !dec.enabled;
-        openComposerButton.title = dec.reason;
-      }
-    }
+    syncOpenComposerButton(policy, isAssignment);
     if (quickBar) {
-      quickBar.hidden = Boolean(embedded || openComposerButton?.hidden);
+      quickBar.hidden = Boolean(embedded || !isAssignment || openComposerButton?.hidden);
     }
 
     howToEdit.sync({
@@ -1944,34 +1984,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       itemKey: JSON.stringify([String(userId || ''), String(selected.class_id || ''), String(selected.id || ''), isAssignment ? 'assignment' : 'lesson'])
     });
 
-    if (feedbackButton) {
-      if (embedded) {
-        const quizActive = Boolean(options.isQuizMode?.());
-        const dec = quizActive ? policy.actions.addQuizQuestion : policy.actions.addTimedInstruction;
-        feedbackButton.hidden = !dec.visible;
-        feedbackButton.disabled = !dec.enabled;
-        feedbackButton.textContent = quizActive ? 'Add Quiz' : 'Add timed instruction';
-        feedbackButton.title = dec.reason;
-      } else if (isAssignment && isTeacher) {
-        const dec = policy.actions.addTimedFeedback;
-        feedbackButton.hidden = !dec.visible;
-        feedbackButton.disabled = !dec.enabled;
-        feedbackButton.textContent = 'Add Timed Feedback';
-        feedbackButton.title = dec.reason;
-      } else if (isAssignment && !isTeacher) {
-        const dec = policy.actions.addStudentTimedComment;
-        feedbackButton.hidden = !dec.visible;
-        feedbackButton.disabled = !dec.enabled;
-        feedbackButton.textContent = 'Add timed comment';
-        feedbackButton.title = dec.reason;
-      } else {
-        const dec = policy.actions.addTimedDiscussionComment;
-        feedbackButton.hidden = !dec.visible;
-        feedbackButton.disabled = !dec.enabled;
-        feedbackButton.textContent = 'Add comment';
-        feedbackButton.title = dec.reason;
-      }
-    }
+    syncFeedbackButton(policy, isAssignment);
   }
 
   function draftTargetId(intent = composerIntent) {
@@ -2039,7 +2052,13 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       hasVideo: Boolean(pendingFile)
     });
     const heading = $('[data-composer-heading]');
-    if (heading) heading.textContent = labels.open || 'Add a comment';
+    if (heading) {
+      if (intent.purpose === 'discussion') {
+        heading.textContent = intent.videoInstanceId ? 'Reply with Timestamp' : 'Reply';
+      } else {
+        heading.textContent = labels.open || 'Add a comment';
+      }
+    }
   }
 
   function restoreComposerDraftContent(intent) {
@@ -3176,6 +3195,23 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     actions.className = 'unit-comment-actions';
     if (embedded && record.purpose === 'instruction' && onInstructionAction) {
       onInstructionAction(record, actions);
+    }
+    if (!embedded && !selected?.is_assignment && record.purpose === 'instruction') {
+      const dec = currentPolicy().actions.addDiscussionComment;
+      if (dec.visible) {
+        const replyBtn = document.createElement('button');
+        replyBtn.type = 'button';
+        replyBtn.className = 'unit-text-button';
+        replyBtn.dataset.instructionReply = record.id;
+        replyBtn.textContent = 'Reply';
+        replyBtn.disabled = !dec.enabled;
+        replyBtn.title = dec.reason;
+        replyBtn.onclick = () => {
+          if (!currentPolicy().can('addDiscussionComment')) return;
+          openComposer({purpose: 'discussion', parentId: null});
+        };
+        actions.append(replyBtn);
+      }
     }
     if (allowFeedbackAction && isTeacher && selected?.is_assignment) {
       const fbBtn = document.createElement('button');
