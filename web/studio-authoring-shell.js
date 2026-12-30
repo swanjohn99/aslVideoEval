@@ -392,6 +392,9 @@ export function bindStudioShell(root, options, active, signal) {
   const stageMeta = root.ownerDocument.createElement('div');
   stageMeta.className = 'authoring-stage-meta';
   stageMeta.dataset.authoringStageMeta = '1';
+  const stageTitle = root.ownerDocument.createElement('span');
+  stageTitle.dataset.authoringStageTitle = '1';
+  stageMeta.append(stageTitle);
   const headerActions = header?.querySelector('[data-authoring-actions]');
   if (headerActions) headerActions.before(stageMeta);
   else header?.append(stageMeta);
@@ -406,7 +409,7 @@ export function bindStudioShell(root, options, active, signal) {
     isTeacher: true,
     userId: source.accountId,
     storage,
-    stageHeaderTarget: header ? stageMeta : null,
+    stageHeaderTarget: header ? stageTitle : null,
     onStageTargetChange: () => quizAuthoring?.syncVisibility?.(),
     isQuizMode: () => Boolean(quizAuthoring?.isQuizMode?.()),
     onAcceptInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
