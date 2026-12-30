@@ -2,7 +2,7 @@ import {libraryNode} from './library-catalog.js';
 import {validateAssessment} from '../../shared/classes-data/instructional-content.js';
 import {validateAnnotation, validateAnnotationTarget, validateComment} from '../../shared/classes-data/studio-records.js';
 
-const LIBRARY_INSTRUCTIONAL_PATCH_KEYS = Object.freeze(['title', 'comments', 'annotations', 'assessment']);
+const LIBRARY_INSTRUCTIONAL_PATCH_KEYS = Object.freeze(['title', 'comments', 'annotations', 'assessment', 'quiz_mode']);
 
 function applyLibraryAssessment(node, patch, isAssignmentNode) {
   if (!isAssignmentNode || !Object.hasOwn(patch, 'assessment')) return;
@@ -45,6 +45,12 @@ export function patchLibraryEntryContent(document, patch = {}, {nodeId = null, n
   }
   for (const key of LIBRARY_INSTRUCTIONAL_PATCH_KEYS) {
     if (key === 'assessment' || key === 'comments' || key === 'annotations' || !Object.hasOwn(patch, key)) continue;
+    if (key === 'quiz_mode') {
+      if (!isAssignmentNode) continue;
+      if (patch.quiz_mode) node.quiz_mode = true;
+      else delete node.quiz_mode;
+      continue;
+    }
     node[key] = structuredClone(patch[key]);
   }
   return next;

@@ -29,9 +29,11 @@ export function mountAuthoringQuiz({
   const currentItem = () => (typeof getItem === 'function' ? getItem() : null) || entry || {};
 
   let quizMode = Boolean(
-    isAssignment &&
-    (Array.isArray(currentItem().annotations) ? currentItem().annotations : [])
-      .some(a => a && a.purpose === 'quizQuestion')
+    isAssignment && (
+      currentItem().quiz_mode === true ||
+      (Array.isArray(currentItem().annotations) ? currentItem().annotations : [])
+        .some(a => a && a.purpose === 'quizQuestion')
+    )
   );
   let saving = false;
   let bar = null;
@@ -103,7 +105,7 @@ export function mountAuthoringQuiz({
             modeToggle.checked = false;
             return;
           }
-          if (timedCount > 0 && typeof updateInstruction === 'function') {
+          if (typeof updateInstruction === 'function') {
             saving = true;
             syncVisibility();
             try {
@@ -113,13 +115,14 @@ export function mountAuthoringQuiz({
                 .filter(a => !a || a.purpose !== 'timedInstruction');
               await updateInstruction({
                 comments: Array.isArray(latest.comments) ? latest.comments : [],
-                annotations: nextAnnotations
+                annotations: nextAnnotations,
+                quiz_mode: true
               });
               releaseUnusedPins?.();
             } catch (error) {
               quizMode = false;
               modeToggle.checked = false;
-              report?.(error?.message || 'Could not delete existing timestamps.');
+              report?.(error?.message || 'Could not enable Quiz mode.');
               saving = false;
               syncVisibility();
               discussion?.syncQuizMode?.();
@@ -142,30 +145,31 @@ export function mountAuthoringQuiz({
               modeToggle.checked = true;
               return;
             }
-            if (typeof updateInstruction === 'function') {
-              saving = true;
+          }
+          if (typeof updateInstruction === 'function') {
+            saving = true;
+            syncVisibility();
+            try {
+              discussion?.evaluationPanel?.close?.(true);
+              const latest = currentItem();
+              const nextAnnotations = (Array.isArray(latest.annotations) ? latest.annotations : [])
+                .filter(a => !a || a.purpose !== 'quizQuestion');
+              await updateInstruction({
+                comments: Array.isArray(latest.comments) ? latest.comments : [],
+                annotations: nextAnnotations,
+                quiz_mode: false
+              });
+              releaseUnusedPins?.();
+            } catch (error) {
+              quizMode = true;
+              modeToggle.checked = true;
+              report?.(error?.message || 'Could not disable Quiz mode.');
+              saving = false;
               syncVisibility();
-              try {
-                discussion?.evaluationPanel?.close?.(true);
-                const latest = currentItem();
-                const nextAnnotations = (Array.isArray(latest.annotations) ? latest.annotations : [])
-                  .filter(a => !a || a.purpose !== 'quizQuestion');
-                await updateInstruction({
-                  comments: Array.isArray(latest.comments) ? latest.comments : [],
-                  annotations: nextAnnotations
-                });
-                releaseUnusedPins?.();
-              } catch (error) {
-                quizMode = true;
-                modeToggle.checked = true;
-                report?.(error?.message || 'Could not delete existing quiz questions.');
-                saving = false;
-                syncVisibility();
-                discussion?.syncQuizMode?.();
-                return;
-              } finally {
-                saving = false;
-              }
+              discussion?.syncQuizMode?.();
+              return;
+            } finally {
+              saving = false;
             }
           }
           quizMode = false;

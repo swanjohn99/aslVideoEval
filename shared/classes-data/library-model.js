@@ -132,7 +132,7 @@ function validateLibraryItemContent(node,context,{requireSlot=false,seenSlots=nu
   }
   const required=requireSlot?['id','slot_id','type','title']:['id','type','title'];
   const optional=node.type==='assignment'
-    ?['comments','annotations','expected_response_format']
+    ?['comments','annotations','quiz_mode','expected_response_format']
     :['comments','annotations'];
   keys(node,required,optional,context);
   id(node.id,context+' id');
@@ -147,6 +147,9 @@ function validateLibraryItemContent(node,context,{requireSlot=false,seenSlots=nu
   if(!node.title.trim())fail('Empty title');
   const expectedOwner=rootOwner?{...rootOwner,itemId:node.id}:null;
   validateLibraryInstructions(node,expectedOwner);
+  if(node.type==='assignment'&&own(node,'quiz_mode')){
+    bool(node.quiz_mode,'quiz_mode');
+  }
   if(node.type==='assignment'&&own(node,'expected_response_format')){
     oneOf(node.expected_response_format,EXPECTED_RESPONSE_MODES,'expected_response_format');
   }
@@ -185,7 +188,7 @@ export function validateLibraryEntry(entry){
   let extraReq=[],extraOpt=[];
   if(entry.library_type==='class')extraReq=['units'];
   else if(entry.library_type==='unit')extraReq=['items'];
-  else if(entry.library_type==='assignment')extraOpt=['comments','annotations','expected_response_format'];
+  else if(entry.library_type==='assignment')extraOpt=['comments','annotations','quiz_mode','expected_response_format'];
   else if(entry.library_type==='response')extraOpt=['description','asset_id','video_replaced_at'];
   else extraOpt=['comments','annotations'];
 
@@ -218,6 +221,9 @@ export function validateLibraryEntry(entry){
   }else{
     const rootOwner={scope:'library',libraryType:entry.library_type,entryId:entry.id,itemId:entry.id};
     validateLibraryInstructions(entry,rootOwner);
+    if(entry.library_type==='assignment'&&own(entry,'quiz_mode')){
+      bool(entry.quiz_mode,'quiz_mode');
+    }
     if(entry.library_type==='assignment'&&own(entry,'expected_response_format')){
       oneOf(entry.expected_response_format,EXPECTED_RESPONSE_MODES,'expected_response_format');
     }
@@ -239,6 +245,9 @@ function exportReusableRecords(node,newOwner,allocate){
 function exportAssignmentPayload(node,newOwner,allocate){
   /** @type {any} */
   const out=exportReusableRecords(node,newOwner,allocate);
+  if(own(node,'quiz_mode')&&node.quiz_mode===true){
+    out.quiz_mode=true;
+  }
   if(own(node,'expected_response_format')&&VALID_RESPONSE_MODES.includes(node.expected_response_format)){
     out.expected_response_format=node.expected_response_format;
   }else if(node.assessment?.type==='submission'){

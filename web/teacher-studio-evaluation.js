@@ -190,7 +190,7 @@ export function mountTeacherEvaluation(root, {
   quizStudentView.innerHTML = `
     <p data-eval-quiz-student-prompt></p>
     <div class="unit-checkpoint-choices" data-eval-quiz-student-choices></div>
-    <textarea rows="3" data-eval-quiz-student-text placeholder="Type your answer…" hidden></textarea>
+    <textarea rows="3" maxlength="4000" data-eval-quiz-student-text placeholder="Type your answer…" hidden></textarea>
     <p class="muted" data-eval-quiz-student-status hidden></p>
     <div class="unit-checkpoint-actions">
       <button type="button" class="primary small" data-eval-quiz-student-submit data-testid="eval-quiz-student-submit">Submit answer</button>
@@ -682,6 +682,10 @@ export function mountTeacherEvaluation(root, {
       const trimmed = quizStudentText.value.trim();
       if (!trimmed) {
         report('Enter an answer to continue.', true);
+        return;
+      }
+      if (trimmed.length > 4000) {
+        report('Written quiz answer must be 4,000 characters or fewer.', true);
         return;
       }
       textAnswer = trimmed;
