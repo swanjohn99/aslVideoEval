@@ -21,7 +21,7 @@ If the Library type is wrong, the message tells you where to import the file. Yo
 
 ## What travels with Library entries {#what-travels}
 
-Library entries store instructional material (titles, text instructions, videos, attachments, and quiz questions). Student work, class discussions, schedules, publication status, student access lists, and recording restrictions stay with the class. For Assignment Library entries, only the expected response format travels as a default.
+Library entries store instructional material (titles, text instructions, videos, attachments, and quiz questions). Student work, class discussions, schedules, publication status, student access lists, and recording restrictions stay with the class. Assignment Library entries preserve the expected response format for submissions or the quiz type and questions for quizzes. ZIP exports also include the videos and attachments referenced by these instructions.
 
 ## Protecting started assignments when linked content changes {#splitting-locked-assignments}
 

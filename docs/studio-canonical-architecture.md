@@ -72,9 +72,7 @@ Separate D1 and IndexedDB storage ownership is preserved without schema resets:
 1. **Teacher Feedback Library Integration**:
    - `web/studio-workspace-responses.js`: defines `FEEDBACK_LIBRARY_DEFERRED_REASON` for the disabled controls.
    - `web/teacher-studio-evaluation.js`: `#studio-evaluation-editor-library` and `#studio-evaluation-feedback-save-library` remain in the approved `#feedback-panel` template and are disabled.
-3. **ZIP Import / Export for Affected Instructional Libraries**:
-   - `web/teaching-library-transfer.js`: `assertLibraryZipEnabled(libraryType)` gates `exportLibraryZip`, `preflightLibraryZip`, `previewLibraryZip`, and `importLibraryZip` for `class`, `unit`, `lesson`, and `assignment` with `ZIP_TRANSFER_DEFERRED` (`ZIP_TRANSFER_DEFERRED_REASON`), while keeping `web/library-zip.js` container infrastructure intact.
-4. **Student Class Archive for Affected Content**:
+2. **Student Class Archive for Affected Content**:
    - `shared/classes-data/class-archive-projection.js`: `projectClassArchive` throws `ARCHIVE_DEFERRED` (`STUDENT_ARCHIVE_DEFERRED_REASON`).
    - `cloudflare/class-archive.js`: `loadClassArchiveManifest` throws `503 ARCHIVE_DEFERRED`, preserving `resolveArchiveMediaDescriptors` and `verifyArchiveFinalizeMedia` for Phase 2.
 

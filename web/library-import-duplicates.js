@@ -48,9 +48,9 @@ function recordDigest(record) {
   return `fp:${record.digestAlg || DIGEST_ALG}:${record.digest}:${record.size}`;
 }
 
-async function readMockFingerprint(mockRead) {
-  if (typeof mockRead !== 'function') return null;
-  try { return await fingerprintBlob(await mockRead()); }
+async function readBlobFingerprint(readBlob) {
+  if (typeof readBlob !== 'function') return null;
+  try { return await fingerprintBlob(await readBlob()); }
   catch { return null; }
 }
 
@@ -58,7 +58,7 @@ export function createLocalMediaFingerprinter({storage} = {}) {
   const videoCache = new Map();
   const attachmentCache = new Map();
 
-  async function resolveStoredOrMock(id, cache, mockRead) {
+  async function resolveFingerprint(id, cache, readBlob) {
     if (typeof id !== 'string' || !id) return null;
     if (cache.has(id)) return cache.get(id);
     const fromRecord = recordDigest(storage?.records?.get?.(id));
@@ -69,17 +69,16 @@ export function createLocalMediaFingerprinter({storage} = {}) {
     if (session?.store && owner) {
       await session.ready;
       fp = await lookupStoreFingerprint(id, {store: session.store, owner});
-    } else {
-      fp = await readMockFingerprint(mockRead);
     }
+    if (!fp) fp = await readBlobFingerprint(readBlob);
     const result = fp || `ref:${id}`;
     cache.set(id, result);
     return result;
   }
 
   return {
-    video: id => resolveStoredOrMock(id, videoCache, storage?.videoBlob ? () => storage.videoBlob(id) : null),
-    attachment: node => resolveStoredOrMock(node?.id, attachmentCache, storage?.attachmentBlob ? () => storage.attachmentBlob(node) : null)
+    video: id => resolveFingerprint(id, videoCache, storage?.videoBlob ? () => storage.videoBlob(id) : null),
+    attachment: node => resolveFingerprint(node?.id, attachmentCache, storage?.attachmentBlob ? () => storage.attachmentBlob(node) : null)
   };
 }
 
@@ -147,11 +146,42 @@ function normalizeQuiz(quiz) {
   };
 }
 
+async function normalizeStudioRecord(record, fingerprinter, commentPositions, videoPositions) {
+  const {id: _id, owner: _owner, authorId: _authorId, authorRole: _authorRole,
+    authorName: _authorName, createdAt: _createdAt, updatedAt: _updatedAt,
+    parentId, videoInstanceId, content, ...fields} = record;
+  const videos = [];
+  for (const {instanceId: _instanceId, assetId, ...placement} of content.videos) {
+    videos.push({...placement, media: await fingerprinter.video(assetId)});
+  }
+  return {
+    ...fields,
+    parentId: commentPositions.get(parentId) ?? null,
+    videoInstanceId: videoPositions.get(videoInstanceId) ?? null,
+    content: {richText: await normalizeRichNode(content.richText, fingerprinter), videos}
+  };
+}
+
 async function normalizeItem(item, fingerprinter) {
   const videoRef = item.local_id || item.asset_id || null;
+  const sourceComments = Array.isArray(item.comments) ? item.comments : [];
+  const commentPositions = new Map();
+  const videoPositions = new Map();
+  for (const [index, comment] of sourceComments.entries()) {
+    if (comment?.id) commentPositions.set(comment.id, index);
+    for (const [position, video] of (comment?.content?.videos || []).entries()) {
+      videoPositions.set(video.instanceId, [index, position]);
+    }
+  }
   const comments = [];
-  for (const c of Array.isArray(item.comments) ? item.comments : []) {
-    comments.push(await normalizeComment(c, fingerprinter));
+  for (const comment of sourceComments) {
+    comments.push(comment?.content
+      ? await normalizeStudioRecord(comment, fingerprinter, commentPositions, videoPositions)
+      : await normalizeComment(comment, fingerprinter));
+  }
+  const annotations = [];
+  for (const annotation of item.annotations || []) {
+    annotations.push(await normalizeStudioRecord(annotation, fingerprinter, commentPositions, videoPositions));
   }
   return {
     type: item.type || item.library_type || 'lesson',
@@ -159,6 +189,8 @@ async function normalizeItem(item, fingerprinter) {
     description: await normalizeRichNode(item.description ?? null, fingerprinter),
     video: videoRef ? await fingerprinter.video(videoRef) : null,
     comments,
+    annotations,
+    assessment: item.assessment || null,
     expected_response_format: item.expected_response_format || null,
     quiz: normalizeQuiz(item.quiz)
   };
