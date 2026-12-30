@@ -718,7 +718,7 @@ export function createClassesAdapter({
     };
   }
 
-  async function syncRemoteClassItem(item,remoteList){
+  async function syncRemoteClassItem(item,remoteList,pendingDeferred){
     if(Number.isSafeInteger(item.member_count)&&item.member_count>=0){
       memberCounts.set(item.class_id,item.member_count);
     }
@@ -743,7 +743,7 @@ export function createClassesAdapter({
         member_count:item.member_count??0,
         updated_at:item.updated_at??null
       },local?.serial);
-      if(hasLibraryReferences(fetched.course))meta=await classStore.setSyncMeta({library_deferred:{...meta.library_deferred,[item.class_id]:remoteList.library_revision??0}});
+      if(hasLibraryReferences(fetched.course))pendingDeferred[item.class_id]=remoteList.library_revision??0;
     }else{
       records[item.class_id]=buildReadOnlyRecord(item,fetched);
     }
@@ -781,6 +781,36 @@ export function createClassesAdapter({
     }
   }
 
+  async function syncRemoteClassItems(remoteList){
+    const pendingDeferred={};
+    if(!remoteList.length)return;
+    let nextIndex=0;
+    const width=Math.min(4,remoteList.length);
+    await Promise.all(Array.from({length:width},async()=>{
+      while(nextIndex<remoteList.length&&!closed){
+        await syncRemoteClassItem(remoteList[nextIndex++],remoteList,pendingDeferred);
+      }
+    }));
+    if(owns()&&Object.keys(pendingDeferred).length){
+      meta=await classStore.setSyncMeta({library_deferred:{...meta.library_deferred,...pendingDeferred}});
+    }
+  }
+
+  async function flushProposedOutboxes(){
+    if(!owns())return;
+    for(const [id,record] of Object.entries(records)){
+      if(backgroundAutosave&&autosave&&(record.dirty||record.outbox)){
+        scheduleBackgroundCommit(id);
+      }else if(record.outbox?.proposed){
+        if(record.outbox.pending_media&&backgroundAutosave){
+          scheduleBackgroundCommit(id);
+        }else{
+          await commitClassInternal(id);
+        }
+      }
+    }
+  }
+
   async function fresh({beforeFresh=null,activeOnly=true,recheck=true,alreadyHydrated=false}={}){
     if(!alreadyHydrated&&owns())await hydrateLocal();
     if(!online()){
@@ -793,17 +823,7 @@ export function createClassesAdapter({
     }
     try{
       const baseline=new Map(Object.entries(records));
-      if(owns())for(const [id,record] of Object.entries(records)){
-        if(backgroundAutosave&&autosave&&(record.dirty||record.outbox)){
-          scheduleBackgroundCommit(id);
-        }else if(record.outbox?.proposed){
-          if(record.outbox.pending_media&&backgroundAutosave){
-            scheduleBackgroundCommit(id);
-          }else{
-            await commitClassInternal(id);
-          }
-        }
-      }
+      await flushProposedOutboxes();
       const {revisions:remoteList,preserveInactive}=background?
         {revisions:await transport.readRevisions({active:1}),preserveInactive:true}:await readTeacherRevisionScope(
         transport,{activeOnly,cachedInactiveRevision:meta?.inactive_classes_revision});
@@ -820,7 +840,7 @@ export function createClassesAdapter({
 
       // Download only clean classes whose revision changed (or new remote classes).
       // Dirty / outbox classes are preserved untouched.
-      for(const item of remoteList)await syncRemoteClassItem(item,remoteList);
+      await syncRemoteClassItems(remoteList);
       if(owns()&&Number.isSafeInteger(remoteList.library_revision)){
         const result=await reconcileLibraryChanges({revision:remoteList.library_revision,meta,records,activity:assignmentActivity,
           accountId:namespace.accountId,controller,canWrite:owns,now:now(),

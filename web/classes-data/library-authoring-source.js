@@ -32,6 +32,12 @@ function assertEditable({workspace, canEdit}) {
 }
 
 async function assertNotBlocked(workspace, entryId) {
+  if (typeof workspace?.isBlocked === 'function') {
+    if (await workspace.isBlocked(entryId)) {
+      throw Error('Retry or resolve the pending Library change first.');
+    }
+    return;
+  }
   if (typeof workspace?.records !== 'function') return;
   const records = await workspace.records();
   const rec = records.find(row => row?.id === entryId);

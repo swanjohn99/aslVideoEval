@@ -1,9 +1,9 @@
 // Per-entry compressed Library blob persistence in D1 (library_blobs).
 // Supports Class templates, Unit Library entries, Assignments, and Lessons.
-import {readBounded} from '../shared/classes-data/workspace-binary-limits.js';
 import {LIBRARY_TYPES, validateLibraryEntry} from '../shared/classes-data/library-model.js';
 import {VALID_RESPONSE_MODES} from '../shared/classes-data/instructional-content.js';
 import {collectMediaAssetIds, syncMediaReferences, referenceUpdateParams} from './media-references.js';
+import {gunzipJson, gzipJson, runBatch} from './gzip-json.js';
 
 const MAX_LIBRARY_BLOB_BYTES=1_800_000;
 const MAX_LIBRARY_JSON_BYTES=10_000_000;
@@ -12,16 +12,21 @@ const primary=db=>db.withSession?.('first-primary')??db;
 const changed=()=>Object.assign(new Error('A newer version of this Library entry was saved. Load the latest version before saving.'),{code:'WORKSPACE_CHANGED',status:409});
 const invalid=(message,status=400)=>Object.assign(new Error(message),{code:'INVALID_DOCUMENT',status});
 
-async function gunzipLibraryJson(blob){
-  const bytes=blob instanceof Uint8Array?blob:new Uint8Array(blob);
-  const raw=await readBounded(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),MAX_LIBRARY_JSON_BYTES);
-  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
-}
+const gunzipLibraryJson=blob=>gunzipJson(blob,MAX_LIBRARY_JSON_BYTES);
+const gzipLibraryJson=value=>gzipJson(value,{
+  maxJsonBytes:MAX_LIBRARY_JSON_BYTES,
+  maxBlobBytes:MAX_LIBRARY_BLOB_BYTES,
+  onTooLarge:()=>invalid('Library entry exceeds size limit.',413)
+});
 
-async function gzipLibraryJson(value){
-  const raw=new TextEncoder().encode(JSON.stringify(value));
-  if(raw.byteLength>MAX_LIBRARY_JSON_BYTES)throw invalid('Library entry exceeds size limit.',413);
-  return new Uint8Array(await readBounded(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip')),MAX_LIBRARY_BLOB_BYTES));
+async function queryInChunks(db,ids,buildStmt,chunkSize=80){
+  if(!ids.length)return [];
+  const statements=[];
+  for(let offset=0;offset<ids.length;offset+=chunkSize){
+    const slice=ids.slice(offset,offset+chunkSize);
+    statements.push(buildStmt(slice,slice.map(()=>'?').join(',')));
+  }
+  return runBatch(db,statements);
 }
 
 function collectNestedLinkTargets(doc){
@@ -56,13 +61,11 @@ async function verifyLinkTargets(db,ownerId,entryId,targets){
   }
   const uniqueIds=[...new Set(targets.map(t=>t.library_id))];
   const found=new Map();
-  for(let offset=0;offset<uniqueIds.length;offset+=80){
-    const slice=uniqueIds.slice(offset,offset+80);
-    const placeholders=slice.map(()=>'?').join(',');
-    const {results}=await db.prepare(
-      `SELECT entry_id,library_type FROM library_blobs WHERE owner_id=? AND entry_id IN (${placeholders})`
-    ).bind(ownerId,...slice).all();
-    for(const row of results||[])found.set(row.entry_id,row.library_type);
+  const batches=await queryInChunks(db,uniqueIds,(slice,placeholders)=>db.prepare(
+    `SELECT entry_id,library_type FROM library_blobs WHERE owner_id=? AND entry_id IN (${placeholders})`
+  ).bind(ownerId,...slice));
+  for(const res of batches){
+    for(const row of res?.results||[])found.set(row.entry_id,row.library_type);
   }
   // Only accepted blob entries can be linked. In particular, a retained
   // relational row must never make a deleted blob appear available.
@@ -78,26 +81,31 @@ async function verifyLinkTargets(db,ownerId,entryId,targets){
 }
 
 async function verifyOwnedMedia(db,ownerId,assetIds){
+  if(!assetIds.length)return;
   const videoIds=assetIds.filter(id=>!id.startsWith('attachment:'));
   const attachmentIds=assetIds.filter(id=>id.startsWith('attachment:'));
+  const statements=[];
+  const expected=[];
   for(let offset=0;offset<videoIds.length;offset+=80){
     const slice=videoIds.slice(offset,offset+80);
     const placeholders=slice.map(()=>'?').join(',');
-    const {results}=await db.prepare(
+    statements.push(db.prepare(
       `SELECT id FROM assets WHERE owner_id=? AND archive_deleted_at IS NULL AND id IN (${placeholders})`
-    ).bind(ownerId,...slice).all();
-    if((results||[]).length!==slice.length){
-      throw Object.assign(new Error('Referenced video is unavailable to this teacher.'),{code:'FORBIDDEN',status:403});
-    }
+    ).bind(ownerId,...slice));
+    expected.push({count:slice.length,message:'Referenced video is unavailable to this teacher.'});
   }
   for(let offset=0;offset<attachmentIds.length;offset+=80){
     const slice=attachmentIds.slice(offset,offset+80);
     const placeholders=slice.map(()=>'?').join(',');
-    const {results}=await db.prepare(
+    statements.push(db.prepare(
       `SELECT id FROM rich_text_attachments WHERE owner_id=? AND ready=1 AND id IN (${placeholders})`
-    ).bind(ownerId,...slice).all();
-    if((results||[]).length!==slice.length){
-      throw Object.assign(new Error('Referenced attachment is unavailable to this teacher.'),{code:'FORBIDDEN',status:403});
+    ).bind(ownerId,...slice));
+    expected.push({count:slice.length,message:'Referenced attachment is unavailable to this teacher.'});
+  }
+  const results=await runBatch(db,statements);
+  for(let i=0;i<expected.length;i++){
+    if((results[i]?.results||[]).length!==expected[i].count){
+      throw Object.assign(new Error(expected[i].message),{code:'FORBIDDEN',status:403});
     }
   }
 }
@@ -106,18 +114,25 @@ export async function loadTeacherLibraryRevisions(database,ownerId,{libraryType=
   if(!validId(ownerId))throw new TypeError('Invalid owner ID');
   if(libraryType!==null&&!LIBRARY_TYPES.includes(libraryType))throw new TypeError('Invalid library type');
   const db=primary(database);
-  await ensureLegacyLibraryRollout(db,ownerId);
   const typeSql=libraryType?' AND library_type=?':'';
   const bindings=libraryType?[ownerId,libraryType]:[ownerId];
-  const [syncRow,entriesRes]=await Promise.all([
-    db.prepare('SELECT library_revision FROM teacher_sync_revisions WHERE teacher_id=?').bind(ownerId).first(),
-    db.prepare(`
+  const revStmt=()=>db.prepare('SELECT library_revision FROM teacher_sync_revisions WHERE teacher_id=?').bind(ownerId);
+  const entriesStmt=()=>db.prepare(`
       SELECT entry_id,library_type,revision,updated_at,last_save_id
       FROM library_blobs
       WHERE owner_id=?${typeSql}
       ORDER BY entry_id
-    `).bind(...bindings).all()
+    `).bind(...bindings);
+  let [rolloutRes,syncRes,entriesRes]=await runBatch(db,[
+    db.prepare('SELECT owner_id FROM library_rollout_queue WHERE owner_id=? AND completed_at IS NULL').bind(ownerId),
+    revStmt(),
+    entriesStmt()
   ]);
+  if(rolloutRes?.results?.[0]){
+    await ensureLegacyLibraryRollout(db,ownerId);
+    [syncRes,entriesRes]=await runBatch(db,[revStmt(),entriesStmt()]);
+  }
+  const syncRow=syncRes?.results?.[0];
   return {
     library_revision:Number(syncRow?.library_revision||0),
     entries:(entriesRes?.results||[]).map(row=>({
@@ -154,6 +169,40 @@ function matchingCreateReceipt(existing,{ownerId,entryId,libraryType,revision,sa
   return {entry_id:entryId,library_type:existing.library_type,revision:existing.revision,save_id:saveId,updated_at:existing.updated_at};
 }
 
+async function checkExistingLibraryHead(db,ownerId,entryId,{library_type,base_revision,revision,save_id}){
+  const existing=await db.prepare(
+    'SELECT owner_id,library_type,revision,last_save_id,updated_at FROM library_blobs WHERE entry_id=? AND owner_id=?'
+  ).bind(entryId,ownerId).first();
+  if(!existing)throw changed();
+  if(existing.revision===revision&&existing.last_save_id===save_id){
+    return {entry_id:entryId,library_type:existing.library_type,revision:existing.revision,save_id,updated_at:existing.updated_at};
+  }
+  if(existing.revision!==base_revision)throw changed();
+  if(existing.library_type!==library_type)throw invalid('Library entry type cannot change.');
+  return null;
+}
+
+async function insertNewLibraryEntry(db,{entryId,ownerId,library_type,revision,save_id,data,now,refs}){
+  try{
+    await db.prepare(`
+      INSERT INTO library_blobs(entry_id,owner_id,library_type,revision,last_save_id,data,updated_at,asset_set_signature,asset_set_pending_ids)
+      VALUES(?,?,?,?,?,?,?,?,?)
+    `).bind(entryId,ownerId,library_type,revision,save_id,data,now,refs.signature,refs.json).run();
+    return {entry_id:entryId,library_type,revision,save_id,updated_at:now};
+  }catch(error){
+    if(String(error).includes('Ready non-retired media required')){
+      throw invalid('Referenced media is no longer ready.',409);
+    }
+    const existing=await db.prepare(
+      'SELECT owner_id,library_type,revision,last_save_id,updated_at FROM library_blobs WHERE entry_id=?'
+    ).bind(entryId).first();
+    const replay=matchingCreateReceipt(existing,{ownerId,entryId,libraryType:library_type,revision,saveId:save_id});
+    if(replay)return replay;
+    if(existing||String(error).includes('WORKSPACE_CHANGED')||String(error).includes('UNIQUE'))throw changed();
+    throw error;
+  }
+}
+
 export async function saveTeacherLibraryEntry(database,ownerId,entryId,{library_type,base_revision,save_id,data},now=Date.now()){
   if(!validId(ownerId)||!validId(entryId)||!validId(save_id)||!LIBRARY_TYPES.includes(library_type)||
     !Number.isSafeInteger(base_revision)||base_revision<0||base_revision>=Number.MAX_SAFE_INTEGER||
@@ -164,51 +213,31 @@ export async function saveTeacherLibraryEntry(database,ownerId,entryId,{library_
   const db=primary(database);
   const revision=base_revision+1;
 
+  if(base_revision>0){
+    const replay=await checkExistingLibraryHead(db,ownerId,entryId,{library_type,base_revision,revision,save_id});
+    if(replay)return replay;
+  }
+
   let doc;
   try{doc=await gunzipLibraryJson(data);}
   catch{throw invalid('Invalid gzip library document');}
-  try{doc=validateLibraryEntry(doc);}
+  try{doc=validateLibraryEntry(doc,{clone:false,canonicalize:false});}
   catch(error){throw invalid(error.message,error.status||422);}
   if(doc.id!==entryId||doc.library_type!==library_type){
     throw invalid('Library entry identity or type mismatch.');
   }
 
   const targets=collectNestedLinkTargets(doc);
-  await verifyLinkTargets(db,ownerId,entryId,targets);
   const mediaIds=collectMediaAssetIds(doc);
-  await verifyOwnedMedia(db,ownerId,mediaIds);
-  const refs=await syncMediaReferences(mediaIds);
+  const [,,refs]=await Promise.all([
+    verifyLinkTargets(db,ownerId,entryId,targets),
+    verifyOwnedMedia(db,ownerId,mediaIds),
+    syncMediaReferences(mediaIds)
+  ]);
 
   if(base_revision===0){
-    try{
-      await db.prepare(`
-        INSERT INTO library_blobs(entry_id,owner_id,library_type,revision,last_save_id,data,updated_at,asset_set_signature,asset_set_pending_ids)
-        VALUES(?,?,?,?,?,?,?,?,?)
-      `).bind(entryId,ownerId,library_type,revision,save_id,data,now,refs.signature,refs.json).run();
-      return {entry_id:entryId,library_type,revision,save_id,updated_at:now};
-    }catch(error){
-      if(String(error).includes('Ready non-retired media required')){
-        throw invalid('Referenced media is no longer ready.',409);
-      }
-      const existing=await db.prepare(
-        'SELECT owner_id,library_type,revision,last_save_id,updated_at FROM library_blobs WHERE entry_id=?'
-      ).bind(entryId).first();
-      const replay=matchingCreateReceipt(existing,{ownerId,entryId,libraryType:library_type,revision,saveId:save_id});
-      if(replay)return replay;
-      if(existing||String(error).includes('WORKSPACE_CHANGED')||String(error).includes('UNIQUE'))throw changed();
-      throw error;
-    }
+    return insertNewLibraryEntry(db,{entryId,ownerId,library_type,revision,save_id,data,now,refs});
   }
-
-  const existing=await db.prepare(
-    'SELECT owner_id,library_type,revision,last_save_id,updated_at FROM library_blobs WHERE entry_id=? AND owner_id=?'
-  ).bind(entryId,ownerId).first();
-  if(!existing)throw changed();
-  if(existing.revision===revision&&existing.last_save_id===save_id){
-    return {entry_id:entryId,library_type:existing.library_type,revision:existing.revision,save_id,updated_at:existing.updated_at};
-  }
-  if(existing.revision!==base_revision)throw changed();
-  if(existing.library_type!==library_type)throw invalid('Library entry type cannot change.');
 
   try{
     const result=await db.prepare(`

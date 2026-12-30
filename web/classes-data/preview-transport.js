@@ -27,7 +27,8 @@ export function createLibraryDecoder(){
     return result;
   };
   function release(){
-    idle=setTimeout(()=>{session.worker?.terminate();session.worker=null;},1000);
+    idle=setTimeout(()=>{session.worker?.terminate();session.worker=null;},5000);
+    /** @type {any} */ (idle)?.unref?.();
   }
 }
 

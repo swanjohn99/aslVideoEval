@@ -16,14 +16,12 @@ import {
   hashJson,
   digest
 } from './contracts.js';
-import {validateInstructionalContent, validateResponseModeOverride} from './instructional-content.js';
+import {VALID_RESPONSE_MODES, validateInstructionalContent, validateResponseModeOverride} from './instructional-content.js';
 import {validateScheduleHierarchy, participationWindow} from './scheduling.js';
 import {instructionSnapshot as protectedAssignmentBody} from './protected-instructions.js';
-import {
-  validateAnnotation,
-  validateAnnotationTarget,
-  validateComment
-} from './studio-records.js';
+import {validateInstructionRecords} from './studio-records.js';
+
+const validTimezones = new Set();
 
 export function newEntityId() {
   return globalThis.crypto.randomUUID();
@@ -82,10 +80,13 @@ function classHeader(v) {
   if (own(v, 'synced_library_revision')) nullable(v.synced_library_revision, x => integer(x, 'synced_library_revision'));
   validateLibraryLinkFields(v);
   string(v.timezone);
-  try {
-    new Intl.DateTimeFormat('en-US', {timeZone: v.timezone});
-  } catch {
-    fail('Invalid IANA timezone', 'INVALID_SCHEDULE', {entity_ids: [v.id]});
+  if (!validTimezones.has(v.timezone)) {
+    try {
+      new Intl.DateTimeFormat('en-US', {timeZone: v.timezone});
+      validTimezones.add(v.timezone);
+    } catch {
+      fail('Invalid IANA timezone', 'INVALID_SCHEDULE', {entity_ids: [v.id]});
+    }
   }
   if (typeof v.deadline_time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v.deadline_time)) {
     fail('Invalid deadline time', 'INVALID_SCHEDULE', {entity_ids: [v.id]});
@@ -103,33 +104,11 @@ function unitHeader(v) {
 }
 
 function validateItemInstructions(v, courseId) {
-  const expectedOwner = {scope: 'class', classId: courseId, itemId: v.id};
-  const comments = [];
-  const seenCommentIds = new Set();
-  if (own(v, 'comments')) {
-    array(v.comments, c => {
-      const validated = validateComment(c, {
-        expectedOwner,
-        allowedPurposes: ['instruction']
-      });
-      if (seenCommentIds.has(validated.id)) fail('Duplicate instruction Comment ID');
-      seenCommentIds.add(validated.id);
-      comments.push(validated);
-    }, 'instruction comments', 500);
-  }
-  const seenAnnotationIds = new Set();
-  if (own(v, 'annotations')) {
-    const allowedPurposes = v.type === 'assignment' ? ['timedInstruction', 'quizQuestion'] : ['timedInstruction'];
-    array(v.annotations, a => {
-      const validated = validateAnnotation(a, {
-        expectedOwner,
-        allowedPurposes
-      });
-      if (seenAnnotationIds.has(validated.id)) fail('Duplicate instruction Annotation ID');
-      seenAnnotationIds.add(validated.id);
-      validateAnnotationTarget(validated, comments);
-    }, 'instruction annotations', 500);
-  }
+  validateInstructionRecords(v, {scope: 'class', classId: courseId, itemId: v.id}, {
+    commentsLabel: 'instruction comments',
+    annotationsLabel: 'instruction annotations',
+    allowedAnnotationPurposes: v.type === 'assignment' ? ['timedInstruction', 'quizQuestion'] : ['timedInstruction']
+  });
 }
 
 function itemHeader(v, courseId) {
@@ -149,7 +128,7 @@ function itemHeader(v, courseId) {
     bool(v.quiz_mode, 'quiz_mode');
   }
   if (v.type === 'assignment' && own(v, 'expected_response_format')) {
-    oneOf(v.expected_response_format, ['video', 'written', 'both', 'choice'], 'expected_response_format');
+    oneOf(v.expected_response_format, VALID_RESPONSE_MODES, 'expected_response_format');
   }
   if (v.type === 'assignment' && own(v, 'response_mode_override')) {
     validateResponseModeOverride(v.response_mode_override);
@@ -223,14 +202,14 @@ export async function* validateClass(records, {seen = new Set(), verifyDefinitio
   if (!course) fail('Missing class root');
 }
 
-export async function validateSingleClass(course, {validateSchedule = true} = {}) {
+export async function validateSingleClass(course, {validateSchedule = true, clone = true} = {}) {
   object(course, 'class');
   const seen = new Set();
   for await (const record of validateClass(classRecords(course), {seen, clone: false})) {
     void record;
   }
   if (validateSchedule) validateScheduleHierarchy(course);
-  return JSON.parse(canonicalJson(course));
+  return clone ? JSON.parse(canonicalJson(course)) : course;
 }
 
 export async function validateWorkspace(v) {

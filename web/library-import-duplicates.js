@@ -22,13 +22,13 @@ export async function fingerprintBlob(blob) {
   return `fp:${DIGEST_ALG}:${digest}:${blob.size}`;
 }
 
-async function lookupStoreFingerprint(id, {store, owner}) {
+async function lookupStoreFingerprint(id, {store, owner, aliasIndex}) {
   const mediaKey = id.startsWith('local:') ? id.slice(6) : id;
   let media = store.getMedia ? await store.getMedia(mediaKey, owner) : null;
-  if (!media && !id.startsWith('local:') && store.listAssetAliases) {
-    const aliases = await store.listAssetAliases(owner);
-    const match = aliases.find(row => row?.assetId === id && row?.mediaId);
-    if (match) media = await store.getMedia(match.mediaId, owner);
+  if (!media && !id.startsWith('local:') && aliasIndex) {
+    const map = await aliasIndex();
+    const mediaId = map.get(id);
+    if (mediaId && store.getMedia) media = await store.getMedia(mediaId, owner);
   }
   if (!media) return null;
   if (media.digest && media.size) return `fp:${media.digestAlg || DIGEST_ALG}:${media.digest}:${media.size}`;
@@ -57,6 +57,20 @@ async function readBlobFingerprint(readBlob) {
 export function createLocalMediaFingerprinter({storage} = {}) {
   const videoCache = new Map();
   const attachmentCache = new Map();
+  let aliasMapPromise = null;
+  const getAliasIndex = (store, owner) => {
+    if (!store?.listAssetAliases) return null;
+    if (!aliasMapPromise) {
+      aliasMapPromise = store.listAssetAliases(owner).then(aliases => {
+        const map = new Map();
+        for (const row of aliases || []) {
+          if (row?.assetId && row?.mediaId && !map.has(row.assetId)) map.set(row.assetId, row.mediaId);
+        }
+        return map;
+      });
+    }
+    return aliasMapPromise;
+  };
 
   async function resolveFingerprint(id, cache, readBlob) {
     if (typeof id !== 'string' || !id) return null;
@@ -68,7 +82,11 @@ export function createLocalMediaFingerprinter({storage} = {}) {
     let fp;
     if (session?.store && owner) {
       await session.ready;
-      fp = await lookupStoreFingerprint(id, {store: session.store, owner});
+      fp = await lookupStoreFingerprint(id, {
+        store: session.store,
+        owner,
+        aliasIndex: session.store.listAssetAliases ? () => getAliasIndex(session.store, owner) : null
+      });
     }
     if (!fp) fp = await readBlobFingerprint(readBlob);
     const result = fp || `ref:${id}`;
@@ -254,6 +272,21 @@ function classifyArchiveEntry(seenByTitle, key, sig) {
   return 'new';
 }
 
+async function indexExistingEntriesByTitle({existingEntries, archiveTitleCounts, resolveExistingEntry, libraryType, localFp}) {
+  const seenByTitle = new Map();
+  for (const rawExisting of existingEntries) {
+    const rawKey = normalizeTitleKey(rawExisting?.title);
+    if (!archiveTitleCounts.has(rawKey)) continue;
+    const prepared = withLibraryType(await resolveExistingEntry(rawExisting), libraryType);
+    const key = normalizeTitleKey(prepared?.title);
+    if (!archiveTitleCounts.has(key)) continue;
+    const sig = await normalizeLibraryEntryForComparison(prepared, localFp);
+    if (!seenByTitle.has(key)) seenByTitle.set(key, new Set());
+    seenByTitle.get(key).add(sig);
+  }
+  return seenByTitle;
+}
+
 export async function analyzeLibraryZipDuplicates({
   archiveEntries = [],
   existingEntries = [],
@@ -264,26 +297,32 @@ export async function analyzeLibraryZipDuplicates({
 } = {}) {
   const localFp = createLocalMediaFingerprinter({storage});
   const archiveFp = createArchiveMediaFingerprinter(archive);
-  const seenByTitle = new Map();
-
-  for (const rawExisting of existingEntries) {
-    const prepared = withLibraryType(await resolveExistingEntry(rawExisting), libraryType);
-    const key = normalizeTitleKey(prepared?.title);
-    const sig = await normalizeLibraryEntryForComparison(prepared, localFp);
-    if (!seenByTitle.has(key)) seenByTitle.set(key, new Set());
-    seenByTitle.get(key).add(sig);
+  const archiveTitleCounts = new Map();
+  for (const raw of archiveEntries) {
+    const key = normalizeTitleKey(raw?.title);
+    archiveTitleCounts.set(key, (archiveTitleCounts.get(key) || 0) + 1);
   }
+  const seenByTitle = await indexExistingEntriesByTitle({
+    existingEntries,
+    archiveTitleCounts,
+    resolveExistingEntry,
+    libraryType,
+    localFp
+  });
 
   const items = [];
   const counts = {total: archiveEntries.length, newEntries: 0, identical: 0, sameTitleDifferentContent: 0};
 
   for (const [index, raw] of archiveEntries.entries()) {
     const prepared = withLibraryType(raw, libraryType);
-    const status = classifyArchiveEntry(
-      seenByTitle,
-      normalizeTitleKey(prepared?.title),
-      await normalizeLibraryEntryForComparison(prepared, archiveFp)
-    );
+    const key = normalizeTitleKey(prepared?.title);
+    const status = !seenByTitle.has(key) && (archiveTitleCounts.get(key) || 0) <= 1
+      ? 'new'
+      : classifyArchiveEntry(
+        seenByTitle,
+        key,
+        await normalizeLibraryEntryForComparison(prepared, archiveFp)
+      );
     if (status === 'identical') counts.identical++;
     else if (status === 'same_title_different_content') counts.sameTitleDifferentContent++;
     else counts.newEntries++;

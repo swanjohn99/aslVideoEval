@@ -225,8 +225,12 @@ export async function startStudentClasses({
     onJump:year=>jumpToClassYear($('teaching-classes'),year)
   });
 
+  let refreshQueued=false;
   function refreshOrganizer(){
+    if(refreshQueued)return;
+    refreshQueued=true;
     loadChain=loadChain.catch(()=>{}).then(async()=>{
+      refreshQueued=false;
       await organizer.load(accountId,'participating',coursesWithTagNames());
       organizerReady=true;
       renderRows();
