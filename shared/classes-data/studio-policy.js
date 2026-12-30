@@ -359,7 +359,9 @@ function evaluateTeacherFeedbackActions(ctx) {
  *   selectedVideoInstanceId?: string|null,
  *   hasPublishableFeedback?: boolean,
  *   viewerId?: string|null,
- *   readOnly?: boolean
+ *   readOnly?: boolean,
+ *   isQuizAssignment?: boolean,
+ *   isQuizMode?: boolean
  * }} context
  */
 export function evaluateStudioPolicy(context = {}) {

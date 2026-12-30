@@ -707,7 +707,7 @@ function isQuizCompleted(matchedItem,quizAnswers){
 function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,matchedItem=null}){
   const doc=readSubmissionDocument(current);
   const nextComments=structuredClone(doc.comments);
-  const nextQuizAnswers=structuredClone(Array.isArray(doc.quizAnswers)?doc.quizAnswers:[]);
+  const nextQuizAnswers=structuredClone('quizAnswers' in doc&&Array.isArray(doc.quizAnswers)?doc.quizAnswers:[]);
   if(!patch||typeof patch!=='object'||Array.isArray(patch)){
     throw err('INVALID_REQUEST','Submission payload is required.',400);
   }

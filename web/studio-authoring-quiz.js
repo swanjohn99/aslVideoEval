@@ -9,9 +9,9 @@ function createEl(doc, tag, className = '', text = '') {
 }
 
 export function mountAuthoringQuiz({
-  root,
-  stage,
-  entry,
+  root = null,
+  stage = null,
+  entry = null,
   readOnly = false,
   isLocked = null,
   getItem = null,
@@ -89,14 +89,47 @@ export function mountAuthoringQuiz({
       bar.append(toggleLabel);
       headerHost.append(bar);
 
+      const applyQuizModeChange = async ({nextMode, removePurpose, errorMessage, successMessage}) => {
+        if (typeof updateInstruction === 'function') {
+          saving = true;
+          syncVisibility();
+          try {
+            discussion?.evaluationPanel?.close?.(true);
+            const latest = currentItem();
+            const nextAnnotations = (Array.isArray(latest.annotations) ? latest.annotations : [])
+              .filter(a => !a || a.purpose !== removePurpose);
+            await updateInstruction({
+              comments: Array.isArray(latest.comments) ? latest.comments : [],
+              annotations: nextAnnotations,
+              quiz_mode: nextMode
+            });
+            releaseUnusedPins?.();
+          } catch (error) {
+            quizMode = !nextMode;
+            modeToggle.checked = !nextMode;
+            report?.(error?.message || errorMessage);
+            saving = false;
+            syncVisibility();
+            discussion?.syncQuizMode?.();
+            return;
+          } finally {
+            saving = false;
+          }
+        }
+        quizMode = nextMode;
+        syncVisibility();
+        discussion?.syncQuizMode?.();
+        report?.(successMessage);
+      };
+
       modeToggle.addEventListener('change', async () => {
         if (saving || !currentQuizPolicy().can('quizMode')) {
           modeToggle.checked = quizMode;
           return;
         }
+        const item = currentItem();
+        const currentAnnotations = Array.isArray(item.annotations) ? item.annotations : [];
         if (modeToggle.checked) {
-          const item = currentItem();
-          const currentAnnotations = Array.isArray(item.annotations) ? item.annotations : [];
           const timedCount = currentAnnotations.filter(a => a && a.purpose === 'timedInstruction').length;
           const warning = timedCount > 0
             ? `Enabling Quiz mode will delete ${timedCount} existing timestamp${timedCount === 1 ? '' : 's'}. Continue?`
@@ -105,39 +138,13 @@ export function mountAuthoringQuiz({
             modeToggle.checked = false;
             return;
           }
-          if (typeof updateInstruction === 'function') {
-            saving = true;
-            syncVisibility();
-            try {
-              discussion?.evaluationPanel?.close?.(true);
-              const latest = currentItem();
-              const nextAnnotations = (Array.isArray(latest.annotations) ? latest.annotations : [])
-                .filter(a => !a || a.purpose !== 'timedInstruction');
-              await updateInstruction({
-                comments: Array.isArray(latest.comments) ? latest.comments : [],
-                annotations: nextAnnotations,
-                quiz_mode: true
-              });
-              releaseUnusedPins?.();
-            } catch (error) {
-              quizMode = false;
-              modeToggle.checked = false;
-              report?.(error?.message || 'Could not enable Quiz mode.');
-              saving = false;
-              syncVisibility();
-              discussion?.syncQuizMode?.();
-              return;
-            } finally {
-              saving = false;
-            }
-          }
-          quizMode = true;
-          syncVisibility();
-          discussion?.syncQuizMode?.();
-          report?.('Quiz mode enabled.');
+          await applyQuizModeChange({
+            nextMode: true,
+            removePurpose: 'timedInstruction',
+            errorMessage: 'Could not enable Quiz mode.',
+            successMessage: 'Quiz mode enabled.'
+          });
         } else {
-          const item = currentItem();
-          const currentAnnotations = Array.isArray(item.annotations) ? item.annotations : [];
           const quizCount = currentAnnotations.filter(a => a && a.purpose === 'quizQuestion').length;
           if (quizCount > 0) {
             const warning = `Disabling Quiz mode will delete ${quizCount} existing quiz question${quizCount === 1 ? '' : 's'}. Continue?`;
@@ -146,36 +153,12 @@ export function mountAuthoringQuiz({
               return;
             }
           }
-          if (typeof updateInstruction === 'function') {
-            saving = true;
-            syncVisibility();
-            try {
-              discussion?.evaluationPanel?.close?.(true);
-              const latest = currentItem();
-              const nextAnnotations = (Array.isArray(latest.annotations) ? latest.annotations : [])
-                .filter(a => !a || a.purpose !== 'quizQuestion');
-              await updateInstruction({
-                comments: Array.isArray(latest.comments) ? latest.comments : [],
-                annotations: nextAnnotations,
-                quiz_mode: false
-              });
-              releaseUnusedPins?.();
-            } catch (error) {
-              quizMode = true;
-              modeToggle.checked = true;
-              report?.(error?.message || 'Could not disable Quiz mode.');
-              saving = false;
-              syncVisibility();
-              discussion?.syncQuizMode?.();
-              return;
-            } finally {
-              saving = false;
-            }
-          }
-          quizMode = false;
-          syncVisibility();
-          discussion?.syncQuizMode?.();
-          report?.('Quiz mode disabled.');
+          await applyQuizModeChange({
+            nextMode: false,
+            removePurpose: 'quizQuestion',
+            errorMessage: 'Could not disable Quiz mode.',
+            successMessage: 'Quiz mode disabled.'
+          });
         }
       }, signal ? {signal} : undefined);
 

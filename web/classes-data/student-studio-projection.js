@@ -3,7 +3,6 @@
 // No DOM, Worker, or network I/O.
 
 import {effectiveSchedule,participationWindow} from '../../shared/classes-data/scheduling.js';
-import {hasCanonicalQuizQuestions} from '../../shared/classes-data/studio-records.js';
 
 const finite=value=>value===null||value===undefined||value===''?null:
   Number.isFinite(Number(value))?Number(value):null;
