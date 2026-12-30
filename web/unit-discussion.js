@@ -458,8 +458,9 @@ export async function acceptTeacherGeneralFeedbackVideo({
 } = {}) {
   if (!file) throw new Error('Select or record a video before attaching feedback.');
   if (!selected?.id || !userId || !studentId) throw new Error('Teacher feedback context is unavailable.');
-  const targetParentId = editingRecord?.parentId || parentId;
-  if (!targetParentId) throw new Error('General feedback requires a student submission target.');
+  const isQuiz = isCanonicalQuizAssignment(selected) || hasCanonicalQuizQuestions(selected);
+  const targetParentId = editingRecord?.parentId ?? parentId ?? null;
+  if (!targetParentId && !isQuiz) throw new Error('General feedback requires a student submission target.');
   const mode = editingRecord ? 'update' : 'append';
   const owner = buildStudioRecordOwner(selected, studentId);
   const {target, destination, saveLocalContext} = feedbackMediaTarget(userId, selected, studentId, file.name);
@@ -1256,7 +1257,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     };
   }
 
-  function currentPolicy({record = focusedRecord, videoInstanceId = focusedVideoInstanceId, studentLocked = false, hasPublishableFeedback = false} = {}) {
+  function currentPolicy({record = focusedRecord, videoInstanceId = focusedVideoInstanceId, studentLocked = false, hasPublishableFeedback = false, quizCompleted = true} = {}) {
     const isAssignment = Boolean(selected?.is_assignment);
     const startBlocked = studioParticipationStart(selected, {isTeacher}) !== null;
     const endBlocked = studioParticipationEnd(selected, {isTeacher}) !== null;
@@ -1282,7 +1283,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       viewerId: userId,
       readOnly: readOnly || (embedded && !writable),
       isQuizAssignment: quizAssignment,
-      isQuizMode: Boolean(options.isQuizMode?.())
+      isQuizMode: Boolean(options.isQuizMode?.()),
+      quizCompleted
     });
   }
 
@@ -3183,6 +3185,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       ? entry.server.submitted_data.quizAnswers
       : [];
     const studentAnswer = quizAnswers.find(a => a && a.questionId === questionAnnotation.id) || null;
+    const isCompleted = Boolean(entry.server?.submitted_at);
     const existingFeedback = (entry.teacherFeedbackDoc?.annotations || [])
       .find(a => a && a.purpose === 'timedFeedback' && a.questionId === questionAnnotation.id) || null;
     const studentName = entry.server?.student_name || 'Student';
@@ -3200,12 +3203,14 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         studentId,
         studentName,
         question: questionAnnotation,
-        studentAnswer
+        studentAnswer,
+        inProgressNotice: isCompleted ? '' : 'Feedback can be added once the student completes the quiz.'
       },
       canView: () => !destroyed,
       canEdit: () => currentPolicy({
         record: questionAnnotation,
-        videoInstanceId: questionAnnotation.videoInstanceId
+        videoInstanceId: questionAnnotation.videoInstanceId,
+        quizCompleted: isCompleted
       }).can('addTimedFeedback'),
       seek: sec => seek(sec),
       acceptVideo: ({file: videoFile, annotation}) => acceptStudentTimedFeedbackVideo(studentId, videoFile, {
@@ -3226,7 +3231,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         const filtered = savedEntries.filter(a => a && a.questionId === questionAnnotation.id);
         return Array.isArray(saved) ? filtered : {...saved, entries: filtered};
       }
-    }, {createNew: !existingFeedback, entryId: existingFeedback?.id || null, show: true});
+    }, {createNew: isCompleted && !existingFeedback, entryId: existingFeedback?.id || null, show: true});
   }
 
   function renderQuizStudentGroup(groupEl, {studentId, entry, studentName, feedbackDoc, generalFeedback}) {
@@ -3256,7 +3261,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       overallBtn.className = 'unit-text-button';
       overallBtn.dataset.testid = 'quiz-overall-feedback-btn';
       overallBtn.textContent = 'Add Feedback';
+      const feedbackDecision = currentPolicy({quizCompleted: isCompleted}).actions.addGeneralFeedback;
+      overallBtn.disabled = !feedbackDecision.enabled;
+      if (feedbackDecision.reason) overallBtn.title = feedbackDecision.reason;
       overallBtn.onclick = () => {
+        if (!feedbackDecision.enabled) return;
         selectedQuizStudentId = studentId;
         openComposer({
           purpose: 'generalFeedback',

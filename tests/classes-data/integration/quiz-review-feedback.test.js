@@ -11,6 +11,7 @@ import {
 } from '../../../cloudflare/response-comment-blobs.js';
 import {createTeacherFeedbackStore} from '../../../web/teacher-feedback-controller.js';
 import {createMemoryClassStorage} from '../../../web/classes-data/workspace-store.js';
+import {acceptTeacherGeneralFeedbackVideo} from '../../../web/unit-discussion.js';
 import {
   RECORD_SCHEMA_VERSION,
   createRichTextParagraph,
@@ -267,7 +268,7 @@ test('deriveQuizAnswerStatus handles correct, incorrect, written review, keyless
 test('teacher quiz feedback supports question-specific (multi-video, same-timestamp) and overall feedback with student isolation, draft confidentiality, publication/republication, and immutable student answers', async () => {
   const {db} = await makeReviewEnv();
 
-  // Student 1 answers q1 (correct), q2 (written, same timestamp), and leaves q3 unanswered
+  // Student 1 answers q1 and q2 (still in progress — q3 unanswered)
   await saveStudentResponse(db, 'student-1', 'a-quiz', {
     class_id: 'c1', assignment_version: 'rev1', expected_student_revision: 0, client_request_id: 's1-r1',
     patch: {quizAnswer: {questionId: 'q1', format: 'multiple_choice', selectedOptionId: 'opt-a', textAnswer: null, answeredAt: 2000}}
@@ -277,21 +278,63 @@ test('teacher quiz feedback supports question-specific (multi-video, same-timest
     patch: {quizAnswer: {questionId: 'q2', format: 'written', selectedOptionId: null, textAnswer: 'Wave gently.', answeredAt: 2100}}
   }, 2100);
 
-  // Student 2 answers q1 (incorrect) and q3 (on second video vid-2)
+  const s1Owner = {scope: 'class', classId: 'c1', itemId: 'a-quiz', studentId: 'student-1'};
+  const s2Owner = {scope: 'class', classId: 'c1', itemId: 'a-quiz', studentId: 'student-2'};
+
+  // Defect A guard: teacher can review in-progress quiz, but cannot save feedback until student finishes all questions
+  const inProgressTeacherView = await loadTeacherStudentResponse(db, 'teacher-1', 'a-quiz', 'student-1');
+  assert.equal(inProgressTeacherView.submitted_at, null);
+  assert.equal(inProgressTeacherView.submitted_data.quizAnswers.length, 2);
+  await assert.rejects(
+    () => saveTeacherFeedback(db, 'teacher-1', 'a-quiz', 'student-1', {
+      expected_teacher_revision: 0,
+      client_request_id: 'tf-premature',
+      publish: false,
+      teacher_feedback: {
+        schemaVersion: RECORD_SCHEMA_VERSION,
+        comments: [{
+          id: 'gf-premature',
+          owner: s1Owner,
+          authorId: 'teacher-1',
+          authorRole: 'teacher',
+          purpose: 'generalFeedback',
+          content: {richText: createRichTextParagraph('Too early'), videos: []},
+          status: 'draft',
+          parentId: null,
+          videoInstanceId: null,
+          timestampMs: null,
+          createdAt: 2150,
+          updatedAt: 2150
+        }],
+        annotations: []
+      }
+    }, 2150),
+    err => err.code === 'QUIZ_IN_PROGRESS' && err.status === 409
+  );
+
+  // Student 1 can still answer the 3rd question and complete the quiz!
+  const s1Complete = await saveStudentResponse(db, 'student-1', 'a-quiz', {
+    class_id: 'c1', assignment_version: 'rev1', expected_student_revision: 2, client_request_id: 's1-r3',
+    patch: {quizAnswer: {questionId: 'q3', format: 'multiple_choice', selectedOptionId: 'opt-x', textAnswer: null, answeredAt: 2180}}
+  }, 2180);
+  assert.equal(s1Complete.submitted_at, 2180);
+
+  // Student 2 answers all 3 questions (q1 incorrect, q2 written, q3 on second video vid-2)
   await saveStudentResponse(db, 'student-2', 'a-quiz', {
     class_id: 'c1', assignment_version: 'rev1', expected_student_revision: 0, client_request_id: 's2-r1',
     patch: {quizAnswer: {questionId: 'q1', format: 'multiple_choice', selectedOptionId: 'opt-b', textAnswer: null, answeredAt: 2200}}
   }, 2200);
   await saveStudentResponse(db, 'student-2', 'a-quiz', {
     class_id: 'c1', assignment_version: 'rev1', expected_student_revision: 1, client_request_id: 's2-r2',
+    patch: {quizAnswer: {questionId: 'q2', format: 'written', selectedOptionId: null, textAnswer: 'Fast wave.', answeredAt: 2250}}
+  }, 2250);
+  await saveStudentResponse(db, 'student-2', 'a-quiz', {
+    class_id: 'c1', assignment_version: 'rev1', expected_student_revision: 2, client_request_id: 's2-r3',
     patch: {quizAnswer: {questionId: 'q3', format: 'multiple_choice', selectedOptionId: 'opt-y', textAnswer: null, answeredAt: 2300}}
   }, 2300);
 
   const list = await loadTeacherAssignmentResponses(db, 'teacher-1', 'a-quiz', 'c1');
   assert.equal(list.length, 2);
-
-  const s1Owner = {scope: 'class', classId: 'c1', itemId: 'a-quiz', studentId: 'student-1'};
-  const s2Owner = {scope: 'class', classId: 'c1', itemId: 'a-quiz', studentId: 'student-2'};
 
   // Teacher saves DRAFT overall feedback + DRAFT question-specific feedback (same timestamp q1 & q2 + privateNote) for student-1
   const draftSave = await saveTeacherFeedback(db, 'teacher-1', 'a-quiz', 'student-1', {
@@ -423,7 +466,7 @@ test('teacher quiz feedback supports question-specific (multi-video, same-timest
   }, 3300);
   assert.equal(repub.teacher_revision, 3);
   const s1TeacherView = await loadTeacherStudentResponse(db, 'teacher-1', 'a-quiz', 'student-1');
-  assert.equal(s1TeacherView.submitted_data.quizAnswers.length, 2);
+  assert.equal(s1TeacherView.submitted_data.quizAnswers.length, 3);
   assert.equal(s1TeacherView.submitted_data.quizAnswers[0].selectedOptionId, 'opt-a');
   assert.equal(s1TeacherView.submitted_data.quizAnswers[1].textAnswer, 'Wave gently.');
   assert.equal(s1TeacherView.submitted_data.comments.length, 0); // No artificial submission Comments
@@ -463,6 +506,14 @@ test('offline teacher feedback recovery persists quiz feedback locally and synch
     class_id: 'c1', assignment_version: 'rev1', expected_student_revision: 0, client_request_id: 's1-off-1',
     patch: {quizAnswer: {questionId: 'q1', format: 'multiple_choice', selectedOptionId: 'opt-a', textAnswer: null, answeredAt: 2000}}
   }, 2000);
+  await saveStudentResponse(db, 'student-1', 'a-quiz', {
+    class_id: 'c1', assignment_version: 'rev1', expected_student_revision: 1, client_request_id: 's1-off-2',
+    patch: {quizAnswer: {questionId: 'q2', format: 'written', selectedOptionId: null, textAnswer: 'Wave.', answeredAt: 2050}}
+  }, 2050);
+  await saveStudentResponse(db, 'student-1', 'a-quiz', {
+    class_id: 'c1', assignment_version: 'rev1', expected_student_revision: 2, client_request_id: 's1-off-3',
+    patch: {quizAnswer: {questionId: 'q3', format: 'multiple_choice', selectedOptionId: 'opt-x', textAnswer: null, answeredAt: 2100}}
+  }, 2100);
 
   let isOnline = false;
   const feedbackStore = createTeacherFeedbackStore({
@@ -583,5 +634,48 @@ test('ordinary assignment evaluation regression: generalFeedback requires submis
       }
     }, 2600),
     err => err.status === 400
+  );
+});
+
+test('acceptTeacherGeneralFeedbackVideo allows parentId: null for overall quiz video feedback but still requires parentId for ordinary assignments', async () => {
+  const file = new Blob(['video-bytes'], {type: 'video/webm'});
+  file.name = 'overall-quiz-feedback.webm';
+  const savedComments = [];
+  const fakeStorage = {
+    async saveVideo() { return {id: 'asset-fb-vid-1', job_id: 'job-1'}; }
+  };
+  const fakeFeedbackStore = {
+    async upsertGeneralFeedback({comment}) {
+      savedComments.push(comment);
+      return {queued: true, state: {projected: {comments: [comment], annotations: []}}};
+    }
+  };
+
+  // Quiz assignment with parentId: null succeeds
+  const result = await acceptTeacherGeneralFeedbackVideo({
+    file,
+    storage: fakeStorage,
+    feedbackStore: fakeFeedbackStore,
+    userId: 'teacher-1',
+    selected: {id: 'a-quiz', class_id: 'c1', is_assignment: true, quiz_mode: true},
+    studentId: 'student-1',
+    parentId: null
+  });
+  assert.equal(result.comment.purpose, 'generalFeedback');
+  assert.equal(result.comment.parentId, null);
+  assert.equal(savedComments.length, 1);
+
+  // Ordinary assignment with parentId: null still fails
+  await assert.rejects(
+    () => acceptTeacherGeneralFeedbackVideo({
+      file,
+      storage: fakeStorage,
+      feedbackStore: fakeFeedbackStore,
+      userId: 'teacher-1',
+      selected: {id: 'a-ord', class_id: 'c1', is_assignment: true},
+      studentId: 'student-1',
+      parentId: null
+    }),
+    /General feedback requires a student submission target/
   );
 });

@@ -1265,19 +1265,29 @@ export async function saveTeacherFeedback(
   }
   const db=primary(database);
   const existing=await db.prepare(`
-    SELECT assignment_id,student_id,class_id,teacher_revision,last_teacher_request_id,
+    SELECT assignment_id,student_id,class_id,submitted_at,teacher_revision,last_teacher_request_id,
            published_at,locked,submitted_data,teacher_feedback_data,published_feedback_data
     FROM assignment_response_blobs
     WHERE assignment_id=? AND student_id=?
   `).bind(assignmentId,studentId).first();
   if(!existing)throw err('NOT_FOUND','Student response not found.',404);
   const hasTeacherAccess=await isClassTeacher(db,teacherId,existing.class_id);
+  const submittedDoc=readSubmissionDocument(await gunzipJson(existing.submitted_data,null));
+  const classRow=await db.prepare(
+    'SELECT teacher_data FROM class_blobs WHERE class_id=? AND marked_for_deletion=0'
+  ).bind(existing.class_id).first();
+  const classDoc=classRow?.teacher_data?await gunzipJson(classRow.teacher_data,null,MAX_CLASS_JSON_BYTES):null;
+  const {matchedItem}=findCourseItem(classDoc,assignmentId,'assignment');
+  const isQuiz=isCanonicalQuizAssignment(matchedItem);
+  const quizCompleted=!isQuiz||existing.submitted_at!=null||isQuizCompleted(matchedItem,submittedDoc.quizAnswers);
   assertStudioActionAllowed(evaluateStudioPolicy({
     role:'teacher',
     mode:'evaluation',
     itemType:'assignment',
     isPublished:true,
-    hasAccess:hasTeacherAccess
+    hasAccess:hasTeacherAccess,
+    isQuizAssignment:isQuiz,
+    quizCompleted
   }),'saveFeedbackDraft');
   if(existing.last_teacher_request_id===client_request_id){
     const [teacher_feedback_data,published_feedback_data]=await Promise.all([
@@ -1302,13 +1312,6 @@ export async function saveTeacherFeedback(
     });
   }
 
-  const submittedDoc=readSubmissionDocument(await gunzipJson(existing.submitted_data,null));
-  const classRow=await db.prepare(
-    'SELECT teacher_data FROM class_blobs WHERE class_id=? AND marked_for_deletion=0'
-  ).bind(existing.class_id).first();
-  const classDoc=classRow?.teacher_data?await gunzipJson(classRow.teacher_data,null,MAX_CLASS_JSON_BYTES):null;
-  const {matchedItem}=findCourseItem(classDoc,assignmentId,'assignment');
-  const isQuiz=isCanonicalQuizAssignment(matchedItem);
   const incoming=teacher_feedback!==null
     ?teacher_feedback
     :readFeedbackDocument(await gunzipJson(existing.teacher_feedback_data,null));
@@ -1333,7 +1336,9 @@ export async function saveTeacherFeedback(
       itemType:'assignment',
       isPublished:true,
       hasAccess:hasTeacherAccess,
-      hasPublishableFeedback:hasPublic
+      hasPublishableFeedback:hasPublic,
+      isQuizAssignment:isQuiz,
+      quizCompleted
     }),'publishFeedback');
   }
 

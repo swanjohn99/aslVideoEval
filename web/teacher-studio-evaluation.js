@@ -188,7 +188,8 @@ export function mountTeacherEvaluation(root, {
   quizReviewBox.className = 'unit-quiz-review-card';
   quizReviewBox.dataset.evalQuizReview = '1';
   quizReviewBox.hidden = true;
-  $('feedback-text-editor')?.before(quizReviewBox);
+  ($('no-feedback') || $('feedback-text-editor'))?.before(quizReviewBox);
+  const defaultNoFeedbackText = $('no-feedback')?.textContent || '';
 
   // Read-only / student answer-only quiz view inside the same slide panel.
   const quizStudentView = doc.createElement('div');
@@ -423,6 +424,9 @@ export function mountTeacherEvaluation(root, {
     removeClipButton = null;
     updateEditorControls();
     $('no-feedback').hidden = Boolean(item);
+    if (!item && $('no-feedback')) {
+      $('no-feedback').textContent = quizReview?.inProgressNotice || defaultNoFeedbackText;
+    }
     $('feedback-editor').hidden = !item;
     if (!item) {
       clearMediaPlayer(preview);
