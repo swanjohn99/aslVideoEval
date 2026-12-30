@@ -28,7 +28,7 @@ function instructionEntry(item, source, locked) {
   const comments = (Array.isArray(item.comments) ? item.comments : [])
     .filter(c => c && c.purpose === 'instruction');
   const annotations = (Array.isArray(item.annotations) ? item.annotations : [])
-    .filter(a => a && a.purpose === 'timedInstruction');
+    .filter(a => a && (a.purpose === 'timedInstruction' || a.purpose === 'quizQuestion'));
   return {
     id: item.id,
     title: item.title,
@@ -37,6 +37,7 @@ function instructionEntry(item, source, locked) {
     is_assignment: (item.library_type || item.type) === 'assignment' || Boolean(item.is_assignment),
     locked: Boolean(locked || item.locked || item.student_started),
     publication_state: item.publication_state,
+    assessment: item.assessment ?? null,
     comments,
     annotations
   };
@@ -184,13 +185,17 @@ export function bindStudioShell(root, options, active, signal) {
   status.after(retryMedia);
   signal.addEventListener('abort', () => retryMedia.remove(), {once: true});
 
+  /** @type {any} */
+  let quizAuthoring = null;
   const applySavedInstructionState = nextItem => {
     if (signal.aborted || !nextItem) return;
     const next = instructionEntry(nextItem, source, isLocked?.());
     discussion.updateEntry({...next, id: next.id || entry.id});
     entry.id = next.id;
+    entry.assessment = next.assessment;
     entry.comments = next.comments;
     entry.annotations = next.annotations;
+    quizAuthoring?.refresh();
   };
 
   const updateInstruction = async patch => {
@@ -406,7 +411,7 @@ export function bindStudioShell(root, options, active, signal) {
     userId: source.accountId,
     storage,
     stageHeaderTarget: header ? stageMeta : null,
-    isQuizMode: () => false,
+    isQuizMode: () => Boolean(quizAuthoring?.isQuizMode?.()),
     onAcceptInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
     onAcceptTimedInstructionVideo: readOnly ? null : acceptAndInsertTimedInstructionVideo,
     onQueueInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
@@ -434,8 +439,24 @@ export function bindStudioShell(root, options, active, signal) {
   signal.addEventListener('abort', () => discussion.destroy(), {once: true});
   mountStudioLayout(root.querySelector('.workspace'), signal);
 
-  // Video quiz authoring is explicitly deferred: preserve approved UI controls disabled.
-  mountAuthoringQuiz({root, stage, entry, readOnly: true, report, signal});
+  quizAuthoring = mountAuthoringQuiz({
+    root,
+    stage,
+    entry,
+    getItem: () => item,
+    save: async patch => {
+      const nextItem = await save(patch);
+      applySavedInstructionState(nextItem);
+      return nextItem;
+    },
+    discussion,
+    readOnly: Boolean(readOnly),
+    isLocked: () => Boolean(isLocked?.()),
+    libraryMode: source.workspace !== 'classes',
+    authorId: String(source.accountId || 'teacher'),
+    report,
+    signal
+  });
 
   if (!readOnly && options.actions?.addToLibrary) {
     const copyKind = source.kind || item.library_type || item.type || (entry.is_assignment ? 'assignment' : 'lesson');
@@ -452,7 +473,7 @@ export function bindStudioShell(root, options, active, signal) {
   }
   return () => ({
     recording: discussion.isRecording(),
-    saving: activeSaveCount > 0 || replacing,
-    dirty: discussion.hasPendingWork()
+    saving: activeSaveCount > 0 || replacing || Boolean(quizAuthoring?.isSaving?.()),
+    dirty: discussion.hasPendingWork() || Boolean(quizAuthoring?.isDirty?.())
   });
 }

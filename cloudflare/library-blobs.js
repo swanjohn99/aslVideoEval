@@ -289,7 +289,7 @@ export async function backfillLegacyTeachingLibraries(database,ownerId,now=Date.
 
   const {results:legacyEntries}=await db.prepare(`
     SELECT l.id,l.library_type,l.tags_json,l.favorite,l.updated_at,
-           r.title,r.video_asset_id,r.assignment_settings_json,r.quiz_set_id,
+           r.title,r.video_asset_id,r.assignment_settings_json,
            d.content_json
     FROM teaching_library_entries l
     JOIN authored_revisions r ON r.id=l.current_revision_id
@@ -297,20 +297,6 @@ export async function backfillLegacyTeachingLibraries(database,ownerId,now=Date.
     WHERE l.owner_id=?
     ORDER BY l.id
   `).bind(ownerId).all();
-
-  const quizIds=[...new Set((legacyEntries||[]).map(r=>r.quiz_set_id).filter(Boolean))];
-  const questionsByQuiz=new Map();
-  for(let offset=0;offset<quizIds.length;offset+=80){
-    const slice=quizIds.slice(offset,offset+80);
-    const placeholders=slice.map(()=>'?').join(',');
-    const {results:qRows}=await db.prepare(
-      `SELECT * FROM quiz_questions WHERE quiz_set_id IN (${placeholders}) ORDER BY position,id`
-    ).bind(...slice).all();
-    for(const q of qRows||[]){
-      if(!questionsByQuiz.has(q.quiz_set_id))questionsByQuiz.set(q.quiz_set_id,[]);
-      questionsByQuiz.get(q.quiz_set_id).push(q);
-    }
-  }
 
   let migrated=0,skipped=0;
   const entryMeta=new Map();
@@ -337,21 +323,6 @@ export async function backfillLegacyTeachingLibraries(database,ownerId,now=Date.
     };
     if(mappedType==='assignment'){
       doc.expected_response_format=legacyResponseMode(settings);
-      const quizQuestions=row.quiz_set_id?(questionsByQuiz.get(row.quiz_set_id)||[]):[];
-      if(quizQuestions.length){
-        doc.quiz={
-          written_response_enabled:Boolean(settings.assessment?.written_response_enabled??settings.text_response_required),
-          questions:quizQuestions.map(q=>({
-            id:q.id,
-            timestamp_ms:Math.max(0,Math.round(Number(q.at_seconds||0)*1000)),
-            type:q.question_type==='multiple_choice'?'multiple_choice':'written_response',
-            question:q.prompt,
-            ...(q.question_type==='multiple_choice'
-              ?{choices:parseJson(q.options_json,[]),...(Number.isInteger(q.correct_option)?{correct_choice:q.correct_option}:{})}
-              :{})
-          }))
-        };
-      }
     }
     const validated=validateLibraryEntry(doc);
     const compressed=await gzipLibraryJson(validated);

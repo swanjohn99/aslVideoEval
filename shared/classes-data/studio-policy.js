@@ -6,7 +6,6 @@ const allow = () => ({visible: true, enabled: true, reason: '', code: null, stat
 const deny = (reason, {visible = false, code = 'FORBIDDEN', status = 403} = {}) =>
   ({visible, enabled: false, reason, code, status});
 
-const DEFERRED_QUIZ_REASON = 'Video quizzes are temporarily unavailable while Studio is updated.';
 const DEFERRED_FEEDBACK_LIBRARY_REASON = 'Teacher Feedback Library is temporarily unavailable while Studio is updated.';
 
 function evaluateAuthoringActions(ctx) {
@@ -20,7 +19,11 @@ function evaluateAuthoringActions(ctx) {
       replaceInstructionVideo: deny('Instruction videos can only be replaced in authoring mode.'),
       addTimedInstruction: deny('Timed instructions can only be authored in authoring mode.'),
       editTimedInstruction: deny('Timed instructions can only be edited in authoring mode.'),
-      deleteTimedInstruction: deny('Timed instructions can only be deleted in authoring mode.')
+      deleteTimedInstruction: deny('Timed instructions can only be deleted in authoring mode.'),
+      quizMode: deny('Quiz mode is only available in assignment authoring mode.'),
+      addQuizQuestion: deny('Quiz questions can only be authored in assignment authoring mode.'),
+      editQuizQuestion: deny('Quiz questions can only be edited in assignment authoring mode.'),
+      deleteQuizQuestion: deny('Quiz questions can only be deleted in assignment authoring mode.')
     };
   }
   const lockedByReadOnly = readOnly || !isOwnerEditable;
@@ -49,7 +52,31 @@ function evaluateAuthoringActions(ctx) {
       ? deny('Select an instructional video first.')
       : lockedByReadOnly ? deny(lockReason, {visible: true}) : allow(),
     editTimedInstruction: lockedByReadOnly ? deny(lockReason, {visible: true}) : allow(),
-    deleteTimedInstruction: lockedByReadOnly ? deny(lockReason, {visible: true}) : allow()
+    deleteTimedInstruction: lockedByReadOnly ? deny(lockReason, {visible: true}) : allow(),
+    quizMode: itemType !== 'assignment'
+      ? deny('Quiz mode is only available for assignments.')
+      : lockedByReadOnly
+        ? deny(lockReason, {visible: true})
+        : hasActivityLock
+          ? deny('Cannot switch quiz mode on an assignment with student activity.', {visible: true})
+          : allow(),
+    addQuizQuestion: itemType !== 'assignment'
+      ? deny('Quiz questions are only available for assignments.')
+      : lockedByReadOnly
+        ? deny(lockReason, {visible: true})
+        : hasActivityLock
+          ? deny('Cannot add quiz questions on an assignment with student activity.', {visible: true})
+          : allow(),
+    editQuizQuestion: itemType !== 'assignment'
+      ? deny('Quiz questions are only available for assignments.')
+      : lockedByReadOnly ? deny(lockReason, {visible: true}) : allow(),
+    deleteQuizQuestion: itemType !== 'assignment'
+      ? deny('Quiz questions are only available for assignments.')
+      : lockedByReadOnly
+        ? deny(lockReason, {visible: true})
+        : hasActivityLock
+          ? deny('Cannot delete quiz questions on an assignment with student activity.', {visible: true})
+          : allow()
   };
 }
 
@@ -149,7 +176,8 @@ function evaluateAssignmentStudentActions(ctx) {
       addVideoSubmission: deny('Only students can submit assignment responses.'),
       uploadVideoSubmission: deny('Only students can upload assignment videos.'),
       editVideoSubmission: deny('Only students can edit assignment responses.'),
-      addStudentTimedComment: deny('Only students can add timed comments to their own submission videos.')
+      addStudentTimedComment: deny('Only students can add timed comments to their own submission videos.'),
+      submitQuizAnswer: deny('Only students can submit quiz answers.')
     };
   }
   if (!isPublished) {
@@ -160,7 +188,8 @@ function evaluateAssignmentStudentActions(ctx) {
       addVideoSubmission: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404}),
       uploadVideoSubmission: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404}),
       editVideoSubmission: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404}),
-      addStudentTimedComment: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404})
+      addStudentTimedComment: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404}),
+      submitQuizAnswer: deny(msg, {code: 'ASSIGNMENT_NOT_FOUND', status: 404})
     };
   }
   if (!hasAccess) {
@@ -172,7 +201,8 @@ function evaluateAssignmentStudentActions(ctx) {
       addVideoSubmission: deny(msg, {code, status: 403}),
       uploadVideoSubmission: deny(msg, {code, status: 403}),
       editVideoSubmission: deny(msg, {code, status: 403}),
-      addStudentTimedComment: deny(msg, {code, status: 403})
+      addStudentTimedComment: deny(msg, {code, status: 403}),
+      submitQuizAnswer: deny(msg, {code, status: 403})
     };
   }
   if (readOnly) {
@@ -183,7 +213,8 @@ function evaluateAssignmentStudentActions(ctx) {
       addVideoSubmission: deny(msg, {visible: true}),
       uploadVideoSubmission: deny(msg, {visible: true}),
       editVideoSubmission: deny(msg, {visible: true}),
-      addStudentTimedComment: deny(msg, {visible: true})
+      addStudentTimedComment: deny(msg, {visible: true}),
+      submitQuizAnswer: deny(msg, {visible: true})
     };
   }
   if (assignmentLockedForStudent) {
@@ -194,7 +225,8 @@ function evaluateAssignmentStudentActions(ctx) {
       addVideoSubmission: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409}),
       uploadVideoSubmission: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409}),
       editVideoSubmission: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409}),
-      addStudentTimedComment: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409})
+      addStudentTimedComment: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409}),
+      submitQuizAnswer: deny(msg, {visible: true, code: 'SUBMISSION_LOCKED', status: 409})
     };
   }
   if (!participationOpen) {
@@ -206,7 +238,8 @@ function evaluateAssignmentStudentActions(ctx) {
       addVideoSubmission: deny(msg, {visible: true, code, status: 403}),
       uploadVideoSubmission: deny(msg, {visible: true, code, status: 403}),
       editVideoSubmission: deny(msg, {visible: true, code, status: 403}),
-      addStudentTimedComment: deny(msg, {visible: true, code, status: 403})
+      addStudentTimedComment: deny(msg, {visible: true, code, status: 403}),
+      submitQuizAnswer: deny(msg, {visible: true, code, status: 403})
     };
   }
   // Expected response format (responseMode) is instructional guidance only;
@@ -222,6 +255,9 @@ function evaluateAssignmentStudentActions(ctx) {
     ? deny('This assignment requires continuous camera recording. Video uploads are not allowed.', {visible: true, code: 'CONTINUOUS_RECORDING_REQUIRED', status: 400})
     : addVideoSubmission;
   const editVideoSubmission = addVideoSubmission;
+  const submitQuizAnswer = attemptsExhausted
+    ? deny('You have used all allowed quiz attempts.', {visible: true, code: 'ATTEMPT_LIMIT_REACHED', status: 409})
+    : allow();
 
   const addStudentTimedComment = studentTimedCommentDecision(ctx);
   return {
@@ -230,7 +266,8 @@ function evaluateAssignmentStudentActions(ctx) {
     addVideoSubmission,
     uploadVideoSubmission,
     editVideoSubmission,
-    addStudentTimedComment
+    addStudentTimedComment,
+    submitQuizAnswer
   };
 }
 
@@ -344,12 +381,9 @@ export function evaluateStudioPolicy(context = {}) {
     ...evaluateLessonDiscussionActions(ctx),
     ...evaluateAssignmentStudentActions(ctx),
     ...evaluateTeacherFeedbackActions(ctx),
-    // Explicitly deferred subsystems: preserve UI controls, disable actions.
     showHowToEdit: (ctx.role === 'teacher' && ctx.mode === 'evaluation' && !ctx.readOnly)
       ? allow()
       : deny('How to edit guidance is available in Teacher Evaluation.'),
-    quizMode: deny(DEFERRED_QUIZ_REASON, {visible: ctx.role === 'teacher' && ctx.mode === 'authoring' && ctx.itemType === 'assignment'}),
-    addQuizQuestion: deny(DEFERRED_QUIZ_REASON, {visible: false}),
     feedbackLibrary: deny(DEFERRED_FEEDBACK_LIBRARY_REASON, {visible: ctx.role === 'teacher' && ctx.mode === 'evaluation'})
   };
 

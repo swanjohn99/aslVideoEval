@@ -18,6 +18,10 @@ import {
   commentPlainText,
   normalizeCommentRichText
 } from './comment-rich-text.js';
+import {
+  projectQuizQuestionForStudent,
+  validateQuizQuestionPayload
+} from './quiz.js';
 
 export const RECORD_SCHEMA_VERSION = 2;
 
@@ -32,7 +36,8 @@ export const COMMENT_PURPOSES = Object.freeze([
 
 export const ACTIVE_ANNOTATION_PURPOSES = Object.freeze([
   'timedInstruction',
-  'timedFeedback'
+  'timedFeedback',
+  'quizQuestion'
 ]);
 
 export const RECORD_STATUSES = Object.freeze(['draft', 'published']);
@@ -75,7 +80,8 @@ const ANNOTATION_OPTIONAL_KEYS = Object.freeze([
   'endTimestampMs',
   'category',
   'label',
-  'privateNote'
+  'privateNote',
+  'question'
 ]);
 
 const VIDEO_PLACEMENT_REQUIRED = Object.freeze(['instanceId', 'assetId']);
@@ -321,15 +327,18 @@ export function validateAnnotation(record, {
   }
   id(record.authorId, 'Annotation authorId');
   oneOf(record.authorRole, AUTHOR_ROLES, 'Annotation authorRole');
-  if (record.purpose === 'quizQuestion') {
-    fail('Quiz question annotations are deferred and not enabled in this Studio build.');
-  }
   oneOf(record.purpose, allowedPurposes, 'Annotation purpose');
   if (record.authorRole !== 'teacher') fail('Annotations must be teacher-authored.');
-  id(record.videoInstanceId, 'Annotation videoInstanceId');
-  const timestampMs = integer(record.timestampMs, 'Annotation timestampMs', 0);
-  if (maxDurationMs !== null && timestampMs > maxDurationMs) {
-    fail('Annotation timestampMs exceeds verified video duration.');
+  const isNonVideoQuizQuestion = record.purpose === 'quizQuestion' &&
+    record.videoInstanceId === null && record.timestampMs === null;
+  let videoInstanceId = null;
+  let timestampMs = null;
+  if (!isNonVideoQuizQuestion) {
+    videoInstanceId = id(record.videoInstanceId, 'Annotation videoInstanceId');
+    timestampMs = integer(record.timestampMs, 'Annotation timestampMs', 0);
+    if (maxDurationMs !== null && timestampMs > maxDurationMs) {
+      fail('Annotation timestampMs exceeds verified video duration.');
+    }
   }
   oneOf(record.status, RECORD_STATUSES, 'Annotation status');
   const createdAt = integer(record.createdAt, 'Annotation createdAt', 0);
@@ -341,13 +350,21 @@ export function validateAnnotation(record, {
     authorId: record.authorId,
     authorRole: record.authorRole,
     purpose: record.purpose,
-    videoInstanceId: record.videoInstanceId,
+    videoInstanceId,
     timestampMs,
     content,
     status: record.status,
     createdAt,
     updatedAt
   };
+  if (record.purpose === 'quizQuestion') {
+    if (!own(record, 'question') || record.question == null) {
+      fail('Quiz question annotation requires a question payload.');
+    }
+    validated.question = validateQuizQuestionPayload(record.question);
+  } else if (own(record, 'question') && record.question !== undefined) {
+    fail('Only quizQuestion annotations may include a question payload.');
+  }
   validateAnnotationDetails(record, validated, timestampMs, maxDurationMs);
   if (!hasMeaningfulAnnotation(validated, {includePrivate: true})) {
     fail('Annotation requires public content or a private note.');
@@ -371,10 +388,13 @@ export function resolveVideoPlacement(comments, videoInstanceId) {
 }
 
 export function validateAnnotationTarget(annotation, comments) {
+  if (annotation.purpose === 'quizQuestion' && annotation.videoInstanceId === null && annotation.timestampMs === null) {
+    return null;
+  }
   const resolved = resolveVideoPlacement(comments, annotation.videoInstanceId);
   if (!resolved) fail('Annotation references unknown videoInstanceId.');
-  if (annotation.purpose === 'timedInstruction' && resolved.comment.purpose !== 'instruction') {
-    fail('timedInstruction must target an instructional video placement.');
+  if ((annotation.purpose === 'timedInstruction' || annotation.purpose === 'quizQuestion') && resolved.comment.purpose !== 'instruction') {
+    fail(`${annotation.purpose} must target an instructional video placement.`);
   }
   if (annotation.purpose === 'timedFeedback' && resolved.comment.purpose !== 'videoSubmission') {
     fail('timedFeedback must target a student videoSubmission video placement.');
@@ -458,6 +478,9 @@ export function projectAnnotationForStudent(annotation) {
   if (annotation.endTimestampMs != null) out.endTimestampMs = annotation.endTimestampMs;
   if (annotation.category !== undefined) out.category = annotation.category;
   if (annotation.label !== undefined) out.label = annotation.label;
+  if (annotation.purpose === 'quizQuestion' && annotation.question) {
+    out.question = projectQuizQuestionForStudent(annotation.question);
+  }
   return out;
 }
 
@@ -495,12 +518,15 @@ export function remapInstructionalRecords(comments = [], annotations = [], {
   }));
 
   const nextAnnotations = (Array.isArray(annotations) ? annotations : [])
-    .filter(ann => ann && videoInstanceMap.has(ann.videoInstanceId))
+    .filter(ann => ann && (
+      (ann.purpose === 'quizQuestion' && ann.videoInstanceId === null) ||
+      videoInstanceMap.has(ann.videoInstanceId)
+    ))
     .map(ann => ({
       ...structuredClone(ann),
       id: allocate(),
       owner: structuredClone(owner),
-      videoInstanceId: videoInstanceMap.get(ann.videoInstanceId),
+      videoInstanceId: ann.videoInstanceId === null ? null : videoInstanceMap.get(ann.videoInstanceId),
       content: {
         richText: structuredClone(ann.content?.richText || []),
         videos: (ann.content?.videos || []).map(video => ({
@@ -526,6 +552,7 @@ export function commentDisplayText(comment) {
 
 function validateAnnotationDetails(record, validated, timestampMs, maxDurationMs) {
   if (own(record, 'endTimestampMs') && record.endTimestampMs !== null) {
+    if (timestampMs === null) fail('Annotation endTimestampMs requires timestampMs.');
     const endMs = integer(record.endTimestampMs, 'Annotation endTimestampMs', timestampMs);
     if (maxDurationMs !== null && endMs > maxDurationMs) {
       fail('Annotation endTimestampMs exceeds verified video duration.');
