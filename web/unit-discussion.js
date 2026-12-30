@@ -43,9 +43,11 @@ import {
   convertMsToSeconds,
   convertSecondsToMs,
   createRichTextParagraph,
+  deriveQuizAnswerStatus,
   hasCanonicalQuizQuestions,
   hasMeaningfulContent,
   hasRichTextContent,
+  isCanonicalQuizAssignment,
   resolveVideoPlacement
 } from '../shared/classes-data/studio-records.js';
 import {evaluateStudioPolicy} from '../shared/classes-data/studio-policy.js';
@@ -456,8 +458,9 @@ export async function acceptTeacherGeneralFeedbackVideo({
 } = {}) {
   if (!file) throw new Error('Select or record a video before attaching feedback.');
   if (!selected?.id || !userId || !studentId) throw new Error('Teacher feedback context is unavailable.');
-  const targetParentId = editingRecord?.parentId || parentId;
-  if (!targetParentId) throw new Error('General feedback requires a student submission target.');
+  const isQuiz = isCanonicalQuizAssignment(selected) || hasCanonicalQuizQuestions(selected);
+  const targetParentId = editingRecord?.parentId ?? parentId ?? null;
+  if (!targetParentId && !isQuiz) throw new Error('General feedback requires a student submission target.');
   const mode = editingRecord ? 'update' : 'append';
   const owner = buildStudioRecordOwner(selected, studentId);
   const {target, destination, saveLocalContext} = feedbackMediaTarget(userId, selected, studentId, file.name);
@@ -1044,6 +1047,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   let lessonPendingItems = [];
   let lessonReviewItems = [];
   let assignmentResponsesByStudent = new Map(); // studentId -> { server, submittedComments, teacherFeedbackDoc, publishedFeedbackDoc, feedbackServerDoc, feedbackPendingOps, feedbackReview }
+  let selectedQuizStudentId = null;
 
   const {store: teacherFeedbackStore, owned: ownsTeacherFeedbackStore} = resolveTeacherFeedbackStore({
     storage,
@@ -1253,7 +1257,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     };
   }
 
-  function currentPolicy({record = focusedRecord, videoInstanceId = focusedVideoInstanceId, studentLocked = false, hasPublishableFeedback = false} = {}) {
+  function currentPolicy({record = focusedRecord, videoInstanceId = focusedVideoInstanceId, studentLocked = false, hasPublishableFeedback = false, quizCompleted = true} = {}) {
     const isAssignment = Boolean(selected?.is_assignment);
     const startBlocked = studioParticipationStart(selected, {isTeacher}) !== null;
     const endBlocked = studioParticipationEnd(selected, {isTeacher}) !== null;
@@ -1279,7 +1283,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       viewerId: userId,
       readOnly: readOnly || (embedded && !writable),
       isQuizAssignment: quizAssignment,
-      isQuizMode: Boolean(options.isQuizMode?.())
+      isQuizMode: Boolean(options.isQuizMode?.()),
+      quizCompleted
     });
   }
 
@@ -1527,6 +1532,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       canView: () => !destroyed && focusedVideoInstanceId === owner.videoInstanceId || !destroyed,
       canEdit: () => canEditAnnotations,
       getQuizAnswer: questionId => answeredQuizAnswers.get(questionId) || null,
+      getPublishedQuestionFeedback: (!embedded && !isTeacher && isInstruction && instructionPurpose === 'quizQuestion')
+        ? questionId => (assignmentResponsesByStudent.get(userId)?.publishedFeedbackDoc?.annotations || [])
+            .find(a => a && a.purpose === 'timedFeedback' && a.questionId === questionId) || null
+        : null,
       canAnswerQuiz: () => currentPolicy({
         record: focusedRecord,
         videoInstanceId: focusedVideoInstanceId,
@@ -1544,7 +1553,16 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
             }
             return targetEntry;
           }
-        : null,
+        : ((!embedded && isTeacher && isInstruction && instructionPurpose === 'quizQuestion')
+            ? targetEntry => {
+                const sid = selectedQuizStudentId || [...assignmentResponsesByStudent.keys()][0] || null;
+                if (sid && targetEntry?.purpose === 'quizQuestion') {
+                  openTeacherQuizQuestionFeedback(sid, targetEntry);
+                  return null;
+                }
+                return targetEntry;
+              }
+            : null),
       seek: sec => seek(sec),
       ...(isInstruction
         ? (typeof onAcceptTimedInstructionVideo === 'function'
@@ -3133,13 +3151,192 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     return notice;
   }
 
+  function orderedQuizQuestions() {
+    const videoOrder = new Map();
+    let idx = 0;
+    for (const c of instructionComments) {
+      for (const v of (c?.content?.videos || [])) {
+        if (v?.instanceId && !videoOrder.has(v.instanceId)) {
+          videoOrder.set(v.instanceId, idx++);
+        }
+      }
+    }
+    return instructionAnnotations
+      .filter(a => a && a.purpose === 'quizQuestion' && a.status === 'published')
+      .slice()
+      .sort((a, b) =>
+        (videoOrder.get(a.videoInstanceId) ?? 999) - (videoOrder.get(b.videoInstanceId) ?? 999) ||
+        (a.timestampMs || 0) - (b.timestampMs || 0) ||
+        String(a.id).localeCompare(String(b.id))
+      );
+  }
+
+  function openTeacherQuizQuestionFeedback(studentId, questionAnnotation) {
+    if (!teacherEvaluation || !selected || !isTeacher || embedded || !questionAnnotation) return;
+    const entry = assignmentResponsesByStudent.get(studentId);
+    if (!entry) return;
+    selectedQuizStudentId = studentId;
+    const resolved = resolveVideoPlacement(instructionComments, questionAnnotation.videoInstanceId);
+    if (resolved && focusedVideoInstanceId !== resolved.placement.instanceId) {
+      loadStageVideo(resolved.comment, resolved.placement);
+    }
+    seek(convertMsToSeconds(questionAnnotation.timestampMs));
+    const quizAnswers = Array.isArray(entry.server?.submitted_data?.quizAnswers)
+      ? entry.server.submitted_data.quizAnswers
+      : [];
+    const studentAnswer = quizAnswers.find(a => a && a.questionId === questionAnnotation.id) || null;
+    const isCompleted = Boolean(entry.server?.submitted_at);
+    const existingFeedback = (entry.teacherFeedbackDoc?.annotations || [])
+      .find(a => a && a.purpose === 'timedFeedback' && a.questionId === questionAnnotation.id) || null;
+    const studentName = entry.server?.student_name || 'Student';
+    const entriesForQuestion = existingFeedback ? [existingFeedback] : [];
+
+    teacherEvaluation.open({
+      key: JSON.stringify([selected.id, 'quiz-review', studentId, questionAnnotation.id]),
+      title: `${studentName} · Quiz feedback`,
+      owner: currentOwner(studentId),
+      authorId: userId || 'teacher',
+      purpose: 'timedFeedback',
+      videoInstanceId: questionAnnotation.videoInstanceId,
+      entries: entriesForQuestion,
+      quizReview: {
+        studentId,
+        studentName,
+        question: questionAnnotation,
+        studentAnswer,
+        inProgressNotice: isCompleted ? '' : 'Feedback can be added once the student completes the quiz.'
+      },
+      canView: () => !destroyed,
+      canEdit: () => currentPolicy({
+        record: questionAnnotation,
+        videoInstanceId: questionAnnotation.videoInstanceId,
+        quizCompleted: isCompleted
+      }).can('addTimedFeedback'),
+      seek: sec => seek(sec),
+      acceptVideo: ({file: videoFile, annotation}) => acceptStudentTimedFeedbackVideo(studentId, videoFile, {
+        ...annotation,
+        questionId: questionAnnotation.id,
+        videoInstanceId: questionAnnotation.videoInstanceId,
+        timestampMs: questionAnnotation.timestampMs
+      }),
+      save: async (annotation, remove) => {
+        const saved = await saveStudentTimedFeedbackAnnotation(studentId, {
+          ...annotation,
+          questionId: questionAnnotation.id,
+          videoInstanceId: questionAnnotation.videoInstanceId,
+          timestampMs: questionAnnotation.timestampMs
+        }, remove);
+        renderComments();
+        const savedEntries = Array.isArray(saved) ? saved : (saved?.entries || []);
+        const filtered = savedEntries.filter(a => a && a.questionId === questionAnnotation.id);
+        return Array.isArray(saved) ? filtered : {...saved, entries: filtered};
+      }
+    }, {createNew: isCompleted && !existingFeedback, entryId: existingFeedback?.id || null, show: true});
+  }
+
+  function renderQuizStudentGroup(groupEl, {studentId, entry, studentName, feedbackDoc, generalFeedback}) {
+    const questions = orderedQuizQuestions();
+    const quizAnswers = Array.isArray(entry.server?.submitted_data?.quizAnswers)
+      ? entry.server.submitted_data.quizAnswers
+      : [];
+    const answersByQ = new Map(quizAnswers.filter(a => a?.questionId).map(a => [a.questionId, a]));
+    const answeredCount = questions.filter(q => answersByQ.has(q.id)).length;
+    const isCompleted = Boolean(entry.server?.submitted_at);
+
+    if (isTeacher) {
+      const header = document.createElement('header');
+      header.className = 'unit-quiz-student-header';
+      const selectBtn = document.createElement('button');
+      selectBtn.type = 'button';
+      selectBtn.className = 'unit-quiz-student-select';
+      selectBtn.dataset.quizSelectStudent = studentId;
+      selectBtn.textContent = `${studentName} · ${answeredCount}/${questions.length} answered${isCompleted ? ' · Submitted' : ' · In progress'}`;
+      selectBtn.onclick = () => {
+        selectedQuizStudentId = studentId;
+        renderComments();
+        syncEvaluationContext();
+      };
+      const overallBtn = document.createElement('button');
+      overallBtn.type = 'button';
+      overallBtn.className = 'unit-text-button';
+      overallBtn.dataset.testid = 'quiz-overall-feedback-btn';
+      overallBtn.textContent = 'Add Feedback';
+      const feedbackDecision = currentPolicy({quizCompleted: isCompleted}).actions.addGeneralFeedback;
+      overallBtn.disabled = !feedbackDecision.enabled;
+      if (feedbackDecision.reason) overallBtn.title = feedbackDecision.reason;
+      overallBtn.onclick = () => {
+        if (!feedbackDecision.enabled) return;
+        selectedQuizStudentId = studentId;
+        openComposer({
+          purpose: 'generalFeedback',
+          studentId,
+          parentId: null,
+          targetLabel: `${studentName}'s quiz`
+        });
+      };
+      header.append(selectBtn, overallBtn);
+      groupEl.append(header);
+
+      if (studentId === selectedQuizStudentId && questions.length > 0) {
+        const listEl = document.createElement('div');
+        listEl.className = 'unit-quiz-review-list';
+        listEl.dataset.quizReviewList = studentId;
+        const fbByQ = new Map(
+          (feedbackDoc?.annotations || [])
+            .filter(a => a && a.purpose === 'timedFeedback' && a.questionId)
+            .map(a => [a.questionId, a])
+        );
+        for (const q of questions) {
+          const ans = answersByQ.get(q.id) || null;
+          const derived = deriveQuizAnswerStatus(q, ans);
+          const qFb = fbByQ.get(q.id) || null;
+          const itemBtn = document.createElement('button');
+          itemBtn.type = 'button';
+          itemBtn.className = 'unit-quiz-review-item';
+          itemBtn.dataset.quizReviewQuestion = q.id;
+          const top = document.createElement('div');
+          top.className = 'unit-quiz-review-item-top';
+          const label = document.createElement('span');
+          label.textContent = `${time(convertMsToSeconds(q.timestampMs))} · ${commentDisplayText(q) || 'Question'}`;
+          const badge = document.createElement('span');
+          badge.className = `unit-quiz-status-badge is-${derived.status}`;
+          badge.textContent = qFb
+            ? `${derived.label} · ${qFb.status === 'published' ? 'Feedback published' : 'Feedback draft'}`
+            : derived.label;
+          top.append(label, badge);
+          const ansPreview = document.createElement('span');
+          ansPreview.className = 'unit-quiz-review-item-answer';
+          ansPreview.textContent = derived.studentAnswerText
+            ? `Answer: ${derived.studentAnswerText}`
+            : 'Unanswered';
+          itemBtn.append(top, ansPreview);
+          itemBtn.onclick = () => openTeacherQuizQuestionFeedback(studentId, q);
+          listEl.append(itemBtn);
+        }
+        groupEl.append(listEl);
+      }
+    }
+
+    for (const reply of generalFeedback.filter(f => f && f.parentId == null)) {
+      const replyEl = renderRecordCard(reply, {grouped: isTeacher, studentId});
+      if (isTeacher) replyEl.classList.add('unit-comment-reply');
+      groupEl.append(replyEl);
+    }
+  }
+
   function renderAssignmentSubmissions() {
     const frag = document.createDocumentFragment();
+    const isQuiz = isCanonicalQuizAssignment(selected) || hasCanonicalQuizQuestions(selected);
     const groups = [...assignmentResponsesByStudent.entries()].sort((a, b) => {
       const aTime = Number(b[1].server?.submitted_at || b[1].server?.started_at || 0);
       const bTime = Number(a[1].server?.submitted_at || a[1].server?.started_at || 0);
       return aTime - bTime || String(a[0]).localeCompare(String(b[0]));
     });
+    if (isTeacher && isQuiz) {
+      if (!selectedQuizStudentId || !assignmentResponsesByStudent.has(selectedQuizStudentId)) {
+        selectedQuizStudentId = groups[0]?.[0] || null;
+      }
+    }
 
     for (const [studentId, entry] of groups) {
       const groupEl = document.createElement('section');
@@ -3149,7 +3346,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         .filter(isStudentSubmission)
         .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
       const studentName = entry.server?.student_name || 'Student';
-      if (isTeacher && submissions.length === 0) {
+      if (isTeacher && !isQuiz && submissions.length === 0) {
         const header = document.createElement('header');
         header.className = 'unit-student-group-header';
         const name = document.createElement('strong');
@@ -3175,6 +3372,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         .filter(c => c.purpose === 'studentTimedComment');
       const feedbackDoc = isTeacher ? entry.teacherFeedbackDoc : entry.publishedFeedbackDoc;
       const generalFeedback = feedbackDoc?.comments || [];
+
+      if (isQuiz) {
+        renderQuizStudentGroup(groupEl, {studentId, entry, studentName, feedbackDoc, generalFeedback});
+      }
 
       for (let i = 0; i < submissions.length; i += 1) {
         const sub = submissions[i];
