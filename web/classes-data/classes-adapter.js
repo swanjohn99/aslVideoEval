@@ -175,6 +175,7 @@ export function createClassesAdapter({
         ownerId:namespace.accountId,
         workspace:'classes',
         documentId:classId,
+        confirmedDoc:updated.saved,
         readDocs:async()=>{
           const latest=await classStore.readClass?.(classId).catch(()=>null);
           const activeDocs=[latest?.working,latest?.saved,latest?.outbox?.proposed,updated.saved,updated.working].filter(Boolean);

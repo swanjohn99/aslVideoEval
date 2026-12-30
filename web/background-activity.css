@@ -18,6 +18,7 @@
 .activity-item[data-status=warning] strong{color:var(--ui-warning-text)}
 .activity-item[data-status=success] strong{color:var(--ui-success-text)}
 .activity-item p{margin:4px 0;color:var(--muted)}
+.activity-item .activity-time{display:block;color:var(--muted);font-size:.85rem;margin:4px 0}
 .activity-item details{margin:6px 0;font-size:.85rem}
 .activity-item progress{width:100%;accent-color:var(--mint)}
 .activity-popup summary{cursor:pointer}

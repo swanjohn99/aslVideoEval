@@ -291,6 +291,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
         ownerId:accountId,
         workspace:type,
         documentId:entryId,
+        confirmedDoc:committedDoc,
         readDocs:async()=>{
           const all=(await readAll()).classes||{};
           const latestRec=all[entryId]||await storage.readClass(entryId).catch(()=>null);

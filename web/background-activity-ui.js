@@ -66,6 +66,16 @@ export function mountBackgroundActivity(host,{session=null,connectivity=studioCo
     const article=make('article','','activity-item');article.dataset.status=row.status;
     article.dataset.activityId=row.id;
     article.append(make('strong',({error:'Error: ',warning:'Warning: ',waiting:'Waiting: ',success:'Completed: '}[row.status]||'')+row.title),make('p',row.message||({processing:'In progress.',queued:'Queued.',waiting:'Waiting.',warning:'Warning.',error:'Could not complete.',success:'Completed.'}[row.status])));
+    const reportedAt=Number.isFinite(row.updatedAt)&&row.updatedAt>0?new Date(row.updatedAt):null;
+    if(reportedAt&&Number.isFinite(reportedAt.getTime())){
+      const time=make('time','Last reported: '+reportedAt.toLocaleString(undefined,{
+        year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',timeZoneName:'short'
+      }),'activity-time');
+      time.setAttribute('datetime',reportedAt.toISOString());
+      article.append(time);
+    }else{
+      article.append(make('span','Report time unavailable','activity-time'));
+    }
     if(Number.isFinite(row.progress)){const progress=make('progress');progress.max=100;progress.value=row.progress;progress.setAttribute('aria-label',row.title+' progress');article.append(progress);}
     if(row.details){const detail=make('details');detail.append(make('summary','Technical details'),make('p',row.details));article.append(detail);}
     if(row.retry){
@@ -81,8 +91,11 @@ export function mountBackgroundActivity(host,{session=null,connectivity=studioCo
       };
       article.append(retry);
     }
-    if((row.status==='error'&&!row.id.startsWith('media:'))||(row.status==='warning'&&row.id.startsWith('image-preparation:'))){
-      const dismiss=make('button','Dismiss');dismiss.type='button';dismiss.disabled=busy.has(row.id);
+    const domainReport=(row.status==='waiting'&&row.id.startsWith('instruction-media:'))||
+      (row.status==='warning'&&['teacher-feedback:','student-submission:','lesson-comment:'].some(prefix=>row.id.startsWith(prefix)));
+    if(domainReport||(row.status==='error'&&!row.id.startsWith('media:'))||(row.status==='warning'&&row.id.startsWith('image-preparation:'))){
+      if(domainReport)article.append(make('p','Dismissing this notice does not discard saved work or cancel synchronization.'));
+      const dismiss=make('button',domainReport?'Dismiss notice':'Dismiss');dismiss.type='button';dismiss.disabled=busy.has(row.id);
       dismiss.dataset.activityDismiss=row.id;
       dismiss.onclick=()=>handleDismiss(row,article,dismiss);
       article.append(dismiss);
