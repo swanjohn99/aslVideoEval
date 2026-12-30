@@ -10,7 +10,7 @@ function applyLibraryAssessment(node, patch, isAssignmentNode) {
     delete node.assessment;
     return;
   }
-  validateAssessment(patch.assessment, {libraryMode: true});
+  validateAssessment(patch.assessment);
   node.assessment = structuredClone(patch.assessment);
 }
 
@@ -37,11 +37,8 @@ export function patchLibraryEntryContent(document, patch = {}, {nodeId = null, n
     node.comments = nextComments;
   }
   if (Object.hasOwn(patch, 'annotations')) {
-    const allowedAnnotationPurposes = isAssignmentNode
-      ? ['timedInstruction', 'quizQuestion']
-      : ['timedInstruction'];
     node.annotations = (Array.isArray(patch.annotations) ? patch.annotations : []).map(a => {
-      const validated = validateAnnotation(a, {allowedPurposes: allowedAnnotationPurposes});
+      const validated = validateAnnotation(a, {allowedPurposes: ['timedInstruction']});
       validateAnnotationTarget(validated, nextComments);
       return validated;
     });

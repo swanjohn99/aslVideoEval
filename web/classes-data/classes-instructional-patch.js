@@ -35,13 +35,10 @@ export function applyInstructionalPatch(item, patch = {}, _now = Date.now()) {
     nextComments.push(validateComment(patch.appendComment, {allowedPurposes: ['instruction']}));
   }
 
-  const allowedAnnotationPurposes = item.type === 'assignment'
-    ? ['timedInstruction', 'quizQuestion']
-    : ['timedInstruction'];
   let nextAnnotations = Array.isArray(item.annotations) ? structuredClone(item.annotations) : [];
   if (patch.annotations !== undefined) {
     nextAnnotations = patch.annotations.map(a => {
-      const validated = validateAnnotation(a, {allowedPurposes: allowedAnnotationPurposes});
+      const validated = validateAnnotation(a, {allowedPurposes: ['timedInstruction']});
       validateAnnotationTarget(validated, nextComments);
       return validated;
     });

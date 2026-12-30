@@ -96,7 +96,8 @@ function projectAuthoredRevision(placement, destination, student, library, revis
       library_id: placement.library_id || placement.reuse_library_id || null,
       revision_id: revisionId
     },
-    rich_text_document_id: row.rich_text_document_id
+    rich_text_document_id: row.rich_text_document_id,
+    quiz_set_id: null
   };
 }
 

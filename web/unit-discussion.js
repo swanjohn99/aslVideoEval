@@ -1587,7 +1587,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     if (feedbackButton) {
       if (embedded) {
         const dec = policy.actions.addTimedInstruction;
-        feedbackButton.hidden = !dec.visible || Boolean(options.isQuizMode?.());
+        feedbackButton.hidden = !dec.visible;
         feedbackButton.disabled = !dec.enabled;
         feedbackButton.textContent = 'Add timed instruction';
         feedbackButton.title = dec.reason;
@@ -3700,10 +3700,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       if (!destroyed) seek(seconds);
     },
     syncQuizMode() {
-      if (!destroyed) {
-        syncActionButtons();
-        onStageTargetChange?.();
-      }
+      // Quiz mode is deferred; no-op.
     },
     destroy() {
       globalThis.window?.removeEventListener?.('still-studio-online',resumeDiscussion);

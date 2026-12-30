@@ -116,15 +116,12 @@ function validateItemInstructions(v, courseId) {
       comments.push(validated);
     }, 'instruction comments', 500);
   }
-  const allowedAnnotationPurposes = v.type === 'assignment'
-    ? ['timedInstruction', 'quizQuestion']
-    : ['timedInstruction'];
   const seenAnnotationIds = new Set();
   if (own(v, 'annotations')) {
     array(v.annotations, a => {
       const validated = validateAnnotation(a, {
         expectedOwner,
-        allowedPurposes: allowedAnnotationPurposes
+        allowedPurposes: ['timedInstruction']
       });
       if (seenAnnotationIds.has(validated.id)) fail('Duplicate instruction Annotation ID');
       seenAnnotationIds.add(validated.id);

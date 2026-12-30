@@ -74,17 +74,6 @@ export function createStudentResponseTransport({fetchImpl=workspaceFetch}={}){
         method:'POST',
         body:JSON.stringify(payload)
       });
-    },
-    async startAttempt({assignment_id,class_id,assignment_version}){
-      return apiJson(fetchImpl,API_PREFIX+'/'+encodeURIComponent(assignment_id)+'/attempts/start',{
-        method:'POST',
-        body:JSON.stringify({class_id,assignment_version})
-      });
-    },
-    async listAttempts(assignmentId,classId){
-      return apiJson(fetchImpl,API_PREFIX+'/'+encodeURIComponent(assignmentId)+'/attempts?class_id='+encodeURIComponent(classId),{
-        method:'GET'
-      });
     }
   };
 }
@@ -1137,48 +1126,6 @@ export function createStudentResponseStore({
           updatedAt:now
         }
       });
-    },
-
-    async submitQuizAnswer({
-      assignment_id,
-      class_id,
-      assignment_version,
-      attemptId=null,
-      questionId,
-      format,
-      selectedOptionId=null,
-      textAnswer=null,
-      expected_student_revision=null,
-      client_request_id=stableId()
-    }){
-      return this.saveStudentPatch({
-        assignment_id,
-        class_id,
-        assignment_version,
-        expected_student_revision,
-        client_request_id,
-        patch:{
-          quizAnswer:{
-            attemptId,
-            questionId,
-            format,
-            selectedOptionId,
-            textAnswer
-          }
-        }
-      });
-    },
-
-    async startQuizAttempt({assignment_id,class_id,assignment_version}){
-      if(closed)throw Error('Store closed');
-      if(typeof transport.startAttempt!=='function')throw Error('Attempt start is unavailable.');
-      return transport.startAttempt({assignment_id,class_id,assignment_version});
-    },
-
-    async getQuizAttempts(assignmentId,classId){
-      if(closed)return null;
-      if(typeof transport.listAttempts!=='function')return null;
-      return transport.listAttempts(assignmentId,classId);
     },
 
     close(){

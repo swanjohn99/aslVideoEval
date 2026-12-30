@@ -13,14 +13,6 @@ import {
   validateAnnotationTarget,
   validateComment
 } from '../shared/classes-data/studio-records.js';
-import {
-  findQuizQuestionById,
-  listQuizQuestions,
-  projectQuizStateForStudent,
-  scoreQuizAttempt,
-  validateQuizAnswer,
-  validateQuizSubmissionState
-} from '../shared/classes-data/quiz.js';
 import {assertStudioActionAllowed,evaluateStudioPolicy} from '../shared/classes-data/studio-policy.js';
 // Strictly single-writer per-participant compressed blob persistence in D1:
 // - assignment_response_blobs (submitted_data | teacher_feedback_data | published_feedback_data)
@@ -277,11 +269,10 @@ async function assertVideoLimitCompliance(db,effective,assetId,recordingSource){
 }
 
 function assertAttemptsRemaining(effective,attemptsUsed){
-  if(effective.max_attempts!==null&&effective.max_attempts!==undefined&&attemptsUsed>=effective.max_attempts){
-    const noun=effective.type==='quiz'?'quiz attempt':'recording attempt';
+  if(effective.max_attempts!==null&&attemptsUsed>=effective.max_attempts){
     throw err(
       'ATTEMPT_LIMIT_REACHED',
-      `You have used all ${effective.max_attempts} allowed ${noun}${effective.max_attempts===1?'':'s'} for this assignment.`,
+      `You have used all ${effective.max_attempts} allowed recording attempt${effective.max_attempts===1?'':'s'} for this assignment.`,
       409
     );
   }
@@ -399,6 +390,9 @@ export async function loadStudentAssignmentAttempts(database,studentId,assignmen
 }
 
 async function verifyAttemptStartEligibility(db,{studentId,assignmentId,assignmentVersion,matchedItem}){
+  if(matchedItem.assessment?.type==='quiz'){
+    throw err('INVALID_REQUEST','Recording attempts do not apply to video quizzes.',400);
+  }
   const priorResp=await db.prepare(
     'SELECT locked,assignment_version FROM assignment_response_blobs WHERE assignment_id=? AND student_id=?'
   ).bind(assignmentId,studentId).first();
@@ -415,9 +409,6 @@ async function verifyAttemptStartEligibility(db,{studentId,assignmentId,assignme
 
 async function insertStartedAttemptBatch(db,context,{classId,assignmentId,studentId,assignmentVersion,attemptId,attemptNumber,effective,liveSourceIds,now}){
   const {sql:sourceGuardSql,args:sourceGuardArgs}=buildSourceGuard(liveSourceIds);
-  const timeLimit=effective.type==='quiz'
-    ?(effective.time_limit_seconds??null)
-    :(effective.timed_recording?effective.time_limit_seconds:null);
   const [insertAttempt]=await db.batch([
     db.prepare(`
       INSERT INTO class_blob_assignment_attempts(
@@ -427,9 +418,9 @@ async function insertStartedAttemptBatch(db,context,{classId,assignmentId,studen
       WHERE ${studentWriteGuard}${sourceGuardSql}
     `).bind(
       attemptId,classId,assignmentId,studentId,attemptNumber,
-      timeLimit,
+      effective.timed_recording?effective.time_limit_seconds:null,
       effective.continuous_recording?1:0,
-      effective.max_attempts??null,
+      effective.max_attempts,
       now,
       classId,studentId,context.class_revision,assignmentId,...sourceGuardArgs
     ),
@@ -486,7 +477,6 @@ export async function startStudentAssignmentAttempt(database,studentId,assignmen
     throw participationConflict();
   }
 
-  const timeLimitSec=effective.type==='quiz'?(effective.time_limit_seconds??null):null;
   return {
     attempt:{
       id:attemptId,
@@ -494,7 +484,6 @@ export async function startStudentAssignmentAttempt(database,studentId,assignmen
       status:'started',
       asset_id:null,
       started_at:now,
-      expires_at:timeLimitSec?now+timeLimitSec*1000:null,
       submitted_at:null
     },
     attempts_used:nextNumber,
@@ -608,13 +597,10 @@ export async function loadStudentResponse(database,studentId,assignmentId){
     WHERE assignment_id=? AND student_id=?
   `).bind(assignmentId,studentId).first();
   if(!row)return null;
-  const [rawSubmittedData,published_feedback_data]=await Promise.all([
+  const [submitted_data,published_feedback_data]=await Promise.all([
     gunzipJson(row.submitted_data,null),
     gunzipJson(row.published_feedback_data,null)
   ]);
-  const submitted_data=projectSubmittedDataForStudent(rawSubmittedData,{
-    resultsPublished:Boolean(row.published_at)
-  });
   return {
     assignment_id:row.assignment_id,
     student_id:row.student_id,
@@ -634,15 +620,6 @@ export async function loadStudentResponse(database,studentId,assignmentId){
   };
 }
 
-function projectSubmittedDataForStudent(raw,{resultsPublished=false,showCorrectAnswers='after_publish'}={}){
-  if(!raw||typeof raw!=='object')return raw;
-  if(!raw.quiz)return raw;
-  return {
-    ...raw,
-    quiz:projectQuizStateForStudent(raw.quiz,{resultsPublished,showCorrectAnswers})
-  };
-}
-
 function emptySubmissionDocument(){
   return {schemaVersion:RECORD_SCHEMA_VERSION,comments:[]};
 }
@@ -655,11 +632,7 @@ function readSubmissionDocument(raw){
   if(!raw||typeof raw!=='object'||raw.schemaVersion!==RECORD_SCHEMA_VERSION||!Array.isArray(raw.comments)){
     return emptySubmissionDocument();
   }
-  return {
-    schemaVersion:RECORD_SCHEMA_VERSION,
-    comments:raw.comments,
-    ...(raw.quiz?{quiz:raw.quiz}:{})
-  };
+  return {schemaVersion:RECORD_SCHEMA_VERSION,comments:raw.comments};
 }
 
 function readFeedbackDocument(raw){
@@ -673,146 +646,14 @@ function readFeedbackDocument(raw){
   };
 }
 
-async function applyStudentQuizAnswer(db,currentDoc,rawQuizAnswer,now,{classId,assignmentId,studentId,matchedItem}){
-  if(matchedItem.assessment?.type!=='quiz'){
-    throw err('INVALID_REQUEST','Quiz answers can only be submitted for quiz assignments.',400);
-  }
-  if(!rawQuizAnswer||typeof rawQuizAnswer!=='object'||Array.isArray(rawQuizAnswer)){
-    throw err('INVALID_REQUEST','Quiz answer payload is required.',400);
-  }
-  const publishedQuestions=listQuizQuestions(matchedItem,{publishedOnly:true});
-  const questionAnnotation=findQuizQuestionById(matchedItem,rawQuizAnswer.questionId,{publishedOnly:true});
-  if(!questionAnnotation){
-    throw err('NOT_FOUND','Quiz question not found.',404);
-  }
-  const effective=await loadEffectiveAssessmentForStudent(db,classId,assignmentId,studentId,matchedItem);
-  const {available,rows}=await loadAttemptRows(db,classId,assignmentId,studentId);
-  let activeAttempt=null;
-  let attemptStmt=null;
-
-  if(validId(rawQuizAnswer.attemptId)){
-    activeAttempt=rows.find(r=>r.id===rawQuizAnswer.attemptId)||null;
-    if(!activeAttempt&&available){
-      throw err('ATTEMPT_NOT_FOUND','The quiz attempt could not be found.',404);
-    }
-  }else if(rows.length){
-    activeAttempt=rows[rows.length-1];
-  }
-
-  if(!activeAttempt){
-    if(effective.time_limit_seconds&&effective.time_limit_seconds>0){
-      throw err('ATTEMPT_NOT_STARTED','Start the timed quiz online before submitting answers.',400);
-    }
-    assertAttemptsRemaining(effective,rows.length);
-    const attemptId=crypto.randomUUID();
-    const attemptNumber=rows.length+1;
-    activeAttempt={
-      id:attemptId,
-      attempt_number:attemptNumber,
-      status:'started',
-      started_at:now,
-      effective_time_limit_seconds:effective.time_limit_seconds??null,
-      effective_max_attempts:effective.max_attempts??null,
-      submitted_at:null
-    };
-    if(available){
-      attemptStmt=db.prepare(`
-        INSERT INTO class_blob_assignment_attempts(
-          id,class_id,assignment_id,student_id,attempt_number,status,asset_id,
-          effective_time_limit_seconds,effective_continuous_recording,effective_max_attempts,started_at,submitted_at
-        ) VALUES(?,?,?,?,?,'started',NULL,?,0,?,?,NULL)
-      `).bind(
-        attemptId,classId,assignmentId,studentId,attemptNumber,
-        effective.time_limit_seconds??null,effective.max_attempts??null,now
-      );
-    }
-  }
-
-  const timeLimitSec=activeAttempt.effective_time_limit_seconds??effective.time_limit_seconds??null;
-  const expiresAt=timeLimitSec&&timeLimitSec>0?activeAttempt.started_at+timeLimitSec*1000:null;
-  if(expiresAt!==null&&now>expiresAt+TIME_LIMIT_TOLERANCE_SECONDS*1000){
-    throw err('TIME_LIMIT_EXCEEDED','The time limit for this quiz attempt has expired.',403);
-  }
-
-  let validatedAnswer;
-  try{
-    validatedAnswer=validateQuizAnswer({
-      questionId:rawQuizAnswer.questionId,
-      format:rawQuizAnswer.format||questionAnnotation.question.format,
-      selectedOptionId:rawQuizAnswer.selectedOptionId??null,
-      textAnswer:rawQuizAnswer.textAnswer??null,
-      answeredAt:now,
-      locked:true
-    },questionAnnotation);
-  }catch(e){
-    throw err('INVALID_REQUEST',e.message,400);
-  }
-
-  const priorQuiz=currentDoc.quiz&&currentDoc.quiz.attemptId===activeAttempt.id
-    ?validateQuizSubmissionState(currentDoc.quiz)
-    :null;
-  const nextAnswers=priorQuiz?structuredClone(priorQuiz.answers):[];
-  const existingAnswer=nextAnswers.find(a=>a.questionId===validatedAnswer.questionId);
-  if(existingAnswer){
-    const sameChoice=existingAnswer.format==='multiple_choice'&&existingAnswer.selectedOptionId===validatedAnswer.selectedOptionId;
-    const sameText=existingAnswer.format==='written'&&existingAnswer.textAnswer===validatedAnswer.textAnswer;
-    if(!sameChoice&&!sameText){
-      throw err('ANSWER_LOCKED','This quiz checkpoint answer is already locked.',409);
-    }
-  }else{
-    if(activeAttempt.status==='submitted'){
-      assertAttemptsRemaining(effective,rows.length);
-      throw err('ATTEMPT_ALREADY_USED','This quiz attempt is already completed. Start a new attempt to retry.',409);
-    }
-    nextAnswers.push(validatedAnswer);
-  }
-
-  const score=scoreQuizAttempt(publishedQuestions,nextAnswers);
-  const allAnswered=publishedQuestions.length>0&&score.answeredCount>=publishedQuestions.length;
-  const completedAt=priorQuiz?.completedAt??(allAnswered?now:null);
-
-  if(allAnswered&&available&&activeAttempt.status!=='submitted'&&!attemptStmt){
-    attemptStmt=db.prepare(`
-      UPDATE class_blob_assignment_attempts
-      SET status='submitted',submitted_at=?
-      WHERE id=? AND class_id=? AND assignment_id=? AND student_id=?
-    `).bind(now,activeAttempt.id,classId,assignmentId,studentId);
-  }else if(allAnswered&&available&&attemptStmt){
-    attemptStmt=db.prepare(`
-      INSERT INTO class_blob_assignment_attempts(
-        id,class_id,assignment_id,student_id,attempt_number,status,asset_id,
-        effective_time_limit_seconds,effective_continuous_recording,effective_max_attempts,started_at,submitted_at
-      ) VALUES(?,?,?,?,?,'submitted',NULL,?,0,?,?,?)
-    `).bind(
-      activeAttempt.id,classId,assignmentId,studentId,activeAttempt.attempt_number,
-      effective.time_limit_seconds??null,effective.max_attempts??null,now,now
-    );
-  }
-
-  const nextQuiz={
-    attemptId:activeAttempt.id,
-    attemptNumber:activeAttempt.attempt_number,
-    startedAt:activeAttempt.started_at,
-    expiresAt,
-    completedAt,
-    answers:nextAnswers,
-    score
-  };
-  return {
-    nextData:{
-      schemaVersion:RECORD_SCHEMA_VERSION,
-      comments:structuredClone(currentDoc.comments),
-      quiz:nextQuiz
-    },
-    attemptStmt
-  };
-}
-
 function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId}){
   const doc=readSubmissionDocument(current);
   const nextComments=structuredClone(doc.comments);
   if(!patch||typeof patch!=='object'||Array.isArray(patch)){
     throw err('INVALID_REQUEST','Submission payload is required.',400);
+  }
+  if(patch.quiz!==undefined){
+    throw err('QUIZ_DEFERRED','Video quizzes are deferred and cannot be submitted in this Studio build.',400);
   }
   const owner={scope:'class',classId,itemId:assignmentId,studentId};
   let videoSubmission=null;
@@ -982,7 +823,7 @@ export async function saveStudentResponse(
       submitted_at:existing.submitted_at,
       student_revision:existing.student_revision,
       locked:Boolean(existing.locked),
-      submitted_data:projectSubmittedDataForStudent(await gunzipJson(existing.submitted_data,null),{resultsPublished:false}),
+      submitted_data:await gunzipJson(existing.submitted_data,null),
       replayed:true
     };
   }
@@ -1019,25 +860,13 @@ export async function saveStudentResponse(
   }
 
   const currentData=existing?await gunzipJson(existing.submitted_data,null):null;
-  let nextData;
-  let attemptStmt;
-  if(patch?.quizAnswer!==undefined){
-    const currentDoc=readSubmissionDocument(currentData);
-    const quizResult=await applyStudentQuizAnswer(db,currentDoc,patch.quizAnswer,now,{
-      classId:class_id,assignmentId,studentId,matchedItem
-    });
-    nextData=quizResult.nextData;
-    attemptStmt=quizResult.attemptStmt;
-  }else{
-    const {nextData:patchedData,videoSubmission}=applyStudentPatch(currentData,patch,now,{
-      classId:class_id,assignmentId,studentId
-    });
-    nextData=patchedData;
-    await validateCanonicalAttachments(db,studentId,nextData.comments);
-    attemptStmt=await prepareVideoAttemptStatement(db,{
-      classId:class_id,assignmentId,studentId,matchedItem,videoSubmission,now
-    });
-  }
+  const {nextData,videoSubmission}=applyStudentPatch(currentData,patch,now,{
+    classId:class_id,assignmentId,studentId
+  });
+  await validateCanonicalAttachments(db,studentId,nextData.comments);
+  const attemptStmt=await prepareVideoAttemptStatement(db,{
+    classId:class_id,assignmentId,studentId,matchedItem,videoSubmission,now
+  });
   const compressed=await gzipJson(nextData);
   const refs=await mediaReferenceSet(nextData);
   const nextRevision=currentRev+1;
@@ -1069,9 +898,7 @@ export async function saveStudentResponse(
           assignment_id:assignmentId,student_id:studentId,class_id,
           assignment_version:raced.assignment_version,started_at:raced.started_at,
           submitted_at:raced.submitted_at,student_revision:raced.student_revision,
-          locked:Boolean(raced.locked),
-          submitted_data:projectSubmittedDataForStudent(await gunzipJson(raced.submitted_data,null),{resultsPublished:false}),
-          replayed:true
+          locked:Boolean(raced.locked),submitted_data:await gunzipJson(raced.submitted_data,null),replayed:true
         };
       }
       throw participationConflict();
@@ -1100,7 +927,7 @@ export async function saveStudentResponse(
     submitted_at:now,
     student_revision:nextRevision,
     locked:false,
-    submitted_data:projectSubmittedDataForStudent(nextData,{resultsPublished:false}),
+    submitted_data:nextData,
     replayed:false
   };
 }
@@ -1280,36 +1107,14 @@ async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId
   }
   await validateCanonicalAttachments(db,teacherId,[...comments,...annotations]);
 
-  const rawQuizGrades=feedbackInput.quizGrades&&typeof feedbackInput.quizGrades==='object'&&!Array.isArray(feedbackInput.quizGrades)
-    ?feedbackInput.quizGrades
-    :null;
-  const quizGrades={};
-  if(rawQuizGrades){
-    for(const [qId,grade] of Object.entries(rawQuizGrades)){
-      if(!validId(qId)||!grade||typeof grade!=='object'||Array.isArray(grade))continue;
-      const earnedPoints=Number(grade.earnedPoints);
-      if(!Number.isFinite(earnedPoints)||earnedPoints<0)throw err('INVALID_REQUEST','Invalid quiz grade points.',400);
-      const feedbackText=typeof grade.feedback==='string'?grade.feedback.trim().slice(0,2000):'';
-      quizGrades[qId]={earnedPoints,...(feedbackText?{feedback:feedbackText}:{})};
-    }
-  }
-  const hasQuizGrades=Object.keys(quizGrades).length>0;
-  const hasQuizSubmission=Boolean(submittedDoc.quiz&&Array.isArray(submittedDoc.quiz.answers)&&submittedDoc.quiz.answers.length>0);
-
-  const teacherDoc={
-    schemaVersion:RECORD_SCHEMA_VERSION,
-    comments,
-    annotations,
-    ...(hasQuizGrades?{quizGrades}:{})
-  };
-  const hasMeaningful=comments.length>0||annotations.some(a=>hasMeaningfulAnnotation(a,{includePrivate:true}))||hasQuizGrades;
+  const teacherDoc={schemaVersion:RECORD_SCHEMA_VERSION,comments,annotations};
+  const hasMeaningful=comments.length>0||annotations.some(a=>hasMeaningfulAnnotation(a,{includePrivate:true}));
   const publishedDoc={
     schemaVersion:RECORD_SCHEMA_VERSION,
     comments:comments.map(c=>projectCommentForStudent(c)).filter(Boolean),
-    annotations:annotations.map(a=>projectAnnotationForStudent(a)).filter(Boolean),
-    ...(publish&&hasQuizGrades?{quizGrades}:{})
+    annotations:annotations.map(a=>projectAnnotationForStudent(a)).filter(Boolean)
   };
-  const hasPublic=publishedDoc.comments.length>0||publishedDoc.annotations.length>0||(publish&&(hasQuizGrades||hasQuizSubmission));
+  const hasPublic=publishedDoc.comments.length>0||publishedDoc.annotations.length>0;
   return {teacherDoc,publishedDoc,hasMeaningful,hasPublic};
 }
 

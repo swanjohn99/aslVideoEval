@@ -15,7 +15,7 @@ import {
   canonicalJson,
   sha256
 } from './contracts.js';
-import {VALID_RESPONSE_MODES, defaultAssessment, validateInstructionalContent} from './instructional-content.js';
+import {VALID_RESPONSE_MODES, defaultAssessment} from './instructional-content.js';
 import {validateScheduleHierarchy, refreshAssignmentCutoffs} from './scheduling.js';
 import {hasClassEnded} from './class-projection.js';
 import {definitionRevision, newEntityId} from './model.js';
@@ -67,7 +67,7 @@ function rejectForbiddenFields(node,context){
   }
 }
 
-function validateLibraryInstructions(node, expectedOwner, {allowQuizQuestions = false} = {}) {
+function validateLibraryInstructions(node, expectedOwner) {
   const comments = [];
   const seenCommentIds = new Set();
   if (own(node, 'comments')) {
@@ -81,15 +81,12 @@ function validateLibraryInstructions(node, expectedOwner, {allowQuizQuestions = 
       comments.push(validated);
     }, 'comments', 500);
   }
-  const allowedAnnotationPurposes = allowQuizQuestions
-    ? ['timedInstruction', 'quizQuestion']
-    : ['timedInstruction'];
   const seenAnnotationIds = new Set();
   if (own(node, 'annotations')) {
     array(node.annotations, a => {
       const validated = validateAnnotation(a, {
         expectedOwner,
-        allowedPurposes: allowedAnnotationPurposes
+        allowedPurposes: ['timedInstruction']
       });
       if (seenAnnotationIds.has(validated.id)) fail('Duplicate instruction Annotation ID');
       seenAnnotationIds.add(validated.id);
@@ -132,7 +129,7 @@ function validateLibraryItemContent(node,context,{requireSlot=false,seenSlots=nu
   }
   const required=requireSlot?['id','slot_id','type','title']:['id','type','title'];
   const optional=node.type==='assignment'
-    ?['comments','annotations','expected_response_format','assessment']
+    ?['comments','annotations','expected_response_format']
     :['comments','annotations'];
   keys(node,required,optional,context);
   id(node.id,context+' id');
@@ -146,11 +143,10 @@ function validateLibraryItemContent(node,context,{requireSlot=false,seenSlots=nu
   string(node.title,context+' title');
   if(!node.title.trim())fail('Empty title');
   const expectedOwner=rootOwner?{...rootOwner,itemId:node.id}:null;
-  validateLibraryInstructions(node,expectedOwner,{allowQuizQuestions:node.type==='assignment'});
+  validateLibraryInstructions(node,expectedOwner);
   if(node.type==='assignment'&&own(node,'expected_response_format')){
     oneOf(node.expected_response_format,EXPECTED_RESPONSE_MODES,'expected_response_format');
   }
-  if(node.type==='assignment')validateInstructionalContent(node,{libraryMode:true});
 }
 
 function validateLibraryUnitContent(node,context,{requireSlot=false,seenSlots=null,rootOwner=null}={}){
@@ -186,7 +182,7 @@ export function validateLibraryEntry(entry){
   let extraReq=[],extraOpt=[];
   if(entry.library_type==='class')extraReq=['units'];
   else if(entry.library_type==='unit')extraReq=['items'];
-  else if(entry.library_type==='assignment')extraOpt=['comments','annotations','expected_response_format','assessment'];
+  else if(entry.library_type==='assignment')extraOpt=['comments','annotations','expected_response_format'];
   else if(entry.library_type==='response')extraOpt=['description','asset_id','video_replaced_at'];
   else extraOpt=['comments','annotations'];
 
@@ -218,19 +214,18 @@ export function validateLibraryEntry(entry){
     if(own(entry,'asset_id'))nullable(entry.asset_id,x=>id(x,'asset_id'));
   }else{
     const rootOwner={scope:'library',libraryType:entry.library_type,entryId:entry.id,itemId:entry.id};
-    validateLibraryInstructions(entry,rootOwner,{allowQuizQuestions:entry.library_type==='assignment'});
+    validateLibraryInstructions(entry,rootOwner);
     if(entry.library_type==='assignment'&&own(entry,'expected_response_format')){
       oneOf(entry.expected_response_format,EXPECTED_RESPONSE_MODES,'expected_response_format');
     }
-    if(entry.library_type==='assignment')validateInstructionalContent(entry,{libraryMode:true});
   }
   canonicalJson(entry);
   return copy(entry);
 }
 
-function exportReusableRecords(node,newOwner,allocate,{includeQuizQuestions=false}={}){
+function exportReusableRecords(node,newOwner,allocate){
   const comments=arrays(node?.comments).filter(c=>c&&c.purpose==='instruction');
-  const annotations=arrays(node?.annotations).filter(a=>a&&(a.purpose==='timedInstruction'||(includeQuizQuestions&&a.purpose==='quizQuestion')));
+  const annotations=arrays(node?.annotations).filter(a=>a&&a.purpose==='timedInstruction');
   const remapped=remapInstructionalRecords(comments,annotations,{allocate,newOwner});
   return {
     comments:remapped.comments,
@@ -240,10 +235,8 @@ function exportReusableRecords(node,newOwner,allocate,{includeQuizQuestions=fals
 
 function exportAssignmentPayload(node,newOwner,allocate){
   /** @type {any} */
-  const out=exportReusableRecords(node,newOwner,allocate,{includeQuizQuestions:true});
-  if(node.assessment?.type==='quiz'){
-    out.assessment={type:'quiz',quiz_kind:node.assessment.quiz_kind==='non_video'?'non_video':'video'};
-  }else if(own(node,'expected_response_format')&&VALID_RESPONSE_MODES.includes(node.expected_response_format)){
+  const out=exportReusableRecords(node,newOwner,allocate);
+  if(own(node,'expected_response_format')&&VALID_RESPONSE_MODES.includes(node.expected_response_format)){
     out.expected_response_format=node.expected_response_format;
   }else if(node.assessment?.type==='submission'){
     out.expected_response_format=node.assessment.response_mode||'choice';
@@ -446,13 +439,6 @@ export function prepareLibraryCopy(source,kind,{title,allocate=newEntityId,tags=
 }
 
 function assessmentFromLibraryEntry(entry,{existingAssessment=null,responseModeOverride=null}={}){
-  if(entry.assessment?.type==='quiz'){
-    const quizKind=entry.assessment.quiz_kind==='non_video'?'non_video':'video';
-    if(existingAssessment?.type==='quiz'){
-      return {...copy(existingAssessment),quiz_kind:quizKind};
-    }
-    return defaultAssessment('quiz',{quizKind});
-  }
   const base=(existingAssessment?.type==='submission'?copy(existingAssessment):defaultAssessment('submission'));
   const resolvedMode=VALID_RESPONSE_MODES.includes(responseModeOverride)
     ?responseModeOverride
@@ -472,7 +458,7 @@ async function materializeLeafItem(entry,itemType,{
 }){
   const targetOwner=parentCourseId?{scope:'class',classId:parentCourseId,itemId:occurrenceId}:null;
   const rawComments=arrays(entry.comments).filter(c=>c&&c.purpose==='instruction');
-  const rawAnnotations=arrays(entry.annotations).filter(a=>a&&(a.purpose==='timedInstruction'||(itemType==='assignment'&&a.purpose==='quizQuestion')));
+  const rawAnnotations=arrays(entry.annotations).filter(a=>a&&a.purpose==='timedInstruction');
   const materialized=targetOwner
     ?remapInstructionalRecords(rawComments,rawAnnotations,{allocate,newOwner:targetOwner})
     :{comments:copy(rawComments),annotations:copy(rawAnnotations)};

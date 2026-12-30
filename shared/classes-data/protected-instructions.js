@@ -33,7 +33,7 @@ export function instructionSnapshot(item) {
 
   const annotations = array(item?.annotations)
     .map(projectAnnotationForStudent)
-    .filter(a => a && (a.purpose === 'timedInstruction' || a.purpose === 'quizQuestion'))
+    .filter(a => a && a.purpose === 'timedInstruction')
     .map(a => ({
       id: a.id,
       purpose: a.purpose,
@@ -41,9 +41,6 @@ export function instructionSnapshot(item) {
       timestampMs: a.timestampMs,
       ...(a.endTimestampMs != null ? {endTimestampMs: a.endTimestampMs} : {}),
       ...(a.label !== undefined ? {label: a.label} : {}),
-      // Standalone quiz answer-key edits (correctOptionId) are excluded per business-rules.md
-      // because projectAnnotationForStudent strips correctOptionId.
-      ...(a.question ? {question: a.question} : {}),
       richText: rich(a.content?.richText),
       videos: normalizedVideos(a.content?.videos)
     }));
