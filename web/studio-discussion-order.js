@@ -120,11 +120,11 @@ export function studioParticipationMessage(item, options = {}) {
   const end = studioParticipationEnd(item, options);
   if (start !== null) {
     return 'Class participation starts on ' + participationDate(item, start, true) + ' (' + (item.schedule_timezone || 'UTC') + ').' +
-      (item.is_assignment ? ' You can add a submission once the assignment opens.' : '');
+      (item.is_assignment ? ' You can add a response once the assignment opens.' : '');
   }
   if (end !== null) {
     return (item.is_assignment ? 'Assignment' : 'Lesson') + ' participation ended on ' + participationDate(item, end, true) + ' (' + (item.schedule_timezone || 'UTC') + '). ' +
-      (item.is_assignment ? 'New submissions' : 'New comments') + ' are no longer accepted.';
+      (item.is_assignment ? 'New responses' : 'New comments') + ' are no longer accepted.';
   }
   return '';
 }
@@ -136,7 +136,7 @@ export function studioResponseButtonLabel(item, options = {}) {
   const end = studioParticipationEnd(item, options);
   return end !== null
     ? 'Ended on ' + formatScheduleDay(end, item.schedule_timezone || 'UTC', item.cutoff_is_scheduled ?? (item.close_origin !== 'manual_close'))
-    : '+ Add submission';
+    : '+ Add response';
 }
 
 export function studioParticipationNextChange(item, {isTeacher = false, now = Date.now()} = {}) {

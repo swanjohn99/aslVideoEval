@@ -20,5 +20,5 @@ summary: How students record and submit video or written responses, and how expe
 
 ## Attempt limits and timed evaluations {#attempts-and-timed}
 
-- When an assignment has a maximum video attempt limit, it applies to the student's first video response. Teachers can allow additional formal video submission attempts or consider supplementary videos posted as comments. Video comments never count as submission attempts.
+- When an assignment has a maximum video attempt limit, it applies to the student's first video response. Teachers can accept that video or allow additional chances as replies in the thread.
 - Starting a **timed evaluation** or **timed quiz** requires an active internet connection so the timer and attempt count can be verified by the server.

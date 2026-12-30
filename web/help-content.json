@@ -234,8 +234,8 @@
           "id": "manual-closure",
           "heading": "Closing submissions manually",
           "summary": "You can close an assignment manually to stop new submissions earlier without changing its due date or grace period. Manual closure stays in effect across other schedule edits until you deliberately re",
-          "html": "<p>You can close an assignment manually to stop new submissions earlier without changing its due date or grace period. Manual closure stays in effect across other schedule edits until you deliberately reopen the assignment. Students with published submissions can still reply and add timed comments when their access and class comment permissions allow; comments do not count as new submissions.</p>",
-          "text": "You can close an assignment manually to stop new submissions earlier without changing its due date or grace period. Manual closure stays in effect across other schedule edits until you deliberately reopen the assignment. Students with published submissions can still reply and add timed comments when their access and class comment permissions allow; comments do not count as new submissions."
+          "html": "<p>You can close an assignment manually to stop new submissions earlier without changing its due date or grace period. Manual closure stays in effect across other schedule edits until you deliberately reopen the assignment.</p>",
+          "text": "You can close an assignment manually to stop new submissions earlier without changing its due date or grace period. Manual closure stays in effect across other schedule edits until you deliberately reopen the assignment."
         }
       ]
     },
@@ -338,9 +338,9 @@
         {
           "id": "student-window-buttons",
           "heading": "What students see before and after the window",
-          "summary": "Before the effective start time, students can preview published material, and the submission button displays Starts on [date] at [time] (disabled). During the open window, students see + Add submissio",
-          "html": "<ul><li>Before the effective start time, students can preview published material, and the submission button displays <strong>Starts on [date] at [time]</strong> (disabled).</li><li>During the open window, students see <strong>+ Add submission</strong>.</li><li>After the final submission date (or an earlier manual closure), the button displays <strong>Ended on [date]</strong> (disabled). Previously accepted work and feedback stay visible. If you have a published submission, you can still reply to it or published feedback and add timed comments to your own submitted video when class comment permissions allow. Comments are not submissions and do not change the original submission date or attempts.</li></ul>",
-          "text": "Before the effective start time, students can preview published material, and the submission button displays Starts on [date] at [time] (disabled). During the open window, students see + Add submission . After the final submission date (or an earlier manual closure), the button displays Ended on [date] (disabled). Previously accepted work and feedback stay visible. If you have a published submission, you can still reply to it or published feedback and add timed comments to your own submitted video when class comment permissions allow. Comments are not submissions and do not change the original submission date or attempts."
+          "summary": "Before the effective start time, students can preview published material, and the response button displays Starts on [date] at [time] (disabled). During the open window, students see + Add response . ",
+          "html": "<ul><li>Before the effective start time, students can preview published material, and the response button displays <strong>Starts on [date] at [time]</strong> (disabled).</li><li>During the open window, students see <strong>+ Add response</strong>.</li><li>After the final submission date (or an earlier manual closure), the button displays <strong>Ended on [date]</strong> (disabled). Previously accepted work and feedback stay visible.</li></ul>",
+          "text": "Before the effective start time, students can preview published material, and the response button displays Starts on [date] at [time] (disabled). During the open window, students see + Add response . After the final submission date (or an earlier manual closure), the button displays Ended on [date] (disabled). Previously accepted work and feedback stay visible."
         }
       ]
     },
@@ -371,9 +371,9 @@
         {
           "id": "attempts-and-timed",
           "heading": "Attempt limits and timed evaluations",
-          "summary": "When an assignment has a maximum video attempt limit, it applies to the student's first video response. Teachers can allow additional formal video submission attempts or consider supplementary videos ",
-          "html": "<ul><li>When an assignment has a maximum video attempt limit, it applies to the student&#39;s first video response. Teachers can allow additional formal video submission attempts or consider supplementary videos posted as comments. Video comments never count as submission attempts.</li><li>Starting a <strong>timed evaluation</strong> or <strong>timed quiz</strong> requires an active internet connection so the timer and attempt count can be verified by the server.</li></ul>",
-          "text": "When an assignment has a maximum video attempt limit, it applies to the student's first video response. Teachers can allow additional formal video submission attempts or consider supplementary videos posted as comments. Video comments never count as submission attempts. Starting a timed evaluation or timed quiz requires an active internet connection so the timer and attempt count can be verified by the server."
+          "summary": "When an assignment has a maximum video attempt limit, it applies to the student's first video response. Teachers can accept that video or allow additional chances as replies in the thread. Starting a ",
+          "html": "<ul><li>When an assignment has a maximum video attempt limit, it applies to the student&#39;s first video response. Teachers can accept that video or allow additional chances as replies in the thread.</li><li>Starting a <strong>timed evaluation</strong> or <strong>timed quiz</strong> requires an active internet connection so the timer and attempt count can be verified by the server.</li></ul>",
+          "text": "When an assignment has a maximum video attempt limit, it applies to the student's first video response. Teachers can accept that video or allow additional chances as replies in the thread. Starting a timed evaluation or timed quiz requires an active internet connection so the timer and attempt count can be verified by the server."
         }
       ]
     },
@@ -424,8 +424,8 @@
           "id": "draft-vs-published",
           "heading": "Draft versus Published visibility",
           "summary": "Draft : Visible only to the person who wrote or recorded it. Teachers can draft notes and video feedback privately before releasing them to a student. Published : Visible to authorized participants (t",
-          "html": "<ul><li><strong>Draft</strong>: Visible only to the person who wrote or recorded it. Teachers can draft notes and video feedback privately before releasing them to a student.</li><li><strong>Published</strong>: Visible to authorized participants (the student in private assignments and private lessons, or the class in public lesson discussions).</li><li>Switching a published lesson comment back to <strong>Draft</strong> hides it from other participants on their next refresh. On ordinary assignments, use <strong>Reply</strong> or <strong>Add timed comment</strong> to communicate after submissions close; these comments are separate from the locked submission.</li></ul>",
-          "text": "Draft : Visible only to the person who wrote or recorded it. Teachers can draft notes and video feedback privately before releasing them to a student. Published : Visible to authorized participants (the student in private assignments and private lessons, or the class in public lesson discussions). Switching a published lesson comment back to Draft hides it from other participants on their next refresh. On ordinary assignments, use Reply or Add timed comment to communicate after submissions close; these comments are separate from the locked submission."
+          "html": "<ul><li><strong>Draft</strong>: Visible only to the person who wrote or recorded it. Teachers can draft notes and video feedback privately before releasing them to a student.</li><li><strong>Published</strong>: Visible to authorized participants (the student in private assignments and private lessons, or the class in public lesson discussions).</li><li>Switching a published comment back to <strong>Draft</strong> hides it from other participants on their next refresh, unless the submission is already locked.</li></ul>",
+          "text": "Draft : Visible only to the person who wrote or recorded it. Teachers can draft notes and video feedback privately before releasing them to a student. Published : Visible to authorized participants (the student in private assignments and private lessons, or the class in public lesson discussions). Switching a published comment back to Draft hides it from other participants on their next refresh, unless the submission is already locked."
         },
         {
           "id": "review-done",

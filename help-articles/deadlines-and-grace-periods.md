@@ -24,6 +24,6 @@ If you change submission settings, wait for the settings window to close after y
 
 ## What students see before and after the window {#student-window-buttons}
 
-- Before the effective start time, students can preview published material, and the submission button displays **Starts on [date] at [time]** (disabled).
-- During the open window, students see **+ Add submission**.
-- After the final submission date (or an earlier manual closure), the button displays **Ended on [date]** (disabled). Previously accepted work and feedback stay visible. If you have a published submission, you can still reply to it or published feedback and add timed comments to your own submitted video when class comment permissions allow. Comments are not submissions and do not change the original submission date or attempts.
+- Before the effective start time, students can preview published material, and the response button displays **Starts on [date] at [time]** (disabled).
+- During the open window, students see **+ Add response**.
+- After the final submission date (or an earlier manual closure), the button displays **Ended on [date]** (disabled). Previously accepted work and feedback stay visible.
