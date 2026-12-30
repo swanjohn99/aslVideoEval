@@ -205,6 +205,13 @@ export function hasPublicAnnotationContent(annotation) {
   return hasMeaningfulAnnotation(annotation, {includePrivate: false});
 }
 
+export function hasCanonicalQuizQuestions(item, {publishedOnly = false} = {}) {
+  if (!item || typeof item !== 'object') return false;
+  return Array.isArray(item.annotations) && item.annotations.some(a =>
+    a && a.purpose === 'quizQuestion' && (!publishedOnly || a.status === 'published')
+  );
+}
+
 function validateCommentPurposeConstraints(comment) {
   const {purpose, authorRole, content, parentId, videoInstanceId, timestampMs} = comment;
   if (timestampMs !== null && videoInstanceId === null) {

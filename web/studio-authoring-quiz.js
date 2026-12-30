@@ -1,8 +1,5 @@
 // Studio assignment authoring Quiz mode toggle.
 
-export const QUIZ_DEFERRED_REASON =
-  'Video quizzes are temporarily unavailable while Studio is updated.';
-
 function createEl(doc, tag, className = '', text = '') {
   const el = doc.createElement(tag);
   if (className) el.className = className;
@@ -173,9 +170,6 @@ export function mountAuthoringQuiz({
     isSaving: () => saving,
     isDirty: () => false,
     refresh: syncVisibility,
-    syncVisibility,
-    openAddQuickQuestion: () => {
-      report?.(QUIZ_DEFERRED_REASON);
-    }
+    syncVisibility
   };
 }

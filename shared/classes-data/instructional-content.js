@@ -1,6 +1,7 @@
 // Shared, JSON-native instructional content contracts. No browser or Worker I/O.
-// Single canonical assessment policy validator (video quizzes are deferred).
+// Single canonical assessment policy validator (video quizzes use quizQuestion annotations).
 import {keys, object, oneOf, integer, bool, nullable, own, fail, canonicalJson} from './contracts.js';
+import {hasCanonicalQuizQuestions} from './studio-records.js';
 
 export const isInstructionalContent = kind => kind === 'lesson' || kind === 'assignment';
 
@@ -23,6 +24,9 @@ const RESPONSE_FORMAT_LABELS = new Map(EXPECTED_RESPONSE_FORMAT_OPTIONS);
 export const expectedResponseFormatLabel = mode => RESPONSE_FORMAT_LABELS.get(mode) ?? null;
 
 export function summarizeAssignmentNotice(assessmentOrEntry) {
+  if (hasCanonicalQuizQuestions(assessmentOrEntry)) {
+    return {responseFormatLabel: null, restrictions: [], hasRestrictions: false, noticeItems: [], summaryText: ''};
+  }
   const assessment = assessmentOrEntry?.type === 'submission' || assessmentOrEntry?.type === 'quiz'
     ? assessmentOrEntry
     : assessmentOrEntry?.assessment ?? null;
@@ -56,7 +60,7 @@ export function summarizeAssignmentNotice(assessmentOrEntry) {
 
 export function defaultAssessment(type = 'submission') {
   if (type === 'quiz') {
-    fail('Video quizzes are deferred and cannot be created in this Studio build.');
+    fail('Legacy quiz assessment objects are not supported; author video quizzes using quizQuestion annotations.');
   }
   return {
     type: 'submission',
@@ -71,7 +75,7 @@ export function defaultAssessment(type = 'submission') {
 export function validateAssessment(value) {
   object(value, 'assessment');
   if (value.type === 'quiz') {
-    fail('Video quizzes are deferred and cannot be saved in this Studio build.');
+    fail('Legacy quiz assessment objects are not supported; author video quizzes using quizQuestion annotations.');
   }
   oneOf(value.type, ['submission'], 'assessment type');
   keys(

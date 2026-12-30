@@ -4,6 +4,7 @@ import {
   RECORD_SCHEMA_VERSION,
   collectContentAssetIds,
   collectRecordAssetIds,
+  hasCanonicalQuizQuestions,
   hasMeaningfulAnnotation,
   hasPublicAnnotationContent,
   projectAnnotationForStudent,
@@ -390,7 +391,7 @@ export async function loadStudentAssignmentAttempts(database,studentId,assignmen
 }
 
 async function verifyAttemptStartEligibility(db,{studentId,assignmentId,assignmentVersion,matchedItem}){
-  if(matchedItem.assessment?.type==='quiz'){
+  if(matchedItem.assessment?.type==='quiz'||hasCanonicalQuizQuestions(matchedItem)){
     throw err('INVALID_REQUEST','Recording attempts do not apply to video quizzes.',400);
   }
   const priorResp=await db.prepare(
@@ -701,7 +702,7 @@ function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,mat
     throw err('INVALID_REQUEST','Submission payload is required.',400);
   }
   if(patch.quiz!==undefined){
-    throw err('QUIZ_DEFERRED','Video quizzes are deferred and cannot be submitted in this Studio build.',400);
+    throw err('INVALID_REQUEST','Legacy quiz submission payloads are not supported; submit answers using patch.quizAnswer.',400);
   }
   const owner={scope:'class',classId,itemId:assignmentId,studentId};
   let videoSubmission=null;

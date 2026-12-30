@@ -43,6 +43,7 @@ import {
   convertMsToSeconds,
   convertSecondsToMs,
   createRichTextParagraph,
+  hasCanonicalQuizQuestions,
   hasMeaningfulContent,
   hasRichTextContent,
   resolveVideoPlacement
@@ -1266,6 +1267,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     const startBlocked = studioParticipationStart(selected, {isTeacher}) !== null;
     const endBlocked = studioParticipationEnd(selected, {isTeacher}) !== null;
     const writable = Boolean(canWrite?.());
+    const quizAssignment = Boolean(isAssignment && (
+      hasCanonicalQuizQuestions(selected, {publishedOnly: !embedded && !isTeacher}) ||
+      instructionAnnotations.some(a => a && a.purpose === 'quizQuestion' && (embedded || isTeacher || a.status === 'published'))
+    ));
     return evaluateStudioPolicy({
       role: isTeacher ? 'teacher' : 'student',
       mode: currentPolicyMode(),
@@ -1281,7 +1286,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       selectedVideoInstanceId: videoInstanceId,
       hasPublishableFeedback,
       viewerId: userId,
-      readOnly: readOnly || (embedded && !writable)
+      readOnly: readOnly || (embedded && !writable),
+      isQuizAssignment: quizAssignment,
+      isQuizMode: Boolean(options.isQuizMode?.())
     });
   }
 
@@ -1688,7 +1695,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         if (isTeacher) {
           openComposerButton.hidden = true;
         } else {
-          openComposerButton.hidden = false;
+          const submissionVisible = Boolean(
+            policy.actions.addWrittenSubmission?.visible || policy.actions.addVideoSubmission?.visible
+          );
+          openComposerButton.hidden = !submissionVisible;
           openComposerButton.textContent = studioResponseButtonLabel(selected, {isTeacher});
           const canSubmit = policy.can('addWrittenSubmission') || policy.can('addVideoSubmission');
           openComposerButton.disabled = !canSubmit;
@@ -1713,10 +1723,11 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
     if (feedbackButton) {
       if (embedded) {
-        const dec = policy.actions.addTimedInstruction;
+        const quizActive = Boolean(options.isQuizMode?.());
+        const dec = quizActive ? policy.actions.addQuizQuestion : policy.actions.addTimedInstruction;
         feedbackButton.hidden = !dec.visible;
         feedbackButton.disabled = !dec.enabled;
-        feedbackButton.textContent = options.isQuizMode?.() ? 'Add Quiz' : 'Add timed instruction';
+        feedbackButton.textContent = quizActive ? 'Add Quiz' : 'Add timed instruction';
         feedbackButton.title = dec.reason;
       } else if (isAssignment && isTeacher) {
         const dec = policy.actions.addTimedFeedback;
