@@ -7,6 +7,7 @@ import {
   hasMeaningfulAnnotation,
   hasPublicAnnotationContent,
   isCanonicalQuizAssignment,
+  nextRecordUpdatedAt,
   projectAnnotationForStudent,
   projectCommentForStudent,
   resolveVideoPlacement,
@@ -733,14 +734,15 @@ function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,mat
     if(!raw||typeof raw!=='object'||Array.isArray(raw)){
       throw err('INVALID_REQUEST','Invalid submission comment.',400);
     }
+    const createdAt=Number.isSafeInteger(raw.createdAt)?raw.createdAt:now;
     const candidate={
       ...raw,
       owner,
       authorId:studentId,
       authorRole:'student',
       status:raw.status==='draft'?'draft':'published',
-      createdAt:Number.isSafeInteger(raw.createdAt)?raw.createdAt:now,
-      updatedAt:now
+      createdAt,
+      updatedAt:nextRecordUpdatedAt({createdAt},now)
     };
     let validated;
     try{
@@ -800,7 +802,7 @@ function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,mat
       purpose:existing.purpose,
       status:raw.status==='draft'?'draft':'published',
       createdAt:existing.createdAt,
-      updatedAt:now
+      updatedAt:nextRecordUpdatedAt(existing,now)
     };
     let validated;
     try{
@@ -1109,6 +1111,7 @@ function validateFeedbackComments(rawComments,submissionIds,{owner,teacherId,now
   const comments=[];
   const seenComments=new Set();
   for(const raw of rawComments){
+    const createdAt=Number.isSafeInteger(raw?.createdAt)?raw.createdAt:now;
     const candidate={
       ...raw,
       owner,
@@ -1118,8 +1121,8 @@ function validateFeedbackComments(rawComments,submissionIds,{owner,teacherId,now
       status:shouldPublishRecord(raw,true)?'published':'draft',
       videoInstanceId:null,
       timestampMs:null,
-      createdAt:Number.isSafeInteger(raw?.createdAt)?raw.createdAt:now,
-      updatedAt:now
+      createdAt,
+      updatedAt:nextRecordUpdatedAt({createdAt,updatedAt:raw?.updatedAt},now)
     };
     let validated;
     try{
@@ -1142,6 +1145,7 @@ function validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,tea
   const seenAnnotations=new Set();
   for(const raw of rawAnnotations){
     const hasPublic=hasPublicAnnotationContent(raw);
+    const createdAt=Number.isSafeInteger(raw?.createdAt)?raw.createdAt:now;
     const candidate={
       ...raw,
       owner,
@@ -1149,8 +1153,8 @@ function validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,tea
       authorRole:'teacher',
       purpose:'timedFeedback',
       status:shouldPublishRecord(raw,hasPublic)?'published':'draft',
-      createdAt:Number.isSafeInteger(raw?.createdAt)?raw.createdAt:now,
-      updatedAt:now
+      createdAt,
+      updatedAt:nextRecordUpdatedAt({createdAt,updatedAt:raw?.updatedAt},now)
     };
     let validated;
     try{
@@ -1363,6 +1367,7 @@ function validateCanonicalLessonComments(items,{expectedOwner,authorId,authorRol
     if(!raw||typeof raw!=='object'||Array.isArray(raw)){
       throw err('INVALID_REQUEST','Each comment must be a canonical Comment object.',400);
     }
+    const createdAt=Number.isSafeInteger(raw.createdAt)?raw.createdAt:now;
     const candidate={
       ...raw,
       owner:expectedOwner,
@@ -1370,8 +1375,8 @@ function validateCanonicalLessonComments(items,{expectedOwner,authorId,authorRol
       authorRole,
       purpose:'discussion',
       status:raw.status==='draft'?'draft':'published',
-      createdAt:Number.isSafeInteger(raw.createdAt)?raw.createdAt:now,
-      updatedAt:Number.isSafeInteger(raw.updatedAt)?raw.updatedAt:now
+      createdAt,
+      updatedAt:Number.isSafeInteger(raw.updatedAt)?raw.updatedAt:nextRecordUpdatedAt({createdAt},now)
     };
     let validated;
     try{

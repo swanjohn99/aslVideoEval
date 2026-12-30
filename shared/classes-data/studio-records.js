@@ -83,6 +83,13 @@ const ANNOTATION_OPTIONAL_KEYS = Object.freeze([
 const VIDEO_PLACEMENT_REQUIRED = Object.freeze(['instanceId', 'assetId']);
 const VIDEO_PLACEMENT_OPTIONAL = Object.freeze(['title', 'caption', 'trim', 'overlay', 'durationMs']);
 
+// Record metadata may originate on different devices. Keep edits chronological
+// without changing the authoritative clock used for schedules or permissions.
+export function nextRecordUpdatedAt(record, now = Date.now()) {
+  const previous = Number.isSafeInteger(record.updatedAt) ? record.updatedAt : 0;
+  return Math.max(now, record.createdAt, previous);
+}
+
 export function convertMsToSeconds(ms) {
   if (!Number.isFinite(ms) || ms < 0) return 0;
   return ms / 1000;

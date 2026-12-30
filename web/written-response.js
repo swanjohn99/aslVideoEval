@@ -142,11 +142,13 @@ async function mountBlobWrittenResponse(root,{assignment,accountId,studentRespon
   submit.disabled=locked||submitting;
  };
 
+ let hydrateGeneration=0;
  const hydrate=async(refresh=true)=>{
+  const generation=++hydrateGeneration;
   let record=null;
   try{record=await studentResponseStore.getResponse(assignment.id,{refresh});}
-  catch(error){if(pane.isConnected)status.textContent=error.message+' Local draft remains available.';}
-  if(!pane.isConnected)return;
+  catch(error){if(pane.isConnected&&generation===hydrateGeneration)status.textContent=error.message+' Local draft remains available.';return;}
+  if(!pane.isConnected||generation!==hydrateGeneration)return;
   const server=record?.server||null;
   renderServerState(server);
   const local=readLocal();
@@ -162,6 +164,22 @@ async function mountBlobWrittenResponse(root,{assignment,accountId,studentRespon
     input.value=acceptedText;
     if(acceptedText)status.textContent='Written response submitted.';
    }
+  }
+  const isWritten=item=>(item?.patch?.appendComment||item?.patch?.updateComment)?.purpose==='writtenSubmission';
+  const pending=(record?.pending_patches||[]).filter(isWritten).at(-1);
+  const preserved=(record?.review||[]).filter(isWritten).at(-1);
+  if(local===null&&pending){
+   status.textContent=pending.sync_state==='failed'
+    ?'Synchronization failed. Your writing is saved on this device.'
+    :globalThis.navigator?.onLine===false
+     ?'Saved on this device. Will synchronize when online.'
+     :pending.sync_state==='synchronizing'
+      ?'Saved on this device. Synchronizing…'
+      :'Saved on this device. Waiting to synchronize.';
+  }else if(local===null&&preserved){
+   status.textContent='Written submission preserved for review. Open Saved work to compare.';
+  }else if(local===null&&!acceptedText){
+   status.textContent='';
   }
   if(server?.assignment_version&&server.assignment_version!==assignmentVersion){
    status.textContent='This assignment was updated. Your local draft is preserved so you can review and copy your work.';
@@ -229,7 +247,10 @@ async function mountBlobWrittenResponse(root,{assignment,accountId,studentRespon
     status.textContent='Written response submitted.';
    }
   }catch(error){
-   if(error.code==='REVISION_CONFLICT'||error.code==='VERSION_MISMATCH'||error.code==='SUBMISSION_LOCKED'){
+   if(error.code==='PRESERVED_FOR_REVIEW'){
+    pendingRequestId=null;pendingText=null;
+    status.textContent='Written submission preserved for review. Open Saved work to compare.';
+   }else if(error.code==='REVISION_CONFLICT'||error.code==='VERSION_MISMATCH'||error.code==='SUBMISSION_LOCKED'){
     pendingRequestId=null;pendingText=null;
     status.textContent=error.message+' Refresh to compare your local draft with the latest version.';
    }else{

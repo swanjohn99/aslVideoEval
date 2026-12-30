@@ -15,6 +15,7 @@ import {
   resolveReplayBaseline,
   selectMonotonicScopeBaseline,
   partitionConflictedChain,
+  preservedReviewError,
   resolveQueuedEntryMedia,
   releaseMediaAttachmentIfUnused,
   recoverStudioMediaIntents
@@ -1150,6 +1151,7 @@ export function createCommentController({
     let persistedExpected = null;
     let persistedDependsOn = null;
     let existingItem = null;
+    let preservedItem = null;
     let alreadyCommitted = false;
 
     await db.updateClass(key, prev => {
@@ -1179,7 +1181,7 @@ export function createCommentController({
       }
       const dupReview = (base.review || []).find(i => i?.client_request_id === clientRequestId);
       if (dupReview) {
-        existingItem = dupReview;
+        preservedItem = dupReview;
         return prev;
       }
       const linked = computeQueuedRevisionLink({
@@ -1216,6 +1218,7 @@ export function createCommentController({
       }
       return {queued: false, alreadyCommitted: true, client_request_id: String(clientRequestId)};
     }
+    if (preservedItem) throw preservedReviewError(preservedItem);
     if (existingItem) {
       return {
         queued: true,

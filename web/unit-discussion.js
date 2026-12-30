@@ -46,6 +46,7 @@ import {
   hasCanonicalQuizQuestions,
   hasMeaningfulContent,
   hasRichTextContent,
+  nextRecordUpdatedAt,
   resolveVideoPlacement
 } from '../shared/classes-data/studio-records.js';
 import {evaluateStudioPolicy} from '../shared/classes-data/studio-policy.js';
@@ -114,7 +115,7 @@ function buildStudentVideoComment({editingRecord, commentId, owner, userId, purp
       authorId: userId,
       authorRole: 'student',
       content: {richText: [], videos: [{instanceId: videoInstanceId, assetId: assetRef}]},
-      updatedAt: now
+      updatedAt: nextRecordUpdatedAt(editingRecord, now)
     };
   }
   return {
@@ -142,7 +143,7 @@ function buildLessonVideoComment({editingRecord, commentId, owner, userId, isTea
       authorRole: isTeacher ? 'teacher' : 'student',
       content: {richText: [], videos: [{instanceId: videoInstanceId, assetId: assetRef}]},
       status: 'published',
-      updatedAt: now
+      updatedAt: nextRecordUpdatedAt(editingRecord, now)
     };
   }
   return {
@@ -400,7 +401,7 @@ function buildGeneralFeedbackVideoComment({editingRecord, commentId, owner, user
       parentId: editingRecord.parentId || parentId,
       videoInstanceId: null,
       timestampMs: null,
-      updatedAt: now
+      updatedAt: nextRecordUpdatedAt(editingRecord, now)
     };
   }
   return {
@@ -538,7 +539,7 @@ function buildTimedFeedbackVideoAnnotation({annotation, owner, userId, videoInst
       richText: Array.isArray(annotation.content?.richText) ? structuredClone(annotation.content.richText) : [],
       videos: [{instanceId: videoInstanceId, assetId: assetRef, title: filename || 'Teacher response'}]
     },
-    updatedAt: now
+    updatedAt: nextRecordUpdatedAt(annotation, now)
   };
 }
 
@@ -1091,11 +1092,61 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     return state;
   }
 
-  const say = (message, isError = false) => {
+  let queuedNotice = null;
+  const setStatus = (message, isError = false) => {
     if (!statusEl) return;
     statusEl.textContent = message || '';
     statusEl.classList.toggle('error', Boolean(isError));
   };
+  const say = (message, isError = false) => {
+    queuedNotice = null;
+    setStatus(message, isError);
+  };
+
+  // The composer receipt only confirms local persistence. Track the actual
+  // request(s), not unrelated review entries belonging to the same assignment.
+  function refreshQueuedNotice() {
+    if (!queuedNotice) return;
+    if (queuedNotice.itemId !== selected?.id || queuedNotice.classId !== selected?.class_id) {
+      say('');
+      return;
+    }
+    const entry = assignmentResponsesByStudent.get(queuedNotice.studentId || userId);
+    const pending = selected?.is_assignment
+      ? (isTeacher ? entry?.feedbackPendingOps : entry?.pendingPatches)
+      : lessonPendingItems;
+    const review = selected?.is_assignment
+      ? (isTeacher ? entry?.feedbackReview : entry?.review)
+      : lessonReviewItems;
+    const matches = item => queuedNotice.requestIds.includes(item.client_request_id);
+    if ((review || []).some(matches)) {
+      setStatus('Preserved for review. Open Saved work to compare.', true);
+      return;
+    }
+    const active = (pending || []).filter(matches);
+    if (!active.length) {
+      // The per-record delivery badge or review notice conveys the outcome.
+      say('');
+    } else if (active.some(item => item.sync_state === 'failed')) {
+      setStatus('Synchronization failed. Your work is saved on this device.', true);
+    } else if (globalThis.navigator?.onLine === false) {
+      setStatus('Saved on this device. Will synchronize when reconnected.');
+    } else {
+      setStatus(active.some(item => item.sync_state === 'synchronizing')
+        ? 'Saved on this device. Synchronizing…'
+        : 'Saved on this device. Waiting to synchronize.');
+    }
+  }
+
+  function sayQueued(receipts, studentId = null) {
+    const requestIds = receipts.map(receipt => receipt?.client_request_id).filter(Boolean);
+    if (!requestIds.length) {
+      say('Saved on this device.');
+      return;
+    }
+    queuedNotice = {itemId: selected?.id, classId: selected?.class_id, studentId, requestIds};
+    refreshQueuedNotice();
+  }
 
   const {controller: commentController, owned: ownsCommentController} = resolveDiscussionCommentController({
     storage,
@@ -1630,7 +1681,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       });
       applyFeedbackStoreStateToEntry(resp, receipt?.state);
       renderComments();
-      say(receipt?.queued ? 'Publication saved on this device. Synchronizing…' : 'Feedback published.');
+      if (receipt?.queued) sayQueued([receipt], studentId);
+      else say('Feedback published.');
     } catch (error) {
       say(error?.message || 'Could not publish feedback.', true);
     }
@@ -1650,7 +1702,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       });
       applyFeedbackStoreStateToEntry(resp, receipt?.state);
       renderComments();
-      say(receipt?.queued ? 'Removal saved on this device. Synchronizing…' : 'Feedback removed.');
+      if (receipt?.queued) sayQueued([receipt], studentId);
+      else say('Feedback removed.');
     } catch (error) {
       say(error?.message || 'Could not remove feedback.', true);
     }
@@ -2106,9 +2159,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     if (videoPlacement) {
       loadStageVideo(result.comment, videoPlacement);
     }
-    say(globalThis.navigator?.onLine === false
-      ? 'Video comment saved on this device. Will synchronize when reconnected.'
-      : 'Video comment saved on this device. Synchronizing…');
+    if (result.receipt?.queued) sayQueued([result.receipt]);
+    else say('Video comment saved on this device.');
     return result;
   }
 
@@ -2140,9 +2192,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     if (videoPlacement) {
       loadStageVideo(result.comment, videoPlacement);
     }
-    say(globalThis.navigator?.onLine === false
-      ? 'Feedback video saved on this device as draft. Will synchronize when reconnected.'
-      : 'Feedback video saved on this device as draft. Synchronizing…');
+    if (result.receipt?.queued) sayQueued([result.receipt], studentId);
+    else say('Feedback video saved on this device as draft.');
     return result;
   }
 
@@ -2187,9 +2238,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     if (videoPlacement) {
       loadStageVideo(result.comment, videoPlacement);
     }
-    say(globalThis.navigator?.onLine === false
-      ? 'Video saved on this device. Will synchronize when reconnected.'
-      : 'Video saved on this device. Synchronizing…');
+    if (result.receipt?.queued) sayQueued([result.receipt]);
+    else say('Video saved on this device.');
     return result;
   }
 
@@ -2207,7 +2257,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         content: isVideoEdit
           ? {richText: [], videos: [{instanceId: uid(), assetId: uploadedAssetId}]}
           : {richText: rawRichText, videos: []},
-        updatedAt: now
+        updatedAt: nextRecordUpdatedAt(orig, now)
       },
       recordingSource: pendingFile?.recordingSource || 'uploaded',
       mediaJobId: isVideoEdit ? uploadedMediaJobId : null
@@ -2321,26 +2371,17 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     });
   }
 
-  function submissionSavedMessage(anyQueued, editingRecord) {
-    if (anyQueued) {
-      return globalThis.navigator?.onLine === false
-        ? 'Saved on this device. Will synchronize when reconnected.'
-        : 'Saved on this device. Synchronizing…';
-    }
-    return editingRecord ? 'Response updated.' : 'Response submitted.';
-  }
-
   async function submitStudentAssignmentComposer(params) {
     const entry = assignmentResponsesByStudent.get(userId);
     const assignmentVersion = selected.definition_revision || 'v1';
     const recordsToSubmit = buildStudentSubmissionItems(params);
     let currentServer = entry?.server || null;
     let currentComments = [...(entry?.submittedComments || [])];
-    let anyQueued = false;
+    const queuedReceipts = [];
     for (const item of recordsToSubmit) {
       const receipt = await sendStudentSubmissionItem(item, assignmentVersion, currentServer?.student_revision ?? 0);
       if (receipt?.queued) {
-        anyQueued = true;
+        queuedReceipts.push(receipt);
         currentComments = item.mode === 'update'
           ? currentComments.map(c => (c.id === item.comment.id ? item.comment : c))
           : [...currentComments, item.comment];
@@ -2365,7 +2406,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     if (params.hasText) clearActiveDraft(params.intent);
     closeComposer();
     renderComments();
-    say(submissionSavedMessage(anyQueued, params.intent.editingRecord));
+    if (queuedReceipts.length) sayQueued(queuedReceipts);
+    else say(params.intent.editingRecord ? 'Response updated.' : 'Response submitted.');
   }
 
   function buildGeneralFeedbackRecord({intent, richText, hasText, uploadedAssetId, status, now, commentId}) {
@@ -2386,8 +2428,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       parentId: orig?.parentId || intent.parentId,
       videoInstanceId: null,
       timestampMs: null,
-      createdAt: orig?.createdAt || now,
-      updatedAt: now
+      createdAt: orig?.createdAt ?? now,
+      updatedAt: nextRecordUpdatedAt(orig || {createdAt: now}, now)
     };
   }
 
@@ -2411,9 +2453,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     closeComposer();
     renderComments();
     if (receipt?.queued) {
-      say(shouldPublish
-        ? 'Feedback saved on this device · Publishing…'
-        : 'Feedback draft saved on this device.');
+      sayQueued([receipt], studentId);
     } else {
       say(shouldPublish ? 'Feedback published.' : 'Feedback saved as draft.');
     }
@@ -2488,7 +2528,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     say('Removing comment…');
     try {
       if (commentController.deleteComment) {
-        await commentController.deleteComment({
+        const receipt = await commentController.deleteComment({
           lessonId: selected.id,
           classId: selected.class_id,
           scope,
@@ -2498,9 +2538,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         });
         await refreshLocalLessonProjection();
         renderComments();
-        say(globalThis.navigator?.onLine === false
-          ? 'Deletion saved on this device. Will synchronize when reconnected.'
-          : 'Deletion saved on this device. Synchronizing…');
+        if (receipt?.queued) sayQueued([receipt]);
+        else say('Comment removed.');
       }
     } catch (error) {
       say(error?.message || 'Could not remove comment.', true);
@@ -2531,7 +2570,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
           authorRole: isTeacher ? 'teacher' : 'student',
           content: {richText, videos},
           status,
-          updatedAt: now
+          updatedAt: nextRecordUpdatedAt(orig, now)
         }
       : {
           id: commentId,
@@ -2553,9 +2592,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     if (receipt?.queued) {
       await refreshLocalLessonProjection();
       renderComments();
-      say(globalThis.navigator?.onLine === false
-        ? 'Comment saved on this device. Will synchronize when reconnected.'
-        : 'Comment saved on this device. Synchronizing…');
+      sayQueued([receipt]);
     } else {
       await loadComments({force: true});
       say(orig ? 'Comment updated.' : 'Comment posted.');
@@ -3298,6 +3335,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       commentsContainer.append(selected?.is_assignment ? renderAssignmentSubmissions() : renderLessonDiscussion());
     }
     syncActionButtons();
+    refreshQueuedNotice();
   }
 
   async function loadTeacherAssignmentResponses(target,cached,current) {

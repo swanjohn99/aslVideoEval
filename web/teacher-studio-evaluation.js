@@ -11,7 +11,8 @@ import {
   convertSecondsToMs,
   createRichTextParagraph,
   hasMeaningfulAnnotation,
-  hasPublicAnnotationContent
+  hasPublicAnnotationContent,
+  nextRecordUpdatedAt
 } from '../shared/classes-data/studio-records.js';
 import {createTimedMarkerPlayback, renderTimedMarkers} from './studio-timed-markers.js';
 
@@ -465,7 +466,7 @@ export function mountTeacherEvaluation(root, {
           if (!canMutate() || !item) return;
           handoff.cancel();
           item.content.videos = [];
-          item.updatedAt = Date.now();
+          item.updatedAt = nextRecordUpdatedAt(item);
           render();
         };
         actions.append(remove);
@@ -574,7 +575,7 @@ export function mountTeacherEvaluation(root, {
 
   function persistResultMessage(remove, nextStatus, queued) {
     if (remove) return queued ? 'Removal saved on this device.' : 'Removed.';
-    if (nextStatus === 'published') return queued ? 'Saved on this device · Publishing…' : 'Published.';
+    if (nextStatus === 'published') return queued ? 'Saved on this device.' : 'Published.';
     return queued ? 'Saved on this device.' : 'Saved as draft.';
   }
 
@@ -595,7 +596,7 @@ export function mountTeacherEvaluation(root, {
     if (!remove && !hasContent(target)) {
       throw Error('Add text, a video, or a private note before saving.');
     }
-    const entry = {...structuredClone(target), status: nextStatus, updatedAt: Date.now()};
+    const entry = {...structuredClone(target), status: nextStatus, updatedAt: nextRecordUpdatedAt(target)};
     report(remove ? 'Removing…' : 'Saving…');
     const saveResult = await current.save(entry, remove, current.entries);
     if (destroyed || context !== current || !canView()) return false;
@@ -638,7 +639,7 @@ export function mountTeacherEvaluation(root, {
         : 'Timed instruction video saved on this device. Synchronizing…');
     } else {
       report(savedAnnotation.status === 'published'
-        ? 'Feedback video saved on this device. Synchronizing…'
+        ? 'Feedback video saved on this device.'
         : 'Feedback video saved on this device as draft.');
     }
   }
@@ -729,7 +730,7 @@ export function mountTeacherEvaluation(root, {
       const at = Math.max(0, Math.min(Number.isFinite(player.duration) ? player.duration : Infinity, player.currentTime || 0));
       manualTimestamp = false;
       item.timestampMs = convertSecondsToMs(at);
-      item.updatedAt = Date.now();
+      item.updatedAt = nextRecordUpdatedAt(item);
       $('feedback-start').value = convertMsToSeconds(item.timestampMs).toFixed(2);
       renderTimeline();
     };
@@ -742,7 +743,7 @@ export function mountTeacherEvaluation(root, {
         const options = parseQuizChoiceLines(quizChoicesInput.value, item.question?.options || []);
         item.question = {format: 'multiple_choice', options, correctOptionId: null};
       }
-      item.updatedAt = Date.now();
+      item.updatedAt = nextRecordUpdatedAt(item);
       quizMcBox.hidden = nextFormat !== 'multiple_choice';
       syncQuizCorrectSelect(item.question.options || [], item.question.correctOptionId || null);
       updateEditorControls();
@@ -754,7 +755,7 @@ export function mountTeacherEvaluation(root, {
       const prevCorrect = item.question?.correctOptionId || null;
       const correctOptionId = prevCorrect && options.some(o => o.id === prevCorrect) ? prevCorrect : null;
       item.question = {format: 'multiple_choice', options, correctOptionId};
-      item.updatedAt = Date.now();
+      item.updatedAt = nextRecordUpdatedAt(item);
       syncQuizCorrectSelect(options, correctOptionId);
       updateEditorControls();
     };
@@ -767,7 +768,7 @@ export function mountTeacherEvaluation(root, {
         options,
         correctOptionId: selectedId && options.some(o => o.id === selectedId) ? selectedId : null
       };
-      item.updatedAt = Date.now();
+      item.updatedAt = nextRecordUpdatedAt(item);
       updateEditorControls();
     };
     $('feedback-start').onchange = () => {
@@ -776,7 +777,7 @@ export function mountTeacherEvaluation(root, {
       if (Number.isFinite(value) && value >= 0 && (!Number.isFinite(player.duration) || value <= player.duration)) {
         manualTimestamp = true;
         item.timestampMs = convertSecondsToMs(value);
-        item.updatedAt = Date.now();
+        item.updatedAt = nextRecordUpdatedAt(item);
         renderTimeline();
       } else {
         report('Choose a timestamp within the video.', true);
@@ -786,7 +787,7 @@ export function mountTeacherEvaluation(root, {
     $('feedback-note').oninput = () => {
       if (!canMutate() || !item) return;
       item.content.richText = createRichTextParagraph($('feedback-note').value);
-      item.updatedAt = Date.now();
+      item.updatedAt = nextRecordUpdatedAt(item);
       updateEditorControls();
       renderTimeline();
     };
@@ -795,7 +796,7 @@ export function mountTeacherEvaluation(root, {
       const val = $('private-note').value;
       if (val) item.privateNote = val;
       else delete item.privateNote;
-      item.updatedAt = Date.now();
+      item.updatedAt = nextRecordUpdatedAt(item);
       renderTimeline();
     };
     $('done-feedback').onclick = () => void run(done);

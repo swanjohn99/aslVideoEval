@@ -18,6 +18,7 @@ import {
   advanceRevisionedQueue,
   detectLostAcknowledgement,
   partitionConflictedChain,
+  preservedReviewError,
   resolveQueuedEntryMedia,
   releaseMediaAttachmentIfUnused,
   recoverStudioMediaIntents
@@ -312,6 +313,7 @@ export function createStudentResponseStore({
     let persistedExpected=null;
     let persistedDependsOn=null;
     let existingItem=null;
+    let preservedItem=null;
     let alreadyCommitted=null;
     await writeRecord(assignment_id,prev=>{
       const prevQueue=Array.isArray(prev?.pending_patches)?prev.pending_patches:[];
@@ -331,7 +333,7 @@ export function createStudentResponseStore({
       }
       const dupReview=(prev?.review||[]).find(item=>item?.client_request_id===client_request_id);
       if(dupReview){
-        existingItem=dupReview;
+        preservedItem=dupReview;
         return prev;
       }
       const linked=computeQueuedRevisionLink({
@@ -366,6 +368,7 @@ export function createStudentResponseStore({
       }
       return alreadyCommitted;
     }
+    if(preservedItem)throw preservedReviewError(preservedItem);
     if(existingItem){
       return {
         queued:true,

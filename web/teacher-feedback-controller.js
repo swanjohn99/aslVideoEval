@@ -21,6 +21,7 @@ import {
   detectLostAcknowledgement,
   resolveReplayBaseline,
   partitionConflictedChain,
+  preservedReviewError,
   resolveQueuedEntryMedia,
   releaseMediaAttachmentIfUnused,
   recoverStudioMediaIntents
@@ -882,15 +883,18 @@ export function createTeacherFeedbackStore(options = {}) {
     const reqId = String(clientRequestId || makeRequestId());
     let status = 'queued';
     let queuedItem = null;
+    let preservedItem = null;
 
     await writeScope(scopeKey, prev => {
       const base = prev || emptyScopeRecord(assignmentId, studentId, classId);
       const prevQueue = Array.isArray(base.pending_ops) ? base.pending_ops : [];
       if (base.server?.last_teacher_request_id === reqId) { status = 'committed'; return base; }
-      if (prevQueue.some(i => i?.client_request_id === reqId) || (base.review || []).some(r => r?.client_request_id === reqId)) {
+      if (prevQueue.some(i => i?.client_request_id === reqId)) {
         status = 'deduped';
         return base;
       }
+      preservedItem = (base.review || []).find(r => r?.client_request_id === reqId);
+      if (preservedItem) return base;
       queuedItem = buildQueuedOpRecord(base, {...params, reqId});
       return {
         ...base,
@@ -899,6 +903,7 @@ export function createTeacherFeedbackStore(options = {}) {
       };
     });
 
+    if (preservedItem) throw preservedReviewError(preservedItem);
     if (status === 'committed') {
       if (mediaAttachment) await releaseFeedbackAttachment(scopeKey, mediaAttachment, reqId);
       return {queued: false, already_committed: true, client_request_id: reqId, state: buildStudentStateSnapshot(await readScope(scopeKey), assignmentId, studentId)};

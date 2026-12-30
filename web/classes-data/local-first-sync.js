@@ -19,6 +19,14 @@ export function createLocalFirstDomainStorage(namespace, indexedDB = globalThis.
 export const createStableOperationId = () =>
   globalThis.crypto?.randomUUID?.() || uid();
 
+// A request preserved for review is durable, but it is no longer queued.
+export function preservedReviewError(item) {
+  return Object.assign(
+    new Error('Preserved for review: ' + (item?.error?.message || 'Open Saved work to compare.')),
+    {code: 'PRESERVED_FOR_REVIEW'}
+  );
+}
+
 export const isValidRevision = value =>
   Number.isSafeInteger(value) && value >= 0;
 

@@ -16,7 +16,7 @@ import {
   buildAddInstructionPatch,
   buildReplaceVideoPatch
 } from '../studio-authoring-mutations.js';
-import {validateAnnotation, validateComment} from '../../shared/classes-data/studio-records.js';
+import {nextRecordUpdatedAt, validateAnnotation, validateComment} from '../../shared/classes-data/studio-records.js';
 import {
   acceptStudioVideoMedia,
   buildStudioRecordOwner,
@@ -192,7 +192,7 @@ export async function acceptInstructionVideoReplacement({
           v.instanceId === placement.instanceId ? {instanceId: vId, assetId: assetRef} : structuredClone(v)
         )
       },
-      updatedAt: now
+      updatedAt: nextRecordUpdatedAt(targetComment, now)
     }, {allowedPurposes: ['instruction']}),
     buildStudioIntent: ({clientRequestId, comment, recordingSource}) => ({
       type: INSTRUCTION_INTENT_TYPES.REPLACE,
@@ -253,7 +253,7 @@ export async function acceptTimedInstructionVideo({
         richText: structuredClone(annotation.content?.richText || []),
         videos: [{instanceId: vId, assetId: assetRef, title: file?.name || 'Timed instruction'}]
       },
-      updatedAt: now
+      updatedAt: nextRecordUpdatedAt(annotation, now)
     }, {allowedPurposes: ['timedInstruction']}),
     buildStudioIntent: ({clientRequestId, comment, recordingSource}) => ({
       type: INSTRUCTION_INTENT_TYPES.TIMED,

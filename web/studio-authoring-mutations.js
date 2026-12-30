@@ -4,6 +4,7 @@
 import {
   createRichTextParagraph,
   hasMeaningfulContent,
+  nextRecordUpdatedAt,
   validateComment
 } from '../shared/classes-data/studio-records.js';
 import {assertStudioActionAllowed, evaluateStudioPolicy} from '../shared/classes-data/studio-policy.js';
@@ -80,6 +81,7 @@ export function buildAddInstructionPatch(item, entry = {}, {
   if (!hasMeaningfulContent(content)) {
     throw mutationError('INVALID_REQUEST', 'Enter instruction text, attach a file, or choose a video.');
   }
+  const createdAt = Number.isSafeInteger(entry.createdAt) ? entry.createdAt : now;
   const comment = validateComment({
     id,
     owner: defaultOwnerFor(item, owner),
@@ -91,8 +93,8 @@ export function buildAddInstructionPatch(item, entry = {}, {
     parentId: null,
     videoInstanceId: null,
     timestampMs: null,
-    createdAt: Number.isSafeInteger(entry.createdAt) ? entry.createdAt : now,
-    updatedAt: now
+    createdAt,
+    updatedAt: nextRecordUpdatedAt({createdAt}, now)
   }, {allowedPurposes: ['instruction']});
 
   return {
@@ -134,7 +136,7 @@ export function buildEditInstructionPatch(item, targetId, entry = {}, {now = Dat
   const updated = validateComment({
     ...structuredClone(target),
     content: nextContent,
-    updatedAt: now
+    updatedAt: nextRecordUpdatedAt(target, now)
   }, {allowedPurposes: ['instruction']});
 
   return {
@@ -201,7 +203,7 @@ export function buildReplaceVideoPatch(item, targetId, {
   const updated = validateComment({
     ...structuredClone(target),
     content: {richText: structuredClone(target.content.richText), videos: nextVideos},
-    updatedAt: now
+    updatedAt: nextRecordUpdatedAt(target, now)
   }, {allowedPurposes: ['instruction']});
 
   const annotations = existingAnnotations
