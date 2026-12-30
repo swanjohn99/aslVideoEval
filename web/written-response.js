@@ -145,7 +145,7 @@ async function mountBlobWrittenResponse(root,{assignment,accountId,studentRespon
  let hydrateGeneration=0;
  const hydrate=async(refresh=true)=>{
   const generation=++hydrateGeneration;
-  let record=null;
+  let record;
   try{record=await studentResponseStore.getResponse(assignment.id,{refresh});}
   catch(error){if(pane.isConnected&&generation===hydrateGeneration)status.textContent=error.message+' Local draft remains available.';return;}
   if(!pane.isConnected||generation!==hydrateGeneration)return;
