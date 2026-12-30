@@ -462,21 +462,9 @@ export async function startStudentAssignmentAttempt(database,studentId,assignmen
   }
   const db=primary(database);
   const context=await loadStudentAssignmentContext(db,studentId,class_id,assignmentId,null);
-  const currentData=existing?await gunzipJson(existing.submitted_data,null):null;
-  let conversation=null;
-  if(conversational){
-    const ownComments=readSubmissionDocument(currentData).comments;
-    const publishedFeedback=appended.purpose==='discussion'&&existing
-      ?readFeedbackDocument(await gunzipJson(existing.published_feedback_data,null)).comments:[];
-    const target=[...ownComments,...publishedFeedback].find(c=>c.id===appended.parentId&&c.status==='published');
-    if(!existing||!target||!ownComments.some(c=>c.status==='published'&&['writtenSubmission','videoSubmission'].includes(c.purpose))){
-      throw err('INVALID_REQUEST','Assignment comments require an existing published submission and reply target.',400);
-    }
-    conversation={comment:appended,target,studentId};
-  }
   const matchedItem=validateAssignmentParticipation(
     await gunzipJson(context.teacher_data,null,MAX_CLASS_JSON_BYTES),
-    assignmentId,assignment_version,now,Boolean(context.assignment_accessible),conversation
+    assignmentId,assignment_version,now,Boolean(context.assignment_accessible)
   );
   const liveSourceIds=await verifyAttemptStartEligibility(db,{
     studentId,assignmentId,assignmentVersion:assignment_version,matchedItem
@@ -963,9 +951,21 @@ export async function saveStudentResponse(
     });
   }
 
+  const currentData=existing?await gunzipJson(existing.submitted_data,null):null;
+  let conversation=null;
+  if(conversational){
+    const ownComments=readSubmissionDocument(currentData).comments;
+    const publishedFeedback=appended.purpose==='discussion'&&existing
+      ?readFeedbackDocument(await gunzipJson(existing.published_feedback_data,null)).comments:[];
+    const target=[...ownComments,...publishedFeedback].find(c=>c.id===appended.parentId&&c.status==='published');
+    if(!existing||!target||!ownComments.some(c=>c.status==='published'&&['writtenSubmission','videoSubmission'].includes(c.purpose))){
+      throw err('INVALID_REQUEST','Assignment comments require an existing published submission and reply target.',400);
+    }
+    conversation={comment:appended,target,studentId};
+  }
   const matchedItem=validateAssignmentParticipation(
     await gunzipJson(context.teacher_data,null,MAX_CLASS_JSON_BYTES),
-    assignmentId,assignment_version,now,Boolean(context.assignment_accessible)
+    assignmentId,assignment_version,now,Boolean(context.assignment_accessible),conversation
   );
   let liveSourceIds=[];
   if(!existing){
