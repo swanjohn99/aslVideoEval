@@ -131,13 +131,7 @@ async function mountBlobWrittenResponse(root,{assignment,accountId,studentRespon
   if(!accepted.hidden){
    accepted.replaceChildren(node('h3','Submitted writing'),node('p',commentDisplayText(written)));
   }
-  const pubComments=Array.isArray(server?.published_feedback_data?.comments)?server.published_feedback_data.comments:[];
-  const writtenFeedback=written?pubComments.filter(c=>c&&c.purpose==='generalFeedback'&&c.parentId===written.id):[];
-  const feedbackText=writtenFeedback.map(commentDisplayText).filter(Boolean).join('\n\n');
-  feedbackSection.hidden=!feedbackText;
-  if(feedbackText){
-   feedbackSection.replaceChildren(node('h3','Teacher feedback'),node('p',feedbackText));
-  }
+  feedbackSection.hidden=true;
   input.readOnly=locked;
   submit.disabled=locked||submitting;
  };

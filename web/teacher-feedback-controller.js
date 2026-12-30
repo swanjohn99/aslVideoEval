@@ -1092,58 +1092,6 @@ export function createTeacherFeedbackStore(options = {}) {
       return buildStudentStateSnapshot(latest, assignmentId, studentId);
     },
 
-    async upsertGeneralFeedback({
-      classId,
-      assignmentId,
-      studentId,
-      comment,
-      publish = false,
-      expectedRevision = null,
-      clientRequestId = null,
-      mediaJobId = null,
-      mediaAttachment = null
-    }) {
-      if (!comment || comment.purpose !== 'generalFeedback') {
-        throw new Error('A canonical generalFeedback comment is required.');
-      }
-      const shouldPublish = Boolean(publish);
-      const nextComment = copy(comment);
-      if (shouldPublish) nextComment.status = 'published';
-      return enqueueOperation({
-        classId,
-        assignmentId,
-        studentId,
-        operation: {upsertComment: nextComment},
-        publish: shouldPublish,
-        publishAll: false,
-        publishIds: shouldPublish ? [nextComment.id] : null,
-        expectedRevision,
-        clientRequestId,
-        mediaJobId,
-        mediaAttachment
-      });
-    },
-
-    async deleteGeneralFeedback({
-      classId,
-      assignmentId,
-      studentId,
-      commentId,
-      expectedRevision = null,
-      clientRequestId = null
-    }) {
-      if (!commentId) throw new Error('commentId is required to delete general feedback.');
-      return enqueueOperation({
-        classId,
-        assignmentId,
-        studentId,
-        operation: {deleteCommentId: String(commentId)},
-        publish: false,
-        expectedRevision,
-        clientRequestId
-      });
-    },
-
     async upsertTimedFeedback({
       classId,
       assignmentId,
@@ -1499,20 +1447,6 @@ export function createTeacherFeedbackController({
     return snapshot();
   }
 
-  function upsertGeneralFeedback(comment) {
-    return edit(doc => {
-      const idx = doc.comments.findIndex(c => c.id === comment.id);
-      if (idx >= 0) doc.comments[idx] = copy(comment);
-      else doc.comments.push(copy(comment));
-    });
-  }
-
-  function deleteGeneralFeedback(commentId) {
-    return edit(doc => {
-      doc.comments = doc.comments.filter(c => c.id !== commentId);
-    });
-  }
-
   function upsertTimedFeedback(annotation) {
     return edit(doc => {
       const idx = doc.annotations.findIndex(a => a.id === annotation.id);
@@ -1698,8 +1632,6 @@ export function createTeacherFeedbackController({
     open,
     snapshot,
     edit,
-    upsertGeneralFeedback,
-    deleteGeneralFeedback,
     upsertTimedFeedback,
     deleteTimedFeedback,
     saveDraft: () => commit({publish: false}),
