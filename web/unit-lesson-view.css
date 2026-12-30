@@ -675,7 +675,7 @@
   border:1px solid var(--line);border-radius:10px;background:var(--soft);
 }
 .unit-quiz-review-card.is-selected{
-  border-color:var(--mint);background:var(--panel);
+  border-color:var(--mint);background:var(--panel);box-shadow:0 0 0 1px var(--mint);
 }
 .unit-quiz-review-header{
   display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;
