@@ -1589,7 +1589,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         const dec = policy.actions.addTimedInstruction;
         feedbackButton.hidden = !dec.visible;
         feedbackButton.disabled = !dec.enabled;
-        feedbackButton.textContent = 'Add timed instruction';
+        feedbackButton.textContent = options.isQuizMode?.() ? 'Add Quiz' : 'Add timed instruction';
         feedbackButton.title = dec.reason;
       } else if (isAssignment && isTeacher) {
         const dec = policy.actions.addTimedFeedback;
@@ -3376,6 +3376,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       syncEvaluationContext();
       renderOrdinaryMarkers();
       syncActionButtons();
+      onStageTargetChange?.();
     } else {
       loadStageVideo(retainedRecord, retainedPlacement);
     }
@@ -3700,7 +3701,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       if (!destroyed) seek(seconds);
     },
     syncQuizMode() {
-      // Quiz mode is deferred; no-op.
+      if (!destroyed) {
+        syncActionButtons();
+        onStageTargetChange?.();
+      }
     },
     destroy() {
       globalThis.window?.removeEventListener?.('still-studio-online',resumeDiscussion);

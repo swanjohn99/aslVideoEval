@@ -397,6 +397,7 @@ export function bindStudioShell(root, options, active, signal) {
   else header?.append(stageMeta);
   signal.addEventListener('abort', () => stageMeta.remove(), {once: true});
 
+  let quizAuthoring = null;
   const discussion = mountUnitDiscussion(stage, {
     entry,
     mode,
@@ -406,7 +407,8 @@ export function bindStudioShell(root, options, active, signal) {
     userId: source.accountId,
     storage,
     stageHeaderTarget: header ? stageMeta : null,
-    isQuizMode: () => false,
+    onStageTargetChange: () => quizAuthoring?.syncVisibility?.(),
+    isQuizMode: () => Boolean(quizAuthoring?.isQuizMode?.()),
     onAcceptInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
     onAcceptTimedInstructionVideo: readOnly ? null : acceptAndInsertTimedInstructionVideo,
     onQueueInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
@@ -434,8 +436,22 @@ export function bindStudioShell(root, options, active, signal) {
   signal.addEventListener('abort', () => discussion.destroy(), {once: true});
   mountStudioLayout(root.querySelector('.workspace'), signal);
 
-  // Video quiz authoring is explicitly deferred: preserve approved UI controls disabled.
-  mountAuthoringQuiz({root, stage, entry, readOnly: true, report, signal});
+  quizAuthoring = mountAuthoringQuiz({
+    root,
+    stage,
+    entry,
+    readOnly,
+    isLocked,
+    getItem: () => {
+      try { return editor ? editor.getItem() : item; } catch { return item; }
+    },
+    updateInstruction: readOnly ? null : updateInstruction,
+    releaseUnusedPins: readOnly ? null : releaseUnusedPins,
+    discussion,
+    report,
+    signal
+  });
+  discussion.syncQuizMode?.();
 
   if (!readOnly && options.actions?.addToLibrary) {
     const copyKind = source.kind || item.library_type || item.type || (entry.is_assignment ? 'assignment' : 'lesson');
@@ -445,14 +461,14 @@ export function bindStudioShell(root, options, active, signal) {
       canWrite,
       isSyncingMedia: () => hasUnresolvedLocalMedia(item),
       hasPendingMedia: () => !retryMedia.hidden,
-      isBusy: () => activeSaveCount > 0 || replacing || hasUnresolvedLocalMedia(item) || !retryMedia.hidden || discussion.hasPendingWork(),
+      isBusy: () => activeSaveCount > 0 || replacing || Boolean(quizAuthoring?.isSaving?.()) || hasUnresolvedLocalMedia(item) || !retryMedia.hidden || discussion.hasPendingWork(),
       report,
       signal
     });
   }
   return () => ({
     recording: discussion.isRecording(),
-    saving: activeSaveCount > 0 || replacing,
+    saving: activeSaveCount > 0 || replacing || Boolean(quizAuthoring?.isSaving?.()),
     dirty: discussion.hasPendingWork()
   });
 }
