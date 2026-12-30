@@ -21,7 +21,6 @@ function projectAssessmentFields(assessment, annotations = []){
     : [];
   if(canonicalQuizQuestions.length > 0){
     return {
-      quiz_question_count:0,
       is_canonical_quiz:true,
       text_response_required:false,
       video_response_required:false,
@@ -33,7 +32,6 @@ function projectAssessmentFields(assessment, annotations = []){
   if(assessment?.type==='submission'){
     const mode=assessment.response_mode||'choice';
     return {
-      quiz_question_count:0,
       response_mode:mode,
       text_response_required:true,
       video_response_required:true,
@@ -43,7 +41,6 @@ function projectAssessmentFields(assessment, annotations = []){
     };
   }
   return {
-    quiz_question_count:0,
     response_mode:'choice',
     text_response_required:true,
     video_response_required:true,

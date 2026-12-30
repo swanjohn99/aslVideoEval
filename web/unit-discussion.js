@@ -993,15 +993,6 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   const overlayVideo = $('[data-overlay-video]');
   const overlayTitle = $('[data-overlay-title]');
 
-  function hideDeferredQuizControls() {
-    const quizCheckpoint = $('[data-quiz-checkpoint]');
-    const questionBox = $('[data-question-box]');
-    if (quizCheckpoint) quizCheckpoint.hidden = true;
-    if (questionBox) questionBox.hidden = true;
-  }
-
-  hideDeferredQuizControls();
-
   const answeredQuizAnswers = new Map();
 
   function collectPersistedQuizAnswers() {
@@ -1333,29 +1324,16 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   async function submitStudentQuizAnswer(question, quizAnswer) {
     if (!selected || !question) return;
-    const version = String(selected.definition_revision || selected.content_revision_id || selected.version || 'v1');
-    if (storage?.studentResponseStore?.submitQuizAnswer) {
-      await storage.studentResponseStore.submitQuizAnswer({
-        assignment_id: selected.id,
-        class_id: selected.class_id,
-        assignment_version: version,
-        quizAnswer
-      });
-    } else {
-      const rec = assignmentResponsesByStudent.get(userId);
-      const expectedRev = rec?.server?.student_revision ?? 0;
-      await apiJson(`/api/classes-data/student/responses/${encodeURIComponent(selected.id)}`, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          class_id: selected.class_id,
-          assignment_version: version,
-          expected_student_revision: expectedRev,
-          client_request_id: globalThis.crypto?.randomUUID?.() || `quiz-${Date.now()}`,
-          patch: {quizAnswer}
-        })
-      });
+    if (!storage?.studentResponseStore?.submitQuizAnswer) {
+      throw new Error('Student response store is unavailable.');
     }
+    const version = String(selected.definition_revision || selected.content_revision_id || selected.version || 'v1');
+    await storage.studentResponseStore.submitQuizAnswer({
+      assignment_id: selected.id,
+      class_id: selected.class_id,
+      assignment_version: version,
+      quizAnswer
+    });
     if (destroyed) return;
     answeredQuizAnswers.set(question.id, quizAnswer);
   }
