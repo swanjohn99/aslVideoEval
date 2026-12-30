@@ -760,7 +760,6 @@ test('Edit in Studio callers, Studio entrypoint, and pending-work guards wire up
   const indexHtml = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   const discussion = readFileSync(new URL('../web/unit-discussion.js', import.meta.url), 'utf8');
   const written = readFileSync(new URL('../web/written-response.js', import.meta.url), 'utf8');
-  const quiz = readFileSync(new URL('../web/quiz-student.js', import.meta.url), 'utf8');
   const recorder = readFileSync(new URL('../web/student-recorder.js', import.meta.url), 'utf8');
 
   assert.match(preview, /bindStudioLink\(/);
@@ -787,8 +786,6 @@ test('Edit in Studio callers, Studio entrypoint, and pending-work guards wire up
   assert.match(written, /dataset\.pendingWork/);
   assert.match(written, /dataset\.sessionDirty/);
   assert.match(written, /dataset\.submitting/);
-  assert.match(quiz, /dataset\.quizUnsaved/);
-  assert.match(quiz, /dataset\.quizSubmitting/);
   assert.match(recorder, /dataset\.pendingWork/);
   assert.ok(STUDIO_LAUNCH_LOCK_PREFIX.startsWith('clipresponse:'));
 });

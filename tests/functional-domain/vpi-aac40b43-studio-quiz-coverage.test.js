@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {setImmediate as settle} from 'node:timers/promises';
 
-import {mountStudentQuiz} from '../../web/quiz-student.js';
 import {mountAuthoringQuiz} from '../../web/studio-authoring-quiz.js';
 import {createTimedMarkerPlayback, renderTimedMarkers} from '../../web/studio-timed-markers.js';
 import {
@@ -401,75 +400,6 @@ function buildQuizHostTemplate(doc) {
   template.content = content;
   return template;
 }
-
-// 1. web/quiz-student.js: cover gated play.onclick (line 278) and seek.oninput (line 282)
-test('web/quiz-student.js play button enforces gate and seek input delegates to playback.seekTo', async t => {
-  const restore = saveGlobals(['document', 'window', 'URL', 'HTMLElement', 'fetch']);
-  t.after(restore);
-
-  const doc = makeDoc();
-  globalThis.document = doc;
-  globalThis.HTMLElement = Object;
-  globalThis.URL = {createObjectURL: () => 'blob:quiz', revokeObjectURL() {}};
-  globalThis.window = {addEventListener() {}, removeEventListener() {}};
-
-  const root = makeNode('div', doc);
-  const layout = makeNode('div', doc);
-  layout.className = 'student-quiz-layout';
-  const video = makeNode('video', doc);
-  video.duration = 20;
-  const time = makeNode('span', doc);
-  time.setAttribute('data-time', '');
-  const dur = makeNode('span', doc);
-  dur.setAttribute('data-duration', '');
-  const slider = makeNode('input', doc);
-  slider.setAttribute('type', 'range');
-  const markers = makeNode('div', doc);
-  markers.className = 'student-quiz-markers';
-  const play = makeNode('button', doc);
-  play.setAttribute('data-play', '');
-  const speed = makeNode('span', doc);
-  speed.setAttribute('data-speed', '');
-  const status = makeNode('span', doc);
-  status.setAttribute('data-status', '');
-  const qRoot = makeNode('div', doc);
-  qRoot.setAttribute('data-question', '');
-  const listRoot = makeNode('div', doc);
-  listRoot.setAttribute('data-list', '');
-  const fbRoot = makeNode('div', doc);
-  fbRoot.setAttribute('data-quiz-feedback', '');
-  layout.append(video, time, dur, slider, markers, play, speed, status, qRoot, listRoot, fbRoot);
-  root.append(layout);
-  Object.defineProperty(root, 'innerHTML', {get() { return ''; }, set() {}});
-
-  const quizPayload = {
-    video_asset_id: 'v1',
-    questions: [{id: 'q1', at_seconds: 5, question_type: 'multiple_choice', prompt: 'Sign?', options: ['A', 'B']}],
-    answers: []
-  };
-  globalThis.fetch = async () => new Response(JSON.stringify(quizPayload), {
-    status: 200,
-    headers: {'Content-Type': 'application/json'}
-  });
-  const storage = {
-    user: {id: 'stu-1'},
-    videoBlob: async () => new Blob(['vid']),
-    bindVideo: async () => {}
-  };
-
-  await mountStudentQuiz(root, {id: 'a-gate', video_asset_id: 'v1', response_policy: {can_respond: true}}, storage);
-  video.dispatchEvent('loadedmetadata');
-
-  // Seek past the unanswered question at 5s -> clamped to 5s & blocked message shown
-  slider.value = '12';
-  slider.oninput();
-  assert.equal(video.currentTime, 5);
-  assert.equal(video.paused, true);
-
-  // Clicking play while at the gate (5s) returns early via playback.enforceGate()
-  play.onclick();
-  assert.equal(video.paused, true);
-});
 
 // 2. web/studio-timed-markers.js: full coverage of renderTimedMarkers & createTimedMarkerPlayback
 test('web/studio-timed-markers.js covers marker rendering, focus restore, playback hits, seeking, and quiz gating', async () => {

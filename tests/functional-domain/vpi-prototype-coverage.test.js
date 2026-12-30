@@ -18,7 +18,6 @@ import {searchableBreadcrumb} from '../../web/searchable-breadcrumb.js';
 import {openSubmissionSettingsDialog} from '../../web/submission-settings.js';
 import {renderCommentRichText, hasStudioText} from '../../web/studio-comment-rich-text.js';
 import {startTimedEvaluation} from '../../web/timed-evaluation.js';
-import {mountStudentQuiz} from '../../web/quiz-student.js';
 import {createClassOrganizer} from '../../web/class-organizer-ui.js';
 import {openStudentAccessDialog} from '../../web/classes-data/views/student-access-dialog.js';
 import {createLibraryWorkspace} from '../../web/classes-data/library-workspace.js';
@@ -750,80 +749,6 @@ test('web/timed-evaluation.js falls back to video-only when audio fails and clea
   lastDialog.querySelector('[value=no]').click();
   assert.equal(calls, 2);
   assert.equal(canceled, 2);
-});
-
-// 9. web/quiz-student.js: mountStudentQuiz renders multiple-choice fieldset and written textarea
-test('web/quiz-student.js renders accessible multiple-choice and written question forms', async t => {
-  const restore = saveGlobals(['document', 'window', 'URL', 'HTMLElement', 'fetch']);
-  t.after(restore);
-
-  globalThis.HTMLElement = Object;
-  globalThis.URL = {createObjectURL: () => 'blob:quiz', revokeObjectURL() {}};
-  globalThis.window = {addEventListener() {}, removeEventListener() {}};
-
-  function makeQuizRoot() {
-    const root = makeDomNode('div');
-    const layout = makeDomNode('div'); layout.className = 'student-quiz-layout';
-    const video = makeDomNode('video');
-    const time = makeDomNode('span'); time.setAttribute('data-time', '');
-    const dur = makeDomNode('span'); dur.setAttribute('data-duration', '');
-    const slider = makeDomNode('input'); slider.type = 'range';
-    const markers = makeDomNode('div'); markers.className = 'student-quiz-markers';
-    const play = makeDomNode('button'); play.setAttribute('data-play', '');
-    const speed = makeDomNode('span'); speed.setAttribute('data-speed', '');
-    const status = makeDomNode('span'); status.setAttribute('data-status', '');
-    const qRoot = makeDomNode('div'); qRoot.setAttribute('data-question', '');
-    const listRoot = makeDomNode('div'); listRoot.setAttribute('data-list', '');
-    const fbRoot = makeDomNode('div'); fbRoot.setAttribute('data-quiz-feedback', '');
-    layout.append(video, time, dur, slider, markers, play, speed, status, qRoot, listRoot, fbRoot);
-    root.append(layout);
-    Object.defineProperty(root, 'innerHTML', {get() { return ''; }, set() {}});
-    return {root, qRoot, video};
-  }
-  globalThis.document = {
-    createElement: tag => makeDomNode(tag),
-    addEventListener() {},
-    removeEventListener() {},
-    fullscreenElement: null
-  };
-
-  let quizPayload = {
-    video_asset_id: 'v1',
-    questions: [
-      {id: 'q-mc', at_seconds: 0, question_type: 'multiple_choice', prompt: 'Pick one', options: ['A', 'B']}
-    ],
-    answers: []
-  };
-  globalThis.fetch = async () => new Response(JSON.stringify(quizPayload), {
-    status: 200,
-    headers: {'Content-Type': 'application/json'}
-  });
-  const storage = {
-    user: {id: 'stu-1'},
-    videoBlob: async () => new Blob(['vid']),
-    bindVideo: async () => {}
-  };
-
-  // Multiple-choice checkpoint at 0s
-  const mc = makeQuizRoot();
-  await mountStudentQuiz(mc.root, {id: 'a-mc', video_asset_id: 'v1', response_policy: {can_respond: true}}, storage);
-  mc.video.dispatch('loadedmetadata');
-  mc.video.dispatch('timeupdate');
-  assert.ok(mc.qRoot.querySelector('fieldset'));
-  assert.ok(mc.qRoot.querySelector('legend'));
-
-  // Written checkpoint at 0s
-  const wr = makeQuizRoot();
-  quizPayload = {
-    video_asset_id: 'v1',
-    questions: [{id: 'q-text', at_seconds: 0, question_type: 'written', prompt: 'Explain'}],
-    answers: []
-  };
-  await mountStudentQuiz(wr.root, {id: 'a-wr', video_asset_id: 'v1', response_policy: {can_respond: true}}, storage);
-  wr.video.dispatch('loadedmetadata');
-  wr.video.dispatch('timeupdate');
-  assert.ok(wr.qRoot.querySelector('textarea'));
-  assert.ok(wr.qRoot.querySelector('label'));
 });
 
 // 10. web/class-organizer-ui.js: date-range popover positioning above and below anchor
