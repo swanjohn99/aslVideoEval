@@ -110,7 +110,16 @@ test('out-of-order checkpoint receipts retain the later accepted answers after n
   const {page} = await browserFixture(t);
   const started = Promise.withResolvers(), release = Promise.withResolvers();
   await page.exposeFunction('quizReceipt', async (id, payload) => {
-    const receipt = {assignment_id: id, class_id: 'c', assignment_version: 'v1', student_revision: payload.patch.quiz.completed ? 2 : 1, submitted_data: payload.patch};
+    const isFinal = payload.patch.submitQuiz === true;
+    const receipt = {
+      assignment_id: id,
+      class_id: 'c',
+      assignment_version: 'v1',
+      student_revision: isFinal ? 3 : (payload.patch.quizAnswer?.questionId === 'q2' ? 2 : 1),
+      submitted_data: isFinal
+        ? {quiz: {answers: [{question_id: 'q1', answer: 'A', answered_at: 100}, {question_id: 'q2', answer: 'B', answered_at: 200}], completed: true}}
+        : {quiz: {answers: payload.patch.quizAnswer?.questionId === 'q2' ? [{question_id: 'q1', answer: 'A', answered_at: 100}, {question_id: 'q2', answer: 'B', answered_at: 200}] : [{question_id: 'q1', answer: 'A', answered_at: 100}], completed: false}}
+    };
     if (receipt.student_revision === 1) {started.resolve(); await release.promise;}
     return receipt;
   });
@@ -118,12 +127,22 @@ test('out-of-order checkpoint receipts retain the later accepted answers after n
     const {createStudentResponseStore} = await import('/classes-data/student-response-store.js');
     globalThis.responses = createStudentResponseStore({accountId: 'quiz-account', channelFactory: null,
       transport: {saveResponse: (id, payload) => globalThis.quizReceipt(id, payload), readRevisions: async () => []}});
-    globalThis.firstCheckpoint = globalThis.responses.submitQuizCheckpoint({assignment_id: 'a', class_id: 'c', assignment_version: 'v1', question_id: 'q1', answer: 'A', answered_at: 100});
+    await globalThis.responses.submitQuizAnswer({
+      assignment_id: 'a', class_id: 'c', assignment_version: 'v1',
+      quizAnswer: {questionId: 'q1', format: 'written', textAnswer: 'A', answeredAt: 100}
+    });
+    globalThis.firstCheckpoint = globalThis.responses.flushPending('a');
   });
   await started.promise;
-  await page.evaluate(async () => globalThis.responses.submitQuizCheckpoint({assignment_id: 'a', class_id: 'c', assignment_version: 'v1', question_id: 'q2', answer: 'B', answered_at: 200, completed: true}));
+  await page.evaluate(async () => {
+    await globalThis.responses.submitQuizAnswer({
+      assignment_id: 'a', class_id: 'c', assignment_version: 'v1',
+      quizAnswer: {questionId: 'q2', format: 'written', textAnswer: 'B', answeredAt: 200}
+    });
+    await globalThis.responses.submitQuiz({assignment_id: 'a', class_id: 'c', assignment_version: 'v1'});
+  });
   release.resolve();
-  await page.evaluate(async () => {await globalThis.firstCheckpoint; globalThis.responses.close();});
+  await page.evaluate(async () => {await globalThis.firstCheckpoint; await globalThis.responses.flushPending('a'); globalThis.responses.close();});
   await page.reload();
   const restored = await page.evaluate(async () => {
     const {createStudentResponseStore} = await import('/classes-data/student-response-store.js');
@@ -131,8 +150,8 @@ test('out-of-order checkpoint receipts retain the later accepted answers after n
     const result = (await store.hydrate()).a;
     store.close(); return result;
   });
-  assert.equal(restored.server.student_revision, 2);
-  assert.equal(restored.pending_quiz, null);
+  assert.equal(restored.server.student_revision, 3);
+  assert.deepEqual(restored.pending_patches, []);
   assert.deepEqual(restored.server.submitted_data.quiz, {answers: [
     {question_id: 'q1', answer: 'A', answered_at: 100}, {question_id: 'q2', answer: 'B', answered_at: 200}
   ], completed: true});

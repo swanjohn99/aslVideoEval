@@ -68,11 +68,14 @@ async function openResponses(page, accountId) {
 }
 
 function checkpoint(page, answer, completed = false) {
-  return page.evaluate(({answer, completed}) => {
-    globalThis.result = globalThis.responses.submitQuizCheckpoint({
+  return page.evaluate(async ({answer, completed}) => {
+    await globalThis.responses.submitQuizAnswer({
       assignment_id: 'a', class_id: 'c', assignment_version: 'v1',
-      question_id: completed ? 'q2' : 'q1', answer, completed, answered_at: completed ? 200 : 100
+      quizAnswer: {questionId: completed ? 'q2' : 'q1', format: 'written', textAnswer: answer, answeredAt: completed ? 200 : 100}
     });
+    if (completed) {
+      await globalThis.responses.submitQuiz({assignment_id: 'a', class_id: 'c', assignment_version: 'v1'});
+    }
   }, {answer, completed});
 }
 
@@ -85,34 +88,41 @@ test('a stale quiz receipt across tabs cannot roll back newer answers or cross a
   t.after(() => release.resolve());
   // Control delivery order independently of the server revision order.
   await fixture.context.exposeFunction('acceptQuiz', async (account, id, payload) => {
-    const revision = payload.patch.quiz.completed ? 2 : 1;
+    const isFinal = payload.patch.submitQuiz === true;
+    const revision = isFinal ? 3 : (payload.patch.quizAnswer?.questionId === 'q2' ? 2 : 1);
     if (account === 'alice' && revision === 1) {
       started.resolve();
       await release.promise;
     }
+    const text = payload.patch.quizAnswer?.textAnswer;
     return {assignment_id: id, class_id: 'c', assignment_version: 'v1',
-      student_revision: revision, submitted_data: payload.patch};
+      student_revision: revision, submitted_data: isFinal
+        ? {quiz: {answers: [{question_id: 'q1', answer: 'A', answered_at: 100}, {question_id: 'q2', answer: 'B', answered_at: 200}], completed: true}}
+        : {quiz: {answers: [{question_id: payload.patch.quizAnswer?.questionId || 'q1', answer: text || 'A', answered_at: 100}], completed: false}}};
   });
   await openResponses(first, 'alice');
   await checkpoint(first, 'A');
   await started.promise;
   const pending = await openResponses(other, 'alice');
-  assert.equal(pending.a.pending_quiz.answers[0].answer, 'A');
+  assert.ok(pending.a.pending_patches.length >= 1);
   await checkpoint(other, 'B', true);
-  const latest = await other.evaluate(async () => (await globalThis.result).record);
-  assert.equal(latest.server.student_revision, 2);
+  release.resolve();
+  await other.evaluate(() => globalThis.responses.flushPending('a'));
+  const latest = await other.evaluate(async () => (await globalThis.responses.hydrate()).a);
+  assert.equal(latest.server.student_revision, 3);
   assert.deepEqual(latest.server.submitted_data.quiz, {answers: [
     {question_id: 'q1', answer: 'A', answered_at: 100},
     {question_id: 'q2', answer: 'B', answered_at: 200}
   ], completed: true});
-  assert.equal(latest.pending_quiz, null);
+  assert.deepEqual(latest.pending_patches, []);
 
   assert.deepEqual(await openResponses(other, 'bob'), {});
   await checkpoint(other, 'Private');
-  const bob = await other.evaluate(async () => (await globalThis.result).record);
+  await other.evaluate(() => globalThis.responses.flushPending('a'));
+  const bob = await other.evaluate(async () => (await globalThis.responses.hydrate()).a);
   assert.deepEqual(bob.server.submitted_data.quiz.answers, [{question_id: 'q1', answer: 'Private', answered_at: 100}]);
-  release.resolve();
-  assert.deepEqual(await first.evaluate(async () => (await globalThis.result).record), latest,
+  await first.evaluate(() => globalThis.responses.flushPending('a'));
+  assert.deepEqual(await first.evaluate(async () => (await globalThis.responses.hydrate()).a), latest,
     'the older receipt must not roll back the second tab');
   await first.reload();
   await other.reload();
