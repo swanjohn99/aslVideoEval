@@ -320,7 +320,7 @@ function applySingleStudioNavigation(next){
   if(teacherCompactNavigation())rememberTeacherListPosition();
   if(changingKind)clearStudioListOnKindChange();
   studioRestoringScroll=changingKind&&Boolean(next.restoreScroll);
-  rememberPosition();video.pause();correctionVideo.pause();pausePreview();
+  rememberPosition();/** @type {HTMLVideoElement} */ (video).pause();/** @type {HTMLVideoElement} */ (correctionVideo).pause();pausePreview();
   if(changingKind||!next.itemId){clearMediaPlayer(video);selectedAsset=null;}
   if(teacherCompactNavigation())teacherContentExpanded=Boolean(next.itemId&&!next.restoreScroll);
   studioApplySelection(next);
@@ -5145,12 +5145,12 @@ function applyBootRoleAndStorageUi(){
   if(isLmsTeacher){
     $('submission-mode').hidden=cloudStorage;
     for(const id of ['video-folders','empty-import'])$(id).hidden=true;
-    $('video-import').disabled=true;
-    $('video-import').value='';
+    /** @type {HTMLInputElement} */ ($('video-import')).disabled=true;
+    /** @type {HTMLInputElement} */ ($('video-import')).value='';
   }
   if(isLmsStudent){
     $('student-upload').hidden=false;
-    $('student-preview').closest('.preview-toggle').hidden=true;
+    /** @type {HTMLElement} */ ($('student-preview').closest('.preview-toggle')).hidden=true;
     $('student-status').hidden=true;
     $('review-kicker').hidden=false;
     $('review-kicker').textContent='YOUR ASSIGNMENT';
@@ -5160,13 +5160,13 @@ function applyBootRoleAndStorageUi(){
   }
   if(cloudStorage){
     $('server').textContent='Cloud storage';
-    $('library-cleanup').hidden=true;$('library-cleanup').disabled=true;
+    $('library-cleanup').hidden=true;/** @type {HTMLButtonElement} */ ($('library-cleanup')).disabled=true;
     $('library-help').textContent='Recordings are stored privately in R2. Export saves an MP4 in Chrome; Publish sends it to the student.';
   }
   if(browserStorage){
     $('server').textContent='Storage';
     $('library-setup').hidden=false;
-    $('library-cleanup').hidden=true;$('library-cleanup').disabled=true;
+    $('library-cleanup').hidden=true;/** @type {HTMLButtonElement} */ ($('library-cleanup')).disabled=true;
     $('library-help').textContent='Reviews and recordings stay on this computer. Archive clips that should no longer appear in the library.';
   }
 }
@@ -5934,14 +5934,14 @@ window.addEventListener('blur', () => {pausePreview(); correctionVideo.pause();}
 window.addEventListener('focus', () => {if (evaluatedFolderSelected()) refreshEvaluatedFolder(); else {refreshExportIndicators(); refreshSourceFolder();}void refreshCloudWorkspace({reason: 'focus'});});
 let policyRefreshFlight=null,policyTimer=null,lastPolicyRefreshAt=0,lastPolicyAssignment=null;
 function applyStudentReadOnlyPolicyControls(policy){
-  for(const pane of document.querySelectorAll('.written-response>section')){
+  for(const pane of /** @type {NodeListOf<any>} */ (document.querySelectorAll('.written-response>section'))){
     if(pane.refreshWriting)void pane.refreshWriting();
   }
   if(policy.can_respond!==false)return;
   const pane=$('student-assignment-landing');
   if(!pane)return;
-  for(const input of pane.querySelectorAll('.written-response textarea'))input.readOnly=true;
-  for(const control of pane.querySelectorAll('.written-response [data-written-submit],.student-quiz-panel input,.student-quiz-panel textarea,.student-quiz-panel button'))control.disabled=true;
+  for(const input of /** @type {NodeListOf<HTMLTextAreaElement>} */ (pane.querySelectorAll('.written-response textarea')))input.readOnly=true;
+  for(const control of /** @type {NodeListOf<HTMLButtonElement>} */ (pane.querySelectorAll('.written-response [data-written-submit],.student-quiz-panel input,.student-quiz-panel textarea,.student-quiz-panel button')))control.disabled=true;
 }
 
 async function runResponsePermissionsRefresh(id,passive,reason){
@@ -5984,7 +5984,7 @@ async function refreshResponsePermissions({reason='manual'}={}){
   lastPolicyAssignment=id;lastPolicyRefreshAt=Date.now();
   policyRefreshFlight=(async()=>{
     try{await runResponsePermissionsRefresh(id,passive,reason);}
-    catch{}finally{policyRefreshFlight=null;}
+    catch{/* ignore */}finally{policyRefreshFlight=null;}
   })();
   return policyRefreshFlight;
 }

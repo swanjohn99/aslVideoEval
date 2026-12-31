@@ -71,17 +71,7 @@ async function validateAndStageVideo(storage, file) {
   return stageLibraryVideoLocally(storage, file);
 }
 
-/**
- * @param {{
- *   entry?: any,
- *   storage?: any,
- *   readOnly?: boolean,
- *   isNew?: boolean,
- *   onSave?: (fields: any) => Promise<void>,
- *   onCancel?: () => void,
- *   onNotify?: (message: string, isError?: boolean) => void
- * }} options
- */
+/** @param {any} options */
 function buildResponseEditorDom({entry, draft, readOnly}) {
   const panel = el('article', 'teaching-library-preview-panel response-inline-editor');
   panel.setAttribute('aria-label', readOnly ? 'Feedback entry preview' : 'Feedback entry editor');
@@ -199,14 +189,25 @@ function buildValidatedResponsePayload(draft, descEditor, setError) {
   return payload;
 }
 
+/**
+ * @param {{
+ *   entry?: any,
+ *   storage?: any,
+ *   readOnly?: boolean,
+ *   isNew?: boolean,
+ *   onSave?: ((fields: any) => Promise<void>) | null,
+ *   onCancel?: (() => void) | null,
+ *   onNotify?: (message: string, isError?: boolean) => void
+ * }} options
+ */
 export function createResponseInlineEditor({
   entry = null,
   storage = null,
   readOnly = false,
   isNew = false,
-  onSave,
-  onCancel,
-  onNotify = () => {}
+  onSave = null,
+  onCancel = null,
+  onNotify = (_message, _isError) => {}
 }) {
   readOnly = readOnly || !onSave;
   const entryKey = entry && entry.id ? entry.id : 'new-response-' + crypto.randomUUID();

@@ -157,7 +157,7 @@ export class CloudflareStorage extends CloudCacheStorage {
       this.lastStudentSyncAt=Math.max(this.lastStudentSyncAt,Number(detail.syncedAt||0));
       if(detail.changed){
         this.lastStudentProjection=null;
-        this.onStudentClassUpdated?.(detail);
+        /** @type {any} */ (this).onStudentClassUpdated?.(detail);
       }
     });
     this.studentResponseStore = createStudentResponseStore({
@@ -175,7 +175,7 @@ export class CloudflareStorage extends CloudCacheStorage {
         }
         this.lastTeacherSnapshot = null;
         this.lastTeacherProjection = null;
-        this.onTeacherClassUpdated?.(detail);
+        /** @type {any} */ (this).onTeacherClassUpdated?.(detail);
       }
     });
     this.attachmentUploads.start(this.mediaSession,user.id);
@@ -241,6 +241,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     if(this.user!==owner)throw new DOMException('Account changed','AbortError');
     if (!response.ok) {
       const errObj = typeof result.error === 'object' && result.error ? result.error : null;
+      /** @type {any} */
       const error = new Error(errObj?.message || result.error || `The Cloudflare request failed (${response.status}).`);
       error.code = errObj?.code || result.code;
       error.conflicting_ids = errObj?.conflicting_ids || result.conflicting_ids || [];

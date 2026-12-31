@@ -777,10 +777,10 @@ export function createLibraryWorkspace(options={}){
     const remote=await transport.read(id);
     return doc({id,revision:remote.revision,bytes:remote.bytes});
   }
-  const mediaSyncSub=(mediaStorage||mediaSession)
+  const mediaSyncSub=(mediaStorage||activeMediaSession)
     ? subscribePendingMediaSync({
         storage:mediaStorage,
-        session:mediaSession,
+        session:activeMediaSession,
         owner:accountId,
         eventTarget,
         onEvent:()=>{

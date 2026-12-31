@@ -227,15 +227,15 @@ function applyToolbarControlState({s,editableNow,offline}){
   const canDiscard=Boolean(state.canDiscard);
   const showSave=editableNow&&(offline||saveableCount>0);
   const showDiscard=editableNow&&(offline||canDiscard);
-  for(const control of [$('add-class'),$('add-class-from-library')]){
+  for(const control of /** @type {HTMLButtonElement[]} */ ([$('add-class'),$('add-class-from-library')])){
     control.disabled=!canEdit();
     control.title=state.readOnly?readOnlyHint:'';
   }
   $('save').hidden=!showSave;
-  $('save').disabled=!showSave||busy||!(saveableCount>0)||offline;
-  $('refresh').disabled=busy||!state.dashboard;
+  /** @type {HTMLButtonElement} */ ($('save')).disabled=!showSave||busy||!(saveableCount>0)||offline;
+  /** @type {HTMLButtonElement} */ ($('refresh')).disabled=busy||!state.dashboard;
   $('discard-reload').hidden=!showDiscard;
-  $('discard-reload').disabled=!showDiscard||busy||!canDiscard||offline;
+  /** @type {HTMLButtonElement} */ ($('discard-reload')).disabled=!showDiscard||busy||!canDiscard||offline;
   $('correct').hidden=!writes||!(state.rejectedCount>0);
 }
 
@@ -666,6 +666,7 @@ function appendClassOrganizerExtras(item,enabled,nameExtras,metaExtras){
     metaExtras.push(organizer.associations(item,null,{clickable:enabled,showEditButton:enabled}));
   }
 }
+/** @param {any} [opts] */
 function branchRow(kind,item,course,{expanded,toggle,cs=null,graceCount=0}={}){
   const perms=nodePermissions(kind,item,{course});
   const children=kind==='class'?'units':'lessons and assignments';
@@ -1117,6 +1118,7 @@ function resolveDialogAccess({kind,item,unit,course,renameOnly}){
   return {unit:resolvedUnit,lockedActivity,perms};
 }
 
+/** @param {any} opts */
 async function editDialog({kind,item,unit,parent,course,renameOnly=false}){
   const access=resolveDialogAccess({kind,item,unit,course,renameOnly});
   if(!access)return;

@@ -910,7 +910,7 @@ function assertStudentPatchPolicyAllowed({matchedItem,existing,patch}){
   return isQuizAssignment;
 }
 
-async function checkStudentResponsePreconditions(db,{existing,studentId,class_id,assignmentId,assignment_version,expected_student_revision,client_request_id,patch}){
+async function checkStudentResponsePreconditions(db,{existing,class_id,assignmentId,assignment_version,expected_student_revision,client_request_id,patch}){
   if(existing&&existing.class_id!==class_id){
     throw err('FORBIDDEN','This response does not belong to this class.',403);
   }

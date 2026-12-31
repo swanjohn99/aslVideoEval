@@ -163,7 +163,7 @@ function buildLessonVideoComment({editingRecord, commentId, owner, userId, isTea
   };
 }
 
-/** @param {any} [args] */
+/** @param {any} args */
 async function persistAcceptedStudentSubmission({
   storage,
   selected,
@@ -257,7 +257,7 @@ export async function acceptStudentVideoSubmission({
     })
   });
 
-  const {comment} = acceptedOp;
+  const {comment, localRef, mediaId, jobId, clientRequestId, mediaAttachment} = acceptedOp;
   const {store, receipt} = await persistAcceptedStudentSubmission({
     storage, selected, acceptedOp, mode, assignmentVersion, onBeforeStoreWrite
   });
@@ -272,7 +272,7 @@ export async function acceptStudentVideoSubmission({
   return {comment, localRef, mediaId, jobId, clientRequestId, mediaAttachment, receipt};
 }
 
-/** @param {any} [args] */
+/** @param {any} args */
 function validateLessonVideoCommentContext({file, selected, userId, isTeacher, intent}) {
   if (!file) throw new Error('Select or record a video before posting.');
   if (!selected?.id || !userId) throw new Error('Lesson context is unavailable.');
@@ -642,6 +642,7 @@ function buildComposerDraftObject({read, bodyValue, capturedMs, selected, intent
   };
 }
 
+/** @param {any} [options] */
 export function buildComposerDraftPayload(options = {}) {
   const draft = buildComposerDraftObject(options);
   return {draft, replyTarget: buildDraftReplyTarget(options.intent, draft)};

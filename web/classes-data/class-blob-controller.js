@@ -62,7 +62,6 @@ function hasPendingMediaRefs(course){
   return refs.localVideos.size>0||refs.attachments.size>0;
 }
 
-/** @returns {Promise<{ready: boolean, changed?: boolean, course: any, status?: string, mediaFailure?: any}>} */
 async function refreshCourseAssignmentDefinitions(course){
   for(const u of course.units||[]){
     for(const item of u.items||[]){
@@ -128,7 +127,7 @@ export function createClassBlobController({
   releaseId=RELEASE_ID,
   online=()=>globalThis.navigator?.onLine!==false,
   onUpdate=()=>{},
-  onError=()=>{}
+  onError=(_error)=>{}
 }){
   const activeReleaseId=typeof releaseId==='string'&&releaseId?releaseId:null;
   const isStaleOutbox=outbox=>Boolean(activeReleaseId&&outbox&&outbox.release_id!==activeReleaseId);
@@ -191,7 +190,7 @@ export function createClassBlobController({
     return data.classes?.[classId]||null;
   }
 
-  /** @returns {Promise<{status: string, record: any, mediaFailure?: any, receipt?: any, error?: any}>} */
+  /** @returns {{status: string, record: any, mediaFailure?: any, receipt?: any, error?: any}} */
   const unreadyMediaOutcome=(mediaState,record)=>({
     status:mediaState.status,
     record,

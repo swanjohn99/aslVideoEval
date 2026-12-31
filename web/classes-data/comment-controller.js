@@ -1013,7 +1013,7 @@ export function createCommentController(options) {
     let queueAdvanceRevision = ackRev;
     let baselineLastRequestId = next.client_request_id;
     if (replayCheck.status === 'fetch_required') {
-      let hydrated = null;
+      let hydrated;
       try {
         hydrated = await hydrateAuthoritativeScopeForReplay(key, next, ackRev, record);
       } catch (hydrateErr) {
@@ -1254,12 +1254,21 @@ export function createCommentController(options) {
   }
 
   async function queueMutation(options) {
+    const {
+      lessonId,
+      classId,
+      scope,
+      operation,
+      mediaJobId = null,
+      mediaAttachment = null
+    } = options;
     const input = {
       ...options,
       clientRequestId: options.clientRequestId ?? createStableOperationId(),
-      resolvedStudentId: options.scope === 'teacher' ? null : String(options.studentId || ownerId)
+      resolvedStudentId: scope === 'teacher' ? null : String(options.studentId || ownerId)
     };
-    if (!input.lessonId || !input.classId || !input.operation) {
+    const {clientRequestId, resolvedStudentId} = input;
+    if (!lessonId || !classId || !operation) {
       throw new TypeError('queueMutation requires lessonId, classId, and operation.');
     }
     const scopeKey = commentScopeKey(input.scope, input.resolvedStudentId);

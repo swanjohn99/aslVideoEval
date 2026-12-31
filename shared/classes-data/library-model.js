@@ -1103,7 +1103,6 @@ export async function reconcileClassAgainstLibraries({
   };
 }
 
-/** @param {{activeClasses?: object[], targetLibraryId: string, now?: number}} options */
 function collectUnitDeletionImpact(unit,rootAffected,linksToTarget,affectedOccurrenceIds){
   const unitAffected=rootAffected||linksToTarget(unit);
   let affected=unitAffected;
@@ -1115,6 +1114,7 @@ function collectUnitDeletionImpact(unit,rootAffected,linksToTarget,affectedOccur
   return affected;
 }
 
+/** @param {{activeClasses?: object[], targetLibraryId: string, now?: number}} [options] */
 export function computeDeletionImpact({activeClasses=[],targetLibraryId,now=Date.now()}={}){
   const affectedClassIds=new Set();
   const affectedOccurrenceIds=new Set();

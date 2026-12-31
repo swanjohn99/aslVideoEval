@@ -31,7 +31,7 @@ function applyInitialWrittenResponse({saved,key,input,status,submit,showAccepted
  const revision=(resp&&resp.draft_revision)||0;
  showAccepted(resp);
  let local;
- try{local=localStorage.getItem(key);}catch{}
+ try{local=localStorage.getItem(key);}catch{/* ignore */}
  const draftText=(resp&&resp.draft_text)||'';
  input.value=local!==null&&local!==undefined?local:draftText;
  const dirty=input.value!==draftText;
@@ -114,7 +114,7 @@ export async function mountWrittenResponse(root,{assignment,accountId,request,st
   saved=await request(path,{method:'GET'});
   const initial=applyInitialWrittenResponse({saved,key,input,status,submit,showAccepted,pane});
   revision=initial.revision;dirty=initial.dirty;
- }catch(error){try{input.value=localStorage.getItem(key)||'';}catch{}status.textContent=error.message+' Local writing remains available.';submit.disabled=true;return;}
+ }catch(error){try{input.value=localStorage.getItem(key)||'';}catch{/* ignore */}status.textContent=error.message+' Local writing remains available.';submit.disabled=true;return;}
  const save=(submitting=false)=>{
   retain();const text=input.value;
   flight=flight.catch(()=>{}).then(async()=>{
@@ -179,12 +179,7 @@ async function mountBlobWrittenResponse(root,{assignment,accountId,studentRespon
  const status=node('p');status.setAttribute('role','status');
  const submit=node('button','Submit written response');
  submit.type='button';submit.dataset.writtenSubmit='true';
- const copy=node('button','Download local writing');
- copy.type='button';
- copy.onclick=()=>{
-  const a=node('a');a.href=URL.createObjectURL(new Blob([input.value],{type:'text/plain'}));
-  a.download='written-response.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
- };
+ const copy=buildWrittenCopyButton(input);
  pane.append(node('h2','Written response'),input,status,submit,copy);
 
  const accepted=node('section');accepted.hidden=true;pane.append(accepted);

@@ -100,9 +100,8 @@ function resolveStudentStoreConfig(options){
 }
 
 function openStudentResponseChannel(channelFactory,namespace,isClosed,emitLocal){
-  let channel=null;
   try{
-    channel=channelFactory?channelFactory(classSyncChannelName(namespace)):null;
+    const channel=channelFactory?channelFactory(classSyncChannelName(namespace)):null;
     if(channel&&channel.unref)channel.unref();
     if(channel){
       channel.onmessage=event=>{
@@ -110,8 +109,8 @@ function openStudentResponseChannel(channelFactory,namespace,isClosed,emitLocal)
         emitLocal({...event.data,source:'broadcast'});
       };
     }
-  }catch{channel=null;}
-  return channel;
+    return channel;
+  }catch{return null;}
 }
 
 export function createStudentResponseStore(options={}){
@@ -151,7 +150,7 @@ export function createStudentResponseStore(options={}){
     if(closed)return;
     const payload={type:'student-responses-changed',...detail};
     emitLocal({...payload,source:'local'});
-    try{if(channel&&channel.postMessage)channel.postMessage(payload);}catch{}
+    try{if(channel&&channel.postMessage)channel.postMessage(payload);}catch{/* ignore */}
   };
   const channel=openStudentResponseChannel(channelFactory,namespace,()=>closed,emitLocal);
 
@@ -514,7 +513,7 @@ export function createStudentResponseStore(options={}){
     }
     const localVideo=pendingVideoAsset(patchToSend);
     if(localVideo){
-      if(typeof resolveLocalAsset!=='function'){
+      if(typeof activeMediaResolver!=='function'){
         return {
           ready:false,
           status:'unavailable',
@@ -523,7 +522,7 @@ export function createStudentResponseStore(options={}){
       }
       let resolvedAssetId;
       try{
-        resolvedAssetId=await resolveLocalAsset({
+        resolvedAssetId=await activeMediaResolver({
           jobId:next.media_job_id||null,
           localAssetId:localVideo.assetId
         });
