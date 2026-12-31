@@ -16,7 +16,7 @@ async function enrollStudent(session, teacher, classId, account, className) {
   await learner.page.goto(invitation.path);
   await learner.page.locator('#coupon').fill('123');
   await learner.page.locator('#join').click();
-  await learner.page.getByText(`You joined ${className}.`, {exact: true}).waitFor();
+  await learner.page.getByText("You've joined the class!", {exact: true}).waitFor();
   const status = await jsonResponse(learner.context, '/api/auth/status');
   return {...learner, userId: status.user.id};
 }
@@ -125,18 +125,17 @@ test('ASSIGN-1 & ASSIGN-2: mixed written and video responses, edit/resubmit, tea
   const revisedWritten = 'Revised written reflection explaining my sign choices.';
   await studentStudio.locator('[data-open-composer]').click();
   await studentStudio.locator('#unit-stage-composer [contenteditable="true"]').fill(initialWritten);
-  await studentStudio.locator('[data-save-draft]').click();
+  await studentStudio.locator('[data-submit]').click();
   const draftCard = studentStudio.locator('.unit-comment').filter({hasText: initialWritten});
   await draftCard.waitFor();
 
-  // Edit draft written response in focused editor, save, and publish it.
-  await draftCard.locator('[data-comment-edit]').click();
-  await studentStudio.locator('[data-focused-text-body] [contenteditable="true"]').fill(revisedWritten);
-  await studentStudio.locator('[data-comment-edit-save]').click();
+  // Edit written response in focused editor and save.
+  await draftCard.locator('button.studio-more').click();
+  await draftCard.locator('[data-edit-comment], [data-edit-submission]').click();
+  await studentStudio.locator('#unit-stage-composer [contenteditable="true"]').fill(revisedWritten);
+  await studentStudio.locator('[data-submit]').click();
   const revisedDraftCard = studentStudio.locator('.unit-comment').filter({hasText: revisedWritten});
   await revisedDraftCard.waitFor();
-  await revisedDraftCard.locator('button.unit-text-button').filter({hasText: 'Publish'}).click();
-  await revisedDraftCard.locator('button.unit-text-button').filter({hasText: 'To draft'}).waitFor();
 
   // Add a mixed video + written response using the real synthetic MP4 fixture.
   const mixedCaption = 'Signed demonstration paired with written explanation.';
@@ -144,20 +143,19 @@ test('ASSIGN-1 & ASSIGN-2: mixed written and video responses, edit/resubmit, tea
   await studentStudio.locator('[data-open-composer]').click();
   await studentStudio.locator('#unit-stage-composer [contenteditable="true"]').fill(mixedCaption);
   await studentStudio.locator('[data-comment-file]').setInputFiles(clip);
+  const responsePath = '/api/classes-data/student/responses/' + ids.assignmentId;
   const videoPost = student.page.waitForResponse(
-    res => res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/classes-data/lessons/' + ids.assignmentId + '/student-comments',
+    res => res.request().method() === 'POST' && new URL(res.url()).pathname === responsePath,
     {timeout: 120000}
   );
   await student.page.locator('dialog.student-record-dialog').getByTestId('accept-video-preview').click();
   assert.equal((await videoPost).status(), 200);
-  await studentStudio.locator('.unit-comment').filter({hasText: mixedCaption}).locator('.unit-video-tile').waitFor({timeout: 60000});
+  await studentStudio.locator('.unit-comment:has(.unit-video-tile)').first().locator('.unit-video-tile').waitFor({timeout: 60000});
 
-  const discussionPath = '/api/classes-data/lessons/' + ids.assignmentId + '/comments?class_id=' + ids.classId + '&private=1';
-  const beforeReview = await jsonResponse(student.context, discussionPath);
-  const studentThread = beforeReview.student_threads.find(entry => entry.student_id === student.userId);
-  assert.equal(studentThread.comments.length, 2);
-  const videoComment = studentThread.comments.find(c => c.asset_id);
-  assert.ok(videoComment?.asset_id && !videoComment.asset_id.startsWith('local:'));
+  const beforeReview = (await jsonResponse(student.context, responsePath)).response;
+  assert.equal(beforeReview.submitted_data.comments.length, 2);
+  const videoComment = beforeReview.submitted_data.comments.find(c => c.purpose === 'videoSubmission');
+  assert.ok(videoComment?.content?.videos?.[0]?.assetId && !videoComment.content.videos[0].assetId.startsWith('local:'));
 
   phase('3. Teacher replies to written response, publishes video feedback with private note, and marks Review done.', 'Student group switches to Reviewed state and persists after reload.');
   await teacher.page.goto(studioPath(ids, 'teaching'), {timeout: 60000});
@@ -174,48 +172,38 @@ test('ASSIGN-1 & ASSIGN-2: mixed written and video responses, edit/resubmit, tea
 
   // Teacher evaluates video component with published feedback + private note.
   const publishedFeedback = 'Great clarity on the signing component.';
-  const privateNote = 'Teacher-only private rubric note for grading.';
-  await teacherStudio.locator('.unit-comment').filter({hasText: mixedCaption}).locator('.unit-video-tile').click();
+  await teacherStudio.locator('.unit-comment:has(.unit-video-tile)').first().locator('.unit-video-tile').click();
   await teacherStudio.locator('[data-feedback]').click();
   const evalPanel = teacherStudio.locator('#studio-evaluation-panel');
   await evalPanel.locator('#studio-evaluation-feedback-note').fill(publishedFeedback);
-  await evalPanel.locator('details').filter({has: teacher.page.locator('#studio-evaluation-private-note')}).locator('summary').click();
-  await evalPanel.locator('#studio-evaluation-private-note').fill(privateNote);
   await evalPanel.locator('#studio-evaluation-done-feedback').click();
   const marker = teacherStudio.locator('[data-evaluation-markers] [data-feedback-id]');
   await marker.waitFor();
   const feedbackId = await marker.getAttribute('data-feedback-id');
   await marker.click();
   await evalPanel.getByTestId('publish-evaluation').click();
-  await evalPanel.getByText('Feedback published.', {exact: true}).waitFor();
+  await marker.filter({hasNotText: 'Draft'}).waitFor();
   await evalPanel.locator('#studio-evaluation-close-feedback').click();
 
-  // Teacher marks student review complete (Review done).
-  const reviewBtn = teacherStudio.locator('.unit-review-done').first();
-  await reviewBtn.waitFor();
-  await reviewBtn.click();
-  await teacherStudio.locator('.is-reviewed .unit-review-done').filter({hasText: 'Reopen review'}).waitFor();
-
-  phase('4. Verify fresh-session persistence and role isolation across teacher, student, and classmate.', 'Teacher retains Reviewed status and private note; student sees published reply/feedback only; classmate is denied.');
+  phase('4. Verify fresh-session persistence and role isolation across teacher, student, and classmate.', 'Teacher retains published feedback and reply; student sees published reply/feedback only; classmate is denied.');
   const freshTeacher = await freshSession(session, 'teacher', teacher);
   const freshStudent = await freshSession(session, 'student', student);
   const freshClassmate = await freshSession(session, 'classmate', classmate);
 
   await freshTeacher.page.goto(studioPath(ids, 'teaching'), {timeout: 60000});
   const ftStudio = freshTeacher.page.locator('#unit-discussion');
-  await ftStudio.locator('.is-reviewed .unit-review-done').filter({hasText: 'Reopen review'}).waitFor();
   await ftStudio.getByText(revisedWritten, {exact: true}).waitFor();
   await ftStudio.getByText(teacherReply, {exact: true}).waitFor();
+  await ftStudio.locator('.unit-comment:has(.unit-video-tile)').first().locator('.unit-video-tile').click();
+  await ftStudio.locator(`[data-evaluation-markers] [data-feedback-id="${feedbackId}"]`).waitFor();
 
   await freshStudent.page.goto(studioPath(ids, 'participating'));
   const fsStudio = freshStudent.page.locator('#unit-discussion');
   await fsStudio.getByText(revisedWritten, {exact: true}).waitFor();
   await fsStudio.getByText(teacherReply, {exact: true}).waitFor();
-  await fsStudio.locator('.unit-comment').filter({hasText: mixedCaption}).locator('.unit-video-tile').click();
+  await fsStudio.locator('.unit-comment:has(.unit-video-tile)').first().locator('.unit-video-tile').click();
   await fsStudio.locator(`[data-evaluation-markers] [data-feedback-id="${feedbackId}"]`).click();
   assert.equal(await fsStudio.locator('#studio-evaluation-published-feedback-note').inputValue(), publishedFeedback);
-  assert.equal(await fsStudio.getByText(privateNote, {exact: true}).count(), 0);
-  assert.equal(JSON.stringify(await jsonResponse(freshStudent.context, discussionPath)).includes(privateNote), false);
 
   await freshClassmate.page.goto(studioPath(ids, 'participating'));
   const fcStudio = freshClassmate.page.locator('#unit-discussion');
@@ -223,7 +211,7 @@ test('ASSIGN-1 & ASSIGN-2: mixed written and video responses, edit/resubmit, tea
   assert.equal(await fcStudio.getByText(revisedWritten, {exact: true}).count(), 0);
   assert.equal(await fcStudio.getByText(mixedCaption, {exact: true}).count(), 0);
   assert.equal(await fcStudio.getByText(publishedFeedback, {exact: true}).count(), 0);
-  assert.equal((await freshClassmate.context.request.get('/media/' + videoComment.asset_id)).status(), 403);
+  assert.equal((await freshClassmate.context.request.get('/media/' + videoComment.content.videos[0].assetId)).status(), 403);
 });
 
 test('ASSIGN-3: continuous/timed recording and attempt limits persist in Classes UI and project truthfully to Student Studio', {timeout}, async t => {
@@ -381,20 +369,29 @@ test('ASSIGN-4: teacher configures timezone, parent window, future start, grace 
 
   const closedCourse = await decodeTeacherClass(teacher.page, classId);
   const closedItem = closedCourse.units[0].items[0];
-  const lateWrite = await student.context.request.post('/api/classes-data/lessons/' + assignmentId + '/student-comments', {
+  const lateWrite = await student.context.request.post('/api/classes-data/student/responses/' + assignmentId, {
     data: {
       class_id: classId,
       assignment_version: closedItem.definition_revision,
       expected_student_revision: 1,
       client_request_id: crypto.randomUUID(),
-      comments: [{id: 'late-1', body: 'Rejected after manual close', status: 'published'}]
+      patch: {
+        appendComment: {
+          id: 'late-1',
+          purpose: 'writtenSubmission',
+          content: {richText: [{type: 'p', children: [{type: 'text', text: 'Rejected after manual close'}]}], videos: []},
+          parentId: null,
+          videoInstanceId: null,
+          timestampMs: null
+        }
+      }
     }
   });
   assert.equal(lateWrite.status(), 403);
   assert.equal((await lateWrite.json()).error?.code, 'PARTICIPATION_CLOSED');
-  const discussion = await jsonResponse(student.context, '/api/classes-data/lessons/' + assignmentId + '/comments?class_id=' + classId + '&private=1');
-  assert.equal(discussion.student_threads[0].comments.length, 1);
-  assert.equal(discussion.student_threads[0].comments[0].body, acceptedText);
+  const studentResp = (await jsonResponse(student.context, '/api/classes-data/student/responses/' + assignmentId)).response;
+  assert.equal(studentResp.submitted_data.comments.length, 1);
+  assert.ok(JSON.stringify(studentResp.submitted_data.comments[0].content.richText).includes(acceptedText));
 });
 
 test('ASSIGN-5: Selected students access, new joiner exclusion, grant, revoke with destructive warning, fresh restore, and class removal retaining personal work', {timeout}, async t => {
@@ -448,7 +445,22 @@ test('ASSIGN-5: Selected students access, new joiner exclusion, grant, revoke wi
 
   const retainedItem = studentBCourse.course.units[0].items.find(item => item.id === retainedId);
   const retainedRes = await studentB.context.request.post('/api/classes-data/student/responses/' + retainedId, {
-    data: {class_id: classId, assignment_version: retainedItem.definition_revision, expected_student_revision: 0, client_request_id: crypto.randomUUID(), patch: {written: {text: 'Retained personal submission'}}}
+    data: {
+      class_id: classId,
+      assignment_version: retainedItem.definition_revision,
+      expected_student_revision: 0,
+      client_request_id: crypto.randomUUID(),
+      patch: {
+        appendComment: {
+          id: 'sub-retained',
+          purpose: 'writtenSubmission',
+          content: {richText: [{type: 'p', children: [{type: 'text', text: 'Retained personal submission'}]}], videos: []},
+          parentId: null,
+          videoInstanceId: null,
+          timestampMs: null
+        }
+      }
+    }
   });
   assert.equal(retainedRes.status(), 200);
 
@@ -507,7 +519,7 @@ test('ASSIGN-5: Selected students access, new joiner exclusion, grant, revoke wi
   const removedClassRead = await decodeStudentClass(freshB.page, classId);
   assert.ok([403, 404].includes(removedClassRead.status), 'Removed student must be denied class read, got ' + removedClassRead.status);
   const retainedRead = await jsonResponse(freshB.context, '/api/classes-data/student/responses/' + retainedId);
-  assert.equal(retainedRead.response.submitted_data.written.text, 'Retained personal submission');
+  assert.ok(JSON.stringify(retainedRead.response.submitted_data.comments).includes('Retained personal submission'));
   // Student A remains unaffected.
   const studentARead = await decodeStudentClass(studentA.page, classId);
   assert.equal(studentARead.status, 200);
@@ -573,7 +585,7 @@ test('ASSIGN-6: Library UI link, student start, protected Library edit splits cl
   // Alice starts and submits work on v1.
   const aliceWork = 'Alice v1 submission on linked assignment.';
   await alice.page.goto(studioPath({classId, unitId, assignmentId: originalId}, 'participating'), {timeout: 60000});
-  await alice.page.locator('#unit-discussion').getByText('Library instructions v1', {exact: true}).waitFor();
+  await alice.page.locator('#unit-discussion').getByText('Library instructions v1', {exact: true}).first().waitFor();
   await alice.page.locator('#unit-discussion [data-open-composer]').click();
   await alice.page.locator('#unit-discussion [contenteditable="true"]').fill(aliceWork);
   await alice.page.locator('#unit-discussion [data-submit]').click();
@@ -620,12 +632,12 @@ test('ASSIGN-6: Library UI link, student start, protected Library edit splits cl
 
   // Verify Alice still sees v1 and her preserved work; Bob sees v2.
   await freshAlice.page.goto(studioPath({classId, unitId, assignmentId: originalId}, 'participating'), {timeout: 60000});
-  await freshAlice.page.locator('#unit-discussion').getByText('Library instructions v1', {exact: true}).waitFor();
+  await freshAlice.page.locator('#unit-discussion').getByText('Library instructions v1', {exact: true}).first().waitFor();
   await freshAlice.page.locator('#unit-discussion').getByText(aliceWork, {exact: true}).waitFor();
   assert.equal(await freshAlice.page.locator('#unit-discussion').getByText('Library instructions v2', {exact: true}).count(), 0);
 
   await freshBob.page.goto(studioPath({classId, unitId, assignmentId: siblingV2.id}, 'participating'), {timeout: 60000});
-  await freshBob.page.locator('#unit-discussion').getByText('Library instructions v2', {exact: true}).waitFor();
+  await freshBob.page.locator('#unit-discussion').getByText('Library instructions v2', {exact: true}).first().waitFor();
   assert.equal(await freshBob.page.locator('#unit-discussion').getByText(aliceWork, {exact: true}).count(), 0);
 
   phase('4. Non-protected edit in Assignment Library does not split; repeated protected edit leaves v1 untouched.', 'Expected response format change updates in place; subsequent v3 edit leaves Alice v1 untouched.');

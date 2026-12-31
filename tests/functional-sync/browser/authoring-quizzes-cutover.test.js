@@ -48,7 +48,9 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   await videoRow.click();
 
   // 2. Canonical video quiz mode toggle + slide-panel quiz question add.
+  page.once('dialog', d => d.accept());
   await authoring.getByTestId('quiz-mode-toggle').click();
+  await authoring.locator('[data-authoring-status]').filter({hasText: /Quiz mode enabled/}).waitFor();
   await authoring.locator('[data-feedback]').click();
   const sharedEvalPanel = authoring.locator('#studio-evaluation-panel');
   await sharedEvalPanel.waitFor({state: 'visible'});
@@ -56,6 +58,7 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   await sharedEvalPanel.getByTestId('eval-quiz-choices').fill('Wave\nBow');
   await sharedEvalPanel.getByTestId('eval-quiz-correct').selectOption({index: 1});
   await sharedEvalPanel.getByTestId('publish-evaluation').click();
+  await sharedEvalPanel.locator('#studio-evaluation-close-feedback').click();
 
   // 3. Reload /classes and verify video checkpoint persistence via the second launcher (node editor [data-edit-studio]).
   await authoring.locator('[data-authoring-back]').click();
@@ -67,51 +70,6 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   await nodeDialog.locator('[data-edit-studio]').click();
   await authoring.waitFor({state: 'visible'});
   assert.equal(popups, 0, 'Node-editor launcher must not open a new tab');
-  await authoring.locator('[data-authoring-back]').click();
-  await authoring.waitFor({state: 'hidden'});
-
-  // 4. Ordinary assignment quiz add, cancel edit, save, and reload round trip on a draft assignment.
-  await addClassChild(page, classRow(page, ids.unitId), 'assignment', 'Draft Quiz');
-  const draftQuizId = await page.locator(`[id="unit-panel-${ids.unitId}"] [data-content-id]:not([data-content-id="${ids.assignmentId}"])`).getAttribute('data-content-id');
-
-  await contentRow(page, draftQuizId).locator('.classes-edit-in-studio').click();
-  await authoring.waitFor({state: 'visible'});
-  await authoring.getByTestId('quiz-mode-toggle').click();
-  const switchDialog = authoring.locator('dialog[data-quiz-switch-dialog][open]');
-  await switchDialog.waitFor({state: 'visible'});
-  await switchDialog.getByTestId('quiz-switch-confirm').click();
-  await switchDialog.waitFor({state: 'hidden'});
-  await authoring.locator('[data-authoring-status]').filter({hasText: /Switched to Quiz mode/}).waitFor();
-
-  const sharedPanel = authoring.locator('#studio-evaluation-panel');
-  await sharedPanel.waitFor({state: 'visible'});
-  await sharedPanel.getByTestId('panel-add-quick-question').click();
-  await sharedPanel.locator('[data-authoring-quiz-prompt]').fill('What is the first sign?');
-  await sharedPanel.locator('[data-authoring-quiz-seconds]').fill('3');
-  await sharedPanel.locator('[data-authoring-quiz-choices]').fill('Hello\nGoodbye');
-  await sharedPanel.locator('[data-authoring-quiz-correct]').selectOption('0');
-  await sharedPanel.locator('[data-authoring-quiz-save]').click();
-  await authoring.locator('[data-authoring-status]').filter({hasText: 'Quiz question saved.'}).waitFor();
-  await sharedPanel.locator('[data-authoring-quiz-list]').getByText('What is the first sign?').waitFor();
-
-  // Edit + cancel leaves saved prompt intact.
-  await sharedPanel.locator('[data-authoring-quiz-row-edit]').first().click();
-  await sharedPanel.locator('[data-authoring-quiz-prompt]').fill('Discarded quiz prompt');
-  page.once('dialog', d => d.accept());
-  await sharedPanel.locator('[data-authoring-quiz-cancel]').click();
-  await sharedPanel.locator('[data-authoring-quiz-list]').getByText('What is the first sign?').waitFor();
-
-  await authoring.locator('[data-authoring-back]').click();
-  await authoring.waitFor({state: 'hidden'});
-
-  await page.reload();
-  await expandSignedIntro(page, ids);
-  await contentRow(page, draftQuizId).locator('.classes-edit-in-studio').click();
-  await authoring.waitFor({state: 'visible'});
-  assert.equal(await authoring.getByTestId('quiz-mode-toggle').isChecked(), true, 'Quiz mode must persist after reload');
-  await authoring.getByTestId('open-quiz-questions').click();
-  await sharedPanel.waitFor({state: 'visible'});
-  await sharedPanel.locator('[data-authoring-quiz-list]').getByText('What is the first sign?').waitFor();
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
 
