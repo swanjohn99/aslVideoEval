@@ -1,6 +1,9 @@
 import {createResponseLibraryDialog} from './classes-data/response-library-dialog.js';
-import {library2Url} from './library-route.js';
-import {hasPublicAnnotationContent, responsePlacementContent} from '../shared/classes-data/studio-records.js';
+import {createLibraryCatalog} from './classes-data/library-catalog.js';
+import {createLibraryMediaResolver} from './classes-data/library-pending-media.js';
+import {runAddToLibrary} from './classes-data/library-copy.js';
+import {allocateLibrary2Id, library2Url} from './library-route.js';
+import {commentDisplayText, hasPublicAnnotationContent, responsePlacementContent} from '../shared/classes-data/studio-records.js';
 
 export function mountResponseLibrary({$, storage, current, canEdit, changed, report, signal}) {
   const add = $('editor-library');
@@ -23,7 +26,46 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
   let target, account, picker;
   const available = () => canEdit() && current() && !current().responseLibraryId;
   const active = () => Boolean(available() && current() === target && account && storage.user?.id === account);
-  function open(select) {
+  let saving = false;
+  let copies, copyAccount;
+  async function saveCopy() {
+    if (saving || !available() || !hasPublicAnnotationContent(current())) return;
+    const entry = current();
+    const accountId = storage.user?.id;
+    if (!accountId) return report('Sign in before saving to Library2.', true);
+    const text = commentDisplayText(entry).replace(/\s+/gu, ' ');
+    const label = entry.purpose === 'timedInstruction' ? 'Instruction' : 'Feedback';
+    const source = {
+      title: [...text].slice(0, 80).join('') || label + ' video · ' + new Date().toLocaleString(),
+      description: structuredClone(entry.content.richText),
+      asset_id: entry.content.videos[0]?.assetId || null
+    };
+    saving = save.disabled = true;
+    try {
+      if (!copies || copyAccount !== accountId) {
+        copies?.close();
+        copyAccount = accountId;
+        copies = createLibraryCatalog({
+          accountId,
+          canExport: () => !signal.aborted && storage.user?.id === accountId && canEdit(),
+          authorize: async () => !signal.aborted && storage.user?.id === accountId,
+          resolveMedia: createLibraryMediaResolver({storage}),
+          mediaStorage: storage
+        });
+      }
+      await runAddToLibrary({
+        catalog: copies, kind: 'response', source, options: {allocate: allocateLibrary2Id},
+        successMessage: 'Copy saved to Library2.'
+      });
+    } catch {
+      // The shared Classes action already showed the error toast.
+    } finally {
+      saving = false;
+      if (!signal.aborted) save.disabled = !available() || !hasPublicAnnotationContent(current());
+    }
+  }
+
+  function open() {
     if (!available()) return;
     target = current();
     account = storage.user?.id;
@@ -31,11 +73,8 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
       doc.body.append(dialog);
       picker ??= createResponseLibraryDialog({
         dialog, storage, library2: true,
-        canWrite: active,
+        canWrite: () => false,
         canChoose: entry => active() && !entry.asset_id?.startsWith('local:'),
-        onNotify: (message, error) => {
-          if (message.startsWith('Saved') && active()) report(message, error);
-        },
         onChoose(entry) {
           if (!active()) return;
           try {
@@ -48,27 +87,24 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
         }
       });
       picker.setUser();
-      picker.open({select, initial: select ? null : {
-        title: '',
-        description: structuredClone(target.content.richText),
-        asset_id: target.content.videos[0]?.assetId || null
-      }});
+      picker.open({select: true});
     } catch (error) { report(error.message, true); }
   }
-  add.onclick = () => open(true);
-  save.onclick = () => open(false);
+  add.onclick = open;
+  save.onclick = () => void saveCopy();
   detach.onclick = () => {
     if (!canEdit() || !current()?.responseLibraryId) return;
     delete current().responseLibraryId;
     changed();
   };
   signal.addEventListener('abort', () => {
+    copies?.close();
     picker?.dispose();
     dialog.close();
     dialog.remove();
   });
   return {
-    pending: () => dialog.open,
+    pending: () => saving || dialog.open,
     update() {
       const entry = current();
       const id = entry?.responseLibraryId;
@@ -76,7 +112,7 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
       if (id) badge.href = library2Url + '&entry=' + encodeURIComponent(id);
       detach.disabled = !canEdit();
       add.disabled = !available();
-      save.disabled = !available() || !hasPublicAnnotationContent(entry);
+      save.disabled = saving || !available() || !hasPublicAnnotationContent(entry);
       add.title = id ? 'Detach before replacing linked content.' : 'Choose from Library2';
       save.title = id ? 'Detach to save a new copy.' : 'Save only text and video to Library2';
       if (id) {

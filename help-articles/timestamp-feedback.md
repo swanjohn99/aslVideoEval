@@ -15,7 +15,7 @@ summary: Add and review timestamped feedback markers on ASL videos, including at
 
 ## Reusing feedback in Library2 (Teachers) {#library2}
 
-Use **Save to Library** to name and save your public text, video, or both. The timestamp, private instructor note, student answer and quiz question stay with the original.
+Select **Save to Library** once to copy your public text, video, or both. A brief message confirms the save or tells you when sync is pending. Library2 uses the start of your text as the title, or a dated title for video alone. The timestamp, private instructor note, student answer and quiz question stay with the original.
 
 Choose **Add from Library** in timed feedback, written quiz feedback or timed instructions. **Use as Copy** creates an editable snapshot. **Use as Link** shows a link icon and locks text and video. Open the source to change linked feedback, including published feedback, or choose **Detach** to edit only this instance. Select **Done** to save the placement. Assignment protections still apply to timed instructions.
 

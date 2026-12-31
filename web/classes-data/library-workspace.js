@@ -491,7 +491,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
   async function commitCopy(rec){
     if(!rec?.outbox||!online())return {status:'pending',record:rec};
     if(['conflict','rejected'].includes(rec.status))return {status:rec.status,record:rec};
-    const box=rec.outbox;
+    let box=rec.outbox;
     const reportCopy=(status,message)=>globalThis.indexedDB&&reportActivity(accountId,{
       id:'library-copy:'+type+':'+rec.id,title:copyTitle(rec),status,message,
       retry:status==='waiting'?'library-copy':null,jobId:rec.id,libraryType:type});
@@ -500,7 +500,14 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       if(!box.deleted){
         const candidate=await decodeTimed(rec.bytes);
         if(collectLocalMediaRefs(candidate).localVideos.size>0){
-          return {status:'pending',record:rec};
+          // A Studio video may still be uploading. Resolve its existing job
+          // under the copy lock before freezing the first network request.
+          if(type!=='response'||!resolveMedia)return {status:'pending',record:rec};
+          await verifyCopyAccount();
+          const prepared=await prepareOutboxMedia(rec);
+          if(!prepared.ready)return {status:'pending',record:rec};
+          rec=prepared.record;
+          box=rec.outbox;
         }
       }
       await verifyCopyAccount();
@@ -725,9 +732,14 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
         owner:accountId,
         eventTarget,
         onEvent:()=>{
-          if(closed||isReadOnly()||!online())return;
+          if(closed||!online())return;
+          if(type==='response'&&(canAddCopy()||!isReadOnly())){
+            void resumeCopies().catch(error=>console.warn('Response copy sync deferred',error.message));
+          }
+          if(isReadOnly())return;
           void cachedRecords().then(rows=>{
             for(const row of rows){
+              if(type==='response'&&isAdditiveCopy(row))continue;
               if(row?.outbox&&row.status==='pending'&&!row.outbox.deleted){
                 scheduleBackgroundCommit(row.id,row.outbox.save_id);
               }
@@ -738,6 +750,7 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
     : null;
   async function recover(){
     if(isReadOnly()||!online())return;
+    if(type==='response')await resumeCopies();
     const pending=(await cachedRecords()).filter(row=>row.status==='pending'&&row.outbox&&!isAdditiveCopy(row));
     if(!pending.length)return;
     await verify();

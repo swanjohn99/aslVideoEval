@@ -33,6 +33,7 @@ export const studioAssets = [
   "/classes-data/library-authoring-source.js",
   "/classes-data/library-background-sync.js",
   "/classes-data/library-catalog.js",
+  "/classes-data/library-copy.js",
   "/classes-data/library-instructional-patch.js",
   "/classes-data/library-pending-media.js",
   "/classes-data/library-reconciliation.js",
