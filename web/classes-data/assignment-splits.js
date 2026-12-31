@@ -2,6 +2,7 @@ import {isLinkedAssignment,preservedAssignment,reconcileClassAgainstLibraries} f
 import {protectedContentChanged} from '../../shared/classes-data/protected-instructions.js';
 import {isAssignmentOpenForSplit,partitionAssignmentAudience} from '../../shared/classes-data/assignment-split-policy.js';
 import {validateInstructionalContent} from '../../shared/classes-data/instructional-content.js';
+import {remapInstructionalRecords} from '../../shared/classes-data/studio-records.js';
 
 export async function prepareLibrarySync(input,participation){
   const result=await reconcileClassAgainstLibraries(input);
@@ -40,7 +41,20 @@ export async function planAssignmentSync(before,course,readParticipation,now,all
     const original=preservedAssignment(old.item,Boolean(newId));
     const siblings=[original];
     if(newId){
-      const replacement={...item,id:newId,group_id:newId,version:1,predecessor_id:null};
+      const remapped=remapInstructionalRecords(item.comments,item.annotations,{
+        allocate,
+        newOwner:{scope:'class',classId:course.id,itemId:newId}
+      });
+      const replacement={
+        ...item,
+        id:newId,
+        group_id:newId,
+        version:1,
+        predecessor_id:null,
+        comments:remapped.comments,
+        ...(remapped.annotations.length?{annotations:remapped.annotations}:{})
+      };
+      if(!remapped.annotations.length)delete replacement.annotations;
       validateInstructionalContent(replacement);
       siblings.push(replacement);
     }

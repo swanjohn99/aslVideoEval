@@ -454,6 +454,32 @@ async function applyMaterializedAssignmentFields(item,entry,existingItem,mode,oc
   item.definition_revision=await definitionRevision(item);
 }
 
+function stripInstructionRecordIds(comments,annotations){
+  return {
+    comments:arrays(comments).map(c=>({
+      ...c,
+      id:null,
+      owner:null,
+      parentId:null,
+      videoInstanceId:null,
+      content:c?.content?{...c.content,videos:arrays(c.content.videos).map(v=>({...v,instanceId:null}))}:null
+    })),
+    annotations:arrays(annotations).map(a=>({...a,id:null,owner:null,videoInstanceId:null}))
+  };
+}
+
+function preserveUnchangedInstructionRecords(existingItem,materialized,targetOwner){
+  if(!existingItem||!targetOwner)return materialized;
+  const existingComments=arrays(existingItem.comments).filter(c=>c&&c.purpose==='instruction');
+  const existingAnnotations=arrays(existingItem.annotations).filter(a=>a&&(a.purpose==='timedInstruction'||a.purpose==='quizQuestion'));
+  const existingMatchesOwner=existingComments.every(c=>c.owner?.classId===targetOwner.classId&&c.owner?.itemId===targetOwner.itemId);
+  if(!existingMatchesOwner)return materialized;
+  if(canonicalJson(stripInstructionRecordIds(existingComments,existingAnnotations))===canonicalJson(stripInstructionRecordIds(materialized.comments,materialized.annotations))){
+    return {comments:copy(existingComments),annotations:copy(existingAnnotations)};
+  }
+  return materialized;
+}
+
 async function materializeLeafItem(entry,itemType,{
   parentCourseId=null,
   occurrenceId,
@@ -467,9 +493,10 @@ async function materializeLeafItem(entry,itemType,{
   const targetOwner=parentCourseId?{scope:'class',classId:parentCourseId,itemId:occurrenceId}:null;
   const rawComments=arrays(entry.comments).filter(c=>c&&c.purpose==='instruction');
   const rawAnnotations=arrays(entry.annotations).filter(a=>a&&(a.purpose==='timedInstruction'||a.purpose==='quizQuestion'));
-  const materialized=targetOwner
+  const remapped=targetOwner
     ?remapInstructionalRecords(rawComments,rawAnnotations,{allocate,newOwner:targetOwner})
     :{comments:copy(rawComments),annotations:copy(rawAnnotations)};
+  const materialized=preserveUnchangedInstructionRecords(existingItem,remapped,targetOwner);
   /** @type {any} */
   const item={
     id:occurrenceId,
