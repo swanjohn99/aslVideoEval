@@ -51,8 +51,8 @@ function applyLibraryPatch(node,kind,fields){
     if(Object.hasOwn(fields,'video_replaced_at'))node.video_replaced_at=fields.video_replaced_at;
   }
 }
-function insertLibraryChild(node,kind,command,{allocate,excludeIds}){
-  const inserted=prepareLibraryChildInsertion(command.child,kind,{mode:command.mode,allocate,excludeIds});
+function insertLibraryChild(node,kind,command,{allocate,excludeIds,entryId}){
+  const inserted=prepareLibraryChildInsertion(command.child,kind,{mode:command.mode,allocate,excludeIds,entryId});
   children(node).push(inserted);
 }
 function addLibraryChild(node,kind,command,nextId){
@@ -97,11 +97,11 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
     case 'add':
       addLibraryChild(node,kind,command,nextId);break;
     case 'insert':
-      insertLibraryChild(node,kind,command,{allocate,excludeIds:existingIds});break;
+      insertLibraryChild(node,kind,command,{allocate,excludeIds:existingIds,entryId:next.id});break;
     case 'detach':{
       if(!parent||!directLink(node)||!command.resolved)throw Error('Linked source is unavailable.');
       const parentKind=parent.library_type||(Array.isArray(parent.items)?'unit':'class');
-      const detached=prepareLibraryChildInsertion(command.resolved,parentKind,{mode:'copy',allocate,excludeIds:existingIds});
+      const detached=prepareLibraryChildInsertion(command.resolved,parentKind,{mode:'copy',allocate,excludeIds:existingIds,entryId:next.id});
       siblings[index]={...detached,id:node.id,slot_id:node.slot_id};break;
     }
     case 'remove':
@@ -116,7 +116,7 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
     case 'duplicate':{
       if(!siblings)throw Error('Duplicate requires a nested owned item.');
       const parentKind=parent.library_type||(Array.isArray(parent.items)?'unit':'class');
-      const duplicate=prepareLibraryChildInsertion({...node,library_type:kind},parentKind,{mode:'copy',allocate,excludeIds:existingIds});
+      const duplicate=prepareLibraryChildInsertion({...node,library_type:kind},parentKind,{mode:'copy',allocate,excludeIds:existingIds,entryId:next.id});
       duplicate.title=node.title+' copy';siblings.splice(index+1,0,duplicate);break;
     }
     default:throw Error('Unknown Library edit.');

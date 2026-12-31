@@ -41,7 +41,65 @@ import {
   decodeLibraryEntry
 } from '../../../web/classes-data/workspace-compression-worker.js';
 
+function makeLibInstructionComment(id, libraryType, entryId, itemId, {text = '', assetId = null, instanceId = null} = {}) {
+  return {
+    id,
+    owner: {scope: 'library', libraryType, entryId, itemId},
+    authorId: 'teacher-1',
+    authorRole: 'teacher',
+    purpose: 'instruction',
+    content: {
+      richText: text ? [{type: 'p', children: [{type: 'text', text}]}] : [],
+      videos: assetId ? [{instanceId: instanceId || `vi-${id}`, assetId, title: 'Video'}] : []
+    },
+    status: 'published',
+    parentId: null,
+    videoInstanceId: null,
+    timestampMs: null,
+    createdAt: 1000,
+    updatedAt: 1000
+  };
+}
+
+function makeLibTimedAnnotation(id, libraryType, entryId, itemId, videoInstanceId, timestampMs, text) {
+  return {
+    id,
+    owner: {scope: 'library', libraryType, entryId, itemId},
+    authorId: 'teacher-1',
+    authorRole: 'teacher',
+    purpose: 'timedInstruction',
+    videoInstanceId,
+    timestampMs,
+    content: {richText: [{type: 'p', children: [{type: 'text', text}]}], videos: []},
+    status: 'published',
+    createdAt: 1000,
+    updatedAt: 1000
+  };
+}
+
+function makeLibQuizAnnotation(id, libraryType, entryId, itemId, videoInstanceId, timestampMs, prompt, choiceA) {
+  return {
+    id,
+    owner: {scope: 'library', libraryType, entryId, itemId},
+    authorId: 'teacher-1',
+    authorRole: 'teacher',
+    purpose: 'quizQuestion',
+    videoInstanceId,
+    timestampMs,
+    content: {richText: [{type: 'p', children: [{type: 'text', text: prompt}]}], videos: []},
+    status: 'published',
+    question: {
+      format: 'multiple_choice',
+      options: [{id: 'opt-1', text: choiceA}, {id: 'opt-2', text: 'Option B'}],
+      correctOptionId: 'opt-1'
+    },
+    createdAt: 1000,
+    updatedAt: 1000
+  };
+}
+
 function makeLessonTemplate({id = 'lib-lesson-1', title = 'Fingerspelling Basics', text = 'Watch carefully', videoId = 'asset-vid-1', revision = 1} = {}) {
+  const viId = `vi-${id}`;
   return validateLibraryEntry({
     id,
     library_type: 'lesson',
@@ -49,13 +107,18 @@ function makeLessonTemplate({id = 'lib-lesson-1', title = 'Fingerspelling Basics
     tags: ['ASL', 'Unit1'],
     favorite: false,
     revision,
-    asset_id: videoId,
-    description: [{type: 'p', children: [{type: 'text', text}]}],
-    comments: [{id: 'c-1', body: 'Note at 0:05', timestamp_ms: 5000}]
+    comments: [
+      makeLibInstructionComment(`${id}-c-text`, 'lesson', id, id, {text}),
+      makeLibInstructionComment(`${id}-c-vid`, 'lesson', id, id, {assetId: videoId, instanceId: viId})
+    ],
+    annotations: [
+      makeLibTimedAnnotation(`${id}-a-1`, 'lesson', id, id, viId, 5000, 'Note at 0:05')
+    ]
   });
 }
 
 function makeQuizAssignmentTemplate({id = 'lib-assign-1', title = 'Unit 1 Quiz', choiceA = 'Option A', revision = 1} = {}) {
+  const viId = `vi-${id}`;
   return validateLibraryEntry({
     id,
     library_type: 'assignment',
@@ -63,49 +126,46 @@ function makeQuizAssignmentTemplate({id = 'lib-assign-1', title = 'Unit 1 Quiz',
     tags: ['Quiz'],
     favorite: true,
     revision,
-    asset_id: 'asset-quiz-vid-1',
-    expected_response_format: 'choice',
-    description: [{type: 'p', children: [{type: 'text', text: 'Answer all questions.'}]}],
-    quiz: {
-      written_response_enabled: true,
-      questions: [
-        {
-          id: 'q-1',
-          timestamp_ms: 1500,
-          type: 'multiple_choice',
-          question: 'Which handshape is used?',
-          choices: [choiceA, 'Option B'],
-          correct_choice: 0
-        }
-      ]
-    },
-    comments: []
+    quiz_mode: true,
+    expected_response_format: 'written',
+    comments: [
+      makeLibInstructionComment(`${id}-c-text`, 'assignment', id, id, {text: 'Answer all questions.'}),
+      makeLibInstructionComment(`${id}-c-vid`, 'assignment', id, id, {assetId: 'asset-quiz-vid-1', instanceId: viId})
+    ],
+    annotations: [
+      makeLibQuizAnnotation(`${id}-q-1`, 'assignment', id, id, viId, 1500, 'Which handshape is used?', choiceA)
+    ]
   });
 }
 
 function makeUnitTemplate({id = 'lib-unit-1', title = 'Unit 1', linkedLessonId = null, revision = 1} = {}) {
+  const l1Id = id + '-owned-lesson';
+  const a1Id = id + '-owned-assign';
   const items = [
     {
-      id: id + '-owned-lesson',
+      id: l1Id,
       slot_id: id + '-slot-l1',
       type: 'lesson',
       title: 'Owned Lesson',
-      asset_id: 'asset-vid-1',
-      description: [{type: 'p', children: [{type: 'text', text: 'Lesson body'}]}],
-      comments: []
+      comments: [
+        makeLibInstructionComment(`${l1Id}-c-text`, 'unit', id, l1Id, {text: 'Lesson body'}),
+        makeLibInstructionComment(`${l1Id}-c-vid`, 'unit', id, l1Id, {assetId: 'asset-vid-1', instanceId: `vi-${l1Id}`})
+      ],
+      annotations: []
     },
     {
-      id: id + '-owned-assign',
+      id: a1Id,
       slot_id: id + '-slot-a1',
       type: 'assignment',
       title: 'Owned Quiz',
-      asset_id: 'asset-quiz-vid-1',
-      expected_response_format: 'choice',
-      quiz: {
-        written_response_enabled: false,
-        questions: [{id: 'q-u1', timestamp_ms: 1000, type: 'multiple_choice', question: 'Q1', choices: ['Yes', 'No'], correct_choice: 0}]
-      },
-      comments: []
+      quiz_mode: true,
+      expected_response_format: 'written',
+      comments: [
+        makeLibInstructionComment(`${a1Id}-c-vid`, 'unit', id, a1Id, {assetId: 'asset-quiz-vid-1', instanceId: `vi-${a1Id}`})
+      ],
+      annotations: [
+        makeLibQuizAnnotation(`${a1Id}-q-u1`, 'unit', id, a1Id, `vi-${a1Id}`, 1000, 'Q1', 'Yes')
+      ]
     }
   ];
   if (linkedLessonId) {
@@ -131,6 +191,8 @@ function makeUnitTemplate({id = 'lib-unit-1', title = 'Unit 1', linkedLessonId =
 }
 
 function makeClassTemplate({id = 'lib-class-1', title = 'ASL 101', linkedUnitId = null, linkedLessonId = null, revision = 1} = {}) {
+  const l1Id = id + '-item-l1';
+  const a1Id = id + '-item-a1';
   const units = [
     {
       id: id + '-owned-unit',
@@ -138,26 +200,31 @@ function makeClassTemplate({id = 'lib-class-1', title = 'ASL 101', linkedUnitId 
       title: 'Intro Unit',
       items: [
         {
-          id: id + '-item-l1',
+          id: l1Id,
           slot_id: id + '-slot-l1',
           type: 'lesson',
           title: 'Welcome Lesson',
-          asset_id: 'asset-vid-1',
-          description: [{type: 'p', children: [{type: 'text', text: 'Welcome!'}]}],
-          comments: [{id: 'c-w1', body: 'Pause here', timestamp_ms: 2000}]
+          comments: [
+            makeLibInstructionComment(`${l1Id}-c-text`, 'class', id, l1Id, {text: 'Welcome!'}),
+            makeLibInstructionComment(`${l1Id}-c-vid`, 'class', id, l1Id, {assetId: 'asset-vid-1', instanceId: `vi-${l1Id}`})
+          ],
+          annotations: [
+            makeLibTimedAnnotation(`${l1Id}-c-w1`, 'class', id, l1Id, `vi-${l1Id}`, 2000, 'Pause here')
+          ]
         },
         {
-          id: id + '-item-a1',
+          id: a1Id,
           slot_id: id + '-slot-a1',
           type: 'assignment',
           title: 'Intro Quiz',
-          asset_id: 'asset-quiz-vid-1',
-          expected_response_format: 'choice',
-          quiz: {
-            written_response_enabled: false,
-            questions: [{id: 'q-c1', timestamp_ms: 500, type: 'multiple_choice', question: 'Ready?', choices: ['Yes', 'No'], correct_choice: 0}]
-          },
-          comments: []
+          quiz_mode: true,
+          expected_response_format: 'written',
+          comments: [
+            makeLibInstructionComment(`${a1Id}-c-vid`, 'class', id, a1Id, {assetId: 'asset-quiz-vid-1', instanceId: `vi-${a1Id}`})
+          ],
+          annotations: [
+            makeLibQuizAnnotation(`${a1Id}-q-c1`, 'class', id, a1Id, `vi-${a1Id}`, 500, 'Ready?', 'Yes')
+          ]
         },
         ...(linkedLessonId ? [{
           id: id + '-item-ll1',
@@ -515,9 +582,9 @@ test('Deep hierarchy copy preserves content, media, quiz data, and nested links 
   }
 
   // Owned unit content, media, comments, and quiz preserved.
-  assert.equal(created.units[0].items[0].asset_id, 'asset-vid-1');
-  assert.deepEqual(created.units[0].items[0].comments, original.units[0].items[0].comments);
-  assert.deepEqual(created.units[0].items[1].quiz, original.units[0].items[1].quiz);
+  assert.equal(created.units[0].items[0].comments[1].content.videos[0].assetId, 'asset-vid-1');
+  assert.equal(created.units[0].items[0].comments.length, original.units[0].items[0].comments.length);
+  assert.deepEqual(created.units[0].items[1].annotations[0].question, original.units[0].items[1].annotations[0].question);
   // Nested links preserved with original library_id references.
   assert.equal(created.units[0].items[2].reuse_mode, 'link');
   assert.equal(created.units[0].items[2].library_id, 'lib-l-linked');
@@ -532,7 +599,7 @@ test('ZIP import (skipIdentical=false) converges with Duplicate/Copy and Add to 
 
   const existing = makeUnitTemplate({id: 'existing-u1', title: 'Unit Alpha'});
   const sameTitleDiffVideo = makeUnitTemplate({id: 'diff-u2', title: 'Unit Alpha'});
-  sameTitleDiffVideo.items[0].asset_id = 'asset-vid-2';
+  sameTitleDiffVideo.items[0].comments[1].content.videos[0].assetId = 'asset-vid-2';
   const renamedIdentical = makeUnitTemplate({id: 'ren-u3', title: 'Unit Beta'});
   const intraDup = makeUnitTemplate({id: 'dup-u4', title: 'Unit Beta'});
 
@@ -596,8 +663,16 @@ test('ZIP import (skipIdentical=false) converges with Duplicate/Copy and Add to 
   const stripMeta = entry => ({
     library_type: entry.library_type,
     tags: entry.tags,
-    items: entry.items.map(({title, type, description, quiz, expected_response_format}) => ({
-      title, type, description, quiz, expected_response_format
+    items: entry.items.map(({title, type, quiz_mode, expected_response_format, comments, annotations}) => ({
+      title,
+      type,
+      quiz_mode,
+      expected_response_format,
+      commentContents: (comments || []).map(c => ({
+        richText: c.content.richText,
+        videoCount: c.content.videos.length
+      })),
+      annotationBodies: (annotations || []).map(a => a.question || a.body)
     }))
   });
   assert.deepEqual(stripMeta(savedFromZip[0]), stripMeta(duplicated));

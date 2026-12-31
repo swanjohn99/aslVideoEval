@@ -380,7 +380,7 @@ export function prepareLibraryEntryForCreation(source,kind,{title,tags,favorite,
  * @param {any} parentKind
  * @param {{mode?: string, allocate?: any, excludeIds?: any}} [options]
  */
-export function prepareLibraryChildInsertion(child,parentKind,{mode='copy',allocate=newEntityId,excludeIds=null}={}){
+export function prepareLibraryChildInsertion(child,parentKind,{mode='copy',allocate=newEntityId,excludeIds=null,entryId=null}={}){
   oneOf(mode,['link','copy'],'reuse mode');
   object(child,'library child');
   const cloned=copy(child);
@@ -406,8 +406,8 @@ export function prepareLibraryChildInsertion(child,parentKind,{mode='copy',alloc
     };
   }
   return type==='unit'
-    ?exportBranchToLibrary({title:'Copy',units:[cloned]},'class',{allocate:nextId}).units[0]
-    :exportBranchToLibrary({title:'Copy',items:[{...cloned,type}]},'unit',{allocate:nextId}).items[0];
+    ?exportBranchToLibrary({title:'Copy',units:[cloned]},'class',{id:entryId||undefined,allocate:nextId}).units[0]
+    :exportBranchToLibrary({title:'Copy',items:[{...cloned,type}]},'unit',{id:entryId||undefined,allocate:nextId}).items[0];
 }
 
 /**
