@@ -5,7 +5,9 @@ import {contentKindIcon} from './class-browser.js';
 import {exportBranchToLibrary,validateLibraryEntry,collectLibraryTreeIds,collisionSafeAllocator,prepareLibraryEntryForCreation,prepareLibraryChildInsertion} from '../shared/classes-data/library-model.js';
 import {isDirectLink,formatDetachConfirmation} from '../shared/classes-data/instructional-permissions.js';
 import {EXPECTED_RESPONSE_FORMAT_OPTIONS} from '../shared/classes-data/instructional-content.js';
-import {isCanonicalQuizAssignment} from '../shared/classes-data/studio-records.js';
+import {libraryUrl} from './library-route.js';
+import {createLibraryPicker,pickerRow} from './classes-data/library-picker.js';
+import {commentDisplayText,isCanonicalQuizAssignment} from '../shared/classes-data/studio-records.js';
 import {libraryStudioUrl} from './classes-data/library-catalog.js';
 import {libraryStudioDisabledReason} from './classes-data/library-authoring-source.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
@@ -305,6 +307,33 @@ function outlineLabel(node,isUnit){
   const prefix=isUnit?'Unit: ':(node.type==='assignment'?'Assignment: ':'Lesson: ');
   return prefix+node.title+(node.library_id?' (linked)':'');
 }
+function renderInstructionPreview(entry,host){
+  host.replaceChildren();
+  if(entry.library_type==='class'||entry.library_type==='unit'){
+    const outline=el('ul','lp-outline');
+    renderOutline(entry,outline);
+    host.append(outline);
+    return;
+  }
+  const comments=entry.comments||[];
+  const markers=entry.annotations||[];
+  for(const comment of comments){
+    const text=commentDisplayText(comment);
+    if(text)host.append(el('p','lp-text',text));
+    for(const clip of comment.content?.videos||[]){
+      host.append(el('div','lp-video',clip.title||'Instruction video'));
+    }
+  }
+  if(markers.length)host.append(el('h4','','Timed instructions'));
+  for(const marker of markers){
+    const seconds=Math.floor(marker.timestampMs/1000);
+    const time=Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+    const line=el('div','lp-marker');
+    line.append(el('span','',time),el('span','',commentDisplayText(marker)||'Video instruction'));
+    host.append(line);
+  }
+  if(!host.childElementCount)host.append(el('p','','No instructions in this template.'));
+}
 function renderOutline(entry,host){
   const nodes=entry.units||entry.items||[];
   for(const unit of nodes){
@@ -429,6 +458,15 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   favoriteFilter.setAttribute('data-testid','filter-library-favorites');
   favoriteFilter.setAttribute('aria-pressed','false');
   if(!filtersHost)get('refresh').after(favoriteFilter);
+  const preview=el('div');
+  const routes={class:'class',unit:'composition',lesson:'unit',assignment:'assignment'};
+  let previewId=null;
+  const layout=picker?createLibraryPicker({
+    dialog:host,root:page,heading,url:libraryUrl(routes[type]),search,favorites:favoriteFilter,
+    filters:filtersHost,status,list:entries,close:get('close'),extra:get('refresh'),preview,
+    back:()=>{previewId=null;layout.hide();}
+  }):null;
+  if(picker)search.placeholder='Search '+heading+' by title or tag…';
   const tagPopover=createTagPopoverEditor({
     prefix:'class-library-tags-'+type,
     noun:type,
@@ -512,7 +550,8 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     if(activeTag&&!tagCounts.has(activeTag))activeTag='';
     const allBtn=button('All ('+catalog.length+')',()=>{favoritesOnly=false;activeTag='';render();},'secondary');
     allBtn.setAttribute('aria-pressed',String(!favoritesOnly&&!activeTag));
-    filtersHost.replaceChildren(allBtn,favoriteFilter);
+    filtersHost.replaceChildren(allBtn);
+    if(!picker)filtersHost.append(favoriteFilter);
     for(const [tag,count] of [...tagCounts.entries()].sort((a,b)=>a[0].localeCompare(b[0]))){
       const pill=button(tag+' ('+count+')',()=>{activeTag=activeTag===tag?'':tag;render();},'secondary');
       pill.setAttribute('aria-pressed',String(activeTag===tag));
@@ -564,6 +603,28 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       metaHost.append(el('span','class-library-summary-text',entrySummaryText(entry)));
     }
   }
+  function renderPickerRow(entry){
+    const actions=el('div');
+    const choose=mode=>void act(async()=>{
+      if(await onChoose(entry,mode)!==false){closed=true;tagPopover.dispose();unwatchCopies?.();onClose();}
+    });
+    const copy=button('Use as Copy',()=>choose('copy'));
+    const link=button('Use as Link',()=>choose('link'));
+    copy.dataset.copy='';
+    link.dataset.link='';
+    copy.disabled=controlsDisabled(entry.id);
+    link.disabled=copy.disabled||entry.revision<1||pending.has(entry.id);
+    link.title=entry.revision<1?'Save online before linking':'Follows source updates while active';
+    copy.title='Create an independent copy';
+    actions.append(copy,link);
+    const summary=[entrySummaryText(entry),...(entry.tags||[])].join(' · ');
+    return pickerRow({entry,title:entryTitleText(entry),summary,kind:type==='class'?'unit':type,actions,
+      onPreview:()=>{
+        previewId=entry.id;
+        renderInstructionPreview(entry,preview);
+        layout.show(entry.id,entry.title);
+      }});
+  }
   function renderCard(entry){
     const card=cloneHtmlTemplate('class-library-entry-template');
     card.dataset.libraryEntryId=entry.id;
@@ -595,14 +656,6 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     }else renderOutline(entry,field('outline'));
     field('copy').hidden=field('link').hidden=!picker;
     field('rename').hidden=field('delete').hidden=!manager();
-    field('copy').onclick=()=>void act(async()=>{
-      if(await onChoose(entry,'copy')!==false){closed=true;tagPopover.dispose();unwatchCopies?.();onClose();}
-    });
-    field('link').disabled=entry.revision<1||pending.has(entry.id);
-    field('link').title=entry.revision<1?'Save online before linking':'Follows source updates while active';
-    field('link').onclick=()=>void act(async()=>{
-      if(await onChoose(entry,'link')!==false){closed=true;tagPopover.dispose();unwatchCopies?.();onClose();}
-    });
     field('rename').onclick=()=>{
       if(reader()){void act(async()=>{throw Error('This Library tab is read-only.');});return;}
       void openLibraryNodeDialog({
@@ -656,9 +709,14 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       if(copyId&&entry.id!==copyId&&oldCards.has(entry.id)){
         visible.push(oldCards.get(entry.id));continue;
       }
-      visible.push(renderCard(entry));
+      visible.push(picker?renderPickerRow(entry):renderCard(entry));
     }
     reconcileLibraryCards(visible,oldCards,copyId);
+    if(layout){
+      const current=catalog.find(entry=>entry.id===previewId);
+      if(current)renderInstructionPreview(current,preview);
+      layout.sync();
+    }
     if(!entries.childElementCount){
       const empty=document.createElement('p');empty.className='empty-card class-library-empty';empty.textContent=emptyMessage(term);
       entries.append(empty);
@@ -735,7 +793,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   }
   function refresh(){
     return act(async()=>{
-      if(workspace){await localCatalog();render();await workspace.refresh();await localCatalog();status.textContent=pendingSummary()||catalog.length+' cached class templates.';return;}
+      if(workspace){await localCatalog();render();await workspace.refresh();await localCatalog();status.textContent=pendingSummary()||catalog.length+' saved '+(catalog.length===1?type:pluralLabel);return;}
     },true);
   }
   async function syncLocal(){
@@ -765,7 +823,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     };
   }
   get('close').onclick=()=>{if(canDismiss()){closed=true;tagPopover.dispose();unwatchCopies?.();onClose();}};
-  search.oninput=render;
+  search.oninput=()=>render();
   void refresh();
   return {isBusy:()=>busy,refresh,syncLocal,dismiss:get('close').onclick};
 }

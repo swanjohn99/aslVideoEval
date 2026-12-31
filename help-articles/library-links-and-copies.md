@@ -8,7 +8,7 @@ summary: Choose between linking an item to a Library or making an independent co
 
 ## Choosing Link versus Copy {#link-vs-copy}
 
-When you add a class, unit, lesson, or assignment from a Library, choose whether to **Link** or **Copy**:
+In **Add from Library**, search by title or tag, filter by favorites, or choose **Preview** to inspect an entry. On smaller screens, select **Back to list** to see your results again. You can choose **Use as Link** or **Use as Copy** from the list or preview.
 
 - **Link**: Keeps the class occurrence connected to the Library entry. Edit instructional content in the Library rather than inside Classes. Class-specific settings (publication, schedules, grace periods, student access, recording restrictions, and attempt limits) stay independent in each class.
 - **Copy**: Creates a standalone class item that you can edit directly inside Classes. Later Library edits do not affect copies.
