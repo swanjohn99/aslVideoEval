@@ -1137,8 +1137,10 @@ function syncTeacherContentPanel() {
   }
   const course = header.querySelector('.teacher-content-class');
   const title = header.querySelector('.teacher-content-title');
-  course.title = course.textContent = teacherContentPath(item);
-  title.title = title.textContent = item.title || 'Untitled';
+  course.textContent = teacherContentPath(item);
+  course.setAttribute('title', course.textContent);
+  title.textContent = item.title || 'Untitled';
+  title.setAttribute('title', title.textContent);
   if (isLmsTeacher) updateTeacherReviewCount(header,item.review_counts);
   updateStudioContentDeadline(header,item.deadline);
 }

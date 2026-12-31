@@ -2854,7 +2854,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   function groupSecondaryActions(actions) {
     const secondary = actions.querySelectorAll('[data-edit-comment], [data-edit-submission], [data-delete-comment]');
     const template = document.getElementById('studio-secondary-actions');
-    if (!secondary.length || !template || !('popover' in HTMLElement.prototype)) return;
+    if (!secondary.length || !(template instanceof HTMLTemplateElement) || !('popover' in HTMLElement.prototype)) return;
     const controls = template.content.cloneNode(true);
     const trigger = controls.querySelector('button');
     const menu = controls.querySelector('[popover]');
