@@ -27,20 +27,28 @@ export function createRecovery(run){
   };
 }
 
-export function pendingDestination(params,classes,lessons){
+function unitDestination(courseId,unit,params,lessons){
   const assignment=params.get('assignment'),lesson=params.get('unit_lesson');
-  if(!assignment&&!lesson&&!params.get('class')&&!params.get('unit'))return null;
+  const context={classId:courseId,unitId:unit.id};
+  if(lesson){
+    return lessons.some(row=>row.id===lesson&&row.class_id===courseId&&row.unit_id===unit.id)
+      ?{...context,kind:'lessons',itemId:lesson}:null;
+  }
+  if(assignment){
+    return unit.assignments.some(row=>row.id===assignment)?{...context,kind:'assignments',itemId:assignment}:null;
+  }
+  return {...context,kind:params.get('tab')==='lessons'?'lessons':'assignments'};
+}
+
+export function pendingDestination(params,classes,lessons){
+  const classFilter=params.get('class'),unitFilter=params.get('unit');
+  if(!params.get('assignment')&&!params.get('unit_lesson')&&!classFilter&&!unitFilter)return null;
   for(const course of classes){
-    if(params.get('class')&&params.get('class')!==course.id)continue;
+    if(classFilter&&classFilter!==course.id)continue;
     for(const unit of course.units){
-      if(params.get('unit')&&params.get('unit')!==unit.id)continue;
-      const context={classId:course.id,unitId:unit.id};
-      if(lesson){
-        if(lessons.some(row=>row.id===lesson&&row.class_id===course.id&&row.unit_id===unit.id))
-          return {...context,kind:'lessons',itemId:lesson};
-      }else if(assignment){
-        if(unit.assignments.some(row=>row.id===assignment))return {...context,kind:'assignments',itemId:assignment};
-      }else return {...context,kind:params.get('tab')==='lessons'?'lessons':'assignments'};
+      if(unitFilter&&unitFilter!==unit.id)continue;
+      const match=unitDestination(course.id,unit,params,lessons);
+      if(match)return match;
     }
   }
   return null;

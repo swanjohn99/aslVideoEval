@@ -14,6 +14,27 @@ function applyLibraryAssessment(node, patch, isAssignmentNode) {
   node.assessment = structuredClone(patch.assessment);
 }
 
+function applyLibraryInstructions(node, patch) {
+  if (Object.hasOwn(patch, 'comments')) {
+    node.comments = (Array.isArray(patch.comments) ? patch.comments : [])
+      .map(c => validateComment(c, {allowedPurposes: ['instruction']}));
+  }
+  if (Object.hasOwn(patch, 'annotations')) {
+    node.annotations = validateInstructionAnnotations(Array.isArray(patch.annotations) ? patch.annotations : [], node.comments);
+  }
+}
+
+function applyLibraryKey(node, key, patch, isAssignmentNode) {
+  if (key === 'assessment' || key === 'comments' || key === 'annotations' || !Object.hasOwn(patch, key)) return;
+  if (key === 'quiz_mode') {
+    if (!isAssignmentNode) return;
+    if (patch.quiz_mode) node.quiz_mode = true;
+    else delete node.quiz_mode;
+    return;
+  }
+  node[key] = structuredClone(patch[key]);
+}
+
 /**
  * Clone a Library document and patch only the selected owned node with allowlisted
  * canonical instructional fields.
@@ -29,23 +50,9 @@ export function patchLibraryEntryContent(document, patch = {}, {nodeId = null, n
   const node = libraryNode(next, nodeId || next?.id);
   const isAssignmentNode = (node.type || node.library_type || next?.library_type) === 'assignment';
   applyLibraryAssessment(node, patch, isAssignmentNode);
-
-  if (Object.hasOwn(patch, 'comments')) {
-    node.comments = (Array.isArray(patch.comments) ? patch.comments : [])
-      .map(c => validateComment(c, {allowedPurposes: ['instruction']}));
-  }
-  if (Object.hasOwn(patch, 'annotations')) {
-    node.annotations = validateInstructionAnnotations(Array.isArray(patch.annotations) ? patch.annotations : [], node.comments);
-  }
+  applyLibraryInstructions(node, patch);
   for (const key of LIBRARY_INSTRUCTIONAL_PATCH_KEYS) {
-    if (key === 'assessment' || key === 'comments' || key === 'annotations' || !Object.hasOwn(patch, key)) continue;
-    if (key === 'quiz_mode') {
-      if (!isAssignmentNode) continue;
-      if (patch.quiz_mode) node.quiz_mode = true;
-      else delete node.quiz_mode;
-      continue;
-    }
-    node[key] = structuredClone(patch[key]);
+    applyLibraryKey(node, key, patch, isAssignmentNode);
   }
   return next;
 }

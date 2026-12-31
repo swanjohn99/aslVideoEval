@@ -3,6 +3,24 @@
 // so editing or syncing one class never rewrites other classes.
 
 const copy=value=>structuredClone(value);
+function buildEditedClassRecord(classId,course,cur,baseRevision,awaiting){
+  return {
+    class_id:classId,
+    working:{...copy(course),revision:baseRevision},
+    saved:cur?.saved?copy(cur.saved):null,
+    revision:baseRevision,
+    active:cur?.active??1,
+    student_revision:cur?.student_revision??0,
+    member_count:cur?.member_count??0,
+    updated_at:cur?.updated_at??null,
+    dirty:true,
+    marked_for_deletion:false,
+    outbox:null,
+    awaiting_participation_verification:awaiting,
+    last_server_save:cur?.last_server_save||null,
+    serial:cur?.serial??0
+  };
+}
 function normalizeClassRecord(record){
   if(record&&typeof record==='object'){
     if(!Array.isArray(record.awaiting_participation_verification)){
@@ -324,22 +342,7 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       const awaiting=options?.awaitingParticipationVerification!==undefined
         ? [...new Set((options.awaitingParticipationVerification||[]).map(String).filter(Boolean))]
         : [...(cur?.awaiting_participation_verification||[])];
-      return {
-        class_id:classId,
-        working:{...copy(course),revision:baseRevision},
-        saved:cur?.saved?copy(cur.saved):null,
-        revision:baseRevision,
-        active:cur?.active??1,
-        student_revision:cur?.student_revision??0,
-        member_count:cur?.member_count??0,
-        updated_at:cur?.updated_at??null,
-        dirty:true,
-        marked_for_deletion:false,
-        outbox:null,
-        awaiting_participation_verification:awaiting,
-        last_server_save:cur?.last_server_save||null,
-        serial:cur?.serial??0
-      };
+      return buildEditedClassRecord(classId,course,cur,baseRevision,awaiting);
     },serial),
 
     markClassForDeletion:(classId,serial)=>mutateClass(classId,cur=>{

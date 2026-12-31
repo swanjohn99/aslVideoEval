@@ -279,79 +279,16 @@ function unavailableGuidance({participationStatus, errorMessage}) {
   });
 }
 
-/**
- * Map canonical Classes permissions and assignment split classification into
- * Teacher Studio's "How to edit" dialog guidance.
- */
-export function buildStudioEditGuidance({
-  kind = 'lesson',
-  course = null,
-  unit = null,
-  item = null,
-  participation = null,
-  participationStatus = 'ok',
-  errorMessage = '',
-  now = Date.now(),
-  createDraftCopyAvailable = false
-} = {}) {
-  const normalizedKind = kind === 'assignment' ? 'assignment' : 'lesson';
-  const classReadOnly = Boolean(
+function isGuidanceClassReadOnly(course, now) {
+  return Boolean(
     course?.archived_at ||
     course?.read_only ||
     course?.inactive ||
     (course && isInactiveClass(course, now))
   );
-  const classEnded = Boolean(course && hasClassEnded(course, now));
-  const ancestors = [
-    course ? {kind: 'class', node: course} : null,
-    unit ? {kind: 'unit', node: unit} : null
-  ].filter(Boolean);
-  const perms = resolveInstructionalPermissions({
-    workspace: 'classes',
-    kind: normalizedKind,
-    node: item,
-    ancestors,
-    classReadOnly,
-    classArchived: Boolean(course?.archived_at),
-    workspaceReadOnly: false,
-    workspaceEditable: true
-  });
+}
 
-  const withVerifiedCounts = result => {
-    if (normalizedKind === 'assignment' && participationStatus === 'ok' && participation) {
-      const partition = partitionAssignmentAudience(participation);
-      return {...result, countsLine: formatCountsLine(partition), partition};
-    }
-    return result;
-  };
-
-  if (classReadOnly) {
-    return withVerifiedCounts(inactiveClassGuidance({kind: normalizedKind, course}));
-  }
-  if (perms.inheritedLock) {
-    return withVerifiedCounts(linkedAncestorGuidance({kind: normalizedKind, perms, classEnded}));
-  }
-  if (perms.activeLinkBoundary || (!perms.effectivelyLinked && item?.linked_library)) {
-    return withVerifiedCounts(linkedDirectGuidance({kind: normalizedKind, classEnded}));
-  }
-  if (normalizedKind === 'lesson') {
-    return baseResult({
-      outcome: 'lesson_editable',
-      title: 'How to edit this lesson',
-      summary: 'Open Classes, locate this lesson, and select Edit in Studio.'
-    });
-  }
-  if (participationStatus === 'loading') {
-    return baseResult({
-      outcome: 'loading',
-      title: 'Checking student activity…',
-      summary: 'Checking current student activity for this assignment…'
-    });
-  }
-  if (participationStatus === 'offline' || participationStatus === 'error' || !participation) {
-    return unavailableGuidance({participationStatus, errorMessage});
-  }
-
+function assignmentParticipationGuidance({course, unit, item, participation, now, createDraftCopyAvailable}) {
   const classified = classifyDirectAssignmentEdit({course, unit, item, participation, now});
   const partition = partitionAssignmentAudience(participation);
   if (classified.mode === 'in_place') {
@@ -370,4 +307,79 @@ export function buildStudioEditGuidance({
     return blockedAllSubmittedGuidance({partition, createDraftCopyAvailable});
   }
   return blockedAllStartedGuidance({partition});
+}
+
+function attachVerifiedCounts(result, normalizedKind, participationStatus, participation) {
+  if (normalizedKind === 'assignment' && participationStatus === 'ok' && participation) {
+    const partition = partitionAssignmentAudience(participation);
+    return {...result, countsLine: formatCountsLine(partition), partition};
+  }
+  return result;
+}
+
+function resolveStaticLockGuidance({normalizedKind, course, unit, item, classReadOnly, classEnded, participationStatus, participation}) {
+  if (classReadOnly) {
+    return attachVerifiedCounts(inactiveClassGuidance({kind: normalizedKind, course}), normalizedKind, participationStatus, participation);
+  }
+  const ancestors = [
+    course ? {kind: 'class', node: course} : null,
+    unit ? {kind: 'unit', node: unit} : null
+  ].filter(Boolean);
+  const perms = resolveInstructionalPermissions({
+    workspace: 'classes',
+    kind: normalizedKind,
+    node: item,
+    ancestors,
+    classReadOnly,
+    classArchived: Boolean(course?.archived_at),
+    workspaceReadOnly: false,
+    workspaceEditable: true
+  });
+  if (perms.inheritedLock) {
+    return attachVerifiedCounts(linkedAncestorGuidance({kind: normalizedKind, perms, classEnded}), normalizedKind, participationStatus, participation);
+  }
+  if (perms.activeLinkBoundary || (!perms.effectivelyLinked && item?.linked_library)) {
+    return attachVerifiedCounts(linkedDirectGuidance({kind: normalizedKind, classEnded}), normalizedKind, participationStatus, participation);
+  }
+  return null;
+}
+
+/**
+ * Map canonical Classes permissions and assignment split classification into
+ * Teacher Studio's "How to edit" dialog guidance.
+ */
+export function buildStudioEditGuidance({
+  kind = 'lesson',
+  course = null,
+  unit = null,
+  item = null,
+  participation = null,
+  participationStatus = 'ok',
+  errorMessage = '',
+  now = Date.now(),
+  createDraftCopyAvailable = false
+} = {}) {
+  const normalizedKind = kind === 'assignment' ? 'assignment' : 'lesson';
+  const classReadOnly = isGuidanceClassReadOnly(course, now);
+  const classEnded = Boolean(course && hasClassEnded(course, now));
+  const staticLock = resolveStaticLockGuidance({normalizedKind, course, unit, item, classReadOnly, classEnded, participationStatus, participation});
+  if (staticLock) return staticLock;
+  if (normalizedKind === 'lesson') {
+    return baseResult({
+      outcome: 'lesson_editable',
+      title: 'How to edit this lesson',
+      summary: 'Open Classes, locate this lesson, and select Edit in Studio.'
+    });
+  }
+  if (participationStatus === 'loading') {
+    return baseResult({
+      outcome: 'loading',
+      title: 'Checking student activity…',
+      summary: 'Checking current student activity for this assignment…'
+    });
+  }
+  if (participationStatus === 'offline' || participationStatus === 'error' || !participation) {
+    return unavailableGuidance({participationStatus, errorMessage});
+  }
+  return assignmentParticipationGuidance({course, unit, item, participation, now, createDraftCopyAvailable});
 }

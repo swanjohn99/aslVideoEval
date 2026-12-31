@@ -10,6 +10,11 @@ export function formatLibraryCopyStatus(result,kind=''){
   return result?.error?.message||'Copy needs attention. See Activity.';
 }
 
+function toastCopyMessage(result,kind,successMessage){
+  if(result.status==='saved'&&successMessage)return successMessage;
+  return formatLibraryCopyStatus(result,kind);
+}
+
 export async function runAddToLibrary({catalog,source,kind,options={},includeKindInStatus=false,onStatus=undefined,notify=showToast,successMessage=undefined}){
   try{
     const result=await catalog.addCopy(source,kind,options);
@@ -18,11 +23,10 @@ export async function runAddToLibrary({catalog,source,kind,options={},includeKin
     }
     const message=formatLibraryCopyStatus(result,includeKindInStatus?kind:'');
     onStatus?.(message,result);
-    notify?.(result.status==='saved'&&successMessage?successMessage:formatLibraryCopyStatus(result,kind),{error:false});
+    notify?.(toastCopyMessage(result,kind,successMessage),{error:false});
     return result;
   }catch(error){
-    const message=error?.message||'Library copy needs attention. See Activity.';
-    notify?.(message,{error:true});
+    notify?.(error?.message||'Library copy needs attention. See Activity.',{error:true});
     throw error;
   }
 }

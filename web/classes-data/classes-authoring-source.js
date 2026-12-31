@@ -74,6 +74,12 @@ export function isPendingStagedSplitReplacement(state,itemId){
   return Array.isArray(state.stagedSplitReplacementIds)&&state.stagedSplitReplacementIds.includes(itemId);
 }
 
+function buildNodeAncestors(kind,owner,unit){
+  if(kind==='class')return [];
+  const classAncestor={kind:'class',node:owner};
+  return kind==='unit'?[classAncestor]:[classAncestor,{kind:'unit',node:unit}];
+}
+
 export function resolveClassesNodePermissions(kind,item,{
   course=null,
   unit=null,
@@ -86,7 +92,7 @@ export function resolveClassesNodePermissions(kind,item,{
   const blocked=Boolean(classState&&(classState.conflict||classState.rejected||classState.pending||classState.sending));
   const allowPendingStudioEdit=kind==='assignment'&&isPendingStagedSplitReplacement(classState,item?.id);
   const classReadOnly=Boolean(owner?.read_only||owner?.archived_at);
-  const ancestors=kind==='class'?[]:kind==='unit'?[{kind:'class',node:owner}]:[{kind:'class',node:owner},{kind:'unit',node:unit}];
+  const ancestors=buildNodeAncestors(kind,owner,unit);
   return resolveInstructionalPermissions({
     workspace:'classes',
     kind,

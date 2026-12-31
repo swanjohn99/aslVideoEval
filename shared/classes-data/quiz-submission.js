@@ -130,7 +130,7 @@ export function evaluateQuizCompletion(itemOrAnnotations, quizAnswers) {
  * - 'submitting_local' : Submitted locally, awaiting synchronization
  * - 'submitted'        : Submitted successfully (server-confirmed)
  */
-export function computeQuizLifecycleState({itemOrAnnotations = null, server = null, pendingPatches = [], review = []} = {}) {
+function mergeQuizAnswers(server, pendingPatches) {
   const mergedByQuestionId = new Map();
   for (const ans of server?.submitted_data?.quizAnswers || []) {
     if (ans?.questionId) mergedByQuestionId.set(ans.questionId, ans);
@@ -139,23 +139,25 @@ export function computeQuizLifecycleState({itemOrAnnotations = null, server = nu
     const qa = pendingItem?.patch?.quizAnswer;
     if (qa?.questionId) mergedByQuestionId.set(qa.questionId, qa);
   }
-  const completion = evaluateQuizCompletion(itemOrAnnotations, [...mergedByQuestionId.values()]);
+  return [...mergedByQuestionId.values()];
+}
+
+function deriveQuizState({submittedAt, pendingSubmitPatch, completion, server}) {
+  if (submittedAt != null) return 'submitted';
+  if (pendingSubmitPatch) return 'submitting_local';
+  if (completion.isComplete) return 'ready_to_submit';
+  if (completion.answeredCount > 0 || server?.started_at != null) return 'in_progress';
+  return 'not_started';
+}
+
+export function computeQuizLifecycleState({itemOrAnnotations = null, server = null, pendingPatches = [], review = []} = {}) {
+  const completion = evaluateQuizCompletion(itemOrAnnotations, mergeQuizAnswers(server, pendingPatches));
   const pendingSubmitPatch = (Array.isArray(pendingPatches) ? pendingPatches : [])
     .find(item => item?.patch?.submitQuiz === true) || null;
   const failedSubmitReview = (Array.isArray(review) ? review : [])
     .find(item => item?.patch?.submitQuiz === true) || null;
   const submittedAt = server?.submitted_at ?? null;
-
-  let state = 'not_started';
-  if (submittedAt != null) {
-    state = 'submitted';
-  } else if (pendingSubmitPatch) {
-    state = 'submitting_local';
-  } else if (completion.isComplete) {
-    state = 'ready_to_submit';
-  } else if (completion.answeredCount > 0 || server?.started_at != null) {
-    state = 'in_progress';
-  }
+  const state = deriveQuizState({submittedAt, pendingSubmitPatch, completion, server});
 
   return {
     state,

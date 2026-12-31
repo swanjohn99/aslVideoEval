@@ -25,6 +25,48 @@ export function hasUnsavedComposerDraft(draft) {
   );
 }
 
+function draftTiming(draft) {
+  const timestamp = Number.isFinite(draft?.timestamp)
+    ? draft.timestamp
+    : (Number.isFinite(draft?.timestampMs) ? draft.timestampMs / 1000 : 0);
+  const captured = draft?.captured != null
+    ? Boolean(draft.captured)
+    : Number.isFinite(draft?.timestampMs);
+  return {timestamp, captured};
+}
+
+function serializeReplyTarget(replyTarget) {
+  return replyTarget ? {
+    student_id: replyTarget.student_id,
+    comment_id: replyTarget.comment_id,
+    author_name: replyTarget.author_name
+  } : null;
+}
+
+function draftMediaFields(draft) {
+  return {
+    localId: draft?.localId || null,
+    jobId: draft?.jobId || null,
+    assetId: draft?.assetId || null,
+    fileName: draft?.file?.name || draft?.fileName || null
+  };
+}
+
+function serializeComposerDraft(body, richText, draft, replyTarget) {
+  return JSON.stringify({
+    body,
+    ...(draft?.assignmentVersion ? {assignmentVersion: draft.assignmentVersion} : {}),
+    ...(richText ? {rich_text: richText} : {}),
+    ...draftTiming(draft),
+    standalone: Boolean(draft?.standalone),
+    instruction: draft?.instruction,
+    parentId: draft?.parentId || null,
+    commentId: draft?.commentId || null,
+    ...draftMediaFields(draft),
+    replyTarget: serializeReplyTarget(replyTarget)
+  });
+}
+
 export function saveComposerDraft(storage, userId, targetId, draft, replyTarget = null) {
   if (!storage || !userId || !targetId) return;
   const key = composerDraftKey(userId, targetId);
@@ -43,32 +85,7 @@ export function saveComposerDraft(storage, userId, targetId, draft, replyTarget 
       storage.removeItem(key);
       return;
     }
-    const timestamp = Number.isFinite(draft?.timestamp)
-      ? draft.timestamp
-      : (Number.isFinite(draft?.timestampMs) ? draft.timestampMs / 1000 : 0);
-    const captured = draft?.captured != null
-      ? Boolean(draft.captured)
-      : Number.isFinite(draft?.timestampMs);
-    storage.setItem(key, JSON.stringify({
-      body,
-      ...(draft?.assignmentVersion ? {assignmentVersion: draft.assignmentVersion} : {}),
-      ...(richText ? {rich_text: richText} : {}),
-      timestamp,
-      captured,
-      standalone: Boolean(draft?.standalone),
-      instruction: draft?.instruction,
-      parentId: draft?.parentId || null,
-      commentId: draft?.commentId || null,
-      localId: draft?.localId || null,
-      jobId: draft?.jobId || null,
-      assetId: draft?.assetId || null,
-      fileName: draft?.file?.name || draft?.fileName || null,
-      replyTarget: replyTarget ? {
-        student_id: replyTarget.student_id,
-        comment_id: replyTarget.comment_id,
-        author_name: replyTarget.author_name
-      } : null
-    }));
+    storage.setItem(key, serializeComposerDraft(body, richText, draft, replyTarget));
   } catch {
     // Ignore storage quota / private-mode errors without blocking typing.
   }

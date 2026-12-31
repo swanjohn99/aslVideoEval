@@ -351,8 +351,8 @@ function evaluateTeacherFeedbackActions(ctx) {
  *   quizSubmitted?: boolean
  * }} context
  */
-export function evaluateStudioPolicy(context = {}) {
-  const ctx = {
+function normalizeStudioPolicyContext(context = {}) {
+  return {
     role: context.role === 'teacher' ? 'teacher' : 'student',
     mode: context.mode || (context.role === 'teacher' ? 'evaluation' : 'participation'),
     itemType: context.itemType === 'assignment' ? 'assignment' : 'lesson',
@@ -380,7 +380,9 @@ export function evaluateStudioPolicy(context = {}) {
     isQuizMode: Boolean(context.isQuizMode),
     quizSubmitted: Boolean(context.quizSubmitted)
   };
+}
 
+function evaluateStudentQuizActions(ctx) {
   const canParticipateInQuiz = Boolean(
     ctx.role === 'student' &&
     ctx.mode === 'participation' &&
@@ -392,9 +394,23 @@ export function evaluateStudioPolicy(context = {}) {
     !ctx.assignmentLockedForStudent &&
     ctx.participationOpen
   );
-  const canAnswerQuiz = canParticipateInQuiz && !ctx.quizSubmitted;
-  const canSubmitQuiz = canParticipateInQuiz && !ctx.quizSubmitted;
+  const canSubmit = canParticipateInQuiz && !ctx.quizSubmitted;
   const quizVisible = Boolean(ctx.role === 'student' && ctx.itemType === 'assignment' && ctx.isQuizAssignment);
+  const quizDecision = fallbackReason => {
+    if (canSubmit) return allow();
+    if (ctx.quizSubmitted && quizVisible) {
+      return deny('This quiz has already been submitted.', {visible: true, code: 'QUIZ_ALREADY_SUBMITTED', status: 409});
+    }
+    return deny(ctx.participationReason || fallbackReason, {visible: quizVisible});
+  };
+  return {
+    answerQuizQuestion: quizDecision('This quiz is not accepting answers.'),
+    submitQuiz: quizDecision('This quiz cannot be submitted right now.')
+  };
+}
+
+export function evaluateStudioPolicy(context = {}) {
+  const ctx = normalizeStudioPolicyContext(context);
 
   const actions = {
     ...evaluateAuthoringActions(ctx),
@@ -402,20 +418,7 @@ export function evaluateStudioPolicy(context = {}) {
     ...evaluateLessonDiscussionActions(ctx),
     ...evaluateAssignmentStudentActions(ctx),
     ...evaluateTeacherFeedbackActions(ctx),
-    answerQuizQuestion: canAnswerQuiz
-      ? allow()
-      : ctx.quizSubmitted && quizVisible
-        ? deny('This quiz has already been submitted.', {visible: true, code: 'QUIZ_ALREADY_SUBMITTED', status: 409})
-        : deny(ctx.participationReason || 'This quiz is not accepting answers.', {
-            visible: quizVisible
-          }),
-    submitQuiz: canSubmitQuiz
-      ? allow()
-      : ctx.quizSubmitted && quizVisible
-        ? deny('This quiz has already been submitted.', {visible: true, code: 'QUIZ_ALREADY_SUBMITTED', status: 409})
-        : deny(ctx.participationReason || 'This quiz cannot be submitted right now.', {
-            visible: quizVisible
-          }),
+    ...evaluateStudentQuizActions(ctx),
     showHowToEdit: (ctx.role === 'teacher' && ctx.mode === 'evaluation' && !ctx.readOnly)
       ? allow()
       : deny('How to edit guidance is available in Teacher Evaluation.'),

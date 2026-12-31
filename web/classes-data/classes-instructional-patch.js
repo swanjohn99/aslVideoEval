@@ -10,10 +10,7 @@ export function assertInstructionalPatchAllowed(patch = {}) {
   }
 }
 
-// Apply a canonical instructional content patch to an already authorized class item.
-export function applyInstructionalPatch(item, patch = {}, _now = Date.now()) {
-  void _now;
-  assertInstructionalPatchAllowed(patch);
+function validatePatchInputs(patch) {
   if (patch.comments !== undefined && !Array.isArray(patch.comments)) {
     throw patchError('INVALID_REQUEST', 'Instruction comments must be an array.');
   }
@@ -23,6 +20,25 @@ export function applyInstructionalPatch(item, patch = {}, _now = Date.now()) {
   if (patch.appendComment !== undefined && !patch.appendComment?.id) {
     throw patchError('INVALID_REQUEST', 'Comment ID is required.');
   }
+}
+
+function applyQuizModePatch(item, quizMode) {
+  if (quizMode === undefined) return;
+  if (item.type !== 'assignment') {
+    throw patchError('INVALID_REQUEST', 'Quiz mode can only be saved on assignments.');
+  }
+  if (typeof quizMode !== 'boolean') {
+    throw patchError('INVALID_REQUEST', 'quiz_mode must be a boolean.');
+  }
+  if (quizMode) item.quiz_mode = true;
+  else delete item.quiz_mode;
+}
+
+// Apply a canonical instructional content patch to an already authorized class item.
+export function applyInstructionalPatch(item, patch = {}, _now = Date.now()) {
+  void _now;
+  assertInstructionalPatchAllowed(patch);
+  validatePatchInputs(patch);
 
   let nextComments = Array.isArray(item.comments) ? structuredClone(item.comments) : [];
   if (patch.comments !== undefined) {
@@ -42,16 +58,7 @@ export function applyInstructionalPatch(item, patch = {}, _now = Date.now()) {
     item.comments = nextComments;
   }
   if (nextAnnotations !== undefined) item.annotations = nextAnnotations;
-  if (patch.quiz_mode !== undefined) {
-    if (item.type !== 'assignment') {
-      throw patchError('INVALID_REQUEST', 'Quiz mode can only be saved on assignments.');
-    }
-    if (typeof patch.quiz_mode !== 'boolean') {
-      throw patchError('INVALID_REQUEST', 'quiz_mode must be a boolean.');
-    }
-    if (patch.quiz_mode) item.quiz_mode = true;
-    else delete item.quiz_mode;
-  }
+  applyQuizModePatch(item, patch.quiz_mode);
   applyAssessmentPatch(item, patch.assessment);
   return {item, unchanged: false};
 }
