@@ -7,33 +7,36 @@ import {commentDisplayText, convertMsToSeconds} from '../shared/classes-data/stu
 const startSeconds = entry => convertMsToSeconds(entry?.timestampMs ?? 0);
 const endSeconds = entry => entry?.endTimestampMs != null ? convertMsToSeconds(entry.endTimestampMs) : startSeconds(entry);
 
+function buildTimedMarker(doc, entry, {selectedId, unsavedIds, getQuizCorrectness, onSelect}) {
+  const marker = doc.createElement('button');
+  marker.type = 'button';
+  marker.dataset.feedbackId = String(entry.id);
+  const start = startSeconds(entry);
+  const end = endSeconds(entry);
+  const label = clock(start) + (end > start ? '–' + clock(end) : '');
+  const state = unsavedIds.has(entry.id) ? 'Unsaved' : entry.status === 'draft' ? 'Draft' : '';
+  const correctness = typeof getQuizCorrectness === 'function' ? getQuizCorrectness(entry.id) : null;
+  let correctnessText = '';
+  if (correctness && typeof correctness.isCorrect === 'boolean') {
+    correctnessText = correctness.isCorrect ? 'Correct' : 'Incorrect';
+    marker.dataset.quizCorrectness = correctness.isCorrect ? 'correct' : 'incorrect';
+    marker.classList.add(correctness.isCorrect ? 'is-quiz-correct' : 'is-quiz-incorrect');
+  }
+  const note = commentDisplayText(entry) || entry.label || '';
+  const suffix = [state, correctnessText].filter(Boolean).join(' · ');
+  marker.textContent = label + (suffix ? ' · ' + suffix : '');
+  marker.title = label + (suffix ? ' · ' + suffix : '') + (note ? ' · ' + note : '');
+  marker.setAttribute('aria-pressed', String(selectedId === entry.id));
+  marker.onclick = () => onSelect?.(entry);
+  return marker;
+}
+
 export function renderTimedMarkers(list, entries, {selectedId = null, unsavedIds = new Set(), getQuizCorrectness = null, onSelect} = {}) {
   if (!list) return;
   const focused = list.ownerDocument?.activeElement?.dataset?.feedbackId;
   list.replaceChildren();
   for (const entry of [...entries].sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0))) {
-    const marker = list.ownerDocument.createElement('button');
-    marker.type = 'button';
-    marker.dataset.feedbackId = String(entry.id);
-    const start = startSeconds(entry);
-    const end = endSeconds(entry);
-    const label = clock(start) + (end > start ? '–' + clock(end) : '');
-    const state = unsavedIds.has(entry.id) ? 'Unsaved' : entry.status === 'draft' ? 'Draft' : '';
-    const correctness = typeof getQuizCorrectness === 'function' ? getQuizCorrectness(entry.id) : null;
-    const correctnessText = correctness && typeof correctness.isCorrect === 'boolean'
-      ? (correctness.isCorrect ? 'Correct' : 'Incorrect')
-      : '';
-    if (correctnessText) {
-      marker.dataset.quizCorrectness = correctness.isCorrect ? 'correct' : 'incorrect';
-      marker.classList.add(correctness.isCorrect ? 'is-quiz-correct' : 'is-quiz-incorrect');
-    }
-    const note = commentDisplayText(entry) || entry.label || '';
-    const suffix = [state, correctnessText].filter(Boolean).join(' · ');
-    marker.textContent = label + (suffix ? ' · ' + suffix : '');
-    marker.title = label + (suffix ? ' · ' + suffix : '') + (note ? ' · ' + note : '');
-    marker.setAttribute('aria-pressed', String(selectedId === entry.id));
-    marker.onclick = () => onSelect?.(entry);
-    list.append(marker);
+    list.append(buildTimedMarker(list.ownerDocument, entry, {selectedId, unsavedIds, getQuizCorrectness, onSelect}));
   }
   list.hidden = !entries.length;
   if (focused) [...list.children].find(button => button.dataset.feedbackId === focused)?.focus({preventScroll: true});

@@ -128,6 +128,55 @@ export function mountHowToEditDialog({
     if (wasOpen) onClose?.();
   }
 
+  async function resolveContextNodes(ctx, token, expectedKey) {
+    let course = ctx.course || null;
+    let unit = ctx.unit || null;
+    let item = ctx.item || null;
+    if (typeof readEditContext !== 'function' || !ctx.classId || !ctx.itemId) {
+      return {course, unit, item};
+    }
+    try {
+      const resolved = await readEditContext(ctx.classId, ctx.itemId);
+      if (!isCurrentRequest(token, expectedKey)) return null;
+      if (resolved) {
+        course = resolved.course || course;
+        unit = resolved.unit || unit;
+        item = resolved.item || item;
+      }
+    } catch {
+      if (!isCurrentRequest(token, expectedKey)) return null;
+    }
+    return {course, unit, item};
+  }
+
+  async function resolveParticipationGuidance({kind, course, unit, item, ctx, token, expectedKey}) {
+    if (!isOnline() || typeof readParticipation !== 'function' || !ctx.classId) {
+      return buildStudioEditGuidance({
+        kind,
+        course,
+        unit,
+        item,
+        participationStatus: isOnline() ? 'error' : 'offline',
+        errorMessage: isOnline() ? 'Student activity lookup is unavailable.' : ''
+      });
+    }
+    try {
+      const participation = await readParticipation(ctx.classId, ctx.itemId);
+      if (!isCurrentRequest(token, expectedKey)) return null;
+      return buildStudioEditGuidance({kind, course, unit, item, participation, participationStatus: 'ok'});
+    } catch (error) {
+      if (!isCurrentRequest(token, expectedKey)) return null;
+      return buildStudioEditGuidance({
+        kind,
+        course,
+        unit,
+        item,
+        participationStatus: isOnline() ? 'error' : 'offline',
+        errorMessage: error?.message || ''
+      });
+    }
+  }
+
   async function loadAndRender() {
     const ctx = getContext?.();
     if (!ctx?.itemId) return;
@@ -135,22 +184,9 @@ export function mountHowToEditDialog({
     const expectedKey = contextKey(ctx);
     const kind = ctx.kind === 'assignment' ? 'assignment' : 'lesson';
 
-    let course = ctx.course || null;
-    let unit = ctx.unit || null;
-    let item = ctx.item || null;
-    if (typeof readEditContext === 'function' && ctx.classId && ctx.itemId) {
-      try {
-        const resolved = await readEditContext(ctx.classId, ctx.itemId);
-        if (!isCurrentRequest(token, expectedKey)) return;
-        if (resolved) {
-          course = resolved.course || course;
-          unit = resolved.unit || unit;
-          item = resolved.item || item;
-        }
-      } catch {
-        if (!isCurrentRequest(token, expectedKey)) return;
-      }
-    }
+    const nodes = await resolveContextNodes(ctx, token, expectedKey);
+    if (!nodes) return;
+    const {course, unit, item} = nodes;
 
     const preliminary = buildStudioEditGuidance({
       kind,
@@ -159,50 +195,12 @@ export function mountHowToEditDialog({
       item,
       participationStatus: kind === 'assignment' ? 'loading' : 'ok'
     });
-    if (kind !== 'assignment' || preliminary.outcome !== 'loading') {
-      renderGuidanceContent({titleEl, bodyEl, retryBtn, guidance: preliminary});
-      return;
-    }
-
     renderGuidanceContent({titleEl, bodyEl, retryBtn, guidance: preliminary});
-    if (!isOnline() || typeof readParticipation !== 'function' || !ctx.classId) {
-      const offline = buildStudioEditGuidance({
-        kind,
-        course,
-        unit,
-        item,
-        participationStatus: isOnline() ? 'error' : 'offline',
-        errorMessage: isOnline() ? 'Student activity lookup is unavailable.' : ''
-      });
-      if (isCurrentRequest(token, expectedKey)) {
-        renderGuidanceContent({titleEl, bodyEl, retryBtn, guidance: offline});
-      }
-      return;
-    }
+    if (kind !== 'assignment' || preliminary.outcome !== 'loading') return;
 
-    try {
-      const participation = await readParticipation(ctx.classId, ctx.itemId);
-      if (!isCurrentRequest(token, expectedKey)) return;
-      const guidance = buildStudioEditGuidance({
-        kind,
-        course,
-        unit,
-        item,
-        participation,
-        participationStatus: 'ok'
-      });
+    const guidance = await resolveParticipationGuidance({kind, course, unit, item, ctx, token, expectedKey});
+    if (guidance && isCurrentRequest(token, expectedKey)) {
       renderGuidanceContent({titleEl, bodyEl, retryBtn, guidance});
-    } catch (error) {
-      if (!isCurrentRequest(token, expectedKey)) return;
-      const failed = buildStudioEditGuidance({
-        kind,
-        course,
-        unit,
-        item,
-        participationStatus: isOnline() ? 'error' : 'offline',
-        errorMessage: error?.message || ''
-      });
-      renderGuidanceContent({titleEl, bodyEl, retryBtn, guidance: failed});
     }
   }
 

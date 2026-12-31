@@ -53,6 +53,41 @@ export function studentClassesNextBoundary(courses,now=Date.now()){
   return nextScheduleBoundary(dates,now);
 }
 
+function configureStudentPageChrome({user,accountMenu,onManageTags,onRefresh}){
+  document.body.classList.add('classes-student-mode');
+  document.title='My Classes · ClipResponse';
+  const heading=document.querySelector('.classes-title h1');
+  if(heading)heading.textContent='My Classes';
+  const section=document.querySelector('.classes-section');
+  if(section)section.setAttribute('aria-label','Your classes');
+  const backLink=$('classes-back');
+  if(backLink instanceof HTMLAnchorElement){
+    backLink.href='/studio?view=participating';
+    backLink.setAttribute('aria-label','Close My Classes and return to Student Studio');
+    backLink.title='Return to Student Studio';
+  }
+  if(user&&accountMenu){
+    accountMenu.setUser(user,{teacher:false});
+  }
+  for(const id of ['add-class','add-class-from-library','save','discard-reload','correct','tools']){
+    const node=$(id);
+    if(node)node.hidden=true;
+  }
+  const teachingMenu=document.querySelector('.teaching-menu');
+  if(teachingMenu instanceof HTMLElement)teachingMenu.hidden=true;
+  const toolbar=$('classes-header-controls');
+  const manageTagsBtn=button('Manage tags',onManageTags,'secondary classes-student-btn',false);
+  manageTagsBtn.id='student-manage-tags';
+  const refreshBtn=button('Refresh',onRefresh,'secondary classes-student-btn',false);
+  refreshBtn.id='student-refresh';
+  if(toolbar)toolbar.append(manageTagsBtn,refreshBtn);
+  const conflictHost=el('div','classes-student-conflict-host');
+  conflictHost.hidden=true;
+  const dashboard=$('dashboard');
+  if(dashboard)dashboard.prepend(conflictHost);
+  return {conflictHost,dashboard,manageTagsBtn,refreshBtn};
+}
+
 export async function startStudentClasses({
   accountId,
   user=null,
@@ -67,41 +102,12 @@ export async function startStudentClasses({
   studioStore=null,
   preferencesStore=null
 }){
-  document.body.classList.add('classes-student-mode');
-  document.title='My Classes · ClipResponse';
-  const heading=document.querySelector('.classes-title h1');
-  if(heading)heading.textContent='My Classes';
-  const section=document.querySelector('.classes-section');
-  if(section)section.setAttribute('aria-label','Your classes');
-  const backLink=$('classes-back');
-  if(backLink){
-    backLink.href='/studio?view=participating';
-    backLink.setAttribute('aria-label','Close My Classes and return to Student Studio');
-    backLink.title='Return to Student Studio';
-  }
-  if(user&&accountMenu){
-    accountMenu.setUser(user,{teacher:false});
-  }
-
-  // Hide teacher-only controls cleanly.
-  for(const id of ['add-class','add-class-from-library','save','discard-reload','correct','tools']){
-    const node=$(id);
-    if(node)node.hidden=true;
-  }
-  const teachingMenu=document.querySelector('.teaching-menu');
-  if(teachingMenu)teachingMenu.hidden=true;
-
-  const toolbar=$('classes-header-controls');
-  const manageTagsBtn=button('Manage tags',()=>openTagManager(),'secondary classes-student-btn',false);
-  manageTagsBtn.id='student-manage-tags';
-  const refreshBtn=button('Refresh',()=>void refreshWithReleaseCheck(()=>refreshAll()),'secondary classes-student-btn',false);
-  refreshBtn.id='student-refresh';
-  if(toolbar)toolbar.append(manageTagsBtn,refreshBtn);
-
-  const conflictHost=el('div','classes-student-conflict-host');
-  conflictHost.hidden=true;
-  const dashboard=$('dashboard');
-  if(dashboard)dashboard.prepend(conflictHost);
+  const {conflictHost,dashboard,manageTagsBtn,refreshBtn}=configureStudentPageChrome({
+    user,
+    accountMenu,
+    onManageTags:()=>openTagManager(),
+    onRefresh:()=>void refreshWithReleaseCheck(()=>refreshAll())
+  });
 
   const openClasses=new Set(),openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
   let projectedCourses=[],prefState=null,uiSelection=null,organizerReady=false,busy=false,loadChain=Promise.resolve();

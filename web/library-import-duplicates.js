@@ -180,9 +180,7 @@ async function normalizeStudioRecord(record, fingerprinter, commentPositions, vi
   };
 }
 
-async function normalizeItem(item, fingerprinter) {
-  const videoRef = item.local_id || item.asset_id || null;
-  const sourceComments = Array.isArray(item.comments) ? item.comments : [];
+function indexRecordPositions(sourceComments) {
   const commentPositions = new Map();
   const videoPositions = new Map();
   for (const [index, comment] of sourceComments.entries()) {
@@ -191,6 +189,13 @@ async function normalizeItem(item, fingerprinter) {
       videoPositions.set(video.instanceId, [index, position]);
     }
   }
+  return {commentPositions, videoPositions};
+}
+
+async function normalizeItem(item, fingerprinter) {
+  const videoRef = item.local_id || item.asset_id || null;
+  const sourceComments = Array.isArray(item.comments) ? item.comments : [];
+  const {commentPositions, videoPositions} = indexRecordPositions(sourceComments);
   const comments = [];
   for (const comment of sourceComments) {
     comments.push(comment?.content

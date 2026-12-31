@@ -329,112 +329,147 @@ export function requestMediaPlayerPlay(element) {
   const binding = playerBindings.get(element);
   return binding?.manualPlay?.() || null;
 }
+function detachPlayerBinding(element, state) {
+  if (playerBindings.get(element) === state) {
+    playerBindings.delete(element);
+    if (element?.dataset) delete element.dataset.mediaAssetId;
+  }
+}
+
+function attachDeferredManualPlay(element, assetId, state, {session, fallback, onError, onLoaded}) {
+  const action = document.createElement('button');
+  action.type = 'button';
+  action.className = 'media-manual-play';
+  action.textContent = '▶ Play video (download if needed)';
+  action.setAttribute('aria-label', 'Play this video; download it if necessary');
+  element.insertAdjacentElement('afterend', action);
+  let disposed = false, starting = null;
+  state.manualPlay = () => {
+    if (disposed) return null;
+    if (starting) return starting;
+    action.disabled = true;
+    action.textContent = 'Loading video…';
+    starting = (async () => {
+      const current = await bindMediaPlayer(element, assetId, {session, fallback, onError});
+      if (!element.getAttribute('src')) throw new Error('This video could not be downloaded.');
+      if (!element.isConnected) return current;
+      await element.play();
+      onLoaded?.();
+      return current;
+    })().catch(error => {
+      onError?.(error);
+      throw error;
+    }).finally(() => {
+      starting = null;
+      if (action.isConnected) {
+        action.disabled = false;
+        action.textContent = '▶ Play video (download if needed)';
+      }
+    });
+    return starting;
+  };
+  action.addEventListener('click', () => {void state.manualPlay()?.catch(() => {});});
+  state.clear = () => {
+    if (disposed) return;
+    disposed = true;
+    action.remove();
+    detachPlayerBinding(element, state);
+  };
+  return state;
+}
+
+function ensureCachedPlayerStylesheet() {
+  if (typeof document === 'undefined' || document.querySelector('link[data-cached-player]')) return;
+  const stylesheet = document.createElement('link');
+  stylesheet.rel = 'stylesheet';
+  stylesheet.href = new URL('./cached-player.css', import.meta.url).href;
+  stylesheet.dataset.cachedPlayer = 'true';
+  document.head.append(stylesheet);
+}
+
+async function mountCachedPlayerBinding(element, assetId, state, {session, onError}) {
+  ensureCachedPlayerStylesheet();
+  const player = session.cachedPlayerFactory({
+    video: element,
+    playbackManager: session.playbackManager,
+    onError: onError || (() => {})
+  });
+  let disposed = false;
+  state.clear = () => {
+    if (disposed) return;
+    disposed = true;
+    player.destroy();
+    detachPlayerBinding(element, state);
+  };
+  state.retry = () => player.retry();
+  try { await player.load(session.describeAsset(assetId)); } catch { /* PR3 already displays retry UI. */ }
+  return state;
+}
+
+function ensureRetryButton(element) {
+  let retry = element.parentElement?.querySelector('[data-media-retry-for]');
+  if (!retry && element.parentElement && typeof document !== 'undefined') {
+    retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'media-player-retry';
+    retry.dataset.mediaRetryFor = '';
+    retry.hidden = true;
+    retry.textContent = 'Retry video download';
+    element.parentElement.append(retry);
+  }
+  return retry;
+}
+
+function setPlayerLoading(element, retry, loading) {
+  if (loading) {
+    element.setAttribute('aria-busy', 'true');
+    element.classList.add('media-player-loading');
+    if (retry) retry.hidden = true;
+    return;
+  }
+  element.removeAttribute('aria-busy');
+  element.classList.remove('media-player-loading');
+}
+
+function resolveLeaseUrl(lease) {
+  return lease?.url || lease?.href || lease?.objectUrl || '';
+}
+
 export async function bindMediaPlayer(element, assetId, {session, fallback, onError, onLoaded, deferDownload = false} = {}) {
   clearMediaPlayer(element);
   let disposed = false, lease = null, generation = Symbol('player');
   const state = {assetId, generation, clear() {
     disposed = true; if (lease) lease.release?.();
-    if (playerBindings.get(element) === state) {
-      playerBindings.delete(element);
-      if (element?.dataset) delete element.dataset.mediaAssetId;
-    }
+    detachPlayerBinding(element, state);
   }};
   playerBindings.set(element, state);
-  if (element?.dataset && assetId) element.dataset.mediaAssetId=String(assetId);
+  if (element?.dataset && assetId) element.dataset.mediaAssetId = String(assetId);
   if (!assetId || !element) return state;
   const localRef = isLocalMediaId(String(assetId));
   if (deferDownload && !localRef && typeof document !== 'undefined') {
-    const action = document.createElement('button');
-    action.type = 'button';
-    action.className = 'media-manual-play';
-    action.textContent = '▶ Play video (download if needed)';
-    action.setAttribute('aria-label', 'Play this video; download it if necessary');
-    element.insertAdjacentElement('afterend', action);
-    let starting = null;
-    state.manualPlay = () => {
-      if (disposed) return null;
-      if (starting) return starting;
-      action.disabled = true;
-      action.textContent = 'Loading video…';
-      starting = (async () => {
-        const current = await bindMediaPlayer(element, assetId, {session, fallback, onError});
-        if (!element.getAttribute('src')) throw new Error('This video could not be downloaded.');
-        if (!element.isConnected) return current;
-        await element.play();
-        onLoaded?.();
-        return current;
-      })().catch(error => {
-        onError?.(error);
-        throw error;
-      }).finally(() => {
-        starting = null;
-        if (action.isConnected) {
-          action.disabled = false;
-          action.textContent = '▶ Play video (download if needed)';
-        }
-      });
-      return starting;
-    };
-    action.addEventListener('click', () => {void state.manualPlay()?.catch(() => {});});
-    state.clear = () => {
-      if (disposed) return;
-      disposed = true;
-      action.remove();
-      if (playerBindings.get(element) === state) {
-        playerBindings.delete(element);
-        if (element?.dataset) delete element.dataset.mediaAssetId;
-      }
-    };
-    return state;
+    return attachDeferredManualPlay(element, assetId, state, {session, fallback, onError, onLoaded});
   }
   await session?.ready;
   if (disposed || playerBindings.get(element) !== state) return state;
   if (!localRef && session?.cachedPlayerFactory && session.playbackManager) {
-    // Use PR3's authoritative player when available; its own spinner,
-    // source-generation guard, and URL lease cleanup replace the fallback.
-    if (typeof document !== 'undefined' && !document.querySelector('link[data-cached-player]')) {
-      const stylesheet = document.createElement('link');
-      stylesheet.rel = 'stylesheet'; stylesheet.href = new URL('./cached-player.css',import.meta.url).href;
-      stylesheet.dataset.cachedPlayer = 'true';
-      document.head.append(stylesheet);
-    }
-    const player = session.cachedPlayerFactory({video:element,
-      playbackManager:session.playbackManager, onError:onError || (() => {})});
-    state.clear = () => {
-      if (disposed) return;
-      disposed = true; player.destroy();
-      if (playerBindings.get(element) === state) {
-        playerBindings.delete(element);
-        if (element?.dataset) delete element.dataset.mediaAssetId;
-      }
-    };
-    state.retry = () => player.retry();
-    try {await player.load(session.describeAsset(assetId));} catch { /* PR3 already displays retry UI. */ }
-    return state;
+    return mountCachedPlayerBinding(element, assetId, state, {session, onError});
   }
-  let retry = element.parentElement?.querySelector('[data-media-retry-for]');
-  if (!retry && element.parentElement && typeof document !== 'undefined') {
-    retry = document.createElement('button');
-    retry.type = 'button'; retry.className = 'media-player-retry';
-    retry.dataset.mediaRetryFor = ''; retry.hidden = true; retry.textContent = 'Retry video download';
-    element.parentElement.append(retry);
-  }
+  const retry = ensureRetryButton(element);
   const load = async () => {
     if (disposed) return;
-    element.setAttribute('aria-busy', 'true');
-    element.classList.add('media-player-loading');
-    if (retry) retry.hidden = true;
+    setPlayerLoading(element, retry, true);
     try {
-      const result = session ? await session.acquireUrl(assetId) : {url:await fallback?.(assetId)};
+      const result = session ? await session.acquireUrl(assetId) : {url: await fallback?.(assetId)};
       if (disposed || playerBindings.get(element) !== state) {result?.release?.(); return;}
-      lease?.release?.(); lease = typeof result === 'string' ? {url:result,release() {}} : result;
-      const url = lease?.url || lease?.href || lease?.objectUrl;
+      lease?.release?.();
+      lease = typeof result === 'string' ? {url: result, release() {}} : result;
+      const url = resolveLeaseUrl(lease);
       if (!url) throw new Error('The video is not ready for playback.');
       element.src = url; element.load?.();
     } catch (error) {
       if (!disposed) {if (retry) retry.hidden = false; onError?.(error);}
     } finally {
-      if (!disposed) {element.removeAttribute('aria-busy'); element.classList.remove('media-player-loading');}
+      if (!disposed) setPlayerLoading(element, retry, false);
     }
   };
   if (retry) retry.onclick = () => void load();

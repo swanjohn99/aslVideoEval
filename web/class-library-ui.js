@@ -414,6 +414,24 @@ function mountLibraryBrowserHeader(page, {type, heading, picker}) {
   else headerSlot.append(header);
 }
 
+function configureLibraryPageShell(page,get,{type,heading,picker,isReader,hasWorkspace}){
+  mountLibraryBrowserHeader(page,{type,heading,picker});
+  const search=get('search');
+  page.querySelector('h1').textContent=heading;
+  page.setAttribute('aria-label',heading);
+  if(page.classList)page.classList.toggle('is-picker',picker);
+  get('close').textContent=picker?'Close':'×';
+  get('close').setAttribute('aria-label','Close '+heading);
+  search.placeholder=picker?'Search '+heading+' by title or tag…':'Search titles or tags…';
+  get('picker-note').hidden=!picker;
+  get('manager-note').hidden=picker;
+  if(hasWorkspace&&!picker){
+    get('manager-note').textContent=isReader()
+      ?'Read-only tab. Browse saved content; close the other editor and reload this tab to edit.'
+      :'Create or expand an entry to manage reusable content. Linked children are edited at their source.';
+  }
+}
+
 /**
  * @param {any} host
  * @param {{onChoose?: any, onClose?: () => void, onOpenStudio?: any, workspace?: any, deletionImpact?: any, catalog?: any, storage?: any, type?: string, selectedEntryId?: any, accountId?: any}} [options]
@@ -424,16 +442,10 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   host.append(page);
   const heading=type[0].toUpperCase()+type.slice(1)+' Library';
   const picker=typeof onChoose==='function';
-  mountLibraryBrowserHeader(page,{type,heading,picker});
   const get=part=>page.querySelector('[data-'+part+']');
   const search=get('search'),status=get('status'),entries=get('entries');
   const exportButton=get('library-export'),importButton=get('library-import'),importInput=get('library-import-file');
   const catalogService=libraryCatalog;
-  page.querySelector('h1').textContent=heading;page.setAttribute('aria-label',heading);
-  if(page.classList)page.classList.toggle('is-picker',picker);
-  get('close').textContent=picker?'Close':'×';
-  get('close').setAttribute('aria-label','Close '+heading);
-  search.placeholder='Search titles or tags…';
   const readOnly=()=>workspace.isReadOnly?.()===true;
   const reader=()=>!picker&&readOnly();
   const manager=()=>!picker&&!reader();
@@ -444,10 +456,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     if(reader())return 'No saved entries.';
     return 'No saved entries. Create one or add teaching material from Classes.';
   };
-  get('picker-note').hidden=!picker;get('manager-note').hidden=picker;
-  if(workspace&&!picker)get('manager-note').textContent=reader()
-    ?'Read-only tab. Browse saved content; close the other editor and reload this tab to edit.'
-    :'Create or expand an entry to manage reusable content. Linked children are edited at their source.';
+  configureLibraryPageShell(page,get,{type,heading,picker,isReader:reader,hasWorkspace:Boolean(workspace)});
   let catalog=[],busy=false,closed=false,refreshing=false;
   const canDismiss=()=>!busy||(picker&&refreshing);
   const expanded=new Set(selectedEntryId?[selectedEntryId]:[]);
@@ -466,7 +475,6 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     filters:filtersHost,status,list:entries,close:get('close'),extra:get('refresh'),preview,
     back:()=>{previewId=null;layout.hide();}
   }):null;
-  if(picker)search.placeholder='Search '+heading+' by title or tag…';
   const tagPopover=createTagPopoverEditor({
     prefix:'class-library-tags-'+type,
     noun:type,

@@ -204,6 +204,25 @@ export function openNodeEditor(options){
   dialog.addEventListener('classes-edit-access-change',()=>{syncStudioLauncher();updateSave();});
   form.addEventListener('schedule-validity-change',updateSave);updateSave();
   dialog.addEventListener('cancel',e=>{e.preventDefault();dismiss();});
+  async function resolveNodeDateReset(patch) {
+    if (!canReset) return undefined;
+    if (!requestAll && !['starts_at', 'ends_at', 'timezone'].some(key => Object.hasOwn(patch, key))) {
+      return undefined;
+    }
+    const plan = planChildDates(course, item, patch);
+    if (requestAll && !plan.all.length) {
+      msg.textContent = 'There are no child dates to reset.';
+      msg.scrollIntoView({block: 'nearest'});
+      return null;
+    }
+    if (!requestAll && !plan.conflicts.length) return undefined;
+    msg.textContent = '';
+    const dateReset = await confirmChildDates(plan, requestAll);
+    if (!dateReset) return null;
+    if (!canEdit()) throw Error('This workspace is read-only.');
+    return dateReset;
+  }
+
   form.onsubmit=async e=>{
     e.preventDefault();if(!canEdit()||save.disabled)return;
     const invalid=sections.find(part=>part.focusError&&!part.valid());
@@ -215,17 +234,8 @@ export function openNodeEditor(options){
     try{
       const patch={};if(item&&name!==item.title)patch.title=name;
       for(const part of sections)Object.assign(patch,part.changedPatch());
-      let dateReset;
-      if(canReset&&(requestAll||['starts_at','ends_at','timezone'].some(key=>Object.hasOwn(patch,key)))){
-        const plan=planChildDates(course,item,patch);
-        if(requestAll&&!plan.all.length){msg.textContent='There are no child dates to reset.';msg.scrollIntoView({block:'nearest'});return;}
-        if(requestAll||plan.conflicts.length){
-          msg.textContent='';
-          dateReset=await confirmChildDates(plan,requestAll);
-          if(!dateReset)return;
-          if(!canEdit())throw Error('This workspace is read-only.');
-        }
-      }
+      const dateReset=await resolveNodeDateReset(patch);
+      if(dateReset===null)return;
       if(await onDone({name,patch,dateReset})!==false)dialog.close();
       else msg.textContent='Changes were not saved. Review and retry.';
     }catch(e){msg.textContent=e.message;}

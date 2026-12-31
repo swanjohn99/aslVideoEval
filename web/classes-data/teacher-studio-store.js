@@ -223,6 +223,142 @@ export function createTeacherStudioStore({
     return {courses,assets,memberCounts,activityByClass:structuredClone(activityByClass),lastSyncedAt};
   }
 
+  function carryInactiveActivity(localClasses,preservedInactiveOnly){
+    const nextActivity={};
+    if(!preservedInactiveOnly)return nextActivity;
+    for(const [cid,rec] of Object.entries(localClasses)){
+      if(rec?.active===0&&activityByClass[cid])nextActivity[cid]=activityByClass[cid];
+    }
+    return nextActivity;
+  }
+
+  async function refreshSyncActivity(remoteRevisions,localClasses,preservedInactiveOnly){
+    const hasInline=remoteRevisions.length===0||remoteRevisions.every(item=>item.activity&&typeof item.activity==='object');
+    if(hasInline){
+      const nextActivity=carryInactiveActivity(localClasses,preservedInactiveOnly);
+      for(const item of remoteRevisions){
+        if(item.activity&&Object.keys(item.activity).length)nextActivity[item.class_id]=item.activity;
+      }
+      activityByClass=nextActivity;
+      return true;
+    }
+    if(typeof transport.readActivity!=='function')return false;
+    try{
+      const classes=await transport.readActivity(preservedInactiveOnly?{activeOnly:true}:undefined);
+      if(!classes||typeof classes!=='object')return false;
+      activityByClass=preservedInactiveOnly
+        ?Object.assign(carryInactiveActivity(localClasses,true),classes)
+        :classes;
+      return true;
+    }catch(error){
+      console.warn('Teacher assignment activity refresh deferred:',error.message);
+      return false;
+    }
+  }
+
+  async function syncMetaIfChanged(existing,remote){
+    if((existing.member_count??0)===(remote.member_count??0)&&(existing.updated_at??null)===(remote.updated_at??null))return false;
+    await classStore.updateClassMeta(remote.class_id,{member_count:remote.member_count??0,updated_at:remote.updated_at??null});
+    return true;
+  }
+
+  async function downloadChangedClasses(toDownload){
+    if(!toDownload.length)return false;
+    let changed=false,cursor=0;
+    const concurrency=Math.min(4,toDownload.length);
+    const worker=async()=>{
+      while(cursor<toDownload.length){
+        const {remote,existing}=toDownload[cursor++];
+        const downloaded=await transport.readClass(remote.class_id);
+        if(!downloaded){
+          if(existing&&!existing.dirty&&!existing.outbox){await classStore.removeCleanClass(remote.class_id,existing.serial);changed=true;}
+          continue;
+        }
+        await classStore.installCleanClass(remote.class_id,downloaded.course,{
+          revision:downloaded.revision,student_revision:downloaded.student_revision??remote.student_revision??0,
+          active:downloaded.active,updated_at:remote.updated_at??null,member_count:remote.member_count??0
+        },existing?.serial);
+        changed=true;
+      }
+    };
+    await Promise.all(Array.from({length:concurrency},worker));
+    return changed;
+  }
+
+  async function evictRemovedClasses(localClasses,remoteRevisions,preservedInactiveOnly){
+    const remoteById=new Map(remoteRevisions.map(item=>[item.class_id,item]));
+    let changed=false;
+    for(const [localId,existing] of Object.entries(localClasses)){
+      if(preservedInactiveOnly&&existing?.active===0)continue;
+      if(!remoteById.has(localId)&&!existing?.dirty&&!existing?.outbox){
+        await classStore.removeCleanClass(localId,existing?.serial);
+        changed=true;
+      }
+    }
+    return changed;
+  }
+
+  function isCleanLocalMatch(existing,remote){
+    return Boolean(existing&&!existing.dirty&&!existing.outbox&&
+      existing.revision===remote.revision&&existing.active===remote.active&&recordCourse(existing));
+  }
+
+  async function reconcileLocalClasses(localClasses,remoteRevisions,preservedInactiveOnly){
+    let changed=await evictRemovedClasses(localClasses,remoteRevisions,preservedInactiveOnly);
+    const toDownload=[];
+    for(const remote of remoteRevisions){
+      const existing=localClasses[remote.class_id];
+      if(existing&&(existing.dirty||existing.outbox)||isCleanLocalMatch(existing,remote)){
+        if(await syncMetaIfChanged(existing,remote))changed=true;
+        continue;
+      }
+      toDownload.push({remote,existing});
+    }
+    if(await downloadChangedClasses(toDownload))changed=true;
+    return changed;
+  }
+
+  async function commitSyncedAssets(assetsPromise,preservedInactiveOnly,assetsRevisionKey){
+    if(!assetsPromise)return;
+    const assetResult=await assetsPromise;
+    if(!assetResult?.ok||assetResult.unchanged||!Array.isArray(assetResult.assets))return;
+    try{
+      await classStore.setAssets(assetResult.assets,{
+        revision:assetResult.assets_revision??undefined,
+        ...(!preservedInactiveOnly?{revisionKey:assetsRevisionKey}:{})
+      });
+    }catch(error){console.warn('Teacher asset metadata save deferred:',error.message);}
+  }
+
+  async function commitSyncMetadata({remoteInactiveRev,activityUpdated,syncedAt}){
+    try{
+      await classStore.setSyncMeta?.({
+        ...(remoteInactiveRev!==null&&activityUpdated?{inactive_classes_revision:remoteInactiveRev}:{}),
+        ...(activityUpdated?{activity_by_class:activityByClass}:{}),
+        last_synced_at:syncedAt
+      });
+    }catch(error){console.warn('Teacher sync metadata save deferred:',error.message);}
+  }
+
+  async function flushPendingSyncOutbox(acceptedOnly){
+    if(acceptedOnly||!online()||!transport.commitClass)return;
+    const beforeSync=await classStore.hydrate();
+    const pendingIds=Object.keys(beforeSync.classes||{}).filter(id=>beforeSync.classes[id]?.outbox?.status==='pending');
+    if(pendingIds.length)await controller.flushPending({classIds:pendingIds});
+  }
+
+  function resolveInitialAssetsPromise(local,remoteRevisions,forceAssets,fetchAssets){
+    const cachedAssetsRev=validRevision(local.meta?.assets_revision)?local.meta.assets_revision:null;
+    const hasCachedAssets=Array.isArray(local.meta?.assets)&&(cachedAssetsRev!==null||typeof local.meta?.assets_revision_key==='string');
+    const assetsRevisionKey=remoteRevisions.map(item=>`${item.class_id}:${item.revision}:${item.active}`).sort().join('|');
+    const remoteAssetsRev=validRevision(remoteRevisions?.assets_revision)?remoteRevisions.assets_revision:null;
+    const changed=remoteAssetsRev!==null
+      ?(cachedAssetsRev===null||remoteAssetsRev!==cachedAssetsRev)
+      :(!hasCachedAssets||local.meta?.assets_revision_key!==assetsRevisionKey);
+    const promise=(forceAssets||!hasCachedAssets)?fetchAssets(null):(changed?fetchAssets(hasCachedAssets?cachedAssetsRev:null):null);
+    return {assetsPromise:promise,assetsRevisionKey};
+  }
+
   return {
     namespace:resolvedNamespace,
 
@@ -248,178 +384,27 @@ export function createTeacherStudioStore({
 
     /** @param {{activeOnly?: boolean, forceAssets?: boolean, acceptedOnly?: boolean}} [options] */
     async sync({activeOnly=false,forceAssets=false,acceptedOnly}={}){
-      // Flush any previously queued outbox saves before pulling remote updates.
-      if(!acceptedOnly&&online()&&transport.commitClass){
-        const beforeSync=await classStore.hydrate();
-        const pendingOutboxIds=Object.keys(beforeSync.classes||{}).filter(id=>{
-          const rec=beforeSync.classes[id];
-          return rec?.outbox?.status==='pending';
-        });
-        if(pendingOutboxIds.length){
-          await controller.flushPending({classIds:pendingOutboxIds});
-        }
-      }
-
+      await flushPendingSyncOutbox(acceptedOnly);
       const fetchAssets=knownRevision=>Promise.resolve()
         .then(()=>transport.readAssets(validRevision(knownRevision)?{knownRevision}:undefined))
         .then(normalizeAssetResponse)
-        .catch(error=>{
-          console.warn('Teacher asset metadata refresh deferred:',error.message);
-          return {ok:false,unchanged:false,assets:null,assets_revision:null};
-        });
+        .catch(error=>{console.warn('Teacher asset metadata refresh deferred:',error.message);return {ok:false,unchanged:false,assets:null,assets_revision:null};});
 
       const local=await classStore.hydrate();
       const localClasses=local.classes||{};
-      const cachedAssetsRev=validRevision(local.meta?.assets_revision)?local.meta.assets_revision:null;
-      const hasCachedAssets=Array.isArray(local.meta?.assets)&&(cachedAssetsRev!==null||typeof local.meta?.assets_revision_key==='string');
       const cachedInactiveRev=validRevision(local.meta?.inactive_classes_revision)?local.meta.inactive_classes_revision:null;
       activityByClass=structuredClone(local.meta?.activity_by_class||{});
-      let assetsPromise=(forceAssets||!hasCachedAssets)?fetchAssets(null):null;
       const {revisions:remoteRevisions,preserveInactive:preservedInactiveOnly}=await readTeacherRevisionScope(
         transport,{activeOnly,cachedInactiveRevision:cachedInactiveRev});
-      const remoteAssetsRev=validRevision(remoteRevisions?.assets_revision)?remoteRevisions.assets_revision:null;
       const remoteInactiveRev=validRevision(remoteRevisions?.inactive_classes_revision)?remoteRevisions.inactive_classes_revision:null;
-      const hasInlineActivity=remoteRevisions.length===0||remoteRevisions.every(item=>item.activity&&typeof item.activity==='object');
-      let activityUpdated=false;
-      if(hasInlineActivity){
-        const nextActivity={};
-        if(preservedInactiveOnly){
-          for(const [cid,rec] of Object.entries(localClasses)){
-            if(rec?.active===0&&activityByClass[cid])nextActivity[cid]=activityByClass[cid];
-          }
-        }
-        for(const item of remoteRevisions){
-          if(item.activity&&Object.keys(item.activity).length){
-            nextActivity[item.class_id]=item.activity;
-          }
-        }
-        activityByClass=nextActivity;
-        activityUpdated=true;
-      }else if(typeof transport.readActivity==='function'){
-        try{
-          const classes=await transport.readActivity(preservedInactiveOnly?{activeOnly:true}:undefined);
-          if(classes&&typeof classes==='object'){
-            if(preservedInactiveOnly){
-              const nextActivity={};
-              for(const [cid,rec] of Object.entries(localClasses)){
-                if(rec?.active===0&&activityByClass[cid])nextActivity[cid]=activityByClass[cid];
-              }
-              for(const [cid,map] of Object.entries(classes)){
-                nextActivity[cid]=map;
-              }
-              activityByClass=nextActivity;
-            }else{
-              activityByClass=classes;
-            }
-            activityUpdated=true;
-          }
-        }catch(error){
-          console.warn('Teacher assignment activity refresh deferred:',error.message);
-        }
-      }
+      const activityUpdated=await refreshSyncActivity(remoteRevisions,localClasses,preservedInactiveOnly);
+      const {assetsPromise,assetsRevisionKey}=resolveInitialAssetsPromise(local,remoteRevisions,forceAssets,fetchAssets);
 
-      const assetsRevisionKey=remoteRevisions
-        .map(item=>`${item.class_id}:${item.revision}:${item.active}`)
-        .sort()
-        .join('|');
-      const assetsChangedByServerRev=remoteAssetsRev!==null
-        ?(cachedAssetsRev===null||remoteAssetsRev!==cachedAssetsRev)
-        :(!hasCachedAssets||local.meta?.assets_revision_key!==assetsRevisionKey);
-      if(!assetsPromise&&assetsChangedByServerRev){
-        assetsPromise=fetchAssets(hasCachedAssets?cachedAssetsRev:null);
-      }
-
-      const remoteById=new Map(remoteRevisions.map(item=>[item.class_id,item]));
-      let changed=false;
-
-      // Evict only clean classes deleted remotely; preserve unsaved drafts/outboxes and
-      // (when activeOnly matched cached inactive_classes_revision) cached inactive classes.
-      for(const [localId,existing] of Object.entries(localClasses)){
-        if(preservedInactiveOnly&&existing?.active===0)continue;
-        if(!remoteById.has(localId)&&!existing?.dirty&&!existing?.outbox){
-          await classStore.removeCleanClass(localId,existing?.serial);
-          changed=true;
-        }
-      }
-
-      // Download only clean classes whose teacher_revision changed or are not cached locally.
-      const toDownload=[];
-      for(const remote of remoteRevisions){
-        const existing=localClasses[remote.class_id];
-        if(existing&&(existing.dirty||existing.outbox)){
-          if((existing.member_count??0)!==(remote.member_count??0)||(existing.updated_at??null)!==(remote.updated_at??null)){
-            await classStore.updateClassMeta(remote.class_id,{
-              member_count:remote.member_count??0,
-              updated_at:remote.updated_at??null
-            });
-            changed=true;
-          }
-          continue;
-        }
-        const existingCourse=recordCourse(existing);
-        if(existing&&existing.revision===remote.revision&&existing.active===remote.active&&existingCourse){
-          if((existing.member_count??0)!==(remote.member_count??0)||(existing.updated_at??null)!==(remote.updated_at??null)){
-            await classStore.updateClassMeta(remote.class_id,{
-              member_count:remote.member_count??0,
-              updated_at:remote.updated_at??null
-            });
-            changed=true;
-          }
-          continue;
-        }
-        toDownload.push({remote,existing});
-      }
-
-      if(toDownload.length){
-        const concurrency=Math.min(4,toDownload.length);
-        let cursor=0;
-        const worker=async()=>{
-          while(cursor<toDownload.length){
-            const {remote,existing}=toDownload[cursor++];
-            const downloaded=await transport.readClass(remote.class_id);
-            if(!downloaded){
-              if(existing&&!existing.dirty&&!existing.outbox){
-                await classStore.removeCleanClass(remote.class_id,existing.serial);
-                changed=true;
-              }
-              continue;
-            }
-            await classStore.installCleanClass(remote.class_id,downloaded.course,{
-              revision:downloaded.revision,
-              student_revision:downloaded.student_revision??remote.student_revision??0,
-              active:downloaded.active,
-              updated_at:remote.updated_at??null,
-              member_count:remote.member_count??0
-            },existing?.serial);
-            changed=true;
-          }
-        };
-        await Promise.all(Array.from({length:concurrency},worker));
-      }
-
-      if(assetsPromise){
-        const assetResult=await assetsPromise;
-        if(assetResult?.ok&&!assetResult.unchanged&&Array.isArray(assetResult.assets)){
-          // Commit the response and its revision together. Never acknowledge a
-          // failed fetch or write, including the legacy revision-key fallback.
-          try{
-            await classStore.setAssets(assetResult.assets,{
-              revision:assetResult.assets_revision??undefined,
-              ...(!preservedInactiveOnly?{revisionKey:assetsRevisionKey}:{})
-            });
-          }catch(error){console.warn('Teacher asset metadata save deferred:',error.message);}
-        }
-      }
+      const changed=await reconcileLocalClasses(localClasses,remoteRevisions,preservedInactiveOnly);
+      await commitSyncedAssets(assetsPromise,preservedInactiveOnly,assetsRevisionKey);
 
       const syncedAt=Date.now();
-      try{
-        await classStore.setSyncMeta?.({
-          ...(remoteInactiveRev!==null&&activityUpdated?{inactive_classes_revision:remoteInactiveRev}:{}),
-          ...(activityUpdated?{activity_by_class:activityByClass}:{}),
-          last_synced_at:syncedAt
-        });
-      }catch(error){console.warn('Teacher sync metadata save deferred:',error.message);}
-
+      await commitSyncMetadata({remoteInactiveRev,activityUpdated,syncedAt});
       controller.notifySync?.({syncedAt,origin:'teacher-studio'});
 
       const next=extractSnapshot(await classStore.hydrate(),acceptedOnly);
