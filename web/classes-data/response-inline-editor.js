@@ -207,7 +207,7 @@ export function createResponseInlineEditor({
   isNew = false,
   onSave = null,
   onCancel = null,
-  onNotify = (_message, _isError) => {}
+  onNotify = (_message, _isError) => { void _message; void _isError; }
 }) {
   readOnly = readOnly || !onSave;
   const entryKey = entry && entry.id ? entry.id : 'new-response-' + crypto.randomUUID();

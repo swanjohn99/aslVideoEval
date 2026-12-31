@@ -666,7 +666,7 @@ function appendClassOrganizerExtras(item,enabled,nameExtras,metaExtras){
     metaExtras.push(organizer.associations(item,null,{clickable:enabled,showEditButton:enabled}));
   }
 }
-/** @param {any} [opts] */
+/** @param {any} kind @param {any} item @param {any} course @param {any} [opts] */
 function branchRow(kind,item,course,{expanded,toggle,cs=null,graceCount=0}={}){
   const perms=nodePermissions(kind,item,{course});
   const children=kind==='class'?'units':'lessons and assignments';

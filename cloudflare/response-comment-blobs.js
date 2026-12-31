@@ -985,7 +985,7 @@ export async function saveStudentResponse(
     client_request_id,assignment_version,expected_student_revision);
   const existing=context.assignment_id===null?null:context;
   const replayed=await checkStudentResponsePreconditions(db,{
-    existing,studentId,class_id,assignmentId,assignment_version,expected_student_revision,client_request_id,patch
+    existing,class_id,assignmentId,assignment_version,expected_student_revision,client_request_id,patch
   });
   if(replayed)return replayed;
 

@@ -127,7 +127,7 @@ export function createClassBlobController({
   releaseId=RELEASE_ID,
   online=()=>globalThis.navigator?.onLine!==false,
   onUpdate=()=>{},
-  onError=(_error)=>{}
+  onError=(_error)=>{void _error;}
 }){
   const activeReleaseId=typeof releaseId==='string'&&releaseId?releaseId:null;
   const isStaleOutbox=outbox=>Boolean(activeReleaseId&&outbox&&outbox.release_id!==activeReleaseId);

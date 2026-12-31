@@ -194,18 +194,20 @@ async function persistAcceptedStudentSubmission({
   return {store, receipt};
 }
 
-export async function acceptStudentVideoSubmission({
-  file,
-  storage,
-  userId,
-  selected,
-  intent = null,
-  capturedMs = null,
-  expectedStudentRevision = 0,
-  now = Date.now(),
-  ids = null,
-  onBeforeStoreWrite = null
-} = {}) {
+/** @param {any} [options] */
+export async function acceptStudentVideoSubmission(options = {}) {
+  const {
+    file,
+    storage,
+    userId,
+    selected,
+    intent = null,
+    capturedMs = null,
+    expectedStudentRevision = 0,
+    now = Date.now(),
+    ids = null,
+    onBeforeStoreWrite = null
+  } = options;
   if (!file) throw new Error('Select or record a video before submitting.');
   if (!selected?.id || !userId) throw new Error('Assignment context is unavailable.');
   const editingRecord = intent?.editingRecord || null;
@@ -288,20 +290,22 @@ function validateLessonVideoCommentContext({file, selected, userId, isTeacher, i
   }
 }
 
-export async function acceptLessonVideoComment({
-  file,
-  storage,
-  commentController,
-  userId,
-  isTeacher = false,
-  selected,
-  intent = null,
-  capturedMs = null,
-  expectedRevision = 0,
-  now = Date.now(),
-  ids = null,
-  onBeforeStoreWrite = null
-} = {}) {
+/** @param {any} [options] */
+export async function acceptLessonVideoComment(options = {}) {
+  const {
+    file,
+    storage,
+    commentController,
+    userId,
+    isTeacher = false,
+    selected,
+    intent = null,
+    capturedMs = null,
+    expectedRevision = 0,
+    now = Date.now(),
+    ids = null,
+    onBeforeStoreWrite = null
+  } = options;
   validateLessonVideoCommentContext({file, selected, userId, isTeacher, intent});
   const editingRecord = intent?.editingRecord || null;
   const mode = editingRecord ? 'update' : 'append';
