@@ -79,7 +79,7 @@ test('Linked assignment opens its saved class instructions only in the viewer (#
   const linked=page.locator('[data-content-id]').filter({has:page.locator('a[href*="entry="]')});
   await linked.waitFor();
   await page.getByText('All changes saved',{exact:true}).waitFor({state:'attached'});
-  assert.equal(await linked.locator('.classes-edit-in-studio').count(),0);
+  assert.equal(await linked.locator('.classes-edit-in-studio').getAttribute('aria-label'), 'View in Studio: Greeting');
   phase('2. Open the linked row in a reader.','Original classroom text appears without leaving Classes.');
   const tab=await reader();
   const url=tab.url();
