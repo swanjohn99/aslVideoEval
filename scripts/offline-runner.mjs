@@ -40,7 +40,7 @@ export function workerArgs(args, cpus=availableParallelism(), bytes=freemem()) {
   return ['--test-concurrency=2', ...args];
 }
 
-export async function runOffline(args, {template=false, limit=270000, heartbeat=15000, budget=process.env.CI ? 780000 : 3600000} = {}) {
+export async function runOffline(args, {template=false, limit=240000, heartbeat=15000, budget=process.env.CI ? 780000 : 3600000} = {}) {
   const root = mkdtempSync(join(tmpdir(),'offline-suite-'));
   const events = join(root,'events');
   mkdirSync(events);
@@ -126,7 +126,9 @@ export async function runOffline(args, {template=false, limit=270000, heartbeat=
         if (await execute([setup]) !== 0 || stopped) return 1;
       } finally { clearTimeout(deadline); }
     }
-    const code = await execute([args[0], '--test-timeout=240000', '--import='+preload, ...workerArgs(args.slice(1))]);
+    // Node's CLI timeout also limits the entire file. The monitor resets its
+    // deadline for every test so longer files keep their full coverage.
+    const code = await execute([args[0], '--import='+preload, ...workerArgs(args.slice(1))]);
     readEvents();
     return stopped || code !== 0 ? 1 : 0;
   } finally {
