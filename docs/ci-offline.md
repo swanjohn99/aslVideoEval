@@ -103,3 +103,7 @@ The supervisor runs Node's normal test discovery. On machines with fewer than 2 
 The classroom and loopback fixtures report setup and teardown timings. Cleanup tries each stage even after earlier failures, with 30 seconds for browser shutdown and ten seconds for each other stage. Browser profiles, temporary state and server ports remain isolated. The supervisor owns the temporary directory so it can remove leftovers from a terminated worker. No application files or deployment commands change.
 
 Existing 150 ms and 500 ms Library and Assignment polling delays wait between condition checks. Short evaluation delays include negative observation windows and idle preload. Replacing them requires distinct behavioral evidence and separate test approval. They do not explain gaps of over 13 minutes.
+
+## Local proxy disconnect regression
+
+A Windows keyboard feedback worker retained a loopback listener after its test body finished. The supervisor reported the test and failed the run after 90 seconds of teardown. The separate regression in `tests/ci-dev-proxy-disconnect.test.js` disconnects a local HTTP client before releasing a pending upstream response. The original proxy left that response locked. The corrected proxy cancels the abandoned response and starts server shutdown before draining client connections. Run it with `node --test tests/ci-dev-proxy-disconnect.test.js`.

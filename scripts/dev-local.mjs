@@ -654,6 +654,11 @@ export async function startLocalDevServer(userOptions = {}) {
       redirect: 'manual',
     });
 
+    if (res.destroyed) {
+      await response.body?.cancel();
+      return;
+    }
+
     const outHeaders = {};
     for (const [name, value] of response.headers.entries()) {
       const lower = name.toLowerCase();
@@ -747,8 +752,10 @@ export async function startLocalDevServer(userOptions = {}) {
   async function close() {
     if (closed) return;
     closed = true;
-    server.closeAllConnections?.();
-    await new Promise(resolveClose => server.close(() => resolveClose()));
+    await new Promise((resolveClose, rejectClose) => {
+      server.close(error => error ? rejectClose(error) : resolveClose());
+      server.closeAllConnections?.();
+    });
     await mf.dispose();
   }
 
