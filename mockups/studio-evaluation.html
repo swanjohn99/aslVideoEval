@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teacher Studio · Assignment review concepts</title>
+<style>
+:root {
+  --ink:var(--foreground,#17324d);
+  --quiet:color-mix(in srgb,var(--muted-foreground,#52677b) 77%,var(--ink));
+  --line:color-mix(in srgb,var(--border,#c6d4e0) 84%,var(--ink));
+  --paper:var(--card,#fff);
+  --wash:var(--secondary,#edf4fa);
+  --blue:color-mix(in srgb,var(--info,#075b9d) 67%,#002d54);
+  --tint:color-mix(in srgb,var(--blue) 10%,var(--paper));
+  --green:var(--success,#166534);
+  --round:var(--radius,10px);
+}
+* { box-sizing:border-box }
+body { margin:0 auto; max-width:860px; color:var(--ink); font:15px/1.45 var(--font-sans,system-ui,sans-serif) }
+button,input,select { font:inherit; color:inherit; background:var(--paper); border:1px solid var(--line); border-radius:8px; padding:8px 11px; min-height:39px; min-width:0 }
+button,select,summary { cursor:pointer }
+button:hover,summary:hover { background:var(--tint); border-color:var(--blue) }
+:focus-visible { outline:3px solid var(--ring,#0873bf); outline-offset:-3px }
+button[aria-pressed=true],.primary { color:white; background:var(--blue); border-color:var(--blue); font-weight:650 }
+.primary:hover { filter:brightness(.92) }
+header,.flex,.filters,footer { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+header { margin:4px 0 15px }
+header button { font-size:14px }
+small,footer,.meta { font-size:14px; color:var(--quiet) }
+header small,.push { margin-left:auto }
+h1,h2,p { margin:0 }
+h1 { font-size:23px; letter-spacing:-.5px }
+h2 { font-size:18px }
+section { background:var(--paper); padding:16px; border-radius:var(--round); border:1px solid var(--line) }
+.filters { margin:12px 0; gap:6px }
+.filters button { font-size:14px; font-weight:600 }
+.filters span { margin-left:5px; font-variant-numeric:tabular-nums; opacity:.88 }
+input { flex:1 1 170px }
+select { max-width:100% }
+.results { margin-top:12px; border-top:1px solid var(--line); max-height:449px; overflow:auto; scrollbar-gutter:stable }
+.entry { display:flex; align-items:center; width:100%; text-align:left; border:none; border-radius:0; border-bottom:1px solid var(--line); padding:12px 6px; gap:12px }
+.entry:hover { border-color:var(--line) }
+.copy { flex:1; min-width:0; overflow-wrap:anywhere }
+.copy strong,.copy small { display:block }
+.copy strong { font-size:16px; margin-bottom:2px }
+.status { font-size:14px; color:color-mix(in srgb,var(--blue) 70%,var(--ink)); font-weight:650; white-space:nowrap }
+.done { color:color-mix(in srgb,var(--green) 52%,var(--ink)) }
+.empty { color:var(--quiet); font-weight:500 }
+.arrow { font-size:22px; color:var(--quiet) }
+.tiles { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; border:0; padding:1px }
+.tiles .entry { display:grid; grid-template-columns:1fr auto; border:1px solid var(--line); border-radius:10px; padding:13px; gap:8px }
+.tiles .copy { grid-column:1/-1; align-self:start }
+.tiles .entry:hover { border-color:var(--blue) }
+.back { border:0; color:var(--blue); padding:0; font-weight:600; min-height:36px }
+details { margin:13px 0 17px; border-radius:8px; background:var(--warning-surface,#fff5e4); color:var(--warning-foreground,#674618); padding:10px 12px }
+summary { font-weight:600 }
+details p { margin-top:7px }
+.avatar { width:36px; height:36px; display:grid; place-items:center; border-radius:50%; background:var(--wash); font-weight:650; font-size:14px }
+[aria-expanded=true] { background:var(--tint); box-shadow:inset 3px 0 var(--blue) }
+.response { padding:14px; border-bottom:1px solid var(--line) }
+.response p { margin:6px 0 14px }
+.response .flex { margin-top:12px }
+.placeholder { background:var(--wash); padding:20px; text-align:center; border-radius:8px; margin:8px 0 }
+footer { justify-content:space-between; padding-top:10px }
+.notice { padding:25px 6px; text-align:center }
+progress { width:105px; height:10px; accent-color:color-mix(in srgb,var(--green) 52%,var(--ink)) }
+@media(max-width:550px) {
+  header small { margin:0; width:100% }
+  header button { flex:1; padding:7px 4px }
+  .tiles { grid-template-columns:1fr }
+  .entry { gap:6px; flex-wrap:wrap }
+  .copy { flex-basis:60% }
+  .entry .status { font-size:13px }
+  .avatar { display:none }
+  .filters button { flex:auto; padding:7px }
+  section { padding:12px }
+  input,select { width:100% }
+  .arrow { display:none }
+  h1 { font-size:21px }
+}
+</style>
+</head>
+<body>
+<header>
+  <button id="rows" aria-pressed="true">A · Compact rows</button>
+  <button id="tiles" aria-pressed="false">B · Tiles &amp; focus</button>
+  <small>Sample data · Changes reset on reload</small>
+</header>
+<section aria-label="Teacher Studio assignment panel">
+  <div id="controls"></div>
+  <div id="results" class="results"></div>
+  <footer id="summary" aria-live="polite"></footer>
+</section>
+<script>
+const byId = id => document.getElementById(id);
+const courses = ['ASL 101 · Period 2','ASL 101 · Period 5','ASL 201 · Period 3'];
+const topics = [
+  ['Greetings across contexts','Introductions','How would you greet a friend differently from someone you are meeting for the first time?'],
+  ['Fingerspell your name','Introductions','Introduce yourself and fingerspell your name.'],
+  ['Describe your morning','Daily routines','Describe three things you do before school.'],
+  ['Giving directions','Places','Give directions from the classroom to the library.'],
+  ['Introduce a classmate','Introductions','Introduce a classmate and share one interest.'],
+  ['Weekend plans','Daily routines','Explain your plans for Saturday and Sunday.'],
+  ['Tell a story from two perspectives','Storytelling','Use role shifts to show two perspectives.'],
+  ['Where is the café?','Places','Describe the location of the café.']
+];
+const names = 'Maya Chen|Jordan Lee|Alex Rivera|Avery King|Noah Patel|Lena Brooks|Sam Diaz|Zoe Kim|Kai Martin|Ari Ellis|Ava Davis|Omar Ali|Eva Park|Nico Shaw|Jules Bell|Imani Cole|Max Stone|Amir Hill|Ana Costa|Ben Wells|Liv Carter|Bea Lane|Ray Reed|Lou Young|Tara Shah|Ian May|Ken Wu|Sara Gill|Ali Dean|Drew Page|June Hall|Rose Fox'.split('|');
+const written = [
+  'With a friend I would wave and smile. When meeting someone new I would introduce myself and fingerspell my name.',
+  'I signed my first name slowly, then repeated it at a natural pace.',
+  'I get up, make breakfast and walk to the bus stop.',
+  'Turn left at the stairs and walk past the office. The library is on your right.',
+  'My classmate enjoys drawing portraits.',
+  'On Saturday I have a game. On Sunday I plan to visit my cousins.',
+  'I shifted to my left for the first speaker and to my right for the second.',
+  'The café is across the street from the park, next to the bookstore.'
+];
+const assignments = Array.from({length:24},(_,id)=>{
+  const topic = Math.floor(id/3);
+  const count = [32,24,0,28,19,16,0,32][id%8];
+  const pending = [12,0,0,4,19,0,0,8][id%8];
+  const students = names.slice(0,count).map((name,i)=>({
+    name, id:i, done:i>=pending, video:i%3!==0, both:i%5===0
+  }));
+  return {id, topic, course:courses[id%3], title:topics[topic][0], unit:topics[topic][1],
+    due:'Jan '+(6+topic*2)+' · 5 PM ET', students};
+});
+let roster=false, tiles=false, current=null, selected=null, course='', listTop=0;
+let assignmentFilter=0, studentFilter=0, assignmentQuery='', studentQuery='';
+const controls=byId('controls'), results=byId('results'), summary=byId('summary');
+const remaining = a=>a.students.filter(s=>!s.done).length;
+const status = a=>!a.students.length?3:remaining(a)?1:2;
+const assignmentLabels=['All','Needs review','All reviewed','No submissions'];
+const studentLabels=['All','Needs review','Reviewed'];
+function filters(labels,counts,active){
+  return '<div class="filters">'+labels.map((label,i)=>
+    '<button data-filter="'+i+'" aria-pressed="'+(active===i)+'">'+label+' <span>'+counts[i]+'</span></button>'
+  ).join('')+'</div>';
+}
+function render(){
+  byId('rows').setAttribute('aria-pressed',!tiles);
+  byId('tiles').setAttribute('aria-pressed',tiles);
+  const a=current;
+  const instructionsOpen=controls.querySelector('details')?.open;
+  if(!a){
+    const pool=assignments.filter(item=>!course||item.course===course);
+    controls.innerHTML='<h1>All assignments</h1>'+
+      filters(assignmentLabels,assignmentLabels.map((_,i)=>pool.filter(item=>!i||status(item)===i).length),assignmentFilter)+
+      '<div class="flex"><input type="search" id="search" placeholder="Find assignment or unit" aria-label="Find assignment or unit">'+
+      '<select id="course" aria-label="Filter by class"><option value="">All classes</option>'+courses.map(c=>'<option>'+c+'</option>').join('')+'</select></div>';
+    byId('course').value=course;
+    byId('course').onchange=e=>{course=e.target.value; render(); byId('course').focus()};
+  } else {
+    const left=remaining(a), total=a.students.length;
+    controls.innerHTML='<button class="back" id="back">‹ All assignments</button>'+
+      '<h1>'+a.title+'</h1><div class="meta">'+a.course+' / '+a.unit+' · Due '+a.due+'</div>'+
+      '<details><summary>Teacher instructions</summary><p>'+topics[a.topic][2]+'</p></details>'+
+      '<div class="flex"><h2>Student submissions</h2>'+
+      (total?'<small class="push">'+(total-left)+' of '+total+' reviewed</small><progress aria-label="Reviewed" max="'+total+'" value="'+(total-left)+'"></progress>':'')+'</div>'+
+      (total?filters(studentLabels,[total,left,total-left],studentFilter)+
+      '<div class="flex"><input type="search" id="search" placeholder="Find a student" aria-label="Find a student"></div>':'');
+    if(instructionsOpen) controls.querySelector('details').open=true;
+    byId('back').onclick=()=>{
+      const id=current.id;
+      current=null; selected=null; render(); results.scrollTop=listTop;
+      (results.querySelector('[data-assignment="'+id+'"]')||byId('search')).focus({preventScroll:true});
+    };
+  }
+  const search=byId('search');
+  if(search){
+    search.value=a?studentQuery:assignmentQuery;
+    search.oninput=()=>{
+      if(a) studentQuery=search.value;
+      else assignmentQuery=search.value;
+      selected=null; draw();
+    };
+  }
+  draw();
+}
+function assignmentRow(a){
+  const state=status(a);
+  const label=state===1?remaining(a)+' to review':state===2?'✓ All reviewed':'No submissions';
+  return '<button class="entry" data-assignment="'+a.id+'"><span class="copy"><strong>'+a.title+
+    '</strong><small>'+a.course+' / '+a.unit+(tiles?'</small><small>Due ':' · Due ')+a.due+'</small></span>'+
+    '<span class="status '+(state===2?'done':state===3?'empty':'')+'">'+label+'</span><span class="arrow">›</span></button>';
+}
+function response(s){
+  const video='<div class="placeholder">▷ &nbsp; Video submission · 0:'+(23+s.id)+' · Preview only</div>';
+  return '<div class="response">'+(s.both||!s.video?'<small>Written submission</small><p>'+written[current.topic]+'</p>':'')+
+    (s.both||s.video?video:'')+'<div class="flex"><button class="primary" data-toggle="'+s.id+'">'+
+    (s.done?'Reopen review':'Mark review done')+'</button>'+
+    '<button class="push" data-next>Next student ›</button></div></div>';
+}
+function studentRow(s){
+  const open=s===selected;
+  return '<button class="entry" data-student="'+s.id+'" aria-expanded="'+open+'">'+
+    '<span class="avatar">'+s.name.split(' ').map(word=>word[0]).join('')+'</span>'+
+    '<span class="copy"><strong>'+s.name+'</strong><small>'+(s.both?'Written + video':s.video?'Video':'Written')+
+    ' · Jan '+(5+current.topic*2)+' · '+(4-Math.floor(s.id/10))+':'+(59-s.id)+' PM</small></span>'+
+    '<span class="status '+(s.done?'done':'')+'">'+(s.done?'✓ Reviewed':'Needs review')+
+    '</span><span class="arrow">'+(open?'⌃':'⌄')+'</span></button>'+(open?response(s):'');
+}
+let visible=[];
+function draw(){
+  results.className='results'+(!current&&tiles?' tiles':'');
+  if(!current){
+    visible=assignments.filter(a=>(!course||course===a.course)&&(!assignmentFilter||status(a)===assignmentFilter)&&
+      (a.title+' '+a.unit).toLowerCase().includes(assignmentQuery.trim().toLowerCase()));
+    results.innerHTML=visible.map(assignmentRow).join('');
+    summary.textContent=visible.length+' of '+assignments.length+' assignments';
+  } else {
+    visible=current.students.filter(s=>(!studentFilter||Number(s.done)+1===studentFilter)&&
+      s.name.toLowerCase().includes(studentQuery.trim().toLowerCase())).sort((a,b)=>Number(a.done)-Number(b.done));
+    if(tiles&&!roster&&visible.length){
+      if(!visible.includes(selected)) selected=visible[0];
+      results.innerHTML='<div class="flex"><button id="roster">View student list</button><small class="push">Student '+
+        (visible.indexOf(selected)+1)+' of '+visible.length+'</small></div>'+studentRow(selected);
+    } else results.innerHTML=visible.map(studentRow).join('');
+    summary.textContent=remaining(current)===1?'1 student needs review':remaining(current)+' students need review';
+  }
+  if(!visible.length) results.innerHTML='<p class="notice">'+
+    (current&&!current.students.length?'No submissions yet.':current&&studentFilter===1&&!studentQuery?'All caught up.':'No matches. Try another filter or search.')+'</p>';
+  results.scrollTop=0;
+}
+function focusStudent(){
+  const row=results.querySelector('[aria-expanded=true]');
+  if(row && !tiles) { results.scrollTop+=row.getBoundingClientRect().top-results.getBoundingClientRect().top-1; row.focus({preventScroll:true}) }
+  else byId('search')?.focus();
+}
+controls.addEventListener('click',event=>{
+  const button=event.target.closest('[data-filter]');
+  if(!button)return;
+  const i=Number(button.dataset.filter);
+  if(current)studentFilter=i;
+  else assignmentFilter=i;
+  selected=null; render(); controls.querySelector('[data-filter="'+i+'"]').focus();
+});
+results.addEventListener('click',event=>{
+  const button=event.target.closest('button');
+  if(!button)return;
+  const data=button.dataset;
+  if('assignment' in data){
+    listTop=results.scrollTop; current=assignments[data.assignment]; studentQuery=''; studentFilter=0; roster=false;
+    selected=null; render(); byId('back').focus();
+  } else if('student' in data||button.id==='roster'){
+    const student=current.students[data.student]||selected;
+    if(tiles){roster=!roster; selected=roster?null:student}
+    else selected=selected===student?null:student;
+    const top=results.scrollTop;
+    render();
+    if(selected && !tiles)focusStudent();
+    else if(selected) results.querySelector('[data-toggle]').focus({preventScroll:true});
+    else {results.scrollTop=top; results.querySelector('[data-student="'+(student?.id??0)+'"]')?.focus()}
+  } else if('toggle' in data||'next' in data){
+    const index=visible.indexOf(selected);
+    const next='toggle' in data && !selected.done
+      ? visible.find((s,i)=>i>index&&!s.done)||visible.find(s=>s!==selected&&!s.done)||selected
+      : visible[(index+1)%visible.length];
+    if('toggle' in data){
+      selected.done=!selected.done;
+      if(!selected.done && studentFilter===2 && visible.length===1) studentFilter=0;
+    }
+    selected=next; render();
+    if(!visible.includes(selected)){ selected=visible[0]||null; draw() }
+    if(!tiles)focusStudent();
+    else (results.querySelector('[data-toggle]')||byId('search')).focus({preventScroll:true});
+  }
+});
+for(const id of ['rows','tiles']) byId(id).onclick=()=>{tiles=id==='tiles'; roster=false; render(); if(selected)focusStudent()};
+render();
+</script>
+</body>
+</html>
