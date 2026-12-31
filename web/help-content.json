@@ -355,6 +355,13 @@
       "summary": "How students record and submit video or written responses, and how expected response formats and recording restrictions work.",
       "sections": [
         {
+          "id": "finding-studio-work",
+          "heading": "Finding your lesson or assignment in Studio",
+          "summary": "Use the Lesson or Assignment tab in the side panel to browse your available items. Each row shows the class, unit, item title and applicable deadline. Select an item to open its dedicated workspace wi",
+          "html": "<p>Use the Lesson or Assignment tab in the side panel to browse your available items. Each row shows the class, unit, item title and applicable deadline. Select an item to open its dedicated workspace with teacher instructions and the discussion or submissions. Choose <strong>All lessons</strong> or <strong>All assignments</strong> to return to the list without changing the selected content.</p>",
+          "text": "Use the Lesson or Assignment tab in the side panel to browse your available items. Each row shows the class, unit, item title and applicable deadline. Select an item to open its dedicated workspace with teacher instructions and the discussion or submissions. Choose All lessons or All assignments to return to the list without changing the selected content."
+        },
+        {
           "id": "format-and-restrictions",
           "heading": "Expected response format versus recording restrictions",
           "summary": "Expected response format (such as Video response only, Written response only, Video and written, or Student's choice) is instructional guidance. Both video and written tools stay available so students",

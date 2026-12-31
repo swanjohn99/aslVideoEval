@@ -4,7 +4,7 @@ Base: `prototype` at `60a6289d245a07ad562bab871ff22a5b2229e6dc`. Target: `feat/s
 
 ## Confirmed design direction
 
-The owner approved the visual mockup in chat and requested a branch from prototype. This plan records the implementation and proposed verification; agreement to the verification scenarios is **pending** under the feature-branch testing strategy.
+The owner approved the visual mockup in chat and requested a branch from prototype. This plan records the implementation and proposed verification; agreement to the verification scenarios was **approved in chat on 2026-12-31** under the feature-branch testing strategy.
 
 - Browse mode: Lessons / Assignments tabs and a compact list of every item already visible to the current role. Remove the separate class/unit/count heading; each item shows class / unit, title, date/status where applicable. Allow wrapping and variable height; no clipped class, unit or item titles.
 - Focus mode: opening one item replaces the other tiles and tabs with a labeled Back / All lessons or All assignments navigation action, the selected item's full hierarchy, title and existing date/status information. Use the existing shared viewer and discussion. Keep the divider and position/refresh controls accessible and preserve the browse list's tab and scroll position on return.
@@ -19,7 +19,7 @@ The owner approved the visual mockup in chat and requested a branch from prototy
 3. Simplify instruction and student rows while retaining actions, grouping, review states, rich previews, selected state, and video playback. Preserve responsive stacked layout and divider preferences.
 4. Update confirmed UI behavior in `docs/business-rules.md` and affected Help articles/build output. Review the full diff, run focused and required acceptance checks, then commit/push the feature branch. Never edit existing tests or fixtures without explicit separate owner permission.
 
-## Proposed verification matrix (owner agreement pending)
+## Agreed verification matrix (owner approved in chat)
 
 | Journey / expected result | Risk / rule | Evidence and planned checks |
 | --- | --- | --- |
@@ -32,4 +32,4 @@ The owner approved the visual mockup in chat and requested a branch from prototy
 
 Mandatory PR selection: use existing applicable test suites; any new automated tests must use the existing discoverable acceptance paths and RED/GREEN conventions, with Wiki and functional coverage matrix updated. Manual visual checks use isolated synthetic data and do not substitute for automated permission/persistence assertions. No production data or deployment, no existing-test modifications, no change to embedded authoring policy, and no new backend behavior.
 
-Validation status: not started; branch created from the specified base. Checkout attempt was blocked by the environment's TLS certificate chain; connector reads are available. Full runtime/hosted validation has not been run.
+Validation: initial implementation reuses existing shared selection/expansion and return handlers, adds full item breadcrumb and labeled return, hides browse tabs in focus mode, and flattens the side discussion presentation. `node --check web/app.js` passed; the unmodified `studio-navigation.test.js` and `studio-layout.test.js` passed all 7 tests on extracted branch files. Full checkout was blocked by the environment's TLS certificate chain. Native browser verification, permission and draft regression scenarios, full preflight, and hosted acceptance remain outstanding. No existing tests were changed. Do not merge into prototype.

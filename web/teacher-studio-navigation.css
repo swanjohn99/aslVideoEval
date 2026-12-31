@@ -2,14 +2,20 @@
    existing discussion. Do not move or remount the live discussion DOM. */
 .teacher-content-button{
   display:flex;align-items:center;gap:8px;flex:0 0 auto;width:100%;min-width:0;height:auto;
-  padding:7px 9px;min-height:44px;text-align:left;border:1px solid var(--line);
-  border-radius:7px;background:var(--panel);color:var(--text);
+  padding:9px 10px;min-height:44px;text-align:left;border:0;border-bottom:1px solid var(--line);
+  border-radius:0;background:var(--panel);color:var(--text);
 }
-.teacher-content-button:hover,.teacher-content-button:focus-visible{border-color:var(--mint)}
+.teacher-content-button:hover{background:var(--ui-soft)}
+.teacher-content-button:focus-visible{outline:2px solid var(--mint);outline-offset:-2px}
 .teacher-content-names{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
-.teacher-content-class,.teacher-content-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.teacher-content-class{font-size:.72rem;color:var(--muted);font-weight:400}
-.teacher-content-title{font-size:.86rem;font-weight:600}
+.teacher-content-class,.teacher-content-title{display:block;white-space:normal;overflow-wrap:anywhere;min-width:0;line-height:1.4}
+.teacher-content-class{font-size:.78rem;color:var(--muted);font-weight:400}
+.teacher-content-title{font-size:.92rem;font-weight:600}
+.teacher-content-back{font-size:.88rem;font-weight:600;color:var(--mint);margin-bottom:8px}
+.teacher-content-back[hidden]{display:none}
+#teacher-expanded-content .teacher-content-title{font-size:1.06rem}
+#teacher-expanded-content .teacher-content-chevron{display:none}
+.workspace.teacher-content-compact #video-list-panel>.video-list-heading{display:none}
 .teacher-content-chevron{flex:none;color:var(--muted);font-size:1rem}
 #teacher-expanded-content[hidden]{display:none!important}
 .workspace.teacher-right-navigation #video-list-panel[hidden],
@@ -33,6 +39,7 @@
 .workspace.teacher-right-navigation #written-review-panel{grid-column:1;grid-row:1/-1}
 .workspace.teacher-right-navigation #video-list,
 .workspace.teacher-right-navigation #lesson-list{display:flex;flex-direction:column;gap:5px}
+.workspace.teacher-content-compact :is(#video-list,#lesson-list){gap:0}
 .workspace.teacher-content-expanded #video-list-panel>.video-list-heading,
 .workspace.teacher-content-expanded #video-list,
 .workspace.teacher-content-expanded #studio-lessons-panel{display:none!important}
@@ -155,13 +162,13 @@
    Timed/quiz screens retain the main-stage controls and response workflow. */
 /* One static, non-scrolling toolbar above both the list and expanded item.
    Isolated draft/library screens retain their discussion-only controls. */
-.studio-panel-toolbar{display:flex;align-items:center;gap:4px;flex:0 0 auto;min-width:0;margin:0 0 8px}
+.studio-panel-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:4px;flex:0 0 auto;min-width:0;margin:0 0 8px}
 .studio-panel-toolbar[hidden]{display:none!important}
 .studio-panel-toolbar #studio-content-tabs{display:flex;flex:1 1 auto;flex-wrap:nowrap;min-width:0;margin:0;gap:3px}
 .studio-panel-toolbar #studio-content-tabs button,
 .studio-panel-toolbar #studio-panel-refresh,
 .studio-panel-toolbar .unit-panel-side-toggle button{
-  min-width:0;min-height:30px;padding:3px 4px;font-size:.75rem;line-height:1.2;white-space:nowrap;overflow-wrap:normal;
+  min-width:0;min-height:36px;padding:4px 6px;font-size:.8rem;line-height:1.2;white-space:nowrap;overflow-wrap:normal;
 }
 .studio-panel-toolbar #studio-content-tabs button{flex:1 0 auto}
 .studio-panel-toolbar #studio-content-tabs button[aria-selected="true"]{border-width:1px}
@@ -209,3 +216,29 @@ html[data-studio-startup] #studio-startup{position:absolute;inset:0;z-index:10;d
   .workspace.teacher-right-navigation:has(>#unit-discussion:not([hidden]) #studio-evaluation-panel:not([hidden])) #unit-discussion>.unit-comments,
   .workspace.teacher-right-navigation:has(>#feedback-panel:not([hidden]))>#feedback-panel{grid-row:2}
 }
+
+/* Focused workspace: preserve real comment controls and selection targets while
+   removing nested card outlines. Embedded authoring and feedback remain unchanged. */
+.workspace.teacher-content-expanded #unit-discussion .unit-instruction-group{
+  border:0;border-radius:6px;padding:6px;background:var(--instruction-group-surface);
+}
+.workspace.teacher-content-expanded #unit-discussion .unit-comment.is-instruction,
+.workspace.teacher-content-expanded #unit-discussion .unit-comment.is-discussion-comment{
+  border:0;border-bottom:1px solid var(--line);border-radius:0;
+  padding:9px 7px;background:transparent;box-shadow:none;
+}
+.workspace.teacher-content-expanded #unit-discussion .unit-comment.is-instruction.selected{
+  background:var(--instruction-surface);box-shadow:inset 3px 0 var(--instruction-accent);
+}
+.workspace.teacher-content-expanded #unit-discussion .unit-comment.is-discussion-comment.selected{
+  background:var(--discussion-surface);box-shadow:inset 3px 0 var(--discussion-accent);
+}
+.workspace.teacher-content-expanded #unit-discussion .unit-comment.is-draft{border-bottom-style:dashed}
+.workspace.teacher-content-expanded #unit-discussion .unit-comment.unit-comment-reply{
+  border-inline-start:2px solid var(--line);
+}
+.workspace.teacher-content-expanded #unit-discussion .unit-submissions-heading{
+  background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:8px 2px;
+}
+.workspace.teacher-content-expanded #unit-discussion .unit-student-group{gap:0;margin-top:9px}
+.workspace.teacher-content-expanded #unit-discussion .unit-comment-actions{flex-wrap:wrap;max-width:100%}

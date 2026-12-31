@@ -1042,10 +1042,10 @@ function teacherActiveContent() {
   if (!state || studioEmptyContext) return null;
   if (studioKind === 'lessons') {
     const item = selectedUnitLesson;
-    return item ? {kind:'lessons', id:item.id, title:item.title, course:item.course_name || unitDiscussionContext?.course?.name, review_counts:item.review_counts} : null;
+    return item ? {kind:'lessons', id:item.id, title:item.title, course:item.course_name || unitDiscussionContext?.course?.name, unit:item.unit_title || unitDiscussionContext?.unit?.title, review_counts:item.review_counts} : null;
   }
   const ctx = lmsAssignmentContext(state.session.assignment_id);
-  return ctx?.assignment?.class_blobs ? {kind:'assignments', id:ctx.assignment.id, title:ctx.assignment.title, course:ctx.course.name,review_counts:ctx.assignment.review_counts,deadline:studioAssignmentDeadline(ctx.assignment,ctx.course.schedule_timezone)} : null;
+  return ctx?.assignment?.class_blobs ? {kind:'assignments', id:ctx.assignment.id, title:ctx.assignment.title, course:ctx.course.name,unit:ctx.unit.title,review_counts:ctx.assignment.review_counts,deadline:studioAssignmentDeadline(ctx.assignment,ctx.course.schedule_timezone)} : null;
 }
 function teacherContentKey(item) {return (item.kind === 'lessons' ? 'lesson:' : 'assignment:') + item.id;}
 function updateTeacherReviewCount(card,counts){
@@ -1078,16 +1078,22 @@ function updateStudioContentDeadline(card,deadline){
   line.title=deadline?.tooltip||'';
   line.classList.toggle('is-closed',Boolean(deadline?.closed));
 }
+function teacherContentPath(item) {
+  return [item.course || 'Class', item.unit].filter(Boolean).join(' / ');
+}
 function teacherContentButton(item, expanded = false) {
   const card = $('studio-content-card-template').content.firstElementChild.cloneNode(true);
   card.dataset.entryId = teacherContentKey(item);
   card.setAttribute('aria-expanded', String(expanded));
   const course = card.querySelector('.teacher-content-class');
   const title = card.querySelector('.teacher-content-title');
-  course.textContent = item.course || 'Class';
+  course.textContent = teacherContentPath(item);
   title.textContent = item.title || 'Untitled';
   course.title = course.textContent; title.title = title.textContent;
-  card.querySelector('.teacher-content-chevron').textContent = expanded ? '⌃' : '⌄';
+  const back = card.querySelector('.teacher-content-back');
+  back.hidden = !expanded;
+  back.textContent = expanded ? `← All ${item.kind}` : '';
+  card.querySelector('.teacher-content-chevron').textContent = expanded ? '' : '›';
   if(isLmsTeacher)updateTeacherReviewCount(card,item.review_counts);
   updateStudioContentDeadline(card,item.deadline);
   return card;
@@ -1108,6 +1114,7 @@ function syncTeacherContentPanel() {
   workspace.classList.toggle('teacher-right-navigation',teacher);
   workspace.classList.toggle('teacher-content-compact',compact);
   workspace.classList.toggle('teacher-content-expanded',expanded);
+  if (studioTabbed()) $('studio-content-tabs').hidden = expanded;
   workspace.classList.toggle('teacher-isolated-draft',teacher && !!studioDraftTarget);
   sidebarToggle.hidden = teacher;
   // A saved hide-sidebar preference from a different Studio mode must not hide teacher navigation.
@@ -1117,7 +1124,7 @@ function syncTeacherContentPanel() {
   header.hidden = !expanded;
   if (expanded) {
     const existing = header.firstElementChild;
-    if (existing?.dataset.entryId !== teacherContentKey(item) || existing.querySelector('.teacher-content-title')?.textContent !== (item.title || 'Untitled') || existing.querySelector('.teacher-content-class')?.textContent !== (item.course || 'Class')) {
+    if (existing?.dataset.entryId !== teacherContentKey(item) || existing.querySelector('.teacher-content-title')?.textContent !== (item.title || 'Untitled') || existing.querySelector('.teacher-content-class')?.textContent !== teacherContentPath(item)) {
       header.replaceChildren(teacherContentButton(item,true));
     }else{
       if(isLmsTeacher)updateTeacherReviewCount(existing,item.review_counts);
@@ -1169,7 +1176,6 @@ function renderProgress(view = buildSubmissionView()) {
   // Isolated drafts have no content navigation. The breadcrumb and discussion
   // already provide context and a way back to published classes.
   if (cloudStorage && isLmsTeacher && studioDraftTarget) return;
-  if (studioTabbed()) $('studio-content-tabs').hidden = false;
   const tabbed=studioTabbed();
   const lessonsActive=tabbed && studioKind==='lessons';
   const list = $(lessonsActive?'lesson-list':'video-list');
@@ -1268,6 +1274,7 @@ function renderProgress(view = buildSubmissionView()) {
       const ctx = type === 'quiz' ? lmsAssignmentContext(item.id) : null;
       return {kind:type === 'lesson' ? 'lessons' : 'assignments',id:item.id,title:ctx?.assignment.title || item.title,
         course:ctx?.course.name || item.course_name || (lmsClassTree?.classes || []).find(course => course.id === item.class_id)?.name,
+        unit:ctx?.unit.title || item.unit_title,
         review_counts:ctx?.assignment.review_counts || item.review_counts,
         deadline:ctx?studioAssignmentDeadline(ctx.assignment,ctx.course.schedule_timezone):null};
     }) : null;
@@ -1282,10 +1289,10 @@ function renderProgress(view = buildSubmissionView()) {
   const cards = actual.map(({type, item}, index) => {
     const position = index + leadingPlaceholders.length;
     if (compactItems) return teacherContentButton(compactItems[index]);
-    if (compact && type === 'lesson') return teacherContentButton({kind:'lessons',id:item.id,title:item.title,course:item.course_name || (lmsClassTree?.classes || []).find(course => course.id === item.class_id)?.name,review_counts:item.review_counts});
+    if (compact && type === 'lesson') return teacherContentButton({kind:'lessons',id:item.id,title:item.title,course:item.course_name || (lmsClassTree?.classes || []).find(course => course.id === item.class_id)?.name,unit:item.unit_title,review_counts:item.review_counts});
     if (compact && type === 'quiz') {
       const context = lmsAssignmentContext(item.id);
-      if (context?.assignment?.class_blobs) return teacherContentButton({kind:'assignments',id:item.id,title:context.assignment.title,course:context.course.name,review_counts:context.assignment.review_counts,deadline:studioAssignmentDeadline(context.assignment,context.course.schedule_timezone)});
+      if (context?.assignment?.class_blobs) return teacherContentButton({kind:'assignments',id:item.id,title:context.assignment.title,course:context.course.name,unit:context.unit.title,review_counts:context.assignment.review_counts,deadline:studioAssignmentDeadline(context.assignment,context.course.schedule_timezone)});
     }
     if (type === 'quiz') return emptySubmissionCard(item.id, position);
     if (type === 'lesson') return unitLessonCard(item, position);
