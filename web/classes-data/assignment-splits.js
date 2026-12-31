@@ -3,6 +3,7 @@ import {protectedContentChanged} from '../../shared/classes-data/protected-instr
 import {isAssignmentOpenForSplit,partitionAssignmentAudience} from '../../shared/classes-data/assignment-split-policy.js';
 import {validateInstructionalContent} from '../../shared/classes-data/instructional-content.js';
 import {remapInstructionalRecords} from '../../shared/classes-data/studio-records.js';
+import {definitionRevision} from '../../shared/classes-data/model.js';
 
 export async function prepareLibrarySync(input,participation){
   const result=await reconcileClassAgainstLibraries(input);
@@ -55,6 +56,7 @@ export async function planAssignmentSync(before,course,readParticipation,now,all
         ...(remapped.annotations.length?{annotations:remapped.annotations}:{})
       };
       if(!remapped.annotations.length)delete replacement.annotations;
+      replacement.definition_revision=await definitionRevision(replacement);
       validateInstructionalContent(replacement);
       siblings.push(replacement);
     }
