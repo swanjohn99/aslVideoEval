@@ -160,6 +160,7 @@ test('runAddToLibrary shows error toast and rethrows when copy fails or is rejec
 
 test('all Add to Library interfaces wire through shared toast popup and include #toast markup', () => {
   const actionsJs = readFileSync(new URL('../../../web/classes-data/instructional-actions.js', import.meta.url), 'utf8');
+  const libraryCopyJs = readFileSync(new URL('../../../web/classes-data/library-copy.js', import.meta.url), 'utf8');
   const previewJs = readFileSync(new URL('../../../web/classes-data/preview.js', import.meta.url), 'utf8');
   const libraryControllerJs = readFileSync(new URL('../../../web/classes-data/library-classes-controller.js', import.meta.url), 'utf8');
   const classLibraryUiJs = readFileSync(new URL('../../../web/class-library-ui.js', import.meta.url), 'utf8');
@@ -167,8 +168,9 @@ test('all Add to Library interfaces wire through shared toast popup and include 
   const classesHtml = readFileSync(new URL('../../../web/classes.html', import.meta.url), 'utf8');
   const libraryHtml = readFileSync(new URL('../../../web/library.html', import.meta.url), 'utf8');
 
-  assert.match(actionsJs, /import \{showToast\} from '\.\.\/clipboard-feedback\.js'/);
-  assert.match(actionsJs, /notify=showToast/);
+  assert.match(actionsJs, /export \{formatLibraryCopyStatus,runAddToLibrary\} from '\.\/library-copy\.js'/);
+  assert.match(libraryCopyJs, /import \{showToast\} from '\.\.\/clipboard-feedback\.js'/);
+  assert.match(libraryCopyJs, /notify=showToast/);
   assert.match(previewJs, /reportLibraryCopy\(node,currentTarget\.kind,\{\},\{notify:null\}\)/);
   assert.match(libraryControllerJs, /runAddToLibrary\(/);
   assert.match(classLibraryUiJs, /runAddToLibrary\(/);

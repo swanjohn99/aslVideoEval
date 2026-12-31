@@ -141,7 +141,7 @@ async function makeCourse(id,title,{active=true}={}){
     title,
     publication_state:'published',
     starts_at:Date.now()-86400_000,
-    ends_at:active?null:Date.now()-1000,
+    ends_at:active?Date.now()+86400_000:Date.now()-1000,
     revision:0,
     timezone:'America/Los_Angeles',
     deadline_time:'17:00',

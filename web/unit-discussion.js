@@ -2,6 +2,7 @@
 // Rebuilt around canonical Comment and Annotation records, centralized studio-policy
 // decisions, and approved #studio-discussion-template DOM hooks.
 import {studioConnectivity,workspaceFetch} from './studio-connectivity.js';
+import {refreshWithReleaseCheck} from './release-guard.js';
 import {composerModeLabels} from './studio-composer-labels.js';
 export {composerModeLabels};
 import {attachPlaybackSpeedControls} from './playback-speed.js';
@@ -3638,7 +3639,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       openComposer({purpose, parentId: null});
     });
     feedbackButton?.addEventListener('click', handleFeedbackButtonClick);
-    $('[data-refresh]')?.addEventListener('click', () => void loadComments({force: true}));
+    $('[data-refresh]')?.addEventListener('click', () => void refreshWithReleaseCheck(() => loadComments({force: true})));
     closeComposerButton?.addEventListener('click', closeComposer);
     cancelReplyButton?.addEventListener('click', () => {
       if (composerIntent) {

@@ -6,13 +6,13 @@ import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 export const mutants = [
-  {id: 'membership-inverted', file: 'shared/classes-data/model.js', from: '!membership||', to: 'membership||'},
-  {id: 'eligibility-disabled', file: 'shared/classes-data/model.js', from: '!eligible||', to: 'false||'},
-  {id: 'publication-disabled', file: 'shared/classes-data/model.js', from: '!isPublished(course,unit,item)||', to: 'false||'},
-  {id: 'start-exclusive', file: 'shared/classes-data/model.js', from: 'now>=start', to: 'now>start'},
-  {id: 'deadline-inclusive', file: 'shared/classes-data/model.js', from: 'now<cutoff', to: 'now<=cutoff'},
+  {id: 'membership-inverted', file: 'shared/classes-data/model.js', from: '!membership ||', to: 'membership ||'},
+  {id: 'eligibility-disabled', file: 'shared/classes-data/model.js', from: '!eligible ||', to: 'false ||'},
+  {id: 'publication-disabled', file: 'shared/classes-data/model.js', from: '!isPublished(course, unit, item) ||', to: 'false ||'},
+  {id: 'start-exclusive', file: 'shared/classes-data/model.js', from: 'now >= start', to: 'now > start'},
+  {id: 'deadline-inclusive', file: 'shared/classes-data/model.js', from: 'now < cutoff', to: 'now <= cutoff'},
   {id: 'retained-work-protection-disabled', file: 'web/classes-data/assignment-splits.js', from: 'if(!retained){', to: 'if(true){'},
-  {id: 'protected-change-disabled', file: 'shared/classes-data/protected-instructions.js', from: 'return canonicalJson(ordered(collect(before)))!==canonicalJson(ordered(collect(after)));', to: 'return false;'}
+  {id: 'protected-change-disabled', file: 'shared/classes-data/protected-instructions.js', from: 'return canonicalJson(ordered(collect(before))) !== canonicalJson(ordered(collect(after)));', to: 'return false;'}
 ];
 
 export function coveredAt(directory, sourcePath, offset) {

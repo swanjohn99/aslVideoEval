@@ -2,46 +2,54 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {collectStudentPrefetchAssets,createStudentMediaPrefetch} from '../web/student-media-prefetch.js';
 
+const videoComment = (id, assetId, status = 'published') => ({
+  id, status, content: {videos: [{assetId}]}
+});
+
 test('collect all authorized linked videos, never unpublished feedback or unknown assets', () => {
   const actual=collectStudentPrefetchAssets({
     classes:[{units:[{assignments:[
-      {id:'a1',video_asset_id:'instructions',evaluation_attempt:{teacher_asset_id:'timed'}},
-      {id:'a2',video_asset_id:'other-instructions'}]}]}],
+      {id:'a1',comments:[videoComment('i1','instructions')],annotations:[videoComment('t1','timed')]},
+      {id:'a2',comments:[videoComment('i2','other-instructions')]}]}]}],
     submissions:[
-      {id:'s1',assignment_id:'a1',asset_id:'student-video',published:true,
-        timed_playback:{teacher_asset_id:'timed'},
-        feedback:[{clips:[{asset_id:'feedback'},{asset_id:'shared-library'}]},
-          {clips:[{asset_id:'feedback'}]}],correction:{asset_id:'correction'}},
-      {id:'s2',assignment_id:'a2',asset_id:'other-student-video',published:false,
-        feedback:[{clips:[{asset_id:'private-feedback'}]}]}],
-    unitVideos:[{id:'u1',asset_id:'unit-video'}],
+      {id:'s1',assignment_id:'a1',
+        submitted_data:{comments:[videoComment('sv1','student-video')]},
+        published_feedback_data:{
+          comments:[videoComment('c1','correction')],
+          annotations:[videoComment('f1','feedback'),videoComment('f2','shared-library'),videoComment('f3','feedback')]}},
+      {id:'s2',assignment_id:'a2',
+        submitted_data:{comments:[videoComment('sv2','other-student-video')]},
+        published_feedback_data:{comments:[{...videoComment('pf1','private-feedback'),status:'draft'}]}}],
+    unitVideos:[{id:'u1',comments:[videoComment('uv1','unit-video')]}],
     knownAssetIds:['student-video','timed','feedback','shared-library','correction',
       'instructions','other-instructions','other-student-video','unit-video','private-feedback'],
     selectedAssignmentId:'a1',selectedSubmissionId:'s1',
   });
-  assert.deepEqual(actual,['student-video','timed','feedback','shared-library','correction',
-    'instructions','other-student-video','other-instructions','unit-video']);
+  assert.deepEqual(actual,['student-video','correction','feedback','shared-library',
+    'instructions','timed','other-student-video','other-instructions','unit-video']);
   assert.ok(!actual.includes('private-feedback'));
 });
 
 test('prefetch published instruction video comments equally for lessons and assignments',()=>{
   const instructions=[
-    {id:'one',asset_id:'instruction-video',status:'published'},
-    {id:'two',asset_id:'timed-reply-video',parent_comment_id:'one',timestamp:4,status:'published'},
-    {id:'draft',asset_id:'draft-video',status:'draft'},
-    {id:'unavailable',asset_id:'unknown',status:'published'}
+    videoComment('one','instruction-video','published'),
+    videoComment('two','timed-reply-video','published'),
+    videoComment('draft','draft-video','draft'),
+    videoComment('unavailable','unknown','published')
   ];
   assert.deepEqual(collectStudentPrefetchAssets({
     classes:[{units:[{assignments:[{id:'a',comments:instructions}]}]}],
-    unitVideos:[{id:'l',comments:[{id:'l1',asset_id:'lesson-video',status:'published'}]}],
+    unitVideos:[{id:'l',comments:[videoComment('l1','lesson-video','published')]}],
     knownAssetIds:['instruction-video','timed-reply-video','draft-video','lesson-video']
   }),['instruction-video','timed-reply-video','lesson-video']);
 });
 
 test('skip missing assets and local-only IDs', () => {
   assert.deepEqual(collectStudentPrefetchAssets({
-    submissions:[{asset_id:'local:pending',published:true,
-      feedback:[{clips:[{asset_id:'allowed'},{asset_id:'not-visible'}]}]}],
+    submissions:[{
+      submitted_data:{comments:[videoComment('sv','local:pending')]},
+      published_feedback_data:{annotations:[videoComment('fa','allowed'),videoComment('fb','not-visible')]}
+    }],
     knownAssetIds:new Set(['allowed']),
   }),['allowed']);
 });

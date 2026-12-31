@@ -12,7 +12,7 @@ test('tag picker template is shared by Classes, Studio and all libraries',async(
   }
   const parts=[...partial.matchAll(/data-tag-part="([^"]+)"/g)].map(m=>m[1]);
   assert.deepEqual(parts,['tag-popover','tag-count','existing-tags','new-tag-input','add-tag','tag-note','cancel-tags','save-tags']);
-  for(const path of ['web/collection-tags.js','web/class-organizer-ui.js','web/teaching-library.js']){
+  for(const path of ['web/collection-tags.js','web/class-organizer-ui.js']){
     const js=await read(path);
     assert.doesNotMatch(js,/tagPickerMarkup/);
     assert.match(js,/createTagPicker/);
@@ -27,8 +27,7 @@ test('Unit Library and confirmation dialogs use native templates with original a
   assert.match(dialogs,/name="reuse" value="link" checked/);
   assert.match(dialogs,/name="reuse" value="copy"/);
   assert.match(dialogs,/type="submit" value="confirm"/);
-  const unitJs=await read('web/unit-library.js'),teachingJs=await read('web/teaching-library.js');
+  const unitJs=await read('web/unit-library.js'),classLibJs=await read('web/class-library-ui.js');
   assert.doesNotMatch(unitJs,/innerHTML|createElement\(/);
-  assert.doesNotMatch(teachingJs,/(?:impactDialog|choiceDialog)\.innerHTML/);
-  assert.match(teachingJs,/impactDialog\.returnValue==='confirm'/);
+  assert.doesNotMatch(classLibJs,/(?:impactDialog|choiceDialog)\.innerHTML/);
 });

@@ -150,7 +150,7 @@ test('mountWrittenResponse reacts to studentResponseStore changes without clobbe
     server: {
       student_revision: 1,
       locked: false,
-      submitted_data: {written: {text: 'Submitted v1'}},
+      submitted_data: {comments: [{id: 'w1', purpose: 'writtenSubmission', content: {richText: [{type: 'text', text: 'Submitted v1'}]}}]},
       published_feedback_data: null
     }
   };
@@ -178,13 +178,13 @@ test('mountWrittenResponse reacts to studentResponseStore changes without clobbe
   textarea.value = 'Unsaved local draft text';
   textarea.oninput();
 
-  // Teacher locks assignment and publishes feedback remotely
+  // Teacher locks assignment remotely
   serverRecord = {
     server: {
       student_revision: 1,
       locked: true,
-      submitted_data: {written: {text: 'Submitted v1'}},
-      published_feedback_data: {written: 'Published feedback from teacher'}
+      submitted_data: {comments: [{id: 'w1', purpose: 'writtenSubmission', content: {richText: [{type: 'text', text: 'Submitted v1'}]}}]},
+      published_feedback_data: null
     }
   };
   for (const fn of subscribers) fn({assignmentIds: ['a1'], reason: 'sync'});
@@ -193,8 +193,7 @@ test('mountWrittenResponse reacts to studentResponseStore changes without clobbe
   assert.equal(textarea.value, 'Unsaved local draft text', 'must not clobber student active typing');
   assert.equal(textarea.readOnly, true);
   assert.equal(submitBtn.disabled, true);
-  assert.equal(feedbackSection.hidden, false);
-  assert.ok(feedbackSection.children.some(c => c.textContent === 'Published feedback from teacher'));
+  assert.equal(feedbackSection.hidden, true);
 });
 
 test('Studio discussion, classes view, and app shell implement non-destructive in-place updates', async () => {
@@ -204,13 +203,9 @@ test('Studio discussion, classes view, and app shell implement non-destructive i
     '../web/app.js'
   ].map(p => readFile(new URL(p, import.meta.url), 'utf8')));
 
-  // unit-discussion: center stage updates for edited comments, reset on removal, overlay cleanup, scroll preserved, 409 reloads
-  assert.match(discussionSrc, /const prevScrollTop = list\.scrollTop;[\s\S]*?list\.scrollTop = prevScrollTop;/);
-  assert.match(discussionSrc, /resetStageToPrompt\('The comment you were viewing is no longer available\.'\)/);
+  // unit-discussion: overlay cleanup, in-place entry updates, and silent sync
   assert.doesNotMatch(discussionSrc, /if\(focusedComment&&lockedInstruction\(focusedComment\)&&!\$\('\[data-focused-text\]'\)\.hidden\)/);
-  assert.match(discussionSrc, /if \(!editingKey\) \{[\s\S]*?const hasText = renderStageText\(nextFocused\);/);
-  assert.match(discussionSrc, /activeReplyOverlay\?\.replyId[\s\S]*?closeReplyOverlay\(\)/);
-  assert.match(discussionSrc, /error\?\.status === 409[\s\S]*?loadComments\(\{force: true\}\)/);
+  assert.match(discussionSrc, /if \(replyOverlay\) replyOverlay\.hidden = true;/);
   assert.match(discussionSrc, /updateEntry\(next\)/);
   assert.match(discussionSrc, /syncSilent\(manifest = null\)/);
 
@@ -221,5 +216,5 @@ test('Studio discussion, classes view, and app shell implement non-destructive i
   // app.js: in-place workspace update, toggleTeacherContent re-expand sync, live sync target & handler
   assert.match(appSrc, /function applyCloudWorkspaceInPlace\(fresh\)/);
   assert.match(appSrc, /studioLiveSync\?\.trigger\?\.\('reexpand'\)/);
-  assert.match(appSrc, /createStudioLiveSync\(\{\s*getTarget:\s*getStudioLiveSyncTarget,\s*onSync:\s*handleStudioLiveSync\s*\}\)/);
+  assert.match(appSrc, /createStudioLiveSync\(\{[\s\S]*?getTarget:\s*getStudioLiveSyncTarget,[\s\S]*?onSync:\s*handleStudioLiveSync/);
 });

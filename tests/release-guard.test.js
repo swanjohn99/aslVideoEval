@@ -373,11 +373,10 @@ test('Hosted Slide Recorder receives the shared startup guard and manual refresh
   ].map(path => readFile(path, 'utf8')));
   assert.ok(teacher.includes("refreshWithReleaseCheck(()=>adapter.refresh())"));
   assert.ok(student.includes("refreshWithReleaseCheck(()=>refreshAll())"));
-  assert.match(studio, /bindClick\('studio-panel-refresh',[\s\S]*?await refreshWithReleaseCheck\(async\(\)=>\{\s*await refreshCloudWorkspace\(\)/);
+  assert.match(studio, /async function triggerManualStudioRefresh\(button\)\s*\{[\s\S]*?await refreshWithReleaseCheck\(async \(\) => \{\s*await refreshCloudWorkspace\(\)/);
+  assert.ok(studio.includes("bindClick('studio-panel-refresh', () => triggerManualStudioRefresh($('studio-panel-refresh')));"));
   assert.ok(studio.includes("button('Refresh written responses',()=>void refreshWithReleaseCheck("));
-  assert.ok(discussion.includes("onclick = () => void refreshWithReleaseCheck(refreshDiscussion)"));
-  // The main panel calls this internal method after its own preflight; no duplicate check.
-  assert.ok(discussion.includes("refresh:refreshDiscussion"));
+  assert.ok(discussion.includes("refreshWithReleaseCheck(() => loadComments({force: true}))"));
 });
 
 test('Release guard sweeps stale pending localStorage payloads when browser release changes while keeping other keys', async () => {

@@ -16,10 +16,6 @@ export function isStudentSubmission(record) {
   return Boolean(record && (record.purpose === 'writtenSubmission' || record.purpose === 'videoSubmission'));
 }
 
-export function isGeneralFeedback(record) {
-  return Boolean(record && record.purpose === 'generalFeedback');
-}
-
 // Private student views already identify the viewer; grouped views identify each student once.
 export function showStudioCommentAuthor(record, {isAssignment = false, commentsPrivate = false, isTeacher = false, grouped = false, viewerId = null} = {}) {
   if (!record || isStudioInstruction(record)) return false;

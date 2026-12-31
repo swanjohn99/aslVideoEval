@@ -22,7 +22,7 @@ test('record and upload entry points save locally without awaiting R2',()=>{
   const discussion=source('web/unit-discussion.js');
   assert.match(app,/saveVideo\(file, \{kind:'reference'/);
   assert.match(app,/lifecycle\.stageFeedback\(file\)/);
-  for (const kind of ['Instruction','TeacherGeneral','Lesson','Student']) {
+  for (const kind of ['Instruction','Lesson','Student']) {
     assert.ok(discussion.includes('acceptAndDisplay'+kind+'Video(acceptedFile)'));
     assert.ok(discussion.includes('acceptAndDisplay'+kind+'Video(recordedFile)'));
   }
