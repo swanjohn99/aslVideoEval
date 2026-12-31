@@ -41,25 +41,27 @@ export async function planAssignmentSync(before,course,readParticipation,now,all
     const newId=isAssignmentOpenForSplit(before,old.unit,old.item,now)&&partition.notStartedCount>0?allocate():null;
     const original=preservedAssignment(old.item,Boolean(newId));
     const siblings=[original];
-    if(newId){
-      const remapped=remapInstructionalRecords(item.comments,item.annotations,{
-        allocate,
-        newOwner:{scope:'class',classId:course.id,itemId:newId}
-      });
-      const replacement={
-        ...item,
-        id:newId,
-        group_id:newId,
-        version:1,
-        predecessor_id:null,
-        comments:remapped.comments,
-        ...(remapped.annotations.length?{annotations:remapped.annotations}:{})
-      };
-      if(!remapped.annotations.length)delete replacement.annotations;
-      replacement.definition_revision=await definitionRevision(replacement);
-      validateInstructionalContent(replacement);
-      siblings.push(replacement);
-    }
+async function buildSplitReplacement(item,courseId,newId,allocate){
+  const remapped=remapInstructionalRecords(item.comments,item.annotations,{
+    allocate,
+    newOwner:{scope:'class',classId:courseId,itemId:newId}
+  });
+  const replacement={
+    ...item,
+    id:newId,
+    group_id:newId,
+    version:1,
+    predecessor_id:null,
+    comments:remapped.comments,
+    ...(remapped.annotations.length?{annotations:remapped.annotations}:{})
+  };
+  if(!remapped.annotations.length)delete replacement.annotations;
+  replacement.definition_revision=await definitionRevision(replacement);
+  validateInstructionalContent(replacement);
+  return replacement;
+}
+
+    if(newId)siblings.push(await buildSplitReplacement(item,course.id,newId,allocate));
     unit.items.splice(unit.items.indexOf(item),1,...siblings);
     ops.push({type:'split',id:item.id,newId,authorized:partition.authorizedIds,started:partition.startedIds});
   }

@@ -1253,6 +1253,31 @@ export function createCommentController(options) {
     };
   }
 
+  function applyScopeQueueUpdate(prev, scopeKey, input) {
+    const base = prev || {
+      lesson_id: String(input.lessonId),
+      class_id: String(input.classId),
+      _serverCleared: true,
+      pending_scopes: {},
+      review: []
+    };
+    const scopes = {...(base.pending_scopes || {})};
+    const prevQueue = Array.isArray(scopes[scopeKey]) ? scopes[scopeKey] : [];
+    const match = findExistingScopeMutation({
+      base, prevQueue, scope: input.scope, resolvedStudentId: input.resolvedStudentId,
+      clientRequestId: input.clientRequestId, operation: input.operation
+    });
+    if (match.kind !== 'new') return {next: prev, match};
+    const linked = computeQueuedRevisionLink({
+      queue: prevQueue,
+      expectedRevision: input.expectedRevision ?? null,
+      serverRevision: match.serverRev,
+      dependsOnRequestId: input.dependsOnRequestId ?? null
+    });
+    scopes[scopeKey] = [...prevQueue, buildQueuedScopeEntry(input, linked)];
+    return {next: {...base, pending_scopes: scopes}, match, linked};
+  }
+
   async function queueMutation(options) {
     const {
       lessonId,
@@ -1280,32 +1305,13 @@ export function createCommentController(options) {
     let alreadyCommitted = false;
 
     await db.updateClass(key, prev => {
-      const base = prev || {
-        lesson_id: String(input.lessonId),
-        class_id: String(input.classId),
-        _serverCleared: true,
-        pending_scopes: {},
-        review: []
-      };
-      const scopes = {...(base.pending_scopes || {})};
-      const prevQueue = Array.isArray(scopes[scopeKey]) ? scopes[scopeKey] : [];
-      const match = findExistingScopeMutation({
-        base, prevQueue, scope: input.scope, resolvedStudentId: input.resolvedStudentId,
-        clientRequestId: input.clientRequestId, operation: input.operation
-      });
-      if (match.kind === 'existing') { existingItem = match.item; return prev; }
-      if (match.kind === 'committed') { alreadyCommitted = true; return prev; }
-      if (match.kind === 'preserved') { preservedItem = match.item; return prev; }
-      const linked = computeQueuedRevisionLink({
-        queue: prevQueue,
-        expectedRevision: input.expectedRevision ?? null,
-        serverRevision: match.serverRev,
-        dependsOnRequestId: input.dependsOnRequestId ?? null
-      });
-      persistedExpected = linked.expectedRevision;
-      persistedDependsOn = linked.dependsOnRequestId;
-      scopes[scopeKey] = [...prevQueue, buildQueuedScopeEntry(input, linked)];
-      return {...base, pending_scopes: scopes};
+      const outcome = applyScopeQueueUpdate(prev, scopeKey, input);
+      if (outcome.match.kind === 'existing') { existingItem = outcome.match.item; return prev; }
+      if (outcome.match.kind === 'committed') { alreadyCommitted = true; return prev; }
+      if (outcome.match.kind === 'preserved') { preservedItem = outcome.match.item; return prev; }
+      persistedExpected = outcome.linked.expectedRevision;
+      persistedDependsOn = outcome.linked.dependsOnRequestId;
+      return outcome.next;
     });
 
     if (alreadyCommitted) {

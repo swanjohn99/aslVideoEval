@@ -308,6 +308,101 @@ function parseJson(raw,fallback){
 }
 
 // Non-destructive backfill of legacy teaching_library_entries and unit_library_entries into library_blobs.
+async function loadBackfillQuizQuestions(db,legacyEntries){
+  const quizIds=[...new Set((legacyEntries||[]).map(r=>r.quiz_set_id).filter(Boolean))];
+  const questionsByQuiz=new Map();
+  for(let offset=0;offset<quizIds.length;offset+=80){
+    const slice=quizIds.slice(offset,offset+80);
+    const placeholders=slice.map(()=>'?').join(',');
+    try{
+      const {results:qRows}=await db.prepare(
+        `SELECT * FROM quiz_questions WHERE quiz_set_id IN (${placeholders}) ORDER BY position,id`
+      ).bind(...slice).all();
+      for(const q of qRows||[]){
+        if(!questionsByQuiz.has(q.quiz_set_id))questionsByQuiz.set(q.quiz_set_id,[]);
+        questionsByQuiz.get(q.quiz_set_id).push(q);
+      }
+    }catch(error){
+      if(!String(error?.message||'').includes('no such table'))throw error;
+    }
+  }
+  return questionsByQuiz;
+}
+
+function buildBackfillQuizAnnotation(q,entryOwner,ownerId,videoInstanceId,createdAt){
+  return {
+    id:q.id,
+    owner:entryOwner,
+    authorId:ownerId,
+    authorRole:'teacher',
+    purpose:'quizQuestion',
+    videoInstanceId,
+    timestampMs:Math.max(0,Math.round(Number(q.at_seconds||0)*1000)),
+    content:{richText:[{type:'p',children:[{type:'text',text:String(q.prompt||'Question')}]}],videos:[]},
+    status:'published',
+    question:q.question_type==='multiple_choice'
+      ?{
+        format:'multiple_choice',
+        options:parseJson(q.options_json,[]).map((text,idx)=>({id:`${q.id}-opt-${idx}`,text:String(text||'Option')})),
+        correctOptionId:Number.isInteger(q.correct_option)?`${q.id}-opt-${q.correct_option}`:null
+      }
+      :{format:'written'},
+    createdAt,
+    updatedAt:createdAt
+  };
+}
+
+function buildBackfillEntryDoc(row,mappedType,ownerId,questionsByQuiz,now){
+  const settings=parseJson(row.assignment_settings_json,{})||{};
+  const tags=(Array.isArray(parseJson(row.tags_json,[]))?parseJson(row.tags_json,[]):[])
+    .map(t=>String(t||'').trim()).filter(Boolean).slice(0,12);
+  const entryOwner={scope:'library',libraryType:mappedType,entryId:row.id,itemId:row.id};
+  const createdAt=Number.isSafeInteger(row.updated_at)?row.updated_at:now;
+  const richText=parseJson(row.content_json,[]);
+  const canonicalComments=[];
+  if(Array.isArray(richText)&&richText.length){
+    canonicalComments.push({
+      id:`backfill-text-${row.id}`,
+      owner:entryOwner,
+      authorId:ownerId,
+      authorRole:'teacher',
+      purpose:'instruction',
+      content:{richText:richText.map(n=>({type:'p',children:(n?.children||[]).map(c=>({type:'text',text:String(c?.text||'')}))})),videos:[]},
+      status:'published',parentId:null,videoInstanceId:null,timestampMs:null,createdAt,updatedAt:createdAt
+    });
+  }
+  const videoInstanceId=row.video_asset_id?`backfill-vi-${row.id}`:null;
+  if(row.video_asset_id){
+    canonicalComments.push({
+      id:`backfill-vid-${row.id}`,
+      owner:entryOwner,
+      authorId:ownerId,
+      authorRole:'teacher',
+      purpose:'instruction',
+      content:{richText:[],videos:[{instanceId:videoInstanceId,assetId:row.video_asset_id}]},
+      status:'published',parentId:null,videoInstanceId:null,timestampMs:null,createdAt,updatedAt:createdAt
+    });
+  }
+  const doc={
+    id:row.id,
+    library_type:mappedType,
+    title:row.title,
+    tags:[...new Set(tags)],
+    favorite:Boolean(row.favorite),
+    revision:1,
+    comments:canonicalComments
+  };
+  if(mappedType==='assignment'){
+    doc.expected_response_format=legacyResponseMode(settings);
+    const quizQuestions=row.quiz_set_id?(questionsByQuiz.get(row.quiz_set_id)||[]):[];
+    if(quizQuestions.length&&videoInstanceId){
+      doc.quiz_mode=true;
+      doc.annotations=quizQuestions.map(q=>buildBackfillQuizAnnotation(q,entryOwner,ownerId,videoInstanceId,createdAt));
+    }
+  }
+  return validateLibraryEntry(doc);
+}
+
 export async function backfillLegacyTeachingLibraries(database,ownerId,now=Date.now()){
   if(!validId(ownerId))throw new TypeError('Invalid owner ID');
   const db=primary(database);
@@ -327,23 +422,7 @@ export async function backfillLegacyTeachingLibraries(database,ownerId,now=Date.
     ORDER BY l.id
   `).bind(ownerId).all();
 
-  const quizIds=[...new Set((legacyEntries||[]).map(r=>r.quiz_set_id).filter(Boolean))];
-  const questionsByQuiz=new Map();
-  for(let offset=0;offset<quizIds.length;offset+=80){
-    const slice=quizIds.slice(offset,offset+80);
-    const placeholders=slice.map(()=>'?').join(',');
-    try{
-      const {results:qRows}=await db.prepare(
-        `SELECT * FROM quiz_questions WHERE quiz_set_id IN (${placeholders}) ORDER BY position,id`
-      ).bind(...slice).all();
-      for(const q of qRows||[]){
-        if(!questionsByQuiz.has(q.quiz_set_id))questionsByQuiz.set(q.quiz_set_id,[]);
-        questionsByQuiz.get(q.quiz_set_id).push(q);
-      }
-    }catch(error){
-      if(!String(error?.message||'').includes('no such table'))throw error;
-    }
-  }
+  const questionsByQuiz=await loadBackfillQuizQuestions(db,legacyEntries);
 
   let migrated=0,skipped=0;
   const entryMeta=new Map();
@@ -353,83 +432,7 @@ export async function backfillLegacyTeachingLibraries(database,ownerId,now=Date.
     entryMeta.set(row.id,{type:mappedType,title:row.title});
     if(alreadyMigrated.has(row.id)){skipped++;continue;}
 
-    const settings=parseJson(row.assignment_settings_json,{})||{};
-    const tags=(Array.isArray(parseJson(row.tags_json,[]))?parseJson(row.tags_json,[]):[])
-      .map(t=>String(t||'').trim()).filter(Boolean).slice(0,12);
-    const entryOwner={scope:'library',libraryType:mappedType,entryId:row.id,itemId:row.id};
-    const createdAt=Number.isSafeInteger(row.updated_at)?row.updated_at:now;
-    const richText=parseJson(row.content_json,[]);
-    const canonicalComments=[];
-    if(Array.isArray(richText)&&richText.length){
-      canonicalComments.push({
-        id:`backfill-text-${row.id}`,
-        owner:entryOwner,
-        authorId:ownerId,
-        authorRole:'teacher',
-        purpose:'instruction',
-        content:{richText:richText.map(n=>({type:'p',children:(n?.children||[]).map(c=>({type:'text',text:String(c?.text||'')}))})),videos:[]},
-        status:'published',
-        parentId:null,
-        videoInstanceId:null,
-        timestampMs:null,
-        createdAt,
-        updatedAt:createdAt
-      });
-    }
-    const videoInstanceId=row.video_asset_id?`backfill-vi-${row.id}`:null;
-    if(row.video_asset_id){
-      canonicalComments.push({
-        id:`backfill-vid-${row.id}`,
-        owner:entryOwner,
-        authorId:ownerId,
-        authorRole:'teacher',
-        purpose:'instruction',
-        content:{richText:[],videos:[{instanceId:videoInstanceId,assetId:row.video_asset_id}]},
-        status:'published',
-        parentId:null,
-        videoInstanceId:null,
-        timestampMs:null,
-        createdAt,
-        updatedAt:createdAt
-      });
-    }
-    const doc={
-      id:row.id,
-      library_type:mappedType,
-      title:row.title,
-      tags:[...new Set(tags)],
-      favorite:Boolean(row.favorite),
-      revision:1,
-      comments:canonicalComments
-    };
-    if(mappedType==='assignment'){
-      doc.expected_response_format=legacyResponseMode(settings);
-      const quizQuestions=row.quiz_set_id?(questionsByQuiz.get(row.quiz_set_id)||[]):[];
-      if(quizQuestions.length&&videoInstanceId){
-        doc.quiz_mode=true;
-        doc.annotations=quizQuestions.map(q=>({
-          id:q.id,
-          owner:entryOwner,
-          authorId:ownerId,
-          authorRole:'teacher',
-          purpose:'quizQuestion',
-          videoInstanceId,
-          timestampMs:Math.max(0,Math.round(Number(q.at_seconds||0)*1000)),
-          content:{richText:[{type:'p',children:[{type:'text',text:String(q.prompt||'Question')}]}],videos:[]},
-          status:'published',
-          question:q.question_type==='multiple_choice'
-            ?{
-              format:'multiple_choice',
-              options:parseJson(q.options_json,[]).map((text,idx)=>({id:`${q.id}-opt-${idx}`,text:String(text||'Option')})),
-              correctOptionId:Number.isInteger(q.correct_option)?`${q.id}-opt-${q.correct_option}`:null
-            }
-            :{format:'written'},
-          createdAt,
-          updatedAt:createdAt
-        }));
-      }
-    }
-    const validated=validateLibraryEntry(doc);
+    const validated=buildBackfillEntryDoc(row,mappedType,ownerId,questionsByQuiz,now);
     const compressed=await gzipLibraryJson(validated);
     const refs=await syncMediaReferences(collectMediaAssetIds(validated));
     const res=await db.prepare(`

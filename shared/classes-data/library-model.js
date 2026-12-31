@@ -380,6 +380,13 @@ export function prepareLibraryEntryForCreation(source,kind,{title,tags,favorite,
   });
 }
 
+function exportInsertedLibraryChild(cloned,type,entryId,nextId){
+  const branchOpts={id:entryId||undefined,allocate:nextId};
+  return type==='unit'
+    ?exportBranchToLibrary({title:'Copy',units:[cloned]},'class',branchOpts).units[0]
+    :exportBranchToLibrary({title:'Copy',items:[{...cloned,type}]},'unit',branchOpts).items[0];
+}
+
 /**
  * @param {any} child
  * @param {any} parentKind
@@ -410,9 +417,7 @@ export function prepareLibraryChildInsertion(child,parentKind,{mode='copy',alloc
       source:{mode:'link',library_id:cloned.id}
     };
   }
-  return type==='unit'
-    ?exportBranchToLibrary({title:'Copy',units:[cloned]},'class',{id:entryId||undefined,allocate:nextId}).units[0]
-    :exportBranchToLibrary({title:'Copy',items:[{...cloned,type}]},'unit',{id:entryId||undefined,allocate:nextId}).items[0];
+  return exportInsertedLibraryChild(cloned,type,entryId,nextId);
 }
 
 /**
