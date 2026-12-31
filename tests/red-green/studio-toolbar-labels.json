@@ -1,0 +1,9 @@
+{
+  "kind": "refactor",
+  "paths": [
+    "web/index.html",
+    "web/teacher-studio-navigation.css",
+    "web/help-content.json"
+  ],
+  "reason": "Adds visible text to existing Studio toolbar buttons and documents their labels. The controls retain their accessible names, event handlers, and desktop visibility rules."
+}

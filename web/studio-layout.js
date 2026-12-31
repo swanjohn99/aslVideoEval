@@ -31,7 +31,14 @@ export function readStudioLayout(storage) {
 
 export function syncStudioPositionButtons(root, side) {
   for (const button of root.querySelectorAll('[data-studio-panel-side]')) {
-    button.setAttribute('aria-pressed', String(button.dataset.studioPanelSide === side));
+    if (button.id === 'studio-panel-move') {
+      const destination = side === 'left' ? 'right' : 'left';
+      button.dataset.studioPanelSide = destination;
+      button.title = 'Move panel to the ' + destination;
+      button.setAttribute('aria-label', button.title);
+    } else {
+      button.setAttribute('aria-pressed', String(button.dataset.studioPanelSide === side));
+    }
   }
 }
 
