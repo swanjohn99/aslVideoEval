@@ -3979,7 +3979,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         if (removeVideoButton) removeVideoButton.hidden = false;
         syncComposerSeparation();
       }
-    }).finally(() => { recordingActive = false; });
+    }).catch(() => { recordingActive = false; });
   }
 
   bindControlEvents();
