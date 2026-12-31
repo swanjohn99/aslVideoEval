@@ -33,10 +33,6 @@ export function keepOneSectionClip(state) {
   let changed = false;
   for (const submission of state?.submissions || []) {
     for (const item of submission?.feedback || []) {
-      if (item && Object.hasOwn(item, 'private_note')) {
-        delete item.private_note;
-        changed = true;
-      }
       if (Array.isArray(item?.clips) && item.clips.length > 1) {
         item.clips = item.clips.slice(-1);
         changed = true;

@@ -2,11 +2,9 @@ import {mediaReferenceSet,referenceUpdateParams} from './media-references.js';
 import {commentAttachments,publishedCommentAttachmentIds} from '../shared/classes-data/comment-rich-text.js';
 import {
   RECORD_SCHEMA_VERSION,
-  cleanStoredAnnotations,
   responsePlacementContent,
   collectContentAssetIds,
   collectRecordAssetIds,
-  hasPublicAnnotationContent,
   isCanonicalQuizAssignment,
   nextRecordUpdatedAt,
   projectAnnotationForStudent,
@@ -681,7 +679,7 @@ function readFeedbackDocument(raw){
   return {
     schemaVersion:RECORD_SCHEMA_VERSION,
     comments:Array.isArray(raw.comments)?raw.comments:[],
-    annotations:Array.isArray(raw.annotations)?cleanStoredAnnotations(raw.annotations):[]
+    annotations:Array.isArray(raw.annotations)?raw.annotations:[]
   };
 }
 
@@ -1137,7 +1135,7 @@ export async function loadTeacherStudentResponse(database,teacherId,assignmentId
     published_at:row.published_at??null,
     locked:Boolean(row.locked),
     submitted_data,
-    teacher_feedback_data:teacher_feedback_data&&readFeedbackDocument(teacher_feedback_data),
+    teacher_feedback_data,
     published_feedback_data,
     updated_at:row.updated_at
   };
@@ -1169,7 +1167,6 @@ function validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,tea
   const seenAnnotations=new Set();
   const seenQuestionIds=new Set();
   for(const raw of rawAnnotations){
-    const hasPublic=hasPublicAnnotationContent(raw);
     const createdAt=Number.isSafeInteger(raw?.createdAt)?raw.createdAt:now;
     const candidate={
       ...raw,
@@ -1177,7 +1174,7 @@ function validateFeedbackAnnotations(rawAnnotations,submittedComments,{owner,tea
       authorId:teacherId,
       authorRole:'teacher',
       purpose:'timedFeedback',
-      status:shouldPublishRecord(raw,hasPublic)?'published':'draft',
+      status:shouldPublishRecord(raw)?'published':'draft',
       createdAt,
       updatedAt:nextRecordUpdatedAt({createdAt,updatedAt:raw?.updatedAt},now)
     };
@@ -1208,13 +1205,7 @@ async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId
     throw err('INVALID_REQUEST','Canonical teacher feedback payload is required.',400);
   }
   const publishIdSet=Array.isArray(publishIds)&&publishIds.length?new Set(publishIds):null;
-  const shouldPublishRecord=(raw,allowPromote)=>{
-    if(raw?.status==='published')return true;
-    if(!publish||!allowPromote)return false;
-    if(publishAll)return true;
-    if(publishIdSet&&raw?.id&&publishIdSet.has(raw.id))return true;
-    return false;
-  };
+  const shouldPublishRecord=raw=>raw?.status==='published'||(publish&&(publishAll||publishIdSet?.has(raw?.id)));
   const owner={scope:'class',classId,itemId:assignmentId,studentId};
   const submittedComments=submittedDoc.comments.filter(c=>c.status==='published');
   const rawAnnotations=Array.isArray(feedbackInput.annotations)?feedbackInput.annotations:[];
@@ -1234,14 +1225,12 @@ async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId
   await validateCanonicalAttachments(db,teacherId,annotations);
 
   const teacherDoc={schemaVersion:RECORD_SCHEMA_VERSION,comments:[],annotations};
-  const hasMeaningful=annotations.length>0;
   const publishedDoc={
     schemaVersion:RECORD_SCHEMA_VERSION,
     comments:[],
     annotations:annotations.map(a=>projectAnnotationForStudent(a)).filter(Boolean)
   };
-  const hasPublic=publishedDoc.annotations.length>0;
-  return {teacherDoc,publishedDoc,hasMeaningful,hasPublic};
+  return {teacherDoc,publishedDoc};
 }
 
 // Resolve only the current teacher's sources. Never trust client-supplied
@@ -1346,7 +1335,7 @@ export async function saveTeacherFeedback(
       last_teacher_request_id:existing.last_teacher_request_id,
       published_at:existing.published_at??null,
       locked:Boolean(existing.locked),
-      teacher_feedback_data:teacher_feedback_data&&readFeedbackDocument(teacher_feedback_data),
+      teacher_feedback_data,
       ...(published_feedback_data?{published_feedback_data}:{}),
       replayed:true
     };
@@ -1361,7 +1350,7 @@ export async function saveTeacherFeedback(
     ?teacher_feedback
     :readFeedbackDocument(await gunzipJson(existing.teacher_feedback_data,null));
   const libraryLinks=await resolveFeedbackSources(db,teacherId,incoming);
-  const {teacherDoc,publishedDoc,hasMeaningful,hasPublic}=await validateTeacherFeedbackPayload(db,{
+  const {teacherDoc,publishedDoc}=await validateTeacherFeedbackPayload(db,{
     teacherId,
     classId:existing.class_id,
     assignmentId,
@@ -1381,7 +1370,7 @@ export async function saveTeacherFeedback(
       itemType:'assignment',
       isPublished:true,
       hasAccess:hasTeacherAccess,
-      hasPublishableFeedback:hasPublic
+      hasPublishableFeedback:publishedDoc.annotations.length>0
     }),'publishFeedback');
   }
 
@@ -1396,7 +1385,7 @@ export async function saveTeacherFeedback(
   const nextPublishedBlob=updatePublished?await gzipJson(publishedDoc):existing.published_feedback_data;
   const nextPublishedAt=publish?(existing.published_at??now):existing.published_at;
   // Meaningful feedback locks student editing permanently; empty saves never lock; deletion never unlocks.
-  const nextLocked=existing.locked||hasMeaningful?1:0;
+  const nextLocked=existing.locked||teacherDoc.annotations.length>0?1:0;
 
   const publishedSet=updatePublished?`published_feedback_data=?,published_at=?,
         published_feedback_revision=CASE WHEN published_feedback_data IS NOT ?

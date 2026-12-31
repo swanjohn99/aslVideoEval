@@ -204,18 +204,6 @@ export function hasPublicAnnotationContent(annotation) {
     (typeof annotation?.label === 'string' && Boolean(annotation.label.trim()));
 }
 
-// Strip retired fields from older records without changing the assignment definition hash.
-// An annotation containing only the retired field has no feedback to keep.
-export function cleanStoredAnnotations(records) {
-  if (!Array.isArray(records) || !records.some(a => a && own(a, 'privateNote'))) return records;
-  return records.flatMap(a => {
-    if (!a || !own(a, 'privateNote')) return [a];
-    const clean = {...a};
-    delete clean.privateNote;
-    return hasPublicAnnotationContent(clean) ? [clean] : [];
-  });
-}
-
 export function hasCanonicalQuizQuestions(item, {publishedOnly = false} = {}) {
   if (!item || typeof item !== 'object') return false;
   return Array.isArray(item.annotations) && item.annotations.some(a =>
@@ -414,6 +402,15 @@ export function validateAnnotationTarget(annotation, comments) {
   return resolved;
 }
 
+export function validateInstructionAnnotations(annotations, comments) {
+  const placements = indexVideoPlacements(comments);
+  return annotations.map(record => {
+    const annotation = validateAnnotation(record, {allowedPurposes: ['timedInstruction', 'quizQuestion']});
+    validateAnnotationTarget(annotation, placements);
+    return annotation;
+  });
+}
+
 export function validateInstructionRecords(node, expectedOwner, {
   commentsLabel = 'comments',
   annotationsLabel = 'annotations',
@@ -435,7 +432,7 @@ export function validateInstructionRecords(node, expectedOwner, {
   if (own(node, 'annotations')) {
     const placements = indexVideoPlacements(comments);
     const seenAnnotationIds = new Set();
-    array(cleanStoredAnnotations(node.annotations), a => {
+    array(node.annotations, a => {
       const validated = validateAnnotation(a, {
         expectedOwner,
         allowedPurposes: allowedAnnotationPurposes

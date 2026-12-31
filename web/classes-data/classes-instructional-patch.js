@@ -1,5 +1,5 @@
 import {validateAssessment} from '../../shared/classes-data/instructional-content.js';
-import {cleanStoredAnnotations, indexVideoPlacements, validateAnnotation, validateAnnotationTarget, validateComment} from '../../shared/classes-data/studio-records.js';
+import {validateComment, validateInstructionAnnotations} from '../../shared/classes-data/studio-records.js';
 
 const patchError = (code, message) => Object.assign(new Error(message), {code});
 
@@ -35,22 +35,13 @@ export function applyInstructionalPatch(item, patch = {}, _now = Date.now()) {
     nextComments.push(validateComment(patch.appendComment, {allowedPurposes: ['instruction']}));
   }
 
-  let nextAnnotations = Array.isArray(item.annotations) ? structuredClone(item.annotations) : [];
-  if (patch.annotations !== undefined) {
-    const placements = indexVideoPlacements(nextComments);
-    nextAnnotations = cleanStoredAnnotations(patch.annotations).map(a => {
-      const validated = validateAnnotation(a, {allowedPurposes: ['timedInstruction', 'quizQuestion']});
-      validateAnnotationTarget(validated, placements);
-      return validated;
-    });
-  }
+  const nextAnnotations = patch.annotations === undefined
+    ? undefined : validateInstructionAnnotations(patch.annotations, nextComments);
 
   if (patch.comments !== undefined || patch.appendComment !== undefined) {
     item.comments = nextComments;
   }
-  if (patch.annotations !== undefined) {
-    item.annotations = nextAnnotations;
-  }
+  if (nextAnnotations !== undefined) item.annotations = nextAnnotations;
   if (patch.quiz_mode !== undefined) {
     if (item.type !== 'assignment') {
       throw patchError('INVALID_REQUEST', 'Quiz mode can only be saved on assignments.');

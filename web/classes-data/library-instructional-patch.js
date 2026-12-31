@@ -1,6 +1,6 @@
 import {libraryNode} from './library-catalog.js';
 import {validateAssessment} from '../../shared/classes-data/instructional-content.js';
-import {cleanStoredAnnotations, indexVideoPlacements, validateAnnotation, validateAnnotationTarget, validateComment} from '../../shared/classes-data/studio-records.js';
+import {validateComment, validateInstructionAnnotations} from '../../shared/classes-data/studio-records.js';
 
 const LIBRARY_INSTRUCTIONAL_PATCH_KEYS = Object.freeze(['title', 'comments', 'annotations', 'assessment', 'quiz_mode']);
 
@@ -30,19 +30,12 @@ export function patchLibraryEntryContent(document, patch = {}, {nodeId = null, n
   const isAssignmentNode = (node.type || node.library_type || next?.library_type) === 'assignment';
   applyLibraryAssessment(node, patch, isAssignmentNode);
 
-  let nextComments = Array.isArray(node.comments) ? structuredClone(node.comments) : [];
   if (Object.hasOwn(patch, 'comments')) {
-    nextComments = (Array.isArray(patch.comments) ? patch.comments : [])
+    node.comments = (Array.isArray(patch.comments) ? patch.comments : [])
       .map(c => validateComment(c, {allowedPurposes: ['instruction']}));
-    node.comments = nextComments;
   }
   if (Object.hasOwn(patch, 'annotations')) {
-    const placements = indexVideoPlacements(nextComments);
-    node.annotations = cleanStoredAnnotations(Array.isArray(patch.annotations) ? patch.annotations : []).map(a => {
-      const validated = validateAnnotation(a, {allowedPurposes: ['timedInstruction', 'quizQuestion']});
-      validateAnnotationTarget(validated, placements);
-      return validated;
-    });
+    node.annotations = validateInstructionAnnotations(Array.isArray(patch.annotations) ? patch.annotations : [], node.comments);
   }
   for (const key of LIBRARY_INSTRUCTIONAL_PATCH_KEYS) {
     if (key === 'assessment' || key === 'comments' || key === 'annotations' || !Object.hasOwn(patch, key)) continue;

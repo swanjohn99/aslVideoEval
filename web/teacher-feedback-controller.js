@@ -2,7 +2,6 @@
 // canonical generalFeedback Comments and timedFeedback Annotations.
 import {
   RECORD_SCHEMA_VERSION,
-  cleanStoredAnnotations,
   hasPublicAnnotationContent
 } from '../shared/classes-data/studio-records.js';
 import {
@@ -69,19 +68,17 @@ export function feedbackDocument(input = {}) {
     ? input.comments.filter(c => c && c.purpose === 'generalFeedback').map(copy)
     : [];
   const annotations = Array.isArray(input?.annotations)
-    ? cleanStoredAnnotations(input.annotations)
+    ? input.annotations
       .filter(a => a && a.purpose === 'timedFeedback' && hasPublicAnnotationContent(a))
       .map(copy)
     : [];
   return {schemaVersion: RECORD_SCHEMA_VERSION, comments, annotations};
 }
 
-export function hasPublicFeedback(document) {
-  if (!document || typeof document !== 'object') return false;
-  const hasComment = Array.isArray(document.comments) && document.comments.length > 0;
-  const hasAnnotation = Array.isArray(document.annotations) &&
-    document.annotations.some(a => hasPublicAnnotationContent(a));
-  return hasComment || hasAnnotation;
+export function hasPublicFeedback(document, ids = null) {
+  const selected = record => !ids?.length || ids.includes(record.id);
+  return (Array.isArray(document?.comments) && document.comments.some(selected)) ||
+    (Array.isArray(document?.annotations) && document.annotations.some(a => hasPublicAnnotationContent(a) && selected(a)));
 }
 
 function applyPublishToDoc(doc, {publishAll = false, publishIds = null}) {
@@ -1154,26 +1151,17 @@ export function createTeacherFeedbackStore(options = {}) {
     }) {
       const state = await this.getStudentState(assignmentId, studentId);
       const ids = normalizePublishIds(publishIds);
-      if (ids && ids.length) {
-        const hasPublicTarget = ids.some(id => {
-          if (state.projected.comments.some(c => c.id === id)) return true;
-          const ann = state.projected.annotations.find(a => a.id === id);
-          return Boolean(ann && hasPublicAnnotationContent(ann));
-        });
-        if (!hasPublicTarget) {
-          throw new Error('Add public feedback before publishing.');
-        }
-      } else if (!hasPublicFeedback(state.projected)) {
+      if (!hasPublicFeedback(state.projected, ids)) {
         throw new Error('Add public feedback before publishing.');
       }
       return enqueueOperation({
         classId: classId || state.classId || '',
         assignmentId,
         studentId,
-        operation: ids && ids.length ? {publishIds: ids} : {publishAll: Boolean(publishAll)},
+        operation: ids?.length ? {publishIds: ids} : {publishAll: Boolean(publishAll)},
         publish: true,
-        publishAll: ids && ids.length ? false : Boolean(publishAll),
-        publishIds: ids && ids.length ? ids : null,
+        publishAll: ids?.length ? false : Boolean(publishAll),
+        publishIds: ids?.length ? ids : null,
         expectedRevision,
         clientRequestId
       });

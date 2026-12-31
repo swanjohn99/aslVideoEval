@@ -808,17 +808,15 @@ export function mountTeacherEvaluation(root, {
 
   async function done(operation) {
     if (!canEdit()) throw Error('The selected video changed or is locked.');
-    if (!hasPublicAnnotationContent(item) && !context.entries.some(e => e.id === item.id)) {
+    const saved = context.entries.some(e => e.id === item.id);
+    if (!hasPublicAnnotationContent(item)) {
+      if (saved) throw Error('Remove this item to delete its content.');
       pending.delete(item.id);
       item = null;
       original = '';
-    } else if (hasPublicAnnotationContent(item)) {
-      if (changed() || pending.has(item.id) || !context.entries.some(e => e.id === item.id)) {
-        const selectionStayed = await persist(operation, item.status === 'published' ? 'published' : 'draft');
-        if (!selectionStayed) return;
-      }
-    } else {
-      throw Error('Remove this item to delete its content.');
+    } else if (!saved || changed() || pending.has(item.id)) {
+      const selectionStayed = await persist(operation, item.status === 'published' ? 'published' : 'draft');
+      if (!selectionStayed) return;
     }
     if (!destroyed && canEdit()) await resume();
   }
