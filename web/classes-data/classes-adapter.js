@@ -898,6 +898,40 @@ export function createClassesAdapter({
     return fresh({...options,alreadyHydrated:true});
   });}
 
+  async function refreshCurrentClassRecord(classId){
+    let rec=records[classId];
+    if(typeof classStore.readClass==='function'){
+      const freshRec=await classStore.readClass(classId).catch(()=>null);
+      if(freshRec&&(!rec||freshRec.serial>=rec.serial)){
+        rec=freshRec;
+        records[classId]=freshRec;
+      }
+    }
+    if(!rec)throw workspaceError('NOT_FOUND','Class no longer exists.');
+    if(rec.outbox?.status==='rejected'&&typeof classStore.releaseRejectedClass==='function'){
+      rec=await classStore.releaseRejectedClass(classId,rec.serial);
+      records[classId]=rec;
+    }
+    return rec;
+  }
+
+  async function editClassWithCurrentSerial(classId,course,editOpts={}){
+    for(let attempt=0;attempt<2;attempt++){
+      const rec=await refreshCurrentClassRecord(classId);
+      try{
+        const next=await classStore.editClass(classId,course,rec.serial,editOpts);
+        records[classId]=next;
+        return next;
+      }catch(error){
+        if(error?.code==='LOCAL_CHANGED'&&attempt===0&&typeof classStore.readClass==='function'){
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw workspaceError('LOCAL_CHANGED','Local class changed.');
+  }
+
   async function persistClassMutation(affectedClass,isCreate){
     if(isCreate){
       if(records[affectedClass.id])throw workspaceError('ID_COLLISION','Class ID already exists; refusing to overwrite existing class.');
@@ -905,9 +939,7 @@ export function createClassesAdapter({
         ? classStore.createClass(affectedClass.id,affectedClass)
         : classStore.editClass(affectedClass.id,affectedClass,0);
     }
-    const prevRec=records[affectedClass.id];
-    if(!prevRec)throw workspaceError('NOT_FOUND','Class no longer exists.');
-    return classStore.editClass(affectedClass.id,affectedClass,prevRec.serial);
+    return editClassWithCurrentSerial(affectedClass.id,affectedClass);
   }
 
   async function deleteEmptyClass(targetClassId) {
@@ -1353,11 +1385,10 @@ export function createClassesAdapter({
     if(options?.isActive&&!options.isActive()){
       throw workspaceError('STALE_SESSION','Authoring session is no longer active.');
     }
-    const rec=records[target.classId];
     const editOpts=options?.awaitingParticipationVerification!==undefined
       ? {awaitingParticipationVerification:options.awaitingParticipationVerification}
       : {};
-    records[target.classId]=await classStore.editClass(target.classId,updatedCourse,rec.serial,editOpts);
+    await editClassWithCurrentSerial(target.classId,updatedCourse,editOpts);
     notifyClassUpdated(target.classId,'edited');
     const awaiting=records[target.classId]?.awaiting_participation_verification?.length>0;
     const refs=collectLocalMediaRefs(updatedCourse);
