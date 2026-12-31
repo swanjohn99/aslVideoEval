@@ -572,7 +572,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       tagFilters.append(tagFilterButton({tag,count,key,selected:selectedTags.has(key),onToggle:()=>{if(selectedTags.has(key))selectedTags.delete(key);else selectedTags.add(key);render();}}));
     }
     if(focusedTag)tagFilters.querySelector('[data-tag="'+CSS.escape(focusedTag)+'"]')?.focus();
-    const {titleMatches,descriptionMatches}=rankLibraryEntries(inLibrary,{query:term,tags:[...selectedTags],favoritesOnly}),items=[...titleMatches,...descriptionMatches];
+    const {titleMatches,descriptionMatches}=rankLibraryEntries(inLibrary,{query:term,searchTags:true,tags:[...selectedTags],favoritesOnly}),items=[...titleMatches,...descriptionMatches];
     const body=$('teaching-library-rows'),home=$('teaching-library-editor-home');
     // Keep the active editor mounted during list refreshes to preserve input and video state.
     if(!editorOpen){panel.hidden=true;if(panel.parentNode!==home)home.append(panel);}
@@ -589,7 +589,7 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
       if(term){const heading=document.createElement('h2');heading.className='library-result-heading';heading.textContent=label+' ('+group.length+')';nodes.push(heading);}
       for(const item of group)nodes.push(editorOpen&&item.id===selectedId?panel:rowTemplate(item,descriptionMatch));
     };
-    addGroup('Title matches',titleMatches);addGroup('Description matches',descriptionMatches,true);
+    addGroup('Title or tag matches',titleMatches);addGroup('Description matches',descriptionMatches,true);
     if(!items.length&&!editorOpen){const blank=document.createElement('p');blank.className='form-note library-empty';blank.textContent=term||favoritesOnly||selectedTags.size?'No matching entries.':'No saved entries yet. Select New entry to get started.';nodes.push(blank);}
     if(editorOpen){
       if(panel.parentNode!==body)body.append(panel);
