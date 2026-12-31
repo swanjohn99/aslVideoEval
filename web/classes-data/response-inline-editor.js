@@ -82,27 +82,11 @@ async function validateAndStageVideo(storage, file) {
  *   onNotify?: (message: string, isError?: boolean) => void
  * }} options
  */
-export function createResponseInlineEditor({
-  entry = null,
-  storage = null,
-  readOnly = false,
-  isNew = false,
-  onSave,
-  onCancel,
-  onNotify = () => {}
-}) {
-  readOnly = readOnly || !onSave;
-  const entryKey = entry?.id || 'new-response-' + crypto.randomUUID();
-  const draft = responseDraft(entry);
-  const initialSnapshot = isNew ? '' : snapshotDraft(draft);
-  let saving = false;
-  let disposed = false;
-  let previewToken = 0;
-
+function buildResponseEditorDom({entry, draft, readOnly}) {
   const panel = el('article', 'teaching-library-preview-panel response-inline-editor');
   panel.setAttribute('aria-label', readOnly ? 'Feedback entry preview' : 'Feedback entry editor');
   panel.dataset.testid = 'response-inline-editor';
-  panel.dataset.entryId = entry?.id || '__new__';
+  panel.dataset.entryId = entry && entry.id ? entry.id : '__new__';
 
   const body = el('div', 'library-editor-body');
 
@@ -175,6 +159,68 @@ export function createResponseInlineEditor({
 
   body.append(titleWrap, layout, errorEl, tools);
   panel.append(body);
+
+  return {
+    panel, titleInput, formatButtons, imageBtn, imageInput, descBox,
+    video, emptyPreview, recordBtn, uploadBtn, uploadInput, removeVideoBtn,
+    errorEl, cancelBtn, saveBtn
+  };
+}
+
+function buildValidatedResponsePayload(draft, descEditor, setError) {
+  const pending = descEditor && descEditor.hasPending && descEditor.hasPending();
+  if (pending || (descEditor && !descEditor.flush())) {
+    setError('Files are still being prepared. Finish preparation before saving.');
+    return null;
+  }
+  if (descEditor) {
+    try {
+      draft.description = descEditor.get();
+    } catch (err) {
+      setError(err.message);
+      return null;
+    }
+  }
+  const cleanTitle = draft.title.trim();
+  if (!cleanTitle || cleanTitle.length > 200) {
+    setError('Enter a title of at most 200 characters.');
+    return null;
+  }
+  if (!hasTeachingDescription(draft.description) && !draft.asset_id) {
+    setError('Add feedback text or a video before saving.');
+    return null;
+  }
+  const payload = {
+    title: cleanTitle,
+    description: draft.description,
+    asset_id: draft.asset_id || null
+  };
+  if (draft.video_replaced_at !== undefined) payload.video_replaced_at = draft.video_replaced_at;
+  return payload;
+}
+
+export function createResponseInlineEditor({
+  entry = null,
+  storage = null,
+  readOnly = false,
+  isNew = false,
+  onSave,
+  onCancel,
+  onNotify = () => {}
+}) {
+  readOnly = readOnly || !onSave;
+  const entryKey = entry && entry.id ? entry.id : 'new-response-' + crypto.randomUUID();
+  const draft = responseDraft(entry);
+  const initialSnapshot = isNew ? '' : snapshotDraft(draft);
+  let saving = false;
+  let disposed = false;
+  let previewToken = 0;
+
+  const {
+    panel, titleInput, formatButtons, imageBtn, imageInput, descBox,
+    video, emptyPreview, recordBtn, uploadBtn, uploadInput, removeVideoBtn,
+    errorEl, cancelBtn, saveBtn
+  } = buildResponseEditorDom({entry, draft, readOnly});
 
   const setError = msg => {
     errorEl.textContent = msg || '';
@@ -323,40 +369,15 @@ export function createResponseInlineEditor({
 
   saveBtn.addEventListener('click', async () => {
     if (readOnly || !onSave || saving) return;
-    if (descEditor?.hasPending?.() || (descEditor && !descEditor.flush())) {
-      setError('Files are still being prepared. Finish preparation before saving.');
-      return;
-    }
-    if (descEditor) {
-      try {
-        draft.description = descEditor.get();
-      } catch (err) {
-        setError(err.message);
-        return;
-      }
-    }
-    const cleanTitle = draft.title.trim();
-    if (!cleanTitle || cleanTitle.length > 200) {
-      setError('Enter a title of at most 200 characters.');
-      return;
-    }
-    if (!hasTeachingDescription(draft.description) && !draft.asset_id) {
-      setError('Add feedback text or a video before saving.');
-      return;
-    }
+    const payload = buildValidatedResponsePayload(draft, descEditor, setError);
+    if (!payload) return;
     saving = true;
     setError('');
     updateButtons();
     try {
-      const payload = {
-        title: cleanTitle,
-        description: draft.description,
-        asset_id: draft.asset_id || null,
-        ...(draft.video_replaced_at !== undefined ? {video_replaced_at: draft.video_replaced_at} : {})
-      };
       await onSave(payload);
     } catch (err) {
-      setError(err?.message || 'Unable to save feedback entry.');
+      setError((err && err.message) || 'Unable to save feedback entry.');
     } finally {
       saving = false;
       if (!disposed) updateButtons();
@@ -367,7 +388,7 @@ export function createResponseInlineEditor({
   if (draft.asset_id) void loadVideoPreview(draft.asset_id);
 
   return {
-    entryId: entry?.id || '__new__',
+    entryId: entry && entry.id ? entry.id : '__new__',
     element: panel,
     isDirty,
     focusTitle: () => titleInput.focus({preventScroll: true}),

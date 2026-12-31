@@ -147,7 +147,7 @@ async function isQuizAssignmentInClass(db,classId,assignmentId){
   return Boolean(item&&isCanonicalQuizAssignment(item));
 }
 
-async function loadQuizCorrectnessForResponse(db,classId,assignmentId,submittedAt,submittedData,matchedItem=null){
+async function loadQuizCorrectnessForResponse(db,classId,assignmentId,{submittedAt,submittedData,matchedItem=null}){
   if(submittedAt==null)return null;
   const answers=Array.isArray(submittedData?.quizAnswers)?submittedData.quizAnswers:[];
   if(!answers.length)return null;
@@ -631,7 +631,7 @@ export async function loadStudentResponse(database,studentId,assignmentId){
     gunzipJson(row.published_feedback_data,null)
   ]);
   const quiz_correctness=await loadQuizCorrectnessForResponse(
-    db,row.class_id,row.assignment_id,row.submitted_at,submitted_data
+    db,row.class_id,row.assignment_id,{submittedAt:row.submitted_at,submittedData:submitted_data}
   );
   return {
     assignment_id:row.assignment_id,
@@ -683,25 +683,11 @@ function readFeedbackDocument(raw){
   };
 }
 
-function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,matchedItem=null}){
-  const doc=readSubmissionDocument(current);
-  const nextComments=structuredClone(doc.comments);
-  const nextQuizAnswers=structuredClone('quizAnswers' in doc&&Array.isArray(doc.quizAnswers)?doc.quizAnswers:[]);
-  if(!patch||typeof patch!=='object'||Array.isArray(patch)){
-    throw err('INVALID_REQUEST','Submission payload is required.',400);
-  }
-  if(patch.quiz!==undefined){
-    throw err('INVALID_REQUEST','Legacy quiz submission payloads are not supported; submit answers using patch.quizAnswer and finalize with patch.submitQuiz.',400);
-  }
-  const owner={scope:'class',classId,itemId:assignmentId,studentId};
-  let videoSubmission=null;
+function applyQuizPatchOperations(patch,matchedItem,nextQuizAnswers,now){
   let explicitQuizSubmit=false;
   let applied=false;
-
   if(patch.submitQuiz!==undefined){
-    if(patch.submitQuiz!==true){
-      throw err('INVALID_REQUEST','Invalid quiz submission payload.',400);
-    }
+    if(patch.submitQuiz!==true)throw err('INVALID_REQUEST','Invalid quiz submission payload.',400);
     if(patch.quizAnswer!==undefined||patch.appendComment!==undefined||patch.updateComment!==undefined||patch.deleteCommentId!==undefined){
       throw err('INVALID_REQUEST','Explicit quiz submission cannot be combined with other patch operations.',400);
     }
@@ -714,117 +700,140 @@ function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,mat
     explicitQuizSubmit=true;
     applied=true;
   }
-
   if(patch.quizAnswer!==undefined){
     const validatedAnswer=validateQuizAnswer(patch.quizAnswer,matchedItem,now);
-    const existingIdx=nextQuizAnswers.findIndex(a=>a&&a.questionId===validatedAnswer.questionId);
-    if(existingIdx>=0){
+    if(nextQuizAnswers.some(a=>a&&a.questionId===validatedAnswer.questionId)){
       throw err('QUIZ_ANSWER_LOCKED','This quiz question has already been answered and cannot be changed.',409);
     }
     nextQuizAnswers.push(validatedAnswer);
     applied=true;
   }
+  return {explicitQuizSubmit,applied};
+}
 
-  if(patch.appendComment!==undefined){
-    const raw=patch.appendComment;
-    if(!raw||typeof raw!=='object'||Array.isArray(raw)){
-      throw err('INVALID_REQUEST','Invalid submission comment.',400);
+function applyAppendStudentComment(patch,{owner,studentId,nextComments,now}){
+  const raw=patch.appendComment;
+  if(!raw||typeof raw!=='object'||Array.isArray(raw)){
+    throw err('INVALID_REQUEST','Invalid submission comment.',400);
+  }
+  const createdAt=Number.isSafeInteger(raw.createdAt)?raw.createdAt:now;
+  const candidate={
+    ...raw,
+    owner,
+    authorId:studentId,
+    authorRole:'student',
+    status:raw.status==='draft'?'draft':'published',
+    createdAt,
+    updatedAt:nextRecordUpdatedAt({createdAt},now)
+  };
+  let validated;
+  try{
+    validated=validateComment(candidate,{expectedOwner:owner,allowedPurposes:['writtenSubmission','videoSubmission']});
+  }catch(e){
+    throw err('INVALID_REQUEST',e.message,400);
+  }
+  if(nextComments.some(c=>c.id===validated.id)){
+    throw err('INVALID_REQUEST','Duplicate submission entry ID.',409);
+  }
+  let videoSubmission=null;
+  if(validated.purpose==='videoSubmission'){
+    const newInstanceId=validated.content.videos[0].instanceId;
+    if(resolveVideoPlacement(nextComments,newInstanceId)){
+      throw err('INVALID_REQUEST','Each video submission requires a distinct videoInstanceId.',400);
     }
-    const createdAt=Number.isSafeInteger(raw.createdAt)?raw.createdAt:now;
-    const candidate={
-      ...raw,
-      owner,
-      authorId:studentId,
-      authorRole:'student',
-      status:raw.status==='draft'?'draft':'published',
-      createdAt,
-      updatedAt:nextRecordUpdatedAt({createdAt},now)
+    videoSubmission={
+      assetId:validated.content.videos[0].assetId,
+      recordingSource:patch.recordingSource==='camera'?'camera':'uploaded',
+      attemptId:patch.attemptId??null
     };
-    let validated;
-    try{
-      validated=validateComment(candidate,{
-        expectedOwner:owner,
-        allowedPurposes:['writtenSubmission','videoSubmission']
-      });
-    }catch(e){
-      throw err('INVALID_REQUEST',e.message,400);
-    }
-    if(nextComments.some(c=>c.id===validated.id)){
-      throw err('INVALID_REQUEST','Duplicate submission entry ID.',409);
-    }
-    if(validated.purpose==='videoSubmission'){
-      const newInstanceId=validated.content.videos[0].instanceId;
-      if(resolveVideoPlacement(nextComments,newInstanceId)){
-        throw err('INVALID_REQUEST','Each video submission requires a distinct videoInstanceId.',400);
-      }
+  }
+  if(nextComments.length>=MAX_COMMENTS_PER_BLOB){
+    throw err('INVALID_REQUEST','Submission comment limit reached.',400);
+  }
+  nextComments.push(validated);
+  return videoSubmission;
+}
+
+function applyUpdateStudentComment(patch,{owner,studentId,nextComments,now}){
+  const raw=patch.updateComment;
+  if(!raw||typeof raw!=='object'||Array.isArray(raw)||!validId(raw.id)){
+    throw err('INVALID_REQUEST','Invalid submission comment update.',400);
+  }
+  const idx=nextComments.findIndex(c=>c.id===raw.id);
+  if(idx===-1)throw err('NOT_FOUND','Submission entry not found.',404);
+  const existing=nextComments[idx];
+  const candidate={
+    ...existing,
+    ...raw,
+    id:existing.id,
+    owner,
+    authorId:studentId,
+    authorRole:'student',
+    purpose:existing.purpose,
+    status:raw.status==='draft'?'draft':'published',
+    createdAt:existing.createdAt,
+    updatedAt:nextRecordUpdatedAt(existing,now)
+  };
+  let validated;
+  try{
+    validated=validateComment(candidate,{expectedOwner:owner,allowedPurposes:['writtenSubmission','videoSubmission']});
+  }catch(e){
+    throw err('INVALID_REQUEST',e.message,400);
+  }
+  let videoSubmission=null;
+  if(validated.purpose==='videoSubmission'){
+    const prevAssetId=(existing.content&&existing.content.videos&&existing.content.videos[0]&&existing.content.videos[0].assetId)||null;
+    const nextAssetId=validated.content.videos[0].assetId;
+    if(nextAssetId!==prevAssetId){
       videoSubmission={
-        assetId:validated.content.videos[0].assetId,
+        assetId:nextAssetId,
         recordingSource:patch.recordingSource==='camera'?'camera':'uploaded',
         attemptId:patch.attemptId??null
       };
     }
-    if(nextComments.length>=MAX_COMMENTS_PER_BLOB){
-      throw err('INVALID_REQUEST','Submission comment limit reached.',400);
-    }
-    nextComments.push(validated);
+  }
+  nextComments[idx]=validated;
+  return videoSubmission;
+}
+
+function applyDeleteStudentComment(deleteCommentId,nextComments){
+  if(!validId(deleteCommentId))throw err('INVALID_REQUEST','Invalid comment ID.',400);
+  const idx=nextComments.findIndex(c=>c.id===deleteCommentId);
+  if(idx===-1)throw err('NOT_FOUND','Comment not found.',404);
+  if(nextComments[idx].status!=='draft'){
+    throw err('FORBIDDEN','Published submissions cannot be deleted.',403);
+  }
+  nextComments.splice(idx,1);
+}
+
+function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,matchedItem=null}){
+  if(!patch||typeof patch!=='object'||Array.isArray(patch)){
+    throw err('INVALID_REQUEST','Submission payload is required.',400);
+  }
+  if(patch.quiz!==undefined){
+    throw err('INVALID_REQUEST','Legacy quiz submission payloads are not supported; submit answers using patch.quizAnswer and finalize with patch.submitQuiz.',400);
+  }
+  const doc=readSubmissionDocument(current);
+  const nextComments=structuredClone(doc.comments);
+  const nextQuizAnswers=structuredClone('quizAnswers' in doc&&Array.isArray(doc.quizAnswers)?doc.quizAnswers:[]);
+  const owner={scope:'class',classId,itemId:assignmentId,studentId};
+
+  const quizRes=applyQuizPatchOperations(patch,matchedItem,nextQuizAnswers,now);
+  let videoSubmission=null;
+  let applied=quizRes.applied;
+  if(patch.appendComment!==undefined){
+    videoSubmission=applyAppendStudentComment(patch,{owner,studentId,nextComments,now});
     applied=true;
   }
-
   if(patch.updateComment!==undefined){
-    const raw=patch.updateComment;
-    if(!raw||typeof raw!=='object'||Array.isArray(raw)||!validId(raw.id)){
-      throw err('INVALID_REQUEST','Invalid submission comment update.',400);
-    }
-    const idx=nextComments.findIndex(c=>c.id===raw.id);
-    if(idx===-1)throw err('NOT_FOUND','Submission entry not found.',404);
-    const existing=nextComments[idx];
-    const candidate={
-      ...existing,
-      ...raw,
-      id:existing.id,
-      owner,
-      authorId:studentId,
-      authorRole:'student',
-      purpose:existing.purpose,
-      status:raw.status==='draft'?'draft':'published',
-      createdAt:existing.createdAt,
-      updatedAt:nextRecordUpdatedAt(existing,now)
-    };
-    let validated;
-    try{
-      validated=validateComment(candidate,{
-        expectedOwner:owner,
-        allowedPurposes:['writtenSubmission','videoSubmission']
-      });
-    }catch(e){
-      throw err('INVALID_REQUEST',e.message,400);
-    }
-    if(validated.purpose==='videoSubmission'){
-      const prevAssetId=existing.content?.videos?.[0]?.assetId||null;
-      const nextAssetId=validated.content.videos[0].assetId;
-      if(nextAssetId!==prevAssetId){
-        videoSubmission={
-          assetId:nextAssetId,
-          recordingSource:patch.recordingSource==='camera'?'camera':'uploaded',
-          attemptId:patch.attemptId??null
-        };
-      }
-    }
-    nextComments[idx]=validated;
+    const updatedVideo=applyUpdateStudentComment(patch,{owner,studentId,nextComments,now});
+    if(updatedVideo)videoSubmission=updatedVideo;
     applied=true;
   }
-
   if(patch.deleteCommentId!==undefined){
-    if(!validId(patch.deleteCommentId))throw err('INVALID_REQUEST','Invalid comment ID.',400);
-    const idx=nextComments.findIndex(c=>c.id===patch.deleteCommentId);
-    if(idx===-1)throw err('NOT_FOUND','Comment not found.',404);
-    if(nextComments[idx].status!=='draft'){
-      throw err('FORBIDDEN','Published submissions cannot be deleted.',403);
-    }
-    nextComments.splice(idx,1);
+    applyDeleteStudentComment(patch.deleteCommentId,nextComments);
     applied=true;
   }
-
   if(!applied){
     throw err('INVALID_REQUEST','Submission must include a canonical appendComment, updateComment, deleteCommentId, quizAnswer, or submitQuiz operation.',400);
   }
@@ -835,7 +844,7 @@ function applyStudentPatch(current,patch,now,{classId,assignmentId,studentId,mat
       ...(nextQuizAnswers.length?{quizAnswers:nextQuizAnswers}:{})
     },
     videoSubmission,
-    explicitQuizSubmit
+    explicitQuizSubmit:quizRes.explicitQuizSubmit
   };
 }
 
@@ -858,6 +867,108 @@ async function runAttemptStatement(stmt){
   if(stmt)await stmt.run();
 }
 
+async function replayStudentResponseRow(db,row,matchedItem=null){
+  const submitted_data=await gunzipJson(row.submitted_data,null);
+  const quiz_correctness=await loadQuizCorrectnessForResponse(
+    db,row.class_id,row.assignment_id,{submittedAt:row.submitted_at,submittedData:submitted_data,matchedItem}
+  );
+  return {
+    assignment_id:row.assignment_id,
+    student_id:row.student_id,
+    class_id:row.class_id,
+    assignment_version:row.assignment_version,
+    started_at:row.started_at,
+    submitted_at:row.submitted_at,
+    student_revision:row.student_revision,
+    locked:Boolean(row.locked),
+    submitted_data,
+    ...(quiz_correctness!==null?{quiz_correctness}:{}),
+    replayed:true
+  };
+}
+
+function assertStudentPatchPolicyAllowed({matchedItem,existing,patch}){
+  const isQuizAssignment=isCanonicalQuizAssignment(matchedItem);
+  const quizAlreadySubmitted=Boolean(isQuizAssignment&&existing&&existing.submitted_at!=null);
+  const studentPolicy=evaluateStudioPolicy({
+    role:'student',
+    mode:'participation',
+    itemType:'assignment',
+    isPublished:true,
+    hasAccess:true,
+    participationOpen:true,
+    assignmentLockedForStudent:Boolean(existing&&existing.locked),
+    isQuizAssignment,
+    quizSubmitted:quizAlreadySubmitted
+  });
+  if(!patch||typeof patch!=='object'||Array.isArray(patch))return isQuizAssignment;
+  if(patch.quizAnswer!==undefined)assertStudioActionAllowed(studentPolicy,'answerQuizQuestion');
+  if(patch.submitQuiz!==undefined)assertStudioActionAllowed(studentPolicy,'submitQuiz');
+  if(patch.appendComment!==undefined||patch.updateComment!==undefined||patch.deleteCommentId!==undefined){
+    assertStudioActionAllowed(studentPolicy,'addWrittenSubmission');
+  }
+  return isQuizAssignment;
+}
+
+async function checkStudentResponsePreconditions(db,{existing,studentId,class_id,assignmentId,assignment_version,expected_student_revision,client_request_id,patch}){
+  if(existing&&existing.class_id!==class_id){
+    throw err('FORBIDDEN','This response does not belong to this class.',403);
+  }
+  if(existing&&existing.last_student_request_id===client_request_id){
+    return replayStudentResponseRow(db,existing);
+  }
+  if(existing&&existing.locked){
+    assertStudioActionAllowed(evaluateStudioPolicy({
+      role:'student',mode:'participation',itemType:'assignment',isPublished:true,hasAccess:true,assignmentLockedForStudent:true
+    }),'addWrittenSubmission');
+  }
+  if(existing&&existing.assignment_version!==assignment_version){
+    throw err('VERSION_MISMATCH','This assignment was updated. Your local draft is preserved so you can review and copy your work.',409,{
+      server_assignment_version:existing.assignment_version
+    });
+  }
+  const isSubmitQuiz=Boolean(existing&&existing.submitted_at!=null&&patch&&typeof patch==='object'&&!Array.isArray(patch)&&patch.submitQuiz===true);
+  if(isSubmitQuiz&&await isQuizAssignmentInClass(db,class_id,assignmentId)){
+    return replayStudentResponseRow(db,existing);
+  }
+  const currentRev=(existing&&existing.student_revision)??0;
+  if(expected_student_revision!==currentRev){
+    throw err('REVISION_CONFLICT','A newer submission was saved from another device or tab. Your local draft is preserved.',409,{
+      student_revision:currentRev
+    });
+  }
+  return null;
+}
+
+async function insertFirstStudentResponseRow({
+  db,assignmentId,studentId,class_id,assignment_version,now,submittedAt,
+  client_request_id,compressed,refs,context,liveSourceIds,matchedItem,expected_student_revision
+}){
+  const {sql:sourceGuardSql,args:sourceGuardArgs}=buildSourceGuard(liveSourceIds);
+  const inserted=await db.prepare(`
+    INSERT INTO assignment_response_blobs(
+      assignment_id,student_id,class_id,assignment_version,
+      started_at,submitted_at,student_revision,teacher_revision,
+      last_student_request_id,published_at,locked,
+      submitted_data,teacher_feedback_data,published_feedback_data,updated_at,asset_set_signature,asset_set_pending_ids
+    ) SELECT ?,?,?,?,?,?,1,0,?,NULL,0,?,NULL,NULL,?,?,?
+    WHERE ${studentWriteGuard}${sourceGuardSql}
+    ON CONFLICT(assignment_id,student_id) DO NOTHING
+  `).bind(assignmentId,studentId,class_id,assignment_version,now,submittedAt,client_request_id,compressed,now,refs.signature,refs.json,
+    class_id,studentId,context.class_revision,assignmentId,...sourceGuardArgs).run();
+  if(inserted&&inserted.meta&&inserted.meta.changes)return null;
+  if(liveSourceIds.length)await assertLinkedSourcesLive(db,matchedItem);
+  const raced=await loadStudentAssignmentContext(db,studentId,class_id,assignmentId,
+    client_request_id,assignment_version,expected_student_revision);
+  if(raced.assignment_id!==null&&raced.class_id!==class_id){
+    throw err('FORBIDDEN','This response does not belong to this class.',403);
+  }
+  if(raced.assignment_id!==null&&raced.last_student_request_id===client_request_id){
+    return replayStudentResponseRow(db,raced,matchedItem);
+  }
+  throw participationConflict();
+}
+
 export async function saveStudentResponse(
   database,
   studentId,
@@ -873,116 +984,25 @@ export async function saveStudentResponse(
   const context=await loadStudentAssignmentContext(db,studentId,class_id,assignmentId,
     client_request_id,assignment_version,expected_student_revision);
   const existing=context.assignment_id===null?null:context;
-  if(existing&&existing.class_id!==class_id){
-    throw err('FORBIDDEN','This response does not belong to this class.',403);
-  }
+  const replayed=await checkStudentResponsePreconditions(db,{
+    existing,studentId,class_id,assignmentId,assignment_version,expected_student_revision,client_request_id,patch
+  });
+  if(replayed)return replayed;
 
-  // Idempotent retry of the exact latest accepted student request.
-  if(existing&&existing.last_student_request_id===client_request_id){
-    const submitted_data=await gunzipJson(existing.submitted_data,null);
-    const quiz_correctness=await loadQuizCorrectnessForResponse(
-      db,existing.class_id,existing.assignment_id,existing.submitted_at,submitted_data
-    );
-    return {
-      assignment_id:existing.assignment_id,
-      student_id:existing.student_id,
-      class_id:existing.class_id,
-      assignment_version:existing.assignment_version,
-      started_at:existing.started_at,
-      submitted_at:existing.submitted_at,
-      student_revision:existing.student_revision,
-      locked:Boolean(existing.locked),
-      submitted_data,
-      ...(quiz_correctness!==null?{quiz_correctness}:{}),
-      replayed:true
-    };
-  }
-
-  if(existing?.locked){
-    assertStudioActionAllowed(evaluateStudioPolicy({
-      role:'student',
-      mode:'participation',
-      itemType:'assignment',
-      isPublished:true,
-      hasAccess:true,
-      assignmentLockedForStudent:true
-    }),'addWrittenSubmission');
-  }
-  if(existing&&existing.assignment_version!==assignment_version){
-    throw err('VERSION_MISMATCH','This assignment was updated. Your local draft is preserved so you can review and copy your work.',409,{
-      server_assignment_version:existing.assignment_version
-    });
-  }
-  // Idempotent duplicate explicit quiz submission after server confirmation.
-  if(existing&&existing.submitted_at!=null&&patch&&typeof patch==='object'&&!Array.isArray(patch)&&patch.submitQuiz===true){
-    if(await isQuizAssignmentInClass(db,class_id,assignmentId)){
-      const submitted_data=await gunzipJson(existing.submitted_data,null);
-      const quiz_correctness=await loadQuizCorrectnessForResponse(
-        db,existing.class_id,existing.assignment_id,existing.submitted_at,submitted_data
-      );
-      return {
-        assignment_id:existing.assignment_id,
-        student_id:existing.student_id,
-        class_id:existing.class_id,
-        assignment_version:existing.assignment_version,
-        started_at:existing.started_at,
-        submitted_at:existing.submitted_at,
-        student_revision:existing.student_revision,
-        locked:Boolean(existing.locked),
-        submitted_data,
-        ...(quiz_correctness!==null?{quiz_correctness}:{}),
-        replayed:true
-      };
-    }
-  }
-  const currentRev=existing?.student_revision??0;
-  if(expected_student_revision!==currentRev){
-    throw err('REVISION_CONFLICT','A newer submission was saved from another device or tab. Your local draft is preserved.',409,{
-      student_revision:currentRev
-    });
-  }
-
+  const currentRev=(existing&&existing.student_revision)??0;
   const matchedItem=validateAssignmentParticipation(
     await gunzipJson(context.teacher_data,null,MAX_CLASS_JSON_BYTES),
     assignmentId,assignment_version,now,Boolean(context.assignment_accessible)
   );
-  let liveSourceIds=[];
-  if(!existing){
-    liveSourceIds=await assertLinkedSourcesLive(db,matchedItem);
-  }
-
-  const isQuizAssignment=isCanonicalQuizAssignment(matchedItem);
-  const quizAlreadySubmitted=Boolean(isQuizAssignment&&existing?.submitted_at!=null);
-  const studentPolicy=evaluateStudioPolicy({
-    role:'student',
-    mode:'participation',
-    itemType:'assignment',
-    isPublished:true,
-    hasAccess:true,
-    participationOpen:true,
-    assignmentLockedForStudent:Boolean(existing?.locked),
-    isQuizAssignment,
-    quizSubmitted:quizAlreadySubmitted
-  });
-  if(patch&&typeof patch==='object'&&!Array.isArray(patch)){
-    if(patch.quizAnswer!==undefined){
-      assertStudioActionAllowed(studentPolicy,'answerQuizQuestion');
-    }
-    if(patch.submitQuiz!==undefined){
-      assertStudioActionAllowed(studentPolicy,'submitQuiz');
-    }
-    if(patch.appendComment!==undefined||patch.updateComment!==undefined||patch.deleteCommentId!==undefined){
-      assertStudioActionAllowed(studentPolicy,'addWrittenSubmission');
-    }
-  }
+  const liveSourceIds=existing?[]:await assertLinkedSourcesLive(db,matchedItem);
+  const isQuizAssignment=assertStudentPatchPolicyAllowed({matchedItem,existing,patch});
 
   const currentData=existing?await gunzipJson(existing.submitted_data,null):null;
   const {nextData,videoSubmission,explicitQuizSubmit}=applyStudentPatch(currentData,patch,now,{
     classId:class_id,assignmentId,studentId,matchedItem
   });
-  const submittedAt=isQuizAssignment
-    ?(explicitQuizSubmit?(existing?.submitted_at??now):(existing?.submitted_at??null))
-    :now;
+  const existingSub=existing?existing.submitted_at:null;
+  const submittedAt=isQuizAssignment?(explicitQuizSubmit?(existingSub??now):(existingSub??null)):now;
   await validateCanonicalAttachments(db,studentId,nextData.comments);
   const attemptStmt=await prepareVideoAttemptStatement(db,{
     classId:class_id,assignmentId,studentId,matchedItem,videoSubmission,now
@@ -992,43 +1012,11 @@ export async function saveStudentResponse(
   const nextRevision=currentRev+1;
 
   if(!existing){
-    const {sql:sourceGuardSql,args:sourceGuardArgs}=buildSourceGuard(liveSourceIds);
-    const inserted=await db.prepare(`
-      INSERT INTO assignment_response_blobs(
-        assignment_id,student_id,class_id,assignment_version,
-        started_at,submitted_at,student_revision,teacher_revision,
-        last_student_request_id,published_at,locked,
-        submitted_data,teacher_feedback_data,published_feedback_data,updated_at,asset_set_signature,asset_set_pending_ids
-      ) SELECT ?,?,?,?,?,?,1,0,?,NULL,0,?,NULL,NULL,?,?,?
-      WHERE ${studentWriteGuard}${sourceGuardSql}
-      ON CONFLICT(assignment_id,student_id) DO NOTHING
-    `).bind(assignmentId,studentId,class_id,assignment_version,now,submittedAt,client_request_id,compressed,now,refs.signature,refs.json,
-      class_id,studentId,context.class_revision,assignmentId,...sourceGuardArgs).run();
-    if(!inserted?.meta?.changes){
-      if(liveSourceIds.length)await assertLinkedSourcesLive(db,matchedItem);
-      // A simultaneous first save may have succeeded. Recheck current enrollment
-      // before acknowledging it, without applying the new-save deadline checks.
-      const raced=await loadStudentAssignmentContext(db,studentId,class_id,assignmentId,
-        client_request_id,assignment_version,expected_student_revision);
-      if(raced.assignment_id!==null&&raced.class_id!==class_id){
-        throw err('FORBIDDEN','This response does not belong to this class.',403);
-      }
-      if(raced.assignment_id!==null&&raced.last_student_request_id===client_request_id){
-        const racedData=await gunzipJson(raced.submitted_data,null);
-        const racedCorrectness=await loadQuizCorrectnessForResponse(
-          db,class_id,assignmentId,raced.submitted_at,racedData,matchedItem
-        );
-        return {
-          assignment_id:assignmentId,student_id:studentId,class_id,
-          assignment_version:raced.assignment_version,started_at:raced.started_at,
-          submitted_at:raced.submitted_at,student_revision:raced.student_revision,
-          locked:Boolean(raced.locked),submitted_data:racedData,
-          ...(racedCorrectness!==null?{quiz_correctness:racedCorrectness}:{}),
-          replayed:true
-        };
-      }
-      throw participationConflict();
-    }
+    const racedReplay=await insertFirstStudentResponseRow({
+      db,assignmentId,studentId,class_id,assignment_version,now,submittedAt,
+      client_request_id,compressed,refs,context,liveSourceIds,matchedItem,expected_student_revision
+    });
+    if(racedReplay)return racedReplay;
   }else{
     const result=await db.prepare(`
       UPDATE assignment_response_blobs
@@ -1038,9 +1026,7 @@ export async function saveStudentResponse(
         AND student_revision=? AND locked=0 AND ${studentWriteGuard}
     `).bind(compressed,submittedAt,nextRevision,client_request_id,now,...referenceUpdateParams(refs),assignmentId,studentId,class_id,assignment_version,currentRev,
       class_id,studentId,context.class_revision,assignmentId).run();
-    if(!result?.meta?.changes){
-      throw participationConflict();
-    }
+    if(!(result&&result.meta&&result.meta.changes))throw participationConflict();
   }
   await runAttemptStatement(attemptStmt);
 
@@ -1052,7 +1038,7 @@ export async function saveStudentResponse(
     student_id:studentId,
     class_id,
     assignment_version,
-    started_at:existing?.started_at??now,
+    started_at:(existing&&existing.started_at)??now,
     submitted_at:submittedAt,
     student_revision:nextRevision,
     locked:false,
@@ -1288,6 +1274,35 @@ export async function refreshLinkedFeedback(database,owner=null,source=null){
   }
 }
 
+async function replayTeacherFeedbackRow(existing){
+  const [teacher_feedback_data,published_feedback_data]=await Promise.all([
+    gunzipJson(existing.teacher_feedback_data,null),
+    gunzipJson(existing.published_feedback_data,null)
+  ]);
+  return {
+    assignment_id:existing.assignment_id,
+    student_id:existing.student_id,
+    teacher_revision:existing.teacher_revision,
+    last_teacher_request_id:existing.last_teacher_request_id,
+    published_at:existing.published_at??null,
+    locked:Boolean(existing.locked),
+    teacher_feedback_data,
+    ...(published_feedback_data?{published_feedback_data}:{}),
+    replayed:true
+  };
+}
+
+async function resolveEvaluatedQuizItem(db,existing,assignmentId,submittedDoc){
+  const hasAnswers='quizAnswers' in submittedDoc&&Array.isArray(submittedDoc.quizAnswers)&&submittedDoc.quizAnswers.length>0;
+  if(existing.submitted_at!=null&&!hasAnswers)return null;
+  const matched=await loadClassAssignmentItem(db,existing.class_id,assignmentId);
+  const quizItem=matched&&isCanonicalQuizAssignment(matched)?matched:null;
+  if(existing.submitted_at==null&&quizItem){
+    throw err('QUIZ_NOT_SUBMITTED','Cannot evaluate or lock a quiz before the student submits it.',409);
+  }
+  return quizItem;
+}
+
 export async function saveTeacherFeedback(
   database,
   teacherId,
@@ -1310,36 +1325,11 @@ export async function saveTeacherFeedback(
   if(!existing)throw err('NOT_FOUND','Student response not found.',404);
   const hasTeacherAccess=await isClassTeacher(db,teacherId,existing.class_id);
   assertStudioActionAllowed(evaluateStudioPolicy({
-    role:'teacher',
-    mode:'evaluation',
-    itemType:'assignment',
-    isPublished:true,
-    hasAccess:hasTeacherAccess
+    role:'teacher',mode:'evaluation',itemType:'assignment',isPublished:true,hasAccess:hasTeacherAccess
   }),'saveFeedbackDraft');
   const submittedDoc=readSubmissionDocument(await gunzipJson(existing.submitted_data,null));
-  const shouldCheckQuiz=existing.submitted_at==null||('quizAnswers' in submittedDoc&&Array.isArray(submittedDoc.quizAnswers)&&submittedDoc.quizAnswers.length>0);
-  const matchedQuizItem=shouldCheckQuiz?await loadClassAssignmentItem(db,existing.class_id,assignmentId):null;
-  const quizItem=matchedQuizItem&&isCanonicalQuizAssignment(matchedQuizItem)?matchedQuizItem:null;
-  if(existing.submitted_at==null&&quizItem){
-    throw err('QUIZ_NOT_SUBMITTED','Cannot evaluate or lock a quiz before the student submits it.',409);
-  }
-  if(existing.last_teacher_request_id===client_request_id){
-    const [teacher_feedback_data,published_feedback_data]=await Promise.all([
-      gunzipJson(existing.teacher_feedback_data,null),
-      gunzipJson(existing.published_feedback_data,null)
-    ]);
-    return {
-      assignment_id:existing.assignment_id,
-      student_id:existing.student_id,
-      teacher_revision:existing.teacher_revision,
-      last_teacher_request_id:existing.last_teacher_request_id,
-      published_at:existing.published_at??null,
-      locked:Boolean(existing.locked),
-      teacher_feedback_data,
-      ...(published_feedback_data?{published_feedback_data}:{}),
-      replayed:true
-    };
-  }
+  const quizItem=await resolveEvaluatedQuizItem(db,existing,assignmentId,submittedDoc);
+  if(existing.last_teacher_request_id===client_request_id)return replayTeacherFeedbackRow(existing);
   if(expected_teacher_revision!==existing.teacher_revision){
     throw err('REVISION_CONFLICT','Feedback was updated in another tab or device.',409,{
       teacher_revision:existing.teacher_revision
@@ -1351,26 +1341,14 @@ export async function saveTeacherFeedback(
     :readFeedbackDocument(await gunzipJson(existing.teacher_feedback_data,null));
   const libraryLinks=await resolveFeedbackSources(db,teacherId,incoming);
   const {teacherDoc,publishedDoc}=await validateTeacherFeedbackPayload(db,{
-    teacherId,
-    classId:existing.class_id,
-    assignmentId,
-    studentId,
-    submittedDoc,
-    feedbackInput:incoming,
-    publish:Boolean(publish),
-    publishAll:Boolean(publish_all),
-    publishIds:Array.isArray(publish_ids)?publish_ids:null,
-    quizItem,
-    now
+    teacherId,classId:existing.class_id,assignmentId,studentId,submittedDoc,
+    feedbackInput:incoming,publish:Boolean(publish),publishAll:Boolean(publish_all),
+    publishIds:Array.isArray(publish_ids)?publish_ids:null,quizItem,now
   });
   if(publish){
     assertStudioActionAllowed(evaluateStudioPolicy({
-      role:'teacher',
-      mode:'evaluation',
-      itemType:'assignment',
-      isPublished:true,
-      hasAccess:hasTeacherAccess,
-      hasPublishableFeedback:publishedDoc.annotations.length>0
+      role:'teacher',mode:'evaluation',itemType:'assignment',isPublished:true,
+      hasAccess:hasTeacherAccess,hasPublishableFeedback:publishedDoc.annotations.length>0
     }),'publishFeedback');
   }
 
@@ -1824,60 +1802,70 @@ export async function loadLessonCommentRevisions(database,userId,lessonId,classI
   };
 }
 
-export async function loadLessonComments(database,userId,lessonId,classId,{forcePrivate=false,studentIds=null,includeTeacher=true}={}){
-  if(!validId(userId)||!validId(lessonId)||!validId(classId)){
-    throw err('INVALID_REQUEST','Invalid lesson comments query.',400);
-  }
-  const cacheKey=database?.[RAW_DB]||database;
-  const db=primary(database);
-  const {isTeacher,assignment,ownThreadOnly,commentsPrivate:itemCommentsPrivate,teacherId:classTeacherId}=await authorizeThreadReader(db,userId,classId,lessonId,{cacheKey});
-
-  if(studentIds!==null&&(!Array.isArray(studentIds)||studentIds.length>50||studentIds.some(id=>!validId(id))))throw err('INVALID_REQUEST','Invalid student thread selection.',400);
-  const teacherRow=await loadBroadcast(db,lessonId,classId,ownThreadOnly,includeTeacher);
-  const commentsPrivate=Boolean(assignment||forcePrivate||itemCommentsPrivate||teacherRow?.comments_private);
-
-  // Restrict rows in SQL, not after loading compressed private documents.
+async function loadAuthorizedStudentCommentRows({db,lessonId,classId,isTeacher,commentsPrivate,userId,studentIds}){
   const allowedIds=studentIds===null?null:[...new Set(studentIds)].filter(id=>isTeacher||!commentsPrivate||id===userId);
+  if(allowedIds&&allowedIds.length===0)return [];
   const restricted=!isTeacher&&commentsPrivate;
   const clause=allowedIds===null?'':' AND student_id IN ('+allowedIds.map(()=>'?').join(',')+')';
-  const studentRows=allowedIds?.length===0?[]:(await db.prepare(
+  const res=await db.prepare(
     'SELECT student_id,student_revision,teacher_revision,last_student_request_id,last_teacher_request_id,student_comments_data,teacher_replies_data,updated_at'+
     (isTeacher?',published_comment_count,reviewed_at':'')+
     ' FROM lesson_student_comment_blobs WHERE lesson_id=? AND class_id=?'+
     (restricted?' AND student_id=?':'')+clause+' ORDER BY student_id'
-  ).bind(lessonId,classId,...(restricted?[userId]:[]),...(allowedIds||[])).all()).results||[];
+  ).bind(lessonId,classId,...(restricted?[userId]:[]),...(allowedIds||[])).all();
+  return res.results||[];
+}
 
-  const teacherId=teacherRow?.teacher_id||classTeacherId;
+async function projectStudentCommentThread({row,db,userNames,isTeacher,userId,classId,lessonId,backfill}){
+  const rawStudentComments=readLessonCommentsDoc(await gunzipJson(row.student_comments_data,null));
+  const rawReplies=readLessonCommentsDoc(await gunzipJson(row.teacher_replies_data,null));
+  if(isTeacher&&row.published_comment_count==null){
+    const meta=await publishedCommentMetadata(rawStudentComments);
+    backfill.push(db.prepare(`UPDATE lesson_student_comment_blobs SET published_comment_count=?,published_comment_signature=?
+      WHERE class_id=? AND lesson_id=? AND student_id=? AND student_revision=? AND published_comment_count IS NULL`)
+      .bind(meta.count,meta.signature,classId,lessonId,row.student_id,row.student_revision));
+  }
+  const optional={};
+  if(!isTeacher&&row.student_id===userId&&row.last_student_request_id)optional.last_student_request_id=row.last_student_request_id;
+  if(isTeacher&&row.last_teacher_request_id)optional.last_teacher_request_id=row.last_teacher_request_id;
+  if(isTeacher)optional.reviewed_at=row.reviewed_at??null;
+  return {
+    student_id:row.student_id,
+    student_name:userNames.get(row.student_id)||'Student',
+    student_revision:row.student_revision,
+    teacher_revision:row.teacher_revision,
+    ...optional,
+    comments:filterVisibleLessonComments(rawStudentComments,{isAuthor:!isTeacher&&row.student_id===userId,viewerId:userId}),
+    replies:filterVisibleLessonComments(rawReplies,{isAuthor:isTeacher})
+  };
+}
+
+export async function loadLessonComments(database,userId,lessonId,classId,{forcePrivate=false,studentIds=null,includeTeacher=true}={}){
+  if(!validId(userId)||!validId(lessonId)||!validId(classId)){
+    throw err('INVALID_REQUEST','Invalid lesson comments query.',400);
+  }
+  const cacheKey=database&&database[RAW_DB]?database[RAW_DB]:database;
+  const db=primary(database);
+  const {isTeacher,assignment,ownThreadOnly,commentsPrivate:itemCommentsPrivate,teacherId:classTeacherId}=await authorizeThreadReader(db,userId,classId,lessonId,{cacheKey});
+
+  if(studentIds!==null&&(!Array.isArray(studentIds)||studentIds.length>50||studentIds.some(id=>!validId(id)))){
+    throw err('INVALID_REQUEST','Invalid student thread selection.',400);
+  }
+  const teacherRow=await loadBroadcast(db,lessonId,classId,ownThreadOnly,includeTeacher);
+  const commentsPrivate=Boolean(assignment||forcePrivate||itemCommentsPrivate||(teacherRow&&teacherRow.comments_private));
+
+  const studentRows=await loadAuthorizedStudentCommentRows({db,lessonId,classId,isTeacher,commentsPrivate,userId,studentIds});
+  const teacherId=(teacherRow&&teacherRow.teacher_id)||classTeacherId;
   const userNames=await resolveUserNames(db,[teacherId,...studentRows.map(r=>r.student_id)]);
-
   const rawTeacherComments=includeTeacher&&teacherRow?readLessonCommentsDoc(await gunzipJson(teacherRow.teacher_comments_data,null)):[];
   const teacherComments=filterVisibleLessonComments(rawTeacherComments,{isAuthor:isTeacher});
   const backfill=[];
-  const studentThreads=await Promise.all(studentRows.map(async row=>{
-    const rawStudentComments=readLessonCommentsDoc(await gunzipJson(row.student_comments_data,null));
-    const rawReplies=readLessonCommentsDoc(await gunzipJson(row.teacher_replies_data,null));
-    if(isTeacher&&row.published_comment_count==null){
-      const meta=await publishedCommentMetadata(rawStudentComments);
-      backfill.push(db.prepare(`UPDATE lesson_student_comment_blobs SET published_comment_count=?,published_comment_signature=?
-        WHERE class_id=? AND lesson_id=? AND student_id=? AND student_revision=? AND published_comment_count IS NULL`)
-        .bind(meta.count,meta.signature,classId,lessonId,row.student_id,row.student_revision));
-    }
-    return {
-      student_id:row.student_id,
-      student_name:userNames.get(row.student_id)||'Student',
-      student_revision:row.student_revision,
-      teacher_revision:row.teacher_revision,
-      ...(!isTeacher&&row.student_id===userId&&row.last_student_request_id?{last_student_request_id:row.last_student_request_id}:{}),
-      ...(isTeacher&&row.last_teacher_request_id?{last_teacher_request_id:row.last_teacher_request_id}:{}),
-      ...(isTeacher?{reviewed_at:row.reviewed_at??null}:{}),
-      comments:filterVisibleLessonComments(rawStudentComments,{isAuthor:!isTeacher&&row.student_id===userId,viewerId:userId}),
-      replies:filterVisibleLessonComments(rawReplies,{isAuthor:isTeacher})
-    };
-  }));
-  // Lazy one-time migration using the BLOBs already loaded for the teacher.
-  // The revision guard prevents overwriting a newer student save.
+  const studentThreads=await Promise.all(studentRows.map(row=>
+    projectStudentCommentThread({row,db,userNames,isTeacher,userId,classId,lessonId,backfill})
+  ));
   if(backfill.length)await db.batch(backfill);
 
+  const teacherReq=isTeacher&&teacherRow&&teacherRow.last_request_id?{last_request_id:teacherRow.last_request_id}:{};
   return {
     lesson_id:lessonId,
     class_id:classId,
@@ -1885,8 +1873,8 @@ export async function loadLessonComments(database,userId,lessonId,classId,{force
     locked:!isTeacher&&assignment?await assignmentReviewLocked(db,lessonId,userId):false,
     teacher_id:teacherId,
     teacher_name:teacherId?(userNames.get(teacherId)||'Teacher'):'Teacher',
-    teacher_revision:teacherRow?.revision??0,
-    ...(isTeacher&&teacherRow?.last_request_id?{last_request_id:teacherRow.last_request_id}:{}),
+    teacher_revision:(teacherRow&&teacherRow.revision)??0,
+    ...teacherReq,
     teacher_comments:teacherComments,
     student_threads:studentThreads
   };
@@ -2036,6 +2024,26 @@ export async function saveStudentLessonComments(
   return {lesson_id:lessonId,student_id:studentId,student_revision:nextRevision,comments:validated,replayed:false};
 }
 
+async function upsertTeacherLessonCommentsRow({
+  db,existing,lessonId,class_id,teacherId,client_request_id,nextPrivate,compressed,now,attachmentIds,refs,currentRev,nextRevision
+}){
+  if(!existing){
+    await db.prepare(`
+      INSERT INTO lesson_teacher_comment_blobs(
+        lesson_id,class_id,teacher_id,revision,last_request_id,comments_private,teacher_comments_data,updated_at,published_attachment_ids,asset_set_signature,asset_set_pending_ids
+      ) VALUES(?,?,?,1,?,?,?,?,?,?,?)
+    `).bind(lessonId,class_id,teacherId,client_request_id,nextPrivate,compressed,now,attachmentIds,refs.signature,refs.json).run();
+    return;
+  }
+  const result=await db.prepare(`
+    UPDATE lesson_teacher_comment_blobs
+    SET teacher_comments_data=?,revision=?,last_request_id=?,comments_private=?,updated_at=?,published_attachment_ids=?,
+        asset_set_signature=?,asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END
+    WHERE lesson_id=? AND teacher_id=? AND revision=?
+  `).bind(compressed,nextRevision,client_request_id,nextPrivate,now,attachmentIds,...referenceUpdateParams(refs),lessonId,teacherId,currentRev).run();
+  if(!(result&&result.meta&&result.meta.changes))throw err('REVISION_CONFLICT','Teacher comments changed concurrently.',409);
+}
+
 export async function saveTeacherLessonComments(
   database,
   teacherId,
@@ -2049,12 +2057,9 @@ export async function saveTeacherLessonComments(
   }
   const db=primary(database);
   const hasTeacherAccess=await isClassTeacher(db,teacherId,class_id);
-  if(!hasTeacherAccess){
-    throw err('FORBIDDEN','Only the class teacher can update teacher lesson comments.',403);
-  }
-  const expectedOwner={scope:'class',classId:class_id,itemId:lessonId};
+  if(!hasTeacherAccess)throw err('FORBIDDEN','Only the class teacher can update teacher lesson comments.',403);
   const validated=validateCanonicalLessonComments(comments,{
-    expectedOwner,authorId:teacherId,authorRole:'teacher',now
+    expectedOwner:{scope:'class',classId:class_id,itemId:lessonId},authorId:teacherId,authorRole:'teacher',now
   });
 
   const existing=await db.prepare(
@@ -2067,39 +2072,23 @@ export async function saveTeacherLessonComments(
   const existingIds=new Set(existingComments.map(c=>c.id));
   if(!existing||validated.some(c=>!existingIds.has(c.id))){
     assertStudioActionAllowed(evaluateStudioPolicy({
-      role:'teacher',
-      mode:'evaluation',
-      itemType:'lesson',
-      isPublished:true,
-      hasAccess:hasTeacherAccess
+      role:'teacher',mode:'evaluation',itemType:'lesson',isPublished:true,hasAccess:hasTeacherAccess
     }),'addDiscussionComment');
   }
   const attachmentIds=await validateCanonicalAttachments(db,teacherId,validated);
-  const currentRev=existing?.revision??0;
+  const currentRev=(existing&&existing.revision)??0;
   if(expected_revision!==currentRev){
     throw err('REVISION_CONFLICT','Teacher comments were updated on another device.',409,{revision:currentRev});
   }
-  const nextPrivate=comments_private===undefined?(existing?.comments_private??0):(comments_private?1:0);
+  const existingPrivate=existing?existing.comments_private:0;
+  const nextPrivate=comments_private===undefined?existingPrivate:(comments_private?1:0);
   const doc={schemaVersion:RECORD_SCHEMA_VERSION,comments:validated};
   const compressed=await gzipJson(doc);
   const refs=await mediaReferenceSet(doc);
   const nextRevision=currentRev+1;
-
-  if(!existing){
-    await db.prepare(`
-      INSERT INTO lesson_teacher_comment_blobs(
-        lesson_id,class_id,teacher_id,revision,last_request_id,comments_private,teacher_comments_data,updated_at,published_attachment_ids,asset_set_signature,asset_set_pending_ids
-      ) VALUES(?,?,?,1,?,?,?,?,?,?,?)
-    `).bind(lessonId,class_id,teacherId,client_request_id,nextPrivate,compressed,now,attachmentIds,refs.signature,refs.json).run();
-  }else{
-    const result=await db.prepare(`
-      UPDATE lesson_teacher_comment_blobs
-      SET teacher_comments_data=?,revision=?,last_request_id=?,comments_private=?,updated_at=?,published_attachment_ids=?,
-          asset_set_signature=?,asset_set_pending_ids=CASE WHEN asset_set_signature IS NOT ? THEN ? ELSE NULL END
-      WHERE lesson_id=? AND teacher_id=? AND revision=?
-    `).bind(compressed,nextRevision,client_request_id,nextPrivate,now,attachmentIds,...referenceUpdateParams(refs),lessonId,teacherId,currentRev).run();
-    if(!result?.meta?.changes)throw err('REVISION_CONFLICT','Teacher comments changed concurrently.',409);
-  }
+  await upsertTeacherLessonCommentsRow({
+    db,existing,lessonId,class_id,teacherId,client_request_id,nextPrivate,compressed,now,attachmentIds,refs,currentRev,nextRevision
+  });
   return {lesson_id:lessonId,revision:nextRevision,comments_private:Boolean(nextPrivate),comments:validated,replayed:false};
 }
 

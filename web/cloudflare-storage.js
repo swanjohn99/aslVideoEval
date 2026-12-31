@@ -120,8 +120,7 @@ export class CloudflareStorage extends CloudCacheStorage {
     }
     return this.teacherFeedbackStore;
   }
-  setUser(user,{playbackOnly=false}={}) {
-    if (this.user?.id === user?.id) return;
+  resetUserSession() {
     this.stopRecovery?.();
     this.stopRecovery=null;
     for(const controller of this.commentControllers.values())controller.close();
@@ -143,52 +142,59 @@ export class CloudflareStorage extends CloudCacheStorage {
     // A pending download must never be reused under a different account.
     this.mediaDownloads.clear();
     this.records.clear();
+    this.revokedMedia.clear();
+  }
+  initStudioStores(user) {
+    this.lifecycle=createLifecycleClient(this);
+    this.studentClassStore = createStudentStudioStore({
+      accountId:user.id,
+      onRemovedAssets: async ids => {
+        for (const id of ids)if(user===this.user)await this.evictMedia(id);
+      }
+    });
+    this.studentClassStore.subscribe(detail=>{
+      if(user!==this.user)return;
+      this.lastStudentSyncAt=Math.max(this.lastStudentSyncAt,Number(detail.syncedAt||0));
+      if(detail.changed){
+        this.lastStudentProjection=null;
+        this.onStudentClassUpdated?.(detail);
+      }
+    });
+    this.studentResponseStore = createStudentResponseStore({
+      accountId:user.id,
+      mediaStorage:this,
+      mediaSession:this.mediaSession,
+      online:()=>!studioConnectivity.isOffline()
+    });
+    this.teacherClassStore = createTeacherStudioStore({
+      accountId:user.id,
+      onChange:detail=>{
+        if(user!==this.user)return;
+        if (Number(detail?.syncedAt || 0) > this.lastTeacherSyncAt) {
+          this.lastTeacherSyncAt = Number(detail.syncedAt);
+        }
+        this.lastTeacherSnapshot = null;
+        this.lastTeacherProjection = null;
+        this.onTeacherClassUpdated?.(detail);
+      }
+    });
+    this.attachmentUploads.start(this.mediaSession,user.id);
+    // Queued uploads are recovered in the background; they do not interrupt
+    // student or teacher workflows with global status banners or unload prompts.
+    this.removePendingWarning = () => {};
+  }
+  setUser(user,{playbackOnly=false}={}) {
+    if (this.user?.id === user?.id) return;
+    this.resetUserSession();
     this.user = user;
     this.localVideoRetentionDays = readLocalVideoRetention(user?.id);
     this.noAutoVideoDownload = readNoAutoDownload(user?.id);
     this.lastLocalCleanupAt = 0;
-    this.revokedMedia.clear();
     if (user?.id) {
       this.mediaSession = createMediaSession({userId:user.id, storage:this,
         enableOptionalModules:true, protocolVersion:2, playbackOnly});
       if(playbackOnly)return;
-      this.lifecycle=createLifecycleClient(this);
-      this.studentClassStore = createStudentStudioStore({
-        accountId:user.id,
-        onRemovedAssets: async ids => {
-          for (const id of ids)if(user===this.user)await this.evictMedia(id);
-        }
-      });
-      this.studentClassStore.subscribe(detail=>{
-        if(user!==this.user)return;
-        this.lastStudentSyncAt=Math.max(this.lastStudentSyncAt,Number(detail.syncedAt||0));
-        if(detail.changed){
-          this.lastStudentProjection=null;
-          this.onStudentClassUpdated?.(detail);
-        }
-      });
-      this.studentResponseStore = createStudentResponseStore({
-        accountId:user.id,
-        mediaStorage:this,
-        mediaSession:this.mediaSession,
-        online:()=>!studioConnectivity.isOffline()
-      });
-      this.teacherClassStore = createTeacherStudioStore({
-        accountId:user.id,
-        onChange:detail=>{
-          if(user!==this.user)return;
-          if (Number(detail?.syncedAt || 0) > this.lastTeacherSyncAt) {
-            this.lastTeacherSyncAt = Number(detail.syncedAt);
-          }
-          this.lastTeacherSnapshot = null;
-          this.lastTeacherProjection = null;
-          this.onTeacherClassUpdated?.(detail);
-        }
-      });
-      this.attachmentUploads.start(this.mediaSession,user.id);
-      // Queued uploads are recovered in the background; they do not interrupt
-      // student or teacher workflows with global status banners or unload prompts.
-      this.removePendingWarning = () => {};
+      this.initStudioStores(user);
     }
   }
   // Only the Studio lock holder starts response and discussion recovery.
@@ -207,40 +213,50 @@ export class CloudflareStorage extends CloudCacheStorage {
       for(const run of runs)void run().catch(error=>console.warn('Recovery deferred:',error.message));
     });
   }
-  async request(path, options = {}) {
-    if(studioConnectivity.isOffline()&&!(path==='/api/student/submit'&&options.body instanceof Blob)){
-      throw Object.assign(new Error('Offline: cloud operation deferred until connectivity returns.'),{code:'OFFLINE'});
-    }
+  async handleSpecialRequest(path, options) {
     if(/\/api\/assignments\/[^/]+\/evaluation-attempts$/.test(path) && options.method==='POST') {
       const assignmentId=path.split('/')[3], body=JSON.parse(options.body);
       const attempt=await this.lifecycle.json(`/api/student/assignments/${assignmentId}/attempts`,
         {protocol_version:2,client_request_id:body.request_id});
-      return {attempt};
+      return {handled:true, result:{attempt}};
     }
     if (path === '/api/student/submit' && options.body instanceof Blob) {
       await this.waitForMediaQueue();
       const headers = new Headers(options.headers);
-      return this.lifecycle.stageStudent(options.body,{
+      const manifestHeader = headers.get('X-Evaluation-Manifest');
+      const result = await this.lifecycle.stageStudent(options.body,{
         assignment_id:headers.get('X-Assignment-Id'),filename:decodeURIComponent(headers.get('X-Filename')||'recording.webm'),
         recording_source:headers.get('X-Recording-Source')||'uploaded',
         evaluation_attempt_id:headers.get('X-Evaluation-Attempt-Id')||undefined,
         timed_take_id:options.body.timedTakeId||undefined,
-        evaluation_manifest:headers.get('X-Evaluation-Manifest')?JSON.parse(decodeURIComponent(headers.get('X-Evaluation-Manifest'))):undefined});
-
+        evaluation_manifest:manifestHeader?JSON.parse(decodeURIComponent(manifestHeader)):undefined});
+      return {handled:true, result};
     }
-    const owner=this.user;
-    const response=await workspaceFetch(path,{credentials:'same-origin',...options});
+    return {handled:false};
+  }
+  async parseCloudflareJsonResponse(response, owner) {
     if(this.user!==owner)throw new DOMException('Account changed','AbortError');
     let result;
     try {result = await response.json();} catch {throw new Error(`The Cloudflare request failed (${response.status}).`);}
     if(this.user!==owner)throw new DOMException('Account changed','AbortError');
     if (!response.ok) {
-      const error = new Error(result.error?.message || result.error || `The Cloudflare request failed (${response.status}).`);
-      error.code=result.error?.code || result.code;
-      error.conflicting_ids=result.error?.conflicting_ids || result.conflicting_ids || [];
+      const errObj = typeof result.error === 'object' && result.error ? result.error : null;
+      const error = new Error(errObj?.message || result.error || `The Cloudflare request failed (${response.status}).`);
+      error.code = errObj?.code || result.code;
+      error.conflicting_ids = errObj?.conflicting_ids || result.conflicting_ids || [];
       error.status = response.status; throw error;
     }
     return result;
+  }
+  async request(path, options = {}) {
+    if(studioConnectivity.isOffline()&&!(path==='/api/student/submit'&&options.body instanceof Blob)){
+      throw Object.assign(new Error('Offline: cloud operation deferred until connectivity returns.'),{code:'OFFLINE'});
+    }
+    const special = await this.handleSpecialRequest(path, options);
+    if (special.handled) return special.result;
+    const owner=this.user;
+    const response=await workspaceFetch(path,{credentials:'same-origin',...options});
+    return this.parseCloudflareJsonResponse(response, owner);
   }
   async recoveryStore(){
     const session=this.mediaSession,owner=this.user?.id;
@@ -453,94 +469,106 @@ export class CloudflareStorage extends CloudCacheStorage {
     this.pendingOperationalState = {view: 'teaching', promise};
     return promise;
   }
+  buildParticipatingWorkspaceData(projected) {
+    const mergedAssets = new Map();
+    for (const asset of projected.assets || []) if (asset?.id) mergedAssets.set(asset.id, asset);
+    return {
+      revision: 0,
+      unit_lessons: projected.unit_lessons,
+      unit_videos: projected.unit_lessons,
+      pending_media: [],
+      state: {
+        assignments: projected.assignments,
+        submissions: [],
+        library: [],
+        session: {
+          scale: 1,
+          countdown: 3,
+          gamepad: {},
+          shortcuts: {},
+          assignment_id: projected.assignments[0]?.id || null,
+          submission_id: null,
+          feedback_id: null,
+          source_folder: ''
+        }
+      },
+      assets: [...mergedAssets.values()],
+      capabilities: {
+        cloudflare: true, r2: true, cleanup: false, delete_library: false,
+        open_folder: false, ffmpeg: false, ffprobe: false
+      },
+      ...workspaceDefaults()
+    };
+  }
+  async loadTeachingOperationalMetadata({skipOperational, localOnly}) {
+    if (skipOperational) return null;
+    if (localOnly || studioConnectivity.isOffline()) {
+      return this.teacherClassStore?.readOperationalMetadata?.().catch(() => null);
+    }
+    try {
+      if (this.pendingOperationalState?.view === 'teaching') {
+        const pending = this.pendingOperationalState.promise;
+        this.pendingOperationalState = null;
+        return await pending;
+      }
+      return await this.readTeacherWorkspaceMetadata();
+    } catch (error) {
+      if (error?.status && error.status < 500) throw error;
+      return null;
+    }
+  }
+  mergeWorkspaceAssets(...assetLists) {
+    const mergedAssets = new Map();
+    for (const list of assetLists) {
+      for (const asset of list || []) if (asset?.id) mergedAssets.set(asset.id, asset);
+    }
+    return [...mergedAssets.values()];
+  }
+  buildTeachingWorkspaceData(projected, operational) {
+    const savedSession = operational?.state?.session || {};
+    const validAssignmentId = projected.assignments.some(a => a.id === savedSession.assignment_id)
+      ? savedSession.assignment_id : (projected.assignments[0]?.id || null);
+    return {
+      revision: operational?.revision || 0,
+      unit_lessons: projected.unit_lessons,
+      unit_videos: projected.unit_lessons,
+      pending_media: [],
+      state: {
+        assignments: projected.assignments,
+        submissions: [],
+        library: operational?.state?.library || [],
+        session: {
+          scale: 1,
+          countdown: 3,
+          gamepad: {},
+          shortcuts: {},
+          ...savedSession,
+          assignment_id: validAssignmentId,
+          submission_id: null,
+          feedback_id: null,
+          source_folder: ''
+        }
+      },
+      assets: this.mergeWorkspaceAssets(operational?.assets, projected.assets),
+      capabilities: {
+        cloudflare: true, r2: true, cleanup: false, delete_library: true,
+        open_folder: false, ffmpeg: false, ffprobe: false
+      },
+      ...workspaceDefaults()
+    };
+  }
   async loadWorkspace({skipOperational = false,localOnly=false} = {}) {
     const owner=this.user;
     let data;
     if (this.view === 'participating') {
       const projected = this.lastStudentProjection || await this.loadStudentClassBlobs({sync: !localOnly&&!studioConnectivity.isOffline()});
       this.lastStudentProjection = null;
-      const mergedAssets = new Map();
-      for (const asset of projected.assets || []) if (asset?.id) mergedAssets.set(asset.id, asset);
-      data = {
-        revision: 0,
-        unit_lessons: projected.unit_lessons,
-        unit_videos: projected.unit_lessons,
-        pending_media: [],
-        state: {
-          assignments: projected.assignments,
-          submissions: [],
-          library: [],
-          session: {
-            scale: 1,
-            countdown: 3,
-            gamepad: {},
-            shortcuts: {},
-            assignment_id: projected.assignments[0]?.id || null,
-            submission_id: null,
-            feedback_id: null,
-            source_folder: ''
-          }
-        },
-        assets: [...mergedAssets.values()],
-        capabilities: {
-          cloudflare: true, r2: true, cleanup: false, delete_library: false,
-          open_folder: false, ffmpeg: false, ffprobe: false
-        },
-        ...workspaceDefaults()
-      };
+      data = this.buildParticipatingWorkspaceData(projected);
     } else {
       const projected = this.lastTeacherProjection || await this.loadTeacherClassBlobs({sync: !localOnly&&!studioConnectivity.isOffline()});
       this.lastTeacherProjection = null;
-      let operational = null;
-      if (!skipOperational && !localOnly && !studioConnectivity.isOffline()) {
-        try {
-          if (this.pendingOperationalState?.view === 'teaching') {
-            const pending = this.pendingOperationalState.promise;
-            this.pendingOperationalState = null;
-            operational = await pending;
-          } else {
-            operational = await this.readTeacherWorkspaceMetadata();
-          }
-        } catch (error) {
-          if (error?.status && error.status < 500) throw error;
-        }
-      } else if(!skipOperational){
-        operational=await this.teacherClassStore?.readOperationalMetadata?.().catch(()=>null);
-      }
-      const mergedAssets = new Map();
-      for (const asset of operational?.assets || []) if (asset?.id) mergedAssets.set(asset.id, asset);
-      for (const asset of projected.assets || []) if (asset?.id) mergedAssets.set(asset.id, asset);
-      const savedSession = operational?.state?.session || {};
-      const validAssignmentId = projected.assignments.some(a => a.id === savedSession.assignment_id)
-        ? savedSession.assignment_id : (projected.assignments[0]?.id || null);
-      data = {
-        revision: operational?.revision || 0,
-        unit_lessons: projected.unit_lessons,
-        unit_videos: projected.unit_lessons,
-        pending_media: [],
-        state: {
-          assignments: projected.assignments,
-          submissions: [],
-          library: operational?.state?.library || [],
-          session: {
-            scale: 1,
-            countdown: 3,
-            gamepad: {},
-            shortcuts: {},
-            ...savedSession,
-            assignment_id: validAssignmentId,
-            submission_id: null,
-            feedback_id: null,
-            source_folder: ''
-          }
-        },
-        assets: [...mergedAssets.values()],
-        capabilities: {
-          cloudflare: true, r2: true, cleanup: false, delete_library: true,
-          open_folder: false, ffmpeg: false, ffprobe: false
-        },
-        ...workspaceDefaults()
-      };
+      const operational = await this.loadTeachingOperationalMetadata({skipOperational, localOnly});
+      data = this.buildTeachingWorkspaceData(projected, operational);
     }
     if(owner!==this.user)throw new DOMException('Account changed','AbortError');
     this.records = new Map(data.assets.map(asset => [asset.id, asset]));

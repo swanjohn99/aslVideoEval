@@ -132,6 +132,74 @@ async function retryFailedItemMedia(session, item) {
   return retried;
 }
 
+function mountStudioStageHeader(root,signal){
+  const header=root.querySelector('.authoring-header');
+  const stageMeta=root.ownerDocument.createElement('div');
+  stageMeta.className='authoring-stage-meta';
+  stageMeta.dataset.authoringStageMeta='1';
+  const stageTitle=root.ownerDocument.createElement('span');
+  stageTitle.dataset.authoringStageTitle='1';
+  stageMeta.append(stageTitle);
+  const headerActions=header?header.querySelector('[data-authoring-actions]'):null;
+  if(headerActions)headerActions.before(stageMeta);
+  else if(header)header.append(stageMeta);
+  signal.addEventListener('abort',()=>stageMeta.remove(),{once:true});
+  return header?stageTitle:null;
+}
+
+function buildInstructionVideoOptions(record){
+  const data=record||{};
+  return {
+    commentId:data.commentId||null,
+    videoInstanceId:data.videoInstanceId||null,
+    createdAt:data.createdAt||Date.now(),
+    status:data.status||'published'
+  };
+}
+
+function resolveInsertedInstructionVideo(nextItem,accepted){
+  const comments=Array.isArray(nextItem.comments)?nextItem.comments:[];
+  const savedComment=comments.find(c=>c&&c.id===accepted.commentId)||accepted.comment;
+  const videos=savedComment&&savedComment.content?savedComment.content.videos:null;
+  return {
+    item:nextItem,
+    comment:savedComment,
+    videoPlacement:videos&&videos[0]?videos[0]:null,
+    accepted
+  };
+}
+
+function mountStudioAddToLibrary({root,options,source,item,entry,canWrite,isBusy,report,signal}){
+  const actions=options.actions;
+  if(!actions||!actions.addToLibrary)return;
+  const copyKind=source.kind||item.library_type||item.type||(entry.is_assignment?'assignment':'lesson');
+  bindAddToLibraryButton(root,{
+    addToLibrary:actions.addToLibrary,
+    kind:copyKind,
+    canWrite,
+    isSyncingMedia:()=>hasUnresolvedLocalMedia(item),
+    hasPendingMedia:()=>false,
+    isBusy,
+    report,
+    signal
+  });
+}
+
+function appendReplaceVideoAction({row,actions,canWrite,isReplacing,replaceVideo,report}){
+  if(!row||!row.content||!row.content.videos||!row.content.videos.length)return;
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='unit-text-button';
+  button.dataset.instructionAction='replace-video';
+  button.textContent='Replace video';
+  button.onclick=event=>{
+    event.stopPropagation();
+    if(canWrite()&&!isReplacing())replaceVideo(row);
+    else report('Finish your current edit first.');
+  };
+  actions.append(button);
+}
+
 export function bindStudioShell(root, options, active, signal) {
   const {source, editor, readOnly, isLocked} = options;
   const {mode, storage, initialItem} = readOnly
@@ -282,10 +350,7 @@ export function bindStudioShell(root, options, active, signal) {
       source,
       item: latest,
       owner: entry.owner,
-      commentId: record?.commentId || null,
-      videoInstanceId: record?.videoInstanceId || null,
-      createdAt: record?.createdAt || Date.now(),
-      status: record?.status || 'published'
+      ...buildInstructionVideoOptions(record)
     });
     const current = editor.getItem();
     const built = buildAddInstructionPatch(current, {
@@ -304,13 +369,7 @@ export function bindStudioShell(root, options, active, signal) {
     await persistIntent(accepted.clientRequestId);
     forgetPendingVideoAcceptance(file, buildInstructionOpKey(source, accepted.commentId));
     report(syncStatusText(nextItem));
-    const savedComment = (nextItem.comments || []).find(c => c?.id === accepted.commentId) || accepted.comment;
-    return {
-      item: nextItem,
-      comment: savedComment,
-      videoPlacement: savedComment?.content?.videos?.[0] || null,
-      accepted
-    };
+    return resolveInsertedInstructionVideo(nextItem, accepted);
   };
 
   const acceptAndInsertTimedInstructionVideo = async ({file, annotation}) => {
@@ -388,17 +447,7 @@ export function bindStudioShell(root, options, active, signal) {
     input.click();
   };
 
-  const header = root.querySelector('.authoring-header');
-  const stageMeta = root.ownerDocument.createElement('div');
-  stageMeta.className = 'authoring-stage-meta';
-  stageMeta.dataset.authoringStageMeta = '1';
-  const stageTitle = root.ownerDocument.createElement('span');
-  stageTitle.dataset.authoringStageTitle = '1';
-  stageMeta.append(stageTitle);
-  const headerActions = header?.querySelector('[data-authoring-actions]');
-  if (headerActions) headerActions.before(stageMeta);
-  else header?.append(stageMeta);
-  signal.addEventListener('abort', () => stageMeta.remove(), {once: true});
+  const stageHeaderTarget = mountStudioStageHeader(root, signal);
 
   let quizAuthoring = null;
   const discussion = mountUnitDiscussion(stage, {
@@ -409,25 +458,14 @@ export function bindStudioShell(root, options, active, signal) {
     isTeacher: true,
     userId: source.accountId,
     storage,
-    stageHeaderTarget: header ? stageTitle : null,
+    stageHeaderTarget,
     onStageTargetChange: () => quizAuthoring?.syncVisibility?.(),
     isQuizMode: () => Boolean(quizAuthoring?.isQuizMode?.()),
     onAcceptInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
     onAcceptTimedInstructionVideo: readOnly ? null : acceptAndInsertTimedInstructionVideo,
     onQueueInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
     onInstructionAction(row, actions) {
-      if (!row?.content?.videos?.length) return;
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'unit-text-button';
-      button.dataset.instructionAction = 'replace-video';
-      button.textContent = 'Replace video';
-      button.onclick = event => {
-        event.stopPropagation();
-        if (canWrite() && !replacing) replaceVideo(row);
-        else report('Finish your current edit first.');
-      };
-      actions.append(button);
+      appendReplaceVideoAction({row, actions, canWrite, isReplacing: () => replacing, replaceVideo, report});
     },
     onSaveInstructionRecords: readOnly ? null : async ({comments, annotations, isQuizSave = false}) => {
       const patch = isQuizSave
@@ -460,17 +498,11 @@ export function bindStudioShell(root, options, active, signal) {
   });
   discussion.syncQuizMode?.();
 
-  if (!readOnly && options.actions?.addToLibrary) {
-    const copyKind = source.kind || item.library_type || item.type || (entry.is_assignment ? 'assignment' : 'lesson');
-    bindAddToLibraryButton(root, {
-      addToLibrary: options.actions.addToLibrary,
-      kind: copyKind,
-      canWrite,
-      isSyncingMedia: () => hasUnresolvedLocalMedia(item),
-      hasPendingMedia: () => !retryMedia.hidden,
+  if (!readOnly) {
+    mountStudioAddToLibrary({
+      root, options, source, item, entry, canWrite,
       isBusy: () => activeSaveCount > 0 || replacing || Boolean(quizAuthoring?.isSaving?.()) || hasUnresolvedLocalMedia(item) || !retryMedia.hidden || discussion.hasPendingWork(),
-      report,
-      signal
+      report, signal
     });
   }
   return () => ({

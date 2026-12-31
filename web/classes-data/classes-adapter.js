@@ -24,32 +24,46 @@ export async function lifecycleActionTime(command,{online,now,readServerTime}){
   if(!timed||!online()||!readServerTime)return now();
   try{return await readServerTime();}catch(error){if(!online())return now();throw error;}
 }
-export function createClassesAdapter({
-  namespace,
-  store=null,
-  transport,
-  prepareSave,
-  autosave=true,
-  backgroundAutosave=false,
-  mediaStorage=null,
-  mediaSession=null,
-  resolveMedia=null,
-  deferParticipationVerification=backgroundAutosave,
-  eventTarget=globalThis.window,
-  releaseId=RELEASE_ID,
-  // Preserve the existing cross-tab lock while pre-rename tabs may still be open.
-  gate=createActiveAppSession({prefix:'clipresponse:classes2:'}),
-  background=false,
-  dashboard={},
-  onChange=()=>{},
-  onError=(error=null)=>{void error;},
-  online=()=>!studioConnectivity.isOffline(),
-  now:deviceNow=()=>Date.now()
-}){
+function resolveClassesAdapterOptions(options){
+  const releaseId=options.releaseId===undefined?RELEASE_ID:options.releaseId;
+  const mediaStorage=options.mediaStorage??null;
+  const mediaSession=options.mediaSession??null;
+  const backgroundAutosave=Boolean(options.backgroundAutosave);
+  return {
+    namespace:options.namespace,
+    store:options.store??null,
+    transport:options.transport,
+    prepareSave:options.prepareSave,
+    autosave:options.autosave===undefined?true:Boolean(options.autosave),
+    backgroundAutosave,
+    mediaStorage,
+    mediaSession,
+    resolveMedia:options.resolveMedia??null,
+    deferParticipationVerification:options.deferParticipationVerification===undefined
+      ?backgroundAutosave
+      :Boolean(options.deferParticipationVerification),
+    eventTarget:options.eventTarget===undefined?globalThis.window:options.eventTarget,
+    activeReleaseId:typeof releaseId==='string'&&releaseId?releaseId:null,
+    gate:options.gate||createActiveAppSession({prefix:'clipresponse:classes2:'}),
+    background:Boolean(options.background),
+    dashboard:options.dashboard||{},
+    onChange:options.onChange||(()=>{}),
+    onError:options.onError||((error=null)=>{void error;}),
+    online:options.online||(()=>!studioConnectivity.isOffline()),
+    deviceNow:options.now||(()=>Date.now())
+  };
+}
+
+export function createClassesAdapter(options={}){
+  const {
+    namespace,store,transport,prepareSave,autosave,backgroundAutosave,
+    mediaStorage,mediaSession,resolveMedia,deferParticipationVerification,
+    eventTarget,activeReleaseId,gate,background,dashboard,onChange,onError,online,deviceNow
+  }=resolveClassesAdapterOptions(options);
   let clockSample=null;
-  const monotonic=()=>globalThis.performance?.now?.()??deviceNow();
+  const monotonic=()=>((globalThis.performance&&globalThis.performance.now)?globalThis.performance.now():deviceNow());
   const now=()=>clockSample?Math.round(clockSample.server+Math.max(0,monotonic()-clockSample.local)):deviceNow();
-  const readServerTime=typeof transport?.readServerTime==='function'?async()=>{
+  const readServerTime=transport&&typeof transport.readServerTime==='function'?async()=>{
     const server=await transport.readServerTime();
     if(!Number.isSafeInteger(server)||server<=0)throw Error('Invalid server time.');
     clockSample={server,local:monotonic()};
@@ -73,91 +87,84 @@ export function createClassesAdapter({
           eventTarget
         })
       : null;
-  const activeMediaSession=mediaSession||mediaStorage?.mediaSession||null;
+  const activeMediaSession=mediaSession||(mediaStorage?mediaStorage.mediaSession:null);
   const lockedIdsForClass=classId=>{
     const map=assignmentActivity[classId]||{};
     const ids=new Set();
     for(const [assignmentId,counts] of Object.entries(map)){
-      if(Number(counts?.students_started||0)>0)ids.add(assignmentId);
+      if(Number((counts&&counts.students_started)||0)>0)ids.add(assignmentId);
     }
     return ids;
   };
-  const activeReleaseId=typeof releaseId==='string'&&releaseId?releaseId:null;
   const isStaleOutbox=outbox=>Boolean(activeReleaseId&&outbox&&outbox.release_id!==activeReleaseId);
   const sameIdSet=(a,b)=>{
     const left=[...new Set((a||[]).map(String))].sort();
     const right=[...new Set((b||[]).map(String))].sort();
     return left.length===right.length&&left.every((v,i)=>v===right[i]);
   };
+  const findAssignmentInCourse=(course,itemId)=>{
+    for(const u of (course&&course.units)||[]){
+      const found=(u.items||[]).find(i=>i&&i.id===itemId&&i.type==='assignment');
+      if(found)return {unit:u,savedItem:found};
+    }
+    return {unit:null,savedItem:null};
+  };
+
+  const revalidateSingleDirectSplitOp=async(classId,baseCourse,op)=>{
+    const {unit,savedItem}=findAssignmentInCourse(baseCourse,op.id);
+    if(!unit||!savedItem){
+      return {
+        status:'conflict',
+        failure:{code:'SPLIT_CONFLICT',message:'Original assignment changed while media was uploading. Your new assignment version is preserved for review.'}
+      };
+    }
+    let states;
+    try{states=await transport.readParticipation(classId,[op.id]);}
+    catch{return {status:'awaiting-verification'};}
+    const state=Array.isArray(states)?states.find(entry=>entry&&entry.id===op.id):null;
+    if(!state)return {status:'awaiting-verification'};
+    const participation={
+      ...state,
+      retained:Boolean(state.retained),
+      authorized:Array.isArray(state.authorized)?state.authorized:[],
+      started:Array.isArray(state.started)?state.started:[],
+      submitted:Array.isArray(state.submitted)?state.submitted:[]
+    };
+    const classified=classifyDirectAssignmentEdit({course:baseCourse,unit,item:savedItem,participation,now:now()});
+    if(op.deferred_partition){
+      if(classified.mode!=='split'){
+        const message=(classified.mode==='blocked_closed'||classified.mode==='blocked_no_eligible')
+          ? formatBlockedSplitCopy(classified).message
+          : 'Student participation changed before this split synchronized. Your new assignment version is preserved for review.';
+        return {status:'conflict',failure:{code:'SPLIT_CONFLICT',message}};
+      }
+      return {status:'ok',op:{type:'direct_split',id:op.id,newId:op.newId,authorized:classified.partition.authorizedIds,started:classified.partition.startedIds}};
+    }
+    const unchangedPartition=classified.mode==='split'&&
+      sameIdSet(classified.partition.startedIds,op.started)&&
+      sameIdSet(classified.partition.authorizedIds,op.authorized);
+    if(!unchangedPartition){
+      return {
+        status:'conflict',
+        failure:{code:'SPLIT_CONFLICT',message:'Student participation changed while media was uploading. Your new assignment version is preserved for review.'}
+      };
+    }
+    return {status:'ok',op};
+  };
+
   const revalidateSyncOps=async(classId,rec,_course,syncOps)=>{
-    const directOps=(syncOps||[]).filter(op=>op?.type==='direct_split');
+    const directOps=(syncOps||[]).filter(op=>op&&op.type==='direct_split');
     if(!directOps.length)return {status:'ok',syncOps:syncOps||[]};
-    if(!online()||typeof transport?.readParticipation!=='function'){
+    if(!online()||!transport||typeof transport.readParticipation!=='function'){
       return {status:'awaiting-verification'};
     }
-    const baseCourse=rec?.saved||rec?.working;
+    const baseCourse=(rec&&rec.saved)||(rec&&rec.working);
     const resolvedOps=[];
     for(const op of syncOps||[]){
-      if(op?.type!=='direct_split'){
-        resolvedOps.push(op);
-        continue;
-      }
-      let unit=null,savedItem=null;
-      for(const u of baseCourse?.units||[]){
-        const found=(u.items||[]).find(i=>i?.id===op.id&&i?.type==='assignment');
-        if(found){unit=u;savedItem=found;break;}
-      }
-      if(!unit||!savedItem){
-        return {
-          status:'conflict',
-          failure:{code:'SPLIT_CONFLICT',message:'Original assignment changed while media was uploading. Your new assignment version is preserved for review.'}
-        };
-      }
-      let states;
-      try{
-        states=await transport.readParticipation(classId,[op.id]);
-      }catch{
-        return {status:'awaiting-verification'};
-      }
-      const state=Array.isArray(states)?states.find(entry=>entry?.id===op.id):null;
-      if(!state)return {status:'awaiting-verification'};
-      const participation={
-        ...state,
-        retained:Boolean(state.retained),
-        authorized:Array.isArray(state.authorized)?state.authorized:[],
-        started:Array.isArray(state.started)?state.started:[],
-        submitted:Array.isArray(state.submitted)?state.submitted:[]
-      };
-      const classified=classifyDirectAssignmentEdit({course:baseCourse,unit,item:savedItem,participation,now:now()});
-      if(op.deferred_partition){
-        if(classified.mode!=='split'){
-          const message=(classified.mode==='blocked_closed'||classified.mode==='blocked_no_eligible')
-            ? formatBlockedSplitCopy(classified).message
-            : 'Student participation changed before this split synchronized. Your new assignment version is preserved for review.';
-          return {
-            status:'conflict',
-            failure:{code:'SPLIT_CONFLICT',message}
-          };
-        }
-        resolvedOps.push({
-          type:'direct_split',
-          id:op.id,
-          newId:op.newId,
-          authorized:classified.partition.authorizedIds,
-          started:classified.partition.startedIds
-        });
-        continue;
-      }
-      const unchangedPartition=classified.mode==='split'&&
-        sameIdSet(classified.partition.startedIds,op.started)&&
-        sameIdSet(classified.partition.authorizedIds,op.authorized);
-      if(!unchangedPartition){
-        return {
-          status:'conflict',
-          failure:{code:'SPLIT_CONFLICT',message:'Student participation changed while media was uploading. Your new assignment version is preserved for review.'}
-        };
-      }
-      resolvedOps.push(op);
+      if(!op||op.type!=='direct_split'){resolvedOps.push(op);continue;}
+      const step=await revalidateSingleDirectSplitOp(classId,baseCourse,op);
+      if(step.status!=='ok')return step;
+      resolvedOps.push(step.op);
     }
     return {status:'ok',syncOps:resolvedOps};
   };
@@ -269,67 +276,101 @@ export function createClassesAdapter({
     return {active,inactive};
   }
 
+  function collectSavedAssignmentIds(savedCourse){
+    const savedAssignmentIds=[];
+    for(const unit of (savedCourse&&savedCourse.units)||[]){
+      for(const item of unit.items||[]){
+        if(item&&item.type==='assignment'&&item.id)savedAssignmentIds.push(item.id);
+      }
+    }
+    return savedAssignmentIds;
+  }
+
+  function resolveSingleClassStatus({sending,conflict,rejected,mediaFailure,awaitingCount,pending,pendingMedia,dirty,isOnline}){
+    if(sending)return 'sending';
+    if(conflict)return 'conflict';
+    if(rejected)return 'rejected';
+    if(mediaFailure)return 'media-failed';
+    if(awaitingCount)return 'awaiting-verification';
+    if(pending||pendingMedia)return isOnline?'pending':'pending-offline';
+    if(dirty)return isOnline?'dirty':'pending-offline';
+    return 'clean';
+  }
+
+  function collectDeferredSplitIds(box,conflict,rejected){
+    if(!box||!box.pending_media||conflict||rejected)return [];
+    return (box.sync_ops||[]).filter(op=>op&&op.type==='direct_split'&&op.deferred_partition&&op.id).map(op=>op.id);
+  }
+
+  function hasProposedMediaRefs(box,conflict,rejected){
+    if(!box||!box.pending_media||conflict||rejected||!box.proposed)return false;
+    const refs=collectLocalMediaRefs(box.proposed);
+    return refs.localVideos.size>0||refs.attachments.size>0;
+  }
+
+  function resolveOutboxState(box){
+    const conflict=box&&box.status==='conflict'?box.failure:null;
+    const rejected=box&&box.status==='rejected'?box.failure:null;
+    return {
+      conflict,
+      rejected,
+      pending:Boolean(box&&!conflict&&!rejected),
+      outboxDone:!box||Boolean(conflict||rejected)
+    };
+  }
+
+  function buildSingleClassState(id,rec){
+    const box=rec.outbox;
+    const sending=sendingClasses.has(id);
+    const {conflict,rejected,pending,outboxDone}=resolveOutboxState(box);
+    const pendingMedia=pendingMediaClasses.has(id)||hasProposedMediaRefs(box,conflict,rejected);
+    const mediaFailure=mediaFailures.get(id)||null;
+    const existingAwaiting=Array.isArray(rec.awaiting_participation_verification)?rec.awaiting_participation_verification:[];
+    const awaitingParticipationVerification=[...new Set([...existingAwaiting,...collectDeferredSplitIds(box,conflict,rejected)])];
+    const isOnline=online();
+    const classStatus=resolveSingleClassStatus({
+      sending,conflict,rejected,mediaFailure,
+      awaitingCount:awaitingParticipationVerification.length,
+      pending,pendingMedia,dirty:rec.dirty,isOnline
+    });
+    const mediaStatus=mediaFailure?'failed':(pendingMedia?'uploading':null);
+    const syncStatus=resolveInstructionSyncStatus({
+      dirty:Boolean(rec.dirty),pending:pending||pendingMedia,sending,
+      conflict:Boolean(conflict),rejected:Boolean(rejected),
+      mediaStatus,
+      awaitingVerification:awaitingParticipationVerification.length>0,
+      online:isOnline
+    });
+    const canDiscard=owns()&&(rec.dirty||Boolean(box))&&outboxDone;
+    const warnings=meta.library_warnings;
+    return {
+      class_id:id,
+      libraryWarning:(warnings&&warnings[id])||null,
+      status:classStatus,
+      syncStatus,
+      dirty:Boolean(rec.dirty),
+      pending,
+      pendingMedia,
+      mediaFailure,
+      awaitingParticipationVerification,
+      stagedSplitReplacementIds:stagedPendingSplitReplacementIds(rec),
+      sending,
+      marked_for_deletion:Boolean(rec.marked_for_deletion),
+      conflict,
+      rejected,
+      canDiscard,
+      revision:rec.revision,
+      active:rec.active,
+      memberCount:memberCounts.get(id)??0,
+      savedAssignmentIds:collectSavedAssignmentIds(rec.saved),
+      lastServerSave:rec.last_server_save||null
+    };
+  }
+
   function buildClassStates(){
     const states={};
     for(const [id,rec] of Object.entries(records)){
-      const box=rec.outbox;
-      const sending=sendingClasses.has(id);
-      const conflict=box?.status==='conflict'?box.failure:null;
-      const rejected=box?.status==='rejected'?box.failure:null;
-      const pending=Boolean(box&&!conflict&&!rejected);
-      const stagedPendingMedia=Boolean(box?.pending_media&&!conflict&&!rejected&&box.proposed&&(()=>{
-        const refs=collectLocalMediaRefs(box.proposed);
-        return refs.localVideos.size>0||refs.attachments.size>0;
-      })());
-      const pendingMedia=pendingMediaClasses.has(id)||stagedPendingMedia;
-      const mediaFailure=mediaFailures.get(id)||null;
-      const deferredSplitIds=(box?.pending_media&&!conflict&&!rejected)
-        ? (box.sync_ops||[]).filter(op=>op?.type==='direct_split'&&op.deferred_partition&&op.id).map(op=>op.id)
-        : [];
-      const awaitingParticipationVerification=[...new Set([
-        ...(Array.isArray(rec.awaiting_participation_verification)?rec.awaiting_participation_verification:[]),
-        ...deferredSplitIds
-      ])];
-      const libraryWarning=meta.library_warnings?.[id]||null;
-      const classStatus=sending?'sending':conflict?'conflict':rejected?'rejected':mediaFailure?'media-failed':awaitingParticipationVerification.length?'awaiting-verification':pending||pendingMedia?(online()?'pending':'pending-offline'):rec.dirty?(online()?'dirty':'pending-offline'):'clean';
-      const syncStatus=resolveInstructionSyncStatus({
-        dirty:Boolean(rec.dirty),
-        pending:pending||pendingMedia,
-        sending,
-        conflict:Boolean(conflict),
-        rejected:Boolean(rejected),
-        mediaStatus:mediaFailure?'failed':(pendingMedia?'uploading':null),
-        awaitingVerification:awaitingParticipationVerification.length>0,
-        online:online()
-      });
-      const canDiscard=owns()&&(rec.dirty||Boolean(box))&&(!box||['conflict','rejected'].includes(box.status));
-      const savedAssignmentIds=[];
-      for(const unit of rec.saved?.units||[]){
-        for(const item of unit.items||[]){
-          if(item?.type==='assignment'&&item.id)savedAssignmentIds.push(item.id);
-        }
-      }
-      states[id]={
-        class_id:id,libraryWarning,
-        status:classStatus,
-        syncStatus,
-        dirty:Boolean(rec.dirty),
-        pending,
-        pendingMedia,
-        mediaFailure,
-        awaitingParticipationVerification,
-        stagedSplitReplacementIds:stagedPendingSplitReplacementIds(rec),
-        sending,
-        marked_for_deletion:Boolean(rec.marked_for_deletion),
-        conflict,
-        rejected,
-        canDiscard,
-        revision:rec.revision,
-        active:rec.active,
-        memberCount:memberCounts.get(id)??0,
-        savedAssignmentIds,
-        lastServerSave:rec.last_server_save||null
-      };
+      states[id]=buildSingleClassState(id,rec);
     }
     return states;
   }
@@ -450,16 +491,21 @@ export function createClassesAdapter({
     return null;
   }
 
+  function indexWorkingAssignments(workingCourse){
+    const workingById=new Map();
+    for(const u of (workingCourse&&workingCourse.units)||[]){
+      for(const it of u.items||[])if(it&&it.type==='assignment'&&it.id)workingById.set(it.id,it);
+    }
+    return workingById;
+  }
+
   function findSavedAssignmentPairs(savedCourse,workingCourse,idsToCheck){
     const targetIds=new Set(idsToCheck||[]);
     const pairs=[];
-    const workingById=new Map();
-    for(const u of workingCourse?.units||[]){
-      for(const it of u.items||[])if(it?.type==='assignment'&&it.id)workingById.set(it.id,it);
-    }
-    for(const unit of savedCourse?.units||[]){
+    const workingById=indexWorkingAssignments(workingCourse);
+    for(const unit of (savedCourse&&savedCourse.units)||[]){
       for(const savedItem of unit.items||[]){
-        if(savedItem?.type!=='assignment'||!savedItem.id)continue;
+        if(!savedItem||savedItem.type!=='assignment'||!savedItem.id)continue;
         const workingItem=workingById.get(savedItem.id);
         if(!workingItem)continue;
         if(targetIds.has(savedItem.id)||protectedContentChanged(savedItem,workingItem)){
@@ -470,31 +516,51 @@ export function createClassesAdapter({
     return pairs;
   }
 
+  async function ensureWorkingMediaReadyForVerification(classId,rec){
+    const refs=collectLocalMediaRefs(rec.working);
+    if(refs.localVideos.size===0&&refs.attachments.size===0)return null;
+    if(typeof activeMediaResolver!=='function'){
+      pendingMediaClasses.add(classId);
+      return {status:'pending-media',record:rec};
+    }
+    const mediaState=await activeMediaResolver(rec.working,{wait:false});
+    if(mediaState&&mediaState.ready)return null;
+    if(mediaState&&mediaState.status==='failed'){
+      const firstVideo=mediaState.failedVideos&&mediaState.failedVideos[0];
+      const firstAtt=mediaState.failedAttachments&&mediaState.failedAttachments[0];
+      const failure=firstVideo||firstAtt||{code:'MEDIA_UPLOAD_FAILED',message:'Media upload failed.'};
+      pendingMediaClasses.delete(classId);
+      mediaFailures.set(classId,failure);
+      return {status:'media-failed',record:rec,mediaFailure:failure};
+    }
+    pendingMediaClasses.add(classId);
+    mediaFailures.delete(classId);
+    return {status:'pending-media',record:rec};
+  }
+
+  function canEditSavedAssignmentPair(course,unit,savedItem,states){
+    const state=Array.isArray(states)?states.find(entry=>entry&&entry.id===savedItem.id):null;
+    if(!state)return 'awaiting-verification';
+    const participation={
+      ...state,
+      retained:Boolean(state.retained),
+      authorized:Array.isArray(state.authorized)?state.authorized:[],
+      started:Array.isArray(state.started)?state.started:[],
+      submitted:Array.isArray(state.submitted)?state.submitted:[]
+    };
+    const classified=classifyDirectAssignmentEdit({course,unit,item:savedItem,participation,now:now()});
+    return classified.mode==='in_place'?'ok':'conflict';
+  }
+
   async function revalidateProtectedAssignmentsBeforeCommit(classId,rec){
-    if(rec?.outbox||!rec?.dirty||!rec?.saved||!rec?.working||rec.marked_for_deletion)return {status:'ok',record:rec};
+    if(!rec||rec.outbox||!rec.dirty||!rec.saved||!rec.working||rec.marked_for_deletion){
+      return {status:'ok',record:rec};
+    }
     const pendingIds=Array.isArray(rec.awaiting_participation_verification)?rec.awaiting_participation_verification:[];
     if(!pendingIds.length)return {status:'ok',record:rec};
-    const refs=collectLocalMediaRefs(rec.working);
-    if(refs.localVideos.size>0||refs.attachments.size>0){
-      if(typeof activeMediaResolver==='function'){
-        const mediaState=await activeMediaResolver(rec.working,{wait:false});
-        if(!mediaState?.ready){
-          if(mediaState?.status==='failed'){
-            const failure=mediaState.failedVideos?.[0]||mediaState.failedAttachments?.[0]||{code:'MEDIA_UPLOAD_FAILED',message:'Media upload failed.'};
-            pendingMediaClasses.delete(classId);
-            mediaFailures.set(classId,failure);
-            return {status:'media-failed',record:rec,mediaFailure:failure};
-          }
-          pendingMediaClasses.add(classId);
-          mediaFailures.delete(classId);
-          return {status:'pending-media',record:rec};
-        }
-      }else{
-        pendingMediaClasses.add(classId);
-        return {status:'pending-media',record:rec};
-      }
-    }
-    if(!online()||typeof transport?.readParticipation!=='function'){
+    const mediaOutcome=await ensureWorkingMediaReadyForVerification(classId,rec);
+    if(mediaOutcome)return mediaOutcome;
+    if(!online()||!transport||typeof transport.readParticipation!=='function'){
       return {status:'awaiting-verification',record:rec};
     }
     const pairs=findSavedAssignmentPairs(rec.saved,rec.working,pendingIds);
@@ -504,24 +570,13 @@ export function createClassesAdapter({
       return {status:'ok',record:cleared};
     }
     let states;
-    try{
-      states=await transport.readParticipation(classId,pairs.map(p=>p.savedItem.id));
-    }catch{
-      return {status:'awaiting-verification',record:rec};
-    }
+    try{states=await transport.readParticipation(classId,pairs.map(p=>p.savedItem.id));}
+    catch{return {status:'awaiting-verification',record:rec};}
     requireEdit();
     for(const {unit,savedItem} of pairs){
-      const state=Array.isArray(states)?states.find(entry=>entry?.id===savedItem.id):null;
-      if(!state)return {status:'awaiting-verification',record:rec};
-      const participation={
-        ...state,
-        retained:Boolean(state.retained),
-        authorized:Array.isArray(state.authorized)?state.authorized:[],
-        started:Array.isArray(state.started)?state.started:[],
-        submitted:Array.isArray(state.submitted)?state.submitted:[]
-      };
-      const classified=classifyDirectAssignmentEdit({course:rec.saved,unit,item:savedItem,participation,now:now()});
-      if(classified.mode!=='in_place'){
+      const verdict=canEditSavedAssignmentPair(rec.saved,unit,savedItem,states);
+      if(verdict==='awaiting-verification')return {status:'awaiting-verification',record:rec};
+      if(verdict==='conflict'){
         const message='Students started this assignment before your changes synchronized. Local instructional changes are preserved for review.';
         const conflicted=await classStore.setClassVerificationConflict(classId,{code:'ASSIGNMENT_LOCKED',message},rec.serial);
         records[classId]=conflicted;
@@ -588,6 +643,42 @@ export function createClassesAdapter({
     return outcome.status;
   }
 
+  function hasCommitWorkForClass(rec){
+    if(!rec||(!rec.dirty&&!rec.outbox))return false;
+    return !(rec.outbox&&['conflict','rejected'].includes(rec.outbox.status));
+  }
+
+  async function runSingleBackgroundCommitStep(classId,entry){
+    entry.recheck=false;
+    if(closed||!owns()||!online())return false;
+    const rec=records[classId];
+    if(!hasCommitWorkForClass(rec))return false;
+    const serialBefore=rec.serial;
+    const outcomeStatus=await commitClassInternal(classId);
+    if(closed)return false;
+    const latestRec=records[classId];
+    const deferred=meta.library_deferred;
+    if(outcomeStatus==='saved'&&deferred&&deferred[classId]!=null&&!(latestRec&&latestRec.dirty)){
+      void serial(()=>fresh()).catch(()=>{});
+      return false;
+    }
+    if(latestRec&&latestRec.serial>serialBefore&&outcomeStatus==='saved'&&latestRec.dirty)entry.recheck=true;
+    publish(deriveOverallStatus(outcomeStatus==='saved'?'saved':undefined));
+    return entry.recheck;
+  }
+
+  async function runBackgroundCommitTask(classId,entry){
+    try{
+      while(await runSingleBackgroundCommitStep(classId,entry)){
+        if(closed||!owns()||!online())break;
+      }
+    }catch(error){
+      if(!closed)onError(error);
+    }finally{
+      if(backgroundCommits.get(classId)===entry)backgroundCommits.delete(classId);
+    }
+  }
+
   function scheduleBackgroundCommit(classId){
     if(!owns()||!online())return;
     const existing=backgroundCommits.get(classId);
@@ -596,32 +687,7 @@ export function createClassesAdapter({
       return;
     }
     const entry={recheck:false,promise:null};
-    entry.promise=(async()=>{
-      try{
-        do{
-          entry.recheck=false;
-          if(closed||!owns()||!online())break;
-          const rec=records[classId];
-          if(!rec||(!rec.dirty&&!rec.outbox))break;
-          if(rec.outbox&&['conflict','rejected'].includes(rec.outbox.status))break;
-          const serialBefore=rec.serial;
-          const outcomeStatus=await commitClassInternal(classId);
-          if(closed)break;
-          if(outcomeStatus==='saved'&&meta.library_deferred?.[classId]!=null&&!records[classId]?.dirty){
-            void serial(()=>fresh()).catch(()=>{});
-            break;
-          }
-          if(records[classId]&&records[classId].serial>serialBefore&&outcomeStatus==='saved'&&records[classId].dirty){
-            entry.recheck=true;
-          }
-          publish(deriveOverallStatus(outcomeStatus==='saved'?'saved':undefined));
-        }while(entry.recheck&&!closed&&owns()&&online());
-      }catch(error){
-        if(!closed)onError(error);
-      }finally{
-        if(backgroundCommits.get(classId)===entry)backgroundCommits.delete(classId);
-      }
-    })();
+    entry.promise=runBackgroundCommitTask(classId,entry);
     backgroundCommits.set(classId,entry);
   }
 
@@ -811,6 +877,36 @@ export function createClassesAdapter({
     }
   }
 
+  async function syncRemoteWorkspace({activeOnly,recheck}){
+    const baseline=new Map(Object.entries(records));
+    await flushProposedOutboxes();
+    const cachedInactiveRevision=meta?meta.inactive_classes_revision:undefined;
+    const {revisions:remoteList,preserveInactive}=background
+      ? {revisions:await transport.readRevisions({active:1}),preserveInactive:true}
+      : await readTeacherRevisionScope(transport,{activeOnly,cachedInactiveRevision});
+    if(closed)throw workspaceError('CLOSED','Workspace closed.');
+    const hasInlineActivity=remoteList.length===0||remoteList.every(item=>item.activity&&typeof item.activity==='object');
+    const activityUpdated=await syncRemoteActivity(remoteList,preserveInactive,hasInlineActivity);
+    syncRemoteAccess(remoteList,preserveInactive);
+    const remoteIds=new Set(remoteList.map(r=>r.class_id));
+    for(const [id,rec] of Object.entries(records)){
+      if(backgroundCommits.has(id)||baseline.get(id)!==rec)continue;
+      await pruneDeletedCleanClass(id,rec,remoteIds,preserveInactive);
+    }
+    await syncRemoteClassItems(remoteList);
+    if(owns()&&Number.isSafeInteger(remoteList.library_revision)){
+      const result=await reconcileLibraryChanges({
+        revision:remoteList.library_revision,meta,records,activity:assignmentActivity,
+        accountId:namespace.accountId,controller,canWrite:owns,now:now(),
+        setMeta:async patch=>{meta=await classStore.setSyncMeta(patch);}
+      });
+      if(recheck&&result&&(result.retry||result.accessChanged))return fresh({activeOnly,recheck:false});
+    }
+    await persistSyncMetadata(remoteList,activityUpdated);
+    await flushInactiveAndReprocessedClasses();
+    return publish(deriveOverallStatus('clean'));
+  }
+
   async function fresh({beforeFresh=null,activeOnly=true,recheck=true,alreadyHydrated=false}={}){
     if(!alreadyHydrated&&owns())await hydrateLocal();
     if(!online()){
@@ -822,36 +918,7 @@ export function createClassesAdapter({
       if(proceed===false||closed)return snapshot();
     }
     try{
-      const baseline=new Map(Object.entries(records));
-      await flushProposedOutboxes();
-      const {revisions:remoteList,preserveInactive}=background?
-        {revisions:await transport.readRevisions({active:1}),preserveInactive:true}:await readTeacherRevisionScope(
-        transport,{activeOnly,cachedInactiveRevision:meta?.inactive_classes_revision});
-      if(closed)throw workspaceError('CLOSED','Workspace closed.');
-      const hasInlineActivity=remoteList.length===0||remoteList.every(item=>item.activity&&typeof item.activity==='object');
-      const activityUpdated=await syncRemoteActivity(remoteList,preserveInactive,hasInlineActivity);
-      syncRemoteAccess(remoteList,preserveInactive);
-      const remoteIds=new Set(remoteList.map(r=>r.class_id));
-      // Remove clean local classes that were deleted on the server.
-      for(const [id,rec] of Object.entries(records)){
-        if(backgroundCommits.has(id)||baseline.get(id)!==rec)continue;
-        await pruneDeletedCleanClass(id,rec,remoteIds,preserveInactive);
-      }
-
-      // Download only clean classes whose revision changed (or new remote classes).
-      // Dirty / outbox classes are preserved untouched.
-      await syncRemoteClassItems(remoteList);
-      if(owns()&&Number.isSafeInteger(remoteList.library_revision)){
-        const result=await reconcileLibraryChanges({revision:remoteList.library_revision,meta,records,activity:assignmentActivity,
-          accountId:namespace.accountId,controller,canWrite:owns,now:now(),
-          setMeta:async patch=>{meta=await classStore.setSyncMeta(patch);}});
-        if(recheck&&(result?.retry||result?.accessChanged))return fresh({activeOnly,recheck:false});
-      }
-      await persistSyncMetadata(remoteList,activityUpdated);
-      // If any clean class became inactive by clock progression while stored as active=1,
-      // flip it to active=0 cleanly on save if online and editable.
-      await flushInactiveAndReprocessedClasses();
-      return publish(deriveOverallStatus('clean'));
+      return await syncRemoteWorkspace({activeOnly,recheck});
     }catch(e){
       if(hydrated&&!closed){onError(e);return publish(owns()?deriveOverallStatus('offline'):'read-only');}
       throw e;
@@ -1132,21 +1199,10 @@ export function createClassesAdapter({
     return replacement;
   }
 
-  async function commitDirectSplit({target,updatedCourse,item,replacement,partition=null,deferCommit=false}){
+  function buildDirectSplitSyncPayload(item,replacement,partition){
     const sync_ops=[partition
-      ? {
-          type:'direct_split',
-          id:item.id,
-          newId:replacement.id,
-          authorized:partition.authorizedIds,
-          started:partition.startedIds
-        }
-      : {
-          type:'direct_split',
-          id:item.id,
-          newId:replacement.id,
-          deferred_partition:true
-        }];
+      ? {type:'direct_split',id:item.id,newId:replacement.id,authorized:partition.authorizedIds,started:partition.startedIds}
+      : {type:'direct_split',id:item.id,newId:replacement.id,deferred_partition:true}];
     const splitSummary={
       originalId:item.id,
       replacementId:replacement.id,
@@ -1155,81 +1211,68 @@ export function createClassesAdapter({
       assignedCount:partition?partition.assignedCount:null,
       ...(!partition?{awaitingVerification:true}:{})
     };
+    return {sync_ops,splitSummary};
+  }
+
+  async function handleDirectSplitOutcome({target,item,replacement,partition,splitSummary,outcome,deferCommit}){
+    if(deferCommit){
+      applyOutcomeRecord(target.classId,outcome);
+      const snap=publish(deriveOverallStatus(outcome.status));
+      if(online())scheduleBackgroundCommit(target.classId);
+      return {
+        result:{
+          snapshot:snap,originalItem:item,item:replacement,replaced:true,unchanged:false,committed:false,pending:true,
+          ...(outcome.status==='pending-media'?{pendingMedia:true}:{}),
+          ...(!partition?{awaitingParticipationVerification:true}:{}),
+          splitSummary
+        }
+      };
+    }
+    if(outcome.status==='deferred'){
+      const err=outcome.error||workspaceError('SPLIT_CONFLICT','Student participation changed. Refresh and retry.');
+      return {retryableConflict:err.code==='SPLIT_CONFLICT',error:err};
+    }
+    if(outcome.status==='pending-media'||outcome.status==='media-failed'){
+      applyOutcomeRecord(target.classId,outcome);
+      return {
+        result:{
+          snapshot:publish(deriveOverallStatus(outcome.status)),originalItem:item,item:replacement,
+          replaced:true,unchanged:false,committed:false,pending:true,pendingMedia:true,
+          ...(outcome.mediaFailure?{mediaFailure:outcome.mediaFailure}:{}),splitSummary
+        }
+      };
+    }
+    if(outcome.status==='saved'){
+      applyOutcomeRecord(target.classId,outcome);
+      assignmentAccess[target.classId]={
+        ...(assignmentAccess[target.classId]||{}),
+        [item.id]:partition.startedCount,
+        [replacement.id]:partition.notStartedCount
+      };
+      if(owns()&&classStore.setSyncMeta){
+        await classStore.setSyncMeta({assignment_access_by_class:assignmentAccess}).catch(()=>{});
+      }
+      return {
+        result:{snapshot:publish(deriveOverallStatus('saved')),originalItem:item,item:replacement,replaced:true,unchanged:false,committed:true,splitSummary}
+      };
+    }
+    return null;
+  }
+
+  async function commitDirectSplit({target,updatedCourse,item,replacement,partition=null,deferCommit=false}){
+    const {sync_ops,splitSummary}=buildDirectSplitSyncPayload(item,replacement,partition);
     const rec=records[target.classId];
-    if(autosave&&prepareSave&&transport?.commitClass){
+    if(autosave&&prepareSave&&transport&&transport.commitClass){
       if(rec.dirty&&!rec.outbox){
         const flushed=await commitClassInternal(target.classId);
         if(flushed!=='saved'){
           throw workspaceError('PROTECTED_WRITE_DISABLED','Save or resolve pending class changes online before splitting a started assignment.');
         }
       }
-      const outcome=await controller.editAndCommitClass(target.classId,async ()=>({
-        course:updatedCourse,
-        sync_ops
-      }),{autosave:true,deferCommit});
+      const outcome=await controller.editAndCommitClass(target.classId,async ()=>({course:updatedCourse,sync_ops}),{autosave:true,deferCommit});
       if(outcome.record)records[target.classId]=outcome.record;
-      if(deferCommit){
-        applyOutcomeRecord(target.classId,outcome);
-        const snap=publish(deriveOverallStatus(outcome.status));
-        if(online())scheduleBackgroundCommit(target.classId);
-        return {
-          result:{
-            snapshot:snap,
-            originalItem:item,
-            item:replacement,
-            replaced:true,
-            unchanged:false,
-            committed:false,
-            pending:true,
-            ...(outcome.status==='pending-media'?{pendingMedia:true}:{}),
-            ...(!partition?{awaitingParticipationVerification:true}:{}),
-            splitSummary
-          }
-        };
-      }
-      if(outcome.status==='deferred'){
-        const err=outcome.error||workspaceError('SPLIT_CONFLICT','Student participation changed. Refresh and retry.');
-        return {retryableConflict:err.code==='SPLIT_CONFLICT',error:err};
-      }
-      if(outcome.status==='pending-media'||outcome.status==='media-failed'){
-        applyOutcomeRecord(target.classId,outcome);
-        return {
-          result:{
-            snapshot:publish(deriveOverallStatus(outcome.status)),
-            originalItem:item,
-            item:replacement,
-            replaced:true,
-            unchanged:false,
-            committed:false,
-            pending:true,
-            pendingMedia:true,
-            ...(outcome.mediaFailure?{mediaFailure:outcome.mediaFailure}:{}),
-            splitSummary
-          }
-        };
-      }
-      if(outcome.status==='saved'){
-        applyOutcomeRecord(target.classId,outcome);
-        assignmentAccess[target.classId]={
-          ...(assignmentAccess[target.classId]||{}),
-          [item.id]:partition.startedCount,
-          [replacement.id]:partition.notStartedCount
-        };
-        if(owns()){
-          await classStore.setSyncMeta?.({assignment_access_by_class:assignmentAccess}).catch(()=>{});
-        }
-        return {
-          result:{
-            snapshot:publish(deriveOverallStatus('saved')),
-            originalItem:item,
-            item:replacement,
-            replaced:true,
-            unchanged:false,
-            committed:true,
-            splitSummary
-          }
-        };
-      }
+      const handled=await handleDirectSplitOutcome({target,item,replacement,partition,splitSummary,outcome,deferCommit});
+      if(handled)return handled;
       if(outcome.status==='pending'||outcome.status==='pending-offline'){
         return {
           result:{
@@ -1266,61 +1309,64 @@ export function createClassesAdapter({
     };
   }
 
-  async function applyProtectedAssignmentPatch({target,patch,options,attempt=0}){
-    const rec=records[target.classId];
-    const updatedCourse=structuredClone(rec.working);
-    const {unit,item}=resolvePatchItem(updatedCourse,target);
-    const candidate=structuredClone(item);
-    const patched=applyInstructionalPatch(candidate,patch,now());
-    if(patched.unchanged)return {snapshot:snapshot(),item,replaced:false,unchanged:true};
-    const protectedChanged=protectedContentChanged(item,candidate);
-    if(!protectedChanged){
-      Object.assign(item,candidate);
-      item.definition_revision=await definitionRevision(item);
-      return finalizeInPlaceInstructionalSave(target,updatedCourse,item,options);
-    }
-    const shouldDefer=(deferParticipationVerification||options?.deferParticipationVerification===true)
-      &&options?.requireImmediateVerification!==true;
-    if(shouldDefer){
-      if(options?.splitConfirmed===true){
-        const replacement=await buildDirectSplitReplacement(updatedCourse,unit,item,candidate,options);
-        requireEdit();
-        if(options?.isActive&&!options.isActive()){
-          throw workspaceError('STALE_SESSION','Authoring session is no longer active.');
-        }
-        const splitOutcome=await commitDirectSplit({
-          target,
-          updatedCourse,
-          item,
-          replacement,
-          partition:options?.partition||null,
-          deferCommit:true
-        });
-        if(splitOutcome.error)throw splitOutcome.error;
-        return splitOutcome.result;
+  async function applyDeferredProtectedPatch({rec,target,updatedCourse,unit,item,candidate,options}){
+    if(options&&options.splitConfirmed===true){
+      const replacement=await buildDirectSplitReplacement(updatedCourse,unit,item,candidate,options);
+      requireEdit();
+      if(options.isActive&&!options.isActive()){
+        throw workspaceError('STALE_SESSION','Authoring session is no longer active.');
       }
-      Object.assign(item,candidate);
-      item.definition_revision=await definitionRevision(item);
-      const nextAwaiting=[...new Set([...(rec.awaiting_participation_verification||[]),target.itemId])];
-      return finalizeInPlaceInstructionalSave(target,updatedCourse,item,{
-        ...options,
-        awaitingParticipationVerification:nextAwaiting,
-        scheduleVerificationCommit:true
+      const splitOutcome=await commitDirectSplit({
+        target,updatedCourse,item,replacement,partition:options.partition||null,deferCommit:true
       });
+      if(splitOutcome.error)throw splitOutcome.error;
+      return splitOutcome.result;
     }
+    Object.assign(item,candidate);
+    item.definition_revision=await definitionRevision(item);
+    const nextAwaiting=[...new Set([...(rec.awaiting_participation_verification||[]),target.itemId])];
+    return finalizeInPlaceInstructionalSave(target,updatedCourse,item,{
+      ...options,
+      awaitingParticipationVerification:nextAwaiting,
+      scheduleVerificationCommit:true
+    });
+  }
+
+  async function confirmAndCommitImmediateSplit({target,updatedCourse,unit,item,candidate,participation,classified,patch,opts,attempt}){
+    const confirmed=opts.splitConfirmed===true
+      ? true
+      : typeof opts.onReplacementRequired==='function'
+        ? await opts.onReplacementRequired({
+            item:structuredClone(item),participation,partition:classified.partition,retainedOnlyFormer:classified.retainedOnlyFormer
+          })
+        : false;
+    requireEdit();
+    if(opts.isActive&&!opts.isActive())throw workspaceError('STALE_SESSION','Authoring session is no longer active.');
+    if(!confirmed){
+      throw workspaceError('ASSIGNMENT_LOCKED','Students have already started this assignment. Protected instructions cannot be edited in place.');
+    }
+    const replacement=await buildDirectSplitReplacement(updatedCourse,unit,item,candidate,opts);
+    requireEdit();
+    if(opts.isActive&&!opts.isActive())throw workspaceError('STALE_SESSION','Authoring session is no longer active.');
+    const splitOutcome=await commitDirectSplit({target,updatedCourse,item,replacement,partition:classified.partition});
+    if(splitOutcome.retryableConflict&&attempt<1){
+      return applyProtectedAssignmentPatch({target,patch,options:{...opts,splitConfirmed:true},attempt:attempt+1});
+    }
+    if(splitOutcome.error)throw splitOutcome.error;
+    return splitOutcome.result;
+  }
+
+  async function verifyImmediateProtectedPatch({rec,target,updatedCourse,unit,item,candidate,patch,opts,attempt}){
     let participation;
     try{
-      participation=await verifyAssignmentParticipation(target,options);
+      participation=await verifyAssignmentParticipation(target,opts);
     }catch(error){
-      const canDefer=error?.code==='PROTECTED_WRITE_DISABLED'&&(deferParticipationVerification||options?.deferParticipationVerification===true);
+      const canDefer=error&&error.code==='PROTECTED_WRITE_DISABLED'&&(deferParticipationVerification||opts.deferParticipationVerification===true);
       if(!canDefer)throw error;
       Object.assign(item,candidate);
       item.definition_revision=await definitionRevision(item);
       const nextAwaiting=[...new Set([...(rec.awaiting_participation_verification||[]),target.itemId])];
-      return finalizeInPlaceInstructionalSave(target,updatedCourse,item,{
-        ...options,
-        awaitingParticipationVerification:nextAwaiting
-      });
+      return finalizeInPlaceInstructionalSave(target,updatedCourse,item,{...opts,awaitingParticipationVerification:nextAwaiting});
     }
     const classified=classifyDirectAssignmentEdit({course:updatedCourse,unit,item,participation,now:now()});
     if(classified.mode==='in_place'){
@@ -1332,52 +1378,35 @@ export function createClassesAdapter({
         ? [...new Set([...(rec.awaiting_participation_verification||[]),target.itemId])]
         : (rec.awaiting_participation_verification||[]).filter(id=>id!==target.itemId);
       return finalizeInPlaceInstructionalSave(target,updatedCourse,item,{
-        ...options,
+        ...opts,
         ...(nextAwaiting.length||deferredMedia?{awaitingParticipationVerification:nextAwaiting}:{})
       });
     }
     if(classified.mode==='blocked_closed'||classified.mode==='blocked_no_eligible'){
       throw workspaceError('ASSIGNMENT_LOCKED',formatBlockedSplitCopy(classified).message);
     }
-    const confirmed=options?.splitConfirmed===true
-      ? true
-      : typeof options?.onReplacementRequired==='function'
-        ? await options.onReplacementRequired({
-            item:structuredClone(item),
-            participation,
-            partition:classified.partition,
-            retainedOnlyFormer:classified.retainedOnlyFormer
-          })
-        : false;
-    requireEdit();
-    if(options?.isActive&&!options.isActive()){
-      throw workspaceError('STALE_SESSION','Authoring session is no longer active.');
+    return confirmAndCommitImmediateSplit({target,updatedCourse,unit,item,candidate,participation,classified,patch,opts,attempt});
+  }
+
+  async function applyProtectedAssignmentPatch({target,patch,options,attempt=0}){
+    const rec=records[target.classId];
+    const updatedCourse=structuredClone(rec.working);
+    const {unit,item}=resolvePatchItem(updatedCourse,target);
+    const candidate=structuredClone(item);
+    const patched=applyInstructionalPatch(candidate,patch,now());
+    if(patched.unchanged)return {snapshot:snapshot(),item,replaced:false,unchanged:true};
+    if(!protectedContentChanged(item,candidate)){
+      Object.assign(item,candidate);
+      item.definition_revision=await definitionRevision(item);
+      return finalizeInPlaceInstructionalSave(target,updatedCourse,item,options);
     }
-    if(!confirmed){
-      throw workspaceError('ASSIGNMENT_LOCKED','Students have already started this assignment. Protected instructions cannot be edited in place.');
+    const opts=options||{};
+    const shouldDefer=(deferParticipationVerification||opts.deferParticipationVerification===true)
+      &&opts.requireImmediateVerification!==true;
+    if(shouldDefer){
+      return applyDeferredProtectedPatch({rec,target,updatedCourse,unit,item,candidate,options:opts});
     }
-    const replacement=await buildDirectSplitReplacement(updatedCourse,unit,item,candidate,options);
-    requireEdit();
-    if(options?.isActive&&!options.isActive()){
-      throw workspaceError('STALE_SESSION','Authoring session is no longer active.');
-    }
-    const splitOutcome=await commitDirectSplit({
-      target,
-      updatedCourse,
-      item,
-      replacement,
-      partition:classified.partition
-    });
-    if(splitOutcome.retryableConflict&&attempt<1){
-      return applyProtectedAssignmentPatch({
-        target,
-        patch,
-        options:{...options,splitConfirmed:true},
-        attempt:attempt+1
-      });
-    }
-    if(splitOutcome.error)throw splitOutcome.error;
-    return splitOutcome.result;
+    return verifyImmediateProtectedPatch({rec,target,updatedCourse,unit,item,candidate,patch,opts,attempt});
   }
 
   async function finalizeInPlaceInstructionalSave(target,updatedCourse,item,options){

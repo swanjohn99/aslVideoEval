@@ -79,20 +79,46 @@ export function createStudentResponseTransport({fetchImpl=workspaceFetch}={}){
   };
 }
 
-export function createStudentResponseStore({
-  accountId,
-  origin=globalThis.location?.origin||'http://localhost',
-  storage=undefined,
-  transport=createStudentResponseTransport(),
-  resolveLocalAsset=null,
-  resolveMedia=null,
-  mediaStorage=null,
-  mediaSession=null,
-  eventTarget=globalThis.window,
-  online=()=>globalThis.navigator?.onLine!==false,
-  autoFlush=true,
-  channelFactory=typeof globalThis.BroadcastChannel==='function'?name=>new globalThis.BroadcastChannel(name):null
-}){
+function resolveStudentStoreConfig(options){
+  const loc=globalThis.location;
+  const origin=options.origin||(loc&&loc.origin)||'http://localhost';
+  const defaultChannelFactory=typeof globalThis.BroadcastChannel==='function'
+    ?name=>new globalThis.BroadcastChannel(name):null;
+  return {
+    accountId:options.accountId,
+    origin,
+    storage:options.storage,
+    transport:options.transport||createStudentResponseTransport(),
+    resolveMedia:options.resolveMedia??null,
+    mediaStorage:options.mediaStorage??null,
+    mediaSession:options.mediaSession??null,
+    eventTarget:options.eventTarget===undefined?globalThis.window:options.eventTarget,
+    online:options.online||(()=>(globalThis.navigator?globalThis.navigator.onLine!==false:true)),
+    autoFlush:options.autoFlush===undefined?true:Boolean(options.autoFlush),
+    channelFactory:options.channelFactory===undefined?defaultChannelFactory:options.channelFactory
+  };
+}
+
+function openStudentResponseChannel(channelFactory,namespace,isClosed,emitLocal){
+  let channel=null;
+  try{
+    channel=channelFactory?channelFactory(classSyncChannelName(namespace)):null;
+    if(channel&&channel.unref)channel.unref();
+    if(channel){
+      channel.onmessage=event=>{
+        if(isClosed()||!event||!event.data||event.data.type!=='student-responses-changed')return;
+        emitLocal({...event.data,source:'broadcast'});
+      };
+    }
+  }catch{channel=null;}
+  return channel;
+}
+
+export function createStudentResponseStore(options={}){
+  const {
+    accountId,origin,storage,transport,resolveMedia,
+    mediaStorage,mediaSession,eventTarget,online,autoFlush,channelFactory
+  }=resolveStudentStoreConfig(options);
   const ownerId=String(accountId);
   const namespace={environment:'student-responses',origin,accountId:ownerId,fixture:'response-blobs',schema:3};
   const db=storage||createIndexedClassStorage(namespace);
@@ -100,10 +126,10 @@ export function createStudentResponseStore({
   const listeners=new Set();
   const inFlightFlushes=new Map();
   const rescheduleFlushes=new Set();
-  let syncTail=Promise.resolve(),closed=false,channel=null;
+  let syncTail=Promise.resolve(),closed=false;
   let mediaSyncSub=null;
 
-  const activeMediaSession=()=>mediaSession||mediaStorage?.mediaSession||null;
+  const activeMediaSession=()=>mediaSession||(mediaStorage?mediaStorage.mediaSession:null);
   const activeMediaResolver=typeof resolveMedia==='function'
     ? resolveMedia
     : (mediaSession||mediaStorage)
@@ -118,23 +144,16 @@ export function createStudentResponseStore({
 
   const emitLocal=detail=>{
     for(const listener of [...listeners]){
-      try{listener(detail);}catch(error){console.warn('Student response sync listener:',error?.message||error);}
+      try{listener(detail);}catch(error){console.warn('Student response sync listener:',(error&&error.message)||error);}
     }
   };
   const emitChange=detail=>{
     if(closed)return;
     const payload={type:'student-responses-changed',...detail};
     emitLocal({...payload,source:'local'});
-    try{channel?.postMessage?.(payload);}catch{}
+    try{if(channel&&channel.postMessage)channel.postMessage(payload);}catch{}
   };
-  try{
-    channel=channelFactory?.(classSyncChannelName(namespace))||null;
-    channel?.unref?.();
-    if(channel)channel.onmessage=event=>{
-      if(closed||event?.data?.type!=='student-responses-changed')return;
-      emitLocal({...event.data,source:'broadcast'});
-    };
-  }catch{channel=null;}
+  const channel=openStudentResponseChannel(channelFactory,namespace,()=>closed,emitLocal);
 
   const reportSubmissionActivity=(requestId,status,title,message)=>{
     if(!requestId||!globalThis.indexedDB)return;
@@ -198,37 +217,39 @@ export function createStudentResponseStore({
     }
   }
 
+  function formatPreservedReviewError(error){
+    const err=error||{};
+    return {
+      code:err.code||null,
+      status:err.status||409,
+      message:err.message||'Submission could not be synchronized.'
+    };
+  }
+
   function buildPreservedReview(item,patchToSend,error){
-    const comment=patchToSend?.appendComment||patchToSend?.updateComment||null;
-    const fallbackKind=patchToSend?.submitQuiz===true
-      ?'Quiz submission'
-      :patchToSend?.quizAnswer
-        ?'Quiz answer'
-        :'Submission edit';
+    const p=patchToSend||{};
+    const comment=p.appendComment||p.updateComment||null;
+    const fallbackKind=p.submitQuiz===true?'Quiz submission':(p.quizAnswer?'Quiz answer':'Submission edit');
     const extracted=extractReviewContent(comment,fallbackKind);
-    const kind=extracted.kind;
-    const body=extracted.body||(patchToSend?.quizAnswer?.textAnswer||null);
-    const {assetId,localAssetId}=extracted;
+    const body=extracted.body||(p.quizAnswer&&p.quizAnswer.textAnswer)||null;
+    const optional={};
+    if(body)optional.body=body;
+    if(extracted.assetId)optional.assetId=extracted.assetId;
+    if(extracted.localAssetId)optional.localAssetId=extracted.localAssetId;
+    if(item.media_job_id)optional.jobId=item.media_job_id;
+    if(item.media_attachment)optional.media_attachment=structuredClone(item.media_attachment);
+    if(p.recordingSource)optional.recording_source=p.recordingSource;
     return {
       type:'patch_rejected',
-      kind,
-      ...(body?{body}:{}),
-      ...(assetId?{assetId}:{}),
-      ...(localAssetId?{localAssetId}:{}),
-      ...(item.media_job_id?{jobId:item.media_job_id}:{}),
-      ...(item.media_attachment?{media_attachment:structuredClone(item.media_attachment)}:{}),
-      ...(patchToSend?.recordingSource?{recording_source:patchToSend.recordingSource}:{}),
+      kind:extracted.kind,
+      ...optional,
       client_request_id:item.client_request_id,
       class_id:item.class_id,
       assignment_version:item.assignment_version,
       expected_student_revision:isValidRevision(item.expected_student_revision)?item.expected_student_revision:null,
       depends_on_request_id:item.depends_on_request_id||null,
       patch:patchToSend,
-      error:{
-        code:error?.code||null,
-        status:error?.status||409,
-        message:error?.message||'Submission could not be synchronized.'
-      },
+      error:formatPreservedReviewError(error),
       failed_at:Date.now()
     };
   }
@@ -307,6 +328,28 @@ export function createStudentResponseStore({
     });
   }
 
+  function matchExistingQueuedOrCommitted(prev,client_request_id,patch){
+    const prevQueue=Array.isArray(prev&&prev.pending_patches)?prev.pending_patches:[];
+    const isQuizSubmit=Boolean(patch&&patch.submitQuiz===true);
+    const dupPending=prevQueue.find(item=>
+      item&&(item.client_request_id===client_request_id||(isQuizSubmit&&item.patch&&item.patch.submitQuiz===true))
+    );
+    if(dupPending)return {kind:'pending',item:dupPending};
+    const server=prev&&prev.server;
+    const appendId=patch&&patch.appendComment?patch.appendComment.id:null;
+    const submittedComments=(server&&server.submitted_data&&server.submitted_data.comments)||[];
+    if(server&&(
+      server.last_student_request_id===client_request_id||
+      (isQuizSubmit&&server.submitted_at!=null)||
+      (appendId&&submittedComments.some(c=>c&&c.id===appendId))
+    )){
+      return {kind:'committed',server};
+    }
+    const dupReview=((prev&&prev.review)||[]).find(item=>item&&item.client_request_id===client_request_id);
+    if(dupReview)return {kind:'review',item:dupReview};
+    return null;
+  }
+
   async function queuePendingPatch({
     assignment_id,
     class_id,
@@ -325,37 +368,19 @@ export function createStudentResponseStore({
     let preservedItem=null;
     let alreadyCommitted=null;
     await writeRecord(assignment_id,prev=>{
-      const prevQueue=Array.isArray(prev?.pending_patches)?prev.pending_patches:[];
-      const dupPending=prevQueue.find(item=>
-        item?.client_request_id===client_request_id||
-        (patch?.submitQuiz===true&&item?.patch?.submitQuiz===true)
-      );
-      if(dupPending){
-        existingItem=dupPending;
+      const match=matchExistingQueuedOrCommitted(prev,client_request_id,patch);
+      if(match){
+        if(match.kind==='pending')existingItem=match.item;
+        else if(match.kind==='committed')alreadyCommitted=match.server;
+        else preservedItem=match.item;
         return prev;
       }
-      if(prev?.server?.last_student_request_id===client_request_id){
-        alreadyCommitted=prev.server;
-        return prev;
-      }
-      if(patch?.submitQuiz===true&&prev?.server?.submitted_at!=null){
-        alreadyCommitted=prev.server;
-        return prev;
-      }
-      const appendId=patch?.appendComment?.id||null;
-      if(appendId&&(prev?.server?.submitted_data?.comments||[]).some(c=>c?.id===appendId)){
-        alreadyCommitted=prev.server;
-        return prev;
-      }
-      const dupReview=(prev?.review||[]).find(item=>item?.client_request_id===client_request_id);
-      if(dupReview){
-        preservedItem=dupReview;
-        return prev;
-      }
+      const prevQueue=Array.isArray(prev&&prev.pending_patches)?prev.pending_patches:[];
+      const server=prev&&prev.server;
       const linked=computeQueuedRevisionLink({
         queue:prevQueue,
         expectedRevision:expected_student_revision,
-        serverRevision:prev?.server?.student_revision,
+        serverRevision:server?server.student_revision:undefined,
         dependsOnRequestId:depends_on_request_id
       });
       persistedDependsOn=linked.dependsOnRequestId;
@@ -546,77 +571,79 @@ export function createStudentResponseStore({
     }
   }
 
+  async function checkQueuedHeadPreconditions(assignmentId,next,record,rejected){
+    if(next.depends_on_request_id||!isValidRevision(next.expected_student_revision)){
+      const err=Object.assign(
+        new Error('An offline submission is missing its base revision and was preserved for manual review.'),
+        {code:'MISSING_BASE_REVISION',status:409}
+      );
+      rejected.push(...await pauseRejectedChain(assignmentId,next,next.patch,err));
+      return {action:'continue',flushed:false};
+    }
+    const {serverRev,serverLastReq}=queuedServerState(record);
+    const ackCheck=detectLostAcknowledgement({
+      serverLastRequestId:serverLastReq,
+      clientRequestId:next.client_request_id,
+      serverRevision:serverRev,
+      expectedRevision:next.expected_student_revision,
+      attempted:next.attempted
+    });
+    if(ackCheck.alreadyCommitted){
+      await writeRecord(assignmentId,prev=>advanceQueuedPatch(prev,next.client_request_id,serverRev));
+      if(next.media_attachment)await releaseSubmissionAttachment(assignmentId,next.media_attachment,next.client_request_id);
+      reportSubmissionActivity(next.client_request_id,'success',submissionTitle(next.patch),'Submitted successfully.');
+      return {action:'continue',flushed:true};
+    }
+    if(ackCheck.revisionMismatch){
+      const err=Object.assign(
+        new Error('A newer submission was saved from another device or tab. Your local draft is preserved.'),
+        {code:'REVISION_CONFLICT',status:409,student_revision:serverRev}
+      );
+      rejected.push(...await pauseRejectedChain(assignmentId,next,next.patch,err));
+      return {action:'continue',flushed:false};
+    }
+    return {action:'proceed',flushed:false};
+  }
+
+  async function resolveReadyPatchForSend(assignmentId,next){
+    const mediaResult=await resolveQueuedMedia(assignmentId,next);
+    if(!mediaResult.ready){
+      if(mediaResult.status==='failed'||mediaResult.status==='unavailable'){
+        const errInfo=mediaResult.failure||{code:'MEDIA_UPLOAD_FAILED',message:'Media synchronization failed.',recoverable:true};
+        await updateHeadSyncState(assignmentId,next.client_request_id,'failed',errInfo);
+        reportSubmissionActivity(
+          next.client_request_id,'error',submissionTitle(next.patch),
+          errInfo.message||'Media upload failed. Your local recording is preserved.'
+        );
+      }else{
+        await updateHeadSyncState(assignmentId,next.client_request_id,online()?'synchronizing':'local_saved',null);
+      }
+      return null;
+    }
+    if(!online()){
+      await updateHeadSyncState(assignmentId,next.client_request_id,'local_saved',null);
+      return null;
+    }
+    return mediaResult.patch;
+  }
+
   async function flushPendingPatches(assignmentId){
     let flushed=false;
     const rejected=[];
     while(!closed){
       const record=await readRecord(assignmentId);
-      const queue=Array.isArray(record?.pending_patches)?record.pending_patches:[];
+      const queue=Array.isArray(record&&record.pending_patches)?record.pending_patches:[];
       if(!queue.length)return {flushed,rejected};
       const next=queue[0];
 
-      // Handle pending records lacking trustworthy revision metadata conservatively
-      // without inventing a base from the latest server snapshot.
-      if(next.depends_on_request_id||!isValidRevision(next.expected_student_revision)){
-        const err=Object.assign(
-          new Error('An offline submission is missing its base revision and was preserved for manual review.'),
-          {code:'MISSING_BASE_REVISION',status:409}
-        );
-        rejected.push(...await pauseRejectedChain(assignmentId,next,next.patch,err));
+      const pre=await checkQueuedHeadPreconditions(assignmentId,next,record,rejected);
+      if(pre.action==='continue'){
+        if(pre.flushed)flushed=true;
         continue;
       }
 
-      const {serverRev,serverLastReq} = queuedServerState(record);
-      const ackCheck=detectLostAcknowledgement({
-        serverLastRequestId:serverLastReq,
-        clientRequestId:next.client_request_id,
-        serverRevision:serverRev,
-        expectedRevision:next.expected_student_revision,
-        attempted:next.attempted
-      });
-      // Reliable server receipt evidence confirms this exact request was already committed
-      // (lost acknowledgement). Advance the queue and unlock its causal successor.
-      if(ackCheck.alreadyCommitted){
-        await writeRecord(assignmentId,prev=>advanceQueuedPatch(prev,next.client_request_id,serverRev));
-        if(next.media_attachment){
-          await releaseSubmissionAttachment(assignmentId,next.media_attachment,next.client_request_id);
-        }
-        reportSubmissionActivity(next.client_request_id,'success',submissionTitle(next.patch),'Submitted successfully.');
-        flushed=true;
-        continue;
-      }
-
-      // Compare against the persisted base revision; never substitute a newer server revision.
-      if(ackCheck.revisionMismatch){
-        const err=Object.assign(
-          new Error('A newer submission was saved from another device or tab. Your local draft is preserved.'),
-          {code:'REVISION_CONFLICT',status:409,student_revision:serverRev}
-        );
-        rejected.push(...await pauseRejectedChain(assignmentId,next,next.patch,err));
-        continue;
-      }
-
-      const mediaResult=await resolveQueuedMedia(assignmentId,next);
-      if(!mediaResult.ready){
-        if(mediaResult.status==='failed'||mediaResult.status==='unavailable'){
-          const errInfo=mediaResult.failure||{code:'MEDIA_UPLOAD_FAILED',message:'Media synchronization failed.',recoverable:true};
-          await updateHeadSyncState(assignmentId,next.client_request_id,'failed',errInfo);
-          reportSubmissionActivity(
-            next.client_request_id,
-            'error',
-            submissionTitle(next.patch),
-            errInfo.message||'Media upload failed. Your local recording is preserved.'
-          );
-        }else{
-          await updateHeadSyncState(assignmentId,next.client_request_id,online()?'synchronizing':'local_saved',null);
-        }
-        return {flushed,rejected};
-      }
-      if(!online()){
-        await updateHeadSyncState(assignmentId,next.client_request_id,'local_saved',null);
-        return {flushed,rejected};
-      }
-      const patchToSend=mediaResult.patch;
+      const patchToSend=await resolveReadyPatchForSend(assignmentId,next);
+      if(!patchToSend)return {flushed,rejected};
       await updateHeadSyncState(assignmentId,next.client_request_id,'synchronizing',null);
       await markPatchAttempted(assignmentId,next);
       const expected=next.expected_student_revision;
@@ -695,6 +722,51 @@ export function createStudentResponseStore({
     return run;
   }
 
+  function isIntentAlreadyRecorded(record,clientRequestId,intent){
+    if(!record)return {onServer:false,queued:false};
+    const server=record.server;
+    const serverComments=(server&&server.submitted_data&&server.submitted_data.comments)||[];
+    const onServer=Boolean(server&&(
+      server.last_student_request_id===clientRequestId||
+      (intent.mode!=='update'&&serverComments.some(c=>c&&c.id===intent.comment.id))
+    ));
+    const queued=(record.pending_patches||[]).some(p=>p&&p.client_request_id===clientRequestId)||
+      (record.review||[]).some(r=>r&&r.client_request_id===clientRequestId);
+    return {onServer,queued};
+  }
+
+  async function recoverSingleMediaIntent({attachmentToken,entry,intent,recoveredIds}){
+    if(!intent.assignment_id||!intent.comment)return false;
+    const assignmentId=String(intent.assignment_id);
+    const clientRequestId=String(intent.client_request_id||entry.jobId||attachmentToken);
+    const record=await readRecord(assignmentId);
+    const state=isIntentAlreadyRecorded(record,clientRequestId,intent);
+    const target={accountId:ownerId,kind:'student-submission',id:assignmentId};
+    const mediaAttachment={target,attachmentToken,mediaId:entry.mediaId};
+    if(state.onServer){
+      await releaseSubmissionAttachment(assignmentId,mediaAttachment,clientRequestId);
+      return false;
+    }
+    if(state.queued)return false;
+    const payload={recordingSource:intent.recordingSource||'uploaded',attemptId:intent.attemptId??null};
+    const patch=intent.mode==='update'
+      ? {updateComment:intent.comment,...payload}
+      : {appendComment:intent.comment,...payload};
+    await queuePendingPatch({
+      assignment_id:assignmentId,
+      class_id:intent.class_id,
+      assignment_version:intent.assignment_version||'v1',
+      client_request_id:clientRequestId,
+      patch,
+      media_job_id:entry.jobId||clientRequestId,
+      media_attachment:mediaAttachment,
+      expected_student_revision:isValidRevision(intent.expected_student_revision)?intent.expected_student_revision:null,
+      attempted:false
+    });
+    recoveredIds.add(assignmentId);
+    return true;
+  }
+
   async function recoverAcceptedMediaIntents(){
     if(closed)return {recovered:0,assignmentIds:[]};
     const recoveredIds=new Set();
@@ -702,40 +774,7 @@ export function createStudentResponseStore({
       session:activeMediaSession(),
       ownerId,
       intentType:'student-submission',
-      onIntent:async({attachmentToken,entry,intent})=>{
-        if(!intent.assignment_id||!intent.comment)return false;
-        const assignmentId=String(intent.assignment_id);
-        const clientRequestId=String(intent.client_request_id||entry.jobId||attachmentToken);
-        const record=await readRecord(assignmentId);
-        const serverComments=record?.server?.submitted_data?.comments||[];
-        const alreadyOnServer=record?.server?.last_student_request_id===clientRequestId||
-          (intent.mode!=='update'&&serverComments.some(c=>c?.id===intent.comment.id));
-        const target={accountId:ownerId,kind:'student-submission',id:assignmentId};
-        const mediaAttachment={target,attachmentToken,mediaId:entry.mediaId};
-        if(alreadyOnServer){
-          await releaseSubmissionAttachment(assignmentId,mediaAttachment,clientRequestId);
-          return false;
-        }
-        const alreadyQueued=(record?.pending_patches||[]).some(p=>p?.client_request_id===clientRequestId);
-        const alreadyInReview=(record?.review||[]).some(r=>r?.client_request_id===clientRequestId);
-        if(alreadyQueued||alreadyInReview)return false;
-        const patch=intent.mode==='update'
-          ? {updateComment:intent.comment,recordingSource:intent.recordingSource||'uploaded',attemptId:intent.attemptId??null}
-          : {appendComment:intent.comment,recordingSource:intent.recordingSource||'uploaded',attemptId:intent.attemptId??null};
-        await queuePendingPatch({
-          assignment_id:assignmentId,
-          class_id:intent.class_id,
-          assignment_version:intent.assignment_version||'v1',
-          client_request_id:clientRequestId,
-          patch,
-          media_job_id:entry.jobId||clientRequestId,
-          media_attachment:mediaAttachment,
-          expected_student_revision:isValidRevision(intent.expected_student_revision)?intent.expected_student_revision:null,
-          attempted:false
-        });
-        recoveredIds.add(assignmentId);
-        return true;
-      }
+      onIntent:({attachmentToken,entry,intent})=>recoverSingleMediaIntent({attachmentToken,entry,intent,recoveredIds})
     });
     return {recovered,assignmentIds:[...recoveredIds]};
   }

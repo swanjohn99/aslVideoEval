@@ -155,6 +155,39 @@ function validateLibraryUnitContent(node,context,{requireSlot=false,seenSlots=nu
   },'items',500);
 }
 
+function validateLibraryEntryBody(entry){
+  if(entry.library_type==='class'){
+    const unitSlots=new Set();
+    const rootOwner={scope:'library',libraryType:'class',entryId:entry.id};
+    array(entry.units,unit=>{
+      object(unit,'class template unit');
+      validateLibraryUnitContent(unit,'class template unit',{requireSlot:true,seenSlots:unitSlots,rootOwner});
+    },'units',500);
+    return;
+  }
+  if(entry.library_type==='unit'){
+    const itemSlots=new Set();
+    const rootOwner={scope:'library',libraryType:'unit',entryId:entry.id};
+    array(entry.items,item=>{
+      object(item,'unit library item');
+      validateLibraryItemContent(item,'unit library item',{requireSlot:true,seenSlots:itemSlots,rootOwner});
+    },'items',500);
+    return;
+  }
+  if(entry.library_type==='response'){
+    if(own(entry,'description'))canonicalJson(entry.description);
+    if(own(entry,'video_replaced_at'))integer(entry.video_replaced_at,'video replacement time');
+    if(own(entry,'asset_id'))nullable(entry.asset_id,x=>id(x,'asset_id'));
+    return;
+  }
+  const rootOwner={scope:'library',libraryType:entry.library_type,entryId:entry.id,itemId:entry.id};
+  validateLibraryInstructions(entry,rootOwner);
+  if(entry.library_type==='assignment'&&own(entry,'quiz_mode'))bool(entry.quiz_mode,'quiz_mode');
+  if(entry.library_type==='assignment'&&own(entry,'expected_response_format')){
+    oneOf(entry.expected_response_format,EXPECTED_RESPONSE_MODES,'expected_response_format');
+  }
+}
+
 export function validateLibraryEntry(entry, {clone = true, canonicalize = true} = {}){
   rejectForbiddenFields(entry,'library entry');
   object(entry,'library entry');
@@ -175,34 +208,7 @@ export function validateLibraryEntry(entry, {clone = true, canonicalize = true} 
   bool(entry.favorite,'favorite');
   integer(entry.revision,'revision');
 
-  if(entry.library_type==='class'){
-    const unitSlots=new Set();
-    const rootOwner={scope:'library',libraryType:'class',entryId:entry.id};
-    array(entry.units,unit=>{
-      object(unit,'class template unit');
-      validateLibraryUnitContent(unit,'class template unit',{requireSlot:true,seenSlots:unitSlots,rootOwner});
-    },'units',500);
-  }else if(entry.library_type==='unit'){
-    const itemSlots=new Set();
-    const rootOwner={scope:'library',libraryType:'unit',entryId:entry.id};
-    array(entry.items,item=>{
-      object(item,'unit library item');
-      validateLibraryItemContent(item,'unit library item',{requireSlot:true,seenSlots:itemSlots,rootOwner});
-    },'items',500);
-  }else if(entry.library_type==='response'){
-    if(own(entry,'description'))canonicalJson(entry.description);
-    if(own(entry,'video_replaced_at'))integer(entry.video_replaced_at,'video replacement time');
-    if(own(entry,'asset_id'))nullable(entry.asset_id,x=>id(x,'asset_id'));
-  }else{
-    const rootOwner={scope:'library',libraryType:entry.library_type,entryId:entry.id,itemId:entry.id};
-    validateLibraryInstructions(entry,rootOwner);
-    if(entry.library_type==='assignment'&&own(entry,'quiz_mode')){
-      bool(entry.quiz_mode,'quiz_mode');
-    }
-    if(entry.library_type==='assignment'&&own(entry,'expected_response_format')){
-      oneOf(entry.expected_response_format,EXPECTED_RESPONSE_MODES,'expected_response_format');
-    }
-  }
+  validateLibraryEntryBody(entry);
   if(canonicalize)canonicalJson(entry);
   return clone?copy(entry):entry;
 }
@@ -433,6 +439,21 @@ function assessmentFromLibraryEntry(entry,{existingAssessment=null,responseModeO
   return {...base,response_mode:resolvedMode};
 }
 
+async function applyMaterializedAssignmentFields(item,entry,existingItem,mode,occurrenceId){
+  applyAssignmentScheduleAndVersion(item,existingItem,occurrenceId);
+  if(entry.quiz_mode===true)item.quiz_mode=true;
+  const hasExistingOverride=existingItem&&own(existingItem,'response_mode_override');
+  const override=hasExistingOverride
+    ?existingItem.response_mode_override
+    :(mode!=='copy'?null:undefined);
+  if(override!==undefined)item.response_mode_override=override;
+  item.assessment=assessmentFromLibraryEntry(entry,{
+    existingAssessment:existingItem?existingItem.assessment:null,
+    responseModeOverride:override??null
+  });
+  item.definition_revision=await definitionRevision(item);
+}
+
 async function materializeLeafItem(entry,itemType,{
   parentCourseId=null,
   occurrenceId,
@@ -454,25 +475,15 @@ async function materializeLeafItem(entry,itemType,{
     id:occurrenceId,
     type:itemType,
     title:entry.title,
-    publication_state:existingItem?.publication_state??'draft',
-    starts_at:existingItem?.starts_at??null,
-    ends_at:existingItem?.ends_at??null,
+    publication_state:existingItem?existingItem.publication_state??'draft':'draft',
+    starts_at:existingItem?existingItem.starts_at??null:null,
+    ends_at:existingItem?existingItem.ends_at??null:null,
     comments:materialized.comments,
     ...(materialized.annotations.length?{annotations:materialized.annotations}:{})
   };
   applyLeafMetadata(item,entry,existingItem,{itemType,mode,slotId,sourceChain,libraryId});
   if(itemType==='assignment'){
-    applyAssignmentScheduleAndVersion(item,existingItem,occurrenceId);
-    if(entry.quiz_mode===true)item.quiz_mode=true;
-    const override=existingItem&&own(existingItem,'response_mode_override')
-      ?existingItem.response_mode_override
-      :(mode!=='copy'?null:undefined);
-    if(override!==undefined)item.response_mode_override=override;
-    item.assessment=assessmentFromLibraryEntry(entry,{
-      existingAssessment:existingItem?.assessment??null,
-      responseModeOverride:override??null
-    });
-    item.definition_revision=await definitionRevision(item);
+    await applyMaterializedAssignmentFields(item,entry,existingItem,mode,occurrenceId);
   }
   return item;
 }
@@ -766,6 +777,261 @@ export function freezeClassLinks(inputCourse){
   return course;
 }
 
+function retainOrRemoveItem(item,targetList,{isStarted,removedLessonIds}){
+  if(independent(item)){targetList.push(item);return;}
+  if(item.type==='assignment'&&isStarted(item.id)){
+    const next=copy(item);
+    next.source_deleted=true;
+    targetList.push(next);
+  }else if(item.type==='lesson'){
+    removedLessonIds.push(item.id);
+  }
+}
+
+async function reconcileLeafItem(existingItem,entry,{courseId,isStarted,removedLessonIds,libraryId=null,slotId=null,sourceChain=null}){
+  if(independent(existingItem))return existingItem;
+  if(!entry){
+    if(existingItem.type==='assignment'&&isStarted(existingItem.id)){
+      const next=copy(existingItem);
+      next.source_deleted=true;
+      return next;
+    }
+    if(existingItem.type==='lesson')removedLessonIds.push(existingItem.id);
+    return null;
+  }
+  const itemType=existingItem.type||(entry.library_type==='assignment'?'assignment':'lesson');
+  const updated=await materializeLeafItem(entry,itemType,{
+    parentCourseId:courseId,
+    occurrenceId:existingItem.id,
+    mode:libraryId?'link':'owned-under-link',
+    slotId,
+    sourceChain,
+    libraryId,
+    existingItem
+  });
+  delete updated.source_deleted;
+  return updated;
+}
+
+async function reconcileUnitChild({child,existing,unitChain,parentOccurrenceId,ctx}){
+  const childSlot=child.slot_id||child.id;
+  const childIsLinked=isDirectLink(child)&&Boolean(child.library_id);
+  const childChain=childIsLinked?[...unitChain,child.library_id]:[...unitChain];
+  if(existing){
+    const targetEntry=childIsLinked?resolveLibraryEntry(ctx.librariesById,child.library_id):child;
+    return reconcileLeafItem(existing,targetEntry,{
+      courseId:ctx.courseId,
+      isStarted:ctx.isStarted,
+      removedLessonIds:ctx.removedLessonIds,
+      libraryId:childIsLinked?child.library_id:null,
+      slotId:childSlot,
+      sourceChain:childChain
+    });
+  }
+  if(childIsLinked&&!resolveLibraryEntry(ctx.librariesById,child.library_id))return null;
+  return materializeChildFromTemplate(child,{
+    parentCourseId:ctx.courseId,
+    parentOccurrenceId,
+    parentLinked:true,
+    parentSourceChain:unitChain,
+    allocate:newEntityId,
+    librariesById:ctx.librariesById
+  });
+}
+
+async function reconcileLinkedUnitNode(existingUnit,unitEntry,{parentLinked=false,slotId=null,parentChain=[],ctx}){
+  if(!unitEntry){
+    const retained=[];
+    for(const item of arrays(existingUnit.items))retainOrRemoveItem(item,retained,ctx);
+    if(!retained.length)return null;
+    const shell=copy(existingUnit);
+    shell.source_deleted=true;
+    shell.items=retained;
+    return shell;
+  }
+  const unitChain=parentLinked?[...parentChain,unitEntry.id]:[unitEntry.id];
+  const existingBySlot=new Map();
+  for(const item of arrays(existingUnit.items)){
+    if(item.template_slot_id)existingBySlot.set(item.template_slot_id,item);
+  }
+  const seenIds=new Set();
+  const nextItems=[];
+  for(const child of arrays(unitEntry.items)){
+    const existing=existingBySlot.get(child.slot_id||child.id);
+    if(existing)seenIds.add(existing.id);
+    const nextItem=await reconcileUnitChild({child,existing,unitChain,parentOccurrenceId:existingUnit.id,ctx});
+    if(nextItem)nextItems.push(nextItem);
+  }
+  for(const leftover of arrays(existingUnit.items)){
+    if(!seenIds.has(leftover.id))retainOrRemoveItem(leftover,nextItems,ctx);
+  }
+  const nextUnit=copy(existingUnit);
+  delete nextUnit.source_deleted;
+  nextUnit.title=unitEntry.title;
+  if(slotId)nextUnit.template_slot_id=slotId;
+  nextUnit.source_chain=unitChain;
+  nextUnit.library_id=unitEntry.id;
+  nextUnit.reuse_mode='link';
+  nextUnit.source={mode:'link',library_id:unitEntry.id};
+  nextUnit.items=nextItems;
+  return nextUnit;
+}
+
+function retainDeletedClassSourceUnits(course,ctx){
+  const retainedUnits=[];
+  for(const unit of arrays(course.units)){
+    const retainedItems=[];
+    for(const item of arrays(unit.items))retainOrRemoveItem(item,retainedItems,ctx);
+    if(retainedItems.length){
+      const shell=copy(unit);
+      shell.source_deleted=true;
+      shell.items=retainedItems;
+      retainedUnits.push(shell);
+    }
+  }
+  course.units=retainedUnits;
+  course.source_deleted=true;
+}
+
+async function reconcileInlineTemplateUnit({templateUnit,unitSlot,existingUnit,existingItemsBySlot,seenItemIds,rootChain,ctx}){
+  const unitId=existingUnit?existingUnit.id:await deterministicOccurrenceId(ctx.courseId,ctx.courseId,unitSlot);
+  const nextItems=[];
+  for(const child of arrays(templateUnit.items)){
+    const childSlot=child.slot_id||child.id;
+    const existing=existingItemsBySlot.get(childSlot);
+    if(existing)seenItemIds.add(existing.id);
+    const nextItem=await reconcileUnitChild({child,existing,unitChain:rootChain,parentOccurrenceId:unitId,ctx});
+    if(nextItem)nextItems.push(nextItem);
+  }
+  if(existingUnit){
+    for(const leftover of arrays(existingUnit.items)){
+      if(!seenItemIds.has(leftover.id))retainOrRemoveItem(leftover,nextItems,ctx);
+    }
+  }
+  const builtUnit=existingUnit?copy(existingUnit):{id:unitId,publication_state:'draft',starts_at:null,ends_at:null};
+  delete builtUnit.source_deleted;
+  builtUnit.title=templateUnit.title;
+  builtUnit.template_slot_id=unitSlot;
+  builtUnit.source_chain=[...rootChain];
+  builtUnit.items=nextItems;
+  return builtUnit;
+}
+
+function indexExistingCourseSlots(course){
+  const existingUnitsBySlot=new Map();
+  const existingItemsBySlot=new Map();
+  for(const u of arrays(course.units)){
+    if(u.template_slot_id)existingUnitsBySlot.set(u.template_slot_id,u);
+    for(const i of arrays(u.items)){
+      if(i.template_slot_id)existingItemsBySlot.set(i.template_slot_id,i);
+    }
+  }
+  return {existingUnitsBySlot,existingItemsBySlot};
+}
+
+function collectRetainedLeftoverUnits(units,seenUnitIds,seenItemIds,ctx){
+  const retainedUnits=[];
+  for(const leftoverUnit of arrays(units)){
+    if(seenUnitIds.has(leftoverUnit.id))continue;
+    const retained=[];
+    for(const item of arrays(leftoverUnit.items)){
+      if(!seenItemIds.has(item.id))retainOrRemoveItem(item,retained,ctx);
+    }
+    if(!retained.length)continue;
+    const shell=copy(leftoverUnit);
+    shell.source_deleted=true;
+    shell.items=retained;
+    retainedUnits.push(shell);
+  }
+  return retainedUnits;
+}
+
+async function reconcileLinkedClassCourse(nextCourse,classEntry,ctx){
+  if(!classEntry){
+    retainDeletedClassSourceUnits(nextCourse,ctx);
+    return;
+  }
+  delete nextCourse.source_deleted;
+  const rootChain=[classEntry.id];
+  const {existingUnitsBySlot,existingItemsBySlot}=indexExistingCourseSlots(nextCourse);
+  const seenUnitIds=new Set();
+  const seenItemIds=new Set();
+  const nextUnits=[];
+  for(const templateUnit of arrays(classEntry.units)){
+    const unitSlot=templateUnit.slot_id||templateUnit.id;
+    const existingUnit=existingUnitsBySlot.get(unitSlot);
+    if(isDirectLink(templateUnit)&&templateUnit.library_id){
+      const targetUnit=resolveLibraryEntry(ctx.librariesById,templateUnit.library_id);
+      if(existingUnit){
+        seenUnitIds.add(existingUnit.id);
+        for(const i of arrays(existingUnit.items))seenItemIds.add(i.id);
+        const merged=await reconcileLinkedUnitNode(existingUnit,targetUnit,{parentLinked:true,slotId:unitSlot,parentChain:rootChain,ctx});
+        if(merged)nextUnits.push(merged);
+      }else if(targetUnit){
+        nextUnits.push(await materializeUnitFromEntry(templateUnit,{
+          courseId:ctx.courseId,parentLinked:true,parentSourceChain:rootChain,allocate:newEntityId,librariesById:ctx.librariesById
+        }));
+      }
+      continue;
+    }
+    if(existingUnit)seenUnitIds.add(existingUnit.id);
+    nextUnits.push(await reconcileInlineTemplateUnit({
+      templateUnit,unitSlot,existingUnit,existingItemsBySlot,seenItemIds,rootChain,ctx
+    }));
+  }
+  nextCourse.units=[...nextUnits,...collectRetainedLeftoverUnits(nextCourse.units,seenUnitIds,seenItemIds,ctx)];
+}
+
+async function reconcileUnlinkedClassCourse(nextCourse,ctx){
+  const nextUnits=[];
+  for(const unit of arrays(nextCourse.units)){
+    if(isDirectLink(unit)&&unit.library_id){
+      const merged=await reconcileLinkedUnitNode(unit,resolveLibraryEntry(ctx.librariesById,unit.library_id),{ctx});
+      if(merged)nextUnits.push(merged);
+      continue;
+    }
+    const nextItems=[];
+    for(const item of arrays(unit.items)){
+      if(isDirectLink(item)&&item.library_id){
+        const merged=await reconcileLeafItem(item,resolveLibraryEntry(ctx.librariesById,item.library_id),{
+          courseId:ctx.courseId,
+          isStarted:ctx.isStarted,
+          removedLessonIds:ctx.removedLessonIds,
+          libraryId:item.library_id,
+          slotId:item.template_slot_id||null,
+          sourceChain:[item.library_id]
+        });
+        if(merged)nextItems.push(merged);
+      }else{
+        nextItems.push(item);
+      }
+    }
+    nextUnits.push({...unit,items:nextItems});
+  }
+  nextCourse.units=nextUnits;
+}
+
+async function syncResponsePlacementsInItem(item,librariesById,isStarted){
+  if(independent(item)&&isStarted(item.id))return;
+  for(const ann of arrays(item.annotations)){
+    if(ann.purpose!=='timedInstruction'||!ann.responseLibraryId)continue;
+    const source=resolveLibraryEntry(librariesById,ann.responseLibraryId);
+    if(!source||source.library_type!=='response')continue;
+    const content=responsePlacementContent(source,ann.id);
+    if(canonicalJson(ann.content)===canonicalJson(content))continue;
+    ann.content=content;
+    if(item.type==='assignment')item.definition_revision=await definitionRevision(item);
+  }
+}
+
+async function syncResponsePlacementsInCourse(nextCourse,librariesById,isStarted){
+  for(const unit of arrays(nextCourse.units)){
+    for(const item of arrays(unit.items)){
+      await syncResponsePlacementsInItem(item,librariesById,isStarted);
+    }
+  }
+}
+
 export async function reconcileClassAgainstLibraries({
   course:inputCourse,
   librariesById=new Map(),
@@ -781,282 +1047,32 @@ export async function reconcileClassAgainstLibraries({
   const startedSet=startedAssignmentIds instanceof Set
     ?startedAssignmentIds
     :Array.isArray(startedAssignmentIds)?new Set(startedAssignmentIds):null;
-  const isStarted=itemId=>Boolean(startedSet?.has(itemId));
-  const removedLessonIds=[];
-  const warnings=[];
-
-  const retainOrRemoveItem=(item,targetList)=>{
-    if(independent(item)){targetList.push(item);return;}
-    if(item.type==='assignment'&&isStarted(item.id)){
-      const next=copy(item);
-      next.source_deleted=true;
-      targetList.push(next);
-    }else if(item.type==='lesson'){
-      removedLessonIds.push(item.id);
-    }
+  const ctx={
+    courseId:course.id,
+    librariesById,
+    isStarted:itemId=>Boolean(startedSet&&startedSet.has(itemId)),
+    removedLessonIds:[]
   };
-
-  const reconcileLeaf=async(existingItem,entry,{libraryId=null,slotId=null,sourceChain=null,keepTitle=false}={})=>{
-    if(independent(existingItem))return existingItem;
-    if(!entry){
-      if(existingItem.type==='assignment'&&isStarted(existingItem.id)){
-        const next=copy(existingItem);
-        next.source_deleted=true;
-        return next;
-      }
-      if(existingItem.type==='lesson')removedLessonIds.push(existingItem.id);
-      return null;
-    }
-    const itemType=existingItem.type||(entry.library_type==='assignment'?'assignment':'lesson');
-    const updated=await materializeLeafItem(
-      keepTitle?{...entry,title:existingItem.title}:entry,
-      itemType,
-      {
-        parentCourseId:course.id,
-        occurrenceId:existingItem.id,
-        mode:libraryId?'link':'owned-under-link',
-        slotId,
-        sourceChain,
-        libraryId,
-        existingItem
-      }
-    );
-    delete updated.source_deleted;
-    return updated;
-  };
-
-  const reconcileLinkedUnit=async(existingUnit,unitEntry,{parentLinked=false,slotId=null,parentChain=[]}={})=>{
-    if(!unitEntry){
-      const retained=[];
-      for(const item of arrays(existingUnit.items))retainOrRemoveItem(item,retained);
-      if(!retained.length)return null;
-      const shell=copy(existingUnit);
-      shell.source_deleted=true;
-      shell.items=retained;
-      return shell;
-    }
-    const unitChain=parentLinked?[...parentChain,unitEntry.id]:[unitEntry.id];
-    const existingBySlot=new Map();
-    for(const item of arrays(existingUnit.items)){
-      if(item.template_slot_id)existingBySlot.set(item.template_slot_id,item);
-    }
-    const seenIds=new Set();
-    const nextItems=[];
-    for(const child of arrays(unitEntry.items)){
-      const childSlot=child.slot_id||child.id;
-      const existing=existingBySlot.get(childSlot);
-      const childIsLinked=isDirectLink(child)&&Boolean(child.library_id);
-      const childChain=childIsLinked?[...unitChain,child.library_id]:[...unitChain];
-      if(existing){
-        seenIds.add(existing.id);
-        const targetEntry=childIsLinked?resolveLibraryEntry(librariesById,child.library_id):child;
-        const merged=await reconcileLeaf(existing,targetEntry,{
-          libraryId:childIsLinked?child.library_id:null,
-          slotId:childSlot,
-          sourceChain:childChain
-        });
-        if(merged)nextItems.push(merged);
-      }else{
-        if(childIsLinked&&!resolveLibraryEntry(librariesById,child.library_id)){
-          // Linked library child no longer exists; do not create a dead new occurrence.
-          continue;
-        }
-        nextItems.push(await materializeChildFromTemplate(child,{
-          parentCourseId:course.id,
-          parentOccurrenceId:existingUnit.id,
-          parentLinked:true,
-          parentSourceChain:unitChain,
-          allocate:newEntityId,
-          librariesById
-        }));
-      }
-    }
-    for(const leftover of arrays(existingUnit.items)){
-      if(seenIds.has(leftover.id))continue;
-      retainOrRemoveItem(leftover,nextItems);
-    }
-    const nextUnit=copy(existingUnit);
-    delete nextUnit.source_deleted;
-    nextUnit.title=unitEntry.title;
-    if(slotId)nextUnit.template_slot_id=slotId;
-    nextUnit.source_chain=unitChain;
-    nextUnit.library_id=unitEntry.id;
-    nextUnit.reuse_mode='link';
-    nextUnit.source={mode:'link',library_id:unitEntry.id};
-    nextUnit.items=nextItems;
-    return nextUnit;
-  };
-
   const nextCourse=course;
   if(isDirectLink(course)){
-    const classEntry=resolveLibraryEntry(librariesById,course.library_id);
-    if(!classEntry){
-      const retainedUnits=[];
-      for(const unit of arrays(course.units)){
-        const retainedItems=[];
-        for(const item of arrays(unit.items))retainOrRemoveItem(item,retainedItems);
-        if(retainedItems.length){
-          const shell=copy(unit);
-          shell.source_deleted=true;
-          shell.items=retainedItems;
-          retainedUnits.push(shell);
-        }
-      }
-      nextCourse.units=retainedUnits;
-      nextCourse.source_deleted=true;
-    }else{
-      delete nextCourse.source_deleted;
-      const rootChain=[classEntry.id];
-      const existingUnitsBySlot=new Map();
-      const existingItemsBySlot=new Map();
-      for(const u of arrays(course.units)){
-        if(u.template_slot_id)existingUnitsBySlot.set(u.template_slot_id,u);
-        for(const i of arrays(u.items)){
-          if(i.template_slot_id)existingItemsBySlot.set(i.template_slot_id,i);
-        }
-      }
-      const seenUnitIds=new Set();
-      const seenItemIds=new Set();
-      const nextUnits=[];
-      for(const templateUnit of arrays(classEntry.units)){
-        const unitSlot=templateUnit.slot_id||templateUnit.id;
-        const existingUnit=existingUnitsBySlot.get(unitSlot);
-        if(isDirectLink(templateUnit)&&templateUnit.library_id){
-          const targetUnit=resolveLibraryEntry(librariesById,templateUnit.library_id);
-          if(existingUnit){
-            seenUnitIds.add(existingUnit.id);
-            for(const i of arrays(existingUnit.items))seenItemIds.add(i.id);
-            const merged=await reconcileLinkedUnit(existingUnit,targetUnit,{
-              parentLinked:true,
-              slotId:unitSlot,
-              parentChain:rootChain
-            });
-            if(merged)nextUnits.push(merged);
-          }else if(targetUnit){
-            nextUnits.push(await materializeUnitFromEntry(templateUnit,{
-              courseId:course.id,
-              parentLinked:true,
-              parentSourceChain:rootChain,
-              allocate:newEntityId,
-              librariesById
-            }));
-          }
-        }else{
-          const unitId=existingUnit?existingUnit.id:await deterministicOccurrenceId(course.id,course.id,unitSlot);
-          if(existingUnit)seenUnitIds.add(existingUnit.id);
-          const nextItems=[];
-          for(const child of arrays(templateUnit.items)){
-            const childSlot=child.slot_id||child.id;
-            // Supports cross-unit template moves while keeping occurrence identity & settings.
-            const existing=existingItemsBySlot.get(childSlot);
-            const childIsLinked=isDirectLink(child)&&Boolean(child.library_id);
-            const childChain=childIsLinked?[...rootChain,child.library_id]:[...rootChain];
-            if(existing){
-              seenItemIds.add(existing.id);
-              const targetEntry=childIsLinked?resolveLibraryEntry(librariesById,child.library_id):child;
-              const merged=await reconcileLeaf(existing,targetEntry,{
-                libraryId:childIsLinked?child.library_id:null,
-                slotId:childSlot,
-                sourceChain:childChain
-              });
-              if(merged)nextItems.push(merged);
-            }else if(!childIsLinked||resolveLibraryEntry(librariesById,child.library_id)){
-              nextItems.push(await materializeChildFromTemplate(child,{
-                parentCourseId:course.id,
-                parentOccurrenceId:unitId,
-                parentLinked:true,
-                parentSourceChain:rootChain,
-                allocate:newEntityId,
-                librariesById
-              }));
-            }
-          }
-          if(existingUnit){
-            for(const leftover of arrays(existingUnit.items)){
-              if(seenItemIds.has(leftover.id))continue;
-              retainOrRemoveItem(leftover,nextItems);
-            }
-          }
-          const builtUnit=existingUnit?copy(existingUnit):{
-            id:unitId,
-            publication_state:'draft',
-            starts_at:null,
-            ends_at:null
-          };
-          delete builtUnit.source_deleted;
-          builtUnit.title=templateUnit.title;
-          builtUnit.template_slot_id=unitSlot;
-          builtUnit.source_chain=[...rootChain];
-          builtUnit.items=nextItems;
-          nextUnits.push(builtUnit);
-        }
-      }
-      for(const leftoverUnit of arrays(course.units)){
-        if(seenUnitIds.has(leftoverUnit.id))continue;
-        const retained=[];
-        for(const item of arrays(leftoverUnit.items)){
-          if(seenItemIds.has(item.id))continue;
-          retainOrRemoveItem(item,retained);
-        }
-        if(retained.length){
-          const shell=copy(leftoverUnit);
-          shell.source_deleted=true;
-          shell.items=retained;
-          nextUnits.push(shell);
-        }
-      }
-      nextCourse.units=nextUnits;
-    }
+    await reconcileLinkedClassCourse(nextCourse,resolveLibraryEntry(librariesById,course.library_id),ctx);
   }else{
-    const nextUnits=[];
-    for(const unit of arrays(course.units)){
-      if(isDirectLink(unit)&&unit.library_id){
-        const merged=await reconcileLinkedUnit(unit,resolveLibraryEntry(librariesById,unit.library_id));
-        if(merged)nextUnits.push(merged);
-      }else{
-        const nextItems=[];
-        for(const item of arrays(unit.items)){
-          if(isDirectLink(item)&&item.library_id){
-            const merged=await reconcileLeaf(item,resolveLibraryEntry(librariesById,item.library_id),{
-              libraryId:item.library_id,
-              slotId:item.template_slot_id||null,
-              sourceChain:[item.library_id]
-            });
-            if(merged)nextItems.push(merged);
-          }else{
-            nextItems.push(item);
-          }
-        }
-        nextUnits.push({...unit,items:nextItems});
-      }
-    }
-    nextCourse.units=nextUnits;
+    await reconcileUnlinkedClassCourse(nextCourse,ctx);
   }
 
   // Owned assignments already in use stay frozen. Linked assignments continue
   // through the existing participation check and split policy.
-  for(const unit of arrays(nextCourse.units))for(const item of arrays(unit.items)){
-    if(independent(item)&&isStarted(item.id))continue;
-    for(const ann of arrays(item.annotations)){
-      if(ann.purpose!=='timedInstruction'||!ann.responseLibraryId)continue;
-      const source=resolveLibraryEntry(librariesById,ann.responseLibraryId);
-      if(source?.library_type!=='response')continue;
-      const content=responsePlacementContent(source,ann.id);
-      if(canonicalJson(ann.content)===canonicalJson(content))continue;
-      ann.content=content;
-      if(item.type==='assignment')item.definition_revision=await definitionRevision(item);
-    }
-  }
+  await syncResponsePlacementsInCourse(nextCourse,librariesById,ctx.isStarted);
   try{
     validateScheduleHierarchy(nextCourse);
   }catch(error){
-    if(error?.code==='INVALID_SCHEDULE'){
+    if(error&&error.code==='INVALID_SCHEDULE'){
       return {
         changed:false,
         revisionUpdated:false,
         blocked:true,
         reason:'SCHEDULE_CONFLICT',
-        conflicting_ids:error.details?.entity_ids||[],
+        conflicting_ids:(error.details&&error.details.entity_ids)||[],
         message:error.message,
         course:copy(inputCourse),
         removedLessonIds:[],
@@ -1082,12 +1098,23 @@ export async function reconcileClassAgainstLibraries({
     revisionUpdated,
     blocked:false,
     course:nextCourse,
-    removedLessonIds,
-    warnings
+    removedLessonIds:ctx.removedLessonIds,
+    warnings:[]
   };
 }
 
 /** @param {{activeClasses?: object[], targetLibraryId: string, now?: number}} options */
+function collectUnitDeletionImpact(unit,rootAffected,linksToTarget,affectedOccurrenceIds){
+  const unitAffected=rootAffected||linksToTarget(unit);
+  let affected=unitAffected;
+  for(const item of arrays(unit.items)){
+    if(independent(item)||(!unitAffected&&!linksToTarget(item)))continue;
+    affected=true;
+    if(item.type==='assignment')affectedOccurrenceIds.add(item.id);
+  }
+  return affected;
+}
+
 export function computeDeletionImpact({activeClasses=[],targetLibraryId,now=Date.now()}={}){
   const affectedClassIds=new Set();
   const affectedOccurrenceIds=new Set();
@@ -1101,15 +1128,7 @@ export function computeDeletionImpact({activeClasses=[],targetLibraryId,now=Date
     const rootAffected=linksToTarget(course);
     let classAffected=rootAffected;
     for(const unit of arrays(course.units)){
-      const unitAffected=rootAffected||linksToTarget(unit);
-      if(unitAffected)classAffected=true;
-      for(const item of arrays(unit.items)){
-        const itemAffected=!independent(item)&&(unitAffected||linksToTarget(item));
-        if(itemAffected){
-          classAffected=true;
-          if(item.type==='assignment')affectedOccurrenceIds.add(item.id);
-        }
-      }
+      if(collectUnitDeletionImpact(unit,rootAffected,linksToTarget,affectedOccurrenceIds))classAffected=true;
     }
     if(classAffected)affectedClassIds.add(course.id);
   }

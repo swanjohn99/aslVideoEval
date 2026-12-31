@@ -460,23 +460,52 @@ async function recoverSingleDraftEntry({
 
 // Discover only interrupted acceptances. Persisted tokens must never replay
 // an instruction the author subsequently removed.
+function collectDraftPendingSources(draft,owner,workspace,sources){
+  const target=draftTarget(draft,owner);
+  if(target.accountId!==owner||target.kind!==INSTRUCTION_MEDIA_KIND)return;
+  const studentDraft=draft.studentDraft;
+  const persisted=new Set((studentDraft&&studentDraft.persistedTokens)||[]);
+  for(const [token,entry] of Object.entries(draft.attachments||{})){
+    const intent=entry&&entry.studioIntent;
+    const source=intent&&intent.source;
+    if(persisted.has(token)||!source||source.workspace!==workspace||String(source.accountId)!==owner)continue;
+    if(target.id===buildInstructionMediaTarget(source).id)sources.set(target.id,source);
+  }
+}
+
 export async function pendingInstructionSources(storage,workspace){
-  const session=storage?.mediaSession;
-  await session?.ready;
-  const owner=String(storage?.user?.id||'');
-  if(!owner||!session?.store?.listDrafts)return [];
+  const session=storage&&storage.mediaSession;
+  if(session&&session.ready)await session.ready;
+  const user=storage&&storage.user;
+  const owner=String((user&&user.id)||'');
+  const store=session&&session.store;
+  if(!owner||!store||!store.listDrafts)return [];
   const sources=new Map();
-  for(const draft of await session.store.listDrafts(owner)){
-    const target=draftTarget(draft,owner);
-    if(target.accountId!==owner||target.kind!==INSTRUCTION_MEDIA_KIND)continue;
-    const persisted=new Set(draft.studentDraft?.persistedTokens||[]);
-    for(const [token,entry] of Object.entries(draft.attachments||{})){
-      const source=entry.studioIntent?.source;
-      if(persisted.has(token)||source?.workspace!==workspace||String(source.accountId)!==owner)continue;
-      if(target.id===buildInstructionMediaTarget(source).id)sources.set(target.id,source);
-    }
+  for(const draft of await store.listDrafts(owner)){
+    collectDraftPendingSources(draft,owner,workspace,sources);
   }
   return [...sources.values()];
+}
+
+async function recoverDraftAttachmentIntents({
+  draft, session, ownerId, source, expectedTargetId, jobs, aliases, getItem, applyPatch, isActive
+}) {
+  let recovered = 0;
+  let skipped = 0;
+  const target = draftTarget(draft, ownerId);
+  if (target.accountId && target.accountId !== ownerId) return {recovered, skipped};
+  const persistedTokens = (draft.studentDraft && draft.studentDraft.persistedTokens) || [];
+  for (const [attachmentToken, entry] of Object.entries((draft && draft.attachments) || {})) {
+    const intent = entry && entry.studioIntent;
+    if (persistedTokens.includes(attachmentToken)) continue;
+    if (!isIntentForSource(draft, intent, source, expectedTargetId)) continue;
+    const outcome = await recoverSingleDraftEntry({
+      draft, attachmentToken, entry, session, ownerId, source, jobs, aliases, getItem, applyPatch, isActive
+    });
+    if (outcome.applied) recovered++;
+    else skipped++;
+  }
+  return {recovered, skipped};
 }
 
 export async function recoverInstructionMediaIntents({
@@ -487,9 +516,9 @@ export async function recoverInstructionMediaIntents({
   isActive = () => true,
   onStatus = () => {}
 }) {
-  const session = storage?.mediaSession || null;
-  const ownerId = source?.accountId != null ? String(source.accountId) : null;
-  if (!session || !ownerId || !source?.workspace || !source?.documentId) {
+  const session = (storage && storage.mediaSession) || null;
+  const ownerId = source && source.accountId != null ? String(source.accountId) : null;
+  if (!session || !ownerId || !source || !source.workspace || !source.documentId) {
     return {recovered: 0, skipped: 0};
   }
   const key = JSON.stringify([ownerId, source.workspace, source.documentId, source.nodeId]);
@@ -497,14 +526,8 @@ export async function recoverInstructionMediaIntents({
   if (existing) return existing;
 
   const task = (async () => {
-    try {
-      await session.ready;
-    } catch {
-      return {recovered: 0, skipped: 0};
-    }
-    if (!session.store?.listDrafts || !isActive()) {
-      return {recovered: 0, skipped: 0};
-    }
+    try { await session.ready; } catch { return {recovered: 0, skipped: 0}; }
+    if (!session.store || !session.store.listDrafts || !isActive()) return {recovered: 0, skipped: 0};
     const expectedTargetId = buildInstructionMediaTarget(source).id;
     const [drafts, jobs, aliases] = await Promise.all([
       session.store.listDrafts(ownerId),
@@ -515,22 +538,13 @@ export async function recoverInstructionMediaIntents({
     let skipped = 0;
     for (const draft of drafts || []) {
       if (!isActive()) break;
-      const target = draftTarget(draft, ownerId);
-      if (target.accountId && target.accountId !== ownerId) continue;
-      for (const [attachmentToken, entry] of Object.entries(draft?.attachments || {})) {
-        const intent = entry?.studioIntent;
-        if (draft.studentDraft?.persistedTokens?.includes(attachmentToken)) continue;
-        if (!isIntentForSource(draft, intent, source, expectedTargetId)) continue;
-        const outcome = await recoverSingleDraftEntry({
-          draft, attachmentToken, entry, session, ownerId, source, jobs, aliases, getItem, applyPatch, isActive
-        });
-        if (outcome.applied) recovered++;
-        else skipped++;
-      }
+      const counts = await recoverDraftAttachmentIntents({
+        draft, session, ownerId, source, expectedTargetId, jobs, aliases, getItem, applyPatch, isActive
+      });
+      recovered += counts.recovered;
+      skipped += counts.skipped;
     }
-    if (recovered > 0 && isActive()) {
-      onStatus({recovered, skipped});
-    }
+    if (recovered > 0 && isActive()) onStatus({recovered, skipped});
     return {recovered, skipped};
   })().finally(() => {
     if (inFlightRecovery.get(key) === task) inFlightRecovery.delete(key);
@@ -616,98 +630,104 @@ function draftBelongsToScope(draft, workspace, documentId, nodeId = null) {
   return false;
 }
 
-export async function releaseUnusedInstructionMediaPins({
-  session,
-  ownerId,
-  workspace,
-  documentId,
-  nodeId = null,
-  activeDocs = [],
-  preservedDocs = [],
-  confirmedDoc = null,
-  readDocs = null,
-  includeUnpersisted = false
-}) {
-  if (!session || !ownerId || !workspace || !documentId) return 0;
-  try {
-    await session.ready;
-  } catch {
-    return 0;
+function reportAcknowledgedPlacement({ownerId, entry, intent, acknowledgedById}) {
+  if (!intent) return;
+  const record = intent.comment || intent.annotation;
+  const content = record && record.content;
+  const videos = content && content.videos;
+  const instanceId = intent.newVideoInstanceId || (videos && videos[0] && videos[0].instanceId);
+  const acknowledged = record && acknowledgedById.get(record.id);
+  if (instanceId && acknowledged && acknowledged.has(instanceId)) {
+    reportInstructionMediaActivity(
+      ownerId,
+      entry.jobId || intent.client_request_id,
+      intent.title,
+      'success',
+      'Instruction synchronized.'
+    );
   }
-  const store = session.store;
-  if (!store?.listDrafts) return 0;
-  // Snapshot persistedTokens BEFORE reading durable workspace docs so a concurrent
-  // write(doc) -> markInstructionIntentPersisted() cannot expose a persisted token
-  // against a stale pre-write document snapshot.
-  const drafts = await store.listDrafts(String(ownerId));
-  const resolved = typeof readDocs === 'function' ? await readDocs() : null;
-  const resolvedActive = resolved?.activeDocs ?? activeDocs;
-  const resolvedPreserved = resolved?.preservedDocs ?? preservedDocs;
-  const stillReferenced = collectReferencedMediaIds([...resolvedActive, ...resolvedPreserved]);
-  const confirmedById = collectConfirmedRecordIds(resolvedActive);
-  const acknowledgedById = collectConfirmedRecordIds([confirmedDoc]);
+}
+
+function canReleaseDraftEntry({entry, attachmentToken, stillReferenced, persistedTokens, confirmedById, includeUnpersisted}) {
+  if (!entry || !entry.mediaId || stillReferenced.has(entry.mediaId)) return false;
+  if (includeUnpersisted || persistedTokens.has(attachmentToken)) return true;
+  return isIntentConfirmedInDocs(entry.studioIntent, confirmedById);
+}
+
+async function releaseDraftUnusedPins({
+  draft, session, ownerId, stillReferenced, confirmedById, acknowledgedById, includeUnpersisted
+}) {
+  const target = draftTarget(draft, ownerId);
+  const studentDraft = draft.studentDraft;
+  const persistedTokens = new Set((studentDraft && studentDraft.persistedTokens) || []);
   let released = 0;
-  for (const draft of drafts || []) {
-    if (!draftBelongsToScope(draft, workspace, documentId, nodeId)) continue;
-    const target = draftTarget(draft, ownerId);
-    const persistedTokens = new Set(draft.studentDraft?.persistedTokens || []);
-    for (const [attachmentToken, entry] of Object.entries(draft.attachments || {})) {
-      const intent = entry?.studioIntent;
-      const record = intent?.comment || intent?.annotation;
-      const instanceId = intent?.newVideoInstanceId || record?.content?.videos?.[0]?.instanceId;
-      // Report completion only for the exact placement in the acknowledged
-      // document, never merely because the upload or local workspace is ready.
-      if (instanceId && acknowledgedById.get(record?.id)?.has(instanceId)) {
-        reportInstructionMediaActivity(ownerId, entry.jobId || intent.client_request_id,
-          intent.title, 'success', 'Instruction synchronized.');
-      }
-      if (!entry?.mediaId || stillReferenced.has(entry.mediaId)) continue;
-      const wasPersisted = includeUnpersisted ||
-        persistedTokens.has(attachmentToken) ||
-        isIntentConfirmedInDocs(entry.studioIntent, confirmedById);
-      if (!wasPersisted) continue;
-      const didRelease = await releaseMediaAttachmentIfUnused({
-        session,
-        ownerId: String(ownerId),
-        attachment: {
-          target,
-          attachmentToken,
-          mediaId: entry.mediaId,
-          pin: entry.pin || null
-        },
-        isStillReferenced: () => stillReferenced.has(entry.mediaId),
-        defaultTarget: target
-      });
-      if (didRelease) released++;
+  for (const [attachmentToken, entry] of Object.entries(draft.attachments || {})) {
+    reportAcknowledgedPlacement({ownerId, entry, intent: entry && entry.studioIntent, acknowledgedById});
+    if (!canReleaseDraftEntry({entry, attachmentToken, stillReferenced, persistedTokens, confirmedById, includeUnpersisted})) {
+      continue;
     }
+    const didRelease = await releaseMediaAttachmentIfUnused({
+      session,
+      ownerId: String(ownerId),
+      attachment: {target, attachmentToken, mediaId: entry.mediaId, pin: entry.pin || null},
+      isStillReferenced: () => stillReferenced.has(entry.mediaId),
+      defaultTarget: target
+    });
+    if (didRelease) released++;
   }
   return released;
 }
 
-export function resolveInstructionSyncStatus({
-  dirty = false,
-  pending = false,
-  sending = false,
-  conflict = false,
-  rejected = false,
-  mediaStatus = null,
-  awaitingVerification = false,
-  online = true
-} = {}) {
-  if (conflict || rejected) {
-    return {state: 'review', label: 'Preserved for review'};
+async function resolvePinCleanupRefs({readDocs, activeDocs, preservedDocs, confirmedDoc}) {
+  const resolved = typeof readDocs === 'function' ? await readDocs() : null;
+  const resolvedActive = (resolved && resolved.activeDocs) || activeDocs || [];
+  const resolvedPreserved = (resolved && resolved.preservedDocs) || preservedDocs || [];
+  return {
+    stillReferenced: collectReferencedMediaIds([...resolvedActive, ...resolvedPreserved]),
+    confirmedById: collectConfirmedRecordIds(resolvedActive),
+    acknowledgedById: collectConfirmedRecordIds([confirmedDoc ?? null])
+  };
+}
+
+export async function releaseUnusedInstructionMediaPins(options = {}) {
+  const session = options.session;
+  const ownerId = options.ownerId;
+  const workspace = options.workspace;
+  const documentId = options.documentId;
+  if (!session || !ownerId || !workspace || !documentId) return 0;
+  try { await session.ready; } catch { return 0; }
+  const store = session.store;
+  if (!store || !store.listDrafts) return 0;
+  // Snapshot persistedTokens BEFORE reading durable workspace docs so a concurrent
+  // write(doc) -> markInstructionIntentPersisted() cannot expose a persisted token
+  // against a stale pre-write document snapshot.
+  const drafts = await store.listDrafts(String(ownerId));
+  const {stillReferenced, confirmedById, acknowledgedById} = await resolvePinCleanupRefs(options);
+  const nodeId = options.nodeId ?? null;
+  const includeUnpersisted = Boolean(options.includeUnpersisted);
+  let released = 0;
+  for (const draft of drafts || []) {
+    if (!draftBelongsToScope(draft, workspace, documentId, nodeId)) continue;
+    released += await releaseDraftUnusedPins({
+      draft, session, ownerId, stillReferenced, confirmedById, acknowledgedById, includeUnpersisted
+    });
   }
-  if (mediaStatus === 'failed') {
-    return {state: 'failed', label: 'Synchronization failed'};
-  }
-  if (awaitingVerification) {
-    return {state: 'awaiting_verification', label: 'Awaiting assignment participation verification'};
-  }
-  if (sending || (online && (pending || mediaStatus === 'uploading'))) {
-    return {state: 'synchronizing', label: 'Synchronizing…'};
-  }
-  if (dirty || pending || mediaStatus === 'uploading' || mediaStatus === 'unavailable') {
-    return {state: 'local_saved', label: 'Saved on this device'};
-  }
+  return released;
+}
+
+export function resolveInstructionSyncStatus(options = {}) {
+  const dirty = Boolean(options.dirty);
+  const pending = Boolean(options.pending);
+  const sending = Boolean(options.sending);
+  const conflict = Boolean(options.conflict);
+  const rejected = Boolean(options.rejected);
+  const mediaStatus = options.mediaStatus ?? null;
+  const awaitingVerification = Boolean(options.awaitingVerification);
+  const online = options.online === undefined ? true : Boolean(options.online);
+  if (conflict || rejected) return {state: 'review', label: 'Preserved for review'};
+  if (mediaStatus === 'failed') return {state: 'failed', label: 'Synchronization failed'};
+  if (awaitingVerification) return {state: 'awaiting_verification', label: 'Awaiting assignment participation verification'};
+  if (sending || (online && (pending || mediaStatus === 'uploading'))) return {state: 'synchronizing', label: 'Synchronizing…'};
+  if (dirty || pending || mediaStatus === 'uploading' || mediaStatus === 'unavailable') return {state: 'local_saved', label: 'Saved on this device'};
   return {state: 'synced', label: 'Synchronized successfully'};
 }

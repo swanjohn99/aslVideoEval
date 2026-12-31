@@ -470,6 +470,156 @@ function recordLocalMediaSummary(storage, localRef, jobId, file, kind = 'submiss
  * via `browser-media-store.acceptMedia()`, preserving exact operation identity
  * across retries if the subsequent domain-store write fails or is interrupted.
  */
+function resolveStudioIds({ids, editingRecord, file}) {
+  const recId = editingRecord && editingRecord.id;
+  const reqId = ids && ids.clientRequestId;
+  const commentIdOpt = ids && ids.commentId;
+  const videoInstOpt = ids && ids.videoInstanceId;
+  const src = file && file.recordingSource;
+  return {
+    clientRequestId: String(reqId || createStableOperationId()),
+    commentId: String(recId || commentIdOpt || createStableOperationId()),
+    videoInstanceId: String(videoInstOpt || createStableOperationId()),
+    recordingSource: src === 'camera' || src === 'recorded' ? 'camera' : 'uploaded'
+  };
+}
+
+async function reacceptPendingStudioVideo({acceptedOp, session, userId, destination, target, defaultFilename, storage, file, opKey, summaryKind}) {
+  const existingJob = acceptedOp.jobId && session.store && session.store.getJob
+    ? await session.store.getJob(acceptedOp.jobId, userId)
+    : null;
+  let nextOp = acceptedOp;
+  if (!existingJob) {
+    const reaccepted = await session.acceptMedia({
+      mediaId: acceptedOp.mediaId,
+      destination,
+      target,
+      mutation: {
+        client_request_id: acceptedOp.clientRequestId,
+        attachment_token: acceptedOp.clientRequestId,
+        filename: defaultFilename,
+        recordingSource: acceptedOp.recordingSource,
+        domainPin: true,
+        studioIntent: acceptedOp.studioIntent
+      }
+    });
+    const prevPin = acceptedOp.mediaAttachment && acceptedOp.mediaAttachment.pin;
+    nextOp = {
+      ...acceptedOp,
+      jobId: (reaccepted && reaccepted.jobId) || acceptedOp.clientRequestId,
+      mediaAttachment: {
+        target,
+        attachmentToken: acceptedOp.clientRequestId,
+        mediaId: acceptedOp.mediaId,
+        pin: (reaccepted && reaccepted.pin) || prevPin || null
+      }
+    };
+  }
+  rememberPendingVideoAcceptance(file, opKey, nextOp);
+  recordLocalMediaSummary(storage, nextOp.localRef, nextOp.jobId, file, summaryKind);
+  return nextOp;
+}
+
+async function acceptNewSessionStudioVideo({
+  file, storage, session, target, destination, opKey, editingRecord, expectedRevision,
+  ids, buildComment, buildStudioIntent, saveLocalContext, defaultFilename, summaryKind
+}) {
+  const {clientRequestId, commentId, videoInstanceId, recordingSource} = resolveStudioIds({ids, editingRecord, file});
+  const saved = await session.saveLocal({
+    blob: file,
+    kind: recordingSource === 'camera' ? 'recording' : 'upload',
+    context: {...saveLocalContext, client_request_id: clientRequestId}
+  });
+  const mediaId = (saved && saved.media && saved.media.id) || (saved && saved.id);
+  if (!mediaId) throw new Error('Local media storage did not return a media ID.');
+  const localRef = toLocalMediaRef(mediaId);
+  const comment = buildComment({commentId, videoInstanceId, assetRef: localRef});
+  const studioIntent = buildStudioIntent({clientRequestId, comment, recordingSource, expectedRevision});
+  const accepted = await session.acceptMedia({
+    mediaId,
+    destination,
+    target,
+    mutation: {
+      client_request_id: clientRequestId,
+      attachment_token: clientRequestId,
+      filename: defaultFilename,
+      recordingSource,
+      domainPin: true,
+      studioIntent
+    }
+  });
+  const jobId = (accepted && accepted.jobId) || clientRequestId;
+  const acceptedOp = {
+    clientRequestId,
+    commentId,
+    videoInstanceId,
+    mediaId,
+    localRef,
+    jobId,
+    mediaAttachment: {target, attachmentToken: clientRequestId, mediaId, pin: (accepted && accepted.pin) || null},
+    comment,
+    recordingSource,
+    attemptId: (file && file.evaluationAttemptId) ?? null,
+    expectedRevision,
+    studioIntent
+  };
+  rememberPendingVideoAcceptance(file, opKey, acceptedOp);
+  if (storage.queueThumbnailsForJob) storage.queueThumbnailsForJob(jobId, file);
+  recordLocalMediaSummary(storage, localRef, jobId, file, summaryKind);
+  return acceptedOp;
+}
+
+async function acceptLegacyStudioVideo({file, storage, destination, opKey, editingRecord, expectedRevision, ids, buildComment}) {
+  const {clientRequestId, commentId, videoInstanceId, recordingSource} = resolveStudioIds({ids, editingRecord, file});
+  const saved = await storage.saveVideo(file, destination);
+  const acceptedOp = {
+    clientRequestId,
+    commentId,
+    videoInstanceId,
+    mediaId: null,
+    localRef: saved.id,
+    jobId: saved.job_id || null,
+    mediaAttachment: null,
+    comment: buildComment({commentId, videoInstanceId, assetRef: saved.id}),
+    recordingSource,
+    attemptId: (file && file.evaluationAttemptId) ?? null,
+    expectedRevision,
+    studioIntent: null
+  };
+  rememberPendingVideoAcceptance(file, opKey, acceptedOp);
+  return acceptedOp;
+}
+
+async function acceptSessionStudioVideo({
+  file, storage, session, userId, target, destination, opKey, intentType,
+  editingRecord, expectedRevision, ids, buildComment, buildStudioIntent,
+  saveLocalContext, defaultFilename, summaryKind, acceptedOp
+}) {
+  try {
+    if (typeof storage.waitForMediaQueue === 'function') await storage.waitForMediaQueue();
+    else await session.ready;
+    const reqId = ids && ids.clientRequestId;
+    let nextOp = acceptedOp;
+    if (!nextOp && reqId) {
+      nextOp = await findJournalAcceptedIntent({session, target, userId, requestedClientId: reqId, intentType});
+    }
+    if (nextOp) {
+      return await reacceptPendingStudioVideo({
+        acceptedOp: nextOp, session, userId, destination, target, defaultFilename, storage, file, opKey, summaryKind
+      });
+    }
+    return await acceptNewSessionStudioVideo({
+      file, storage, session, target, destination, opKey, editingRecord, expectedRevision,
+      ids, buildComment, buildStudioIntent, saveLocalContext, defaultFilename, summaryKind
+    });
+  } catch (error) {
+    throw new Error(
+      `Could not save video on this device (${(error && error.message) || 'storage error'}). Your recording is still preserved; try again before closing.`,
+      {cause: error}
+    );
+  }
+}
+
 export async function acceptStudioVideoMedia({
   file,
   storage,
@@ -485,154 +635,68 @@ export async function acceptStudioVideoMedia({
   buildStudioIntent,
   saveLocalContext = {}
 }) {
-  const session = storage?.mediaSession || null;
-  let acceptedOp = getPendingVideoAcceptance(file, opKey, ids?.clientRequestId);
-  const defaultFilename = destination?.filename || file.name || 'video.webm';
-  const summaryKind = destination?.kind || 'submission';
+  const session = (storage && storage.mediaSession) || null;
+  const acceptedOp = getPendingVideoAcceptance(file, opKey, ids && ids.clientRequestId);
+  const defaultFilename = (destination && destination.filename) || file.name || 'video.webm';
+  const summaryKind = (destination && destination.kind) || 'submission';
 
-  if (session?.saveLocal && session?.acceptMedia) {
-    try {
-      if (typeof storage.waitForMediaQueue === 'function') await storage.waitForMediaQueue();
-      else await session.ready;
-      if (!acceptedOp && ids?.clientRequestId) {
-        acceptedOp = await findJournalAcceptedIntent({
-          session,
-          target,
-          userId,
-          requestedClientId: ids.clientRequestId,
-          intentType
-        });
-      }
-      if (acceptedOp) {
-        const existingJob = acceptedOp.jobId && session.store?.getJob
-          ? await session.store.getJob(acceptedOp.jobId, userId)
-          : null;
-        if (!existingJob) {
-          const reaccepted = await session.acceptMedia({
-            mediaId: acceptedOp.mediaId,
-            destination,
-            target,
-            mutation: {
-              client_request_id: acceptedOp.clientRequestId,
-              attachment_token: acceptedOp.clientRequestId,
-              filename: defaultFilename,
-              recordingSource: acceptedOp.recordingSource,
-              domainPin: true,
-              studioIntent: acceptedOp.studioIntent
-            }
-          });
-          acceptedOp = {
-            ...acceptedOp,
-            jobId: reaccepted?.jobId || acceptedOp.clientRequestId,
-            mediaAttachment: {
-              target,
-              attachmentToken: acceptedOp.clientRequestId,
-              mediaId: acceptedOp.mediaId,
-              pin: reaccepted?.pin || acceptedOp.mediaAttachment?.pin || null
-            }
-          };
-        }
-        rememberPendingVideoAcceptance(file, opKey, acceptedOp);
-        recordLocalMediaSummary(storage, acceptedOp.localRef, acceptedOp.jobId, file, summaryKind);
-      } else {
-        const clientRequestId = String(ids?.clientRequestId || createStableOperationId());
-        const commentId = String(editingRecord?.id || ids?.commentId || createStableOperationId());
-        const videoInstanceId = String(ids?.videoInstanceId || createStableOperationId());
-        const recordingSource = file?.recordingSource === 'camera' || file?.recordingSource === 'recorded' ? 'camera' : 'uploaded';
-        const saved = await session.saveLocal({
-          blob: file,
-          kind: recordingSource === 'camera' ? 'recording' : 'upload',
-          context: {
-            ...saveLocalContext,
-            client_request_id: clientRequestId
-          }
-        });
-        const mediaId = saved?.media?.id || saved?.id;
-        if (!mediaId) throw new Error('Local media storage did not return a media ID.');
-        const localRef = toLocalMediaRef(mediaId);
-        const comment = buildComment({commentId, videoInstanceId, assetRef: localRef});
-        const studioIntent = buildStudioIntent({
-          clientRequestId,
-          comment,
-          recordingSource,
-          expectedRevision
-        });
-        const accepted = await session.acceptMedia({
-          mediaId,
-          destination,
-          target,
-          mutation: {
-            client_request_id: clientRequestId,
-            attachment_token: clientRequestId,
-            filename: defaultFilename,
-            recordingSource,
-            domainPin: true,
-            studioIntent
-          }
-        });
-        const jobId = accepted?.jobId || clientRequestId;
-        const mediaAttachment = {target, attachmentToken: clientRequestId, mediaId, pin: accepted?.pin || null};
-        acceptedOp = {
-          clientRequestId,
-          commentId,
-          videoInstanceId,
-          mediaId,
-          localRef,
-          jobId,
-          mediaAttachment,
-          comment,
-          recordingSource,
-          attemptId: file?.evaluationAttemptId ?? null,
-          expectedRevision,
-          studioIntent
-        };
-        rememberPendingVideoAcceptance(file, opKey, acceptedOp);
-        storage.queueThumbnailsForJob?.(jobId, file);
-        recordLocalMediaSummary(storage, localRef, jobId, file, summaryKind);
-      }
-    } catch (error) {
-      throw new Error(
-        `Could not save video on this device (${error?.message || 'storage error'}). Your recording is still preserved; try again before closing.`,
-        {cause: error}
-      );
-    }
-  } else if (typeof storage?.saveVideo === 'function') {
-    if (!acceptedOp) {
-      const clientRequestId = String(ids?.clientRequestId || createStableOperationId());
-      const commentId = String(editingRecord?.id || ids?.commentId || createStableOperationId());
-      const videoInstanceId = String(ids?.videoInstanceId || createStableOperationId());
-      const recordingSource = file?.recordingSource === 'camera' || file?.recordingSource === 'recorded' ? 'camera' : 'uploaded';
-      const saved = await storage.saveVideo(file, destination);
-      const localRef = saved.id;
-      const jobId = saved.job_id || null;
-      const comment = buildComment({commentId, videoInstanceId, assetRef: localRef});
-      acceptedOp = {
-        clientRequestId,
-        commentId,
-        videoInstanceId,
-        mediaId: null,
-        localRef,
-        jobId,
-        mediaAttachment: null,
-        comment,
-        recordingSource,
-        attemptId: file?.evaluationAttemptId ?? null,
-        expectedRevision,
-        studioIntent: null
-      };
-      rememberPendingVideoAcceptance(file, opKey, acceptedOp);
-    }
-  } else {
-    throw new Error('Local video storage is unavailable. Your recording is still preserved; reload and try again.');
+  if (session && session.saveLocal && session.acceptMedia) {
+    return acceptSessionStudioVideo({
+      file, storage, session, userId, target, destination, opKey, intentType,
+      editingRecord, expectedRevision, ids, buildComment, buildStudioIntent,
+      saveLocalContext, defaultFilename, summaryKind, acceptedOp
+    });
   }
-
-  return acceptedOp;
+  if (storage && typeof storage.saveVideo === 'function') {
+    if (acceptedOp) return acceptedOp;
+    return acceptLegacyStudioVideo({file, storage, destination, opKey, editingRecord, expectedRevision, ids, buildComment});
+  }
+  throw new Error('Local video storage is unavailable. Your recording is still preserved; reload and try again.');
 }
 
 /**
  * Shared truthful delivery-state resolver for both student assignment
  * submissions and lesson discussion comments.
  */
+function findCommentQueueItem(items, recordId) {
+  return (items || []).find(item => {
+    const patch = item && item.patch;
+    const op = item && item.operation;
+    const comment = (patch && (patch.appendComment || patch.updateComment)) ||
+      (op && (op.appendComment || op.updateComment)) || null;
+    return Boolean(comment && comment.id === recordId);
+  });
+}
+
+function formatPendingCommentDelivery(pending, online, failedDetail) {
+  if (pending.sync_state === 'failed') {
+    const err = pending.sync_error;
+    return {
+      state: 'failed',
+      label: 'Synchronization failed',
+      detail: (err && err.message) || failedDetail,
+      jobId: pending.media_job_id || (err && err.jobId) || null,
+      clientRequestId: pending.client_request_id || null
+    };
+  }
+  if (pending.sync_state === 'synchronizing') {
+    return {
+      state: 'synchronizing',
+      label: 'Synchronizing…',
+      detail: 'Uploading and synchronizing in the background.',
+      jobId: pending.media_job_id || null,
+      clientRequestId: pending.client_request_id || null
+    };
+  }
+  return {
+    state: 'local_saved',
+    label: 'Saved on this device',
+    detail: online ? 'Waiting to synchronize.' : 'Offline — will synchronize when reconnected.',
+    jobId: pending.media_job_id || null,
+    clientRequestId: pending.client_request_id || null
+  };
+}
+
 export function resolveCommentDeliveryState(record, {
   pendingItems = [],
   reviewItems = [],
@@ -642,48 +706,17 @@ export function resolveCommentDeliveryState(record, {
   failedDetail = 'Could not synchronize this item.',
   reviewDetail = 'Open Saved work to compare or retry.'
 } = {}) {
-  if (!record?.id) {
+  if (!record || !record.id) {
     return {state: confirmedState, label: confirmedLabel, detail: '', jobId: null, clientRequestId: null};
   }
-  const matchesComment = item => {
-    const comment = item?.patch?.appendComment || item?.patch?.updateComment ||
-      item?.operation?.appendComment || item?.operation?.updateComment || null;
-    return comment?.id === record.id;
-  };
-  const pending = (pendingItems || []).find(matchesComment);
-  if (pending) {
-    if (pending.sync_state === 'failed') {
-      return {
-        state: 'failed',
-        label: 'Synchronization failed',
-        detail: pending.sync_error?.message || failedDetail,
-        jobId: pending.media_job_id || pending.sync_error?.jobId || null,
-        clientRequestId: pending.client_request_id || null
-      };
-    }
-    if (pending.sync_state === 'synchronizing') {
-      return {
-        state: 'synchronizing',
-        label: 'Synchronizing…',
-        detail: 'Uploading and synchronizing in the background.',
-        jobId: pending.media_job_id || null,
-        clientRequestId: pending.client_request_id || null
-      };
-    }
-    return {
-      state: 'local_saved',
-      label: 'Saved on this device',
-      detail: online ? 'Waiting to synchronize.' : 'Offline — will synchronize when reconnected.',
-      jobId: pending.media_job_id || null,
-      clientRequestId: pending.client_request_id || null
-    };
-  }
-  const preserved = (reviewItems || []).find(matchesComment);
+  const pending = findCommentQueueItem(pendingItems, record.id);
+  if (pending) return formatPendingCommentDelivery(pending, online, failedDetail);
+  const preserved = findCommentQueueItem(reviewItems, record.id);
   if (preserved) {
     return {
       state: 'review',
       label: 'Preserved for review',
-      detail: preserved.error?.message || reviewDetail,
+      detail: (preserved.error && preserved.error.message) || reviewDetail,
       jobId: preserved.jobId || null,
       clientRequestId: preserved.client_request_id || null
     };

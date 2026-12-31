@@ -93,13 +93,101 @@ function libraryChannel(name){
   return channel;
 }
 
-export function createLibraryWorkspace({accountId=undefined,type=undefined,origin=undefined,namespace=libraryNamespace({accountId,type,origin}),
-  storage=createIndexedClassStorage(namespace,globalThis.indexedDB,{recordStore:'libraryEntries'}),
-  transport=createLibraryTransport({accountId}),encode=entry=>inWorker({operation:'encodeLibraryEntry',entry}),
-  decode=createLibraryDecoder(),concurrency=4,online=()=>!studioConnectivity.isOffline(),
-  authorize=defaultAuthorize,canWrite=defaultCanWrite,canAddCopy=defaultCanAddCopy,onSaved=defaultOnSaved,
-  resolveMedia=null,mediaStorage=null,mediaSession=null,eventTarget=globalThis.window,saveId=()=>crypto.randomUUID(),releaseId=RELEASE_ID}={}){
-  const activeMediaSession=mediaSession||mediaStorage?.mediaSession||null;
+async function applyResolvedMediaFlush({
+  id,targetSaveId,nextBytes,storage,locked,scheduleBackgroundCommit
+}){
+  await locked(async()=>{
+    let cur=await storage.readClass(id);
+    if(!cur||!cur.outbox||cur.status!=='pending')return;
+    if(nextBytes&&cur.outbox.save_id===targetSaveId){
+      cur=await storage.updateClass(id,row=>row&&row.outbox&&row.outbox.save_id===targetSaveId
+        ?{...row,bytes:nextBytes,outbox:{...row.outbox,bytes:nextBytes}}:row);
+    }
+    if(cur.outbox.save_id===targetSaveId)scheduleBackgroundCommit(id,targetSaveId);
+  });
+}
+
+async function recordMediaFlushFailure({id,error,storage,locked,notify}){
+  const status=saveFailureStatus(error);
+  if(status!=='rejected'&&status!=='conflict')return;
+  await locked(async()=>{
+    await storage.updateClass(id,cur=>cur&&cur.outbox?{...cur,status,error:error.message}:cur);
+    notify();
+  }).catch(()=>{});
+}
+
+async function resolveFlushableMediaRecord({id,storage,decodeTimed,resolveMedia,encode,isClosed,online}){
+  const rec=await storage.readClass(id);
+  if(isClosed()||!rec||!rec.outbox||rec.outbox.deleted||rec.status!=='pending')return null;
+  const targetSaveId=rec.outbox.save_id;
+  const entry=await decodeTimed(rec.bytes);
+  const resolved=await resolveMedia(entry,{wait:true});
+  if(isClosed()||!resolved||!resolved.ready||!online())return null;
+  const nextBytes=resolved.changed?await encode(resolved.entry):null;
+  return {targetSaveId,nextBytes};
+}
+
+async function runMediaFlushTask({
+  id,storage,resolveMedia,decodeTimed,encode,online,locked,
+  scheduleBackgroundCommit,isClosed,isReadOnly,notify,mediaWaiters,scheduleMediaFlush
+}){
+  let targetSaveId=null;
+  try{
+    const prepared=await resolveFlushableMediaRecord({id,storage,decodeTimed,resolveMedia,encode,isClosed,online});
+    if(!prepared)return;
+    targetSaveId=prepared.targetSaveId;
+    await applyResolvedMediaFlush({
+      id,targetSaveId,nextBytes:prepared.nextBytes,storage,locked,scheduleBackgroundCommit
+    });
+  }catch(error){
+    if(!isClosed()&&!isReadOnly()){
+      await recordMediaFlushFailure({id,error,storage,locked,notify});
+    }
+  }finally{
+    mediaWaiters.delete(id);
+    if(!isClosed()&&online()){
+      const latest=await storage.readClass(id).catch(()=>null);
+      if(latest&&latest.outbox&&latest.status==='pending'&&targetSaveId&&latest.outbox.save_id!==targetSaveId){
+        scheduleMediaFlush(id);
+      }
+    }
+  }
+}
+
+function resolveLibraryWorkspaceDeps(opts){
+  const accountId=opts.accountId;
+  const type=opts.type;
+  const origin=opts.origin;
+  const namespace=opts.namespace??libraryNamespace({accountId,type,origin});
+  const mediaStorage=opts.mediaStorage??null;
+  const mediaSession=opts.mediaSession??null;
+  return {
+    accountId,type,origin,namespace,
+    storage:opts.storage??createIndexedClassStorage(namespace,globalThis.indexedDB,{recordStore:'libraryEntries'}),
+    transport:opts.transport??createLibraryTransport({accountId}),
+    encode:opts.encode??(entry=>inWorker({operation:'encodeLibraryEntry',entry})),
+    decode:opts.decode??createLibraryDecoder(),
+    concurrency:opts.concurrency??4,
+    online:opts.online??(()=>!studioConnectivity.isOffline()),
+    authorize:opts.authorize??defaultAuthorize,
+    canWrite:opts.canWrite??defaultCanWrite,
+    canAddCopy:opts.canAddCopy??defaultCanAddCopy,
+    onSaved:opts.onSaved??defaultOnSaved,
+    resolveMedia:opts.resolveMedia??null,
+    mediaStorage,
+    activeMediaSession:mediaSession||(mediaStorage?mediaStorage.mediaSession:null),
+    eventTarget:opts.eventTarget===undefined?globalThis.window:opts.eventTarget,
+    saveId:opts.saveId??(()=>crypto.randomUUID()),
+    releaseId:opts.releaseId??RELEASE_ID
+  };
+}
+
+export function createLibraryWorkspace(options={}){
+  const {
+    accountId,type,namespace,storage,transport,encode,decode,concurrency,online,
+    authorize,canWrite,canAddCopy,onSaved,resolveMedia,mediaStorage,activeMediaSession,
+    eventTarget,saveId,releaseId
+  }=resolveLibraryWorkspaceDeps(options);
   namespaceKey(namespace);
   const lifetime=new AbortController();
   const cache=new Map();
@@ -162,21 +250,19 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
   const mediaWaiters=new Set();
   let copyEvents=Promise.resolve(),readerCopyVersion=0;
   const receiveCopy=message=>{
-    if(closed||message?.type!=='library-copy'||message.library_type!==type||typeof message.id!=='string')return;
+    if(closed||!message||message.type!=='library-copy'||message.library_type!==type||typeof message.id!=='string')return;
     copyEvents=copyEvents.then(async()=>{
       if(closed)return;
       const rec=await storage.readClass(message.id);
       const saved=acceptedRecord(rec);
       if(isReadOnly()&&saved){
-        // A single receipt cannot advance the revision of a complete manifest.
-        // Invalidate any snapshot being assembled before this acknowledgement.
         readerCopyVersion++;
-        if(readerSnapshot&&saved.revision>(readerSnapshot.get(message.id)?.revision??0)){
+        const existing=readerSnapshot?readerSnapshot.get(message.id):null;
+        const existingRev=existing?existing.revision:0;
+        if(readerSnapshot&&saved.revision>existingRev){
           if(readerSnapshot.has(message.id)||protectedByRevision(rec,readerRevision)){
             readerSnapshot.set(message.id,saved);
           }else{
-            // PUT may omit the global revision. Resolve ambiguous ordering
-            // against the server instead of resurrecting a deleted entry.
             await refreshReader();
           }
         }
@@ -185,10 +271,10 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
       for(const listener of copyListeners)listener(message.id);
     }).catch(error=>{if(!closed)console.warn('Library copy refresh failed',error);});
   };
-  channel?.addEventListener('message',event=>receiveCopy(event.data));
+  if(channel)channel.addEventListener('message',event=>receiveCopy(event.data));
   const notify=(copyId=null)=>{
     const message=copyId?{type:'library-copy',library_type:type,id:copyId}:{type:'library-updated',library_type:type};
-    try{channel?.postMessage(message);}catch{ /* Cross-tab delivery is best effort. */ }
+    try{if(channel)channel.postMessage(message);}catch{ /* Cross-tab delivery is best effort. */ }
     if(copyId)receiveCopy(message);
     for(const listener of updateListeners)listener(copyId);
   };
@@ -317,44 +403,10 @@ export function createLibraryWorkspace({accountId=undefined,type=undefined,origi
   function scheduleMediaFlush(id){
     if(closed||!resolveMedia||!online()||mediaWaiters.has(id))return;
     mediaWaiters.add(id);
-    let targetSaveId=null;
-    void (async()=>{
-      try{
-        const rec=await storage.readClass(id);
-        if(closed||!rec?.outbox||rec.outbox.deleted||rec.status!=='pending')return;
-        targetSaveId=rec.outbox.save_id;
-        const entry=await decodeTimed(rec.bytes);
-        const resolved=await resolveMedia(entry,{wait:true});
-        if(closed||!resolved?.ready||!online())return;
-        const nextBytes=resolved.changed?await encode(resolved.entry):null;
-        await locked(async()=>{
-          let cur=await storage.readClass(id);
-          if(!cur?.outbox||cur.status!=='pending')return;
-          if(nextBytes&&cur.outbox.save_id===targetSaveId){
-            cur=await storage.updateClass(id,row=>row?.outbox?.save_id===targetSaveId
-              ?{...row,bytes:nextBytes,outbox:{...row.outbox,bytes:nextBytes}}:row);
-          }
-          if(cur.outbox.save_id===targetSaveId)scheduleBackgroundCommit(id,targetSaveId);
-        });
-      }catch(error){
-        if(closed||isReadOnly())return;
-        const status=saveFailureStatus(error);
-        if(status==='rejected'||status==='conflict'){
-          await locked(async()=>{
-            await storage.updateClass(id,cur=>cur?.outbox?{...cur,status,error:error.message}:cur);
-            notify();
-          }).catch(()=>{});
-        }
-      }finally{
-        mediaWaiters.delete(id);
-        if(!closed&&online()){
-          const latest=await storage.readClass(id).catch(()=>null);
-          if(latest?.outbox&&latest.status==='pending'&&targetSaveId&&latest.outbox.save_id!==targetSaveId){
-            scheduleMediaFlush(id);
-          }
-        }
-      }
-    })();
+    void runMediaFlushTask({
+      id,storage,resolveMedia,decodeTimed,encode,online,locked,
+      scheduleBackgroundCommit,isClosed:()=>closed,isReadOnly,notify,mediaWaiters,scheduleMediaFlush
+    });
   }
   async function resolveCommitRecord(rec){
     if(rec.outbox.deleted||!resolveMedia)return rec;

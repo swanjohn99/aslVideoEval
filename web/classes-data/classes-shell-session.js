@@ -19,6 +19,110 @@ function removeOfflineMarker(storage,marker){
  * a previously verified matching account when the server is unreachable or
  * stalled, while never falling back after 401/403, HTTP errors, or mismatches.
  */
+async function fetchShellStatus({
+  verifiedOffline,
+  startupAuthTimeoutMs,
+  readStatus,
+  cachedShell,
+  storage,
+  marker,
+  navigator,
+  connectivity
+}){
+  try{
+    const status=verifiedOffline&&Number.isFinite(startupAuthTimeoutMs)&&startupAuthTimeoutMs>0
+      ?await boundedFetch((_,opts)=>readStatus(opts),'/status',{timeout:startupAuthTimeoutMs},startupAuthTimeoutMs)
+      :await readStatus({});
+    return {status,offlineFallback:false};
+  }catch(error){
+    const transportFailure=isConnectivityError(error,navigator);
+    if(transportFailure)connectivity?.reportFailure?.(error);
+    if(transportFailure&&cachedShell&&verifiedOffline)return {status:null,offlineFallback:true};
+    if(error?.status===401)removeOfflineMarker(storage,marker);
+    throw error;
+  }
+}
+
+function isSessionOffline(connectivity,navigator){
+  const connOffline=connectivity&&connectivity.isOffline?connectivity.isOffline():false;
+  const navOffline=navigator?navigator.onLine===false:false;
+  return Boolean(connOffline||navOffline);
+}
+
+function persistOnlineShellAccount(storage,marker,resolvedAccount,navigator,connectivity){
+  if(isSessionOffline(connectivity,navigator)||!resolvedAccount)return true;
+  try{
+    storage.setItem(marker,String(resolvedAccount));
+    return true;
+  }catch{
+    return false;
+  }
+}
+
+async function resolveOnlineOrCachedStatus({
+  resolvedAccount,
+  parsedUser,
+  cachedShell,
+  offline,
+  verifiedOffline,
+  startupAuthTimeoutMs,
+  readStatus,
+  storage,
+  marker,
+  navigator,
+  connectivity,
+  onNotice,
+  onApplyOnlineStatus
+}){
+  if(resolvedAccount&&(!cachedShell||offline)){
+    return {
+      outcome:'ok',
+      account:resolvedAccount,
+      parsedUser,
+      initialStatus:null,
+      shellAccountMatches:true,
+      offlineFallback:Boolean(cachedShell&&offline&&verifiedOffline)
+    };
+  }
+  if(offline){
+    onNotice('Open Classes online once before using this workspace offline.');
+    return {outcome:'blocked'};
+  }
+  const result=await fetchShellStatus({
+    verifiedOffline,
+    startupAuthTimeoutMs,
+    readStatus,
+    cachedShell,
+    storage,
+    marker,
+    navigator,
+    connectivity
+  });
+  if(result.offlineFallback){
+    return {
+      outcome:'ok',
+      account:resolvedAccount,
+      parsedUser,
+      initialStatus:null,
+      shellAccountMatches:true,
+      offlineFallback:true
+    };
+  }
+  if(!result.status){
+    removeOfflineMarker(storage,marker);
+    return {outcome:'blocked'};
+  }
+  const nextAccount=result.status.account_id;
+  return {
+    outcome:'ok',
+    account:nextAccount,
+    parsedUser:onApplyOnlineStatus(result.status,cachedShell),
+    initialStatus:result.status,
+    shellAccountMatches:!cachedShell||resolvedAccount===nextAccount,
+    offlineFallback:false
+  };
+}
+
 export async function resolveClassesShellSession({
   account='',
   parsedUser=null,
@@ -33,59 +137,36 @@ export async function resolveClassesShellSession({
   onApplyOnlineStatus=(status=null,isCached=false)=>{void status;void isCached;return parsedUser;}
 }={}){
   const verifiedOffline=hasVerifiedOfflineAccount(storage,marker,account);
-  const offline=Boolean(connectivity?.isOffline?.()||navigator?.onLine===false);
-  let resolvedAccount=account;
-  let resolvedUser=parsedUser;
-  let initialStatus=null;
-  let shellAccountMatches=true;
-  let offlineFallback=false;
-
+  const offline=isSessionOffline(connectivity,navigator);
   if(cachedShell&&offline&&!verifiedOffline){
     onNotice('Open Classes online with your account before using this workspace offline.');
     return null;
   }
-
-  if(!resolvedAccount||(cachedShell&&!offline)){
-    if(offline){
-      onNotice('Open Classes online once before using this workspace offline.');
-      return null;
-    }
-    try{
-      initialStatus=verifiedOffline&&Number.isFinite(startupAuthTimeoutMs)&&startupAuthTimeoutMs>0
-        ?await boundedFetch((_,opts)=>readStatus(opts),'/status',{timeout:startupAuthTimeoutMs},startupAuthTimeoutMs)
-        :await readStatus({});
-    }catch(error){
-      const transportFailure=isConnectivityError(error,navigator);
-      if(transportFailure)connectivity?.reportFailure?.(error);
-      if(transportFailure&&cachedShell&&verifiedOffline){
-        offlineFallback=true;
-      }else{
-        if(error?.status===401)removeOfflineMarker(storage,marker);
-        throw error;
-      }
-    }
-    if(!offlineFallback){
-      if(!initialStatus){
-        removeOfflineMarker(storage,marker);
-        return null;
-      }
-      shellAccountMatches=!cachedShell||resolvedAccount===initialStatus.account_id;
-      resolvedAccount=initialStatus.account_id;
-      resolvedUser=onApplyOnlineStatus(initialStatus,cachedShell);
-    }
-  }else if(cachedShell&&offline&&verifiedOffline){
-    offlineFallback=true;
+  const resolved=await resolveOnlineOrCachedStatus({
+    resolvedAccount:account,
+    parsedUser,
+    cachedShell,
+    offline,
+    verifiedOffline,
+    startupAuthTimeoutMs,
+    readStatus,
+    storage,
+    marker,
+    navigator,
+    connectivity,
+    onNotice,
+    onApplyOnlineStatus
+  });
+  if(resolved.outcome!=='ok')return null;
+  let shellAccountMatches=resolved.shellAccountMatches;
+  if(!resolved.offlineFallback&&!persistOnlineShellAccount(storage,marker,resolved.account,navigator,connectivity)){
+    shellAccountMatches=false;
   }
-
-  if(!offlineFallback&&navigator?.onLine!==false&&!connectivity?.isOffline?.()&&resolvedAccount){
-    try{storage?.setItem?.(marker,String(resolvedAccount));}catch{shellAccountMatches=false;}
-  }
-
   return {
-    account:resolvedAccount,
-    parsedUser:resolvedUser,
-    initialStatus,
+    account:resolved.account,
+    parsedUser:resolved.parsedUser,
+    initialStatus:resolved.initialStatus,
     shellAccountMatches,
-    offlineFallback
+    offlineFallback:resolved.offlineFallback
   };
 }

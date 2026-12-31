@@ -176,20 +176,23 @@ async function run(fn){
 }
 async function serverAction(fn,{saving=false}={}){busy=true;savingWorkspace=saving;renderControls();renderRows();try{await fn();}finally{busy=false;savingWorkspace=false;renderControls();renderRows();}}
 
+function computeSaveStatusPresentation(s,writes,savingWorkspace){
+  if(!s||s.readOnly||!writes)return {label:'',tone:'neutral'};
+  if(savingWorkspace||s.sending||s.status==='sending')return {label:'Saving changes…',tone:'neutral'};
+  if(s.conflictCount>0)return {label:`Conflict on ${s.conflictCount} class${s.conflictCount===1?'':'es'} · Local changes retained`,tone:'warning'};
+  if(s.rejectedCount>0)return {label:`Save rejected on ${s.rejectedCount} class${s.rejectedCount===1?'':'es'}`,tone:'warning'};
+  if(s.status==='pending-offline'||(s.dirty&&studioConnectivity.isOffline()))return {label:`Saved locally (${s.dirtyCount}) · Not synced`,tone:'warning'};
+  if(s.pending)return {label:'Save not confirmed · Retry to verify',tone:'warning'};
+  if(s.dirty)return {label:`${s.dirtyCount} unsaved class${s.dirtyCount===1?'':'es'}`,tone:'warning'};
+  if(s.lastServerSave||s.dashboard)return {label:'All changes saved',tone:s.lastServerSave?'success':'neutral'};
+  return {label:'',tone:'neutral'};
+}
+
 function renderSaveStatus(){
-  const s=latest,last=s?.lastServerSave;
-  let label='',tone='neutral';
-  if(s?.readOnly||!writes){label='';}
-  else if(savingWorkspace||s?.sending||s?.status==='sending'){label='Saving changes…';}
-  else if(s?.conflictCount>0){label=`Conflict on ${s.conflictCount} class${s.conflictCount===1?'':'es'} · Local changes retained`;tone='warning';}
-  else if(s?.rejectedCount>0){label=`Save rejected on ${s.rejectedCount} class${s.rejectedCount===1?'':'es'}`;tone='warning';}
-  else if(s?.status==='pending-offline'||(s?.dirty&&studioConnectivity.isOffline())){label=`Saved locally (${s.dirtyCount}) · Not synced`;tone='warning';}
-  else if(s?.pending){label='Save not confirmed · Retry to verify';tone='warning';}
-  else if(s?.dirty){label=`${s.dirtyCount} unsaved class${s.dirtyCount===1?'':'es'}`;tone='warning';}
-  else if(last){label='All changes saved';tone='success';}
-  else if(s?.dashboard){label='All changes saved';}
+  const s=latest,last=s&&s.lastServerSave;
+  const {label,tone}=computeSaveStatusPresentation(s,writes,savingWorkspace);
   saveLabel.textContent=label;saveStatus.dataset.tone=tone;saveStatus.hidden=!label;
-  if(label&&Number.isSafeInteger(last?.accepted_at)){
+  if(label&&last&&Number.isSafeInteger(last.accepted_at)){
     saveTime.replaceChildren(
       document.createTextNode('Last confirmed: '+new Date(last.accepted_at).toLocaleString()+' · '),
       el('span','classes-save-rev','Rev '+last.committed_revision)
@@ -199,8 +202,9 @@ function renderSaveStatus(){
     saveTime.textContent='';
     saveTime.hidden=true;
   }
-  const count=s?.saveableCount||0;
-  $('save').textContent=savingWorkspace||s?.sending?'Saving…':count>0?`Save changes (${count})`:'Save changes';
+  const count=(s&&s.saveableCount)||0;
+  const sending=savingWorkspace||(s&&s.sending);
+  $('save').textContent=sending?'Saving…':count>0?`Save changes (${count})`:'Save changes';
 }
 function renderOfflineReadiness(){
   const label=$('offline-readiness');
@@ -217,23 +221,32 @@ function workspaceNoticeText(){
   const suffix=!writes?' · Experiment writes disabled':latest.readOnly?' · Read-only tab':'';
   return 'Workspace: '+latest.status+(latest.dirtyCount?` · ${latest.dirtyCount} unsaved`:'')+suffix;
 }
-function renderControls(){
-  document.querySelector('.portal-topbar')?.toggleAttribute('data-read-only',latest?.readOnly===true);
-  renderSaveStatus();
-  const offline=studioConnectivity.isOffline();
-  const editableNow=Boolean(writes&&latest&&!latest.readOnly);
-  const showSave=editableNow&&(offline||latest.saveableCount>0);
-  const showDiscard=editableNow&&(offline||latest.canDiscard);
+function applyToolbarControlState({s,editableNow,offline}){
+  const state=s||{};
+  const saveableCount=state.saveableCount||0;
+  const canDiscard=Boolean(state.canDiscard);
+  const showSave=editableNow&&(offline||saveableCount>0);
+  const showDiscard=editableNow&&(offline||canDiscard);
   for(const control of [$('add-class'),$('add-class-from-library')]){
     control.disabled=!canEdit();
-    control.title=latest?.readOnly?readOnlyHint:'';
+    control.title=state.readOnly?readOnlyHint:'';
   }
   $('save').hidden=!showSave;
-  $('save').disabled=!showSave||busy||!(latest?.saveableCount>0)||offline;
-  $('refresh').disabled=busy||!latest?.dashboard;
+  $('save').disabled=!showSave||busy||!(saveableCount>0)||offline;
+  $('refresh').disabled=busy||!state.dashboard;
   $('discard-reload').hidden=!showDiscard;
-  $('discard-reload').disabled=!showDiscard||busy||!latest?.canDiscard||offline;
-  $('correct').hidden=!writes||!(latest?.rejectedCount>0);
+  $('discard-reload').disabled=!showDiscard||busy||!canDiscard||offline;
+  $('correct').hidden=!writes||!(state.rejectedCount>0);
+}
+
+function renderControls(){
+  const s=latest;
+  const topbar=document.querySelector('.portal-topbar');
+  if(topbar)topbar.toggleAttribute('data-read-only',Boolean(s&&s.readOnly));
+  renderSaveStatus();
+  const offline=studioConnectivity.isOffline();
+  const editableNow=Boolean(writes&&s&&!s.readOnly);
+  applyToolbarControlState({s,editableNow,offline});
   const message=workspaceNoticeText();
   if(message!==null)notice(message);
 }
@@ -379,43 +392,20 @@ function showProtectedSplitDialog({mode,copy}){
     dialog.showModal();
   });
 }
-async function prepareProtectedAssignmentSession({course,unit,item,perms,entryPoint,existingSession=null}){
-  const isAssignment=item&&(item.kind==='assignment'||item.type==='assignment');
-  if(!isAssignment||!course||!unit||perms?.effectivelyLinked||!canEdit()||course.read_only||course.archived_at){
-    return {allowed:true,session:null};
+async function reuseExistingAssignmentSession(existingSession,item,entryPoint){
+  if(!existingSession||existingSession.itemId!==item.id)return null;
+  if((existingSession.mode==='split'&&existingSession.confirmed)||existingSession.mode==='in_place'){
+    return {allowed:true,session:existingSession};
   }
-  if(entryPoint==='edit_in_studio'&&perms?.studio?.mode!=='edit'){
-    return {allowed:true,session:null};
+  if(existingSession.mode!=='blocked_closed'&&existingSession.mode!=='blocked_no_eligible')return null;
+  if(entryPoint==='edit_in_studio'){
+    await showProtectedSplitDialog({mode:'blocked',copy:existingSession.blockedCopy});
+    return {allowed:false,session:existingSession};
   }
-  if(existingSession&&existingSession.itemId===item.id){
-    if(existingSession.mode==='split'&&existingSession.confirmed)return {allowed:true,session:existingSession};
-    if(existingSession.mode==='in_place')return {allowed:true,session:existingSession};
-    if(existingSession.mode==='blocked_closed'||existingSession.mode==='blocked_no_eligible'){
-      if(entryPoint==='edit_in_studio'){
-        await showProtectedSplitDialog({mode:'blocked',copy:existingSession.blockedCopy});
-        return {allowed:false,session:existingSession};
-      }
-      return {allowed:true,session:existingSession};
-    }
-  }
-  const cs=classState(course.id);
-  if((cs?.revision??0)<1||isPendingStagedSplitReplacement(cs,item.id)){
-    return {allowed:true,session:{itemId:item.id,mode:'in_place',confirmed:false}};
-  }
-  let participation;
-  try{
-    participation=await adapter.readParticipation(course.id,item.id);
-  }catch(err){
-    const reason=err?.message||'Go online to verify student participation before editing protected assignment instructions.';
-    if(entryPoint==='edit_in_studio'){
-      if(navigator.onLine===false){
-        return {allowed:true,session:{itemId:item.id,mode:'awaiting_verification',reason}};
-      }
-      error(reason);
-      return {allowed:false,session:{itemId:item.id,mode:'unavailable',reason}};
-    }
-    return {allowed:true,session:{itemId:item.id,mode:'unavailable',reason}};
-  }
+  return {allowed:true,session:existingSession};
+}
+
+async function classifyAndPromptProtectedSplit({course,unit,item,participation,entryPoint}){
   const classified=classifyDirectAssignmentEdit({course,unit,item,participation,now:adapter.now()});
   if(classified.mode==='in_place'){
     return {allowed:true,session:{itemId:item.id,mode:'in_place',confirmed:false,participation,partition:classified.partition}};
@@ -432,7 +422,44 @@ async function prepareProtectedAssignmentSession({course,unit,item,perms,entryPo
   if(!confirmed)return {allowed:false,canceled:true,session:null};
   return {allowed:true,session:{itemId:item.id,mode:'split',confirmed:true,participation,partition:classified.partition}};
 }
-function lifecycle(kind,item,course,enabled,unit=null,graceCount=0){
+
+function shouldCheckProtectedAssignment({item,course,unit,perms,entryPoint}){
+  const isAssignment=Boolean(item&&(item.kind==='assignment'||item.type==='assignment'));
+  if(!isAssignment||!course||!unit||(perms&&perms.effectivelyLinked)||!canEdit()||course.read_only||course.archived_at){
+    return false;
+  }
+  if(entryPoint==='edit_in_studio'&&!(perms&&perms.studio&&perms.studio.mode==='edit')){
+    return false;
+  }
+  return true;
+}
+
+async function prepareProtectedAssignmentSession({course,unit,item,perms,entryPoint,existingSession=null}){
+  if(!shouldCheckProtectedAssignment({item,course,unit,perms,entryPoint})){
+    return {allowed:true,session:null};
+  }
+  const reused=await reuseExistingAssignmentSession(existingSession,item,entryPoint);
+  if(reused)return reused;
+  const cs=classState(course.id);
+  const rev=cs&&cs.revision;
+  if((rev??0)<1||isPendingStagedSplitReplacement(cs,item.id)){
+    return {allowed:true,session:{itemId:item.id,mode:'in_place',confirmed:false}};
+  }
+  let participation;
+  try{
+    participation=await adapter.readParticipation(course.id,item.id);
+  }catch(err){
+    const reason=(err&&err.message)||'Go online to verify student participation before editing protected assignment instructions.';
+    if(entryPoint==='edit_in_studio'){
+      if(navigator.onLine===false)return {allowed:true,session:{itemId:item.id,mode:'awaiting_verification',reason}};
+      error(reason);
+      return {allowed:false,session:{itemId:item.id,mode:'unavailable',reason}};
+    }
+    return {allowed:true,session:{itemId:item.id,mode:'unavailable',reason}};
+  }
+  return classifyAndPromptProtectedSplit({course,unit,item,participation,entryPoint});
+}
+function lifecycle(kind,item,course,enabled,{unit=null,graceCount=0}={}){
   const host=cloneHtmlTemplate('hierarchy-lifecycle-template'),primary=host.querySelector('.lifecycle-primary-actions');
   const schedule=classesOutlineSchedule(kind,item,course,unit);
   const date=host.querySelector('.schedule-date-button');date.onclick=()=>editDialog({kind,item,course,unit});date.disabled=!enabled;
@@ -639,7 +666,7 @@ function appendClassOrganizerExtras(item,enabled,nameExtras,metaExtras){
     metaExtras.push(organizer.associations(item,null,{clickable:enabled,showEditButton:enabled}));
   }
 }
-function branchRow(kind,item,course,expanded,toggle,cs=null,graceCount=0){
+function branchRow(kind,item,course,{expanded,toggle,cs=null,graceCount=0}={}){
   const perms=nodePermissions(kind,item,{course});
   const children=kind==='class'?'units':'lessons and assignments';
   const expanderTitle=(expanded?'Collapse to hide ':'Expand to show ')+children;
@@ -662,7 +689,7 @@ function branchRow(kind,item,course,expanded,toggle,cs=null,graceCount=0){
       addMenu('lesson',item,perms.actions.canAddChild)
     );
   }
-  metaExtras.push(lifecycle(kind,item,course,perms.actions.canEditSchedule,null,graceCount));
+  metaExtras.push(lifecycle(kind,item,course,perms.actions.canEditSchedule,{graceCount}));
   return renderHierarchyBranchRow({
     kind,
     node:item,
@@ -860,7 +887,7 @@ function contentRow(item,unit,course,match,graceCount=0){
     searchMatch:Boolean(match?.items.has(item.id)),
     nameExtras,
     studentsCell,
-    lifecycleEl:lifecycle(item.kind,item,course,perms.actions.canEditSchedule,unit,graceCount),
+    lifecycleEl:lifecycle(item.kind,item,course,perms.actions.canEditSchedule,{unit,graceCount}),
     studioButton:perms.studio.visible?makeContentStudioButton({item,unit,course,perms}):null,
     moreActions
   });
@@ -902,7 +929,7 @@ function renderExpandedClassUnits({course:c,match,searching,unitCounts,openIds})
       const m=match.units.get(u.id);
       const open=treeState.isUnitExpanded(u.id,searching,!!m?.items.size);
       const toggleUnit=()=>{treeState.toggleUnit(u.id,searching,open);renderRows();};
-      const ur=branchRow('unit',u,c,open,toggleUnit,null,unitCounts.get(u.id)||0);
+      const ur=branchRow('unit',u,c,{expanded:open,toggle:toggleUnit,graceCount:unitCounts.get(u.id)||0});
       marked(ur,m?.title);
       return renderHierarchyUnitCard({
         branchRow:ur,
@@ -934,7 +961,7 @@ function renderClass(match){
   const alert=renderClassAlert(c,cs);
   if(alert)card.append(alert);
   const toggle=()=>{treeState.toggleRoot(c.id,searching,expanded);renderRows();};
-  const row=branchRow('class',c,c,expanded,toggle,cs,warnings.length);marked(row,match.title);card.append(row);
+  const row=branchRow('class',c,c,{expanded,toggle,cs,graceCount:warnings.length});marked(row,match.title);card.append(row);
   if(expanded)card.append(renderExpandedClassUnits({course:c,match,searching,unitCounts,openIds}));
   applyReadOnlyHints(card);
   return card;
@@ -1043,12 +1070,58 @@ async function createNodeFromDialog({kind,name,parent}){
   });
 }
 /** @param {any} options */
+async function submitNodeDialogEdit({kind,item,parent,course,unit,renameOnly,splitSession,name,patch,dateReset}){
+  if(!canEdit())throw Error('This workspace is read-only.');
+  const excludeId=item?item.id:undefined;
+  if(kind==='class'&&findCurrentClassNameMatch(courses(),name,{excludeId,lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
+  if(!item){
+    await createNodeFromDialog({kind,name,parent});
+    return true;
+  }
+  if(renameOnly&&name!==item.title){
+    await command({type:'rename',target_id:item.id,title:name});
+    return true;
+  }
+  if(!dateReset&&!Object.keys(patch).length)return true;
+  if(kind==='assignment'&&hasProtectedAssignmentChanges(item,patch)){
+    const result=await adapter.patchInstructionalContent(
+      {accountId:account,kind:'assignment',classId:course.id,unitId:unit.id,itemId:item.id},
+      patch,
+      {
+        splitConfirmed:Boolean(splitSession&&splitSession.confirmed&&splitSession.itemId===item.id),
+        onReplacementRequired:({partition,retainedOnlyFormer})=>showProtectedSplitDialog({
+          mode:'confirm',
+          copy:formatSplitWarningCopy({partition,retainedOnlyFormer})
+        })
+      }
+    );
+    if(result.replaced){
+      const summary=result.splitSummary;
+      reportStudioStatus(formatSplitReminderCopy({
+        draftCount:(summary&&summary.draftCount)??0,
+        committed:result.committed!==false
+      }));
+    }
+  }else{
+    await command({type:'patch',target_id:item.id,fields:patch,dateReset});
+  }
+  return true;
+}
+
+function resolveDialogAccess({kind,item,unit,course,renameOnly}){
+  if(!canEdit()||(course&&(course.read_only||course.archived_at)))return null;
+  const resolvedUnit=resolveItemUnit(kind,unit,course,item);
+  const {lockedActivity,perms}=dialogPermissions(kind,item,course,resolvedUnit);
+  if(item&&renameOnly&&!perms.actions.canRename)return null;
+  if(item&&!perms.actions.canOpenMetadataDialog)return null;
+  return {unit:resolvedUnit,lockedActivity,perms};
+}
+
 async function editDialog({kind,item,unit,parent,course,renameOnly=false}){
-  if(!canEdit()||course?.read_only||course?.archived_at)return;
-  unit=resolveItemUnit(kind,unit,course,item);
-  const {lockedActivity,perms} = dialogPermissions(kind,item,course,unit);
-  if(item&&renameOnly&&!perms.actions.canRename)return;
-  if(item&&!perms.actions.canOpenMetadataDialog)return;
+  const access=resolveDialogAccess({kind,item,unit,course,renameOnly});
+  if(!access)return;
+  unit=access.unit;
+  const {lockedActivity,perms}=access;
   const returnFocus=activeFocusElement();
   let splitSession=null;
   if(kind==='assignment'&&item&&!renameOnly){
@@ -1060,40 +1133,13 @@ async function editDialog({kind,item,unit,parent,course,renameOnly=false}){
   const classOptions=classDialogOptions(kind,item,cs);
   const assignmentAccessOptions=assignmentDialogOptions(kind,item,course,renameOnly);
   const assignmentAccommodationsOptions=assignmentAccommodationsDialogOptions(kind,item,course,renameOnly);
-  const splitNotice=splitSession?.blockedCopy||null;
+  const splitNotice=(splitSession&&splitSession.blockedCopy)||null;
   const {onEditInStudio=null,editInStudioDisabledReason=null,studioLabel=null,studioReadOnly=false}=buildStudioDialogOption({kind,item,unit,course,renameOnly,returnFocus,perms,splitSession});
-  openInstructionalNodeDialog({kind,item,course,unit,renameOnly,classOptions,assignmentAccessOptions,assignmentAccommodationsOptions,lockedActivity,splitNotice,canEdit,onEditInStudio,editInStudioDisabledReason,studioLabel,studioReadOnly,onDone:async ({name,patch,dateReset})=>{
-    if(!canEdit())throw Error('This workspace is read-only.');
-    if(kind==='class'&&findCurrentClassNameMatch(courses(),name,{excludeId:item?.id,lifecycleActive:true})&&!confirm('A current class already has this name. Continue?'))return false;
-    if(!item){
-      await createNodeFromDialog({kind,name,parent});
-    }else if(renameOnly&&name!==item.title){
-      await command({type:'rename',target_id:item.id,title:name});
-    }else if(dateReset||Object.keys(patch).length){
-      if(kind==='assignment'&&hasProtectedAssignmentChanges(item,patch)){
-        const result=await adapter.patchInstructionalContent(
-          {accountId:account,kind:'assignment',classId:course.id,unitId:unit.id,itemId:item.id},
-          patch,
-          {
-            splitConfirmed:Boolean(splitSession?.confirmed&&splitSession.itemId===item.id),
-            onReplacementRequired:({partition,retainedOnlyFormer})=>showProtectedSplitDialog({
-              mode:'confirm',
-              copy:formatSplitWarningCopy({partition,retainedOnlyFormer})
-            })
-          }
-        );
-        if(result.replaced){
-          reportStudioStatus(formatSplitReminderCopy({
-            draftCount:result.splitSummary?.draftCount??0,
-            committed:result.committed!==false
-          }));
-        }
-      }else{
-        await command({type:'patch',target_id:item.id,fields:patch,dateReset});
-      }
-    }
-    return true;
-  }});
+  openInstructionalNodeDialog({
+    kind,item,course,unit,renameOnly,classOptions,assignmentAccessOptions,assignmentAccommodationsOptions,
+    lockedActivity,splitNotice,canEdit,onEditInStudio,editInStudioDisabledReason,studioLabel,studioReadOnly,
+    onDone:({name,patch,dateReset})=>submitNodeDialogEdit({kind,item,parent,course,unit,renameOnly,splitSession,name,patch,dateReset})
+  });
 }
 async function readStatusOrRedirect(options={}){
   try{

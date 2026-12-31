@@ -10,30 +10,111 @@ export async function ordinaryWritingSnapshot({assignmentId,accountId,request,fa
 }
 const node=(tag,text)=>{const el=document.createElement(tag);if(text)el.textContent=text;return el;};
 const requestId=()=>crypto.randomUUID();
+function buildWrittenCopyButton(input){
+ const copy=node('button','Download local writing');copy.type='button';
+ copy.onclick=()=>{
+  const a=node('a');a.href=URL.createObjectURL(new Blob([input.value],{type:'text/plain'}));
+  a.download='written-response.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+ };
+ return copy;
+}
+
+function renderSavedWrittenFeedback(pane,feedback){
+ if(!feedback||!feedback.published_feedback)return;
+ const published=node('section');published.dataset.writtenFeedback='true';
+ published.append(node('h3','Teacher feedback'),node('p',feedback.published_feedback));
+ pane.append(published);
+}
+
+function applyInitialWrittenResponse({saved,key,input,status,submit,showAccepted,pane}){
+ const resp=saved.response;
+ const revision=(resp&&resp.draft_revision)||0;
+ showAccepted(resp);
+ let local;
+ try{local=localStorage.getItem(key);}catch{}
+ const draftText=(resp&&resp.draft_text)||'';
+ input.value=local!==null&&local!==undefined?local:draftText;
+ const dirty=input.value!==draftText;
+ renderSavedWrittenFeedback(pane,saved.feedback);
+ if(resp&&resp.submitted_at)status.textContent='Written response submitted.';
+ if(dirty)status.textContent='Local writing restored. Review it before submitting; the server draft differs.';
+ if(saved.response_policy&&saved.response_policy.can_respond===false){
+  input.readOnly=true;submit.disabled=true;
+  status.textContent='This response is read-only. Your local writing is retained.';
+ }
+ return {revision,dirty};
+}
+
+function resolvePendingWrittenStatus(pending){
+ if(pending.sync_state==='failed')return 'Synchronization failed. Your writing is saved on this device.';
+ if(globalThis.navigator&&globalThis.navigator.onLine===false)return 'Saved on this device. Will synchronize when online.';
+ if(pending.sync_state==='synchronizing')return 'Saved on this device. Synchronizing…';
+ return 'Saved on this device. Waiting to synchronize.';
+}
+
+function resolveWrittenConstraintStatus(server,assignment,assignmentVersion){
+ if(server&&server.assignment_version&&server.assignment_version!==assignmentVersion){
+  return 'This assignment was updated. Your local draft is preserved so you can review and copy your work.';
+ }
+ if(server&&server.locked){
+  return 'Your teacher has locked this assignment for evaluation. Your local draft is preserved.';
+ }
+ if(assignment.scheduled)return 'Participation has not opened yet.';
+ if(assignment.closed)return 'This assignment is closed for new submissions.';
+ return null;
+}
+
+function applyBlobWrittenText({input,status,local,acceptedText,typingInInput,record}){
+ if(!typingInInput||local===null){
+  if(local!==null){
+   input.value=local;
+   status.textContent=local!==acceptedText
+    ?'Local draft saved on this device. Click Submit written response when ready.'
+    :(acceptedText?'Written response submitted.':'');
+  }else{
+   input.value=acceptedText;
+   if(acceptedText)status.textContent='Written response submitted.';
+  }
+ }
+ if(local!==null)return;
+ const isWritten=item=>{
+  const patch=item&&item.patch;
+  const target=patch&&(patch.appendComment||patch.updateComment);
+  return target&&target.purpose==='writtenSubmission';
+ };
+ const pending=(record&&record.pending_patches?record.pending_patches:[]).filter(isWritten).at(-1);
+ const preserved=(record&&record.review?record.review:[]).filter(isWritten).at(-1);
+ if(pending)status.textContent=resolvePendingWrittenStatus(pending);
+ else if(preserved)status.textContent='Written submission preserved for review. Open Saved work to compare.';
+ else if(!acceptedText)status.textContent='';
+}
+
 export async function mountWrittenResponse(root,{assignment,accountId,request,studentResponseStore=null}){
- if(studentResponseStore&&assignment?.class_blobs){
+ if(studentResponseStore&&assignment&&assignment.class_blobs){
   return mountBlobWrittenResponse(root,{assignment,accountId,studentResponseStore});
  }
  const key=JSON.stringify(['written-response',accountId,assignment.id,assignment.content_revision_id]);
- if(panels.has(key)){const panel=panels.get(key);root.append(panel);void panel.refreshWriting?.();return;}
+ if(panels.has(key)){const panel=panels.get(key);root.append(panel);void (panel.refreshWriting&&panel.refreshWriting());return;}
  const pane=node('section');pane.assignmentId=assignment.id;pane.accountId=accountId;pane.contentRevisionId=assignment.content_revision_id;panels.set(key,pane);root.append(pane);
  const caps=await request('/api/lifecycle/capabilities',{method:'GET'}).catch(()=>null);
- const ordinary=!!caps?.assignment_submission?.active&&assignment.extra_time_seconds==null&&!assignment.quiz_question_count;
+ const ordinary=Boolean(caps&&caps.assignment_submission&&caps.assignment_submission.active)&&assignment.extra_time_seconds==null&&!assignment.quiz_question_count;
  const input=node('textarea');input.rows=8;input.maxLength=10000;input.setAttribute('aria-label','Written response');
  const status=node('p');status.setAttribute('role','status');
  const submit=node('button','Submit written response');submit.type='button';submit.dataset.writtenSubmit='true';
  submit.hidden=ordinary;
- const copy=node('button','Download local writing');copy.type='button';
- copy.onclick=()=>{const a=node('a');a.href=URL.createObjectURL(new Blob([input.value],{type:'text/plain'}));a.download='written-response.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);};
+ const copy=buildWrittenCopyButton(input);
  pane.append(node('h2','Written response'),input,status,submit,copy);
  const accepted=node('section');accepted.hidden=true;pane.append(accepted);
- const showAccepted=response=>{accepted.hidden=!response?.submitted_at;if(!accepted.hidden)accepted.replaceChildren(node('h3','Accepted writing'),node('p',response.submitted_text||''));};
+ const showAccepted=response=>{accepted.hidden=!response||!response.submitted_at;if(!accepted.hidden)accepted.replaceChildren(node('h3','Accepted writing'),node('p',response.submitted_text||''));};
  const path='/api/student/assignments/'+encodeURIComponent(assignment.id)+'/written-response';
  let saved,revision=0,timer,dirty=false,sessionDirty=false,conflicted=false,flight=Promise.resolve(),pending=null;
  const syncPending=()=>{if(sessionDirty||pending)pane.dataset.pendingWork='1';else delete pane.dataset.pendingWork;};
  const retain=()=>{try{localStorage.setItem(key,input.value);}catch{status.textContent='Local storage is unavailable. Download your writing before leaving.';}};
- try{saved=await request(path,{method:'GET'});revision=saved.response?.draft_revision||0;showAccepted(saved.response);let local;try{local=localStorage.getItem(key);}catch{}input.value=local??saved.response?.draft_text??'';dirty=input.value!==(saved.response?.draft_text||'');if(saved.feedback?.published_feedback){const published=node('section');published.dataset.writtenFeedback='true';published.append(node('h3','Teacher feedback'),node('p',saved.feedback.published_feedback));pane.append(published);}if(saved.response?.submitted_at)status.textContent='Written response submitted.';if(dirty)status.textContent='Local writing restored. Review it before submitting; the server draft differs.';if(saved.response_policy?.can_respond===false){input.readOnly=true;submit.disabled=true;status.textContent='This response is read-only. Your local writing is retained.';}}
- catch(error){try{input.value=localStorage.getItem(key)||'';}catch{}status.textContent=error.message+' Local writing remains available.';submit.disabled=true;return;}
+ try{
+  saved=await request(path,{method:'GET'});
+  const initial=applyInitialWrittenResponse({saved,key,input,status,submit,showAccepted,pane});
+  revision=initial.revision;dirty=initial.dirty;
+ }catch(error){try{input.value=localStorage.getItem(key)||'';}catch{}status.textContent=error.message+' Local writing remains available.';submit.disabled=true;return;}
  const save=(submitting=false)=>{
   retain();const text=input.value;
   flight=flight.catch(()=>{}).then(async()=>{
@@ -142,47 +223,14 @@ async function mountBlobWrittenResponse(root,{assignment,accountId,studentRespon
   try{record=await studentResponseStore.getResponse(assignment.id,{refresh});}
   catch(error){if(pane.isConnected&&generation===hydrateGeneration)status.textContent=error.message+' Local draft remains available.';return;}
   if(!pane.isConnected||generation!==hydrateGeneration)return;
-  const server=record?.server||null;
+  const server=record&&record.server?record.server:null;
   renderServerState(server);
   const local=readLocal();
   const acceptedText=commentDisplayText(latestWrittenComment(server));
-  const typingInInput=pane.ownerDocument?.activeElement===input;
-  if(!typingInInput||local===null){
-   if(local!==null){
-    input.value=local;
-    status.textContent=local!==acceptedText
-     ?'Local draft saved on this device. Click Submit written response when ready.'
-     :(acceptedText?'Written response submitted.':'');
-   }else{
-    input.value=acceptedText;
-    if(acceptedText)status.textContent='Written response submitted.';
-   }
-  }
-  const isWritten=item=>(item?.patch?.appendComment||item?.patch?.updateComment)?.purpose==='writtenSubmission';
-  const pending=(record?.pending_patches||[]).filter(isWritten).at(-1);
-  const preserved=(record?.review||[]).filter(isWritten).at(-1);
-  if(local===null&&pending){
-   status.textContent=pending.sync_state==='failed'
-    ?'Synchronization failed. Your writing is saved on this device.'
-    :globalThis.navigator?.onLine===false
-     ?'Saved on this device. Will synchronize when online.'
-     :pending.sync_state==='synchronizing'
-      ?'Saved on this device. Synchronizing…'
-      :'Saved on this device. Waiting to synchronize.';
-  }else if(local===null&&preserved){
-   status.textContent='Written submission preserved for review. Open Saved work to compare.';
-  }else if(local===null&&!acceptedText){
-   status.textContent='';
-  }
-  if(server?.assignment_version&&server.assignment_version!==assignmentVersion){
-   status.textContent='This assignment was updated. Your local draft is preserved so you can review and copy your work.';
-  }else if(server?.locked){
-   status.textContent='Your teacher has locked this assignment for evaluation. Your local draft is preserved.';
-  }else if(assignment.scheduled){
-   status.textContent='Participation has not opened yet.';
-  }else if(assignment.closed){
-   status.textContent='This assignment is closed for new submissions.';
-  }
+  const typingInInput=(pane.ownerDocument?pane.ownerDocument.activeElement:null)===input;
+  applyBlobWrittenText({input,status,local,acceptedText,typingInInput,record});
+  const constraint=resolveWrittenConstraintStatus(server,assignment,assignmentVersion);
+  if(constraint)status.textContent=constraint;
  };
 
  // Clicking into the written response records that the student started working

@@ -70,13 +70,7 @@ function isQuizAnnotationReady(annotation) {
   return true;
 }
 
-export function mountTeacherEvaluation(root, {
-  player,
-  storage,
-  notify,
-  getShortcuts = () => DEFAULT_KEYS,
-  allowAuthoring = true
-}) {
+function cloneEvaluationPanelDom(root) {
   const source = root.ownerDocument.getElementById('feedback-panel');
   if (!source) return null;
   const panel = source.cloneNode(true);
@@ -90,7 +84,6 @@ export function mountTeacherEvaluation(root, {
   panel.setAttribute('aria-label', 'Evaluation');
   panel.hidden = true;
   root.querySelector('.unit-comments').append(panel);
-
   const $ = id => fields.get(id);
   const preview = $('feedback-clip-video');
   $('feedback-resize-handle').remove();
@@ -102,6 +95,19 @@ export function mountTeacherEvaluation(root, {
   $('attached-clips').replaceChildren();
   $('feedback-note-display').hidden = true;
   $('published-feedback-text').hidden = true;
+  return {panel, $, preview};
+}
+
+export function mountTeacherEvaluation(root, {
+  player,
+  storage,
+  notify,
+  getShortcuts = () => DEFAULT_KEYS,
+  allowAuthoring = true
+}) {
+  const mounted = cloneEvaluationPanelDom(root);
+  if (!mounted) return null;
+  const {panel, $, preview} = mounted;
 
   const status = root.ownerDocument.createElement('p');
   status.setAttribute('role', 'status');
@@ -375,69 +381,93 @@ export function mountTeacherEvaluation(root, {
     if (removeClipButton) removeClipButton.disabled = locked;
   }
 
-  function renderQuizStudentSection(questionEntry, {allowAnswer = false} = {}) {
-    const existingAnswer = context?.getQuizAnswer?.(questionEntry.id) || null;
-    const isMc = questionEntry.question?.format === 'multiple_choice' &&
-      Array.isArray(questionEntry.question?.options) &&
-      questionEntry.question.options.length > 0;
-    const quizSubmitted = Boolean(context?.isQuizSubmitted?.() || isQuizReview());
-    const correctness = isMc && quizSubmitted ? (context?.getQuizCorrectness?.(questionEntry.id) ?? null) : null;
-    const canAnswer = allowAnswer && !existingAnswer && !quizSubmitted &&
-      Boolean(context?.canAnswerQuiz?.()) && typeof context?.submitQuizAnswer === 'function';
-    quizStudentPrompt.textContent = commentDisplayText(questionEntry) || 'Quiz question';
+  function renderQuizMcChoices({questionEntry, existingAnswer, correctness, canAnswer}) {
     quizStudentChoices.replaceChildren();
-    quizStudentChoices.hidden = !isMc;
-    if (isMc) {
-      for (const opt of questionEntry.question.options) {
-        const label = doc.createElement('label');
-        label.className = 'unit-checkpoint-choice';
-        const isSelected = existingAnswer?.selectedOptionId === opt.id;
-        if (isSelected && correctness && typeof correctness.isCorrect === 'boolean') {
-          label.classList.add(correctness.isCorrect ? 'is-quiz-correct' : 'is-quiz-incorrect');
-          label.dataset.quizCorrectness = correctness.isCorrect ? 'correct' : 'incorrect';
-        }
-        const radio = doc.createElement('input');
-        radio.type = 'radio';
-        radio.name = `eval-quiz-answer-${questionEntry.id}`;
-        radio.value = opt.id;
-        radio.checked = isSelected;
-        radio.disabled = !canAnswer || submittingQuizAnswer;
-        const span = doc.createElement('span');
-        span.textContent = opt.text;
-        label.append(radio, span);
-        quizStudentChoices.append(label);
+    for (const opt of questionEntry.question.options) {
+      const label = doc.createElement('label');
+      label.className = 'unit-checkpoint-choice';
+      const isSelected = Boolean(existingAnswer && existingAnswer.selectedOptionId === opt.id);
+      if (isSelected && correctness && typeof correctness.isCorrect === 'boolean') {
+        label.classList.add(correctness.isCorrect ? 'is-quiz-correct' : 'is-quiz-incorrect');
+        label.dataset.quizCorrectness = correctness.isCorrect ? 'correct' : 'incorrect';
       }
+      const radio = doc.createElement('input');
+      radio.type = 'radio';
+      radio.name = `eval-quiz-answer-${questionEntry.id}`;
+      radio.value = opt.id;
+      radio.checked = isSelected;
+      radio.disabled = !canAnswer || submittingQuizAnswer;
+      const span = doc.createElement('span');
+      span.textContent = opt.text;
+      label.append(radio, span);
+      quizStudentChoices.append(label);
     }
-    quizStudentText.hidden = isMc;
-    quizStudentText.value = !isMc ? (existingAnswer?.textAnswer || '') : '';
-    quizStudentText.disabled = !canAnswer || submittingQuizAnswer;
-    quizStudentSubmit.hidden = !canAnswer;
-    quizStudentSubmit.disabled = submittingQuizAnswer;
+  }
+
+  function applyExistingAnswerStatus({isMc, correctness, quizSubmitted}) {
+    if (isMc && correctness && typeof correctness.isCorrect === 'boolean') {
+      quizStudentStatus.textContent = correctness.isCorrect ? 'Correct' : 'Incorrect';
+      quizStudentStatus.dataset.quizCorrectness = correctness.isCorrect ? 'correct' : 'incorrect';
+      quizStudentStatus.classList.add(
+        correctness.isCorrect ? 'unit-quiz-correctness-correct' : 'unit-quiz-correctness-incorrect'
+      );
+    } else if (isQuizReview()) {
+      quizStudentStatus.textContent = isMc ? 'Automatic evaluation: no answer key configured.' : 'Student written response (read-only).';
+    } else {
+      quizStudentStatus.textContent = quizSubmitted ? 'Answer submitted.' : 'Answer saved.';
+    }
+    quizStudentStatus.hidden = false;
+  }
+
+  function renderQuizStudentStatusLine({existingAnswer, isMc, correctness, quizSubmitted, allowAnswer, canAnswer, hasSubmitFn}) {
     quizStudentStatus.classList.remove('unit-quiz-correctness-correct', 'unit-quiz-correctness-incorrect');
     delete quizStudentStatus.dataset.quizCorrectness;
     if (existingAnswer) {
-      if (isMc && correctness && typeof correctness.isCorrect === 'boolean') {
-        quizStudentStatus.textContent = correctness.isCorrect ? 'Correct' : 'Incorrect';
-        quizStudentStatus.dataset.quizCorrectness = correctness.isCorrect ? 'correct' : 'incorrect';
-        quizStudentStatus.classList.add(
-          correctness.isCorrect ? 'unit-quiz-correctness-correct' : 'unit-quiz-correctness-incorrect'
-        );
-      } else if (isQuizReview()) {
-        quizStudentStatus.textContent = isMc ? 'Automatic evaluation: no answer key configured.' : 'Student written response (read-only).';
-      } else {
-        quizStudentStatus.textContent = quizSubmitted ? 'Answer submitted.' : 'Answer saved.';
-      }
-      quizStudentStatus.hidden = false;
-    } else if (quizSubmitted) {
+      applyExistingAnswerStatus({isMc, correctness, quizSubmitted});
+      return;
+    }
+    if (quizSubmitted) {
       quizStudentStatus.textContent = isQuizReview() ? 'No student answer recorded.' : 'Quiz submitted.';
       quizStudentStatus.hidden = false;
-    } else if (allowAnswer && !canAnswer && typeof context?.submitQuizAnswer === 'function') {
+      return;
+    }
+    if (allowAnswer && !canAnswer && hasSubmitFn) {
       quizStudentStatus.textContent = 'This assignment is not accepting answers.';
       quizStudentStatus.hidden = false;
-    } else {
-      quizStudentStatus.textContent = '';
-      quizStudentStatus.hidden = true;
+      return;
     }
+    quizStudentStatus.textContent = '';
+    quizStudentStatus.hidden = true;
+  }
+
+  function resolveQuizStudentContext(questionEntry, allowAnswer) {
+    const ctx = context || {};
+    const existingAnswer = (ctx.getQuizAnswer && ctx.getQuizAnswer(questionEntry.id)) || null;
+    const question = questionEntry.question;
+    const isMc = Boolean(question && question.format === 'multiple_choice' && Array.isArray(question.options) && question.options.length > 0);
+    const quizSubmitted = Boolean((ctx.isQuizSubmitted && ctx.isQuizSubmitted()) || isQuizReview());
+    const correctness = isMc && quizSubmitted && ctx.getQuizCorrectness
+      ? (ctx.getQuizCorrectness(questionEntry.id) ?? null)
+      : null;
+    const hasSubmitFn = typeof ctx.submitQuizAnswer === 'function';
+    const canAnswer = allowAnswer && !existingAnswer && !quizSubmitted &&
+      Boolean(ctx.canAnswerQuiz && ctx.canAnswerQuiz()) && hasSubmitFn;
+    return {existingAnswer, isMc, quizSubmitted, correctness, hasSubmitFn, canAnswer};
+  }
+
+  function renderQuizStudentSection(questionEntry, {allowAnswer = false} = {}) {
+    const {
+      existingAnswer, isMc, quizSubmitted, correctness, hasSubmitFn, canAnswer
+    } = resolveQuizStudentContext(questionEntry, allowAnswer);
+    quizStudentPrompt.textContent = commentDisplayText(questionEntry) || 'Quiz question';
+    quizStudentChoices.hidden = !isMc;
+    if (isMc) renderQuizMcChoices({questionEntry, existingAnswer, correctness, canAnswer});
+    quizStudentText.hidden = isMc;
+    quizStudentText.value = !isMc ? ((existingAnswer && existingAnswer.textAnswer) || '') : '';
+    quizStudentText.disabled = !canAnswer || submittingQuizAnswer;
+    quizStudentSubmit.hidden = !canAnswer;
+    quizStudentSubmit.disabled = submittingQuizAnswer;
+    renderQuizStudentStatusLine({existingAnswer, isMc, correctness, quizSubmitted, allowAnswer, canAnswer, hasSubmitFn});
     return {isMc};
   }
 
@@ -496,67 +526,92 @@ export function mountTeacherEvaluation(root, {
     display.hidden = !text;
   }
 
-  function render(automatic = false) {
-    renderTimeline();
-    const editable = canEdit();
-    const quizReview = isQuizReview();
-    const quizMode = isQuizContext();
-    renderedEditable = editable;
-    const clipEditControls = $('feedback-clip-edit-controls');
-    const clipPreview = $('feedback-clip-preview');
-    const publishedText = $('published-feedback-text');
-    const noteOptional = noteLabel?.querySelector('.optional');
-    removeClipButton = null;
+  function clearEvaluationPreview(clearClips = false) {
+    if (clearClips) $('attached-clips').replaceChildren();
+    clearMediaPlayer(preview);
+    preview.pause();
+    preview.removeAttribute('src');
+    preview.load();
+    preview.dataset.evaluationAsset = '';
+  }
 
-    if (quizReview) {
-      $('no-feedback').hidden = Boolean(activeQuizQuestion);
-      $('feedback-editor').hidden = !activeQuizQuestion;
-      if (!activeQuizQuestion) {
-        clearMediaPlayer(preview);
-        preview.pause();
-        preview.removeAttribute('src');
-        preview.load();
-        preview.dataset.evaluationAsset = '';
-        return;
-      }
-      if (timeLabel) timeLabel.textContent = 'Question at';
-      if (noteLabelTextNode) noteLabelTextNode.textContent = defaultNoteLabel;
-      if (noteOptional) noteOptional.hidden = false;
-      $('feedback-start').value = convertMsToSeconds(activeQuizQuestion.timestampMs).toFixed(2);
-      captureTimeBtn.hidden = true;
-      quizFields.hidden = true;
-      quizStudentView.hidden = false;
-      const {isMc} = renderQuizStudentSection(activeQuizQuestion, {allowAnswer: false});
-      const showWrittenEditor = !isMc && Boolean(item);
-      if (clipEditControls) clipEditControls.hidden = !showWrittenEditor || !editable;
-      if (clipPreview) clipPreview.hidden = !showWrittenEditor;
-      renderTeacherText(showWrittenEditor && editable);
-      if (publishedText) publishedText.hidden = true;
-      if ($('done-feedback')) {
-        $('done-feedback').hidden = !showWrittenEditor || !editable;
-        $('done-feedback').textContent = 'Done';
-      }
-      if ($('remove-feedback')) {
-        $('remove-feedback').hidden = !showWrittenEditor || !editable;
-        $('remove-feedback').textContent = 'Remove Feedback';
-      }
-      publish.hidden = !showWrittenEditor || !editable || item?.status === 'published';
-      if ($('feedback-save-library')) $('feedback-save-library').hidden = !showWrittenEditor || !editable;
-      updateEditorControls();
-      if (!showWrittenEditor) {
-        $('attached-clips').replaceChildren();
-        clearMediaPlayer(preview);
-        preview.pause();
-        preview.removeAttribute('src');
-        preview.load();
-        preview.dataset.evaluationAsset = '';
-        return;
-      }
-      if ($('feedback-note')) $('feedback-note').value = commentDisplayText(item);
-      renderFeedbackClip(item, editable, automatic);
+  function applyQuizReviewActionButtons(showWrittenEditor, editable) {
+    const doneBtn = $('done-feedback');
+    if (doneBtn) { doneBtn.hidden = !showWrittenEditor || !editable; doneBtn.textContent = 'Done'; }
+    const removeBtn = $('remove-feedback');
+    if (removeBtn) { removeBtn.hidden = !showWrittenEditor || !editable; removeBtn.textContent = 'Remove Feedback'; }
+    publish.hidden = !showWrittenEditor || !editable || Boolean(item && item.status === 'published');
+    const saveLibBtn = $('feedback-save-library');
+    if (saveLibBtn) saveLibBtn.hidden = !showWrittenEditor || !editable;
+  }
+
+  function renderQuizReviewMode({automatic, editable, noteOptional, clipEditControls, clipPreview, publishedText}) {
+    $('no-feedback').hidden = Boolean(activeQuizQuestion);
+    $('feedback-editor').hidden = !activeQuizQuestion;
+    if (!activeQuizQuestion) {
+      clearEvaluationPreview();
       return;
     }
+    if (timeLabel) timeLabel.textContent = 'Question at';
+    if (noteLabelTextNode) noteLabelTextNode.textContent = defaultNoteLabel;
+    if (noteOptional) noteOptional.hidden = false;
+    $('feedback-start').value = convertMsToSeconds(activeQuizQuestion.timestampMs).toFixed(2);
+    captureTimeBtn.hidden = true;
+    quizFields.hidden = true;
+    quizStudentView.hidden = false;
+    const {isMc} = renderQuizStudentSection(activeQuizQuestion, {allowAnswer: false});
+    const showWrittenEditor = !isMc && Boolean(item);
+    if (clipEditControls) clipEditControls.hidden = !showWrittenEditor || !editable;
+    if (clipPreview) clipPreview.hidden = !showWrittenEditor;
+    renderTeacherText(showWrittenEditor && editable);
+    if (publishedText) publishedText.hidden = true;
+    applyQuizReviewActionButtons(showWrittenEditor, editable);
+    updateEditorControls();
+    if (!showWrittenEditor) {
+      clearEvaluationPreview(true);
+      return;
+    }
+    const noteEl = $('feedback-note');
+    if (noteEl) noteEl.value = commentDisplayText(item);
+    renderFeedbackClip(item, editable, automatic);
+  }
 
+  function renderQuizModeEditorOrStudent({automatic, editable, clipPreview, publishedText}) {
+    if (!editable) {
+      const {isMc} = renderQuizStudentSection(item, {allowAnswer: true});
+      const pubFb = !isMc && context && context.getPublishedQuestionFeedback
+        ? (context.getPublishedQuestionFeedback(item.id) || null)
+        : null;
+      if (!pubFb) {
+        clearEvaluationPreview(true);
+        return;
+      }
+      const fbText = commentDisplayText(pubFb);
+      if (publishedText) {
+        publishedText.hidden = !fbText;
+        if ($('published-feedback-note')) $('published-feedback-note').value = fbText;
+      }
+      const videos = pubFb.content && pubFb.content.videos;
+      if (clipPreview) clipPreview.hidden = !(videos && videos[0] && videos[0].assetId);
+      renderFeedbackClip(pubFb, false, automatic);
+      return;
+    }
+    clearEvaluationPreview();
+    const q = normalizeQuizQuestionForSave(item.question);
+    item.question = q;
+    quizFormatSelect.value = q.format;
+    quizMcBox.hidden = q.format !== 'multiple_choice';
+    if (q.format === 'multiple_choice') {
+      const lines = q.options.map(o => o.text).join('\n');
+      if (quizChoicesInput.value.trim() !== lines.trim()) quizChoicesInput.value = lines;
+      syncQuizCorrectSelect(q.options, q.correctOptionId);
+    } else {
+      quizChoicesInput.value = '';
+      syncQuizCorrectSelect([], null);
+    }
+  }
+
+  function applyStandardEvaluationChrome({editable, quizMode, noteOptional, clipEditControls, clipPreview, publishedText}) {
     if (clipEditControls) clipEditControls.hidden = !editable || quizMode;
     if (clipPreview) clipPreview.hidden = quizMode;
     renderTeacherText(editable);
@@ -570,71 +625,48 @@ export function mountTeacherEvaluation(root, {
     updateEditorControls();
     $('no-feedback').hidden = Boolean(item);
     $('feedback-editor').hidden = !item;
+  }
+
+  function render(automatic = false) {
+    renderTimeline();
+    const editable = canEdit();
+    const quizReview = isQuizReview();
+    const quizMode = isQuizContext();
+    renderedEditable = editable;
+    const clipEditControls = $('feedback-clip-edit-controls');
+    const clipPreview = $('feedback-clip-preview');
+    const publishedText = $('published-feedback-text');
+    const noteOptional = noteLabel ? noteLabel.querySelector('.optional') : null;
+    removeClipButton = null;
+
+    if (quizReview) {
+      renderQuizReviewMode({automatic, editable, noteOptional, clipEditControls, clipPreview, publishedText});
+      return;
+    }
+
+    applyStandardEvaluationChrome({editable, quizMode, noteOptional, clipEditControls, clipPreview, publishedText});
     if (!item) {
-      clearMediaPlayer(preview);
-      preview.pause();
-      preview.removeAttribute('src');
-      preview.load();
-      preview.dataset.evaluationAsset = '';
+      clearEvaluationPreview();
       return;
     }
     const displayNote = commentDisplayText(item);
     $('feedback-start').value = convertMsToSeconds(item.timestampMs).toFixed(2);
-    if ($('feedback-note')) $('feedback-note').value = displayNote;
-    if ($('published-feedback-note')) $('published-feedback-note').value = displayNote;
-    if ($('done-feedback')) {
-      $('done-feedback').hidden = !editable;
-      $('done-feedback').textContent = 'Done';
-    }
-    if ($('remove-feedback')) {
-      $('remove-feedback').hidden = !editable;
-      $('remove-feedback').textContent = quizMode ? 'Remove Quiz' : 'Remove Feedback';
-    }
+    const noteEl = $('feedback-note');
+    if (noteEl) noteEl.value = displayNote;
+    const pubNoteEl = $('published-feedback-note');
+    if (pubNoteEl) pubNoteEl.value = displayNote;
+    const doneBtn = $('done-feedback');
+    if (doneBtn) { doneBtn.hidden = !editable; doneBtn.textContent = 'Done'; }
+    const removeBtn = $('remove-feedback');
+    if (removeBtn) { removeBtn.hidden = !editable; removeBtn.textContent = quizMode ? 'Remove Quiz' : 'Remove Feedback'; }
     publish.hidden = !editable || item.status === 'published';
-    if ($('feedback-save-library')) $('feedback-save-library').hidden = !editable || quizMode;
+    const saveLibBtn = $('feedback-save-library');
+    if (saveLibBtn) saveLibBtn.hidden = !editable || quizMode;
 
     if (quizMode) {
-      if (!editable) {
-        const {isMc} = renderQuizStudentSection(item, {allowAnswer: true});
-        const pubFb = !isMc ? (context?.getPublishedQuestionFeedback?.(item.id) || null) : null;
-        if (pubFb) {
-          const fbText = commentDisplayText(pubFb);
-          if (publishedText) {
-            publishedText.hidden = !fbText;
-            if ($('published-feedback-note')) $('published-feedback-note').value = fbText;
-          }
-          if (clipPreview) clipPreview.hidden = !pubFb.content?.videos?.[0]?.assetId;
-          renderFeedbackClip(pubFb, false, automatic);
-        } else {
-          $('attached-clips').replaceChildren();
-          clearMediaPlayer(preview);
-          preview.pause();
-          preview.removeAttribute('src');
-          preview.load();
-          preview.dataset.evaluationAsset = '';
-        }
-        return;
-      }
-      clearMediaPlayer(preview);
-      preview.pause();
-      preview.removeAttribute('src');
-      preview.load();
-      preview.dataset.evaluationAsset = '';
-      const q = normalizeQuizQuestionForSave(item.question);
-      item.question = q;
-      quizFormatSelect.value = q.format;
-      quizMcBox.hidden = q.format !== 'multiple_choice';
-      if (q.format === 'multiple_choice') {
-        const lines = q.options.map(o => o.text).join('\n');
-        if (quizChoicesInput.value.trim() !== lines.trim()) quizChoicesInput.value = lines;
-        syncQuizCorrectSelect(q.options, q.correctOptionId);
-      } else {
-        quizChoicesInput.value = '';
-        syncQuizCorrectSelect([], null);
-      }
+      renderQuizModeEditorOrStudent({automatic, editable, clipPreview, publishedText});
       return;
     }
-
     renderFeedbackClip(item, editable, automatic);
   }
 
@@ -728,46 +760,53 @@ export function mountTeacherEvaluation(root, {
     return queued ? 'Saved on this device.' : 'Saved as draft.';
   }
 
-  async function persist({current, target}, nextStatus, remove = false) {
-    if (!remove && target?.purpose === 'quizQuestion') {
-      if (!commentDisplayText(target)) {
-        throw Error('Enter a question prompt before saving.');
-      }
+  function validateTargetBeforePersist(target, remove) {
+    if (remove) return;
+    if (target && target.purpose === 'quizQuestion') {
+      if (!commentDisplayText(target)) throw Error('Enter a question prompt before saving.');
       const q = normalizeQuizQuestionForSave(target.question);
       if (q.format === 'multiple_choice' && q.options.length < 2) {
         throw Error('Add at least 2 choices (one per line) for a multiple-choice question.');
       }
       target.question = q;
     }
-    if (!remove && !hasPublicAnnotationContent(target)) {
-      throw Error('Add text or a video before saving.');
+    if (!hasPublicAnnotationContent(target)) throw Error('Add text or a video before saving.');
+  }
+
+  function applyPersistedSelection(entry, remove) {
+    if (!item || item.id !== entry.id) {
+      renderTimeline();
+      return;
     }
-    const entry = {...structuredClone(target), status: nextStatus, updatedAt: nextRecordUpdatedAt(target)};
-    report(remove ? 'Removing…' : 'Saving…');
-    const saveResult = await current.save(entry, remove, current.entries);
-    if (destroyed || context !== current || !canView()) return false;
-    const savedEntries = Array.isArray(saveResult) ? saveResult : (saveResult?.entries || []);
-    const queued = Boolean(!Array.isArray(saveResult) && saveResult?.queued);
-    const selectionStayed = item === target;
-    pending.delete(isQuizReview() ? (entry.questionId || entry.id) : entry.id);
-    current.entries = savedEntries.sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0));
-    if (item?.id !== entry.id) renderTimeline();
-    else if (remove) {
-      if (isQuizReview() && activeQuizQuestion) {
-        select(activeQuizQuestion);
-      } else {
-        item = null;
-        original = '';
-        render();
-      }
-    } else if (isQuizReview() && activeQuizQuestion) {
+    if (remove) {
+      if (isQuizReview() && activeQuizQuestion) { select(activeQuizQuestion); return; }
+      item = null;
+      original = '';
+      render();
+      return;
+    }
+    if (isQuizReview() && activeQuizQuestion) {
       item = structuredClone(entry);
       isNewDraft = false;
       original = snapshot();
       render();
-    } else {
-      select(entry);
+      return;
     }
+    select(entry);
+  }
+
+  async function persist({current, target}, nextStatus, remove = false) {
+    validateTargetBeforePersist(target, remove);
+    const entry = {...structuredClone(target), status: nextStatus, updatedAt: nextRecordUpdatedAt(target)};
+    report(remove ? 'Removing…' : 'Saving…');
+    const saveResult = await current.save(entry, remove, current.entries);
+    if (destroyed || context !== current || !canView()) return false;
+    const savedEntries = Array.isArray(saveResult) ? saveResult : ((saveResult && saveResult.entries) || []);
+    const queued = Boolean(!Array.isArray(saveResult) && saveResult && saveResult.queued);
+    const selectionStayed = item === target;
+    pending.delete(isQuizReview() ? (entry.questionId || entry.id) : entry.id);
+    current.entries = savedEntries.sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0));
+    applyPersistedSelection(entry, remove);
     report(persistResultMessage(remove, nextStatus, queued));
     return selectionStayed;
   }
@@ -826,47 +865,54 @@ export function mountTeacherEvaluation(root, {
     hide();
   };
 
-  quizStudentSubmit.onclick = async () => {
-    if (submittingQuizAnswer || !item || !isQuizContext() || canEdit()) return;
-    if (!context?.canAnswerQuiz?.() || typeof context?.submitQuizAnswer !== 'function') return;
-    const isMc = item.question?.format === 'multiple_choice' && Array.isArray(item.question?.options) && item.question.options.length > 0;
+  function buildSubmittedQuizAnswer(targetItem) {
+    const q = targetItem.question;
+    const isMc = Boolean(q && q.format === 'multiple_choice' && Array.isArray(q.options) && q.options.length > 0);
     let selectedOptionId = null;
     let textAnswer = null;
     if (isMc) {
       const chosen = quizStudentChoices.querySelector('input[type="radio"]:checked');
-      if (!chosen?.value) {
+      if (!chosen || !chosen.value) {
         report('Select an answer choice to continue.', true);
-        return;
+        return null;
       }
       selectedOptionId = chosen.value;
     } else {
       const trimmed = quizStudentText.value.trim();
       if (!trimmed) {
         report('Enter an answer to continue.', true);
-        return;
+        return null;
       }
       if (trimmed.length > 4000) {
         report('Written quiz answer must be 4,000 characters or fewer.', true);
-        return;
+        return null;
       }
       textAnswer = trimmed;
     }
-    const quizAnswer = {
-      questionId: item.id,
+    return {
+      questionId: targetItem.id,
       format: isMc ? 'multiple_choice' : 'written',
       selectedOptionId,
       textAnswer,
       answeredAt: Date.now()
     };
+  }
+
+  quizStudentSubmit.onclick = async () => {
+    const ctx = context;
+    if (submittingQuizAnswer || !item || !isQuizContext() || canEdit()) return;
+    if (!ctx || !ctx.canAnswerQuiz || !ctx.canAnswerQuiz() || typeof ctx.submitQuizAnswer !== 'function') return;
+    const quizAnswer = buildSubmittedQuizAnswer(item);
+    if (!quizAnswer) return;
     submittingQuizAnswer = true;
     render();
     try {
-      await context.submitQuizAnswer(item, quizAnswer);
+      await ctx.submitQuizAnswer(item, quizAnswer);
       if (destroyed) return;
       report('Answer saved. You may continue watching.');
       render();
     } catch (error) {
-      if (!destroyed) report(error?.message || 'Could not save your answer.', true);
+      if (!destroyed) report((error && error.message) || 'Could not save your answer.', true);
     } finally {
       submittingQuizAnswer = false;
       if (!destroyed) render();
@@ -953,25 +999,27 @@ export function mountTeacherEvaluation(root, {
     };
     $('done-feedback').onclick = () => void run(done);
     publish.onclick = () => void run(operation => persist(operation, 'published'));
+    const handleRemoveFeedbackOperation = async operation => {
+      const qId = activeQuizQuestion && activeQuizQuestion.id;
+      const existsOnServer = isQuizReview()
+        ? Boolean(context.getQuestionFeedback && context.getQuestionFeedback(qId))
+        : context.entries.some(e => e.id === item.id);
+      if (existsOnServer) {
+        await persist(operation, item.status, true);
+        return;
+      }
+      pending.delete(isQuizReview() ? (qId || item.id) : item.id);
+      if (isQuizReview() && activeQuizQuestion) {
+        select(activeQuizQuestion);
+      } else {
+        item = null;
+        original = '';
+        render();
+      }
+    };
     $('remove-feedback').onclick = () => {
       if (canMutate() && item && confirm('Remove this item?')) {
-        void run(async operation => {
-          const existsOnServer = isQuizReview()
-            ? Boolean(context.getQuestionFeedback?.(activeQuizQuestion?.id))
-            : context.entries.some(e => e.id === item.id);
-          if (existsOnServer) {
-            await persist(operation, item.status, true);
-          } else {
-            pending.delete(isQuizReview() ? (activeQuizQuestion?.id || item.id) : item.id);
-            if (isQuizReview() && activeQuizQuestion) {
-              select(activeQuizQuestion);
-            } else {
-              item = null;
-              original = '';
-              render();
-            }
-          }
-        });
+        void run(handleRemoveFeedbackOperation);
       }
     };
     $('editor-upload').onclick = () => {
