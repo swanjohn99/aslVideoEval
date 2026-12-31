@@ -1,0 +1,60 @@
+name: Prototype E2E
+on:
+  workflow_dispatch:
+    inputs:
+      selection:
+        description: Run added E2E files, one file, or the full isolated browser aggregate
+        type: choice
+        options: [new, one, all]
+        default: new
+        required: true
+      file:
+        description: Exact repository-relative E2E test path (one only)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  isolated:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: trusted
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare reviewed dependencies before checking out prototype
+        working-directory: trusted
+        run: |
+          npm ci
+          node node_modules/playwright/cli.js install --with-deps chromium
+          npm ci --prefix slide-recorder
+          node slide-recorder/node_modules/playwright/cli.js install chromium
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/prototype
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin application and tests and check dependency compatibility
+        working-directory: candidate
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" HEAD
+          git diff --exit-code "$GITHUB_SHA" HEAD -- package.json package-lock.json slide-recorder/package.json slide-recorder/package-lock.json
+          test ! -L slide-recorder
+          mv ../trusted/node_modules .
+          mv ../trusted/slide-recorder/node_modules slide-recorder/
+          echo "Main $GITHUB_SHA · Prototype application and tests $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Run isolated E2E selection
+        working-directory: candidate
+        env:
+          SELECTION: ${{ inputs.selection }}
+          FILE: ${{ inputs.file }}
+          E2E_MAIN_SHA: ${{ github.sha }}
+        run: node ../trusted/scripts/prototype-e2e.mjs "$SELECTION" "$FILE"
