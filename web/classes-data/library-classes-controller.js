@@ -181,6 +181,7 @@ export function mountLibraryClassesView({
   let entries=[],busy=false,closed=false,organizerReady=false;
   let syncing=false,catalogVersion=-1,first=true;
   const mounted=performance.now();
+  /** @type {Promise<void|boolean>} */
   let activeRun=Promise.resolve();
   const treeState=createTreeExpansionState(selectedEntryId?[selectedEntryId]:[]);
   let organizerPref=null;
