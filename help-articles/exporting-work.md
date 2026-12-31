@@ -14,7 +14,7 @@ Authenticated enrolled students can select **Export your work** to create an imm
 - Your own accepted submissions and returned teacher feedback.
 - Teacher instructional videos and materials **only** when the class teacher explicitly enabled instructional content export and the service allows it.
 
-Other students' work, teacher drafts, private notes, and quiz answer keys are never included.
+Other students' work, teacher drafts, and quiz answer keys are never included.
 
 ## Opening an exported archive {#opening-archive}
 

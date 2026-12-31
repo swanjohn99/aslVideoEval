@@ -8,7 +8,7 @@ summary: Control when feedback and comments become visible to others, and track 
 
 ## Draft versus Published visibility {#draft-vs-published}
 
-- **Draft**: Visible only to the person who wrote or recorded it. Teachers can draft notes and video feedback privately before releasing them to a student.
+- **Draft**: Visible only to the person who wrote or recorded it. Teachers can draft text and video feedback privately before releasing them to a student.
 - **Published**: Visible to authorized participants (the student in private assignments and private lessons, or the class in public lesson discussions).
 - Switching a published comment back to **Draft** hides it from other participants on their next refresh, unless the submission is already locked.
 

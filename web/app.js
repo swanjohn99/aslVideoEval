@@ -539,7 +539,7 @@ function syncCleanedControls(item = submission()) {
   const cleaned = !!item?.cleaned_at;
   // Every editor refresh (including the MutationObserver) must preserve the
   // publication lock, not just the cleanup lock.
-  for (const id of ['feedback-start', 'feedback-note', 'private-note']) $(id).readOnly = reviewLocked(item);
+  for (const id of ['feedback-start', 'feedback-note']) $(id).readOnly = reviewLocked(item);
   if (!cleaned) {
     for (const [node, disabled] of cleanedDisabledControls) node.disabled = disabled;
     cleanedDisabledControls.clear();
@@ -2157,7 +2157,6 @@ function renderEditor(view = buildSubmissionView()) {
   $('feedback-note-display').textContent = note;
   $('feedback-note-display').hidden = !publishedViewer || !note.trim();
   // Students see the published text response, never the instructor-only note.
-  $('private-note').closest('details').hidden = publishedViewer || !!isLmsStudent;
   $('no-feedback').textContent = publishedViewer
     ? 'Press Play or select a timestamp to review your teacher’s feedback.'
     : 'Choose Add feedback to comment at the current video time, or select a timestamp below the seeker.';
@@ -2174,7 +2173,6 @@ function renderEditor(view = buildSubmissionView()) {
   $('feedback-start').value = item.start.toFixed(2);
   $('feedback-note').value = item.note || '';
   $('published-feedback-note').value = item.note || item.clip_subtitle || item.clips?.[0]?.subtitle || '';
-  $('private-note').value = item.private_note || '';
   $('attached-clips').replaceChildren();
   const clip = item.clips?.[0];
   $('feedback-clip-preview').hidden = publishedViewer && !clip?.asset_id;
@@ -2580,7 +2578,7 @@ function render() {
   renderProgress(view); renderPlayer(view); renderSections(view); renderEditor(view); if (!isLmsStudent) applyShortcutLabels(); syncEvaluatedControls(view.submission);
   if (cloudStorage) {
     const locked = reviewLocked(view.submission);
-    for (const id of ['feedback-start', 'feedback-note', 'private-note']) $(id).readOnly = locked;
+    for (const id of ['feedback-start', 'feedback-note']) $(id).readOnly = locked;
     if (locked && !permanentFeedback) hideFeedback();
     $('student-preview').disabled ||= locked;
   }
@@ -3400,7 +3398,7 @@ function beginTeacherFeedback(seconds = position()) {
   return item;
 }
 function enteredFeedback(item) {
-  return !!item && (!!String(item.note || '').trim() || !!String(item.private_note || '').trim() || !!item.clips?.length);
+  return !!item && (!!String(item.note || '').trim() || !!item.clips?.length);
 }
 function persistLifecycleTeacherDraft() {
   if(!storage.lifecycle || !isLmsTeacher || !submission())return;
@@ -3416,12 +3414,11 @@ function captureTeacherFeedbackInputs() {
   if (!teacherFeedbackOpen || reviewLocked()) return;
   const item = feedback();
   if (!item) return;
-  const note = $('feedback-note').value, privateNote = $('private-note').value;
-  if ((item.note || '') === note && (item.private_note || '') === privateNote) return;
+  const note = $('feedback-note').value;
+  if ((item.note || '') === note) return;
   const draft = feedbackDraft?.item === item;
   if (!draft) remember();
   item.note = note;
-  item.private_note = privateNote;
   if (!draft) {touch(); dirty();}
 }
 async function completeTeacherFeedback() {
@@ -5526,21 +5523,19 @@ bindClick('empty-import', () => {
 bindClick('video-folders', () => {if (!isLmsTeacher && !isLmsStudent) browseForVideo();});
 $('video-import').addEventListener('change', event => {if (!isLmsTeacher && !isLmsStudent && event.target.files.length) importSubmissions(event.target.files); event.target.value = '';});
 bindClick('close-feedback', hideFeedback);
-for (const [id, key] of [['feedback-note', 'note'], ['private-note', 'private_note']]) {
-  $(id).addEventListener('focus', () => {if (state) remember();});
-  $(id).addEventListener('input', event => {
-    const item = feedback();
-    if (!item || reviewLocked()) return;
-    item[key] = event.target.value;
-    if (feedbackDraft?.item === item) {
-      if(storage.lifecycle) {
-        persistLifecycleTeacherDraft();
-      }
-      updateTransport(); return;
+$('feedback-note').addEventListener('focus', () => {if (state) remember();});
+$('feedback-note').addEventListener('input', event => {
+  const item = feedback();
+  if (!item || reviewLocked()) return;
+  item.note = event.target.value;
+  if (feedbackDraft?.item === item) {
+    if(storage.lifecycle) {
+      persistLifecycleTeacherDraft();
     }
-    touch(); dirty(); renderPlayer();
-  });
-}
+    updateTransport(); return;
+  }
+  touch(); dirty(); renderPlayer();
+});
 $('feedback-start').addEventListener('change', () => {
   const item = feedback();
   if (!item || reviewLocked()) return;

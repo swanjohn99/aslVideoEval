@@ -75,13 +75,11 @@ export function extractReviewContent(comment, fallbackKind = 'Comment') {
   const kind = reviewKindForRecord(comment, Boolean(video)) || fallbackKind;
   const rawAssetId = typeof video?.assetId === 'string' ? video.assetId : null;
   const isLocal = Boolean(rawAssetId && isLocalMediaId(rawAssetId));
-  const privateNote = typeof comment?.privateNote === 'string' && comment.privateNote ? comment.privateNote : null;
   return {
     kind,
     body,
     assetId: isLocal ? null : rawAssetId,
-    localAssetId: isLocal ? rawAssetId : null,
-    ...(privateNote ? {privateNote} : {})
+    localAssetId: isLocal ? rawAssetId : null
   };
 }
 

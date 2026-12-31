@@ -9,7 +9,6 @@ import {
   convertMsToSeconds,
   convertSecondsToMs,
   createRichTextParagraph,
-  hasMeaningfulAnnotation,
   hasPublicAnnotationContent,
   nextRecordUpdatedAt
 } from '../shared/classes-data/studio-records.js';
@@ -98,8 +97,7 @@ export function mountTeacherEvaluation(root, {
   $('close-feedback').hidden = false;
   $('feedback-start').closest('.feedback-timestamp').classList.add('studio-evaluation-time');
   for (const id of ['feedback-text-editor', 'feedback-clip-edit-controls', 'feedback-clip-preview']) $(id).hidden = false;
-  $('private-note').closest('details').hidden = false;
-  for (const id of ['feedback-start', 'feedback-note', 'private-note']) $(id).readOnly = false;
+  for (const id of ['feedback-start', 'feedback-note']) $(id).readOnly = false;
   for (const id of ['editor-record', 'editor-upload', 'remove-feedback', 'done-feedback']) $(id).disabled = false;
   $('attached-clips').replaceChildren();
   $('feedback-note-display').hidden = true;
@@ -256,7 +254,6 @@ export function mountTeacherEvaluation(root, {
   }) : null;
   const snapshot = () => JSON.stringify(item);
   const changed = () => Boolean(canEdit() && item && snapshot() !== original);
-  const hasContent = entry => hasMeaningfulAnnotation(entry, {includePrivate: true});
   const entries = () => [
     ...(context?.entries || []).filter(e => !pending.has(e.id)),
     ...pending.values()
@@ -268,7 +265,7 @@ export function mountTeacherEvaluation(root, {
     const exists = isQuizReview()
       ? Boolean(context.getQuestionFeedback?.(key))
       : context.entries.some(e => e.id === item.id);
-    if (hasContent(item) || exists) {
+    if (hasPublicAnnotationContent(item) || exists) {
       pending.set(key, structuredClone(item));
     } else {
       pending.delete(key);
@@ -340,7 +337,7 @@ export function mountTeacherEvaluation(root, {
       if (index >= 0) {
         all[index] = item;
         unsaved.add(item.id);
-      } else if (hasContent(item)) {
+      } else if (hasPublicAnnotationContent(item)) {
         all.push(item);
         unsaved.add(item.id);
       }
@@ -365,9 +362,7 @@ export function mountTeacherEvaluation(root, {
     const quizMode = isQuizContext();
     const fixedTimestamp = isQuizReview();
     if ($('feedback-start')) $('feedback-start').readOnly = locked || fixedTimestamp;
-    for (const id of ['feedback-note', 'private-note']) {
-      if ($(id)) $(id).readOnly = locked;
-    }
+    if ($('feedback-note')) $('feedback-note').readOnly = locked;
     for (const id of ['editor-upload', 'editor-record', 'done-feedback', 'remove-feedback']) {
       if ($(id)) $(id).disabled = locked;
     }
@@ -510,7 +505,6 @@ export function mountTeacherEvaluation(root, {
     const clipEditControls = $('feedback-clip-edit-controls');
     const clipPreview = $('feedback-clip-preview');
     const publishedText = $('published-feedback-text');
-    const privateDetails = $('private-note')?.closest('details');
     const noteOptional = noteLabel?.querySelector('.optional');
     removeClipButton = null;
 
@@ -538,7 +532,6 @@ export function mountTeacherEvaluation(root, {
       if (clipPreview) clipPreview.hidden = !showWrittenEditor;
       renderTeacherText(showWrittenEditor && editable);
       if (publishedText) publishedText.hidden = true;
-      if (privateDetails) privateDetails.hidden = !showWrittenEditor || !allowAuthoring;
       if ($('done-feedback')) {
         $('done-feedback').hidden = !showWrittenEditor || !editable;
         $('done-feedback').textContent = 'Done';
@@ -560,7 +553,6 @@ export function mountTeacherEvaluation(root, {
         return;
       }
       if ($('feedback-note')) $('feedback-note').value = commentDisplayText(item);
-      if ($('private-note')) $('private-note').value = item.privateNote || '';
       renderFeedbackClip(item, editable, automatic);
       return;
     }
@@ -569,7 +561,6 @@ export function mountTeacherEvaluation(root, {
     if (clipPreview) clipPreview.hidden = quizMode;
     renderTeacherText(editable);
     if (publishedText) publishedText.hidden = editable || quizMode;
-    if (privateDetails) privateDetails.hidden = !allowAuthoring;
     captureTimeBtn.hidden = !editable;
     quizFields.hidden = !editable || !quizMode;
     quizStudentView.hidden = editable || !quizMode;
@@ -590,7 +581,6 @@ export function mountTeacherEvaluation(root, {
     const displayNote = commentDisplayText(item);
     $('feedback-start').value = convertMsToSeconds(item.timestampMs).toFixed(2);
     if ($('feedback-note')) $('feedback-note').value = displayNote;
-    if ($('private-note')) $('private-note').value = item.privateNote || '';
     if ($('published-feedback-note')) $('published-feedback-note').value = displayNote;
     if ($('done-feedback')) {
       $('done-feedback').hidden = !editable;
@@ -749,11 +739,8 @@ export function mountTeacherEvaluation(root, {
       }
       target.question = q;
     }
-    if (!remove && nextStatus === 'published' && !hasPublicAnnotationContent(target)) {
-      throw Error('Add public text or a video before publishing.');
-    }
-    if (!remove && !hasContent(target)) {
-      throw Error('Add text, a video, or a private note before saving.');
+    if (!remove && !hasPublicAnnotationContent(target)) {
+      throw Error('Add text or a video before saving.');
     }
     const entry = {...structuredClone(target), status: nextStatus, updatedAt: nextRecordUpdatedAt(target)};
     report(remove ? 'Removing…' : 'Saving…');
@@ -821,11 +808,11 @@ export function mountTeacherEvaluation(root, {
 
   async function done(operation) {
     if (!canEdit()) throw Error('The selected video changed or is locked.');
-    if (!hasContent(item) && !context.entries.some(e => e.id === item.id)) {
+    if (!hasPublicAnnotationContent(item) && !context.entries.some(e => e.id === item.id)) {
       pending.delete(item.id);
       item = null;
       original = '';
-    } else if (hasContent(item)) {
+    } else if (hasPublicAnnotationContent(item)) {
       if (changed() || pending.has(item.id) || !context.entries.some(e => e.id === item.id)) {
         const selectionStayed = await persist(operation, item.status === 'published' ? 'published' : 'draft');
         if (!selectionStayed) return;
@@ -966,14 +953,6 @@ export function mountTeacherEvaluation(root, {
       updateEditorControls();
       renderTimeline();
     };
-    $('private-note').oninput = () => {
-      if (!canMutate() || !item) return;
-      const val = $('private-note').value;
-      if (val) item.privateNote = val;
-      else delete item.privateNote;
-      item.updatedAt = nextRecordUpdatedAt(item);
-      renderTimeline();
-    };
     $('done-feedback').onclick = () => void run(done);
     publish.onclick = () => void run(operation => persist(operation, 'published'));
     $('remove-feedback').onclick = () => {
@@ -1101,7 +1080,6 @@ export function mountTeacherEvaluation(root, {
   root.ownerDocument.addEventListener('keydown', shortcut, true);
 
   if (!allowAuthoring) {
-    $('private-note').closest('details').remove();
     $('feedback-clip-edit-controls').remove();
     $('feedback-text-editor').remove();
     $('done-feedback').parentElement.remove();

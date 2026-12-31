@@ -89,7 +89,7 @@ function projectStudentUnit(unit) {
 }
 
 // Sanitized student-facing class document.
-// Returns null for draft classes; strips drafts, teacher private notes, favorites/tags.
+// Returns null for draft classes; strips drafts, favorites/tags.
 export function projectStudentClass(course) {
   if (!course || course.publication_state !== 'published') return null;
   const result = {

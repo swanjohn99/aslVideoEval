@@ -82,7 +82,7 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
           if (!active()) return;
           try {
             const content = responsePlacementContent(entry, target.id);
-            if (hasPublicAnnotationContent(target) && !confirm('Replace this text and video? Timing and private notes will stay.')) return;
+            if (hasPublicAnnotationContent(target) && !confirm('Replace this text and video? The timestamp will stay the same.')) return;
             target.content = content;
             if (entry.reuse_mode !== 'copy') target.responseLibraryId = entry.id;
             changed();

@@ -7,7 +7,7 @@ function canonical(value) {
   return value;
 }
 
-// Only publishable playback content participates. Player position, private notes,
+// Only publishable playback content participates. Player position,
 // export metadata, and unrelated reviews cannot invalidate the review version.
 export async function reviewFingerprint(submission, assets, library) {
   const composition = videoComposition(submission, assets, library, () => ({}));

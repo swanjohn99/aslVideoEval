@@ -75,7 +75,6 @@ const ANNOTATION_OPTIONAL_KEYS = Object.freeze([
   'endTimestampMs',
   'category',
   'label',
-  'privateNote',
   'question',
   'questionId'
 ]);
@@ -200,16 +199,21 @@ export function hasMeaningfulContent(content) {
   return hasRichTextContent(content.richText) || (Array.isArray(content.videos) && content.videos.length > 0);
 }
 
-export function hasMeaningfulAnnotation(annotation, {includePrivate = false} = {}) {
-  if (!annotation || typeof annotation !== 'object') return false;
-  if (hasMeaningfulContent(annotation.content)) return true;
-  if (typeof annotation.label === 'string' && annotation.label.trim()) return true;
-  if (includePrivate && typeof annotation.privateNote === 'string' && annotation.privateNote.trim()) return true;
-  return false;
+export function hasPublicAnnotationContent(annotation) {
+  return hasMeaningfulContent(annotation?.content) ||
+    (typeof annotation?.label === 'string' && Boolean(annotation.label.trim()));
 }
 
-export function hasPublicAnnotationContent(annotation) {
-  return hasMeaningfulAnnotation(annotation, {includePrivate: false});
+// Strip retired fields from older records without changing the assignment definition hash.
+// An annotation containing only the retired field has no feedback to keep.
+export function cleanStoredAnnotations(records) {
+  if (!Array.isArray(records) || !records.some(a => a && own(a, 'privateNote'))) return records;
+  return records.flatMap(a => {
+    if (!a || !own(a, 'privateNote')) return [a];
+    const clean = {...a};
+    delete clean.privateNote;
+    return hasPublicAnnotationContent(clean) ? [clean] : [];
+  });
 }
 
 export function hasCanonicalQuizQuestions(item, {publishedOnly = false} = {}) {
@@ -354,8 +358,8 @@ export function validateAnnotation(record, {
     validated.responseLibraryId = record.responseLibraryId;
   }
   validateAnnotationDetails(record, validated, timestampMs, maxDurationMs);
-  if (!hasMeaningfulAnnotation(validated, {includePrivate: true})) {
-    fail('Annotation requires public content or a private note.');
+  if (!hasPublicAnnotationContent(validated)) {
+    fail('Annotation requires text, a label, or a video.');
   }
   canonicalJson(validated);
   return validated;
@@ -431,7 +435,7 @@ export function validateInstructionRecords(node, expectedOwner, {
   if (own(node, 'annotations')) {
     const placements = indexVideoPlacements(comments);
     const seenAnnotationIds = new Set();
-    array(node.annotations, a => {
+    array(cleanStoredAnnotations(node.annotations), a => {
       const validated = validateAnnotation(a, {
         expectedOwner,
         allowedPurposes: allowedAnnotationPurposes
@@ -493,7 +497,7 @@ export function projectCommentForStudent(comment, {viewerStudentId = null} = {})
 }
 
 // Strict allowlist projection for student-visible annotations.
-// Never forwards drafts or privateNote.
+// Never forwards drafts.
 export function projectAnnotationForStudent(annotation) {
   if (!annotation || typeof annotation !== 'object' || annotation.status !== 'published') return null;
   if (!hasPublicAnnotationContent(annotation)) return null;
@@ -650,10 +654,6 @@ function validateAnnotationDetails(record, validated, timestampMs, maxDurationMs
   if (own(record, 'label') && record.label !== null) {
     string(record.label, 'Annotation label');
     validated.label = record.label.slice(0, 200);
-  }
-  if (own(record, 'privateNote') && record.privateNote !== null) {
-    string(record.privateNote, 'Annotation privateNote');
-    validated.privateNote = record.privateNote.slice(0, 4000);
   }
   if (record.purpose === 'quizQuestion') {
     if (!own(record, 'question') || !record.question) {

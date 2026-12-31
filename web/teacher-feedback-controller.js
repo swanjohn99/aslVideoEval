@@ -2,7 +2,7 @@
 // canonical generalFeedback Comments and timedFeedback Annotations.
 import {
   RECORD_SCHEMA_VERSION,
-  hasMeaningfulAnnotation,
+  cleanStoredAnnotations,
   hasPublicAnnotationContent
 } from '../shared/classes-data/studio-records.js';
 import {
@@ -69,8 +69,8 @@ export function feedbackDocument(input = {}) {
     ? input.comments.filter(c => c && c.purpose === 'generalFeedback').map(copy)
     : [];
   const annotations = Array.isArray(input?.annotations)
-    ? input.annotations
-      .filter(a => a && a.purpose === 'timedFeedback' && hasMeaningfulAnnotation(a, {includePrivate: true}))
+    ? cleanStoredAnnotations(input.annotations)
+      .filter(a => a && a.purpose === 'timedFeedback' && hasPublicAnnotationContent(a))
       .map(copy)
     : [];
   return {schemaVersion: RECORD_SCHEMA_VERSION, comments, annotations};
@@ -266,7 +266,6 @@ function extractFeedbackReviewMeta(item) {
   const extracted = extractReviewContent(record, op.upsertAnnotation ? 'Timed feedback' : 'General feedback');
   const out = {kind: extracted.kind};
   if (extracted.body) out.body = extracted.body;
-  if (extracted.privateNote) out.privateNote = extracted.privateNote;
   if (extracted.assetId) out.assetId = extracted.assetId;
   if (extracted.localAssetId) out.localAssetId = extracted.localAssetId;
   return out;
@@ -1103,13 +1102,10 @@ export function createTeacherFeedbackStore(options = {}) {
       mediaJobId = null,
       mediaAttachment = null
     }) {
-      if (!annotation || annotation.purpose !== 'timedFeedback' || !hasMeaningfulAnnotation(annotation, {includePrivate: true})) {
-        throw new Error('A meaningful timedFeedback annotation is required.');
+      if (!annotation || annotation.purpose !== 'timedFeedback' || !hasPublicAnnotationContent(annotation)) {
+        throw new Error('Add text or a video before saving timed feedback.');
       }
       const shouldPublish = Boolean(publish);
-      if (shouldPublish && !hasPublicAnnotationContent(annotation)) {
-        throw new Error('Add public text or a video before publishing.');
-      }
       const nextAnnotation = copy(annotation);
       if (shouldPublish) nextAnnotation.status = 'published';
       return enqueueOperation({

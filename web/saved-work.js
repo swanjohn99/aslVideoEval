@@ -128,8 +128,7 @@ export function mountSavedWork({storage,accountId,classes,currentAssignment,noti
       const entry=document.createElement('section'),heading=document.createElement('h3');
       heading.textContent=work.kind+' · '+work.id;
       entry.append(heading);
-      const text=work.answers?.map(a=>a.answer).join('\n')||
-        [work.body,work.privateNote?'Private note: '+work.privateNote:''].filter(Boolean).join('\n\n');
+      const text=work.answers?.map(a=>a.answer).join('\n')||work.body;
       if(text){
         const input=document.createElement('textarea');
         input.readOnly=true;input.value=text;input.setAttribute('aria-label','Saved '+work.kind);

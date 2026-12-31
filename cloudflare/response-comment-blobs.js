@@ -2,10 +2,10 @@ import {mediaReferenceSet,referenceUpdateParams} from './media-references.js';
 import {commentAttachments,publishedCommentAttachmentIds} from '../shared/classes-data/comment-rich-text.js';
 import {
   RECORD_SCHEMA_VERSION,
+  cleanStoredAnnotations,
   responsePlacementContent,
   collectContentAssetIds,
   collectRecordAssetIds,
-  hasMeaningfulAnnotation,
   hasPublicAnnotationContent,
   isCanonicalQuizAssignment,
   nextRecordUpdatedAt,
@@ -681,7 +681,7 @@ function readFeedbackDocument(raw){
   return {
     schemaVersion:RECORD_SCHEMA_VERSION,
     comments:Array.isArray(raw.comments)?raw.comments:[],
-    annotations:Array.isArray(raw.annotations)?raw.annotations:[]
+    annotations:Array.isArray(raw.annotations)?cleanStoredAnnotations(raw.annotations):[]
   };
 }
 
@@ -1137,7 +1137,7 @@ export async function loadTeacherStudentResponse(database,teacherId,assignmentId
     published_at:row.published_at??null,
     locked:Boolean(row.locked),
     submitted_data,
-    teacher_feedback_data,
+    teacher_feedback_data:teacher_feedback_data&&readFeedbackDocument(teacher_feedback_data),
     published_feedback_data,
     updated_at:row.updated_at
   };
@@ -1234,7 +1234,7 @@ async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId
   await validateCanonicalAttachments(db,teacherId,annotations);
 
   const teacherDoc={schemaVersion:RECORD_SCHEMA_VERSION,comments:[],annotations};
-  const hasMeaningful=annotations.some(a=>hasMeaningfulAnnotation(a,{includePrivate:true}));
+  const hasMeaningful=annotations.length>0;
   const publishedDoc={
     schemaVersion:RECORD_SCHEMA_VERSION,
     comments:[],
@@ -1346,7 +1346,7 @@ export async function saveTeacherFeedback(
       last_teacher_request_id:existing.last_teacher_request_id,
       published_at:existing.published_at??null,
       locked:Boolean(existing.locked),
-      teacher_feedback_data,
+      teacher_feedback_data:teacher_feedback_data&&readFeedbackDocument(teacher_feedback_data),
       ...(published_feedback_data?{published_feedback_data}:{}),
       replayed:true
     };
