@@ -464,7 +464,7 @@ export function bindStudioShell(root, options, active, signal) {
     onAcceptInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
     onAcceptTimedInstructionVideo: readOnly ? null : acceptAndInsertTimedInstructionVideo,
     onQueueInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
-    onInstructionAction(row, actions) {
+    onInstructionAction: readOnly ? null : (row, actions) => {
       appendReplaceVideoAction({row, actions, canWrite, isReplacing: () => replacing, replaceVideo, report});
     },
     onSaveInstructionRecords: readOnly ? null : async ({comments, annotations, isQuizSave = false}) => {
