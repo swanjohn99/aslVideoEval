@@ -355,7 +355,8 @@ export function mountTeacherEvaluation(root, {
       ? id => context?.getQuizCorrectness?.(id) ?? null
       : null;
     const selectedId = isQuizReview() ? activeQuizQuestion?.id : item?.id;
-    renderTimedMarkers(list, all, {selectedId, unsavedIds: unsaved, getQuizCorrectness, onSelect: selectMarker});
+    const markerOptions = {selectedId, unsavedIds: unsaved, getQuizCorrectness, onSelect: selectMarker};
+    renderTimedMarkers(list, all, markerOptions);
     playback.syncPausedMarker();
   }
 
@@ -1014,7 +1015,7 @@ export function mountTeacherEvaluation(root, {
           await new Promise((resolve, reject) => {
             void recordStudentSubmission({
               submitLabel: 'Use video',
-              onClose: resolve,
+              onClose: () => resolve(undefined),
               onSubmit: async recordedFile => {
                 recordedFile.recordingSource = 'camera';
                 recordedLocalFile = recordedFile;
