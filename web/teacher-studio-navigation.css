@@ -169,12 +169,16 @@
 .studio-panel-toolbar #studio-content-tabs button{flex:1 1 auto;min-height:36px;padding:4px;font-size:.86rem;white-space:normal;overflow-wrap:normal}
 .studio-panel-toolbar #studio-content-tabs button[aria-selected="true"]{border-width:1px}
 .studio-panel-toolbar>button{
-  border:0;background:transparent;color:var(--text);padding:6px;min-height:36px;min-width:36px;
-  display:inline-flex;align-items:center;justify-content:center;
+  border:0;background:transparent;color:var(--text);padding:3px 5px;min-height:46px;min-width:65px;
+  display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+  font-size:.8125rem;font-weight:600;line-height:16px;white-space:nowrap;
 }
 .studio-panel-toolbar>button:hover{background:var(--ui-soft)}
 .studio-panel-toolbar>button:focus-visible{outline-offset:-2px}
 .studio-panel-toolbar svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#studio-panel-move{flex:0 0 77px}
+#studio-panel-move[data-studio-panel-side="left"] [data-move-label="right"],
+#studio-panel-move[data-studio-panel-side="right"] [data-move-label="left"]{display:none}
 #studio-panel-move[data-studio-panel-side="right"] svg{transform:scaleX(-1)}
 @media(max-width:800px){#studio-panel-move{display:none}}
 .workspace.teacher-content-expanded #video-list-panel{background:var(--panel);padding:8px 12px 0}
