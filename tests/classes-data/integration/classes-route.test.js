@@ -110,6 +110,48 @@ function sqliteEnv(t){
   return {context:{...env,DB:d1},db,d1,queries};
 }
 
+const DAY_MS=86_400_000;
+const PUB_START=Date.now()-DAY_MS;
+const PUB_END=PUB_START+30*DAY_MS;
+
+function makeClassItemComment(id,classId,itemId,{text='',assetId=null,instanceId=null}={}){
+  return {
+    id,
+    owner:{scope:'class',classId,itemId},
+    authorId:'teacher',
+    authorRole:'teacher',
+    purpose:'instruction',
+    content:{
+      richText:text?[{type:'p',children:[{type:'text',text}]}]:[],
+      videos:assetId?[{instanceId:instanceId||`vi-${id}`,assetId,title:'Video'}]:[]
+    },
+    status:'published',
+    parentId:null,
+    videoInstanceId:null,
+    timestampMs:null,
+    createdAt:1000,
+    updatedAt:1000
+  };
+}
+
+function makeClassQuizAnnotation(id,classId,itemId,videoInstanceId,timestampMs,prompt,choices,correctChoice=0){
+  const options=choices.map((text,i)=>({id:`${id}-opt-${i}`,text}));
+  return {
+    id,
+    owner:{scope:'class',classId,itemId},
+    authorId:'teacher',
+    authorRole:'teacher',
+    purpose:'quizQuestion',
+    videoInstanceId,
+    timestampMs,
+    content:{richText:[{type:'p',children:[{type:'text',text:prompt}]}],videos:[]},
+    status:'published',
+    question:{format:'multiple_choice',options,correctOptionId:options[correctChoice]?.id??null},
+    createdAt:1000,
+    updatedAt:1000
+  };
+}
+
 function baseClass(id='c1',overrides={}){
   return {
     id,
@@ -270,7 +312,7 @@ test('existing class saves use one joined read and update student columns only w
   assert.equal(studentUpdates(),0);
   assert.equal(head().student_data,null);
 
-  const published={...editedDraft,publication_state:'published',starts_at:1000};
+  const published={...editedDraft,publication_state:'published',starts_at:PUB_START,ends_at:PUB_END};
   assert.equal((await save(published,2,'publish')).student_revision,1);
   assertSaveQueries(true);
   assert.equal(studentUpdates(),1);
@@ -299,7 +341,7 @@ test('existing class saves use one joined read and update student columns only w
   assert.equal(studentUpdates(),2);
   assert.notDeepEqual(head().student_data,oldStudent);
 
-  const unpublished={...studentEdit,publication_state:'draft',starts_at:null};
+  const unpublished={...studentEdit,publication_state:'draft'};
   assert.equal((await save(unpublished,5,'unpublish')).student_revision,3);
   assertSaveQueries(true);
   assert.equal(head().student_data,null);
@@ -321,7 +363,7 @@ test('existing class saves use one joined read and update student columns only w
   }};
   const response=await call(path,await buildSaveRequest(unpublished,{baseRevision:7,saveId:'inspect-draft'}),{...context,DB:inspectDb});
   assert.equal(response.status,200);
-  assert.equal(selected.teacher_data,null);
+  assert.ok(selected.teacher_data instanceof Uint8Array);
   assert.equal(selected.was_published,0);
   assert.equal(Object.hasOwn(selected,'student_data'),false);
 });
@@ -342,25 +384,31 @@ test('per-class routes persist teacher_data and sanitized student_data, isolate 
   assert.deepEqual(await save.json(),{class_id:'c1',revision:1,student_revision:0,active:1,save_id:'s1'});
   assert.equal((await call('/student/classes/c1',{},context)).status,404);
 
-  // 2. Publish class with a published quiz (containing answer key + roster) and a draft unit
+  // 2. Publish class with a published quiz (containing answer key) and a draft unit
   const quizItem={
     id:'a1',type:'assignment',title:'Quiz 1',publication_state:'published',
-    starts_at:1000,ends_at:null,description:'Watch and answer',asset_id:'vid-1',
+    starts_at:PUB_START,ends_at:PUB_END,
     group_id:'a1',version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,
-    submission_student_ids:['student-1','student-2'],
+    quiz_mode:true,
+    comments:[
+      makeClassItemComment('c-q1-txt','c1','a1',{text:'Watch and answer'}),
+      makeClassItemComment('c-q1-vid','c1','a1',{assetId:'vid-1',instanceId:'vi-q1'})
+    ],
+    annotations:[makeClassQuizAnnotation('q1','c1','a1','vi-q1',1000,'What sign?',['Hello','Bye'],0)],
     assessment:{
-      type:'quiz',written_response_enabled:false,
-      questions:[{id:'q1',timestamp_ms:1000,type:'multiple_choice',question:'What sign?',choices:['Hello','Bye'],correct_choice:0}]
+      type:'submission',response_mode:'written',
+      continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null
     }
   };
   quizItem.definition_revision=await definitionRevision(quizItem);
   const published=baseClass('c1',{
     publication_state:'published',
-    starts_at:1000,
+    starts_at:PUB_START,
+    ends_at:PUB_END,
     units:[
-      {id:'u1',title:'Published Unit',publication_state:'published',starts_at:1000,ends_at:null,items:[
+      {id:'u1',title:'Published Unit',publication_state:'published',starts_at:PUB_START,ends_at:PUB_END,items:[
         quizItem,
-        {id:'l-draft',type:'lesson',title:'Secret Draft Lesson',publication_state:'draft',starts_at:null,ends_at:null,description:'draft',asset_id:null}
+        {id:'l-draft',type:'lesson',title:'Secret Draft Lesson',publication_state:'draft',starts_at:null,ends_at:null,comments:[makeClassItemComment('c-ld','c1','l-draft',{text:'draft'})]}
       ]},
       {id:'u-draft',title:'Secret Draft Unit',publication_state:'draft',starts_at:null,ends_at:null,items:[]}
     ]
@@ -392,9 +440,8 @@ test('per-class routes persist teacher_data and sanitized student_data, isolate 
   assert.equal('tags' in rawStudentJson,false);
   assert.deepEqual(rawStudentJson.units.map(u=>u.id),['u1']);
   assert.deepEqual(rawStudentJson.units[0].items.map(i=>i.id),['a1']);
-  assert.equal('submission_student_ids' in rawStudentJson.units[0].items[0],false);
-  assert.equal('correct_choice' in rawStudentJson.units[0].items[0].assessment.questions[0],false);
-  assert.deepEqual(rawStudentJson.units[0].items[0].assessment.questions[0].choices,['Hello','Bye']);
+  assert.equal('correctOptionId' in rawStudentJson.units[0].items[0].annotations[0].question,false);
+  assert.deepEqual(rawStudentJson.units[0].items[0].annotations[0].question.options.map(o=>o.text),['Hello','Bye']);
 
   // Student revisions endpoint reads zero BLOBs
   queries.length=0;
@@ -462,7 +509,12 @@ test('per-class routes persist teacher_data and sanitized student_data, isolate 
 
   // 5. Ending the class sets active=0 in place
   const ended=structuredClone(draftOnlyEdit);
+  ended.starts_at=1000;
   ended.ends_at=2000;
+  ended.units[0].starts_at=null;
+  ended.units[0].ends_at=null;
+  ended.units[0].items[0].starts_at=null;
+  ended.units[0].items[0].ends_at=null;
   save=await call('/teacher/classes/c1',await buildSaveRequest(ended,{baseRevision:3,saveId:'s5'}),context);
   assert.equal(save.status,200);
   assert.deepEqual(await save.json(),{class_id:'c1',revision:4,student_revision:2,active:0,save_id:'s5'});
@@ -557,7 +609,7 @@ test('Classes generates unique stable invitation links, enrolls students, tracks
   assert.equal((await (await call('/teacher/classes/revisions',{},context)).json()).classes.find(c=>c.class_id==='c1').member_count,0);
 
   // Publish c1 -> same invitation link now allows enrollment
-  const pub=await call('/teacher/classes/c1',await buildSaveRequest(baseClass('c1',{title:'ASL 101',publication_state:'published',starts_at:1000}),{baseRevision:1,saveId:'pub-c1'}),context);
+  const pub=await call('/teacher/classes/c1',await buildSaveRequest(baseClass('c1',{title:'ASL 101',publication_state:'published',starts_at:PUB_START,ends_at:PUB_END}),{baseRevision:1,saveId:'pub-c1'}),context);
   assert.equal(pub.status,200);
   const inv1Res=await call('/teacher/classes/c1/invitation',{},context);
   assert.equal(inv1Res.status,200);
@@ -729,11 +781,13 @@ test('teacher activity endpoint returns zero-BLOB started/submitted counts and s
   const makeAssignment=async(id,overrides={})=>{
     const item={
       id,type:'assignment',title:'Assign '+id,publication_state:'published',
-      starts_at:1000,ends_at:null,description:'Original instructions',asset_id:'vid-1',
+      starts_at:PUB_START,ends_at:PUB_END,
       group_id:id,version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,
-      submission_student_ids:['student-1','student-2'],
-      comments:[{id:'c-pre-1',body:'Pre-lock study note',status:'published',created_at:1000}],
-      assessment:{type:'submission',response_mode:'choice',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null},
+      comments:[
+        makeClassItemComment(`c-${id}-txt`,'c1',id,{text:'Original instructions'}),
+        makeClassItemComment(`c-${id}-vid`,'c1',id,{assetId:'vid-1',instanceId:`vi-${id}`})
+      ],
+      assessment:{type:'submission',response_mode:'written',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null},
       ...overrides
     };
     item.definition_revision=await definitionRevision(item);
@@ -744,10 +798,11 @@ test('teacher activity endpoint returns zero-BLOB started/submitted counts and s
   const a2=await makeAssignment('a2');
   const published=baseClass('c1',{
     publication_state:'published',
-    starts_at:1000,
+    starts_at:PUB_START,
+    ends_at:PUB_END,
     units:[
-      {id:'u1',title:'Unit 1',publication_state:'published',starts_at:1000,ends_at:null,items:[a1,a2]},
-      {id:'u2',title:'Unit 2',publication_state:'published',starts_at:1000,ends_at:null,items:[]}
+      {id:'u1',title:'Unit 1',publication_state:'published',starts_at:PUB_START,ends_at:PUB_END,items:[a1,a2]},
+      {id:'u2',title:'Unit 2',publication_state:'published',starts_at:PUB_START,ends_at:PUB_END,items:[]}
     ]
   });
 
@@ -808,15 +863,13 @@ test('teacher activity endpoint returns zero-BLOB started/submitted counts and s
   assert.deepEqual(delBody.error.locked_assignment_ids,['a1']);
   assert.ok(db.prepare('SELECT class_id FROM class_blobs WHERE class_id=?').get('c1'));
 
-  // 4. Interim in-place edits (prompt, pre-lock comments, unit move) and non-protected edits succeed, advancing assignment_version while preserving submitted_at!
+  // 4. Non-protected edits on started a1 (title, closes_at) and instruction edits on unlocked a2 succeed while preserving a1 submitted_at!
   const inPlaceEdit=structuredClone(published);
-  inPlaceEdit.units[0].items[0].description='Changed instructions in place!';
-  inPlaceEdit.units[0].items[0].comments[0].body='Updated study note';
   inPlaceEdit.units[0].items[0].closes_at=999999;
   inPlaceEdit.units[0].items[0].title='Assign a1 (Updated)';
   inPlaceEdit.units[0].items[0].definition_revision=await definitionRevision(inPlaceEdit.units[0].items[0]);
   const updatedA1Rev=inPlaceEdit.units[0].items[0].definition_revision;
-  inPlaceEdit.units[0].items[1].description='Updated unlocked a2';
+  inPlaceEdit.units[0].items[1].comments[0].content.richText[0].children[0].text='Updated unlocked a2';
   inPlaceEdit.units[0].items[1].definition_revision=await definitionRevision(inPlaceEdit.units[0].items[1]);
   res=await call('/teacher/classes/c1',await buildSaveRequest(inPlaceEdit,{baseRevision:1,saveId:'s2'}),context);
   assert.equal(res.status,200);
@@ -871,9 +924,10 @@ test('teacher activity endpoint returns zero-BLOB started/submitted counts and s
   item.comments=[];
   item.definition_revision=await definitionRevision(item);
   res=await call('/teacher/classes/c1',await buildSaveRequest(removeInstruction,{baseRevision:3,saveId:'s-delete-instruction'}),context);
-  assert.equal(res.status,200);
+  assert.equal(res.status,409);
+  assert.equal((await res.json()).error.code,'ASSIGNMENT_LOCKED');
   responses=db.prepare('SELECT assignment_version,submitted_at FROM assignment_response_blobs WHERE assignment_id=? ORDER BY student_id').all('a1');
-  assert.deepEqual(responses.map(r=>r.assignment_version),[item.definition_revision,item.definition_revision]);
+  assert.deepEqual(responses.map(r=>r.assignment_version),[updatedA1Rev,updatedA1Rev]);
   assert.deepEqual(responses.map(r=>r.submitted_at),[null,2200]);
 });
 
@@ -882,7 +936,7 @@ test('class_assignment_activity pre-aggregates counts via triggers/backfill, ser
   const context={...env,DB:d1};
 
   // Seed active published class (c-active), inactive published class (c-inactive), and draft class (c-draft)
-  const activeCourse=baseClass('c-active',{title:'Active Class',publication_state:'published'});
+  const activeCourse=baseClass('c-active',{title:'Active Class',publication_state:'published',starts_at:PUB_START,ends_at:PUB_END});
   const inactiveCourse=baseClass('c-inactive',{title:'Archived Class',publication_state:'published',starts_at:1000,ends_at:2000});
   const draftCourse=baseClass('c-draft',{title:'Draft Class',publication_state:'draft'});
 
@@ -995,7 +1049,7 @@ test('student and teacher asset metadata queries use indexed UNION plans without
   db.prepare(`INSERT INTO media_workflows(id,asset_id,status) VALUES('wf-1','v-uncommitted','uploading')`).run();
   db.prepare(`INSERT INTO media_workflows(id,asset_id,status) VALUES('wf-2','v-class','committed')`).run();
 
-  const course=baseClass('c-media',{title:'Media Class',publication_state:'published'});
+  const course=baseClass('c-media',{title:'Media Class',publication_state:'published',starts_at:PUB_START,ends_at:PUB_END});
   assert.equal((await call('/teacher/classes/c-media',await buildSaveRequest(course,{baseRevision:0,saveId:'s-media',extraAssetIds:['v-class','v-uncommitted','v-deleted']}),context)).status,200);
   db.prepare(`INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES('m-1','c-media','s1@example.edu','student-1',1000)`).run();
 
@@ -1024,7 +1078,7 @@ test('student and teacher asset metadata queries use indexed UNION plans without
 
 test('class asset set: unchanged saves skip reconciliation, diffs are atomic, and ownership invalidates the signature',async t=>{
   const {context,db,queries}=sqliteEnv(t);
-  const course=baseClass('asset-set',{publication_state:'published',starts_at:1000});
+  const course=baseClass('asset-set',{publication_state:'published',starts_at:PUB_START,ends_at:PUB_END});
   const ids=Array.from({length:100},(_,i)=>'video-'+i);
   const insert=db.prepare('INSERT INTO assets(id,owner_id) VALUES(?,?)');
   for(const id of [...ids,'replacement','later'])if(id!=='later')insert.run(id,'teacher');
@@ -1082,7 +1136,7 @@ test('class asset set: unchanged saves skip reconciliation, diffs are atomic, an
   assert.equal((await save(5,'s6',[...next,'later'])).status,200);
   assert.ok(!links().includes('replacement'));
   assert.ok(!links().includes('attachment:one'));
-  assert.equal((await save(6,'s7',refs,{publication_state:'draft',starts_at:null})).status,200);
+  assert.equal((await save(6,'s7',refs,{publication_state:'draft'})).status,200);
   assert.deepEqual(links(),[]);
   assert.equal(head().asset_set_signature,await classAssetSetDigest([]));
   assert.equal(head().asset_set_pending_ids,null);
@@ -1091,7 +1145,7 @@ test('class asset set: unchanged saves skip reconciliation, diffs are atomic, an
 test('class asset set: initial insert rolls back on association failure and pre-migration rows are lazily verified',async t=>{
   const {context,db}=sqliteEnv(t);
   db.prepare("INSERT INTO assets(id,owner_id) VALUES('owned','teacher')").run();
-  const course=baseClass('new-asset-class',{publication_state:'published',starts_at:1000});
+  const course=baseClass('new-asset-class',{publication_state:'published',starts_at:PUB_START,ends_at:PUB_END});
   const save=async (baseRevision,saveId)=>call('/teacher/classes/new-asset-class',
     await buildSaveRequest(course,{baseRevision,saveId,extraAssetIds:['owned']}),context);
   db.exec("CREATE TRIGGER test_asset_failure BEFORE INSERT ON media_references BEGIN SELECT RAISE(ABORT,'simulated failure'); END;");
@@ -1108,7 +1162,7 @@ test('class asset set: initial insert rolls back on association failure and pre-
 
 test('browser asset digest is checked before D1 and unsigned legacy saves still canonicalize',async t=>{
   const {context,db,queries}=sqliteEnv(t);
-  const course=baseClass('signature',{publication_state:'published',starts_at:1000});
+  const course=baseClass('signature',{publication_state:'published',starts_at:PUB_START,ends_at:PUB_END});
   db.prepare("INSERT INTO assets(id,owner_id) VALUES('a','teacher'),('b','teacher')").run();
   const opts={baseRevision:0,saveId:'s1',extraAssetIds:['b','a','a']};
   const signed=await buildSaveRequest(course,opts);
