@@ -344,7 +344,13 @@ function requestStudioNavigation(target) {
   return studioTransition;
 }
 function switchStudioContent(kind) {
-  if(kind===studioKind && !studioTransition)return;
+  if (kind === studioKind && !studioTransition) {
+    if (teacherCompactNavigation() && teacherContentExpanded) {
+      const active = teacherActiveContent();
+      if (active) return toggleTeacherContent(active);
+    }
+    return;
+  }
   const context=studioContext();
   return requestStudioNavigation({...studioResolve(kind,context),restoreScroll:true});
 }
@@ -382,9 +388,9 @@ function updateStudioTabs(lessonCount,assignmentCount) {
   for(const [kind,count] of [['lessons',lessonCount],['assignments',assignmentCount]]){
     const tab=$('studio-'+kind+'-tab'), active=studioKind===kind;
     const label=kind==='lessons'?'Lesson':'Assignment';
-    tab.textContent=label;
+    tab.textContent='All ' + kind;
     tab.title=`${count} ${count===1?label.toLowerCase():label.toLowerCase()+'s'}`;
-    tab.setAttribute('aria-label',`${label} (${count})`);
+    tab.setAttribute('aria-label',tab.textContent+' ('+count+')');
     tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;
     $(kind==='assignments'?'video-list':'studio-lessons-panel').hidden=!active;
   }
@@ -1051,7 +1057,7 @@ function teacherContentKey(item) {return (item.kind === 'lessons' ? 'lesson:' : 
 function updateTeacherReviewCount(card,counts){
   const label=reviewCountLabel(counts);
   const counter=card.querySelector('.teacher-content-review-count');
-  counter.hidden=!label;
+  counter.hidden=!label || (card.id === 'teacher-expanded-content' && counts?.remaining === 0 && !counts.unknown && !counts.reviewed);
   counter.textContent=label||'';
   if(!label)return;
   counter.classList.toggle('is-reviewed',counts.unknown===0&&counts.remaining===0&&counts.reviewed>0);
@@ -1067,7 +1073,7 @@ function teacherReviewCountsChanged(entry,counts){
     }
   }
   const key=(entry.is_assignment?'assignment:':'lesson:')+entry.id;
-  for(const card of document.querySelectorAll('.teacher-content-button[data-entry-id]')){
+  for(const card of document.querySelectorAll('.teacher-content-button[data-entry-id], #teacher-expanded-content[data-entry-id]')){
     if(card.dataset.entryId===key)updateTeacherReviewCount(card,counts);
   }
 }
@@ -1081,19 +1087,16 @@ function updateStudioContentDeadline(card,deadline){
 function teacherContentPath(item) {
   return [item.course || 'Class', item.unit].filter(Boolean).join(' / ');
 }
-function teacherContentButton(item, expanded = false) {
+function teacherContentButton(item) {
   const card = $('studio-content-card-template').content.firstElementChild.cloneNode(true);
   card.dataset.entryId = teacherContentKey(item);
-  card.setAttribute('aria-expanded', String(expanded));
+  card.setAttribute('aria-expanded', 'false');
   const course = card.querySelector('.teacher-content-class');
   const title = card.querySelector('.teacher-content-title');
   course.textContent = teacherContentPath(item);
   title.textContent = item.title || 'Untitled';
   course.title = course.textContent; title.title = title.textContent;
-  const back = card.querySelector('.teacher-content-back');
-  back.hidden = !expanded;
-  back.textContent = expanded ? `← All ${item.kind}` : '';
-  card.querySelector('.teacher-content-chevron').textContent = expanded ? '' : '›';
+  card.querySelector('.teacher-content-chevron').textContent = '›';
   if(isLmsTeacher)updateTeacherReviewCount(card,item.review_counts);
   updateStudioContentDeadline(card,item.deadline);
   return card;
@@ -1114,7 +1117,7 @@ function syncTeacherContentPanel() {
   workspace.classList.toggle('teacher-right-navigation',teacher);
   workspace.classList.toggle('teacher-content-compact',compact);
   workspace.classList.toggle('teacher-content-expanded',expanded);
-  if (studioTabbed()) $('studio-content-tabs').hidden = expanded;
+  if (studioTabbed()) $('studio-content-tabs').hidden = false;
   workspace.classList.toggle('teacher-isolated-draft',teacher && !!studioDraftTarget);
   sidebarToggle.hidden = teacher;
   // A saved hide-sidebar preference from a different Studio mode must not hide teacher navigation.
@@ -1122,15 +1125,22 @@ function syncTeacherContentPanel() {
   else updateSidebarVisibility();
   const header = $('teacher-expanded-content');
   header.hidden = !expanded;
-  if (expanded) {
-    const existing = header.firstElementChild;
-    if (existing?.dataset.entryId !== teacherContentKey(item) || existing.querySelector('.teacher-content-title')?.textContent !== (item.title || 'Untitled') || existing.querySelector('.teacher-content-class')?.textContent !== teacherContentPath(item)) {
-      header.replaceChildren(teacherContentButton(item,true));
-    }else{
-      if(isLmsTeacher)updateTeacherReviewCount(existing,item.review_counts);
-      updateStudioContentDeadline(existing,item.deadline);
-    }
-  } else header.replaceChildren();
+  if (!expanded) {
+    delete header.dataset.entryId;
+    header.replaceChildren();
+    return;
+  }
+  if (header.dataset.entryId !== teacherContentKey(item)) {
+    header.dataset.entryId = teacherContentKey(item);
+    header.replaceChildren(teacherContentButton(item).querySelector('.teacher-content-names'));
+    header.scrollTop = 0;
+  }
+  const course = header.querySelector('.teacher-content-class');
+  const title = header.querySelector('.teacher-content-title');
+  course.title = course.textContent = teacherContentPath(item);
+  title.title = title.textContent = item.title || 'Untitled';
+  if (isLmsTeacher) updateTeacherReviewCount(header,item.review_counts);
+  updateStudioContentDeadline(header,item.deadline);
 }
 // Delegate navigation clicks to the permanent panel.
 $('video-list-panel').addEventListener('click', event => {
@@ -1150,7 +1160,7 @@ async function toggleTeacherContent(item) {
     teacherContentExpanded = !teacherContentExpanded;
     syncTeacherContentPanel();
     if (teacherContentExpanded) {
-      $('teacher-expanded-content').firstElementChild?.focus({preventScroll:true});
+      $('studio-' + studioKind + '-tab').focus({preventScroll:true});
       studioLiveSync?.targetChanged?.();
       studioLiveSync?.trigger?.('reexpand');
     } else {
@@ -1167,7 +1177,7 @@ async function toggleTeacherContent(item) {
     teacherContentExpanded = true;
     syncTeacherContentPanel();
     studioLiveSync?.targetChanged?.();
-    $('teacher-expanded-content').firstElementChild?.focus({preventScroll:true});
+    $('studio-' + studioKind + '-tab').focus({preventScroll:true});
   }
 }
 const compactListSnapshots = new WeakMap();

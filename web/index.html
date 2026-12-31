@@ -40,22 +40,23 @@
   <main class="workspace">
     <section id="studio-startup" aria-label="Opening Studio" hidden>
       <div class="studio-startup-main"><p id="studio-startup-message" role="status">Opening Studio…</p><a id="studio-startup-retry" href="" hidden>Retry</a></div>
-      <aside class="studio-startup-side" aria-hidden="true"><div class="studio-startup-tabs">Refresh · Lesson · Assignment · Left · Right</div><div class="studio-startup-placeholder"></div><div class="studio-startup-placeholder"></div><div class="studio-startup-placeholder"></div></aside>
+      <aside class="studio-startup-side" aria-hidden="true"><div class="studio-startup-tabs">All lessons · All assignments</div><div class="studio-startup-placeholder"></div><div class="studio-startup-placeholder"></div><div class="studio-startup-placeholder"></div></aside>
     </section>
 <!-- html-partial: studio-divider.html -->    <div id="studio-panel-divider" role="separator" aria-label="Resize discussion panel" aria-orientation="vertical" aria-controls="unit-discussion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="35" tabindex="0" title="Drag to resize; double-click to reset"></div><!-- /html-partial -->
     <section id="teacher-empty-classes" class="teacher-empty-classes" hidden aria-label="Getting started with classes"><h1 class="sr-only">Studio</h1><p></p><button id="student-empty-refresh" type="button" class="quiet small" hidden>Refresh</button></section>
     <section id="submission-view" class="submission-view" hidden aria-label="Submit evaluated videos"><div class="submission-view-heading"><div><span class="eyebrow">ASSIGNMENT SUBMISSIONS</span><h1>Submission</h1><p id="submission-view-breadcrumb" class="muted"></p></div><div class="submission-view-actions"><button id="submission-review" class="quiet">Back to review</button><button id="submit-all" class="primary">Submit all</button></div></div><p id="submission-view-note" class="muted">Evaluated videos saved in this assignment’s Chrome cache are ready to submit.</p><div id="submission-view-list" class="submission-view-list"></div></section>
     <aside id="video-list-panel" class="video-list-panel" aria-label="Video details">
       <div id="studio-panel-toolbar" class="studio-panel-toolbar" role="group" aria-label="Studio controls" hidden>
-        <button id="studio-panel-refresh" type="button" class="quiet small">Refresh</button>
         <div id="studio-content-tabs" class="studio-content-tabs" role="tablist" aria-label="Studio content" hidden>
-          <button id="studio-lessons-tab" type="button" role="tab" aria-controls="studio-lessons-panel" aria-selected="false" tabindex="-1">Lesson</button>
-          <button id="studio-assignments-tab" type="button" role="tab" aria-controls="video-list" aria-selected="true">Assignment</button>
+          <button id="studio-lessons-tab" type="button" role="tab" aria-controls="studio-lessons-panel" aria-selected="false" tabindex="-1">All lessons</button>
+          <button id="studio-assignments-tab" type="button" role="tab" aria-controls="video-list" aria-selected="true">All assignments</button>
         </div>
-        <div class="unit-panel-side-toggle" role="group" aria-label="Content panel position">
-          <button type="button" data-studio-panel-side="left" aria-pressed="false" title="Move panel to the left on wide screens">Left</button>
-          <button type="button" data-studio-panel-side="right" aria-pressed="true" title="Move panel to the right on wide screens">Right</button>
-        </div>
+        <button id="studio-panel-refresh" type="button" aria-label="Refresh" title="Refresh">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6M4 19v-6h6M20 11a8 8 0 0 0-14-4M4 13a8 8 0 0 0 14 4"/></svg>
+        </button>
+        <button id="studio-panel-move" type="button" data-studio-panel-side="left" aria-label="Move panel to the left" title="Move panel to the left">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+        </button>
       </div>
       <div id="teacher-expanded-content" hidden></div>
       <div class="video-list-heading">
@@ -296,9 +297,13 @@
     </div>
     </dialog>
   </template><!-- /html-partial -->
+  <template id="studio-secondary-actions">
+    <button type="button" class="unit-text-button studio-more" aria-label="More actions" title="More actions">•••</button>
+    <div class="studio-action-list" popover="auto"></div>
+  </template>
   <template id="studio-content-card-template">
     <button type="button" class="teacher-content-button" aria-controls="unit-comments-panel">
-      <span class="teacher-content-names"><span class="teacher-content-back" hidden></span><span class="teacher-content-class"></span><span class="teacher-content-title"></span><span class="teacher-content-review-count" hidden></span><span class="teacher-content-deadline" hidden></span></span>
+      <span class="teacher-content-names"><span class="teacher-content-class"></span><span class="teacher-content-title"></span><span class="teacher-content-review-count" hidden></span><span class="teacher-content-deadline" hidden></span></span>
       <span class="teacher-content-chevron" aria-hidden="true"></span>
     </button>
   </template>

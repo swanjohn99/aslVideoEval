@@ -8,7 +8,7 @@ summary: How students record and submit video or written responses, and how expe
 
 ## Finding your lesson or assignment in Studio {#finding-studio-work}
 
-Use the Lesson or Assignment tab in the side panel to browse your available items. Each row shows the class, unit, item title and applicable deadline. Select an item to open its dedicated workspace with teacher instructions and the discussion or submissions. Choose **All lessons** or **All assignments** to return to the list without changing the selected content.
+Use **All lessons** or **All assignments** in the side panel to browse your available items. Each row shows the class, unit, item title and applicable deadline. Select an item to open its dedicated workspace with teacher instructions and the discussion or submissions. Select the active tab again to return to your place in the list. The other tab opens its list directly. Expand or collapse **Teacher instructions** above the responses. When available, choose **More actions** (•••) to edit or delete your own entry.
 
 ## Expected response format versus recording restrictions {#format-and-restrictions}
 

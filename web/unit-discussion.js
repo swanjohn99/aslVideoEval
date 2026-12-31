@@ -974,7 +974,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   let destroyed = false;
   let posting = false;
   let recordingActive = false;
-  let instructionsExpanded = embedded;
+  let instructionsExpanded = true;
   let focusedRecord = null;
   let focusedVideoInstanceId = null;
   let composerOpen = false;
@@ -2850,6 +2850,22 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     }
   }
 
+  function groupSecondaryActions(actions) {
+    const secondary = actions.querySelectorAll('[data-edit-comment], [data-edit-submission], [data-delete-comment]');
+    const template = document.getElementById('studio-secondary-actions');
+    if (!secondary.length || !template || !('popover' in HTMLElement.prototype)) return;
+    const controls = template.content.cloneNode(true);
+    const trigger = controls.querySelector('button');
+    const menu = controls.querySelector('[popover]');
+    trigger.popoverTargetElement = menu;
+    menu.append(...secondary);
+    menu.addEventListener('click', event => {
+      event.stopPropagation();
+      if (event.target.closest('button') && menu.matches(':popover-open')) menu.hidePopover();
+    });
+    actions.append(controls);
+  }
+
   function renderRecordActions(record, {studentId, allowReplyAction}) {
     const actions = document.createElement('div');
     actions.className = 'unit-comment-actions';
@@ -2897,6 +2913,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       }
     }
     appendLessonDiscussionActions(actions, record, studentId);
+    if (!embedded) groupSecondaryActions(actions);
     return actions;
   }
 
@@ -2914,7 +2931,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     if (authorLabel) {
       return {
         primaryLabel: authorLabel,
-        secondaryTitle: meaningfulTitle
+        secondaryTitle: meaningfulTitle || (record.purpose === 'videoSubmission' ? 'Video submission' : '')
       };
     }
     const fallback = instruction
@@ -2985,6 +3002,13 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       }
     });
 
+    if (!embedded && integratedAuthorName && !instruction) {
+      const avatar = document.createElement('span');
+      avatar.className = 'studio-initials';
+      avatar.setAttribute('aria-hidden', 'true');
+      avatar.textContent = integratedAuthorName.trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase();
+      card.append(avatar);
+    }
     if (isVideoRecord) {
       appendVideoCardContent(card, record, {grouped, integratedAuthorName, groupControl, instruction});
     } else {
@@ -3367,7 +3391,19 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     const instSection = renderInstructionsSection();
     if (instSection) commentsContainer.append(instSection);
     if (!embedded) {
-      commentsContainer.append(selected?.is_assignment ? renderAssignmentSubmissions() : renderLessonDiscussion());
+      const responses = selected?.is_assignment ? renderAssignmentSubmissions() : renderLessonDiscussion();
+      if (discussionHeading) {
+        const count = responses.querySelectorAll('[data-comment-purpose="writtenSubmission"], [data-comment-purpose="videoSubmission"], [data-quiz-student-id]').length;
+        discussionHeading.textContent = discussionTitle();
+        if (selected?.is_assignment && isTeacher && count) {
+          const total = document.createElement('span');
+          total.className = 'studio-response-count';
+          total.textContent = ' ' + count;
+          discussionHeading.append(total);
+        }
+        commentsContainer.append(discussionHeading);
+      }
+      commentsContainer.append(responses);
     }
     syncActionButtons();
     refreshQueuedNotice();
@@ -3554,18 +3590,18 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     }
   }
 
+  function discussionTitle() {
+    if (embedded) return 'Instructions';
+    if (!selected?.is_assignment) return 'Discussion';
+    return isTeacher ? 'Student submissions' : 'Your responses';
+  }
+
   function updateEntryChrome() {
     const eyebrow = $('[data-eyebrow]');
     const titleEl = $('[data-title]');
     if (eyebrow) eyebrow.textContent = selected?.is_assignment ? 'ASSIGNMENT' : 'LESSON';
     if (titleEl) titleEl.textContent = selected?.title || '';
-    if (discussionHeading) {
-      discussionHeading.textContent = embedded
-        ? 'Instructions'
-        : selected?.is_assignment
-          ? (isTeacher ? 'Student Submissions' : 'Your responses')
-          : 'Discussion';
-    }
+    if (embedded && discussionHeading) discussionHeading.textContent = discussionTitle();
     if (quickBar) quickBar.hidden = embedded;
 
     const noticeEl = $('[data-assignment-notice]');
