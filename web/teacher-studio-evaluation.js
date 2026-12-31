@@ -492,6 +492,15 @@ export function mountTeacherEvaluation(root, {
     $('feedback-clip-empty').hidden = Boolean(asset) || !editable;
   }
 
+  function renderTeacherText(visible) {
+    const linked = Boolean(item?.responseLibraryId);
+    $('feedback-text-editor').hidden = !visible || linked;
+    const display = $('feedback-note-display');
+    const text = visible && linked ? commentDisplayText(item) : '';
+    display.textContent = text;
+    display.hidden = !text;
+  }
+
   function render(automatic = false) {
     renderTimeline();
     const editable = canEdit();
@@ -500,7 +509,6 @@ export function mountTeacherEvaluation(root, {
     renderedEditable = editable;
     const clipEditControls = $('feedback-clip-edit-controls');
     const clipPreview = $('feedback-clip-preview');
-    const textEditor = $('feedback-text-editor');
     const publishedText = $('published-feedback-text');
     const privateDetails = $('private-note')?.closest('details');
     const noteOptional = noteLabel?.querySelector('.optional');
@@ -528,7 +536,7 @@ export function mountTeacherEvaluation(root, {
       const showWrittenEditor = !isMc && Boolean(item);
       if (clipEditControls) clipEditControls.hidden = !showWrittenEditor || !editable;
       if (clipPreview) clipPreview.hidden = !showWrittenEditor;
-      if (textEditor) textEditor.hidden = !showWrittenEditor || !editable;
+      renderTeacherText(showWrittenEditor && editable);
       if (publishedText) publishedText.hidden = true;
       if (privateDetails) privateDetails.hidden = !showWrittenEditor || !allowAuthoring;
       if ($('done-feedback')) {
@@ -559,7 +567,7 @@ export function mountTeacherEvaluation(root, {
 
     if (clipEditControls) clipEditControls.hidden = !editable || quizMode;
     if (clipPreview) clipPreview.hidden = quizMode;
-    if (textEditor) textEditor.hidden = !editable;
+    renderTeacherText(editable);
     if (publishedText) publishedText.hidden = editable || quizMode;
     if (privateDetails) privateDetails.hidden = !allowAuthoring;
     captureTimeBtn.hidden = !editable;
