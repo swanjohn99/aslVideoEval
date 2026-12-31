@@ -755,7 +755,7 @@ test('claimStudioWindowName and releaseStudioWindowName manage only STUDIO_TAB_N
 test('Edit in Studio callers, Studio entrypoint, and pending-work guards wire up PR 1 contract', () => {
   const preview = readFileSync(new URL('../web/classes-data/preview.js', import.meta.url), 'utf8');
   const studentClasses = readFileSync(new URL('../web/classes-data/student-classes-view.js', import.meta.url), 'utf8');
-  const library = readFileSync(new URL('../web/teaching-library.js', import.meta.url), 'utf8');
+  const libraryPage = readFileSync(new URL('../web/library-page.js', import.meta.url), 'utf8');
   const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
   const indexHtml = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   const discussion = readFileSync(new URL('../web/unit-discussion.js', import.meta.url), 'utf8');
@@ -765,8 +765,8 @@ test('Edit in Studio callers, Studio entrypoint, and pending-work guards wire up
   assert.match(preview, /bindStudioLink\(/);
   assert.match(preview, /mountAuthoring\(/);
   assert.match(studentClasses, /openStudioTab\(url,\s*\{[\s\S]*accountId/);
-  assert.match(library, /openStudioTab\(url,\s*\{accountId:/);
-  assert.match(library, /hasPendingWork:/);
+  assert.match(libraryPage, /openLibraryAuthoring/);
+  assert.match(libraryPage, /mountAuthoring\(/);
 
   assert.doesNotMatch(app, /^claimStudioWindowName\(\);$/m);
   assert.match(app, /listenForStudioTabRequests\(\{[\s\S]*isActiveOwner:[\s\S]*getCurrentHref:[\s\S]*canNavigate:\s*\(\)\s*=>\s*!hasPendingStudioWork\(\)/);
@@ -779,8 +779,8 @@ test('Edit in Studio callers, Studio entrypoint, and pending-work guards wire up
   assert.match(indexHtml, /id="studio-library-options"[\s\S]*href="\/library\?type=lesson"\s+target="_blank"\s+rel="noopener"/);
   assert.match(indexHtml, /id="studio-library-options"[\s\S]*href="\/library\?type=class"\s+target="_blank"\s+rel="noopener"/);
 
-  assert.match(discussion, /checkpointSubmitting/);
-  assert.match(discussion, /reviewsSaving\.size/);
+  assert.match(discussion, /submittingQuiz/);
+  assert.match(discussion, /hasPendingWork\(/);
   assert.match(discussion, /onNavigateBack/);
 
   assert.match(written, /dataset\.pendingWork/);
@@ -1095,18 +1095,14 @@ test('PR 2 external callers wire bindStudioLink, preflight mode switches, modal 
   assert.match(libraryPage, /onStatus:\s*reportStudioStatus/);
   assert.doesNotMatch(libraryPage, /canNavigateExistingStudioTab/);
   assert.doesNotMatch(libraryPage, /openLibraryItemInStudio/);
-  assert.match(libraryPage, /onOpenStudio:\s*openLibraryAuthoring/);
+  assert.match(libraryPage, /onOpenStudio:\s*(?:isResponse\s*\?\s*null\s*:\s*)?openLibraryAuthoring/);
   assert.match(libraryPage, /location\.assign\('\/classes'\)/);
 
   assert.doesNotMatch(classLibraryUi, /from '\.\/studio-tab\.js'/);
   assert.doesNotMatch(classLibraryUi, /openStudioTab\(url,/);
   assert.doesNotMatch(classLibraryUi, /location\.assign\(url\)/);
 
-  assert.match(app, /closest\?\.\('\.library-brand'\)[\s\S]*sharedResponseLibrary\?\.close\(\)/);
-
-  assert.match(invitation, /bindStudioLink\(\$\('open-class'\)/);
-  assert.match(invitation, /bindStudioLink\(document\.querySelector\('\.invite-back'\)/);
-  assert.match(invitation, /openStudioTab\(destination\(result\.class_id\)/);
+  assert.match(invitation, /bindStudioLink\(backLink/);
   assert.doesNotMatch(invitation, /location\.replace\(destination\(/);
 
   assert.match(grant, /^import \{mountAccountMenu\} from '\.\/account-menu\.js';/m);

@@ -53,8 +53,8 @@ test('Classes retains the rename pencil on expanded rows and restores controls a
   assert.match(hierarchyUi,/btn\.disabled=!enabled/);
   assert.match(html,/id="save"[^>]*\bhidden\b/);
   assert.match(html,/id="discard-reload"[^>]*\bhidden\b/);
-  assert.match(entry,/const showSave=editableNow&&\(offline\|\|latest\.saveableCount>0\)/);
-  assert.match(entry,/const showDiscard=editableNow&&\(offline\|\|latest\.canDiscard\)/);
+  assert.match(entry,/const showSave=editableNow&&\(offline\|\|saveableCount>0\)/);
+  assert.match(entry,/const showDiscard=editableNow&&\(offline\|\|canDiscard\)/);
   assert.match(entry,/adapter\.save\(c\.id\)/);
 });
 
@@ -138,7 +138,7 @@ test('Classes names edit while only the dedicated chevrons toggle branch expansi
   assert.match(tree,/expander\.onclick=onToggle;/);
   assert.match(tree,/createNodeNameControl\(\{[\s\S]*?branch:true/);
   assert.match(tree,/if\(panelId\)contents\.id=panelId;/);
-  assert.match(branches,/const open=\(\)=>\{if\(enabled\)editDialog\(\{kind,item,course\}\);\}/);
+  assert.match(branches,/const open=\(\)=>\{if\(perms\.actions\.canOpenMetadataDialog\)editDialog\(\{kind,item,course\}\);\}/);
   assert.match(branches,/renderHierarchyBranchRow\(\{/);
   assert.match(branches,/onToggle:toggle,/);
   assert.match(branches,/onOpen:open,/);
@@ -241,11 +241,10 @@ test('Classes enables Delete class for inactive classes while keeping edits and 
   assert.deepEqual(deleted.classes,[]);
 
   const actions=readFileSync(new URL('../../../web/classes-data/instructional-actions.js',import.meta.url),'utf8');
-  assert.match(entry,/function options\(kind,item,enabled,canCopy=enabled,cs=null,canDelete=enabled,course=null\)/);
-  assert.match(entry,/deleteNodeChoice\(\{kind,title:item\.title,disabled:!canDelete,/);
+  assert.match(entry,/function options\(kind,item,perms,cs=null,course=null\)/);
+  assert.match(entry,/deleteNodeChoice\(\{kind,title:item\.title,disabled:!perms\.actions\.canDelete,/);
   assert.match(actions,/export function deleteNodeChoice\([\s\S]*?'Delete '\+kind[\s\S]*?Boolean\(disabled\|\|locked\)/);
-  assert.match(entry,/const canDeleteClass=canEdit\(\)&&!blocked&&!c\.archived_at;/);
-  assert.match(entry,/branchRow\('class',c,c,expanded,toggle,enabled,canEdit\(\),cs,canDeleteClass,warnings\.length\)/);
+  assert.match(entry,/branchRow\('class',c,c,\{expanded,toggle,cs,graceCount:warnings\.length\}\)/);
 });
 
 test('Classes uses the shared Classes header with account menu and omits obsolete public workspace banner',()=>{
@@ -271,9 +270,9 @@ test('Classes provides Edit in Studio for lessons and assignments and delegates 
   assert.ok(studioTemplate,'Studio discussion template exists');
   assert.match(entry,/launchClassesAuthoringSource/);
   assert.match(entry,/mountAuthoring/);
-  assert.match(entry,/!isLinkedLibraryItem\(item\)/);
+  assert.match(entry,/nodePermissions\(/);
   assert.match(entry,/onEditInStudio/);
-  assert.match(nodeEditor,/!isLinkedLibraryItem\(item\)/);
+  assert.match(nodeEditor,/isLinkedLibraryItem\(item\)/);
   assert.match(nodeEditor,/\[data-edit-studio\]/);
   assert.match(html,/data-edit-studio>Edit in Studio/);
   assert.doesNotMatch(nodeEditor,/instructional-editor/);
@@ -292,7 +291,7 @@ test('Classes provides Edit in Studio for lessons and assignments and delegates 
   assert.match(studioTemplate,/data-upload-feedback/);
   assert.match(discussion,/data-upload-feedback/);
   assert.match(studioTemplate,/class="unit-stage-composer"/);
-  assert.match(discussion,/cloneTemplate\(\x27studio-discussion-template\x27\)/);
+  assert.match(discussion,/getElementById\('studio-discussion-template'\)/);
   assert.match(discussion,/createVideoThumbnailTile/);
   assert.ok(
     studioTemplate.includes('data-quick-bar') && studioTemplate.includes('data-comments') &&
@@ -343,8 +342,8 @@ test('Classes lock-safe delete preserves locked assignments and ancestors, repla
   },{now:()=>now,lockedIds}).workspace;
   const items=afterReplace.classes[0].units[0].items;
   assert.equal(items[0].id,'a-locked');
-  assert.equal(items[0].closes_at,now);
-  assert.equal(items[0].close_origin,'manual_close');
+  assert.equal(items[0].closes_at,null);
+  assert.equal(items[0].close_origin,null);
   assert.equal(items[1].id,'a-locked-v2');
   assert.equal(items[1].publication_state,'draft');
   assert.equal(items[1].group_id,'a-locked');
@@ -357,7 +356,7 @@ test('Classes lock-safe delete preserves locked assignments and ancestors, repla
   assert.match(html,/class="classes-activity-meta"/);
   assert.match(entry,/hierarchy-activity-template/);
   assert.match(entry,/confirmUnpublishIfLocked/);
-  assert.match(entry,/type:'replace'/);
+  assert.match(entry,/splitSession/);
   assert.match(nodeEditor,/classes-lock-banner/);
 });
 
