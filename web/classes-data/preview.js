@@ -636,7 +636,7 @@ function appendClassOrganizerExtras(item,enabled,nameExtras,metaExtras){
     nameExtras.push(favorite);
   }
   if(typeof organizer?.associations==='function'){
-    metaExtras.push(organizer.associations(item,null,{clickable:enabled,showEditButton:false}));
+    metaExtras.push(organizer.associations(item,null,{clickable:enabled,showEditButton:enabled}));
   }
 }
 function branchRow(kind,item,course,expanded,toggle,cs=null,graceCount=0){
