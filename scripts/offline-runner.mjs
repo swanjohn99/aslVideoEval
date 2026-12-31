@@ -32,10 +32,11 @@ function terminate(child) {
   }
 }
 
-// The eight-CPU Windows benchmark had less than 2 GiB available. Seven
-// browser workers timed out under pressure. Never increase Node's default.
+// Reserve 1 GiB per default worker and 1 GiB for the coordinator and OS.
+// The eight-CPU Windows run timed out when seven Chromium workers ran at once.
 export function workerArgs(args, cpus=availableParallelism(), bytes=freemem()) {
-  if (cpus <= 3 || bytes >= 2 * 1024**3 || args.some(arg=>arg.startsWith('--test-concurrency'))) return args;
+  const requiredMemory = cpus * 1024 ** 3;
+  if (cpus <= 3 || bytes >= requiredMemory || args.some(arg=>arg.startsWith('--test-concurrency'))) return args;
   return ['--test-concurrency=2', ...args];
 }
 
