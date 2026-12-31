@@ -76,9 +76,20 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
     if(closed)return Promise.reject(workspaceError('CLOSED','Workspace closed.'));
     if(!indexedDB)return Promise.reject(workspaceError('STORAGE_UNAVAILABLE','IndexedDB is unavailable.'));
     if(!opening)opening=new Promise((resolve,reject)=>{
-      const request=indexedDB.open(name,1);
-      request.onupgradeneeded=()=>{
+      // Invalidate the retired response collection before offline jobs can replay.
+      const feedback=recordStore==='libraryEntries'&&namespace.fixture==='library-response';
+      const request=indexedDB.open(name,feedback?2:1);
+      request.onupgradeneeded=event=>{
         const db=request.result;
+        if(feedback&&event.oldVersion===1){
+          const scan=request.transaction.objectStore(recordStore).openCursor();
+          scan.onsuccess=()=>{
+            const row=scan.result;
+            if(!row)return;
+            if(!String(row.key).startsWith('l2-'))row.delete();
+            row.continue();
+          };
+        }
         if(!db.objectStoreNames.contains(recordStore))db.createObjectStore(recordStore);
         if(!db.objectStoreNames.contains('meta'))db.createObjectStore('meta');
       };

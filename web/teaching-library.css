@@ -90,17 +90,6 @@
 
 #teaching-library-page .teaching-library-description-section{margin-top:0}
 #teaching-library-page .teaching-library-description-editor{min-height:145px;max-height:280px}
-/* Studio hosts the same full-page library inside a modal to preserve the review context. */
-#shared-response-library-dialog {position:fixed;inset:0;width:100vw;max-width:none;height:100dvh;max-height:none;margin:0;padding:clamp(12px,3vw,32px);border:0;border-radius:0;overflow:auto;color:#17324d;background:#f4f7fb;color-scheme:light;--bg:#f4f7fb;--panel:#fff;--soft:#e9f1f8;--line:#9aafc0;--text:#17324d;--muted:#52677b;--mint:#075b9d;--mint-ink:#fff;--danger:#b42318;}
-#shared-response-library-dialog #teaching-library-page {max-width:1440px;margin:auto;}
-:where(#shared-response-library-dialog) button {color:#17324d;background:#e9f1f8;border-color:#9aafc0;min-height:32px;}
-:where(#shared-response-library-dialog) button.primary {color:white;background:#075b9d;}
-:where(#shared-response-library-dialog) button[aria-pressed="true"] {color:white;background:#225ee3;}
-:where(#shared-response-library-dialog) input {color:#17324d;background:#fff;}
-#shared-response-library-dialog .form-note {color:#52677b;font-size:.82rem;}
-#shared-response-library-dialog .teaching-library-header h1 {color:#17324d;}
-#shared-response-library-dialog .teaching-library-tag-chip button {background:transparent;}
-#shared-response-library-dialog .teaching-library-error,#response-library-status.error {color:#b42318;}
 
 .rich-text-attachment{display:inline-flex;align-items:center;gap:.25rem;max-width:100%;vertical-align:middle;border:1px solid #aab8c5;border-radius:6px;padding:.15rem;margin:.2rem .1rem;background:transparent}
 .rich-text-attachment-download{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
@@ -138,9 +127,6 @@
 .library-extra-items{box-sizing:border-box;width:max-content;min-width:220px;max-width:min(280px,calc(100vw - 32px))}
 .library-extra-items a,.library-extra-items button{display:flex;width:100%;max-width:100%;align-items:center;justify-content:flex-start;min-height:34px;padding:6px 10px;border:0;border-radius:6px;background:transparent;color:#17324d;text-decoration:none;font-size:.88rem;font-weight:500;box-sizing:border-box;text-align:left}
 .library-extra-items a:hover,.library-extra-items button:hover{background:#e9f1f8;color:#075b9d}
-#shared-response-library-dialog{box-sizing:border-box;padding:0;overflow:auto}
-#shared-response-library-dialog #teaching-library-page{max-width:none;margin:0}
-#response-library-status{max-width:1320px;margin-inline:auto;padding-inline:1.5rem}
 @media(max-width:1120px) and (min-width:901px){
  .teaching-library-header{padding:6px 12px;gap:.45rem}
  .library-search{padding:0 .55rem;gap:.4rem}
@@ -269,7 +255,7 @@
 
 /* One viewport for instructional and response pickers, independent of the
    host page's default dialog width and the full library's editor styles. */
-dialog.library-picker:is(.unit-library-dialog,.library2-picker,#shared-response-library-dialog){
+dialog.library-picker:is(.unit-library-dialog,.feedback-picker){
   --lp-gap:clamp(16px,2.3vw,36px);
   --lp-line:#d9e4ec;
   --lp-blue:#075f9c;
@@ -360,7 +346,7 @@ dialog.library-picker::backdrop{background:rgb(12 34 54 / 62%);backdrop-filter:b
   .lp-pane{border-left:0}
 }
 @media(max-width:760px),(max-height:540px){
-  dialog.library-picker:is(.unit-library-dialog,.library2-picker,#shared-response-library-dialog){width:100vw;height:100dvh;border-radius:0}
+  dialog.library-picker:is(.unit-library-dialog,.feedback-picker){width:100vw;height:100dvh;border-radius:0}
   .lp-shell .lp-header,.lp-shell .lp-tools,.lp-shell .lp-bar,.lp-shell .lp-preview-head,.lp-shell .lp-footer{gap:8px;padding-block:7px}
   .lp-shell .lp-tools{padding-bottom:0}
   .lp-shell .lp-name{padding-left:8px;font-size:.94rem}

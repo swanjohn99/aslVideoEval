@@ -1,4 +1,4 @@
-// Inline feedback editor mounted directly inside Teacher Response Library cards.
+// Inline feedback editor mounted directly inside Feedback Library cards.
 // Reuses the shared rich-text editor, video recorder, playback speed controls,
 // and local-first video staging without introducing any Studio authoring route.
 import {button, el} from './views/controls.js';
@@ -269,7 +269,7 @@ export function createResponseInlineEditor({
       draft.asset_id = staged.asset_id;
       draft.video_replaced_at = Date.now();
       await loadVideoPreview(draft.asset_id);
-      onNotify('Video attached locally. Save to store in Teacher Response Library.');
+      onNotify('Video attached locally. Save to store in Feedback Library.');
     } catch (err) {
       setError(err?.message || 'Unable to attach video.');
     } finally {

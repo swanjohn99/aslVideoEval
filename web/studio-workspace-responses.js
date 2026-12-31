@@ -2,7 +2,7 @@ import {createResponseLibraryDialog} from './classes-data/response-library-dialo
 import {createLibraryCatalog} from './classes-data/library-catalog.js';
 import {createLibraryMediaResolver} from './classes-data/library-pending-media.js';
 import {runAddToLibrary} from './classes-data/library-copy.js';
-import {allocateLibrary2Id, library2Url} from './library-route.js';
+import {libraryUrl} from './library-route.js';
 import {commentDisplayText, hasPublicAnnotationContent, responsePlacementContent} from '../shared/classes-data/studio-records.js';
 
 export function mountResponseLibrary({$, storage, current, canEdit, changed, report, signal}) {
@@ -10,8 +10,8 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
   const save = $('feedback-save-library');
   const doc = add.ownerDocument;
   const dialog = doc.createElement('dialog');
-  dialog.className = 'library2-picker';
-  dialog.setAttribute('aria-label', 'Library2');
+  dialog.className = 'feedback-picker';
+  dialog.setAttribute('aria-label', 'Feedback Library');
   const badge = doc.createElement('a');
   badge.className = 'button secondary';
   badge.textContent = '🔗 Linked · Open source';
@@ -32,7 +32,7 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
     if (saving || !available() || !hasPublicAnnotationContent(current())) return;
     const entry = current();
     const accountId = storage.user?.id;
-    if (!accountId) return report('Sign in before saving to Library2.', true);
+    if (!accountId) return report('Sign in before saving to Feedback Library.', true);
     const text = commentDisplayText(entry).replace(/\s+/gu, ' ');
     const label = entry.purpose === 'timedInstruction' ? 'Instruction' : 'Feedback';
     const source = {
@@ -54,8 +54,8 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
         });
       }
       await runAddToLibrary({
-        catalog: copies, kind: 'response', source, options: {allocate: allocateLibrary2Id},
-        successMessage: 'Copy saved to Library2.'
+        catalog: copies, kind: 'response', source,
+        successMessage: 'Copy saved to Feedback Library.'
       });
     } catch {
       // The shared Classes action already showed the error toast.
@@ -72,8 +72,7 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
     try {
       doc.body.append(dialog);
       picker ??= createResponseLibraryDialog({
-        dialog, storage, library2: true,
-        canWrite: () => false,
+        dialog, storage,
         canChoose: entry => active() && !entry.asset_id?.startsWith('local:'),
         onChoose(entry) {
           if (!active()) return;
@@ -87,7 +86,7 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
         }
       });
       picker.setUser();
-      picker.open({select: true});
+      picker.open();
     } catch (error) { report(error.message, true); }
   }
   add.onclick = open;
@@ -109,12 +108,12 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
       const entry = current();
       const id = entry?.responseLibraryId;
       badge.hidden = detach.hidden = !id;
-      if (id) badge.href = library2Url + '&entry=' + encodeURIComponent(id);
+      if (id) badge.href = libraryUrl('response') + '&entry=' + encodeURIComponent(id);
       detach.disabled = !canEdit();
       add.disabled = !available();
       save.disabled = saving || !available() || !hasPublicAnnotationContent(entry);
-      add.title = id ? 'Detach before replacing linked content.' : 'Choose from Library2';
-      save.title = id ? 'Detach to save a new copy.' : 'Save only text and video to Library2';
+      add.title = id ? 'Detach before replacing linked content.' : 'Choose from Feedback Library';
+      save.title = id ? 'Detach to save a new copy.' : 'Save only text and video to Feedback Library';
       if (id) {
         $('feedback-note').readOnly = true;
         $('editor-upload').disabled = $('editor-record').disabled = true;

@@ -348,8 +348,8 @@ export function validateAnnotation(record, {
   };
   if (own(record, 'responseLibraryId')) {
     id(record.responseLibraryId, 'responseLibraryId');
-    if (!['timedInstruction','timedFeedback'].includes(record.purpose) || !record.responseLibraryId.startsWith('l2-')) {
-      fail('Invalid Library2 link.');
+    if (!['timedInstruction','timedFeedback'].includes(record.purpose)) {
+      fail('Invalid feedback link.');
     }
     validated.responseLibraryId = record.responseLibraryId;
   }

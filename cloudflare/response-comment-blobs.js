@@ -1251,7 +1251,7 @@ async function resolveFeedbackSources(db,teacherId,doc){
   if(!Array.isArray(rows)||rows.length>MAX_ANNOTATIONS_PER_BLOB)return null;
   const ids=[...new Set(rows.map(a=>a?.responseLibraryId).filter(Boolean))];
   if(!ids.length)return null;
-  if(ids.some(id=>!validId(id)||!id.startsWith('l2-')))throw err('INVALID_REQUEST','Invalid Library2 link.',400);
+  if(ids.some(id=>!validId(id)))throw err('INVALID_REQUEST','Invalid feedback link.',400);
   const sources=await db.prepare(`
     SELECT entry_id,revision,data FROM library_blobs
     WHERE owner_id=? AND library_type='response' AND entry_id IN (SELECT value FROM json_each(?))
@@ -1267,7 +1267,7 @@ async function resolveFeedbackSources(db,teacherId,doc){
     if(!id)continue;
     if(!entries.has(id)){delete annotation.responseLibraryId;continue;}
     try{annotation.content=responsePlacementContent(entries.get(id),annotation.id);}
-    catch{throw err('INVALID_REQUEST','Check the linked Library2 entry.',400);}
+    catch{throw err('INVALID_REQUEST','Check the linked Feedback Library entry.',400);}
   }
   return entries.size?JSON.stringify(revisions):null;
 }
@@ -1283,7 +1283,7 @@ export async function refreshLibrary2Feedback(database,owner=null,source=null){
       AND (? IS NULL OR b.teacher_id=?)
       AND EXISTS (
         SELECT 1 FROM json_each(r.library2_links) link
-        LEFT JOIN library_blobs src ON src.entry_id=link.key AND src.owner_id=b.teacher_id
+        LEFT JOIN library_blobs src ON src.entry_id=link.key AND src.owner_id=b.teacher_id AND src.library_type='response'
         WHERE (? IS NULL OR link.key=?) AND (src.revision IS NULL OR src.revision>link.value)
       )
     ORDER BY random() LIMIT 6

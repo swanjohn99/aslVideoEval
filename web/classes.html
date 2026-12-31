@@ -18,7 +18,7 @@
 <div class="classes-title"><h1>Classes</h1></div>
 <label class="class-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search selected classes, units, lessons and assignments</span><input id="class-search" type="search" placeholder="Search classes, units, lessons…" autocomplete="off"></label>
 <button id="add-class" class="primary" disabled>Create class</button><button id="add-class-from-library" class="secondary" disabled>Add class from Library</button>
-<details class="teaching-menu"><summary aria-label="More teaching tools">More..</summary><nav aria-label="Teaching tools"><a href="/slide-recorder/">Slide Recorder</a><a id="open-unit-library" href="/library?type=lesson">Lesson Library</a><a id="open-assignment-library" href="/library?type=assignment">Assignment Library</a><a href="/library?type=response">Teacher Response Library</a><a href="/library?type=response&amp;collection=library2" target="_blank" rel="noopener">Library2</a><a href="/library?type=unit">Unit Library</a><a href="/library?type=class">Class Library</a><button id="refresh" type="button" disabled><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"></path></svg>Refresh workspace</button></nav></details>
+<details class="teaching-menu"><summary aria-label="More teaching tools">More..</summary><nav aria-label="Teaching tools"><a href="/slide-recorder/">Slide Recorder</a><a id="open-unit-library" href="/library?type=lesson">Lesson Library</a><a id="open-assignment-library" href="/library?type=assignment">Assignment Library</a><a href="/library?type=feedback" target="_blank" rel="noopener">Feedback Library</a><a href="/library?type=unit">Unit Library</a><a href="/library?type=class">Class Library</a><button id="refresh" type="button" disabled><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"></path></svg>Refresh workspace</button></nav></details>
 </div>
 <nav id="account-actions" class="account-actions" aria-label="Account"><button id="save" class="primary" disabled hidden>Save changes</button><button id="discard-reload" type="button" class="secondary" disabled hidden>Discard changes and reload</button><!-- html-partial: background-activity.html --><div id="background-activity" class="activity-host" hidden><button type="button" class="quiet activity-toggle" data-activity-toggle aria-expanded="false" aria-controls="background-activity-panel"><span data-activity-symbol aria-hidden="true">✓</span> Activity <span data-activity-count aria-hidden="true"></span></button><section id="background-activity-panel" class="activity-popup" data-activity-panel aria-label="Background activity" hidden><div class="activity-popup-header"><h2>Activity</h2><button type="button" class="quiet" data-activity-close>× Close</button></div><p class="muted">Background work on this device · <a class="activity-help-link" data-testid="activity-help-link" href="/help#working-offline--pending-uploads" target="_blank" rel="noopener">Offline &amp; sync help</a></p><p data-activity-summary role="status" aria-live="polite"></p><div data-activity-list></div><details data-activity-history><summary>Recently completed (0)</summary><div data-activity-completed></div></details></section></div><!-- /html-partial --><!-- html-partial: account-menu-host.html --><div id="account-menu-host" hidden></div><!-- /html-partial --></nav>
 <a id="classes-back" class="button secondary" href="/studio" aria-label="Close Classes and return to review" title="Return to review">×</a>
@@ -281,75 +281,6 @@
       <button type="button" data-save>Save question</button>
     </dialog>
 </template><!-- /html-partial -->
-<dialog id="shared-response-library-dialog" aria-label="Teacher Response Library"><div id="teaching-library-host"><!-- html-partial: teaching-library.html --><template id="teaching-library-template">
-<section id="teaching-library-page" class="teaching-library-page" aria-label="Reusable teaching library" hidden>
-<div class="teaching-library-toolbar">
-  <div class="teaching-library-header">
-    <a class="library-brand" href="/" aria-label="VisiblyEd ClipResponse home"><span class="library-brand-mark" aria-hidden="true"><b></b><i></i><i></i><i></i></span>VisiblyEd</a><h1 id="teaching-library-heading">Lesson Library</h1>
-    <label class="library-search"><span aria-hidden="true">⌕</span><input id="teaching-library-search" type="search" placeholder="Search titles and descriptions…" autocomplete="off" aria-label="Search titles and descriptions"></label>
-    <button id="teaching-library-new-entry" class="primary" type="button">+ New entry</button>
-    <details class="library-extra-menu"><summary aria-label="More library tools">More…</summary><div class="library-extra-items">
-      <button id="teaching-library-import" type="button" class="secondary">Import library (.zip)</button>
-      <button id="teaching-library-export" type="button" class="secondary">Export library (.zip)</button>
-      <p class="form-note">Exports all saved entries, videos, attachments, and inline images as a .zip file.</p>
-    </div></details>
-    <div class="library-account-slot"></div><button id="teaching-library-close" class="secondary" type="button" aria-label="Back to Classes" title="Back to Classes">×</button>
-  </div>
-  <div id="teaching-library-tag-filters" class="teaching-library-tag-filters" role="group" aria-label="Filter by tags"><button id="teaching-library-favorites" type="button" class="secondary" aria-pressed="false">☆ Favorites</button></div>
-  <div class="teaching-library-search-row"><span id="teaching-library-count" class="teaching-library-count" aria-live="polite"></span><button id="teaching-library-clear-filters" class="quiet" type="button" hidden>Reset filters</button><span id="teaching-library-transfer-status" class="form-note" role="status" aria-live="polite"></span>
-  <input id="teaching-library-import-files" type="file" accept=".zip,application/zip" hidden></div>
-  <p id="teaching-library-help" class="form-note" hidden></p>
-    <p id="teaching-library-select-hint" class="form-note" hidden></p>
-</div>
-<section class="teaching-library-pending" hidden><h2>Preparing entries</h2><p class="form-note">These entries stay on this device until video sync finishes.</p><div></div></section>
-<div class="teaching-library-scroll"><div id="teaching-library-list" class="teaching-library-list" aria-label="Library entries"><div id="teaching-library-rows"></div></div></div>
-<div id="teaching-library-editor-home">
-  <article id="teaching-library-preview-panel" class="teaching-library-preview-panel" aria-label="Library entry editor" hidden>
-    <div class="library-entry-header">
-      <button id="teaching-library-collapse" type="button" class="secondary library-chevron" aria-expanded="true" aria-controls="teaching-library-editor-body" aria-label="Collapse editor">⌄</button>
-      <div class="library-entry-name"><div class="library-title-line"><span id="teaching-library-entry-type" class="library-content-icons"></span><input id="teaching-library-title" aria-label="Entry title" maxlength="200" autocomplete="off" placeholder="Enter a unique title" aria-describedby="teaching-library-title-help"><button id="teaching-library-rename" type="button" class="library-rename-trigger" aria-label="Rename entry" title="Rename entry">✎</button></div><div id="teaching-library-header-tags" class="library-tag-row"></div></div><div id="teaching-library-header-media" class="library-row-media"><button id="teaching-library-use" type="button" class="primary library-select-entry" disabled>Select</button><button id="teaching-library-record" class="secondary" type="button">Record video</button><button id="teaching-library-upload" class="secondary" type="button">Upload video</button><button id="teaching-library-edit" class="secondary" type="button" aria-expanded="true" aria-controls="teaching-library-editor-body">Edit</button></div>
-      <button id="teaching-library-editor-favorite" class="secondary teaching-library-favorite" type="button" aria-pressed="false" hidden>☆</button>
-      <details id="teaching-library-editor-extra" class="library-extra-menu" hidden><summary>Extra Options</summary><div class="library-extra-items"><button id="teaching-library-duplicate" type="button" class="secondary">Copy</button><button id="teaching-library-delete" type="button" class="secondary danger" hidden>Delete</button></div></details>
-    </div>
-    <div id="teaching-library-title-help" class="teaching-library-title-help" aria-live="polite" hidden>
-            <span id="teaching-library-title-warning"></span>
-            <button type="button" id="teaching-library-open-existing" class="quiet">Open existing entry</button>
-          </div>
-    <div id="teaching-library-editor-body" class="library-editor-body">
-      <div class="teaching-library-preview-layout">
-        <div class="teaching-library-description-section">
-        <label id="teaching-library-description-label" for="teaching-library-description">Description (rich text, inline images)</label>
-        <div class="teaching-library-formatting" role="toolbar" aria-label="Description formatting">
-          <button type="button" data-teaching-format="bold" class="secondary" title="Bold"><strong>B</strong></button>
-          <button type="button" data-teaching-format="italic" class="secondary" title="Italic"><em>I</em></button>
-          <button type="button" data-teaching-format="underline" class="secondary" title="Underline"><u>U</u></button>
-          <button type="button" data-teaching-format="insertUnorderedList" class="secondary" title="Bullet list">• List</button>
-          <button type="button" data-teaching-format="insertOrderedList" class="secondary" title="Numbered list">1. List</button>
-          <button type="button" id="teaching-library-insert-image" class="secondary">Insert image</button>
-          <input id="teaching-library-image-file" type="file" accept="image/*" multiple hidden>
-        </div>
-        <div id="teaching-library-description" class="teaching-library-description-editor"
-          role="textbox" aria-multiline="true" aria-labelledby="teaching-library-description-label"
-          contenteditable="false" data-placeholder="Write lesson instructions, notes, or add images…"></div>
-        <p class="form-note teaching-description-note">Optional if there is a video. Supported: formatted text, lists, up to six inline images, and downloadable files (up to 50 MB each).</p>
-      </div>
-        <div class="teaching-library-player-area"><label>Video</label><video id="teaching-library-preview" playsinline controls preload="none"></video>
-          <p id="teaching-library-empty-preview" class="library-empty-video">No video attached</p>
-          <div class="library-video-actions"><button id="teaching-library-remove-video" class="secondary" type="button" hidden>Remove video</button></div>
-        </div>
-      </div>
-      <div class="teaching-library-assessment-host"></div>
-      <section class="class-settings-section classes-studio-callout"><h3>Studio content</h3><p>Prompt text, video upload/recording, and timestamped comments or quiz checkpoints are edited in Studio.</p><button type="button" class="secondary classes-edit-in-studio">Edit in Studio</button></section>
-      <p id="teaching-library-validation-error" class="teaching-library-error" role="alert" hidden></p>
-      <div class="teaching-library-tools">
-        <span id="teaching-library-sync-status" class="form-note" role="status"></span>
-        <button id="teaching-library-clear" type="button" class="secondary">Cancel</button>
-        <button id="teaching-library-save" type="button" class="primary" disabled>Save</button>
-      </div>
-    </div>
-  </article>
-</div><input id="teaching-library-file" type="file" accept="video/*" hidden></section>
-</template><!-- /html-partial --></div></dialog>
 <!-- html-partial: studio-card.html -->  <template id="studio-comment-card-template">
     <article class="unit-comment"><header></header><p></p><footer><span class="unit-comment-actions"></span></footer></article>
   </template><!-- /html-partial -->

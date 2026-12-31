@@ -26,7 +26,7 @@ async function readSavedLibraries(accountId,revision){
   const libraries=new Map();
   const manifest=await createLibraryTransport().manifest();
   if(manifest.library_revision<revision)throw Error('The Library is still synchronizing. Refresh to retry.');
-  const types=manifest.entries.some(row=>row.library_type==='response'&&row.entry_id.startsWith('l2-'))
+  const types=manifest.entries.some(row=>row.library_type==='response')
     ?[...INSTRUCTIONAL_LIBRARY_TYPES,'response']:INSTRUCTIONAL_LIBRARY_TYPES;
   const batches=await Promise.all(types.map(type=>readSavedType(accountId,type,manifest)));
   for(const entries of batches){

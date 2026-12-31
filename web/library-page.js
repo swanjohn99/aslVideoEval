@@ -15,14 +15,13 @@ import {CloudflareStorage} from './cloudflare-storage.js';
 import {getAccountStatus} from './submission-settings.js';
 import {mountAccountMenu} from './account-menu.js';
 import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
-import {libraryType,libraryUrl,isLibrary2Page,library2Url} from './library-route.js';
+import {libraryType,libraryUrl} from './library-route.js';
 import {mountAuthoring} from './studio-authoring.js';
 import {scheduleAuthoringPreload} from './studio-authoring-preload.js';
 import {loadLibraryAuthoringTarget,saveLibraryAuthoringPatch} from './classes-data/library-authoring-source.js';
 import {createLibraryMediaResolver} from './classes-data/library-pending-media.js';
 
-const second=isLibrary2Page();
-const type=second?'response':libraryType(location.search);
+const type=['/library2','/library2/'].includes(location.pathname)?'response':libraryType(location.search);
 const libraryTiming=(stage,start,count=1)=>libraryWorkspaceModule.libraryTiming?.(stage,start,count);
 const sessionSnapshot=()=>typeof session?.snapshot==='function'?session.snapshot():null;
 const sessionActive=()=>session?(typeof session.snapshot==='function'?Boolean(session.snapshot()?.active):true):false;
@@ -65,7 +64,7 @@ async function boot(user=null){
   const startAccount=performance.now();
   const status=user?{user}:await getAccountStatus();
   libraryTiming('account',startAccount);
-  if(!status.user){location.replace('/login?next='+encodeURIComponent(second?library2Url:libraryUrl(type)));return;}
+  if(!status.user){location.replace('/login?next='+encodeURIComponent(libraryUrl(type)));return;}
   identity=status.user;
   storage.setUser(identity);
   const disposeActivity=mountBackgroundActivity(document.getElementById('background-activity'),{session:storage.mediaSession,accountId:identity.id});
@@ -75,17 +74,17 @@ async function boot(user=null){
   session=createActiveAppSession({prefix:libraryLockPrefix(blobType),onChange:s=>{if(s.state==='lost'){closeEmbeddedAuthoring();location.reload();}}});
   const start=async acquired=>{
     const owns=()=>acquired&&sessionActive()&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id));
-    catalog=createLibraryCatalog({accountId:identity.id,authorize,onSaved:isResponse&&!second?undefined:()=>syncLibraryClasses(identity.id),
+    catalog=createLibraryCatalog({accountId:identity.id,authorize,onSaved:()=>syncLibraryClasses(identity.id),
       canWrite:kind=>kind===blobType&&owns(),canExport:owns,resolveMedia:createLibraryMediaResolver({storage}),mediaStorage:storage});
     workspace=catalog.workspace(blobType);
     async function resume(){
-      if(!owns()||(isResponse&&!second))return;
+      if(!owns())return;
       const start=performance.now();
       try{await syncLibraryClasses(identity.id);}catch(error){console.warn(error);}
       finally{libraryTiming('class-sync',start);}
     }
-    if(acquired&&(!isResponse||second))void resume();
-    const reconnect=()=>{if(!isResponse||second)void resume();};
+    if(acquired)void resume();
+    const reconnect=()=>void resume();
     window.addEventListener('still-studio-online',reconnect);
     if(!offline){try{localStorage.setItem(marker,String(identity.id));}catch{}void registerLibraryOffline();}
     window.addEventListener('storage',event=>{
@@ -103,7 +102,7 @@ async function boot(user=null){
   libraryTiming('ownership',startLock);
   if(acquired||sessionSnapshot()?.state==='blocked')return start(acquired);
   const notice=document.createElement('div');$('teaching-library-host').append(notice);
-  const surface=isResponse?(second?'Library2':'Teacher Response Library'):blobType+' Library';
+  const surface=isResponse?'Feedback Library':blobType+' Library';
   void mountActiveAppNotice({host:notice,session,accountId:identity.id,surface,onReady:async()=>{notice.remove();await start(true);}}).start();
 }
 async function openLibraryAuthoring(target){
@@ -166,7 +165,7 @@ async function openLibraryAuthoring(target){
 }
 async function mount(){
   const isResponse=blobType==='response';
-  document.title=(isResponse?(second?'Library2':'Teacher Response Library'):blobType[0].toUpperCase()+blobType.slice(1)+' Library')+' · ClipResponse';
+  document.title=(isResponse?'Feedback Library':blobType[0].toUpperCase()+blobType.slice(1)+' Library')+' · ClipResponse';
   const main=document.querySelector?.('main.cloud-main');
   const selectedEntryId=new URLSearchParams(location.search).get('entry');
   const organizerTpl=/** @type {HTMLTemplateElement|null} */(document.getElementById('organizer-status-toolbar-template'))?.content?.firstElementChild;

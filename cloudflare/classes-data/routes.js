@@ -676,7 +676,7 @@ export async function handleClasses(req,env,user,path){
           save_id,
           data:bytes
         });
-        if(library_type==='response'&&entryId.startsWith('l2-')&&base_revision>0){
+        if(library_type==='response'&&base_revision>0){
           await refreshLibrary2Feedback(env.DB,owner,entryId).catch(e=>console.warn('Library2 refresh deferred',e.name));
         }
         return reply(receipt);

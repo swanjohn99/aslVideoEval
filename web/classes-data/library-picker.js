@@ -45,7 +45,8 @@ export function createLibraryPicker({dialog,root,heading,url,search,favorites,fi
   search.autofocus=true;
   search.setAttribute('aria-label',search.placeholder||'Search library');
   label.append(icon('search'),search);
-  tools.append(label,favorites,extra);
+  tools.append(label,favorites);
+  if(extra)tools.append(extra);
   const bar=el('div','lp-bar');
   filters.className='lp-tags';
   status.className='lp-status';
