@@ -50,7 +50,9 @@ select { max-width:100% }
 .done { color:color-mix(in srgb,var(--green) 52%,var(--ink)) }
 .empty { color:var(--quiet); font-weight:500 }
 .arrow { font-size:22px; color:var(--quiet) }
-.back { border:0; color:var(--blue); padding:0; font-weight:600; min-height:36px }
+#sort { font-size:14px; font-weight:600 }
+#sort small { margin-left:6px; font-weight:400 }
+.filters:first-child { margin-top:0 }
 details { margin:13px 0 17px; border-radius:8px; background:var(--warning-surface,#fff5e4); color:var(--warning-foreground,#674618); padding:10px 12px }
 summary { font-weight:600 }
 details p { margin-top:7px }
@@ -73,7 +75,7 @@ progress { width:105px; height:10px; accent-color:color-mix(in srgb,var(--green)
   .filters:has(button:nth-child(4)) { display:grid; grid-template-columns:1fr 1fr }
   .filters button { flex:auto; padding:7px }
   section { padding:12px }
-  input,select { width:100% }
+  input,select,#sort { width:100% }
   .arrow { display:none }
   h1 { font-size:21px }
 }
@@ -127,11 +129,12 @@ const assignments = Array.from({length:24},(_,id)=>{
 const lessonTitles = ['Formal and informal greetings','The manual alphabet','Time and sequence','Using space for directions','Name signs','Talking about plans','Role shifting','Describing locations'];
 const lessons = assignments.map((a,id)=>{
   const isPublic=[1,3,5,7,10,11,13,15,18,19,21,23].includes(id);
-  return {...a, title:lessonTitles[a.topic], public:isPublic,
-    students:a.students.map(s=>({...s, done:!isPublic&&s.done}))};
+  return {id,course:a.course,unit:a.unit,topic:a.topic,title:lessonTitles[a.topic],public:isPublic,
+    start:3+a.topic*2+id%3,
+    students:a.students.map(({id,name,video,both})=>({id,name,video,both}))};
 });
 const tabs={
-  lessons:{items:lessons,labels:['All','Needs review','Private','Public']},
+  lessons:{items:lessons,newest:true},
   assignments:{items:assignments,labels:['All','Needs review','All reviewed','No submissions']}
 };
 let tab='lessons', current=null, selected=null, studentFilter=0, studentQuery='';
@@ -142,12 +145,11 @@ const controls=byId('controls'), results=byId('results'), summary=byId('summary'
 const remaining = a=>a.students.filter(s=>!s.done).length;
 function matches(a,i){
   if(!i)return true;
-  if(i===1)return !a.public&&remaining(a)>0;
-  if(tab==='lessons')return i===2?!a.public:a.public;
+  if(i===1)return remaining(a)>0;
   return i===2?a.students.length>0&&!remaining(a):!a.students.length;
 }
 function context(a){
-  return a.course+' / '+a.unit+' · '+(tab==='lessons'?(a.public?'Public':'Private'):'Due '+a.due);
+  return a.course+' / '+a.unit+' · '+(tab==='lessons'?'Starts Jan '+a.start:'Due '+a.due);
 }
 const studentLabels=['All','Needs review','Reviewed'];
 function filters(labels,counts,active){
@@ -156,32 +158,33 @@ function filters(labels,counts,active){
   ).join('')+'</div>';
 }
 function render(){
-  for(const id of Object.keys(tabs))byId(id).setAttribute('aria-pressed',id===tab);
+  for(const id of Object.keys(tabs)){
+    byId(id).setAttribute('aria-pressed',id===tab);
+    const label=id==='lessons'?'Lessons':'Assignments';
+    byId(id).textContent=current&&id===tab?'‹ Back to '+id:label;
+  }
   const a=current;
   const instructionsOpen=controls.querySelector('details')?.open;
   if(!a){
     const pool=list.items.filter(item=>!list.course||item.course===list.course);
-    controls.innerHTML='<h1>All '+tab+'</h1>'+
-      filters(list.labels,list.labels.map((_,i)=>pool.filter(item=>matches(item,i)).length),list.filter)+
+    controls.innerHTML=(list.labels?filters(list.labels,list.labels.map((_,i)=>pool.filter(item=>matches(item,i)).length),list.filter):'')+
       '<div class="flex"><input type="search" id="search" placeholder="Find '+tab.slice(0,-1)+' or unit" aria-label="Find '+tab.slice(0,-1)+' or unit">'+
-      '<select id="course" aria-label="Filter by class"><option value="">All classes</option>'+courses.map(c=>'<option>'+c+'</option>').join('')+'</select></div>';
+      '<select id="course" aria-label="Filter by class"><option value="">All classes</option>'+courses.map(c=>'<option>'+c+'</option>').join('')+'</select>'+
+      (tab==='lessons'?'<button id="sort">Sort by start date <small>'+(list.newest?'↓ Newest first':'↑ Oldest first')+'</small></button>':'')+'</div>';
+    if(tab==='lessons')byId('sort').onclick=()=>{
+      list.newest=!list.newest; render(); byId('sort').focus();
+    };
     byId('course').value=list.course;
     byId('course').onchange=e=>{list.course=e.target.value; render(); byId('course').focus()};
   } else {
-    const left=remaining(a), total=a.students.length;
-    controls.innerHTML='<button class="back" id="back">‹ All '+tab+'</button>'+
-      '<h1>'+a.title+'</h1><div class="meta">'+context(a)+'</div>'+
+    const lesson=tab==='lessons', left=lesson?0:remaining(a), total=a.students.length;
+    controls.innerHTML='<h1>'+a.title+'</h1><div class="meta">'+context(a)+'</div>'+
       '<details><summary>Teacher instructions</summary><p>'+topics[a.topic][2]+'</p></details>'+
-      '<div class="flex discussion"><h2>'+(tab==='assignments'?'Student submissions':a.public?'Class discussion':'Private discussions')+'</h2>'+
-      (a.public?'<small class="push">Visible to the class</small>':total?'<small class="push">'+(total-left)+' of '+total+' reviewed</small><progress aria-label="Reviewed" max="'+total+'" value="'+(total-left)+'"></progress>':'')+'</div>'+
-      (total?(a.public?'':filters(studentLabels,[total,left,total-left],studentFilter))+
+      '<div class="flex discussion"><h2>'+(lesson?'Student comments':'Student submissions')+'</h2>'+
+      (lesson?'<small class="push">'+(a.public?'Students can see each other’s comments':'Students see only their own comments')+'</small>':total?'<small class="push">'+(total-left)+' of '+total+' reviewed</small><progress aria-label="Reviewed" max="'+total+'" value="'+(total-left)+'"></progress>':'')+'</div>'+
+      (total?(lesson?'':filters(studentLabels,[total,left,total-left],studentFilter))+
       '<div class="flex"><input type="search" id="search" placeholder="Find a student" aria-label="Find a student"></div>':'');
     if(instructionsOpen) controls.querySelector('details').open=true;
-    byId('back').onclick=()=>{
-      const id=current.id;
-      current=null; selected=null; render(); results.scrollTop=list.top;
-      (results.querySelector('[data-item="'+id+'"]')||byId('search')).focus({preventScroll:true});
-    };
   }
   const search=byId('search');
   if(search){
@@ -195,10 +198,10 @@ function render(){
   draw();
 }
 function itemRow(a){
-  const left=remaining(a);
+  const lesson=tab==='lessons', left=lesson?0:remaining(a);
   const label=!a.students.length?(tab==='lessons'?'No comments':'No submissions'):
-    a.public?a.students.length+' participants':left?left+' to review':'✓ All reviewed';
-  const tone=a.public||!a.students.length?'empty':left?'':'done';
+    lesson?a.students.reduce((n,s)=>n+(s.both?2:1),0)+' comments':left?left+' to review':'✓ All reviewed';
+  const tone=lesson||!a.students.length?'empty':left?'':'done';
   return '<button class="entry" data-item="'+a.id+'"><span class="copy"><strong>'+a.title+
     '</strong><small>'+context(a)+'</small></span><span class="status '+tone+'">'+label+
     '</span><span class="arrow">›</span></button>';
@@ -207,7 +210,7 @@ function response(s){
   const kind=tab==='lessons'?'comment':'submission';
   const video='<div class="placeholder">Video '+kind+' · 0:'+(23+s.id)+' · Preview only</div>';
   const reply=tab==='lessons'&&s.both?'<p class="reply"><strong>Ms. Ellis · Teacher</strong><br>What would you change if you were signing to a new classmate?</p>':'';
-  const review=current.public?'':'<button class="primary" data-toggle="'+s.id+'">'+
+  const review=tab==='lessons'?'':'<button class="primary" data-toggle="'+s.id+'">'+
     (s.done?'Reopen review':'Mark review done')+'</button>';
   return '<div class="response">'+(s.both||!s.video?'<small>Written '+kind+'</small><p>'+written[current.topic]+'</p>'+reply:'')+
     (s.both||s.video?video:'')+'<div class="flex">'+review+
@@ -219,7 +222,7 @@ function studentRow(s){
     '<span class="avatar">'+s.name.split(' ').map(word=>word[0]).join('')+'</span>'+
     '<span class="copy"><strong>'+s.name+'</strong><small>'+(s.both?'Written + video':s.video?'Video':'Written')+
     ' · Jan '+(5+current.topic*2)+' · '+(4-Math.floor(s.id/10))+':'+(59-s.id)+' PM</small></span>'+
-    (current.public?'<span class="meta">'+(s.both?'2 comments':'1 comment')+'</span>':
+    (tab==='lessons'?'<span class="meta">'+(s.both?'2 comments':'1 comment')+'</span>':
       '<span class="status '+(s.done?'done':'')+'">'+(s.done?'✓ Reviewed':'Needs review')+'</span>')+
     '<span class="arrow">'+(open?'⌃':'⌄')+'</span></button>'+(open?response(s):'');
 }
@@ -228,13 +231,15 @@ function draw(){
   if(!current){
     visible=list.items.filter(a=>(!list.course||list.course===a.course)&&matches(a,list.filter)&&
       (a.title+' '+a.unit).toLowerCase().includes(list.query.trim().toLowerCase()));
+    if(tab==='lessons')visible.sort((a,b)=>list.newest?b.start-a.start:a.start-b.start);
     results.innerHTML=visible.map(itemRow).join('');
     summary.textContent=visible.length+' of '+list.items.length+' '+tab;
   } else {
     visible=current.students.filter(s=>(!studentFilter||Number(s.done)+1===studentFilter)&&
-      s.name.toLowerCase().includes(studentQuery.trim().toLowerCase())).sort((a,b)=>Number(a.done)-Number(b.done));
+      s.name.toLowerCase().includes(studentQuery.trim().toLowerCase()));
+    if(tab==='assignments')visible.sort((a,b)=>Number(a.done)-Number(b.done));
     results.innerHTML=visible.map(studentRow).join('');
-    summary.textContent=current.public?visible.length+' of '+current.students.length+' participants':
+    summary.textContent=tab==='lessons'?visible.length+' of '+current.students.length+' participants':
       remaining(current)===1?'1 student needs review':remaining(current)+' students need review';
   }
   if(!visible.length) results.innerHTML='<p class="notice">'+
@@ -260,7 +265,7 @@ results.addEventListener('click',event=>{
   const data=button.dataset;
   if('item' in data){
     list.top=results.scrollTop; current=list.items[data.item]; studentQuery=''; studentFilter=0;
-    selected=null; render(); byId('back').focus();
+    selected=null; render(); byId(tab).focus();
   } else if('student' in data){
     const student=current.students[data.student];
     selected=selected===student?null:student;
@@ -283,9 +288,11 @@ results.addEventListener('click',event=>{
   }
 });
 for(const id of Object.keys(tabs)) byId(id).onclick=()=>{
+  const returning=current&&tab===id?current:null;
   if(!current)list.top=results.scrollTop;
   tab=id; list=tabs[id]; current=null; selected=null;
   render(); results.scrollTop=list.top;
+  if(returning)(results.querySelector('[data-item="'+returning.id+'"]')||byId('search')).focus({preventScroll:true});
 };
 render();
 </script>
