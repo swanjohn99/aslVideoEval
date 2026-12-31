@@ -1,7 +1,7 @@
 /* Teacher Studio uses one right column: the list or one item header + its
    existing discussion. Do not move or remount the live discussion DOM. */
 .teacher-content-button{
-  display:flex;align-items:center;gap:8px;width:100%;min-width:0;
+  display:flex;align-items:center;gap:8px;flex:0 0 auto;width:100%;min-width:0;height:auto;
   padding:7px 9px;min-height:44px;text-align:left;border:1px solid var(--line);
   border-radius:7px;background:var(--panel);color:var(--text);
 }
@@ -32,7 +32,7 @@
 }
 .workspace.teacher-right-navigation #written-review-panel{grid-column:1;grid-row:1/-1}
 .workspace.teacher-right-navigation #video-list,
-.workspace.teacher-right-navigation #lesson-list{gap:5px}
+.workspace.teacher-right-navigation #lesson-list{display:flex;flex-direction:column;gap:5px}
 .workspace.teacher-content-expanded #video-list-panel>.video-list-heading,
 .workspace.teacher-content-expanded #video-list,
 .workspace.teacher-content-expanded #studio-lessons-panel{display:none!important}
