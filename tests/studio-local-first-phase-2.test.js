@@ -219,9 +219,9 @@ test('2. Written composer drafts: save, reload, restore, clear, attachment-only,
   assert.equal(composerDraftTargetId(assignment, videoIntent, {isTeacher: false}), null);
   assert.ok(loadComposerDraft(webStorage, 'stu-1', studentTarget));
 
-  // Teacher feedback draft for student A never leaks into student B's context.
-  const feedbackA = {purpose: 'generalFeedback', studentId: 'stu-a', parentId: 'sub-a', targetLabel: 'Alice'};
-  const feedbackB = {purpose: 'generalFeedback', studentId: 'stu-b', parentId: 'sub-b', targetLabel: 'Bob'};
+  // Teacher reply draft for student A never leaks into student B's context.
+  const feedbackA = {purpose: 'discussion', studentId: 'stu-a', parentId: 'sub-a', targetLabel: 'Alice'};
+  const feedbackB = {purpose: 'discussion', studentId: 'stu-b', parentId: 'sub-b', targetLabel: 'Bob'};
   const targetA = composerDraftTargetId(assignment, feedbackA, {isTeacher: true});
   const targetB = composerDraftTargetId(assignment, feedbackB, {isTeacher: true});
   assert.notEqual(targetA, targetB);

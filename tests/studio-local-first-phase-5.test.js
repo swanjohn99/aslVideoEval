@@ -11,7 +11,6 @@ import {
   resolveTeacherFeedbackDeliveryState
 } from '../web/teacher-feedback-controller.js';
 import {
-  acceptTeacherGeneralFeedbackVideo,
   acceptTeacherTimedFeedbackVideo,
   buildStudioRecordOwner
 } from '../web/unit-discussion.js';
@@ -197,23 +196,6 @@ function makeMemoryStorage() {
   };
 }
 
-function makeGeneralFeedback({id, studentId = 'student-a', parentId = 'sub-a', text = 'Great signing!', status = 'draft', now = 3000}) {
-  return {
-    id,
-    owner: buildStudioRecordOwner({class_id: 'c1', id: 'a1'}, studentId),
-    authorId: 'teacher-1',
-    authorRole: 'teacher',
-    purpose: 'generalFeedback',
-    content: {richText: createRichTextParagraph(text), videos: []},
-    status,
-    parentId,
-    videoInstanceId: null,
-    timestampMs: null,
-    createdAt: now,
-    updatedAt: now
-  };
-}
-
 function makeTimedFeedback({id, studentId = 'student-a', videoInstanceId = 'svid-a', timestampMs = 1500, text = '', privateNote = null, status = 'draft', now = 3000}) {
   return {
     id,
@@ -238,7 +220,7 @@ function makeIdbStorage(idb, accountId, fixture) {
   );
 }
 
-test('1. Immediate local video acceptance (general & timed) while upload/server stalled: stays draft, playable locally, preserves written draft & private note, domain pin protected', async t => {
+test('1. Immediate local video acceptance (timed) while upload/server stalled: stays draft, playable locally, preserves written draft & private note, domain pin protected', async t => {
   const idb = new IDBFactory();
   const mediaStore = createBrowserMediaStore({indexedDB: idb, dbName: 'p5-t1-media', accountId: 'teacher-1'});
   const session = makeFakeSession(mediaStore, 'teacher-1');
@@ -258,33 +240,13 @@ test('1. Immediate local video acceptance (general & timed) while upload/server 
   });
   t.after(() => feedbackStore.close());
 
-  // Unfinished written general feedback draft in studio-draft-state.js
-  saveComposerDraft(draftStorage, 'teacher-1', 'c1:a1:teacher:generalFeedback:student-a:sub-a:', {
-    rich_text: createRichTextParagraph('Unfinished written feedback'),
-    body: 'Unfinished written feedback'
+  // Unfinished written reply draft in studio-draft-state.js
+  saveComposerDraft(draftStorage, 'teacher-1', 'c1:a1:teacher:discussion:student-a:sub-a:', {
+    rich_text: createRichTextParagraph('Unfinished written reply'),
+    body: 'Unfinished written reply'
   });
 
   const selected = {class_id: 'c1', id: 'a1', is_assignment: true};
-  const generalFile = new File([new Uint8Array([1, 2, 3, 4, 5])], 'general-fb.webm', {type: 'video/webm'});
-  const generalAccepted = await acceptTeacherGeneralFeedbackVideo({
-    file: generalFile,
-    storage,
-    feedbackStore,
-    userId: 'teacher-1',
-    selected,
-    studentId: 'student-a',
-    parentId: 'sub-a',
-    expectedTeacherRevision: 0
-  });
-
-  assert.equal(generalAccepted.comment.status, 'draft', 'accepting general feedback video must NOT auto-publish');
-  assert.ok(generalAccepted.localRef.startsWith('local:'));
-  // Playable immediately from local bytes with zero network calls
-  const genBlob = await readLocalMediaBlob(generalAccepted.localRef, {session, owner: 'teacher-1'});
-  assert.equal(genBlob.size, 5);
-  // Unfinished written draft remains intact
-  const keptDraft = loadComposerDraft(draftStorage, 'teacher-1', 'c1:a1:teacher:generalFeedback:student-a:sub-a:');
-  assert.equal(keptDraft?.body, 'Unfinished written feedback');
 
   // Timed feedback video acceptance preserves written feedback & privateNote and stays draft
   const timedBase = makeTimedFeedback({
@@ -311,20 +273,22 @@ test('1. Immediate local video acceptance (general & timed) while upload/server 
   assert.equal(timedAccepted.annotation.content.videos[0].assetId, timedAccepted.localRef);
   const timedBlob = await readLocalMediaBlob(timedAccepted.localRef, {session, owner: 'teacher-1'});
   assert.equal(timedBlob.size, 4);
+  // Unfinished written draft remains intact
+  const keptDraft = loadComposerDraft(draftStorage, 'teacher-1', 'c1:a1:teacher:discussion:student-a:sub-a:');
+  assert.equal(keptDraft?.body, 'Unfinished written reply');
 
   // Domain pin protects media from eviction even if upload completes before domain ack
-  const genMedia = await mediaStore.getMedia(generalAccepted.mediaId, 'teacher-1');
-  assert.ok(genMedia.pins.some(p => isProtectedDomainPin(p) && p.startsWith(DOMAIN_MEDIA_PIN_PREFIX)));
-  await mediaStore.completeJob(generalAccepted.jobId, {asset_id: 'r2-gen-1'}, 'teacher-1');
+  const timedMedia = await mediaStore.getMedia(timedAccepted.mediaId, 'teacher-1');
+  assert.ok(timedMedia.pins.some(p => isProtectedDomainPin(p) && p.startsWith(DOMAIN_MEDIA_PIN_PREFIX)));
+  await mediaStore.completeJob(timedAccepted.jobId, {asset_id: 'r2-timed-1'}, 'teacher-1');
   await mediaStore.evictDisposableMedia({allowCompleted: true, owner: 'teacher-1'});
-  assert.ok(await mediaStore.readBlob(generalAccepted.mediaId, 'teacher-1'), 'domain pin must retain local bytes until ack');
+  assert.ok(await mediaStore.readBlob(timedAccepted.mediaId, 'teacher-1'), 'domain pin must retain local bytes until ack');
 
-  // Projected state renders both immediately and distinguishes local save from server-confirmed publication
+  // Projected state renders immediately and distinguishes local save from server-confirmed publication
   const state = await feedbackStore.getStudentState('a1', 'student-a');
-  assert.equal(state.projected.comments.length, 1);
   assert.equal(state.projected.annotations.length, 1);
   assert.equal(state.locked, false, 'student lock must not be set before server confirmation');
-  const delivery = resolveTeacherFeedbackDeliveryState(state.projected.comments[0], {
+  const delivery = resolveTeacherFeedbackDeliveryState(state.projected.annotations[0], {
     pendingOps: state.pending_ops,
     review: state.review,
     serverDoc: state.serverDoc
@@ -344,12 +308,12 @@ test('2. Real D1 saveTeacherFeedback: draft save locks student & stays private; 
   });
   t.after(() => feedbackStore.close());
 
-  // 1. Save draft general feedback + draft timed feedback with privateNote
-  const gfDraft = makeGeneralFeedback({id: 'gf-1', text: 'Draft general feedback', status: 'draft'});
-  const tfPrivateOnly = makeTimedFeedback({id: 'tf-priv', text: '', privateNote: 'Teacher-only note', status: 'draft'});
-  const tfPublicAndPrivate = makeTimedFeedback({id: 'tf-pub', text: 'Great facial expression', privateNote: 'Secret rubric', status: 'draft'});
+  // 1. Save draft timed feedback items (private-only, draft-only, and one to publish)
+  const tfDraftOther = makeTimedFeedback({id: 'tf-draft', timestampMs: 1100, text: 'Draft timed feedback', status: 'draft'});
+  const tfPrivateOnly = makeTimedFeedback({id: 'tf-priv', timestampMs: 1200, text: '', privateNote: 'Teacher-only note', status: 'draft'});
+  const tfPublicAndPrivate = makeTimedFeedback({id: 'tf-pub', timestampMs: 1500, text: 'Great facial expression', privateNote: 'Secret rubric', status: 'draft'});
 
-  await feedbackStore.upsertGeneralFeedback({classId: 'c1', assignmentId: 'a1', studentId: 'student-a', comment: gfDraft, publish: false});
+  await feedbackStore.upsertTimedFeedback({classId: 'c1', assignmentId: 'a1', studentId: 'student-a', annotation: tfDraftOther, publish: false});
   await feedbackStore.upsertTimedFeedback({classId: 'c1', assignmentId: 'a1', studentId: 'student-a', annotation: tfPrivateOnly, publish: false});
   await feedbackStore.upsertTimedFeedback({classId: 'c1', assignmentId: 'a1', studentId: 'student-a', annotation: tfPublicAndPrivate, publish: false});
 
@@ -373,12 +337,11 @@ test('2. Real D1 saveTeacherFeedback: draft save locks student & stays private; 
   assert.equal(studentView.locked, true, 'nonempty server-saved draft triggers student editing lock');
   assert.equal(studentView.published_feedback_data, null, 'draft feedback must remain private');
 
-  // 2. Explicitly publish ONLY tf-pub (gf-1 and tf-priv must stay draft/private)
+  // 2. Explicitly publish ONLY tf-pub (tf-draft and tf-priv must stay draft/private)
   await feedbackStore.publishFeedback({classId: 'c1', assignmentId: 'a1', studentId: 'student-a', publishIds: ['tf-pub']});
   await feedbackStore.flushPending('a1', 'student-a');
 
   studentView = await loadStudentResponse(db, 'student-a', 'a1');
-  assert.equal(studentView.published_feedback_data.comments.length, 0, 'unpublished general feedback must stay private');
   assert.equal(studentView.published_feedback_data.annotations.length, 1);
   assert.equal(studentView.published_feedback_data.annotations[0].id, 'tf-pub');
   assert.equal(studentView.published_feedback_data.annotations[0].privateNote, undefined, 'privateNote must never be exposed to students');
@@ -392,20 +355,20 @@ test('2. Real D1 saveTeacherFeedback: draft save locks student & stays private; 
     true
   );
   assert.equal(
-    resolveTeacherFeedbackDeliveryState(stAfterPub.projected.comments[0], {
+    resolveTeacherFeedbackDeliveryState(stAfterPub.projected.annotations.find(a => a.id === 'tf-draft'), {
       pendingOps: stAfterPub.pending_ops, review: stAfterPub.review, serverDoc: stAfterPub.serverDoc
     }).state,
     'saved_draft'
   );
 
-  // 3. Edit already-published tf-pub -> preserves published status & updates student view while gf-1 stays draft
+  // 3. Edit already-published tf-pub -> preserves published status & updates student view while tf-draft stays draft
   const editedPub = {...stAfterPub.projected.annotations.find(a => a.id === 'tf-pub'), content: {richText: createRichTextParagraph('Updated public feedback'), videos: []}};
   await feedbackStore.upsertTimedFeedback({classId: 'c1', assignmentId: 'a1', studentId: 'student-a', annotation: editedPub, publish: false});
   await feedbackStore.flushPending('a1', 'student-a');
 
   studentView = await loadStudentResponse(db, 'student-a', 'a1');
   assert.equal(studentView.published_feedback_data.annotations[0].content.richText[0].children[0].text, 'Updated public feedback');
-  assert.equal(studentView.published_feedback_data.comments.length, 0);
+  assert.equal(studentView.published_feedback_data.annotations.length, 1);
   // Ensure teacher still has privateNote on server
   const teacherRow = await loadTeacherStudentResponse(db, 'teacher-1', 'a1', 'student-a');
   assert.equal(teacherRow.teacher_feedback_data.annotations.find(a => a.id === 'tf-pub').privateNote, 'Secret rubric');
@@ -434,14 +397,14 @@ test('3. Publication ordering with pending video upload, missed-notification rec
 
   const selected = {class_id: 'c1', id: 'a1', is_assignment: true};
   const file = new File([new Uint8Array([1, 2, 3])], 'clip.webm', {type: 'video/webm'});
-  const accepted = await acceptTeacherGeneralFeedbackVideo({
+  const accepted = await acceptTeacherTimedFeedbackVideo({
     file,
     storage,
     feedbackStore,
     userId: 'teacher-1',
     selected,
     studentId: 'student-a',
-    parentId: 'sub-a',
+    annotation: makeTimedFeedback({id: 'tf-vid-1', timestampMs: 1200}),
     expectedTeacherRevision: 0
   });
 
@@ -450,7 +413,7 @@ test('3. Publication ordering with pending video upload, missed-notification rec
     classId: 'c1',
     assignmentId: 'a1',
     studentId: 'student-a',
-    publishIds: [accepted.comment.id]
+    publishIds: [accepted.annotation.id]
   });
   assert.equal(pubRes.depends_on_request_id, accepted.clientRequestId);
   assert.equal(pubRes.expected_teacher_revision, null);
@@ -459,7 +422,7 @@ test('3. Publication ordering with pending video upload, missed-notification rec
   await feedbackStore.flushPending('a1', 'student-a');
   let st = await feedbackStore.getStudentState('a1', 'student-a');
   assert.equal(st.pending_ops.length, 2);
-  const del = resolveTeacherFeedbackDeliveryState(st.projected.comments[0], {
+  const del = resolveTeacherFeedbackDeliveryState(st.projected.annotations[0], {
     pendingOps: st.pending_ops, review: st.review, serverDoc: st.serverDoc
   });
   assert.equal(del.serverConfirmedPublished, false);
@@ -474,8 +437,8 @@ test('3. Publication ordering with pending video upload, missed-notification rec
   assert.deepEqual(st.review, []);
   assert.equal(st.pending_ops.length, 0);
   assert.equal(st.teacherRevision, 2);
-  assert.equal(st.serverDoc.comments[0].content.videos[0].assetId, 'r2-fb-vid-1');
-  assert.equal(st.serverDoc.comments[0].status, 'published');
+  assert.equal(st.serverDoc.annotations[0].content.videos[0].assetId, 'r2-fb-vid-1');
+  assert.equal(st.serverDoc.annotations[0].status, 'published');
 
   // Domain pin released after server acknowledgement
   const mediaRec = await mediaStore.getMedia(accepted.mediaId, 'teacher-1');
@@ -503,17 +466,18 @@ test('4. Interrupted acceptance, retry idempotency, and startup intent recovery 
 
   const selected = {class_id: 'c1', id: 'a1', is_assignment: true};
   const file = new File([new Uint8Array([4, 5, 6])], 'fb-crash.webm', {type: 'video/webm'});
+  const ann = makeTimedFeedback({id: 'tf-crash', timestampMs: 1400});
 
   // Simulate crash after acceptMedia before store write
   await assert.rejects(
-    acceptTeacherGeneralFeedbackVideo({
+    acceptTeacherTimedFeedbackVideo({
       file,
       storage,
       feedbackStore,
       userId: 'teacher-1',
       selected,
       studentId: 'student-a',
-      parentId: 'sub-a',
+      annotation: ann,
       onBeforeStoreWrite: () => { throw new Error('Simulated crash before IDB write'); }
     }),
     /Simulated crash/
@@ -524,20 +488,20 @@ test('4. Interrupted acceptance, retry idempotency, and startup intent recovery 
   assert.equal(rec.recovered.recovered, 1);
 
   // Retrying the same File object reuses the exact same identity and deduplicates cleanly
-  const retry = await acceptTeacherGeneralFeedbackVideo({
+  const retry = await acceptTeacherTimedFeedbackVideo({
     file,
     storage,
     feedbackStore,
     userId: 'teacher-1',
     selected,
     studentId: 'student-a',
-    parentId: 'sub-a'
+    annotation: ann
   });
   assert.equal(retry.receipt.deduped, true);
 
   const st = await feedbackStore.getStudentState('a1', 'student-a');
   assert.equal(st.pending_ops.length, 1, 'must produce exactly one queued op');
-  assert.equal(st.projected.comments.length, 1, 'must produce exactly one comment');
+  assert.equal(st.projected.annotations.length, 1, 'must produce exactly one annotation');
   const jobs = await mediaStore.listJobs('teacher-1');
   assert.equal(jobs.length, 1, 'must produce exactly one upload job');
 });
@@ -562,24 +526,24 @@ test('5. Lost server acknowledgement advances queue without duplicate and unlock
   });
   t.after(() => feedbackStore.close());
 
-  const c1 = makeGeneralFeedback({id: 'gf-lost-1', text: 'First draft'});
-  const c2 = makeGeneralFeedback({id: 'gf-lost-2', text: 'Second draft'});
-  await feedbackStore.upsertGeneralFeedback({classId: 'c1', assignmentId: 'a1', studentId: 'student-a', comment: c1});
-  await feedbackStore.upsertGeneralFeedback({classId: 'c1', assignmentId: 'a1', studentId: 'student-a', comment: c2});
+  const a1 = makeTimedFeedback({id: 'tf-lost-1', timestampMs: 1100, text: 'First draft'});
+  const a2 = makeTimedFeedback({id: 'tf-lost-2', timestampMs: 1200, text: 'Second draft'});
+  await feedbackStore.upsertTimedFeedback({classId: 'c1', assignmentId: 'a1', studentId: 'student-a', annotation: a1});
+  await feedbackStore.upsertTimedFeedback({classId: 'c1', assignmentId: 'a1', studentId: 'student-a', annotation: a2});
 
-  // First flush commits c1 on server, then drops ack -> both stay queued
+  // First flush commits a1 on server, then drops ack -> both stay queued
   await feedbackStore.flushPending('a1', 'student-a');
   let st = await feedbackStore.getStudentState('a1', 'student-a');
   assert.equal(st.pending_ops.length, 2);
   assert.equal(st.pending_ops[0].attempted, true);
 
-  // Second flush replays c1 (replayed: true), advances queue, unlocks c2 at rev 1, commits c2 at rev 2
+  // Second flush replays a1 (replayed: true), advances queue, unlocks a2 at rev 1, commits a2 at rev 2
   await feedbackStore.flushPending('a1', 'student-a');
   st = await feedbackStore.getStudentState('a1', 'student-a');
   assert.deepEqual(st.review, []);
   assert.equal(st.pending_ops.length, 0);
   assert.equal(st.teacherRevision, 2);
-  assert.deepEqual(st.serverDoc.comments.map(c => c.id), ['gf-lost-1', 'gf-lost-2']);
+  assert.deepEqual(st.serverDoc.annotations.map(a => a.id), ['tf-lost-1', 'tf-lost-2']);
 });
 
 test('6. Concurrent edit conflict preserves dependent chain in review[], retains media pin, never overwrites newer remote, and Saved Work discard releases pin', async t => {
@@ -602,25 +566,25 @@ test('6. Concurrent edit conflict preserves dependent chain in review[], retains
 
   const selected = {class_id: 'c1', id: 'a1', is_assignment: true};
   const file = new File([new Uint8Array([7, 7, 7])], 'conflict.webm', {type: 'video/webm'});
-  const accepted = await acceptTeacherGeneralFeedbackVideo({
+  const accepted = await acceptTeacherTimedFeedbackVideo({
     file,
     storage,
     feedbackStore,
     userId: 'teacher-1',
     selected,
     studentId: 'student-a',
-    parentId: 'sub-a',
+    annotation: makeTimedFeedback({id: 'tf-conflict', timestampMs: 1300}),
     expectedTeacherRevision: 0
   });
-  await feedbackStore.publishFeedback({classId: 'c1', assignmentId: 'a1', studentId: 'student-a', publishIds: [accepted.comment.id]});
+  await feedbackStore.publishFeedback({classId: 'c1', assignmentId: 'a1', studentId: 'student-a', publishIds: [accepted.annotation.id]});
   await mediaStore.completeJob(accepted.jobId, {asset_id: 'r2-conflict-vid'}, 'teacher-1');
 
   // Another device commits rev 1 on the server first
-  const remoteComment = makeGeneralFeedback({id: 'remote-gf', text: 'Remote teacher edit', status: 'published'});
+  const remoteAnn = makeTimedFeedback({id: 'remote-tf', timestampMs: 1600, text: 'Remote teacher edit', status: 'published'});
   await saveTeacherFeedback(db, 'teacher-1', 'a1', 'student-a', {
     expected_teacher_revision: 0,
     client_request_id: 'remote-req-1',
-    teacher_feedback: feedbackDocument({comments: [remoteComment]}),
+    teacher_feedback: feedbackDocument({annotations: [remoteAnn]}),
     publish: true,
     publish_all: true
   }, 6500);
@@ -637,7 +601,7 @@ test('6. Concurrent edit conflict preserves dependent chain in review[], retains
 
   // Remote server document was NOT overwritten
   const serverRow = await loadTeacherStudentResponse(db, 'teacher-1', 'a1', 'student-a');
-  assert.deepEqual(serverRow.teacher_feedback_data.comments.map(c => c.id), ['remote-gf']);
+  assert.deepEqual(serverRow.teacher_feedback_data.annotations.map(a => a.id), ['remote-tf']);
 
   // Media pin is RETAINED while preserved in review[]
   let mediaRec = await mediaStore.getMedia(accepted.mediaId, 'teacher-1');
@@ -661,9 +625,9 @@ test('7. IndexedDB draft survives reopening and monotonic refresh', async t => {
     accountId: 'teacher-1', storage: makeIdbStorage(idb, 'teacher-1', 'p5-t7'), autoFlush: false
   });
   const first = open();
-  await first.upsertGeneralFeedback({
+  await first.upsertTimedFeedback({
     classId: 'c1', assignmentId: 'a1', studentId: 'student-a', clientRequestId: 'draft-req-1',
-    comment: makeGeneralFeedback({id: 'draft-gf', text: 'Local draft'})
+    annotation: makeTimedFeedback({id: 'draft-tf', text: 'Local draft'})
   });
   first.close();
   const feedbackStore = open();
@@ -678,25 +642,25 @@ test('7. IndexedDB draft survives reopening and monotonic refresh', async t => {
   });
   assert.equal(st.pending_ops.length, 1);
   assert.equal(st.pending_ops[0].client_request_id, 'draft-req-1');
-  assert.equal(st.projected.comments[0].id, 'draft-gf');
+  assert.equal(st.projected.annotations[0].id, 'draft-tf');
   // Monotonic refresh: newer server rev 3 is never rolled back by stale rev 1
-  const rev3Comment = makeGeneralFeedback({id: 'rev3-gf', text: 'Newer server feedback', status: 'published'});
+  const rev3Ann = makeTimedFeedback({id: 'rev3-tf', studentId: 'student-b', videoInstanceId: 'svid-b', text: 'Newer server feedback', status: 'published'});
   await feedbackStore.syncServerState({
     classId: 'c1',
     assignmentId: 'a1',
     studentId: 'student-b',
-    canonicalFeedback: {comments: [rev3Comment]},
+    canonicalFeedback: {annotations: [rev3Ann]},
     teacherRevision: 3
   });
   const stale = await feedbackStore.syncServerState({
     classId: 'c1',
     assignmentId: 'a1',
     studentId: 'student-b',
-    canonicalFeedback: {comments: []},
+    canonicalFeedback: {annotations: []},
     teacherRevision: 1
   });
   assert.equal(stale.teacherRevision, 3);
-  assert.equal(stale.serverDoc.comments[0].id, 'rev3-gf');
+  assert.equal(stale.serverDoc.annotations[0].id, 'rev3-tf');
 });
 
 test('8. Independent student synchronization and account isolation', async t => {
@@ -724,21 +688,21 @@ test('8. Independent student synchronization and account isolation', async t => 
 
   const selected = {class_id: 'c1', id: 'a1', is_assignment: true};
   // Student A has an indefinitely stalled video upload
-  await acceptTeacherGeneralFeedbackVideo({
+  await acceptTeacherTimedFeedbackVideo({
     file: new File([new Uint8Array([1, 2])], 'stalled.webm', {type: 'video/webm'}),
     storage,
     feedbackStore: store1,
     userId: 'teacher-1',
     selected,
     studentId: 'student-a',
-    parentId: 'sub-a'
+    annotation: makeTimedFeedback({id: 'tf-stalled-a', timestampMs: 1100})
   });
   // Student B has written feedback ready to sync
-  await store1.upsertGeneralFeedback({
+  await store1.upsertTimedFeedback({
     classId: 'c1',
     assignmentId: 'a1',
     studentId: 'student-b',
-    comment: makeGeneralFeedback({id: 'gf-b', studentId: 'student-b', parentId: 'sub-b', text: 'Nice job Bob!'})
+    annotation: makeTimedFeedback({id: 'tf-b', studentId: 'student-b', videoInstanceId: 'svid-b', text: 'Nice job Bob!'})
   });
 
   await store1.flushPending();
@@ -752,5 +716,5 @@ test('8. Independent student synchronization and account isolation', async t => 
   // Account isolation: teacher-2 cannot see teacher-1's feedback
   const t2A = await store2.getStudentState('a1', 'student-a');
   assert.equal(t2A.pending_ops.length, 0);
-  assert.equal(t2A.projected.comments.length, 0);
+  assert.equal(t2A.projected.annotations.length, 0);
 });
