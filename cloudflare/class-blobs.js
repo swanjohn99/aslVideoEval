@@ -570,10 +570,8 @@ export async function saveTeacherClass(database,teacherId,classId,{base_revision
       const placeholders=guardedIds.map(()=>'?').join(',');
       activityGuardSql=` AND NOT EXISTS (
         SELECT 1 FROM assignment_response_blobs WHERE class_id=? AND assignment_id IN (${placeholders})
-        UNION
-        SELECT 1 FROM lesson_student_comment_blobs WHERE class_id=? AND lesson_id IN (${placeholders})
       )`;
-      activityGuardParams=[classId,...guardedIds,classId,...guardedIds];
+      activityGuardParams=[classId,...guardedIds];
     }else{
       activityGuardSql=' AND (SELECT COUNT(DISTINCT assignment_id) FROM assignment_response_blobs WHERE class_id=?)=?';
       activityGuardParams=[classId,startedIds.size];
@@ -1255,27 +1253,23 @@ export async function loadTeacherAssignmentAccess(database,teacherId,classId,ass
   const [headRes,membersRes]=await db.batch([
     db.prepare(`
       SELECT b.class_id,b.active,(b.student_data IS NOT NULL) AS published,
-        (EXISTS(SELECT 1 FROM assignment_response_blobs WHERE class_id=b.class_id AND assignment_id=?)
-          OR EXISTS(SELECT 1 FROM lesson_student_comment_blobs WHERE class_id=b.class_id AND lesson_id=?)) AS retained,
+        EXISTS(SELECT 1 FROM assignment_response_blobs WHERE class_id=b.class_id AND assignment_id=?) AS retained,
         EXISTS(SELECT 1 FROM class_blob_assignment_restrictions r WHERE r.class_id=b.class_id AND r.assignment_id=?) AS restricted
       FROM class_blobs b
       WHERE b.class_id=? AND b.teacher_id=? AND b.marked_for_deletion=0
-    `).bind(assignmentId,assignmentId,assignmentId,classId,teacherId),
+    `).bind(assignmentId,assignmentId,classId,teacherId),
     db.prepare(`
       SELECT m.user_id,u.display_name,m.email,m.created_at,
         (g.user_id IS NOT NULL) AS granted,
         resp.started_at,resp.submitted_at,
-        (resp.assignment_id IS NOT NULL OR EXISTS(
-          SELECT 1 FROM lesson_student_comment_blobs lc
-          WHERE lc.class_id=m.class_id AND lc.lesson_id=? AND lc.student_id=m.user_id
-        )) AS has_activity
+        (resp.assignment_id IS NOT NULL) AS has_activity
       FROM class_blob_memberships m
       LEFT JOIN users u ON u.id=m.user_id
       LEFT JOIN class_blob_assignment_grants g ON g.class_id=m.class_id AND g.assignment_id=? AND g.user_id=m.user_id
       LEFT JOIN assignment_response_blobs resp ON resp.class_id=m.class_id AND resp.assignment_id=? AND resp.student_id=m.user_id
       WHERE m.class_id=?
       ORDER BY COALESCE(NULLIF(TRIM(u.display_name),''),m.email) COLLATE NOCASE ASC,m.created_at ASC
-    `).bind(assignmentId,assignmentId,assignmentId,classId)
+    `).bind(assignmentId,assignmentId,classId)
   ]);
   const head=headRes?.results?.[0];
   if(!head)return null;

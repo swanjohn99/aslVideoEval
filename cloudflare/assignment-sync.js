@@ -17,9 +17,6 @@ const sets=`
   work AS (
     SELECT assignment_id AS id,student_id AS uid FROM assignment_response_blobs
     WHERE class_id=(SELECT cid FROM scope) AND assignment_id IN (SELECT id FROM targets)
-    UNION
-    SELECT lesson_id,student_id FROM lesson_student_comment_blobs
-    WHERE class_id=(SELECT cid FROM scope) AND lesson_id IN (SELECT id FROM targets)
   ),
   eligible AS (
     SELECT t.id,m.user_id AS uid FROM targets t JOIN class_blob_memberships m ON m.class_id=(SELECT cid FROM scope)
