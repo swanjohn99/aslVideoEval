@@ -1284,7 +1284,6 @@ export function createCommentController(options) {
       classId,
       scope,
       operation,
-      mediaJobId = null,
       mediaAttachment = null
     } = options;
     const input = {
