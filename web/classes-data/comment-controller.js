@@ -1320,47 +1320,39 @@ export function createCommentController(options) {
       }
       return {queued: false, alreadyCommitted: true, client_request_id: String(clientRequestId)};
     }
-    if (preservedItem) throw preservedReviewError(preservedItem);
-    if (existingItem) {
-      return {
-        queued: true,
-        local_saved: true,
-        deduped: true,
-        lesson_id: String(lessonId),
-        class_id: String(classId),
-        scope,
-        student_id: resolvedStudentId,
-        client_request_id: existingItem.client_request_id,
-        expected_revision: existingItem.expected_revision ?? null,
-        depends_on_request_id: existingItem.depends_on_request_id ?? null,
-        operation: existingItem.operation || operation,
-        media_job_id: existingItem.media_job_id ?? mediaJobId
-      };
-    }
-
-    reportCommentActivity(
-      clientRequestId,
-      online() ? 'queued' : 'waiting',
-      commentActivityTitle(operation),
-      online() ? 'Saved on this device. Synchronizing…' : 'Saved on this device. Will synchronize when online.'
-    );
-    notify(key);
-    if (autoFlush && online()) {
-      void flushScope(lessonId, classId, scope, resolvedStudentId).catch(() => {});
-    }
+  function formatQueuedMutationReceipt(input, {existingItem = null, expected = null, dependsOn = null} = {}) {
+    const item = existingItem || {};
     return {
       queued: true,
       local_saved: true,
-      lesson_id: String(lessonId),
-      class_id: String(classId),
-      scope,
-      student_id: resolvedStudentId,
-      client_request_id: String(clientRequestId),
-      expected_revision: persistedExpected,
-      depends_on_request_id: persistedDependsOn,
-      operation,
-      media_job_id: mediaJobId
+      ...(existingItem ? {deduped: true} : {}),
+      lesson_id: String(input.lessonId),
+      class_id: String(input.classId),
+      scope: input.scope,
+      student_id: input.resolvedStudentId,
+      client_request_id: item.client_request_id || String(input.clientRequestId),
+      expected_revision: existingItem ? (item.expected_revision ?? null) : expected,
+      depends_on_request_id: existingItem ? (item.depends_on_request_id ?? null) : dependsOn,
+      operation: item.operation || input.operation,
+      media_job_id: item.media_job_id ?? input.mediaJobId
     };
+  }
+
+    if (preservedItem) throw preservedReviewError(preservedItem);
+    if (existingItem) return formatQueuedMutationReceipt(input, {existingItem});
+
+    const isOnline = online();
+    reportCommentActivity(
+      clientRequestId,
+      isOnline ? 'queued' : 'waiting',
+      commentActivityTitle(operation),
+      isOnline ? 'Saved on this device. Synchronizing…' : 'Saved on this device. Will synchronize when online.'
+    );
+    notify(key);
+    if (autoFlush && isOnline) {
+      void flushScope(lessonId, classId, scope, resolvedStudentId).catch(() => {});
+    }
+    return formatQueuedMutationReceipt(input, {expected: persistedExpected, dependsOn: persistedDependsOn});
   }
 
   async function checkRecoveredCommentAlreadyHandled({rec, lessonId, scope, studentId, clientRequestId, intent, mediaAttachment}) {
