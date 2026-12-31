@@ -1,12 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {gzipSync,gunzipSync} from 'node:zlib';
 import {startTimedEvaluation} from '../../../web/timed-evaluation.js';
 import {createMemoryClassStorage} from '../../../web/classes-data/workspace-store.js';
 import {createStudentStudioStore} from '../../../web/classes-data/student-studio-store.js';
 import {projectStudentStudioData} from '../../../web/classes-data/student-studio-projection.js';
-import {encodeClass,decodeClass,decodeStudentClass} from '../../../web/classes-data/workspace-compression-worker.js';
+import {encodeClass,decodeStudentClass} from '../../../web/classes-data/workspace-compression-worker.js';
 import {definitionRevision} from '../../../shared/classes-data/model.js';
 
 async function makePublishedCourse(id,title,{startsAt=1000,endsAt=null,units=[]}={}){

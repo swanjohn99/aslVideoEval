@@ -354,7 +354,6 @@ export async function backfillLegacyTeachingLibraries(database,ownerId,now=Date.
     if(alreadyMigrated.has(row.id)){skipped++;continue;}
 
     const settings=parseJson(row.assignment_settings_json,{})||{};
-    const comments=Array.isArray(settings.comments)?settings.comments:[];
     const tags=(Array.isArray(parseJson(row.tags_json,[]))?parseJson(row.tags_json,[]):[])
       .map(t=>String(t||'').trim()).filter(Boolean).slice(0,12);
     const entryOwner={scope:'library',libraryType:mappedType,entryId:row.id,itemId:row.id};

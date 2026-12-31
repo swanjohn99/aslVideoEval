@@ -1079,7 +1079,6 @@ test('PR 2 external callers wire bindStudioLink, preflight mode switches, modal 
   const preview = readFileSync(new URL('../web/classes-data/preview.js', import.meta.url), 'utf8');
   const libraryPage = readFileSync(new URL('../web/library-page.js', import.meta.url), 'utf8');
   const classLibraryUi = readFileSync(new URL('../web/class-library-ui.js', import.meta.url), 'utf8');
-  const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
   const invitation = readFileSync(new URL('../web/class-invitation.js', import.meta.url), 'utf8');
   const grant = readFileSync(new URL('../web/grant.js', import.meta.url), 'utf8');
   const classBrowser = readFileSync(new URL('../web/class-browser.js', import.meta.url), 'utf8');

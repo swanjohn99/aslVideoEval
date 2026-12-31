@@ -297,6 +297,11 @@ function exportUnitNode(node,allocate,rootOwner){
   };
 }
 
+/**
+ * @param {any} node
+ * @param {any} kind
+ * @param {{id?: any, allocate?: any, tags?: any, favorite?: boolean}} [options]
+ */
 export function exportBranchToLibrary(node,kind,{id:entryId,allocate=newEntityId,tags=[],favorite=false}={}){
   oneOf(kind,LIBRARY_TYPES,'library_type');
   object(node,'export source');
@@ -378,7 +383,7 @@ export function prepareLibraryEntryForCreation(source,kind,{title,tags,favorite,
 /**
  * @param {any} child
  * @param {any} parentKind
- * @param {{mode?: string, allocate?: any, excludeIds?: any}} [options]
+ * @param {{mode?: string, allocate?: any, excludeIds?: any, entryId?: string | null}} [options]
  */
 export function prepareLibraryChildInsertion(child,parentKind,{mode='copy',allocate=newEntityId,excludeIds=null,entryId=null}={}){
   oneOf(mode,['link','copy'],'reuse mode');
