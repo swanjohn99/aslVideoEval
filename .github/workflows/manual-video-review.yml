@@ -151,8 +151,8 @@ jobs:
           ARTIFACT: ${{ steps.evidence.outputs.artifact-url }}
         run: |
           indexes=(review-evidence/index.md)
-          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" ]]; then
-            echo "[Download review video, subtitles and report]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" && -s review-evidence/review.mp4 ]]; then
+            echo "[Download review evidence]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
             cat "${indexes[0]}" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Review evidence incomplete. Check setup, recording and upload logs." >> "$GITHUB_STEP_SUMMARY"
@@ -275,8 +275,8 @@ jobs:
             echo "Test ref: \`${TEST_BRANCH}\` (\`${TEST_SHA:-unresolved}\`)"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
-          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" ]]; then
-            echo "[Download review video, subtitles and report]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" && -s review-evidence/review.mp4 ]]; then
+            echo "[Download review evidence]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
             cat "${indexes[0]}" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Local dev review evidence incomplete. Check checkout, dev server, recording and upload logs." >> "$GITHUB_STEP_SUMMARY"
@@ -288,7 +288,7 @@ jobs:
     if: ${{ inputs.target == 'prototype' && github.actor == github.repository_owner }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    concurrency: still-cloudflare-prototype
+    concurrency: prototype-video-review
     environment: prototype
     steps:
       - uses: actions/checkout@v4
@@ -316,7 +316,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           PROTOTYPE_LOGIN_ARTIFACT_OUTPUT: ${{ runner.temp }}/prototype-logins.html
         run: node scripts/generate-prototype-logins.mjs
-      - name: Record prototype role verification
+      - name: Record selected prototype checks
         env:
           PROTOTYPE_SUITE: ${{ inputs.prototype_suite }}
           PROTOTYPE_LOGINS_FILE: ${{ runner.temp }}/prototype-logins.html
@@ -345,8 +345,8 @@ jobs:
           ARTIFACT: ${{ steps.evidence.outputs.artifact-url }}
         run: |
           indexes=(review-evidence/index.md)
-          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" ]]; then
-            echo "[Download review video, subtitles and report]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" && -s review-evidence/review.mp4 ]]; then
+            echo "[Download review evidence]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
             cat "${indexes[0]}" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Prototype review evidence incomplete. Check setup, recording and upload logs." >> "$GITHUB_STEP_SUMMARY"
@@ -397,8 +397,8 @@ jobs:
           ARTIFACT: ${{ steps.evidence.outputs.artifact-url }}
         run: |
           indexes=(review-evidence/index.md)
-          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" ]]; then
-            echo "[Download review video, subtitles and report]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" && -s review-evidence/review.mp4 ]]; then
+            echo "[Download review evidence]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
             cat "${indexes[0]}" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Staging review evidence incomplete. Check setup, recording and upload logs." >> "$GITHUB_STEP_SUMMARY"

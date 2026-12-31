@@ -27,3 +27,17 @@ test('only explicit live suites run writes', () => {
   assert.deepEqual(selectedChecks('all'), ['teacher','student','classroom','media','library','offline','accessibility']);
   assert.throws(() => selectedChecks('unknown'));
 });
+
+import {verifyRelease} from '../../scripts/prototype-review/suites.mjs';
+
+test('live checks reject an old prototype build or split Worker and browser releases', async () => {
+  const sha = 'a'.repeat(40);
+  const worker = 'b'.repeat(64);
+  let browser = 'c'.repeat(64);
+  const request = {get: async path => ({json: async () => ({release_id:path.startsWith('/api/') ? worker : browser})})};
+  const page = {locator: () => ({getAttribute: async () => sha}), context: () => ({request})};
+  await assert.rejects(verifyRelease(page, 'd'.repeat(40)));
+  await assert.rejects(verifyRelease(page, sha));
+  browser = worker;
+  assert.equal(await verifyRelease(page, sha), worker);
+});

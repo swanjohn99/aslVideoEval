@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
-import {mkdir, mkdtemp, rm} from 'node:fs/promises';
+import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as hold} from 'node:timers/promises';
+import {execFileSync} from 'node:child_process';
+import browserLaunch from '../browser-launch.cjs';
 import {chromium} from 'playwright';
 import {authenticatePrototype, logoutPrototype, origin, resolvePrototypeLoginUrls}
   from '../../tests/classes-data/manual/prototype-browser-auth.mjs';
-import {createStepRecorder, publish, writeReviewIndex} from '../video-review/render.mjs';
+import {createStepRecorder, timeline, writeReviewIndex} from '../video-review/render.mjs';
 import {exercise, openClasses, selectedChecks, verifyRelease} from './suites.mjs';
 
 const env = process.env;
@@ -20,7 +22,7 @@ await mkdir('test-results', {recursive:true});
 const directory = await mkdtemp('test-results/review-prototype-');
 const urls = resolvePrototypeLoginUrls();
 const sessions = new Map();
-const browser = await chromium.launch({slowMo:Number(env.BROWSER_SLOW_MO || 0)});
+const browser = await browserLaunch.launchBrowser(chromium);
 let release;
 
 async function session(role) {
@@ -68,7 +70,15 @@ async function record(row) {
     const length = elapsed();
     try {
       await context.close();
-      row.media = await publish(await page.video().path(), directory, row.file, events, length);
+      // Preserve only raw capture and cue timings until the single final encode.
+      const source = join(directory, row.file + '.webm');
+      await page.video().saveAs(source);
+      const seconds = execFileSync('ffprobe', ['-v','error','-show_entries','format=duration',
+        '-of','default=nw=1:nk=1',source], {encoding:'utf8'});
+      const duration = Math.round(Number(seconds) * 1000);
+      assert.ok(duration > 0);
+      const cues = timeline(events, length, duration);
+      await writeFile(join(directory, row.file + '.srt'), cues.srt);
     } finally {
       await rm(raw, {recursive:true, force:true});
     }
