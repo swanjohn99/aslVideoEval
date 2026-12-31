@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {classroomBrowser} from '../../helpers/classroom-browser.mjs';
-import {addClassChild, classRow, contentRow, createPublishedAssignment, studioPath, syntheticVideo} from '../../classroom-functional/support.mjs';
+import {classRow, contentRow, createPublishedAssignment, studioPath, syntheticVideo} from '../../classroom-functional/support.mjs';
 
 async function enrollStudent(teacher, student, classId) {
   const invRes = await teacher.context.request.get('/api/classes-data/teacher/classes/' + encodeURIComponent(classId) + '/invitation');

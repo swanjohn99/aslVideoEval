@@ -10,7 +10,7 @@ function phase(step, cue) {
   if (process.env.ASL_BROWSER_VERBOSE === '1') console.log('Step ' + step + '\nLook for ' + cue);
 }
 
-async function enrollStudent(session, teacher, classId, account, className) {
+async function enrollStudent(session, teacher, classId, account, _className) {
   const learner = await session(account);
   const invitation = await jsonResponse(teacher.context, '/api/classes-data/teacher/classes/' + classId + '/invitation');
   await learner.page.goto(invitation.path);
