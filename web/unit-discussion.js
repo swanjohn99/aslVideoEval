@@ -2855,14 +2855,15 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     const secondary = actions.querySelectorAll('[data-edit-comment], [data-edit-submission], [data-delete-comment]');
     const template = document.getElementById('studio-secondary-actions');
     if (!secondary.length || !(template instanceof HTMLTemplateElement) || !('popover' in HTMLElement.prototype)) return;
-    const controls = template.content.cloneNode(true);
+    const controls = document.importNode(template.content, true);
     const trigger = controls.querySelector('button');
     const menu = controls.querySelector('[popover]');
+    if (!trigger || !(menu instanceof HTMLElement)) return;
     trigger.popoverTargetElement = menu;
     menu.append(...secondary);
     menu.addEventListener('click', event => {
       event.stopPropagation();
-      if (event.target.closest('button') && menu.matches(':popover-open')) menu.hidePopover();
+      if (event.target instanceof Element && event.target.closest('button') && menu.matches(':popover-open')) menu.hidePopover();
     });
     actions.append(controls);
   }
