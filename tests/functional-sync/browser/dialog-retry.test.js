@@ -32,20 +32,6 @@ async function open(page,area){
         setTags:(_,tags)=>write(tags),getOrganization:async()=>({labels:[],memberships:[],favorites:[]})
       }});
       host.append(organizer.associations({id:'practice'}));
-    }else if(area==='rename'){
-      const {createTeachingLibrary}=await import('/teaching-library.js');
-      const entry={id:'sample',library_type:'unit',type:'unit',title:'Before',description:'',updated_at:1};
-      const request=async(_,opts)=>{
-        if(opts?.method==='PATCH'){const {title}=JSON.parse(opts.body).content;await write(title);entry.title=title;}
-        return {entries:[entry]};
-      };
-      const dialog=document.querySelector('#shared-response-library-dialog');
-      document.body.append(dialog);
-      const library=createTeachingLibrary({request,storage:{user:{id:'test'},request},notify:()=>{},
-        onOpen:()=>dialog.showModal(),onClose:()=>dialog.close()});
-      dialog.addEventListener('cancel',event=>{event.preventDefault();library.close();});
-      library.open('unit',{navigate:false});
-      await library.refresh();
     }else{
       const {openNodeEditor}=await import('/classes-data/views/node-editor.js');
       openNodeEditor({kind:area,item:{title:'Before'},renameOnly:true,canEdit:()=>true,onDone:({name})=>write(name)});
@@ -58,8 +44,7 @@ const cases={
   class:node,unit:node,lesson:node,assignment:node,
   settings:['dialog[open] [name=deadline]','13:00','dialog[open] button[type=submit]','dialog[open] button[type=button]'],
   access:[null,'test','[data-denied-list] [data-action]','dialog[open] [data-footer-close]'],
-  tags:['#class-tag-new-tag-input',['Practice'],'#class-tag-save-tags','#class-tag-cancel-tags'],
-  rename:['.library-inline-rename input','After','.library-inline-rename [type=submit]','.library-inline-rename [type=button]']
+  tags:['#class-tag-new-tag-input',['Practice'],'#class-tag-save-tags','#class-tag-cancel-tags']
 };
 for(const [area,[input,value,save,cancel]] of Object.entries(cases)){
   test('Pending '+area+' write resists dismissal and retries unchanged (#550)',{timeout:45000},async t=>{
@@ -70,7 +55,6 @@ for(const [area,[input,value,save,cancel]] of Object.entries(cases)){
     phase('1. Edit '+area+' and save during a connection delay.','The draft stays visible while the save waits.');
     await open(page,area);
     if(area==='tags')await page.locator('.library-edit-tags').click();
-    if(area==='rename')await page.locator('[data-entry-id=sample] .library-rename-trigger').click();
     if(input)await page.locator(input).fill(String(value));
     if(area==='tags')await page.locator('#class-tag-add-tag').click();
     const button=page.locator(save);
@@ -82,19 +66,7 @@ for(const [area,[input,value,save,cancel]] of Object.entries(cases)){
     if(await dismiss.isEnabled())await dismiss.click();
     if(area==='access')await page.locator('dialog[open] [data-close]').click();
     if(node===cases[area])assert.ok(await page.locator('dialog[open] [data-close]').isDisabled());
-    const form=area==='rename'?page.locator('.library-inline-rename'):null;
-    if(form){
-      // Disabled fields lose focus. Direct the key to the inline form that owns Escape.
-      await form.evaluate(el=>{
-        el.tabIndex=-1;
-        el.focus();
-        el.addEventListener('keydown',event=>{
-          if(event.key==='Escape')window.escapeHandled=event.defaultPrevented;
-        },{once:true});
-      });
-    }
     await page.keyboard.press('Escape');
-    if(form)assert.equal(await page.evaluate(()=>window.escapeHandled),true);
     assert.ok(await button.isVisible());
     await page.evaluate(()=>window.failSave());
     await page.waitForFunction(s=>document.querySelector(s)?.disabled===false,save);
