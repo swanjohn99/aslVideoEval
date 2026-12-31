@@ -12,7 +12,8 @@ export function legacyLibraryType(hash='') {
     hash==='#teacher-response-library'?'response':null;
 }
 
-export const library2Url='/library2?type=response';
-export const isLibrary2Page=()=>['/library2','/library2/'].includes(globalThis.location?.pathname);
+export const library2Url='/library?type=response&collection=library2';
+export const isLibrary2Page=()=>['/library2','/library2/'].includes(globalThis.location?.pathname)||
+  (['/library','/library/'].includes(globalThis.location?.pathname)&&new URLSearchParams(globalThis.location.search).get('collection')==='library2');
 export const allocateLibrary2Id=()=> 'l2-'+crypto.randomUUID();
 export const inResponseCollection=(entry,second)=>entry.id.startsWith('l2-')===second;

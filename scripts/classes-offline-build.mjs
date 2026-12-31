@@ -61,7 +61,6 @@ async function buildOffline(root='dist',page='classes'){
   let template=await readFile('scripts/classes-offline-sw-template.js','utf8');
   const prefix=page==='library'?'clipresponse-library-shell-':'clipresponse-classes2-shell-';
   if(page==='library')template=template.replaceAll('clipresponse-classes2-shell-',prefix).replaceAll('/classes','/library').replaceAll('Classes','Library')
-    .replace("'/library.html']", "'/library.html','/library2','/library2/']")
     // Always check online navigation identity before falling back to the cached shell.
     .replace('if(shell&&!reload)return shell;','')
     .replace('    return online;',`    if(usableShell(online)){
