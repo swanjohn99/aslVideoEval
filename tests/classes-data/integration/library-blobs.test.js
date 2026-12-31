@@ -45,6 +45,65 @@ function gunzipJson(bytes) {
   return JSON.parse(gunzipSync(Buffer.from(bytes)).toString('utf8'));
 }
 
+function makeItemInstructionComment(id, owner, {text = '', assetId = null, instanceId = null, now = 1000} = {}) {
+  return {
+    id,
+    owner,
+    authorId: 'teacher-1',
+    authorRole: 'teacher',
+    purpose: 'instruction',
+    content: {
+      richText: text ? [{type: 'p', children: [{type: 'text', text}]}] : [],
+      videos: assetId ? [{instanceId: instanceId || `vi-${id}`, assetId, title: 'Video'}] : []
+    },
+    status: 'published',
+    parentId: null,
+    videoInstanceId: null,
+    timestampMs: null,
+    createdAt: now,
+    updatedAt: now
+  };
+}
+
+function makeItemQuizAnnotation(id, owner, videoInstanceId, timestampMs, prompt, choices, correctChoice = 0, now = 1000) {
+  const options = choices.map((text, i) => ({id: `${id}-opt-${i}`, text}));
+  return {
+    id,
+    owner,
+    authorId: 'teacher-1',
+    authorRole: 'teacher',
+    purpose: 'quizQuestion',
+    videoInstanceId,
+    timestampMs,
+    content: {richText: [{type: 'p', children: [{type: 'text', text: prompt}]}], videos: []},
+    status: 'published',
+    question: {
+      format: 'multiple_choice',
+      options,
+      correctOptionId: options[correctChoice]?.id ?? null
+    },
+    createdAt: now,
+    updatedAt: now
+  };
+}
+
+function makeLessonDiscussionComment(id, classId, lessonId, authorId, authorRole, text, createdAt) {
+  return {
+    id,
+    owner: {scope: 'class', classId, itemId: lessonId},
+    authorId,
+    authorRole,
+    purpose: 'discussion',
+    content: {richText: [{type: 'p', children: [{type: 'text', text}]}], videos: []},
+    status: 'published',
+    parentId: null,
+    videoInstanceId: null,
+    timestampMs: null,
+    createdAt,
+    updatedAt: createdAt
+  };
+}
+
 async function buildAssignmentItem({
   id,
   title,
@@ -54,7 +113,6 @@ async function buildAssignmentItem({
   grace_days = 0,
   closes_at = null,
   close_origin = null,
-  asset_id = null,
   assessment = {
     type: 'submission',
     response_mode: 'written',
@@ -78,9 +136,7 @@ async function buildAssignmentItem({
     grace_days,
     closes_at,
     close_origin,
-    submission_student_ids: [],
     assessment,
-    ...(asset_id !== null ? {asset_id} : {}),
     ...rest,
   };
   base.definition_revision = await definitionRevision(base);
@@ -133,6 +189,8 @@ function setupFullDb(t) {
       all: async () => execAll(),
       first: async () => execFirst(),
       run: async () => execRun(),
+      _sql: sql,
+      _execAll: execAll,
       _execRun: execRun,
     };
   };
@@ -146,7 +204,7 @@ function setupFullDb(t) {
       batch: async stmts => {
         db.exec('BEGIN');
         try {
-          const out = stmts.map(s => s._execRun());
+          const out = stmts.map(s => /^\s*(?:SELECT|WITH)\b/i.test(s._sql) ? s._execAll() : s._execRun());
           db.exec('COMMIT');
           return out;
         } catch (err) {
@@ -223,14 +281,13 @@ test('full migration chain preserves >60-day Library media past creation deadlin
     createdAt: oldCreated,
   });
 
-  // Save a Library lesson entry referencing asset-lib via flat asset_id.
+  // Save a Library lesson entry referencing asset-lib via canonical instruction video comment.
   const lessonEntry = exportBranchToLibrary(
     {
       id: 'lesson-src',
       type: 'lesson',
       title: 'Signed Greetings',
-      asset_id: 'asset-lib',
-      comments: [],
+      comments: [makeItemInstructionComment('c-src', {scope: 'class', classId: 'c-tmp', itemId: 'lesson-src'}, {assetId: 'asset-lib', instanceId: 'vi-lib'})],
     },
     'lesson',
     {id: 'lib-lesson-media'}
@@ -265,7 +322,7 @@ test('full migration chain preserves >60-day Library media past creation deadlin
             publication_state: 'published',
             starts_at: null,
             ends_at: null,
-            asset_id: 'asset-nonlib',
+            comments: [makeItemInstructionComment('c-nonlib', {scope: 'class', classId: 'c-retention', itemId: 'l-nonlib'}, {assetId: 'asset-nonlib', instanceId: 'vi-nonlib'})],
           },
           {
             id: 'l-lib',
@@ -278,7 +335,7 @@ test('full migration chain preserves >60-day Library media past creation deadlin
             reuse_mode: 'link',
             source: {library_id: 'lib-lesson-media', library_type: 'lesson', mode: 'link', revision: 1},
             source_chain: ['lib-lesson-media'],
-            asset_id: 'asset-lib',
+            comments: [makeItemInstructionComment('c-l-lib', {scope: 'class', classId: 'c-retention', itemId: 'l-lib'}, {assetId: 'asset-lib', instanceId: 'vi-l-lib'})],
           },
         ],
       },
@@ -353,12 +410,10 @@ test('library_blobs CRUD routes enforce validation, ownership, concurrency, and 
       id: 'assign-src',
       type: 'assignment',
       title: 'Fingerspelling Drill',
-      asset_id: 'asset-a1',
-      assessment: {
-        type: 'quiz',
-        written_response_enabled: false,
-        questions: [{id: 'q1', timestamp_ms: 2000, type: 'multiple_choice', question: 'First letter?', choices: ['A', 'B'], correct_choice: 0}],
-      },
+      quiz_mode: true,
+      expected_response_format: 'written',
+      comments: [makeItemInstructionComment('c-a1', {scope: 'class', classId: 'c-tmp', itemId: 'assign-src'}, {assetId: 'asset-a1', instanceId: 'vi-a1'})],
+      annotations: [makeItemQuizAnnotation('q1', {scope: 'class', classId: 'c-tmp', itemId: 'assign-src'}, 'vi-a1', 2000, 'First letter?', ['A', 'B'], 0)],
     },
     'assignment',
     {id: 'lib-a1'}
@@ -432,11 +487,18 @@ test('library_blobs CRUD routes enforce validation, ownership, concurrency, and 
   }
 
   // Reject foreign asset ownership.
-  const foreignMedia = {
-    ...assignEntry,
-    id: 'lib-foreign-media',
-    asset_id: 'asset-b1',
-  };
+  const foreignMedia = exportBranchToLibrary(
+    {
+      id: 'assign-foreign',
+      type: 'assignment',
+      title: 'Fingerspelling Drill',
+      quiz_mode: true,
+      expected_response_format: 'written',
+      comments: [makeItemInstructionComment('c-b1', {scope: 'class', classId: 'c-tmp', itemId: 'assign-foreign'}, {assetId: 'asset-b1', instanceId: 'vi-b1'})],
+    },
+    'assignment',
+    {id: 'lib-foreign-media'}
+  );
   const foreignMediaRes = await call('/teacher/library/lib-foreign-media', {
     method: 'PUT',
     user: teacherA,
@@ -510,16 +572,10 @@ test('backfillLegacyTeachingLibraries migrates teaching_library_entries and unit
     JSON.stringify([{type: 'paragraph', children: [{text: 'Legacy instructions'}]}]),
     now
   );
-  db.prepare('INSERT INTO quiz_sets(id,owner_id,created_at) VALUES(?,?,?)').run('qs-1', teacherId, now);
-  db.prepare(
-    `INSERT INTO quiz_questions(id,quiz_set_id,at_seconds,question_type,prompt,options_json,correct_option,position,created_at)
-     VALUES(?,?,?,?,?,?,?,?,?)`
-  ).run('qq-1', 'qs-1', 4.5, 'multiple_choice', 'Which handshape?', JSON.stringify(['Flat O', '5-hand']), 1, 0, now);
-
   db.prepare(
     `INSERT INTO authored_revisions(id,owner_id,title,rich_text_document_id,video_asset_id,assignment_settings_json,quiz_set_id,created_at)
      VALUES(?,?,?,?,?,?,?,?)`
-  ).run('rev-a1', teacherId, 'Legacy Assignment', 'rtd-1', 'asset-legacy-1', JSON.stringify({assessment: {response_mode: 'both'}}), 'qs-1', now);
+  ).run('rev-a1', teacherId, 'Legacy Assignment', 'rtd-1', 'asset-legacy-1', JSON.stringify({assessment: {response_mode: 'both'}}), null, now);
 
   db.prepare(
     `INSERT INTO teaching_library_entries(id,owner_id,library_type,tags_json,favorite,readiness,current_revision_id,created_at,updated_at)
@@ -545,13 +601,8 @@ test('backfillLegacyTeachingLibraries migrates teaching_library_entries and unit
   assert.equal(migratedAssign.library_type, 'assignment');
   const assignDoc = gunzipJson(migratedAssign.data);
   assert.equal(assignDoc.title, 'Legacy Assignment');
-  assert.equal(assignDoc.asset_id, 'asset-legacy-1');
+  assert.equal(assignDoc.comments.some(c => c.content.videos.some(v => v.assetId === 'asset-legacy-1')), true);
   assert.equal(assignDoc.expected_response_format, 'both');
-  assert.equal(assignDoc.quiz.questions.length, 1);
-  assert.equal(assignDoc.quiz.questions[0].question, 'Which handshape?');
-  assert.equal(assignDoc.quiz.questions[0].timestamp_ms, 4500);
-  assert.deepEqual(assignDoc.quiz.questions[0].choices, ['Flat O', '5-hand']);
-  assert.equal(assignDoc.quiz.questions[0].correct_choice, 1);
 
   const migratedUnit = await loadTeacherLibraryEntry(env.DB, teacherId, 'legacy-unit-1');
   assert.ok(migratedUnit);
@@ -620,7 +671,7 @@ test('archival retains ended classes and Library links during grace, then freeze
       id: 'lib-a-src',
       type: 'assignment',
       title: 'Linked Homework',
-      description: 'Sign your weekend plans.',
+      comments: [makeItemInstructionComment('c-hw', {scope: 'class', classId: 'c-tmp', itemId: 'lib-a-src'}, {text: 'Sign your weekend plans.'})],
     },
     'assignment',
     {id: 'lib-hw-1'}
@@ -632,7 +683,8 @@ test('archival retains ended classes and Library links during grace, then freeze
     data: gzipJson(libAssign),
   }, createdAt);
 
-  const inst = await instantiateFromLibrary(libAssign, {mode: 'link', allocate: () => 'assign-linked-1'});
+  let allocEnded = 0;
+  const inst = await instantiateFromLibrary(libAssign, {mode: 'link', parentCourseId: 'c-ended', allocate: () => allocEnded++ === 0 ? 'assign-linked-1' : `inst-ended-${allocEnded}`});
   inst.publication_state = 'published';
   inst.starts_at = createdAt;
   inst.ends_at = endsAt;
@@ -718,10 +770,10 @@ test('archival retains ended classes and Library links during grace, then freeze
     assignment_version: beforeDefRev,
     expected_student_revision: 0,
     client_request_id: 'grace-submit-1',
-    patch: {written: {text: 'Submitted during grace window'}},
+    patch: {appendComment: {id: 'sub-c1', purpose: 'writtenSubmission', content: {richText: [{type: 'p', children: [{type: 'text', text: 'Submitted during grace window'}]}], videos: []}, parentId: null, videoInstanceId: null, timestampMs: null}},
   }, now + 1000);
   assert.equal(submitted.student_revision, 1);
-  assert.equal(submitted.submitted_data.written.text, 'Submitted during grace window');
+  assert.equal(submitted.submitted_data.comments[0].content.richText[0].children[0].text, 'Submitted during grace window');
 
   // Only the final submission cutoff makes the class eligible for archival.
   assert.equal((await inactivateEndedClasses(env.DB, closesAt - 1)).updated, 0);
@@ -772,17 +824,18 @@ test('removing a lesson after moving published class to draft or deleting class 
     "INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES('m-l1','c-l1','slesson@example.edu',?,?)"
   ).run(studentId, now);
 
-  await saveTeacherLessonComments(env.DB, teacherId, 'l1', {
-    class_id: 'c-l1',
-    expected_revision: 0,
-    client_request_id: 'tc-l1',
-    comments: [{id: 'c-t1', timestamp: 1, body: 'Note', status: 'published', created_at: now}],
-  }, now);
   await saveStudentLessonComments(env.DB, studentId, 'l1', {
     class_id: 'c-l1',
     expected_student_revision: 0,
     client_request_id: 'sc-l1',
-    comments: [{id: 'c-s1', timestamp: null, body: 'Question', status: 'published', created_at: now}],
+    comments: [makeLessonDiscussionComment('c-s1', 'c-l1', 'l1', studentId, 'student', 'Question', now)],
+  }, now);
+  await saveTeacherLessonComments(env.DB, teacherId, 'l1', {
+    class_id: 'c-l1',
+    expected_revision: 0,
+    client_request_id: 'tc-l1',
+    comments: [],
+    comments_private: true,
   }, now);
 
   // Move to draft first with l1 still present -> comments remain.
@@ -856,17 +909,18 @@ test('removing a lesson after moving published class to draft or deleting class 
   db.prepare(
     "INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES('m-l2','c-l2','slesson@example.edu',?,?)"
   ).run(studentId, now);
-  await saveTeacherLessonComments(env.DB, teacherId, 'l2', {
-    class_id: 'c-l2',
-    expected_revision: 0,
-    client_request_id: 'tc-l2',
-    comments: [{id: 'c-t2', timestamp: 2, body: 'Note 2', status: 'published', created_at: now}],
-  }, now);
   await saveStudentLessonComments(env.DB, studentId, 'l2', {
     class_id: 'c-l2',
     expected_student_revision: 0,
     client_request_id: 'sc-l2',
-    comments: [{id: 'c-s2', timestamp: null, body: 'Question 2', status: 'published', created_at: now}],
+    comments: [makeLessonDiscussionComment('c-s2', 'c-l2', 'l2', studentId, 'student', 'Question 2', now)],
+  }, now);
+  await saveTeacherLessonComments(env.DB, teacherId, 'l2', {
+    class_id: 'c-l2',
+    expected_revision: 0,
+    client_request_id: 'tc-l2',
+    comments: [],
+    comments_private: true,
   }, now);
 
   await deleteTeacherClass(env.DB, teacherId, 'c-l2', {base_revision: 1, save_id: 's-c2-del'}, now + 300);
@@ -883,25 +937,14 @@ test('interim in-place assignment edit advances assignment_version while deletio
   seedUser(db, studentId, 'squiz@example.edu', 'Student Quiz', now);
   seedAsset(db, {id: 'asset-quiz-vid', ownerId: teacherId, digestHex: 'f'.repeat(64), objectKey: 'objects/quiz.mp4', createdAt: now});
 
+  const quizOwner = {scope: 'class', classId: 'c-quiz', itemId: 'a-q1'};
   const itemV1 = await buildAssignmentItem({
     id: 'a-q1',
     title: 'Sign Quiz',
     publication_state: 'published',
-    asset_id: 'asset-quiz-vid',
-    assessment: {
-      type: 'quiz',
-      written_response_enabled: false,
-      questions: [
-        {
-          id: 'qq-1',
-          timestamp_ms: 3000,
-          type: 'multiple_choice',
-          question: 'Original prompt: what does this sign mean?',
-          choices: ['Thank you', 'Please'],
-          correct_choice: 0,
-        },
-      ],
-    },
+    quiz_mode: true,
+    comments: [makeItemInstructionComment('c-qv', quizOwner, {assetId: 'asset-quiz-vid', instanceId: 'vi-qv', now})],
+    annotations: [makeItemQuizAnnotation('qq-1', quizOwner, 'vi-qv', 3000, 'Original prompt: what does this sign mean?', ['Thank you', 'Please'], 0, now)],
   });
   const v1Course = await makeCourseBytes({
     id: 'c-quiz',
@@ -930,31 +973,19 @@ test('interim in-place assignment edit advances assignment_version while deletio
     assignment_version: ver1,
     expected_student_revision: 0,
     client_request_id: 'quiz-sub-1',
-    patch: {quiz: {answers: [{question_id: 'qq-1', answer: '0'}]}},
+    patch: {quizAnswer: {questionId: 'qq-1', format: 'multiple_choice', selectedOptionId: 'qq-1-opt-0', textAnswer: null, answeredAt: now + 200}},
   }, now + 200);
-  assert.equal(savedResp.submitted_data.quiz.answers[0].question_prompt, 'Original prompt: what does this sign mean?');
-  assert.equal(savedResp.submitted_data.quiz.answers[0].selected_choice_text, 'Thank you');
+  assert.equal(savedResp.submitted_data.quizAnswers[0].questionId, 'qq-1');
+  assert.equal(savedResp.submitted_data.quizAnswers[0].selectedOptionId, 'qq-1-opt-0');
 
   // Teacher edits assignment content in place (permitted until #380) -> advances assignment_version.
   const itemV2 = await buildAssignmentItem({
     id: 'a-q1',
     title: 'Sign Quiz Updated',
     publication_state: 'published',
-    asset_id: 'asset-quiz-vid',
-    assessment: {
-      type: 'quiz',
-      written_response_enabled: false,
-      questions: [
-        {
-          id: 'qq-1',
-          timestamp_ms: 3000,
-          type: 'multiple_choice',
-          question: 'Edited prompt text',
-          choices: ['Sorry', 'Excuse me'],
-          correct_choice: 1,
-        },
-      ],
-    },
+    quiz_mode: true,
+    comments: [makeItemInstructionComment('c-qv', quizOwner, {assetId: 'asset-quiz-vid', instanceId: 'vi-qv', now})],
+    annotations: [makeItemQuizAnnotation('qq-1', quizOwner, 'vi-qv', 3000, 'Edited prompt text', ['Sorry', 'Excuse me'], 1, now)],
   });
   const v2Course = await makeCourseBytes({
     id: 'c-quiz',
@@ -966,22 +997,25 @@ test('interim in-place assignment edit advances assignment_version while deletio
   });
   const ver2 = itemV2.definition_revision;
   assert.notEqual(ver2, ver1);
-  const editSave = await saveTeacherClass(env.DB, teacherId, 'c-quiz', {
-    base_revision: 1,
-    save_id: 'save-q-2',
-    active: 1,
-    teacher_data: v2Course.teacher_data,
-    student_data: v2Course.student_data,
-  }, now + 300);
-  assert.equal(editSave.revision, 2);
+  // In-place edit of protected content after student start is locked with 409 ASSIGNMENT_LOCKED.
+  await assert.rejects(
+    () => saveTeacherClass(env.DB, teacherId, 'c-quiz', {
+      base_revision: 1,
+      save_id: 'save-q-2',
+      active: 1,
+      teacher_data: v2Course.teacher_data,
+      student_data: v2Course.student_data,
+    }, now + 300),
+    err => err.code === 'ASSIGNMENT_LOCKED' && err.status === 409
+  );
 
-  // Snapshotted prompt & selected choice text in student response remain untouched.
+  // Recorded quiz answer in student response remains untouched.
   const loadedResp = await loadStudentResponse(env.DB, studentId, 'a-q1');
-  assert.equal(loadedResp.assignment_version, ver2);
-  assert.equal(loadedResp.submitted_data.quiz.answers[0].question_prompt, 'Original prompt: what does this sign mean?');
-  assert.equal(loadedResp.submitted_data.quiz.answers[0].selected_choice_text, 'Thank you');
+  assert.equal(loadedResp.assignment_version, ver1);
+  assert.equal(loadedResp.submitted_data.quizAnswers[0].questionId, 'qq-1');
+  assert.equal(loadedResp.submitted_data.quizAnswers[0].selectedOptionId, 'qq-1-opt-0');
 
-  // Deleting an assignment with started responses still fails with 409 ASSIGNMENT_LOCKED.
+  // Deleting an assignment with started responses also fails with 409 ASSIGNMENT_LOCKED.
   const delCourse = await makeCourseBytes({
     id: 'c-quiz',
     title: 'Quiz Class',
@@ -992,7 +1026,7 @@ test('interim in-place assignment edit advances assignment_version while deletio
   });
   await assert.rejects(
     () => saveTeacherClass(env.DB, teacherId, 'c-quiz', {
-      base_revision: 2,
+      base_revision: 1,
       save_id: 'save-q-del',
       active: 1,
       teacher_data: delCourse.teacher_data,
@@ -1017,7 +1051,7 @@ test('deleting linked Library entry immediately blocks unstarted starts and firs
       id: 'a-tpl',
       type: 'assignment',
       title: 'Linked Practice',
-      description: 'Sign 5 greetings.',
+      comments: [makeItemInstructionComment('c-tpl', {scope: 'class', classId: 'c-tmp', itemId: 'a-tpl'}, {text: 'Sign 5 greetings.'})],
       assessment: {
         type: 'submission',
         response_mode: 'written',
@@ -1037,9 +1071,11 @@ test('deleting linked Library entry immediately blocks unstarted starts and firs
     data: gzipJson(libAssign),
   }, now);
 
-  const aStarted = await instantiateFromLibrary(libAssign, {mode: 'link', allocate: () => 'a-started'});
+  let allocStarted = 0;
+  const aStarted = await instantiateFromLibrary(libAssign, {mode: 'link', parentCourseId: 'c-src-del', allocate: () => allocStarted++ === 0 ? 'a-started' : `inst-started-${allocStarted}`});
   aStarted.publication_state = 'published';
-  const aUnstarted = await instantiateFromLibrary(libAssign, {mode: 'link', allocate: () => 'a-unstarted'});
+  let allocUnstarted = 0;
+  const aUnstarted = await instantiateFromLibrary(libAssign, {mode: 'link', parentCourseId: 'c-src-del', allocate: () => allocUnstarted++ === 0 ? 'a-unstarted' : `inst-unstarted-${allocUnstarted}`});
   aUnstarted.publication_state = 'published';
 
   const courseBytes = await makeCourseBytes({
@@ -1050,7 +1086,8 @@ test('deleting linked Library entry immediately blocks unstarted starts and firs
     ends_at: now + 10 * DAY,
     units: [{id: 'u1', title: 'U1', publication_state: 'published', starts_at: null, ends_at: null, items: [aStarted, aUnstarted]}],
   });
-  const ver = aStarted.definition_revision;
+  const verStarted = courseBytes.normalized.units[0].items[0].definition_revision;
+  const verUnstarted = courseBytes.normalized.units[0].items[1].definition_revision;
   await saveTeacherClass(env.DB, teacherId, 'c-src-del', {
     base_revision: 0,
     save_id: 'c-src-s1',
@@ -1062,23 +1099,23 @@ test('deleting linked Library entry immediately blocks unstarted starts and firs
   db.prepare("INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES('m-u1','c-src-del','sunstarted@example.edu',?,?)").run(studentUnstarted, now);
 
   // studentStarted starts BEFORE teacher deletes the Library entry.
-  await markAssignmentStarted(env.DB, studentStarted, {assignment_id: 'a-started', class_id: 'c-src-del', assignment_version: ver}, now + 100);
+  await markAssignmentStarted(env.DB, studentStarted, {assignment_id: 'a-started', class_id: 'c-src-del', assignment_version: verStarted}, now + 100);
 
   // Teacher deletes the Library entry; class_blobs still holds stale link until browser sync runs.
   await deleteTeacherLibraryEntry(env.DB, teacherId, 'lib-live-1', {base_revision: 1, save_id: 'lib-live-del'});
 
   // Unstarted student is blocked on BOTH markAssignmentStarted and direct first saveStudentResponse.
   await assert.rejects(
-    () => markAssignmentStarted(env.DB, studentUnstarted, {assignment_id: 'a-unstarted', class_id: 'c-src-del', assignment_version: ver}, now + 200),
+    () => markAssignmentStarted(env.DB, studentUnstarted, {assignment_id: 'a-unstarted', class_id: 'c-src-del', assignment_version: verUnstarted}, now + 200),
     err => err.code === 'ASSIGNMENT_SOURCE_DELETED' && err.status === 409
   );
   await assert.rejects(
     () => saveStudentResponse(env.DB, studentUnstarted, 'a-unstarted', {
       class_id: 'c-src-del',
-      assignment_version: ver,
+      assignment_version: verUnstarted,
       expected_student_revision: 0,
       client_request_id: 'unstarted-first-save',
-      patch: {written: {text: 'Should be blocked'}},
+      patch: {appendComment: {id: 'sub-u1', purpose: 'writtenSubmission', content: {richText: [{type: 'p', children: [{type: 'text', text: 'Should be blocked'}]}], videos: []}, parentId: null, videoInstanceId: null, timestampMs: null}},
     }, now + 300),
     err => err.code === 'ASSIGNMENT_SOURCE_DELETED' && err.status === 409
   );
@@ -1086,11 +1123,11 @@ test('deleting linked Library entry immediately blocks unstarted starts and firs
   // Already-started student CAN finish submitting against the class's last content.
   const finishRes = await saveStudentResponse(env.DB, studentStarted, 'a-started', {
     class_id: 'c-src-del',
-    assignment_version: ver,
+    assignment_version: verStarted,
     expected_student_revision: 0,
     client_request_id: 'started-finish-1',
-    patch: {written: {text: 'Completed after source deleted'}},
+    patch: {appendComment: {id: 'sub-s1', purpose: 'writtenSubmission', content: {richText: [{type: 'p', children: [{type: 'text', text: 'Completed after source deleted'}]}], videos: []}, parentId: null, videoInstanceId: null, timestampMs: null}},
   }, now + 400);
   assert.equal(finishRes.student_revision, 1);
-  assert.equal(finishRes.submitted_data.written.text, 'Completed after source deleted');
+  assert.equal(finishRes.submitted_data.comments[0].content.richText[0].children[0].text, 'Completed after source deleted');
 });

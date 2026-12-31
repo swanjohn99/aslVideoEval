@@ -2070,7 +2070,7 @@ export async function saveTeacherLessonComments(
   }
   const existingComments=existing?readLessonCommentsDoc(await gunzipJson(existing.teacher_comments_data,null)):[];
   const existingIds=new Set(existingComments.map(c=>c.id));
-  if(!existing||validated.some(c=>!existingIds.has(c.id))){
+  if(validated.some(c=>!existingIds.has(c.id))){
     assertStudioActionAllowed(evaluateStudioPolicy({
       role:'teacher',mode:'evaluation',itemType:'lesson',isPublished:true,hasAccess:hasTeacherAccess
     }),'addDiscussionComment');
