@@ -178,9 +178,10 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     const original=assigned(course);
     let draft=original.map(l=>l.name),busy=false;
     const scope=cloneHtmlTemplate('organizer-tag-scope-template');
-    scope.replaceChildren(createTagPicker('class-tag',{noun:'class',placeholder:'e.g. ASL 101',popover:'manual'}));
+    scope.replaceChildren(createTagPicker('class-tag',{noun:view.startsWith('library')?'library entry':'class',placeholder:'e.g. ASL 101',popover:'manual'}));
     (host.closest('dialog')||document.body).append(scope);
     const controls=tagPickerElements(scope,'class-tag'),{pop,input,note}=controls;
+    if(view.startsWith('library'))note.textContent='Select a tag to add it. Select a checked tag to remove it.';
     function draw(){
       renderTagPickerControls(controls,{known:labels.map(l=>l.name),draft,disabled:busy,changed:JSON.stringify(draft)!==JSON.stringify(original.map(l=>l.name)),onChange:tags=>{draft=tags;draw();}});
       controls.cancel.disabled=busy;
@@ -200,7 +201,11 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     async function saveTags(){
       if(busy||metadataBusy||!beforeChange())return;
       busy=metadataBusy=true;draw();note.textContent='Saving tags… Please wait before closing.';
-      try{await operations.setTags(course.id,[...draft]);busy=false;close();await reloadLabels();}
+      try{
+        const saved=await operations.setTags(course.id,[...draft]);
+        if(saved===false){note.textContent='Could not save tags. Your edits are retained. Try again.';return;}
+        busy=false;close();await reloadLabels();
+      }
       catch(error){note.textContent=error.message;onError(error.message);}
       finally{busy=metadataBusy=false;if(scope.isConnected)draw();else onChange();}
     }

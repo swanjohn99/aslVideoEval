@@ -240,7 +240,7 @@ export function mountLibraryClassesView({
         await fn(result);
         await localCatalog();
       }
-      catch(e){setError(e?.message||'Library request failed.');}
+      catch(e){setError(e?.message||'Library request failed.');return false;}
       finally{
         busy=false;
         if(refresh)await refreshOrganizer();
@@ -255,7 +255,7 @@ export function mountLibraryClassesView({
     if(readOnly())throw Error('This Library tab is read-only.');
     const next=editLibraryTree(entry,command);
     await workspace.save(next,backgroundCommit?{backgroundCommit:true}:undefined);
-    treeState.openRoots.add(entry.id);
+    if(command.type!=='tags')treeState.openRoots.add(entry.id);
     if((command.type==='add'||command.type==='insert'||command.type==='duplicate')&&entry.library_type==='class'){
       if(command.id!==entry.id)treeState.openUnits.add(command.id);
       const addedUnit=(next.units||[]).find(u=>!(entry.units||[]).some(prev=>prev.id===u.id));
@@ -282,7 +282,8 @@ export function mountLibraryClassesView({
       async setTags(id,tags){
         const entry=entries.find(e=>e.id===id);
         if(!entry)throw Error('Template no longer exists.');
-        await run(()=>mutateEntry(entry,{type:'tags',id:entry.id,tags}));
+        if(closed||!canEdit(id))throw Error('This entry cannot be edited right now.');
+        return run(()=>mutateEntry(entry,{type:'tags',id:entry.id,tags}));
       },
       async setFavorite(id,favorite){
         const entry=entries.find(e=>e.id===id);
@@ -516,7 +517,7 @@ export function mountLibraryClassesView({
     if(course){
       const fav=organizer.favorite(course);fav.disabled=!enabled;
       fav.setAttribute('data-testid','favorite-library-entry');
-      nodes.push(fav,organizer.associations(course,null,{clickable:enabled,showEditButton:false}));
+      nodes.push(fav,organizer.associations(course,null,{clickable:enabled,showEditButton:enabled}));
     }
     nodes.push(...copyStatusNodes(entry));
     return nodes;
@@ -602,14 +603,8 @@ export function mountLibraryClassesView({
   function renderBranchRow({entry,node,course,kind,isRoot,ancestors=[],expanded,toggle,enabled,index=0,siblingCount=0}){
     const perms=libraryNodePermissions({entry,node,kind,isRoot,ancestors,index,siblingCount});
     const open=()=>{if(perms.actions.canOpenMetadataDialog)openEditDialog({kind,entry,node});};
-    const nameExtras=[],leadingActions=[],metaExtras=[];
-    if(isRoot&&!expanded){
-      const fav=organizer.favorite(course);fav.disabled=!enabled;
-      fav.setAttribute('data-testid','favorite-library-entry');
-      nameExtras.push(fav);
-      metaExtras.push(organizer.associations(course,null,{clickable:enabled,showEditButton:false}));
-    }
-    if(isRoot)nameExtras.push(...copyStatusNodes(entry));
+    const nameExtras=isRoot?rootRowMetadataNodes(entry,course,enabled):[];
+    const leadingActions=[];
     if(kind==='class'&&!perms.effectivelyLinked)leadingActions.push(makeAddChildMenu(entry,node,'unit',perms.actions.canAddChild));
     if(kind==='unit'&&!perms.effectivelyLinked)leadingActions.push(makeAddChildMenu(entry,node,'assignment',perms.actions.canAddChild),makeAddChildMenu(entry,node,'lesson',perms.actions.canAddChild));
     return renderHierarchyBranchRow({
@@ -629,8 +624,7 @@ export function mountLibraryClassesView({
       metaClass:isRoot?'class-row-metadata':'schedule-controls',
       nameExtras,
       leadingActions,
-      trailingActions:[makeMoreMenu({entry,node,kind,isRoot,perms})],
-      metaExtras
+      trailingActions:[makeMoreMenu({entry,node,kind,isRoot,perms})]
     });
   }
 
