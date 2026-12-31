@@ -3745,7 +3745,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     const retainedPlacement = focusedVideoInstanceId
       ? (retainedRecord.content?.videos || []).find(v => v.instanceId === focusedVideoInstanceId) || null
       : (retainedRecord.content?.videos?.[0] || null);
-    if (retainedPlacement?.instanceId === focusedVideoInstanceId) {
+    if ((retainedPlacement?.instanceId || null) === (focusedVideoInstanceId || null)) {
       focusedRecord = retainedRecord;
       renderStageText(retainedRecord);
       syncEvaluationContext();

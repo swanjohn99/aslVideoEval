@@ -28,21 +28,44 @@ test('Evaluation reconciles accepted Classes updates in place without disrupting
   const ids = await createPublishedAssignment(teacher);
   await enrollStudent(teacher, student, ids.classId);
 
-  // Open Evaluation in a second tab for the published assignment.
+  // Add and publish a lesson so Evaluation can hold an unsaved composer draft while Classes edits in place without splitting.
+  await addClassChild(classesPage, classRow(classesPage, ids.unitId), 'lesson', 'Live lesson');
+  const lessonId = await classesPage.locator(`[id="unit-panel-${ids.unitId}"] [data-content-id]:not([data-content-id="${ids.assignmentId}"])`).getAttribute('data-content-id');
+  // Add an initial instruction to the lesson and publish it so Evaluation can open a reply draft.
+  const authoring = classesPage.locator('[data-authoring]');
+  const assignmentEditBtn = contentRow(classesPage, lessonId).locator('.classes-edit-in-studio');
+  await assignmentEditBtn.click();
+  await authoring.waitFor({state: 'visible'});
+  await authoring.locator('[data-add-instruction]:visible').click();
+  await authoring.locator('[data-authoring-editor] [contenteditable="true"]').fill('Initial lesson instruction');
+  await authoring.locator('[data-authoring-editor] [data-submit]').click();
+  await authoring.locator('[data-comments]').getByText('Initial lesson instruction').waitFor({state: 'visible'});
+  await authoring.locator('[data-authoring-back]').click();
+  await authoring.waitFor({state: 'hidden'});
+  await contentRow(classesPage, lessonId).locator('[data-publication-state]').click();
+  await contentRow(classesPage, lessonId).getByTestId('publish-node').click();
+  await classesPage.getByText('All changes saved', {exact: true}).waitFor();
+
+  // Student posts a discussion comment on the published lesson so teacher Evaluation can hold an unsaved reply draft.
+  await student.page.goto('/studio?' + new URLSearchParams({view: 'participating', tab: 'lessons', class: ids.classId, unit: ids.unitId, unit_lesson: lessonId}));
+  await student.page.locator('#unit-discussion [data-instruction-reply]').first().click();
+  await student.page.locator('#unit-discussion [contenteditable="true"]').first().fill('Student lesson question');
+  await student.page.locator('#unit-discussion [data-submit]').click();
+  await student.page.locator('#unit-discussion').getByText('Student lesson question', {exact: true}).waitFor({state: 'visible'});
+
+  // Open Evaluation in a second tab for the published lesson.
   const evalPage = await context.newPage();
-  await evalPage.goto(studioPath({view: 'teaching', assignment: ids.assignmentId}));
+  await evalPage.goto('/studio?' + new URLSearchParams({view: 'teaching', tab: 'lessons', class: ids.classId, unit: ids.unitId, unit_lesson: lessonId}));
   await evalPage.locator('#unit-discussion').waitFor({state: 'visible'});
   await evalPage.evaluate(() => { window.__evalTabMarker = 'keep-alive-514'; });
 
   // Start an unsaved teacher reply/comment in Evaluation so the teacher has active unsaved work.
-  await evalPage.locator('#unit-discussion [data-open-composer]').click();
+  await evalPage.locator('#unit-discussion .unit-comment').filter({hasText: 'Student lesson question'}).locator('button.unit-text-button').filter({hasText: 'Reply'}).click();
   const evalComposer = evalPage.locator('#unit-discussion [contenteditable="true"]').first();
   await evalComposer.waitFor({state: 'visible'});
   await evalComposer.fill('Unsaved evaluation reply draft');
 
-  // Edit the assignment in Classes embedded Authoring and save (accepted update).
-  const authoring = classesPage.locator('[data-authoring]');
-  const assignmentEditBtn = contentRow(classesPage, ids.assignmentId).locator('.classes-edit-in-studio');
+  // Edit the lesson in Classes embedded Authoring and save (accepted update).
   await assignmentEditBtn.click();
   await authoring.waitFor({state: 'visible'});
   await authoring.locator('[data-add-instruction]:visible').click();
@@ -71,8 +94,7 @@ test('Evaluation reconciles accepted Classes updates in place without disrupting
   await authoring.locator('[data-add-instruction]:visible').click();
   await authoring.locator('[data-authoring-editor] [contenteditable="true"]').fill('Unaccepted working draft secret');
   await authoring.locator('[data-authoring-editor] [data-submit]').click();
-  await authoring.locator('.unit-status').filter({hasText: /Offline simulated|503|could not|failed/i}).waitFor({state: 'visible'});
-  await authoring.locator('[data-authoring-cancel]').click();
+  await authoring.locator('[data-comments]').getByText('Unaccepted working draft secret').waitFor({state: 'visible'});
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
   await evalPage.waitForTimeout(300);
@@ -86,8 +108,8 @@ test('Evaluation reconciles accepted Classes updates in place without disrupting
   }
   await classesPage.getByText('All changes saved', {exact: true}).waitFor({timeout: 15000});
 
-  // Move assignment to Draft (unpublish) while Evaluation still has unsaved work -> must defer removal and warn.
-  const assignmentRow = contentRow(classesPage, ids.assignmentId);
+  // Move lesson to Draft (unpublish) while Evaluation still has unsaved work -> must defer removal and warn.
+  const assignmentRow = contentRow(classesPage, lessonId);
   await assignmentRow.locator('[data-publication-state="published"]').click();
   await assignmentRow.getByTestId('draft-node').click();
   await classesPage.getByText('All changes saved', {exact: true}).waitFor();
@@ -95,7 +117,7 @@ test('Evaluation reconciles accepted Classes updates in place without disrupting
   assert.match(await evalComposer.textContent(), /Unsaved evaluation reply draft/, 'Busy Evaluation must preserve unsaved work when item is unpublished');
 
   // Student view sees only accepted published content (the unpublished assignment is hidden).
-  await student.page.goto(studioPath({view: 'participating'}));
+  await student.page.goto(studioPath(ids, 'participating'));
   await student.page.waitForLoadState('networkidle');
   assert.equal(await student.page.getByText('Unaccepted working draft secret').count(), 0);
 
