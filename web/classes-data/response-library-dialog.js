@@ -6,7 +6,7 @@ import {createLibraryMediaResolver} from './library-pending-media.js';
 import {createResponseInlineEditor} from './response-inline-editor.js';
 import {prepareLibraryEntryForCreation} from '../../shared/classes-data/library-model.js';
 import {libraryDescriptionText, libraryTagCounts, rankLibraryEntries} from '../shared-library-operations.js';
-import {libraryUrl} from '../library-route.js';
+import {libraryUrl,library2Url,allocateLibrary2Id,inResponseCollection} from '../library-route.js';
 
 function createDialogShell(dialog) {
   const root = el('section', 'response-library-modal');
@@ -49,6 +49,7 @@ function createDialogShell(dialog) {
 
 /**
  * @param {{
+ *   library2?: boolean,
  *   dialog: HTMLDialogElement,
  *   storage: any,
  *   canWrite?: () => boolean,
@@ -61,6 +62,7 @@ function createDialogShell(dialog) {
  */
 export function createResponseLibraryDialog({
   dialog,
+  library2 = false,
   storage,
   canWrite = () => true,
   canChoose = () => true,
@@ -70,6 +72,13 @@ export function createResponseLibraryDialog({
   onNotify = () => {}
 }) {
   const ui = createDialogShell(dialog);
+  if (library2) {
+    ui.root.querySelector('h2').textContent = 'Library2';
+    ui.root.querySelector('a').href = library2Url;
+    ui.root.setAttribute('aria-label', 'Library2');
+    ui.closeBtn.setAttribute('aria-label', 'Close Library2');
+  }
+  const visible = entry => inResponseCollection(entry, library2);
   let catalog = null;
   let catalogAccountId = null;
   let entries = [];
@@ -96,6 +105,7 @@ export function createResponseLibraryDialog({
       accountId,
       canWrite: () => false,
       canExport: () => Boolean(canWrite()),
+      mediaStorage: storage,
       resolveMedia: createLibraryMediaResolver({storage})
     });
     return catalog;
@@ -114,7 +124,7 @@ export function createResponseLibraryDialog({
   }
 
   function openInlineEditor(initialEntry, {readOnly = false, isNew = false} = {}) {
-    if (!closeEditor()) return false;
+    if (pendingSave || !closeEditor()) return false;
     activeEditor = createResponseInlineEditor({
       entry: initialEntry,
       storage,
@@ -123,18 +133,25 @@ export function createResponseLibraryDialog({
       onNotify: setStatus,
       onCancel: () => {
         closeEditor({confirmDirty: false});
-        renderList();
+        if (library2 && !selecting) close();
+        else renderList();
       },
       onSave: async fields => {
         if (!canWrite()) throw new Error('Feedback library is read-only.');
         pendingSave = true;
         try {
           const cat = ensureCatalog();
-          const created = prepareLibraryEntryForCreation(fields, 'response');
-          await cat.save(created);
+          const created = prepareLibraryEntryForCreation(fields, 'response', {allocate: library2 ? allocateLibrary2Id : undefined});
+          const result = library2 && !fields.asset_id?.startsWith('local:')
+            ? await cat.workspace('response').addCopy(created)
+            : await cat.save(created);
+          if (result?.status && !['pending','saved'].includes(result.status)) {
+            throw result.error || Error('Check Library activity to resolve this save.');
+          }
           closeEditor({confirmDirty: false});
-          setStatus('Saved to Teacher Response Library.');
-          await refresh();
+          if (selecting || !library2) await refresh();
+          setStatus(result?.status === 'pending' ? 'Saved locally. Waiting to sync.' : library2 ? 'Saved to Library2.' : 'Saved to Teacher Response Library.');
+          if (library2 && !selecting) { refreshGeneration++; dialog.close(); }
         } finally {
           pendingSave = false;
         }
@@ -185,13 +202,21 @@ export function createResponseLibraryDialog({
     actions.append(previewBtn);
 
     if (selecting) {
-      const selectBtn = button('Select', () => {
-        if (!canChoose(entry)) return;
-        close({confirmDirty: false});
+      const selectBtn = button(library2 ? 'Use as Link' : 'Select', () => {
+        if (!canChoose(entry) || !close()) return;
         onChoose?.(entry);
       }, 'primary');
       selectBtn.disabled = !canChoose(entry);
       selectBtn.dataset.testid = 'select-response-entry';
+      if (library2) {
+        selectBtn.disabled ||= !entry.revision;
+        if (!entry.revision) selectBtn.title = 'Sync this entry before linking.';
+        const copy = button('Use as Copy', () => {
+          if (canChoose(entry) && close()) onChoose?.({...entry, reuse_mode: 'copy'});
+        }, 'secondary');
+        copy.disabled = !canChoose(entry);
+        actions.append(copy);
+      }
       actions.append(selectBtn);
     }
     row.append(info, actions);
@@ -219,19 +244,19 @@ export function createResponseLibraryDialog({
   let refreshGeneration=0;
   async function refresh() {
     const generation=++refreshGeneration;
-    setStatus('Loading Teacher Response Library…');
+    setStatus(library2 ? 'Loading Library2…' : 'Loading Teacher Response Library…');
     try {
       const cat = ensureCatalog();
       const current=()=>generation===refreshGeneration&&cat===catalog&&catalogAccountId===storage.user?.id;
       const cached=await cat.entries('response',{refresh:false});
       if(!current())return;
-      entries=cached;
+      entries=cached.filter(visible);
       renderTags();
       renderList();
       if(navigator.onLine===false){setStatus('Offline. Showing saved feedback.');return;}
       const fresh=await cat.entries('response',{refresh:true});
       if(!current())return;
-      entries=fresh;
+      entries=fresh.filter(visible);
       renderTags();
       renderList();
       setStatus(entries.length ? `${entries.length} saved feedback ${entries.length === 1 ? 'entry' : 'entries'}.` : '');
@@ -242,13 +267,14 @@ export function createResponseLibraryDialog({
   }
 
   function close({confirmDirty = true} = {}) {
-    if (!closeEditor({confirmDirty})) return false;
+    if (pendingSave || !closeEditor({confirmDirty})) return false;
     refreshGeneration++;
     if (onClose) onClose();
     else if (dialog.open) dialog.close();
     return true;
   }
 
+  dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
   ui.closeBtn.addEventListener('click', () => close());
   ui.searchInput.addEventListener('input', () => renderList());
   ui.favBtn.addEventListener('click', () => {
@@ -265,6 +291,9 @@ export function createResponseLibraryDialog({
     open({select = false, initial = null} = {}) {
       ensureCatalog();
       selecting = Boolean(select);
+      if (library2) {
+        ui.listHost.hidden = ui.tagBar.hidden = ui.searchInput.parentElement.hidden = !selecting;
+      }
       favoritesOnly = false;
       selectedTags.clear();
       ui.searchInput.value = '';
@@ -276,10 +305,17 @@ export function createResponseLibraryDialog({
       }
       renderTags();
       renderList();
-      void refresh();
+      if (selecting || !library2) void refresh();
+      else setStatus('Only your text and video will be saved.');
       return true;
     },
     close,
+    dispose() {
+      refreshGeneration++;
+      closeEditor({confirmDirty: false});
+      catalog?.close();
+      catalog = null;
+    },
     setUser() {
       if (catalog && catalogAccountId !== (storage?.user?.id || null)) {
         refreshGeneration++;

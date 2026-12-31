@@ -7,6 +7,7 @@ import {inWorker,readParticipation} from './preview-transport.js';
 
 export function hasLibraryReferences(node){
   if(!node||typeof node!=='object')return false;
+  if(node.annotations?.some(a=>a.responseLibraryId))return true;
   if(node.reuse_mode!=='copy'&&node.source?.mode!=='copy'&&(node.library_id||node.source_chain?.length))return true;
   return (node.units||node.items||[]).some(hasLibraryReferences);
 }
@@ -25,7 +26,9 @@ async function readSavedLibraries(accountId,revision){
   const libraries=new Map();
   const manifest=await createLibraryTransport().manifest();
   if(manifest.library_revision<revision)throw Error('The Library is still synchronizing. Refresh to retry.');
-  const batches=await Promise.all(INSTRUCTIONAL_LIBRARY_TYPES.map(type=>readSavedType(accountId,type,manifest)));
+  const types=manifest.entries.some(row=>row.library_type==='response'&&row.entry_id.startsWith('l2-'))
+    ?[...INSTRUCTIONAL_LIBRARY_TYPES,'response']:INSTRUCTIONAL_LIBRARY_TYPES;
+  const batches=await Promise.all(types.map(type=>readSavedType(accountId,type,manifest)));
   for(const entries of batches){
     for(const entry of entries){
       libraries.set(entry.id,entry);

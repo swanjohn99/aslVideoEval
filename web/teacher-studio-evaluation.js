@@ -1,6 +1,5 @@
 // Shared sliding evaluation/timed-instruction panel over canonical Annotation records.
 // Preserves the approved #feedback-panel markup, studio-evaluation-* IDs, and playback handoff.
-// Teacher Feedback Library integration is explicitly deferred (controls preserved and disabled).
 import {uid, DEFAULT_KEYS} from './core.js';
 import {clearMediaPlayer} from './media-session.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
@@ -18,7 +17,7 @@ import {createTimedMarkerPlayback, renderTimedMarkers} from './studio-timed-mark
 
 export {renderTimedMarkers as renderEvaluationMarkers};
 
-import {FEEDBACK_LIBRARY_DEFERRED_REASON} from './studio-workspace-responses.js';
+import {mountResponseLibrary} from './studio-workspace-responses.js';
 
 function makeDraftAnnotation({owner, authorId, purpose, videoInstanceId, timestampMs}) {
   const now = Date.now();
@@ -105,15 +104,6 @@ export function mountTeacherEvaluation(root, {
   $('attached-clips').replaceChildren();
   $('feedback-note-display').hidden = true;
   $('published-feedback-text').hidden = true;
-
-  // Teacher Feedback Library controls preserved in UI template but disabled (deferred).
-  for (const libId of ['editor-library', 'feedback-save-library']) {
-    const btn = $(libId);
-    if (btn) {
-      btn.disabled = true;
-      btn.title = FEEDBACK_LIBRARY_DEFERRED_REASON;
-    }
-  }
 
   const status = root.ownerDocument.createElement('p');
   status.setAttribute('role', 'status');
@@ -255,6 +245,15 @@ export function mountTeacherEvaluation(root, {
   const canView = () => Boolean(context?.canView());
   const canEdit = () => Boolean(allowAuthoring && canView() && context.canEdit());
   const canMutate = () => !busy && canEdit();
+  const library = allowAuthoring ? mountResponseLibrary({
+    $, storage, current: () => item, signal: evalAbort.signal, report,
+    canEdit: () => !destroyed && canMutate() && !isQuizContext(),
+    changed() {
+      handoff.cancel();
+      item.updatedAt = nextRecordUpdatedAt(item);
+      render();
+    }
+  }) : null;
   const snapshot = () => JSON.stringify(item);
   const changed = () => Boolean(canEdit() && item && snapshot() !== original);
   const hasContent = entry => hasMeaningfulAnnotation(entry, {includePrivate: true});
@@ -371,8 +370,7 @@ export function mountTeacherEvaluation(root, {
     for (const id of ['editor-upload', 'editor-record', 'done-feedback', 'remove-feedback']) {
       if ($(id)) $(id).disabled = locked;
     }
-    if ($('editor-library')) $('editor-library').disabled = true;
-    if ($('feedback-save-library')) $('feedback-save-library').disabled = true;
+    library?.update();
     captureTimeBtn.disabled = locked || fixedTimestamp;
     quizFormatSelect.disabled = locked;
     quizChoicesInput.readOnly = locked;
@@ -459,7 +457,7 @@ export function mountTeacherEvaluation(root, {
       title.textContent = clip.title || 'Signed feedback';
       const actions = root.ownerDocument.createElement('div');
       actions.className = 'row';
-      if (editable) {
+      if (editable && !targetItem.responseLibraryId) {
         const remove = root.ownerDocument.createElement('button');
         remove.type = 'button';
         remove.textContent = 'Remove clip';
@@ -642,7 +640,7 @@ export function mountTeacherEvaluation(root, {
   }
 
   function hasPendingWork() {
-    return busy || changed() || pending.size > 0;
+    return busy || Boolean(library?.pending()) || changed() || pending.size > 0;
   }
 
   function create() {
@@ -953,7 +951,7 @@ export function mountTeacherEvaluation(root, {
       }
     };
     $('feedback-note').oninput = () => {
-      if (!canMutate() || !item) return;
+      if (!canMutate() || !item || item.responseLibraryId) return;
       item.content.richText = createRichTextParagraph($('feedback-note').value);
       item.updatedAt = nextRecordUpdatedAt(item);
       updateEditorControls();
@@ -1000,7 +998,7 @@ export function mountTeacherEvaluation(root, {
       const target = uploadTarget;
       file.value = '';
       uploadTarget = null;
-      if (chosen && item === target) {
+      if (chosen && item === target && !item?.responseLibraryId) {
         void run(async operation => {
           report('Preparing feedback video…');
           await attachLocalFeedbackVideo(operation, chosen);
@@ -1008,6 +1006,7 @@ export function mountTeacherEvaluation(root, {
       }
     };
     $('editor-record').onclick = () => {
+      if (item?.responseLibraryId) return;
       void run(async operation => {
         recording = true;
         let recordedLocalFile = null;

@@ -276,3 +276,10 @@
 .response-library-modal-info{min-width:0;display:grid;gap:4px}
 .response-library-modal-info p{margin:0}
 .response-library-modal-actions{display:flex;gap:8px;flex-shrink:0}
+
+.library2-picker {margin:auto;padding:0;border:0;border-radius:12px;max-width:96vw;color:#102943;background:white}
+.library2-picker::backdrop {background:rgb(10 31 50 / 45%)}
+.library2-picker .response-library-modal {box-sizing:border-box}
+.library2-picker :is(.response-library-modal-header,.response-library-modal-row,.response-library-modal-actions) {flex-wrap:wrap}
+.library2-picker .response-library-modal-info {flex:1 1 220px;overflow-wrap:anywhere}
+.library2-picker [hidden] {display:none!important}

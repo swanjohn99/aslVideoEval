@@ -2,6 +2,7 @@ import {mediaReferenceSet,referenceUpdateParams} from './media-references.js';
 import {commentAttachments,publishedCommentAttachmentIds} from '../shared/classes-data/comment-rich-text.js';
 import {
   RECORD_SCHEMA_VERSION,
+  responsePlacementContent,
   collectContentAssetIds,
   collectRecordAssetIds,
   hasMeaningfulAnnotation,
@@ -1243,6 +1244,61 @@ async function validateTeacherFeedbackPayload(db,{teacherId,classId,assignmentId
   return {teacherDoc,publishedDoc,hasMeaningful,hasPublic};
 }
 
+// Resolve only the current teacher's sources. Never trust client-supplied
+// content for a live link. A removed source leaves an independent snapshot.
+async function resolveFeedbackSources(db,teacherId,doc){
+  const rows=doc?.annotations;
+  if(!Array.isArray(rows)||rows.length>MAX_ANNOTATIONS_PER_BLOB)return null;
+  const ids=[...new Set(rows.map(a=>a?.responseLibraryId).filter(Boolean))];
+  if(!ids.length)return null;
+  if(ids.some(id=>!validId(id)||!id.startsWith('l2-')))throw err('INVALID_REQUEST','Invalid Library2 link.',400);
+  const sources=await db.prepare(`
+    SELECT entry_id,revision,data FROM library_blobs
+    WHERE owner_id=? AND library_type='response' AND entry_id IN (SELECT value FROM json_each(?))
+  `).bind(teacherId,JSON.stringify(ids)).all();
+  const revisions=Object.create(null);
+  const entries=new Map();
+  for(const row of sources.results){
+    entries.set(row.entry_id,await gunzipJson(row.data));
+    revisions[row.entry_id]=row.revision;
+  }
+  for(const annotation of rows){
+    const id=annotation?.responseLibraryId;
+    if(!id)continue;
+    if(!entries.has(id)){delete annotation.responseLibraryId;continue;}
+    try{annotation.content=responsePlacementContent(entries.get(id),annotation.id);}
+    catch{throw err('INVALID_REQUEST','Check the linked Library2 entry.',400);}
+  }
+  return entries.size?JSON.stringify(revisions):null;
+}
+
+// A stale revision is itself the retry queue. Reuse the normal authorization,
+// media ownership, publish projection and optimistic concurrency checks.
+export async function refreshLibrary2Feedback(database,owner=null,source=null){
+  const db=primary(database);
+  const batch=await db.prepare(`
+    SELECT r.assignment_id,r.student_id,r.teacher_revision,b.teacher_id
+    FROM assignment_response_blobs r JOIN class_blobs b ON b.class_id=r.class_id
+    WHERE r.library2_links IS NOT NULL AND b.marked_for_deletion=0
+      AND (? IS NULL OR b.teacher_id=?)
+      AND EXISTS (
+        SELECT 1 FROM json_each(r.library2_links) link
+        LEFT JOIN library_blobs src ON src.entry_id=link.key AND src.owner_id=b.teacher_id
+        WHERE (? IS NULL OR link.key=?) AND (src.revision IS NULL OR src.revision>link.value)
+      )
+    ORDER BY random() LIMIT 6
+  `).bind(owner,owner,source,source).all();
+  for(const row of batch.results){
+    try{
+      await saveTeacherFeedback(database,row.teacher_id,row.assignment_id,row.student_id,{
+        expected_teacher_revision:row.teacher_revision,client_request_id:crypto.randomUUID()
+      });
+    }catch(error){
+      console.warn('Library2 refresh deferred',error.code||error.name);
+    }
+  }
+}
+
 export async function saveTeacherFeedback(
   database,
   teacherId,
@@ -1304,6 +1360,7 @@ export async function saveTeacherFeedback(
   const incoming=teacher_feedback!==null
     ?teacher_feedback
     :readFeedbackDocument(await gunzipJson(existing.teacher_feedback_data,null));
+  const libraryLinks=await resolveFeedbackSources(db,teacherId,incoming);
   const {teacherDoc,publishedDoc,hasMeaningful,hasPublic}=await validateTeacherFeedbackPayload(db,{
     teacherId,
     classId:existing.class_id,
@@ -1353,11 +1410,11 @@ export async function saveTeacherFeedback(
   const refParams=[...referenceUpdateParams(teacherRefs),...(publishedRefs?referenceUpdateParams(publishedRefs):[])];
   const result=await db.prepare(`
     UPDATE assignment_response_blobs
-    SET teacher_feedback_data=?,${publishedSet}${refSet}
+    SET teacher_feedback_data=?,library2_links=?,${publishedSet}${refSet}
         locked=?,teacher_revision=?,last_teacher_request_id=?,updated_at=?
     WHERE assignment_id=? AND student_id=? AND teacher_revision=?
   `).bind(
-    nextTeacherBlob,...publishedParams,...refParams,
+    nextTeacherBlob,libraryLinks,...publishedParams,...refParams,
     nextLocked,nextRevision,client_request_id,now,
     assignmentId,studentId,existing.teacher_revision
   ).run();

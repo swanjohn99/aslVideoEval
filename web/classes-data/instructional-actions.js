@@ -84,10 +84,10 @@ export async function savePreparedLibraryEntries({entries=[],type,workspace,back
   return saved;
 }
 
-/** @param {{entries?: any[], type: string, workspace: any, skippedCount?: number, onLocalSync: () => Promise<any>, pendingSummary: () => string, onAdded: (ids: string[], message: string) => any}} options */
-export async function importPreparedLibraryEntries({entries=[],type,workspace,skippedCount=0,onLocalSync,pendingSummary,onAdded}){
+/** @param {{entries?: any[], type: string, workspace: any, allocate?: any, skippedCount?: number, onLocalSync: () => Promise<any>, pendingSummary: () => string, onAdded: (ids: string[], message: string) => any}} options */
+export async function importPreparedLibraryEntries({entries=[],type,workspace,allocate=undefined,skippedCount=0,onLocalSync,pendingSummary,onAdded}){
   try{
-    const saved=await savePreparedLibraryEntries({entries,type,workspace,backgroundCommit:true});
+    const saved=await savePreparedLibraryEntries({entries,type,workspace,allocate,backgroundCommit:true});
     await onLocalSync();
     const suffix=skippedCount?` (${skippedCount} identical skipped)`:'';
     await onAdded(saved.map(e=>e.id),(pendingSummary()||`Imported ${saved.length} entries.`)+suffix);

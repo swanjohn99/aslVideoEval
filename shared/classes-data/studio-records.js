@@ -71,6 +71,7 @@ const ANNOTATION_KEYS = Object.freeze([
 ]);
 
 const ANNOTATION_OPTIONAL_KEYS = Object.freeze([
+  'responseLibraryId',
   'endTimestampMs',
   'category',
   'label',
@@ -345,6 +346,13 @@ export function validateAnnotation(record, {
     createdAt,
     updatedAt
   };
+  if (own(record, 'responseLibraryId')) {
+    id(record.responseLibraryId, 'responseLibraryId');
+    if (!['timedInstruction','timedFeedback'].includes(record.purpose) || !record.responseLibraryId.startsWith('l2-')) {
+      fail('Invalid Library2 link.');
+    }
+    validated.responseLibraryId = record.responseLibraryId;
+  }
   validateAnnotationDetails(record, validated, timestampMs, maxDurationMs);
   if (!hasMeaningfulAnnotation(validated, {includePrivate: true})) {
     fail('Annotation requires public content or a private note.');
@@ -568,6 +576,14 @@ export function remapInstructionalRecords(comments = [], annotations = [], {
     }));
 
   return {comments: nextComments, annotations: nextAnnotations, commentIdMap, videoInstanceMap};
+}
+
+// A placement owns timing, visibility, notes and quiz identity. Only the public content follows the source.
+export function responsePlacementContent(entry, placementId) {
+  return validateSharedContent({
+    richText: Array.isArray(entry.description) ? structuredClone(entry.description) : createRichTextParagraph(entry.description),
+    videos: entry.asset_id ? [{instanceId: 'clip-' + placementId, assetId: entry.asset_id}] : []
+  }, {maxVideos: 1});
 }
 
 export function createRichTextParagraph(text) {

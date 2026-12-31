@@ -20,6 +20,7 @@ import {validateScheduleHierarchy, refreshAssignmentCutoffs} from './scheduling.
 import {hasClassEnded} from './class-projection.js';
 import {definitionRevision, newEntityId} from './model.js';
 import {
+  responsePlacementContent,
   remapInstructionalRecords,
   validateInstructionRecords
 } from './studio-records.js';
@@ -1032,6 +1033,20 @@ export async function reconcileClassAgainstLibraries({
     nextCourse.units=nextUnits;
   }
 
+  // Owned assignments already in use stay frozen. Linked assignments continue
+  // through the existing participation check and split policy.
+  for(const unit of arrays(nextCourse.units))for(const item of arrays(unit.items)){
+    if(independent(item)&&isStarted(item.id))continue;
+    for(const ann of arrays(item.annotations)){
+      if(ann.purpose!=='timedInstruction'||!ann.responseLibraryId)continue;
+      const source=resolveLibraryEntry(librariesById,ann.responseLibraryId);
+      if(source?.library_type!=='response')continue;
+      const content=responsePlacementContent(source,ann.id);
+      if(canonicalJson(ann.content)===canonicalJson(content))continue;
+      ann.content=content;
+      if(item.type==='assignment')item.definition_revision=await definitionRevision(item);
+    }
+  }
   try{
     validateScheduleHierarchy(nextCourse);
   }catch(error){

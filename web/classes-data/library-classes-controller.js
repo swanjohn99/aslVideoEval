@@ -20,7 +20,7 @@ import {libraryTiming} from './library-workspace.js';
 import {refreshWithReleaseCheck} from '../release-guard.js';
 import {exportLibraryZip,preflightLibraryZip,previewLibraryZip,importLibraryZip,stageLibraryVideoLocally} from '../teaching-library-transfer.js';
 import {confirmLibraryZipImport,selectLibraryImportEntries} from '../library-import-duplicates.js';
-import {libraryUrl} from '../library-route.js';
+import {libraryUrl,isLibrary2Page,library2Url,allocateLibrary2Id,inResponseCollection} from '../library-route.js';
 import {createWorkspaceHeader} from '../workspace-header.js';
 import {libraryDescriptionText} from '../shared-library-operations.js';
 import {createResponseInlineEditor} from './response-inline-editor.js';
@@ -29,7 +29,7 @@ const ALL_PERIODS=new Set(['current','past','future','archived','draft','inactiv
 const directLink=isDirectLink;
 
 function libraryHeadingFor(type){
-  return type==='response'?'Teacher Response Library':type[0].toUpperCase()+type.slice(1)+' Library';
+  return type==='response'?(isLibrary2Page()?'Library2':'Teacher Response Library'):type[0].toUpperCase()+type.slice(1)+' Library';
 }
 function createLabelFor(type){
   return type==='response'?'Create feedback':'Create '+type;
@@ -45,11 +45,11 @@ function buildClassesShell({heading,type,routeType,accountHost,activityHost}){
     ['composition','Unit Library'],
     ['unit','Lesson Library'],
     ['assignment','Assignment Library'],
-    ['response','Teacher Response Library']
+    ['response','Teacher Response Library'],[library2Url,'Library2']
   ];
   const navItems=[];
   for(const [target,label] of links){
-    if(target===routeType)continue;
+    if(target===(isLibrary2Page()?library2Url:routeType))continue;
     const link=el('a','',label);
     link.href=target.startsWith('/')?target:libraryUrl(target);
     navItems.push(link);
@@ -176,6 +176,8 @@ export function mountLibraryClassesView({
   main.before(ui.header);
 
   const isResponse=type==='response';
+  const second=isResponse&&isLibrary2Page();
+  const allocate=second?allocateLibrary2Id:undefined;
   const readOnly=()=>workspace.isReadOnly?.()===true;
   const pending=new Map();
   let entries=[],busy=false,closed=false,organizerReady=false;
@@ -207,6 +209,10 @@ export function mountLibraryClassesView({
     return [...pending.values()].map(rec=>rec.status==='pending'?'Saved locally; sync pending.':rec.status+': '+(rec.error||'Review required.')).join(' ');
   }
   function applyCatalog(snapshot,skipUnchanged=false){
+    if(isResponse){
+      const visible=row=>inResponseCollection(row,second);
+      snapshot={...snapshot,entries:snapshot.entries.filter(visible),pending:snapshot.pending.filter(visible)};
+    }
     const unchanged=organizerReady&&snapshot.version!==undefined&&snapshot.version===catalogVersion&&!pending.size&&!snapshot.pending.length&&
       entries.length===snapshot.entries.length&&entries.every((entry,i)=>entry.id===snapshot.entries[i].id);
     if(skipUnchanged&&unchanged)return false;
@@ -298,7 +304,7 @@ export function mountLibraryClassesView({
 
   async function refreshOrganizer(){
     const start=performance.now();
-    await organizer.load(accountId,'library-'+type,normalizedCourses());
+    await organizer.load(accountId,second?'library2-response':'library-'+type,normalizedCourses());
     libraryTiming('organizer',start);
     if(closed)return;
     organizerReady=true;
@@ -448,7 +454,7 @@ export function mountLibraryClassesView({
     if(isRoot){
       choices.push(
         duplicateNodeChoice({kind,disabled:!perms.actions.canDuplicate,onDuplicate:()=>run(async()=>{
-          const duplicate=await duplicateLibraryRootEntry({entry,workspace});
+          const duplicate=await duplicateLibraryRootEntry({entry,workspace,allocate});
           await localCatalog();
           await reportAddedEntries([duplicate.id],pendingSummary()||'Template copied.');
         })}),
@@ -556,7 +562,7 @@ export function mountLibraryClassesView({
       },
       onSave:async fields=>{
         if(isNew){
-          const created=prepareLibraryEntryForCreation(fields,'response');
+          const created=prepareLibraryEntryForCreation(fields,'response',{allocate});
           await (typeof workspace.create==='function'?workspace.create(created,{backgroundCommit:true}):workspace.save(created,{backgroundCommit:true}));
           closeInlineEditor({confirmDirty:false});
           await localCatalog();
@@ -861,7 +867,7 @@ export function mountLibraryClassesView({
           onProgress:(i,total)=>setNotice(`Importing ${i} of ${total}…`)
         });
         await importPreparedLibraryEntries({
-          entries:imported.entries,
+          entries:imported.entries,allocate,
           type,
           workspace,
           skippedCount,
