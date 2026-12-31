@@ -193,7 +193,7 @@ test('teacher policy allows overall quiz feedback and written feedback editing, 
     hasAccess: true,
     isQuizAssignment: true
   });
-  assert.equal(policy.can('addGeneralFeedback'), true);
+  assert.equal(policy.can('replyDiscussionComment'), true);
   assert.equal(policy.can('editTimedFeedback'), true);
   assert.equal(policy.can('addTimedFeedback'), false);
 });
@@ -212,32 +212,13 @@ test('teacher can save and publish written quiz feedback at fixed timestamp + ov
     {'q-mc': {isCorrect: true}}
   );
 
-  // Save written question feedback (text + video clip + privateNote) AND overall text + video feedback
+  // Save written question feedback (text + video clip + privateNote)
   const saved = await saveTeacherFeedback(db, 'teacher-1', 'quiz-1', 'student-1', {
     expected_teacher_revision: 0,
     client_request_id: 'tf-1',
     teacher_feedback: {
       schemaVersion: 2,
-      comments: [
-        {
-          id: 'gf-text',
-          purpose: 'generalFeedback',
-          parentId: 'quiz-1',
-          content: {richText: createRichTextParagraph('Great overall work on this quiz!'), videos: []},
-          status: 'draft',
-          createdAt: 4000,
-          updatedAt: 4000
-        },
-        {
-          id: 'gf-video',
-          purpose: 'generalFeedback',
-          parentId: 'quiz-1',
-          content: {richText: [], videos: [{instanceId: 'gf-vi-1', assetId: 'fb-clip-overall'}]},
-          status: 'draft',
-          createdAt: 4001,
-          updatedAt: 4001
-        }
-      ],
+      comments: [],
       annotations: [
         {
           id: 'wf-1',
@@ -261,7 +242,7 @@ test('teacher can save and publish written quiz feedback at fixed timestamp + ov
   }, 4010);
 
   assert.equal(saved.locked, true);
-  assert.equal(saved.published_feedback_data.comments.length, 2);
+  assert.equal(saved.published_feedback_data.comments.length, 0);
   assert.equal(saved.published_feedback_data.annotations.length, 1);
   assert.equal(saved.published_feedback_data.annotations[0].questionId, 'q-written');
   assert.equal(saved.published_feedback_data.annotations[0].timestampMs, 6000);
@@ -269,7 +250,7 @@ test('teacher can save and publish written quiz feedback at fixed timestamp + ov
 
   // Student reads back published feedback with questionId preserved and privateNote stripped
   const afterStudent = await loadStudentResponse(db, 'student-1', 'quiz-1');
-  assert.equal(afterStudent.published_feedback_data.comments.length, 2);
+  assert.equal(afterStudent.published_feedback_data.comments.length, 0);
   assert.equal(afterStudent.published_feedback_data.annotations.length, 1);
   assert.equal(afterStudent.published_feedback_data.annotations[0].questionId, 'q-written');
   assert.equal('privateNote' in afterStudent.published_feedback_data.annotations[0], false);

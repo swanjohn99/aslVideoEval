@@ -182,34 +182,38 @@ test('3. Cross-account assignment video authorization: student submission -> tea
 
   const draftFeedbackDoc = await gzipJsonBytes({
     schemaVersion: RECORD_SCHEMA_VERSION,
-    comments: [{
+    comments: [],
+    annotations: [{
       id: 'fb-draft-1',
       owner: {scope: 'class', classId: 'class-1', itemId: 'assign-1', studentId: 'student-a'},
       authorId: 'teacher-1',
       authorRole: 'teacher',
-      purpose: 'generalFeedback',
+      purpose: 'timedFeedback',
+      videoInstanceId: 'vi-1',
+      timestampMs: 800,
       content: {richText: [], videos: [{instanceId: 'vi-draft', assetId: 'asset-fb-draft'}]},
       status: 'draft',
       createdAt: 2000,
       updatedAt: 2000
-    }],
-    annotations: []
+    }]
   });
 
   const publishedFeedbackDoc = await gzipJsonBytes({
     schemaVersion: RECORD_SCHEMA_VERSION,
-    comments: [{
+    comments: [],
+    annotations: [{
       id: 'fb-pub-1',
       owner: {scope: 'class', classId: 'class-1', itemId: 'assign-1', studentId: 'student-a'},
       authorId: 'teacher-1',
       authorRole: 'teacher',
-      purpose: 'generalFeedback',
+      purpose: 'timedFeedback',
+      videoInstanceId: 'vi-1',
+      timestampMs: 1000,
       content: {richText: [], videos: [{instanceId: 'vi-pub', assetId: 'asset-fb-pub'}]},
       status: 'published',
       createdAt: 3000,
       updatedAt: 3000
-    }],
-    annotations: [{
+    }, {
       id: 'ann-pub-1',
       owner: {scope: 'class', classId: 'class-1', itemId: 'assign-1', studentId: 'student-a'},
       authorId: 'teacher-1',

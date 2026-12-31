@@ -140,14 +140,14 @@ test('student assignment response button uses the effective start and actual cut
   assert.equal(studioResponseButtonLabel(assignment,{now:start-1}),'Starts on '+new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:assignment.schedule_timezone}).format(start));
   assert.match(studioParticipationMessage(assignment,{now:start-1}),/You can add a response once the assignment opens/);
   assert.equal(studioParticipationNextChange(assignment,{now:start-1}),start);
-  assert.equal(studioResponseButtonLabel(assignment,{now:start}),'+ Add response');
-  assert.equal(studioResponseButtonLabel(assignment,{now:due}),'+ Add response');
+  assert.equal(studioResponseButtonLabel(assignment,{now:start}),'+ Submit assignment');
+  assert.equal(studioResponseButtonLabel(assignment,{now:due}),'+ Submit assignment');
   assert.equal(studioParticipationNextChange(assignment,{now:due}),end);
   assert.equal(studioParticipationEnd(assignment,{now:end}),end);
   assert.equal(studioResponseButtonLabel(assignment,{now:end}),'Ended on '+date(end));
   assert.match(studioParticipationMessage(assignment,{now:end}),/New responses are no longer accepted/);
   assert.equal(studioParticipationNextChange(assignment,{now:end}),null);
-  assert.equal(studioResponseButtonLabel({...assignment,closes_at:null},{now:end}),'+ Add response');
+  assert.equal(studioResponseButtonLabel({...assignment,closes_at:null},{now:end}),'+ Submit assignment');
   assert.equal(studioResponseButtonLabel(assignment,{now:end,isTeacher:true}),'+ Add comment');
   assert.equal(studioParticipationEnd(assignment,{now:end,isTeacher:true}),null);
   assert.equal(studioResponseButtonLabel({...assignment,is_assignment:false},{now:end}),'+ Add comment');

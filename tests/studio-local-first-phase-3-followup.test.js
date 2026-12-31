@@ -465,22 +465,6 @@ test('3. Canonical video comment owner and locally pending record schema validat
   const validatedVideo = validateComment(videoRes.comment, {expectedOwner, allowedPurposes: ['videoSubmission']});
   assert.equal(validatedVideo.id, videoRes.comment.id);
 
-  // Locally pending studentTimedComment also conforms to canonical schema.
-  const timedRes = await acceptStudentVideoSubmission({
-    file: makeFakeVideoFile('timed.webm', 'timed-comment-bytes'),
-    storage,
-    userId: accountId,
-    selected,
-    intent: {
-      purpose: 'studentTimedComment',
-      parentId: videoRes.comment.id,
-      videoInstanceId: videoRes.comment.content.videos[0].instanceId
-    },
-    capturedMs: 1500
-  });
-  const validatedTimed = validateComment(timedRes.comment, {expectedOwner, allowedPurposes: ['studentTimedComment']});
-  assert.equal(validatedTimed.timestampMs, 1500);
-
   // Locally pending written submission also conforms to canonical schema.
   const writtenReceipt = await responseStore.submitWritten({
     assignment_id: 'asgn-schema',
@@ -496,7 +480,7 @@ test('3. Canonical video comment owner and locally pending record schema validat
 
   // Every locally pending patch comment in storage validates canonically.
   const pendingRec = await responseStore.getResponse('asgn-schema');
-  assert.equal(pendingRec.pending_patches.length, 3);
+  assert.equal(pendingRec.pending_patches.length, 2);
   for (const patchItem of pendingRec.pending_patches) {
     validateComment(patchItem.patch.appendComment, {expectedOwner});
   }

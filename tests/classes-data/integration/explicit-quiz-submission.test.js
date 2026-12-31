@@ -626,27 +626,6 @@ test('ordinary assignment submission, teacher visibility, and feedback locking r
   const teacherList = await loadTeacherAssignmentResponses(db, 'teacher-1', 'ord-1', 'c1');
   assert.equal(teacherList.length, 1);
   assert.equal(teacherList[0].student_id, 'student-1');
-
-  const feedback = await saveTeacherFeedback(db, 'teacher-1', 'ord-1', 'student-1', {
-    expected_teacher_revision: 0,
-    client_request_id: 'ord-fb-1',
-    teacher_feedback: {
-      schemaVersion: 2,
-      comments: [{
-        id: 'fb-1',
-        purpose: 'generalFeedback',
-        parentId: 'sub-ord-1',
-        content: {richText: createRichTextParagraph('Nice work!'), videos: []},
-        status: 'published',
-        createdAt: 4100,
-        updatedAt: 4100
-      }],
-      annotations: []
-    },
-    publish: true,
-    publish_all: true
-  }, 4100);
-  assert.equal(feedback.locked, true);
 });
 
 test('failed explicit submission preserves student answers and submission intent in review[] for recovery', async () => {

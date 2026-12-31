@@ -149,18 +149,17 @@ function makeIdbStorage(idb, fixture) {
   );
 }
 
-function makeGeneralFeedback({id, text = 'Feedback', status = 'draft', now = 3000}) {
+function makeTimedFeedback({id, text = 'Feedback', timestampMs = 1500, status = 'draft', now = 3000}) {
   return {
     id,
     owner: buildStudioRecordOwner({class_id: 'c1', id: 'a1'}, 'student-a'),
     authorId: 'teacher-1',
     authorRole: 'teacher',
-    purpose: 'generalFeedback',
+    purpose: 'timedFeedback',
+    videoInstanceId: 'svid-a',
+    timestampMs,
     content: {richText: createRichTextParagraph(text), videos: []},
     status,
-    parentId: 'sub-a',
-    videoInstanceId: null,
-    timestampMs: null,
     createdAt: now,
     updatedAt: now
   };
@@ -192,21 +191,21 @@ test('1. Revision consistency: 409 in pauseRejectedChain never advances cached r
   });
 
   // Remote device commits rev 1 on the server
-  const remoteComment = makeGeneralFeedback({id: 'remote-1', text: 'Remote teacher feedback', status: 'published', now: 3100});
+  const remoteAnn = makeTimedFeedback({id: 'remote-1', text: 'Remote teacher feedback', timestampMs: 1100, status: 'published', now: 3100});
   await saveTeacherFeedback(db, 'teacher-1', 'a1', 'student-a', {
     expected_teacher_revision: 0,
     client_request_id: 'remote-req-1',
-    teacher_feedback: feedbackDocument({comments: [remoteComment]}),
+    teacher_feedback: feedbackDocument({annotations: [remoteAnn]}),
     publish: true,
     publish_all: true
   }, 3200);
 
   // Local device queues local-1 against rev 0 and hits 409 (with error.teacher_revision = 1)
-  await store.upsertGeneralFeedback({
+  await store.upsertTimedFeedback({
     classId: 'c1',
     assignmentId: 'a1',
     studentId: 'student-a',
-    comment: makeGeneralFeedback({id: 'local-1', text: 'Stale local edit 1', now: 3300})
+    annotation: makeTimedFeedback({id: 'local-1', text: 'Stale local edit 1', timestampMs: 1200, now: 3300})
   });
   const res1 = await store.flushPending('a1', 'student-a');
   assert.equal(res1.rejected.length, 1);
@@ -214,15 +213,15 @@ test('1. Revision consistency: 409 in pauseRejectedChain never advances cached r
   // Cached server revision MUST remain 0 (consistent with its cached rev-0 document)
   let st = await store.getStudentState('a1', 'student-a');
   assert.equal(st.teacherRevision, 0, 'cached server revision must not advance without authoritative document');
-  assert.equal(st.serverDoc.comments.length, 0);
+  assert.equal(st.serverDoc.annotations.length, 0);
   assert.equal(st.review.length, 1);
 
   // Subsequent edit before refresh MUST still target rev 0 and fail with 409 rather than overwriting remote-1!
-  await store.upsertGeneralFeedback({
+  await store.upsertTimedFeedback({
     classId: 'c1',
     assignmentId: 'a1',
     studentId: 'student-a',
-    comment: makeGeneralFeedback({id: 'local-2', text: 'Subsequent local edit before refresh', now: 3400})
+    annotation: makeTimedFeedback({id: 'local-2', text: 'Subsequent local edit before refresh', timestampMs: 1300, now: 3400})
   });
   const res2 = await store.flushPending('a1', 'student-a');
   assert.equal(res2.rejected.length, 1);
@@ -231,7 +230,7 @@ test('1. Revision consistency: 409 in pauseRejectedChain never advances cached r
   // Server still has remote-1 intact and un-overwritten at rev 1
   const serverRow = await loadTeacherStudentResponse(db, 'teacher-1', 'a1', 'student-a');
   assert.equal(serverRow.teacher_revision, 1);
-  assert.deepEqual(serverRow.teacher_feedback_data.comments.map(c => c.id), ['remote-1']);
+  assert.deepEqual(serverRow.teacher_feedback_data.annotations.map(a => a.id), ['remote-1']);
 
   // After refreshing authoritative rev 1, a new edit commits cleanly at rev 2 preserving both remote-1 and local-3
   await store.syncServerState({
@@ -243,16 +242,16 @@ test('1. Revision consistency: 409 in pauseRejectedChain never advances cached r
     lastTeacherRequestId: serverRow.last_teacher_request_id,
     locked: serverRow.locked
   });
-  await store.upsertGeneralFeedback({
+  await store.upsertTimedFeedback({
     classId: 'c1',
     assignmentId: 'a1',
     studentId: 'student-a',
-    comment: makeGeneralFeedback({id: 'local-3', text: 'Fresh edit after refresh', now: 3500})
+    annotation: makeTimedFeedback({id: 'local-3', text: 'Fresh edit after refresh', timestampMs: 1400, now: 3500})
   });
   await store.flushPending('a1', 'student-a');
   const finalRow = await loadTeacherStudentResponse(db, 'teacher-1', 'a1', 'student-a');
   assert.equal(finalRow.teacher_revision, 2);
-  assert.deepEqual(finalRow.teacher_feedback_data.comments.map(c => c.id), ['remote-1', 'local-3']);
+  assert.deepEqual(finalRow.teacher_feedback_data.annotations.map(a => a.id), ['remote-1', 'local-3']);
 });
 
 test('2. Cold-start recovery retains the cached revision and detects stale writes', async t => {
@@ -260,17 +259,17 @@ test('2. Cold-start recovery retains the cached revision and detects stale write
   const idb = new IDBFactory();
 
   // Advance server to teacher_revision = 2
-  const c1 = makeGeneralFeedback({id: 'srv-1', text: 'Server rev 1', now: 3100});
-  const c2 = makeGeneralFeedback({id: 'srv-2', text: 'Server rev 2', now: 3200});
+  const a1 = makeTimedFeedback({id: 'srv-1', text: 'Server rev 1', timestampMs: 1100, now: 3100});
+  const a2 = makeTimedFeedback({id: 'srv-2', text: 'Server rev 2', timestampMs: 1200, now: 3200});
   await saveTeacherFeedback(db, 'teacher-1', 'a1', 'student-a', {
     expected_teacher_revision: 0,
     client_request_id: 'srv-req-1',
-    teacher_feedback: feedbackDocument({comments: [c1]})
+    teacher_feedback: feedbackDocument({annotations: [a1]})
   }, 3100);
   await saveTeacherFeedback(db, 'teacher-1', 'a1', 'student-a', {
     expected_teacher_revision: 1,
     client_request_id: 'srv-req-2',
-    teacher_feedback: feedbackDocument({comments: [c1, c2]})
+    teacher_feedback: feedbackDocument({annotations: [a1, a2]})
   }, 3200);
 
   const scope = {classId: 'c1', assignmentId: 'a1', studentId: 'student-a'};
@@ -282,8 +281,8 @@ test('2. Cold-start recovery retains the cached revision and detects stale write
   for (const revision of [2, 0]) {
     const fixture = 'cold-' + revision;
     const first = open(fixture);
-    await first.syncServerState({...scope, canonicalFeedback: {comments: revision ? [c1, c2] : []}, teacherRevision: revision});
-    await first.upsertGeneralFeedback({...scope, comment: makeGeneralFeedback({id: 'local', text: 'Offline edit', now: 3300})});
+    await first.syncServerState({...scope, canonicalFeedback: {annotations: revision ? [a1, a2] : []}, teacherRevision: revision});
+    await first.upsertTimedFeedback({...scope, annotation: makeTimedFeedback({id: 'local', text: 'Offline edit', timestampMs: 1300, now: 3300})});
     first.close();
     const store = open(fixture);
     t.after(() => store.close());
@@ -294,7 +293,7 @@ test('2. Cold-start recovery retains the cached revision and detects stale write
       assert.equal(rec.flushed.rejected.length, 0);
       assert.equal(st.review.length, 0);
       assert.equal(st.teacherRevision, 3);
-      assert.deepEqual(st.serverDoc.comments.map(c => c.id), ['srv-1', 'srv-2', 'local']);
+      assert.deepEqual(st.serverDoc.annotations.map(a => a.id), ['srv-1', 'srv-2', 'local']);
     } else {
       assert.equal(rec.flushed.rejected.length, 1);
       assert.equal(st.review.length, 1);
@@ -313,19 +312,19 @@ test('3. Concurrent startup and hydration preserve one pending operation and its
       online: () => false, autoFlush: false
     });
     t.after(() => store.close());
-    const edit = {...scope, comment: makeGeneralFeedback({id: 'pending'}), clientRequestId};
-    await store.upsertGeneralFeedback(edit);
+    const edit = {...scope, annotation: makeTimedFeedback({id: 'pending'}), clientRequestId};
+    await store.upsertTimedFeedback(edit);
     const before = await store.getStudentState('a1', 'student-a');
     const id = before.pending_ops[0].client_request_id;
     assert.ok(id);
     if (clientRequestId) assert.equal(id, clientRequestId);
     await Promise.all([
       store.recover(), store.syncServerState({...scope, canonicalFeedback: {}, teacherRevision: 0}),
-      store.upsertGeneralFeedback({...edit, clientRequestId: id}), store.recover()
+      store.upsertTimedFeedback({...edit, clientRequestId: id}), store.recover()
     ]);
     const after = await store.getStudentState('a1', 'student-a');
     assert.deepEqual(after.pending_ops.map(op => op.client_request_id), [id]);
-    assert.deepEqual(after.projected.comments.map(c => c.id), ['pending']);
+    assert.deepEqual(after.projected.annotations.map(a => a.id), ['pending']);
     assert.equal(after.review.length, 0);
   }
 });
