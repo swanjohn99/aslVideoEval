@@ -1068,7 +1068,9 @@ export function createTeachingLibrary({request, storage, notify, onChoose, onOpe
     $('teaching-library-transfer-status').textContent='';
     const searchInput=/** @type {HTMLInputElement} */ ($('teaching-library-search'));
     searchInput.value='';
-    searchInput.setAttribute('placeholder',type==='response'?'Search responses…':'Search titles and descriptions…');
+    const searchLabel=type==='response'?'Search responses and tags':'Search titles, descriptions and tags';
+    searchInput.setAttribute('placeholder',searchLabel+'…');
+    searchInput.setAttribute('aria-label',searchLabel);
     $('teaching-library-validation-error').hidden=true;
     editorOpen=false;
     resetEditor();

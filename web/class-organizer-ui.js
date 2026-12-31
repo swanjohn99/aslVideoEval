@@ -184,7 +184,11 @@ export function createClassOrganizer({host,operations,onChange,onClearSearch=()=
     async function saveTags(){
       if(busy||metadataBusy||!beforeChange())return;
       busy=metadataBusy=true;draw();note.textContent='Saving tags… Please wait before closing.';
-      try{await operations.setTags(course.id,[...draft]);busy=false;close();await reloadLabels();}
+      try{
+        const saved=await operations.setTags(course.id,[...draft]);
+        if(saved===false){note.textContent='Could not save tags. Your edits are retained. Try again.';return;}
+        busy=false;close();await reloadLabels();
+      }
       catch(error){note.textContent=error.message;onError(error.message);}
       finally{busy=metadataBusy=false;if(scope.isConnected)draw();else onChange();}
     }

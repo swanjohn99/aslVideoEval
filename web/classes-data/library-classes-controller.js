@@ -231,7 +231,7 @@ export function mountLibraryClassesView({
         await fn(result);
         await localCatalog();
       }
-      catch(e){setError(e?.message||'Library request failed.');}
+      catch(e){setError(e?.message||'Library request failed.');return false;}
       finally{
         busy=false;
         if(refresh)await refreshOrganizer();
@@ -246,7 +246,7 @@ export function mountLibraryClassesView({
     if(readOnly())throw Error('This Library tab is read-only.');
     const next=editLibraryTree(entry,command);
     await workspace.save(next);
-    treeState.openRoots.add(entry.id);
+    if(command.type!=='tags')treeState.openRoots.add(entry.id);
     if(command.type==='add'&&command.kind==='unit'){
       const added=(next.units||[]).find(u=>!(entry.units||[]).some(prev=>prev.id===u.id));
       if(added)treeState.openUnits.add(added.id);
@@ -267,7 +267,8 @@ export function mountLibraryClassesView({
       async setTags(id,tags){
         const entry=entries.find(e=>e.id===id);
         if(!entry)throw Error('Template no longer exists.');
-        await run(()=>mutateEntry(entry,{type:'tags',id:entry.id,tags}));
+        if(closed||!canEdit(id))throw Error('This entry cannot be edited right now.');
+        return run(()=>mutateEntry(entry,{type:'tags',id:entry.id,tags}));
       },
       async setFavorite(id,favorite){
         const entry=entries.find(e=>e.id===id);
@@ -465,7 +466,7 @@ export function mountLibraryClassesView({
     if(course){
       const fav=organizer.favorite(course);fav.disabled=!enabled;
       fav.setAttribute('data-testid','favorite-library-entry');
-      nodes.push(fav,organizer.associations(course,null,{clickable:enabled,showEditButton:false}));
+      nodes.push(fav,organizer.associations(course,null,{clickable:enabled,showEditButton:enabled}));
     }
     nodes.push(...copyStatusNodes(entry));
     return nodes;
@@ -497,14 +498,8 @@ export function mountLibraryClassesView({
   function renderBranchRow({entry,node,course,kind,isRoot,expanded,toggle,enabled,index=0,siblingCount=0}){
     const linked=directLink(node);
     const open=()=>openEditDialog({kind,entry,node});
-    const nameExtras=[],leadingActions=[],metaExtras=[];
-    if(isRoot&&!expanded){
-      const fav=organizer.favorite(course);fav.disabled=!enabled;
-      fav.setAttribute('data-testid','favorite-library-entry');
-      nameExtras.push(fav);
-      metaExtras.push(organizer.associations(course,null,{clickable:enabled,showEditButton:false}));
-    }
-    if(isRoot)nameExtras.push(...copyStatusNodes(entry));
+    const nameExtras=isRoot?rootRowMetadataNodes(entry,course,enabled):[];
+    const leadingActions=[];
     if(kind==='class'&&!linked)leadingActions.push(makeAddChildMenu(entry,node,'unit',enabled));
     if(kind==='unit'&&!linked)leadingActions.push(makeAddChildMenu(entry,node,'assignment',enabled),makeAddChildMenu(entry,node,'lesson',enabled));
     return renderHierarchyBranchRow({
@@ -522,8 +517,7 @@ export function mountLibraryClassesView({
       metaClass:isRoot?'class-row-metadata':'schedule-controls',
       nameExtras,
       leadingActions,
-      trailingActions:[makeMoreMenu({entry,node,kind,isRoot,index,siblingCount,enabled})],
-      metaExtras
+      trailingActions:[makeMoreMenu({entry,node,kind,isRoot,index,siblingCount,enabled})]
     });
   }
 

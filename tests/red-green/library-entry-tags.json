@@ -1,0 +1,11 @@
+{
+  "kind": "behavior",
+  "browser": "chromium",
+  "paths": [
+    "web/classes-data/library-classes-controller.js",
+    "web/class-organizer-ui.js"
+  ],
+  "reason": "Restore library tag editing and discovery after the shared UI refactor.",
+  "name": "Instructional library entries can add, search and remove their first tag",
+  "message": "RED-GREEN: untagged instructional library entries need a visible tag editor"
+}

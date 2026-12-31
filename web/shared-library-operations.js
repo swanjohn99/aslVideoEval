@@ -43,10 +43,11 @@ export function rankLibraryEntries(entries, {query = '', tags = [], favoritesOnl
   const needle=String(query).trim().toLocaleLowerCase();
   const exact=[],partial=[],descriptionMatches=[];
   for(const entry of entries){
-    if(!matchesTagsAndFavorite({...entry,tags:normalizedTags(entry)},{tags,favoritesOnly}))continue;
+    const entryTags=normalizedTags(entry);
+    if(!matchesTagsAndFavorite({...entry,tags:entryTags},{tags,favoritesOnly}))continue;
     const title=String(entry.title??'').trim().toLocaleLowerCase();
     if(!needle||title===needle)exact.push(entry);
-    else if(title.includes(needle))partial.push(entry);
+    else if(title.includes(needle)||entryTags.some(tag=>tag.toLocaleLowerCase().includes(needle)))partial.push(entry);
     else if(libraryDescriptionText(entry.description).toLocaleLowerCase().includes(needle))descriptionMatches.push(entry);
   }
   return {titleMatches:[...exact,...partial],descriptionMatches};

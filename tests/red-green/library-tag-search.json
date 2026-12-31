@@ -1,0 +1,11 @@
+{
+  "kind": "behavior",
+  "browser": "none",
+  "paths": [
+    "web/shared-library-operations.js",
+    "web/teaching-library.js"
+  ],
+  "reason": "Restore library tag editing and discovery after the shared UI refactor.",
+  "name": "Library text search matches partial tags alongside titles and filters",
+  "message": "RED-GREEN: library text search must include matching tags after exact titles"
+}
