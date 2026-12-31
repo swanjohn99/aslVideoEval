@@ -66,25 +66,25 @@ export function createLibraryPicker({dialog,root,heading,url,search,favorites,fi
   body.append(list,pane);
   root.replaceChildren(header,tools,bar,body);
   let selected=null;
+  let actionSlot=null;
+  // The preview uses the row's actual buttons, including their permission state.
+  function restoreActions(){
+    if(actionSlot)actionSlot.append(...footer.childNodes);
+    actionSlot=null;
+  }
   function sync(){
     if(pane.hidden)return;
     const rows=[...list.querySelectorAll('.lp-row')];
     const active=rows.find(row=>row.dataset.entryId===selected);
     if(selected&&!active){back();return;}
-    footer.replaceChildren();
+    restoreActions();
     for(const row of rows){
       const current=row===active;
       row.classList.toggle('lp-current',current);
       row.querySelector('.lp-view').setAttribute('aria-expanded',String(current));
     }
-    // Mirror only the actions the current host permits, including pending locks.
-    for(const action of active?.querySelectorAll('.lp-actions button')||[]){
-      const mirror=button('',()=>action.click(),action.className);
-      mirror.append(...[...action.childNodes].map(node=>node.cloneNode(true)));
-      mirror.disabled=action.disabled;
-      mirror.title=action.title;
-      footer.append(mirror);
-    }
+    actionSlot=active?.querySelector('.lp-actions');
+    if(actionSlot)footer.append(...actionSlot.childNodes);
     footer.hidden=!footer.childElementCount;
   }
   function show(id,text){
@@ -101,7 +101,7 @@ export function createLibraryPicker({dialog,root,heading,url,search,favorites,fi
     const returnFocus=pane.contains(document.activeElement);
     pane.hidden=true;
     body.classList.remove('lp-split');
-    footer.replaceChildren();
+    restoreActions();
     selected=null;
     if(previous){
       previous.classList.remove('lp-current');
@@ -113,7 +113,7 @@ export function createLibraryPicker({dialog,root,heading,url,search,favorites,fi
   return {show,hide,sync,title};
 }
 
-export function pickerRow({entry,title,summary,kind,actions,onPreview}){
+export function pickerRow({entry,title,summary,kind,disabled,linkPending=false,onChoose,onPreview}){
   const row=el('article','lp-row');
   row.dataset.entryId=entry.id;
   row.dataset.libraryEntryId=entry.id;
@@ -129,15 +129,19 @@ export function pickerRow({entry,title,summary,kind,actions,onPreview}){
   const peek=el('span','lp-peek','Preview');
   peek.prepend(icon('eye'));
   view.append(mark,info,peek);
-  actions.className='lp-actions';
-  for(const action of actions.children){
-    const copy=action.hasAttribute('data-copy')||action.textContent==='Use as Copy';
-    const link=action.hasAttribute('data-link')||action.textContent==='Use as Link';
-    if(copy||link){
-      action.className=copy?'secondary':'primary';
-      action.replaceChildren(icon(copy?'copy':'link'),copy?'Use as Copy':'Use as Link');
-    }
-    action.setAttribute('aria-label',action.textContent+' · '+title);
+  const actions=el('div','lp-actions');
+  const synced=entry.revision>0;
+  for(const mode of ['copy','link']){
+    const link=mode==='link';
+    const label=link?'Use as Link':'Use as Copy';
+    const action=button('',()=>onChoose(mode),link?'primary':'secondary');
+    action.append(icon(mode),label);
+    action.dataset[mode]='';
+    action.setAttribute('aria-label',label+' · '+title);
+    action.disabled=disabled||(link&&(!synced||linkPending));
+    action.title=link?(synced?'Follows source updates while active':'Save online before linking'):'Create an independent copy';
+    if(link&&entry.library_type==='response')action.dataset.testid='select-response-entry';
+    actions.append(action);
   }
   row.append(view,actions);
   return row;

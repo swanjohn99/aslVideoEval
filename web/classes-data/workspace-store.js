@@ -82,13 +82,7 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
       request.onupgradeneeded=event=>{
         const db=request.result;
         if(feedback&&event.oldVersion===1){
-          const scan=request.transaction.objectStore(recordStore).openCursor();
-          scan.onsuccess=()=>{
-            const row=scan.result;
-            if(!row)return;
-            if(!String(row.key).startsWith('l2-'))row.delete();
-            row.continue();
-          };
+          request.transaction.objectStore(recordStore).clear();
         }
         if(!db.objectStoreNames.contains(recordStore))db.createObjectStore(recordStore);
         if(!db.objectStoreNames.contains('meta'))db.createObjectStore('meta');

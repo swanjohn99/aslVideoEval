@@ -604,21 +604,12 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     }
   }
   function renderPickerRow(entry){
-    const actions=el('div');
     const choose=mode=>void act(async()=>{
       if(await onChoose(entry,mode)!==false){closed=true;tagPopover.dispose();unwatchCopies?.();onClose();}
     });
-    const copy=button('Use as Copy',()=>choose('copy'));
-    const link=button('Use as Link',()=>choose('link'));
-    copy.dataset.copy='';
-    link.dataset.link='';
-    copy.disabled=controlsDisabled(entry.id);
-    link.disabled=copy.disabled||entry.revision<1||pending.has(entry.id);
-    link.title=entry.revision<1?'Save online before linking':'Follows source updates while active';
-    copy.title='Create an independent copy';
-    actions.append(copy,link);
     const summary=[entrySummaryText(entry),...(entry.tags||[])].join(' · ');
-    return pickerRow({entry,title:entryTitleText(entry),summary,kind:type==='class'?'unit':type,actions,
+    return pickerRow({entry,title:entryTitleText(entry),summary,kind:type==='class'?'unit':type,
+      disabled:controlsDisabled(entry.id),linkPending:pending.has(entry.id),onChoose:choose,
       onPreview:()=>{
         previewId=entry.id;
         renderInstructionPreview(entry,preview);
@@ -638,7 +629,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     }
     bindCardDisclosure(card,field,titleEl,entry);
     renderCardMeta(field,entry);
-    if(workspace&&!picker){
+    if(workspace){
       treeControls(entry,field('outline'),{catalog:catalogService,workspace,act,busy:controlsDisabled(entry.id),isBlocked:()=>controlsDisabled(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},onDuplicateRoot:async duplicate=>{await localCatalog();reportAdded([duplicate.id],pendingSummary()||'Template copied.');},tagPopover,mutate:async command=>{
         const change=async()=>{
         if(reader())throw Error('This Library tab is read-only.');
@@ -654,7 +645,6 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
         return act(change);
       }});
     }else renderOutline(entry,field('outline'));
-    field('copy').hidden=field('link').hidden=!picker;
     field('rename').hidden=field('delete').hidden=!manager();
     field('rename').onclick=()=>{
       if(reader()){void act(async()=>{throw Error('This Library tab is read-only.');});return;}

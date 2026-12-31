@@ -77,7 +77,7 @@ async function validateAndStageVideo(storage, file) {
  *   storage?: any,
  *   readOnly?: boolean,
  *   isNew?: boolean,
- *   onSave: (fields: any) => Promise<void>,
+ *   onSave?: (fields: any) => Promise<void>,
  *   onCancel?: () => void,
  *   onNotify?: (message: string, isError?: boolean) => void
  * }} options
@@ -91,6 +91,7 @@ export function createResponseInlineEditor({
   onCancel,
   onNotify = () => {}
 }) {
+  readOnly = readOnly || !onSave;
   const entryKey = entry?.id || 'new-response-' + crypto.randomUUID();
   const draft = responseDraft(entry);
   const initialSnapshot = isNew ? '' : snapshotDraft(draft);
@@ -321,7 +322,7 @@ export function createResponseInlineEditor({
   });
 
   saveBtn.addEventListener('click', async () => {
-    if (readOnly || saving) return;
+    if (readOnly || !onSave || saving) return;
     if (descEditor?.hasPending?.() || (descEditor && !descEditor.flush())) {
       setError('Files are still being prepared. Finish preparation before saving.');
       return;

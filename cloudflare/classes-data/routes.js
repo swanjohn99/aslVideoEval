@@ -13,7 +13,7 @@ import {LIBRARY_TYPES} from '../../shared/classes-data/library-model.js';
 import {
   markAssignmentStarted,loadStudentResponseRevisions,loadStudentResponseSyncRevision,loadStudentResponse,saveStudentResponse,
   loadStudentAssignmentAttempts,startStudentAssignmentAttempt,
-  loadTeacherAssignmentResponses,loadTeacherStudentResponse,saveTeacherFeedback,refreshLibrary2Feedback,
+  loadTeacherAssignmentResponses,loadTeacherStudentResponse,saveTeacherFeedback,refreshLinkedFeedback,
   loadLessonCommentRevisions,loadLessonComments,saveStudentLessonComments,
   saveTeacherLessonComments,saveTeacherLessonReplies,setLessonCommentPrivacy,setStudentThreadReview
 } from '../response-comment-blobs.js';
@@ -677,7 +677,7 @@ export async function handleClasses(req,env,user,path){
           data:bytes
         });
         if(library_type==='response'&&base_revision>0){
-          await refreshLibrary2Feedback(env.DB,owner,entryId).catch(e=>console.warn('Library2 refresh deferred',e.name));
+          await refreshLinkedFeedback(env.DB,owner,entryId).catch(e=>console.warn('Linked feedback refresh deferred',e.name));
         }
         return reply(receipt);
       }

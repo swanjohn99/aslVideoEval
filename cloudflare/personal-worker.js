@@ -1,4 +1,4 @@
-import {refreshLibrary2Feedback} from './response-comment-blobs.js';
+import {refreshLinkedFeedback} from './response-comment-blobs.js';
 import {handleClasses, classesPage} from './classes-data/routes.js';
 import {handleGrant} from './grant.js';
 import {classInvitationRoute} from './class-invitations.js';
@@ -19,7 +19,7 @@ import {createD1MetricsCollector,instrumentD1} from './d1-metrics.js';
 const routes = {
   '/grant': '/grant.html', '/invite': '/class-invitation.html',
   '/': '/cloud-portal.html', '/login': '/cloud-portal.html', '/signup': '/cloud-portal.html',
-  '/welcome': '/welcome.html', '/library': '/library.html', '/library2': '/library.html', '/studio': '/index.html', '/student': '/index.html',
+  '/welcome': '/welcome.html', '/library': '/library.html', '/studio': '/index.html', '/student': '/index.html',
   '/help': '/help.html', '/slide-recorder': '/slide-recorder/index.html',
 };
 const RELEASE_HEADER = 'X-ClipResponse-Release';
@@ -167,7 +167,7 @@ async function handleRequest(request, env) {
     if(!user)return Response.redirect(new URL('/login?next='+encodeURIComponent('/grant'+url.search),url.origin),302);
     if(user.onboarding_pending)return Response.redirect(new URL('/welcome',url.origin),302);
   }
-  if (['/library2','/library2/','/library','/library/','/library.html'].includes(url.pathname) && env.DB) {
+  if (['/library','/library/','/library.html'].includes(url.pathname) && env.DB) {
     const user=await actorFor(request,env.DB);
     if(!user)return Response.redirect(new URL('/login?next='+encodeURIComponent(url.pathname+url.search),url.origin),302);
   }
@@ -177,7 +177,7 @@ async function handleRequest(request, env) {
     if (user) return Response.redirect(new URL(safeNext(url.searchParams.get('next')) || '/studio', request.url), 302);
   }
   let studioShellUser = null;
-  if (['/studio','/student','/index.html','/cloud-portal.html','/library2','/library2/','/library','/library/','/library.html','/welcome','/welcome.html'].includes(url.pathname.replace(/\/$/, '') || '/') && env.DB) {
+  if (['/studio','/student','/index.html','/cloud-portal.html','/library','/library/','/library.html','/welcome','/welcome.html'].includes(url.pathname.replace(/\/$/, '') || '/') && env.DB) {
     const user = await actorFor(request,env.DB);
     studioShellUser = user;
     const welcome = ['/welcome','/welcome.html'].includes(url.pathname.replace(/\/$/, ''));
@@ -237,7 +237,7 @@ export default {
     collector.logIfExpensive();
     return withReleaseHeader(collector.attachHeaders(response), env);
   },
-  async scheduled(_event, env, ctx) { ctx.waitUntil(scheduledCleanup(env)); ctx.waitUntil(refreshLibrary2Feedback(env.DB)); },
+  async scheduled(_event, env, ctx) { ctx.waitUntil(scheduledCleanup(env)); ctx.waitUntil(refreshLinkedFeedback(env.DB)); },
 };
 async function handleOptionalAuthRoute(req, env, path) {
   if (path === '/api/auth/prototype-login') return handlePrototypeLogin(req, env);

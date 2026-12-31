@@ -298,7 +298,7 @@ export function mountLibraryClassesView({
 
   async function refreshOrganizer(){
     const start=performance.now();
-    await organizer.load(accountId,isResponse?'library2-response':'library-'+type,normalizedCourses());
+    await organizer.load(accountId,'library-'+type,normalizedCourses());
     libraryTiming('organizer',start);
     if(closed)return;
     organizerReady=true;

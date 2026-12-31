@@ -1274,15 +1274,15 @@ async function resolveFeedbackSources(db,teacherId,doc){
 
 // A stale revision is itself the retry queue. Reuse the normal authorization,
 // media ownership, publish projection and optimistic concurrency checks.
-export async function refreshLibrary2Feedback(database,owner=null,source=null){
+export async function refreshLinkedFeedback(database,owner=null,source=null){
   const db=primary(database);
   const batch=await db.prepare(`
     SELECT r.assignment_id,r.student_id,r.teacher_revision,b.teacher_id
     FROM assignment_response_blobs r JOIN class_blobs b ON b.class_id=r.class_id
-    WHERE r.library2_links IS NOT NULL AND b.marked_for_deletion=0
+    WHERE r.feedback_library_links IS NOT NULL AND b.marked_for_deletion=0
       AND (? IS NULL OR b.teacher_id=?)
       AND EXISTS (
-        SELECT 1 FROM json_each(r.library2_links) link
+        SELECT 1 FROM json_each(r.feedback_library_links) link
         LEFT JOIN library_blobs src ON src.entry_id=link.key AND src.owner_id=b.teacher_id AND src.library_type='response'
         WHERE (? IS NULL OR link.key=?) AND (src.revision IS NULL OR src.revision>link.value)
       )
@@ -1294,7 +1294,7 @@ export async function refreshLibrary2Feedback(database,owner=null,source=null){
         expected_teacher_revision:row.teacher_revision,client_request_id:crypto.randomUUID()
       });
     }catch(error){
-      console.warn('Library2 refresh deferred',error.code||error.name);
+      console.warn('Linked feedback refresh deferred',error.code||error.name);
     }
   }
 }
@@ -1410,7 +1410,7 @@ export async function saveTeacherFeedback(
   const refParams=[...referenceUpdateParams(teacherRefs),...(publishedRefs?referenceUpdateParams(publishedRefs):[])];
   const result=await db.prepare(`
     UPDATE assignment_response_blobs
-    SET teacher_feedback_data=?,library2_links=?,${publishedSet}${refSet}
+    SET teacher_feedback_data=?,feedback_library_links=?,${publishedSet}${refSet}
         locked=?,teacher_revision=?,last_teacher_request_id=?,updated_at=?
     WHERE assignment_id=? AND student_id=? AND teacher_revision=?
   `).bind(

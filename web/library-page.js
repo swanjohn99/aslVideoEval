@@ -21,7 +21,7 @@ import {scheduleAuthoringPreload} from './studio-authoring-preload.js';
 import {loadLibraryAuthoringTarget,saveLibraryAuthoringPatch} from './classes-data/library-authoring-source.js';
 import {createLibraryMediaResolver} from './classes-data/library-pending-media.js';
 
-const type=['/library2','/library2/'].includes(location.pathname)?'response':libraryType(location.search);
+const type=libraryType(location.search);
 const libraryTiming=(stage,start,count=1)=>libraryWorkspaceModule.libraryTiming?.(stage,start,count);
 const sessionSnapshot=()=>typeof session?.snapshot==='function'?session.snapshot():null;
 const sessionActive=()=>session?(typeof session.snapshot==='function'?Boolean(session.snapshot()?.active):true):false;

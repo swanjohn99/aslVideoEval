@@ -27,7 +27,21 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
   const available = () => canEdit() && current() && !current().responseLibraryId;
   const active = () => Boolean(available() && current() === target && account && storage.user?.id === account);
   let saving = false;
-  let copies, copyAccount;
+  let catalog, catalogAccount;
+  function feedbackCatalog(accountId) {
+    if (catalog && catalogAccount === accountId) return catalog;
+    catalog?.close();
+    catalog = createLibraryCatalog({
+      accountId,
+      canExport: () => !signal.aborted && storage.user?.id === accountId && canEdit(),
+      authorize: async () => !signal.aborted && storage.user?.id === accountId,
+      resolveMedia: createLibraryMediaResolver({storage}),
+      mediaStorage: storage
+    });
+    catalogAccount = accountId;
+    return catalog;
+  }
+
   async function saveCopy() {
     if (saving || !available() || !hasPublicAnnotationContent(current())) return;
     const entry = current();
@@ -42,19 +56,8 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
     };
     saving = save.disabled = true;
     try {
-      if (!copies || copyAccount !== accountId) {
-        copies?.close();
-        copyAccount = accountId;
-        copies = createLibraryCatalog({
-          accountId,
-          canExport: () => !signal.aborted && storage.user?.id === accountId && canEdit(),
-          authorize: async () => !signal.aborted && storage.user?.id === accountId,
-          resolveMedia: createLibraryMediaResolver({storage}),
-          mediaStorage: storage
-        });
-      }
       await runAddToLibrary({
-        catalog: copies, kind: 'response', source,
+        catalog: feedbackCatalog(accountId), kind: 'response', source,
         successMessage: 'Copy saved to Feedback Library.'
       });
     } catch {
@@ -69,6 +72,7 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
     if (!available()) return;
     target = current();
     account = storage.user?.id;
+    if (!account) return report('Sign in before opening Feedback Library.', true);
     try {
       doc.body.append(dialog);
       picker ??= createResponseLibraryDialog({
@@ -85,8 +89,7 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
           } catch (error) { report(error.message, true); }
         }
       });
-      picker.setUser();
-      picker.open();
+      picker.open(feedbackCatalog(account));
     } catch (error) { report(error.message, true); }
   }
   add.onclick = open;
@@ -97,9 +100,8 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
     changed();
   };
   signal.addEventListener('abort', () => {
-    copies?.close();
-    picker?.dispose();
-    dialog.close();
+    picker?.close();
+    catalog?.close();
     dialog.remove();
   });
   return {
