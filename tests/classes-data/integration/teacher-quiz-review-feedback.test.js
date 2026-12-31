@@ -24,7 +24,9 @@ const migrations = await Promise.all([
   '0136_d1_read_efficiency_followup.sql',
   '0141_studio_comment_attachments.sql',
   '0140_student_visible_feedback_revision.sql',
-  '9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzz_assignment_student_access.sql'
+  '9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzz_assignment_student_access.sql',
+  '9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz_library2_feedback.sql',
+  '9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz_feedback_library_links.sql'
 ].map(name => readFile(new URL(`../../../migrations-personal/${name}`, import.meta.url), 'utf8')));
 
 function d1(sqlDb) {
@@ -230,7 +232,6 @@ test('teacher can save and publish written quiz feedback at fixed timestamp + ov
             richText: createRichTextParagraph('Nice observation about eyebrows.'),
             videos: [{instanceId: 'wf-vi-1', assetId: 'fb-clip-1'}]
           },
-          privateNote: 'Internal note for teacher only',
           status: 'draft',
           createdAt: 4002,
           updatedAt: 4002

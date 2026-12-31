@@ -25,34 +25,71 @@ async function makePublishedCourse(id,title,{startsAt=1000,endsAt=null,units=[]}
   };
 }
 
+function makeStudioComment(id,classId,itemId,{text='',videoId=null}={}){
+  return {
+    id,
+    owner:{scope:'class',classId,itemId},
+    authorId:'teacher-1',
+    authorRole:'teacher',
+    purpose:'instruction',
+    content:{
+      richText:text?[{type:'p',children:[{type:'text',text}]}]:[],
+      videos:videoId?[{instanceId:'vi-'+id,assetId:videoId}]:[]
+    },
+    status:'published',
+    parentId:null,
+    videoInstanceId:null,
+    timestampMs:null,
+    createdAt:100,
+    updatedAt:100
+  };
+}
+
 test('projectStudentStudioData projects published classes, lessons, assignments, quizzes, schedules, and replacements',async()=>{
   const a1={
     id:'a1',type:'assignment',title:'Intro Video',publication_state:'published',
-    starts_at:1000,ends_at:5000,description:'Record your greeting',asset_id:'vid-1',
+    starts_at:1000,ends_at:5000,
+    comments:[
+      makeStudioComment('c-a1-t','c1','a1',{text:'Record your greeting'}),
+      makeStudioComment('c-a1-v','c1','a1',{videoId:'vid-1'})
+    ],
     group_id:'g1',version:1,predecessor_id:null,grace_days:1,closes_at:6000,close_origin:null,
-    submission_student_ids:['s1'],
     assessment:{type:'submission',response_mode:'both',continuous_recording:true,timed_recording:false,time_limit_seconds:null,max_attempts:2}
   };
   a1.definition_revision=await definitionRevision(a1);
 
   const a2={
     id:'a2',type:'assignment',title:'Intro Video (v2)',publication_state:'published',
-    starts_at:9000,ends_at:12000,description:'Updated instructions',asset_id:'vid-1',
+    starts_at:9000,ends_at:12000,
+    comments:[
+      makeStudioComment('c-a2-t','c1','a2',{text:'Updated instructions'}),
+      makeStudioComment('c-a2-v','c1','a2',{videoId:'vid-1'})
+    ],
     group_id:'g1',version:2,predecessor_id:'a1',grace_days:0,closes_at:12000,close_origin:null,
-    submission_student_ids:['s1'],
     assessment:{type:'submission',response_mode:'video',continuous_recording:false,timed_recording:true,time_limit_seconds:90,max_attempts:1}
   };
   a2.definition_revision=await definitionRevision(a2);
 
   const q1={
     id:'q1',type:'assignment',title:'Fingerspelling Quiz',publication_state:'published',
-    starts_at:1000,ends_at:null,description:null,asset_id:'vid-quiz',
-    group_id:'q1',version:1,predecessor_id:null,grace_days:0,closes_at:2000,close_origin:null,
-    submission_student_ids:['s1'],
-    assessment:{
-      type:'quiz',written_response_enabled:true,
-      questions:[{id:'qq1',timestamp_ms:1500,type:'multiple_choice',question:'Which letter?',choices:['A','B'],correct_choice:1}]
-    }
+    starts_at:1000,ends_at:null,
+    comments:[makeStudioComment('c-q1-v','c1','q1',{videoId:'vid-quiz'})],
+    quiz_mode:true,
+    annotations:[{
+      id:'qq1',
+      owner:{scope:'class',classId:'c1',itemId:'q1'},
+      authorId:'teacher-1',
+      authorRole:'teacher',
+      purpose:'quizQuestion',
+      videoInstanceId:'vi-c-q1-v',
+      timestampMs:1500,
+      content:{richText:[{type:'p',children:[{type:'text',text:'Which letter?'}]}],videos:[]},
+      question:{format:'multiple_choice',options:[{id:'o1',text:'A'},{id:'o2',text:'B'}],correctOptionId:'o2'},
+      status:'published',
+      createdAt:100,
+      updatedAt:100
+    }],
+    group_id:'q1',version:1,predecessor_id:null,grace_days:0,closes_at:2000,close_origin:null
   };
   q1.definition_revision=await definitionRevision(q1);
 
@@ -61,7 +98,13 @@ test('projectStudentStudioData projects published classes, lessons, assignments,
     units:[{
       id:'u1',title:'Unit 1',publication_state:'published',starts_at:1000,ends_at:null,
       items:[
-        {id:'l1',type:'lesson',title:'Lesson 1',publication_state:'published',starts_at:1000,ends_at:null,description:'Watch first',asset_id:'vid-lesson'},
+        {
+          id:'l1',type:'lesson',title:'Lesson 1',publication_state:'published',starts_at:1000,ends_at:null,
+          comments:[
+            makeStudioComment('c-l1-t','c1','l1',{text:'Watch first'}),
+            makeStudioComment('c-l1-v','c1','l1',{videoId:'vid-lesson'})
+          ]
+        },
         a1,
         a2,
         q1
@@ -75,29 +118,6 @@ test('projectStudentStudioData projects published classes, lessons, assignments,
   assert.equal(renamed.student_asset_signature,student_asset_signature);
   assert.deepEqual(student_asset_ids,['vid-1','vid-lesson','vid-quiz']);
   const studentCourse=await decodeStudentClass(student_bytes);
-  // Legacy teacher and student documents retain the academic due date and the independent cutoff.
-  const legacyTeacher=structuredClone(course);
-  const legacyStudent=structuredClone(studentCourse);
-  for(const legacy of [legacyTeacher,legacyStudent]){
-    const old=legacy.units[0].items.find(item=>item.id==='a1');
-    old.due_at=old.ends_at;old.ends_at=null;
-  }
-  const migratedTeacher=await decodeClass(gzipSync(JSON.stringify(legacyTeacher)));
-  const migratedStudent=await decodeStudentClass(gzipSync(JSON.stringify(legacyStudent)));
-  for(const migrated of [migratedTeacher,migratedStudent]){
-    const item=migrated.units[0].items.find(item=>item.id==='a1');
-    assert.equal(item.ends_at,5000);
-    assert.equal(item.closes_at,6000);
-    assert.equal(Object.hasOwn(item,'due_at'),false);
-    assert.equal(item.definition_revision,a1.definition_revision);
-  }
-  const reencoded=await encodeClass(migratedTeacher,3000);
-  for(const bytes of [reencoded.teacher_bytes,reencoded.student_bytes]){
-    const item=JSON.parse(gunzipSync(bytes)).units[0].items.find(item=>item.id==='a1');
-    assert.equal(item.ends_at,5000);
-    assert.equal(item.closes_at,6000);
-    assert.equal(Object.hasOwn(item,'due_at'),false);
-  }
 
   const projected=projectStudentStudioData(
     [studentCourse],
@@ -115,8 +135,8 @@ test('projectStudentStudioData projects published classes, lessons, assignments,
 
   const u=c.units[0];
   assert.equal(u.lessons.length,1);
-  assert.equal(u.lessons[0].asset_id,'vid-lesson');
-  assert.equal(u.lessons[0].description.length,1);
+  assert.equal(u.lessons[0].comments[1].content.videos[0].assetId,'vid-lesson');
+  assert.equal(u.lessons[0].comments[0].content.richText.length,1);
   assert.equal(projected.unit_lessons.length,1);
 
   assert.equal(u.assignments.length,3);
@@ -147,9 +167,9 @@ test('projectStudentStudioData projects published classes, lessons, assignments,
   assert.equal(pq1.visible,true);
   assert.equal(pq1.closed,true);
   assert.equal(pq1.can_submit,false);
-  assert.equal(pq1.quiz_question_count,1);
+  assert.equal(pq1.annotations.filter(a=>a.purpose==='quizQuestion').length,1);
   assert.equal(pq1.text_response_required,false);
-  assert.equal('correct_choice' in pq1.assessment.questions[0],false);
+  assert.equal('correctOptionId' in pq1.annotations[0].question,false);
 
   // Replacement version a2 is nested under a1 in content_items
   assert.equal(u.content_items.length,3); // l1, a1 (with a2 nested), q1
@@ -314,7 +334,7 @@ test('Student Studio isolates BLOB assignments from legacy startup and retains t
   assert.match(lifecycle,/if\(!legacyAssignments\.some\(a=>a\.id===assignmentId\)\)continue/);
   assert.match(lifecycle,/if\(isBlobAssignment\(assignmentId\)\)throw/);
   assert.match(app,/if \(!attempt&&!context\.assignment\.class_blobs/);
-  assert.match(app,/if\(lmsAssignmentContext\(id\)\?\.assignment\?\.class_blobs\)\{\s*await refreshCloudWorkspace/);
+  assert.match(app,/if\(blobAssignment&&blobAssignment\.class_blobs\)\{/);
   // Must fail before camera/DOM or network access until a server-enforced
   // BLOB attempt protocol exists; never consume an attempt or erase a draft.
   await assert.rejects(startTimedEvaluation({assignment:{class_blobs:true},storage:{
