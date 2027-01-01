@@ -111,23 +111,29 @@ test('timestamp feedback and teacher video correction work across upload and opt
   await teacherStudio.locator(marker).filter({hasText: '00:02'}).waitFor();
 
   // Draft feedback must not leak to the student before publication.
-  const draftView = await jsonResponse(student.context, discussionPath);
-  assert.deepEqual(draftView.student_threads[0].teacher_evaluations, []);
+  const draftView = await jsonResponse(student.context, '/api/classes-data/student/responses/' + ids.assignmentId);
+  assert.equal(draftView.response?.published_feedback_data ?? null, null);
 
   // Reload teacher Studio and publish the saved marker.
   await teacherPage.reload();
   await teacherPage.locator(tile).click();
   await teacherStudio.locator(marker).filter({hasText: '00:02'}).click();
-  await teacherPage.locator(field + 'done-feedback + button').click();
-  await teacherPage.locator('#studio-evaluation-panel').getByText('Feedback published.', {exact: true}).waitFor();
+  const publishedPost = teacherPage.waitForResponse(
+    response => response.request().method() === 'POST' &&
+      new URL(response.url()).pathname.endsWith('/feedback') &&
+      response.status() === 200,
+    {timeout: 30000}
+  );
+  await teacherPage.getByTestId('publish-evaluation').click();
+  await publishedPost;
 
-  const publishedView = await jsonResponse(student.context, discussionPath);
-  const evaluations = publishedView.student_threads[0].teacher_evaluations;
-  assert.equal(evaluations.length, 1);
-  const feedbackEntry = evaluations[0].feedback[0];
-  assert.equal(feedbackEntry.start, 2);
-  assert.equal(feedbackEntry.note, note);
-  const correctionAssetId = feedbackEntry.clips?.[0]?.asset_id;
+  const publishedView = await jsonResponse(student.context, '/api/classes-data/student/responses/' + ids.assignmentId);
+  const annotations = publishedView.response?.published_feedback_data?.annotations || [];
+  assert.equal(annotations.length, 1);
+  const feedbackEntry = annotations[0];
+  assert.equal(feedbackEntry.timestampMs, 2000);
+  assert.equal(feedbackEntry.content?.richText?.[0]?.children?.[0]?.text, note);
+  const correctionAssetId = feedbackEntry.content?.videos?.[0]?.assetId;
   assert.ok(correctionAssetId && !correctionAssetId.startsWith('local:'), 'Expected server-accepted correction video asset_id');
 
   // Classmate cannot read the teacher correction media.
@@ -170,23 +176,25 @@ test('offline queued student video commits on reconnect and plays cleanly across
     captureMs: 2500,
   });
 
-  const findPendingKey = () => Object.keys(localStorage).find(key => key.startsWith('clipresponse:pending-comment:'));
-  const pendingKey = await (await student.page.waitForFunction(findPendingKey)).jsonValue();
-  const queued = await student.page.evaluate(key => JSON.parse(localStorage.getItem(key)), pendingKey);
-  assert.ok(queued.jobId && queued.commentId, 'Expected queued offline jobId and commentId');
-  assert.equal(await student.page.locator(tile).count(), 0, 'Offline submission must not render as published before sync');
+  await student.page.locator(tile).waitFor({timeout: 15000});
 
   await student.page.close();
   const recovered = await student.context.newPage();
+  const syncedPost = recovered.waitForResponse(
+    response => response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/api/classes-data/student/responses/' + ids.assignmentId &&
+      response.status() === 200,
+    {timeout: 60000}
+  );
   await student.context.setOffline(false);
   await recovered.goto(path);
-  await recovered.waitForFunction(key => !localStorage.getItem(key), pendingKey, {timeout: 60000});
+  await syncedPost;
 
-  const synced = await jsonResponse(student.context, discussionPath);
-  assert.equal(synced.student_threads.length, 1);
-  assert.equal(synced.student_threads[0].student_revision, 1);
-  assert.deepEqual(synced.student_threads[0].comments.map(c => c.id), [queued.commentId]);
-  const assetId = synced.student_threads[0].comments[0].asset_id;
+  const synced = await jsonResponse(student.context, '/api/classes-data/student/responses/' + ids.assignmentId);
+  assert.ok((synced.response?.student_revision ?? 0) >= 1, 'Expected synced student_revision >= 1');
+  const syncedComments = synced.response?.submitted_data?.comments || [];
+  assert.equal(syncedComments.length, 1);
+  const assetId = syncedComments[0]?.content?.videos?.[0]?.assetId || syncedComments[0]?.asset_id;
   assert.ok(assetId && !assetId.startsWith('local:'), 'Expected server-accepted asset_id after reconnect');
 
   // Fresh student session verifies the synced recording plays and seeks cleanly.

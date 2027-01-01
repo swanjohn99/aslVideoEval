@@ -68,7 +68,7 @@ export async function acquireStudentSubmission(page, {
 
   const accepted = page.waitForResponse(
     response => response.request().method() === 'POST' &&
-      new URL(response.url()).pathname === '/api/classes-data/lessons/' + assignmentId + '/student-comments',
+      new URL(response.url()).pathname === '/api/classes-data/student/responses/' + assignmentId,
     {timeout: 120000}
   );
 

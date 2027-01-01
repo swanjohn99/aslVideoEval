@@ -39,12 +39,10 @@ test('student submission journey preserves accepted asset, native playback, seek
   await student.page.goto(studioPath(ids, 'participating'));
   await acquireStudentSubmission(student.page, {assignmentId: ids.assignmentId, body, fixture: 'short', captureMs: 2500});
 
-  const discussionPath = '/api/classes-data/lessons/' + ids.assignmentId + '/comments?class_id=' + ids.classId + '&private=1';
-  const submitted = await jsonResponse(student.context, discussionPath);
-  const studentId = (await jsonResponse(student.context, '/api/auth/status')).user.id;
-  const thread = submitted.student_threads.find(row => row.student_id === studentId);
-  assert.equal(thread?.comments.length, 1);
-  const assetId = thread.comments[0].asset_id;
+  const submitted = await jsonResponse(student.context, '/api/classes-data/student/responses/' + ids.assignmentId);
+  const comments = submitted.response?.submitted_data?.comments || [];
+  assert.equal(comments.length, 1);
+  const assetId = comments[0]?.content?.videos?.[0]?.assetId || comments[0]?.asset_id;
   assert.ok(assetId && !assetId.startsWith('local:'), 'Expected server-accepted asset_id');
 
   const mediaResponse = await student.context.request.get('/media/' + assetId);
@@ -77,9 +75,10 @@ test('teacher instruction journey persists accepted video and plays cleanly for 
 
   await acquireTeacherInstruction(teacher.page, {fixture: 'short', captureMs: 2500});
   const [instruction] = (await items({teacher, ids}))[0].comments;
-  assert.ok(instruction?.asset_id && !instruction.asset_id.startsWith('local:'), 'Expected accepted instruction asset_id');
+  const instructionAssetId = instruction?.content?.videos?.[0]?.assetId || instruction?.asset_id;
+  assert.ok(instructionAssetId && !instructionAssetId.startsWith('local:'), 'Expected accepted instruction asset_id');
 
-  const teacherMedia = await teacher.context.request.get('/media/' + instruction.asset_id);
+  const teacherMedia = await teacher.context.request.get('/media/' + instructionAssetId);
   assert.equal(teacherMedia.status(), 200);
   assert.ok((await teacherMedia.body()).length > 0, 'Expected non-empty instruction media bytes');
 
@@ -90,7 +89,7 @@ test('teacher instruction journey persists accepted video and plays cleanly for 
   await reopenedStudent.page.goto(studioPath(ids, 'participating'));
   await reopenedStudent.page.locator(tile).click();
   await verifyAcceptedMediaPlayback(reopenedStudent.page, player, {
-    assetId: instruction.asset_id,
+    assetId: instructionAssetId,
     seekSeconds: 1.0,
     minDurationSeconds: 1.5,
     mode,
