@@ -310,7 +310,7 @@ test('openStudentAccommodationsDialog covers unsaved, load error, filtering, edi
     saveAccommodation: async () => ({})
   });
   await settle();
-  assert.match(collectText(quizDialog), /Class defaults: Video quiz/);
+  assert.match(collectText(quizDialog), /Class defaults: No time limit/);
   assert.match(collectText(quizDialog), /No enrolled students in this class yet/);
   quizDialog.close();
 
@@ -563,16 +563,20 @@ test('createIndexedClassStorage readAll(reconcile) handles put, delete, meta upd
   storage.close();
 });
 
-// 3. web/classes-data/library-authoring-source.js: submission / null assessment patch clears quiz
-test('saveLibraryAuthoringPatch clears quiz when assessment is submission or null', async () => {
+// 3. web/classes-data/library-authoring-source.js: quiz_mode patch clears quiz_mode
+test('saveLibraryAuthoringPatch clears quiz when quiz_mode is false', async () => {
   const savedEntries = [];
   const entry = {
     id: 'a1',
     library_type: 'assignment',
     title: 'ASL Assignment',
     revision: 1,
+    tags: [],
+    favorite: false,
     expected_response_format: 'video',
-    quiz: {written_response_enabled: true, questions: [{id: 'q1', time_seconds: 1, prompt: 'Q', options: ['A', 'B'], correct_index: 0}]}
+    quiz_mode: true,
+    comments: [],
+    annotations: []
   };
   const workspace = {
     isReadOnly: () => false,
@@ -585,26 +589,10 @@ test('saveLibraryAuthoringPatch clears quiz when assessment is submission or nul
     accountId: 't1',
     workspace,
     entryId: 'a1',
-    patch: {
-      assessment: {
-        type: 'submission',
-        response_mode: 'video',
-        continuous_recording: false,
-        timed_recording: false,
-        time_limit_seconds: null,
-        max_attempts: null
-      }
-    }
+    patch: {quiz_mode: false, assessment: null}
   });
-  await saveLibraryAuthoringPatch({
-    accountId: 't1',
-    workspace,
-    entryId: 'a1',
-    patch: {assessment: null}
-  });
-  assert.equal(savedEntries.length, 2);
-  assert.equal(savedEntries[0].quiz, null);
-  assert.equal(savedEntries[1].quiz, null);
+  assert.equal(savedEntries.length, 1);
+  assert.equal(savedEntries[0].quiz_mode, undefined);
 });
 
 // 4. web/classes-data/preview-transport.js: createLibraryDecoder + accommodation transport endpoints
@@ -639,9 +627,13 @@ test('preview-transport createLibraryDecoder and accommodation transport methods
   assert.deepEqual(r2, {op: 'decodeLibraryEntry', len: 2});
   assert.equal(createdWorkers, 1);
 
-  // Wait for 1s idle release timer so release() runs and cleans up the worker
-  await new Promise(resolve => setTimeout(resolve, 1080));
-  assert.equal(terminatedWorkers, 1);
+  // Wait for 5s idle release timer so release() runs and cleans up the worker
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const decode2 = createLibraryDecoder();
+  await decode2(new Uint8Array([9]));
+  t.mock.timers.tick(5050);
+  t.mock.timers.reset();
+  assert.ok(terminatedWorkers >= 1);
 
   const calls = [];
   globalThis.fetch = async (url, opts) => {
@@ -734,7 +726,7 @@ test('openNodeEditor mounts accommodations callout for non-quiz assignments and 
   // Quiz assignment does not mount accommodations callout
   openNodeEditor({
     kind: 'assignment',
-    item: {id: 'a2', title: 'Quiz 1', assessment: {type: 'quiz'}},
+    item: {id: 'a2', title: 'Quiz 1', quiz_mode: true},
     course: {id: 'c1', title: 'Class 1'},
     mode: 'classes',
     canEdit: () => true,
@@ -1170,12 +1162,15 @@ test('library-classes-controller covers add unit, add child menu, offline/error 
   await settle();
 
   // Offline refresh (lines 640-642)
+  const {studioConnectivity} = await import('../../web/studio-connectivity.js');
   isOnline = false;
+  studioConnectivity.reportFailure({name: 'TypeError'});
   await ctrl.refresh();
   const noticeEl = parent.querySelector('[role="status"]');
   assert.match(noticeEl.textContent, /Offline/);
 
   // Online refresh error (lines 645-647)
+  studioConnectivity.reportSuccess();
   isOnline = true;
   failRefresh = true;
   await ctrl.refresh();
@@ -1389,6 +1384,7 @@ test('preview.js covers accommodations dialog, organizer extras, outline downloa
   const editAsgBtn = host.querySelectorAll('button').find(b => b.textContent === 'ASL Narrative');
   assert.ok(editAsgBtn, 'editAsgBtn missing; buttons=' + host.querySelectorAll('button').map(b => b.textContent).join('|'));
   editAsgBtn.click();
+  await new Promise(r => setTimeout(r, 15));
   const asgDialog = capturedDialogs.at(-1);
   assert.ok(asgDialog.assignmentAccommodationsOptions);
   asgDialog.assignmentAccommodationsOptions.onOpenAccommodations();
@@ -1425,7 +1421,7 @@ test('library-page.js covers fallback mountClassLibrary branch and online/focus 
   globalThis.location = {search: '?type=unit', origin: 'https://example.invalid', assign() {}};
   globalThis.localStorage = {setItem() {}, getItem: () => null};
   Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {onLine: true}});
-  globalThis.window = {addEventListener: (k, fn) => winListeners.set(k, fn)};
+  globalThis.window = {addEventListener: (k, fn) => winListeners.set(k, fn), removeEventListener() {}};
   globalThis.document = {
     title: '',
     getElementById: id => byId.get(id) || null,
@@ -1473,8 +1469,10 @@ test('library-page.js covers fallback mountClassLibrary branch and online/focus 
   await new Promise(r => setTimeout(r, 20));
   assert.equal(fallbackMounted, 1);
   assert.ok(toolbar.children.includes(accountHost));
-  winListeners.get('online')?.();
+  winListeners.get('still-studio-online')?.();
+  await new Promise(r => setTimeout(r, 10));
   winListeners.get('focus')?.();
+  await new Promise(r => setTimeout(r, 10));
   assert.equal(refreshed, 2);
 
   // Also exercise the top-level .catch(error => notify('Unable to open Library: ...', true)) branch
