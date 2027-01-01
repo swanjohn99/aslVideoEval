@@ -73,6 +73,7 @@ Options:
   --port <n>          Port to listen on (default: 8787)
   --host <addr>       Loopback host to bind: 127.0.0.1, localhost, or ::1 (default: 127.0.0.1)
   --state-dir <path>  Directory for persistent local D1 and R2 state (default: .local-dev)
+  --demo              Seed a separate .local-demo classroom (--fresh rebuilds only it)
   --fresh             Wipe local D1/R2 state and re-run migrations cleanly
   --as <slug>         Default account preset/slug for auto-login (default: teacher)
   --no-auto-login     Do not auto-sign in on GET / (show landing page instead)
@@ -115,6 +116,7 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
       port: {type: 'string'},
       host: {type: 'string'},
       'state-dir': {type: 'string'},
+      demo: {type: 'boolean'},
       fresh: {type: 'boolean', default: false},
       as: {type: 'string'},
       'no-auto-login': {type: 'boolean', default: false},
@@ -126,6 +128,9 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
   });
 
   if (values.help) return {help: true};
+  if (values.demo && values['state-dir'] !== undefined) {
+    throw new RangeError('--demo has dedicated storage and cannot use --state-dir.');
+  }
 
   const timezone = values.tz !== undefined ? normalizeScheduleTimezone(values.tz.trim()) : undefined;
   if (values.deadline !== undefined && !timezone) {
@@ -139,7 +144,7 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
     help: false,
     port: normalizePort(values.port),
     host: normalizeHost(values.host),
-    stateDir: values['state-dir'] ? resolve(values['state-dir']) : resolve(REPO_ROOT, '.local-dev'),
+    ...(values.demo ? {demo: true} : {stateDir: resolve(values['state-dir'] || join(REPO_ROOT, '.local-dev'))}),
     fresh: Boolean(values.fresh),
     defaultAccount: values.as !== undefined ? normalizeSlug(values.as) : 'teacher',
     autoLogin: !values['no-auto-login'],
@@ -465,7 +470,9 @@ function injectLoginPanel(html, nextPath) {
 export async function startLocalDevServer(userOptions = {}) {
   const host = normalizeHost(userOptions.host ?? '127.0.0.1');
   const port = normalizePort(userOptions.port);
-  const stateDir = resolve(userOptions.stateDir ?? join(REPO_ROOT, '.local-dev'));
+  const demo = userOptions.demo === true;
+  const stateDir = demo ? resolve(userOptions.stateDir ?? REPO_ROOT, '.local-demo')
+    : resolve(userOptions.stateDir ?? join(REPO_ROOT, '.local-dev'));
   const fresh = Boolean(userOptions.fresh);
   const defaultAccount = normalizeSlug(userOptions.defaultAccount ?? 'teacher');
   const autoLogin = userOptions.autoLogin ?? true;
@@ -513,8 +520,13 @@ export async function startLocalDevServer(userOptions = {}) {
     await applyLocalMigrations(db);
 
     const defaults = {timezone, deadline};
-    await ensureAccount(db, 'teacher', {}, defaults);
-    await ensureAccount(db, 'student', {}, defaults);
+    if (demo) {
+      const {seedClassroom} = await import('./demo/classroom.mjs');
+      await seedClassroom(db, await mf.getR2Bucket('VIDEOS'), defaults);
+    } else {
+      await ensureAccount(db, 'teacher', {}, defaults);
+      await ensureAccount(db, 'student', {}, defaults);
+    }
     if (!['teacher', 'student', 'new'].includes(defaultAccount)) {
       await ensureAccount(db, defaultAccount, {}, defaults);
     } else if (defaultAccount === 'new') {
@@ -531,7 +543,8 @@ export async function startLocalDevServer(userOptions = {}) {
   let allowedLoopbackOrigins = buildAllowedLoopbackOrigins(boundPort);
 
   const handler = async (req, res) => {
-    const publicOrigin = requestPublicOrigin(req, fallbackOrigin);
+    const publicOrigin = requestPublicOrigin(req, demo ? null : fallbackOrigin);
+    if (!publicOrigin) return sendJson(res, 403, {error: 'Demo requires a loopback host.'});
     let reqUrl;
     try {
       reqUrl = new URL(req.url || '/', publicOrigin);
@@ -780,25 +793,25 @@ async function main() {
 
   const instance = await startLocalDevServer(parsed);
   const {url, stateDir} = instance;
-  const localhostUrl = `http://localhost:${instance.port}`;
+  const localhostUrl = parsed.demo ? url : `http://localhost:${instance.port}`;
   console.log(`
 ClipResponse local dev server running
-  URL:         ${url} (or ${localhostUrl})
+  URL:         ${url}${parsed.demo ? '' : ' (or ' + localhostUrl + ')'}
   Auto-login:  ${parsed.autoLogin ? `enabled (default account: ${parsed.defaultAccount})` : 'disabled (--no-auto-login)'}
   State dir:   ${stateDir}
 
 Quick links:
-  Studio:      ${localhostUrl}/studio
+  Studio:      ${parsed.demo && parsed.autoLogin ? url + '/__dev/login?as=' + parsed.defaultAccount : localhostUrl + '/studio'}
   Classes:     ${localhostUrl}/classes
   Sign-in box: ${localhostUrl}/login
   Teacher:     ${localhostUrl}/__dev/login?as=teacher
   Student:     ${localhostUrl}/__dev/login?as=student
-  New user:    ${localhostUrl}/__dev/login?as=new
+  New user:    ${localhostUrl}/__dev/login?as=new${parsed.demo ? '\n  Teacher 2:   ' + url + '/__dev/login?as=teacher2' : ''}
 
 Notes:
   - Edits in web/ and shared/ reload immediately on browser refresh.
   - Restart this command after editing cloudflare/ or migrations-personal/.
-  - Pass --fresh to wipe local D1/R2 state and re-run all migrations cleanly.
+  - ${parsed.demo ? 'Use --demo --fresh to rebuild only the demo classroom.' : 'Pass --fresh to wipe local D1/R2 state and re-run all migrations cleanly.'}
 `);
 
   let shuttingDown = false;
