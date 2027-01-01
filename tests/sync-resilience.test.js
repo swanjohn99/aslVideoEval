@@ -5,14 +5,17 @@ import {createMemoryClassStorage} from '../web/classes-data/workspace-store.js';
 
 const first = {
   assignment_id: 'a', class_id: 'c', assignment_version: 'v1',
-  question_id: 'q1', answer: 'A', answered_at: 100,
+  quizAnswer: {questionId: 'q1', format: 'written', textAnswer: 'A', selectedOptionId: null}
 };
-const second = {...first, question_id: 'q2', answer: 'B', answered_at: 200, completed: true};
+const second = {
+  assignment_id: 'a', class_id: 'c', assignment_version: 'v1',
+  quizAnswer: {questionId: 'q2', format: 'written', textAnswer: 'B', selectedOptionId: null}
+};
 
 function openStore(storage, saveResponse, revisions = []) {
   return createStudentResponseStore({
-    accountId: 'student', channelFactory: null, storage,
-    transport: {readRevisions: async () => revisions, saveResponse},
+    accountId: 'student', channelFactory: null, storage, autoFlush: false,
+    transport: {readRevisions: async () => revisions, readResponse: async () => revisions[0] || null, saveResponse},
   });
 }
 
@@ -23,48 +26,51 @@ test('lost checkpoint acknowledgement retries the original request after reopeni
     requests.push(structuredClone(payload));
     if (requests.length === 1) throw Error('Lost acknowledgement');
     return {assignment_id, class_id: 'c', assignment_version: 'v1', student_revision: 1,
-      submitted_data: payload.patch};
+      submitted_data: {quizAnswers: [payload.patch.quizAnswer]}};
   };
   const original = openStore(storage, save);
-  const offline = await original.submitQuizCheckpoint(first);
-  assert.equal(offline.synced, false);
+  const queued = await original.submitQuizAnswer(first);
+  await original.flushPending();
+  assert.equal(requests.length, 1);
   assert.ok(requests[0].client_request_id);
-  assert.equal(offline.record.pending_quiz.client_request_id, requests[0].client_request_id);
+  const pending = (await original.hydrate()).a.pending_patches;
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].client_request_id, queued.client_request_id);
+  assert.equal(pending[0].client_request_id, requests[0].client_request_id);
   original.close();
 
   const reopened = openStore(storage, save);
   const {responses} = await reopened.sync();
   assert.equal(requests.length, 2);
   assert.deepEqual(requests[1], requests[0]);
-  assert.equal(responses.a.pending_quiz, null);
+  assert.deepEqual(responses.a.pending_patches, []);
   assert.equal(responses.a.server.student_revision, 1);
-  assert.deepEqual(responses.a.server.submitted_data.quiz.answers,
-    [{question_id: 'q1', answer: 'A', answered_at: 100}]);
+  assert.deepEqual(responses.a.server.submitted_data.quizAnswers.map(a => [a.questionId, a.textAnswer]),
+    [['q1', 'A']]);
   reopened.close();
 });
 
-test('a late rejection cannot pause newer offline answers or move them to review', async () => {
+test('a late rejection preserves rejected work in review without losing queued answers', async () => {
   const started = Promise.withResolvers();
   const delayed = Promise.withResolvers();
   const store = openStore(createMemoryClassStorage(), async (_, payload) => {
-    if (payload.patch.quiz.completed) throw Error('Offline');
+    if (payload.patch.quizAnswer.questionId === 'q2') throw Error('Offline');
     started.resolve(payload.client_request_id);
     return delayed.promise;
   });
-  const pending = store.submitQuizCheckpoint(first);
+  const q1 = await store.submitQuizAnswer(first);
+  const flushing = store.flushPending();
   const oldId = await started.promise;
-  const {record} = await store.submitQuizCheckpoint(second);
-  assert.notEqual(record.pending_quiz.client_request_id, oldId);
+  assert.equal(oldId, q1.client_request_id);
+  const q2 = await store.submitQuizAnswer(second);
+  assert.notEqual(q2.client_request_id, oldId);
   const conflict = Object.assign(Error('Stale version'), {status: 409, code: 'CONFLICT'});
   delayed.reject(conflict);
-  await assert.rejects(pending, error => error === conflict);
-  await store.pauseForReview('a', oldId);
+  const result = await flushing;
+  assert.equal(result.rejected.length, 2);
   const {a} = await store.hydrate();
-  assert.equal(a.pending_quiz.paused, undefined);
-  assert.equal(a.pending_quiz.client_request_id, record.pending_quiz.client_request_id);
-  assert.equal(a.pending_quiz.completed, true);
-  assert.deepEqual(a.pending_quiz.answers.map(item => item.answer), ['A', 'B']);
-  assert.equal(a.review, undefined);
+  assert.deepEqual(a.pending_patches, []);
+  assert.deepEqual(a.review.map(item => item.patch.quizAnswer.textAnswer), ['A', 'B']);
   store.close();
 });
 
@@ -73,48 +79,54 @@ test('a late success preserves newer offline answers through reopen and retry', 
   const started = Promise.withResolvers();
   const delayed = Promise.withResolvers();
   const store = openStore(storage, async (_, payload) => {
-    if (payload.patch.quiz.completed) throw Error('Offline');
+    if (payload.patch.quizAnswer.questionId === 'q2') throw Error('Offline');
     started.resolve(payload);
     return delayed.promise;
   });
-  const saving = store.submitQuizCheckpoint(first);
+  await store.submitQuizAnswer(first);
+  const flushing = store.flushPending();
   const old = await started.promise;
-  const {record} = await store.submitQuizCheckpoint(second);
+  const q2 = await store.submitQuizAnswer(second);
   const receipt = {assignment_id: 'a', class_id: 'c', assignment_version: 'v1',
-    student_revision: 1, submitted_data: old.patch};
+    student_revision: 1, submitted_data: {quizAnswers: [old.patch.quizAnswer]}};
   delayed.resolve(receipt);
-  await saving;
+  await flushing;
   store.close();
+
   const reopened = openStore(storage, async (assignment_id, payload) => {
     assert.equal(payload.expected_student_revision, 1);
-    assert.equal(payload.client_request_id, record.pending_quiz.client_request_id);
+    assert.equal(payload.client_request_id, q2.client_request_id);
     return {assignment_id, class_id: 'c', assignment_version: 'v1',
-      student_revision: 2, submitted_data: payload.patch};
-  }, [receipt]);
-  assert.deepEqual((await reopened.hydrate()).a.pending_quiz, record.pending_quiz);
+      student_revision: 2, submitted_data: {quizAnswers: [old.patch.quizAnswer, payload.patch.quizAnswer]}};
+  }, [{assignment_id: 'a', class_id: 'c', student_revision: 1}]);
+  const beforeSync = (await reopened.hydrate()).a.pending_patches;
+  assert.equal(beforeSync.length, 1);
+  assert.equal(beforeSync[0].client_request_id, q2.client_request_id);
   const {responses} = await reopened.sync();
-  assert.equal(responses.a.pending_quiz, null);
-  assert.deepEqual(responses.a.server.submitted_data.quiz, {answers: record.pending_quiz.answers, completed: true});
+  assert.deepEqual(responses.a.pending_patches, []);
+  assert.equal(responses.a.server.student_revision, 2);
+  assert.deepEqual(responses.a.server.submitted_data.quizAnswers.map(a => a.textAnswer), ['A', 'B']);
   reopened.close();
 });
 
 test('an older successful receipt cannot replace a later accepted revision', async () => {
-  const started = Promise.withResolvers();
-  const delayed = Promise.withResolvers();
-  const store = openStore(createMemoryClassStorage(), async (assignment_id, payload) => {
-    const receipt = {assignment_id, class_id: 'c', assignment_version: 'v1', submitted_data: payload.patch};
-    if (payload.patch.quiz.completed) return {...receipt, student_revision: 2};
-    started.resolve({...receipt, student_revision: 1});
-    return delayed.promise;
+  const storage = createMemoryClassStorage();
+  const receipt1 = {assignment_id: 'a', class_id: 'c', assignment_version: 'v1',
+    student_revision: 1, submitted_data: {quizAnswers: [first.quizAnswer]}};
+  const receipt2 = {assignment_id: 'a', class_id: 'c', assignment_version: 'v1',
+    student_revision: 2, submitted_data: {quizAnswers: [first.quizAnswer, second.quizAnswer]}};
+  let readCount = 0;
+  const store = createStudentResponseStore({
+    accountId: 'student', channelFactory: null, storage, autoFlush: false,
+    transport: {
+      readRevisions: async () => [{assignment_id: 'a', class_id: 'c', student_revision: readCount === 0 ? 2 : 1}],
+      readResponse: async () => (readCount++ === 0 ? receipt2 : receipt1)
+    }
   });
-  const saving = store.submitQuizCheckpoint(first);
-  const old = await started.promise;
-  const newer = await store.submitQuizCheckpoint(second);
-  delayed.resolve(old);
-  await saving;
+  await store.sync();
+  await store.sync();
   const {a} = await store.hydrate();
   assert.equal(a.server.student_revision, 2);
-  assert.deepEqual(a.server, newer.record.server);
-  assert.equal(a.pending_quiz, null);
+  assert.deepEqual(a.server, receipt2);
   store.close();
 });

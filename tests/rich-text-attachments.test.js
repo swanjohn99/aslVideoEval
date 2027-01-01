@@ -15,10 +15,13 @@ test('attachment-only content is valid across existing rich-text surfaces',()=>{
   assert.throws(()=>validateLibraryDescription([{...node,id:'https://example.org/file'}],m=>new Error(m)));
   assert.throws(()=>validateLibraryDescription([{...node,size:ATTACHMENT_MAX_BYTES+1}],m=>new Error(m)));
 });
-test('student prefetch discovers nested downloadable attachments including text-only lessons',()=>{
+test('student prefetch discovers nested downloadable image attachments including text-only lessons',()=>{
+  const imageNode={...node,id:'attachment:00000000-0000-4000-8000-000000000002',name:'Diagram.png'};
   assert.deepEqual(collectAttachmentNodes([{type:'p',children:[node,node]}]),[node]);
   const registered=[];
-  assert.deepEqual(collectStudentPrefetchAssets({unitVideos:[{id:'lesson',description:[node]}],
-    registerAttachment:item=>registered.push(item)}),[node.id]);
-  assert.deepEqual(registered,[node]);
+  assert.deepEqual(collectStudentPrefetchAssets({
+    unitVideos:[{id:'lesson',comments:[{id:'inst',status:'published',content:{richText:[{type:'p',children:[imageNode]}],videos:[]}}]}],
+    registerAttachment:item=>registered.push(item)
+  }),[imageNode.id]);
+  assert.deepEqual(registered,[imageNode]);
 });
