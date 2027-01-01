@@ -39,12 +39,16 @@ function contains(sha) {
 }
 
 function remote() {
-  const rows = git('ls-remote','--refs','origin','refs/heads/main','refs/heads/prototype','refs/tags/prototype-accepted/*');
+  const rows = git('ls-remote','--refs','origin','refs/heads/main','refs/heads/prototype',
+    'refs/tags/prototype-accepted/*','refs/tags/prototype-retired/*');
   const refs = new Map(rows.split('\n').map(row => row.split('\t').reverse()));
   const main = refs.get('refs/heads/main');
   const prototype = refs.get('refs/heads/prototype');
   if (!main || !prototype) throw Error('Both remote branches must exist. Check the owner cycle.');
-  if (refs.has('refs/tags/prototype-accepted/'+prototype)) throw Error('Prototype is frozen. Complete owner integration and refresh.');
+  const accepted = refs.get('refs/tags/prototype-accepted/'+prototype);
+  const retired = refs.get('refs/tags/prototype-retired/'+prototype);
+  if (accepted && (accepted !== prototype || retired !== prototype))
+    throw Error('Prototype is frozen. Complete owner integration or retire the failed freeze.');
   return {main,prototype};
 }
 
