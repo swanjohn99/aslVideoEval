@@ -27,6 +27,8 @@ const m0136 = await readFile(new URL('../migrations-personal/0136_d1_read_effici
 const m0140 = await readFile(new URL('../migrations-personal/0140_student_visible_feedback_revision.sql', import.meta.url), 'utf8');
 const m0141 = await readFile(new URL('../migrations-personal/0141_studio_comment_attachments.sql', import.meta.url), 'utf8');
 const mAccess = await readFile(new URL('../migrations-personal/9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzz_assignment_student_access.sql', import.meta.url), 'utf8');
+const mLibrary2Feedback = await readFile(new URL('../migrations-personal/9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz_library2_feedback.sql', import.meta.url), 'utf8');
+const mFeedbackLibraryLinks = await readFile(new URL('../migrations-personal/9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz_feedback_library_links.sql', import.meta.url), 'utf8');
 
 async function gzipJsonBytes(value) {
   const stream = new Blob([new TextEncoder().encode(JSON.stringify(value))]).stream().pipeThrough(new CompressionStream('gzip'));
@@ -78,6 +80,8 @@ async function setupServerDb(t) {
   sqlite.exec(m0140);
   sqlite.exec(m0141);
   sqlite.exec(mAccess);
+  sqlite.exec(mLibrary2Feedback);
+  sqlite.exec(mFeedbackLibraryLinks);
   sqlite.exec('CREATE TABLE users (id TEXT PRIMARY KEY, display_name TEXT NOT NULL);');
   sqlite.prepare('INSERT INTO users(id, display_name) VALUES(?, ?)').run('teacher-1', 'Prof Rivera');
   sqlite.prepare('INSERT INTO users(id, display_name) VALUES(?, ?)').run('student-a', 'Alice');

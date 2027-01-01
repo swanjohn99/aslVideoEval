@@ -118,8 +118,8 @@ test('1. Removed legacy modules and obsolete foreground/comment-queue paths stay
 
 test('2. Embedded Studio timed-instruction button wires acceptVideo so it uses local-first acceptance instead of studioMediaIntents', async () => {
   const discussionSource = await readFile(new URL('../web/unit-discussion.js', import.meta.url), 'utf8');
-  const handlerMatch = discussionSource.match(/function handleFeedbackButtonClick\(\)[\s\S]*?return;\n {4}\}/);
-  assert.ok(handlerMatch, 'handleFeedbackButtonClick embedded branch should exist');
+  const handlerMatch = discussionSource.match(/function openEmbeddedFeedbackEditor\(\)[\s\S]*?\n {2}\}/);
+  assert.ok(handlerMatch, 'openEmbeddedFeedbackEditor helper should exist');
   assert.match(
     handlerMatch[0],
     /onAcceptTimedInstructionVideo/,
