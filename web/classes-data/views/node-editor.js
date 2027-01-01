@@ -236,7 +236,7 @@ export function openNodeEditor(options){
       for(const part of sections)Object.assign(patch,part.changedPatch());
       const dateReset=await resolveNodeDateReset(patch);
       if(dateReset===null)return;
-      if(await onDone({name,patch,dateReset})!==false)dialog.close();
+      if(await onDone({name,patch,...(dateReset!==undefined?{dateReset}:{})})!==false)dialog.close();
       else msg.textContent='Changes were not saved. Review and retry.';
     }catch(e){msg.textContent=e.message;}
     finally{saving=false;for(const [control,disabled] of controls)control.disabled=disabled;cancel.disabled=close.disabled=false;updateSave();}
