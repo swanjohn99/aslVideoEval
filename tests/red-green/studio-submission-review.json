@@ -1,0 +1,12 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "cloudflare/classes-data/routes.js",
+    "cloudflare/response-comment-blobs.js",
+    "migrations-personal/9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz_submission_reviews.sql"
+  ],
+  "reason": "Review submitted work without a separate student comment. Reject stale revisions and reopen the same student's review after another submission.",
+  "name": "teacher review covers a submission without a discussion comment",
+  "message": "RED-GREEN: a teacher can review submitted work without a comment",
+  "browser": "none"
+}
