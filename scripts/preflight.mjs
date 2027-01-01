@@ -59,7 +59,11 @@ function run(name, ...parameters) {
 async function reduced() {
   const session = process.env.GITHUB_ACTIONS ? null : await import('./prototype-session.mjs');
   const candidate = session?.beginChecks();
-  verifyControls();
+  const reviewedMain = verifyControls();
+  const {verifyDeploymentControls} = await import('./deployment-policy.mjs');
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
+  verifyDeploymentControls(process.cwd(), reviewedMain, head);
+  console.log('PASS prototype deployment policy');
   const major = Number(process.versions.node.split('.')[0]);
   if (major < 22) throw Error('Install Node 22 and npm before running preflight.');
   if (major !== 22) console.warn('CI uses Node 22. Current runtime:', process.version);
