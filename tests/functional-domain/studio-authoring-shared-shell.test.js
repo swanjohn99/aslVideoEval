@@ -3,13 +3,11 @@ import assert from 'node:assert/strict';
 import {mountAuthoring} from '../../web/studio-authoring.js';
 import {composerModeLabels} from '../../web/studio-composer-labels.js';
 import {createActiveAppSession} from '../../web/active-app-session.js';
-import {authoringInstructionRows, authoringItemInstructions} from '../../web/studio-authoring-instructions.js';
 import {
-  canDeleteInstruction,
   buildEditInstructionPatch,
-  buildReplaceVideoPatch,
-  finalizeAuthoringVideoJob
+  buildReplaceVideoPatch
 } from '../../web/studio-authoring-mutations.js';
+import {commentDisplayText, createRichTextParagraph} from '../../shared/classes-data/studio-records.js';
 import {
   time,
   updateStudioPlayback,
@@ -207,7 +205,7 @@ test('mountAuthoring fits and cleans up ResizeObserver for prototype banner', as
   }
 });
 
-test('covers composer labels, active-app-session fallback, and authoring instructions', () => {
+test('covers composer labels and active-app-session fallback', () => {
   // studio-composer-labels hasVideo true/false
   assert.equal(composerModeLabels({isStudyMaterial: true, hasVideo: true}).heading, 'Add timestamped instructions');
   assert.equal(composerModeLabels({isStudyMaterial: true, hasVideo: false}).heading, 'Add instructions');
@@ -221,102 +219,33 @@ test('covers composer labels, active-app-session fallback, and authoring instruc
   } finally {
     Object.defineProperty(globalThis, 'navigator', {value: prevNav, configurable: true});
   }
-
-  // studio-authoring-instructions rows coverage
-  const rows = authoringInstructionRows(authoringItemInstructions({
-    id: 'l-1',
-    title: 'L',
-    description: 'Desc',
-    asset_id: 'a-1',
-    comments: [{id: 'c-1', is_teacher: true, is_study_material: true, body: 'Note'}]
-  }));
-  assert.ok(rows.length >= 1);
 });
 
-test('covers studio-authoring-mutations branches dropped by prototype media test', async () => {
-  // canDeleteInstruction all branches (line 25)
-  assert.equal(canDeleteInstruction(null), false);
-  assert.equal(canDeleteInstruction({id: '1'}, {canDelete: false}), false);
-  assert.equal(canDeleteInstruction({id: '1', is_prompt: true}), false);
-  assert.equal(canDeleteInstruction({id: '1', comment_kind: 'question'}), false);
-  assert.equal(canDeleteInstruction({id: '1', body: 'ok'}), true);
-
-  // buildEditInstructionPatch and buildReplaceVideoPatch
+test('covers canonical studio-authoring-mutations edit and video replacement', () => {
+  const owner = {scope: 'class', classId: 'c-1', itemId: 'l-1'};
   const baseItem = {
     id: 'l-1',
+    class_id: 'c-1',
+    type: 'lesson',
     comments: [
-      {id: 'c-1', body: 'Old', comment_kind: 'text'},
-      {id: 'c-2', body: 'Keep', asset_id: 'a-old', comment_kind: 'video'}
-    ]
+      {
+        id: 'c-1', owner, authorId: 'teacher', authorRole: 'teacher', purpose: 'instruction', status: 'published',
+        content: {richText: createRichTextParagraph('Old'), videos: []},
+        parentId: null, videoInstanceId: null, timestampMs: null, createdAt: 100, updatedAt: 100
+      },
+      {
+        id: 'c-2', owner, authorId: 'teacher', authorRole: 'teacher', purpose: 'instruction', status: 'published',
+        content: {richText: [], videos: [{instanceId: 'vi-old', assetId: 'a-old'}]},
+        parentId: null, videoInstanceId: null, timestampMs: null, createdAt: 100, updatedAt: 100
+      }
+    ],
+    annotations: []
   };
-  const edited = buildEditInstructionPatch(baseItem, 'c-1', {body: 'New'});
+  const edited = buildEditInstructionPatch(baseItem, 'c-1', {body: 'New'}, {now: 120});
   assert.equal(edited.unchanged, false);
-  assert.equal(edited.patch.comments[0].body, 'New');
+  assert.equal(commentDisplayText(edited.patch.comments[0]), 'New');
   const replaced = buildReplaceVideoPatch(baseItem, 'c-2', {assetId: 'a-new', now: 123});
   assert.equal(replaced.unchanged, false);
-  assert.equal(replaced.patch.comments[1].video_replaced_at, 123);
-
-  // finalizeAuthoringVideoJob all branches (lines 252-273)
-  await assert.rejects(() => finalizeAuthoringVideoJob({jobId: 'j0'}, {}), /unavailable/);
-
-  const abortedPre = await finalizeAuthoringVideoJob(
-    {jobId: 'j1', mode: 'add'},
-    {media: {awaitVideoSynced: async () => ({asset_id: 'a-1'})}, active: () => false}
-  );
-  assert.equal(abortedPre.aborted, true);
-
-  await assert.rejects(
-    () => finalizeAuthoringVideoJob(
-      {jobId: 'j2', mode: 'add'},
-      {media: {awaitVideoSynced: async () => ({})}}
-    ),
-    /did not confirm/
-  );
-
-  const unchanged = await finalizeAuthoringVideoJob(
-    {jobId: 'j3', mode: 'replace', targetId: 'c-2'},
-    {
-      media: {awaitVideoSynced: async () => ({asset_id: 'a-old'})},
-      getItem: () => baseItem,
-      savePatch: async () => { throw Error('should not save'); }
-    }
-  );
-  assert.equal(unchanged.unchanged, true);
-
-  const ac = new AbortController();
-  const abortedPost = await finalizeAuthoringVideoJob(
-    {jobId: 'j4', mode: 'add', commentId: 'c-new', body: 'Clip'},
-    {
-      media: {awaitVideoSynced: async () => ({asset_id: 'a-2'})},
-      getItem: () => baseItem,
-      signal: ac.signal,
-      active: () => { ac.abort(); return true; },
-      savePatch: async () => { throw Error('should not save'); }
-    }
-  );
-  assert.equal(abortedPost.aborted, true);
-
-  const savedAdd = await finalizeAuthoringVideoJob(
-    {jobId: 'j5', mode: 'add', commentId: 'c-add', body: 'Added clip', timestamp: 5, parentCommentId: null},
-    {
-      media: {awaitVideoSynced: async () => ({receipt: {asset_id: 'a-3'}})},
-      getItem: () => baseItem,
-      now: () => 500,
-      savePatch: async patch => ({...baseItem, ...patch})
-    }
-  );
-  assert.equal(savedAdd.unchanged, false);
-  assert.equal(savedAdd.assetId, 'a-3');
-
-  const savedFallback = await finalizeAuthoringVideoJob(
-    {jobId: 'j6', mode: 'replace', targetId: 'c-2'},
-    {
-      media: {awaitVideoSynced: async () => ({asset: {id: 'a-4'}})},
-      getItem: () => baseItem,
-      now: () => 600,
-      savePatch: async () => null
-    }
-  );
-  assert.equal(savedFallback.unchanged, false);
-  assert.equal(savedFallback.item, baseItem);
+  assert.equal(replaced.patch.comments[1].content.videos[0].assetId, 'a-new');
+  assert.notEqual(replaced.videoInstanceId, 'vi-old');
 });

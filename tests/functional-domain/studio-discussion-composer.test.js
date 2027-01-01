@@ -1,15 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {composerModeLabels, shouldStoreTeacherCommentInItem} from '../../web/unit-discussion.js';
+import {composerModeLabels} from '../../web/studio-composer-labels.js';
+import {evaluateStudioPolicy} from '../../shared/classes-data/studio-policy.js';
 
 test('standalone Studio retains instruction and discussion actions after extracting shared labels', () => {
-  const item = {class_blobs:true, class_id:'c', id:'a', is_assignment:true};
-  function labels() {
-    return composerModeLabels({isStudyMaterial:shouldStoreTeacherCommentInItem({item}), hasVideo:true});
-  }
-  assert.equal(labels().recordButton,'Record instruction video');
-  assert.equal(labels().heading,'Add timestamped instructions');
-  item.student_started = true;
-  assert.equal(labels().recordButton,'Record video comment');
-  assert.equal(labels().heading,'Add a timestamped comment');
+  const unlocked = evaluateStudioPolicy({
+    role: 'teacher', mode: 'authoring', itemType: 'assignment', isOwnerEditable: true, hasActivityLock: false
+  });
+  const unlockedLabels = composerModeLabels({isStudyMaterial: Boolean(unlocked.actions?.addInstruction?.enabled), hasVideo: true});
+  assert.equal(unlockedLabels.recordButton, 'Record instruction video');
+  assert.equal(unlockedLabels.heading, 'Add timestamped instructions');
+
+  const locked = evaluateStudioPolicy({
+    role: 'teacher', mode: 'evaluation', itemType: 'assignment', isOwnerEditable: false, hasActivityLock: true
+  });
+  const lockedLabels = composerModeLabels({isStudyMaterial: Boolean(locked.actions?.addInstruction?.enabled), hasVideo: true});
+  assert.equal(lockedLabels.recordButton, 'Record video comment');
+  assert.equal(lockedLabels.heading, 'Add a timestamped comment');
 });
