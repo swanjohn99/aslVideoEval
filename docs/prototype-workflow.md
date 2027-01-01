@@ -54,3 +54,37 @@ Use this path when porting an accepted, SHA-frozen `prototype` version that has 
 3. On a clean, committed main-based integration branch after fetching main, run `npm run vpi:check`. This includes lesson and assignment Chromium tests. Run both after selector edits. Run full preflight before pushing. Only full preflight can issue a receipt.
 4. For approved existing-test changes run `npm run pr:exception -- --reason "explain the changed expectations"`. Review the generated paths against the agreed scope. Only the owner posts the approval. Regenerate after either SHA moves or post `ORIGINAL-TEST-EXCEPTION REVOKE` to replay unchanged originals.
 5. After merge, check outstanding work and close or resolve PRs in both directions. Use [owner refresh](../PROTOTYPE.md) with the passing PR head. Verify the archive, refreshed tip and deployment. Update the handover base on prototype before new work. Review merged port and fix branches individually before deleting any. Never prune unmerged work.
+
+## On-demand isolated E2E tests
+
+When the owner requests E2E work, develop new journeys on prototype in separate
+`tests/functional-sync/browser/*.test.js` files or `tests/media-functional/*.test.js`
+for media lifecycle work. Use simple filenames, synthetic accounts, isolated
+storage and the shared browser launcher. Both directories already run in PR
+acceptance. Existing tests and helpers still require prior scope-specific owner
+approval. Ordinary prototype preflight stays browser-free.
+
+After syncing main, use Node 22 and run `npm ci` and
+`npx playwright install chromium` in a disposable checkout without personal
+credentials. For the full aggregate also run `npm ci --prefix slide-recorder`
+and `node slide-recorder/node_modules/playwright/cli.js install chromium`.
+
+| Local command | Prototype E2E workflow selection |
+| --- | --- |
+| `npm run e2e:new` | **new** runs every file in the two directories absent from main. Empty selection fails. |
+| `npm run e2e:one -- tests/functional-sync/browser/feedback-keyboard.test.js` | **one** takes one exact repository-relative path in either directory. |
+| `npm run e2e:all` | **all** runs the full local browser aggregate and continues across suite failures. |
+
+Append `--headed` after the npm argument separator for visible local execution.
+Fetch origin/main before comparing. Local discovery includes untracked files
+on disk. Commit and push with the normal prototype checks for hosted execution.
+
+In Actions, the repository owner runs **Prototype E2E** from **main** after
+syncing main into prototype. Leave the file field empty except for **one**.
+The run summary identifies both commits. The hosted job uses main's runner and
+locked dependencies, read-only repository access, no persisted checkout token,
+no deployment environment and no login generator. It executes arbitrary candidate
+code on an ephemeral runner. Local Node processes have the permissions of the
+invoking account. Never give either run live credentials. Treat logs and results
+as development feedback. Live Cloudflare review, audit, original-test replay
+and production acceptance remain separate.
