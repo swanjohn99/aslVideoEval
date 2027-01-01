@@ -102,7 +102,12 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
       if(!parent||!directLink(node)||!command.resolved)throw Error('Linked source is unavailable.');
       const parentKind=parent.library_type||(Array.isArray(parent.items)?'unit':'class');
       const detached=prepareLibraryChildInsertion(command.resolved,parentKind,{mode:'copy',allocate,excludeIds:existingIds,entryId:next.id});
-      siblings[index]={...detached,id:node.id,slot_id:node.slot_id};break;
+      detached.id=node.id;
+      detached.slot_id=node.slot_id;
+      for(const record of [...(detached.comments||[]),...(detached.annotations||[])]){
+        record.owner.itemId=detached.id;
+      }
+      siblings[index]=detached;break;
     }
     case 'remove':
       if(!siblings)throw Error('Use Delete to remove a Library entry.');
