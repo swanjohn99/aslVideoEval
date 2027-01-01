@@ -39,6 +39,22 @@ Quality Audit** from `main` and verify its reported SHA matches. Use the
 If freeze fails, inspect the branch and accepted tag before retrying.
 Freeze never requests a deployment.
 
+### Resume a frozen revision after a failed audit
+
+On `main`, the repository owner runs **Owner prototype cycle** with
+`retire-freeze` and supplies the exact frozen `expected_sha`. The workflow
+adds `prototype-retired/<SHA>` for the current frozen commit, preserving both
+branch heads and the accepted tag. It does not request a deployment.
+
+Use the updated startup command to merge current `main` and publish a
+repaired descendant through normal preflight. If the permanent prototype
+checkout predates this operation, run `scripts/prototype-session.mjs`
+from the reviewed `main` checkout with the prototype checkout as the working
+directory. Audit the repaired descendant, then use Freeze Prototype with the
+new exact SHA. The audit ignores retired freezes when picking its candidate.
+
+### Refresh after integration
+
 For refresh, enter the exact accepted prototype SHA in `expected_sha` and the
 merged integration PR head in `integrated_sha`. Confirm all work is resolved.
 The owner workflow checks ancestry, PR acceptance and open PRs in both
@@ -92,8 +108,9 @@ For connector-only sessions, read the two live branch SHAs, check the
 `prototype-accepted/<prototype SHA>` tag and incoming/outgoing open PRs, and
 compare main as base with prototype as head. Require zero commits behind
 before editing. If behind, use the owner sync above for untouched work or
-the local startup path for divergence. Stop if any check is unavailable or
-the branch is frozen. Repeat the checks before publication. If either SHA
+the local startup path for divergence. An accepted tag freezes the branch
+until there is a matching `prototype-retired/<prototype SHA>` tag. Stop if
+any check is unavailable or the branch is frozen. Repeat the checks before publication. If either SHA
 changed, resynchronize and rebuild against the new tip. Use an expected-head
 non-force update and the hosted validation trailer. Verify the hosted job
 for that exact SHA separately from deployment.

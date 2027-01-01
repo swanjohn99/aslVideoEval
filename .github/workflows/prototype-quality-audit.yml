@@ -43,13 +43,13 @@ jobs:
           persist-credentials: false
       - id: pin
         run: |
-          # Accepted tags survive refresh. Only unarchived tags pin an audit.
+          # Accepted tags survive refresh or retirement. Only active freezes pin an audit.
           tip=$(python3 - <<'PY'
           import subprocess
           def git(*args):
               return subprocess.check_output(['git', *args], text=True).strip()
           rows = git('for-each-ref', '--format=%(refname:strip=2) %(objectname)',
-                     'refs/tags/prototype-accepted/', 'refs/tags/prototype-archive/')
+                     'refs/tags/prototype-accepted/', 'refs/tags/prototype-archive/', 'refs/tags/prototype-retired/')
           tags = dict(row.split() for row in rows.splitlines())
           archived = {sha for name, sha in tags.items()
                       if name.startswith('prototype-archive/') and name.endswith('-' + sha)}
@@ -58,7 +58,10 @@ jobs:
               if name.startswith('prototype-accepted/'):
                   if name != 'prototype-accepted/' + sha:
                       raise SystemExit('Accepted tag does not match its SHA. Inspect prototype tags.')
-                  if sha not in archived:
+                  retired = tags.get('prototype-retired/' + sha)
+                  if retired is not None and retired != sha:
+                      raise SystemExit('Retired tag does not match its SHA. Inspect prototype tags.')
+                  if sha not in archived and retired is None:
                       frozen.add(sha)
           if len(frozen) > 1:
               raise SystemExit('Multiple unarchived freezes. Review prototype tags before auditing.')

@@ -712,6 +712,18 @@ Owner agreement: December 19, 2026 implementation conversation. No application U
 | Browser launch/download or lifecycle hooks in prototype | Original setup assertion RED; identical test GREEN, direct argv and control validation | Local fixture verified; hosted prototype execution pending |
 | Weakened production acceptance or direct prototype-to-main PR | Existing PR gate failure cases retained; actual gate script rejects direct prototype main PR; changed control fixture rejected | Local targeted fixture verified; full hosted acceptance pending |
 
+### Prototype freeze retirement
+
+The owner approved an owner-only retirement workflow in the VPI repair conversation on January 1, 2027. The operation records retirement for the exact frozen SHA and lets the next repair use the normal startup, preflight and publication checks. It preserves the accepted tag and both branch heads and does not deploy.
+
+| Scenario | Automated evidence | State |
+| --- | --- | --- |
+| Exact frozen SHA produces an atomic tag creation with both branch heads and the accepted tag guarded | `tests/functional-domain/prototype-freeze-retirement.test.js` under Functional policies and authorization | Local fixture verified |
+| Omitted SHA, moved branch or mismatched accepted tag rejects without writing refs | Same suite | Local fixture verified |
+| Normal startup rejects a mismatched retirement tag and accepts an exact match | Same suite with a disposable bare remote | Local fixture verified |
+
+Owner dispatch and the subsequent audit selection will be verified against the live refs after the reviewed change merges.
+
 ### Prototype opt-in hosted validation (#527)
 
 Owner agreement: December 19, 2026 chat confirmation recorded in [#527](https://github.com/swanjohn99/aslVideoEval/issues/527). Scope is `prototype` only; no application UI/business-rule changes or existing test edits. Mandatory PR selection: Static analysis fixtures, `node --test tests/prototype-preflight.test.js tests/prototype-preflight-workflow.test.js tests/prototype-preflight-opt-in.test.js`.
