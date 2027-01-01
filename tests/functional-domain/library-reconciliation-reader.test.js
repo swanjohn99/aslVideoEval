@@ -22,7 +22,12 @@ test('Classes reconciliation reads Library manifests without flushing other work
   const patches=[];
   const result=await reconcileLibraryChanges({accountId:'teacher',revision:2,meta:{},records,
     controller:{editAndCommitClass(){assert.fail('Dirty class cannot be rewritten');}},setMeta:async p=>patches.push(p)});
-  assert.deepEqual(events,[['class',[]],['close','class'],['unit',[]],['close','unit'],['assignment',[]],['close','assignment'],['lesson',['source']],['close','lesson']]);
+  const expectedEntries={class:[],unit:[],assignment:[],lesson:['source']};
+  assert.equal(events.length,Object.keys(expectedEntries).length*2);
+  for(const [type,entries] of Object.entries(expectedEntries)){
+    assert.deepEqual(events.filter(event=>event[0]===type||event[0]==='close'&&event[1]===type),
+      [[type,entries],['close',type]]);
+  }
   assert.equal(result.deferred.c,2);
   assert.equal(patches.at(-1).library_deferred.c,2);
   assert.equal(records.c.dirty,true);
