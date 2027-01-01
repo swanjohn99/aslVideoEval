@@ -3749,7 +3749,17 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   function findRetainedPlacement(retainedRecord) {
     const videos = retainedRecord.content?.videos || [];
     if (!focusedVideoInstanceId) return videos[0] || null;
-    return videos.find(v => v.instanceId === focusedVideoInstanceId) || null;
+    const retainedPlacement = videos.find(video => video.instanceId === focusedVideoInstanceId);
+    if (retainedPlacement || retainedRecord.purpose !== 'instruction') return retainedPlacement || null;
+
+    // Replacing an instruction keeps its comment but allocates a new video instance.
+    const previousVideos = focusedRecord.content?.videos || [];
+    const replacedIndex = previousVideos.findIndex(video => video.instanceId === focusedVideoInstanceId);
+    if (replacedIndex < 0 || previousVideos.length !== videos.length) return null;
+    const sameOtherPlacements = previousVideos.every((video, index) =>
+      index === replacedIndex || video.instanceId === videos[index].instanceId
+    );
+    return sameOtherPlacements ? videos[replacedIndex] : null;
   }
 
   function refreshRetainedStage(retainedRecord) {
