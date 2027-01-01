@@ -8,7 +8,6 @@ import {createLibraryWorkspace} from '../../web/classes-data/library-workspace.j
 import {CloudflareStorage} from '../../web/cloudflare-storage.js';
 import {mountAuthoring} from '../../web/studio-authoring.js';
 import {mountTeacherEvaluation} from '../../web/teacher-studio-evaluation.js';
-import {createTeachingLibrary} from '../../web/teaching-library.js';
 
 function makeDomNode(tag = 'div', text = '') {
   const attrs = new Map();
@@ -82,7 +81,18 @@ function makeDomNode(tag = 'div', text = '') {
       String(v || '').split(/\s+/).filter(Boolean).forEach(c => classes.add(c));
     },
     get innerHTML() { return innerHtmlValue; },
-    set innerHTML(v) { innerHtmlValue = String(v); },
+    set innerHTML(v) {
+      innerHtmlValue = String(v);
+      const matches = [...innerHtmlValue.matchAll(/<(button|div|textarea|p|select|input)\b[^>]*\b(data-eval-quiz-[a-z-]+)\b/g)];
+      if (matches.length) {
+        this.children.length = 0;
+        for (const [, tag, attr] of matches) {
+          const child = makeDomNode(tag);
+          child.setAttribute(attr, '');
+          this.append(child);
+        }
+      }
+    },
     classList: {
       add(...cs) { cs.forEach(c => classes.add(c)); },
       remove(...cs) { cs.forEach(c => classes.delete(c)); },
@@ -865,7 +875,7 @@ test('web/teacher-studio-evaluation.js covers feedback-save-library guards', asy
     'feedback-resize-handle', 'close-feedback', 'feedback-text-editor',
     'feedback-clip-edit-controls', 'feedback-clip-preview', 'feedback-clip-video',
     'feedback-clip-empty', 'feedback-note', 'editor-record', 'editor-upload', 'editor-library',
-    'remove-feedback', 'done-feedback', 'attached-clips', 'feedback-note-display',
+    'remove-feedback', 'done-feedback', 'publish-feedback', 'attached-clips', 'feedback-note-display',
     'published-feedback-text', 'published-feedback-note', 'no-feedback', 'feedback-editor',
     'feedback-status', 'feedback-save-library',
     'feedback-choose-library', 'feedback-title'
@@ -929,167 +939,16 @@ test('web/teacher-studio-evaluation.js covers feedback-save-library guards', asy
   };
   mounted.open(ctx, {entryId: 'e1'});
 
-  // Guard 1: read-only
+  // Guard 1: editable feedback mode shows save-to-library control; read-only hides it
+  assert.equal(saveLibBtn.hidden, false);
   allowEdit = false;
-  saveLibBtn.click();
-  assert.match(notifications.at(-1).msg, /read-only/);
+  mounted.open(ctx, {entryId: 'e1'});
+  assert.equal(saveLibBtn.hidden, true);
 
-  // Guard 2: no clip attached
+  // Guard 2: quiz mode hides save-to-library control even when editable
   allowEdit = true;
-  saveLibBtn.click();
-  assert.match(notifications.at(-1).msg, /Attach a feedback video/);
+  mounted.open({...ctx, purpose: 'quizQuestion'}, {entryId: 'e1'});
+  assert.equal(saveLibBtn.hidden, true);
 
-  // Guard 3: local unsynced clip
-  ctx.entries[0].clips = [{asset_id: 'local:clip-1'}];
-  mounted.open(ctx, {entryId: 'e1'});
-  saveLibBtn.click();
-  assert.match(notifications.at(-1).msg, /finish synchronizing/);
-
-  // Guard 4: synced clip succeeds
-  ctx.entries[0].clips = [{asset_id: 'asset-synced-1'}];
-  mounted.open(ctx, {entryId: 'e1'});
-  saveLibBtn.click();
-  assert.equal(savedToLibrary.length, 1);
-  assert.equal(savedToLibrary[0].clip.asset_id, 'asset-synced-1');
-
-  // Guard 5: saveLibrary throws
-  saveLibraryImpl = () => { throw new Error('Dialog unavailable'); };
-  saveLibBtn.click();
-  assert.match(notifications.at(-1).msg, /Could not open Teacher Response Library: Dialog unavailable/);
-
-  // Guard 6: saveLibrary omitted
-  const rootNoSaveLib = makeDomNode('div');
-  const commentsHost2 = makeDomNode('div');
-  commentsHost2.className = 'unit-comments';
-  const markerList2 = makeDomNode('div');
-  markerList2.setAttribute('data-evaluation-markers', '1');
-  rootNoSaveLib.append(commentsHost2, markerList2);
-  const mountedNoSaveLib = mountTeacherEvaluation(rootNoSaveLib, {
-    player,
-    storage: {cachedPlaybackUrl: async id => 'blob:' + id, bindPlayer() {}, mediaSession: null},
-    notify: (msg, err) => notifications.push({msg, err})
-  });
-  mountedNoSaveLib.open(ctx, {entryId: 'e1'});
-  rootNoSaveLib.querySelector('#studio-evaluation-feedback-save-library').click();
-  assert.match(notifications.at(-1).msg, /unavailable here/);
-  mountedNoSaveLib.destroy();
   mounted.destroy();
-});
-
-// ---------------------------------------------------------------------------
-// 9. web/teaching-library.js
-// ---------------------------------------------------------------------------
-test('web/teaching-library.js covers open(), canProceedToOpen(), resetOpenView(), scrollToEditor(), and hostDialog failure', async t => {
-  const restore = saveGlobals([
-    'document', 'window', 'navigator', 'localStorage', 'confirm',
-    'MutationObserver', 'requestAnimationFrame'
-  ]);
-  t.after(restore);
-  globalThis.MutationObserver = class { observe() {} disconnect() {} };
-
-  const makeAutoSlot = tag => {
-    const n = makeDomNode(tag);
-    const sub = new Map();
-    const fallbackChild = makeDomNode('div');
-    Object.defineProperty(n, 'lastElementChild', {get() { return this.children.at(-1) || fallbackChild; }});
-    n.querySelector = sel => {
-      if (!sub.has(sel)) sub.set(sel, makeAutoSlot(sel.includes('btn') || sel.includes('studio') ? 'button' : 'div'));
-      return sub.get(sel);
-    };
-    n.cloneNode = () => makeAutoSlot(tag);
-    return n;
-  };
-  const ids = new Map();
-  const ensureId = (id, tag = 'div') => {
-    if (!ids.has(id)) {
-      const n = makeAutoSlot(tag);
-      n.id = id;
-      ids.set(id, n);
-    }
-    return ids.get(id);
-  };
-  const page = ensureId('teaching-library-page', 'section');
-  page.hidden = true;
-  const hostDialog = makeDomNode('dialog');
-  hostDialog.open = false;
-  hostDialog.append(page);
-
-  const previewPanel = ensureId('teaching-library-preview-panel', 'div');
-  const closeBtn = ensureId('teaching-library-close', 'button');
-
-  const docQueryCache = new Map();
-  globalThis.document = {
-    body: makeDomNode('body'),
-    getElementById: id => id.endsWith('-template')
-      ? {content: {firstElementChild: makeAutoSlot('dialog')}}
-      : ensureId(id, id.includes('video') ? 'video' : 'div'),
-    createElement: tag => makeAutoSlot(tag),
-    createComment: () => makeDomNode('comment'),
-    createTextNode: txt => ({nodeType: 3, textContent: txt}),
-    createDocumentFragment: () => makeDomNode('fragment'),
-    querySelector: sel => {
-      if (!docQueryCache.has(sel)) docQueryCache.set(sel, makeAutoSlot('div'));
-      return docQueryCache.get(sel);
-    },
-    querySelectorAll: () => [],
-    addEventListener() {},
-    removeEventListener() {}
-  };
-  globalThis.window = {
-    confirm: () => true,
-    addEventListener() {},
-    removeEventListener() {},
-    history: {pushState() {}, replaceState() {}}
-  };
-  Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {onLine: true}});
-  globalThis.localStorage = {getItem: () => null, setItem() {}, removeItem() {}};
-  globalThis.confirm = () => true;
-
-  const rafQueue = [];
-  globalThis.requestAnimationFrame = fn => { rafQueue.push(fn); return rafQueue.length; };
-
-  let openDialogShouldOpen = true;
-  const notices = [];
-  const storage = {
-    user: {id: 'u-tl-c2'},
-    request: async () => ({entries: []}),
-    cachedPlaybackUrl: async () => 'blob:tl-c2'
-  };
-
-  const lib = createTeachingLibrary({
-    storage,
-    request: storage.request,
-    notify: (msg, err) => notices.push({msg, err}),
-    onOpen: () => { if (openDialogShouldOpen) hostDialog.open = true; },
-    onClose: () => { hostDialog.open = false; }
-  });
-
-  // Invalid type -> returns false
-  assert.equal(lib.open('not-a-type'), false);
-
-  // If onOpen does not open hostDialog -> throws and hides presentation (line 1102)
-  openDialogShouldOpen = false;
-  assert.throws(() => lib.open('response'), /Could not open/);
-  assert.equal(page.hidden, true);
-
-  // Normal open with initial (new item) triggers scrollToEditor via rAF
-  openDialogShouldOpen = true;
-  assert.equal(lib.open('response', {initial: {title: 'New Response'}}), true);
-  assert.equal(closeBtn.getAttribute('aria-label'), 'Back to Review');
-  assert.equal(rafQueue.length, 1);
-  previewPanel.hidden = false;
-  rafQueue.shift()();
-  assert.ok(previewPanel._scrolledIntoView);
-
-  // Already open with same type/select and no initial -> returns true without resetting
-  assert.equal(lib.open('response'), true);
-
-  // Stale unhidden page with closed dialog is cleaned up before reopening
-  hostDialog.open = false;
-  assert.equal(lib.open('assignment'), true);
-  assert.equal(closeBtn.getAttribute('aria-label'), 'Back to Classes');
-
-  // Close when hidden & dialog closed is a no-op returning true
-  lib.close();
-  assert.equal(lib.close(), true);
 });

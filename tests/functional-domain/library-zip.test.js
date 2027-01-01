@@ -10,7 +10,6 @@ import {
   LIBRARY_ZIP_VERSION
 } from '../../web/teaching-library-transfer.js';
 import {mountClassLibrary} from '../../web/class-library-ui.js';
-import {createTeachingLibrary} from '../../web/teaching-library.js';
 
 function memorySink() {
   const chunks = [];
@@ -466,7 +465,16 @@ test('mountClassLibrary wires ZIP export/import, linked-child flattening, and re
     let confirmResult = true;
     globalThis.confirm = () => confirmResult;
 
-    const linkedLesson = {id: 'lib-l1', library_type: 'lesson', title: 'Linked Lesson', tags: [], favorite: false, revision: 1, asset_id: 'v1', comments: []};
+    const linkedLesson = {
+      id: 'lib-l1', library_type: 'lesson', title: 'Linked Lesson', tags: [], favorite: false, revision: 1,
+      comments: [{
+        id: 'inst-v1',
+        owner: {scope: 'library', libraryType: 'lesson', entryId: 'lib-l1', itemId: 'lib-l1'},
+        authorId: 'teacher', authorRole: 'teacher', purpose: 'instruction', status: 'published',
+        content: {richText: [], videos: [{instanceId: 'vi-1', assetId: 'v1'}]},
+        parentId: null, videoInstanceId: null, timestampMs: null, createdAt: 1000, updatedAt: 1000
+      }]
+    };
     const linkedUnit = {
       id: 'lib-u1', library_type: 'unit', title: 'Linked Unit', tags: [], favorite: false, revision: 1,
       items: [{id: 'i1', slot_id: 'si1', type: 'lesson', title: 'Linked Lesson', library_id: 'lib-l1', reuse_mode: 'link'}]
@@ -518,7 +526,7 @@ test('mountClassLibrary wires ZIP export/import, linked-child flattening, and re
     importInput.dispatchEvent({type: 'change', target: {files: [zipFile], value: 'x'}});
     await new Promise(r => setTimeout(r, 40));
     assert.equal(saved.length, 1);
-    assert.equal(saved[0].units[0].items[0].asset_id, 'local:v');
+    assert.equal(saved[0].units[0].items[0].comments[0].content.videos[0].assetId, 'local:v');
 
     // Re-importing the exact same entry into a catalog that already has it skips identical entries.
     list = [structuredClone(saved[0])];
@@ -559,205 +567,3 @@ test('mountClassLibrary wires ZIP export/import, linked-child flattening, and re
   }
 });
 
-test('createTeachingLibrary wires ZIP export/import and read-only guard in Node', async () => {
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  const prevLS = globalThis.localStorage;
-  const prevMO = globalThis.MutationObserver;
-  try {
-    const {El, doc, byId} = makeDomEnv();
-    const ids = [
-      'teaching-library-page', 'teaching-library-host', 'teaching-library-heading',
-      'teaching-library-search', 'teaching-library-new-entry', 'teaching-library-import',
-      'teaching-library-export', 'teaching-library-close', 'teaching-library-tag-filters',
-      'teaching-library-favorites', 'teaching-library-count', 'teaching-library-clear-filters',
-      'teaching-library-transfer-status', 'teaching-library-import-files', 'teaching-library-help',
-      'teaching-library-select-hint', 'teaching-library-list', 'teaching-library-rows',
-      'teaching-library-editor-home', 'teaching-library-preview-panel', 'teaching-library-collapse',
-      'teaching-library-entry-type', 'teaching-library-title', 'teaching-library-rename',
-      'teaching-library-header-tags', 'teaching-library-header-media', 'teaching-library-use',
-      'teaching-library-record', 'teaching-library-upload', 'teaching-library-edit',
-      'teaching-library-editor-favorite', 'teaching-library-editor-extra', 'teaching-library-duplicate',
-      'teaching-library-delete', 'teaching-library-title-help', 'teaching-library-title-warning',
-      'teaching-library-open-existing', 'teaching-library-editor-body', 'teaching-library-description',
-      'teaching-library-insert-image', 'teaching-library-image-file', 'teaching-library-preview',
-      'teaching-library-empty-preview', 'teaching-library-remove-video', 'teaching-library-validation-error',
-      'teaching-library-sync-status', 'teaching-library-clear', 'teaching-library-save', 'teaching-library-file',
-      'teaching-library-tag-popover', 'teaching-library-existing-tags', 'teaching-library-new-tag-input',
-      'teaching-library-add-tag', 'teaching-library-tag-note', 'teaching-library-tag-count',
-      'teaching-library-save-tags', 'teaching-library-cancel-tags'
-    ];
-    for (const id of ids) {
-      const el = new El('div');
-      el.id = id;
-      byId.set(id, el);
-    }
-    const page = byId.get('teaching-library-page');
-    const assessHost = new El('div'); assessHost.classList.add('teaching-library-assessment-host');
-    const callout = new El('section'); callout.classList.add('classes-studio-callout');
-    const calloutBtn = new El('button'); calloutBtn.classList.add('classes-edit-in-studio');
-    callout.append(calloutBtn);
-    const pendingSec = new El('section');
-    pendingSec.classList.add('teaching-library-pending');
-    pendingSec.append(new El('div'));
-    page.append(assessHost, callout, pendingSec);
-    const impactTpl = new El('template');
-    impactTpl.id = 'library-impact-dialog-template';
-    const dlg = new El('dialog');
-    dlg.append(new El('ul'));
-    impactTpl.content = {firstElementChild: dlg};
-    byId.set('library-impact-dialog-template', impactTpl);
-    const choiceTpl = new El('template');
-    choiceTpl.id = 'library-choice-dialog-template';
-    const choiceDlg = new El('dialog');
-    const cancelBtn = new El('button');
-    cancelBtn.setAttribute('data-choice-cancel', '');
-    choiceDlg.append(new El('h3'), new El('p'), cancelBtn, new El('form'));
-    choiceTpl.content = {firstElementChild: choiceDlg};
-    byId.set('library-choice-dialog-template', choiceTpl);
-
-    globalThis.MutationObserver = class { observe() {} disconnect() {} };
-    globalThis.document = doc;
-    globalThis.localStorage = {getItem: () => null, setItem() {}, removeItem() {}};
-    let exportedBlob = null;
-    let confirmVal = true;
-    globalThis.window = {
-      confirm: () => confirmVal,
-      showSaveFilePicker: async () => ({
-        createWritable: async () => {
-          const chunks = [];
-          return {
-            write: async d => chunks.push(d instanceof Blob ? d : new Blob([d])),
-            close: async () => { exportedBlob = new Blob(chunks, {type: 'application/zip'}); },
-            abort: async () => {}
-          };
-        }
-      }),
-      addEventListener() {},
-      removeEventListener() {}
-    };
-
-    let ro = false;
-    let failNextPost = false;
-    const rows = [{id: 'r1', library_type: 'response', title: 'Nice sign', tags: [], favorite: false, asset_id: null, description: [{type: 'p', children: [{type: 'text', text: 'Great'}]}]}];
-    const posted = [];
-    const notices = [];
-    const origCreate = doc.createElement;
-    doc.createElement = tag => {
-      const el = origCreate(tag);
-      if (tag === 'video') {
-        el.duration = 2; el.videoWidth = 320; el.videoHeight = 240;
-        Object.defineProperty(el, 'src', {set() { queueMicrotask(() => el.onloadedmetadata?.()); }});
-      }
-      return el;
-    };
-    const prevCreateObj = URL.createObjectURL;
-    const prevRevokeObj = URL.revokeObjectURL;
-    URL.createObjectURL = () => 'blob:probe';
-    URL.revokeObjectURL = () => {};
-    const lib = createTeachingLibrary({
-      pendingNamespace: 'response',
-      readOnly: () => ro,
-      notify: (m, err) => notices.push({m, err}),
-      storage: {
-        user: {id: 't1'},
-        videoBlob: async () => new Blob(['V'], {type: 'video/webm'}),
-        attachmentBlob: async () => new Blob(['A']),
-        saveVideo: async () => ({id: 'local:vid-1', job_id: 'job-1'}),
-        saveAttachment: async f => ({type: 'attachment', id: 'attachment:1', name: f.name, size: f.size, created_at: 1}),
-        mediaSession: {awaitSynced: () => new Promise(() => {})}
-      },
-      request: async (path, opts = {}) => {
-        if (!opts.method) return {entries: structuredClone(rows)};
-        if (failNextPost) { failNextPost = false; throw new Error('Save failed'); }
-        const body = JSON.parse(opts.body);
-        posted.push(body);
-        return {id: body.id};
-      }
-    });
-    try {
-      lib.setUser();
-      lib.open('response');
-      await new Promise(r => setTimeout(r, 20));
-
-      byId.get('teaching-library-export').click();
-      await new Promise(r => setTimeout(r, 30));
-      assert.ok(exportedBlob && exportedBlob.size > 0);
-      assert.match(byId.get('teaching-library-transfer-status').textContent, /Exported 1 entries/);
-
-      // Import into empty list.
-      rows.length = 0;
-      const zipFile = new File([exportedBlob], 'resp.zip', {type: 'application/zip'});
-      byId.get('teaching-library-import-files').dispatchEvent({type: 'change', target: {files: [zipFile], value: 'x'}});
-      await new Promise(r => setTimeout(r, 30));
-      assert.equal(posted.length, 1);
-
-      // Import failure records per-entry failure.
-      failNextPost = true;
-      byId.get('teaching-library-import-files').dispatchEvent({type: 'change', target: {files: [zipFile], value: 'x'}});
-      await new Promise(r => setTimeout(r, 30));
-      assert.match(byId.get('teaching-library-transfer-status').textContent, /1 failed/);
-
-      // Importing a response entry with an invalid video rejects via probeVideo.
-      const vidOut = memorySink();
-      await exportLibraryZip(
-        [{id: 'rv1', library_type: 'response', title: 'Video Clip', tags: [], favorite: false, asset_id: 'v-1', description: []}],
-        {libraryType: 'response', sink: vidOut.sink, readVideo: async () => new Blob(['VID'], {type: 'video/mp4'})}
-      );
-      const vidZip = new File([vidOut.blob()], 'resp-vid.zip', {type: 'application/zip'});
-      byId.get('teaching-library-import-files').dispatchEvent({type: 'change', target: {files: [vidZip], value: 'x'}});
-      await new Promise(r => setTimeout(r, 40));
-      assert.match(byId.get('teaching-library-transfer-status').textContent, /Import failed:/);
-
-      // Importing again skips duplicate title.
-      rows.push({id: 'r-dup', library_type: 'response', title: 'Nice sign', tags: [], favorite: false, asset_id: null, description: []});
-      byId.get('teaching-library-import-files').dispatchEvent({type: 'change', target: {files: [zipFile], value: 'x'}});
-      await new Promise(r => setTimeout(r, 30));
-      assert.match(byId.get('teaching-library-transfer-status').textContent, /1 skipped/);
-
-      // Same title with different content still respects Teacher Response Library unique-title restriction.
-      const diffOut = memorySink();
-      await exportLibraryZip(
-        [{id: 'r-diff', library_type: 'response', title: 'Nice sign', tags: ['Updated'], favorite: false, asset_id: null, description: []}],
-        {libraryType: 'response', sink: diffOut.sink}
-      );
-      const diffZip = new File([diffOut.blob()], 'resp-diff.zip', {type: 'application/zip'});
-      byId.get('teaching-library-import-files').dispatchEvent({type: 'change', target: {files: [diffZip], value: 'x'}});
-      await new Promise(r => setTimeout(r, 30));
-      assert.match(byId.get('teaching-library-transfer-status').textContent, /1 skipped/);
-
-      // Importing an empty archive reports nothing to import.
-      const emptyOut = memorySink();
-      await exportLibraryZip([], {libraryType: 'response', sink: emptyOut.sink});
-      const emptyZip = new File([emptyOut.blob()], 'empty.zip', {type: 'application/zip'});
-      byId.get('teaching-library-import-files').dispatchEvent({type: 'change', target: {files: [emptyZip], value: 'x'}});
-      await new Promise(r => setTimeout(r, 20));
-      assert.match(byId.get('teaching-library-transfer-status').textContent, /Nothing to import/);
-
-      // Cancel import confirmation.
-      confirmVal = false;
-      byId.get('teaching-library-import-files').dispatchEvent({type: 'change', target: {files: [zipFile], value: 'x'}});
-      await new Promise(r => setTimeout(r, 20));
-      assert.equal(byId.get('teaching-library-transfer-status').textContent, 'Import canceled.');
-
-      // Read-only mode hides/disables import and rejects direct file change.
-      ro = true;
-      confirmVal = true;
-      await lib.refresh();
-      assert.equal(byId.get('teaching-library-import').hidden, true);
-      assert.equal(byId.get('teaching-library-import').disabled, true);
-      byId.get('teaching-library-import').click();
-      byId.get('teaching-library-import-files').dispatchEvent({type: 'change', target: {files: [zipFile], value: 'x'}});
-      await new Promise(r => setTimeout(r, 20));
-      assert.ok(notices.some(n => n.err && /read-only/i.test(n.m)));
-    } finally {
-      URL.createObjectURL = prevCreateObj;
-      URL.revokeObjectURL = prevRevokeObj;
-    }
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-    globalThis.localStorage = prevLS;
-    globalThis.MutationObserver = prevMO;
-  }
-});
