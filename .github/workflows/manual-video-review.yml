@@ -13,6 +13,11 @@ on:
           - isolated
           - prototype
           - staging
+      prototype_suite:
+        description: Live prototype suite (dispatch from main as owner, all includes disposable data)
+        type: choice
+        default: roles
+        options: [roles, classroom, media, library, offline, accessibility, all]
       journey:
         description: Synthetic Studio journey to record (used when target is isolated)
         type: choice
@@ -92,7 +97,7 @@ jobs:
     name: Record Studio journeys (isolated)
     if: ${{ (inputs.target == 'isolated' || inputs.target == '') && inputs.code_branch == '' && (inputs.code_branch_preset == 'none' || inputs.code_branch_preset == '') && inputs.test_branch == '' && (inputs.test_branch_preset == 'none' || inputs.test_branch_preset == '') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -127,24 +132,27 @@ jobs:
             args+=(--continue-on-failure)
           fi
           npm run test:browser -- "${args[@]}" | tee "$log_dir/browser-suites.log"
+      - name: Assemble one review video
+        if: always()
+        run: node scripts/video-review/assemble.mjs test-results/review-*/
       - name: Upload review evidence
         if: always()
         id: evidence
         uses: actions/upload-artifact@v4
         with:
           name: video-review-isolated-${{ github.run_id }}-${{ github.run_attempt }}
-          path: test-results/review-*/
+          path: review-evidence/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
           compression-level: 0
       - name: Summarize review intervals and missing evidence
         if: always()
         env:
           ARTIFACT: ${{ steps.evidence.outputs.artifact-url }}
         run: |
-          indexes=(test-results/review-*/index.md)
-          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" ]]; then
-            echo "[Download MP4 recordings and SRT subtitles]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
+          indexes=(review-evidence/index.md)
+          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" && -s review-evidence/review.mp4 ]]; then
+            echo "[Download review evidence]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
             cat "${indexes[0]}" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Review evidence incomplete. Check setup, recording and upload logs." >> "$GITHUB_STEP_SUMMARY"
@@ -236,15 +244,21 @@ jobs:
             exit 1
           fi
           (cd tests-ref && node scripts/video-review/live-target.mjs local-dev)
+      - name: Assemble one review video
+        if: always()
+        run: |
+          git -C tests-ref fetch --depth=1 https://github.com/swanjohn99/aslVideoEval.git "$GITHUB_SHA"
+          git -C tests-ref show "$GITHUB_SHA:scripts/video-review/assemble.mjs" > assemble.mjs
+          node assemble.mjs tests-ref/test-results/review-*/
       - name: Upload review evidence
         if: always()
         id: evidence
         uses: actions/upload-artifact@v4
         with:
           name: video-review-local-dev-${{ github.run_id }}-${{ github.run_attempt }}
-          path: tests-ref/test-results/review-local-dev-*/
+          path: review-evidence/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
           compression-level: 0
       - name: Summarize local dev review evidence
         if: always()
@@ -255,14 +269,14 @@ jobs:
           CODE_SHA: ${{ steps.refs.outputs.code_sha }}
           TEST_SHA: ${{ steps.refs.outputs.test_sha }}
         run: |
-          indexes=(tests-ref/test-results/review-local-dev-*/index.md)
+          indexes=(review-evidence/index.md)
           {
             echo "Code ref: \`${CODE_BRANCH}\` (\`${CODE_SHA:-unresolved}\`)"
             echo "Test ref: \`${TEST_BRANCH}\` (\`${TEST_SHA:-unresolved}\`)"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
-          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" ]]; then
-            echo "[Download MP4 recordings and SRT subtitles]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" && -s review-evidence/review.mp4 ]]; then
+            echo "[Download review evidence]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
             cat "${indexes[0]}" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Local dev review evidence incomplete. Check checkout, dev server, recording and upload logs." >> "$GITHUB_STEP_SUMMARY"
@@ -270,10 +284,11 @@ jobs:
           fi
 
   review-prototype:
-    name: Record non-destructive role check (prototype)
+    name: Record deployed prototype suites
     if: ${{ inputs.target == 'prototype' && github.actor == github.repository_owner }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
+    concurrency: prototype-video-review
     environment: prototype
     steps:
       - uses: actions/checkout@v4
@@ -288,6 +303,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+      - name: Check trusted dispatch and resolve deployed candidate
+        run: |
+          test "$GITHUB_REF" = refs/heads/main || { echo "Choose main as the workflow branch and prototype as the target"; exit 1; }
+          sha=$(git ls-remote https://github.com/swanjohn99/aslVideoEval.git refs/heads/prototype | cut -f1)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "PROTOTYPE_SHA=$sha" >> "$GITHUB_ENV"
       - name: Generate temporary prototype sign-in artifact
         env:
           GH_TOKEN: ${{ github.token }}
@@ -295,33 +316,37 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           PROTOTYPE_LOGIN_ARTIFACT_OUTPUT: ${{ runner.temp }}/prototype-logins.html
         run: node scripts/generate-prototype-logins.mjs
-      - name: Record prototype role verification
+      - name: Record selected prototype checks
         env:
-          PROTOTYPE_LOGIN_ARTIFACT_PATH: ${{ runner.temp }}/prototype-logins.html
+          PROTOTYPE_SUITE: ${{ inputs.prototype_suite }}
+          PROTOTYPE_LOGINS_FILE: ${{ runner.temp }}/prototype-logins.html
           CONTINUE_ON_FAILURE: ${{ inputs.continue_on_failure }}
           BROWSER_SLOW_MO: ${{ inputs.slow_mo }}
-        run: node scripts/video-review/live-target.mjs prototype
+        run: node scripts/prototype-review/live-target.mjs prototype
       - name: Remove temporary prototype sign-in artifact
         if: always()
         run: rm -f "${{ runner.temp }}/prototype-logins.html"
+      - name: Assemble one review video
+        if: always()
+        run: node scripts/video-review/assemble.mjs test-results/review-*/
       - name: Upload review evidence
         if: always()
         id: evidence
         uses: actions/upload-artifact@v4
         with:
           name: video-review-prototype-${{ github.run_id }}-${{ github.run_attempt }}
-          path: test-results/review-prototype-*/
+          path: review-evidence/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
           compression-level: 0
       - name: Summarize prototype review evidence
         if: always()
         env:
           ARTIFACT: ${{ steps.evidence.outputs.artifact-url }}
         run: |
-          indexes=(test-results/review-prototype-*/index.md)
-          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" ]]; then
-            echo "[Download MP4 recordings and SRT subtitles]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
+          indexes=(review-evidence/index.md)
+          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" && -s review-evidence/review.mp4 ]]; then
+            echo "[Download review evidence]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
             cat "${indexes[0]}" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Prototype review evidence incomplete. Check setup, recording and upload logs." >> "$GITHUB_STEP_SUMMARY"
@@ -332,7 +357,7 @@ jobs:
     name: Record non-destructive role check (staging)
     if: ${{ inputs.target == 'staging' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     environment: staging
     steps:
       - uses: actions/checkout@v4
@@ -353,24 +378,27 @@ jobs:
           CONTINUE_ON_FAILURE: ${{ inputs.continue_on_failure }}
           BROWSER_SLOW_MO: ${{ inputs.slow_mo }}
         run: node scripts/video-review/live-target.mjs staging
+      - name: Assemble one review video
+        if: always()
+        run: node scripts/video-review/assemble.mjs test-results/review-*/
       - name: Upload review evidence
         if: always()
         id: evidence
         uses: actions/upload-artifact@v4
         with:
           name: video-review-staging-${{ github.run_id }}-${{ github.run_attempt }}
-          path: test-results/review-staging-*/
+          path: review-evidence/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
           compression-level: 0
       - name: Summarize staging review evidence
         if: always()
         env:
           ARTIFACT: ${{ steps.evidence.outputs.artifact-url }}
         run: |
-          indexes=(test-results/review-staging-*/index.md)
-          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" ]]; then
-            echo "[Download MP4 recordings and SRT subtitles]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
+          indexes=(review-evidence/index.md)
+          if [[ -n "$ARTIFACT" && -f "${indexes[0]}" && -s review-evidence/review.mp4 ]]; then
+            echo "[Download review evidence]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
             cat "${indexes[0]}" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Staging review evidence incomplete. Check setup, recording and upload logs." >> "$GITHUB_STEP_SUMMARY"
