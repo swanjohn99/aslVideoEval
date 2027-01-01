@@ -1,0 +1,5 @@
+{
+  "kind": "refactor",
+  "paths": ["web/studio-shell-assets.js"],
+  "reason": "Keep the existing offline cache dependency list aligned with the module imports. The Phase 7 offline dependency closure test checks exact equivalence."
+}

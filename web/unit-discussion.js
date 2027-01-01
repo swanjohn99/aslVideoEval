@@ -8,6 +8,7 @@ export {composerModeLabels};
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {createCommentController} from './classes-data/comment-controller.js';
 import {clampQuizSeek, nextUnansweredQuestion} from './quiz-core.js';
+import {createStudentList} from './studio-evaluation.js';
 import {mountTeacherEvaluation} from './teacher-studio-evaluation.js';
 import {DEFAULT_KEYS, uid} from './core.js';
 import {appendStudioMarkers, time, bindStudioTransport, updateStudioTimeline, updateStudioPlayback} from './studio-transport.js';
@@ -32,7 +33,6 @@ import {
   isStudentSubmission,
   partitionStudioDiscussion,
   orderDiscussionThreads,
-  groupPrivateLessonReviews,
   groupPublicLessonDiscussion
 } from './studio-discussion-order.js';
 import {summarizeAssignmentNotice} from '../shared/classes-data/instructional-content.js';
@@ -1007,7 +1007,18 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   let destroyed = false;
   let posting = false;
   let recordingActive = false;
-  let instructionsExpanded = true;
+  const studentList = createStudentList({
+    isTeacher,embedded,
+    review:reviewStudent,
+    report:error=>say(error.message,true),
+    select(row) {
+      if (!row.first || composerOpen || posting || recordingActive || teacherEvaluation?.hasPendingWork?.()) return;
+      if (focusedRecord?.authorId===row.studentId) return;
+      loadStageVideo(row.first,row.first.content?.videos?.[0]||null);
+    }
+  });
+  const evaluation = Boolean(studentList);
+  let instructionsExpanded = !evaluation;
   let focusedRecord = null;
   let focusedVideoInstanceId = null;
   let composerOpen = false;
@@ -1507,15 +1518,22 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   }, {signal: transportAbort.signal});
   player.addEventListener('pause', updatePlayback, {signal: transportAbort.signal});
 
+  function stageAuthorLabel() {
+    const reviewingStudent = isTeacher && selectedQuizStudentId && focusedRecord?.purpose === 'instruction'
+      ? assignmentResponsesByStudent.get(selectedQuizStudentId)
+      : null;
+    const studentId = focusedRecord?.authorRole === 'student' ? focusedRecord.authorId : null;
+    const studentName = evaluation && studentId && (assignmentResponsesByStudent.get(studentId)?.server?.student_name ||
+      lessonStudentThreads.find(thread=>thread.student_id===studentId)?.student_name);
+    return reviewingStudent
+      ? (reviewingStudent.server?.student_name || 'Student')
+      : studentName || studioStageAuthor(focusedRecord, Boolean(focusedRecord));
+  }
+
   function updateStageHeaderAndText(hasVideo) {
     const stageAuthor = $('[data-stage-author]');
     if (stageAuthor) {
-      const reviewingStudent = isTeacher && selectedQuizStudentId && focusedRecord?.purpose === 'instruction'
-        ? assignmentResponsesByStudent.get(selectedQuizStudentId)
-        : null;
-      const authorLabel = reviewingStudent
-        ? (reviewingStudent.server?.student_name || 'Student')
-        : studioStageAuthor(focusedRecord, Boolean(focusedRecord));
+      const authorLabel = stageAuthorLabel();
       stageAuthor.textContent = authorLabel;
       stageAuthor.hidden = !authorLabel;
     }
@@ -2782,8 +2800,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     integratedAuthorName = '',
     includeAuthor = true,
     includeDate = true,
-    includeTimestamp = true,
-    groupControl = null
+    includeTimestamp = true
   } = {}) {
     const meta = document.createElement('div');
     meta.className = 'unit-comment-meta';
@@ -2811,7 +2828,6 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       dateEl.textContent = formatShortDate(record.createdAt);
       meta.append(dateEl);
     }
-    if (groupControl) meta.append(groupControl);
     return meta;
   }
 
@@ -3049,15 +3065,14 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     };
   }
 
-  function appendVideoCardContent(card, record, {grouped, integratedAuthorName, groupControl, instruction}) {
+  function appendVideoCardContent(card, record, {grouped, integratedAuthorName, instruction}) {
     const placements = record.content?.videos || [];
     const dateText = record.createdAt ? formatShortDate(record.createdAt) : '';
     const extraMeta = renderRecordMeta(record, grouped, {
       integratedAuthorName: '',
       includeAuthor: false,
       includeDate: false,
-      includeTimestamp: true,
-      groupControl
+      includeTimestamp: true
     });
     for (let i = 0; i < placements.length; i += 1) {
       const placement = placements[i];
@@ -3110,7 +3125,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     return {card, instruction};
   }
 
-  function renderRecordCard(record, {grouped = false, studentId = null, allowReplyAction = false, integratedAuthorName = '', groupControl = null} = {}) {
+  function renderRecordCard(record, {grouped = false, studentId = null, allowReplyAction = false, integratedAuthorName = ''} = {}) {
     const isVideoRecord = Boolean(record.content?.videos?.length);
     const {card, instruction} = buildRecordCardElement(record, isVideoRecord);
 
@@ -3122,9 +3137,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       card.append(avatar);
     }
     if (isVideoRecord) {
-      appendVideoCardContent(card, record, {grouped, integratedAuthorName, groupControl, instruction});
+      appendVideoCardContent(card, record, {grouped, integratedAuthorName, instruction});
     } else {
-      card.append(renderRecordMeta(record, grouped, {integratedAuthorName, groupControl}));
+      card.append(renderRecordMeta(record, grouped, {integratedAuthorName}));
       if (record.content?.richText?.length) {
         const body = document.createElement('div');
         body.className = 'unit-comment-body unit-comment-preview-wrap';
@@ -3277,7 +3292,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
         ...(thread?.comments || []),
         ...(thread?.replies || [])
       ]);
-      const latestReply = threadEntries.reduce((max, c) => Math.max(max, Number(c?.createdAt) || 0), 0);
+      const latestReply = threadEntries.filter(c=>c.authorRole==='student').reduce((max, c) => Math.max(max, Number(c?.createdAt) || 0), 0);
       const sortTime = Math.max(
         Number(entry?.server?.submitted_at || entry?.server?.started_at || 0),
         latestReply
@@ -3361,14 +3376,6 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     const submissions = (entry?.submittedComments || [])
       .filter(isStudentSubmission)
       .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-    if (isTeacher && submissions.length === 0) {
-      const header = document.createElement('header');
-      header.className = 'unit-student-group-header';
-      const name = document.createElement('strong');
-      name.textContent = studentName;
-      header.append(name);
-      groupEl.append(header);
-    }
     const submissionIds = new Set();
     for (let i = 0; i < submissions.length; i += 1) {
       const sub = submissions[i];
@@ -3376,8 +3383,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       groupEl.append(renderRecordCard(sub, {
         grouped: isTeacher,
         studentId,
-        allowReplyAction: true,
-        integratedAuthorName: isTeacher && i === 0 ? studentName : ''
+        allowReplyAction: true
       }));
       for (const reply of threadEntries.filter(r => r.parentId === sub.id)) {
         const replyEl = renderRecordCard(reply, {grouped: true, studentId});
@@ -3389,6 +3395,57 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     return true;
   }
 
+  async function reviewStudent(target,row) {
+    const ack=await commentController.request(
+      `/api/classes-data/lessons/${encodeURIComponent(target.id)}/student-comments/${encodeURIComponent(row.studentId)}/review`,
+      {method:'POST', body:JSON.stringify({
+        class_id:target.class_id, expected_student_revision:row.thread?.student_revision ?? 0,
+        expected_response_revision:row.entry?.server?.student_revision ?? 0, done:!row.reviewed
+      })}
+    );
+    if (destroyed || selected!==target) return;
+    say('');
+    const thread=lessonStudentThreads.find(t=>t.student_id===row.studentId);
+    if ((thread?.student_revision??0)!==(row.thread?.student_revision??0) ||
+        assignmentResponsesByStudent.get(row.studentId)?.server?.student_revision!==row.entry?.server?.student_revision) {
+      await loadComments({force:true});
+      return;
+    }
+    if (thread) thread.reviewed_at=ack.reviewed_at;
+    else lessonStudentThreads.push({...ack,comments:[],replies:[]});
+    const groups=assignmentRows(isCanonicalQuizSelected());
+    const reviewed=groups.filter(g=>g.reviewed).length;
+    onReviewCounts?.(target,{remaining:groups.length-reviewed,reviewed,unknown:0});
+    renderComments();
+  }
+
+  function submissionDetail(submissions,quiz,sortTime) {
+    const kinds=new Set(submissions.map(c=>c.purpose==='videoSubmission'?'Video':'Written'));
+    const type=quiz?'Quiz':[...kinds].join(' + ')||'Discussion';
+    return [type,sortTime && formatShortDate(sortTime)].filter(Boolean).join(' · ');
+  }
+
+  function assignmentRows(isQuiz) {
+    const rows=[];
+    for (const group of collectAssignmentStudentGroups()) {
+      const {studentId,entry,thread,threadEntries,sortTime}=group;
+      const submissions=(entry?.submittedComments||[]).filter(isStudentSubmission);
+      const quiz=isQuiz && entry?.server?.submitted_at!=null;
+      if (!submissions.length && !quiz && !threadEntries.length && !entry?.feedbackReview?.length) continue;
+      const studentName=entry?.server?.student_name || thread?.student_name || 'Student';
+      rows.push({...group,studentName,first:submissions[0]||threadEntries.find(c=>c.authorRole==='student'),reviewed:thread?.reviewed_at!=null,
+        detail:submissionDetail(submissions,quiz,sortTime),
+        render(groupEl){
+          const conflict=entry && renderFeedbackConflictNotice(studentId,entry);
+          if (conflict) groupEl.append(conflict);
+          appendAssignmentStudentGroupBody({groupEl,studentId,entry,studentName,threadEntries,isQuiz});
+        }
+      });
+    }
+    return rows.sort((a,b)=>Number(a.reviewed)-Number(b.reviewed) ||
+      (b.thread?.reviewed_at||0)-(a.thread?.reviewed_at||0));
+  }
+
   function renderAssignmentSubmissions() {
     const frag = document.createDocumentFragment();
     const isQuiz = isCanonicalQuizSelected();
@@ -3398,6 +3455,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       selectedQuizStudentId = null;
     }
 
+    if (evaluation) {
+      studentList(frag,selected,assignmentRows(isQuiz));
+      return frag;
+    }
     for (const {studentId, entry, thread, threadEntries} of collectAssignmentStudentGroups()) {
       const groupEl = document.createElement('section');
       groupEl.className = 'unit-student-group';
@@ -3427,9 +3488,8 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     frag.append(legacySection);
   }
 
-  function renderGroupedStudentSection(group, {reviewToggle = null} = {}) {
-    const section = document.createElement('section');
-    section.className = `unit-student-group${group.reviewed ? ' is-reviewed' : ''}`;
+  function renderGroupedStudentSection(group, section = document.createElement('section')) {
+    section.className = 'unit-student-group';
     section.dataset.studentId = group.studentId;
     let integratedStudent = false;
     for (const entry of group.entries) {
@@ -3438,8 +3498,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       const card = renderRecordCard(entry, {
         grouped: true,
         studentId: group.studentId,
-        integratedAuthorName: isFirstStudentEntry ? group.studentName : '',
-        groupControl: isFirstStudentEntry ? reviewToggle : null
+        integratedAuthorName: !evaluation && isFirstStudentEntry ? group.studentName : ''
       });
       if (entry.parentId) card.classList.add('unit-comment-reply');
       section.append(card);
@@ -3449,42 +3508,20 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   function renderLessonDiscussion() {
     const frag = document.createDocumentFragment();
-    if (isTeacher && lessonCommentsPrivate) {
-      const {groups, counts} = groupPrivateLessonReviews(lessonStudentThreads);
-      onReviewCounts?.(counts);
-      appendLegacyTeacherComments(frag, orderDiscussionThreads(lessonTeacherComments));
-      for (const group of groups) {
-        const toggle = document.createElement('button');
-        toggle.type = 'button';
-        toggle.className = 'unit-text-button unit-review-done-toggle';
-        toggle.dataset.reviewToggle = group.studentId;
-        toggle.textContent = group.reviewed ? 'Reviewed ✓' : 'Mark review done';
-        toggle.onclick = async () => {
-          await commentController.request(
-            `/api/classes-data/lessons/${encodeURIComponent(selected.id)}/student-comments/${encodeURIComponent(group.studentId)}/review`,
-            {
-              method: 'POST',
-              body: JSON.stringify({
-                class_id: selected.class_id,
-                expected_student_revision: group.studentRevision,
-                done: !group.reviewed
-              })
-            }
-          );
-          await loadComments({force: true});
-        };
-        frag.append(renderGroupedStudentSection(group, {reviewToggle: toggle}));
-      }
-      return frag;
-    }
-
-    if (!lessonCommentsPrivate) {
+    if (evaluation || !lessonCommentsPrivate) {
       const {groups, legacyTeacherComments} = groupPublicLessonDiscussion({
         teacherComments: lessonTeacherComments,
-        studentThreads: lessonStudentThreads
+        studentThreads: evaluation ? lessonStudentThreads.map(thread=>({
+          ...thread,comments:(thread.comments||[]).filter(c=>c.status!=='draft')
+        })) : lessonStudentThreads
       });
-      for (const group of groups) {
-        frag.append(renderGroupedStudentSection(group));
+      if (evaluation) {
+        studentList(frag,selected,groups.map(group=>({
+          studentId:group.studentId,studentName:group.studentName,count:group.comments.length,first:group.comments[0],
+          detail:formatShortDate(group.latest),render:section=>renderGroupedStudentSection(group,section)
+        })));
+      } else {
+        for (const group of groups) frag.append(renderGroupedStudentSection(group));
       }
       appendLegacyTeacherComments(frag, legacyTeacherComments);
       return frag;
@@ -3505,23 +3542,22 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   function renderComments() {
     if (!commentsContainer) return;
+    const focusedSearch = commentsContainer.querySelector('[data-student-search]:focus');
+    const savedScroll = commentsContainer.scrollTop;
     commentsContainer.replaceChildren();
     const instSection = renderInstructionsSection();
     if (instSection) commentsContainer.append(instSection);
     if (!embedded) {
       const responses = selected?.is_assignment ? renderAssignmentSubmissions() : renderLessonDiscussion();
       if (discussionHeading) {
-        const count = responses.querySelectorAll('[data-comment-purpose="writtenSubmission"], [data-comment-purpose="videoSubmission"], [data-quiz-student-id]').length;
         discussionHeading.textContent = discussionTitle();
-        if (selected?.is_assignment && isTeacher && count) {
-          const total = document.createElement('span');
-          total.className = 'studio-response-count';
-          total.textContent = ' ' + count;
-          discussionHeading.append(total);
-        }
         commentsContainer.append(discussionHeading);
       }
       commentsContainer.append(responses);
+      if (evaluation) {
+        commentsContainer.scrollTop=savedScroll;
+        focusedSearch?.focus({preventScroll:true});
+      }
     }
     syncActionButtons();
     refreshQueuedNotice();
@@ -3644,11 +3680,12 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   }
 
   let responseGeneration=0;
+  function showLoading() { if (!evaluation) say('Loading…'); }
   async function loadComments({silent = false, force = false, manifest = null, localOnly = false} = {}) {
     if (destroyed || !selected || embedded) return {changed: false};
     const target=selected,generation=++responseGeneration;
     const current=()=>!destroyed&&selected===target&&generation===responseGeneration;
-    if (!silent) say('Loading…');
+    if (!silent) showLoading();
     try {
       if (selected.is_assignment) {
         const isTeacherQuiz = Boolean(isTeacher && (
@@ -3714,7 +3751,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
 
   function discussionTitle() {
     if (embedded) return 'Instructions';
-    if (!selected?.is_assignment) return 'Discussion';
+    if (!selected?.is_assignment) return evaluation ? 'Student comments' : 'Discussion';
     return isTeacher ? 'Student submissions' : 'Your responses';
   }
 

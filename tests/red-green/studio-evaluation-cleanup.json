@@ -1,0 +1,5 @@
+{
+  "kind": "refactor",
+  "paths": ["web/unit-lesson-view.css", "web/help-content.json"],
+  "reason": "Remove the unused lesson toggle style and regenerate the static help index from the updated articles. Teacher interaction changes are exercised by the Studio evaluation browser proof."
+}

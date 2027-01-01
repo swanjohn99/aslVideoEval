@@ -1020,7 +1020,8 @@ async function handleLessonRepliesReviewAndPrivacy(req,env,userId,route){
     try{
       const body=await readJsonBody(req);
       return reply(await setStudentThreadReview(env.DB,userId,lessonId,studentId,{
-        class_id:body&&body.class_id,expected_student_revision:body&&body.expected_student_revision,done:body&&body.done
+        class_id:body&&body.class_id,expected_student_revision:body&&body.expected_student_revision,
+        expected_response_revision:body?.expected_response_revision,done:body&&body.done
       }));
     }catch(e){return handleBlobError(e,'Student thread review failed');}
   }

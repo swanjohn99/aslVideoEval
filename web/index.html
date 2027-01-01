@@ -61,6 +61,14 @@
           <span data-move-label="right">Move right</span>
         </button>
       </div>
+      <div id="evaluation-list" class="evaluation-controls" hidden>
+        <div class="evaluation-filters" role="group" aria-label="Assignment status"></div>
+        <div class="evaluation-fields">
+          <input id="evaluation-search" type="search" aria-label="Find assignment or unit">
+          <select id="evaluation-course" aria-label="Filter by class"></select>
+          <button type="button" id="evaluation-sort"></button>
+        </div>
+      </div>
       <div id="teacher-expanded-content" hidden></div>
       <div class="video-list-heading">
         <h2>Videos</h2>
@@ -313,6 +321,22 @@
 <!-- html-partial: studio-card.html -->  <template id="studio-comment-card-template">
     <article class="unit-comment"><header></header><p></p><footer><span class="unit-comment-actions"></span></footer></article>
   </template><!-- /html-partial -->
+  <template id="evaluation-students-template">
+    <div class="evaluation-controls">
+      <div class="evaluation-summary"></div>
+      <div class="evaluation-filters" role="group" aria-label="Student review status"></div>
+      <input type="search" aria-label="Find a student" placeholder="Find a student" data-student-search>
+      <p class="evaluation-empty" role="status" hidden></p>
+    </div>
+  </template>
+  <template id="evaluation-student-template">
+    <button type="button" class="evaluation-student" data-student-toggle aria-expanded="false">
+      <span class="evaluation-avatar" aria-hidden="true"></span>
+      <span class="evaluation-identity"><strong></strong><small></small></span>
+      <span class="evaluation-state"></span>
+      <span class="evaluation-arrow" aria-hidden="true">›</span>
+    </button>
+  </template>
   <template id="studio-review-group-template">
     <section class="unit-student-review"><header class="unit-student-review-heading"><strong></strong><span></span></header><button type="button" class="quiet small unit-review-done"></button></section>
   </template>

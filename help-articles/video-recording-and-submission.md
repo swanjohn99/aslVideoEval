@@ -8,7 +8,11 @@ summary: How students record and submit video or written responses, and how expe
 
 ## Finding your lesson or assignment in Studio {#finding-studio-work}
 
-Use **All lessons** or **All assignments** in the side panel to browse your available items. Each row shows the class, unit, item title and applicable deadline. Select an item to open its dedicated workspace with teacher instructions and the discussion or submissions. Select the active tab again to return to your place in the list. The other tab opens its list directly. Expand or collapse **Teacher instructions** above the responses. When available, choose **More actions** (•••) to edit or delete your own entry.
+Teachers can search **Lessons** and **Assignments** by title or unit, choose a class and select **Sort by start date** to switch between newest and oldest first. Use **Needs review** to find assignments with pending work. **All reviewed** and **No submissions** separate finished reviews from assignments waiting for work.
+
+Open a lesson or assignment and select a student’s name to see their work. Use **Find a student** or **Next student** to move through the list. The lesson heading explains whether classmates can see each other’s comments. Choose **Back to lessons** or **Back to assignments** to return to your filtered list.
+
+Students can use **All lessons** or **All assignments** in the side panel to browse available items. Each row shows the class, unit, item title and applicable deadline. Select an item to open its dedicated workspace with teacher instructions and the discussion or submissions. Select the active tab again to return to your place in the list. The other tab opens its list directly. Expand or collapse **Teacher instructions** above the responses. When available, choose **More actions** (•••) to edit or delete your own entry.
 
 Use **Refresh** to check for updates. On desktop, use **Move left** or **Move right** to move the side panel.
 

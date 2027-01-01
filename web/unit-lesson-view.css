@@ -411,9 +411,6 @@
 .unit-comment-author{
   color:var(--text);font-size:.82rem;font-weight:600;overflow-wrap:anywhere;
 }
-.unit-review-done-toggle{
-  margin-left:auto;min-height:28px;padding:2px 8px;font-size:.72rem;white-space:nowrap;
-}
 .unit-comment-body{
   margin:4px 0 0;font-size:.84rem;overflow-wrap:anywhere;
 }

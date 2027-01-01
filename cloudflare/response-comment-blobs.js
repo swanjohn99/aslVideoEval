@@ -1483,18 +1483,29 @@ async function publishedCommentMetadata(items){
   return {count:visible.length,signature:Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')};
 }
 
-export async function setStudentThreadReview(database,teacherId,lessonId,studentId,{class_id,expected_student_revision,done},now=Date.now()){
+export async function setStudentThreadReview(database,teacherId,lessonId,studentId,{class_id,expected_student_revision,expected_response_revision,done},now=Date.now()){
   if(!validId(teacherId)||!validId(lessonId)||!validId(studentId)||!validId(class_id)||
-     !validRev(expected_student_revision)||typeof done!=='boolean'){
+     !validRev(expected_student_revision)||(expected_response_revision!==undefined&&!validRev(expected_response_revision))||typeof done!=='boolean'){
     throw err('INVALID_REQUEST','Invalid student thread review.',400);
   }
   const db=primary(database);
   if(!await isClassTeacher(db,teacherId,class_id))throw err('FORBIDDEN','Only the class teacher can review this thread.',403);
+  // A submitted response can exist without a comment thread. Only create
+  // teacher-owned metadata, with both student revisions guarded in this write.
+  const signature=(await publishedCommentMetadata([])).signature;
   const result=await db.prepare(`
-    UPDATE lesson_student_comment_blobs
-    SET reviewed_at=?
-    WHERE class_id=? AND lesson_id=? AND student_id=? AND student_revision=? AND published_comment_count>0
-  `).bind(done?now:null,class_id,lessonId,studentId,expected_student_revision).run();
+    INSERT INTO lesson_student_comment_blobs
+      (class_id,lesson_id,student_id,student_revision,teacher_revision,updated_at,published_comment_count,published_comment_signature,reviewed_at)
+    SELECT target.class_id,target.item,target.student,0,0,?,0,?,?
+    FROM (SELECT ? AS class_id,? AS item,? AS student) target
+    LEFT JOIN lesson_student_comment_blobs t ON t.class_id=target.class_id AND t.lesson_id=target.item AND t.student_id=target.student
+    LEFT JOIN assignment_response_blobs r ON r.class_id=target.class_id AND r.assignment_id=target.item AND r.student_id=target.student
+    WHERE coalesce(t.student_revision,0)=? AND (t.published_comment_count>0 OR r.submitted_at IS NOT NULL)
+      AND ((? IS NULL AND r.submitted_at IS NULL) OR coalesce(r.student_revision,0)=?)
+    ON CONFLICT(lesson_id,student_id) DO UPDATE SET reviewed_at=excluded.reviewed_at
+      WHERE lesson_student_comment_blobs.class_id=excluded.class_id
+  `).bind(now,signature,done?now:null,class_id,lessonId,studentId,expected_student_revision,
+    expected_response_revision??null,expected_response_revision??null).run();
   if(!result?.meta?.changes)throw err('REVISION_CONFLICT','Student activity changed. Refresh comments and review again.',409);
   return {student_id:studentId,student_revision:expected_student_revision,reviewed_at:done?now:null};
 }

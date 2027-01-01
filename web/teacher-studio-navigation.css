@@ -90,7 +90,6 @@
 }
 
 .teacher-content-review-count{font-size:.7rem;color:var(--muted);font-weight:500}
-.teacher-content-review-count.is-reviewed{color:var(--mint,#54a982)}
 .teacher-content-deadline{font-size:.72rem;line-height:1.3;font-weight:400;color:var(--ui-warning-text);overflow-wrap:anywhere}
 .teacher-content-deadline.is-closed{color:var(--muted)}
 
@@ -203,7 +202,6 @@
 .workspace.teacher-content-expanded .unit-comment-list>[data-discussion-heading]{
   font-size:1rem;font-weight:650;margin:12px 0 3px;padding:14px 0 4px;border-top:1px solid var(--line);
 }
-.studio-response-count{color:var(--muted);font-weight:500;margin-left:4px}
 .workspace.teacher-content-expanded .unit-quick-bar{order:1}
 .workspace.teacher-content-expanded #unit-comments-panel .unit-instructions-actions h2{flex:1 1 auto;margin:0}
 .workspace.teacher-content-expanded .unit-comment-card .unit-comment-meta{min-width:0}
@@ -317,3 +315,61 @@ html[data-studio-startup] #studio-startup{position:absolute;inset:0;z-index:10;d
 }
 .workspace.teacher-content-expanded #unit-discussion .unit-student-group{gap:0;margin-top:0}
 .workspace.teacher-content-expanded #unit-discussion .unit-comment-actions{flex-wrap:wrap;max-width:100%}
+
+/* Teacher evaluation lists share the same controls at any divider width. */
+.evaluation-mode #video-list-panel {container: evaluation / inline-size}
+.evaluation-controls {flex:none;display:grid;gap:8px;min-width:0;margin:0 0 9px}
+.evaluation-controls [hidden],.evaluation-controls[hidden] {display:none!important}
+.evaluation-filters,.evaluation-fields,.evaluation-actions {display:flex;flex-wrap:wrap;gap:6px}
+.evaluation-controls :is(button,input,select),.evaluation-actions button {
+  min-width:0;min-height:37px;padding:7px 9px;font-size:.875rem;line-height:1.25;border-radius:8px;
+}
+.evaluation-controls :is(input,select) {
+  background:var(--ui-panel);color:var(--ui-text);border:1px solid var(--ui-line);width:100%;box-sizing:border-box;
+}
+.evaluation-fields input {flex:1 1 175px}
+.evaluation-fields select {flex:1 1 145px;text-overflow:ellipsis}
+.evaluation-fields #evaluation-sort {flex:1 1 222px}
+.evaluation-filters button {flex:1 1 auto;font-weight:600;padding-inline:6px}
+.evaluation-filters button[aria-pressed=true] {background:var(--ui-mint);color:var(--ui-mint-ink);border-color:var(--ui-mint)}
+.evaluation-mode .teacher-content-title {order:-1;font-size:1rem;font-weight:650}
+.evaluation-mode .teacher-content-class,.evaluation-mode .teacher-content-deadline {font-size:.85rem}
+.evaluation-mode .teacher-content-review-count,.evaluation-state {font-size:.85rem;font-weight:600;color:var(--ui-mint);text-align:right}
+.evaluation-mode .teacher-content-review-count[data-status=done],.is-reviewed .evaluation-state {color:var(--ui-success-text)}
+.evaluation-mode .teacher-content-review-count:is([data-status=empty],[data-status=unknown]) {color:var(--ui-muted);font-weight:500}
+.evaluation-mode .teacher-content-button {padding:10px 6px;line-height:1.25}
+.evaluation-mode .teacher-content-names {gap:1px}
+.evaluation-mode #teacher-expanded-content .teacher-content-names {gap:1px}
+.workspace.evaluation-mode.teacher-content-expanded .unit-comment-list>[data-discussion-heading] {margin-top:0;padding-top:8px}
+.evaluation-summary,.evaluation-empty {margin:0;font-size:.875rem;color:var(--ui-muted)}
+.evaluation-rows {border-top:1px solid var(--ui-line)}
+.evaluation-rows .unit-student-group {border-bottom:1px solid var(--ui-line)}
+.evaluation-student {
+  display:flex;align-items:center;gap:9px;width:100%;min-width:0;min-height:58px;
+  text-align:left;padding:10px 5px;color:var(--ui-text);border:0;border-radius:0;background:transparent;
+}
+.evaluation-student:hover,.evaluation-student[aria-expanded=true] {background:var(--ui-soft)}
+.evaluation-student[aria-expanded=true] {box-shadow:inset 3px 0 var(--ui-mint)}
+.evaluation-student:focus-visible {outline-offset:-2px}
+.evaluation-identity {display:grid;flex:1;min-width:0;overflow-wrap:anywhere;font-size:.95rem;line-height:1.45}
+.evaluation-identity small {font-size:.83rem;color:var(--ui-muted);font-weight:400}
+.evaluation-avatar {display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:50%;background:var(--ui-soft);color:var(--ui-mint);font-weight:650;font-size:.83rem}
+.evaluation-arrow {font-size:1.25rem;transform:rotate(90deg);color:var(--ui-muted)}
+[aria-expanded=true]>.evaluation-arrow {transform:rotate(-90deg)}
+.evaluation-actions {padding:10px 6px;justify-content:space-between}
+@container evaluation (max-width:465px) {
+  #evaluation-list .evaluation-filters {display:grid;grid-template-columns:1fr 1fr}
+  .evaluation-mode .teacher-content-review-count {max-width:30%}
+}
+@container studio-thread (max-width:355px) {
+  .evaluation-avatar {display:none}
+  .evaluation-state {max-width:32%}
+}
+@media(max-width:800px) {
+  .evaluation-mode:not(.teacher-content-expanded) #video-list-panel {max-height:65vh;overflow-y:auto}
+  .evaluation-mode:not(.teacher-content-expanded) #video-list-panel .video-list {min-height:120px}
+}
+.evaluation-summary {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.evaluation-summary progress {width:110px;height:10px;accent-color:var(--ui-success-text)}
+.evaluation-mode #evaluation-list button {min-height:37px;padding-block:6px}
+.evaluation-mode .unit-status:empty {display:none}

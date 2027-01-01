@@ -14,8 +14,8 @@ summary: Control when feedback and comments become visible to others, and track 
 
 ## Marking a student Review done (Teachers) {#review-done}
 
-In Teacher Studio, **Review done** is a teacher-only status per student and item, independent of publishing feedback or locking submissions:
+In Teacher Studio, **Review done** is a teacher-only status per student and assignment. It does not publish feedback or lock submissions.
 
-- Marking a student **Review done** turns their group green and moves them below pending students.
+- Open a student’s row and choose **Mark review done**. The row turns green and moves below pending students. Select **Reviewed** to find it again.
 - The remaining counter tracks how many students with published work still need review.
-- If a student updates a published comment, their review status reopens automatically so you do not miss new work. You can also reopen any reviewed student manually.
+- If a student updates a submission or published comment, their review status reopens automatically so you do not miss new work. To undo a review, open the row and choose **Reopen review**.
