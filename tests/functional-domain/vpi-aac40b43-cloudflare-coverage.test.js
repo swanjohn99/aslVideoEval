@@ -86,7 +86,7 @@ function makeCourse(overrides={}){
           {
             id:'a-quiz',type:'assignment',title:'Video Quiz',publication_state:'published',
             starts_at:1000,ends_at:null,closes_at:null,definition_revision:'qv1',
-            assessment:{type:'quiz',written_response_enabled:false,questions:[]}
+            quiz_mode:true
           },
           {
             id:'a-linked',type:'assignment',title:'Linked Assignment',publication_state:'published',
@@ -252,10 +252,9 @@ test('accommodations shared contracts: defaults, validation, resolution, formatt
   assert.throws(()=>validateAccommodation({time_limit_mode:'unlimited',time_limit_seconds:30}),/time_limit_seconds must be null/);
 
   // resolveEffectiveAssessment
-  const quiz={type:'quiz',written_response_enabled:false,questions:[{id:'q1'}]};
-  const resolvedQuiz=resolveEffectiveAssessment(quiz,{max_attempts_mode:'unlimited'});
-  assert.deepEqual(resolvedQuiz,quiz);
-  assert.notEqual(resolvedQuiz,quiz);
+  const resolvedDefault=resolveEffectiveAssessment({type:'quiz'},{max_attempts_mode:'unlimited'});
+  assert.equal(resolvedDefault.type,'submission');
+  assert.equal(resolvedDefault.max_attempts,null);
 
   const fallbackSub=resolveEffectiveAssessment(null,null);
   assert.equal(fallbackSub.type,'submission');
@@ -402,7 +401,7 @@ test('class-blobs: loadTeacherAssignmentAccommodations, saveTeacherAssignmentAcc
   assert.equal(subA.assessment.max_attempts,null);
   assert.equal(subA.assessment.timed_recording,false);
   assert.equal(subA.assessment.continuous_recording,false);
-  assert.equal(itemsA.find(i=>i.id==='a-quiz').assessment.type,'quiz');
+  assert.equal(itemsA.find(i=>i.id==='a-quiz').quiz_mode,true);
   assert.equal(itemsA.find(i=>i.id==='l1').type,'lesson');
 
   // Student B has no accommodations -> loads with empty accommodation results (covers line 82 branch)
@@ -587,11 +586,30 @@ test('response-comment-blobs: attempts lifecycle, time/continuous/attempt limits
   // Assignment not found in course
   await assert.rejects(()=>loadStudentAssignmentAttempts(d1,'student-a','missing-assign','c1'),err=>err.status===404&&err.code==='ASSIGNMENT_NOT_FOUND');
 
+  const videoPatch=(id,assetId,recordingSource,attemptId=null)=>({
+    appendComment:{
+      id,
+      owner:{scope:'class',classId:'c1',itemId:'a-sub',studentId:'student-a'},
+      authorId:'student-a',
+      authorRole:'student',
+      purpose:'videoSubmission',
+      status:'published',
+      content:{richText:[],videos:[{instanceId:'vi-'+id,assetId}]},
+      parentId:null,
+      videoInstanceId:null,
+      timestampMs:null,
+      createdAt:2000,
+      updatedAt:2000
+    },
+    recordingSource,
+    ...(attemptId?{attemptId}:{})
+  });
+
   // Continuous recording required -> uploaded video rejected
   await assert.rejects(
     ()=>saveStudentResponse(d1,'student-a','a-sub',{
       class_id:'c1',assignment_version:'v1',expected_student_revision:0,client_request_id:'r-up',
-      patch:{video:{asset_id:'vid-ok',recording_source:'uploaded'}}
+      patch:videoPatch('sub-up','vid-ok','uploaded')
     },2000),
     err=>err.status===400&&err.code==='CONTINUOUS_RECORDING_REQUIRED'
   );
@@ -600,7 +618,7 @@ test('response-comment-blobs: attempts lifecycle, time/continuous/attempt limits
   await assert.rejects(
     ()=>saveStudentResponse(d1,'student-a','a-sub',{
       class_id:'c1',assignment_version:'v1',expected_student_revision:0,client_request_id:'r-long',
-      patch:{video:{asset_id:'vid-too-long',recording_source:'camera'}}
+      patch:videoPatch('sub-long','vid-too-long','camera')
     },2000),
     err=>err.status===400&&err.code==='TIME_LIMIT_EXCEEDED'
   );
@@ -614,7 +632,7 @@ test('response-comment-blobs: attempts lifecycle, time/continuous/attempt limits
   await assert.rejects(
     ()=>saveStudentResponse(d1,'student-a','a-sub',{
       class_id:'c1',assignment_version:'v1',expected_student_revision:0,client_request_id:'r-bad-att',
-      patch:{video:{asset_id:'vid-ok',recording_source:'camera',attempt_id:'no-such-attempt'}}
+      patch:videoPatch('sub-bad-att','vid-ok','camera','no-such-attempt')
     },2050),
     err=>err.status===404&&err.code==='ATTEMPT_NOT_FOUND'
   );
@@ -622,7 +640,7 @@ test('response-comment-blobs: attempts lifecycle, time/continuous/attempt limits
   // Submit video referencing explicit attempt 1 (61s <= 60+2s tolerance -> allowed)
   const sub1=await saveStudentResponse(d1,'student-a','a-sub',{
     class_id:'c1',assignment_version:'v1',expected_student_revision:0,client_request_id:'r-sub-1',
-    patch:{video:{asset_id:'vid-ok',recording_source:'camera',attempt_id:att1.attempt.id}}
+    patch:videoPatch('sub-1','vid-ok','camera',att1.attempt.id)
   },2100);
   assert.equal(sub1.student_revision,1);
 
@@ -630,7 +648,7 @@ test('response-comment-blobs: attempts lifecycle, time/continuous/attempt limits
   await assert.rejects(
     ()=>saveStudentResponse(d1,'student-a','a-sub',{
       class_id:'c1',assignment_version:'v1',expected_student_revision:1,client_request_id:'r-reuse-diff',
-      patch:{video:{asset_id:'vid-ok-2',recording_source:'camera',attempt_id:att1.attempt.id}}
+      patch:videoPatch('sub-diff','vid-ok-2','camera',att1.attempt.id)
     },2150),
     err=>err.status===409&&err.code==='ATTEMPT_ALREADY_USED'
   );
@@ -638,7 +656,7 @@ test('response-comment-blobs: attempts lifecycle, time/continuous/attempt limits
   // Reusing submitted attempt 1 with SAME asset_id -> allowed
   const sameAsset=await saveStudentResponse(d1,'student-a','a-sub',{
     class_id:'c1',assignment_version:'v1',expected_student_revision:1,client_request_id:'r-reuse-same',
-    patch:{video:{asset_id:'vid-ok',recording_source:'camera',attempt_id:att1.attempt.id}}
+    patch:videoPatch('sub-same','vid-ok','camera',att1.attempt.id)
   },2160);
   assert.equal(sameAsset.student_revision,2);
 
@@ -647,7 +665,7 @@ test('response-comment-blobs: attempts lifecycle, time/continuous/attempt limits
   assert.equal(att2.attempt.attempt_number,2);
   const sub2=await saveStudentResponse(d1,'student-a','a-sub',{
     class_id:'c1',assignment_version:'v1',expected_student_revision:2,client_request_id:'r-sub-2',
-    patch:{video:{asset_id:'vid-bad-meta',recording_source:'camera'}}
+    patch:videoPatch('sub-2','vid-bad-meta','camera')
   },2250);
   assert.equal(sub2.student_revision,3);
 
@@ -659,7 +677,7 @@ test('response-comment-blobs: attempts lifecycle, time/continuous/attempt limits
   await assert.rejects(
     ()=>saveStudentResponse(d1,'student-a','a-sub',{
       class_id:'c1',assignment_version:'v1',expected_student_revision:3,client_request_id:'r-sub-3',
-      patch:{video:{asset_id:'vid-null-meta',recording_source:'camera'}}
+      patch:videoPatch('sub-3','vid-null-meta','camera')
     },2310),
     err=>err.status===409&&err.code==='ATTEMPT_LIMIT_REACHED'
   );
@@ -677,7 +695,7 @@ test('response-comment-blobs: attempts lifecycle, time/continuous/attempt limits
   },2350);
   const sub3=await saveStudentResponse(d1,'student-a','a-sub',{
     class_id:'c1',assignment_version:'v1',expected_student_revision:3,client_request_id:'r-sub-3-acc',
-    patch:{video:{asset_id:'vid-too-long',recording_source:'uploaded'}}
+    patch:videoPatch('sub-3-acc','vid-too-long','uploaded')
   },2400);
   assert.equal(sub3.student_revision,4);
 
@@ -747,72 +765,73 @@ test('response-comment-blobs: linked sources, concurrent guard failure, comment 
   db.prepare("INSERT INTO assets(id,owner_id,metadata_json) VALUES('c-vid-1','student-b',?)").run(JSON.stringify({duration:20}));
   db.prepare("INSERT INTO assets(id,owner_id,metadata_json) VALUES('c-vid-2','student-b',?)").run(JSON.stringify({duration:20}));
 
+  const disc=(itemId,id,{assetId=null,text=null,now=3300}={})=>({
+    id,
+    owner:{scope:'class',classId:'c1',itemId},
+    authorId:'student-b',
+    authorRole:'student',
+    purpose:'discussion',
+    status:'published',
+    content:{
+      richText:text?[{type:'p',children:[{type:'text',text}]}]:[],
+      videos:assetId?[{instanceId:'vi-'+id,assetId}]:[]
+    },
+    parentId:null,
+    videoInstanceId:null,
+    timestampMs:null,
+    createdAt:now,
+    updatedAt:now
+  });
+
   // Lesson comment -> no assignment attempt recorded
   const lessonRes=await saveStudentLessonComments(d1,'student-b','l1',{
     class_id:'c1',expected_student_revision:0,client_request_id:'lc-1',
-    comments:[{id:'cm-l1',body:'',asset_id:'c-vid-1',created_at:3300}]
+    comments:[disc('l1','cm-l1',{assetId:'c-vid-1',now:3300})]
   },3300);
   assert.equal(lessonRes.student_revision,1);
-
-  // Assignment comment with recorded video -> enforces continuous/time/attempt limits and commits attempt
-  const c1=await saveStudentLessonComments(d1,'student-b','a-sub',{
-    class_id:'c1',assignment_version:'v1',expected_student_revision:0,client_request_id:'ac-1',
-    comments:[{id:'cm-1',body:'',asset_id:'c-vid-1',recording_source:'recorded',created_at:3400}]
-  },3400);
-  assert.equal(c1.student_revision,1);
-  assert.equal((await loadStudentAssignmentAttempts(d1,'student-b','a-sub','c1')).attempts_used,1);
-
-  // Re-saving same asset_id in comments skips re-enforcing / does not consume another attempt
-  const c2=await saveStudentLessonComments(d1,'student-b','a-sub',{
-    class_id:'c1',assignment_version:'v1',expected_student_revision:1,client_request_id:'ac-2',
-    comments:[
-      {id:'cm-1',body:'',asset_id:'c-vid-1',recording_source:'recorded',created_at:3400},
-      {id:'cm-2',body:'Text only',asset_id:null,created_at:3410}
-    ]
-  },3410);
-  assert.equal(c2.student_revision,2);
-  assert.equal((await loadStudentAssignmentAttempts(d1,'student-b','a-sub','c1')).attempts_used,1);
-
-  // Uploading video comment on continuous-only assignment -> rejected
-  await assert.rejects(
-    ()=>saveStudentLessonComments(d1,'student-b','a-sub',{
-      class_id:'c1',assignment_version:'v1',expected_student_revision:2,client_request_id:'ac-3',
-      comments:[
-        {id:'cm-1',body:'',asset_id:'c-vid-1',recording_source:'recorded',created_at:3400},
-        {id:'cm-3',body:'',asset_id:'c-vid-2',recording_source:'uploaded',created_at:3420}
-      ]
-    },3420),
-    err=>err.status===400&&err.code==='CONTINUOUS_RECORDING_REQUIRED'
-  );
 
   // 3. Missing accommodation/attempts tables fallback + non-table DB errors rethrown
   const {d1:noTableDb}=await setupDb(t,{includeAccommodationTables:false});
   const noTableSave=await saveStudentResponse(noTableDb,'student-a','a-sub',{
     class_id:'c1',assignment_version:'v1',expected_student_revision:0,client_request_id:'nt-1',
-    patch:{video:{asset_id:'missing-asset',recording_source:'camera'}}
+    patch:{
+      appendComment:{
+        id:'nt-sub-1',
+        owner:{scope:'class',classId:'c1',itemId:'a-sub',studentId:'student-a'},
+        authorId:'student-a',authorRole:'student',purpose:'videoSubmission',status:'published',
+        content:{richText:[],videos:[{instanceId:'vi-nt-1',assetId:'missing-asset'}]},
+        parentId:null,videoInstanceId:null,timestampMs:null,createdAt:3500,updatedAt:3500
+      },
+      recordingSource:'camera'
+    }
   },3500);
   assert.equal(noTableSave.student_revision,1);
 
-  // Quiz video save skips submission limit enforcement (effective.type !== 'submission')
-  const quizSave=await saveStudentResponse(noTableDb,'student-a','a-quiz',{
-    class_id:'c1',assignment_version:'qv1',expected_student_revision:0,client_request_id:'nt-q1',
-    patch:{video:{asset_id:'any-asset',recording_source:'uploaded'}}
-  },3510);
-  assert.equal(quizSave.student_revision,1);
-
-  // Also exercise findQuizQuestionInfo when matchedItem.comments is an array containing a question comment (branch line 611)
-  const quizCourseWithComments=makeCourse();
-  const quizItem=(quizCourseWithComments.units[0].items||quizCourseWithComments.units[0].content_items).find(i=>i.id==='a-quiz');
-  quizItem.comments=[
-    {id:'q-comment-1',comment_kind:'question',question:{prompt:'Comment prompt?',choices:['Yes','No']}}
-  ];
-  const {d1:quizCommentDb}=await setupDb(t,{course:quizCourseWithComments,includeAccommodationTables:false});
+  // Canonical quiz answer save skips submission limit enforcement
+  const quizCourseWithAnnotations=makeCourse();
+  const quizItem=(quizCourseWithAnnotations.units[0].items||quizCourseWithAnnotations.units[0].content_items).find(i=>i.id==='a-quiz');
+  quizItem.comments=[{
+    id:'q-inst-vid',owner:{scope:'class',classId:'c1',itemId:'a-quiz'},
+    authorId:'teacher-1',authorRole:'teacher',purpose:'instruction',status:'published',
+    content:{richText:[],videos:[{instanceId:'vi-q1',assetId:'quiz-vid'}]},
+    parentId:null,videoInstanceId:null,timestampMs:null,createdAt:1000,updatedAt:1000
+  }];
+  quizItem.annotations=[{
+    id:'q-ann-1',owner:{scope:'class',classId:'c1',itemId:'a-quiz'},
+    authorId:'teacher-1',authorRole:'teacher',purpose:'quizQuestion',
+    videoInstanceId:'vi-q1',timestampMs:1000,
+    content:{richText:[{type:'p',children:[{type:'text',text:'Comment prompt?'}]}],videos:[]},
+    status:'published',
+    question:{format:'multiple_choice',options:[{id:'o1',text:'Yes'},{id:'o2',text:'No'}],correctOptionId:'o1'},
+    createdAt:1000,updatedAt:1000
+  }];
+  const {d1:quizCommentDb}=await setupDb(t,{course:quizCourseWithAnnotations,includeAccommodationTables:false});
   const quizSave2=await saveStudentResponse(quizCommentDb,'student-a','a-quiz',{
     class_id:'c1',
     assignment_version:'qv1',
     expected_student_revision:0,
     client_request_id:'quiz-comment-q1',
-    patch:{quiz:{answers:[{question_id:'q-comment-1',answer:'Yes',answered_at:3520}]}}
+    patch:{quizAnswer:{questionId:'q-ann-1',format:'multiple_choice',selectedOptionId:'o1',textAnswer:null}}
   },3520);
   assert.equal(quizSave2.student_revision,1);
 
