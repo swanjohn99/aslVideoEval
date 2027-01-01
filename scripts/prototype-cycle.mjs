@@ -176,6 +176,22 @@ async function freezePrototype(input, {head, freeze, tag}) {
   }
 }
 
+export async function retirePrototypeFreeze(expected, main, {head, tag, update}) {
+  if (!validSha(expected) || expected === zero) throw Error('Supply the exact frozen prototype SHA.');
+  if (await head('prototype') !== expected) throw Error('Prototype moved before freeze retirement.');
+  const accepted = 'prototype-accepted/' + expected;
+  if (await tag(accepted) !== expected) throw Error('Accepted tag does not match the frozen prototype.');
+  const retired = 'prototype-retired/' + expected;
+  await update([
+    {name:'refs/heads/main', beforeOid:main, afterOid:main},
+    {name:'refs/heads/prototype', beforeOid:expected, afterOid:expected},
+    {name:'refs/tags/' + accepted, beforeOid:expected, afterOid:expected},
+    {name:'refs/tags/' + retired, beforeOid:zero, afterOid:expected}
+  ]);
+  if (await tag(retired) !== expected) throw Error('Freeze retirement tag verification failed.');
+  return retired;
+}
+
 async function main() {
   if (process.env.GITHUB_REF !== 'refs/heads/main' || process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch')
     throw Error('Cycle management is owner-triggered on main only.');
@@ -221,9 +237,13 @@ async function main() {
     ]);
   } else if (mode === 'freeze') {
     return freezePrototype(event.inputs?.expected_sha, {head, freeze, tag});
+  } else if (mode === 'retire-freeze') {
+    const retired = await retirePrototypeFreeze(event.inputs?.expected_sha, captured, {head, tag, update:graphqlUpdate});
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\nPrototype freeze retired with \`${retired}\`. The next prototype change must pass normal startup and preflight.\n`);
+    return;
   } else if (mode === 'refresh') {
     await refresh({event, actor, captured, head, tag, createTag, freeze});
-  } else throw Error('Select initialize, sync, freeze or refresh.');
+  } else throw Error('Select initialize, sync, freeze, retire-freeze or refresh.');
   if (await head('prototype') !== captured) throw Error('Prototype no longer equals captured main; no deployment requested.');
   await github('actions/workflows/deploy-prototype.yml/dispatches', {method:'POST',body:JSON.stringify({ref:'main',inputs:{expected_sha:captured}})});
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\nPrototype now equals captured main `' + captured + '`. Explicit deployment requested; verify the isolated deployment run before calling the site available.\n');

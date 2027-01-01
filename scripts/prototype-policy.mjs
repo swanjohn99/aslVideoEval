@@ -93,9 +93,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   if (process.env.GITHUB_ACTIONS) {
     const tip = git(process.cwd(),'rev-parse','HEAD');
     const previous = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8')).before;
-    if (!/^[a-f0-9]{40}$/.test(previous) || git(process.cwd(),'tag','--list','prototype-accepted/'+previous) ||
+    if (!/^[a-f0-9]{40}$/.test(previous) ||
         git(process.cwd(),'rev-parse','origin/prototype') !== tip ||
         git(process.cwd(),'tag','--list','prototype-accepted/'+tip))
       throw Error('Prototype push is stale or frozen.');
+    const accepted = 'prototype-accepted/' + previous;
+    if (git(process.cwd(),'tag','--list',accepted) &&
+        (!git(process.cwd(),'tag','--points-at',previous,'--list',accepted) ||
+         !git(process.cwd(),'tag','--points-at',previous,'--list','prototype-retired/'+previous)))
+      throw Error('Previous prototype tip is frozen.');
   }
 }
