@@ -696,7 +696,7 @@ test('library-page.js authorize(true) delegates to libraryWritesAvailable', asyn
   const doubles = {
     'background-activity.js': 'export const libraryWritesAvailable=()=>fixture.writes();',
     'background-activity-ui.js': 'export function mountBackgroundActivity(){}',
-    'library-background-sync.js': 'export async function syncLibraryClasses(){}',
+    'library-background-sync.js': 'export async function syncLibraryClasses(){} export async function recoverLibraryInstructions(){}',
     'library-workspace.js': 'export const libraryLockPrefix=()=>"lib";',
     'active-app-session.js': 'export const createActiveAppSession=()=>({acquire:async()=>true,snapshot:()=>({active:true}),release(){}}),mountActiveAppNotice=()=>{};',
     'offline-shell.js': 'export function registerLibraryOffline(){}',

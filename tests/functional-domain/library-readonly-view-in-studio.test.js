@@ -239,7 +239,7 @@ test('library-page.js openLibraryAuthoring passes readOnly=true and null editor 
   const doubles = {
     'background-activity.js': 'export const libraryWritesAvailable=async()=>true;',
     'background-activity-ui.js': 'export function mountBackgroundActivity(){}',
-    'library-background-sync.js': 'export async function syncLibraryClasses(){}',
+    'library-background-sync.js': 'export async function syncLibraryClasses(){} export async function recoverLibraryInstructions(){}',
     'library-workspace.js': 'export const libraryLockPrefix=()=>"lib";',
     'active-app-session.js': 'export const createActiveAppSession=()=>({acquire:async()=>false,snapshot:()=>({active:false,state:"blocked"}),release(){}}),mountActiveAppNotice=()=>{};',
     'offline-shell.js': 'export function registerLibraryOffline(){}',

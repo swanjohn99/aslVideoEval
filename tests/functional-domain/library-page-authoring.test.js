@@ -245,7 +245,7 @@ test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal
 
   const doubles = {
     'background-activity-ui.js': 'export function mountBackgroundActivity(){}',
-    'library-background-sync.js': 'export async function syncLibraryClasses(){}',
+    'library-background-sync.js': 'export async function syncLibraryClasses(){} export async function recoverLibraryInstructions(){}',
     'library-catalog.js': 'export const createLibraryCatalog=libPageFixture.catalog;',
     'active-app-session.js': 'export const createActiveAppSession=libPageFixture.session,mountActiveAppNotice=null;',
     'offline-shell.js': 'export function registerLibraryOffline(){}',

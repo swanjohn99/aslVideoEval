@@ -1441,7 +1441,7 @@ test('library-page.js covers fallback mountClassLibrary branch and online/focus 
 
   const doubles = {
     'background-activity-ui.js': 'export function mountBackgroundActivity(){}',
-    'library-background-sync.js': 'export async function syncLibraryClasses(){}',
+    'library-background-sync.js': 'export async function syncLibraryClasses(){} export async function recoverLibraryInstructions(){}',
     'library-catalog.js': 'export const createLibraryCatalog=()=>({workspace:()=>({}),cachedDeletionImpact:async()=>({})});',
     'library-classes-controller.js': 'export const mountLibraryClassesView=()=>({refresh(){},dispose(){}});',
     'class-library-ui.js': 'export const mountClassLibrary=()=>globalThis.__lpFallbackTest.mountFallback();',

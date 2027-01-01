@@ -532,7 +532,7 @@ test('library-page.js mounts Classes view when templates exist and aligns Teache
   };
   const doubles = {
     'background-activity-ui.js': 'export function mountBackgroundActivity(){}',
-    'library-background-sync.js': 'export async function syncLibraryClasses(){}',
+    'library-background-sync.js': 'export async function syncLibraryClasses(){} export async function recoverLibraryInstructions(){}',
     'library-catalog.js': 'export const createLibraryCatalog=()=>({workspace:()=>({}),cachedDeletionImpact:async()=>({})});',
     'library-classes-controller.js': 'export const mountLibraryClassesView=opts=>globalThis.__lpTest.mountClasses(opts);',
     'class-library-ui.js': 'export const mountClassLibrary=()=>({});',

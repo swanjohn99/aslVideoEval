@@ -19,7 +19,7 @@ test('Library startup waits for a real lock and embedded Authoring rejects owner
   });
   const doubles={
     'background-activity-ui.js':'export function mountBackgroundActivity(){}',
-    'library-background-sync.js':'export async function syncLibraryClasses(){}',
+    'library-background-sync.js':'export async function syncLibraryClasses(){} export async function recoverLibraryInstructions(){}',
     'library-catalog.js':'export const createLibraryCatalog=fixture.catalog;',
     'active-app-session.js':'export const createActiveAppSession=()=>fixture.session,mountActiveAppNotice=fixture.notice;',
     'offline-shell.js':'export function registerLibraryOffline(){}',
