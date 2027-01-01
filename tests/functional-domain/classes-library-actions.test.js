@@ -25,7 +25,9 @@ test('Classes actions authorize each export and recheck ownership before opening
       return fields.get(id);
     },createElement:element,querySelector:selector=>selector==='[data-authoring]'?element():null,querySelectorAll:selector=>selector==='dialog.classes-node-editor[open]'?[{dispatchEvent(){}}]:[],addEventListener(){}},
     location:{search:'',origin:'https://example.invalid'},
-    window:{addEventListener:(name,fn)=>{listeners[name]=fn;}},
+    window:{addEventListener:(name,fn)=>{listeners[name]=fn;},removeEventListener:(name,fn)=>{
+      if(listeners[name]===fn)delete listeners[name];
+    }},
     prompt:()=>course.title,alert(){},
     fixture:{nodes,element,course,studio,request:async()=>({account_id:account,writes_available:true}),
       adapter:({onChange})=>({load:()=>{onAdapterChange=onChange;onChange(state);},librarySource:()=>course,close(){}}),

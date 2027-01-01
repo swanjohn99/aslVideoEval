@@ -41,13 +41,16 @@ async function buildArchive(mediaBytes, {ownerId = OWNER_ID, assetId = 'video-1'
     }],
   };
   const responses = [{
-    student_id: ownerId,
-    class_id: course.id,
     assignment_id: 'a1',
     submitted_at: 1700000000000,
     submitted_data: {video: {asset_id: assetId}},
   }];
-  const manifest = {...projectClassArchive({course, ownerId, responses, revision: 1}), asset_ids: [assetId]};
+  // Model an already exported archive while new exports are deferred.
+  const manifest = {
+    format: 'clipresponse-class-archive-manifest', version: 1, owner_id: ownerId,
+    created_at: 1700000000000, class_revision: 1, includes_instructional_content: false,
+    course, responses, threads: [], asset_ids: [assetId],
+  };
   const envelope = await signArchiveManifest(SECRET, manifest);
   const key = await importArchiveKey(await deriveArchiveAccountKey(SECRET, ownerId));
   const partHashes = [];
@@ -77,6 +80,12 @@ async function buildArchive(mediaBytes, {ownerId = OWNER_ID, assetId = 'video-1'
   });
   return {file, key, inspected, descriptor: inspected.media[0]};
 }
+
+test('projecting a new archive returns 503 ARCHIVE_DEFERRED', () => {
+  assert.throws(() => projectClassArchive({
+    course: {id: 'class-1', publication_state: 'published', units: []}, ownerId: OWNER_ID, revision: 1,
+  }), {status: 503, code: 'ARCHIVE_DEFERRED'});
+});
 
 function makePatternBytes(size) {
   const bytes = new Uint8Array(size);

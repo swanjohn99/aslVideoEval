@@ -46,7 +46,13 @@ function createFakeActivityEnv(t, {failPut = () => false} = {}) {
   const fakeDb = new FakeIndexedDB();
   const baseOpen = fakeDb.open.bind(fakeDb);
   fakeDb.open = (name, version) => {
+    const oldVersion = fakeDb.databases.get(name)?.version ?? 0;
     const req = baseOpen(name, version);
+    let onUpgrade;
+    Object.defineProperty(req, 'onupgradeneeded', {
+      get: () => onUpgrade,
+      set: handler => { onUpgrade = () => handler({oldVersion, newVersion: req.result.version, target: req}); }
+    });
     Object.defineProperty(req, 'onsuccess', {
       configurable: true,
       get() { return this._os; },

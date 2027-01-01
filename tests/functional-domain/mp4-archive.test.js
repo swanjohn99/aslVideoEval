@@ -6,6 +6,12 @@ import {deriveArchiveAccountKey,signArchiveManifest,verifyArchiveManifest,sealAr
 import {importArchiveKey,writeClassArchive,inspectClassArchive,readArchiveMedia} from '../../web/class-archive-format.js';
 import {DIGEST_ALG,hashChunk,computeContentFingerprint} from '../../shared/media-fingerprint.js';
 
+test('new archive export is deferred even for a published class',()=>{
+  const course={id:'synthetic-class',title:'Archive video',publication_state:'published',units:[]};
+  assert.throws(()=>projectClassArchive({course,ownerId:'synthetic-student',revision:1}),
+    {status:503,code:'ARCHIVE_DEFERRED'});
+});
+
 test('archive MP4 round trip preserves two distinct clips while sharing identical bytes under separate permissions',async()=>{
   const ownerId='synthetic-student',secret='synthetic-archive-test-secret-1234567890';
   const a=(await videoPayload('standard')).buffer,b=(await videoPayload('alternate')).buffer;
@@ -15,7 +21,9 @@ test('archive MP4 round trip preserves two distinct clips while sharing identica
   assert.equal(fingerprints.get('a'),fingerprints.get('a-copy'));
   assert.notEqual(fingerprints.get('a'),fingerprints.get('b'));
   const course={id:'synthetic-class',title:'Archive video',publication_state:'published',units:[]};
-  const manifest={...projectClassArchive({course,ownerId,revision:1}),asset_ids:[...blobs.keys()]};
+  const manifest={format:'clipresponse-class-archive-manifest',version:1,owner_id:ownerId,
+    created_at:1700000000000,class_revision:1,includes_instructional_content:false,
+    course,responses:[],threads:[],asset_ids:[...blobs.keys()]};
   const envelope=await signArchiveManifest(secret,manifest);
   const key=await importArchiveKey(await deriveArchiveAccountKey(secret,ownerId));
   const parts=[],authorized=[],loaded=[];

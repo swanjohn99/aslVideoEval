@@ -57,23 +57,39 @@ test('reject deleted, moved, wrong-kind, unauthorized or unavailable working tar
   ]){
     const f=fixture();
     change(f);
-    assert.throws(()=>resolveClassesAuthoringSource(f.current,target),/Studio|read-only/);
+    assert.throws(()=>resolveClassesAuthoringSource(f.current,{...target,requireEdit:true}),/Studio|read-only/);
   }
   assert.throws(()=>resolveClassesAuthoringSource(fixture().current,{...target,kind:'unit'}),/Studio/);
 });
 
-test('linked ancestry is rejected and copies keep occurrence identity at every level',()=>{
+test('linked ancestry allows viewing only materialized instructions and copies retain edit access',()=>{
   for(const level of ['course','unit','item']){
     for(const link of [{source:{mode:'link'}},{reuse_mode:'link'},{library_id:'template'}]){
       const f=fixture();
       Object.assign(f[level],link);
-      assert.throws(()=>resolveClassesAuthoringSource(f.current,target),/Studio/);
+      assert.throws(()=>resolveClassesAuthoringSource(f.current,target),/saved instructions are no longer available/);
+      f.item.comments=[];
+      const view=resolveClassesAuthoringSource(f.current,target);
+      assert.equal(view.readOnly,true);
+      assert.deepEqual(view.source,identity);
+      assert.throws(()=>resolveClassesAuthoringSource(f.current,{...target,requireEdit:true}),/Studio/);
     }
     for(const copy of [{source:{mode:'copy'}},{reuse_mode:'copy'}]){
       const f=fixture();
       Object.assign(f[level],{library_id:'template',...copy});
-      assert.deepEqual(resolveClassesAuthoringSource(f.current,target).source,identity);
+      assert.deepEqual(resolveClassesAuthoringSource(f.current,{...target,requireEdit:true}).source,identity);
     }
+  }
+});
+
+test('archived and read-only classes allow viewing the saved occurrence',()=>{
+  for(const permission of [{read_only:true},{archived_at:1}]){
+    const f=fixture();
+    Object.assign(f.course,permission);
+    const view=resolveClassesAuthoringSource(f.current,target);
+    assert.equal(view.readOnly,true);
+    assert.equal(view.item,f.item);
+    assert.deepEqual(view.source,identity);
   }
 });
 
@@ -119,7 +135,7 @@ test('save completion cannot launch a stale path, changed owner, or unsaved resu
     f.state.dirty=true;
     const ops={current:()=>f.current,online:()=>true,save:async()=>{f.state.dirty=false;change(f);},
       launch:()=>assert.fail('Stale source must not launch')};
-    await assert.rejects(()=>launchClassesAuthoringSource(target,ops),/Studio|read-only/);
+    await assert.rejects(()=>launchClassesAuthoringSource(target,ops),/Studio|read-only|saved instructions are no longer available/);
   }
   for(const status of [{dirty:true},{pending:true},{sending:true},{revision:0}]){
     const f=fixture();
