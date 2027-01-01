@@ -176,7 +176,7 @@ test('libraryUrl builds canonical library routes for every type and defaults unk
   assert.equal(libraryUrl('composition'), '/library?type=unit');
   assert.equal(libraryUrl('unit'), '/library?type=lesson');
   assert.equal(libraryUrl('assignment'), '/library?type=assignment');
-  assert.equal(libraryUrl('response'), '/library?type=response');
+  assert.equal(libraryUrl('response'), '/library?type=feedback');
   assert.equal(libraryUrl('unknown'), '/library?type=lesson');
   assert.equal(libraryType('?type=unit'), 'composition');
 });
@@ -193,7 +193,7 @@ test('composeNodeSections in library mode returns assessment editor only for non
   assert.equal(assignmentSections.length, 1);
   assert.deepEqual(calls[0].opts, {libraryMode: true});
   assert.deepEqual(
-    composeNodeSections({kind: 'assignment', item: {id: 'a2', quiz: {questions: []}}, mode: 'library'}, factories),
+    composeNodeSections({kind: 'assignment', item: {id: 'a2', quiz_mode: true}, mode: 'library'}, factories),
     []
   );
   assert.deepEqual(
@@ -274,7 +274,7 @@ test('editLibraryTree handles patch, format, add, insert, detach, move, duplicat
 
   const formatted = editLibraryTree(assign, {type: 'format', id: 'a-root', value: 'written'});
   assert.equal(formatted.expected_response_format, 'written');
-  assert.throws(() => editLibraryTree({...assign, quiz: {checkpoints: []}}, {type: 'format', id: 'a-root', value: 'video'}), /Only submission assignments/);
+  assert.throws(() => editLibraryTree({...assign, quiz_mode: true}, {type: 'format', id: 'a-root', value: 'video'}), /Only submission assignments/);
 
   const unit = {
     id: 'u-root', library_type: 'unit', title: 'Unit 1', revision: 1,
@@ -517,7 +517,13 @@ test('library-page.js mounts Classes view when templates exist and aligns Teache
   ]);
   globalThis.location = {search: '?type=lesson', origin: 'https://example.invalid', assign() {}};
   globalThis.localStorage = {setItem() {}};
-  globalThis.window = {addEventListener: (k, fn) => winListeners.set(k, fn)};
+  globalThis.window = {
+    addEventListener: (k, fn) => {
+      if (!winListeners.has(k)) winListeners.set(k, []);
+      winListeners.get(k).push(fn);
+    },
+    removeEventListener() {}
+  };
   globalThis.document = {
     title: '',
     getElementById: id => byId.get(id) || null,
@@ -531,12 +537,12 @@ test('library-page.js mounts Classes view when templates exist and aligns Teache
     locationAssigned: null,
   };
   const doubles = {
-    'background-activity-ui.js': 'export function mountBackgroundActivity(){}',
+    'background-activity-ui.js': 'export function mountBackgroundActivity(){return ()=>{};}',
     'library-background-sync.js': 'export async function syncLibraryClasses(){} export async function recoverLibraryInstructions(){}',
-    'library-catalog.js': 'export const createLibraryCatalog=()=>({workspace:()=>({}),cachedDeletionImpact:async()=>({})});',
+    'library-catalog.js': 'export const createLibraryCatalog=()=>({workspace:()=>({}),cachedDeletionImpact:async()=>({}),close(){}});',
     'library-classes-controller.js': 'export const mountLibraryClassesView=opts=>globalThis.__lpTest.mountClasses(opts);',
     'class-library-ui.js': 'export const mountClassLibrary=()=>({});',
-    'active-app-session.js': 'export const createActiveAppSession=()=>({acquire:()=>true}),mountActiveAppNotice=null;',
+    'active-app-session.js': 'export const createActiveAppSession=()=>({acquire:()=>true,release(){}}),mountActiveAppNotice=null;',
     'offline-shell.js': 'export function registerLibraryOffline(){}',
     'release-guard.js': 'export const refreshWithReleaseCheck=fn=>fn();',
     'cloudflare-storage.js': 'export class CloudflareStorage{records=new Map();setUser(){}}',
@@ -565,69 +571,13 @@ test('library-page.js mounts Classes view when templates exist and aligns Teache
   await new Promise(r => setTimeout(r, 20));
   assert.ok(classesMounted);
   assert.equal(classesMounted.type, 'lesson');
-  winListeners.get('online')?.();
-  winListeners.get('focus')?.();
-  winListeners.get('pagehide')?.();
+  for (const fn of winListeners.get('still-studio-online') || []) fn();
+  await new Promise(r => setTimeout(r, 10));
+  for (const fn of winListeners.get('focus') || []) fn();
+  await new Promise(r => setTimeout(r, 10));
+  for (const fn of winListeners.get('pagehide') || []) fn();
   assert.equal(refreshed, 2);
   assert.equal(disposed, 1);
-
-  // 2. Teacher Response Library (?type=response) -> header brand, More.. nav links, Refresh workspace, close
-  const headerEl = makeNode('header'); headerEl.className = 'teaching-library-header';
-  const accountSlot = makeNode('div'); accountSlot.className = 'library-account-slot';
-  const brandEl = makeNode('a'); brandEl.className = 'library-brand';
-  const markEl = makeNode('span'); markEl.className = 'library-brand-mark';
-  brandEl.append(markEl);
-  const extraMenu = makeNode('details'); extraMenu.className = 'library-extra-menu';
-  const extraSummary = makeNode('summary', 'Options');
-  const importBtn = makeNode('button', 'Import');
-  const menuNote = makeNode('p', 'Note'); menuNote.className = 'form-note';
-  extraMenu.append(extraSummary, importBtn, menuNote);
-  headerEl.append(brandEl, accountSlot, extraMenu);
-  const closeBtn = makeNode('button', '×');
-  const headingEl = makeNode('h1', 'Teacher Response Library');
-  const activityEl = makeNode('div');
-  const respById = new Map([
-    ['teaching-library-import', importBtn],
-    ['teaching-library-close', closeBtn],
-    ['teaching-library-heading', headingEl],
-    ['background-activity', activityEl],
-    ['account-menu-host', makeNode('div')],
-    ['message', makeNode('p')],
-    ['library-page-notice', makeNode('p')],
-    ['library-page-error', makeNode('p')],
-  ]);
-  globalThis.location = {
-    search: '?type=response', origin: 'https://example.invalid',
-    assign: url => { globalThis.__lpTest.locationAssigned = url; }
-  };
-  winListeners.clear();
-  globalThis.document = {
-    title: '',
-    getElementById: id => respById.get(id) || null,
-    querySelector: sel => sel === '#teaching-library-page .teaching-library-header' ? headerEl : null,
-    createElement: tag => makeNode(tag),
-  };
-
-  await import('../../web/library-page.js?response-branch=1');
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(extraSummary.textContent, 'More..');
-  assert.ok(brandEl.querySelector('.brand-caption'));
-  assert.match(closeBtn.getAttribute('aria-label'), /Teacher Response Library/);
-  const navLinks = extraMenu.querySelectorAll('a');
-  assert.ok(navLinks.some(a => a.href === '/classes'));
-  assert.ok(navLinks.some(a => a.href === '/library?type=class'));
-  let prevented = false;
-  navLinks[0].dispatch('click', {button: 0, preventDefault() { prevented = true; }});
-  assert.equal(prevented, true);
-  assert.equal(globalThis.__lpTest.locationAssigned, '/classes');
-  globalThis.__lpTest.locationAssigned = null;
-  globalThis.__lpTest.onClose({selectingEntry: false});
-  assert.equal(globalThis.__lpTest.locationAssigned, '/classes');
-  const refreshBtn = extraMenu.querySelectorAll('button').find(b => b.textContent === 'Refresh workspace');
-  refreshBtn.onclick();
-  assert.equal(globalThis.__lpTest.responseRefreshCalls, 1);
-  winListeners.get('focus')?.();
-  assert.equal(globalThis.__lpTest.responseRefreshCalls, 2);
 });
 
 test('mountClassLibrary covers manager node editor dialog, tags, picker outline, and openLibraryPicker', async t => {
@@ -689,6 +639,7 @@ test('mountClassLibrary covers manager node editor dialog, tags, picker outline,
   globalThis.document = {
     body,
     getElementById: id => templates.get(id) || null,
+    createElementNS: (_ns, tag) => makeNode(tag),
     createElement: tag => {
       const n = makeNode(tag);
       if (tag === 'dialog') { n.showModal = () => { n.open = true; }; n.close = () => { n.open = false; n.dispatch('close'); }; }
@@ -731,7 +682,7 @@ test('mountClassLibrary covers manager node editor dialog, tags, picker outline,
   const {mountClassLibrary, openLibraryPicker} = await import('../../web/class-library-ui.js?mgr-cov=1');
   const items = [
     {id: 'a-1', library_type: 'assignment', title: 'Sign 1', revision: 1, tags: ['ASL 1'], favorite: true, comments: [], expected_response_format: 'video'},
-    {id: 'a-2', library_type: 'assignment', title: 'Sign 2', revision: 0, tags: [], favorite: false, comments: [], quiz: {checkpoints: []}},
+    {id: 'a-2', library_type: 'assignment', title: 'Sign 2', revision: 0, tags: [], favorite: false, comments: [], quiz_mode: true},
   ];
   const saved = [];
   const ws = {

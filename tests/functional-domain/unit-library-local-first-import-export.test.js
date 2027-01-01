@@ -112,7 +112,7 @@ function createFakeLocalMediaStorage(ownerId = 'teacher-1') {
     },
     async saveAttachment(file) {
       const n = ++seq;
-      const attId = 'attachment:staged-' + n;
+      const attId = 'attachment:00000000-0000-4000-8000-' + String(n).padStart(12, '0');
       const node = {type: 'attachment', id: attId, name: file.name, size: file.size, created_at: 1700000000000 + n};
       localMedia.set(attId, {id: attId, owner: ownerId, kind: 'attachment-upload', status: 'queued', blob: file, metadata: {attachment: node}});
       return node;
@@ -142,6 +142,17 @@ function createFakeLocalMediaStorage(ownerId = 'teacher-1') {
   return storage;
 }
 
+const canonicalVideo = (owner, id, instanceId, assetId) => ({
+  id, owner, authorId: 'teacher', authorRole: 'teacher', purpose: 'instruction', status: 'published',
+  content: {richText: [], videos: [{instanceId, assetId}]},
+  parentId: null, videoInstanceId: null, timestampMs: null, createdAt: 1700000000000, updatedAt: 1700000000000
+});
+const canonicalRich = (owner, id, richText) => ({
+  id, owner, authorId: 'teacher', authorRole: 'teacher', purpose: 'instruction', status: 'published',
+  content: {richText, videos: []},
+  parentId: null, videoInstanceId: null, timestampMs: null, createdAt: 1700000000000, updatedAt: 1700000000000
+});
+
 const SAMPLE_UNIT = {
   id: 'unit-export-1',
   library_type: 'unit',
@@ -155,22 +166,23 @@ const SAMPLE_UNIT = {
       slot_id: 'slot-lesson-1',
       type: 'lesson',
       title: 'Alphabet Demo',
-      asset_id: 'r2-lesson-vid-1',
-      description: [
-        {type: 'p', children: [{type: 'text', text: 'Practice slowly'}, {type: 'img', src: 'data:image/png;base64,iVBORw0KGgo='}]},
-        {type: 'attachment', id: 'attachment:orig-1', name: 'handout.txt', size: 12, created_at: 1700000000000}
-      ],
-      comments: []
+      comments: [
+        canonicalVideo({scope: 'library', libraryType: 'unit', entryId: 'unit-export-1', itemId: 'lesson-1'}, 'c-l1-v', 'vi-l1', 'r2-lesson-vid-1'),
+        canonicalRich({scope: 'library', libraryType: 'unit', entryId: 'unit-export-1', itemId: 'lesson-1'}, 'c-l1-t', [
+          {type: 'p', children: [{type: 'text', text: 'Practice slowly'}]},
+          {type: 'attachment', id: 'attachment:00000000-0000-4000-8000-000000000099', name: 'handout.pdf', size: 12, created_at: 1700000000000}
+        ])
+      ]
     },
     {
       id: 'assign-1',
       slot_id: 'slot-assign-1',
       type: 'assignment',
       title: 'Fingerspell Quiz',
-      asset_id: 'r2-assign-vid-2',
       expected_response_format: 'video',
-      description: [],
-      comments: []
+      comments: [
+        canonicalVideo({scope: 'library', libraryType: 'unit', entryId: 'unit-export-1', itemId: 'assign-1'}, 'c-a1-v', 'vi-a1', 'r2-assign-vid-2')
+      ]
     }
   ]
 };
@@ -246,9 +258,9 @@ test('Unit Library export and import processes JSON and stages videos locally im
   const localList = await ws.list();
   assert.equal(localList.length, 1);
   assert.equal(localList[0].title, 'Unit 1: Fingerspelling');
-  assert.match(localList[0].items[0].asset_id, /^local:/);
-  assert.match(localList[0].items[1].asset_id, /^local:/);
-  assert.match(localList[0].items[0].description[1].id, /^attachment:staged-/);
+  assert.match(localList[0].items[0].comments[0].content.videos[0].assetId, /^local:/);
+  assert.match(localList[0].items[1].comments[0].content.videos[0].assetId, /^local:/);
+  assert.match(localList[0].items[0].comments[1].content.richText[1].id, /^attachment:00000000-0000-4000-8000-/);
 
   // Give microtasks a turn: server MUST NOT receive a premature PUT with local: videos or unsynced attachment
   await new Promise(r => setTimeout(r, 30));
@@ -256,7 +268,7 @@ test('Unit Library export and import processes JSON and stages videos locally im
 
   // 4. Complete async video + attachment uploads in the background
   const [job1, job2] = targetStorage.stagedJobs();
-  const stagedAttId = localList[0].items[0].description[1].id;
+  const stagedAttId = localList[0].items[0].comments[1].content.richText[1].id;
   targetStorage.completeVideoUpload(job1.id, 'r2-server-vid-1');
   targetStorage.completeVideoUpload(job2.id, 'r2-server-vid-2');
   targetStorage.completeAttachmentUpload(stagedAttId);
@@ -267,9 +279,9 @@ test('Unit Library export and import processes JSON and stages videos locally im
     await new Promise(r => setTimeout(r, 20));
   }
   assert.equal(committedOnServer.length, 1, 'entry should commit to server once async uploads finish');
-  assert.equal(committedOnServer[0].items[0].asset_id, 'r2-server-vid-1');
-  assert.equal(committedOnServer[0].items[1].asset_id, 'r2-server-vid-2');
-  assert.equal(committedOnServer[0].items[0].description[1].id, stagedAttId);
+  assert.equal(committedOnServer[0].items[0].comments[0].content.videos[0].assetId, 'r2-server-vid-1');
+  assert.equal(committedOnServer[0].items[1].comments[0].content.videos[0].assetId, 'r2-server-vid-2');
+  assert.equal(committedOnServer[0].items[0].comments[1].content.richText[1].id, stagedAttId);
 
   const syncedRecords = await ws.records();
   assert.equal(syncedRecords[0].status, 'clean');
@@ -336,15 +348,15 @@ test('Offline Unit Library import persists locally and syncs to server after rec
   // Reconnect and finish media uploads, then refresh
   isOnline = true;
   const [job1, job2] = targetStorage.stagedJobs();
-  const stagedAttId = prepared.items[0].description[1].id;
+  const stagedAttId = prepared.items[0].comments[1].content.richText[1].id;
   targetStorage.completeVideoUpload(job1.id, 'r2-reconnected-1');
   targetStorage.completeVideoUpload(job2.id, 'r2-reconnected-2');
   targetStorage.completeAttachmentUpload(stagedAttId);
 
   await ws.refresh();
   assert.equal(committedOnServer.length, 1);
-  assert.equal(committedOnServer[0].items[0].asset_id, 'r2-reconnected-1');
-  assert.equal(committedOnServer[0].items[1].asset_id, 'r2-reconnected-2');
+  assert.equal(committedOnServer[0].items[0].comments[0].content.videos[0].assetId, 'r2-reconnected-1');
+  assert.equal(committedOnServer[0].items[1].comments[0].content.videos[0].assetId, 'r2-reconnected-2');
   ws.close();
 });
 
@@ -530,7 +542,7 @@ test('mountLibraryClassesView does not silently drop Unit Library import when fo
   assert.equal(savedEntries.length, 1, 'import must NOT be silently dropped when focus refresh was in flight');
   assert.equal(savedEntries[0].entry.title, 'Unit 1: Fingerspelling');
   assert.equal(savedEntries[0].options?.backgroundCommit, true);
-  assert.match(savedEntries[0].entry.items[0].asset_id, /^local:/);
+  assert.match(savedEntries[0].entry.items[0].comments[0].content.videos[0].assetId, /^local:/);
 
   // Re-import the identical archive with linked unit/lesson resolved locally -> skips identical without saving again
   const linkedSource = structuredClone(SAMPLE_UNIT.items[0]);
@@ -701,7 +713,7 @@ test('library-pending-media and library-workspace handle missing jobs, failed-jo
       mediaSession: {
         ready: Promise.resolve(),
         store: {
-          async getMedia(id) { return id === 'attachment:bad-1' ? failAttState : null; },
+          async getMedia(id) { return id === 'attachment:00000000-0000-4000-8000-000000000088' ? failAttState : null; },
           async listJobs() { return []; }
         }
       }
@@ -724,7 +736,9 @@ test('library-pending-media and library-workspace handle missing jobs, failed-jo
     const unwatch = ws.watchUpdates(() => { updateNotified++; });
     const badEntry = exportBranchToLibrary({
       title: 'Bad Attachment Lesson',
-      description: [{type: 'attachment', id: 'attachment:bad-1', name: 'bad.bin', size: 4, created_at: 1}]
+      comments: [canonicalRich({scope: 'library', libraryType: 'lesson', entryId: 'bad-1', itemId: 'bad-1'}, 'c-bad', [
+        {type: 'attachment', id: 'attachment:00000000-0000-4000-8000-000000000088', name: 'bad.pdf', size: 4, created_at: 1}
+      ])]
     }, 'lesson');
     await ws.save(badEntry, {backgroundCommit: true});
     await new Promise(r => setTimeout(r, 25));
