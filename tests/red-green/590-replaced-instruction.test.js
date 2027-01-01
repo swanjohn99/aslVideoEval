@@ -20,7 +20,9 @@ test('student reopening a replaced instruction refreshes and plays the accepted 
   assert.deepEqual(await seek(page,player,30),[120,30]);
   await replaceInstruction(room,true);
   const [replacement]=(await items(room))[0].comments;
-  assert.notEqual(replacement.asset_id,original.asset_id);
+  const [originalVideo]=original.content.videos;
+  const [replacementVideo]=replacement.content.videos;
+  assert.notEqual(replacementVideo.assetId,originalVideo.assetId);
 
   // Keep the real updated class response behind the student's selection of
   // cached A. No response bytes or browser media behavior are substituted.
@@ -38,7 +40,7 @@ test('student reopening a replaced instruction refreshes and plays the accepted 
   let playable=false;
   while(Date.now()<deadline){
     playable=await page.locator(player).evaluate((el,id)=>
-      el.dataset.mediaAssetId===id&&el.readyState>=2&&!!el.currentSrc,replacement.asset_id);
+      el.dataset.mediaAssetId===id&&el.readyState>=2&&!!el.currentSrc,replacementVideo.assetId);
     if(playable)break;
     await poll(50);
   }
@@ -46,7 +48,7 @@ test('student reopening a replaced instruction refreshes and plays the accepted 
   assert.deepEqual(await seek(page,player,30),[120,30]);
   await page.locator(player).evaluate(el=>el.play());
   await page.waitForFunction(s=>document.querySelector(s).currentTime>30.25,player);
-  const bytes=await context.request.get('/media/'+replacement.asset_id);
+  const bytes=await context.request.get('/media/'+replacementVideo.assetId);
   assert.equal(bytes.status(),200);
   assert.ok((await bytes.body()).equals((await videoPayload('alternate')).buffer));
 });

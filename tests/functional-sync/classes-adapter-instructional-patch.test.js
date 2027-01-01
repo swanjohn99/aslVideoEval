@@ -5,6 +5,15 @@ import {createTeacherStudioStore} from '../../web/classes-data/teacher-studio-st
 import {createClassStore, createMemoryClassStorage, teacherClassNamespace} from '../../web/classes-data/workspace-store.js';
 import {AUTHORING_LOCK_PREFIX, authoringKey, isAuthoringLocked} from '../../web/studio-authoring.js';
 import {CloudflareStorage} from '../../web/cloudflare-storage.js';
+import {commentDisplayText,createRichTextParagraph} from '../../shared/classes-data/studio-records.js';
+
+function instructionPatch(text,classId='class-1',itemId='lesson-1'){
+  return {comments:[{
+    id:'instruction-'+itemId,owner:{scope:'class',classId,itemId},authorId:'teacher-1',authorRole:'teacher',
+    purpose:'instruction',status:'published',content:{richText:createRichTextParagraph(text),videos:[]},
+    parentId:null,videoInstanceId:null,timestampMs:null,createdAt:1000,updatedAt:1000
+  }]};
+}
 
 function createMockGate(initial=true){
   let active=false;
@@ -38,8 +47,8 @@ function makeSavedCourse(id='class-1'){
       title:'Unit 1',
       publication_state:'published',
       items:[
-        {id:'lesson-1',type:'lesson',title:'Lesson 1',publication_state:'published',description:'Initial',comments:[]},
-        {id:'assign-1',type:'assignment',title:'Assignment 1',publication_state:'published',description:'Prompt',comments:[]}
+        {id:'lesson-1',type:'lesson',title:'Lesson 1',publication_state:'published',...instructionPatch('Initial',id)},
+        {id:'assign-1',type:'assignment',title:'Assignment 1',publication_state:'published',...instructionPatch('Prompt',id,'assign-1')}
       ]
     }]
   };
@@ -89,9 +98,9 @@ test('Classes adapter instructional patch preserves offline edits, lost-ack repl
   // Go offline and patch lesson instructional content.
   isOnline=false;
   const target={accountId:'teacher-1',classId:'class-1',unitId:'unit-1',itemId:'lesson-1',kind:'lesson'};
-  const offlineRes=await adapter.patchInstructionalContent(target,{description:'Edited offline'});
+  const offlineRes=await adapter.patchInstructionalContent(target,instructionPatch('Edited offline'));
   assert.equal(offlineRes.unchanged,false);
-  assert.equal(offlineRes.item.description,'Edited offline');
+  assert.equal(commentDisplayText(offlineRes.item.comments[0]),'Edited offline');
   assert.equal(adapter.snapshot().classStates['class-1'].dirty,true);
   assert.equal(commitAttempts,0);
 
@@ -103,7 +112,7 @@ test('Classes adapter instructional patch preserves offline edits, lost-ack repl
 
   // While outbox is pending, another instructional patch must be rejected to preserve retry identity.
   await assert.rejects(
-    ()=>adapter.patchInstructionalContent(target,{description:'Overwrite during pending'}),
+    ()=>adapter.patchInstructionalContent(target,instructionPatch('Overwrite during pending')),
     err=>err.code==='SAVE_PENDING'
   );
 
@@ -116,10 +125,10 @@ test('Classes adapter instructional patch preserves offline edits, lost-ack repl
 
   // Rejected save blocks further patches until corrected.
   nextCommitBehavior='rejected';
-  await adapter.patchInstructionalContent(target,{description:'Will be rejected'});
+  await adapter.patchInstructionalContent(target,instructionPatch('Will be rejected'));
   assert.equal(adapter.snapshot().classStates['class-1'].rejected!==null,true);
   await assert.rejects(
-    ()=>adapter.patchInstructionalContent(target,{description:'Blocked by rejection'}),
+    ()=>adapter.patchInstructionalContent(target,instructionPatch('Blocked by rejection')),
     err=>err.code==='SAVE_PENDING'
   );
   await adapter.correctRejected('class-1');
@@ -139,7 +148,7 @@ test('Classes adapter enforces protected assignment safeguards, linked ancestry,
       title:'Linked Unit',
       reuse_mode:'link',
       library_id:'lib-1',
-      items:[{id:'lesson-linked',type:'lesson',title:'Linked Lesson',description:'Orig',comments:[]}]
+      items:[{id:'lesson-linked',type:'lesson',title:'Linked Lesson',comments:[]}]
     }]
   };
   const endedCourse={
@@ -173,7 +182,7 @@ test('Classes adapter enforces protected assignment safeguards, linked ancestry,
   await assert.rejects(
     ()=>adapter.patchInstructionalContent(
       {accountId:'teacher-1',classId:'missing-class',unitId:'unit-1',itemId:'lesson-1',kind:'lesson'},
-      {description:'Missing class'}
+      instructionPatch('Missing class','missing-class')
     ),
     err=>err.code==='NOT_FOUND'
   );
@@ -182,7 +191,7 @@ test('Classes adapter enforces protected assignment safeguards, linked ancestry,
   await assert.rejects(
     ()=>adapter.patchInstructionalContent(
       {accountId:'teacher-1',classId:'class-ended',unitId:'unit-1',itemId:'lesson-1',kind:'lesson'},
-      {description:'Ended class'}
+      instructionPatch('Ended class','class-ended')
     ),
     err=>err.code==='READ_ONLY'
   );
@@ -191,7 +200,7 @@ test('Classes adapter enforces protected assignment safeguards, linked ancestry,
   await assert.rejects(
     ()=>adapter.patchInstructionalContent(
       {accountId:'teacher-1',classId:'class-1',unitId:'unit-1',itemId:'missing-item',kind:'lesson'},
-      {description:'Missing item'}
+      instructionPatch('Missing item','class-1','missing-item')
     ),
     err=>err.code==='NOT_FOUND'
   );
@@ -200,7 +209,7 @@ test('Classes adapter enforces protected assignment safeguards, linked ancestry,
   await assert.rejects(
     ()=>adapter.patchInstructionalContent(
       {accountId:'teacher-1',classId:'class-1',unitId:'unit-1',itemId:'assign-1',kind:'assignment'},
-      {description:'Unauthorized protected edit'}
+      instructionPatch('Unauthorized protected edit','class-1','assign-1')
     ),
     err=>err.code==='PROTECTED_WRITE_DISABLED'
   );
@@ -209,7 +218,7 @@ test('Classes adapter enforces protected assignment safeguards, linked ancestry,
   await assert.rejects(
     ()=>adapter.patchInstructionalContent(
       {accountId:'teacher-1',classId:'class-linked',unitId:'unit-linked',itemId:'lesson-linked',kind:'lesson'},
-      {description:'Cannot edit linked'}
+      instructionPatch('Cannot edit linked','class-linked','lesson-linked')
     ),
     err=>err.code==='READ_ONLY'
   );
@@ -218,7 +227,7 @@ test('Classes adapter enforces protected assignment safeguards, linked ancestry,
   await assert.rejects(
     ()=>adapter.patchInstructionalContent(
       {accountId:'teacher-1',classId:'class-1',unitId:'unit-1',itemId:'lesson-1',kind:'lesson'},
-      {description:'Stale'},
+      instructionPatch('Stale'),
       {isActive:()=>false}
     ),
     err=>err.code==='STALE_SESSION'
@@ -227,7 +236,7 @@ test('Classes adapter enforces protected assignment safeguards, linked ancestry,
   await assert.rejects(
     ()=>adapter.patchInstructionalContent(
       {accountId:'teacher-1',classId:'class-1',unitId:'unit-1',itemId:'lesson-1',kind:'lesson'},
-      {description:'Stale after async'},
+      instructionPatch('Stale after async'),
       {isActive:()=>(++activeChecks)===1}
     ),
     err=>err.code==='STALE_SESSION'
@@ -237,7 +246,7 @@ test('Classes adapter enforces protected assignment safeguards, linked ancestry,
   await assert.rejects(
     ()=>adapter.patchInstructionalContent(
       {accountId:'other-teacher',classId:'class-1',unitId:'unit-1',itemId:'lesson-1',kind:'lesson'},
-      {description:'Wrong account'}
+      instructionPatch('Wrong account')
     ),
     err=>err.code==='READ_ONLY'
   );
@@ -247,7 +256,7 @@ test('Classes adapter enforces protected assignment safeguards, linked ancestry,
   await assert.rejects(
     ()=>adapter.patchInstructionalContent(
       {accountId:'teacher-1',classId:'class-1',unitId:'unit-1',itemId:'lesson-1',kind:'lesson'},
-      {description:'After ownership loss'}
+      instructionPatch('After ownership loss')
     ),
     err=>err.code==='READ_ONLY'
   );
@@ -298,7 +307,7 @@ test('CloudflareStorage.findTeacherDraftTarget blocks draft resolution while Cla
       id:'unit-1',
       title:'Unit 1',
       publication_state:'draft',
-      items:[{id:'lesson-1',type:'lesson',title:'Draft Lesson',publication_state:'draft',description:'Initial',comments:[]}]
+      items:[{id:'lesson-1',type:'lesson',title:'Draft Lesson',publication_state:'draft',...instructionPatch('Initial')}]
     }]
   };
   storage.teacherClassStore={

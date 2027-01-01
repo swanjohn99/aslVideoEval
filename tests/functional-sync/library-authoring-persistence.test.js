@@ -2,12 +2,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createLibraryWorkspace} from '../../web/classes-data/library-workspace.js';
 import {createMemoryClassStorage} from '../../web/classes-data/workspace-store.js';
+import {commentDisplayText, createRichTextParagraph} from '../../shared/classes-data/studio-records.js';
 import {
   libraryAuthoringBreadcrumb,
   libraryStudioDisabledReason,
   loadLibraryAuthoringTarget,
   saveLibraryAuthoringPatch
 } from '../../web/classes-data/library-authoring-source.js';
+
+function instruction(owner, id, text, videos = []) {
+  return {
+    id, owner, authorId: 'teacher-1', authorRole: 'teacher', purpose: 'instruction', status: 'published',
+    content: {richText: text === null ? [] : createRichTextParagraph(text), videos}, parentId: null, videoInstanceId: null,
+    timestampMs: null, createdAt: 1000, updatedAt: 1000
+  };
+}
+
+function lessonInstruction(entryId, id, text) {
+  return instruction({scope: 'library', libraryType: 'lesson', entryId, itemId: entryId}, id, text);
+}
 
 function createFixtureWorkspace({accountId = 'teacher-1', type, online = () => true, commitImpl, readImpl, manifestImpl, canWrite = () => true, onSaved} = {}) {
   const storage = createMemoryClassStorage();
@@ -92,7 +105,9 @@ test('loadLibraryAuthoringTarget and saveLibraryAuthoringPatch support all four 
             id: 'cu-1', title: 'Owned Unit',
             items: [
               {id: 'ca-1', type: 'assignment', title: 'Nested Assignment', comments: [], expected_response_format: 'both'},
-              {id: 'cl-1', type: 'lesson', title: 'Sibling Lesson', comments: [{id: 'sib-1', body: 'Keep me'}]}
+              {id: 'cl-1', type: 'lesson', title: 'Sibling Lesson', comments: [instruction(
+                {scope: 'library', libraryType: 'class', entryId: 'c-1', itemId: 'cl-1'}, 'sib-1', 'Keep me'
+              )]}
             ]
           },
           {
@@ -128,17 +143,23 @@ test('loadLibraryAuthoringTarget and saveLibraryAuthoringPatch support all four 
     });
     assert.equal(loaded.breadcrumb, fixture.breadcrumb);
 
-    const patch = fixture.type === 'assignment' || fixture.nodeId === 'ca-1'
+    const owner = {scope: 'library', libraryType: fixture.type, entryId: fixture.entry.id, itemId: fixture.nodeId};
+    const expectsProtected = fixture.type === 'assignment' || fixture.nodeId === 'ca-1';
+    const patch = expectsProtected
       ? {
-          comments: [{id: 'c-1', author_role: 'teacher', body: 'Quiz prompt'}],
-          asset_id: 'vid-new',
-          assessment: {
-            type: 'quiz',
-            written_response_enabled: true,
-            questions: [{id: 'q-1', timestamp_ms: 1000, type: 'multiple_choice', question: 'Sign?', choices: ['A', 'B'], correct_choice: 0}]
-          }
+          comments: [
+            instruction(owner, 'c-1', 'Quiz prompt'),
+            instruction(owner, 'c-video', null, [{instanceId: 'video-1', assetId: 'vid-new', durationMs: 5000}])
+          ],
+          quiz_mode: true,
+          annotations: [{
+            id: 'q-1', owner, authorId: 'teacher-1', authorRole: 'teacher', purpose: 'quizQuestion', status: 'published',
+            videoInstanceId: 'video-1', timestampMs: 1000, createdAt: 1000, updatedAt: 1000,
+            content: {richText: createRichTextParagraph('Sign?'), videos: []},
+            question: {format: 'multiple_choice', options: [{id: 'a', text: 'A'}, {id: 'b', text: 'B'}], correctOptionId: 'a'}
+          }]
         }
-      : {comments: [{id: 'c-1', author_role: 'teacher', body: 'Updated instruction'}]};
+      : {comments: [instruction(owner, 'c-1', 'Updated instruction')]};
 
     const result = await saveLibraryAuthoringPatch({
       accountId: 'teacher-1',
@@ -150,14 +171,16 @@ test('loadLibraryAuthoringTarget and saveLibraryAuthoringPatch support all four 
       now: 9000
     });
     assert.equal(result.status, 'saved');
-    assert.equal(result.item.comments[0].body, patch.comments[0].body);
+    assert.deepEqual(result.item.comments, patch.comments);
     assert.deepEqual(result.entry.tags, fixture.entry.tags);
     assert.equal(result.entry.favorite, fixture.entry.favorite);
-    const expectsProtected = fixture.type === 'assignment' || fixture.nodeId === 'ca-1';
     assert.equal(commits.at(-1).protectedContentChanged, expectsProtected);
+    if (expectsProtected) {
+      assert.equal(result.item.quiz_mode, true);
+      assert.deepEqual(result.item.annotations, patch.annotations);
+    }
     if (fixture.type === 'class') {
-      assert.equal(result.entry.units[0].items[1].comments[0].body, 'Keep me');
-      assert.equal(result.item.assessment.type, 'quiz');
+      assert.equal(commentDisplayText(result.entry.units[0].items[1].comments[0]), 'Keep me');
     }
     if (fixture.type === 'unit') {
       assert.equal(result.entry.items[2].id, 'u-link');
@@ -186,7 +209,7 @@ test('offline saves, lost acknowledgments, conflicts, and rejections preserve lo
     online: () => isOnline,
     commitImpl: async (box, docs, nextLibRev) => {
       if (mode === 'lost-ack') {
-        docs.set(box.id, {entry: {...entry, revision: box.revision + 1, comments: [{id: 'c-lost', body: 'Saved server-side'}]}, revision: box.revision + 1});
+        docs.set(box.id, {entry: {...entry, revision: box.revision + 1, comments: [lessonInstruction('l-off', 'c-lost', 'Saved server-side')]}, revision: box.revision + 1});
         throw Error('Network timeout after commit');
       }
       if (mode === 'conflict') {
@@ -212,11 +235,11 @@ test('offline saves, lost acknowledgments, conflicts, and rejections preserve lo
     workspace,
     entryId: 'l-off',
     nodeId: 'l-off',
-    patch: {comments: [{id: 'c-off', body: 'Draft offline'}]},
+    patch: {comments: [lessonInstruction('l-off', 'c-off', 'Draft offline')]},
     isActive: () => true
   });
   assert.equal(offlineRes.status, 'pending');
-  assert.equal(offlineRes.item.comments[0].body, 'Draft offline');
+  assert.equal(commentDisplayText(offlineRes.item.comments[0]), 'Draft offline');
 
   // Reconnect with lost ack -> attempted becomes true, save_id frozen, next patch blocked
   isOnline = true;
@@ -229,7 +252,7 @@ test('offline saves, lost acknowledgments, conflicts, and rejections preserve lo
       workspace,
       entryId: 'l-off',
       nodeId: 'l-off',
-      patch: {comments: [{id: 'c-2', body: 'Should block'}]},
+      patch: {comments: [lessonInstruction('l-off', 'c-2', 'Should block')]},
       isActive: () => true
     }),
     /pending Library change/
@@ -249,19 +272,19 @@ test('offline saves, lost acknowledgments, conflicts, and rejections preserve lo
       workspace,
       entryId: 'l-off',
       nodeId: 'l-off',
-      patch: {comments: [{id: 'c-conflict', body: 'Conflicting edit'}]},
+      patch: {comments: [lessonInstruction('l-off', 'c-conflict', 'Conflicting edit')]},
       isActive: () => true
     }),
     /Version conflict/
   );
   const conflictDoc = await workspace.get('l-off');
-  assert.equal(conflictDoc.comments[0].body, 'Conflicting edit');
+  assert.equal(commentDisplayText(conflictDoc.comments[0]), 'Conflicting edit');
   assert.equal((await workspace.records())[0].status, 'conflict');
 
   // Discard conflict reloads server snapshot cleanly
-  serverDocs.set('l-off', {entry: {...entry, revision: 3, comments: [{id: 'c-server', body: 'Server latest'}]}, revision: 3});
+  serverDocs.set('l-off', {entry: {...entry, revision: 3, comments: [lessonInstruction('l-off', 'c-server', 'Server latest')]}, revision: 3});
   await workspace.discard('l-off');
-  assert.equal((await workspace.get('l-off')).comments[0].body, 'Server latest');
+  assert.equal(commentDisplayText((await workspace.get('l-off')).comments[0]), 'Server latest');
 
   // 403 rejection throws and preserves draft
   mode = 'reject';
@@ -271,13 +294,13 @@ test('offline saves, lost acknowledgments, conflicts, and rejections preserve lo
       workspace,
       entryId: 'l-off',
       nodeId: 'l-off',
-      patch: {comments: [{id: 'c-reject', body: 'Denied edit'}]},
+      patch: {comments: [lessonInstruction('l-off', 'c-reject', 'Denied edit')]},
       isActive: () => true
     }),
     /Forbidden/
   );
   assert.equal((await workspace.records())[0].status, 'rejected');
-  assert.equal((await workspace.get('l-off')).comments[0].body, 'Denied edit');
+  assert.equal(commentDisplayText((await workspace.get('l-off')).comments[0]), 'Denied edit');
   assert.ok(encoder);
   workspace.close();
 });
@@ -330,7 +353,7 @@ test('ownership loss, read-only tabs, missing entries, and disabled reasons are 
       workspace: wrappedWorkspace,
       entryId: 'l-own',
       nodeId: 'l-own',
-      patch: {comments: [{id: 'x', body: 'Blocked'}]},
+      patch: {comments: [lessonInstruction('l-own', 'x', 'Blocked')]},
       isActive: () => active
     }),
     /read-only/i
