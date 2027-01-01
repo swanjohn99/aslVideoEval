@@ -180,7 +180,8 @@ test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal
       addEventListener(type, fn) {
         if (!listeners.has(type)) listeners.set(type, []);
         listeners.get(type).push(fn);
-      }
+      },
+      removeEventListener() {}
     },
     location: {
       search: '?type=lesson',
@@ -244,7 +245,7 @@ test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal
   });
 
   const doubles = {
-    'background-activity-ui.js': 'export function mountBackgroundActivity(){}',
+    'background-activity-ui.js': 'export function mountBackgroundActivity(){return ()=>{};}',
     'library-background-sync.js': 'export async function syncLibraryClasses(){} export async function recoverLibraryInstructions(){}',
     'library-catalog.js': 'export const createLibraryCatalog=libPageFixture.catalog;',
     'active-app-session.js': 'export const createActiveAppSession=libPageFixture.session,mountActiveAppNotice=null;',
@@ -295,7 +296,7 @@ test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal
   assert.equal(syncLocalCount, 1);
 
   // online/focus refresh is skipped while authoring session is active.
-  for (const fn of listeners.get('online') || []) fn();
+  for (const fn of listeners.get('still-studio-online') || []) fn();
   for (const fn of listeners.get('focus') || []) fn();
   await settle();
   assert.equal(refreshCount, 0);
@@ -303,7 +304,8 @@ test('library-page embedded Authoring wires mountAuthoring, media reuse/disposal
   // Back action closes embedded authoring; subsequent online/focus triggers browser.refresh.
   authoringMounted.config.actions.back();
   assert.equal(authoringDisposed, 1);
-  for (const fn of listeners.get('online') || []) fn();
+  for (const fn of listeners.get('still-studio-online') || []) fn();
+  await settle();
   for (const fn of listeners.get('focus') || []) fn();
   await settle();
   assert.equal(refreshCount, 2);

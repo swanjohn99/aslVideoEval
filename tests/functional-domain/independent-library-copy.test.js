@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {gzipSync} from 'node:zlib';
 import {registerHooks} from 'node:module';
 import {setImmediate as settle} from 'node:timers/promises';
 import {FakeIndexedDB} from '../helpers/fake-indexeddb.js';
@@ -51,11 +52,29 @@ test('background-activity-ui covers libraryWritesAvailable, online resume, and r
   const prevIndexedDB = globalThis.indexedDB;
   const prevWindow = globalThis.window;
   const prevBroadcast = globalThis.BroadcastChannel;
+  const prevWorker = globalThis.Worker;
+  globalThis.Worker = class {
+    async postMessage({bytes}) {
+      const {gunzipSync} = await import('node:zlib');
+      this.onmessage?.({data: {result: JSON.parse(gunzipSync(Buffer.from(bytes)).toString('utf8'))}});
+    }
+    terminate() {}
+  };
+  t.after(() => {
+    if (prevWorker === undefined) delete globalThis.Worker; else globalThis.Worker = prevWorker;
+  });
 
   const fakeDb = new FakeIndexedDB();
   const baseOpen = fakeDb.open.bind(fakeDb);
   fakeDb.open = (name, version) => {
     const req = baseOpen(name, version);
+    Object.defineProperty(req, 'onupgradeneeded', {
+      configurable: true,
+      get() { return this._ou; },
+      set(fn) {
+        this._ou = ev => fn?.(ev || {oldVersion: 0, newVersion: version || 1, target: req});
+      }
+    });
     Object.defineProperty(req, 'onsuccess', {
       configurable: true,
       get() { return this._os; },
@@ -234,7 +253,9 @@ test('background-activity-ui covers libraryWritesAvailable, online resume, and r
     status: 'pending',
     attempted: true,
     accepted_bytes: null,
-    bytes: new TextEncoder().encode('{}'),
+    bytes: new Uint8Array(gzipSync(Buffer.from(JSON.stringify({
+      id: 'l-1', library_type: 'lesson', title: 'Sample', revision: 0, tags: [], favorite: false, comments: []
+    })))),
     outbox: {id: 'l-1', type: 'lesson', revision: 0, save_id: 's-1', deleted: false, addCopy: true, title: 'Sample'}
   }));
   await retryBtn.onclick();
@@ -389,11 +410,20 @@ test('recovers regressed obligations in library-model, contracts, workspace-stor
   const unit = exportBranchToLibrary({title: 'Unit 1', items: [{id: 'l1', slot_id: 'is1', type: 'lesson', title: 'L1', asset_id: 'a1'}]}, 'unit');
   assert.equal(unit.library_type, 'unit');
   assert.equal(validateLibraryEntry(unit).items.length, 1);
-  const lessonWithAsset = exportBranchToLibrary({title: 'Lesson 1', asset_id: 'asset-1', comments: []}, 'lesson');
+  const lessonWithAsset = exportBranchToLibrary({
+    title: 'Lesson 1',
+    comments: [{
+      id: 'inst-1',
+      owner: {scope: 'class', classId: 'c1', itemId: 'l1'},
+      authorId: 'teacher', authorRole: 'teacher', purpose: 'instruction', status: 'published',
+      content: {richText: [], videos: [{instanceId: 'vi-1', assetId: 'asset-1'}]},
+      parentId: null, videoInstanceId: null, timestampMs: null, createdAt: 1000, updatedAt: 1000
+    }]
+  }, 'lesson');
   assert.equal(lessonWithAsset.library_type, 'lesson');
-  assert.equal(validateLibraryEntry(lessonWithAsset).asset_id, 'asset-1');
-  const lessonNullAsset = exportBranchToLibrary({title: 'Lesson Null', asset_id: null, comments: []}, 'lesson');
-  assert.equal(validateLibraryEntry(lessonNullAsset).asset_id, null);
+  assert.equal(validateLibraryEntry(lessonWithAsset).comments[0].content.videos[0].assetId, 'asset-1');
+  const lessonNullAsset = exportBranchToLibrary({title: 'Lesson Null', comments: []}, 'lesson');
+  assert.deepEqual(validateLibraryEntry(lessonNullAsset).comments, []);
 
   // library-authoring-source.js lines 5, 44
   assert.match(libraryStudioDisabledReason({readOnly: true}), /read-only/);
@@ -437,13 +467,23 @@ test('recovers regressed obligations in library-model, contracts, workspace-stor
   await adapter.load();
   const lessonPatch = await adapter.patchInstructionalContent(
     {classId: 'c1', unitId: 'u1', itemId: 'l1', kind: 'lesson'},
-    {comments: [{id: 'cm1', body: 'Note', comment_kind: 'text', timestamp: null, status: 'published', created_at: 1}]}
+    {comments: [{
+      id: 'cm1', owner: {scope: 'class', classId: 'c1', itemId: 'l1'},
+      authorId: 't1', authorRole: 'teacher', purpose: 'instruction', status: 'published',
+      content: {richText: [{type: 'p', children: [{type: 'text', text: 'Note'}]}], videos: []},
+      parentId: null, videoInstanceId: null, timestampMs: null, createdAt: 1, updatedAt: 1
+    }]}
   );
   assert.equal(lessonPatch.unchanged, false);
   await assert.rejects(
     () => adapter.patchInstructionalContent(
       {classId: 'c1', unitId: 'u1', itemId: 'a1', kind: 'assignment'},
-      {comments: [{id: 'cm2', body: 'Task', comment_kind: 'text', timestamp: null, status: 'published', created_at: 1}]}
+      {comments: [{
+        id: 'cm2', owner: {scope: 'class', classId: 'c1', itemId: 'a1'},
+        authorId: 't1', authorRole: 'teacher', purpose: 'instruction', status: 'published',
+        content: {richText: [{type: 'p', children: [{type: 'text', text: 'Task'}]}], videos: []},
+        parentId: null, videoInstanceId: null, timestampMs: null, createdAt: 1, updatedAt: 1
+      }]}
     ),
     /Go online to verify student participation/
   );
@@ -457,9 +497,10 @@ test('mountClassLibrary covers watchCopies incremental reconciliation, pending b
   const prevPrompt = globalThis.prompt;
   const prevConfirm = globalThis.confirm;
   class El {
-    constructor(tag) { this.tag = tag; this.children = []; this.fields = new Map(); this.attrs = new Map(); this.dataset = {}; this.value = ''; this.textContent = ''; this.hidden = false; this.disabled = false; this.open = false; }
+    constructor(tag) { this.tag = tag; this.children = []; this.fields = new Map(); this.attrs = new Map(); this.dataset = {}; this.value = ''; this.textContent = ''; this.hidden = false; this.disabled = false; this.open = false; this.classList = {add(){}, remove(){}, toggle(){}, contains: () => false}; }
     get childElementCount() { return this.children.length; }
-    append(...nodes) { for (const n of nodes) { if (n) { n._parent = this; this.children.push(n); } } }
+    append(...nodes) { for (const n of nodes) { if (n && typeof n === 'object') { n._parent = this; this.children.push(n); } } }
+    prepend(...nodes) { for (let i = nodes.length - 1; i >= 0; i--) { const n = nodes[i]; if (n && typeof n === 'object') { n._parent = this; this.children.unshift(n); } } }
     after(node) { this.append(node); }
     remove() { if (this._parent) this._parent.children = this._parent.children.filter(c => c !== this); }
     insertBefore(node, ref) {
@@ -472,8 +513,24 @@ test('mountClassLibrary covers watchCopies incremental reconciliation, pending b
     setAttribute(k, v) { this.attrs.set(k, String(v)); }
     replaceChildren(...nodes) { this.children = nodes.map(n => { n._parent = this; return n; }); }
     querySelector(sel) {
-      if (!this.fields.has(sel)) { const c = new El(sel); c._parent = this; this.fields.set(sel, c); }
-      return this.fields.get(sel);
+      if (this.fields.has(sel)) return this.fields.get(sel);
+      const attrMatch = /^\[([a-z0-9-]+)\]$/.exec(sel);
+      if (attrMatch) {
+        const attrName = attrMatch[1];
+        const dataKey = attrName.startsWith('data-') ? attrName.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase()) : null;
+        const find = node => {
+          for (const c of node.children || []) {
+            if (c.attrs?.has(attrName) || (dataKey && Object.hasOwn(c.dataset || {}, dataKey))) return c;
+            const nested = find(c);
+            if (nested) return nested;
+          }
+          return null;
+        };
+        const found = find(this);
+        if (found) return found;
+      }
+      const c = new El(sel); c._parent = this; this.fields.set(sel, c);
+      return c;
     }
     querySelectorAll(sel) {
       if (sel === ':scope > [data-library-entry-id]') return this.children.filter(c => c.dataset?.libraryEntryId);
@@ -483,6 +540,7 @@ test('mountClassLibrary covers watchCopies incremental reconciliation, pending b
   }
   globalThis.document = {
     createElement: tag => new El(tag),
+    createElementNS: (_ns, tag) => new El(tag),
     getElementById: id => ({content: {firstElementChild: {cloneNode: () => new El(id)}}})
   };
   let promptReply = 'Renamed Unit';
