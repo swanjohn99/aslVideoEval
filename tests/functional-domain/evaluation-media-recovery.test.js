@@ -46,6 +46,8 @@ class FakeEl extends EventTarget {
   }
   get parentElement() { return this._parent || null; }
   set parentElement(p) { this._parent = p; }
+  get childNodes() { return this.children; }
+  get firstChild() { return this.children[0] || null; }
   get childElementCount() { return this.children.length; }
   get firstElementChild() { return this.children[0] || this.fields.get('first') || (this.fields.set('first', new FakeEl('div')), this.fields.get('first')); }
   append(...nodes) { for (const n of nodes) { if (n) { n._parent = this; this.children.push(n); } } }
@@ -57,6 +59,8 @@ class FakeEl extends EventTarget {
     if (i >= 0) this.children.splice(i, 1);
     const at = ref ? this.children.indexOf(ref) : -1;
     if (at < 0) this.children.push(node); else this.children.splice(at, 0, node);
+    node._parent = this;
+    return node;
   }
   replaceChildren(...nodes) { this.children = nodes.filter(Boolean); for (const n of this.children) n._parent = this; }
   replaceWith() {}
@@ -153,6 +157,7 @@ function createEvaluationHarness(t, mount = mountTeacherEvaluation) {
   const doc = Object.assign(new EventTarget(), {
     activeElement: null,
     createElement: tag => { const el = new FakeEl(tag); el.ownerDocument = doc; return el; },
+    createTextNode: textContent => ({nodeType: 3, textContent}),
     getElementById: id => id === 'feedback-panel' ? tpl : null
   });
   const tpl = new FakeEl('section', 'feedback-panel');

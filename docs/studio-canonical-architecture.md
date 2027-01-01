@@ -16,7 +16,7 @@ All Studio content is represented by two strictly allowlisted, JSON-native recor
 - **`Annotation`**:
   - Fields: `id`, `owner`, `authorId`, `authorRole`, `purpose`, `videoInstanceId`, `timestampMs`, `content`, `status`, `createdAt`, `updatedAt` (optional `endTimestampMs`, `category`, `label`, `privateNote`).
   - Active purposes: `timedInstruction` (targets an instructional video placement) and `timedFeedback` (targets a student `videoSubmission` video placement). `quizQuestion` is reserved and rejected at write boundaries until Phase 2.
-  - `privateNote` is teacher-private and stripped by `projectAnnotationForStudent`.
+  - `privateNote` is available on teacher-owned `timedFeedback` annotations. A note alone is saved in the teacher document and has no student-visible timestamp. `projectAnnotationForStudent` omits the field and drops annotations with no public content. A legacy `private_note` on an otherwise canonical annotation is read as the same teacher-only field and normalized on save. This does not migrate pre-v2 feedback without a canonical video target.
   - Millisecond timestamps (`timestampMs`) are converted to seconds only at the player boundary (`convertMsToSeconds` / `convertSecondsToMs`).
 
 ## 2. Centralized Policy (`shared/classes-data/studio-policy.js`)

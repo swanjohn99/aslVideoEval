@@ -5,10 +5,12 @@ import {clearMediaPlayer} from './media-session.js';
 import {createFeedbackHandoff} from './feedback-handoff.js';
 import {recordStudentSubmission} from './student-recorder.js';
 import {
+  annotationPrivateNote,
   commentDisplayText,
   convertMsToSeconds,
   convertSecondsToMs,
   createRichTextParagraph,
+  hasAnnotationContent,
   hasPublicAnnotationContent,
   nextRecordUpdatedAt
 } from '../shared/classes-data/studio-records.js';
@@ -108,6 +110,8 @@ export function mountTeacherEvaluation(root, {
   const mounted = cloneEvaluationPanelDom(root);
   if (!mounted) return null;
   const {panel, $, preview} = mounted;
+  const privateNote = $('private-note');
+  const privateNoteEditor = privateNote?.closest('details');
 
   const status = root.ownerDocument.createElement('p');
   status.setAttribute('role', 'status');
@@ -271,7 +275,7 @@ export function mountTeacherEvaluation(root, {
     const exists = isQuizReview()
       ? Boolean(context.getQuestionFeedback?.(key))
       : context.entries.some(e => e.id === item.id);
-    if (hasPublicAnnotationContent(item) || exists) {
+    if (hasAnnotationContent(item) || exists) {
       pending.set(key, structuredClone(item));
     } else {
       pending.delete(key);
@@ -343,7 +347,7 @@ export function mountTeacherEvaluation(root, {
       if (index >= 0) {
         all[index] = item;
         unsaved.add(item.id);
-      } else if (hasPublicAnnotationContent(item)) {
+      } else if (hasAnnotationContent(item)) {
         all.push(item);
         unsaved.add(item.id);
       }
@@ -369,6 +373,7 @@ export function mountTeacherEvaluation(root, {
     const fixedTimestamp = isQuizReview();
     if ($('feedback-start')) $('feedback-start').readOnly = locked || fixedTimestamp;
     if ($('feedback-note')) $('feedback-note').readOnly = locked;
+    if (privateNote) privateNote.readOnly = locked;
     for (const id of ['editor-upload', 'editor-record', 'done-feedback', 'remove-feedback']) {
       if ($(id)) $(id).disabled = locked;
     }
@@ -638,6 +643,8 @@ export function mountTeacherEvaluation(root, {
     const publishedText = $('published-feedback-text');
     const noteOptional = noteLabel ? noteLabel.querySelector('.optional') : null;
     removeClipButton = null;
+    if (privateNoteEditor) privateNoteEditor.hidden = !editable || item?.purpose !== 'timedFeedback';
+    if (privateNote) privateNote.value = editable ? annotationPrivateNote(item) : '';
 
     if (quizReview) {
       renderQuizReviewMode({automatic, editable, noteOptional, clipEditControls, clipPreview, publishedText});
@@ -770,7 +777,7 @@ export function mountTeacherEvaluation(root, {
       }
       target.question = q;
     }
-    if (!hasPublicAnnotationContent(target)) throw Error('Add text or a video before saving.');
+    if (!hasAnnotationContent(target)) throw Error('Add text, a video, or a private note before saving.');
   }
 
   function applyPersistedSelection(entry, remove) {
@@ -848,7 +855,7 @@ export function mountTeacherEvaluation(root, {
   async function done(operation) {
     if (!canEdit()) throw Error('The selected video changed or is locked.');
     const saved = context.entries.some(e => e.id === item.id);
-    if (!hasPublicAnnotationContent(item)) {
+    if (!hasAnnotationContent(item)) {
       if (saved) throw Error('Remove this item to delete its content.');
       pending.delete(item.id);
       item = null;
@@ -997,6 +1004,15 @@ export function mountTeacherEvaluation(root, {
       updateEditorControls();
       renderTimeline();
     };
+    if (privateNote) privateNote.oninput = () => {
+      if (!canMutate() || item?.purpose !== 'timedFeedback') return;
+      delete item.private_note;
+      if (privateNote.value.trim()) item.privateNote = privateNote.value;
+      else delete item.privateNote;
+      item.updatedAt = nextRecordUpdatedAt(item);
+      updateEditorControls();
+      renderTimeline();
+    };
     $('done-feedback').onclick = () => void run(done);
     publish.onclick = () => void run(operation => persist(operation, 'published'));
     const handleRemoveFeedbackOperation = async operation => {
@@ -1128,6 +1144,7 @@ export function mountTeacherEvaluation(root, {
   if (!allowAuthoring) {
     $('feedback-clip-edit-controls').remove();
     $('feedback-text-editor').remove();
+    privateNoteEditor?.remove();
     $('done-feedback').parentElement.remove();
     quizFields.remove();
     captureTimeBtn.remove();

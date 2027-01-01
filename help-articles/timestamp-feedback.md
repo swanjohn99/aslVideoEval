@@ -13,6 +13,8 @@ summary: Add and review timestamped feedback markers on ASL videos, including at
 3. Add a written note, record a signed demonstration clip, or select **Add from Library** to reuse text or video from the Feedback Library.
 4. Select **Done** to save your feedback and resume the video. If you select **Done** on an empty new entry, playback resumes without saving or locking the student's submission.
 
+Open **Private instructor note** to save a note for yourself at the same timestamp. Publishing feedback shares the public text and clip with the student. The private note stays with the teacher's copy.
+
 ## Reusing feedback in the Feedback Library (Teachers) {#feedback-library}
 
 Select **Save to Library** once to copy your public text, video, or both. A brief message confirms the save or tells you when sync is pending. The Feedback Library uses the start of your text as the title, or a dated title for video alone. The timestamp, student answer and quiz question stay with the original.

@@ -75,6 +75,8 @@ const ANNOTATION_OPTIONAL_KEYS = Object.freeze([
   'endTimestampMs',
   'category',
   'label',
+  'privateNote',
+  'private_note',
   'question',
   'questionId'
 ]);
@@ -202,6 +204,16 @@ export function hasMeaningfulContent(content) {
 export function hasPublicAnnotationContent(annotation) {
   return hasMeaningfulContent(annotation?.content) ||
     (typeof annotation?.label === 'string' && Boolean(annotation.label.trim()));
+}
+
+export function annotationPrivateNote(annotation) {
+  if (annotation?.purpose !== 'timedFeedback') return '';
+  const note = annotation.privateNote ?? annotation.private_note;
+  return typeof note === 'string' ? note : '';
+}
+
+export function hasAnnotationContent(annotation) {
+  return hasPublicAnnotationContent(annotation) || Boolean(annotationPrivateNote(annotation).trim());
 }
 
 export function hasCanonicalQuizQuestions(item, {publishedOnly = false} = {}) {
@@ -346,7 +358,7 @@ export function validateAnnotation(record, {
     validated.responseLibraryId = record.responseLibraryId;
   }
   validateAnnotationDetails(record, validated, timestampMs, maxDurationMs);
-  if (!hasPublicAnnotationContent(validated)) {
+  if (!hasAnnotationContent(validated)) {
     fail('Annotation requires text, a label, or a video.');
   }
   canonicalJson(validated);
@@ -651,6 +663,13 @@ function validateAnnotationDetails(record, validated, timestampMs, maxDurationMs
   if (own(record, 'label') && record.label !== null) {
     string(record.label, 'Annotation label');
     validated.label = record.label.slice(0, 200);
+  }
+  if (own(record, 'privateNote') || own(record, 'private_note')) {
+    if (record.purpose !== 'timedFeedback') fail('Only timed feedback can have private notes.');
+    const rawNote = record.privateNote ?? record.private_note;
+    if (rawNote != null) string(rawNote, 'Annotation private note');
+    const note = annotationPrivateNote(record);
+    if (note.trim()) validated.privateNote = note;
   }
   if (record.purpose === 'quizQuestion') {
     if (!own(record, 'question') || !record.question) {

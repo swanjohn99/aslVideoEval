@@ -2,6 +2,7 @@
 // canonical generalFeedback Comments and timedFeedback Annotations.
 import {
   RECORD_SCHEMA_VERSION,
+  hasAnnotationContent,
   hasPublicAnnotationContent
 } from '../shared/classes-data/studio-records.js';
 import {
@@ -69,7 +70,7 @@ export function feedbackDocument(input = {}) {
     : [];
   const annotations = Array.isArray(input?.annotations)
     ? input.annotations
-      .filter(a => a && a.purpose === 'timedFeedback' && hasPublicAnnotationContent(a))
+      .filter(a => a && a.purpose === 'timedFeedback' && hasAnnotationContent(a))
       .map(copy)
     : [];
   return {schemaVersion: RECORD_SCHEMA_VERSION, comments, annotations};
@@ -1099,10 +1100,13 @@ export function createTeacherFeedbackStore(options = {}) {
       mediaJobId = null,
       mediaAttachment = null
     }) {
-      if (!annotation || annotation.purpose !== 'timedFeedback' || !hasPublicAnnotationContent(annotation)) {
-        throw new Error('Add text or a video before saving timed feedback.');
-      }
       const shouldPublish = Boolean(publish);
+      if (!annotation || annotation.purpose !== 'timedFeedback' || !hasAnnotationContent(annotation)) {
+        throw new Error('Add text, a video, or a private note before saving timed feedback.');
+      }
+      if (shouldPublish && !hasPublicAnnotationContent(annotation)) {
+        throw new Error('Add public feedback before publishing.');
+      }
       const nextAnnotation = copy(annotation);
       if (shouldPublish) nextAnnotation.status = 'published';
       return enqueueOperation({
