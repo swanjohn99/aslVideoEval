@@ -218,7 +218,12 @@ test('preview.js read-only Classes tab wires amber header, View in Studio, disab
       addEventListener() {}
     },
     location: {search: '', origin: 'https://example.invalid'},
-    window: {addEventListener: (name, fn) => { listeners[name] = fn; }},
+    window: {
+      addEventListener: (name, fn) => { listeners[name] = fn; },
+      removeEventListener: (name, fn) => {
+        if (listeners[name] === fn) delete listeners[name];
+      }
+    },
     prompt: () => 'Class Title',
     alert() {},
     confirm: () => true,
