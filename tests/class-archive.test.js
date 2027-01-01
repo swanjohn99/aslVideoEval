@@ -21,29 +21,29 @@ const responses=[
   {student_id:'other',class_id:course.id,assignment_id:'a',submitted_at:1,submitted_data:{written:{text:'other student secret'}}},
   {student_id:ownerId,class_id:'other-class',assignment_id:'a',submitted_at:1,submitted_data:{written:{text:'wrong class secret'}}}
 ];
-test('archive projection denies instruction by default and excludes other students and private records',()=>{
+const deferred={code:'ARCHIVE_DEFERRED',status:503};
+
+// Playback and format tests use the shape of an already completed archive.
+function existingArchiveManifest(assetIds=[]){
+  return {
+    format:'clipresponse-class-archive-manifest',version:1,owner_id:ownerId,
+    created_at:1,class_revision:1,includes_instructional_content:false,
+    course:{id:course.id,title:course.title,publication_state:'published',units:[]},
+    responses:[],threads:[],asset_ids:assetIds
+  };
+}
+
+test('archive projection is deferred when a class contains student responses and private records',()=>{
   const args={course,ownerId,responses,includeInstructions:true,revision:1,threads:[
     {student_id:ownerId,class_id:course.id,lesson_id:'a',comments:[{id:'own',body:'own comment',status:'published'},{id:'d',body:'draft secret',status:'draft'}],teacher_replies:[{id:'r',target_comment_id:'own',body:'my feedback'},{id:'other-r',target_comment_id:'other',body:'other reply secret'}]},
     {student_id:'other',class_id:course.id,lesson_id:'a',comments:[{id:'other',body:'other thread secret'}]}
   ]};
-  const result=projectClassArchive(args);
-  assert.equal(result.includes_instructional_content,false);
-  assert.equal(result.course.units[0].items.length,1);
-  assert.equal(result.course.units[0].items[0].asset_id,undefined);
-  assert.equal(result.responses.length,1);
-  assert.equal(result.responses[0].submitted_data.video.asset_id,'own-video');
-  assert.equal(result.responses[0].published_feedback_data.written,'returned');
-  assert.equal(result.threads.length,1);
-  assert.equal(result.threads[0].teacher_replies.length,1);
-  assert.doesNotMatch(JSON.stringify(result),/secret|unpublished|private_note|teacher-video/);
-  const allowed=projectClassArchive({...args,course:{...course,allow_content_export:true}});
-  assert.equal(allowed.includes_instructional_content,true);
-  assert.equal(allowed.course.units[0].items[0].asset_id,'teacher-video');
-  assert.equal(allowed.course.units[0].items[0].comments.length,1);
-  assert.equal(projectClassArchive({...args,course:{...course,allow_content_export:true},includeInstructions:false}).includes_instructional_content,false);
+  assert.throws(()=>projectClassArchive(args),deferred);
+  assert.throws(()=>projectClassArchive({...args,course:{...course,allow_content_export:true}}),deferred);
+  assert.throws(()=>projectClassArchive({...args,course:{...course,allow_content_export:true},includeInstructions:false}),deferred);
 });
 test('archive signature and completion seal bind the original account',async()=>{
-  const manifest=projectClassArchive({course,ownerId,revision:1});
+  const manifest=existingArchiveManifest();
   const {payload,signature}=await signArchiveManifest(secret,manifest);
   assert.deepEqual(await verifyArchiveManifest(secret,ownerId,payload,signature),manifest);
   await assert.rejects(verifyArchiveManifest(secret,'other',payload,signature),/original account/);
@@ -56,7 +56,7 @@ test('archive signature and completion seal bind the original account',async()=>
   assert.notEqual(await deriveArchiveAccountKey(secret,ownerId),await deriveArchiveAccountKey(secret,'other'));
 });
 test('archive round trip verifies every logical permission, deduplicates bytes and rejects tampering',async()=>{
-  const manifest={...projectClassArchive({course,ownerId,revision:1}),asset_ids:['a','b']};
+  const manifest=existingArchiveManifest(['a','b']);
   const envelope=await signArchiveManifest(secret,manifest),key=await importArchiveKey(await deriveArchiveAccountKey(secret,ownerId));
   const bytes=new TextEncoder().encode('original video bytes');
   const digest=await computeContentFingerprint({totalBytes:bytes.length,partHashes:[await hashChunk(bytes)]});
@@ -81,36 +81,21 @@ test('archive round trip verifies every logical permission, deduplicates bytes a
 });
 
 
-test('archive includes authorized class-wide teacher broadcasts without drafts, quizzes, duplicates or cross-class content',()=>{
+test('archive projection defers class-wide broadcasts even when teacher content export is permitted',()=>{
   const input={course:{...course,allow_content_export:true},ownerId,includeInstructions:true,teacherComments:[
     {class_id:course.id,lesson_id:'a',comments:[{id:'instruction',body:'duplicate'}, {id:'broadcast',body:'Published broadcast',asset_id:'broadcast-video'}, {id:'draft-broadcast',body:'secret',status:'draft'}, {id:'quiz-broadcast',question:{correct_answer:'secret'} }]},
     {class_id:course.id,lesson_id:'hidden',comments:[{id:'hidden-broadcast',body:'secret'}]},
     {class_id:'other',lesson_id:'a',comments:[{id:'foreign',body:'secret'}]}
   ]};
-  const result=projectClassArchive(input);
-  assert.deepEqual(result.course.units[0].items[0].comments.map(c=>c.id),['instruction','broadcast']);
-  assert.doesNotMatch(JSON.stringify(result),/secret|duplicate/);
-  assert.equal(projectClassArchive({...input,includeInstructions:false}).course.units[0].items[0].comments,undefined);
-  assert.equal(projectClassArchive({...input,course}).course.units[0].items[0].comments,undefined);
+  assert.throws(()=>projectClassArchive(input),deferred);
+  assert.throws(()=>projectClassArchive({...input,includeInstructions:false}),deferred);
+  assert.throws(()=>projectClassArchive({...input,course}),deferred);
 });
 
-test('archive acquisition loads teacher broadcast BLOBs only for requested instructional content',async()=>{
-  const zip=async value=>Array.from(new Uint8Array(await new Response(new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()));
-  const teacher_data=await zip({...course,allow_content_export:true});
-  const teacher_comments_data=await zip([{id:'broadcast',body:'Published broadcast',asset_id:'broadcast-video'}]);
-  const batches=[];
-  const db={prepare(sql){return {sql,bind(...args){return {sql,args,first:async()=>({teacher_revision:1})};}};},async batch(statements){
-    batches.push(statements);
-    return [{results:[{teacher_data,teacher_revision:1}]},{results:[]},{results:[]},...(statements.length===4?[{results:[{class_id:course.id,lesson_id:'a',teacher_comments_data,total_rows:1,total_bytes:teacher_comments_data.length}]}]:[])];
-  }};
-  const own=await loadClassArchiveManifest(db,ownerId,course.id);
-  assert.equal(batches[0].length,3);
-  assert.deepEqual(own.asset_ids,[]);
-  const full=await loadClassArchiveManifest(db,ownerId,course.id,{includeInstructions:true});
-  assert.equal(batches[1].length,4);
-  assert.match(batches[1][3].sql,/lesson_teacher_comment_blobs/);
-  assert.deepEqual(batches[1][3].args.slice(0,2),[ownerId,course.id]);
-  assert.ok(full.asset_ids.includes('broadcast-video'));
+test('archive acquisition returns 503 before accessing class or teacher broadcast records',async()=>{
+  const db={prepare(){assert.fail('Deferred archive acquisition must not query class data.');}};
+  await assert.rejects(loadClassArchiveManifest(db,ownerId,course.id),deferred);
+  await assert.rejects(loadClassArchiveManifest(db,ownerId,course.id,{includeInstructions:true}),deferred);
 });
 
 const docId='attachment:11111111-1111-1111-1111-111111111111';
@@ -133,7 +118,7 @@ async function buildArchive({blobs,key,envelope,finalize}){
 }
 
 test('adversarial: valid account key with substituted media and recomputed descriptor/AEAD records is rejected on import (#359)',async()=>{
-  const manifest={...projectClassArchive({course,ownerId,revision:1}),asset_ids:['a',docId]};
+  const manifest=existingArchiveManifest(['a',docId]);
   const envelope=await signArchiveManifest(secret,manifest);
   const key=await importArchiveKey(await deriveArchiveAccountKey(secret,ownerId));
   const origA=utf8('authentic video bytes'),origDoc=utf8('authentic pdf bytes');
@@ -158,7 +143,7 @@ test('adversarial: valid account key with substituted media and recomputed descr
 });
 
 test('adversarial: forged duplicate alias is rejected while legitimate duplicate aliases succeed (#359)',async()=>{
-  const manifest={...projectClassArchive({course,ownerId,revision:1}),asset_ids:['a','b']};
+  const manifest=existingArchiveManifest(['a','b']);
   const envelope=await signArchiveManifest(secret,manifest);
   const key=await importArchiveKey(await deriveArchiveAccountKey(secret,ownerId));
   const bytesA=utf8('video A bytes'),bytesB=utf8('video B bytes (different)');
@@ -211,7 +196,7 @@ test('adversarial: finalization enforces per-asset authorization, exact coverage
   const serverDigest=await verifyArchiveFinalizeMedia({}, {id:ownerId}, assetIds, goodDigest, resolvers);
   assert.equal(serverDigest,goodDigest);
 
-  const manifest={...projectClassArchive({course,ownerId,revision:1}),asset_ids:assetIds};
+  const manifest=existingArchiveManifest(assetIds);
   const envelope=await signArchiveManifest(secret,manifest);
   const completion=await sealArchiveCompletion(secret,envelope.signature,serverDigest);
 
@@ -226,7 +211,7 @@ test('adversarial: finalization enforces per-asset authorization, exact coverage
 });
 
 test('class-archive-api sends X-Archive-Media-Digest on finalize and verify (#359)',async t=>{
-  const manifest={...projectClassArchive({course,ownerId,revision:1}),asset_ids:['a']};
+  const manifest=existingArchiveManifest(['a']);
   const envelope=await signArchiveManifest(secret,manifest);
   const rawKey=await deriveArchiveAccountKey(secret,ownerId);
   const clip=utf8('api test video');
@@ -266,7 +251,7 @@ test('class-archive-api sends X-Archive-Media-Digest on finalize and verify (#35
 });
 
 test('inspectClassArchive rejects valid AEAD media whose bytes do not match its descriptor digest (#359)',async()=>{
-  const manifest={...projectClassArchive({course,ownerId,revision:1}),asset_ids:['a']};
+  const manifest=existingArchiveManifest(['a']);
   const envelope=await signArchiveManifest(secret,manifest);
   const key=await importArchiveKey(await deriveArchiveAccountKey(secret,ownerId));
   const nonce=crypto.getRandomValues(new Uint8Array(16));
