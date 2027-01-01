@@ -8,8 +8,8 @@ const origin='https://clipresponse-staging.michelle-boruah.workers.dev';
 const teacherClass=id=>'/api/classes-data/teacher/classes/'+id;
 const fixture=()=>personalCloudflareFixture({bindings:{APP_ORIGIN:origin,CLASSES_DATA_ENABLED:'1'},requestOrigin:origin});
 async function saveClass(app,owner,id,title,{published=false,revision=0}={}){
-  const course={id,title,publication_state:published?'published':'draft',starts_at:published?Date.now()+86400000:null,
-    ends_at:null,revision,timezone:'UTC',deadline_time:'23:59',tags:[],favorite:false,units:[]};
+  const course={id,title,publication_state:published?'published':'draft',starts_at:Date.now()+86400000,
+    ends_at:Date.now()+7*86400000,revision,timezone:'UTC',deadline_time:'23:59',tags:[],favorite:false,units:[]};
   const {teacher_bytes,student_bytes,active}=await encodeClass(course);
   const studentLength=student_bytes?.byteLength??0;
   const body=new Uint8Array(teacher_bytes.byteLength+studentLength);

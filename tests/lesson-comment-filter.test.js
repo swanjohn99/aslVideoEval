@@ -60,7 +60,7 @@ test('assignment discussion uses a fixed accessible instructions header and a se
   const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8').replace(/>\s+</g, '><');
   assert.match(html, /<header class="unit-comments-header">.*?data-refresh[^>]*>↻ Refresh<\/button>.*?data-panel-side-toggle.*?data-instructions-toggle aria-expanded="false" aria-controls="unit-assignment-instructions".*?<\/header>/);
   assert.match(src, /\[data-discussion-heading\]/);
-  assert.match(src, /'Student Submissions'/);
+  assert.match(src, /'Student submissions'/);
   assert.match(src, /'Your responses'/);
   assert.match(html, /<div class="unit-instructions-actions" data-assignment-instructions-heading hidden><h2>.*?<\/h2>[\s\S]*?data-fixed-add-instruction[^>]*>\+ Add instruction<\/button>/);
   assert.match(css, /\.assignment-instructions-header \.unit-instructions-actions\{[^}]*display:flex;[^}]*flex-wrap:wrap;[^}]*align-items:center;[^}]*max-width:100%/);
@@ -171,7 +171,7 @@ test('teacher and student Studio share one permanent toolbar with ordered contro
   const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8').replace(/>\s+</g, '><');
   const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../web/teacher-studio-navigation.css', import.meta.url), 'utf8');
-  assert.match(html, /id="video-list-panel"[^>]*><div id="studio-panel-toolbar"[^>]*><button id="studio-panel-refresh"[^>]*>Refresh<\/button><div id="studio-content-tabs"[^>]*><button id="studio-lessons-tab"[^>]*>Lesson<\/button><button id="studio-assignments-tab"[^>]*>Assignment<\/button><\/div><div[^>]*><button[^>]*data-studio-panel-side="left"[^>]*>Left<\/button><button[^>]*data-studio-panel-side="right"[^>]*>Right<\/button>/);
+  assert.match(html, /id="video-list-panel"[^>]*><div id="studio-panel-toolbar"[^>]*><div id="studio-content-tabs"[^>]*><button id="studio-lessons-tab"[^>]*>All lessons<\/button><button id="studio-assignments-tab"[^>]*>All assignments<\/button><\/div><button id="studio-panel-refresh"[^>]*>.*?Refresh.*?<\/button><button id="studio-panel-move"[^>]*>.*?Move left.*?Move right.*?<\/button>/);
   assert.match(app, /\$\('studio-panel-toolbar'\)\.hidden=!teacher/);
   assert.match(app, /bindClick\('studio-panel-refresh',/);
   assert.match(css, /\.studio-panel-toolbar\{[^}]*flex:0 0 auto/);

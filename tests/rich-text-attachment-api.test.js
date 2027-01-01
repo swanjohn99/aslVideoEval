@@ -28,7 +28,7 @@ test('private attachment uploads preserve bytes, download-only headers and class
   const app=await personalCloudflareFixture({bindings:{CLASSES_DATA_ENABLED:'1',APP_ORIGIN:'https://personal.test'}});t.after(()=>app.close());
   const teacher=await app.account('teacher'),student=await app.account('student'),outsider=await app.account('outsider');
   const run=(sql,...args)=>app.db.prepare(sql).bind(...args).run();
-  const file={type:'attachment',id:'attachment:'+crypto.randomUUID(),name:'example.html',size:4,created_at:Date.now()};
+  const file={type:'attachment',id:'attachment:'+crypto.randomUUID(),name:'example.pdf',size:4,created_at:Date.now()};
   const upload='/api/attachments/upload/'+encodeURIComponent(file.id);
   const media='/media/'+encodeURIComponent(file.id);
   const permission='/api/attachments/permission/'+encodeURIComponent(file.id)+'?version='+encodeURIComponent(file.id);
@@ -42,13 +42,15 @@ test('private attachment uploads preserve bytes, download-only headers and class
   assert.equal((await app.api(media,{cookie:student.cookie})).status,403);
   const now=Date.now();
   const assignment={id:'assignment',type:'assignment',title:'Assignment',publication_state:'draft',starts_at:null,ends_at:null,
-    description:[{type:'paragraph',children:[{type:'text',text:'Download this'},file]}],
-    asset_id:null,group_id:'assignment',version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,
+    comments:[{id:'comment-1',owner:{scope:'class',classId:'class',itemId:'assignment'},authorId:teacher.id,authorRole:'teacher',
+      purpose:'instruction',status:'published',parentId:null,videoInstanceId:null,timestampMs:null,createdAt:now,updatedAt:now,
+      content:{richText:[{type:'p',children:[{type:'text',text:'Download this'},file]}],videos:[]}}],
+    group_id:'assignment',version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,
     assessment:{type:'submission',response_mode:'written',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}};
   assignment.definition_revision=await definitionRevision(assignment);
   const course={id:'class',title:'Class',timezone:'UTC',deadline_time:'23:59',tags:[],favorite:false,
-    publication_state:'published',starts_at:now-1000,ends_at:null,
-    units:[{id:'unit',title:'Unit',publication_state:'published',starts_at:now-1000,ends_at:null,items:[assignment]}]};
+    publication_state:'published',starts_at:now-1000,ends_at:now+7*86400000,
+    units:[{id:'unit',title:'Unit',publication_state:'published',starts_at:now-1000,ends_at:now+7*86400000,items:[assignment]}]};
   await saveClass(app,teacher,course,0);
   await run('INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES(?,?,?,?,?)','member','class',student.email,student.id,now);
   assert.equal((await app.api(media,{cookie:student.cookie})).status,403);

@@ -23,7 +23,7 @@ test('breadcrumb shows classes in the current cloud role without suffixes', () =
 test('switching views is explicit, avoids repeat requests, and saves account preference', () => {
   assert.match(app, /next === storage\.view\) return/);
   assert.match(source('web/account-menu.js'), /if\(mode.disabled\)return/);
-  assert.match(app, /storage\.request\('\/api\/lms\/studio-view', \{method: 'PUT'/);
+  assert.match(app, /storage\.request\('\/api\/lms\/studio-view',\s*\{method:\s*'PUT'/);
   assert.match(source('web/account-menu.js'), /finally\{mode.disabled=false;\}/);
 });
 
@@ -54,5 +54,5 @@ test('no-class welcome uses the same panel in both modes, based on membership ra
   assert.match(app, /You are currently in Student mode\. You are not part of any class as a student\./);
   assert.match(app, /welcome\.hidden = !emptyMode/);
   assert.match(app, /welcome\.querySelector\('p'\)\.innerHTML = emptyMode === 'teacher'/);
-  assert.match(app, /hidden !== !emptyClassesMode\(\)/);
+  assert.match(app, /hidden\s*!==\s*!emptyClassesMode\(\)/);
 });
