@@ -893,6 +893,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   const videoSelectedEl = $('[data-video-selected]');
   const previewButton = $('[data-preview-feedback]');
   const removeVideoButton = $('[data-remove-feedback]');
+  const publishButton = $('[data-submit]');
   const saveDraftButton = $('[data-save-draft]');
   const markersEl = $('[data-markers]');
   const focusedTextSection = $('[data-focused-text]');
@@ -1146,6 +1147,17 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
   function initComposerEditor() {
     const editor = createCommentEditor({
       storage,
+      onPendingChange: pending => {
+        for (const button of [publishButton, saveDraftButton]) {
+          if (!button) continue;
+          button.disabled = pending;
+          if (pending) button.setAttribute('aria-busy', 'true');
+          else button.removeAttribute('aria-busy');
+        }
+        const message = 'Preparing attachments…';
+        if (pending) say(message);
+        else if (statusEl?.textContent === message) say('');
+      },
       onChange: () => {
         syncComposerSeparation();
         persistDraft();
@@ -4066,7 +4078,7 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       return Boolean(
         posting ||
         recordingActive ||
-        (composerOpen && (pendingFile || hasUnsavedComposerDraft(currentComposerDraftPayload().draft))) ||
+        (composerOpen && (composerEditor.hasPending() || pendingFile || hasUnsavedComposerDraft(currentComposerDraftPayload().draft))) ||
         teacherEvaluation?.hasPendingWork?.()
       );
     },

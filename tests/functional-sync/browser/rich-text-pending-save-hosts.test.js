@@ -366,21 +366,26 @@ test('Studio discussion host blocks instruction publish and draft save while pre
         subscribe: () => () => {}
       },
       async saveAttachment(file, {signal}) {
-        signal?.addEventListener('abort', () => abortedSignals.push(true), {once: true});
-        await new Promise(resolve => { releaseNext = resolve; });
-        if (signal?.aborted) {
-          throw Object.assign(new Error('Cancelled'), {name: 'AbortError', code: 'IMAGE_CANCELLED'});
+        const reportAbort = () => abortedSignals.push(true);
+        signal?.addEventListener('abort', reportAbort, {once: true});
+        try {
+          await new Promise(resolve => { releaseNext = resolve; });
+          if (signal?.aborted) {
+            throw Object.assign(new Error('Cancelled'), {name: 'AbortError', code: 'IMAGE_CANCELLED'});
+          }
+          const prepared = await prepareAttachmentImage(file, {signal});
+          const node = {
+            type: 'attachment',
+            id: 'attachment:' + crypto.randomUUID(),
+            name: prepared.file.name,
+            size: prepared.file.size,
+            created_at: Date.now()
+          };
+          stored.set(node.id, prepared.file);
+          return node;
+        } finally {
+          signal?.removeEventListener('abort', reportAbort);
         }
-        const prepared = await prepareAttachmentImage(file, {signal});
-        const node = {
-          type: 'attachment',
-          id: 'attachment:' + crypto.randomUUID(),
-          name: prepared.file.name,
-          size: prepared.file.size,
-          created_at: Date.now()
-        };
-        stored.set(node.id, prepared.file);
-        return node;
       }
     };
 
