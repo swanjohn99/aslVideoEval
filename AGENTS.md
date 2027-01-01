@@ -14,6 +14,8 @@ Confirm the actual branch/ref and its tip first, then read only the guides that 
 | API, schema, storage, or new feature design | [docs/software-design-guidelines.md](docs/software-design-guidelines.md) (plus [docs/classes-per-class-storage.md](docs/classes-per-class-storage.md) and [docs/classes-local-first-startup.md](docs/classes-local-first-startup.md) for Classes storage/startup). |
 | Product behavior or UI changes | [docs/business-rules.md](docs/business-rules.md) and/or [docs/ui-design-guide.md](docs/ui-design-guide.md). |
 
+For populated local Studio after `npm ci`, use `npm run dev -- --demo` (add `--as student` for the enrolled view). Keep the login bypass on loopback. See [demo classroom](README.md#local-demo-classroom-699) for switching accounts, VM access and reset.
+
 ## Critical safeguards (all branches)
 
 - **Explicit owner permission before any existing-test edit:** Stop before editing, adding cases to, deleting, renaming, moving, reformatting, or otherwise changing any existing test, fixture, mock, helper, snapshot, or expected result. Explain the affected files, proposed changes, why they are necessary, and assertion impact, and wait for scope-specific approval. Applies even if all tests fail and overrides general commit/push authorization. Preserve unapproved existing-test edits without staging, committing, pushing, or reverting them.
