@@ -328,7 +328,7 @@ test('Studio comment editor and discussion host block publish/save while prepari
   assert.deepEqual(result.errors, ['Unsupported picture.']);
 });
 
-test('Studio discussion host blocks composer publish and inline comment save while preparing and cancels on cancel or destroy', async t => {
+test('Studio discussion host blocks instruction publish and draft save while preparing and cancels on close or destroy', async t => {
   const browser = await launchBrowser(chromium);
   t.after(() => browser.close());
   const discussionTemplate = await readFile(new URL('../../../web/templates/studio-discussion.html', import.meta.url), 'utf8');
@@ -361,7 +361,7 @@ test('Studio discussion host blocks composer publish and inline comment save whi
       attachmentBlob: async node => stored.get(node.id),
       mediaSession: {
         ready: Promise.resolve(),
-        store: {getMedia: async () => null},
+        store: {getMedia: async id => stored.has(id) ? {kind: 'attachment-upload', status: 'synced'} : null},
         snapshot: () => ({jobs: [], error: null}),
         subscribe: () => () => {}
       },
@@ -384,11 +384,13 @@ test('Studio discussion host blocks composer publish and inline comment save whi
       }
     };
 
+    const owner = {scope: 'library', libraryType: 'unit', entryId: 'unit-1', itemId: 'lesson-1'};
     const existingComment = {
       id: 'comment-1',
       purpose: 'instruction',
-      owner: {scope: 'library', workspace: 'unit', documentId: 'lesson-1', nodeId: 'lesson-1'},
+      owner,
       authorId: 'teacher-1',
+      authorRole: 'teacher',
       authorName: 'Teacher',
       isTeacher: true,
       status: 'published',
@@ -396,11 +398,15 @@ test('Studio discussion host blocks composer publish and inline comment save whi
         richText: [{type: 'p', children: [{type: 'text', text: 'Existing instruction'}]}],
         videos: []
       },
+      parentId: null,
+      videoInstanceId: null,
+      timestampMs: null,
       createdAt: 1000,
       updatedAt: 1000
     };
     const entry = {
       id: 'lesson-1',
+      owner,
       class_id: 'library-unit',
       title: 'Library Lesson',
       library_type: 'unit',
@@ -412,7 +418,7 @@ test('Studio discussion host blocks composer publish and inline comment save whi
     const root = document.getElementById('discussion-root');
     const discussion = mountUnitDiscussion(root, {
       entry,
-      mode: 'authoring',
+      mode: 'edit',
       canWrite: () => true,
       isTeacher: true,
       userId: 'teacher-1',
@@ -425,7 +431,7 @@ test('Studio discussion host blocks composer publish and inline comment save whi
     });
     await new Promise(r => setTimeout(r, 40));
 
-    const openComposerBtn = root.querySelector('[data-open-composer]');
+    const openComposerBtn = root.querySelector('[data-fixed-add-instruction]');
     const form = root.querySelector('[data-form]');
     const submitBtn = root.querySelector('[data-submit]');
     const saveDraftBtn = root.querySelector('[data-save-draft]');
@@ -445,7 +451,7 @@ test('Studio discussion host blocks composer publish and inline comment save whi
     dropInto(composerInput);
     for (let i = 0; i < 200 && !releaseNext; i++) await new Promise(r => setTimeout(r, 10));
     const submitDisabledWhilePending = submitBtn.disabled;
-    const draftDisabledWhilePending = saveDraftBtn && !saveDraftBtn.hidden ? saveDraftBtn.disabled : null;
+    const draftDisabledWhilePending = !saveDraftBtn.hidden && saveDraftBtn.disabled;
     const statusWhilePending = statusEl.textContent;
     const hasPendingWorkWhilePreparing = discussion.hasPendingWork();
 
@@ -471,32 +477,23 @@ test('Studio discussion host blocks composer publish and inline comment save whi
       );
     });
 
-    // 2. Inline comment edit disables Save while preparing and Cancel aborts in-flight preparation.
-    const editBtn = root.querySelector('[data-edit-focused]');
-    let inlineSaveDisabled = false;
-    let inlineSaveAriaBusy = null;
-    let inlineStatusWhilePending = '';
-    if (editBtn) {
-      editBtn.click();
-      await new Promise(r => setTimeout(r, 20));
-      const editInput = root.querySelector('[data-focused-text-body] .studio-rich-comment-input');
-      const editSave = root.querySelector('[data-comment-edit-save]');
-      const editCancel = root.querySelector('[data-comment-edit-cancel]');
-      dropInto(editInput);
-      for (let i = 0; i < 200 && !releaseNext; i++) await new Promise(r => setTimeout(r, 10));
-      inlineSaveDisabled = editSave.disabled;
-      inlineSaveAriaBusy = editSave.getAttribute('aria-busy');
-      inlineStatusWhilePending = statusEl.textContent;
-      editCancel.click();
-      releaseNext();
-      await new Promise(r => setTimeout(r, 30));
-    }
+    // 2. Draft Save signals pending work and closing aborts preparation.
+    openComposerBtn.click();
+    dropInto(composerInput);
+    for (let i = 0; i < 200 && !releaseNext; i++) await new Promise(r => setTimeout(r, 10));
+    const draftSaveAriaBusy = saveDraftBtn.getAttribute('aria-busy');
+    const statusBeforeClose = statusEl.textContent;
+    root.querySelector('[data-close-composer]').click();
+    const cancelledOnClose = abortedSignals.length === 1;
+    releaseNext();
+    releaseNext = null;
+    await new Promise(r => setTimeout(r, 30));
 
     // 3. destroy() cancels in-flight composer preparation cleanly.
     discussion.destroy();
     const discussion2 = mountUnitDiscussion(root, {
       entry,
-      mode: 'authoring',
+      mode: 'edit',
       canWrite: () => true,
       isTeacher: true,
       userId: 'teacher-1',
@@ -505,7 +502,7 @@ test('Studio discussion host blocks composer publish and inline comment save whi
     });
     await new Promise(r => setTimeout(r, 40));
     releaseNext = null;
-    root.querySelector('[data-open-composer]').click();
+    root.querySelector('[data-fixed-add-instruction]').click();
     await new Promise(r => setTimeout(r, 20));
     dropInto(root.querySelector('[data-form] .studio-rich-comment-input'));
     for (let i = 0; i < 200 && !releaseNext; i++) await new Promise(r => setTimeout(r, 10));
@@ -524,26 +521,23 @@ test('Studio discussion host blocks composer publish and inline comment save whi
       publishedHasAttachment,
       submitStatus: statusEl.textContent,
       batchCount: savedCommentBatches.length,
-      hadEditBtn: Boolean(editBtn),
-      inlineSaveDisabled,
-      inlineSaveAriaBusy,
-      inlineStatusWhilePending,
+      draftSaveAriaBusy,
+      statusBeforeClose,
+      cancelledOnClose,
       abortedCount: abortedSignals.length
     };
   });
 
   assert.equal(result.submitDisabledWhilePending, true);
-  if (result.draftDisabledWhilePending !== null) assert.equal(result.draftDisabledWhilePending, true);
+  assert.equal(result.draftDisabledWhilePending, true);
   assert.equal(result.statusWhilePending, 'Preparing attachments…');
   assert.equal(result.hasPendingWorkWhilePreparing, true);
   assert.equal(result.savesWhilePending, 0);
-  assert.match(result.blockedStatus, /prepared/i);
+  assert.match(result.blockedStatus, /finish preparing/i);
   assert.equal(result.submitEnabledAfterSuccess, true);
   assert.equal(result.publishedHasAttachment, true);
-  assert.equal(result.abortedCount >= 1, true);
-  if (result.hadEditBtn) {
-    assert.equal(result.inlineSaveDisabled, true);
-    assert.equal(result.inlineSaveAriaBusy, 'true');
-    assert.equal(result.inlineStatusWhilePending, 'Preparing attachments…');
-  }
+  assert.equal(result.draftSaveAriaBusy, 'true');
+  assert.equal(result.statusBeforeClose, 'Preparing attachments…');
+  assert.equal(result.cancelledOnClose, true);
+  assert.equal(result.abortedCount, 2);
 });
