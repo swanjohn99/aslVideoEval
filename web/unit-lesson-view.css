@@ -665,19 +665,19 @@
   color:var(--ui-success-text, #166534);font-weight:600;
 }
 .unit-quiz-correctness-incorrect{
-  color:var(--ui-danger-text, #b91c1c);font-weight:600;
+  color:var(--ui-danger, #b91c1c);font-weight:600;
 }
 .unit-checkpoint-choice.is-quiz-correct{
   border-color:var(--ui-success-text, #166534);
 }
 .unit-checkpoint-choice.is-quiz-incorrect{
-  border-color:var(--ui-danger-text, #b91c1c);
+  border-color:var(--ui-danger, #b91c1c);
 }
 .unit-discussion [data-evaluation-markers] button.is-quiz-correct{
   border-color:var(--ui-success-text, #166534);color:var(--ui-success-text, #166534);
 }
 .unit-discussion [data-evaluation-markers] button.is-quiz-incorrect{
-  border-color:var(--ui-danger-text, #b91c1c);color:var(--ui-danger-text, #b91c1c);
+  border-color:var(--ui-danger, #b91c1c);color:var(--ui-danger, #b91c1c);
 }
 .unit-quiz-review-card{
   display:flex;flex-direction:column;gap:6px;padding:10px 12px;

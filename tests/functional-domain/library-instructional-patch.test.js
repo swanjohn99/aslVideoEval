@@ -1,408 +1,220 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {createRichTextParagraph} from '../../shared/classes-data/studio-records.js';
 import {patchLibraryEntryContent} from '../../web/classes-data/library-instructional-patch.js';
+import {saveLibraryAuthoringPatch} from '../../web/classes-data/library-authoring-source.js';
 import {createLibraryWorkspace} from '../../web/classes-data/library-workspace.js';
 import {createMemoryClassStorage} from '../../web/classes-data/workspace-store.js';
-import {encodeLibraryEntry,decodeLibraryEntry} from '../../web/classes-data/workspace-compression-worker.js';
+import {encodeLibraryEntry, decodeLibraryEntry} from '../../web/classes-data/workspace-compression-worker.js';
 
-function makeDirectAssignment(){
+const classId = 'lib-class-1';
+const assignmentId = 'lib-assign-1';
+const lessonId = 'lesson-owned';
+
+function instruction({entryId, libraryType, itemId, id, text = '', assetId = null}) {
   return {
-    id:'lib-assign-1',
-    library_type:'assignment',
-    title:'Original Assignment',
-    tags:['asl-1','week-1'],
-    favorite:true,
-    revision:3,
-    description:[{type:'paragraph',children:[{text:'Initial prompt'}]}],
-    asset_id:null,
-    comments:[{id:'c-0',body:'Existing comment',meta:{pin:true}}],
-    quiz:{questions:[{id:'q-1',prompt:'Sign hello',choices:['A','B'],correct_choice:0}]},
-    assessment:{type:'submission',response_mode:'video',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:2}
+    id, owner: {scope: 'library', libraryType, entryId, itemId}, authorId: 'teacher-1', authorRole: 'teacher',
+    purpose: 'instruction', status: 'published', parentId: null, videoInstanceId: null, timestampMs: null,
+    createdAt: 1000, updatedAt: 1000,
+    content: {richText: createRichTextParagraph(text), videos: assetId ? [{instanceId: id + '-video', assetId}] : []}
   };
 }
 
-function makeClassDocument(){
+const assignmentInstruction = (id, text, assetId) => instruction({
+  entryId: assignmentId, libraryType: 'assignment', itemId: assignmentId, id, text, assetId
+});
+const lessonInstruction = (id, text, assetId) => instruction({
+  entryId: classId, libraryType: 'class', itemId: lessonId, id, text, assetId
+});
+
+function quizFor(comment, id, choices = ['A', 'B']) {
   return {
-    id:'lib-class-1',
-    library_type:'class',
-    title:'ASL 101 Template',
-    tags:['core'],
-    favorite:false,
-    revision:4,
-    units:[
-      {
-        id:'unit-owned',
-        type:'unit',
-        title:'Owned Unit',
-        items:[
-          {
-            id:'lesson-owned',
-            type:'lesson',
-            title:'Owned Lesson',
-            description:[{type:'paragraph',children:[{text:'Lesson text'}]}],
-            asset_id:'vid-1',
-            comments:[{id:'c-1',body:'Note'}],
-            quiz:null
-          },
-          {
-            id:'assignment-sibling',
-            type:'assignment',
-            title:'Sibling Assignment',
-            description:[{type:'paragraph',children:[{text:'Keep me'}]}],
-            asset_id:'vid-sib',
-            comments:[],
-            assessment:{type:'submission',response_mode:'both',continuous_recording:true,timed_recording:false,time_limit_seconds:null,max_attempts:1}
-          },
-          {
-            id:'lesson-copied',
-            type:'lesson',
-            title:'Copied Lesson',
-            reuse_mode:'copy',
-            library_id:'src-lesson-1',
-            source:{mode:'copy',library_id:'src-lesson-1'},
-            description:[],
-            asset_id:'vid-copy',
-            comments:[]
-          },
-          {
-            id:'lesson-linked',
-            type:'lesson',
-            title:'Linked Lesson',
-            reuse_mode:'link',
-            library_id:'src-lesson-2',
-            description:[],
-            asset_id:'vid-link',
-            comments:[]
-          },
-          {
-            id:'lesson-legacy-link',
-            type:'lesson',
-            title:'Legacy Linked Lesson',
-            library_id:'src-lesson-3',
-            description:[],
-            asset_id:'vid-legacy',
-            comments:[]
-          }
-        ]
-      },
-      {
-        id:'unit-linked',
-        type:'unit',
-        title:'Linked Unit',
-        source:{mode:'link',library_id:'src-unit-1'},
-        items:[
-          {
-            id:'lesson-under-linked-unit',
-            type:'lesson',
-            title:'Descendant Under Link',
-            description:[],
-            asset_id:'vid-nested',
-            comments:[]
-          }
-        ]
-      }
+    id, owner: comment.owner, authorId: comment.authorId, authorRole: comment.authorRole,
+    purpose: 'quizQuestion', status: 'published', videoInstanceId: comment.content.videos[0].instanceId,
+    timestampMs: 2000, createdAt: 1000, updatedAt: 1000,
+    content: {richText: createRichTextParagraph('Which sign?'), videos: []},
+    question: {format: 'multiple_choice', options: choices.map((text, i) => ({id: 'choice-' + i, text})), correctOptionId: 'choice-0'}
+  };
+}
+
+function assignmentDocument() {
+  return {
+    id: assignmentId, library_type: 'assignment', title: 'Original Assignment', tags: ['asl-1', 'week-1'],
+    favorite: true, revision: 3, expected_response_format: 'video',
+    comments: [assignmentInstruction('c-0', 'Existing instruction')]
+  };
+}
+
+function classDocument() {
+  return {
+    id: classId, library_type: 'class', title: 'ASL 101 Template', tags: ['core'], favorite: false, revision: 0,
+    units: [
+      {id: 'unit-owned', slot_id: 'slot-unit', title: 'Owned Unit', items: [
+        {id: lessonId, slot_id: 'slot-lesson', type: 'lesson', title: 'Owned Lesson', comments: [
+          lessonInstruction('initial-video', '', 'vid-1'), lessonInstruction('initial-text', 'Lesson text')
+        ]},
+        {id: 'assignment-sibling', slot_id: 'slot-assignment', type: 'assignment', title: 'Sibling Assignment',
+          expected_response_format: 'both', comments: []},
+        {id: 'lesson-copied', slot_id: 'slot-copy', type: 'lesson', title: 'Copied Lesson',
+          reuse_mode: 'copy', library_id: 'src-lesson-1', source: {mode: 'copy', library_id: 'src-lesson-1'}, comments: []},
+        {id: 'lesson-linked', slot_id: 'slot-link', type: 'lesson', title: 'Linked Lesson',
+          reuse_mode: 'link', library_id: 'src-lesson-2'}
+      ]},
+      {id: 'unit-linked', slot_id: 'slot-unit-link', title: 'Linked Unit', reuse_mode: 'link', library_id: 'src-unit-1'}
     ]
   };
 }
 
-test('patchLibraryEntryContent patches direct Library targets, preserves metadata, and handles default arguments',()=>{
-  const entry=makeDirectAssignment();
+test('patching a direct Library target preserves the canonical quiz, metadata and defaults', () => {
+  const entry = assignmentDocument();
+  const untouched = patchLibraryEntryContent(entry);
+  assert.notEqual(untouched, entry);
+  assert.deepEqual(untouched, entry);
 
-  const untouched=patchLibraryEntryContent(entry);
-  assert.notEqual(untouched,entry);
-  assert.deepEqual(untouched,entry);
-
-  const patched=patchLibraryEntryContent(entry,{
-    title:'Updated Assignment',
-    description:[{type:'paragraph',children:[{text:'New prompt'}]}],
-    asset_id:'vid-1',
-    comments:[{id:'c-1',body:'Updated comment'}],
-    quiz:{questions:[{id:'q-2',prompt:'Sign thanks',choices:['X','Y'],correct_choice:1}]}
-  },{nodeId:'lib-assign-1',now:1000});
-
-  assert.equal(patched.title,'Updated Assignment');
-  assert.deepEqual(patched.description,[{type:'paragraph',children:[{text:'New prompt'}]}]);
-  assert.equal(patched.asset_id,'vid-1');
-  assert.equal(patched.video_replaced_at,undefined);
-  assert.deepEqual(patched.comments,[{id:'c-1',body:'Updated comment'}]);
-  assert.deepEqual(patched.quiz,{questions:[{id:'q-2',prompt:'Sign thanks',choices:['X','Y'],correct_choice:1}]});
-  assert.deepEqual(patched.tags,['asl-1','week-1']);
-  assert.equal(patched.revision,3);
-  assert.deepEqual(patched.assessment,entry.assessment);
-});
-
-test('patchLibraryEntryContent patches only the selected nested owned or copied node and keeps siblings and config untouched',()=>{
-  const doc=makeClassDocument();
-  const originalSnapshot=structuredClone(doc);
-
-  const patchedOwned=patchLibraryEntryContent(doc,{
-    title:'Renamed Owned Lesson',
-    description:[{type:'paragraph',children:[{text:'Revised'}]}],
-    comments:[{id:'c-2',body:'Added'}]
-  },{nodeId:'lesson-owned',now:2000});
-
-  assert.equal(patchedOwned.title,'ASL 101 Template');
-  assert.deepEqual(patchedOwned.tags,['core']);
-  assert.equal(patchedOwned.favorite,false);
-  assert.equal(patchedOwned.revision,4);
-  assert.equal(patchedOwned.units[0].title,'Owned Unit');
-  assert.equal(patchedOwned.units[0].items[0].title,'Renamed Owned Lesson');
-  assert.deepEqual(patchedOwned.units[0].items[0].description,[{type:'paragraph',children:[{text:'Revised'}]}]);
-  assert.equal(patchedOwned.units[0].items[0].asset_id,'vid-1');
-  assert.deepEqual(patchedOwned.units[0].items[1],originalSnapshot.units[0].items[1]);
-  assert.deepEqual(patchedOwned.units[1],originalSnapshot.units[1]);
-  assert.deepEqual(doc,originalSnapshot);
-
-  const patchedCopy=patchLibraryEntryContent(doc,{title:'Edited Copy'},{nodeId:'lesson-copied',now:2500});
-  assert.equal(patchedCopy.units[0].items[2].title,'Edited Copy');
-  assert.equal(patchedCopy.units[0].items[2].reuse_mode,'copy');
-  assert.equal(patchedCopy.units[0].items[2].library_id,'src-lesson-1');
-  assert.deepEqual(patchedCopy.units[0].items[0],originalSnapshot.units[0].items[0]);
-});
-
-test('patchLibraryEntryContent ignores non-allowlisted and inherited fields so payloads cannot alter links, ancestry, or config',()=>{
-  const doc=makeClassDocument();
-  const proto={title:'Inherited Title',asset_id:'vid-inherited'};
-  const payload=Object.assign(Object.create(proto),{
-    description:[{type:'paragraph',children:[{text:'Allowed change'}]}],
-    id:'hijacked-id',
-    type:'assignment',
-    library_type:'unit',
-    library_id:'injected-link',
-    reuse_mode:'link',
-    source:{mode:'link',library_id:'injected-link'},
-    revision:999,
-    tags:['injected'],
-    units:[],
-    items:[],
-    assessment:{type:'quiz'},
-    video_replaced_at:12345,
-    extra:'ignored'
+  const video = assignmentInstruction('video', '', 'vid-1');
+  const text = assignmentInstruction('text', 'Updated instructions');
+  const quiz = quizFor(video, 'q-2');
+  const patched = patchLibraryEntryContent(entry, {
+    title: 'Updated Assignment', comments: [video, text], annotations: [quiz], quiz_mode: true
   });
-
-  const patched=patchLibraryEntryContent(doc,payload,{nodeId:'lesson-owned',now:3000});
-  const node=patched.units[0].items[0];
-  assert.equal(node.id,'lesson-owned');
-  assert.equal(node.type,'lesson');
-  assert.equal(node.title,'Owned Lesson');
-  assert.equal(node.asset_id,'vid-1');
-  assert.deepEqual(node.description,[{type:'paragraph',children:[{text:'Allowed change'}]}]);
-  assert.equal(node.library_type,undefined);
-  assert.equal(node.library_id,undefined);
-  assert.equal(node.reuse_mode,undefined);
-  assert.equal(node.source,undefined);
-  assert.equal(node.revision,undefined);
-  assert.equal(node.tags,undefined);
-  assert.equal(node.units,undefined);
-  assert.equal(node.items,undefined);
-  assert.equal(node.assessment,undefined);
-  assert.equal(node.video_replaced_at,undefined);
-  assert.equal(node.extra,undefined);
+  assert.equal(patched.title, 'Updated Assignment');
+  assert.deepEqual(patched.comments, [video, text]);
+  assert.deepEqual(patched.annotations, [quiz]);
+  assert.equal(patched.quiz_mode, true);
+  assert.deepEqual(patched.tags, entry.tags);
+  assert.equal(patched.favorite, true);
+  assert.equal(patched.revision, 3);
+  assert.equal(patched.expected_response_format, 'video');
 });
 
-test('patchLibraryEntryContent rejects linked targets, linked ancestry, and missing nodes without mutating input',()=>{
-  const doc=makeClassDocument();
-  const snapshot=structuredClone(doc);
+test('patching a nested owned or copied node leaves its siblings and parent metadata untouched', () => {
+  const doc = classDocument();
+  const snapshot = structuredClone(doc);
+  const comments = [doc.units[0].items[0].comments[0], lessonInstruction('revised', 'Revised')];
+  const patched = patchLibraryEntryContent(doc, {title: 'Renamed Owned Lesson', comments}, {nodeId: lessonId});
+  assert.equal(patched.title, doc.title);
+  assert.deepEqual(patched.tags, doc.tags);
+  assert.equal(patched.favorite, doc.favorite);
+  assert.equal(patched.revision, doc.revision);
+  assert.equal(patched.units[0].title, doc.units[0].title);
+  assert.equal(patched.units[0].items[0].title, 'Renamed Owned Lesson');
+  assert.deepEqual(patched.units[0].items[0].comments, comments);
+  assert.deepEqual(patched.units[0].items.slice(1), doc.units[0].items.slice(1));
+  assert.deepEqual(patched.units[1], doc.units[1]);
+  assert.deepEqual(doc, snapshot);
 
-  for(const badNodeId of ['lesson-linked','lesson-legacy-link','unit-linked','lesson-under-linked-unit','missing-node']){
-    assert.throws(
-      ()=>patchLibraryEntryContent(doc,{title:'Should fail',asset_id:'vid-new'},{nodeId:badNodeId,now:4000}),
-      /Owned Library item is unavailable/
-    );
+  const copied = patchLibraryEntryContent(doc, {title: 'Edited Copy'}, {nodeId: 'lesson-copied'});
+  assert.equal(copied.units[0].items[2].title, 'Edited Copy');
+  assert.equal(copied.units[0].items[2].reuse_mode, 'copy');
+  assert.equal(copied.units[0].items[2].library_id, 'src-lesson-1');
+  assert.deepEqual(copied.units[0].items[0], doc.units[0].items[0]);
+});
+
+test('patches ignore inherited and non-allowlisted fields that could change identity or tenancy', () => {
+  const doc = classDocument();
+  const comments = [lessonInstruction('safe', 'Allowed change')];
+  const payload = Object.assign(Object.create({title: 'Inherited Title'}), {
+    comments, id: 'hijacked-id', type: 'assignment', library_type: 'unit', library_id: 'injected-link',
+    reuse_mode: 'link', source: {mode: 'link', library_id: 'injected-link'}, revision: 999,
+    tags: ['injected'], units: [], items: [], assessment: {type: 'quiz'}, video_replaced_at: 12345, extra: 'ignored'
+  });
+  const patched = patchLibraryEntryContent(doc, payload, {nodeId: lessonId});
+  assert.deepEqual(patched.units[0].items[0], {...doc.units[0].items[0], comments});
+  assert.deepEqual(patched.units[0].items.slice(1), doc.units[0].items.slice(1));
+});
+
+test('linked nodes, descendants of linked units and missing targets are rejected without mutation', () => {
+  const doc = classDocument();
+  const [ownedUnit, linkedUnit] = doc.units;
+  ownedUnit.items.push({id: 'legacy-link', type: 'lesson', title: 'Legacy Link', library_id: 'legacy-template'});
+  linkedUnit.items = [{id: 'linked-descendant', type: 'lesson', title: 'Linked Descendant'}];
+  const snapshot = structuredClone(doc);
+  for (const nodeId of ['lesson-linked', 'legacy-link', 'unit-linked', 'linked-descendant', 'missing-node']) {
+    assert.throws(() => patchLibraryEntryContent(doc, {title: 'Should fail'}, {nodeId}), /Owned Library item is unavailable/);
   }
-  assert.throws(
-    ()=>patchLibraryEntryContent(null,{title:'Should fail'}),
-    /Owned Library item is unavailable/
-  );
-  assert.deepEqual(doc,snapshot);
+  assert.throws(() => patchLibraryEntryContent(null, {title: 'Should fail'}), /Owned Library item is unavailable/);
+  assert.deepEqual(doc, snapshot);
 });
 
-test('patchLibraryEntryContent preserves unchanged video, replacement, explicit clears, and deep-copy immutability',()=>{
-  const entry=makeDirectAssignment();
+test('canonical placements support unchanged video, replacement, explicit clearing and defensive copies', () => {
+  const entry = assignmentDocument();
+  const initial = assignmentInstruction('video', '', 'vid-1');
+  const first = patchLibraryEntryContent(entry, {comments: [initial]});
+  assert.deepEqual(first.comments, [initial]);
+  assert.deepEqual(patchLibraryEntryContent(first, {comments: [initial]}), first);
 
-  // Setting initial video from null does not set video_replaced_at.
-  const first=patchLibraryEntryContent(entry,{asset_id:'vid-1'},{now:1000});
-  assert.equal(first.asset_id,'vid-1');
-  assert.equal(first.video_replaced_at,undefined);
+  const replacement = assignmentInstruction('video', '', 'vid-2');
+  const quiz = quizFor(replacement, 'question');
+  const patch = {comments: [replacement], annotations: [quiz], quiz_mode: true};
+  const expected = structuredClone(patch);
+  const replaced = patchLibraryEntryContent(first, patch);
+  replacement.content.videos[0].assetId = 'mutated-input';
+  quiz.question.options[0].text = 'mutated input';
+  assert.deepEqual(replaced.comments, expected.comments);
+  assert.deepEqual(replaced.annotations, expected.annotations);
+  assert.equal(replaced.comments[0].content.videos[0].instanceId, initial.content.videos[0].instanceId);
 
-  // Saving the exact same asset_id does not set video_replaced_at.
-  const same=patchLibraryEntryContent(first,{asset_id:'vid-1'},{now:2000});
-  assert.equal(same.asset_id,'vid-1');
-  assert.equal(same.video_replaced_at,undefined);
-
-  // Replacing an existing video sets video_replaced_at to now (and defaults to Date.now() when omitted).
-  const replaced=patchLibraryEntryContent(same,{asset_id:'vid-2'},{now:3000});
-  assert.equal(replaced.asset_id,'vid-2');
-  assert.equal(replaced.video_replaced_at,3000);
-
-  const beforeDefaultNow=Date.now();
-  const replacedDefaultNow=patchLibraryEntryContent(replaced,{asset_id:'vid-3'});
-  assert.equal(replacedDefaultNow.asset_id,'vid-3');
-  assert.ok(replacedDefaultNow.video_replaced_at>=beforeDefaultNow);
-
-  // Explicit clears apply to all allowlisted fields and clearing an existing video records video_replaced_at.
-  const cleared=patchLibraryEntryContent(replaced,{
-    title:'',
-    description:[],
-    asset_id:null,
-    comments:[],
-    quiz:null
-  },{now:4000});
-  assert.equal(cleared.title,'');
-  assert.deepEqual(cleared.description,[]);
-  assert.equal(cleared.asset_id,null);
-  assert.equal(cleared.video_replaced_at,4000);
-  assert.deepEqual(cleared.comments,[]);
-  assert.equal(cleared.quiz,null);
-
-  // Clearing an already-null video does not overwrite video_replaced_at.
-  const clearedAgain=patchLibraryEntryContent(cleared,{asset_id:''},{now:5000});
-  assert.equal(clearedAgain.asset_id,'');
-  assert.equal(clearedAgain.video_replaced_at,4000);
-
-  // Deep copies prevent post-call mutations of patch inputs or output from leaking.
-  const patch={
-    description:[{type:'paragraph',children:[{text:'Original'}]}],
-    comments:[{id:'c-9',body:'Safe',nested:{count:1}}],
-    quiz:{questions:[{id:'q-9',choices:['One','Two'],correct_choice:0}]}
-  };
-  const cloned=patchLibraryEntryContent(entry,patch,{now:6000});
-  patch.description[0].children[0].text='Mutated input';
-  patch.comments[0].nested.count=99;
-  patch.quiz.questions[0].choices.push('Three');
-
-  assert.deepEqual(cloned.description,[{type:'paragraph',children:[{text:'Original'}]}]);
-  assert.deepEqual(cloned.comments,[{id:'c-9',body:'Safe',nested:{count:1}}]);
-  assert.deepEqual(cloned.quiz,{questions:[{id:'q-9',choices:['One','Two'],correct_choice:0}]});
-
-  cloned.tags.push('mutated-output');
-  cloned.comments[0].body='Mutated output';
-  assert.deepEqual(entry.tags,['asl-1','week-1']);
-  assert.deepEqual(entry.comments,[{id:'c-0',body:'Existing comment',meta:{pin:true}}]);
+  const swept = patchLibraryEntryContent(replaced, {title: '', comments: [], annotations: [], quiz_mode: false});
+  assert.equal(swept.title, '');
+  assert.deepEqual(swept.comments, []);
+  assert.deepEqual(swept.annotations, []);
+  assert.equal(swept.quiz_mode, undefined);
+  assert.deepEqual(patchLibraryEntryContent(swept, {comments: [], annotations: []}), swept);
+  replaced.tags.push('mutated-output');
+  assert.deepEqual(entry.tags, ['asl-1', 'week-1']);
+  assert.deepEqual(entry.comments, [assignmentInstruction('c-0', 'Existing instruction')]);
 });
 
-test('caller save path performs zero workspace saves on rejected lookup and preserves workspace save/get on owned target',async t=>{
-  const storage=createMemoryClassStorage();
-  const commits=[];
-  let revision=0;
-  const transport={
-    async manifest(){return {library_revision:revision,entries:[]};},
-    async read(){return null;},
-    async commit(box){
-      commits.push(box);
-      revision++;
-      return {entry_id:box.id,library_type:'class',revision,save_id:box.save_id};
-    }
-  };
-  const workspace=createLibraryWorkspace({
-    accountId:'teacher-1',
-    type:'class',
-    storage,
-    transport,
-    online:()=>true,
-    canWrite:()=>true,
-    encode:encodeLibraryEntry,
-    decode:decodeLibraryEntry
-  });
-  t.after(()=>workspace.close());
-
-  const initial={
-    id:'lib-class-stored',
-    library_type:'class',
-    title:'ASL 101 Stored',
-    tags:['core'],
-    favorite:false,
-    revision:0,
-    units:[
-      {
-        id:'unit-owned',
-        slot_id:'slot-u1',
-        title:'Owned Unit',
-        items:[
-          {
-            id:'lesson-owned',
-            slot_id:'slot-l1',
-            type:'lesson',
-            title:'Owned Lesson',
-            description:[{type:'paragraph',children:[{text:'Lesson text'}]}],
-            asset_id:'vid-1',
-            comments:[]
-          },
-          {
-            id:'assignment-sibling',
-            slot_id:'slot-a1',
-            type:'assignment',
-            title:'Sibling Assignment',
-            expected_response_format:'both',
-            asset_id:'vid-sib'
-          },
-          {
-            id:'lesson-linked',
-            slot_id:'slot-l2',
-            type:'lesson',
-            title:'Linked Lesson',
-            reuse_mode:'link',
-            library_id:'src-lesson-2'
-          }
-        ]
-      },
-      {
-        id:'unit-linked',
-        slot_id:'slot-u2',
-        title:'Linked Unit',
-        reuse_mode:'link',
-        library_id:'src-unit-1'
+test('the owner workspace writes an owned patch once and leaves rejected lookups unsaved', async t => {
+  const commits = [];
+  const workspace = createLibraryWorkspace({
+    accountId: 'teacher-1', type: 'class', storage: createMemoryClassStorage(),
+    transport: {
+      manifest: async () => ({library_revision: commits.length, entries: []}),
+      read: async () => null,
+      commit: async box => {
+        commits.push(box);
+        return {entry_id: box.id, library_type: 'class', revision: commits.length, library_revision: commits.length, save_id: box.save_id};
       }
-    ]
-  };
+    },
+    online: () => true, canWrite: () => true, encode: encodeLibraryEntry, decode: decodeLibraryEntry
+  });
+  t.after(() => workspace.close());
+  const initial = classDocument();
+  initial.units[0].items = initial.units[0].items.filter(item => item.id !== 'lesson-copied');
   await workspace.save(initial);
-  const initialCommitCount=commits.length;
-  let saveCalls=0;
-  const monitoredWorkspace={
-    async save(doc){saveCalls++;return workspace.save(doc);},
-    get:id=>workspace.get(id)
-  };
-
-  async function saveViaCaller(currentDoc,nodeId,patch,now){
-    const next=patchLibraryEntryContent(currentDoc,patch,{nodeId,now});
-    const result=await monitoredWorkspace.save(next);
-    const reloaded=await monitoredWorkspace.get(next.id);
-    return {document:reloaded,result};
+  const stored = await workspace.get(classId);
+  const initialCommitCount = commits.length;
+  let saveCalls = 0;
+  const monitored = {get: id => workspace.get(id), save: doc => { saveCalls++; return workspace.save(doc); }};
+  const options = {accountId: 'teacher-1', workspace: monitored, entryId: classId};
+  for (const nodeId of ['lesson-linked', 'unit-linked', 'missing-node']) {
+    await assert.rejects(saveLibraryAuthoringPatch({...options, nodeId, patch: {title: 'Blocked'}}), /Owned Library item is unavailable/);
   }
+  await assert.rejects(saveLibraryAuthoringPatch({...options, nodeId: lessonId, isActive: () => false}), /read-only/);
+  assert.equal(saveCalls, 0);
+  assert.equal(commits.length, initialCommitCount);
+  assert.deepEqual(await workspace.get(classId), stored);
 
-  const storedBefore=await workspace.get(initial.id);
-  for(const rejectedId of ['lesson-linked','unit-linked','missing-node']){
-    await assert.rejects(
-      ()=>saveViaCaller(storedBefore,rejectedId,{title:'Blocked edit'},7000),
-      /Owned Library item is unavailable/
-    );
-  }
-  assert.equal(saveCalls,0);
-  assert.equal(commits.length,initialCommitCount);
-  assert.deepEqual(await workspace.get(initial.id),storedBefore);
-
-  const saved=await saveViaCaller(storedBefore,'lesson-owned',{title:'Saved Owned Lesson',asset_id:'vid-2'},8000);
-  assert.equal(saveCalls,1);
-  assert.equal(commits.length,initialCommitCount+1);
-  assert.equal(saved.document.units[0].items[0].title,'Saved Owned Lesson');
-  assert.equal(saved.document.units[0].items[0].asset_id,'vid-2');
-  assert.equal(saved.document.units[0].items[0].video_replaced_at,8000);
-  assert.equal(saved.document.units[0].items[1].title,'Sibling Assignment');
-  assert.equal(saved.document.units[0].items[1].expected_response_format,'both');
-  assert.deepEqual(saved.document.tags,['core']);
+  const comments = [lessonInstruction('saved', '', 'vid-2')];
+  const saved = await saveLibraryAuthoringPatch({...options, nodeId: lessonId, patch: {title: 'Saved Owned Lesson', comments}});
+  assert.equal(saveCalls, 1);
+  assert.equal(commits.length, initialCommitCount + 1);
+  assert.equal(saved.item.title, 'Saved Owned Lesson');
+  assert.deepEqual(saved.item.comments, comments);
+  assert.deepEqual(saved.entry.units[0].items[1], stored.units[0].items[1]);
+  assert.deepEqual(saved.entry.tags, ['core']);
+  assert.deepEqual(await workspace.get(classId), saved.entry);
 });
 
-test('library-authoring-source delegates blob patching before workspace.save and web/app.js retires studioBlobLibrary',()=>{
-  const adapter=readFileSync(new URL('../../web/classes-data/library-authoring-source.js',import.meta.url),'utf8');
-  assert.match(adapter,/import \{patchLibraryEntryContent\} from '\.\/library-instructional-patch\.js';/);
-  const start=adapter.indexOf('export async function saveLibraryAuthoringPatch(');
-  assert.ok(start!==-1);
-  const body=adapter.slice(start,start+2400);
-  const patchPos=body.indexOf('patchLibraryEntryContent(entry, patch, {nodeId, now})');
-  const savePos=body.indexOf('workspace.save(next)');
-  const getPos=body.indexOf('workspace.get(entryId)',savePos);
-  assert.ok(patchPos!==-1&&savePos>patchPos&&getPos>savePos);
-  const app=readFileSync(new URL('../../web/app.js',import.meta.url),'utf8');
-  assert.doesNotMatch(app,/studioBlobLibrary|openBlobLibrary|saveLibraryEntryContent/);
+test('the authoring adapter applies the canonical patch before saving and reloads the saved Library document', () => {
+  const adapter = readFileSync(new URL('../../web/classes-data/library-authoring-source.js', import.meta.url), 'utf8');
+  const body = adapter.slice(adapter.indexOf('export async function saveLibraryAuthoringPatch('));
+  const patchAt = body.indexOf('patchLibraryEntryContent(entry, patch, {nodeId, now})');
+  const saveAt = body.indexOf('workspace.save(next,');
+  const reloadAt = body.indexOf('workspace.get(entryId)', saveAt);
+  assert.ok(patchAt >= 0 && saveAt > patchAt && reloadAt > saveAt);
+  const app = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(app, /studioBlobLibrary|openBlobLibrary|saveLibraryEntryContent/);
 });
