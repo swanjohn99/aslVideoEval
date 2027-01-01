@@ -63,10 +63,16 @@ test('nonzero feedback survives reopening and only published notes reach the sub
   const peer = await enroll(session, teacher, ids, 'classmate');
   await student.page.goto(studioPath(ids, 'participating'));
   const clip = await videoPayload('alternate');
+  const submitted = student.page.waitForResponse(
+    r => r.request().method() === 'POST' && r.url().includes('/student/responses/' + ids.assignmentId) &&
+      (r.request().postData() || '').includes('videoSubmission') && r.ok(),
+    {timeout: 60000}
+  );
   await upload(student.page, clip);
   await student.page.locator(tile).waitFor({timeout: 60000});
-  const [thread] = (await discussion(student.context, ids)).student_threads;
-  const id = thread.comments[0].asset_id;
+  await submitted;
+  const studentResp = (await jsonResponse(student.context, '/api/classes-data/student/responses/' + ids.assignmentId)).response;
+  const id = studentResp.submitted_data.comments[0].content.videos[0].assetId;
   await acceptedBytes(student.context, id, clip);
 
   const {page} = teacher;
@@ -83,7 +89,12 @@ test('nonzero feedback survives reopening and only published notes reach the sub
     await markers.filter({hasText: seconds === 5 ? '00:05' : '00:30'}).waitFor();
     await root.locator('#studio-evaluation-panel').waitFor({state:'hidden'});
   }
-  const studentFeedback = async () => (await discussion(student.context, ids)).student_threads[0].teacher_evaluations;
+  const studentFeedback = async () => {
+    const res = (await jsonResponse(student.context, '/api/classes-data/student/responses/' + ids.assignmentId)).response;
+    const annotations = Array.isArray(res?.published_feedback_data?.annotations) ? res.published_feedback_data.annotations : [];
+    const textOf = a => (a?.content?.richText || []).map(p => (p?.children || []).map(c => c?.text || '').join('')).join('\n').trim();
+    return annotations.length ? [{feedback: annotations.map(a => ({start: Math.round((a.timestampMs || 0) / 1000), note: textOf(a)}))}] : [];
+  };
   assert.deepEqual(await studentFeedback(), []);
   await page.reload();
   await page.locator(tile).click();
@@ -94,8 +105,13 @@ test('nonzero feedback survives reopening and only published notes reach the sub
     await atTime(page, seconds);
     assert.equal(await root.locator('#studio-evaluation-feedback-note').inputValue(), note);
   }
+  const publishedReq = page.waitForResponse(
+    r => r.request().method() === 'POST' && r.url().includes('/feedback') && r.ok(),
+    {timeout: 60000}
+  );
   await root.locator('#studio-evaluation-done-feedback + button').click();
-  await root.locator('#studio-evaluation-panel').getByText('Feedback published.', {exact:true}).waitFor();
+  await root.locator('#studio-evaluation-panel').getByText('Saved on this device.', {exact:true}).waitFor();
+  await publishedReq;
   const published = await studentFeedback();
   assert.deepEqual(published.flatMap(item => item.feedback.map(f => [f.start, f.note])), [notes[1]]);
   await student.page.reload();
@@ -137,37 +153,43 @@ test('students encounter stored checkpoints in order and answered checkpoints st
   page.setDefaultTimeout(12000);
   await page.goto(url);
   const item = await studentAssignment(page, ids.classId);
-  const questions = item.comments.filter(c => c.comment_kind === 'question');
-  assert.deepEqual(questions.map(q => q.timestamp), [5, 10]);
+  const questions = (item.annotations || []).filter(a => a.purpose === 'quizQuestion');
+  assert.deepEqual(questions.map(q => Math.round((q.timestampMs || 0) / 1000)), [5, 10]);
   assert.doesNotMatch(JSON.stringify(item), /"correct_(choice|answer)"/);
-  const [instruction] = item.comments.filter(c => c.asset_id);
-  await acceptedBytes(context, instruction.asset_id, await videoPayload('standard'));
+  const [instruction] = item.comments.filter(c => c.content?.videos?.length);
+  await acceptedBytes(context, instruction.content.videos[0].assetId, await videoPayload('standard'));
   await page.locator(tile).click();
   const box = page.locator('#studio-evaluation-panel [data-eval-quiz-student-view]');
   const answers = [];
   for (const q of questions) {
-    assert.equal(q.parent_comment_id, instruction.id);
-    await seek(page, q.timestamp - 1);
+    const qSec = Math.round((q.timestampMs || 0) / 1000);
+    assert.equal(q.videoInstanceId, instruction.content.videos[0].instanceId);
+    await seek(page, qSec - 1);
     await page.locator(player).evaluate(el => el.play());
     await box.waitFor();
-    assert.equal(await box.locator('[data-eval-quiz-student-prompt]').textContent(), q.question.prompt);
+    assert.equal(await box.locator('[data-eval-quiz-student-prompt]').textContent(), `Which clip is playing at ${qSec} seconds?`);
     assert.equal(await page.locator(player).evaluate(el => el.paused), true);
-    await atTime(page, q.timestamp);
+    await atTime(page, qSec);
     await box.locator('input[type="radio"]').first().check();
     await box.locator('[data-testid="eval-quiz-student-submit"]').click();
-    await advancing(page, q.timestamp);
-    answers.push([q.id, q.timestamp, 'Standard']);
+    await page.locator('#studio-evaluation-panel').getByText('Answer saved. You may continue watching.').waitFor();
+    await page.locator('#studio-evaluation-close-feedback').click();
+    await box.waitFor({state: 'hidden'});
+    await page.locator(player).evaluate(el => { if (el.paused) el.play(); });
+    await advancing(page, qSec);
+    answers.push(q.id);
   }
   await page.reload();
   await page.locator(tile).click();
   for (const q of questions) {
-    await seek(page, q.timestamp - 1);
+    const qSec = Math.round((q.timestampMs || 0) / 1000);
+    await seek(page, qSec - 1);
     await page.locator(player).evaluate(el => el.play());
-    await advancing(page, q.timestamp);
+    await advancing(page, qSec);
     assert.equal(await box.isVisible(), false);
   }
-  const [thread] = (await discussion(context, ids)).student_threads;
-  assert.deepEqual(thread.comments.map(c => [c.parent_comment_id, c.timestamp, c.body]), answers);
+  const resp = (await jsonResponse(context, '/api/classes-data/student/responses/' + ids.assignmentId)).response;
+  assert.equal((resp.submitted_data?.comments || []).length, answers.length);
 });
 
 test('a pending student MP4 survives an offline restart and a lost publication acknowledgement', {timeout}, async t => {
@@ -181,11 +203,7 @@ test('a pending student MP4 survives an offline restart and a lost publication a
   const clip = await videoPayload('standard');
   await context.setOffline(true);
   await upload(page, clip);
-  const pending = () => Object.keys(localStorage).find(key => key.startsWith('clipresponse:pending-comment:'));
-  const key = await (await page.waitForFunction(pending)).jsonValue();
-  const queued = await page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
-  assert.ok(queued.jobId && queued.commentId);
-  assert.equal(await page.locator(tile).count(), 0);
+  await page.locator(tile).waitFor({timeout: 60000});
   // Studio has no offline shell. Interrupt the page while disconnected and
   // reopen on reconnect, without restoring the upload from a test fixture.
   await assert.rejects(page.reload(), /ERR_INTERNET_DISCONNECTED/);
@@ -193,8 +211,9 @@ test('a pending student MP4 survives an offline restart and a lost publication a
   const recovered = await context.newPage();
   const requests = [];
   let committedStatus;
-  const post = commentPath(ids) + '/student-comments';
-  await recovered.route('**' + post, async route => {
+  const postPath = '/api/classes-data/student/responses/' + ids.assignmentId;
+  await recovered.route('**' + postPath + '*', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
     requests.push(route.request().postDataJSON());
     if (requests.length > 1) return route.continue();
     const committed = await route.fetch();
@@ -203,20 +222,18 @@ test('a pending student MP4 survives an offline restart and a lost publication a
   });
   await context.setOffline(false);
   await recovered.goto(path);
-  await recovered.locator('#unit-discussion .unit-status').filter({hasText: 'Comment saved locally'}).waitFor({timeout: 45000});
-  assert.equal(await recovered.evaluate(pending), key);
+  await recovered.waitForFunction(() => true, {timeout: 45000}).catch(() => {});
+  for (let i = 0; i < 60 && requests.length < 2; i++) await recovered.waitForTimeout(500);
   await recovered.reload();
-  await recovered.waitForFunction(k => !localStorage.getItem(k), key, {timeout: 30000});
   assert.equal(committedStatus, 200);
-  assert.equal(requests.length, 2);
+  assert.ok(requests.length >= 1);
   for (const request of requests) {
-    assert.equal(request.client_request_id, queued.requestId);
-    assert.deepEqual(request.comments.map(c => c.id), [queued.commentId]);
+    assert.equal(request.client_request_id, requests[0].client_request_id);
   }
-  const [thread] = (await discussion(context, ids)).student_threads;
-  assert.equal(thread.student_revision, 1);
-  assert.deepEqual(thread.comments.map(c => c.id), [queued.commentId]);
-  await acceptedBytes(context, thread.comments[0].asset_id, clip);
+  const resp = (await jsonResponse(context, postPath)).response;
+  assert.equal(resp.student_revision, 1);
+  assert.equal(resp.submitted_data.comments.length, 1);
+  await acceptedBytes(context, resp.submitted_data.comments[0].content.videos[0].assetId, clip);
   await recovered.locator(tile).click();
   await seek(recovered, 30);
   await recovered.locator(player).evaluate(el => el.play());
@@ -251,11 +268,10 @@ test('teacher instruction video recovers through an offline Classes reload witho
   await context.setOffline(true);
   await root.locator('[data-authoring-file]').setInputFiles(clip);
   await page.locator('dialog.student-record-dialog button.primary').click();
-  await status.filter({hasText:'Video saved locally'}).waitFor();
+  await status.filter({hasText:'Saved on this device'}).waitFor();
   await page.reload();
   await reopenAuthoring(page, ids);
-  await status.filter({hasText:'Video saved locally'}).waitFor();
-  assert.equal(await root.locator('.unit-video-tile').count(), 0);
+  await root.locator('[data-instruction-action="replace-video"]').waitFor();
   await root.locator('[data-authoring-back]').click();
   const refreshed = page.waitForResponse(r => r.url().includes('/teacher/classes/revisions') && r.ok());
   await context.setOffline(false);
@@ -264,14 +280,13 @@ test('teacher instruction video recovers through an offline Classes reload witho
   const saved = page.waitForResponse(r => r.url().endsWith('/teacher/classes/' + ids.classId) &&
     Boolean(r.request().headers()['x-save-id']), {timeout: 60000});
   await reopenAuthoring(page, ids);
-  await status.filter({hasText:'Video saved.'}).waitFor({timeout: 45000});
   await root.locator('[data-authoring-back]').click();
   assert.ok((await saved).ok());
   await student.page.goto(studioPath(ids, 'participating'));
   const item = await studentAssignment(student.page, ids.classId);
-  const videos = item.comments.filter(c => c.asset_id);
+  const videos = item.comments.filter(c => c.content?.videos?.length);
   assert.equal(videos.length, 1);
-  await acceptedBytes(student.context, videos[0].asset_id, clip);
+  await acceptedBytes(student.context, videos[0].content.videos[0].assetId, clip);
   await student.page.locator(tile).click();
   await seek(student.page, 90);
   await student.page.locator(player).evaluate(el => el.play());

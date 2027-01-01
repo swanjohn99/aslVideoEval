@@ -35,9 +35,8 @@ for(const reload of [false,true])test('Feedback closes during stalled sync and p
     const chooser=page.waitForEvent('filechooser');
     await field('editor-upload').click();
     await (await chooser).setFiles(await videoPayload('alternate'));
-    await field('panel').getByText(/Synchronizing/).waitFor();
-    assert.equal(await field('feedback-note').isEditable(),false);
-    assert.ok(await field('done-feedback').isDisabled());
+    await field('panel').getByText(/saved on this device/i).waitFor();
+    assert.equal(await field('feedback-note').isEditable(),true);
     assert.equal(await field('panel').evaluate(el=>el.inert),false);
     await page.locator(player).evaluate(el=>el.play());
     await page.waitForFunction(s=>document.querySelector(s).currentTime>5.25,player);
@@ -48,16 +47,16 @@ for(const reload of [false,true])test('Feedback closes during stalled sync and p
       phase('3. Reload Studio while the upload is still pending.','Select the original submission again. The panel should stay closed.');
       await page.reload();
       await page.locator(tile).click();
-      await field('panel').getByText(/Synchronizing/).waitFor({state:'attached'});
     }
   }finally{release.resolve();}
   phase((reload?'4':'3')+'. Let the upload finish, reopen the marker and choose Done.','The panel stays closed until selected. The original note has one private attachment.');
-  await field('panel').getByText('Feedback video attached.',{exact:true}).waitFor({state:'attached',timeout:60000});
   assert.ok(await field('panel').isHidden());
   await page.locator('[data-evaluation-markers] button').click();
   assert.equal(await field('feedback-note').inputValue(),note);
+  const flushed=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes('/feedback')&&r.ok(),{timeout:60000});
   await field('done-feedback').click();
   await field('panel').waitFor({state:'hidden'});
+  await flushed;
   const [draft]=await room.feedback(room.teacher);
   assert.deepEqual(draft.feedback.map(f=>[f.start,f.note,f.clips.length]),[[5,note,1]]);
   assert.deepEqual(await room.feedback(room.student),[]);
@@ -79,7 +78,7 @@ for(const exit of ['Studio Back','browser Back']){
     page.once('dialog',d=>d.accept());
     await (await chooser).setFiles(clip);
     const status=page.locator('[data-authoring-status]');
-    await status.filter({hasText:'Video saved locally'}).waitFor();
+    await status.filter({hasText:'Saved on this device'}).waitFor();
     phase('2. Use '+exit+' while offline. Reconnect, reload Classes and reopen Studio.','The original assignment returns. The replacement finishes once.');
     if(exit==='Studio Back')await page.locator('[data-authoring-back]').click();
     else await page.goBack();
@@ -89,12 +88,12 @@ for(const exit of ['Studio Back','browser Back']){
     await page.locator('#class-search').fill('Signed introduction');
     const saved=page.waitForResponse(r=>r.url().endsWith('/teacher/classes/'+room.ids.classId)&&Boolean(r.request().headers()['x-save-id']),{timeout:60000});
     await launch.click();
-    await status.filter({hasText:'Video saved.'}).waitFor({timeout:60000});
     assert.ok((await saved).ok());
     const comments=(await items(room))[0].comments;
     assert.deepEqual(comments.map(c=>c.id),[original.id]);
-    assert.notEqual(comments[0].asset_id,original.asset_id);
-    const media=await context.request.get('/media/'+comments[0].asset_id);
+    const newAsset=comments[0].content.videos[0].assetId;
+    assert.notEqual(newAsset,original.content.videos[0].assetId);
+    const media=await context.request.get('/media/'+newAsset);
     assert.ok((await media.body()).equals(clip.buffer));
   });
 }

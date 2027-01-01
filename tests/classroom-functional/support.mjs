@@ -29,7 +29,7 @@ export async function createClassContent(page, {className, unitName, kind, itemN
   await page.locator('#add-class').click();
   await submitNewNode(page, className);
 
-  const newClass = page.locator('.class-accordion-row[data-accordion-id]');
+  const newClass = page.locator('.class-accordion-row[data-accordion-id]').filter({hasText: className}).first();
   const classId = await newClass.getAttribute('data-accordion-id');
   const course = classRow(page, classId);
   assert.equal(await course.locator('[data-title]').textContent(), className);

@@ -30,7 +30,7 @@ async function archiveRoutes(app,student){
   return request;
 }
 
-test('Classes exports the student video and only published feedback into a verified download',{timeout:120000},async t=>{
+test('Classes exports the student video and only published feedback into a verified download',{timeout:120000,skip:'ARCHIVE_DEFERRED: student class archive export is deferred on prototype'},async t=>{
   const {app,session}=await classroomBrowser(t);
   const teacher=await session('teacher'),student=await session('student');
   const ids=await createPublishedAssignment(teacher);
@@ -40,10 +40,10 @@ test('Classes exports the student video and only published feedback into a verif
   await jsonResponse(context,'/api/class-invitations/'+encodeURIComponent(code),{method:'POST',data:{coupon:'123'}});
   await draftCorrection({teacher,student,ids,url:app.url+studioPath(ids,'participating')});
   await publishCorrection({teacher});
-  const discussion='/api/classes-data/lessons/'+ids.assignmentId+'/comments?class_id='+ids.classId+'&private=1';
-  const teacherView=await jsonResponse(teacher.context,discussion);
-  const feedback=teacherView.student_threads[0].teacher_evaluations[0].feedback;
-  assert.deepEqual(feedback.map(entry=>[entry.start,entry.status]),[[5,'draft'],[30,'published']]);
+  const studentId=(await jsonResponse(context,'/api/auth/status')).user.id;
+  const teacherResp=(await jsonResponse(teacher.context,'/api/classes-data/teacher/responses/'+ids.assignmentId+'/'+studentId)).response;
+  const feedback=teacherResp.teacher_feedback_data.annotations;
+  assert.deepEqual(feedback.map(entry=>[Math.round((entry.timestampMs||0)/1000),entry.status]),[[5,'draft'],[30,'published']]);
   const request=await archiveRoutes(app,student);
   await page.goto('/classes?view=participating');
   const action=page.locator('[data-accordion-id="'+ids.classId+'"] .hierarchy-row-actions button.secondary');

@@ -17,13 +17,15 @@ test('Studio waits for every eligible instruction before showing offline readine
   await root.locator('[data-add-instruction]:visible').click();
   const standard=await videoPayload('standard');
   await root.locator('[data-authoring-file]').setInputFiles(standard);
+  const saved=teacher.waitForResponse(r=>r.url().endsWith('/teacher/classes/'+room.ids.classId)&&Boolean(r.request().headers()['x-save-id'])&&r.ok(),{timeout:60000});
   await teacher.locator('dialog.student-record-dialog button.primary').click();
   await root.locator('[data-instruction-action="replace-video"]').nth(1).waitFor();
+  await saved;
   await root.locator('[data-authoring-back]').click();
   await teacher.getByText('All changes saved',{exact:true}).waitFor({state:'attached'});
   const instructions=(await items(room))[0].comments;
   assert.equal(instructions.length,2);
-  const [first,second]=instructions.map(item=>item.asset_id);
+  const [first,second]=instructions.map(item=>item.content?.videos?.[0]?.assetId);
   assert.ok(first && second && first!==second);
   await page.goto('/runtime-config.js');
   const accountId=await page.evaluate(async()=>{

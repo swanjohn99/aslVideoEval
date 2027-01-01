@@ -16,16 +16,18 @@ test('cancel retains A and confirmed replacement reopens B for teacher and stude
   const room = await classroom(t);
   await uploadInstruction(room);
   const [original] = (await items(room))[0].comments;
-  await bytes(room.teacher, original.asset_id, 'standard');
+  const originalAsset = original.content.videos[0].assetId;
+  await bytes(room.teacher, originalAsset, 'standard');
   await replaceInstruction(room, false);
   assert.deepEqual((await items(room))[0].comments, [original]);
-  await bytes(room.student, original.asset_id, 'standard');
+  await bytes(room.student, originalAsset, 'standard');
   await replaceInstruction(room, true);
   const [updated] = (await items(room))[0].comments;
+  const updatedAsset = updated.content.videos[0].assetId;
   assert.equal(updated.id, original.id);
-  assert.notEqual(updated.asset_id, original.asset_id);
+  assert.notEqual(updatedAsset, originalAsset);
   for (const actor of [room.teacher, room.student]) {
-    await bytes(actor, updated.asset_id, 'alternate');
+    await bytes(actor, updatedAsset, 'alternate');
     if (actor === room.teacher) {
       await actor.page.locator('.classes-edit-in-studio:visible').click();
       assert.deepEqual(await seek(actor.page, '[data-authoring-player]', 30), [120, 30]);
@@ -42,14 +44,15 @@ test('linked and copied assignments retain the uploaded instruction video', {tim
   const room = await classroom(t);
   await uploadInstruction(room);
   const [original] = (await items(room))[0].comments;
+  const originalAsset = original.content.videos[0].assetId;
   const added = await libraryItems(room);
   assert.equal(added[0].reuse_mode, 'link');
   assert.ok(added[0].library_id);
   assert.equal(added[1].library_id, undefined);
   assert.equal(added.length, 2);
   for (const item of added) {
-    assert.equal(item.comments[0].asset_id, original.asset_id);
-    await bytes(room.teacher, item.comments[0].asset_id, 'standard');
+    assert.equal(item.comments[0].content.videos[0].assetId, originalAsset);
+    await bytes(room.teacher, item.comments[0].content.videos[0].assetId, 'standard');
     const page = room.teacher.page;
     await page.locator('[data-publication-state=draft]').first().click();
     await page.locator('.publication-status-menu[open] .row-menu-options button').first().click();
@@ -57,7 +60,7 @@ test('linked and copied assignments retain the uploaded instruction video', {tim
     await room.student.page.goto(studioPath({...room.ids, assignmentId:item.id}, 'participating'));
     await room.student.page.locator(tile).click();
     assert.deepEqual(await seek(room.student.page, player, 30), [120,30]);
-    await bytes(room.student, item.comments[0].asset_id, 'standard');
+    await bytes(room.student, item.comments[0].content.videos[0].assetId, 'standard');
   }
 });
 

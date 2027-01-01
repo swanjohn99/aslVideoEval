@@ -202,7 +202,7 @@ test('VIS-1 viewport geometry matrix across signed-out portal, Classes, Librarie
   narrateStep('VIS-1', 4, 6,
     'Checking all five Libraries (lesson, assignment, unit, class, response) across 1024–1920px.',
     'Single compact header bar without multi-row explosion, usable search field, and non-overlapping actions.');
-  for (const type of ['lesson', 'assignment', 'unit', 'class']) {
+  for (const type of ['lesson', 'assignment', 'unit', 'class', 'feedback']) {
     await gotoPage(tPage, `/library?type=${type}`);
     await tPage.locator('.class-search input[data-search]').waitFor();
     for (const vp of DESKTOP_VIEWPORTS) {
@@ -232,35 +232,6 @@ test('VIS-1 viewport geometry matrix across signed-out portal, Classes, Librarie
         `Library(${type}) ${vp.name}: header height exploded to ${Math.round(headerHeight)}px (broken multi-row stack)`
       );
     }
-  }
-  await gotoPage(tPage, '/library?type=response');
-  await tPage.locator('#teaching-library-search').waitFor();
-  for (const vp of DESKTOP_VIEWPORTS) {
-    await tPage.setViewportSize({width: vp.width, height: vp.height});
-    await assertNoHorizontalOverflow(tPage, `Library(response) ${vp.name}`);
-    await assertMinimumInputWidth(tPage, '#teaching-library-search', 120, `Library(response) ${vp.name}`);
-    await assertControlsWithinViewport(
-      tPage,
-      ['#teaching-library-heading', '#teaching-library-search', '#teaching-library-new-entry', '#teaching-library-close'],
-      `Library(response) ${vp.name}`
-    );
-    await assertNoPairwiseOverlap(
-      tPage,
-      [
-        ['#teaching-library-heading', '#teaching-library-search'],
-        ['#teaching-library-search', '#teaching-library-new-entry'],
-        ['#teaching-library-new-entry', '#teaching-library-close'],
-      ],
-      `Library(response) ${vp.name}`
-    );
-    const headerHeight = await tPage.evaluate(() => {
-      const header = document.querySelector('.teaching-library-header');
-      return header ? header.getBoundingClientRect().height : 0;
-    });
-    assert.ok(
-      headerHeight > 0 && headerHeight <= 140,
-      `Library(response) ${vp.name}: header height exploded to ${Math.round(headerHeight)}px (broken multi-row stack)`
-    );
   }
 
   // 5. Teacher Studio & Student Studio across all 5 desktop viewports

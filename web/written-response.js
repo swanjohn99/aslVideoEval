@@ -64,35 +64,45 @@ function resolveWrittenConstraintStatus(server,assignment,assignmentVersion){
  return null;
 }
 
-function applyBlobWrittenText({input,status,local,acceptedText,typingInInput,record}){
- if(!typingInInput||local===null){
-  if(local!==null){
-   input.value=local;
-   status.textContent=local!==acceptedText
-    ?'Local draft saved on this device. Click Submit written response when ready.'
-    :(acceptedText?'Written response submitted.':'');
-  }else{
-   input.value=acceptedText;
-   if(acceptedText)status.textContent='Written response submitted.';
-  }
+function applyLocalWrittenText({input,status,local,acceptedText,typingInInput}){
+ if(typingInInput&&local!==null)return;
+ if(local===null){
+  input.value=acceptedText;
+  if(acceptedText)status.textContent='Written response submitted.';
+  return;
  }
+ input.value=local;
+ status.textContent=local!==acceptedText
+  ?'Local draft saved on this device. Click Submit written response when ready.'
+  :(acceptedText?'Written response submitted.':'');
+}
+
+function findLatestWrittenOp(list){
+ if(!Array.isArray(list))return null;
+ for(let i=list.length-1;i>=0;i--){
+  const patch=list[i]?.patch;
+  const target=patch?.appendComment||patch?.updateComment;
+  if(target?.purpose==='writtenSubmission')return list[i];
+ }
+ return null;
+}
+
+function applyBlobWrittenText({input,status,local,acceptedText,typingInInput,record}){
+ applyLocalWrittenText({input,status,local,acceptedText,typingInInput});
  if(local!==null)return;
- const isWritten=item=>{
-  const patch=item&&item.patch;
-  const target=patch&&(patch.appendComment||patch.updateComment);
-  return target&&target.purpose==='writtenSubmission';
- };
- const pending=(record&&record.pending_patches?record.pending_patches:[]).filter(isWritten).at(-1);
- const preserved=(record&&record.review?record.review:[]).filter(isWritten).at(-1);
+ const pending=findLatestWrittenOp(record?.pending_patches);
+ const preserved=findLatestWrittenOp(record?.review);
  if(pending){
   if(!typingInInput){
    const pendingText=commentDisplayText(pending.patch.appendComment||pending.patch.updateComment);
    if(pendingText)input.value=pendingText;
   }
   status.textContent=resolvePendingWrittenStatus(pending);
+ }else if(preserved){
+  status.textContent='Written submission preserved for review. Open Saved work to compare.';
+ }else if(!acceptedText){
+  status.textContent='';
  }
- else if(preserved)status.textContent='Written submission preserved for review. Open Saved work to compare.';
- else if(!acceptedText)status.textContent='';
 }
 
 export async function mountWrittenResponse(root,{assignment,accountId,request,studentResponseStore=null}){

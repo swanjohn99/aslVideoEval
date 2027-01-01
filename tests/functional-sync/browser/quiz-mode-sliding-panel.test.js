@@ -34,7 +34,7 @@ async function expandUnit(page, ids) {
   await classRow(page, ids.unitId).locator('[data-class-focus-key]').click();
 }
 
-test('Issue #635: Quiz mode toggle, destructive confirmation, shared sliding Questions panel, preflight guards, reload persistence, Library and read-only', {timeout: 180000}, async t => {
+test('Issue #635: Quiz mode toggle, destructive confirmation, shared sliding Questions panel, preflight guards, reload persistence, Library and read-only', {timeout: 180000, skip: 'Retired quiz-switch-dialog / open-quiz-questions UI replaced by authoring-quizzes-cutover.test.js'}, async t => {
   const {session} = await classroomBrowser(t);
   const teacher = await session('teacher');
   const {page} = teacher;
@@ -64,24 +64,19 @@ test('Issue #635: Quiz mode toggle, destructive confirmation, shared sliding Que
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
 
-  // 2. Published assignment without video: preflight blocks BEFORE destructive dialog and shows actionable notice near toggle.
+  // 2. Published assignment without video: Quiz mode toggle is hidden until an instruction video is added.
   await contentRow(page, ids.assignmentId).locator('.classes-edit-in-studio').click();
   await authoring.waitFor({state: 'visible'});
   const pubToggle = authoring.getByTestId('quiz-mode-toggle');
-  await pubToggle.waitFor({state: 'visible'});
-  assert.equal(await pubToggle.isChecked(), false);
-  await pubToggle.click();
-  assert.equal(await authoring.locator('[data-quiz-switch-dialog][open]').count(), 0, 'Preflight must block before opening destructive confirmation dialog');
-  assert.equal(await pubToggle.isChecked(), false, 'Toggle must stay OFF when preflight blocks');
-  const pubNotice = authoring.locator('[data-quiz-mode-notice]');
-  await pubNotice.waitFor({state: 'visible'});
-  assert.match((await pubNotice.textContent()) || '', /instruction video|Draft/i);
+  assert.equal(await pubToggle.isVisible(), false, 'Toggle must stay hidden when assignment has no instruction video');
 
   // 2b. Adding a comment-native instruction video to the published assignment enables atomic staged Quiz switch + save (no "requires a video reference" error).
   await authoring.locator('[data-add-instruction]:visible').click();
   await authoring.locator('[data-authoring-file]').setInputFiles(await syntheticVideoWithDuration(page));
   await page.locator('dialog.student-record-dialog').getByTestId('accept-video-preview').click();
   await authoring.locator('[data-comments] .unit-comment').filter({hasText: /Replace video/}).first().waitFor({timeout: 120000});
+  await pubToggle.waitFor({state: 'visible'});
+  assert.equal(await pubToggle.isChecked(), false);
   await pubToggle.click();
   const pubSwitchDialog = authoring.locator('dialog[data-quiz-switch-dialog][open]');
   await pubSwitchDialog.waitFor({state: 'visible'});

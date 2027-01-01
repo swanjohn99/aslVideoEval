@@ -51,7 +51,7 @@ import {
 } from '../shared/classes-data/studio-records.js';
 import {computeQuizCorrectness, computeQuizLifecycleState} from '../shared/classes-data/quiz-submission.js';
 import {evaluateStudioPolicy} from '../shared/classes-data/studio-policy.js';
-import {buildAddInstructionPatch} from './studio-authoring-mutations.js';
+import {buildAddInstructionPatch, isAuthoringVideoFile} from './studio-authoring-mutations.js';
 import {saveComposerDraft, loadComposerDraft, clearComposerDraft, hasUnsavedComposerDraft} from './studio-draft-state.js';
 import {
   createTeacherFeedbackStore,
@@ -3734,6 +3734,21 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
     }
   }
 
+  function findRetainedPlacement(retainedRecord) {
+    const videos = retainedRecord.content?.videos || [];
+    if (!focusedVideoInstanceId) return videos[0] || null;
+    return videos.find(v => v.instanceId === focusedVideoInstanceId) || null;
+  }
+
+  function refreshRetainedStage(retainedRecord) {
+    focusedRecord = retainedRecord;
+    renderStageText(retainedRecord);
+    syncEvaluationContext();
+    renderOrdinaryMarkers();
+    syncActionButtons();
+    onStageTargetChange?.();
+  }
+
   function reconcileStageSelection(orderedInstructions) {
     const allRecords = [...orderedInstructions, ...allVisibleComments()];
     const retainedRecord = focusedRecord ? allRecords.find(c => c?.id === focusedRecord.id) || null : null;
@@ -3742,16 +3757,9 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       loadStageVideo(firstInstruction, firstInstruction?.content?.videos?.[0] || null);
       return;
     }
-    const retainedPlacement = focusedVideoInstanceId
-      ? (retainedRecord.content?.videos || []).find(v => v.instanceId === focusedVideoInstanceId) || null
-      : (retainedRecord.content?.videos?.[0] || null);
+    const retainedPlacement = findRetainedPlacement(retainedRecord);
     if ((retainedPlacement?.instanceId || null) === (focusedVideoInstanceId || null)) {
-      focusedRecord = retainedRecord;
-      renderStageText(retainedRecord);
-      syncEvaluationContext();
-      renderOrdinaryMarkers();
-      syncActionButtons();
-      onStageTargetChange?.();
+      refreshRetainedStage(retainedRecord);
     } else {
       loadStageVideo(retainedRecord, retainedPlacement, {preserveQuizStudent: true});
     }
@@ -3821,6 +3829,10 @@ export function mountUnitDiscussion(root, rawOptions = {}) {
       const file = fileInput.files?.[0];
       fileInput.value = '';
       if (!file) return;
+      if (!isAuthoringVideoFile(file)) {
+        say('Choose a video file.', true);
+        return;
+      }
       if (isStudentAssignmentVideoIntent() || isLessonDiscussionVideoIntent() || isInstructionVideoIntent()) {
         const isLesson = isLessonDiscussionVideoIntent();
         const isInstruction = isInstructionVideoIntent();
