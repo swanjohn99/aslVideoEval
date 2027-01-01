@@ -27,22 +27,6 @@
     </div>
     <div class="unit-empty" hidden>Choose a lesson from the list.</div>
     </div>
-    <section class="unit-quiz-checkpoint" data-quiz-checkpoint hidden>
-    <header>
-    <span class="unit-teacher-badge">Quiz checkpoint</span>
-    <strong data-checkpoint-time>
-    </strong>
-    </header>
-    <p data-checkpoint-prompt>
-    </p>
-    <div class="unit-checkpoint-choices" data-checkpoint-choices>
-    </div>
-    <textarea rows="2" data-checkpoint-text placeholder="Type your answer…" hidden>
-    </textarea>
-    <div class="unit-checkpoint-actions">
-    <button type="button" class="primary small" data-checkpoint-submit>Submit answer</button>
-    </div>
-    </section>
     <div class="unit-timeline">
     <span data-current>00:00</span>
     <input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline">
@@ -87,18 +71,6 @@
     </div>
     <textarea id="unit-comment-body" rows="7" maxlength="2000" placeholder="Share what you noticed…">
     </textarea>
-    <div class="unit-question-box" data-question-box data-authoring-quiz hidden>
-    <label class="unit-question-toggle-label">
-    <input type="checkbox" data-question-toggle> Add as timestamped quiz checkpoint</label>
-    <div class="unit-question-fields" data-question-fields hidden>
-    <label>Choices (one per line; leave blank for open-ended)<textarea rows="3" data-question-choices placeholder="Option A&#10;Option B">
-    </textarea>
-    </label>
-    <label>Correct choice<select data-question-correct>
-    </select>
-    </label>
-    </div>
-    </div>
     <div class="unit-composer-footer">
     <div class="unit-video-compose">
     <button type="button" class="quiet small" data-record-feedback data-authoring-record>Record video</button>
@@ -132,6 +104,7 @@
     </button>
     </h2>
     <button type="button" class="quiet small unit-add-instruction unit-fixed-add-instruction" data-fixed-add-instruction data-add-instruction data-authoring-text aria-controls="unit-stage-composer" hidden>+ Add instruction</button>
+    <button type="button" class="quiet small unit-how-to-edit" data-how-to-edit data-testid="how-to-edit-button" hidden><span aria-hidden="true">ⓘ</span> How to edit</button>
     </div>
     </div>
     </header>
@@ -153,4 +126,17 @@
     </div>
     </div>
     </aside>
+    <dialog class="unit-how-to-edit-dialog" data-how-to-edit-dialog data-testid="how-to-edit-dialog" aria-labelledby="unit-how-to-edit-title">
+    <div class="unit-how-to-edit-card">
+    <header class="unit-how-to-edit-header">
+    <h2 id="unit-how-to-edit-title" data-how-to-edit-title>How to edit</h2>
+    <button type="button" class="quiet small unit-how-to-edit-close" data-how-to-edit-close data-testid="how-to-edit-close">Close</button>
+    </header>
+    <div class="unit-how-to-edit-body" data-how-to-edit-body></div>
+    <footer class="unit-how-to-edit-footer">
+    <button type="button" class="quiet small" data-how-to-edit-retry data-testid="how-to-edit-retry" hidden>Retry</button>
+    <button type="button" class="primary small" data-how-to-edit-close-bottom>Close</button>
+    </footer>
+    </div>
+    </dialog>
   </template>

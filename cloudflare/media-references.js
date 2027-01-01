@@ -9,8 +9,8 @@ export function collectMediaAssetIds(...documents) {
     const node=stack.pop();
     if(!node||typeof node!=='object')continue;
     if(!Array.isArray(node)){
+      if(typeof node.assetId==='string')ids.push(node.assetId);
       if(typeof node.asset_id==='string')ids.push(node.asset_id);
-      if(typeof node.video_asset_id==='string')ids.push(node.video_asset_id);
       if(node.type==='attachment'&&typeof node.id==='string'&&node.id.startsWith('attachment:'))ids.push(node.id);
     }
     for(const value of Object.values(node))if(value&&typeof value==='object')stack.push(value);

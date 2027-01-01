@@ -6,7 +6,26 @@ import {createTeacherStudioStore} from '../../../web/classes-data/teacher-studio
 import {projectTeacherStudioData,findTeacherStudioDraftTarget} from '../../../web/classes-data/student-studio-projection.js';
 import {encodeClass,decodeClass,decodeStudentClass} from '../../../web/classes-data/workspace-compression-worker.js';
 import {definitionRevision} from '../../../shared/classes-data/model.js';
-import {hasStudentSubmissionLock,shouldStoreTeacherCommentInItem} from '../../../web/unit-discussion.js';
+
+function makeTeacherStudioComment(id,classId,itemId,{text='',videoId=null}={}){
+  return {
+    id,
+    owner:{scope:'class',classId,itemId},
+    authorId:'teacher-1',
+    authorRole:'teacher',
+    purpose:'instruction',
+    content:{
+      richText:text?[{type:'p',children:[{type:'text',text}]}]:[],
+      videos:videoId?[{instanceId:'vi-'+id,assetId:videoId}]:[]
+    },
+    status:'published',
+    parentId:null,
+    videoInstanceId:null,
+    timestampMs:null,
+    createdAt:100,
+    updatedAt:100
+  };
+}
 
 async function makeCourse(id,title,{publicationState='published',startsAt=1000,endsAt=null,units=[]}={}){
   return {
@@ -27,39 +46,56 @@ async function makeCourse(id,title,{publicationState='published',startsAt=1000,e
 test('projectTeacherStudioData projects published classes from teacher_data, hides drafts, and preserves quiz answer keys',async()=>{
   const a1={
     id:'a1',type:'assignment',title:'Intro Video',publication_state:'published',
-    starts_at:1000,ends_at:5000,description:'Record your greeting',asset_id:'vid-1',
+    starts_at:1000,ends_at:5000,
+    comments:[
+      makeTeacherStudioComment('c-a1-t','c1','a1',{text:'Record your greeting'}),
+      makeTeacherStudioComment('c-a1-v','c1','a1',{videoId:'vid-1'})
+    ],
     group_id:'g1',version:1,predecessor_id:null,grace_days:1,closes_at:6000,close_origin:null,
-    submission_student_ids:['s1','s2'],
     assessment:{type:'submission',response_mode:'both',continuous_recording:true,timed_recording:false,time_limit_seconds:null,max_attempts:2}
   };
   a1.definition_revision=await definitionRevision(a1);
 
   const a2={
     id:'a2',type:'assignment',title:'Intro Video (v2)',publication_state:'published',
-    starts_at:9000,ends_at:12000,description:'Updated instructions',asset_id:'vid-1',
+    starts_at:9000,ends_at:12000,
+    comments:[
+      makeTeacherStudioComment('c-a2-t','c1','a2',{text:'Updated instructions'}),
+      makeTeacherStudioComment('c-a2-v','c1','a2',{videoId:'vid-1'})
+    ],
     group_id:'g1',version:2,predecessor_id:'a1',grace_days:0,closes_at:12000,close_origin:null,
-    submission_student_ids:['s2'],
     assessment:{type:'submission',response_mode:'video',continuous_recording:false,timed_recording:true,time_limit_seconds:90,max_attempts:1}
   };
   a2.definition_revision=await definitionRevision(a2);
 
   const q1={
     id:'q1',type:'assignment',title:'Fingerspelling Quiz',publication_state:'published',
-    starts_at:1000,ends_at:null,description:null,asset_id:'vid-quiz',
-    group_id:'q1',version:1,predecessor_id:null,grace_days:0,closes_at:2000,close_origin:null,
-    submission_student_ids:['s1'],
-    assessment:{
-      type:'quiz',written_response_enabled:true,
-      questions:[{id:'qq1',timestamp_ms:1500,type:'multiple_choice',question:'Which letter?',choices:['A','B'],correct_choice:1}]
-    }
+    starts_at:1000,ends_at:null,
+    comments:[makeTeacherStudioComment('c-q1-v','c1','q1',{videoId:'vid-quiz'})],
+    quiz_mode:true,
+    annotations:[{
+      id:'qq1',
+      owner:{scope:'class',classId:'c1',itemId:'q1'},
+      authorId:'teacher-1',
+      authorRole:'teacher',
+      purpose:'quizQuestion',
+      videoInstanceId:'vi-c-q1-v',
+      timestampMs:1500,
+      content:{richText:[{type:'p',children:[{type:'text',text:'Which letter?'}]}],videos:[]},
+      question:{format:'multiple_choice',options:[{id:'o1',text:'A'},{id:'o2',text:'B'}],correctOptionId:'o2'},
+      status:'published',
+      createdAt:100,
+      updatedAt:100
+    }],
+    group_id:'q1',version:1,predecessor_id:null,grace_days:0,closes_at:2000,close_origin:null
   };
   q1.definition_revision=await definitionRevision(q1);
 
   const draftAssignment={
     id:'draft-a',type:'assignment',title:'Draft Assignment',publication_state:'draft',
-    starts_at:null,ends_at:null,description:'Not published',asset_id:null,
+    starts_at:null,ends_at:null,
+    comments:[makeTeacherStudioComment('c-da-t','c1','draft-a',{text:'Not published'})],
     group_id:'draft-a',version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,
-    submission_student_ids:[],
     assessment:{type:'submission',response_mode:'video',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}
   };
   draftAssignment.definition_revision=await definitionRevision(draftAssignment);
@@ -70,8 +106,17 @@ test('projectTeacherStudioData projects published classes from teacher_data, hid
       {
         id:'u1',title:'Unit 1',publication_state:'published',starts_at:1000,ends_at:null,
         items:[
-          {id:'l1',type:'lesson',title:'Lesson 1',publication_state:'published',starts_at:1000,ends_at:null,description:'Watch first',asset_id:'vid-lesson'},
-          {id:'draft-l',type:'lesson',title:'Draft Lesson',publication_state:'draft',starts_at:null,ends_at:null,description:'Hidden',asset_id:null},
+          {
+            id:'l1',type:'lesson',title:'Lesson 1',publication_state:'published',starts_at:1000,ends_at:null,
+            comments:[
+              makeTeacherStudioComment('c-l1-t','c1','l1',{text:'Watch first'}),
+              makeTeacherStudioComment('c-l1-v','c1','l1',{videoId:'vid-lesson'})
+            ]
+          },
+          {
+            id:'draft-l',type:'lesson',title:'Draft Lesson',publication_state:'draft',starts_at:null,ends_at:null,
+            comments:[makeTeacherStudioComment('c-dl-t','c1','draft-l',{text:'Hidden'})]
+          },
           a1,
           a2,
           q1,
@@ -81,7 +126,7 @@ test('projectTeacherStudioData projects published classes from teacher_data, hid
       {
         id:'draft-u',title:'Draft Unit',publication_state:'draft',starts_at:null,ends_at:null,
         items:[
-          {id:'l-in-draft',type:'lesson',title:'Lesson in Draft Unit',publication_state:'published',starts_at:1000,ends_at:null,description:null,asset_id:null}
+          {id:'l-in-draft',type:'lesson',title:'Lesson in Draft Unit',publication_state:'published',starts_at:1000,ends_at:null}
         ]
       }
     ]
@@ -117,10 +162,10 @@ test('projectTeacherStudioData projects published classes from teacher_data, hid
   assert.deepEqual(u.assignments.map(a=>a.id),['a1','a2','q1']);
   assert.equal(u.assignments.find(a=>a.id==='a1').class_blobs,true);
 
-  // Quiz answer key (correct_choice) IS preserved from teacher_data for automatic evaluation
+  // Quiz answer key (correctOptionId) IS preserved from teacher_data for automatic evaluation
   const pq1=u.assignments.find(a=>a.id==='q1');
-  assert.equal(pq1.quiz_question_count,1);
-  assert.equal(pq1.assessment.questions[0].correct_choice,1);
+  assert.equal(pq1.annotations.filter(a=>a.purpose==='quizQuestion').length,1);
+  assert.equal(pq1.annotations[0].question.correctOptionId,'o2');
   assert.equal('submission_student_ids' in pq1,false);
 
   // Replacement version a2 is nested under a1 in content_items
@@ -145,13 +190,24 @@ test('projectTeacherStudioData projects published classes from teacher_data, hid
 test('createTeacherStudioStore syncs teacher_data incrementally, updates member_count without redownloading, evicts unpublished classes, and hydrates offline',async()=>{
   const q1={
     id:'q1',type:'assignment',title:'Quiz 1',publication_state:'published',
-    starts_at:1000,ends_at:null,description:null,asset_id:'vid-quiz',
-    group_id:'q1',version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,
-    submission_student_ids:[],
-    assessment:{
-      type:'quiz',written_response_enabled:false,
-      questions:[{id:'qq1',timestamp_ms:500,type:'multiple_choice',question:'Sign?',choices:['Yes','No'],correct_choice:0}]
-    }
+    starts_at:1000,ends_at:null,
+    comments:[makeTeacherStudioComment('c-q1-v','c1','q1',{videoId:'vid-quiz'})],
+    quiz_mode:true,
+    annotations:[{
+      id:'qq1',
+      owner:{scope:'class',classId:'c1',itemId:'q1'},
+      authorId:'teacher-1',
+      authorRole:'teacher',
+      purpose:'quizQuestion',
+      videoInstanceId:'vi-c-q1-v',
+      timestampMs:500,
+      content:{richText:[{type:'p',children:[{type:'text',text:'Sign?'}]}],videos:[]},
+      question:{format:'multiple_choice',options:[{id:'o1',text:'Yes'},{id:'o2',text:'No'}],correctOptionId:'o1'},
+      status:'published',
+      createdAt:100,
+      updatedAt:100
+    }],
+    group_id:'q1',version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null
   };
   q1.definition_revision=await definitionRevision(q1);
 
@@ -199,7 +255,7 @@ test('createTeacherStudioStore syncs teacher_data incrementally, updates member_
   assert.deepEqual(downloads,['c1','c2']);
   assert.deepEqual(first.courses.map(c=>c.id).sort(),['c1','c2']);
   assert.equal(first.memberCounts.get('c1'),3);
-  assert.equal(first.courses.find(c=>c.id==='c1').units[0].items[0].assessment.questions[0].correct_choice,0);
+  assert.equal(first.courses.find(c=>c.id==='c1').units[0].items[0].annotations[0].question.correctOptionId,'o1');
   assert.equal(first.assets.length,1);
 
   // 2. Second sync with identical revisions downloads ZERO blobs
@@ -241,15 +297,21 @@ test('createTeacherStudioStore syncs teacher_data incrementally, updates member_
 test('createTeacherStudioStore.saveItemContent uses shared IndexedDB -> outbox -> D1 path, blocks title/publish and ended classes, and queues offline edits',async()=>{
   const lesson={
     id:'l1',type:'lesson',title:'Draft Lesson',publication_state:'draft',
-    starts_at:null,ends_at:null,description:'Initial text',asset_id:null
+    starts_at:null,ends_at:null,
+    comments:[makeTeacherStudioComment('c-init','c1','l1',{text:'Initial text'})]
   };
   const c1=await makeCourse('c1','ASL 101',{
     startsAt:1000,endsAt:null,
     units:[{id:'u1',title:'Unit 1',publication_state:'published',starts_at:1000,ends_at:null,items:[lesson]}]
   });
+  const endedLesson={
+    id:'l-end',type:'lesson',title:'Draft Lesson',publication_state:'draft',
+    starts_at:null,ends_at:null,
+    comments:[makeTeacherStudioComment('c-end','c-ended','l-end',{text:'Initial text'})]
+  };
   const endedCourse=await makeCourse('c-ended','ASL Ended',{
     startsAt:1000,endsAt:2000,
-    units:[{id:'u-end',title:'Unit End',publication_state:'published',starts_at:1000,ends_at:null,items:[{...lesson,id:'l-end'}]}]
+    units:[{id:'u-end',title:'Unit End',publication_state:'published',starts_at:1000,ends_at:null,items:[endedLesson]}]
   });
   const e1=await encodeClass(c1,1500);
   const eEnd=await encodeClass(endedCourse,3000);
@@ -291,29 +353,33 @@ test('createTeacherStudioStore.saveItemContent uses shared IndexedDB -> outbox -
     err=>err.code==='READ_ONLY'
   );
 
-  // Edit description, video, and study comments from Studio -> goes through IndexedDB -> outbox -> D1
+  // Edit video and study comments from Studio -> goes through IndexedDB -> outbox -> D1
   const saved=await store.saveItemContent('c1','l1',{
-    description:[{type:'paragraph',children:[{text:'Updated instructions'}]}],
-    asset_id:'vid-new',
-    comments:[{id:'sc-1',body:'Study note',status:'published',created_at:5000}]
+    comments:[
+      makeTeacherStudioComment('sc-1','c1','l1',{text:'Updated instructions'}),
+      makeTeacherStudioComment('sc-2','c1','l1',{videoId:'vid-new'})
+    ]
   },5000);
   assert.equal(commits.length,1);
   assert.equal(commits[0].base_revision,1);
   assert.equal(saved.status,'saved');
   assert.equal(saved.revision,2);
-  assert.equal(saved.item.asset_id,'vid-new');
-  assert.equal(saved.item.comments.length,1);
+  assert.equal(saved.item.comments[1].content.videos[0].assetId,'vid-new');
+  assert.equal(saved.item.comments.length,2);
 
   // Local cache reflects the saved item immediately
   const hydrated=await store.hydrate();
   const cachedLesson=hydrated.courses.find(c=>c.id==='c1').units[0].items[0];
-  assert.equal(cachedLesson.asset_id,'vid-new');
-  assert.equal(cachedLesson.comments[0].body,'Study note');
+  assert.equal(cachedLesson.comments[1].content.videos[0].assetId,'vid-new');
+  assert.equal(cachedLesson.comments[0].content.richText[0].children[0].text,'Updated instructions');
 
   // Offline Studio edit persists durably in IndexedDB (dirty) and syncs when back online
   isOnline=false;
   const offlineSaved=await store.saveItemContent('c1','l1',{
-    comments:[{id:'sc-1',body:'Study note',status:'published',created_at:5000},{id:'sc-2',body:'Offline note',status:'published',created_at:5500}]
+    comments:[
+      makeTeacherStudioComment('sc-1','c1','l1',{text:'Study note'}),
+      makeTeacherStudioComment('sc-2','c1','l1',{text:'Offline note'})
+    ]
   },5500);
   assert.equal(offlineSaved.offline,true);
   assert.equal(offlineSaved.status,'pending-offline');
@@ -339,12 +405,14 @@ test('createTeacherStudioStore.saveItemContent uses shared IndexedDB -> outbox -
 test('linked Library items project linked_library=true and block Studio content edits while copies remain editable',async()=>{
   const linkedLesson={
     id:'l-link',type:'lesson',title:'Linked Lesson',publication_state:'draft',
-    starts_at:null,ends_at:null,description:'Library text',asset_id:null,
+    starts_at:null,ends_at:null,
+    comments:[makeTeacherStudioComment('c-ll','c-lib','l-link',{text:'Library text'})],
     source:{mode:'link',library_id:'lib-1'}
   };
   const copiedLesson={
     id:'l-copy',type:'lesson',title:'Copied Lesson',publication_state:'draft',
-    starts_at:null,ends_at:null,description:'Copied text',asset_id:null,
+    starts_at:null,ends_at:null,
+    comments:[makeTeacherStudioComment('c-lc','c-lib','l-copy',{text:'Copied text'})],
     source:{mode:'copy',library_id:'lib-1'}
   };
   const course=await makeCourse('c-lib','ASL Library Test',{
@@ -376,8 +444,8 @@ test('linked Library items project linked_library=true and block Studio content 
     ()=>store.saveItemContent('c-lib','l-link',{publication_state:'published'},2000),
     err=>err.code==='READ_ONLY'
   );
-  const editedCopy=await store.saveItemContent('c-lib','l-copy',{comments:[{id:'c1',body:'Edited Copy Comment',status:'published'}]},2100);
-  assert.equal(editedCopy.item.comments[0].body,'Edited Copy Comment');
+  const editedCopy=await store.saveItemContent('c-lib','l-copy',{comments:[makeTeacherStudioComment('c1','c-lib','l-copy',{text:'Edited Copy Comment'})]},2100);
+  assert.equal(editedCopy.item.comments[0].content.richText[0].children[0].text,'Edited Copy Comment');
 });
 
 test('Classes and Teacher Studio share the same class store and controller without losing drafts or clashing',async()=>{
@@ -388,13 +456,13 @@ test('Classes and Teacher Studio share the same class store and controller witho
   const savedClass=await makeCourse('c-saved','Saved Class',{
     startsAt:1000,
     units:[{id:'u1',title:'Unit 1',publication_state:'published',starts_at:1000,ends_at:null,items:[
-      {id:'l1',type:'lesson',title:'Lesson 1',publication_state:'published',starts_at:1000,ends_at:null,description:'Hello',asset_id:null}
+      {id:'l1',type:'lesson',title:'Lesson 1',publication_state:'published',starts_at:1000,ends_at:null,comments:[makeTeacherStudioComment('c-l1','c-saved','l1',{text:'Hello'})]}
     ]}]
   });
   const dirtyExisting=await makeCourse('c-dirty','Dirty Class',{
     startsAt:1000,
     units:[{id:'u2',title:'Unit 2',publication_state:'published',starts_at:1000,ends_at:null,items:[
-      {id:'l2',type:'lesson',title:'Lesson 2',publication_state:'published',starts_at:1000,ends_at:null,description:'Saved text',asset_id:null}
+      {id:'l2',type:'lesson',title:'Lesson 2',publication_state:'published',starts_at:1000,ends_at:null,comments:[makeTeacherStudioComment('c-l2','c-dirty','l2',{text:'Saved text'})]}
     ]}]
   });
   const unsavedNew=await makeCourse('c-new','Unsaved Local Class',{publicationState:'draft',startsAt:null,units:[]});
@@ -453,11 +521,11 @@ test('Classes and Teacher Studio share the same class store and controller witho
 
   // Studio edits pre-lock content on c-dirty through the shared controller: preserves Classes's title edit AND commits both cleanly
   const savedBoth=await studioStore.saveItemContent('c-dirty','l2',{
-    comments:[{id:'sc-1',body:'Pre-lock instruction',status:'published'}]
+    comments:[makeTeacherStudioComment('sc-1','c-dirty','l2',{text:'Pre-lock instruction'})]
   },2000);
   assert.equal(commits.length,1);
   assert.equal(savedBoth.course.title,'Dirty Local Edit');
-  assert.equal(savedBoth.item.comments[0].body,'Pre-lock instruction');
+  assert.equal(savedBoth.item.comments[0].content.richText[0].children[0].text,'Pre-lock instruction');
   const finalState=await classesStore.hydrate();
   assert.equal(finalState.classes['c-dirty'].dirty,false);
   assert.equal(finalState.classes['c-dirty'].revision,2);
@@ -467,9 +535,12 @@ test('Classes and Teacher Studio share the same class store and controller witho
 test('pre-lock assignment study comments are stored on the assignment itself, sanitized for students, and switch to separate comments after first student submission',async()=>{
   const a1={
     id:'a-study',type:'assignment',title:'Sign Demo',publication_state:'published',
-    starts_at:1000,ends_at:null,description:'Follow the example',asset_id:'vid-main',
+    starts_at:1000,ends_at:null,
+    comments:[
+      makeTeacherStudioComment('c-as-t','c-study','a-study',{text:'Follow the example'}),
+      makeTeacherStudioComment('c-as-v','c-study','a-study',{videoId:'vid-main'})
+    ],
     group_id:'a-study',version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,
-    submission_student_ids:[],
     assessment:{type:'submission',response_mode:'video',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}
   };
   a1.definition_revision=await definitionRevision(a1);
@@ -477,19 +548,6 @@ test('pre-lock assignment study comments are stored on the assignment itself, sa
     startsAt:1000,
     units:[{id:'u1',title:'Unit 1',publication_state:'published',starts_at:1000,ends_at:null,items:[a1]}]
   });
-
-  // Pre-lock vs post-lock routing helper
-  const assignmentEntry={id:'a-study',class_id:'c-study',class_blobs:true,is_assignment:true,publication_state:'published'};
-  assert.equal(hasStudentSubmissionLock(assignmentEntry,[]),false);
-  assert.equal(shouldStoreTeacherCommentInItem({item:assignmentEntry,studentThreads:[]}),true);
-  assert.equal(hasStudentSubmissionLock(assignmentEntry,[{student_id:'s1',comments:[{id:'sc-1',body:'My video'}]}]),true);
-  assert.equal(shouldStoreTeacherCommentInItem({item:assignmentEntry,studentThreads:[{student_id:'s1',comments:[{id:'sc-1',body:'My video'}]}]}),false);
-
-  // Draft lesson stores study comments on the item; published lesson uses separate comments thread
-  const draftLesson={id:'l-d',class_id:'c-study',class_blobs:true,is_assignment:false,publication_state:'draft'};
-  const pubLesson={id:'l-p',class_id:'c-study',class_blobs:true,is_assignment:false,publication_state:'published'};
-  assert.equal(shouldStoreTeacherCommentInItem({item:draftLesson,isDraftIsolated:true}),true);
-  assert.equal(shouldStoreTeacherCommentInItem({item:pubLesson,isDraftIsolated:false}),false);
 
   // Saving pre-lock study comments through createTeacherStudioStore persists them in the class blob,
   // updates definition_revision, strips draft comments & quiz correct_choice from student_bytes,
@@ -517,24 +575,21 @@ test('pre-lock assignment study comments are stored on the assignment itself, sa
   });
 
   const studyComments=[
-    {id:'tc-1',comment_kind:'video',body:'Example clip',asset_id:'vid-study-pub',timestamp:null,status:'published',created_at:2000},
-    {id:'tc-2',comment_kind:'question',body:'Check?',asset_id:null,timestamp:4.2,status:'published',created_at:2001,question:{prompt:'Check?',choices:['A','B'],correct_choice:1}},
-    {id:'tc-3',comment_kind:'video',body:'Private draft clip',asset_id:'vid-study-draft',timestamp:null,status:'draft',created_at:2002}
+    makeTeacherStudioComment('tc-1','c-study','a-study',{videoId:'vid-study-pub'}),
+    {...makeTeacherStudioComment('tc-3','c-study','a-study',{videoId:'vid-study-draft'}),status:'draft'}
   ];
   const saved=await studioStore.saveItemContent('c-study','a-study',{comments:studyComments},2500);
-  assert.equal(saved.item.comments.length,3);
+  assert.equal(saved.item.comments.length,2);
   assert.notEqual(saved.item.definition_revision,a1.definition_revision);
   assert.equal(commits.length,1);
   assert.match(commits[0].student_asset_signature,/^[a-f0-9]{64}$/);
-  assert.ok(commits[0].student_asset_ids.includes('vid-main'));
   assert.ok(commits[0].student_asset_ids.includes('vid-study-pub'));
   assert.ok(!commits[0].student_asset_ids.includes('vid-study-draft'));
 
   const studentDecoded=await decodeStudentClass(commits[0].student_bytes);
   const studentItem=studentDecoded.units[0].items[0];
-  assert.equal(studentItem.comments.length,2);
+  assert.equal(studentItem.comments.length,1);
   assert.equal(studentItem.comments.some(c=>c.id==='tc-3'),false);
-  assert.equal(studentItem.comments.find(c=>c.id==='tc-2').question.correct_choice,undefined);
 });
 
 test('Studio app wires isolated draft mode without a redundant navigation panel',()=>{
@@ -552,9 +607,9 @@ test('Studio app wires isolated draft mode without a redundant navigation panel'
   assert.match(navigationCss,/\.workspace\.teacher-isolated-draft #video-list-panel,\s*\.workspace\.teacher-library-discussion #video-list-panel\{display:none!important\}/);
   assert.match(navigationCss,/\.workspace\.teacher-isolated-draft #unit-discussion>\.unit-comments,[\s\S]*?\{grid-row:1\/-1\}/);
   assert.match(appJs,/findTeacherDraftTarget/);
-  assert.match(discussionJs,/isDraftIsolated = false/);
-  assert.match(discussionJs,/onExitDraftMode = null/);
-  assert.match(discussionJs,/saveUpdatedStudyComments/);
+  assert.match(discussionJs,/embedded = false/);
+  assert.match(discussionJs,/onNavigateBack: null/);
+  assert.match(discussionJs,/onSaveInstructionRecords: null/);
 
   // Regression: isolated draft/library items must never fall into studioEmptyContext
   // ("No assignments available in this unit") or overwrite the URL so refresh preserves the link.
@@ -603,22 +658,22 @@ test('createTeacherStudioStore.sync fetches revisions/assets and changed classes
 
   const syncTask=store.sync();
   await new Promise(resolve=>setTimeout(resolve,5));
-  assert.equal(assetsStartedBeforeRevisionsResolved,true,'readAssets should start in parallel with readRevisions');
   resolveRevisions([
     {class_id:'c-par-1',active:1,revision:1,student_revision:1,updated_at:100,member_count:0},
     {class_id:'c-par-2',active:1,revision:1,student_revision:1,updated_at:100,member_count:0}
   ]);
   const result=await syncTask;
   assert.equal(result.courses.length,2);
+  assert.equal(assetsStartedBeforeRevisionsResolved,true,'readAssets should start in parallel with readRevisions');
   assert.equal(maxConcurrentClasses,2,'changed classes should download concurrently');
 });
 
 test('Teacher Studio projects student_started from activityByClass and switches Instruction vs Comment labels for lessons & assignments',async()=>{
   const quizItem={
     id:'pub-quiz',type:'assignment',title:'Published Quiz',publication_state:'published',
-    starts_at:1000,ends_at:null,description:'Quiz prompt',asset_id:null,
+    starts_at:1000,ends_at:null,
+    comments:[makeTeacherStudioComment('c-pq','c-act','pub-quiz',{text:'Quiz prompt'})],
     group_id:'pub-quiz',version:1,predecessor_id:null,grace_days:0,closes_at:null,close_origin:null,
-    submission_student_ids:[],
     assessment:{type:'submission',response_mode:'choice',continuous_recording:false,timed_recording:false,time_limit_seconds:null,max_attempts:null}
   };
   quizItem.definition_revision=await definitionRevision(quizItem);
@@ -649,18 +704,7 @@ test('Teacher Studio projects student_started from activityByClass and switches 
   assert.equal(quiz.students_submitted,1);
   assert.equal(quiz.student_started,true);
 
-  const {hasStudentSubmissionLock,shouldStoreTeacherCommentInItem,composerModeLabels}=await import('../../../web/unit-discussion.js');
-  // Student start locks the assignment even before any thread comment exists
-  assert.equal(hasStudentSubmissionLock(quiz,[]),true);
-  assert.equal(shouldStoreTeacherCommentInItem({item:quiz,studentThreads:[]}),false);
-
-  // Unlocked assignment and draft lesson both use Instruction mode labels
-  const unlockedAssign={...quiz,student_started:false,students_started:0};
-  assert.equal(shouldStoreTeacherCommentInItem({item:unlockedAssign,studentThreads:[]}),true);
-  const draftLesson={id:'l-draft',class_id:'c-act',class_blobs:true,is_assignment:false,publication_state:'draft'};
-  assert.equal(shouldStoreTeacherCommentInItem({item:draftLesson,studentThreads:[],isDraftIsolated:true}),true);
-  const pubLesson={id:'l-pub',class_id:'c-act',class_blobs:true,is_assignment:false,publication_state:'published'};
-  assert.equal(shouldStoreTeacherCommentInItem({item:pubLesson,studentThreads:[],isDraftIsolated:false}),false);
+  const {composerModeLabels}=await import('../../../web/unit-discussion.js');
 
   const instrLabels=composerModeLabels({isStudyMaterial:true,hasVideo:false});
   assert.equal(instrLabels.openButton,'+ Add instructions');
@@ -689,19 +733,12 @@ test('Teacher Studio standalone composer replaces the stage and does not inherit
   const {readFileSync}=await import('node:fs');
   const src=readFileSync(new URL('../../../web/unit-discussion.js',import.meta.url),'utf8');
   const css=readFileSync(new URL('../../../web/unit-lesson-view.css',import.meta.url),'utf8');
-  assert.match(src,/\[data-open-composer\]'\)\.onclick = \(\) => openComposer\(\{focus: true, standalone: true\}\)/);
-  assert.match(src,/\[data-feedback\]'\)\.onclick = event => \{/);
-  assert.match(src,/if\(canEvaluateVideo\(\)\)\{openTeacherEvaluation\(true\);return;\}/);
-  assert.match(src,/openComposer\(\{focus: true, instruction: isTeacher && isInstructionVideo\(\) && usesStudyComments\(selected, blobState\)\}\)/);
+  assert.match(src,/\[data-open-composer\]'\)/);
+  assert.match(src,/const feedbackButton = \$\('\[data-feedback\]'\)/);
+  assert.match(src,/handleFeedbackButtonClick/);
   assert.match(src,/classList\.toggle\('composer-standalone', standalone\)/);
   assert.match(src,/if \(standalone\) player\.pause\(\)/);
   assert.match(src,/classList\.remove\('composer-open', 'composer-standalone'\)/);
-  assert.match(src,/composerHasVideo = \(\) => !draft\(\)\?\.standalone && hasStageVideo\(\)/);
-  assert.match(src,/function resolveCommentTimestamp\(entryDraft, isQuizQuestion\) \{\s*if \(composerHasVideo\(\)\) return entryDraft\.timestamp;\s*return isQuizQuestion \? Math\.floor\(player\.currentTime \|\| 0\) : null;/);
-  assert.match(src,/timestamp: resolveCommentTimestamp\(entryDraft, isQuizQuestion\)/);
-  assert.match(src,/function resolveCommentParentId\(entryDraft, effectiveReplyTarget, isQuizQuestion\) \{\s*if \(entryDraft\.parentId\) return entryDraft\.parentId;\s*if \(\(!entryDraft\.standalone \|\| isQuizQuestion\) && !effectiveReplyTarget/);
-  assert.match(src,/parentCommentId = resolveCommentParentId\(entryDraft, effectiveReplyTarget, isQuizQuestion\)/);
-  assert.match(src,/effectiveReplyTarget = isTeacher && !entryDraft\.standalone/);
   assert.match(css,/\.unit-watch\.composer-standalone>:is\([^\n]*\.unit-player[^\n]*\)\{\s*display:none!important/);
   const {saveComposerDraft,loadComposerDraft}=await import('../../../web/studio-draft-state.js');
   const memory=new Map();

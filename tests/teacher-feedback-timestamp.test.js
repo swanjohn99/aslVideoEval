@@ -65,22 +65,21 @@ test('restored Studio editor retains explicit save and production playback integ
   const discussion=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
   assert.match(editor,/createFeedbackHandoff\(\{/);
   assert.match(editor,/await resume\(\)/);
-  assert.match(editor,/!hasContent\(item\)&&!context\.entries\.some/);
-  assert.match(editor,/remove\.textContent='Remove clip'/);
-  assert.match(editor,/value<=player\.duration/);
-  assert.match(editor,/pending\.set\(item\.id,structuredClone\(item\)\)/);
-  assert.match(discussion,/canEdit:\(\)=>currentTarget\(\)&&canEvaluateVideo\(\)/);
-  assert.match(discussion,/if\(canViewEvaluation\(\)\)openTeacherEvaluation\(false,null,Boolean\(evaluationEntries\(focusedComment\)\.length\)\)/);
+  assert.match(editor,/remove\.textContent = 'Remove clip'/);
+  assert.match(editor,/value <= player\.duration/);
+  assert.match(editor,/pending\.set\(key, structuredClone\(item\)\)/);
+  assert.match(discussion,/canEdit: \(\) => policy\.can\('editTimedFeedback'\)/);
+  assert.match(discussion,/teacherEvaluation\.open\(/);
 });
 
 test('Teacher evaluation buttons sort chronologically, show ranges and local state, and select the correct entry',()=>{
   const doc={activeElement:null,createElement:()=>({
-    dataset:{},attributes:{},setAttribute(key,value){this.attributes[key]=value;},
+    dataset:{},attributes:{},classList:{add(){}},setAttribute(key,value){this.attributes[key]=value;},
     focus(){doc.activeElement=this;}
   })};
   const row={ownerDocument:doc,children:[],replaceChildren(){this.children=[];},append(marker){this.children.push(marker);}};
   const selected=[];
-  const feedback=[{id:'late',start:72,end:75,status:'published'},{id:'early',start:4,status:'draft'},{id:'middle',start:12,status:'draft'}];
+  const feedback=[{id:'late',timestampMs:72000,endTimestampMs:75000,status:'published'},{id:'early',timestampMs:4000,status:'draft'},{id:'middle',timestampMs:12000,status:'draft'}];
   const options={selectedId:'middle',unsavedIds:new Set(['early']),onSelect:entry=>selected.push(entry.id)};
   renderEvaluationMarkers(row,feedback,options);
   assert.deepEqual(row.children.map(x=>x.textContent),['00:04 · Unsaved','00:12 · Draft','01:12–01:15']);
@@ -103,9 +102,8 @@ test('evaluation row lives inside the seeker before playback controls, separate 
   const discussion=readFileSync(new URL('../web/unit-discussion.js',import.meta.url),'utf8');
   assert.match(html,/<div class="unit-timeline">[\s\S]*?<input type="range"[^>]*>[\s\S]*?<div class="timeline-markers" data-evaluation-markers[^>]*><\/div>\s*<\/div>\s*<div class="unit-controls transport">/);
   assert.doesNotMatch(discussion,/evaluationId|showEvaluation\(entry\)/);
-  assert.match(discussion,/if\(evaluationMode\)openTeacherEvaluation\(false,null,false\)/);
-  assert.match(discussion,/range\.step=evaluationMode\?'0\.01':'0\.1'/);
-  assert.match(editor,/const list=root\.querySelector\('\[data-evaluation-markers\]'\)/);
+  assert.match(discussion,/teacherEvaluation\.open\(/);
+  assert.match(editor,/const list = root\.querySelector\('\[data-evaluation-markers\]'\)/);
   assert.doesNotMatch(editor,/panel\.prepend\(add,list/);
   assert.match(editor,/export \{renderTimedMarkers as renderEvaluationMarkers\};/);
   assert.match(editor,/createTimedMarkerPlayback\(/);
@@ -124,6 +122,19 @@ function evaluationFixture(allowAuthoring){
     remove(){if(this.parentElement)this.parentElement.children=this.parentElement.children.filter(n=>n!==this);this.parentElement=null;}
     replaceChildren(...nodes){this.children=[];this.append(...nodes);}
     closest(){return this.parentElement;}
+    querySelector(selector){
+      const idMatch=selector?.match(/^#([\w-]+)$/)||selector?.match(/^\[id="([^"]+)"\]$/);
+      if(idMatch){
+        const queue=[...this.children];
+        while(queue.length){const n=queue.shift();if(n.id===idMatch[1])return n;if(n.children)queue.push(...n.children);}
+      }
+      if(selector?.startsWith('[data-eval-quiz'))return new Node();
+      return null;
+    }
+    querySelectorAll(){return [];}
+    insertBefore(node){this.children.unshift(node);return node;}
+    get firstChild(){return this.children[0]||null;}
+    get childNodes(){return this.children;}
     setAttribute(key,value){this.attributes[key]=value;}
     removeAttribute(key){delete this.attributes[key];if(key==='src')this.src='';}
     getAttribute(key){return key==='src'?this.src||null:this.attributes[key];}
@@ -145,7 +156,7 @@ function evaluationFixture(allowAuthoring){
   }
   panel.querySelectorAll=selector=>selector==='[id]'?Object.values(fields):[];
   const events=new Node();
-  Object.assign(doc,{getElementById:()=>({cloneNode:()=>panel}),createElement:()=>new Node(),querySelector:()=>null,
+  Object.assign(doc,{getElementById:()=>({cloneNode:()=>panel}),createElement:()=>new Node(),createTextNode:text=>({nodeType:3,textContent:text}),querySelector:()=>null,
     addEventListener:events.addEventListener.bind(events),removeEventListener:events.removeEventListener.bind(events)});
   const root={ownerDocument:doc,querySelector:selector=>selector==='.unit-comments'?side:list};
   const writes=[],notices=[];
@@ -153,8 +164,8 @@ function evaluationFixture(allowAuthoring){
     storage:{cachedPlaybackUrl:async id=>'blob:'+id,bindPlayer:async(node,id)=>{node.src='blob:'+id;}},
     chooseLibrary:()=>writes.push('library'),saveLibrary:()=>writes.push('saveLibrary')});
   const context={key:'video',canView:()=>true,canEdit:()=>true,seek:at=>{player.currentTime=at;return true;},
-    entries:[{id:'first',start:3,end:3,note:'First',status:'published',clips:[]},
-      {id:'second',start:8,end:8,note:'Second',status:'published',clips:[{asset_id:'clip'}]}],
+    entries:[{id:'first',purpose:'timedFeedback',timestampMs:3000,endTimestampMs:3000,status:'published',content:{richText:[{type:'text',text:'First'}],videos:[]}},
+      {id:'second',purpose:'timedFeedback',timestampMs:8000,endTimestampMs:8000,status:'published',content:{richText:[{type:'text',text:'Second'}],videos:[{instanceId:'v1',assetId:'clip'}]}}],
     save:async(entry,remove,previous)=>{writes.push(entry);return [...previous.filter(e=>e.id!==entry.id),...(remove?[]:[entry])];}};
   function key(key){let prevented=false;events.emit('keydown',{key,target:{closest:()=>null},preventDefault:()=>{prevented=true;}});return prevented;}
   return {controller,context,fields,panel,list,player,writes,key,notices,events};
@@ -170,7 +181,6 @@ test('Student evaluation shares marker selection and playback without registerin
   assert.equal(panel.hidden,false);
   assert.equal(fields['published-feedback-note'].value,'First');
   assert.equal(fields['feedback-start'].readOnly,true);
-  assert.equal(fields['private-note'].parentElement.parentElement,null);
   assert.equal(fields['done-feedback'].parentElement.parentElement,null);
   assert.equal(fields['editor-record'].onclick,undefined);
   assert.equal(fields['feedback-note'].oninput,undefined);
@@ -202,7 +212,7 @@ test('Student evaluation shares marker selection and playback without registerin
 test('Read-only refresh updates the selected feedback instead of retaining stale data',()=>{
   const {controller,context,fields,list}=evaluationFixture(false);
   controller.open(context,{show:true});
-  controller.open({...context,entries:[{...context.entries[0],note:'Updated'}]},{show:false});
+  controller.open({...context,entries:[{...context.entries[0],content:{richText:[{type:'text',text:'Updated'}],videos:[]}}]},{show:false});
   assert.equal(list.children.length,1);
   assert.equal(fields['published-feedback-note'].value,'Updated');
   controller.destroy();
@@ -262,57 +272,6 @@ test('Studio feedback occupies the complete navigation column for both shared an
   assert.ok(app.includes('publishedHasFeedback && dismissedPublishedFeedbackId !== view.submission.id'));
   assert.ok(app.includes('dismissedPublishedFeedbackId = submission().id;'));
   assert.ok(!app.includes('if (publishedPlayback() && !unitDiscussionContext) return;'));
-});
-
-test('Teacher Response Library opens and restores the Studio route on selection and cancellation', async () => {
-  const {readFileSync}=await import('node:fs');
-  const {runInNewContext}=await import('node:vm');
-  const app=readFileSync(new URL('../web/app.js',import.meta.url),'utf8');
-  // Exercise the actual Studio route callbacks, not just the standalone Library.
-  const declaration=app.match(/^let state, revision = .*;$/m)?.[0];
-  const start=app.indexOf('let sharedResponseLibrary=');
-  const end=app.indexOf('function openLibrary(',start);
-  assert.ok(declaration && start>=0 && end>start);
-  const original='/studio?view=teaching&tab=lessons&class=c&unit=u&unit_lesson=l#feedback';
-  const location=new URL(original,'https://clipresponse.example');
-  const routes=[],chosen=[],events={};
-  let callbacks,opened=false;
-  const dialog={addEventListener:(name,fn)=>{events[name]=fn;}};
-  const status={textContent:''};
-  const sandbox={
-    location,cloudStorage:true,isLmsTeacher:true,storage:{user:{id:'teacher'}},
-    window:{history:{replaceState:(_state,_title,url)=>{
-      routes.push(url);location.href=new URL(url,location).href;
-    }}},
-    // Simulate the browser global as well as its explicit window property.
-    $:id=>id==='shared-response-library-dialog'?dialog:status,
-    createResponseLibraryRequest:()=>()=>{},
-    createTeachingLibrary:options=>{
-      callbacks=options;
-      return {setUser(){},open(){options.onOpen();},close(){options.onClose();}};
-    },
-    libraryUrl:type=>'/library?type='+type,
-    openDialog:()=>{opened=true;},
-    closeDialog:()=>{opened=false;events.close?.();}
-  };
-  sandbox.history=sandbox.window.history;
-  runInNewContext(declaration+'\nstate={library:[]};\n'+app.slice(start,end)+
-    '\nglobalThis.openResponse=openSharedResponseLibrary;',sandbox);
-  sandbox.openResponse({select:true,onChoose:entry=>chosen.push(entry.id)});
-  assert.equal(opened,true);
-  assert.equal(location.pathname+location.search,'/library?type=response');
-  callbacks.onClose();
-  callbacks.onChoose({id:'selected'});
-  assert.equal(opened,false);
-  assert.deepEqual(chosen,['selected']);
-  sandbox.openResponse({select:true,onChoose:()=>assert.fail('Cancelled selection')});
-  events.cancel({preventDefault(){}});
-  assert.equal(opened,false);
-  assert.equal(location.pathname+location.search+location.hash,original);
-  sandbox.openResponse({initial:{asset_id:'clip'}});
-  assert.equal(opened,true);
-  callbacks.onClose();
-  assert.deepEqual(routes,Array.from({length:3},()=>['/library?type=response',original]).flat());
 });
 
 test('A metadata refresh preserves a new blank evaluation without saving or locking',t=>{

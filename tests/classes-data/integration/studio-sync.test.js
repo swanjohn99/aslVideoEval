@@ -139,10 +139,31 @@ function setupSqliteEnv(t){
       queries.push(sql);
       const res=db.prepare(sql).run(...params);
       return {meta:{changes:res.changes,rows_read:1,rows_written:Number(res.changes||0),duration:0.2}};
-    }
+    },
+    _sql:sql,
+    _params:params
   });
   const rawDb={
     prepare:sql=>makeStmt(sql),
+    batch:async statements=>{
+      db.exec('BEGIN IMMEDIATE');
+      try{
+        const out=[];
+        for(const s of statements){
+          queries.push(s._sql);
+          const stmt=db.prepare(s._sql);
+          if(/^\s*(?:SELECT|WITH)\b/i.test(s._sql)){
+            const results=stmt.all(...s._params);
+            out.push({results,meta:{rows_read:Math.max(1,results.length),rows_written:0,duration:0.2}});
+          }else{
+            const res=stmt.run(...s._params);
+            out.push({meta:{changes:res.changes,rows_read:1,rows_written:Number(res.changes||0),duration:0.2}});
+          }
+        }
+        db.exec('COMMIT');
+        return out;
+      }catch(e){db.exec('ROLLBACK');throw e;}
+    },
     withSession(){return rawDb;}
   };
   const makeEnv=(vars={})=>({
@@ -192,9 +213,24 @@ test('authorizeLessonReader isolate cache avoids repeat BLOB reads across per-re
   assert.equal(warmClassQueries.length,1);
   assert.doesNotMatch(warmClassQueries[0].split(/\bFROM\b/i)[0],/student_data/);
 
+  const makeComment=(id,itemId,authorId,authorRole,purpose,text)=>({
+    id,
+    owner:{scope:'class',classId:'c1',itemId},
+    authorId,
+    authorRole,
+    purpose,
+    content:{richText:[{type:'p',children:[{type:'text',text}]}],videos:[]},
+    status:'published',
+    parentId:null,
+    videoInstanceId:null,
+    timestampMs:null,
+    createdAt:100,
+    updatedAt:100
+  });
+
   // Item comments_private from class_blobs is enforced even with no lesson_teacher_comment_blobs row.
-  assert.equal((await call('/lessons/l-priv/student-comments',{method:'POST',user:studentA,body:{class_id:'c1',expected_student_revision:0,client_request_id:'pa',comments:[{id:'ca',body:'Alice private'}]}})).status,200);
-  assert.equal((await call('/lessons/l-priv/student-comments',{method:'POST',user:studentB,body:{class_id:'c1',expected_student_revision:0,client_request_id:'pb',comments:[{id:'cb',body:'Bob private'}]}})).status,200);
+  assert.equal((await call('/lessons/l-priv/student-comments',{method:'POST',user:studentA,body:{class_id:'c1',expected_student_revision:0,client_request_id:'pa',comments:[makeComment('ca','l-priv',studentA.id,'student','discussion','Alice private')]}})).status,200);
+  assert.equal((await call('/lessons/l-priv/student-comments',{method:'POST',user:studentB,body:{class_id:'c1',expected_student_revision:0,client_request_id:'pb',comments:[makeComment('cb','l-priv',studentB.id,'student','discussion','Bob private')]}})).status,200);
   const privRev=await loadLessonCommentRevisions(instrumentD1(rawDb,createD1MetricsCollector({route:'/test'})),studentA.id,'l-priv','c1');
   assert.equal(privRev.comments_private,true);
   assert.deepEqual(privRev.student_revisions.map(r=>r.student_id),[studentA.id]);
@@ -264,17 +300,17 @@ test('GET /api/classes-data/studio/sync handles student & teacher ETag/304, X-Po
   assert.equal(notMod.headers.get('ETag'),etag1);
   assert.equal(notMod.headers.get('X-Poll-Interval'),'30');
 
-  // Teacher posts a comment -> student ETag changes to 200
-  assert.equal((await call('/lessons/l1/teacher-comments',{
-    method:'POST',user:teacher,
-    body:{class_id:'c1',expected_revision:0,client_request_id:'tc1',comments:[{id:'c1',body:'Hello student'}]}
+  // Student posts a comment -> ETag changes to 200
+  assert.equal((await call('/lessons/l1/student-comments',{
+    method:'POST',user:studentA,
+    body:{class_id:'c1',expected_student_revision:0,client_request_id:'sc-etag',comments:[{id:'c1',owner:{scope:'class',classId:'c1',itemId:'l1'},authorId:studentA.id,authorRole:'student',purpose:'discussion',content:{richText:[{type:'p',children:[{type:'text',text:'Hello class'}]}],videos:[]},status:'published',parentId:null,videoInstanceId:null,timestampMs:null,createdAt:100,updatedAt:100}]}
   })).status,200);
-  const afterTeacherRes=await call('/studio/sync?role=student&class_id=c1&item_id=l1',{headers:{'If-None-Match':etag1}});
-  assert.equal(afterTeacherRes.status,200);
-  const etag2=afterTeacherRes.headers.get('ETag');
+  const afterStudentRes=await call('/studio/sync?role=student&class_id=c1&item_id=l1',{headers:{'If-None-Match':etag1}});
+  assert.equal(afterStudentRes.status,200);
+  const etag2=afterStudentRes.headers.get('ETag');
   assert.notEqual(etag2,etag1);
-  const body2=await afterTeacherRes.json();
-  assert.equal(body2.comments.teacher_revision,1);
+  const body2=await afterStudentRes.json();
+  assert.equal(body2.comments.student_revisions[0].student_revision,1);
 
   // Env STUDIO_POLL_SECONDS configurations (0 disables, clamps 10..3600)
   for(const [input,expected] of [['0','0'],['60','60'],['5','10'],['9999','3600'],['invalid','30']]){
@@ -290,7 +326,7 @@ test('GET /api/classes-data/studio/sync handles student & teacher ETag/304, X-Po
   assert.equal(tBody.role,'teacher');
   assert.equal(tBody.classes.length,1);
   assert.equal(tBody.comments.accessible,true);
-  assert.equal(tBody.comments.teacher_revision,1);
+  assert.equal(tBody.comments.student_revisions[0].student_revision,1);
   const t304=await call('/studio/sync?role=teacher&active=1&class_id=c1&item_id=l1',{user:teacher,headers:{'If-None-Match':tEtag}});
   assert.equal(t304.status,304);
 
@@ -305,8 +341,8 @@ test('commentController.sync(manifest), studentResponseStore events, and store m
   const path='/api/classes-data/lessons/l1/comments?class_id=c1';
   const serverState={
     lesson_id:'l1',class_id:'c1',comments_private:false,locked:false,
-    teacher_revision:1,teacher_comments:[{id:'tc1',body:'Initial'}],
-    student_threads:[{student_id:'student-a',student_name:'Alice',student_revision:1,teacher_revision:0,comments:[{id:'sc1',body:'Hi'}],teacher_replies:[]}]
+    teacher_revision:1,teacher_comments:[{id:'tc1',owner:{scope:'class',classId:'c1',itemId:'l1'},authorId:'teacher-sync',authorRole:'teacher',purpose:'instruction',content:{richText:[{type:'p',children:[{type:'text',text:'Initial'}]}],videos:[]},status:'published',parentId:null,videoInstanceId:null,timestampMs:null,createdAt:100,updatedAt:100}],
+    student_threads:[{student_id:'student-a',student_name:'Alice',student_revision:1,teacher_revision:0,comments:[{id:'sc1',owner:{scope:'class',classId:'c1',itemId:'l1'},authorId:'student-a',authorRole:'student',purpose:'discussion',content:{richText:[{type:'p',children:[{type:'text',text:'Hi'}]}],videos:[]},status:'published',parentId:null,videoInstanceId:null,timestampMs:null,createdAt:100,updatedAt:100}],teacher_replies:[]}]
   };
   const controller=createCommentController({
     accountId:'student-a',
@@ -386,7 +422,7 @@ test('commentController.sync(manifest), studentResponseStore events, and store m
     }
   });
   const peerEvents=[];
-  const peerChannel=makeChannel(classSyncChannelName({environment:'student-responses',origin:'http://localhost',accountId:'student-a',fixture:'response-blobs',schema:1}));
+  const peerChannel=makeChannel(classSyncChannelName({environment:'student-responses',origin:'http://localhost',accountId:'student-a',fixture:'response-blobs',schema:3}));
   peerChannel.onmessage=e=>peerEvents.push(e.data);
   storeA.subscribe(e=>events.push(e));
   assert.equal(await storeA.getKnownSyncRevision(),null);

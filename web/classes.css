@@ -14,6 +14,7 @@
 .classes-preview .classes-class-badge{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font-size:.74rem;font-weight:600;background:#fef3c7;color:#92400e;margin-left:6px}
 .classes-preview .classes-class-badge[data-tone=error]{background:#fee2e2;color:#991b1b}
 .classes-preview .classes-class-badge[data-tone=neutral]{background:#e2e8f0;color:#334155}
+.classes-preview .classes-inherited-lock-badge{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px solid #cbd5e1;border-radius:999px;background:#f1f5f9;color:#334155;font-size:.74rem;font-weight:600;margin-left:6px;white-space:nowrap}
 .classes-preview .classes-class-alert{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 12px;margin:0 0 8px;border:1px solid #f59e0b;border-radius:8px;background:#fffbeb;color:#92400e;font-size:.86rem}
 .classes-preview .classes-class-alert-actions{display:flex;gap:6px;flex-wrap:wrap}
 @media(max-width:680px){.classes-preview .account-actions{flex-wrap:wrap}.classes-preview .classes-save-status{text-align:left;max-width:100%}}
@@ -124,7 +125,7 @@ body.cloud-classes-mode.classes-preview .accordion-toggle:focus-visible{outline:
 
 /* Inheritance is presentation-only: fit the label to the date range, not the grid column. */
 body.cloud-classes-mode.classes-preview{
-  --classes-inherited-date-text:#538666;
+  --classes-inherited-date-text:#326747;
 }
 body.cloud-classes-mode.classes-preview .classes-outline-date{
   display:inline-flex;flex-direction:column;align-items:stretch;gap:1px;
@@ -132,7 +133,7 @@ body.cloud-classes-mode.classes-preview .classes-outline-date{
 }
 .classes-outline-date-range{white-space:normal;text-decoration:underline dotted;text-underline-offset:3px;overflow-wrap:anywhere}
 .classes-outline-inheritance,.classes-calendar-inheritance{
-  display:block;color:var(--classes-inherited-date-text,#538666);font-size:10px;font-weight:500;line-height:1.2;
+  display:block;color:var(--classes-inherited-date-text,#326747);font-size:10px;font-weight:500;line-height:1.2;
   white-space:normal;text-decoration:none;
 }
 .classes-outline-inheritance[data-align=start]{text-align:left}

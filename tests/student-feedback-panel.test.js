@@ -4,7 +4,7 @@ import {hasPublishedStudentFeedback, isPublishedReviewViewer, resetStudentFeedba
 import {applyPublishedReview} from '../web/lifecycle-client.js';
 
 test('teacher tile sync keeps published status when the stored review says In progress', () => {
-  const item = {id: 'review-1', status: 'Published', published: true,
+  const item = {id: 'review-1', status: 'Published', published: true, published_at: 1000,
     in_progress_locked: true, submission_locked: true, feedback: []};
   const remote = {published: true, publication: {status: 'published'},
     review: {status: 'In progress', feedback: [{id: 'note', note: 'Nice work'}]}};
@@ -19,10 +19,11 @@ test('teacher tile sync keeps published status when the stored review says In pr
 
 test('student feedback panel requires a published submission with feedback', () => {
   assert.equal(hasPublishedStudentFeedback(null), false);
-  assert.equal(hasPublishedStudentFeedback({published: true, feedback: []}), false);
-  assert.equal(hasPublishedStudentFeedback({published: false, feedback: [{id: 'draft'}]}), false);
-  assert.equal(hasPublishedStudentFeedback({published: true, feedback: [{id: 'note'}]}), true);
-  assert.equal(hasPublishedStudentFeedback({published: true}), false);
+  assert.equal(hasPublishedStudentFeedback({published_at: 1000, published_feedback_data: {comments: [], annotations: []}}), false);
+  assert.equal(hasPublishedStudentFeedback({published_at: null, published_feedback_data: {comments: [{id: 'draft'}]}}), false);
+  assert.equal(hasPublishedStudentFeedback({published_at: 1000, published_feedback_data: {comments: [{id: 'note'}]}}), true);
+  assert.equal(hasPublishedStudentFeedback({published_at: 1000, published_feedback_data: {annotations: [{id: 'timed'}]}}), true);
+  assert.equal(hasPublishedStudentFeedback({published_at: 1000}), false);
 });
 
 test('switching to assignment details or an empty submission clears old feedback', () => {
@@ -50,8 +51,8 @@ test('switching to assignment details or an empty submission clears old feedback
 });
 
 test('published review playback is shared by teacher and student, never drafts', () => {
-  const published = {published: true, feedback: [{id: 'f1', start: 5, note: 'Practice this sign'}]};
-  const draft = {...published, published: false};
+  const published = {published_at: 1000, published_feedback_data: {comments: [{id: 'f1', content: {richText: [{type: 'text', text: 'Practice this sign'}]}}]}};
+  const draft = {...published, published_at: null};
   const viewer = (student, teacher, submission, cloud = true) =>
     isPublishedReviewViewer({student, teacher, submission, cloud});
 
@@ -63,5 +64,5 @@ test('published review playback is shared by teacher and student, never drafts',
   assert.equal(viewer(false, false, published), false);
   assert.equal(viewer(false, true, published, false), false);
   assert.equal(hasPublishedStudentFeedback(published), true);
-  assert.equal(hasPublishedStudentFeedback({published: true, feedback: []}), false);
+  assert.equal(hasPublishedStudentFeedback({published_at: 1000, published_feedback_data: {comments: [], annotations: []}}), false);
 });

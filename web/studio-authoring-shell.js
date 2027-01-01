@@ -1,64 +1,89 @@
+// Embedded Studio Authoring shell for Classes and all four Instructional Libraries.
+// Selects canonical instruction Comments and timedInstruction Annotations directly.
 import {mountUnitDiscussion} from './unit-discussion.js';
 import {mountStudioLayout} from './studio-layout.js';
-import {buildEditCheckpointPatch, buildReplaceVideoPatch} from './studio-authoring-mutations.js';
-import {bindQuestionCheckpointControls} from './studio-question-controls.js';
+import {buildAddInstructionPatch, buildReplaceVideoPatch} from './studio-authoring-mutations.js';
 import {mountAuthoringQuiz} from './studio-authoring-quiz.js';
-import {authoringItemInstructions} from './studio-authoring-instructions.js';
-import {workspaceResponses} from './studio-workspace-responses.js';
-import {studioMediaIntents} from './studio-media-intents.js';
-import {ADD_TO_LIBRARY_LABEL,formatLibraryCopyStatus} from './classes-data/instructional-actions.js';
+import {collectLocalMediaRefs, parseLocalMediaId} from './local-media.js';
+import {forgetPendingVideoAcceptance} from './classes-data/local-first-sync.js';
+import {
+  acceptInstructionVideo,
+  acceptInstructionVideoReplacement,
+  acceptTimedInstructionVideo,
+  buildInstructionOpKey,
+  buildInstructionOwner,
+  markInstructionIntentPersisted,
+  recoverInstructionMediaIntents,
+  releaseUnusedInstructionMediaPins,
+  resolveInstructionSyncStatus
+} from './classes-data/instructional-media-sync.js';
+import {ADD_TO_LIBRARY_LABEL, formatLibraryCopyStatus} from './classes-data/instructional-actions.js';
+import {showToast} from './clipboard-feedback.js';
 
-function instructionEntry(item, source, locked, readOnly) {
-  const viewClassSnapshot = readOnly && source.workspace === 'classes';
-  const ids = new Set(authoringItemInstructions(item, {viewClassSnapshot}).map(row => row.id));
+function ownerForSource(source, item) {
+  return buildInstructionOwner(source, item);
+}
+
+function instructionEntry(item, source, locked) {
+  const comments = (Array.isArray(item.comments) ? item.comments : [])
+    .filter(c => c && c.purpose === 'instruction');
+  const annotations = (Array.isArray(item.annotations) ? item.annotations : [])
+    .filter(a => a && (a.purpose === 'timedInstruction' || a.purpose === 'quizQuestion'));
   return {
-    id:item.id, title:item.title, class_id:JSON.stringify([source.workspace, source.documentId]),
-    is_assignment:(item.library_type || item.type) === 'assignment' || !!item.is_assignment,
-    locked:locked || item.locked || item.student_started,
-    publication_state:item.publication_state, created_at:item.created_at,
-    description:item.description_rich?.length ? item.description_rich : item.description,
-    asset_id:item.asset_id || item.video_asset_id, duration:item.duration,
-    comments:(item.comments || []).filter(row => ids.has(row.id))
+    id: item.id,
+    title: item.title,
+    owner: ownerForSource(source, item),
+    class_id: JSON.stringify([source.workspace, source.documentId]),
+    is_assignment: (item.library_type || item.type) === 'assignment' || Boolean(item.is_assignment),
+    locked: Boolean(locked || item.locked || item.student_started),
+    publication_state: item.publication_state,
+    comments,
+    annotations
   };
 }
 
 function moveAccountActions(root, signal) {
   const target = root.querySelector('[data-authoring-actions]') || root.querySelector('.authoring-header');
-  for (const id of ['background-activity','account-menu-host']) {
+  for (const id of ['background-activity', 'account-menu-host']) {
     const node = document.getElementById(id);
     if (!node) continue;
     const slot = document.createComment(id);
     node.before(slot);
     target.append(node);
-    signal.addEventListener('abort', () => slot.replaceWith(node), {once:true});
+    signal.addEventListener('abort', () => slot.replaceWith(node), {once: true});
   }
 }
 
-// Library snapshots store the quiz separately from the Classes assessment.
-function normalizeAuthoringItem(item){
-  if(!item || typeof item !== 'object')return item;
-  if(item.assessment || !Object.hasOwn(item, 'quiz'))return item;
-  const {quiz,...saved}=item;
-  if(!quiz)return saved;
-  return {...saved,assessment:{type:'quiz',written_response_enabled:Boolean(quiz.written_response_enabled),questions:structuredClone(quiz.questions||[])}};
+function hasUnresolvedLocalMedia(item) {
+  const refs = collectLocalMediaRefs(item);
+  return refs.localVideos.size > 0 || refs.attachments.size > 0;
 }
 
-function bindAddToLibraryButton(root, {addToLibrary, canWrite, isSyncingMedia, hasPendingMedia, isBusy, report, signal}) {
+function bindAddToLibraryButton(root, {addToLibrary, kind = '', canWrite, isSyncingMedia, hasPendingMedia, isBusy, report, notify = showToast, signal}) {
   const copy = document.createElement('button');
-  copy.type = 'button'; copy.className = 'secondary'; copy.textContent = ADD_TO_LIBRARY_LABEL; copy.setAttribute('data-testid', 'add-to-library');
+  copy.type = 'button';
+  copy.className = 'secondary';
+  copy.textContent = ADD_TO_LIBRARY_LABEL;
+  copy.setAttribute('data-testid', 'add-to-library');
   const actionsHost = root.querySelector('[data-authoring-actions]') || root.querySelector('.authoring-header');
   const firstAccountControl = actionsHost.querySelector('#background-activity, #account-menu-host');
   if (firstAccountControl) firstAccountControl.before(copy);
   else actionsHost.append(copy);
-  signal.addEventListener('abort', () => copy.remove(), {once:true});
+  signal.addEventListener('abort', () => copy.remove(), {once: true});
   copy.onclick = async () => {
     if (!canWrite() || copy.disabled) return;
     if (isSyncingMedia() || hasPendingMedia()) {
-      report(isSyncingMedia() ? 'Wait for the video to finish saving before copying.' : 'Select Retry pending video before copying.');
+      const message = isSyncingMedia()
+        ? 'Wait for the video to finish synchronizing before copying.'
+        : 'Retry pending media before copying.';
+      report(message);
+      notify?.(message, {error: true});
       return;
     }
     if (isBusy()) {
-      report('Finish the current instruction edit before copying. You do not need to save the parent workspace.');
+      const message = 'Finish the current instruction edit before copying. You do not need to save the parent workspace.';
+      report(message);
+      notify?.(message, {error: true});
       return;
     }
     copy.disabled = true;
@@ -66,230 +91,426 @@ function bindAddToLibraryButton(root, {addToLibrary, canWrite, isSyncingMedia, h
       const result = await addToLibrary();
       if (signal.aborted) return;
       report(formatLibraryCopyStatus(result));
-    } catch (error) { if (!signal.aborted) report(error.message); }
-    finally { copy.disabled = false; }
+      const isError = result?.status !== 'saved' && result?.status !== 'pending';
+      notify?.(formatLibraryCopyStatus(result, kind), {error: isError});
+    } catch (error) {
+      if (!signal.aborted) {
+        const message = error?.message || 'Library copy needs attention. See Activity.';
+        report(message);
+        notify?.(message, {error: true});
+      }
+    } finally {
+      copy.disabled = false;
+    }
   };
+}
+
+function syncStatusText(item, {online = globalThis.navigator?.onLine !== false, mediaStatus = null} = {}) {
+  const pendingLocal = hasUnresolvedLocalMedia(item);
+  return resolveInstructionSyncStatus({
+    dirty: pendingLocal,
+    pending: pendingLocal,
+    mediaStatus: mediaStatus || (pendingLocal ? 'uploading' : null),
+    online
+  }).label;
+}
+
+async function retryFailedItemMedia(session, item) {
+  if (!session?.store?.listJobs || !session.userId || typeof session.retry !== 'function') return 0;
+  const refs = collectLocalMediaRefs(item);
+  const mediaIds = new Set([...refs.localVideos].map(parseLocalMediaId).filter(Boolean));
+  if (!mediaIds.size) return 0;
+  await session.ready;
+  const jobs = await session.store.listJobs(session.userId);
+  let retried = 0;
+  for (const job of jobs || []) {
+    if (job?.mediaId && mediaIds.has(job.mediaId) && job.status === 'failed') {
+      await session.retry(job.id);
+      retried++;
+    }
+  }
+  return retried;
+}
+
+function mountStudioStageHeader(root,signal){
+  const header=root.querySelector('.authoring-header');
+  const stageMeta=root.ownerDocument.createElement('div');
+  stageMeta.className='authoring-stage-meta';
+  stageMeta.dataset.authoringStageMeta='1';
+  const stageTitle=root.ownerDocument.createElement('span');
+  stageTitle.dataset.authoringStageTitle='1';
+  stageMeta.append(stageTitle);
+  const headerActions=header?header.querySelector('[data-authoring-actions]'):null;
+  if(headerActions)headerActions.before(stageMeta);
+  else if(header)header.append(stageMeta);
+  signal.addEventListener('abort',()=>stageMeta.remove(),{once:true});
+  return header?stageTitle:null;
+}
+
+function buildInstructionVideoOptions(record){
+  const data=record||{};
+  return {
+    commentId:data.commentId||null,
+    videoInstanceId:data.videoInstanceId||null,
+    createdAt:data.createdAt||Date.now(),
+    status:data.status||'published'
+  };
+}
+
+function resolveInsertedInstructionVideo(nextItem,accepted){
+  const comments=Array.isArray(nextItem.comments)?nextItem.comments:[];
+  const savedComment=comments.find(c=>c&&c.id===accepted.commentId)||accepted.comment;
+  const videos=savedComment&&savedComment.content?savedComment.content.videos:null;
+  return {
+    item:nextItem,
+    comment:savedComment,
+    videoPlacement:videos&&videos[0]?videos[0]:null,
+    accepted
+  };
+}
+
+function mountStudioAddToLibrary({root,options,source,item,getItem,entry,canWrite,isBusy,report,signal}){
+  const actions=options.actions;
+  if(!actions||!actions.addToLibrary)return;
+  const copyKind=source.kind||item.library_type||item.type||(entry.is_assignment?'assignment':'lesson');
+  bindAddToLibraryButton(root,{
+    addToLibrary:actions.addToLibrary,
+    kind:copyKind,
+    canWrite,
+    isSyncingMedia:()=>hasUnresolvedLocalMedia(getItem?getItem():item),
+    hasPendingMedia:()=>false,
+    isBusy,
+    report,
+    signal
+  });
+}
+
+function appendReplaceVideoAction({row,actions,canWrite,isReplacing,replaceVideo,report}){
+  if(!row||!row.content||!row.content.videos||!row.content.videos.length)return;
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='unit-text-button';
+  button.dataset.instructionAction='replace-video';
+  button.textContent='Replace video';
+  button.onclick=event=>{
+    event.stopPropagation();
+    if(canWrite()&&!isReplacing())replaceVideo(row);
+    else report('Finish your current edit first.');
+  };
+  actions.append(button);
 }
 
 export function bindStudioShell(root, options, active, signal) {
   const {source, editor, readOnly, isLocked} = options;
-  const {mode,storage,initialItem} = readOnly
-    ? {mode:'read-only',storage:options.viewerMedia(),initialItem:normalizeAuthoringItem(options.item)}
-    : {mode:'edit',storage:editor.media,initialItem:normalizeAuthoringItem(options.item)};
+  const {mode, storage, initialItem} = readOnly
+    ? {mode: 'read-only', storage: options.viewerMedia(), initialItem: options.item}
+    : {mode: 'edit', storage: editor.media, initialItem: options.item};
   const status = root.querySelector('[data-authoring-status]');
   const stage = root.querySelector('#unit-discussion');
   const styles = document.querySelectorAll('link[data-studio-style]');
   for (const style of styles) style.setAttribute('media', 'all');
   signal.addEventListener('abort', () => {
     for (const style of styles) style.setAttribute('media', 'not all');
-  }, {once:true});
-  root.querySelector('.authoring-header').toggleAttribute('data-read-only',Boolean(readOnly));
+  }, {once: true});
+  root.querySelector('.authoring-header').toggleAttribute('data-read-only', Boolean(readOnly));
   root.querySelector('#authoring-title').textContent = readOnly ? 'Studio' : 'Studio · Edit';
   moveAccountActions(root, signal);
+
   let item = initialItem;
-  let saving = false;
-  const canWrite = () => !readOnly && active();
-  const entry = instructionEntry(item, source, isLocked?.(), readOnly);
-  const save = async patch => {
-    if (!canWrite() || saving) throw Error('This item is busy or no longer editable.');
-    const latest = editor.getItem();
-    if (latest.id !== item.id || JSON.stringify(latest.comments) !== JSON.stringify(item.comments)) {
-      throw Error('Instructions changed. Reopen Studio before saving.');
-    }
-    saving = true;
-    try {
-      item = normalizeAuthoringItem(await editor.savePatch(patch, {signal, active:canWrite}));
-      return item;
-    } finally { saving = false; }
-  };
-  const responses = readOnly ? null : workspaceResponses(editor.media, canWrite, status);
+  let activeSaveCount = 0;
+  let saveChain = Promise.resolve();
   let replacing = false;
-  const session=storage?.mediaSession;
-  const mediaIntents=readOnly||!session?.userId?null:studioMediaIntents(session,['instructions',source]);
-  const retryMedia=document.createElement('button');
-  retryMedia.type='button';retryMedia.textContent='Retry pending video';retryMedia.hidden=true;
-  status.after(retryMedia);
-  signal.addEventListener('abort',()=>retryMedia.remove(),{once:true});
-  let recovering=false, syncingMedia=false;
-  const updateInstruction = async patch => {
-    if (!patch || !canWrite() || isLocked?.()) throw Error('Instructions are no longer editable. The pending video is retained.');
-    await save(patch);
-    if (signal.aborted) return;
-    const next = instructionEntry(item, source, isLocked?.(), readOnly);
-    entry.comments = next.comments;
-    discussion.updateEntry({...next, id:entry.id});
-  };
-  async function applyPendingMediaIntent(intent, assetId, reviewChanges) {
-    const latest = editor.getItem();
-    const existing = latest.comments?.find(comment => comment.id === (intent.record?.commentId || intent.rowId));
-    if (existing?.asset_id === assetId) return true;
-    if (JSON.stringify(latest) !== JSON.stringify(intent.base)) {
-      if (!reviewChanges) throw Error('Instructions changed. Pending video retained on this device. Use Retry pending video to review.');
-      if (!intent.record && !existing) throw Error('The original instruction was removed. The pending video remains on this device.');
-      if (!confirm('Apply the pending video to this original item using its current instructions?')) return false;
-      item = latest;
-    }
-    if (!intent.record) {
-      await updateInstruction(buildReplaceVideoPatch(latest, intent.rowId, {assetId}).patch);
-      return true;
-    }
-    const record = intent.record;
-    const comment = {
-      id: record.commentId, timestamp: record.timestamp, parent_comment_id: record.parentCommentId || null,
-      body: record.body || 'Video comment', rich_text: record.rich_text || [], asset_id: assetId,
-      comment_kind: record.commentKind || 'video', ...(record.question ? {question: record.question} : {}),
-      status: record.status, created_at: record.createdAt
-    };
-    await updateInstruction({comments: [...(latest.comments || []), comment]});
-    return true;
-  }
-  async function resumeMedia(reviewChanges=false){
-    if(!mediaIntents||recovering||!canWrite())return;
-    recovering=true;
-    try{
-      const pending=await mediaIntents.pending();
-      if(!canWrite())return;
-      retryMedia.hidden=!pending.length;
-      if(pending.length)syncingMedia=true;
-      for(const row of pending){
-        status.textContent='Video saved locally. Synchronizing… You may go Back and reopen this item to resume.';
-        const assetId=await mediaIntents.resolve(row,{retry:reviewChanges});
-        if(!canWrite())return;
-        if(!await applyPendingMediaIntent(row.studioIntent,assetId,reviewChanges))return;
-        await mediaIntents.complete(row);
-        if(!canWrite())return;
-        retryMedia.hidden=true;status.textContent='Video saved.';
+  const canWrite = () => !readOnly && active();
+  const entry = instructionEntry(item, source, isLocked?.());
+  const session = storage?.mediaSession;
+  const report = message => { if (!signal.aborted && status) status.textContent = message; };
+
+  const save = patch => {
+    const run = saveChain.then(async () => {
+      if (!canWrite() || signal.aborted) throw Error('This item is no longer editable.');
+      const latest = editor.getItem();
+      if (latest.id !== item.id) {
+        throw Error('Instructions changed. Reopen Studio before saving.');
       }
-    }catch(error){if(canWrite()){status.textContent=error.message;retryMedia.hidden=false;}}
-    finally{recovering=false;syncingMedia=false;}
+      activeSaveCount++;
+      try {
+        const nextItem = await editor.savePatch(patch, {signal, active: canWrite});
+        item = nextItem;
+        return nextItem;
+      } finally {
+        activeSaveCount--;
+      }
+    });
+    saveChain = run.catch(() => {});
+    return run;
+  };
+
+  const retryMedia = document.createElement('button');
+  retryMedia.type = 'button';
+  retryMedia.textContent = 'Retry pending video';
+  retryMedia.hidden = true;
+  status.after(retryMedia);
+  signal.addEventListener('abort', () => retryMedia.remove(), {once: true});
+
+  const applySavedInstructionState = nextItem => {
+    if (signal.aborted || !nextItem) return;
+    const next = instructionEntry(nextItem, source, isLocked?.());
+    discussion.updateEntry({...next, id: next.id || entry.id});
+    entry.id = next.id;
+    entry.comments = next.comments;
+    entry.annotations = next.annotations;
+  };
+
+  const updateInstruction = async patch => {
+    if (!patch || !canWrite() || isLocked?.()) {
+      throw Error('Instructions are no longer editable. The pending video is retained.');
+    }
+    const nextItem = await save(patch);
+    applySavedInstructionState(nextItem);
+    return nextItem;
+  };
+
+  const persistIntent = async attachmentToken => {
+    if (!session?.userId || !attachmentToken) return;
+    try {
+      await markInstructionIntentPersisted({
+        session,
+        ownerId: session.userId,
+        source,
+        attachmentToken
+      });
+    } catch { /* Best-effort persisted marker; confirmed asset check also protects pins. */ }
+  };
+
+  const releaseUnusedPins = () => {
+    if (!session?.userId) return;
+    void releaseUnusedInstructionMediaPins({
+      session,
+      ownerId: session.userId,
+      workspace: source.workspace,
+      documentId: source.documentId,
+      nodeId: source.nodeId,
+      activeDocs: [item]
+    }).catch(() => { /* Best-effort item-scoped pin cleanup. */ });
+  };
+
+  const runRecovery = async () => {
+    if (readOnly || !session?.userId || !canWrite()) return;
+    try {
+      await recoverInstructionMediaIntents({
+        storage,
+        source,
+        getItem: () => {
+          try { return editor.getItem(); } catch { return item; }
+        },
+        applyPatch: async patch => {
+          await updateInstruction(patch);
+        },
+        isActive: canWrite,
+        onStatus: ({recovered}) => {
+          if (recovered > 0) report(syncStatusText(item));
+        }
+      });
+    } catch (error) {
+      if (canWrite()) {
+        report(error?.message || 'Could not recover pending media.');
+        retryMedia.hidden = false;
+      }
+    }
+  };
+
+  retryMedia.onclick = async () => {
+    if (!canWrite()) return;
+    try {
+      await retryFailedItemMedia(session, item);
+      await runRecovery();
+      await editor.retrySync?.();
+      if (!signal.aborted) {
+        retryMedia.hidden = true;
+        report(syncStatusText(item));
+      }
+    } catch (error) {
+      if (canWrite()) {
+        report(error?.message || 'Retry failed.');
+        retryMedia.hidden = false;
+      }
+    }
+  };
+
+  if (!readOnly && session?.userId) {
+    void runRecovery();
   }
-  retryMedia.onclick=()=>void resumeMedia(true);
-  if(mediaIntents)void resumeMedia();
+
+  const acceptAndInsertInstructionVideo = async (file, record = {}) => {
+    if (!canWrite() || isLocked?.()) throw Error('Instructions are locked.');
+    const latest = editor.getItem();
+    const accepted = await acceptInstructionVideo({
+      file,
+      storage,
+      source,
+      item: latest,
+      owner: entry.owner,
+      ...buildInstructionVideoOptions(record)
+    });
+    const current = editor.getItem();
+    const built = buildAddInstructionPatch(current, {
+      id: accepted.commentId,
+      videoInstanceId: accepted.videoInstanceId,
+      richText: [],
+      body: '',
+      assetId: accepted.localRef,
+      status: accepted.comment.status,
+      createdAt: accepted.comment.createdAt
+    }, {
+      owner: entry.owner,
+      authorId: String(source.accountId || 'teacher')
+    });
+    const nextItem = built.patch ? await updateInstruction(built.patch) : current;
+    await persistIntent(accepted.clientRequestId);
+    forgetPendingVideoAcceptance(file, buildInstructionOpKey(source, accepted.commentId));
+    report(syncStatusText(nextItem));
+    return resolveInsertedInstructionVideo(nextItem, accepted);
+  };
+
+  const acceptAndInsertTimedInstructionVideo = async ({file, annotation}) => {
+    if (!canWrite() || isLocked?.()) throw Error('Instructions are locked.');
+    const latest = editor.getItem();
+    const accepted = await acceptTimedInstructionVideo({
+      file,
+      storage,
+      source,
+      item: latest,
+      annotation
+    });
+    const current = editor.getItem();
+    const nextAnnotations = (Array.isArray(current.annotations) ? current.annotations : [])
+      .filter(a => a?.id !== accepted.comment.id);
+    nextAnnotations.push(accepted.comment);
+    const nextItem = await updateInstruction({
+      comments: Array.isArray(current.comments) ? current.comments : [],
+      annotations: nextAnnotations
+    });
+    await persistIntent(accepted.clientRequestId);
+    forgetPendingVideoAcceptance(file, buildInstructionOpKey(source, `timed:${annotation.id}`));
+    report(syncStatusText(nextItem));
+    const entries = (nextItem.annotations || []).filter(a => a?.videoInstanceId === annotation.videoInstanceId);
+    return {annotation: accepted.comment, entries, item: nextItem};
+  };
+
   const replaceVideo = row => {
+    const placement = row?.content?.videos?.[0];
+    if (!placement) return;
+    const latestBeforeConfirm = editor.getItem();
+    const dependentCount = (latestBeforeConfirm.annotations || []).filter(a => a?.videoInstanceId === placement.instanceId).length;
+    const message = dependentCount > 0
+      ? `Replace this video? This will remove ${dependentCount} timed instruction${dependentCount === 1 ? '' : 's'} attached to it.`
+      : 'Replace this video?';
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'video/*';
     input.onchange = async () => {
       const file = input.files[0];
       if (!file || !canWrite() || replacing || isLocked?.()) return;
-      if (!confirm('Replace this video? Check all existing timestamps after replacement.')) return;
+      if (!confirm(message)) return;
       replacing = true;
-      status.textContent = 'Uploading replacement…';
+      report('Saving replacement on this device…');
       try {
-        if((await mediaIntents.pending()).length)throw Error('Finish or retry the pending video replacement first.');
-        await mediaIntents.enqueue(file,{title:item.title,rowId:row.id,base:structuredClone(editor.getItem())});
-        replacing=false;
-        void resumeMedia();
-      } catch (error) { status.textContent = error.message; }
-      finally { replacing = false; }
+        const current = editor.getItem();
+        const accepted = await acceptInstructionVideoReplacement({
+          file,
+          storage,
+          source,
+          item: current,
+          rowId: row.id,
+          oldVideoInstanceId: placement.instanceId,
+          detachAnnotations: dependentCount > 0
+        });
+        const afterAccept = editor.getItem();
+        const built = buildReplaceVideoPatch(afterAccept, row.id, {
+          assetId: accepted.localRef,
+          videoInstanceId: placement.instanceId,
+          newVideoInstanceId: accepted.videoInstanceId,
+          detachAnnotations: dependentCount > 0
+        });
+        const nextItem = await updateInstruction(built.patch);
+        await persistIntent(accepted.clientRequestId);
+        forgetPendingVideoAcceptance(file, buildInstructionOpKey(source, `${row.id}:replace:${accepted.videoInstanceId}`));
+        releaseUnusedPins();
+        report(syncStatusText(nextItem));
+      } catch (error) {
+        report(error?.message || 'Could not replace video.');
+        retryMedia.hidden = false;
+      } finally {
+        replacing = false;
+      }
     };
     input.click();
   };
-  const editQuestion = row => {
-    const dialog = stage.querySelector('[data-checkpoint-editor]');
-    const fields = stage.querySelector('[data-question-box]').cloneNode(true);
-    dialog.querySelector('[data-fields]').replaceChildren(fields);
-    const controls = bindQuestionCheckpointControls(dialog);
-    controls.setVisible(true);
-    controls.setValue({checked:true, choices:row.question?.choices, correctChoice:row.question?.correct_choice});
-    controls.toggle.closest('label').hidden = true;
-    const prompt = dialog.querySelector('[data-prompt]');
-    prompt.value = row.question?.prompt || row.body;
-    dialog.querySelector('p').textContent = '';
-    const original=JSON.stringify({prompt:prompt.value,choices:row.question?.choices||[],correct:row.question?.correct_choice??''});
-    let questionSaving=false;
-    const dismiss=()=>{
-      if(questionSaving){dialog.querySelector('p').textContent='Saving question… Please wait before closing.';return;}
-      const payload=controls.readPayload({prompt:prompt.value});
-      if(JSON.stringify({prompt:prompt.value,choices:payload.choices,correct:payload.correct_choice??''})!==original&&!confirm('Discard unsaved question changes?'))return;
-      dialog.close();
-    };
-    dialog.querySelector('[data-cancel]').onclick=dismiss;
-    dialog.oncancel=event=>{event.preventDefault();dismiss();};
-    dialog.querySelector('[data-save]').onclick = async () => {
-      if(questionSaving)return;
-      const fields=[...dialog.querySelectorAll('button,input,textarea,select')].map(node=>[node,node.disabled]);
-      try {
-        const payload = controls.readPayload({prompt:prompt.value});
-        questionSaving=true;
-        for(const [node] of fields)node.disabled=true;
-        dialog.querySelector('p').textContent='Saving question… Please wait before closing.';
-        await updateInstruction(buildEditCheckpointPatch(item, row.id, payload).patch);
-        dialog.close();
-      } catch (error) { dialog.querySelector('p').textContent = error.message; }
-      finally{questionSaving=false;for(const [node,disabled] of fields)node.disabled=disabled;}
-    };
-    dialog.showModal();
-  };
-  let quizBridge = null;
+
+  const stageHeaderTarget = mountStudioStageHeader(root, signal);
+
+  let quizAuthoring = null;
   const discussion = mountUnitDiscussion(stage, {
-    entry, mode, canWrite, onItemUpdated:null, isTeacher:true, userId:source.accountId, storage,
-    chooseFeedbackLibrary:responses?.choose, saveFeedbackLibrary:responses?.save,
-    isQuizMode: () => Boolean(quizBridge?.isQuizMode()),
-    onAddQuickQuestion: () => quizBridge?.openAddQuickQuestion(),
-    onQueueInstructionVideo:readOnly?null:async(file,record)=>{
-      if(!canWrite()||isLocked?.())throw Error('Instructions are locked.');
-      if((await mediaIntents.pending()).length)throw Error('Finish or retry the pending instruction video first.');
-      await mediaIntents.enqueue(file,{title:item.title,record,base:structuredClone(editor.getItem())});
-      void resumeMedia();
+    entry,
+    mode,
+    canWrite,
+    onItemUpdated: null,
+    isTeacher: true,
+    userId: source.accountId,
+    storage,
+    stageHeaderTarget,
+    onStageTargetChange: () => quizAuthoring?.syncVisibility?.(),
+    isQuizMode: () => Boolean(quizAuthoring?.isQuizMode?.()),
+    onAcceptInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
+    onAcceptTimedInstructionVideo: readOnly ? null : acceptAndInsertTimedInstructionVideo,
+    onQueueInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
+    onInstructionAction: readOnly ? null : (row, actions) => {
+      appendReplaceVideoAction({row, actions, canWrite, isReplacing: () => replacing, replaceVideo, report});
     },
-    onInstructionAction(row, actions) {
-      const question = row.comment_kind === 'question';
-      if (!question && !row.asset_id) return;
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'unit-text-button';
-      button.dataset.instructionAction = question ? 'edit-question' : 'replace-video';
-      button.textContent = question ? 'Edit question' : 'Replace video';
-      button.onclick = event => {
-        event.stopPropagation();
-        if (canWrite() && !discussion.hasPendingWork()) {
-          if (question) editQuestion(row);
-          else replaceVideo(row);
-        } else status.textContent = 'Finish your current edit first.';
-      };
-      actions.append(button);
-    },
-    onSaveLibraryComments:readOnly ? null : async comments => {
-      const ids = new Set(entry.comments.map(row => row.id));
-      const retained = (item.comments || []).filter(row => !ids.has(row.id));
-      await save({comments:[...comments, ...retained]});
-      entry.comments = comments;
+    onSaveInstructionRecords: readOnly ? null : async ({comments, annotations, isQuizSave = false}) => {
+      const patch = isQuizSave
+        ? {comments, annotations, quiz_mode: true}
+        : {comments, annotations};
+      const nextItem = await save(patch);
+      entry.comments = nextItem.comments || comments;
+      entry.annotations = nextItem.annotations || annotations;
+      if (isQuizSave) entry.quiz_mode = true;
+      releaseUnusedPins();
     }
   });
-  signal.addEventListener('abort', () => discussion.destroy(), {once:true});
+  signal.addEventListener('abort', () => discussion.destroy(), {once: true});
   mountStudioLayout(root.querySelector('.workspace'), signal);
-  const player = stage.querySelector('[data-authoring-player]');
-  const report = message => { status.textContent = message; };
-  quizBridge = mountAuthoringQuiz({
-    root, stage, discussion, player, entry,
-    getItem: () => item,
-    canWrite, readOnly: Boolean(readOnly), isLocked, active, signal,
-    isBusy: () => Boolean(saving || replacing || syncingMedia || !retryMedia.hidden || discussion.isRecording() || discussion.hasPendingWork() || responses?.busy() || quizBridge?.checkpointDialog?.open),
-    onSavePatch: save,
-    onEntryCommentsChanged: updated => {
-      const next = instructionEntry(updated, source, isLocked?.(), readOnly);
-      entry.comments = next.comments;
-      discussion.updateEntry({...next, id: entry.id});
+
+  quizAuthoring = mountAuthoringQuiz({
+    root,
+    stage,
+    entry,
+    readOnly,
+    isLocked,
+    getItem: () => {
+      try { return editor ? editor.getItem() : item; } catch { return item; }
     },
-    report
+    updateInstruction: readOnly ? null : updateInstruction,
+    releaseUnusedPins: readOnly ? null : releaseUnusedPins,
+    discussion,
+    report,
+    signal
   });
-  discussion.syncQuizMode();
-  const dialog = quizBridge.checkpointDialog;
-  if (!readOnly && options.actions?.addToLibrary) {
-    bindAddToLibraryButton(root, {
-      addToLibrary:options.actions.addToLibrary,
-      canWrite,
-      isSyncingMedia:() => syncingMedia,
-      hasPendingMedia:() => !retryMedia.hidden,
-      isBusy:() => saving || replacing || quizBridge.isSaving() || dialog.open || discussion.hasPendingWork() || quizBridge.isDirty() || responses?.busy(),
-      report,
-      signal
+  discussion.syncQuizMode?.();
+
+  if (!readOnly) {
+    const getLiveItem = () => {
+      try { return editor ? editor.getItem() : item; } catch { return item; }
+    };
+    mountStudioAddToLibrary({
+      root, options, source, item, getItem: getLiveItem, entry, canWrite,
+      isBusy: () => activeSaveCount > 0 || replacing || Boolean(quizAuthoring?.isSaving?.()) || hasUnresolvedLocalMedia(getLiveItem()) || !retryMedia.hidden || discussion.hasPendingWork(),
+      report, signal
     });
   }
   return () => ({
-    recording:discussion.isRecording(),
-    saving:saving || replacing || quizBridge.isSaving(),
-    dirty:dialog.open || discussion.hasPendingWork() || quizBridge.isDirty() || responses?.busy()
+    recording: discussion.isRecording(),
+    saving: activeSaveCount > 0 || replacing || Boolean(quizAuthoring?.isSaving?.()),
+    dirty: discussion.hasPendingWork()
   });
 }

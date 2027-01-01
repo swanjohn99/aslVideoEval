@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createMediaSession, bindMediaPlayer} from '../web/media-session.js';
-import {mountInlineUploadProgress, installPendingUploadWarning} from '../web/media-sync-ui.js';
+import {mediaActivities} from '../web/background-activity.js';
 import {rebaseMediaWorkspace, mergeMediaWorkflowReceipt, queueFeedbackMedia, resolvePendingFeedbackMedia} from '../web/workspace-media-rebase.js';
 
 const user = () => 'media-user-' + crypto.randomUUID();
@@ -47,14 +47,12 @@ test('legacy uploads are tracked rather than silently claiming a pending save su
 
 test('safely persisted uploads do not block leaving the page', async () => {
   const s = createMediaSession({userId:user(), uploadManager:queue(), playbackManager:player()});
-  let handler = null;
-  const target = {addEventListener:(name,fn) => {if(name==='beforeunload')handler=fn;},
-    removeEventListener:(name,fn) => {if(handler===fn)handler=null;}};
-  const detach = installPendingUploadWarning({session:s,target});
-  assert.equal(handler,null);
   const receipt = await s.enqueue(new Blob(['x']),{filename:'still.webm'});
-  await s.awaitSynced(receipt.job_id);
-  detach();assert.equal(handler,null);s.dispose();
+  assert.equal(receipt.pending,true);
+  assert.equal(s.snapshot().jobs[0].durable,true);
+  const source = readFileSync(new URL('../web/media-session.js',import.meta.url),'utf8');
+  assert.doesNotMatch(source,/beforeunload/);
+  s.dispose();
 });
 
 test('playback lease is released for stale results and account invalidation', async () => {
@@ -113,26 +111,6 @@ test('feedback media can wait for durable completion without losing its file', a
   s.dispose();
 });
 
-function fakeElement(tagName = 'div') {
-  return {
-    tagName, hidden:false, children:[], attributes:{}, parentNode:null,
-    append(...children) {
-      for (const child of children) {child.parentNode = this; this.children.push(child);}
-    },
-    replaceChildren(...children) {
-      for (const child of this.children) child.parentNode = null;
-      this.children = [];
-      this.append(...children);
-    },
-    setAttribute(name, value) {this.attributes[name] = String(value);},
-    remove() {
-      if (!this.parentNode) return;
-      this.parentNode.children = this.parentNode.children.filter(child => child !== this);
-      this.parentNode = null;
-    }
-  };
-}
-
 test('studio does not mount synchronization progress or manual upload retry controls', () => {
   const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
@@ -142,30 +120,19 @@ test('studio does not mount synchronization progress or manual upload retry cont
   assert.doesNotMatch(portal,/Retry upload|Video uploading in background|Video queued on this device/);
 });
 
-test('legacy asynchronous upload progress is inline with cancel and verification states', () => {
-  const oldDocument = globalThis.document;
-  const root = fakeElement('body'), target = fakeElement('div');
-  root.append(target);
-  root.querySelector = selector => selector === '#media-sync-slot' ? target : null;
-  globalThis.document = {createElement: fakeElement};
-  let canceled = 0;
+test('background activity follows durable upload cancellation and completion', async () => {
+  const s = createMediaSession({userId:user(), uploadManager:queue(), playbackManager:player()});
   try {
-    const ui = mountInlineUploadProgress({root, onCancel:() => {canceled++;}});
-    assert.equal(target.children.length, 1);
-    const [label, progress, cancel] = target.children[0].children;
-    ui.update(.42);
-    assert.equal(label.textContent, 'Uploading video · 42%');
-    assert.equal(progress.value, .42);
-    cancel.onclick();
-    assert.equal(canceled, 1);
-    assert.equal(cancel.disabled, true);
-    ui.update(1);
-    assert.equal(label.textContent, 'Verifying and saving your submission…');
-    ui.remove();
-    assert.equal(target.children.length, 0);
-  } finally {
-    globalThis.document = oldDocument;
-  }
+    const receipt = await s.enqueue(new Blob(['clip']),{filename:'clip.webm'});
+    const rows = () => mediaActivities(s.snapshot(),false);
+    assert.equal(rows()[0].status,'queued');
+    assert.equal(mediaActivities(s.snapshot(),true)[0].status,'waiting');
+    await s.discard(receipt.job_id);
+    assert.equal(rows().length,0);
+    const next = await s.enqueue(new Blob(['new']),{filename:'new.webm'});
+    await s.awaitSynced(next.job_id);
+    assert.equal(rows()[0].status,'success');
+  } finally { s.dispose(); }
 });
 
 test('media session exposes local acceptance and final-action journals without waiting for uploads',async()=>{

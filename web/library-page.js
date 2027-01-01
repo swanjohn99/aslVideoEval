@@ -1,21 +1,21 @@
 import {mountBackgroundActivity} from './background-activity-ui.js';
 import {libraryWritesAvailable} from './background-activity.js';
-import {syncLibraryClasses} from './classes-data/library-background-sync.js';
+import {syncLibraryClasses,recoverLibraryInstructions} from './classes-data/library-background-sync.js';
 import * as libraryWorkspaceModule from './classes-data/library-workspace.js';
 const {libraryLockPrefix}=libraryWorkspaceModule;
 import {createActiveAppSession,mountActiveAppNotice} from './active-app-session.js';
+import {studioConnectivity} from './studio-connectivity.js';
+import {createRecovery} from './studio-startup.js';
 import {registerLibraryOffline} from './classes-data/offline-shell.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
 import {mountClassLibrary} from './class-library-ui.js';
 import {mountLibraryClassesView} from './classes-data/library-classes-controller.js';
 import {createLibraryCatalog} from './classes-data/library-catalog.js';
-import {createTeachingLibrary} from './teaching-library.js?v=20261127-extra-options';
 import {CloudflareStorage} from './cloudflare-storage.js';
 import {getAccountStatus} from './submission-settings.js';
 import {mountAccountMenu} from './account-menu.js';
 import {runGuardedLifecycleApp} from './lifecycle-app-gate.js';
 import {libraryType,libraryUrl} from './library-route.js';
-import {createStandaloneResponseRequest} from './response-library-adapter.js';
 import {mountAuthoring} from './studio-authoring.js';
 import {scheduleAuthoringPreload} from './studio-authoring-preload.js';
 import {loadLibraryAuthoringTarget,saveLibraryAuthoringPatch} from './classes-data/library-authoring-source.js';
@@ -44,15 +44,12 @@ function notify(message,error=false){
 }
 const reportStudioStatus=(message,info)=>notify(message,Boolean(info?.isError));
 const account=mountAccountMenu($('account-menu-host'),{onStatus:reportStudioStatus,getAccountId:()=>identity?.id||null});
-const request=async (path,options={})=>storage.request(path,{
-  ...options,headers:{'Content-Type':'application/json',...(options.headers||{})}
-});
 const blobType=type==='unit'?'lesson':type==='composition'?'unit':type;
 const marker='clipresponse:library-offline-account';
 function lastOfflineAccount(){try{return localStorage.getItem(marker);}catch{return null;}}
 function embeddedUser(){try{return JSON.parse(document.querySelector('meta[name="library-user"]')?.content||'null');}catch{return null;}}
 async function authorize(write=true){
-  if(navigator.onLine===false)return false;
+  if(studioConnectivity.isOffline())return false;
   let allowed=false;
   await refreshWithReleaseCheck(async()=>{
     const status=await getAccountStatus();
@@ -63,49 +60,50 @@ async function authorize(write=true){
   return allowed;
 }
 async function boot(user=null){
-  const offline=navigator.onLine===false;
+  const offline=studioConnectivity.isOffline();
   const startAccount=performance.now();
   const status=user?{user}:await getAccountStatus();
   libraryTiming('account',startAccount);
   if(!status.user){location.replace('/login?next='+encodeURIComponent(libraryUrl(type)));return;}
   identity=status.user;
-  mountBackgroundActivity(document.getElementById('background-activity'),{accountId:identity.id});
   storage.setUser(identity);
+  const disposeActivity=mountBackgroundActivity(document.getElementById('background-activity'),{session:storage.mediaSession,accountId:identity.id});
+  window.addEventListener('still-account-ended',()=>{closeEmbeddedAuthoring();storage.setUser(null);},{once:true});
   account.setUser(identity,{teacher:true});
-  if(type!=='response'){
-    session=createActiveAppSession({prefix:libraryLockPrefix(blobType),onChange:s=>{if(s.state==='lost'){closeEmbeddedAuthoring();location.reload();}}});
-    const start=async acquired=>{
-      const owns=()=>acquired&&sessionActive()&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id));
-      catalog=createLibraryCatalog({accountId:identity.id,authorize,onSaved:()=>syncLibraryClasses(identity.id),
-        canWrite:kind=>kind===blobType&&owns(),canExport:owns,resolveMedia:createLibraryMediaResolver({storage})});
-      workspace=catalog.workspace(blobType);
-      async function resume(){
-        if(!owns())return;
-        const start=performance.now();
-        try{await syncLibraryClasses(identity.id);}catch(error){console.warn(error);}
-        finally{libraryTiming('class-sync',start);}
-      }
-      if(acquired)void resume();
-      window.addEventListener('online',resume);
-      if(!offline){try{localStorage.setItem(marker,String(identity.id));}catch{}void registerLibraryOffline();}
-      window.addEventListener('storage',event=>{
-        if(event.key===marker&&event.newValue!==String(identity.id)){closeEmbeddedAuthoring();location.reload();}
-      });
-      window.addEventListener('pagehide',()=>{authoring.cancelPreload?.();closeEmbeddedAuthoring();catalog.close();session.release();},{once:true});
-      window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
-      await mount();
-      authoring.cancelPreload?.();
-      authoring.cancelPreload=scheduleAuthoringPreload({enabled:owns(),win:window});
-    };
-    const startLock=performance.now();
-    const acquired=await session.acquire(identity.id);
-    libraryTiming('ownership',startLock);
-    if(acquired||sessionSnapshot()?.state==='blocked')return start(acquired);
-    const notice=document.createElement('div');$('teaching-library-host').append(notice);
-    void mountActiveAppNotice({host:notice,session,accountId:identity.id,surface:blobType+' Library',onReady:async()=>{notice.remove();await start(true);}}).start();
-    return;
-  }
-  await mount();
+  const isResponse=blobType==='response';
+  session=createActiveAppSession({prefix:libraryLockPrefix(blobType),onChange:s=>{if(s.state==='lost'){closeEmbeddedAuthoring();location.reload();}}});
+  const start=async acquired=>{
+    const owns=()=>acquired&&sessionActive()&&(navigator.onLine!==false||lastOfflineAccount()===String(identity.id));
+    catalog=createLibraryCatalog({accountId:identity.id,authorize,onSaved:()=>syncLibraryClasses(identity.id),
+      canWrite:kind=>kind===blobType&&owns(),canExport:owns,resolveMedia:createLibraryMediaResolver({storage}),mediaStorage:storage});
+    workspace=catalog.workspace(blobType);
+    async function resume(){
+      if(!owns())return;
+      const start=performance.now();
+      try{await syncLibraryClasses(identity.id);}catch(error){console.warn(error);}
+      finally{libraryTiming('class-sync',start);}
+    }
+    if(acquired)void resume();
+    const reconnect=()=>void resume();
+    window.addEventListener('still-studio-online',reconnect);
+    if(!offline){try{localStorage.setItem(marker,String(identity.id));}catch{}void registerLibraryOffline();}
+    window.addEventListener('storage',event=>{
+      if(event.key===marker&&event.newValue!==String(identity.id)){closeEmbeddedAuthoring();location.reload();}
+    });
+    window.addEventListener('pagehide',()=>{authoring.cancelPreload?.();closeEmbeddedAuthoring();window.removeEventListener('still-studio-online',reconnect);catalog.close();disposeActivity();storage.setUser(null);session.release();},{once:true});
+    window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
+    await mount();
+    if(owns())void recoverLibraryInstructions(storage,workspace,blobType).catch(console.warn);
+    authoring.cancelPreload?.();
+    if(!isResponse)authoring.cancelPreload=scheduleAuthoringPreload({enabled:owns(),win:window});
+  };
+  const startLock=performance.now();
+  const acquired=await session.acquire(identity.id);
+  libraryTiming('ownership',startLock);
+  if(acquired||sessionSnapshot()?.state==='blocked')return start(acquired);
+  const notice=document.createElement('div');$('teaching-library-host').append(notice);
+  const surface=isResponse?'Feedback Library':blobType+' Library';
+  void mountActiveAppNotice({host:notice,session,accountId:identity.id,surface,onReady:async()=>{notice.remove();await start(true);}}).start();
 }
 async function openLibraryAuthoring(target){
   const canEdit=()=>Boolean(sessionActive()&&!workspace?.isReadOnly?.());
@@ -130,7 +128,8 @@ async function openLibraryAuthoring(target){
         entryId:resolved.source.documentId,
         nodeId:resolved.source.nodeId,
         patch,
-        isActive:active
+        isActive:active,
+        backgroundCommit:true
       });
       currentItem=result.item;
       void libraryBrowser?.syncLocal?.();
@@ -164,127 +163,53 @@ async function openLibraryAuthoring(target){
   authoring.session=mounted;
   return mounted;
 }
-function decorateResponseLibraryHeader(library){
-  const header=document.querySelector('#teaching-library-page .teaching-library-header');
-  const accountSlot=header?.querySelector('.library-account-slot');
-  const activity=$('background-activity');
-  if(accountSlot&&activity)accountSlot.prepend(activity);
-  const brand=header?.querySelector('.library-brand');
-  if(brand&&!brand.querySelector('.brand-caption')){
-    const label=document.createElement('span');
-    label.textContent='VisiblyEd ';
-    const caption=document.createElement('span');
-    caption.className='brand-caption';
-    caption.textContent='CLIPRESPONSE';
-    label.append(caption);
-    const mark=brand.querySelector('.library-brand-mark');
-    brand.replaceChildren(...(mark?[mark,label]:[label]));
-  }
-  const closeBtn=$('teaching-library-close');
-  if(closeBtn){
-    closeBtn.setAttribute('aria-label','Close '+$('teaching-library-heading').textContent+' and return to Classes');
-    closeBtn.title='Return to Classes';
-  }
-  const moreSummary=header?.querySelector('.library-extra-menu > summary');
-  if(moreSummary)moreSummary.textContent='More..';
-  document.title=$('teaching-library-heading').textContent+' · ClipResponse';
-  // Provide normal links so any of the libraries can be opened in a new tab.
-  const menu=$('teaching-library-import').parentElement;
-  const navEntries=[
-    ['/classes','Classes'],
-    ['/slide-recorder/','Slide Recorder'],
-    ['class','Class Library'],
-    ['composition','Unit Library'],
-    ['unit','Lesson Library'],
-    ['assignment','Assignment Library'],
-    ['response','Teacher Response Library']
-  ];
-  const importBtn=$('teaching-library-import');
-  for(const [target,label] of navEntries){
-    if(target===type)continue;
-    const link=document.createElement('a');
-    link.href=target.startsWith('/')?target:libraryUrl(target);
-    link.textContent=label;
-    link.addEventListener('click',event=>{
-      if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return;
-      event.preventDefault();
-      if(library.close({selectingEntry:true}))location.assign(link.href);
-    });
-    menu.insertBefore(link,importBtn);
-  }
-  const refreshBtn=document.createElement('button');
-  refreshBtn.type='button';refreshBtn.className='secondary';refreshBtn.textContent='Refresh workspace';
-  refreshBtn.onclick=()=>{
-    const details=menu.closest('details');if(details)details.open=false;
-    void refreshWithReleaseCheck(()=>library.refresh());
-  };
-  const note=menu.querySelector('.form-note');
-  if(note)menu.insertBefore(refreshBtn,note);else menu.append(refreshBtn);
-}
-async function mountResponseLibrary(){
-  const response=type==='response';
-  const library=createTeachingLibrary({
-    storage,request:response?createStandaloneResponseRequest({request,onWorkspace:data=>{
-      for(const asset of data.assets||[])storage.records.set(asset.id,asset);
-    }}):request,
-    pendingNamespace:response?'response':'teaching',
-    notify,
-    onClose:({selectingEntry})=>{
-      if(selectingEntry)return;
-      location.assign('/classes');
-    }
-  });
-  library.setUser();
-  library.open(type,{navigate:false});
-  decorateResponseLibraryHeader(library);
-  window.addEventListener('focus',()=>void library.refresh());
-  notify('');
-}
 async function mount(){
-  if(type!=='response'){
-    document.title=blobType[0].toUpperCase()+blobType.slice(1)+' Library · ClipResponse';
-    const main=document.querySelector?.('main.cloud-main');
-    const selectedEntryId=new URLSearchParams(location.search).get('entry');
-    const organizerTpl=/** @type {HTMLTemplateElement|null} */(document.getElementById('organizer-status-toolbar-template'))?.content?.firstElementChild;
-    let browser;
-    if(main&&organizerTpl?.querySelector?.('.organizer-tabs')&&document.getElementById('hierarchy-class-card-template')){
-      browser=mountLibraryClassesView({
-        main,
-        accountHost:$('account-menu-host'),
-        activityHost:$('background-activity'),
-        workspace,
-        catalog,
-        storage,
-        type:blobType,
-        routeType:type,
-        selectedEntryId,
-        accountId:identity.id,
-        deletionImpact:catalog.cachedDeletionImpact,
-        onOpenStudio:openLibraryAuthoring
-      });
-      window.addEventListener('pagehide',()=>browser.dispose(),{once:true});
-    }else{
-      const host=$('teaching-library-host');
-      browser=mountClassLibrary(host,{workspace,catalog,storage,type:blobType,selectedEntryId,accountId:identity.id,deletionImpact:catalog.cachedDeletionImpact,onOpenStudio:openLibraryAuthoring,onClose:()=>location.assign('/classes')});
-      const toolbar=host.querySelector('.teaching-library-toolbar');
-      toolbar?.prepend($('account-menu-host'));
-      notify('');
-    }
-    libraryBrowser=browser;
-    window.addEventListener('online',()=>{if(!authoring.session)void refreshWithReleaseCheck(browser.refresh);});
-    window.addEventListener('focus',()=>{if(!authoring.session)void refreshWithReleaseCheck(browser.refresh);});
-    return;
+  const isResponse=blobType==='response';
+  document.title=(isResponse?'Feedback Library':blobType[0].toUpperCase()+blobType.slice(1)+' Library')+' · ClipResponse';
+  const main=document.querySelector?.('main.cloud-main');
+  const selectedEntryId=new URLSearchParams(location.search).get('entry');
+  const organizerTpl=/** @type {HTMLTemplateElement|null} */(document.getElementById('organizer-status-toolbar-template'))?.content?.firstElementChild;
+  let browser;
+  if(main&&organizerTpl?.querySelector?.('.organizer-tabs')&&document.getElementById('hierarchy-class-card-template')){
+    browser=mountLibraryClassesView({
+      main,
+      accountHost:$('account-menu-host'),
+      activityHost:$('background-activity'),
+      workspace,
+      catalog,
+      storage,
+      type:blobType,
+      routeType:type,
+      selectedEntryId,
+      accountId:identity.id,
+      deletionImpact:isResponse?null:catalog.cachedDeletionImpact,
+      onOpenStudio:isResponse?null:openLibraryAuthoring
+    });
+    window.addEventListener('pagehide',()=>browser.dispose(),{once:true});
+  }else{
+    const host=$('teaching-library-host');
+    browser=mountClassLibrary(host,{workspace,catalog,storage,type:blobType,selectedEntryId,accountId:identity.id,deletionImpact:isResponse?null:catalog.cachedDeletionImpact,onOpenStudio:isResponse?null:openLibraryAuthoring,onClose:()=>location.assign('/classes')});
+    const toolbar=host.querySelector('.teaching-library-toolbar');
+    toolbar?.prepend($('account-menu-host'));
+    notify('');
   }
-  // Provide normal links so any of the libraries can be opened in a new tab.
-  await mountResponseLibrary();
+  libraryBrowser=browser;
+  const refresh=createRecovery(async()=>{
+    if(!authoring.session&&!studioConnectivity.isOffline())await refreshWithReleaseCheck(browser.refresh);
+  });
+  const wake=()=>void refresh().catch(error=>notify(error.message,true));
+  window.addEventListener('still-studio-online',wake);
+  window.addEventListener('focus',wake);
+  window.addEventListener('pagehide',()=>{
+    window.removeEventListener('still-studio-online',wake);
+    window.removeEventListener('focus',wake);
+  },{once:true});
 }
 async function start(){
-  if(navigator.onLine===false){
-    const user=embeddedUser();
-    if(type==='response'||!user?.id||String(user.id)!==lastOfflineAccount())throw Error('Open this Library online with your account before using it offline.');
-    return boot(user);
-  }
-  return refreshWithReleaseCheck(()=>runGuardedLifecycleApp({initialize:()=>boot(),pathname:'/library'}));
+  // The release guard already checks on page load. Local hydration does not
+  // depend on its response. Server commits still call authorize().
+  return runGuardedLifecycleApp({initialize:gate=>boot(gate.user?.submission_defaults_pending?null:gate.user),
+    offlineUser:embeddedUser(),pathname:'/library'});
 }
 void start()
   .catch(error=>notify('Unable to open Library: '+error.message,true));

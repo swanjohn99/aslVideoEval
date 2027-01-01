@@ -20,11 +20,13 @@ test('terminal errors outrank offline waiting and automatic retry is not termina
   assert.equal(activitySummary(rows,true).status,'error');
   assert.equal(mediaActivities({jobs},false)[1].status,'warning');
 });
-test('comment publication is not successful until the comment is committed',()=>{
-  const jobs=[{id:'a',status:'synced',direction:'upload',durable:true,commentPublication:{state:'failed',error:'Not saved'}}];
-  const [row]=mediaActivities({jobs},false);
-  assert.equal(row.status,'error');assert.equal(row.retry,'comment');
-  assert.equal(row.details,'Not saved');
+test('failed durable uploads retain their error and retry target until acknowledged',()=>{
+  const job={id:'a',status:'failed',direction:'upload',durable:true,error:'Not saved',updatedAt:100};
+  const [row]=mediaActivities({jobs:[job]},false,101);
+  assert.equal(row.status,'error');assert.equal(row.retry,'upload');
+  assert.equal(row.jobId,'a');assert.equal(row.details,'Not saved');
+  const [done]=mediaActivities({jobs:[{...job,status:'synced',error:null}]},false,102);
+  assert.equal(done.status,'success');assert.equal(done.retry,null);
 });
 test('history expires after 24 hours, discarded jobs remain hidden',()=>{
   const now=ACTIVITY_TTL+500;

@@ -3,14 +3,7 @@ import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {setImmediate as settle} from 'node:timers/promises';
 
-import {mountStudentQuiz} from '../../web/quiz-student.js';
 import {mountAuthoringQuiz} from '../../web/studio-authoring-quiz.js';
-import {
-  bindAssessmentQuizPanel,
-  buildAssignmentTypeSwitchPatch,
-  discardTimedInstructionsForQuiz,
-  quizSwitchBlocker
-} from '../../web/studio-question-controls.js';
 import {createTimedMarkerPlayback, renderTimedMarkers} from '../../web/studio-timed-markers.js';
 import {
   mountTeacherEvaluation,
@@ -408,75 +401,6 @@ function buildQuizHostTemplate(doc) {
   return template;
 }
 
-// 1. web/quiz-student.js: cover gated play.onclick (line 278) and seek.oninput (line 282)
-test('web/quiz-student.js play button enforces gate and seek input delegates to playback.seekTo', async t => {
-  const restore = saveGlobals(['document', 'window', 'URL', 'HTMLElement', 'fetch']);
-  t.after(restore);
-
-  const doc = makeDoc();
-  globalThis.document = doc;
-  globalThis.HTMLElement = Object;
-  globalThis.URL = {createObjectURL: () => 'blob:quiz', revokeObjectURL() {}};
-  globalThis.window = {addEventListener() {}, removeEventListener() {}};
-
-  const root = makeNode('div', doc);
-  const layout = makeNode('div', doc);
-  layout.className = 'student-quiz-layout';
-  const video = makeNode('video', doc);
-  video.duration = 20;
-  const time = makeNode('span', doc);
-  time.setAttribute('data-time', '');
-  const dur = makeNode('span', doc);
-  dur.setAttribute('data-duration', '');
-  const slider = makeNode('input', doc);
-  slider.setAttribute('type', 'range');
-  const markers = makeNode('div', doc);
-  markers.className = 'student-quiz-markers';
-  const play = makeNode('button', doc);
-  play.setAttribute('data-play', '');
-  const speed = makeNode('span', doc);
-  speed.setAttribute('data-speed', '');
-  const status = makeNode('span', doc);
-  status.setAttribute('data-status', '');
-  const qRoot = makeNode('div', doc);
-  qRoot.setAttribute('data-question', '');
-  const listRoot = makeNode('div', doc);
-  listRoot.setAttribute('data-list', '');
-  const fbRoot = makeNode('div', doc);
-  fbRoot.setAttribute('data-quiz-feedback', '');
-  layout.append(video, time, dur, slider, markers, play, speed, status, qRoot, listRoot, fbRoot);
-  root.append(layout);
-  Object.defineProperty(root, 'innerHTML', {get() { return ''; }, set() {}});
-
-  const quizPayload = {
-    video_asset_id: 'v1',
-    questions: [{id: 'q1', at_seconds: 5, question_type: 'multiple_choice', prompt: 'Sign?', options: ['A', 'B']}],
-    answers: []
-  };
-  globalThis.fetch = async () => new Response(JSON.stringify(quizPayload), {
-    status: 200,
-    headers: {'Content-Type': 'application/json'}
-  });
-  const storage = {
-    user: {id: 'stu-1'},
-    videoBlob: async () => new Blob(['vid']),
-    bindVideo: async () => {}
-  };
-
-  await mountStudentQuiz(root, {id: 'a-gate', video_asset_id: 'v1', response_policy: {can_respond: true}}, storage);
-  video.dispatchEvent('loadedmetadata');
-
-  // Seek past the unanswered question at 5s -> clamped to 5s & blocked message shown
-  slider.value = '12';
-  slider.oninput();
-  assert.equal(video.currentTime, 5);
-  assert.equal(video.paused, true);
-
-  // Clicking play while at the gate (5s) returns early via playback.enforceGate()
-  play.onclick();
-  assert.equal(video.paused, true);
-});
-
 // 2. web/studio-timed-markers.js: full coverage of renderTimedMarkers & createTimedMarkerPlayback
 test('web/studio-timed-markers.js covers marker rendering, focus restore, playback hits, seeking, and quiz gating', async () => {
   const doc = makeDoc();
@@ -663,117 +587,6 @@ test('web/studio-timed-markers.js covers marker rendering, focus restore, playba
   gatedCtrl.destroy();
 });
 
-// 3. web/studio-question-controls.js: switch helpers, discardTimedInstructionsForQuiz, row seek, captureTime, openNewAt, openEditById
-test('web/studio-question-controls.js covers quiz switch helpers and panel controls', async () => {
-  const doc = makeDoc();
-
-  // discardTimedInstructionsForQuiz
-  assert.deepEqual(discardTimedInstructionsForQuiz(null), []);
-  const kept = discardTimedInstructionsForQuiz([
-    null,
-    'bad',
-    {id: 'c-q', is_teacher: true, is_study_material: true, comment_kind: 'question', body: 'Drop'},
-    {id: 'c-t', is_teacher: true, is_study_material: true, timestamp: 5, body: 'Drop timed'},
-    {id: 'c-s', is_teacher: true, is_study_material: true, body: 'Keep general', feedback: [{id: 'f1'}]},
-    {id: 'c-stu', is_teacher: false, student_id: 's1', timestamp: 3, body: 'Keep student'}
-  ]);
-  assert.equal(kept.length, 2);
-  assert.equal(kept[0].id, 'c-s');
-  assert.equal(Object.hasOwn(kept[0], 'feedback'), false);
-  assert.equal(kept[1].id, 'c-stu');
-
-  // quizSwitchBlocker
-  assert.match(quizSwitchBlocker({type: 'lesson'}, 'quiz'), /only be changed on assignments/);
-  assert.match(quizSwitchBlocker({type: 'assignment', locked: true}, 'quiz'), /student has started/);
-  assert.match(quizSwitchBlocker({type: 'assignment'}, 'quiz', {locked: true}), /student has started/);
-  assert.match(quizSwitchBlocker({type: 'assignment', response_mode: 'video'}, 'quiz'), /Legacy assignments/);
-  assert.match(quizSwitchBlocker({type: 'assignment'}, 'invalid'), /Unsupported assignment type/);
-  assert.match(quizSwitchBlocker({type: 'assignment', publication_state: 'published'}, 'quiz'), /Add an instruction video/);
-  assert.equal(quizSwitchBlocker({type: 'assignment', publication_state: 'draft'}, 'quiz'), '');
-
-  // buildAssignmentTypeSwitchPatch
-  assert.throws(
-    () => buildAssignmentTypeSwitchPatch({type: 'assignment', student_started: true}, 'quiz'),
-    err => err.code === 'READ_ONLY'
-  );
-  assert.throws(
-    () => buildAssignmentTypeSwitchPatch({type: 'lesson'}, 'quiz'),
-    err => err.code === 'INVALID_REQUEST'
-  );
-  const pubQuiz = buildAssignmentTypeSwitchPatch({
-    type: 'assignment',
-    publication_state: 'published',
-    asset_id: 'v1',
-    comments: [{id: 'c1', timestamp: 2}]
-  }, 'quiz');
-  assert.equal(pubQuiz.staged, true);
-  assert.equal(pubQuiz.patch, null);
-  assert.deepEqual(pubQuiz.comments, []);
-
-  const draftQuiz = buildAssignmentTypeSwitchPatch({
-    type: 'assignment',
-    publication_state: 'draft',
-    comments: [{id: 'c1', timestamp: 2}]
-  }, 'quiz');
-  assert.equal(draftQuiz.staged, false);
-  assert.equal(draftQuiz.patch.assessment.type, 'quiz');
-
-  const toSub = buildAssignmentTypeSwitchPatch({type: 'assignment', publication_state: 'draft'}, 'submission');
-  assert.equal(toSub.staged, false);
-  assert.equal(toSub.patch.assessment.type, 'submission');
-
-  // bindAssessmentQuizPanel: row time seek, captureTime, openNewAt, openEditById
-  const template = buildQuizHostTemplate(doc);
-  const frag = template.content.cloneNode(true);
-  const host = frag.querySelector('[data-quiz-panel-host]');
-  const seeks = [];
-  let item = {
-    id: 'a1',
-    type: 'assignment',
-    publication_state: 'draft',
-    assessment: {
-      type: 'quiz',
-      written_response_enabled: false,
-      questions: [
-        {id: 'q1', timestamp_ms: 4500, type: 'multiple_choice', question: 'What sign?', choices: ['Hello', 'Bye'], correct_choice: 0}
-      ]
-    }
-  };
-  const ac = new AbortController();
-  const panel = bindAssessmentQuizPanel(host, {
-    getItem: () => item,
-    getPlayerSeconds: () => 12.345,
-    canEdit: () => true,
-    active: () => true,
-    signal: ac.signal,
-    onSavePatch: async patch => { item = {...item, ...patch}; return item; },
-    onSeek: (sec, q) => seeks.push([sec, q.id])
-  });
-
-  panel.refresh(item);
-  const rowTimeBtn = host.querySelector('[data-authoring-quiz-row-time]');
-  assert.ok(rowTimeBtn);
-  rowTimeBtn.click();
-  assert.deepEqual(seeks, [[4.5, 'q1']]);
-
-  panel.openNewAt(3.25);
-  assert.equal(host.querySelector('[data-authoring-quiz-seconds]').value, '3.25');
-
-  host.querySelector('[data-authoring-quiz-capture]').click();
-  assert.equal(host.querySelector('[data-authoring-quiz-seconds]').value, '12.35');
-  assert.equal(panel.isDirty(), true);
-  panel.closeForm();
-
-  panel.openEditById('q1');
-  assert.equal(host.querySelector('[data-authoring-quiz-prompt]').value, 'What sign?');
-  panel.openEditById('missing');
-  item = {...item, assessment: {type: 'submission'}};
-  panel.openEditById('q1');
-  panel.setDisabled(true);
-  panel.reset();
-  ac.abort();
-});
-
 // 4. web/studio-authoring-quiz.js: full lifecycle (editable, staged published, read-only, errors, abort)
 test('web/studio-authoring-quiz.js covers editable quiz lifecycle, staged switch, preview, read-only, and blockers', async () => {
   const doc = makeDoc();
@@ -905,7 +718,6 @@ test('web/studio-authoring-quiz.js covers editable quiz lifecycle, staged switch
     isBusyFn: () => busy
   });
   const toggle = h.stage.querySelector('[data-quiz-mode-toggle]');
-  const openBtn = h.stage.querySelector('[data-open-quiz-questions]');
   const quickAddBtn = h.stage.querySelector('[data-quiz-quick-add]');
   const switchDialog = h.stage.querySelector('[data-quiz-switch-dialog]');
   const swCancel = switchDialog.querySelector('[data-quiz-switch-cancel]');
@@ -914,7 +726,7 @@ test('web/studio-authoring-quiz.js covers editable quiz lifecycle, staged switch
   const previewBtn = quizHost.querySelector('[data-quiz-preview]');
 
   assert.equal(h.api.isQuizMode(), false);
-  assert.equal(openBtn.hidden, true);
+  assert.equal(h.stage.querySelector('[data-open-quiz-questions]'), null);
 
   // Busy preflight blocker
   busy = true;
@@ -1007,8 +819,8 @@ test('web/studio-authoring-quiz.js covers editable quiz lifecycle, staged switch
   assert.equal(h.seeks.at(-1), 5);
   assert.equal(quizHost.hidden, false);
 
-  // Open via Questions button & close via evalPanel onClose
-  openBtn.click();
+  // Open Questions panel & close via evalPanel onClose
+  h.api.openQuestionsPanel();
   assert.equal(h.evalPanel.triggerClose(), true);
   assert.equal(quizHost.hidden, true);
 

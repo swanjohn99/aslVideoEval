@@ -11,6 +11,7 @@ export function browserResults(courses,query,tagNames=()=>[],allowedPeriods=peri
 }
 export function browserSortHeader(organizer,level,{libraryMode=false}={}){
   const row=cloneHtmlTemplate('organizer-sort-header-template');row.setAttribute('aria-label','Sort '+level);
+  if(libraryMode)row.querySelector('.browser-sort-actions')?.remove();
   const selected=organizer.sortFor(level);
   for(const [key,label] of [['name','Name'],['date',level==='content'?'Due / end':level==='classes'?'Schedule':'End date'],['status','Status']]){
     const control=row.querySelector('[data-sort="'+key+'"]');

@@ -1,4 +1,4 @@
-import {scheduleDate,inclusiveEndDate} from './schedule-dates.js';
+import {scheduleDate,classDateError} from './schedule-dates.js';
 import {cloneHtmlTemplate} from './classes-data/views/controls.js';
 // The calendar renders shared business-rule constraints; no independent date policy.
 export {scheduleConstraints} from '../shared/classes-data/scheduling.js';
@@ -36,10 +36,17 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
     input.hidden=true;input.parentElement.after(button);buttons[side]=button;
     button.onclick=()=>{if(active===side){close();return;}active=side;month=null;refresh(true);};
   }
-  period.group.append(panel,status);
+  if(period.classSchedule){
+    panel.querySelector('.schedule-calendar-legend').remove();
+    period.group.append(status,panel);
+  }else period.group.append(panel,status);
   function other(side){return getValue(side==='start'?'end':'start');}
   function valueFor(side,date){return getValue(side,date);}
-  function canChoose(side,date,constraints){try{return constraints.allowed(valueFor(side,date),side,other(side));}catch{return false;}}
+  function canChoose(side,date,constraints){
+    // Class conflicts are reported after selection, including across month boundaries.
+    if(period.classSchedule)return true;
+    try{return constraints.allowed(valueFor(side,date),side,other(side));}catch{return false;}
+  }
   function close(){const previous=active;active=null;panel.hidden=true;for(const b of Object.values(buttons))b.setAttribute('aria-expanded','false');if(previous)buttons[previous].focus();}
   function choose(date){
     const side=active;if(!canChoose(side,date,getConstraints()))return;
@@ -49,8 +56,16 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
     const date=m+'-01',count=new Date(Date.UTC(Number(m.slice(0,4)),Number(m.slice(5)),0)).getUTCDate();
     return Array.from({length:count},(_,i)=>dayOffset(date,i)).some(d=>canChoose(side,d,constraints));
   }
+  function updateMonthButtons(bounds,zone,side,constraints) {
+    for(const [b,delta] of [[prev,-1],[next,1]]){
+      const target=monthOffset(month,delta),limit=delta<0?bounds.lower:bounds.upper;
+      b.disabled=target<'1900-01'||target>'9998-12'||Boolean(limit&&(delta<0?target<boundaryDate(limit,zone).slice(0,7):target>boundaryDate(limit,zone).slice(0,7)))||Boolean(limit&&target===boundaryDate(limit,zone).slice(0,7)&&!calendarMonthHasChoices(target,side,constraints));
+      b.onclick=()=>{month=target;renderCalendar(getConstraints());b.focus();};
+    }
+  }
+
   function renderCalendar(constraints){
-    const side=active,zone=getTimezone(),bounds=constraints.limits(side,other(side));
+    const side=active,zone=getTimezone(),bounds=period.classSchedule?{lower:null,upper:null}:constraints.limits(side,other(side));
     if(!month){
       let date=inputs[side].value||scheduleDate(constraints.inherited(side),zone,side==='end')||scheduleDate(Date.now(),zone);
       if(bounds.lower&&date<boundaryDate(bounds.lower,zone))date=boundaryDate(bounds.lower,zone);
@@ -62,11 +77,7 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
     for(const legend of markerLegends)legend.remove();
     markerLegends=[];
     heading.textContent=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(month+'-01T12:00:00Z'));
-    for(const [b,delta] of [[prev,-1],[next,1]]){
-      const target=monthOffset(month,delta),limit=delta<0?bounds.lower:bounds.upper;
-      b.disabled=target<'1900-01'||target>'9998-12'||Boolean(limit&&(delta<0?target<boundaryDate(limit,zone).slice(0,7):target>boundaryDate(limit,zone).slice(0,7)))||Boolean(limit&&target===boundaryDate(limit,zone).slice(0,7)&&!calendarMonthHasChoices(target,side,constraints));
-      b.onclick=()=>{month=target;renderCalendar(getConstraints());b.focus();};
-    }
+    updateMonthButtons(bounds,zone,side,constraints);
     const first=month+'-01',offset=new Date(first+'T12:00:00Z').getUTCDay();
     for(let i=0;i<offset;i++)grid.append(el('span'));
     const count=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).getUTCDate();
@@ -92,6 +103,26 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
     done.before(...markerLegends);
   }
   panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}});
+  let errorSide='end';
+  function warning(){
+    const c=getConstraints(),a=getValue('start'),b=getValue('end'),zone=getTimezone();
+    if(period.classSchedule){
+      const message=classDateError(scheduleDate(a,zone),scheduleDate(b,zone,true));
+      errorSide=a==null?'start':'end';
+      if(message)return message;
+      for(const side of ['start','end']){
+        const value=side==='start'?a:b;
+        const [conflict]=c.violations(value,side,other(side));
+        if(!conflict)continue;
+        errorSide=side;
+        if(conflict.kind==='self')return 'The class must end after it starts.';
+        const relation=side==='start'?'after':'before';
+        return 'The class cannot '+side+' '+relation+' the '+conflict.label.toLowerCase()+' on '+formatDate(boundaryDate(conflict,zone))+'.';
+      }
+      return '';
+    }
+    return c.allowed(a,'start',b)&&c.allowed(b,'end',a)?'':'Resolve conflicting schedule dates before saving.';
+  }
   function refresh(focus=false){
     const constraints=getConstraints(),zone=getTimezone();
     for(const side of ['start','end']){
@@ -106,18 +137,17 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
       clear[side].disabled=start.disabled||!date||!constraints.allowed(inherited,side,other(side));
       clear[side].title=clear[side].disabled&&date?'The inherited date would conflict with this schedule.':'Clear explicit date';
     }
-    const a=getValue('start'),b=getValue('end'),valid=constraints.allowed(a,'start',b)&&constraints.allowed(b,'end',a);
-    status.textContent=valid?'':'Resolve conflicting schedule dates before saving.';
+    const a=getValue('start');
+    status.textContent=warning();
+    const valid=!status.textContent;
     status.hidden=valid;
-    // Keep the duration control limited to whole weeks whose computed end is
-    // valid. The Clear button is the deliberate way to remove a stored end.
     const baseline=scheduleDate(a,zone),range=period.duration;
     if(baseline){
       const maxWeeks=period.maximumWeeks();
       const bounds=constraints.limits('end',a),weekFor=bound=>Math.round((Date.parse(boundaryDate(bound,zone))-Date.parse(baseline))/86400000)+1;
       let min=bounds.lower?Math.max(1,Math.floor(weekFor(bounds.lower)/7)):1;
       let max=bounds.upper?Math.min(maxWeeks,Math.ceil(weekFor(bounds.upper)/7)):maxWeeks;
-      const allowedWeek=w=>{try{return canChoose('end',inclusiveEndDate(baseline,w),constraints);}catch{return false;}};
+      const allowedWeek=w=>{try{return constraints.allowed(valueFor('end',period.sliderEnd(baseline,w)),'end',a);}catch{return false;}};
       while(min<=max&&!allowedWeek(min))min++;
       while(max>=min&&!allowedWeek(max))max--;
       range.disabled=start.disabled||min>max;
@@ -130,5 +160,9 @@ export function mountScheduleCalendar({period,start,getConstraints,getTimezone,g
     onChange(valid);
     return valid;
   }
-  return {refresh,valid:()=>{const c=getConstraints(),a=getValue('start'),b=getValue('end');return c.allowed(a,'start',b)&&c.allowed(b,'end',a);}};
+  return {refresh,valid:()=>!warning(),focusError(){
+    refresh();
+    buttons[errorSide].focus();
+    status.scrollIntoView({block:'nearest'});
+  }};
 }

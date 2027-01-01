@@ -60,14 +60,12 @@ test('standalone feedback embeds the exact shared implementation and style',asyn
 test('all ordinary player entry points use shared speed controls',async()=>{
   const {readFileSync}=await import('node:fs');
   const read=name=>readFileSync(new URL('../web/'+name,import.meta.url),'utf8');
-  for(const name of ['app.js','teaching-library.js','lesson-content-editor.js','unit-discussion.js','unit-lesson-view.js','student-recorder.js','unified-recorder.js','quiz-student.js']){
-    assert.match(read(name),/import \{attachPlaybackSpeedControls\} from '\.\/playback-speed\.js';/,name);
+  for(const name of ['app.js','classes-data/response-inline-editor.js','student-assignment-review.js','unit-discussion.js','unit-lesson-view.js','student-recorder.js','unified-recorder.js']){
+    assert.match(read(name),/import \{attachPlaybackSpeedControls\} from '\.{1,2}\/playback-speed\.js';/,name);
     assert.match(read(name),/attachPlaybackSpeedControls\(/,name);
   }
   assert.doesNotMatch(read('student-recorder.js'),/createUploaderPlayerActions/);
   assert.match(read('unified-recorder.js'),/previewSpeeds\.hidden = !ready && !saving/);
-  assert.match(read('quiz-student.js'),/player\.addEventListener\('seeking',enforceCheckpoint\)/);
-  assert.doesNotMatch(read('quiz-student.js'),/player\.controls\s*=\s*true/);
   assert.doesNotMatch(read('timed-evaluation.js'),/attachPlaybackSpeedControls/);
 });
 

@@ -10,8 +10,14 @@ summary: Add and review timestamped feedback markers on ASL videos, including at
 
 1. Open the student's video in Teacher Studio and play or scrub to the moment you want to comment on.
 2. Select **Add feedback**. Playback pauses at that timestamp and opens the feedback editor.
-3. Add a written note, record a signed demonstration clip, or attach a clip from the Teacher Response Library.
+3. Add a written note, record a signed demonstration clip, or select **Add from Library** to reuse text or video from the Feedback Library.
 4. Select **Done** to save your feedback and resume the video. If you select **Done** on an empty new entry, playback resumes without saving or locking the student's submission.
+
+## Reusing feedback in the Feedback Library (Teachers) {#feedback-library}
+
+Select **Save to Library** once to copy your public text, video, or both. A brief message confirms the save or tells you when sync is pending. The Feedback Library uses the start of your text as the title, or a dated title for video alone. The timestamp, student answer and quiz question stay with the original.
+
+Choose **Add from Library** in timed feedback, written quiz feedback or timed instructions. **Use as Copy** creates an editable snapshot. **Use as Link** shows a link icon and locks text and video. Open the source to change linked feedback, including published feedback, or choose **Detach** to edit only this instance. Select **Done** to save the placement. Assignment protections still apply to timed instructions.
 
 ## Reviewing timestamped feedback (Teachers and Students) {#reviewing-feedback}
 

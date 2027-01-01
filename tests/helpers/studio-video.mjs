@@ -20,8 +20,29 @@ export async function classroom(t) {
     method: 'POST', data: {coupon: '123'}
   });
   const url = app.url + studioPath(ids, 'participating');
-  const path = '/api/classes-data/lessons/' + ids.assignmentId + '/comments?class_id=' + ids.classId + '&private=1';
-  const feedback = async actor => (await jsonResponse(actor.context, path)).student_threads[0].teacher_evaluations;
+  const studentId = (await jsonResponse(student.context, '/api/auth/status')).user.id;
+  const feedback = async actor => {
+    const isStudent = actor === student;
+    const endpoint = isStudent
+      ? `/api/classes-data/student/responses/${ids.assignmentId}`
+      : `/api/classes-data/teacher/responses/${ids.assignmentId}/${studentId}`;
+    const res = (await jsonResponse(actor.context, endpoint)).response;
+    const doc = isStudent ? res?.published_feedback_data : res?.teacher_feedback_data;
+    const annotations = Array.isArray(doc?.annotations) ? doc.annotations : [];
+    if (!annotations.length) return [];
+    const textOf = a => (a?.content?.richText || []).map(p => (p?.children || []).map(c => c?.text || '').join('')).join('\n').trim();
+    return [{
+      feedback: annotations.map(a => ({
+        start: Math.round((a.timestampMs || 0) / 1000),
+        status: a.status,
+        note: textOf(a),
+        clips: (a.content?.videos || []).map(v => ({
+          asset_id: v.assetId,
+          library_id: v.sourceEntryId || v.libraryId || a.responseLibraryId || null
+        }))
+      }))
+    }];
+  };
   return {teacher, student, ids, url, feedback};
 }
 
@@ -42,14 +63,20 @@ async function closeEditor(page) {
   await page.getByText('All changes saved', {exact: true}).waitFor({state: 'attached'});
 }
 
-export async function uploadInstruction({teacher}) {
+export async function uploadInstruction({teacher, ids}) {
   const {page} = teacher;
   await page.locator('.classes-edit-in-studio:visible').click();
   const root = page.locator(author);
   await root.locator('[data-add-instruction]:visible').click();
   await root.locator('[data-authoring-file]').setInputFiles(await videoPayload('standard'));
+  const saved = page.waitForResponse(
+    r => (ids ? r.url().endsWith('/teacher/classes/' + ids.classId) : r.url().includes('/teacher/classes/')) &&
+      Boolean(r.request().headers()['x-save-id']) && r.ok(),
+    {timeout: 60000}
+  );
   await page.locator('dialog.student-record-dialog button.primary').click();
   await root.locator(replace).waitFor({timeout: 60000});
+  await saved;
   await closeEditor(page);
 }
 
@@ -66,9 +93,8 @@ export async function replaceInstruction({teacher, ids}, accept) {
   if (accept) await dialog.accept();
   else await dialog.dismiss();
   await selected;
-  if (accept) await page.locator('[data-authoring-status]').filter({hasText: 'Video saved.'}).waitFor({timeout: 60000});
-  await closeEditor(page);
   if (saved && !(await saved).ok()) throw Error('Replacement class save failed');
+  await closeEditor(page);
 }
 
 export async function items({teacher, ids}) {
@@ -111,12 +137,10 @@ export async function draftCorrection({teacher, student, ids, url}) {
   const chooser = page.waitForEvent('filechooser');
   await page.locator(field + 'editor-upload').click();
   await (await chooser).setFiles(await videoPayload('alternate'));
+  const saved=page.waitForResponse(r=>r.request().method()==='PUT'&&r.url().includes('/teacher/library/')&&r.ok(),{timeout:60000});
   await page.locator(field + 'feedback-save-library').click({timeout: 60000});
-  const library = page.locator('#shared-response-library-dialog');
-  await library.locator('#teaching-library-save').click();
-  await library.locator('[data-entry-id]').waitFor();
-  const libraryId = await library.locator('[data-entry-id]').getAttribute('data-entry-id');
-  await library.locator('#teaching-library-close').click();
+  const savedRes = await saved;
+  const libraryId = (await savedRes.json()).entry_id;
   await page.locator(field + 'done-feedback').click();
   await page.locator('#studio-evaluation-panel').waitFor({state:'hidden'});
   await page.locator('[data-evaluation-markers] button').waitFor();
@@ -125,7 +149,8 @@ export async function draftCorrection({teacher, student, ids, url}) {
   await seek(page, player, 30);
   await page.locator('#unit-discussion [data-feedback]').click();
   await page.locator(field + 'editor-library').click();
-  await library.locator('#teaching-library-rows .library-select-entry').click();
+  const library = page.locator('dialog.feedback-picker[open]');
+  await library.getByTestId('select-response-entry').first().click();
   await page.locator(field + 'done-feedback').click();
   await page.locator('#studio-evaluation-panel').waitFor({state:'hidden'});
   await page.locator('[data-evaluation-markers] button').nth(1).waitFor();
@@ -137,6 +162,11 @@ export async function publishCorrection({teacher}) {
   await page.reload();
   await page.locator(tile).click();
   await page.locator('[data-evaluation-markers] button').filter({hasText:'00:30'}).click();
+  const published = page.waitForResponse(
+    r => r.request().method() === 'POST' && r.url().includes('/feedback') && r.ok(),
+    {timeout: 60000}
+  );
   await page.locator(field + 'done-feedback + button').click();
-  await page.locator('#studio-evaluation-panel').getByText('Feedback published.', {exact:true}).waitFor();
+  await page.locator('#studio-evaluation-panel').getByText('Saved on this device.', {exact:true}).waitFor();
+  await published;
 }

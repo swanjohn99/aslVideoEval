@@ -15,13 +15,11 @@ test('real Studio controls publish private video evaluation and preserve fresh-s
     await learner.page.goto(invitation.path);
     await learner.page.locator('#coupon').fill('123');
     await learner.page.locator('#join').click();
-    await learner.page.getByText('You joined Functional ASL.', {exact: true}).waitFor();
+    await learner.page.getByText("You've joined the class!", {exact: true}).waitFor();
   }
   // Reopening a used invitation must not create duplicate enrollment.
-  const existingMemberStudio = student.page.waitForEvent('popup');
   await student.page.goto(invitation.path);
-  student.page = await existingMemberStudio;
-  await student.page.waitForURL(/\/studio\?/);
+  await student.page.getByText("You're already enrolled in this class.", {exact: true}).waitFor();
   const members = await jsonResponse(teacher.context, '/api/classes-data/teacher/classes/' + ids.classId + '/members');
   assert.equal(members.members.length, 2);
 
@@ -31,24 +29,30 @@ test('real Studio controls publish private video evaluation and preserve fresh-s
   await studentStudio.locator('[data-open-composer]').click();
   const privateBody = 'This private signed introduction belongs to the first student.';
   await studentStudio.locator('[contenteditable="true"]').fill(privateBody);
+  const responsePath = '/api/classes-data/student/responses/' + ids.assignmentId;
+  const acceptedText = student.page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === responsePath, {timeout: 120000});
+  await studentStudio.locator('[data-submit]').click();
+  assert.equal((await acceptedText).status(), 200);
+  await studentStudio.locator('[data-open-composer]').click();
   await studentStudio.locator('[data-comment-file]').setInputFiles(upload);
-  const acceptedVideo = student.page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/classes-data/lessons/' + ids.assignmentId + '/student-comments', {timeout: 120000});
+  const acceptedVideo = student.page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === responsePath, {timeout: 120000});
   await student.page.locator('dialog.student-record-dialog').getByTestId('accept-video-preview').click();
   const acceptedResponse = await acceptedVideo;
   assert.equal(acceptedResponse.status(), 200, await acceptedResponse.text());
-  await studentStudio.locator('.unit-comment').filter({hasText: privateBody}).getByRole('button', {name: 'To draft', exact: true}).waitFor();
-  const discussionPath = '/api/classes-data/lessons/' + ids.assignmentId + '/comments?class_id=' + ids.classId + '&private=1';
-  const submitted = await jsonResponse(student.context, discussionPath);
-  assert.equal(submitted.comments_private, true);
+  await studentStudio.locator('.unit-comment:has(.unit-video-tile)').waitFor();
+  const submitted = (await jsonResponse(student.context, responsePath)).response;
   const studentId = (await jsonResponse(student.context, '/api/auth/status')).user.id;
-  const thread = submitted.student_threads.find(row => row.student_id === studentId);
-  assert.equal(thread.comments.length, 1);
-  assert.equal(thread.comments[0].body, privateBody);
-  assert.equal(thread.comments[0].status, 'published');
-  const assetId = thread.comments[0].asset_id;
+  const teacherResponsePath = '/api/classes-data/teacher/responses/' + ids.assignmentId + '/' + studentId;
+  assert.equal(submitted.submitted_data.comments.length, 2);
+  const textSub = submitted.submitted_data.comments.find(c => c.purpose === 'writtenSubmission');
+  const videoSub = submitted.submitted_data.comments.find(c => c.purpose === 'videoSubmission');
+  assert.ok(JSON.stringify(textSub.content.richText).includes(privateBody));
+  assert.equal(textSub.content.videos.length, 0);
+  assert.equal(videoSub.status, 'published');
+  const assetId = videoSub.content.videos[0].assetId;
   assert.ok(assetId && !assetId.startsWith('local:'), 'submission must be accepted by the Worker');
 
-  const submissionVideo = studio => studio.locator('.unit-comment').filter({hasText: privateBody})
+  const submissionVideo = studio => studio.locator('.unit-comment:has(.unit-video-tile)')
     .locator('.unit-video-tile');
   await teacher.page.goto(studioPath(ids, 'teaching'));
   const teacherStudio = teacher.page.locator('#unit-discussion');
@@ -56,23 +60,19 @@ test('real Studio controls publish private video evaluation and preserve fresh-s
   await submissionVideo(teacherStudio).click();
   await teacherStudio.locator('[data-feedback]').click();
   const feedback = 'Published signed feedback: keep your handshape consistent.';
-  const privateNote = 'PRIVATE teacher-only evaluation note.';
   const evaluation = teacherStudio.locator('#studio-evaluation-panel');
   await teacherStudio.locator('.unit-player video').dispatchEvent('loadedmetadata');
   assert.equal(await evaluation.locator('#studio-evaluation-feedback-note').isVisible(), true, 'metadata refresh must keep a new blank feedback editor open');
   await evaluation.locator('#studio-evaluation-feedback-note').fill(feedback);
-  await evaluation.locator('details').filter({has: evaluation.page().locator('#studio-evaluation-private-note')}).locator('summary').click();
-  await evaluation.locator('#studio-evaluation-private-note').fill(privateNote);
   await evaluation.locator('#studio-evaluation-done-feedback').click();
   const draftMarker = teacherStudio.locator('[data-evaluation-markers] [data-feedback-id]');
   await draftMarker.filter({hasText: /00:00.*Draft/}).waitFor();
   const feedbackId = await draftMarker.getAttribute('data-feedback-id');
-  const draftStudent = await jsonResponse(student.context, discussionPath);
+  const draftStudent = await jsonResponse(student.context, responsePath);
   assert.equal(JSON.stringify(draftStudent).includes(feedback), false, 'draft evaluation must not reach student bytes');
-  assert.equal(JSON.stringify(draftStudent).includes(privateNote), false);
   await draftMarker.click();
   await evaluation.getByTestId('publish-evaluation').click();
-  await evaluation.getByText('Feedback published.', {exact: true}).waitFor();
+  await draftMarker.filter({hasNotText: 'Draft'}).waitFor();
 
   const authenticationOnly = async context => ({cookies: (await context.storageState()).cookies, origins: []});
   const teacherState = await authenticationOnly(teacher.context);
@@ -84,17 +84,13 @@ test('real Studio controls publish private video evaluation and preserve fresh-s
   const reopenedClassmate = await session('classmate', classmateState);
   await reopenedTeacher.page.goto(studioPath(ids, 'teaching'));
   await reopenedTeacher.page.locator('#unit-discussion').getByText(privateBody, {exact: true}).waitFor();
-  const retained = await jsonResponse(reopenedTeacher.context, discussionPath);
-  const retainedThread = retained.student_threads.find(row => row.student_id === studentId);
-  assert.equal(retainedThread.comments[0].asset_id, assetId);
-  assert.equal(retainedThread.teacher_evaluations[0].feedback[0].note, feedback);
-  assert.equal(retainedThread.teacher_evaluations[0].feedback[0].private_note, privateNote);
+  const retained = (await jsonResponse(reopenedTeacher.context, teacherResponsePath)).response;
+  assert.equal(retained.submitted_data.comments[1].content.videos[0].assetId, assetId);
+  assert.ok(JSON.stringify(retained.teacher_feedback_data.annotations[0].content.richText).includes(feedback));
   const reopenedTeacherStudio = reopenedTeacher.page.locator('#unit-discussion');
   await submissionVideo(reopenedTeacherStudio).click();
   await reopenedTeacherStudio.locator(`[data-evaluation-markers] [data-feedback-id="${feedbackId}"]`).click();
   assert.equal(await reopenedTeacherStudio.locator('#studio-evaluation-feedback-note').inputValue(), feedback);
-  await reopenedTeacherStudio.locator('details').filter({has: reopenedTeacher.page.locator('#studio-evaluation-private-note')}).locator('summary').click();
-  assert.equal(await reopenedTeacherStudio.locator('#studio-evaluation-private-note').inputValue(), privateNote);
 
   await reopenedStudent.page.goto(studioPath(ids, 'participating'));
   const reopenedStudio = reopenedStudent.page.locator('#unit-discussion');
@@ -106,9 +102,7 @@ test('real Studio controls publish private video evaluation and preserve fresh-s
   assert.equal(await publishedText.isEditable(), false);
   const readOnlyEvaluation = reopenedStudio.locator('#studio-evaluation-panel');
   assert.equal(await readOnlyEvaluation.locator('#studio-evaluation-done-feedback, [data-testid="publish-evaluation"]').count(), 0);
-  assert.equal(await reopenedStudio.getByText(privateNote, {exact: true}).count(), 0);
   assert.equal(await reopenedStudio.getByRole('textbox', {name: 'Private instructor note', exact: true}).count(), 0);
-  assert.equal(JSON.stringify(await jsonResponse(reopenedStudent.context, discussionPath)).includes(privateNote), false);
 
   await reopenedClassmate.page.goto(studioPath(ids, 'participating'));
   const otherStudio = reopenedClassmate.page.locator('#unit-discussion');
@@ -119,10 +113,10 @@ test('real Studio controls publish private video evaluation and preserve fresh-s
   const preservedVideo = await reopenedStudent.context.request.get('/media/' + assetId);
   assert.equal(preservedVideo.status(), 200, await preservedVideo.text());
   assert.deepEqual(await preservedVideo.body(), upload.buffer, 'fresh student session receives the accepted video bytes');
-  const otherPayload = JSON.stringify(await jsonResponse(reopenedClassmate.context, discussionPath));
-  for (const secret of [privateBody, feedback, privateNote, assetId]) assert.equal(otherPayload.includes(secret), false);
+  const otherPayload = JSON.stringify(await jsonResponse(reopenedClassmate.context, responsePath));
+  for (const secret of [privateBody, feedback, assetId]) assert.equal(otherPayload.includes(secret), false);
   const deniedMedia = await reopenedClassmate.context.request.get('/media/' + assetId);
   assert.equal(deniedMedia.status(), 403, await deniedMedia.text());
-  const afterReaders = await jsonResponse(reopenedTeacher.context, discussionPath);
-  assert.deepEqual(afterReaders.student_threads.find(row => row.student_id === studentId), retainedThread, 'read-only student/classmate review must not alter accepted work or evaluation revisions');
+  const afterReaders = (await jsonResponse(reopenedTeacher.context, teacherResponsePath)).response;
+  assert.deepEqual(afterReaders, retained, 'read-only student/classmate review must not alter accepted work or evaluation revisions');
 });

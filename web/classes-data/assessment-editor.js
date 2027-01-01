@@ -1,4 +1,4 @@
-import {defaultAssessment,EXPECTED_RESPONSE_FORMAT_OPTIONS,expectedResponseFormatLabel,hasLegacyAssessment,VALID_RESPONSE_MODES,validateAssessment} from '../../shared/classes-data/instructional-content.js';
+import {defaultAssessment,EXPECTED_RESPONSE_FORMAT_OPTIONS,expectedResponseFormatLabel,VALID_RESPONSE_MODES,validateAssessment} from '../../shared/classes-data/instructional-content.js';
 import {canonicalJson} from '../../shared/classes-data/contracts.js';
 import {cloneHtmlTemplate} from './views/controls.js';
 let radioSequence=0;
@@ -18,10 +18,10 @@ function radioChoices(root,value){
 export function createAssessmentEditor(item,{onChange=()=>{},libraryMode=false,inheritedResponseMode=null}={}){
   const root=cloneHtmlTemplate('classes-assessment-template'),$=selector=>root.querySelector(selector);
   $('h3').textContent=libraryMode?'Expected response format':'Assignment options';
-  const legacy=$('[data-legacy]'),quiz=$('[data-quiz]'),panel=$('.classes-assessment-panel');
+  const legacy=$('[data-legacy]'),quiz=$('[data-quiz]');
   const choices=$('.classes-response-choices'),inheritField=$('[data-inherit-field]'),row=$('.classes-assessment-row');
-  if(libraryMode||item.assessment||!hasLegacyAssessment(item))legacy.remove();
-  if(libraryMode||item.assessment?.type!=='quiz')quiz.remove();
+  legacy.remove();
+  quiz.remove();
   if(libraryMode){
     const initialMode=VALID_RESPONSE_MODES.includes(item?.expected_response_format)
       ?item.expected_response_format
@@ -43,10 +43,6 @@ export function createAssessmentEditor(item,{onChange=()=>{},libraryMode=false,i
         return mode===initialMode?{}:{expected_response_format:mode};
       }
     };
-  }
-  if(!item.assessment&&hasLegacyAssessment(item)){
-    panel.remove();
-    return {element:root,changedPatch:()=>({}),getValue:()=>null,setDisabled:()=>{}};
   }
   const original=item.assessment??null;
   const active=original?.type==='submission'?structuredClone(original):defaultAssessment('submission');

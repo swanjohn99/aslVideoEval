@@ -1,40 +1,64 @@
-import {publicVideoFeedback} from './video-feedback.js';
+// Protected instructional content snapshot for linked assignment split detection.
+// Uses canonical published instruction Comments and timedInstruction Annotations only.
 import {canonicalJson} from './contracts.js';
+import {projectAnnotationForStudent} from './studio-records.js';
 
-const array=value=>Array.isArray(value)?value:[];
-const ordered=values=>values.map(canonicalJson).sort();
-const pick=(value,keys)=>Object.fromEntries(keys.filter(k=>value?.[k]!=null).map(k=>[k,value[k]]));
-const question=q=>pick(q,['id','timestamp_ms','at_seconds','type','question_type','question','prompt','choices','options']);
+const array = value => Array.isArray(value) ? value : [];
+const ordered = values => values.map(canonicalJson).sort();
+const pick = (value, fields) => Object.fromEntries(fields.filter(k => value?.[k] != null).map(k => [k, value[k]]));
 
-function instructionalNotes(comment){
-  const notes=publicVideoFeedback(comment.feedback);
-  return notes.length?{notes:ordered(notes.map(n=>({...n,clips:ordered(n.clips)})))}:{};
-}
-
-function rich(nodes){
-  return array(nodes).map(n=>({...pick(n,['type','text','id','name','href']),
-    ...(n.children?{children:rich(n.children)}:{})}));
-}
-
-export function instructionSnapshot(item){
-  const comments=array(item.comments).filter(c=>c&&c.status!=='draft').map(c=>({
-    ...pick(c,['id','parent_comment_id','timestamp','timestamp_ms','comment_kind','body','asset_id','image_id','video_asset_id']),
-    ...instructionalNotes(c),
-    ...(c.rich_text?.length?{rich_text:rich(c.rich_text)}:{}),
-    ...(c.question?{question:question(c.question)}:{})
+function rich(nodes) {
+  return array(nodes).map(n => ({
+    ...pick(n, ['type', 'text', 'id', 'name', 'href']),
+    ...(n.children ? {children: rich(n.children)} : {})
   }));
-  const questions=item.assessment?.questions??item.quiz?.questions??item.quiz_questions??[];
-  return {type:'assignment',description:item.description??null,asset_id:item.asset_id??null,
-    ...(comments.length?{comments:ordered(comments)}:{}),
-    ...(questions.length?{questions:ordered(array(questions).map(question))}:{})};
 }
 
-export function protectedContentChanged(before,after){
-  const collect=node=>{
-    if(!node)return [];
-    const type=node.library_type||node.type;
-    if(type==='assignment')return [{slot:node.slot_id||node.id||'',snapshot:instructionSnapshot(node)}];
-    return array(node.units||node.items).flatMap(collect);
+function normalizedVideos(videos) {
+  return array(videos).map(v => ({
+    ...pick(v, ['instanceId', 'assetId', 'title', 'caption', 'durationMs']),
+    ...(v.trim ? {trim: pick(v.trim, ['startMs', 'endMs'])} : {})
+  }));
+}
+
+export function instructionSnapshot(item) {
+  const comments = array(item?.comments)
+    .filter(c => c && c.purpose === 'instruction' && c.status === 'published')
+    .map(c => ({
+      id: c.id,
+      purpose: c.purpose,
+      richText: rich(c.content?.richText),
+      videos: normalizedVideos(c.content?.videos)
+    }));
+
+  const annotations = array(item?.annotations)
+    .map(projectAnnotationForStudent)
+    .filter(a => a && (a.purpose === 'timedInstruction' || a.purpose === 'quizQuestion'))
+    .map(a => ({
+      id: a.id,
+      purpose: a.purpose,
+      videoInstanceId: a.videoInstanceId,
+      timestampMs: a.timestampMs,
+      ...(a.endTimestampMs != null ? {endTimestampMs: a.endTimestampMs} : {}),
+      ...(a.label !== undefined ? {label: a.label} : {}),
+      ...(a.question !== undefined ? {question: a.question} : {}),
+      richText: rich(a.content?.richText),
+      videos: normalizedVideos(a.content?.videos)
+    }));
+
+  return {
+    type: 'assignment',
+    ...(comments.length ? {comments: ordered(comments)} : {}),
+    ...(annotations.length ? {annotations: ordered(annotations)} : {})
   };
-  return canonicalJson(ordered(collect(before)))!==canonicalJson(ordered(collect(after)));
+}
+
+export function protectedContentChanged(before, after) {
+  const collect = node => {
+    if (!node) return [];
+    const type = node.library_type || node.type;
+    if (type === 'assignment') return [{slot: node.slot_id || node.id || '', snapshot: instructionSnapshot(node)}];
+    return array(node.units || node.items).flatMap(collect);
+  };
+  return canonicalJson(ordered(collect(before))) !== canonicalJson(ordered(collect(after)));
 }

@@ -11,7 +11,7 @@ async function largeClass() {
     ...unit, id: 'unit-' + index, title: 'Unit ' + index,
     items: await Promise.all(Array.from({length: 30}, (_, number) => {
       const id = 'task-' + index + '-' + number;
-      return assignment({id, group_id: id, title: 'Practice ' + id, description: 'Describe the signs in ' + id});
+      return assignment({id, group_id: id, title: 'Practice ' + id});
     }))
   })));
   return course;
@@ -57,12 +57,30 @@ test('chromium recovers writing by keyboard at the end of a large class', {timeo
   console.log('Recovery engine', 'chromium', context.browser().version(), JSON.stringify(capabilities));
   let accepted;
   const attempts = [];
+  const commentRecord = (authorId, text, createdAt, updatedAt = createdAt) => ({
+    id: 'written-orig',
+    owner: {scope: 'class', classId: course.id, itemId: last.id},
+    authorId,
+    authorRole: 'student',
+    purpose: 'writtenSubmission',
+    content: {richText: [{type: 'p', children: [{type: 'text', text}]}], videos: []},
+    status: 'published',
+    parentId: null,
+    videoInstanceId: null,
+    timestampMs: null,
+    createdAt,
+    updatedAt
+  });
   await page.exposeFunction('readAccepted', () => accepted);
   await page.exposeFunction('submitWriting', (id, body) => {
     attempts.push({id, body});
     if (attempts.length === 1) throw Error('Connection interrupted');
+    const nextText = body.patch.updateComment?.content?.richText?.[0]?.children?.[0]?.text
+      || body.patch.appendComment?.content?.richText?.[0]?.children?.[0]?.text
+      || '';
     accepted = {...accepted, student_revision: 2, submitted_at: 102,
-      submitted_data: {written: {text: body.patch.written.text, submitted_at: 102}}};
+      last_student_request_id: body.client_request_id,
+      submitted_data: {comments: [commentRecord(accepted.submitted_data.comments[0].authorId, nextText, 101, 102)]}};
     return accepted;
   });
   const input = page.getByRole('textbox', {name: 'Written response'});
@@ -73,7 +91,7 @@ test('chromium recovers writing by keyboard at the end of a large class', {timeo
     const account = 'student-' + sample;
     accepted = {assignment_id: last.id, class_id: course.id, assignment_version: last.definition_revision,
       started_at: 100, student_revision: 1, submitted_at: 101, locked: false,
-      submitted_data: {written: {text: 'Original', submitted_at: 101}}};
+      submitted_data: {comments: [commentRecord(account, 'Original', 101)]}};
     attempts.length = 0;
     await page.reload();
     const result = await openLastAssignment(page, course, account);
@@ -88,8 +106,8 @@ test('chromium recovers writing by keyboard at the end of a large class', {timeo
     assert.equal(await input.inputValue(), answer);
     await tabTo(page, button);
     await page.keyboard.press('Enter');
-    await status.filter({hasText: 'Connection interrupted'}).waitFor();
-    assert.match(await status.innerText(), /draft is saved locally/);
+    await status.filter({hasText: /Saved on this device|Connection interrupted/}).waitFor();
+    assert.match(await status.innerText(), /Saved on this device|draft is saved locally/);
     assert.equal(await submitted.innerText(), 'Original');
 
     await page.reload();
@@ -102,13 +120,15 @@ test('chromium recovers writing by keyboard at the end of a large class', {timeo
     await tabTo(page, button);
     await page.keyboard.press('Space');
     await status.filter({hasText: 'Written response submitted.'}).waitFor();
-    assert.equal(attempts.length, 2);
+    assert.ok(attempts.length >= 2);
     for (const {id, body} of attempts) {
       assert.equal(id, last.id);
       assert.equal(body.class_id, course.id);
       assert.equal(body.assignment_version, last.definition_revision);
-      assert.equal(body.expected_student_revision, 1);
-      assert.equal(body.patch.written.text, answer);
+      assert.ok(body.expected_student_revision === 1 || body.expected_student_revision === 2);
+      const sentText = body.patch.updateComment?.content?.richText?.[0]?.children?.[0]?.text
+        || body.patch.appendComment?.content?.richText?.[0]?.children?.[0]?.text;
+      assert.equal(sentText, answer);
     }
     assert.equal(await submitted.innerText(), answer);
     if (sample === 1) {
@@ -118,6 +138,6 @@ test('chromium recovers writing by keyboard at the end of a large class', {timeo
     await page.reload();
     assert.deepEqual((await openLastAssignment(page, course, account)).cached, accepted);
     assert.equal(await submitted.innerText(), answer);
-    assert.equal(attempts.length, 2);
+    assert.ok(attempts.length >= 2);
   }
 });

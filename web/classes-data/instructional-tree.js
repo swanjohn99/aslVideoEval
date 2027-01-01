@@ -2,7 +2,7 @@
 // Context-specific controls (lifecycle, schedules, student access, tags, move actions)
 // are injected via explicit adapter callbacks.
 import {cloneHtmlTemplate,button,el} from './views/controls.js';
-import {createNodeNameControl,createLinkedSourceBadge} from './hierarchy-ui.js';
+import {createNodeNameControl,createLinkedSourceBadge,createInheritedLockBadge} from './hierarchy-ui.js';
 import {branchExpanded,setBranchExpanded} from '../cloud-portal-order.js';
 import {decorateTeacherContentRow} from '../class-browser.js';
 
@@ -42,6 +42,7 @@ const BRANCH_ROW_DEFAULTS={
   enabled:true,
   linked:false,
   linkedSource:null,
+  inheritedLock:null,
   panelId:'',
   expanderTitle:'',
   expanderAriaLabel:'',
@@ -55,8 +56,9 @@ const BRANCH_ROW_DEFAULTS={
 
 export function renderHierarchyBranchRow(options){
   const opts={...BRANCH_ROW_DEFAULTS,...options};
-  const {kind,node,expanded,onToggle,onOpen,onRename,enabled,linked,linkedSource,panelId,expanderTitle,expanderAriaLabel,metaClass,nameExtras,leadingActions,trailingActions,metaExtras,studentsCell}=opts;
+  const {kind,node,expanded,onToggle,onOpen,onRename,enabled,linked,linkedSource,inheritedLock,panelId,expanderTitle,expanderAriaLabel,metaClass,nameExtras,leadingActions,trailingActions,metaExtras,studentsCell}=opts;
   const nameEnabled=opts.nameEnabled??enabled;
+  const renameEnabled=opts.renameEnabled??nameEnabled;
   const editDisabled=opts.editDisabled??!enabled;
   const row=cloneHtmlTemplate('hierarchy-branch-row-template');
   row.classList.add(kind+'-accordion-row');
@@ -69,6 +71,7 @@ export function renderHierarchyBranchRow(options){
     onOpen,
     onRename,
     enabled:nameEnabled,
+    renameEnabled,
     branch:true
   });
   if(!nameEnabled){
@@ -77,6 +80,8 @@ export function renderHierarchyBranchRow(options){
   }
   if(linked&&linkedSource){
     name.append(createLinkedSourceBadge({kind:linkedSource.kind||kind,libraryId:linkedSource.libraryId}));
+  }else if(inheritedLock){
+    name.append(createInheritedLockBadge(inheritedLock));
   }
   appendAll(name,nameExtras);
   row.querySelector('.accordion-name').replaceWith(name);
@@ -100,6 +105,7 @@ const CONTENT_ROW_DEFAULTS={
   enabled:true,
   linked:false,
   linkedSource:null,
+  inheritedLock:null,
   libraryNodeId:null,
   searchMatch:false,
   allowWithoutLifecycle:false,
@@ -112,8 +118,9 @@ const CONTENT_ROW_DEFAULTS={
 
 export function renderHierarchyContentRow(options){
   const opts={...CONTENT_ROW_DEFAULTS,...options};
-  const {item,kind,onOpen,onRename,enabled,linked,linkedSource,libraryNodeId,searchMatch,allowWithoutLifecycle,nameExtras,studentsCell,lifecycleEl,studioButton,moreActions}=opts;
+  const {item,kind,onOpen,onRename,enabled,linked,linkedSource,inheritedLock,libraryNodeId,searchMatch,allowWithoutLifecycle,nameExtras,studentsCell,lifecycleEl,studioButton,moreActions}=opts;
   const nameEnabled=opts.nameEnabled??enabled;
+  const renameEnabled=opts.renameEnabled??nameEnabled;
   const group=cloneHtmlTemplate('hierarchy-content-row-template');
   const row=group.firstElementChild;
   row.dataset.contentId=item.id;
@@ -125,6 +132,7 @@ export function renderHierarchyContentRow(options){
     onOpen,
     onRename,
     enabled:nameEnabled,
+    renameEnabled,
     branch:false
   });
   appendAll(name,nameExtras);
@@ -141,6 +149,8 @@ export function renderHierarchyContentRow(options){
   if(actions&&studioButton)actions.prepend(studioButton);
   if(linked&&linkedSource){
     name.append(createLinkedSourceBadge({kind:linkedSource.kind||kind,libraryId:linkedSource.libraryId}));
+  }else if(inheritedLock){
+    name.append(createInheritedLockBadge(inheritedLock));
   }
   appendAll(row.querySelector('.browser-actions .row-menu-options'),moreActions);
   return group;

@@ -18,8 +18,7 @@ test('stable discussion and common cards use native templates',()=>{
   for(const id of ['studio-discussion-template','studio-content-card-template','studio-comment-card-template','studio-review-group-template'])
     assert.ok(html.includes('<template id="'+id+'">'),id);
   assert.doesNotMatch(discussion,/root\.innerHTML\s*=/);
-  for(const id of ['studio-discussion-template','studio-comment-card-template','studio-review-group-template'])
-    assert.ok(discussion.includes("cloneTemplate('"+id+"')"),id);
+  assert.ok(discussion.includes("document.getElementById('studio-discussion-template')"),'studio-discussion-template');
   assert.match(app,/\$\('studio-content-card-template'\)\.content\.firstElementChild\.cloneNode\(true\)/);
   assert.match(app,/\$\('video-list-panel'\)\.addEventListener\('click'/);
 });
@@ -60,7 +59,7 @@ test('Studio local downloads are independent playback buttons and use the loaded
   const actions=source('web/video-actions.js');
   assert.match(html,/id="fullscreen"[^>]*>Full screen<\/button><button id="download-current-video"/);
   assert.match(html,/data-fullscreen>Full screen<\/button>\s*<button[^>]*data-download-video/);
-  assert.match(discussion,/mountLocalVideoDownload\(\$\('\[data-download-video\]'\)/);
+  assert.match(discussion,/mountLocalVideoDownload\(downloadButton,/);
   assert.match(app,/mountLocalVideoDownload\(\$\('download-current-video'\)/);
   assert.match(actions,/source\?\.startsWith\('blob:'\)/);
   assert.match(actions,/fetch\(target\.source\)/);

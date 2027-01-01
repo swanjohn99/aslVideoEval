@@ -184,74 +184,80 @@ test('LIB-1: Standalone Teacher Response Library supports create, cancel/save ed
   const {session} = await classroomBrowser(t);
   const {page} = await session('teacher');
 
-  phase('1', 'Open standalone Teacher Response Library and create a new entry.',
+  phase('1', 'Open standalone Teacher Feedback Library and create a new entry.',
     'The entry appears in the list after Save.');
-  await gotoReady(page, '/library?type=response');
-  await page.locator('#teaching-library-new-entry').waitFor({state: 'visible'});
-  await page.locator('#teaching-library-new-entry').click();
-  await page.locator('#teaching-library-title').fill('Handshape check 632');
-  await page.locator('#teaching-library-description').fill('Keep your wrist relaxed and fingers clear.');
-  await page.locator('#teaching-library-save').click();
-  await page.locator('.teaching-library-item').first().waitFor({state: 'visible'});
-  const entryId = await page.locator('.teaching-library-item').first().getAttribute('data-entry-id');
+  await gotoReady(page, '/library?type=feedback');
+  await waitInstructionalReady(page);
+  await page.locator('[data-create-template]').click();
+  await page.getByTestId('response-editor-title').fill('Handshape check 632');
+  await page.getByTestId('response-editor-description').fill('Keep your wrist relaxed and fingers clear.');
+  await page.getByTestId('response-editor-save').click();
+  await waitServerLibraryEntries(page, 'response', 1);
+  const card = page.locator('[data-library-entry-id]').first();
+  await card.waitFor({state: 'visible'});
+  const entryId = await card.getAttribute('data-library-entry-id');
   assert.ok(entryId);
 
   phase('2', 'Edit the response entry, cancel the edit, then save a renamed title and toggle favorite.',
     'Canceled edit keeps the original title; saved edit and favorite filter work.');
-  const row = page.locator(`[data-entry-id="${entryId}"]`);
-  await row.locator('.library-chevron').click();
-  await page.locator('#teaching-library-edit').click();
-  await page.locator('#teaching-library-title').fill('Canceled response title');
+  const target = page.locator(`[data-library-entry-id="${entryId}"]`);
+  await target.getByTestId('toggle-response-editor').click();
+  await page.getByTestId('response-editor-title').fill('Canceled response title');
   page.once('dialog', d => d.accept());
-  await page.locator('#teaching-library-clear').click();
-  assert.match(await row.textContent(), /Handshape check 632/);
+  await page.getByTestId('response-editor-cancel').click();
+  assert.equal(await target.locator('[data-title]').first().textContent(), 'Handshape check 632');
 
-  await row.locator('.library-chevron').click();
-  await page.locator('#teaching-library-edit').click();
-  await page.locator('#teaching-library-title').fill('Handshape check revised');
-  await page.locator('#teaching-library-save').click();
+  await target.getByTestId('toggle-response-editor').click();
+  await page.getByTestId('response-editor-title').fill('Handshape check revised');
+  await page.getByTestId('response-editor-save').click();
   await page.waitForFunction(
-    id => document.querySelector(`[data-entry-id="${id}"]`)?.textContent.includes('Handshape check revised'),
+    id => document.querySelector(`[data-library-entry-id="${id}"] [data-title]`)?.textContent === 'Handshape check revised',
     entryId
   );
 
-  await row.locator('.teaching-library-favorite').click();
-  await page.waitForFunction(
-    id => document.querySelector(`[data-entry-id="${id}"] .teaching-library-favorite`)?.getAttribute('aria-pressed') === 'true',
-    entryId
-  );
-  await page.locator('#teaching-library-favorites').click();
-  assert.equal(await page.locator('.teaching-library-item').count(), 1);
-  await page.locator('#teaching-library-search').fill('nonexistent-632');
-  assert.equal(await page.locator('.teaching-library-item').count(), 0);
-  await page.locator('#teaching-library-search').fill('');
-  await page.locator('#teaching-library-favorites').click();
+  await target.getByTestId('favorite-library-entry').click();
+  await target.locator('[data-testid="favorite-library-entry"][aria-pressed="true"]').waitFor();
+  await page.getByTestId('filter-library-favorites').click();
+  await page.locator(`[data-library-entry-id="${entryId}"]`).waitFor({state: 'visible'});
+  assert.equal(await page.locator(`[data-library-entry-id="${entryId}"]`).count(), 1);
+  await page.locator('[data-search]').fill('nonexistent-632');
+  assert.equal(await page.locator('[data-library-entry-id]').count(), 0);
+  await page.locator('[data-search]').fill('');
+  await page.getByTestId('filter-library-favorites').click();
 
   phase('3', 'Duplicate the entry, cancel delete on the original, then confirm delete.',
     'Only the duplicate survives and persists after opening a fresh session.');
-  await row.locator('.library-chevron').click();
-  await page.locator('#teaching-library-editor-extra > summary').click();
-  await page.locator('#teaching-library-duplicate').click();
-  await page.locator('#teaching-library-save:enabled').click();
-  await page.waitForFunction(() => document.querySelectorAll('.teaching-library-item').length === 2);
+  await page.locator('[data-refresh]:enabled').waitFor({state: 'attached'});
+  await target.locator('.browser-actions > summary').click();
+  await target.locator('.browser-actions .row-menu-options button').filter({hasText: /^Copy /}).first().click();
+  await waitServerLibraryEntries(page, 'response', 2);
+  await page.waitForFunction(() => document.querySelectorAll('[data-library-entry-id]').length === 2);
 
-  await row.locator('.library-chevron').click();
-  await page.locator('#teaching-library-editor-extra > summary').click();
-  page.once('dialog', d => d.dismiss());
-  await page.locator('#teaching-library-delete').click();
-  assert.equal(await page.locator(`[data-entry-id="${entryId}"]`).count(), 1);
+  const openMenu = async () => {
+    const details = target.locator('.browser-actions').first();
+    if (!(await details.evaluate(el => el.open))) await details.locator('> summary').click();
+  };
+  await openMenu();
+  const cancelDelete = new Promise(resolve => page.once('dialog', async d => { await d.dismiss(); resolve(); }));
+  await target.locator('[data-delete]').click();
+  await cancelDelete;
+  await page.locator('[data-refresh]:enabled').waitFor({state: 'attached'});
+  assert.equal(await page.locator(`[data-library-entry-id="${entryId}"]`).count(), 1);
 
-  await page.locator('#teaching-library-editor-extra > summary').click();
-  page.once('dialog', d => d.accept());
-  await page.locator('#teaching-library-delete').click();
-  await page.waitForFunction(id => !document.querySelector(`[data-entry-id="${id}"]`), entryId);
-  assert.equal(await page.locator('.teaching-library-item').count(), 1);
+  await openMenu();
+  const confirmDelete = new Promise(resolve => page.once('dialog', async d => { await d.accept(); resolve(); }));
+  await target.locator('[data-delete]').click();
+  await confirmDelete;
+  await waitServerLibraryEntries(page, 'response', 1);
+  await target.waitFor({state: 'detached'});
+  assert.equal(await page.locator('[data-library-entry-id]').count(), 1);
 
   const fresh = await session('teacher');
-  await gotoReady(fresh.page, '/library?type=response');
-  await fresh.page.locator('.teaching-library-item').first().waitFor({state: 'visible'});
-  assert.equal(await fresh.page.locator('.teaching-library-item').count(), 1);
-  assert.match(await fresh.page.locator('.teaching-library-item').first().textContent(), /Handshape check revised/);
+  await gotoReady(fresh.page, '/library?type=feedback');
+  await waitInstructionalReady(fresh.page);
+  await fresh.page.locator('[data-library-entry-id]').first().waitFor({state: 'visible'});
+  assert.equal(await fresh.page.locator('[data-library-entry-id]').count(), 1);
+  assert.match(await fresh.page.locator('[data-library-entry-id]').first().locator('[data-title]').first().textContent(), /Handshape check revised/);
 });
 
 test('LIB-2: Classes Link, Copy, source update propagation and Detach keep linked and independent nodes accurate across reload', {timeout: 180000}, async t => {
@@ -324,6 +330,7 @@ test('LIB-2: Classes Link, Copy, source update propagation and Detach keep linke
     'Detached item stays at v2 without a link badge while the Library source holds v3.');
   const linkedRow = contentRow(page, linkedId);
   await linkedRow.locator('.browser-actions > summary').click();
+  page.once('dialog', d => d.accept());
   await linkedRow.locator('.browser-actions .row-menu-options button').filter({hasText: 'Detach'}).click();
   await page.waitForFunction(
     id => !document.querySelector(`[data-content-id="${id}"] a[href*="/library?type=assignment"]`),

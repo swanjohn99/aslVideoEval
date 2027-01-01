@@ -1,59 +1,81 @@
-const patchError=(code,message)=>Object.assign(new Error(message),{code});
 import {validateAssessment} from '../../shared/classes-data/instructional-content.js';
+import {validateComment, validateInstructionAnnotations} from '../../shared/classes-data/studio-records.js';
+
+const patchError = (code, message) => Object.assign(new Error(message), {code});
 
 // Reject Classes-owned metadata edits before entering any write transaction.
-export function assertInstructionalPatchAllowed(patch={}){
-  if(patch.title!==undefined||patch.publication_state!==undefined){
-    throw patchError('READ_ONLY','Edit item titles and publication state in Classes.');
+export function assertInstructionalPatchAllowed(patch = {}) {
+  if (patch.title !== undefined || patch.publication_state !== undefined) {
+    throw patchError('READ_ONLY', 'Edit item titles and publication state in Classes.');
   }
 }
 
-// Apply an instructional content patch to an already authorized class item in memory.
-// Callers retain transport, authorization, dirty-record, class-lifetime, linked-library,
-// assignment definition_revision, and commit ordering responsibilities.
-export function applyInstructionalPatch(item,patch={},now=Date.now()){
+function validatePatchInputs(patch) {
+  if (patch.comments !== undefined && !Array.isArray(patch.comments)) {
+    throw patchError('INVALID_REQUEST', 'Instruction comments must be an array.');
+  }
+  if (patch.annotations !== undefined && !Array.isArray(patch.annotations)) {
+    throw patchError('INVALID_REQUEST', 'Instruction annotations must be an array.');
+  }
+  if (patch.appendComment !== undefined && !patch.appendComment?.id) {
+    throw patchError('INVALID_REQUEST', 'Comment ID is required.');
+  }
+}
+
+function applyQuizModePatch(item, quizMode) {
+  if (quizMode === undefined) return;
+  if (item.type !== 'assignment') {
+    throw patchError('INVALID_REQUEST', 'Quiz mode can only be saved on assignments.');
+  }
+  if (typeof quizMode !== 'boolean') {
+    throw patchError('INVALID_REQUEST', 'quiz_mode must be a boolean.');
+  }
+  if (quizMode) item.quiz_mode = true;
+  else delete item.quiz_mode;
+}
+
+// Apply a canonical instructional content patch to an already authorized class item.
+export function applyInstructionalPatch(item, patch = {}, _now = Date.now()) {
+  void _now;
   assertInstructionalPatchAllowed(patch);
-  if(patch.comments!==undefined&&!Array.isArray(patch.comments)){
-    throw patchError('INVALID_REQUEST','Study comments must be an array.');
+  validatePatchInputs(patch);
+
+  let nextComments = Array.isArray(item.comments) ? structuredClone(item.comments) : [];
+  if (patch.comments !== undefined) {
+    nextComments = patch.comments.map(c => validateComment(c, {allowedPurposes: ['instruction']}));
   }
-  if(patch.appendComment!==undefined&&!patch.appendComment?.id){
-    throw patchError('INVALID_REQUEST','Comment ID is required.');
-  }
-  if(patch.description!==undefined){
-    item.description=structuredClone(patch.description);
-  }
-  if(patch.asset_id!==undefined){
-    const nextAssetId=patch.asset_id||null;
-    if(item.asset_id&&item.asset_id!==nextAssetId)item.video_replaced_at=now;
-    item.asset_id=nextAssetId;
-  }
-  if(patch.comments!==undefined){
-    item.comments=structuredClone(patch.comments);
-  }
-  if(patch.appendComment!==undefined){
-    const current=Array.isArray(item.comments)?item.comments:[];
-    if(current.some(comment=>comment.id===patch.appendComment.id)){
-      return {item,unchanged:true};
+  if (patch.appendComment !== undefined) {
+    if (nextComments.some(comment => comment.id === patch.appendComment.id)) {
+      return {item, unchanged: true};
     }
-    item.comments=[...current,structuredClone(patch.appendComment)];
+    nextComments.push(validateComment(patch.appendComment, {allowedPurposes: ['instruction']}));
   }
-  applyAssessmentPatch(item,patch.assessment);
-  return {item,unchanged:false};
+
+  const nextAnnotations = patch.annotations === undefined
+    ? undefined : validateInstructionAnnotations(patch.annotations, nextComments);
+
+  if (patch.comments !== undefined || patch.appendComment !== undefined) {
+    item.comments = nextComments;
+  }
+  if (nextAnnotations !== undefined) item.annotations = nextAnnotations;
+  applyQuizModePatch(item, patch.quiz_mode);
+  applyAssessmentPatch(item, patch.assessment);
+  return {item, unchanged: false};
 }
 
-function applyAssessmentPatch(item,assessment){
-  if(assessment===undefined)return;
-  if(item.type!=='assignment'){
-    throw patchError('INVALID_REQUEST','Quizzes can only be saved on assignments.');
+function applyAssessmentPatch(item, assessment) {
+  if (assessment === undefined) return;
+  if (item.type !== 'assignment') {
+    throw patchError('INVALID_REQUEST', 'Assessments can only be saved on assignments.');
   }
-  if(assessment===null){
+  if (assessment === null) {
     delete item.assessment;
     return;
   }
-  try{
-    validateAssessment(assessment,{published:item.publication_state==='published'});
-  }catch(error){
-    throw patchError('INVALID_REQUEST',error.message);
+  try {
+    validateAssessment(assessment);
+  } catch (error) {
+    throw patchError('INVALID_REQUEST', error.message);
   }
-  item.assessment=structuredClone(assessment);
+  item.assessment = structuredClone(assessment);
 }

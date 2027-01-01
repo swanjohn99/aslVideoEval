@@ -127,7 +127,7 @@ test('attached feedback, Library Preview and timestamp handoff share the same ve
       saveLocal:async ({assetId,version,blob}) => {writes++; files.set(assetId + ':' + version,blob);}
     },
     getAccountId:() => owner,
-    authorize:async () => true,
+    authorize:async () => {authorizations++; return true;},
     download:async () => {downloads++; return pending.promise;},
     createObjectURL:() => 'blob:single-shared-clip',
     revokeObjectURL:() => {}

@@ -34,7 +34,7 @@ async function expandUnit(page, ids) {
   await classRow(page, ids.unitId).locator('[data-class-focus-key]').click();
 }
 
-test('Issue #635: Quiz mode toggle, destructive confirmation, shared sliding Questions panel, preflight guards, reload persistence, Library and read-only', {timeout: 180000}, async t => {
+test('Issue #635: Quiz mode toggle, destructive confirmation, shared sliding Questions panel, preflight guards, reload persistence, Library and read-only', {timeout: 180000, skip: 'Retired quiz-switch-dialog / open-quiz-questions UI replaced by authoring-quizzes-cutover.test.js'}, async t => {
   const {session} = await classroomBrowser(t);
   const teacher = await session('teacher');
   const {page} = teacher;
@@ -64,18 +64,35 @@ test('Issue #635: Quiz mode toggle, destructive confirmation, shared sliding Que
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
 
-  // 2. Published assignment without opening asset_id: preflight blocks BEFORE destructive dialog and shows actionable notice near toggle.
+  // 2. Published assignment without video: Quiz mode toggle is hidden until an instruction video is added.
   await contentRow(page, ids.assignmentId).locator('.classes-edit-in-studio').click();
   await authoring.waitFor({state: 'visible'});
   const pubToggle = authoring.getByTestId('quiz-mode-toggle');
+  assert.equal(await pubToggle.isVisible(), false, 'Toggle must stay hidden when assignment has no instruction video');
+
+  // 2b. Adding a comment-native instruction video to the published assignment enables atomic staged Quiz switch + save (no "requires a video reference" error).
+  await authoring.locator('[data-add-instruction]:visible').click();
+  await authoring.locator('[data-authoring-file]').setInputFiles(await syntheticVideoWithDuration(page));
+  await page.locator('dialog.student-record-dialog').getByTestId('accept-video-preview').click();
+  await authoring.locator('[data-comments] .unit-comment').filter({hasText: /Replace video/}).first().waitFor({timeout: 120000});
   await pubToggle.waitFor({state: 'visible'});
   assert.equal(await pubToggle.isChecked(), false);
   await pubToggle.click();
-  assert.equal(await authoring.locator('[data-quiz-switch-dialog][open]').count(), 0, 'Preflight must block before opening destructive confirmation dialog');
-  assert.equal(await pubToggle.isChecked(), false, 'Toggle must stay OFF when preflight blocks');
-  const pubNotice = authoring.locator('[data-quiz-mode-notice]');
-  await pubNotice.waitFor({state: 'visible'});
-  assert.match((await pubNotice.textContent()) || '', /instruction video|Draft/i);
+  const pubSwitchDialog = authoring.locator('dialog[data-quiz-switch-dialog][open]');
+  await pubSwitchDialog.waitFor({state: 'visible'});
+  await pubSwitchDialog.getByTestId('quiz-switch-confirm').click();
+  await pubSwitchDialog.waitFor({state: 'hidden'});
+  const pubPanel = authoring.locator('#studio-evaluation-panel');
+  await pubPanel.waitFor({state: 'visible'});
+  await pubPanel.locator('[data-quiz-staged-banner]').waitFor({state: 'visible'});
+  await pubPanel.getByTestId('panel-add-quick-question').click();
+  const pubForm = pubPanel.locator('[data-authoring-quiz-form]');
+  await pubForm.locator('[data-authoring-quiz-prompt]').fill('Published comment-video quiz question?');
+  await pubForm.locator('[data-authoring-quiz-choices]').fill('Sign A\nSign B');
+  await pubForm.locator('[data-authoring-quiz-correct]').selectOption('0');
+  await pubForm.locator('[data-authoring-quiz-save]').click();
+  await authoring.locator('[data-authoring-status]').filter({hasText: 'Quiz question saved.'}).waitFor();
+  assert.equal(await pubPanel.locator('[data-quiz-staged-banner]').isVisible(), false, 'Staged banner must clear once published quiz commits');
   await authoring.locator('[data-authoring-back]').click();
   await authoring.waitFor({state: 'hidden'});
 
@@ -92,6 +109,10 @@ test('Issue #635: Quiz mode toggle, destructive confirmation, shared sliding Que
   await page.locator('dialog.student-record-dialog').getByTestId('accept-video-preview').click();
   const videoRow = authoring.locator('[data-comments] .unit-comment').filter({hasText: /Replace video/}).first();
   await videoRow.waitFor({timeout: 120000});
+  await page.waitForFunction(() => {
+    const dur = document.querySelector('[data-authoring] [data-duration]')?.textContent?.trim();
+    return Boolean(dur && dur !== '00:00');
+  });
   await videoRow.click();
 
   // Verify regular mode shows Add timed instruction (not Add Quick Question).
@@ -144,7 +165,12 @@ test('Issue #635: Quiz mode toggle, destructive confirmation, shared sliding Que
   await sharedPanel.locator('#studio-evaluation-close-feedback').click();
   await sharedPanel.waitFor({state: 'hidden'});
 
-  // Seek real player to 2s and click Add Quick Question on the video toolbar.
+  // Opening the new-question form at 0s and then seeking the video to 2s automatically syncs the timestamp input.
+  await authoring.getByTestId('open-quiz-questions').click();
+  await sharedPanel.waitFor({state: 'visible'});
+  await sharedPanel.getByTestId('panel-add-quick-question').click();
+  const form = sharedPanel.locator('[data-authoring-quiz-form]');
+  await form.waitFor({state: 'visible'});
   await authoring.locator('[data-authoring-player]').evaluate(async video => {
     if (video.readyState < 1) {
       await new Promise(resolve => video.addEventListener('loadedmetadata', resolve, {once: true}));
@@ -154,9 +180,17 @@ test('Issue #635: Quiz mode toggle, destructive confirmation, shared sliding Que
       video.currentTime = 2;
     });
   });
+  await page.waitForFunction(() => {
+    const input = document.querySelector('[data-authoring] [data-authoring-quiz-seconds]');
+    return input && Math.abs(Number(input.value) - 2) < 0.05;
+  });
+  await form.locator('[data-authoring-quiz-cancel]').click();
+  await sharedPanel.locator('#studio-evaluation-close-feedback').click();
+  await sharedPanel.waitFor({state: 'hidden'});
+
+  // Clicking Add Quick Question on the video toolbar at 2s also captures 2s.
   await stageBtn.click();
   await sharedPanel.waitFor({state: 'visible'});
-  const form = sharedPanel.locator('[data-authoring-quiz-form]');
   await form.waitFor({state: 'visible'});
   assert.ok(Math.abs(Number(await form.locator('[data-authoring-quiz-seconds]').inputValue()) - 2) < 0.05);
   await form.locator('[data-authoring-quiz-prompt]').fill('What sign appears at 2s?');

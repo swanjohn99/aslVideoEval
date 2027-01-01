@@ -33,8 +33,7 @@ export async function createWorkerUploadManager({accountId,protocolVersion,onCha
   try{
     await Promise.race([rpc('init',{accountId,protocolVersion}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Media worker initialization timed out')),10000);})]);
   }catch(error){fail(error);throw error;}finally{clearTimeout(timer);}
-  const manager=Object.fromEntries(['enqueue','acceptMedia','retry','discard','awaitSynced','pumpQueue','ensureWorkflow','retryComment'].map(method=>[method,(...args)=>rpc(method,...args)]));
-  manager.supportsCommentPublication=true;
+  const manager=Object.fromEntries(['enqueue','acceptMedia','retry','discard','awaitSynced','pumpQueue','ensureWorkflow'].map(method=>[method,(...args)=>rpc(method,...args)]));
   manager.start=()=>{void rpc('start').catch(fail);};
   manager.wake=()=>{void rpc('wake').catch(fail);};
   manager.setOnline=value=>{void rpc('setOnline',value).catch(fail);};

@@ -4,18 +4,16 @@ let preloadPromise = null;
 // Never initializes media sessions, players, recorders, workers, or auth checks.
 export function preloadAuthoringModules(loaders = null) {
   if (loaders) {
-    const loadInstructions = loaders.loadInstructions || (() => import('./studio-authoring-instructions.js'));
     const loadEditor = loaders.loadEditor || (() => import('./studio-authoring-shell.js'));
-    return Promise.all([loadInstructions(), loadEditor()]).then(([instructions, editor]) => ({instructions, editor}));
+    return Promise.resolve(loadEditor()).then(editor => ({editor}));
   }
   if (!preloadPromise) {
-    preloadPromise = Promise.all([
-      import('./studio-authoring-instructions.js'),
-      import('./studio-authoring-shell.js')
-    ]).then(([instructions, editor]) => ({instructions, editor})).catch(error => {
-      preloadPromise = null;
-      throw error;
-    });
+    preloadPromise = import('./studio-authoring-shell.js')
+      .then(editor => ({editor}))
+      .catch(error => {
+        preloadPromise = null;
+        throw error;
+      });
   }
   return preloadPromise;
 }

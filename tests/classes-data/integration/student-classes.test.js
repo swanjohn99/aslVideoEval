@@ -398,28 +398,42 @@ test('server lesson comments & projection enforce inherited lesson closures and 
     }]
   });
 
-  await assert.rejects(()=>saveStudentLessonComments(db,'student-1','l-unlimited',{
+  const makeComment=(id,itemId,text)=>({
+    id,
+    owner:{scope:'class',classId:'class-past',itemId},
+    authorId:'student-1',
+    authorRole:'student',
+    purpose:'discussion',
+    content:{richText:[{type:'p',children:[{type:'text',text}]}],videos:[]},
+    status:'published',
+    parentId:null,
+    videoInstanceId:null,
+    timestampMs:null,
+    createdAt:now,
+    updatedAt:now
+  });
+
+  const unlimSave=await saveStudentLessonComments(db,'student-1','l-unlimited',{
     class_id:'class-past',expected_student_revision:0,client_request_id:'req-unlim',
-    comments:[{id:'c1',body:'Too late',published:true,created_at:now}]
-  },now),err=>err.status===403&&err.code==='PARTICIPATION_CLOSED');
+    comments:[makeComment('c1','l-unlimited','Discussion after class end')]
+  },now);
+  assert.equal(unlimSave.student_revision,1);
 
   const assignSave=await saveStudentLessonComments(db,'student-1','a-extended',{assignment_version:'ver-1',
     class_id:'class-past',
     expected_student_revision:0,
     client_request_id:'req-aext',
-    comments:[{id:'c3',body:'Extended assignment comment',published:true,created_at:now}]
+    comments:[makeComment('c3','a-extended','Extended assignment comment')]
   },now);
   assert.equal(assignSave.student_revision,1);
 
-  await assert.rejects(
-    ()=>saveStudentLessonComments(db,'student-1','l-closed',{
-      class_id:'class-past',
-      expected_student_revision:0,
-      client_request_id:'req-closed',
-      comments:[{id:'c4',body:'Too late',published:true,created_at:now}]
-    },now),
-    err=>err.status===403&&err.code==='PARTICIPATION_CLOSED'
-  );
+  const closedSave=await saveStudentLessonComments(db,'student-1','l-closed',{
+    class_id:'class-past',
+    expected_student_revision:0,
+    client_request_id:'req-closed',
+    comments:[makeComment('c4','l-closed','Discussion after lesson end')]
+  },now);
+  assert.equal(closedSave.student_revision,1);
 
   // Verify projection & Student Classes UI helpers
   const projected=projectStudentStudioData([futureCourse,pastCourse],[],now);

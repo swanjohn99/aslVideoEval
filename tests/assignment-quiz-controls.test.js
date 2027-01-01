@@ -37,12 +37,10 @@ test('Classes recording limits and attempts remain independent of response guida
 });
 
 test('quiz checkpoints are authored in Studio and untouched Classes configuration does not replace them',()=>{
-  const quiz={...defaultAssessment('quiz'),questions:[{id:'q1',timestamp_ms:1000,type:'multiple_choice',question:'Choose one',choices:['A','B'],correct_choice:0}]};
-  withEditor({assessment:quiz},editor=>{
-    assert.ok(all(editor.element).some(n=>n.textContent.includes('authored directly on the video in Studio')));
+  const assessment=defaultAssessment();
+  withEditor({quiz_mode:true,assessment},editor=>{
     assert.deepEqual(editor.changedPatch(),{});
   });
-  assert.deepEqual(validateAssessment(quiz,{published:true}),quiz);
-  assert.throws(()=>validateAssessment(defaultAssessment('quiz'),{published:true}));
-  assert.throws(()=>validateAssessment({...quiz,questions:[{...quiz.questions[0],correct_choice:2}]},{published:true}));
+  assert.deepEqual(validateAssessment(assessment,{published:true}),assessment);
+  assert.throws(()=>validateAssessment({type:'quiz'},{published:true}));
 });

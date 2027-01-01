@@ -1,22 +1,5 @@
 import {resolveLibraryAuthoringSource} from './library-catalog.js';
 import {patchLibraryEntryContent} from './library-instructional-patch.js';
-import {validateAssessment} from '../../shared/classes-data/instructional-content.js';
-
-function libraryAssessmentPatch(patch) {
-  if (!patch || !Object.hasOwn(patch, 'assessment')) return patch;
-  const {assessment, ...rest} = patch;
-  if (assessment === null || assessment?.type === 'submission') {
-    return {...rest, quiz: null};
-  }
-  validateAssessment(assessment);
-  return {
-    ...rest,
-    quiz: {
-      written_response_enabled: Boolean(assessment.written_response_enabled),
-      questions: structuredClone(assessment.questions || [])
-    }
-  };
-}
 
 export function libraryStudioDisabledReason({readOnly = false, blocked = false} = {}) {
   if (readOnly) return 'This Library tab is read-only. Use the active Library editor tab to edit in Studio.';
@@ -49,6 +32,12 @@ function assertEditable({workspace, canEdit}) {
 }
 
 async function assertNotBlocked(workspace, entryId) {
+  if (typeof workspace?.isBlocked === 'function') {
+    if (await workspace.isBlocked(entryId)) {
+      throw Error('Retry or resolve the pending Library change first.');
+    }
+    return;
+  }
   if (typeof workspace?.records !== 'function') return;
   const records = await workspace.records();
   const rec = records.find(row => row?.id === entryId);
@@ -83,21 +72,8 @@ export async function loadLibraryAuthoringTarget(options = {}) {
   };
 }
 
-function normalizeSavedLibraryNode(node) {
-  if (!node?.quiz || node.assessment) return node;
-  const {quiz, ...restNode} = node;
-  return {
-    ...restNode,
-    assessment: {
-      type: 'quiz',
-      written_response_enabled: Boolean(quiz.written_response_enabled),
-      questions: structuredClone(quiz.questions || [])
-    }
-  };
-}
-
 /**
- * @param {{accountId?: string, workspace?: any, entryId?: string, nodeId?: string, patch?: any, isActive?: () => boolean, now?: number}} [options]
+ * @param {{accountId?: string, workspace?: any, entryId?: string, nodeId?: string, patch?: any, isActive?: () => boolean, now?: number, backgroundCommit?: boolean}} [options]
  */
 export async function saveLibraryAuthoringPatch({
   accountId,
@@ -106,7 +82,8 @@ export async function saveLibraryAuthoringPatch({
   nodeId = entryId,
   patch = {},
   isActive = () => true,
-  now = Date.now()
+  now = Date.now(),
+  backgroundCommit = false
 } = {}) {
   assertEditable({workspace, canEdit: isActive});
   await assertNotBlocked(workspace, entryId);
@@ -115,17 +92,17 @@ export async function saveLibraryAuthoringPatch({
   assertEditable({workspace, canEdit: isActive});
   if (!entry) throw Error('Library entry no longer exists.');
   resolveLibraryAuthoringSource({accountId, entry, nodeId});
-  patch = libraryAssessmentPatch(patch);
   const next = patchLibraryEntryContent(entry, patch, {nodeId, now});
-  const result = await workspace.save(next);
+  const result = await workspace.save(next, backgroundCommit ? {backgroundCommit: true} : undefined);
   if (result?.status === 'conflict' || result?.status === 'rejected') {
     throw Error(result.error?.message || 'Could not save Library changes.');
   }
   const savedDoc = (await workspace.get(entryId)) || next;
   const resolved = resolveLibraryAuthoringSource({accountId, entry: savedDoc, nodeId});
   return {
-    item: normalizeSavedLibraryNode(resolved.node),
+    item: resolved.node,
     entry: savedDoc,
-    status: result?.status
+    status: result?.status,
+    pending: result?.status === 'pending'
   };
 }

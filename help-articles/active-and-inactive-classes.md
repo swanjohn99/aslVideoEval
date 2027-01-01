@@ -6,6 +6,16 @@ order: 5
 summary: Understand when a published class stays active past its end date, what the amber highlight means, and what changes when a class becomes inactive.
 ---
 
+## Scheduling and publishing a class {#class-schedule}
+
+You can leave both dates blank in a draft. When you choose a start date, the editor suggests an end date 16 weeks into the class. Use the duration slider or choose an end date up to six calendar months after the start. Once saved, you can change either date while the class is editable, but you cannot clear them. You can select future dates even when a unit, lesson or assignment conflicts. Choose **Done** to review any conflicts.
+
+When editing a class or unit, **Reset only conflicting schedules** keeps dates that still fit. **Reset all child dates** lets you start over, even if nothing conflicts. Each reset clears both dates, including assignment due dates, so the affected items follow their parent’s schedule. Grace periods and manual submission closures stay in place. Choose **Apply changes** to save the edits together or **Cancel** to return to the editor without saving.
+
+Publishing a lesson or assignment also publishes its unit and class. Publishing a unit also publishes its class. **Publish All** includes everything under the selected class or unit. Other drafts stay hidden. Previously published material can become visible again when you publish its parent.
+
+If you publish without setting class dates, the class starts immediately and ends six calendar months later. Publishing preserves dates you already set.
+
 ## Classes past their end date with open assignments {#overdue-open-assignments}
 
 If a published class's end date passes while it still has open published assignments (for example, during a grace period or before manual closure), the class remains **active** under Published.

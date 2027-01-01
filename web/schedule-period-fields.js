@@ -1,4 +1,4 @@
-import {DEFAULT_CLASS_WEEKS, DEFAULT_UNIT_WEEKS, inclusiveEndDate, wholeScheduleWeeks, scheduleDate, scheduleTimestamp, calendarStartWithinEnd} from './schedule-dates.js';
+import {latestClassEnd, DEFAULT_CLASS_WEEKS, DEFAULT_UNIT_WEEKS, inclusiveEndDate, wholeScheduleWeeks, scheduleDate, scheduleTimestamp, calendarStartWithinEnd} from './schedule-dates.js';
 import {lifecycleDate} from './schedule-summary.js';
 import {cloneHtmlTemplate} from './classes-data/views/controls.js';
 
@@ -95,40 +95,59 @@ export function createSliderPeriod({kind,start,end,timezone,deadlineTime='00:00'
   const durationLabel=$('.schedule-slider-header label'),readout=$('.schedule-slider-header strong'),duration=$('.schedule-duration-slider'),ticks=$('datalist'),marks=$('.schedule-slider-marks');
   clearEnd.setAttribute('aria-label','Clear '+endLabel.toLowerCase());
   endInput.value=initial.endDate;startField.append(startInput);
-  endField.firstChild.textContent=endLabel+' (optional)';
+  const classSchedule=preventive&&kind==='class';
+  if(classSchedule){clearStart.hidden=true;clearEnd.hidden=true;}
+  endField.firstChild.textContent=classSchedule?endLabel:endLabel+' (optional)';
   const id='schedule-duration-'+(++sliderSequence);duration.id=id;ticks.id=id+'-ticks';durationLabel.setAttribute('for',id);duration.setAttribute('list',ticks.id);
   let locked=false,explicitEnd=false,rangeMax=0;
+  // The last slider stop is the exact calendar limit, including partial weeks.
+  function sliderEnd(a,step){
+    return classSchedule&&step===rangeMax?latestClassEnd(a):inclusiveEndDate(a,step);
+  }
   const typicalMax=kind==='class'?20:8,labels=kind==='class'?[4,8,16,20]:[1,2,4,8];
-  function refresh(){
-    const a=(preventive?getDurationStart?.():null)||startInput.value,b=endInput.value||(preventive?getDurationEnd?.():'')||'',days=inclusiveDays(a,b),max=Math.max(typicalMax,Math.ceil(days/7)||0);
+  function updateDurationText(days,a,b) {
+    const w=Math.floor(days/7),d=days%7;
+    readout.textContent=days>0?[w?w+' week'+(w===1?'':'s'):'',d?d+' day'+(d===1?'':'s'):''].filter(Boolean).join(', '):!a?(b?'Select a start date':'Not scheduled'):!b?(kind==='assignment'?'No due date':'Ongoing'):'Invalid date range';
+  }
+
+  function updateSliderRange(max) {
     if(max!==rangeMax){
       rangeMax=max;duration.max=String(max);
       const tickValues=max<=104?Array.from({length:max+1},(_,i)=>i):[0,...labels,max];
       ticks.replaceChildren(...[...new Set(tickValues)].map(value=>{const option=node('option');option.value=String(value);return option;}));
       marks.replaceChildren(...labels.map(value=>{const mark=node('span',value+'w');mark.setAttribute('style','left:'+(value/max*100)+'%');return mark;}));
     }
-    duration.value=String(days>0?Math.max(1,Math.round(days/7)):0);
-    const w=Math.floor(days/7),d=days%7;
-    readout.textContent=days>0?[w?w+' week'+(w===1?'':'s'):'',d?d+' day'+(d===1?'':'s'):''].filter(Boolean).join(', '):!a?(b?'Select a start date':'Not scheduled'):!b?(kind==='assignment'?'No due date':'Ongoing'):'Invalid date range';
+  }
+
+  function refresh(){
+    const a=(preventive?getDurationStart?.():null)||startInput.value,b=endInput.value||(preventive?getDurationEnd?.():'')||'',days=inclusiveDays(a,b),max=classSchedule&&a?
+      Math.ceil(inclusiveDays(a,latestClassEnd(a))/7):Math.max(typicalMax,Math.ceil(days/7)||0);
+    updateSliderRange(max);
+    duration.value=String(classSchedule&&a&&b===latestClassEnd(a)?max:days>0?Math.max(1,Math.round(days/7)):0);
+    updateDurationText(days,a,b);
     duration.setAttribute('aria-valuetext',readout.textContent);
     endInput.min=preventive?'':a||'';endInput.disabled=locked;duration.disabled=locked||!a;
     clearStart.disabled=locked||!startInput.value;clearEnd.disabled=locked||!endInput.value;startInput.disabled=locked;
   }
   function notify(){refresh();onChange();}
-  function changeStart(){notify();}
+  function changeStart(){
+    if(classSchedule&&startInput.value&&!endInput.value){
+      editEnd(inclusiveEndDate(startInput.value,initial.weeks));
+    }else notify();
+  }
   function editEnd(value){endInput.value=value;explicitEnd=true;notify();}
   clearStart.onclick=()=>{startInput.value='';changeStart();};
   clearEnd.onclick=()=>editEnd('');
   startInput.addEventListener('input',changeStart);
   endInput.addEventListener('input',()=>editEnd(endInput.value));
-  duration.addEventListener('input',()=>{const a=(preventive?getDurationStart?.():null)||startInput.value;if(a){const value=Number(duration.value)===0?'':inclusiveEndDate(a,Number(duration.value));if(!acceptEnd||acceptEnd(value))editEnd(value);else notify();}});
+  duration.addEventListener('input',()=>{const a=(preventive?getDurationStart?.():null)||startInput.value;if(a){const value=Number(duration.value)===0?'':sliderEnd(a,Number(duration.value));if(!acceptEnd||acceptEnd(value))editEnd(value);else notify();}});
   refresh();
   function setWeekMarks(min,max){
     const values=max===0?[]:[...new Set([min,...labels.filter(x=>x>min&&x<max),max])];
     ticks.replaceChildren(...values.map(value=>{const option=node('option');option.value=String(value);return option;}));
-    marks.replaceChildren(...values.map(value=>{const mark=node('span',value+'w');mark.style.left=(max===min?50:(value-min)/(max-min)*100)+'%';return mark;}));
+    marks.replaceChildren(...values.map(value=>{const mark=node('span',classSchedule&&value===rangeMax?'6 mo':value+'w');mark.style.left=(max===min?50:(value-min)/(max-min)*100)+'%';return mark;}));
   }
-  return {group,duration,endInput,clearStart,clearEnd,initial,refresh,maximumWeeks:()=>rangeMax,setWeekMarks,
+  return {group,duration,endInput,classSchedule,sliderEnd,clearStart,clearEnd,initial,refresh,maximumWeeks:()=>rangeMax,setWeekMarks,
     valid(){
       if(locked||preventive)return true;
       try{

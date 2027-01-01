@@ -80,14 +80,13 @@ test('revision reconciliation writes only affected clean classes, defers drafts,
 });
 
 test('replaced lesson videos detach old timestamps only in presentation and preserve messages',()=>{
-  const old={id:'comment',timestamp:2,created_at:100,body:'Keep this discussion'};
-  const before={asset_id:'old'},after={asset_id:'new',video_replaced_at:200};
-  assert.equal(studentTimedCommentVideo(old,[],before),null);
-  assert.equal(studentTimedCommentVideo(old,[],after),undefined);
-  assert.equal(studentTimedCommentVideo({...old,created_at:300},[],after),null);
-  const onVideo={...old,parent_comment_id:'instruction'};
-  assert.equal(studentTimedCommentVideo(onVideo,[{id:'instruction',asset_id:'new',video_replaced_at:200}],after),undefined);
-  assert.equal(old.body,'Keep this discussion');assert.equal(old.timestamp,2);
+  const old={id:'comment',videoInstanceId:'vi-old',timestampMs:2000,createdAt:100,content:{richText:[{type:'paragraph',content:[{type:'text',text:'Keep this discussion'}]}],videos:[]}};
+  const currentInstruction={id:'instruction',purpose:'instruction',content:{richText:[],videos:[{instanceId:'vi-new',assetId:'new'}]}};
+  assert.equal(studentTimedCommentVideo(old,[currentInstruction]),undefined);
+  const onVideo={...old,videoInstanceId:'vi-new'};
+  assert.equal(studentTimedCommentVideo(onVideo,[currentInstruction]),currentInstruction);
+  assert.equal(old.content.richText[0].content[0].text,'Keep this discussion');
+  assert.equal(old.timestampMs,2000);
 });
 
 
@@ -119,7 +118,17 @@ test('a lost split receipt keeps the committed view and replays the same frozen 
   const entry=template(),course=await instantiateFromLibrary(entry,{mode:'link',allocate:allocator()});
   const id=course.id,old=course.units[0].items[0].id;
   await store.installCleanClass(id,course,{revision:1,active:1});
-  entry.units[0].items[0].comments.push({id:'box',body:'New instructions'});
+  entry.units[0].items[0].comments.push({
+    id:'box',
+    owner:{scope:'library',libraryType:'class',entryId:entry.id,itemId:entry.units[0].items[0].id},
+    authorId:'teacher',
+    authorRole:'teacher',
+    purpose:'instruction',
+    content:{richText:[{type:'paragraph',content:[{type:'text',text:'New instructions'}]}],videos:[]},
+    status:'published',
+    createdAt:1,
+    updatedAt:1
+  });
   const requests=[];
   const controller=createClassBlobController({namespace,classStore:store,
     prepareSave:async rec=>({class_id:id,base_revision:rec.revision,save_id:crypto.randomUUID(),action:'save',

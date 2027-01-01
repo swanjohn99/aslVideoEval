@@ -1,30 +1,47 @@
+// Shared timed-marker rendering and playback controller over canonical Annotation records.
+// Converts timestampMs to player seconds only at the player boundary.
 import {clock} from './core.js';
 import {requestMediaPlayerPlay} from './media-session.js';
-import {clampQuizSeek} from './quiz-core.js';
+import {commentDisplayText, convertMsToSeconds} from '../shared/classes-data/studio-records.js';
 
-// Shared by teacher evaluation, teacher quiz authoring, and read-only timelines.
-export function renderTimedMarkers(list, entries, {selectedId = null, unsavedIds = new Set(), onSelect} = {}) {
+const startSeconds = entry => convertMsToSeconds(entry?.timestampMs ?? 0);
+const endSeconds = entry => entry?.endTimestampMs != null ? convertMsToSeconds(entry.endTimestampMs) : startSeconds(entry);
+
+function buildTimedMarker(doc, entry, {selectedId, unsavedIds, getQuizCorrectness, onSelect}) {
+  const marker = doc.createElement('button');
+  marker.type = 'button';
+  marker.dataset.feedbackId = String(entry.id);
+  const start = startSeconds(entry);
+  const end = endSeconds(entry);
+  const label = clock(start) + (end > start ? '–' + clock(end) : '');
+  const state = unsavedIds.has(entry.id) ? 'Unsaved' : entry.status === 'draft' ? 'Draft' : '';
+  const correctness = typeof getQuizCorrectness === 'function' ? getQuizCorrectness(entry.id) : null;
+  let correctnessText = '';
+  if (correctness && typeof correctness.isCorrect === 'boolean') {
+    correctnessText = correctness.isCorrect ? 'Correct' : 'Incorrect';
+    marker.dataset.quizCorrectness = correctness.isCorrect ? 'correct' : 'incorrect';
+    marker.classList.add(correctness.isCorrect ? 'is-quiz-correct' : 'is-quiz-incorrect');
+  }
+  const note = commentDisplayText(entry) || entry.label || '';
+  const suffix = [state, correctnessText].filter(Boolean).join(' · ');
+  marker.textContent = label + (suffix ? ' · ' + suffix : '');
+  marker.title = label + (suffix ? ' · ' + suffix : '') + (note ? ' · ' + note : '');
+  marker.setAttribute('aria-pressed', String(selectedId === entry.id));
+  marker.onclick = () => onSelect?.(entry);
+  return marker;
+}
+
+export function renderTimedMarkers(list, entries, {selectedId = null, unsavedIds = new Set(), getQuizCorrectness = null, onSelect} = {}) {
   if (!list) return;
   const focused = list.ownerDocument?.activeElement?.dataset?.feedbackId;
   list.replaceChildren();
-  for (const entry of [...entries].sort((a, b) => a.start - b.start)) {
-    const marker = list.ownerDocument.createElement('button');
-    marker.type = 'button';
-    marker.dataset.feedbackId = String(entry.id);
-    const label = clock(entry.start) + (entry.end > entry.start ? '–' + clock(entry.end) : '');
-    const state = unsavedIds.has(entry.id) ? 'Unsaved' : entry.status === 'draft' ? 'Draft' : '';
-    marker.textContent = label + (state ? ' · ' + state : '');
-    marker.title = label + (state ? ' · ' + state : '') + (entry.note ? ' · ' + entry.note : '');
-    marker.setAttribute('aria-pressed', String(selectedId === entry.id));
-    marker.onclick = () => onSelect?.(entry);
-    list.append(marker);
+  for (const entry of [...entries].sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0))) {
+    list.append(buildTimedMarker(list.ownerDocument, entry, {selectedId, unsavedIds, getQuizCorrectness, onSelect}));
   }
   list.hidden = !entries.length;
   if (focused) [...list.children].find(button => button.dataset.feedbackId === focused)?.focus({preventScroll: true});
 }
 
-// Shared timed-marker playback controller for teacher feedback, teacher quiz authoring,
-// and student answer-gated quiz playback.
 export function createTimedMarkerPlayback({
   player,
   markerList = null,
@@ -34,13 +51,9 @@ export function createTimedMarkerPlayback({
   isBusy = () => false,
   getSelectedId = () => null,
   getUnsavedIds = () => new Set(),
-  getGateTarget = null,
-  getDuration = () => (Number.isFinite(player?.duration) ? player.duration : 0),
   onMarkerSelect = null,
   onHit = null,
   onSeekAway = null,
-  onGateBlocked = null,
-  onGateReached = null,
   onStateChange = null,
   signal = null
 }) {
@@ -57,7 +70,7 @@ export function createTimedMarkerPlayback({
     const active = Boolean(
       player.paused &&
       pausedAt &&
-      playableEntries().some(e => e.id === pausedAt && Math.abs(e.start - player.currentTime) < 0.015)
+      playableEntries().some(e => e.id === pausedAt && Math.abs(startSeconds(e) - player.currentTime) < 0.015)
     );
     for (const marker of markerList.children) {
       const paused = Boolean(active && marker.dataset.feedbackId === String(pausedAt));
@@ -80,40 +93,8 @@ export function createTimedMarkerPlayback({
     syncPausedMarker();
   }
 
-  function enforceGate() {
-    if (!getGateTarget) return false;
-    if (!isActive()) {
-      player.pause();
-      return true;
-    }
-    const pending = getGateTarget();
-    const duration = getDuration();
-    const limit = clampQuizSeek(player.currentTime, pending, duration);
-    let gated = false;
-    if (pending && player.currentTime >= pending.at_seconds - 0.04) {
-      if (Math.abs(player.currentTime - limit) > 0.02) player.currentTime = limit;
-      player.pause();
-      pausedAt = pending.id;
-      gated = true;
-      onGateReached?.(pending);
-    } else if (player.currentTime > limit + 0.02) {
-      player.currentTime = limit;
-      player.pause();
-      gated = true;
-    }
-    onStateChange?.();
-    return gated;
-  }
-
   function seekTo(requestedSeconds) {
     const requested = Number(requestedSeconds) || 0;
-    if (getGateTarget) {
-      const target = clampQuizSeek(requested, getGateTarget(), getDuration());
-      player.currentTime = target;
-      if (target < requested) onGateBlocked?.(target, requested);
-      enforceGate();
-      return target;
-    }
     pausedAt = null;
     player.currentTime = requested;
     lastTime = requested;
@@ -123,25 +104,24 @@ export function createTimedMarkerPlayback({
 
   function onTimeUpdate() {
     if (destroyed) return;
-    if (getGateTarget) {
-      enforceGate();
-      return;
-    }
     const now = Number(player.currentTime) || 0;
     if (!isActive() || isBusy() || player.paused || player.seeking) {
       lastTime = now;
       return;
     }
     const hit = [...playableEntries()]
-      .sort((a, b) => a.start - b.start)
-      .find(e => e.id !== pausedAt && e.start > lastTime + 0.0001 && e.start <= now + 0.06);
+      .sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0))
+      .find(e => {
+        const s = startSeconds(e);
+        return e.id !== pausedAt && s > lastTime + 0.0001 && s <= now + 0.06;
+      });
     if (!hit) {
       lastTime = now;
       return;
     }
     player.pause();
     pausedAt = hit.id;
-    lastTime = hit.start;
+    lastTime = startSeconds(hit);
     const accepted = onHit?.(hit);
     if (accepted === false) {
       pausedAt = null;
@@ -152,11 +132,8 @@ export function createTimedMarkerPlayback({
 
   function onSeeking() {
     if (destroyed) return;
-    if (getGateTarget) {
-      enforceGate();
-      return;
-    }
-    if (pausedAt && Math.abs((playableEntries().find(e => e.id === pausedAt)?.start ?? -1) - player.currentTime) < 0.015) {
+    const hitEntry = pausedAt ? playableEntries().find(e => e.id === pausedAt) : null;
+    if (hitEntry && Math.abs(startSeconds(hitEntry) - player.currentTime) < 0.015) {
       return;
     }
     pausedAt = null;
@@ -167,19 +144,12 @@ export function createTimedMarkerPlayback({
 
   function onPlay() {
     if (destroyed) return;
-    if (getGateTarget) {
-      enforceGate();
-      return;
-    }
     syncPausedMarker();
   }
 
   function onPause() {
     if (destroyed) return;
-    if (getGateTarget) {
-      onStateChange?.();
-      return;
-    }
+    onStateChange?.();
     syncPausedMarker();
   }
 
@@ -191,7 +161,6 @@ export function createTimedMarkerPlayback({
   return {
     renderMarkers,
     syncPausedMarker,
-    enforceGate,
     seekTo,
     clearPaused() { pausedAt = null; },
     syncTime(seconds = Number(player.currentTime) || 0) { lastTime = seconds; },
@@ -199,7 +168,6 @@ export function createTimedMarkerPlayback({
     async resume() {
       pausedAt = null;
       lastTime = Number(player.currentTime) || 0;
-      if (getGateTarget && enforceGate()) return false;
       await (requestMediaPlayerPlay(player) || player.play());
       return true;
     },

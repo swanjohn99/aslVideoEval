@@ -1,14 +1,31 @@
 // Browser-only durable per-class store. No network or application startup side effects.
 // Each class is stored under its own key in IndexedDB objectStore 'classes',
 // so editing or syncing one class never rewrites other classes.
-import {normalizeLegacyAssignmentDates} from '../../shared/classes-data/model.js';
 
 const copy=value=>structuredClone(value);
+function buildEditedClassRecord(classId,course,cur,baseRevision,awaiting){
+  return {
+    class_id:classId,
+    working:{...copy(course),revision:baseRevision},
+    saved:cur?.saved?copy(cur.saved):null,
+    revision:baseRevision,
+    active:cur?.active??1,
+    student_revision:cur?.student_revision??0,
+    member_count:cur?.member_count??0,
+    updated_at:cur?.updated_at??null,
+    dirty:true,
+    marked_for_deletion:false,
+    outbox:null,
+    awaiting_participation_verification:awaiting,
+    last_server_save:cur?.last_server_save||null,
+    serial:cur?.serial??0
+  };
+}
 function normalizeClassRecord(record){
-  if(record){
-    normalizeLegacyAssignmentDates(record.working);
-    normalizeLegacyAssignmentDates(record.saved);
-    normalizeLegacyAssignmentDates(record.course);
+  if(record&&typeof record==='object'){
+    if(!Array.isArray(record.awaiting_participation_verification)){
+      record.awaiting_participation_verification=[];
+    }
   }
   return record;
 }
@@ -27,8 +44,8 @@ export function namespaceKey(namespace){
 
 /** @param {{accountId: string | number, origin?: string}} options */
 export function teacherClassNamespace({accountId,origin=globalThis.location?.origin||'http://localhost'}={}){
-  // Preserve the existing IndexedDB and sync namespace across the route rename.
-  return {environment:'staging-classes2',origin,accountId:String(accountId),fixture:'basic',schema:3};
+  // Scoped storage epoch for canonical Comment/Annotation class records.
+  return {environment:'staging-classes2',origin,accountId:String(accountId),fixture:'basic',schema:5};
 }
 
 export function classSyncChannelName(namespace){
@@ -41,6 +58,7 @@ export function createMemoryClassStorage(){
   const classes=new Map();
   let meta=emptyMeta();
   return {
+    async readMeta(){return copy(meta);},
     async readClass(id){return classes.has(id)?copy(classes.get(id)):null;},
     async readAll(reconcile=null){
       const out={};
@@ -76,9 +94,14 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
     if(closed)return Promise.reject(workspaceError('CLOSED','Workspace closed.'));
     if(!indexedDB)return Promise.reject(workspaceError('STORAGE_UNAVAILABLE','IndexedDB is unavailable.'));
     if(!opening)opening=new Promise((resolve,reject)=>{
-      const request=indexedDB.open(name,1);
-      request.onupgradeneeded=()=>{
+      // Invalidate the retired response collection before offline jobs can replay.
+      const feedback=recordStore==='libraryEntries'&&namespace.fixture==='library-response';
+      const request=indexedDB.open(name,feedback?2:1);
+      request.onupgradeneeded=event=>{
         const db=request.result;
+        if(feedback&&event.oldVersion===1){
+          request.transaction.objectStore(recordStore).clear();
+        }
         if(!db.objectStoreNames.contains(recordStore))db.createObjectStore(recordStore);
         if(!db.objectStoreNames.contains('meta'))db.createObjectStore('meta');
       };
@@ -102,7 +125,7 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
       const classStore=tx.objectStore(recordStore),metaStore=tx.objectStore('meta');
       const classes=Object.create(null);
       let meta=emptyMeta(),failure;
-      tx.oncomplete=()=>resolve({classes:copy(classes),meta:copy(meta)});
+      tx.oncomplete=()=>resolve({classes,meta});
       tx.onabort=()=>reject(failure||tx.error||workspaceError('STORAGE_ABORTED','Workspace storage aborted.'));
       tx.onerror=()=>{};
       // Queue metadata first so reconciliation can run synchronously in the
@@ -127,11 +150,20 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
     });
   }
 
+  async function readMeta(){
+    const db=await open();
+    return new Promise((resolve,reject)=>{
+      const tx=db.transaction('meta','readonly'),request=tx.objectStore('meta').get('meta');
+      tx.oncomplete=()=>resolve(request.result||emptyMeta());
+      tx.onabort=()=>reject(tx.error||workspaceError('STORAGE_ABORTED','Workspace storage aborted.'));
+    });
+  }
+
   async function readClass(classId){
     const db=await open();
     return new Promise((resolve,reject)=>{
       const tx=db.transaction(recordStore,'readonly'),req=tx.objectStore(recordStore).get(classId);
-      tx.oncomplete=()=>resolve(req.result==null?null:copy(req.result));
+      tx.oncomplete=()=>resolve(req.result==null?null:req.result);
       tx.onabort=()=>reject(tx.error||workspaceError('STORAGE_ABORTED','Workspace storage aborted.'));
     });
   }
@@ -142,14 +174,14 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
     return new Promise((resolve,reject)=>{
       const tx=db.transaction(recordStore,'readwrite'),store=tx.objectStore(recordStore);
       let result=null,failure;
-      tx.oncomplete=()=>resolve(result===null?null:copy(result));
+      tx.oncomplete=()=>resolve(result===null?null:result);
       tx.onabort=()=>reject(failure||tx.error||workspaceError('STORAGE_ABORTED','Workspace storage aborted.'));
       tx.onerror=()=>{};
       const req=store.get(classId);
       req.onsuccess=()=>{
         try{
           if(closed)throw workspaceError('CLOSED','Workspace closed.');
-          const current=req.result?copy(req.result):null;
+          const current=req.result??null;
           result=change(current);
           if(result===null)store.delete(classId);
           else store.put(result,classId);
@@ -164,14 +196,14 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
     return new Promise((resolve,reject)=>{
       const tx=db.transaction('meta','readwrite'),store=tx.objectStore('meta');
       let result,failure;
-      tx.oncomplete=()=>resolve(copy(result));
+      tx.oncomplete=()=>resolve(result);
       tx.onabort=()=>reject(failure||tx.error||workspaceError('STORAGE_ABORTED','Workspace storage aborted.'));
       tx.onerror=()=>{};
       const req=store.get('meta');
       req.onsuccess=()=>{
         try{
           if(closed)throw workspaceError('CLOSED','Workspace closed.');
-          result=change(req.result?copy(req.result):emptyMeta());
+          result=change(req.result??emptyMeta());
           store.put(result,'meta');
         }catch(error){failure=error;tx.abort();}
       };
@@ -180,6 +212,7 @@ export function createIndexedClassStorage(namespace,indexedDB=globalThis.indexed
 
   return {
     readAll,
+    readMeta,
     readClass,
     updateClass,
     updateMeta,
@@ -193,9 +226,27 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
   const check=()=>{if(closed)throw workspaceError('CLOSED','Workspace closed.');};
 
   const hydrate=async()=>{
-    check();const data=copy(await storage.readAll());check();
+    check();const data=await storage.readAll();check();
     for(const record of Object.values(data.classes||{}))normalizeClassRecord(record);
     return data;
+  };
+
+  const readMeta=async()=>{
+    check();
+    const meta=typeof storage.readMeta==='function'
+      ?await storage.readMeta()
+      :(await storage.readAll()).meta??emptyMeta();
+    check();
+    return meta;
+  };
+
+  const readClass=async classId=>{
+    check();
+    const raw=typeof storage.readClass==='function'
+      ?await storage.readClass(classId)
+      :(await storage.readAll()).classes?.[classId]??null;
+    check();
+    return raw?normalizeClassRecord(raw):null;
   };
 
   const mutateClass=async(classId,fn,serial)=>{
@@ -211,31 +262,43 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       return next;
     });
     check();
-    return result===null?null:copy(result);
+    return result===null?null:result;
+  };
+
+  function snapshotMetadata(cur,count,updatedAt){
+    return {
+      member_count:Number.isSafeInteger(count)&&count>=0?count:(cur?.member_count??0),
+      updated_at:updatedAt!==undefined?updatedAt:(cur?.updated_at??null)
+    };
+  }
+  const cleanClassRecord=(classId,course,{revision=0,active=1,student_revision=0,member_count=undefined,updated_at=undefined}={},cur=null)=>{
+    if(!course||course.id!==classId||!Number.isSafeInteger(revision)||revision<1)
+      throw workspaceError('INVALID_SNAPSHOT','Invalid class snapshot.');
+    const working={...copy(course),revision};
+    return {
+      class_id:classId,
+      working,
+      saved:copy(working),
+      revision,
+      active:active===0?0:1,
+      student_revision:Number.isSafeInteger(student_revision)?student_revision:0,
+      ...snapshotMetadata(cur,member_count,updated_at),
+      dirty:false,
+      marked_for_deletion:false,
+      outbox:null,
+      awaiting_participation_verification:[],
+      last_server_save:cur?.last_server_save||null,
+      serial:cur?.serial??0
+    };
   };
 
   return {
     hydrate,
-    installCleanClass:(classId,course,{revision,active=1,student_revision=0,member_count,updated_at}={},serial)=>mutateClass(classId,cur=>{
+    readMeta,
+    readClass,
+    installCleanClass:(classId,course,meta={},serial)=>mutateClass(classId,cur=>{
       if(cur&&(cur.dirty||cur.outbox))throw workspaceError('LOCAL_CHANGED','Unsaved class changes retained.');
-      if(!course||course.id!==classId||!Number.isSafeInteger(revision)||revision<1)
-        throw workspaceError('INVALID_SNAPSHOT','Invalid class snapshot.');
-      const snapshot={...copy(course),revision};
-      return {
-        class_id:classId,
-        working:copy(snapshot),
-        saved:copy(snapshot),
-        revision,
-        active:active===0?0:1,
-        student_revision:Number.isSafeInteger(student_revision)?student_revision:0,
-        member_count:Number.isSafeInteger(member_count)&&member_count>=0?member_count:(cur?.member_count??0),
-        updated_at:updated_at!==undefined?updated_at:(cur?.updated_at??null),
-        dirty:false,
-        marked_for_deletion:false,
-        outbox:null,
-        last_server_save:cur?.last_server_save||null,
-        serial:cur?.serial??0
-      };
+      return cleanClassRecord(classId,course,meta,cur);
     },serial),
 
     removeCleanClass:(classId,serial)=>mutateClass(classId,cur=>{
@@ -244,49 +307,42 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       return null;
     },serial),
 
-    discardAndInstallClass:(classId,course,{revision=0,active=1,student_revision=0,member_count,updated_at}={},serial)=>mutateClass(classId,cur=>{
+    discardAndInstallClass:(classId,course,meta={},serial)=>mutateClass(classId,cur=>{
       if(cur?.outbox&&!['conflict','rejected'].includes(cur.outbox.status))
         throw workspaceError('SAVE_PENDING','Retry the unconfirmed save first.');
       if(course===null)return null;
-      if(course.id!==classId||!Number.isSafeInteger(revision)||revision<1)
-        throw workspaceError('INVALID_SNAPSHOT','Invalid class snapshot.');
-      const snapshot={...copy(course),revision};
-      return {
-        class_id:classId,
-        working:copy(snapshot),
-        saved:copy(snapshot),
-        revision,
-        active:active===0?0:1,
-        student_revision:Number.isSafeInteger(student_revision)?student_revision:0,
-        member_count:Number.isSafeInteger(member_count)&&member_count>=0?member_count:(cur?.member_count??0),
-        updated_at:updated_at!==undefined?updated_at:(cur?.updated_at??null),
-        dirty:false,
-        marked_for_deletion:false,
-        outbox:null,
-        last_server_save:cur?.last_server_save||null,
-        serial:cur?.serial??0
-      };
+      return cleanClassRecord(classId,course,{revision:0,...meta},cur);
     },serial),
 
-    editClass:(classId,course,serial)=>mutateClass(classId,cur=>{
-      if(cur?.outbox)throw workspaceError('SAVE_PENDING','Finish or discard the pending save for this class.');
+    createClass:(classId,course)=>mutateClass(classId,cur=>{
+      if(cur)throw workspaceError('ID_COLLISION','Class ID already exists; refusing to overwrite existing class.');
       if(!course||course.id!==classId)throw workspaceError('INVALID_EDIT','Invalid class identity.');
-      const baseRevision=cur?.revision??0;
       return {
         class_id:classId,
-        working:{...copy(course),revision:baseRevision},
-        saved:cur?.saved?copy(cur.saved):null,
-        revision:baseRevision,
-        active:cur?.active??1,
-        student_revision:cur?.student_revision??0,
-        member_count:cur?.member_count??0,
-        updated_at:cur?.updated_at??null,
+        working:{...copy(course),revision:0},
+        saved:null,
+        revision:0,
+        active:1,
+        student_revision:0,
+        member_count:0,
+        updated_at:null,
         dirty:true,
         marked_for_deletion:false,
         outbox:null,
-        last_server_save:cur?.last_server_save||null,
-        serial:cur?.serial??0
+        awaiting_participation_verification:[],
+        last_server_save:null,
+        serial:0
       };
+    }),
+
+    editClass:(classId,course,serial,options={})=>mutateClass(classId,cur=>{
+      if(cur?.outbox)throw workspaceError('SAVE_PENDING','Finish or discard the pending save for this class.');
+      if(!course||course.id!==classId)throw workspaceError('INVALID_EDIT','Invalid class identity.');
+      const baseRevision=cur?.revision??0;
+      const awaiting=options?.awaitingParticipationVerification!==undefined
+        ? [...new Set((options.awaitingParticipationVerification||[]).map(String).filter(Boolean))]
+        : [...(cur?.awaiting_participation_verification||[])];
+      return buildEditedClassRecord(classId,course,cur,baseRevision,awaiting);
     },serial),
 
     markClassForDeletion:(classId,serial)=>mutateClass(classId,cur=>{
@@ -312,20 +368,67 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       return cur;
     },serial),
 
+    stagePendingLibrarySync:(classId,course,syncOps,serial,releaseId)=>mutateClass(classId,cur=>{
+      if(!cur||cur.dirty||cur.outbox)
+        throw workspaceError('LOCAL_CHANGED','The class changed while staging media.');
+      cur.outbox={
+        request:null,
+        proposed:copy(course),
+        sync_ops:copy(syncOps||[]),
+        status:'pending-media',
+        pending_media:true,
+        failure:null,
+        release_id:releaseId||null
+      };
+      return cur;
+    },serial),
+
+    updatePendingLibrarySync:(classId,course,serial)=>mutateClass(classId,cur=>{
+      if(!cur?.outbox?.pending_media||['conflict','rejected'].includes(cur.outbox.status))
+        throw workspaceError('LOCAL_CHANGED','Staged Library/split update is no longer current.');
+      cur.outbox={
+        ...cur.outbox,
+        proposed:copy(course)
+      };
+      return cur;
+    },serial),
+
+    finalizePendingLibrarySync:(classId,course,request,serial,releaseId)=>mutateClass(classId,cur=>{
+      if(!cur?.outbox?.pending_media)
+        throw workspaceError('LOCAL_CHANGED','Staged Library/split update is no longer current.');
+      validateFrozenSave(request,classId,cur);
+      cur.outbox={
+        request:copy(request),
+        proposed:copy(course),
+        sync_ops:cur.outbox.sync_ops?copy(cur.outbox.sync_ops):[],
+        status:'pending',
+        pending_media:false,
+        deferred_split:true,
+        failure:null,
+        release_id:releaseId||null
+      };
+      return cur;
+    },serial),
+
+    markPendingSyncConflict:(classId,failure,serial)=>mutateClass(classId,cur=>{
+      if(!cur?.outbox?.pending_media)
+        throw workspaceError('LOCAL_CHANGED','Staged Library/split update is no longer current.');
+      cur.outbox={
+        ...cur.outbox,
+        status:'conflict',
+        failure:failure?copy(failure):{code:'SPLIT_CONFLICT',message:'Student participation changed.'}
+      };
+      return cur;
+    },serial),
+
     freezeClassSave:async(classId,prepare,{releaseId=null}={})=>{
       check();
-      const all=await storage.readAll();
-      const cur=normalizeClassRecord(all.classes[classId]);
+      const cur=typeof storage.readClass==='function'
+        ?await storage.readClass(classId)
+        :(await storage.readAll()).classes?.[classId]??null;
       if(!cur||cur.outbox||!cur.dirty)return cur?copy(cur):null;
       const request=await prepare(copy(cur));
-      const validSavePayload=request?.action==='save'&&
-        (request.active===0||request.active===1)&&
-        request.teacher_bytes instanceof Uint8Array&&request.teacher_bytes.byteLength>0&&
-        (request.student_bytes===null||(request.student_bytes instanceof Uint8Array&&request.student_bytes.byteLength>0));
-      if(!request||!request.save_id||request.class_id!==classId||request.base_revision!==cur.revision||
-        (request.action==='save'&&!validSavePayload)||
-        (request.action!=='save'&&request.action!=='delete'))
-        throw workspaceError('INVALID_SAVE','Invalid frozen class save.');
+      validateFrozenSave(request,classId,cur);
       return mutateClass(classId,next=>{
         if(!next||next.outbox||!next.dirty)return next;
         next.outbox={request:copy(request),status:'pending',failure:null,release_id:releaseId||null};
@@ -348,16 +451,33 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
       return cur;
     },serial),
 
+    setClassVerificationConflict:(classId,failure,serial)=>mutateClass(classId,cur=>{
+      if(!cur)throw workspaceError('NOT_FOUND','Class no longer exists.');
+      cur.outbox={
+        request:{
+          class_id:classId,
+          base_revision:cur.revision,
+          save_id:'verification-conflict:'+classId,
+          action:'save'
+        },
+        status:'conflict',
+        failure:failure?copy(failure):{code:'ASSIGNMENT_LOCKED',message:'Student participation changed.'},
+        release_id:null,
+        verification_conflict:true
+      };
+      return cur;
+    },serial),
+
     acknowledgeClassSave:(classId,receipt,serial)=>mutateClass(classId,cur=>{
       const req=cur?.outbox?.request;
       if(!req||receipt.save_id!==req.save_id||receipt.revision!==req.base_revision+1)
         throw workspaceError('INVALID_RECEIPT','Save acknowledgment does not match request.');
       if(receipt.deleted||req.action==='delete')return null;
-      const committed={...copy(cur.outbox.proposed||cur.working),revision:receipt.revision};
+      const working={...copy(cur.outbox.proposed||cur.working),revision:receipt.revision};
       return {
         class_id:classId,
-        working:copy(committed),
-        saved:copy(committed),
+        working,
+        saved:copy(working),
         revision:receipt.revision,
         active:receipt.active===0?0:1,
         student_revision:Number.isSafeInteger(receipt.student_revision)?receipt.student_revision:cur.student_revision,
@@ -366,6 +486,7 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
         dirty:false,
         marked_for_deletion:false,
         outbox:null,
+        awaiting_participation_verification:[],
         last_server_save:{save_id:receipt.save_id,committed_revision:receipt.revision,accepted_at:Date.now()},
         serial:cur.serial
       };
@@ -382,7 +503,7 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
         };
       });
       check();
-      return result===null?null:copy(result);
+      return result===null?null:result;
     },
 
     releaseRejectedClass:(classId,serial)=>mutateClass(classId,cur=>{
@@ -467,4 +588,15 @@ export function createClassStore(namespace,{storage=createIndexedClassStorage(na
 
     close(){closed=true;storage.close?.();}
   };
+}
+
+function validateFrozenSave(request,classId,cur) {
+  const validSavePayload=request?.action==='save'&&
+    (request.active===0||request.active===1)&&
+    request.teacher_bytes instanceof Uint8Array&&request.teacher_bytes.byteLength>0&&
+    (request.student_bytes===null||(request.student_bytes instanceof Uint8Array&&request.student_bytes.byteLength>0));
+  if(!request||!request.save_id||request.class_id!==classId||request.base_revision!==cur.revision||
+    (request.action==='save'&&!validSavePayload)||
+    (request.action!=='save'&&request.action!=='delete'))
+    throw workspaceError('INVALID_SAVE','Invalid frozen class save.');
 }

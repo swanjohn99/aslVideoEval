@@ -1,14 +1,19 @@
 import {cloneHtmlTemplate,button,el} from './classes-data/views/controls.js';
 import {createRowMenu,createAddNodeMenu,createLinkedSourceBadge,createTagPopoverEditor,hasHtmlTemplate as hasTemplate} from './classes-data/hierarchy-ui.js';
-import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog} from './classes-data/instructional-actions.js';
+import {runAddToLibrary,addToLibraryChoice,detachLibraryNode,duplicateLibraryRootEntry,duplicateNodeChoice,confirmLibraryEntryDelete,deleteNodeChoice,openInstructionalNodeDialog,importPreparedLibraryEntries,finalizeAdditiveInsertion} from './classes-data/instructional-actions.js';
 import {contentKindIcon} from './class-browser.js';
-import {exportBranchToLibrary,validateLibraryEntry} from '../shared/classes-data/library-model.js';
+import {exportBranchToLibrary,validateLibraryEntry,collectLibraryTreeIds,collisionSafeAllocator,prepareLibraryEntryForCreation,prepareLibraryChildInsertion} from '../shared/classes-data/library-model.js';
+import {isDirectLink,formatDetachConfirmation} from '../shared/classes-data/instructional-permissions.js';
 import {EXPECTED_RESPONSE_FORMAT_OPTIONS} from '../shared/classes-data/instructional-content.js';
+import {libraryUrl} from './library-route.js';
+import {createLibraryPicker,pickerRow} from './classes-data/library-picker.js';
+import {commentDisplayText,isCanonicalQuizAssignment} from '../shared/classes-data/studio-records.js';
 import {libraryStudioUrl} from './classes-data/library-catalog.js';
 import {libraryStudioDisabledReason} from './classes-data/library-authoring-source.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
 import {exportLibraryZip,preflightLibraryZip,previewLibraryZip,importLibraryZip,stageLibraryVideoLocally} from './teaching-library-transfer.js';
 import {confirmLibraryZipImport,selectLibraryImportEntries} from './library-import-duplicates.js';
+import {createWorkspaceHeader,hydrateWorkspaceHeader} from './workspace-header.js';
 
 function openLibraryNodeDialog({kind,item=null,renameOnly=false,canEdit,onEditInStudio=null,onDone}){
   if(!canEdit())return null;
@@ -33,24 +38,35 @@ function openLibraryNodeDialog({kind,item=null,renameOnly=false,canEdit,onEditIn
 }
 
 // All tree operations work on an independent Library document, not a class.
-const directLink=node=>node?.reuse_mode==='copy'||node?.source?.mode==='copy'?false:node?.reuse_mode==='link'||node?.source?.mode==='link'||Boolean(node?.library_id);
+const directLink=isDirectLink;
 const children=node=>node.units||node.items||[];
 function applyLibraryPatch(node,kind,fields){
   if(Object.hasOwn(fields,'title'))node.title=String(fields.title||'').trim();
-  if(kind==='assignment'&&!node.quiz&&Object.hasOwn(fields,'expected_response_format')){
+  if(kind==='assignment'&&!isCanonicalQuizAssignment(node)&&Object.hasOwn(fields,'expected_response_format')){
     node.expected_response_format=fields.expected_response_format;
   }
+  if(kind==='response'){
+    if(Object.hasOwn(fields,'description'))node.description=fields.description;
+    if(Object.hasOwn(fields,'asset_id'))node.asset_id=fields.asset_id??null;
+    if(Object.hasOwn(fields,'video_replaced_at'))node.video_replaced_at=fields.video_replaced_at;
+  }
 }
-function insertLibraryChild(node,kind,command,{allocate}){
-  const child=structuredClone(command.child),type=child.library_type;
-  if(command.mode==='link'&&child.revision<1)throw Error('Save this entry online before linking it.');
-  if(!(kind==='class'&&type==='unit'||kind==='unit'&&['lesson','assignment'].includes(type)))throw Error('Invalid Library child type.');
-  const inserted=command.mode==='link'?{id:allocate(),slot_id:allocate(),title:child.title,library_id:child.id,reuse_mode:'link',...(type==='unit'?{}:{type})}:
-    (type==='unit'?exportBranchToLibrary({title:'Copy',units:[child]},'class',{allocate}).units[0]:exportBranchToLibrary({title:'Copy',items:[{...child,type}]},'unit',{allocate}).items[0]);
+function insertLibraryChild(node,kind,command,{allocate,excludeIds,entryId}){
+  const inserted=prepareLibraryChildInsertion(command.child,kind,{mode:command.mode,allocate,excludeIds,entryId});
   children(node).push(inserted);
+}
+function addLibraryChild(node,kind,command,nextId){
+  const type=command.kind;
+  if(!(kind==='class'&&type==='unit'||kind==='unit'&&['lesson','assignment'].includes(type)))throw Error('Invalid Library child type.');
+  const child={id:nextId(),slot_id:nextId(),title:String(command.title||'').trim()};
+  if(type==='unit')child.items=[];
+  else{child.type=type;child.comments=[];if(type==='assignment')child.expected_response_format='choice';}
+  children(node).push(child);
 }
 export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}={}){
   const next=structuredClone(entry);
+  const existingIds=collectLibraryTreeIds(next);
+  const nextId=collisionSafeAllocator(allocate,existingIds);
   function locate(node,parent=null,index=-1){
     if(node.id===command.id)return {node,parent,index};
     if(!directLink(node))for(const [i,child] of children(node).entries()){
@@ -68,7 +84,7 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
     case 'rename':
       node.title=String(command.title||'').trim();break;
     case 'format':
-      if(kind!=='assignment'||node.quiz)throw Error('Only submission assignments have a response format.');
+      if(kind!=='assignment'||isCanonicalQuizAssignment(node))throw Error('Only submission assignments have a response format.');
       node.expected_response_format=command.value;break;
     case 'patch':
       applyLibraryPatch(node,kind,command.fields||{});break;
@@ -78,20 +94,14 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
     case 'tags':
       if(parent)throw Error('Only Library entries can be tagged.');
       node.tags=command.tags;break;
-    case 'add':{
-      const type=command.kind;
-      if(!(kind==='class'&&type==='unit'||kind==='unit'&&['lesson','assignment'].includes(type)))throw Error('Invalid Library child type.');
-      const child={id:allocate(),slot_id:allocate(),title:String(command.title||'').trim()};
-      if(type==='unit')child.items=[];
-      else{child.type=type;child.comments=[];if(type==='assignment')child.expected_response_format='choice';}
-      children(node).push(child);break;
-    }
+    case 'add':
+      addLibraryChild(node,kind,command,nextId);break;
     case 'insert':
-      insertLibraryChild(node,kind,command,{allocate});break;
+      insertLibraryChild(node,kind,command,{allocate,excludeIds:existingIds,entryId:next.id});break;
     case 'detach':{
       if(!parent||!directLink(node)||!command.resolved)throw Error('Linked source is unavailable.');
-      const source=command.resolved,type=source.library_type;
-      const detached=type==='unit'?exportBranchToLibrary({title:'Copy',units:[source]},'class',{allocate}).units[0]:exportBranchToLibrary({title:'Copy',items:[{...source,type}]},'unit',{allocate}).items[0];
+      const parentKind=parent.library_type||(Array.isArray(parent.items)?'unit':'class');
+      const detached=prepareLibraryChildInsertion(command.resolved,parentKind,{mode:'copy',allocate,excludeIds:existingIds,entryId:next.id});
       siblings[index]={...detached,id:node.id,slot_id:node.slot_id};break;
     }
     case 'remove':
@@ -105,17 +115,15 @@ export function editLibraryTree(entry,command,{allocate=()=>crypto.randomUUID()}
     }
     case 'duplicate':{
       if(!siblings)throw Error('Duplicate requires a nested owned item.');
-      // Export via the domain model to allocate new identities and preserve nested links.
-      const wrapper=kind==='unit'?exportBranchToLibrary({title:'Copy',units:[node]},'class',{allocate}):
-        exportBranchToLibrary({title:'Copy',items:[node]},'unit',{allocate});
-      const duplicate=(wrapper.units||wrapper.items)[0];
+      const parentKind=parent.library_type||(Array.isArray(parent.items)?'unit':'class');
+      const duplicate=prepareLibraryChildInsertion({...node,library_type:kind},parentKind,{mode:'copy',allocate,excludeIds:existingIds,entryId:next.id});
       duplicate.title=node.title+' copy';siblings.splice(index+1,0,duplicate);break;
     }
     default:throw Error('Unknown Library edit.');
   }
   return validateLibraryEntry(next);
 }
-function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,workspace,onOpenStudio=null,onStatus=null,tagPopover=null}){
+function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,workspace,onOpenStudio=null,onStatus=null,onDuplicateRoot=null,tagPopover=null}){
   const notifyStudio=message=>onStatus?.(message);
   const readOnly=()=>workspace.isReadOnly?.()===true;
   const canEdit=()=>!busy&&!readOnly();
@@ -211,12 +219,15 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
       })
     ];
     if(linked){
-      row.append(editButton('Detach',()=>void act(()=>detachLibraryNode({
-        catalog,
-        kind:node.type||'unit',
-        libraryId:node.library_id,
-        onDetach:resolved=>mutate({type:'detach',id:node.id,resolved})
-      })),'secondary','detach-library-node'),createRowMenu('More options ⌄',moveChoices));
+      row.append(editButton('Detach',()=>void act(async()=>{
+        if(!confirm(formatDetachConfirmation(nodeKind,node,{workspace:entry.library_type})))return;
+        await detachLibraryNode({
+          catalog,
+          kind:node.type||'unit',
+          libraryId:node.library_id,
+          onDetach:resolved=>mutate({type:'detach',id:node.id,resolved})
+        });
+      }),'secondary','detach-library-node'),createRowMenu('More options ⌄',moveChoices));
       return;
     }
     const menuChoices=[
@@ -234,7 +245,7 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
     if(isUnit)row.append(addChildMenu(node,'assignment'),addChildMenu(node,'lesson'));
     else{
       edit(node,row);
-      if(nodeKind==='assignment'&&!node.quiz)row.append(editButton('Edit',event=>openEdit(node,{returnFocus:event.currentTarget}),'primary'));
+      if(nodeKind==='assignment'&&!isCanonicalQuizAssignment(node))row.append(editButton('Edit',event=>openEdit(node,{returnFocus:event.currentTarget}),'primary'));
     }
     row.append(createRowMenu('More options ⌄',menuChoices));
   };
@@ -270,7 +281,7 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
   if(entry.library_type==='class')actions.append(addChildMenu(entry,'unit'));
   if(entry.library_type==='unit')actions.append(addChildMenu(entry,'assignment'),addChildMenu(entry,'lesson'));
   edit(entry,actions);
-  if(entry.library_type==='assignment'&&!entry.quiz){
+  if(entry.library_type==='assignment'&&!isCanonicalQuizAssignment(entry)){
     actions.append(editButton('Edit settings',event=>openEdit(entry,{returnFocus:event.currentTarget}),'primary','edit-library-settings'));
   }
   actions.append(
@@ -280,7 +291,10 @@ function treeControls(entry,host,{mutate,busy,isBlocked=()=>busy,catalog,act,wor
       const value=prompt('Tags, comma separated',entry.tags.join(', '));
       if(value!==null)mutate({type:'tags',id:entry.id,tags:[...new Set(value.split(',').map(s=>s.trim()).filter(Boolean))]});
     },'secondary'),
-    editButton('Copy '+entry.library_type,()=>void act(()=>duplicateLibraryRootEntry({entry,workspace})),'secondary')
+    editButton('Copy '+entry.library_type,()=>void act(async()=>{
+      const duplicate=await duplicateLibraryRootEntry({entry,workspace});
+      await onDuplicateRoot?.(duplicate);
+    }),'secondary')
   );
   root.append(actions);host.append(root);walk(entry,host);
   if(busy||readOnly())for(const control of host.querySelectorAll('button,select'))if(!control.dataset?.studioOpen)control.disabled=true;
@@ -292,6 +306,33 @@ function outlineItem(label,className='class-library-outline-item'){
 function outlineLabel(node,isUnit){
   const prefix=isUnit?'Unit: ':(node.type==='assignment'?'Assignment: ':'Lesson: ');
   return prefix+node.title+(node.library_id?' (linked)':'');
+}
+function renderInstructionPreview(entry,host){
+  host.replaceChildren();
+  if(entry.library_type==='class'||entry.library_type==='unit'){
+    const outline=el('ul','lp-outline');
+    renderOutline(entry,outline);
+    host.append(outline);
+    return;
+  }
+  const comments=entry.comments||[];
+  const markers=entry.annotations||[];
+  for(const comment of comments){
+    const text=commentDisplayText(comment);
+    if(text)host.append(el('p','lp-text',text));
+    for(const clip of comment.content?.videos||[]){
+      host.append(el('div','lp-video',clip.title||'Instruction video'));
+    }
+  }
+  if(markers.length)host.append(el('h4','','Timed instructions'));
+  for(const marker of markers){
+    const seconds=Math.floor(marker.timestampMs/1000);
+    const time=Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+    const line=el('div','lp-marker');
+    line.append(el('span','',time),el('span','',commentDisplayText(marker)||'Video instruction'));
+    host.append(line);
+  }
+  if(!host.childElementCount)host.append(el('p','','No instructions in this template.'));
 }
 function renderOutline(entry,host){
   const nodes=entry.units||entry.items||[];
@@ -330,6 +371,67 @@ export async function resolveEntryForExport(entry,catalogService){
   return exportBranchToLibrary({...entry,items:(entry.items||[]).map(expandItem)},'unit',{tags:entry.tags,favorite:entry.favorite});
 }
 
+function mountLibraryBrowserHeader(page, {type, heading, picker}) {
+  const headerSlot = page.querySelector('[data-workspace-header-slot]');
+  if (!headerSlot) {
+    if (!picker) hydrateWorkspaceHeader(page.querySelector('.portal-topbar'), {workspace: type});
+    return;
+  }
+  const createSlot = el('span', 'class-library-create-slot'); createSlot.setAttribute('data-create-slot', '');
+  const navSlot = el('div', 'class-library-nav-links'); navSlot.setAttribute('data-library-nav', '');
+  const refreshBtn = button('Refresh', () => {}, 'secondary'); refreshBtn.setAttribute('data-refresh', '');
+  const exportBtn = button('Export library (.zip)', () => {}, 'secondary'); exportBtn.setAttribute('data-library-export', ''); exportBtn.hidden = true;
+  const importBtn = button('Import library (.zip)', () => {}, 'secondary'); importBtn.setAttribute('data-library-import', ''); importBtn.hidden = true;
+  const importFile = el('input'); importFile.type = 'file'; importFile.accept = '.zip,application/zip'; importFile.hidden = true; importFile.setAttribute('data-library-import-file', '');
+  const {header} = createWorkspaceHeader({
+    workspace: type,
+    heading,
+    headerClass: 'teaching-library-toolbar class-library-topbar',
+    brandClass: 'brand class-library-brand',
+    toolbarClass: 'classes-toolbar class-library-toolbar-controls',
+    search: {ariaLabel: 'Search templates', placeholder: 'Search titles or tags…'},
+    actions: [createSlot],
+    moreMenu: {
+      className: 'teaching-menu class-library-more-menu',
+      summaryText: 'More..',
+      summaryLabel: 'More library tools',
+      navLabel: 'Library tools',
+      items: [navSlot, refreshBtn, exportBtn, importBtn]
+    },
+    extraToolbarNodes: [importFile],
+    accountClass: 'account-actions class-library-account-slot',
+    accountDataSlot: true,
+    back: {
+      isButton: true,
+      className: 'secondary class-library-close',
+      label: picker ? 'Close' : '×',
+      ariaLabel: 'Close ' + heading,
+      title: 'Back to Classes'
+    },
+    includeNav: !picker
+  });
+  if (typeof headerSlot.replaceWith === 'function') headerSlot.replaceWith(header);
+  else headerSlot.append(header);
+}
+
+function configureLibraryPageShell(page,get,{type,heading,picker,isReader,hasWorkspace}){
+  mountLibraryBrowserHeader(page,{type,heading,picker});
+  const search=get('search');
+  page.querySelector('h1').textContent=heading;
+  page.setAttribute('aria-label',heading);
+  if(page.classList)page.classList.toggle('is-picker',picker);
+  get('close').textContent=picker?'Close':'×';
+  get('close').setAttribute('aria-label','Close '+heading);
+  search.placeholder=picker?'Search '+heading+' by title or tag…':'Search titles or tags…';
+  get('picker-note').hidden=!picker;
+  get('manager-note').hidden=picker;
+  if(hasWorkspace&&!picker){
+    get('manager-note').textContent=isReader()
+      ?'Read-only tab. Browse saved content; close the other editor and reload this tab to edit.'
+      :'Create or expand an entry to manage reusable content. Linked children are edited at their source.';
+  }
+}
+
 /**
  * @param {any} host
  * @param {{onChoose?: any, onClose?: () => void, onOpenStudio?: any, workspace?: any, deletionImpact?: any, catalog?: any, storage?: any, type?: string, selectedEntryId?: any, accountId?: any}} [options]
@@ -338,17 +440,10 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   if(!workspace)throw Error('An account-scoped Library workspace is required.');
   const page=cloneHtmlTemplate('class-library-browser-template');
   host.append(page);
-  const get=part=>page.querySelector('[data-'+part+']');
-  const search=get('search'),status=get('status'),entries=get('entries');
-  const exportButton=get('library-export'),importButton=get('library-import'),importInput=get('library-import-file');
-  const catalogService=libraryCatalog;
   const heading=type[0].toUpperCase()+type.slice(1)+' Library';
-  page.querySelector('h1').textContent=heading;page.setAttribute('aria-label',heading);
   const picker=typeof onChoose==='function';
-  if(page.classList)page.classList.toggle('is-picker',picker);
-  get('close').textContent=picker?'Close':'×';
-  get('close').setAttribute('aria-label','Close '+heading);
-  search.placeholder='Search titles or tags…';
+  const get=part=>page.querySelector('[data-'+part+']');
+  const catalogService=libraryCatalog;
   const readOnly=()=>workspace.isReadOnly?.()===true;
   const reader=()=>!picker&&readOnly();
   const manager=()=>!picker&&!reader();
@@ -359,10 +454,9 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     if(reader())return 'No saved entries.';
     return 'No saved entries. Create one or add teaching material from Classes.';
   };
-  get('picker-note').hidden=!picker;get('manager-note').hidden=picker;
-  if(workspace&&!picker)get('manager-note').textContent=reader()
-    ?'Read-only tab. Browse saved content; close the other editor and reload this tab to edit.'
-    :'Create or expand an entry to manage reusable content. Linked children are edited at their source.';
+  configureLibraryPageShell(page,get,{type,heading,picker,isReader:reader,hasWorkspace:Boolean(workspace)});
+  const search=get('search'),status=get('status'),entries=get('entries');
+  const exportButton=get('library-export'),importButton=get('library-import'),importInput=get('library-import-file');
   let catalog=[],busy=false,closed=false,refreshing=false;
   const canDismiss=()=>!busy||(picker&&refreshing);
   const expanded=new Set(selectedEntryId?[selectedEntryId]:[]);
@@ -373,6 +467,14 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   favoriteFilter.setAttribute('data-testid','filter-library-favorites');
   favoriteFilter.setAttribute('aria-pressed','false');
   if(!filtersHost)get('refresh').after(favoriteFilter);
+  const preview=el('div');
+  const routes={class:'class',unit:'composition',lesson:'unit',assignment:'assignment'};
+  let previewId=null;
+  const layout=picker?createLibraryPicker({
+    dialog:host,root:page,heading,url:libraryUrl(routes[type]),search,favorites:favoriteFilter,
+    filters:filtersHost,status,list:entries,close:get('close'),extra:get('refresh'),preview,
+    back:()=>{previewId=null;layout.hide();}
+  }):null;
   const tagPopover=createTagPopoverEditor({
     prefix:'class-library-tags-'+type,
     noun:type,
@@ -386,6 +488,21 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       });
     }
   });
+  const visibleEntryIds=()=>{
+    const term=search.value.trim().toLocaleLowerCase();
+    return catalog.filter(x=>(!favoritesOnly||x.favorite)&&(!activeTag||(x.tags||[]).includes(activeTag))&&(x.title+' '+x.tags.join(' ')).toLocaleLowerCase().includes(term)).map(x=>x.id);
+  };
+  const pluralLabel=type==='class'?'classes':type+'s';
+  function reportAdded(insertedIds,baseMessage){
+    return finalizeAdditiveInsertion({
+      insertedIds,
+      itemLabel:type,
+      pluralLabel,
+      baseMessage,
+      getVisibleIds:visibleEntryIds,
+      onStatus:msg=>{status.textContent=msg;}
+    });
+  }
   function mountCreateButton(){
     if(!manager())return;
     const create=button('+ Create '+type,()=>void openLibraryNodeDialog({
@@ -393,8 +510,8 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       canEdit:()=>!controlsDisabled(),
       onDone:async({name})=>{
         await act(async()=>{
-          const entry=exportBranchToLibrary({title:name,...(type==='class'?{units:[]}:type==='unit'?{items:[]}:{comments:[]})},type);
-          await workspace.save(entry);expanded.add(entry.id);await localCatalog();status.textContent=pendingSummary()||'Template created.';
+          const entry=prepareLibraryEntryForCreation({title:name,...(type==='class'?{units:[]}:type==='unit'?{items:[]}:{comments:[]})},type);
+          await (typeof workspace.create==='function'?workspace.create(entry):workspace.save(entry));expanded.add(entry.id);await localCatalog();reportAdded([entry.id],pendingSummary()||'Template created.');
         });
         return true;
       }
@@ -424,7 +541,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       return items+' '+(items===1?'item':'items');
     }
     if(entry.library_type==='assignment'){
-      if(entry.quiz)return 'Assignment · Quiz';
+      if(isCanonicalQuizAssignment(entry))return 'Assignment · Quiz';
       const fmt=EXPECTED_RESPONSE_FORMAT_OPTIONS.find(([val])=>val===(entry.expected_response_format||'choice'))?.[1];
       return fmt?'Assignment · '+fmt:'Assignment';
     }
@@ -441,7 +558,8 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     if(activeTag&&!tagCounts.has(activeTag))activeTag='';
     const allBtn=button('All ('+catalog.length+')',()=>{favoritesOnly=false;activeTag='';render();},'secondary');
     allBtn.setAttribute('aria-pressed',String(!favoritesOnly&&!activeTag));
-    filtersHost.replaceChildren(allBtn,favoriteFilter);
+    filtersHost.replaceChildren(allBtn);
+    if(!picker)filtersHost.append(favoriteFilter);
     for(const [tag,count] of [...tagCounts.entries()].sort((a,b)=>a[0].localeCompare(b[0]))){
       const pill=button(tag+' ('+count+')',()=>{activeTag=activeTag===tag?'':tag;render();},'secondary');
       pill.setAttribute('aria-pressed',String(activeTag===tag));
@@ -493,6 +611,19 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       metaHost.append(el('span','class-library-summary-text',entrySummaryText(entry)));
     }
   }
+  function renderPickerRow(entry){
+    const choose=mode=>void act(async()=>{
+      if(await onChoose(entry,mode)!==false){closed=true;tagPopover.dispose();unwatchCopies?.();onClose();}
+    });
+    const summary=[entrySummaryText(entry),...(entry.tags||[])].join(' · ');
+    return pickerRow({entry,title:entryTitleText(entry),summary,kind:type==='class'?'unit':type,
+      disabled:controlsDisabled(entry.id),linkPending:pending.has(entry.id),onChoose:choose,
+      onPreview:()=>{
+        previewId=entry.id;
+        renderInstructionPreview(entry,preview);
+        layout.show(entry.id,entry.title);
+      }});
+  }
   function renderCard(entry){
     const card=cloneHtmlTemplate('class-library-entry-template');
     card.dataset.libraryEntryId=entry.id;
@@ -506,28 +637,23 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     }
     bindCardDisclosure(card,field,titleEl,entry);
     renderCardMeta(field,entry);
-    if(workspace&&!picker){
-      treeControls(entry,field('outline'),{catalog:catalogService,workspace,act,busy:controlsDisabled(entry.id),isBlocked:()=>controlsDisabled(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},tagPopover,mutate:async command=>{
+    if(workspace){
+      treeControls(entry,field('outline'),{catalog:catalogService,workspace,act,busy:controlsDisabled(entry.id),isBlocked:()=>controlsDisabled(entry.id),onOpenStudio,onStatus:message=>{status.textContent=message;},onDuplicateRoot:async duplicate=>{await localCatalog();reportAdded([duplicate.id],pendingSummary()||'Template copied.');},tagPopover,mutate:async command=>{
         const change=async()=>{
         if(reader())throw Error('This Library tab is read-only.');
         const next=editLibraryTree(entry,command);
         await workspace.save(next);expanded.add(entry.id);await localCatalog();
-        status.textContent=pendingSummary()||'Template updated.';
+        if(['add','insert','duplicate'].includes(command.type)){
+          reportAdded([entry.id],pendingSummary()||(command.type==='insert'?'Item added to template.':command.type==='duplicate'?'Item copied.':'Template updated.'));
+        }else{
+          status.textContent=pendingSummary()||'Template updated.';
+        }
         };
         if(busy)return change();
         return act(change);
       }});
     }else renderOutline(entry,field('outline'));
-    field('copy').hidden=field('link').hidden=!picker;
     field('rename').hidden=field('delete').hidden=!manager();
-    field('copy').onclick=()=>void act(async()=>{
-      if(await onChoose(entry,'copy')!==false){closed=true;tagPopover.dispose();unwatchCopies?.();onClose();}
-    });
-    field('link').disabled=entry.revision<1||pending.has(entry.id);
-    field('link').title=entry.revision<1?'Save online before linking':'Follows source updates while active';
-    field('link').onclick=()=>void act(async()=>{
-      if(await onChoose(entry,'link')!==false){closed=true;tagPopover.dispose();unwatchCopies?.();onClose();}
-    });
     field('rename').onclick=()=>{
       if(reader()){void act(async()=>{throw Error('This Library tab is read-only.');});return;}
       void openLibraryNodeDialog({
@@ -581,9 +707,14 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
       if(copyId&&entry.id!==copyId&&oldCards.has(entry.id)){
         visible.push(oldCards.get(entry.id));continue;
       }
-      visible.push(renderCard(entry));
+      visible.push(picker?renderPickerRow(entry):renderCard(entry));
     }
     reconcileLibraryCards(visible,oldCards,copyId);
+    if(layout){
+      const current=catalog.find(entry=>entry.id===previewId);
+      if(current)renderInstructionPreview(current,preview);
+      layout.sync();
+    }
     if(!entries.childElementCount){
       const empty=document.createElement('p');empty.className='empty-card class-library-empty';empty.textContent=emptyMessage(term);
       entries.append(empty);
@@ -646,20 +777,21 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
           uploadVideo:videoFile=>stageLibraryVideoLocally(storage,videoFile),
           onProgress:(index,total)=>{status.textContent='Importing '+index+' of '+total+'…';}
         });
-        let savedCount=0;
-        for(const raw of imported.entries){
-          const prepared=exportBranchToLibrary(raw,type,{tags:raw.tags,favorite:raw.favorite});
-          await workspace.save(prepared,{backgroundCommit:true});
-          savedCount++;
-        }
-        await localCatalog();
-        status.textContent=(pendingSummary()||'Imported '+savedCount+' entries.')+(skippedCount?' ('+skippedCount+' identical skipped)':'');
+        await importPreparedLibraryEntries({
+          entries:imported.entries,
+          type,
+          workspace,
+          skippedCount,
+          onLocalSync:localCatalog,
+          pendingSummary,
+          onAdded:reportAdded
+        });
       });
     })();
   }
   function refresh(){
     return act(async()=>{
-      if(workspace){await localCatalog();render();await workspace.refresh();await localCatalog();status.textContent=pendingSummary()||catalog.length+' cached class templates.';return;}
+      if(workspace){await localCatalog();render();await workspace.refresh();await localCatalog();status.textContent=pendingSummary()||catalog.length+' saved '+(catalog.length===1?type:pluralLabel);return;}
     },true);
   }
   async function syncLocal(){
@@ -689,7 +821,7 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     };
   }
   get('close').onclick=()=>{if(canDismiss()){closed=true;tagPopover.dispose();unwatchCopies?.();onClose();}};
-  search.oninput=render;
+  search.oninput=()=>render();
   void refresh();
   return {isBusy:()=>busy,refresh,syncLocal,dismiss:get('close').onclick};
 }

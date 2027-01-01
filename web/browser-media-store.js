@@ -4,12 +4,16 @@ const DATABASE_VERSION = 1;
 const DB_NAME = 'clipresponse-media-content-addressed';
 import {DIGEST_ALG, CHUNK_BYTES, hashChunk, computeContentFingerprint} from '../shared/media-fingerprint.js';
 const sameKey = (a,b) => Array.isArray(a) && Array.isArray(b) && a.length===b.length && a.every((v,i)=>v===b[i]);
-const pendingJob = job => !['synced','discarded'].includes(job.status) ||
-  (job.status!=='discarded' && job.commentPublication && job.commentPublication.state!=='synced');
+const pendingJob = job => !['synced','discarded'].includes(job.status);
 const asPromise = request => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(request.error || new Error('IndexedDB request failed'));
 });
+export const DOMAIN_MEDIA_PIN_PREFIX = 'domain-pending:';
+export const isProtectedDomainPin = pin =>
+  typeof pin === 'string' &&
+  (pin.startsWith(DOMAIN_MEDIA_PIN_PREFIX) || pin.startsWith('student-submission:'));
+
 const makeKey = (owner, id) => String(owner) + ':' + String(id);
 const uuid = () => globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2) + Date.now().toString(36);
 
@@ -355,8 +359,18 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
 
   // Use an existing immutable media record without copying or rewriting its Blob.
   // Job, target attachment, and pins become visible in ONE committed transaction.
-  const attachmentEntry = (mediaId, jobId, destination, mutation) => ({
+  const domainPinForAttachment = (target, targetKey, attachment, mutation) => {
+    if (target?.kind === 'student-submission') {
+      return 'student-submission:' + targetKey + ':' + attachment;
+    }
+    if (mutation?.domainPin || mutation?.studioIntent) {
+      return DOMAIN_MEDIA_PIN_PREFIX + targetKey + ':' + attachment;
+    }
+    return 'attachment:' + targetKey + ':' + attachment;
+  };
+  const attachmentEntry = (mediaId, jobId, destination, mutation, pin = null) => ({
     mediaId, jobId, destination,
+    ...(pin ? {pin} : {}),
     ...(mutation.studioIntent ? {studioIntent: structuredClone(mutation.studioIntent)} : {})
   });
   function acceptMedia({mediaId, destination, target, mutation, owner} = {}) {
@@ -373,7 +387,9 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
       request.onsuccess = () => {
         if (request.result) {
           if (request.result.acceptanceFingerprint !== fingerprint) return fail(new Error('IDEMPOTENCY_KEY_REUSED'));
-          set({mediaId,jobId:String(requestId),localRevision:request.result.localRevision});
+          const attachment = mutation.attachment_token || destination.attachment_token || 'media';
+          const pin = domainPinForAttachment(target, targetKey, attachment, mutation);
+          set({mediaId,jobId:String(requestId),localRevision:request.result.localRevision,pin});
           return;
         }
         const check = media.get(mediaKey);
@@ -388,12 +404,12 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
               return fail(new Error('The target is locked for publication or timed final submission.'));
             const localRevision = (previous?.localRevision || 0) + 1;
             const attachment = mutation.attachment_token || destination.attachment_token || 'media';
-            const pin = 'attachment:' + targetKey + ':' + attachment;
+            const pin = domainPinForAttachment(target, targetKey, attachment, mutation);
             saved.pins = [...new Set([...(saved.pins || []),'upload:' + key,pin])];
             saved.updatedAt = now();
             const record = previous || {key:targetKey,owner:account,target:targetName(target),createdAt:now()};
             record.localRevision = localRevision;
-            record.attachments = {...(record.attachments || {}),[attachment]:attachmentEntry(mediaId,String(requestId),destination,mutation)};
+            record.attachments = {...(record.attachments || {}),[attachment]:attachmentEntry(mediaId,String(requestId),destination,mutation,pin)};
             record.updatedAt = now();
             const job = {key,id:String(requestId),clientRequestId:String(requestId),owner:account,
               mediaId,destination,filename:mutation.filename || destination.filename || null,
@@ -403,8 +419,51 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
               stage:'local_persisted',status:'queued',attempts:0,nextAttemptAt:0,acknowledgedParts:[],
               acceptanceFingerprint:fingerprint,localRevision,createdAt:now(),updatedAt:now()};
             media.put(saved); jobs.add(job); drafts.put(record);
-            set({mediaId,jobId:job.id,localRevision});
+            set({mediaId,jobId:job.id,localRevision,pin});
           };
+        };
+      };
+    });
+  }
+
+  function releaseDraftAttachment({target, attachmentToken, mediaId = null, owner} = {}) {
+    if (!target || !attachmentToken) throw new TypeError('Releasing a draft attachment requires target and attachmentToken.');
+    const account = ownerOf(owner ?? target.accountId);
+    const targetKey = draftKey(target, account);
+    const pinsToDrop = new Set([
+      'attachment:' + targetKey + ':' + attachmentToken,
+      DOMAIN_MEDIA_PIN_PREFIX + targetKey + ':' + attachmentToken,
+      'student-submission:' + targetKey + ':' + attachmentToken
+    ]);
+    return transact(['media', 'drafts'], 'readwrite', (tx, set) => {
+      const drafts = tx.objectStore('drafts');
+      const mediaStore = tx.objectStore('media');
+      const req = drafts.get(targetKey);
+      req.onsuccess = () => {
+        const record = req.result;
+        const entry = record?.attachments?.[attachmentToken] || null;
+        if (entry?.pin) pinsToDrop.add(entry.pin);
+        const resolvedMediaId = mediaId || entry?.mediaId || null;
+        if (record?.attachments && Object.prototype.hasOwnProperty.call(record.attachments, attachmentToken)) {
+          const nextAttachments = {...record.attachments};
+          delete nextAttachments[attachmentToken];
+          record.attachments = nextAttachments;
+          record.updatedAt = now();
+          drafts.put(record);
+        }
+        if (!resolvedMediaId) {
+          set(Boolean(entry));
+          return;
+        }
+        const mReq = mediaStore.get(makeKey(account, resolvedMediaId));
+        mReq.onsuccess = () => {
+          const media = mReq.result;
+          if (media && Array.isArray(media.pins) && media.pins.some(p => pinsToDrop.has(p))) {
+            media.pins = media.pins.filter(p => !pinsToDrop.has(p));
+            media.updatedAt = now();
+            mediaStore.put(media);
+          }
+          set(true);
         };
       };
     });
@@ -701,7 +760,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
           const media = mediaRequest.result;
           jobs.delete(key);
           if (media) {
-            media.pins = (media.pins || []).filter(pin => pin !== 'upload:' + key && pin !== 'comment:' + job.id);
+            media.pins = (media.pins || []).filter(pin => pin !== 'upload:' + key);
             // A second job can own the same logical recording.
             const others=jobs.getAll();
             others.onsuccess=()=>{
@@ -767,7 +826,9 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     // cleanup may remove ALL completed local videos (including synced
     // recordings with stale attachment pins); the general quota evictor keeps
     // its existing conservative behavior.
+    const hasProtectedDomainPin = media => (media.pins || []).some(isProtectedDomainPin);
     const eligible = media => ['downloaded','synced'].includes(media.status) &&
+      !hasProtectedDomainPin(media) &&
       (allowCompleted || (media.disposable && !(media.pins || []).length));
     const account = ownerOf(owner);
     const [media, jobs] = await Promise.all([listMedia(account), listJobs(account)]);
@@ -798,7 +859,7 @@ export function createBrowserMediaStore({ indexedDB = globalThis.indexedDB, dbNa
     return bytes;
   }
 
-  return { open, saveLocal, replaceRecoveryRecording, readRecoveryRecording, clearRecoveryRecording, markAttachmentSynced, markAttachmentFailed, discardUnclaimedAttachment, acceptMedia, saveDraft, readDraft, getDraft, listDrafts,
+  return { open, saveLocal, replaceRecoveryRecording, readRecoveryRecording, clearRecoveryRecording, markAttachmentSynced, markAttachmentFailed, discardUnclaimedAttachment, acceptMedia, releaseDraftAttachment, saveDraft, readDraft, getDraft, listDrafts,
     requestDone, requestSubmit, requestPublish, acknowledgeAction,clearResetFinalIntent,
     stageFinalIntent, readFinalIntent, markFinalAcknowledged, pinOrdinaryPayload, markOrdinaryRejected, getAssetAlias,
     readBlob, fingerprintMedia, promoteFingerprint, attachCachedFingerprint, getMedia, getJob, listJobs, listMedia, listAssetAliases, addPin, removePin,

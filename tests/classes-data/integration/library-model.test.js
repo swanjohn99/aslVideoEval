@@ -23,6 +23,26 @@ function makeAllocator(prefix='id'){
   return ()=>`${prefix}-${++n}`;
 }
 
+function makeLibComment({id, libraryType, entryId, itemId, text, videoId = null}){
+  return {
+    id,
+    owner:{scope:'library',libraryType,entryId,itemId},
+    authorId:'teacher:example',
+    authorRole:'teacher',
+    purpose:'instruction',
+    content:{
+      richText:text?[{type:'p',children:[{type:'text',text}]}]:[],
+      videos:videoId?[{instanceId:'vi-'+id,assetId:videoId}]:[]
+    },
+    status:'published',
+    parentId:null,
+    videoInstanceId:null,
+    timestampMs:null,
+    createdAt:100,
+    updatedAt:100
+  };
+}
+
 function makeAssignmentLibraryEntry(overrides={}){
   return {
     id:'lib-assign-1',
@@ -31,8 +51,10 @@ function makeAssignmentLibraryEntry(overrides={}){
     tags:['week1','asl1'],
     favorite:true,
     revision:2,
-    comments:[{id:'c1',comment_kind:'text',body:'Sign hello clearly.',status:'published',created_at:100}],
-    asset_id:'vid-1',
+    comments:[
+      makeLibComment({id:'c1',libraryType:'assignment',entryId:'lib-assign-1',itemId:'lib-assign-1',text:'Sign hello clearly.'}),
+      makeLibComment({id:'c1-vid',libraryType:'assignment',entryId:'lib-assign-1',itemId:'lib-assign-1',text:'',videoId:'vid-1'})
+    ],
     expected_response_format:'video',
     ...overrides
   };
@@ -46,8 +68,10 @@ function makeLessonLibraryEntry(overrides={}){
     tags:['culture'],
     favorite:false,
     revision:1,
-    comments:[{id:'c2',comment_kind:'text',body:'Read notes.',status:'published',created_at:100}],
-    asset_id:'vid-2',
+    comments:[
+      makeLibComment({id:'c2',libraryType:'lesson',entryId:'lib-lesson-1',itemId:'lib-lesson-1',text:'Read notes.'}),
+      makeLibComment({id:'c2-vid',libraryType:'lesson',entryId:'lib-lesson-1',itemId:'lib-lesson-1',text:'',videoId:'vid-2'})
+    ],
     ...overrides
   };
 }
@@ -75,7 +99,7 @@ function makeUnitLibraryEntry(overrides={}){
         slot_id:'slot-owned-lesson',
         type:'lesson',
         title:'Unit Owned Lesson',
-        comments:[{id:'c3',comment_kind:'text',body:'Owned lesson note',status:'published',created_at:100}]
+        comments:[makeLibComment({id:'c3',libraryType:'unit',entryId:'lib-unit-1',itemId:'slot-item-2',text:'Owned lesson note'})]
       },
       {
         id:'slot-item-3',
@@ -118,7 +142,7 @@ function makeClassLibraryEntry(overrides={}){
             slot_id:'slot-owned-assign',
             type:'assignment',
             title:'Owned Midterm',
-            comments:[{id:'c4',comment_kind:'text',body:'Midterm instructions',status:'published',created_at:100}],
+            comments:[makeLibComment({id:'c4',libraryType:'class',entryId:'lib-class-1',itemId:'owned-assign-node',text:'Midterm instructions'})],
             expected_response_format:'both'
           },
           {
@@ -139,7 +163,7 @@ function makeClassLibraryEntry(overrides={}){
 
 test('Trap 1: definitionRevision excludes link provenance, detach, and freeze metadata',async()=>{
   const entry=makeAssignmentLibraryEntry();
-  const linked=await instantiateFromLibrary(entry,{mode:'link',allocate:makeAllocator('occ')});
+  const linked=await instantiateFromLibrary(entry,{mode:'link',parentCourseId:'c1',allocate:makeAllocator('occ')});
   const rev1=linked.definition_revision;
   assert.equal(await definitionRevision(linked),rev1);
 
@@ -174,7 +198,7 @@ test('Trap 1: definitionRevision excludes link provenance, detach, and freeze me
 });
 
 test('exportBranchToLibrary strips class-only fields and stops at live links',()=>{
-  assert.deepEqual(LIBRARY_TYPES,['class','unit','assignment','lesson']);
+  assert.deepEqual(LIBRARY_TYPES,['class','unit','assignment','lesson','response']);
   const sourceClass={
     id:'c-src',title:'ASL 101 Fall',publication_state:'published',starts_at:1000,ends_at:9000,
     start_origin:'scheduled',end_origin:'scheduled',revision:5,timezone:'America/New_York',deadline_time:'17:00',
@@ -191,8 +215,7 @@ test('exportBranchToLibrary strips class-only fields and stops at live links',()
           {
             id:'a-owned',type:'assignment',title:'Final Video',publication_state:'published',starts_at:5000,ends_at:8000,
             grace_days:3,closes_at:8259200000,close_origin:'scheduled',submission_student_ids:['s1','s2'],
-            comments:[{id:'c-study',comment_kind:'text',body:'Sign 5 sentences.',status:'published',feedback:[{id:'fb1'}]}],
-            asset_id:'vid-a',
+            comments:[{...makeLibComment({id:'c-study',libraryType:'class',entryId:'c-src',itemId:'a-owned',text:'Sign 5 sentences.'}),owner:{scope:'class',classId:'c-src',itemId:'a-owned'}}],
             assessment:{type:'submission',response_mode:'both',continuous_recording:true,timed_recording:true,time_limit_seconds:90,max_attempts:2}
           },
           {
@@ -217,7 +240,7 @@ test('exportBranchToLibrary strips class-only fields and stops at live links',()
   assert.equal(exportedAssign.continuous_recording,undefined);
   assert.equal(exportedAssign.max_attempts,undefined);
   assert.equal(exportedAssign.submission_student_ids,undefined);
-  assert.equal(exportedAssign.comments[0].feedback,undefined);
+  assert.equal(exportedAssign.comments.length,1);
   assert.notEqual(exportedAssign.id,'a-owned');
 
   assert.equal(exported.units[1].items[1].reuse_mode,'link');
@@ -226,17 +249,17 @@ test('exportBranchToLibrary strips class-only fields and stops at live links',()
   assert.throws(()=>validateLibraryEntry({...makeAssignmentLibraryEntry(),starts_at:1000}),/class-only field starts_at/);
   assert.throws(()=>validateLibraryEntry({...makeAssignmentLibraryEntry(),max_attempts:2}),/class-only field max_attempts/);
   assert.throws(()=>validateLibraryEntry({...makeLessonLibraryEntry(),comments_private:true}),/class-only field comments_private/);
-  assert.throws(()=>validateLibraryEntry({...makeAssignmentLibraryEntry(),quiz:{written_response_enabled:false,questions:[],extra:1}}),/unknown extra/);
+  assert.throws(()=>validateLibraryEntry({...makeAssignmentLibraryEntry(),quiz:{written_response_enabled:false,questions:[],extra:1}}),/unknown quiz/);
 
   const legacyCopyUnit={
     id:'u-legacy-copy',title:'Legacy Copy Unit',items:[
-      {id:'lc1',type:'lesson',title:'Copied Lesson',library_id:'lib-lesson-1',reuse_mode:'copy',source:{mode:'copy',library_id:'lib-lesson-1'},comments:[{id:'c-lc',comment_kind:'text',body:'Local edit',status:'published',created_at:1}]}
+      {id:'lc1',type:'lesson',title:'Copied Lesson',library_id:'lib-lesson-1',reuse_mode:'copy',source:{mode:'copy',library_id:'lib-lesson-1'},comments:[{...makeLibComment({id:'c-lc',libraryType:'unit',entryId:'u-legacy-copy',itemId:'lc1',text:'Local edit'}),owner:{scope:'class',classId:'u-legacy-copy',itemId:'lc1'}}]}
     ]
   };
   const exportedLegacy=exportBranchToLibrary(legacyCopyUnit,'unit',{id:'lib-exp-lc',allocate:makeAllocator('lc')});
   assert.equal(exportedLegacy.items[0].reuse_mode,undefined);
   assert.equal(exportedLegacy.items[0].library_id,undefined);
-  assert.equal(exportedLegacy.items[0].comments[0].body,'Local edit');
+  assert.equal(exportedLegacy.items[0].comments[0].content.richText[0].children[0].text,'Local edit');
 });
 
 test('instantiateFromLibrary preserves repeated links with deterministic occurrence IDs and class copy preserves nested links',async()=>{
@@ -247,13 +270,13 @@ test('instantiateFromLibrary preserves repeated links with deterministic occurre
     ['lib-class-1',makeClassLibraryEntry()]
   ]);
 
-  const u1=await instantiateFromLibrary(librariesById.get('lib-unit-1'),{mode:'link',parentCourseId:'class-A',allocate:()=>'unit-occ-A',librariesById});
-  const u2=await instantiateFromLibrary(librariesById.get('lib-unit-1'),{mode:'link',parentCourseId:'class-B',allocate:()=>'unit-occ-B',librariesById});
+  const u1=await instantiateFromLibrary(librariesById.get('lib-unit-1'),{mode:'link',parentCourseId:'class-A',allocate:makeAllocator('unit-occ-A'),librariesById});
+  const u2=await instantiateFromLibrary(librariesById.get('lib-unit-1'),{mode:'link',parentCourseId:'class-B',allocate:makeAllocator('unit-occ-B'),librariesById});
   assert.equal(u1.items.length,3);
   assert.notEqual(u1.items[0].id,u1.items[2].id);
   assert.notEqual(u1.items[0].id,u2.items[0].id);
-  assert.equal(u1.items[0].id,await deterministicOccurrenceId('class-A','unit-occ-A','slot-w1'));
-  assert.equal(u1.items[2].id,await deterministicOccurrenceId('class-A','unit-occ-A','slot-w15'));
+  assert.equal(u1.items[0].id,await deterministicOccurrenceId('class-A','unit-occ-A-1','slot-w1'));
+  assert.equal(u1.items[2].id,await deterministicOccurrenceId('class-A','unit-occ-A-1','slot-w15'));
   assert.equal(u1.items[0].response_mode_override,null);
   assert.equal(u1.items[0].assessment.response_mode,'video');
 
@@ -337,7 +360,7 @@ test('reconcileClassAgainstLibraries handles edits, drafts, deleted sources, ove
   w15.definition_revision=await definitionRevision(w15);
 
   // Edit Library assignment + add new lesson to unit + move owned assignment between units (valid schedule)
-  assignLib.comments=[{id:'c1',comment_kind:'text',body:'Updated instructions',status:'published',created_at:200}];
+  assignLib.comments=[makeLibComment({id:'c1',libraryType:'assignment',entryId:'lib-assign-1',itemId:'lib-assign-1',text:'Updated instructions'})];
   assignLib.expected_response_format='both';
   unitLib.items.push({id:'slot-new-l',slot_id:'slot-new-lesson',type:'lesson',title:'Newly Added Draft Lesson',comments:[]});
 
@@ -347,7 +370,7 @@ test('reconcileClassAgainstLibraries handles edits, drafts, deleted sources, ove
   assert.equal(rec1.course.synced_library_revision,10);
   const updatedW1=rec1.course.units[0].items[0];
   const updatedW15=rec1.course.units[0].items[2];
-  assert.equal(updatedW1.comments[0].body,'Updated instructions');
+  assert.equal(updatedW1.comments[0].content.richText[0].children[0].text,'Updated instructions');
   assert.equal(updatedW1.assessment.max_attempts,2);
   assert.equal(updatedW1.assessment.response_mode,'both'); // inherited null override updated
   assert.equal(updatedW15.assessment.response_mode,'written'); // explicit override preserved
@@ -471,25 +494,25 @@ test('computeDeletionImpact counts active classes and occurrences and skips inac
   const activeCourse={
     id:'c-act',title:'Active',publication_state:'published',starts_at:100,ends_at:10000,
     revision:1,timezone:'UTC',deadline_time:'23:59',tags:[],favorite:false,
-    units:[await instantiateFromLibrary(librariesById.get('lib-unit-1'),{mode:'link',parentCourseId:'c-act',allocate:()=>'u-act',librariesById})]
+    units:[await instantiateFromLibrary(librariesById.get('lib-unit-1'),{mode:'link',parentCourseId:'c-act',allocate:makeAllocator('u-act'),librariesById})]
   };
   const endedCourse={
     ...structuredClone(activeCourse),
     id:'c-ended',
     ends_at:500
   };
-  const uDetachedUnit=await instantiateFromLibrary(librariesById.get('lib-unit-1'),{mode:'link',parentCourseId:'c-detached-unit',allocate:()=>'u-du',librariesById});
+  const uDetachedUnit=await instantiateFromLibrary(librariesById.get('lib-unit-1'),{mode:'link',parentCourseId:'c-detached-unit',allocate:makeAllocator('u-du'),librariesById});
   const detachedUnitCourse=detachLinkInPlace({
     ...structuredClone(activeCourse),
     id:'c-detached-unit',
     units:[uDetachedUnit]
-  },'u-du');
-  const uDetachedItem=await instantiateFromLibrary(librariesById.get('lib-unit-1'),{mode:'link',parentCourseId:'c-detached-item',allocate:()=>'u-di',librariesById});
+  },'u-du-1');
+  const uDetachedItem=await instantiateFromLibrary(librariesById.get('lib-unit-1'),{mode:'link',parentCourseId:'c-detached-item',allocate:makeAllocator('u-di'),librariesById});
   let detachedItemCourse=detachLinkInPlace({
     ...structuredClone(activeCourse),
     id:'c-detached-item',
     units:[uDetachedItem]
-  },'u-di');
+  },'u-di-1');
   detachedItemCourse=detachLinkInPlace(detachedItemCourse,uDetachedItem.items[0].id);
   const impact=computeDeletionImpact({activeClasses:[activeCourse,endedCourse,detachedUnitCourse,detachedItemCourse],targetLibraryId:'lib-assign-1',now:1000});
   assert.equal(impact.class_count,3);
@@ -541,7 +564,7 @@ test('Class Library route is independent of the existing library routes',()=>{
   assert.equal(libraryType('?type=unit'),'composition');
   assert.equal(libraryType('?type=lesson'),'unit');
   assert.equal(libraryType('?type=assignment'),'assignment');
-  assert.equal(libraryType('?type=response'),'response');
+  assert.equal(libraryType('?type=feedback'),'response');
 });
 test('Class Library copies preserve nested links and validate as new drafts in Classes',async()=>{
   const libraries=new Map([
@@ -559,7 +582,7 @@ test('Class Library copies preserve nested links and validate as new drafts in C
   assert.equal(course.ends_at,null);
   assert.notEqual(course.id,source.id);
   assert.equal(course.units[0].items.length,3);
-  assert.equal(course.units[0].items[0].asset_id,'vid-1');
+  assert.equal(course.units[0].items[0].comments[1].content.videos[0].assetId,'vid-1');
   assert.equal(course.library_id,undefined);
   assert.ok(course.units.some(unit=>unit.library_id==='lib-unit-1'));
   assert.ok(course.units.flatMap(unit=>unit.items).some(item=>item.library_id==='lib-assign-1'));
@@ -578,27 +601,60 @@ import {protectedContentChanged} from '../../../shared/classes-data/protected-in
 import {savedWorkRows} from '../../../web/saved-work.js';
 
 test('protected comparison covers nested rich instructions, videos and both kinds of questions',async()=>{
-  const original=makeAssignmentLibraryEntry();
-  original.comments.push({id:'v',asset_id:'video2',feedback:[{id:'t',start:0,end:2,note:'Timed instruction',clips:[]}]},{id:'note',timestamp:1,parent_comment_id:'v',rich_text:[
-    {type:'a',href:'https://example.edu',children:[{type:'text',text:'Read'}]},
-    {type:'attachment',id:'pic',created_at:100}
-  ]},{id:'q',comment_kind:'question',question:{prompt:'Which?',choices:['a','b'],correct_choice:0}});
-  original.quiz={questions:[{id:'checkpoint',timestamp_ms:500,question:'Quiz',choices:['A','B'],correct_choice:0}]};
+  const original=makeAssignmentLibraryEntry({
+    annotations:[
+      {
+        id:'ann-ti',
+        owner:{scope:'library',libraryType:'assignment',entryId:'lib-assign-1',itemId:'lib-assign-1'},
+        authorId:'teacher:example',
+        authorRole:'teacher',
+        purpose:'timedInstruction',
+        videoInstanceId:'vi-c1-vid',
+        timestampMs:1000,
+        content:{richText:[{type:'p',children:[{type:'text',text:'Timed instruction'}]}],videos:[]},
+        status:'published',
+        createdAt:100,
+        updatedAt:100
+      },
+      {
+        id:'ann-q',
+        owner:{scope:'library',libraryType:'assignment',entryId:'lib-assign-1',itemId:'lib-assign-1'},
+        authorId:'teacher:example',
+        authorRole:'teacher',
+        purpose:'quizQuestion',
+        videoInstanceId:'vi-c1-vid',
+        timestampMs:2000,
+        content:{richText:[{type:'p',children:[{type:'text',text:'Which?'}]}],videos:[]},
+        question:{format:'multiple_choice',options:[{id:'o1',text:'a'},{id:'o2',text:'b'}],correctOptionId:'o1'},
+        status:'published',
+        createdAt:100,
+        updatedAt:100
+      }
+    ]
+  });
   const wrap=entry=>({library_type:'class',units:[{items:[entry]}]});
   for(const edit of [
-    x=>x.comments.splice(1,1),x=>x.comments[1].feedback[0].note='Revised',x=>x.comments[1].asset_id='new',x=>x.comments[2].rich_text[0].href+='?changed',
-    x=>x.comments[2].rich_text[1].id='pdf',x=>x.comments[2].timestamp++,x=>x.comments[3].question.choices[1]='c',
-    x=>x.quiz.questions[0].timestamp_ms++,x=>x.comments.push({id:'next',body:'More'})
+    x=>x.comments.splice(1,1),
+    x=>x.comments[0].content.richText[0].children[0].text='Changed',
+    x=>x.comments[1].content.videos[0].assetId='new',
+    x=>x.annotations[0].content.richText[0].children[0].text='Revised',
+    x=>x.annotations[0].timestampMs++,
+    x=>x.annotations[1].question.options[1].text='c',
+    x=>x.annotations[1].timestampMs++,
+    x=>x.comments.push(makeLibComment({id:'next',libraryType:'assignment',entryId:'lib-assign-1',itemId:'lib-assign-1',text:'More'}))
   ]){
     const changed=structuredClone(original);edit(changed);
     assert.ok(protectedContentChanged(wrap(original),wrap(changed)));
     assert.notEqual(await definitionRevision(original),await definitionRevision(changed));
   }
   const metadata=structuredClone(original);
-  metadata.comments[3].question.correct_choice=1;metadata.quiz.questions[0].correct_choice=1;
-  metadata.comments[1].feedback[0].private_note='Private';metadata.comments[2].rich_text[1].created_at++;metadata.comments.reverse();
-  metadata.comments.push({id:'draft',status:'draft',body:'Private'});
-  Object.assign(metadata,{title:'Other',tags:[],favorite:false,expected_response_format:'written',closes_at:5});
+  metadata.annotations.push({
+    ...structuredClone(original.annotations[0]),
+    id:'ann-draft',
+    status:'draft'
+  });
+  metadata.comments.push({...makeLibComment({id:'draft',libraryType:'assignment',entryId:'lib-assign-1',itemId:'lib-assign-1',text:'Private'}),status:'draft'});
+  Object.assign(metadata,{title:'Other',tags:[],favorite:false,expected_response_format:'written'});
   assert.equal(protectedContentChanged(original,metadata),false);
   assert.equal(await definitionRevision(original),await definitionRevision(metadata));
 });
@@ -612,8 +668,8 @@ test('nested linked class and unit copies survive repeated refresh, closed and r
   const read=async(_,ids)=>ids.map(id=>({id,retained:true,authorized:['a','b'],
     started:id===owned.id?['a','b']:id===direct.id?[]:['a']}));
   const sync=course=>prepareLibrarySync({course,librariesById,now:5000},read);
-  entries[0].comments[0].body='New';
-  entries[3].units[1].items[0].comments[0].body='New owned';
+  entries[0].comments[0].content.richText[0].children[0].text='New';
+  entries[3].units[1].items[0].comments[0].content.richText[0].children[0].text='New owned';
   const first=await sync(course);
   assert.equal(first.sync_ops.length,3);
   assert.equal(first.sync_ops.filter(op=>op.newId).length,1);
@@ -627,8 +683,8 @@ test('nested linked class and unit copies survive repeated refresh, closed and r
     assert.equal(original[0].source_deleted,undefined);
     assert.equal(original[0].source_chain,undefined);
   }
-  entries[0].comments[0].body=direct.comments[0].body;
-  entries[3].units[1].items[0].comments[0].body=owned.comments[0].body;
+  entries[0].comments[0].content.richText[0].children[0].text=direct.comments[0].content.richText[0].children[0].text;
+  entries[3].units[1].items[0].comments[0].content.richText[0].children[0].text=owned.comments[0].content.richText[0].children[0].text;
   assert.equal((await sync(course)).sync_ops.length,0);
   assert.equal((await sync(third.course)).sync_ops.length,1);
 });

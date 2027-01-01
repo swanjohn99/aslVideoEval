@@ -9,12 +9,13 @@ export const DEFAULT_FOCUS_COOLDOWN_MS = 5_000;
 export const BACKOFF_JITTER_RATIO = 0.15;
 
 export function createStudioLiveSync({
-  getTarget,
-  onSync,
+  getTarget = null,
+  onSync = null,
   fetchImpl = globalThis.fetch,
+  listenOnline = true,
   win = globalThis.window,
   doc = globalThis.document,
-  nav = globalThis.navigator,
+  nav = /** @type {{onLine:boolean}} */ (globalThis.navigator),
   now = () => Date.now(),
   random = Math.random,
   setTimeoutImpl = globalThis.setTimeout,
@@ -41,7 +42,7 @@ export function createStudioLiveSync({
   let lastActivityAt = now();
   let lastCheckAt = 0;
   let lastCheckedKey = null;
-  let inFlight = null;
+  let inFlight = null, pendingReason=null;
   const etagByKey = new Map();
 
   const isTabFocused = () => {
@@ -113,6 +114,54 @@ export function createStudioLiveSync({
     }, delay);
   }
 
+  function updatePollHeader(res) {
+    const pollHeader = res.headers?.get?.('X-Poll-Interval');
+    if (pollHeader !== null && pollHeader !== undefined && String(pollHeader).trim() !== '') {
+      serverPollSeconds = clampPollSeconds(pollHeader);
+    }
+  }
+
+  async function processLiveResponse(res, url, target, reason) {
+    if (res.status === 401 || res.status === 403) {
+      authPaused = true;
+      clearTimer();
+      return {status: res.status, authPaused: true};
+    }
+    if (res.status === 304) {
+      unchangedStreak = Math.min(unchangedStreak + 1, 8);
+      return {status: 304, changed: false};
+    }
+    if (!res.ok) {
+      unchangedStreak = Math.min(unchangedStreak + 1, 8);
+      return {status: res.status, error: true};
+    }
+    const nextEtag = res.headers?.get?.('ETag');
+    if (nextEtag) rememberEtag(url, nextEtag);
+    const data = await res.json();
+    if (stopped) return {status: 200, changed: false};
+    const result = await onSync?.({data, target, reason});
+    unchangedStreak = result?.changed ? 0 : Math.min(unchangedStreak + 1, 8);
+    return {status: 200, changed: Boolean(result?.changed)};
+  }
+
+  async function executeLiveCheck(url, target, reason) {
+    try {
+      const etag = etagByKey.get(url);
+      const res = await fetchImpl(url, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: etag ? {'If-None-Match': etag} : {}
+      });
+      updatePollHeader(res);
+      lastCheckAt = now();
+      lastCheckedKey = url;
+      return await processLiveResponse(res, url, target, reason);
+    } catch (error) {
+      unchangedStreak = Math.min(unchangedStreak + 1, 8);
+      return {error: error?.message || 'Sync check failed'};
+    }
+  }
+
   async function runCheck(reason = 'manual') {
     const target = getTarget?.();
     if (!canRunNow(target)) {
@@ -129,53 +178,18 @@ export function createStudioLiveSync({
       schedule();
       return {deduped: true};
     }
-    if (inFlight) return inFlight;
+    if (inFlight) {
+      if(!passiveReasons&&reason!=='poll')pendingReason=reason;
+      return inFlight;
+    }
 
     clearTimer();
-    const task = (async () => {
-      try {
-        const etag = etagByKey.get(url);
-        const res = await fetchImpl(url, {
-          credentials: 'same-origin',
-          cache: 'no-store',
-          headers: etag ? {'If-None-Match': etag} : {}
-        });
-        const pollHeader = res.headers?.get?.('X-Poll-Interval');
-        if (pollHeader !== null && pollHeader !== undefined && String(pollHeader).trim() !== '') {
-          serverPollSeconds = clampPollSeconds(pollHeader);
-        }
-        lastCheckAt = now();
-        lastCheckedKey = url;
-
-        if (res.status === 401 || res.status === 403) {
-          authPaused = true;
-          clearTimer();
-          return {status: res.status, authPaused: true};
-        }
-        if (res.status === 304) {
-          unchangedStreak = Math.min(unchangedStreak + 1, 8);
-          return {status: 304, changed: false};
-        }
-        if (!res.ok) {
-          unchangedStreak = Math.min(unchangedStreak + 1, 8);
-          return {status: res.status, error: true};
-        }
-        const nextEtag = res.headers?.get?.('ETag');
-        if (nextEtag) rememberEtag(url, nextEtag);
-        const data = await res.json();
-        if (stopped) return {status: 200, changed: false};
-        const result = await onSync?.({data, target, reason});
-        if (result?.changed) unchangedStreak = 0;
-        else unchangedStreak = Math.min(unchangedStreak + 1, 8);
-        return {status: 200, changed: Boolean(result?.changed)};
-      } catch (error) {
-        unchangedStreak = Math.min(unchangedStreak + 1, 8);
-        return {error: error?.message || 'Sync check failed'};
-      } finally {
-        if (inFlight === task) inFlight = null;
-        schedule();
-      }
-    })();
+    const task = executeLiveCheck(url, target, reason).finally(() => {
+      if (inFlight === task) inFlight = null;
+      const next=pendingReason;pendingReason=null;
+      if(next&&!stopped)void runCheck(next);
+      else schedule();
+    });
     inFlight = task;
     return task;
   }
@@ -241,7 +255,7 @@ export function createStudioLiveSync({
       lastActivityAt = now();
       win?.addEventListener?.('focus', onFocus);
       win?.addEventListener?.('blur', onBlur);
-      win?.addEventListener?.('online', onOnline);
+      if(listenOnline)win?.addEventListener?.('online', onOnline);
       win?.addEventListener?.('offline', onOffline);
       doc?.addEventListener?.('visibilitychange', onVisibilityChange);
       for (const evt of activityEvents) {
@@ -288,7 +302,7 @@ export function createStudioLiveSync({
       clearTimer();
       win?.removeEventListener?.('focus', onFocus);
       win?.removeEventListener?.('blur', onBlur);
-      win?.removeEventListener?.('online', onOnline);
+      if(listenOnline)win?.removeEventListener?.('online', onOnline);
       win?.removeEventListener?.('offline', onOffline);
       doc?.removeEventListener?.('visibilitychange', onVisibilityChange);
       for (const evt of activityEvents) {

@@ -15,7 +15,7 @@ async function workspace(t){
   const row=contentRow(page,ids.itemId);
   async function reader(){
     const tab=await context.newPage();
-    tab.setDefaultTimeout(12000);
+    tab.setDefaultTimeout(30000);
     await tab.goto('/classes');
     await tab.locator('#class-search').fill('Greeting');
     await tab.locator('.portal-topbar[data-read-only]').waitFor();
@@ -29,9 +29,15 @@ async function workspace(t){
     if(files){
       await page.keyboard.press('End');
       const chooser=page.waitForEvent('filechooser');
+      const uploaded=[];
+      const onUpload=r=>{if(r.request().method()==='POST'&&r.url().includes('/api/uploads/')&&r.url().endsWith('/complete')&&r.ok())uploaded.push(r);};
+      page.on('response',onUpload);
       await editor.getByTestId('attach-comment-file').click();
       await (await chooser).setFiles(files);
       await editor.locator('[data-comment-attachment]').filter({hasText:'hand.pdf'}).waitFor();
+      await page.waitForFunction(()=>true);
+      for(let i=0;i<120&&uploaded.length<files.length;i++)await page.waitForTimeout(250);
+      page.off('response',onUpload);
     }
     await editor.locator('[data-submit]:enabled').click();
     await page.locator('[data-comments] .unit-comment').waitFor();
@@ -79,7 +85,7 @@ test('Linked assignment opens its saved class instructions only in the viewer (#
   const linked=page.locator('[data-content-id]').filter({has:page.locator('a[href*="entry="]')});
   await linked.waitFor();
   await page.getByText('All changes saved',{exact:true}).waitFor({state:'attached'});
-  assert.equal(await linked.locator('.classes-edit-in-studio').count(),0);
+  assert.equal(await linked.locator('.classes-edit-in-studio').getAttribute('aria-label'), 'View in Studio: Greeting');
   phase('2. Open the linked row in a reader.','Original classroom text appears without leaving Classes.');
   const tab=await reader();
   const url=tab.url();

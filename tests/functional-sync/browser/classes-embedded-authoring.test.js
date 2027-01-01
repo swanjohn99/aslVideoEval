@@ -24,9 +24,10 @@ test('Staged Classes embedded Authoring launches from row and node editor with z
   // Trace network requests during embedded transition.
   const transitionRequests=[];
   const onRequest=req=>{
-    const url=req.url();
-    if(url.includes('/status')||url.includes('/api/classes-data')){
-      transitionRequests.push(url);
+    const {pathname}=new URL(req.url());
+    const isBackgroundSync=pathname==='/api/classes-data/status'||pathname==='/api/classes-data/teacher/classes/revisions'||pathname.endsWith('/participation');
+    if(!isBackgroundSync&&(pathname.includes('/status')||pathname.startsWith('/api/classes-data'))){
+      transitionRequests.push(req.url());
     }
   };
   page.on('request',onRequest);
@@ -39,7 +40,7 @@ test('Staged Classes embedded Authoring launches from row and node editor with z
   assert.equal(await authoring.locator('#unit-discussion [data-title]').textContent(),
     'Signed introduction', 'Studio must open the selected assignment');
   assert.equal(await authoring.locator('[data-add-instruction]:visible').isEnabled(),true);
-  assert.equal(transitionRequests.length,0,'Embedded transition must not issue extra auth/class requests');
+  assert.equal(transitionRequests.length,0,`Embedded transition must not issue extra auth/class requests: ${transitionRequests.join(', ')}`);
   assert.ok(await page.locator('main.cloud-main').evaluate(el=>el.hidden&&el.inert));
 
   // Return via Back button and verify search is preserved.

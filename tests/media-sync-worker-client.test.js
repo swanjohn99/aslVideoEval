@@ -7,7 +7,7 @@ class MockWorker {
   constructor(url,options){this.url=url;this.options=options;this.calls=[];MockWorker.latest=this;}
   postMessage(message){
     this.calls.push(message);
-    queueMicrotask(()=>this.onmessage({data:{id:message.id,result:message.method==='enqueue'?{id:'job-A'}:true}}));
+    queueMicrotask(()=>this.onmessage({data:{id:message.id,result:message.method==='acceptMedia'?{jobId:'job-A'}:true}}));
   }
   terminate(){this.terminated=true;}
 }
@@ -17,10 +17,12 @@ test('worker RPC preserves structured intent, and delivers independent job notif
   const worker=MockWorker.latest;
   assert.equal(worker.options.type,'module');
   assert.equal(worker.calls[0].method,'init');
-  const intent={target:{id:'assignment-A'},record:{commentId:'c-A'}};
-  const result=await manager.enqueue({blob:new Blob(['video']),commentPublication:intent});
-  assert.equal(result.id,'job-A');
-  assert.deepEqual(worker.calls[1].args[0].commentPublication,intent);
+  const mutation={client_request_id:'job-A',attachment_token:'job-A',domainPin:'domain-pending:job-A',
+    studioIntent:{type:'teacher-feedback',assignment_id:'assignment-A',student_id:'student-A'}};
+  const result=await manager.acceptMedia({mediaId:'media-A',mutation});
+  assert.equal(result.jobId,'job-A');
+  assert.equal(worker.calls[1].method,'acceptMedia');
+  assert.deepEqual(worker.calls[1].args[0].mutation,mutation);
   worker.onmessage({data:{type:'job',job:{id:'job-A',status:'synced'}}});
   assert.equal(seen[0].status,'synced');
   await manager.stop();

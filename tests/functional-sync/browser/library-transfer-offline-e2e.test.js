@@ -164,16 +164,16 @@ test('LIB-3: Real standalone Library ZIP export/import with real MP4, deferred s
   assert.equal(assignRequests.length, 0);
   await waitServerCount(page, 'assignment', 0);
 
-  phase('6', 'Verify Teacher Response Library rejects the Lesson ZIP as well.',
-    'Response Library shows an error and keeps 0 entries.');
-  await page.goto('/library?type=response', {timeout: 45000});
-  await page.locator('#teaching-library-new-entry').waitFor({state: 'visible'});
-  await page.locator('#teaching-library-import-files').setInputFiles(uploadPayload);
+  phase('6', 'Verify Teacher Feedback Library rejects the Lesson ZIP as well.',
+    'Feedback Library shows an error and keeps 0 entries.');
+  await page.goto('/library?type=feedback', {timeout: 45000});
+  await waitLibraryReady(page);
+  await page.locator('[data-library-import-file]').setInputFiles(uploadPayload);
   await page.waitForFunction(() => {
-    const text = document.querySelector('#teaching-library-transfer-status')?.textContent || '';
-    return text.length > 0;
+    const text = (document.querySelector('#notice')?.textContent || '') + ' ' + (document.querySelector('#error')?.textContent || '');
+    return /lesson|feedback|type|match|unable|failed/i.test(text);
   });
-  assert.equal(await page.locator('.teaching-library-item').count(), 0);
+  assert.equal(await page.locator('[data-library-entry-id]').count(), 0);
 });
 
 test('LIB-5: Offline standalone Library edit survives Chromium restart, rejects cross-account leak and retries once after 503', {timeout: 180000}, async t => {

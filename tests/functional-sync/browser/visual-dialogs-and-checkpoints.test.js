@@ -130,13 +130,13 @@ test('VIS-2 interactive dialogs, popovers and menus: containment, hit-test actio
   narrateStep('VIS-2', 6, 6,
     'Opening Teacher Response Library + New entry editor and Studio Library menu at 1024x768.',
     'Title input has usable width, Cancel/Record/Upload buttons pass hit-test, and Studio Library dropdown stays inside viewport.');
-  await gotoPage(page, '/library?type=response');
-  await page.locator('#teaching-library-new-entry').waitFor();
-  await page.locator('#teaching-library-new-entry').click();
-  await page.locator('#teaching-library-preview-panel:not([hidden])').waitFor();
-  await assertMinimumInputWidth(page, '#teaching-library-title', 140, 'Response Library new-entry title 1024x768');
-  await assertActionableByHitTest(page, '#teaching-library-clear', 'Response Library Cancel 1024x768');
-  await assertNoHorizontalOverflow(page, 'Response Library editor 1024x768');
+  await gotoPage(page, '/library?type=feedback');
+  await page.locator('[data-create-template]:enabled').waitFor();
+  await page.locator('[data-create-template]').click();
+  await page.getByTestId('response-editor-title').waitFor();
+  await assertMinimumInputWidth(page, '[data-testid="response-editor-title"]', 140, 'Feedback Library new-entry title 1024x768');
+  await assertActionableByHitTest(page, '[data-testid="response-editor-cancel"]', 'Feedback Library Cancel 1024x768');
+  await assertNoHorizontalOverflow(page, 'Feedback Library editor 1024x768');
 
   await gotoPage(page, '/studio?' + new URLSearchParams({
     view: 'teaching',
@@ -148,7 +148,7 @@ test('VIS-2 interactive dialogs, popovers and menus: containment, hit-test actio
   const libToggle = page.locator('#studio-library-toggle:visible');
   await libToggle.waitFor();
   await libToggle.click();
-  await assertOverlayContained(page, '#studio-library-options:not([hidden])', ['#studio-response-library'], 'Studio Library dropdown 1024x768');
+  await assertOverlayContained(page, '#studio-library-options:not([hidden])', ['#studio-feedback-library'], 'Studio Library dropdown 1024x768');
   await libToggle.click();
 
   assert.deepEqual(tracker.pageErrors, [], 'VIS-2 encountered uncaught page errors');
@@ -216,9 +216,9 @@ test('VIS-3 deterministic checkpoint screenshot capture and audit manifest (no a
   });
   await capture(teacher.page, teacherTracker, {
     name: 'library-response-1024x768',
-    route: '/library?type=response',
+    route: '/library?type=feedback',
     viewport: {width: 1024, height: 768},
-    readySelector: '#teaching-library-search',
+    readySelector: '.class-search input[data-search]',
   });
   await capture(teacher.page, teacherTracker, {
     name: 'teacher-studio-1280x800',

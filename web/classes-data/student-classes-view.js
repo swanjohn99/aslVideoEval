@@ -1,5 +1,6 @@
 import {openClassArchiveExport} from '../class-archive-api.js';
 import {refreshWithReleaseCheck} from '../release-guard.js';
+import {studioConnectivity} from '../studio-connectivity.js';
 // Student Classes view: read-only published/inactive class tree with personal tags & favorites.
 // Shares the per-class student IndexedDB cache (student-studio-store.js) with Student Studio
 // and persists personal tags/favorites separately (student-preferences-store.js).
@@ -52,6 +53,41 @@ export function studentClassesNextBoundary(courses,now=Date.now()){
   return nextScheduleBoundary(dates,now);
 }
 
+function configureStudentPageChrome({user,accountMenu,onManageTags,onRefresh}){
+  document.body.classList.add('classes-student-mode');
+  document.title='My Classes · ClipResponse';
+  const heading=document.querySelector('.classes-title h1');
+  if(heading)heading.textContent='My Classes';
+  const section=document.querySelector('.classes-section');
+  if(section)section.setAttribute('aria-label','Your classes');
+  const backLink=$('classes-back');
+  if(backLink instanceof HTMLAnchorElement){
+    backLink.href='/studio?view=participating';
+    backLink.setAttribute('aria-label','Close My Classes and return to Student Studio');
+    backLink.title='Return to Student Studio';
+  }
+  if(user&&accountMenu){
+    accountMenu.setUser(user,{teacher:false});
+  }
+  for(const id of ['add-class','add-class-from-library','save','discard-reload','correct','tools']){
+    const node=$(id);
+    if(node)node.hidden=true;
+  }
+  const teachingMenu=document.querySelector('.teaching-menu');
+  if(teachingMenu instanceof HTMLElement)teachingMenu.hidden=true;
+  const toolbar=$('classes-header-controls');
+  const manageTagsBtn=button('Manage tags',onManageTags,'secondary classes-student-btn',false);
+  manageTagsBtn.id='student-manage-tags';
+  const refreshBtn=button('Refresh',onRefresh,'secondary classes-student-btn',false);
+  refreshBtn.id='student-refresh';
+  if(toolbar)toolbar.append(manageTagsBtn,refreshBtn);
+  const conflictHost=el('div','classes-student-conflict-host');
+  conflictHost.hidden=true;
+  const dashboard=$('dashboard');
+  if(dashboard)dashboard.prepend(conflictHost);
+  return {conflictHost,dashboard,manageTagsBtn,refreshBtn};
+}
+
 export async function startStudentClasses({
   accountId,
   user=null,
@@ -66,41 +102,12 @@ export async function startStudentClasses({
   studioStore=null,
   preferencesStore=null
 }){
-  document.body.classList.add('classes-student-mode');
-  document.title='My Classes · ClipResponse';
-  const heading=document.querySelector('.classes-title h1');
-  if(heading)heading.textContent='My Classes';
-  const section=document.querySelector('.classes-section');
-  if(section)section.setAttribute('aria-label','Your classes');
-  const backLink=$('classes-back');
-  if(backLink){
-    backLink.href='/studio?view=participating';
-    backLink.setAttribute('aria-label','Close My Classes and return to Student Studio');
-    backLink.title='Return to Student Studio';
-  }
-  if(user&&accountMenu){
-    accountMenu.setUser(user,{teacher:false});
-  }
-
-  // Hide teacher-only controls cleanly.
-  for(const id of ['add-class','add-class-from-library','save','discard-reload','correct','tools']){
-    const node=$(id);
-    if(node)node.hidden=true;
-  }
-  const teachingMenu=document.querySelector('.teaching-menu');
-  if(teachingMenu)teachingMenu.hidden=true;
-
-  const toolbar=$('classes-header-controls');
-  const manageTagsBtn=button('Manage tags',()=>openTagManager(),'secondary classes-student-btn',false);
-  manageTagsBtn.id='student-manage-tags';
-  const refreshBtn=button('Refresh',()=>void refreshWithReleaseCheck(()=>refreshAll()),'secondary classes-student-btn',false);
-  refreshBtn.id='student-refresh';
-  if(toolbar)toolbar.append(manageTagsBtn,refreshBtn);
-
-  const conflictHost=el('div','classes-student-conflict-host');
-  conflictHost.hidden=true;
-  const dashboard=$('dashboard');
-  if(dashboard)dashboard.prepend(conflictHost);
+  const {conflictHost,dashboard,manageTagsBtn,refreshBtn}=configureStudentPageChrome({
+    user,
+    accountMenu,
+    onManageTags:()=>openTagManager(),
+    onRefresh:()=>void refreshWithReleaseCheck(()=>refreshAll())
+  });
 
   const openClasses=new Set(),openUnits=new Set(),searchClasses=new Map(),searchUnits=new Map();
   let projectedCourses=[],prefState=null,uiSelection=null,organizerReady=false,busy=false,loadChain=Promise.resolve();
@@ -146,7 +153,7 @@ export async function startStudentClasses({
     if(!s){label='';}
     else if(s.status==='saving'){label='Saving tags…';}
     else if(s.conflict){label='Tag conflict · Local changes kept';tone='warning';}
-    else if(s.status==='pending-offline'||(s.dirty&&navigator.onLine===false)){label='Tags saved locally · Offline';tone='warning';}
+    else if(s.status==='pending-offline'||(s.dirty&&studioConnectivity.isOffline())){label='Tags saved locally · Offline';tone='warning';}
     else if(s.status==='error'&&s.dirty){label='Tag save pending · Retry when online';tone='warning';}
     else if(s.dirty){label='Saving tags…';}
     else if(s.status==='saved'||s.revision>0){label='Tags saved';tone='success';}
@@ -224,8 +231,12 @@ export async function startStudentClasses({
     onJump:year=>jumpToClassYear($('teaching-classes'),year)
   });
 
+  let refreshQueued=false;
   function refreshOrganizer(){
+    if(refreshQueued)return;
+    refreshQueued=true;
     loadChain=loadChain.catch(()=>{}).then(async()=>{
+      refreshQueued=false;
       await organizer.load(accountId,'participating',coursesWithTagNames());
       organizerReady=true;
       renderRows();
@@ -541,7 +552,7 @@ export async function startStudentClasses({
     if(!silent)onError('');
     renderPreferenceStatus();
     try{
-      if(navigator.onLine===false){
+      if(studioConnectivity.isOffline()){
         setNotice('Offline · Showing cached classes and local tags.');
         return;
       }
@@ -573,6 +584,11 @@ export async function startStudentClasses({
     renderConflictBanner();
     setNotice('Offline · Showing cached classes. Tag edits save locally and sync when reconnected.');
   };
+  const onConnectivityChange=()=>{
+    if(studioConnectivity.isOffline()){onOffline();return;}
+    renderPreferenceStatus();
+    renderConflictBanner();
+  };
   const onOnline=()=>{
     renderPreferenceStatus();
     renderConflictBanner();
@@ -583,19 +599,20 @@ export async function startStudentClasses({
     void classStore.hydrate().then(applyClasses).catch(error=>onError(error.message));
   });
   const onFocus=()=>{
-    if(document.hidden||navigator.onLine===false)return;
+    if(document.hidden||studioConnectivity.isOffline())return;
     void refreshAll({maxAgeMs:SYNC_FOREGROUND_MAX_AGE_MS,silent:true});
   };
   const onVisibility=()=>{
     if(document.visibilityState==='hidden')void prefsStore.flush();
     else{
       void classStore.hydrate().then(applyClasses).catch(error=>onError(error.message));
-      if(navigator.onLine!==false)void refreshAll({maxAgeMs:SYNC_FOREGROUND_MAX_AGE_MS,silent:true});
+      if(!studioConnectivity.isOffline())void refreshAll({maxAgeMs:SYNC_FOREGROUND_MAX_AGE_MS,silent:true});
     }
   };
   const detachListeners=()=>{
     window.removeEventListener('offline',onOffline);
-    window.removeEventListener('online',onOnline);
+    window.removeEventListener('still-studio-connectivity-change',onConnectivityChange);
+    window.removeEventListener('still-studio-online',onOnline);
     window.removeEventListener('focus',onFocus);
     document.removeEventListener('visibilitychange',onVisibility);
     window.removeEventListener('pagehide',onPageHide);
@@ -611,7 +628,8 @@ export async function startStudentClasses({
     prefsStore.close();
   };
   window.addEventListener('offline',onOffline);
-  window.addEventListener('online',onOnline);
+  window.addEventListener('still-studio-connectivity-change',onConnectivityChange);
+  window.addEventListener('still-studio-online',onOnline);
   window.addEventListener('focus',onFocus);
   document.addEventListener('visibilitychange',onVisibility);
   window.addEventListener('pagehide',onPageHide);
@@ -627,8 +645,8 @@ export async function startStudentClasses({
   renderConflictBanner();
   applyClasses(cachedClasses);
 
-  if(navigator.onLine===false){
-    setNotice(projectedCourses.length
+  if(studioConnectivity.isOffline()){
+    setNotice(projectedCourses.length||cachedClasses.lastSyncedAt
       ? `Offline · Showing ${projectedCourses.length} cached class${projectedCourses.length===1?'':'es'}.`
       : 'Offline with no cached classes yet. Open My Classes online once to sync.');
   }else{

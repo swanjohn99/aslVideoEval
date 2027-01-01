@@ -60,7 +60,7 @@ async function exportVideoRef(source,context){
 }
 
 // Generic JSON <-> ZIP translator: walks arbitrary JSON and translates only
-// R2 video references (asset_id/local_id) and attachment nodes into ZIP files.
+// Video references (assetId or asset_id/local_id) and attachment nodes into ZIP files.
 // Inline images (data:image/...) and all library-specific fields stay untouched.
 async function exportJsonValue(value,context,depth=0){
   if(depth>MAX_JSON_DEPTH)throw new Error('Library data nesting is too deep.');
@@ -77,6 +77,7 @@ async function exportJsonValue(value,context,depth=0){
   const out={};
   for(const [key,child] of Object.entries(value)){
     if(key==='local_id'||key==='job_id')continue;
+    if(key==='assetId'){out.assetId=await exportVideoRef(child,context);continue;}
     out[key]=key==='asset_id'?videoPath:await exportJsonValue(child,context,depth+1);
   }
   if(videoPath&&!Object.hasOwn(out,'asset_id'))out.asset_id=videoPath;
@@ -123,11 +124,11 @@ export async function exportLibraryZip(entries,{
   }
 }
 
-function collectArchiveRefs(value,mediaRefs,attachmentRefs,depth=0){
+function collectArchiveRefs(value,mediaRefs,attachmentRefs,depth=0,requiredVideos=null){
   if(depth>MAX_JSON_DEPTH)throw new Error('Library data nesting is too deep.');
   if(!value||typeof value!=='object')return;
   if(Array.isArray(value)){
-    for(const item of value)collectArchiveRefs(item,mediaRefs,attachmentRefs,depth+1);
+    for(const item of value)collectArchiveRefs(item,mediaRefs,attachmentRefs,depth+1,requiredVideos);
     return;
   }
   if(isAttachmentNode(value)){
@@ -140,7 +141,14 @@ function collectArchiveRefs(value,mediaRefs,attachmentRefs,depth=0){
   if(typeof value.asset_id==='string'&&SAFE_MEDIA_PATH.test(value.asset_id)){
     mediaRefs.add(value.asset_id);
   }
-  for(const child of Object.values(value))collectArchiveRefs(child,mediaRefs,attachmentRefs,depth+1);
+  if(Object.hasOwn(value,'assetId')){
+    if(typeof value.assetId!=='string'||!SAFE_MEDIA_PATH.test(value.assetId)){
+      throw new Error('Invalid instructional video path.');
+    }
+    mediaRefs.add(value.assetId);
+    requiredVideos?.add(value.assetId);
+  }
+  for(const child of Object.values(value))collectArchiveRefs(child,mediaRefs,attachmentRefs,depth+1,requiredVideos);
 }
 
 function validateCatalog(parsed,libraryType){
@@ -189,7 +197,11 @@ async function readZipCatalog(file,libraryType){
   catch{throw new Error('Invalid JSON in library.json.');}
   validateCatalog(parsed,libraryType);
   const mediaRefs=new Set(),attachmentRefs=new Set(),warnings=[];
-  for(const entry of parsed.entries)collectArchiveRefs(entry,mediaRefs,attachmentRefs);
+  const requiredVideos=new Set();
+  for(const entry of parsed.entries)collectArchiveRefs(entry,mediaRefs,attachmentRefs,0,requiredVideos);
+  for(const path of requiredVideos){
+    if(!archive.getMeta(path)?.uncompressed)throw new Error('Missing instructional video in archive: '+path);
+  }
   await checkReferences(archive,mediaRefs,'Video',MAX_VIDEO_BYTES,warnings);
   await checkReferences(archive,attachmentRefs,'Attachment',MAX_ATTACHMENT_BYTES,warnings);
   return {archive,parsed,mediaRefs,attachmentRefs,warnings};
@@ -251,20 +263,23 @@ async function importAttachment(node,context){
   return structuredClone(uploaded);
 }
 
+async function uploadArchivedVideo(path,context){
+  if(!context.videos.has(path)){
+    const blob=await context.archive.readBlob(path,{maxBytes:MAX_VIDEO_BYTES});
+    const videoType=blob.type&&blob.type.startsWith('video/')?blob.type:path.endsWith('.webm')?'video/webm':'video/mp4';
+    const file=new File([blob],path.slice('media/'.length),{type:videoType});
+    context.videos.set(path,await context.uploadVideo(file,path));
+  }
+  return context.videos.get(path);
+}
+
 async function applyImportedVideoRef(out,child,context){
   if(typeof child!=='string'||!SAFE_MEDIA_PATH.test(child)||!context.archive.has(child)){
     // Foreign asset IDs from another account are never trusted.
     out.asset_id=null;
     return;
   }
-  let uploaded=context.videos.get(child);
-  if(!uploaded){
-    const blob=await context.archive.readBlob(child,{maxBytes:MAX_VIDEO_BYTES});
-    const videoType=blob.type&&blob.type.startsWith('video/')?blob.type:child.endsWith('.webm')?'video/webm':'video/mp4';
-    const file=new File([blob],child.slice('media/'.length),{type:videoType});
-    uploaded=await context.uploadVideo(file,child);
-    context.videos.set(child,uploaded);
-  }
+  const uploaded=await uploadArchivedVideo(child,context);
   if(uploaded&&typeof uploaded==='object'){
     out.asset_id=uploaded.asset_id??null;
     if(uploaded.local_id)out.local_id=uploaded.local_id;
@@ -287,6 +302,12 @@ async function importJsonValue(value,context,depth=0){
   for(const [key,child] of Object.entries(value)){
     if(key==='local_id'||key==='job_id')continue;
     if(key==='asset_id'){await applyImportedVideoRef(out,child,context);continue;}
+    if(key==='assetId'){
+      const uploaded=await uploadArchivedVideo(child,context);
+      out.assetId=typeof uploaded==='string'?uploaded:uploaded?.asset_id;
+      if(!out.assetId)throw new Error('Instructional video import did not return an asset ID.');
+      continue;
+    }
     out[key]=await importJsonValue(child,context,depth+1);
   }
   return out;

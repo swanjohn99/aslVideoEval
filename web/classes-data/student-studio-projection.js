@@ -14,34 +14,23 @@ function classCategory(course,now){
   return 'current';
 }
 
-function normalizeRichDescription(description){
-  if(Array.isArray(description))return description;
-  if(typeof description==='string'&&description.trim()){
-    return [{type:'paragraph',children:[{text:description}]}];
-  }
-  return [];
-}
-
-function plainDescription(description){
-  if(typeof description==='string')return description;
-  return '';
-}
-
-function projectAssessmentFields(assessment){
-  if(assessment?.type==='quiz'){
+function projectAssessmentFields(assessment, annotations = []){
+  const canonicalQuizQuestions = Array.isArray(annotations)
+    ? annotations.filter(a => a && a.purpose === 'quizQuestion')
+    : [];
+  if(canonicalQuizQuestions.length > 0){
     return {
-      quiz_question_count:Array.isArray(assessment.questions)?assessment.questions.length:0,
+      is_canonical_quiz:true,
       text_response_required:false,
       video_response_required:false,
       extra_time_seconds:null,
       continuous_recording_only:false,
-      max_attempts:1
+      max_attempts:null
     };
   }
   if(assessment?.type==='submission'){
     const mode=assessment.response_mode||'choice';
     return {
-      quiz_question_count:0,
       response_mode:mode,
       text_response_required:true,
       video_response_required:true,
@@ -51,7 +40,6 @@ function projectAssessmentFields(assessment){
     };
   }
   return {
-    quiz_question_count:0,
     response_mode:'choice',
     text_response_required:true,
     video_response_required:true,
@@ -88,109 +76,129 @@ function projectStudioTree(courses=[],assets=[],now=Date.now(),{relationship='pa
         const assignments=[];
         const ordered=[];
 
+        function instructionVideo(studyComments) {
+          const firstInstructionVideo=studyComments.find(c=>c?.purpose==='instruction'&&c.content?.videos?.length)?.content?.videos?.[0]?.assetId??null;
+          const videoAsset=firstInstructionVideo?assetById.get(firstInstructionVideo):null;
+          return videoAsset;
+        }
+
+        function assignmentActivity(item) {
+          const activity=isTeacher?activityByClass?.[course.id]?.[item.id]:null;
+          const studentsStarted=Number(activity?.students_started||0);
+          const studentsSubmitted=Number(activity?.students_submitted||0);
+          return {activity,studentsStarted,studentsSubmitted};
+        }
+
+        function baseItemFields(item,itemIndex,itemPubState) {
+          return {
+            id:item.id,
+            unit_id:unit.id,
+            class_id:course.id,
+            course_name:course.title,
+            schedule_timezone:course.timezone||'UTC',
+            allow_video_comments:course.allow_video_comments!==false,
+            allow_text_comments:course.allow_text_comments!==false,
+            unit_title:unit.title,
+            title:item.title,
+            position:itemIndex,
+            publication_state:itemPubState
+          };
+        }
+
+        function projectLesson(item,itemIndex,{itemPubState,linkedLibrary,studyComments,studyAnnotations}) {
+          const {start:effectiveStart,cutoff:endsAt}=participationWindow(course,unit,item);
+          const scheduled=effectiveStart!==null&&now<effectiveStart;
+          const closed=endsAt!==null&&now>=endsAt;
+          const lesson={
+            ...baseItemFields(item,itemIndex,itemPubState),
+            starts_at:effectiveStart,
+            ends_at:endsAt,
+            effective_starts_at:effectiveStart,
+            scheduled,
+            closed,
+            can_participate:itemPubState==='published'&&!scheduled&&!closed,
+            comments_private:Boolean(item.comments_private),
+            ...(isTeacher&&item.comments_private?{review_counts:activityByClass?.[course.id]?.[item.id]?.review_counts||{remaining:0,reviewed:0,unknown:0}}:{}),
+            class_blobs:true,
+            linked_library:linkedLibrary,
+            comments:studyComments,
+            annotations:studyAnnotations
+          };
+          lessons.push(lesson);
+          unitLessons.push(lesson);
+          ordered.push({kind:'lesson',...lesson,creation_order:itemIndex});
+        }
+
+        function assignmentVersion(item,groupId) {
+          return {
+            group_id:groupId,
+            replacement_group_id:groupId,
+            version:Number.isSafeInteger(item.version)?item.version:1,
+            predecessor_id:item.predecessor_id??null,
+            definition_revision:item.definition_revision??null,
+            content_revision_id:item.definition_revision??null,
+          };
+        }
+
+        function assignmentSchedule(item,itemPubState,{effectiveStart,dueAt,closesAt,scheduled,closed}) {
+          return {
+            starts_at:effectiveStart,
+            release_at:effectiveStart??0,
+            ends_at:dueAt,
+            grace_days:Number.isSafeInteger(item.grace_days)?item.grace_days:0,
+            closes_at:closesAt,
+            close_origin:item.close_origin??null,
+            cutoff_is_scheduled:item.close_origin==='scheduled'||item.closes_at==null||closesAt!==item.closes_at,
+            released:itemPubState==='published',
+            visible:true,
+            scheduled,
+            closed,
+            can_submit:itemPubState==='published'&&!scheduled&&!closed,
+            reason:itemPubState==='draft'?'draft':scheduled?'not_released_yet':closed?'closed':null,
+          };
+        }
+
+        function projectAssignment(item,itemIndex,{itemPubState,linkedLibrary,studyComments,studyAnnotations}) {
+          const {start:effectiveStart,end:dueAt,cutoff:closesAt}=participationWindow(course,unit,item);
+          const scheduled=effectiveStart!==null&&now<effectiveStart;
+          const closed=closesAt!==null&&now>=closesAt;
+          const assessmentFields=projectAssessmentFields(item.assessment, studyAnnotations);
+          const videoAsset = instructionVideo(studyComments);
+          const groupId=item.group_id??item.id;
+          const {activity,studentsStarted,studentsSubmitted} = assignmentActivity(item);
+          const assignment={
+            ...baseItemFields(item,itemIndex,itemPubState),
+            ...assignmentSchedule(item,itemPubState,{effectiveStart,dueAt,closesAt,scheduled,closed}),
+            video_filename:videoAsset?.filename??null,
+            comments:studyComments,
+            annotations:studyAnnotations,
+            ...assessmentFields,
+            assessment:item.assessment??null,
+            ...(isTeacher?{students_started:studentsStarted,students_submitted:studentsSubmitted,student_started:studentsStarted>0,review_counts:activity?.review_counts||{remaining:0,reviewed:0,unknown:0}}:{}),
+            ...assignmentVersion(item,groupId),
+            class_blobs:true,
+            linked_library:linkedLibrary,
+            is_assignment:true,
+            comments_private:true,
+            submission:null,
+            evaluation_attempt:null,
+            content_lifecycle_active:true
+          };
+          assignments.push(assignment);
+          allAssignments.push(assignment);
+          ordered.push({kind:'assignment',...assignment,creation_order:itemIndex});
+        }
+
         rawItems.forEach((item,itemIndex)=>{
           const itemPubState=item.publication_state==='draft'?'draft':'published';
-          const linkMode=item.source?.mode||item.reuse_mode||null;
           const linked=node=>node?.reuse_mode==='copy'||node?.source?.mode==='copy'?false:Boolean(node?.library_id||node?.reuse_mode==='link'||node?.source?.mode==='link');
           const linkedLibrary=linked(item)||linked(unit)||linked(course);
           const studyComments=Array.isArray(item.comments)?item.comments.map(c=>({...c})):[];
+          const studyAnnotations=Array.isArray(item.annotations)?item.annotations.map(a=>({...a})):[];
           if(item.type==='lesson'){
-            const {start:effectiveStart,cutoff:endsAt}=participationWindow(course,unit,item);
-            const scheduled=effectiveStart!==null&&now<effectiveStart;
-            const closed=endsAt!==null&&now>=endsAt;
-            const lesson={
-              id:item.id,
-              unit_id:unit.id,
-              class_id:course.id,
-              course_name:course.title,
-              schedule_timezone:course.timezone||'UTC',
-              allow_video_comments:course.allow_video_comments!==false,
-              allow_text_comments:course.allow_text_comments!==false,
-              unit_title:unit.title,
-              title:item.title,
-              position:itemIndex,
-              publication_state:itemPubState,
-              starts_at:effectiveStart,
-              ends_at:endsAt,
-              effective_starts_at:effectiveStart,
-              scheduled,
-              closed,
-              can_participate:itemPubState==='published'&&!scheduled&&!closed,
-              asset_id:item.asset_id??null,
-              video_replaced_at:item.video_replaced_at??null,
-              comments_private:Boolean(item.comments_private),
-              ...(isTeacher&&item.comments_private?{review_counts:activityByClass?.[course.id]?.[item.id]?.review_counts||{remaining:0,reviewed:0,unknown:0}}:{}),
-              class_blobs:true,
-              linked_library:linkedLibrary,
-              description:normalizeRichDescription(item.description),
-              comments:studyComments
-            };
-            lessons.push(lesson);
-            unitLessons.push(lesson);
-            ordered.push({kind:'lesson',...lesson,creation_order:itemIndex});
+            projectLesson(item,itemIndex,{itemPubState,linkedLibrary,studyComments,studyAnnotations});
           }else if(item.type==='assignment'){
-            const {start:effectiveStart,end:dueAt,cutoff:closesAt}=participationWindow(course,unit,item);
-            const scheduled=effectiveStart!==null&&now<effectiveStart;
-            const closed=closesAt!==null&&now>=closesAt;
-            const assessmentFields=projectAssessmentFields(item.assessment);
-            const videoAsset=item.asset_id?assetById.get(item.asset_id):null;
-            const groupId=item.group_id??item.id;
-            const activity=isTeacher?activityByClass?.[course.id]?.[item.id]:null;
-            const studentsStarted=Number(activity?.students_started||0);
-            const studentsSubmitted=Number(activity?.students_submitted||0);
-            const assignment={
-              id:item.id,
-              unit_id:unit.id,
-              class_id:course.id,
-              course_name:course.title,
-              schedule_timezone:course.timezone||'UTC',
-              allow_video_comments:course.allow_video_comments!==false,
-              allow_text_comments:course.allow_text_comments!==false,
-              unit_title:unit.title,
-              title:item.title,
-              position:itemIndex,
-              publication_state:itemPubState,
-              starts_at:effectiveStart,
-              release_at:effectiveStart??0,
-              ends_at:dueAt,
-              grace_days:Number.isSafeInteger(item.grace_days)?item.grace_days:0,
-              closes_at:closesAt,
-              close_origin:item.close_origin??null,
-              cutoff_is_scheduled:item.close_origin==='scheduled'||item.closes_at==null||closesAt!==item.closes_at,
-              released:itemPubState==='published',
-              visible:true,
-              scheduled,
-              closed,
-              can_submit:itemPubState==='published'&&!scheduled&&!closed,
-              reason:itemPubState==='draft'?'draft':scheduled?'not_released_yet':closed?'closed':null,
-              asset_id:item.asset_id??null,
-              video_replaced_at:item.video_replaced_at??null,
-              video_asset_id:item.asset_id??null,
-              video_filename:videoAsset?.filename??null,
-              description:plainDescription(item.description),
-              instructions:plainDescription(item.description),
-              description_rich:normalizeRichDescription(item.description),
-              comments:studyComments,
-              ...assessmentFields,
-              assessment:item.assessment??null,
-              ...(isTeacher?{students_started:studentsStarted,students_submitted:studentsSubmitted,student_started:studentsStarted>0,review_counts:activity?.review_counts||{remaining:0,reviewed:0,unknown:0}}:{}),
-              group_id:groupId,
-              replacement_group_id:groupId,
-              version:Number.isSafeInteger(item.version)?item.version:1,
-              predecessor_id:item.predecessor_id??null,
-              definition_revision:item.definition_revision??null,
-              content_revision_id:item.definition_revision??null,
-              class_blobs:true,
-              linked_library:linkedLibrary,
-              is_assignment:true,
-              comments_private:true,
-              submission:null,
-              evaluation_attempt:null,
-              content_lifecycle_active:true
-            };
-            assignments.push(assignment);
-            allAssignments.push(assignment);
-            ordered.push({kind:'assignment',...assignment,creation_order:itemIndex});
+            projectAssignment(item,itemIndex,{itemPubState,linkedLibrary,studyComments,studyAnnotations});
           }
         });
 

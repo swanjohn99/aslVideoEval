@@ -39,6 +39,60 @@ function completeBlob(value) {
  * authorize(asset,{signal}) must reject denied access, and optionally return
  * {allowed:true,grant}. Offline grants must be verified independently.
  */
+function validatePlaybackManagerOptions({store, authorize, download, getAccountId, maxConcurrent}) {
+  if (!store || typeof store.readBlob !== 'function' || typeof store.saveLocal !== 'function' ||
+      typeof authorize !== 'function' || typeof download !== 'function' || typeof getAccountId !== 'function') {
+    throw new TypeError('Playback needs store.readBlob/saveLocal, authorize, download, and getAccountId.');
+  }
+  if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1) throw new RangeError('maxConcurrent must be positive.');
+}
+
+function grantMetadataMatchesJob(grant, job, issued, expires, currentNow) {
+  if (!grant) return false;
+  const assetMatch = String(grant.assetId ?? grant.asset_id) === job.info.assetId;
+  const accountMatch = String(grant.accountId ?? grant.account_id) === job.info.accountId;
+  const versionMatch = String(grant.version ?? grant.sourceKey) === job.info.version;
+  const expiry = Math.min(expires, issued + DAY_MS);
+  return assetMatch && accountMatch && versionMatch &&
+    Number.isFinite(issued) && Number.isFinite(expires) &&
+    issued <= currentNow && expiry > currentNow && expires > issued;
+}
+
+function extractAuthorizedFingerprint(result, job) {
+  if (!result || result.asset_id !== job.info.assetId || result.digestAlg !== 'sha256-chunks-10m-v1') return null;
+  if (typeof result.digest !== 'string' || !/^[0-9a-f]{64}$/.test(result.digest)) return null;
+  if (!Number.isSafeInteger(result.size) || result.size <= 0) return null;
+  return {digestAlg: result.digestAlg, digest: result.digest, size: result.size, mime: result.mime || ''};
+}
+
+async function downloadAndStorePlaybackBlob({job, key, notify, download, assertCurrent, store}) {
+  notify(job, {phase: 'downloading', loaded: 0, total: job.asset.size ?? null});
+  const response = await download(job.asset, {
+    signal: job.controller.signal,
+    onProgress: progress => notify(job, {phase: 'downloading', ...progress})
+  });
+  assertCurrent(job);
+  if (response instanceof Response && !response.ok) {
+    if (response.status === 404 || response.status === 410) throw failure('Video no longer available.', 'VIDEO_EXPIRED');
+    throw failure('Video download failed (' + response.status + ').', 'DOWNLOAD_FAILED');
+  }
+  const blob = response instanceof Blob ? response : response instanceof Response ? await response.blob() : null;
+  if (!blob || !blob.size) throw failure('The downloaded video was empty or incomplete.', 'INCOMPLETE_MEDIA');
+  const expected = Number((job.fingerprint && job.fingerprint.size) || job.asset.expectedSize || job.asset.size);
+  if (Number.isFinite(expected) && expected > 0 && blob.size !== expected) {
+    throw failure('The downloaded video size does not match the source.', 'INCOMPLETE_MEDIA');
+  }
+  assertCurrent(job);
+  notify(job, {phase: 'saving', loaded: blob.size, total: blob.size});
+  await store.saveLocal({
+    assetId: key.assetId, version: key.version, accountId: key.accountId,
+    blob, complete: true, state: 'ready', fingerprint: job.fingerprint
+  });
+  assertCurrent(job);
+  notify(job, {phase: 'cached', loaded: blob.size, total: blob.size});
+  return blob;
+}
+
 export function createPlaybackManager({
   store, authorize, download, getAccountId, loadGrant = async () => null,
   saveGrant = async () => {}, verifyOfflineGrant = async () => false,
@@ -49,11 +103,7 @@ export function createPlaybackManager({
   subscribeRevocations, subscribeAccountChanges,
   setTimeoutFn = setTimeout, clearTimeoutFn = clearTimeout,
 } = {}) {
-  if (typeof store?.readBlob !== 'function' || typeof store?.saveLocal !== 'function' ||
-      typeof authorize !== 'function' || typeof download !== 'function' || typeof getAccountId !== 'function') {
-    throw new TypeError('Playback needs store.readBlob/saveLocal, authorize, download, and getAccountId.');
-  }
-  if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1) throw new RangeError('maxConcurrent must be positive.');
+  validatePlaybackManagerOptions({store, authorize, download, getAccountId, maxConcurrent});
 
   let account = String(getAccountId() ?? '');
   const activeSources = new Map(), jobs = new Map(), leases = new Map();
@@ -139,14 +189,10 @@ export function createPlaybackManager({
   async function offlineAuthorization(job) {
     const grant = await loadGrant({...job.info});
     assertCurrent(job);
-    const issued = timestamp(grant?.issuedAt ?? grant?.issued_at);
-    const expires = timestamp(grant?.expiresAt ?? grant?.expires_at);
+    const issued = timestamp(grant && (grant.issuedAt ?? grant.issued_at));
+    const expires = timestamp(grant && (grant.expiresAt ?? grant.expires_at));
     const expiry = Math.min(expires, issued + DAY_MS);
-    if (!grant || String(grant.assetId ?? grant.asset_id) !== job.info.assetId ||
-        String(grant.accountId ?? grant.account_id) !== job.info.accountId ||
-        String(grant.version ?? grant.sourceKey) !== job.info.version ||
-        !Number.isFinite(issued) || !Number.isFinite(expires) || issued > now() || expiry <= now() ||
-        expires <= issued || !(await verifyOfflineGrant(grant, job.asset))) {
+    if (!grantMetadataMatchesJob(grant, job, issued, expires, now()) || !(await verifyOfflineGrant(grant, job.asset))) {
       throw failure('Offline permission has expired or cannot be verified. Connect to the internet.', 'OFFLINE_GRANT_EXPIRED');
     }
     assertCurrent(job);
@@ -155,7 +201,7 @@ export function createPlaybackManager({
     const timer = setTimeoutFn(() => invalidateAsset(job.info.assetId, {
       accountId: job.info.accountId, reason: 'grant-expired',
     }), Math.max(0, expiry - now()));
-    timer?.unref?.();
+    if (timer && timer.unref) timer.unref();
     expiryTimers.set(job.key, timer);
     return true;
   }
@@ -164,7 +210,7 @@ export function createPlaybackManager({
     let result;
     try { result = await authorize(job.asset, {signal: job.controller.signal}); }
     catch (error) {
-      if (error?.status === 401 || error?.status === 403 || error?.code === 'REVOKED') {
+      if ((error && (error.status === 401 || error.status === 403 || error.code === 'REVOKED'))) {
         invalidateAsset(job.info.assetId, {accountId: job.info.accountId, reason: 'revoked'});
         throw failure('Access to this video was revoked.', 'REVOKED');
       }
@@ -172,34 +218,58 @@ export function createPlaybackManager({
       throw error;
     }
     assertCurrent(job);
-    if (result === false || result?.allowed === false) {
+    if (result === false || (result && result.allowed === false)) {
       invalidateAsset(job.info.assetId, {accountId: job.info.accountId, reason: 'revoked'});
       throw failure('Access to this video was revoked.', 'REVOKED');
     }
     // Server retention only governs new downloads. Cached bytes remain
     // authorized while the user retains class access.
-    job.downloadAvailable = result?.download_available !== false;
+    job.downloadAvailable = !result || result.download_available !== false;
     // Only the fresh, successful permission response is trusted for cross-ID reuse.
-    if(result?.asset_id===job.info.assetId && result.digestAlg==='sha256-chunks-10m-v1' &&
-      typeof result.digest==='string' && /^[0-9a-f]{64}$/.test(result.digest) &&
-      Number.isSafeInteger(result.size) && result.size>0)
-      job.fingerprint={digestAlg:result.digestAlg,digest:result.digest,size:result.size,mime:result.mime||''};
+    const fp = extractAuthorizedFingerprint(result, job);
+    if (fp) job.fingerprint = fp;
     stopExpiry(job.key); // A fresh online authorization supersedes any offline deadline.
-    if (result?.grant) {
+    if (result && result.grant) {
       // A failed grant write must not interfere with online playback.
       await saveGrant({...job.info, grant: result.grant}).catch(() => {});
       assertCurrent(job);
     }
     return false;
   }
+  async function revalidateGrant({asset,info}){
+    const current=()=>!destroyed&&account===info.accountId&&activeSources.get(info.identity)===info.key;
+    try{
+      const result=await authorize(asset,{});
+      if(!current())return;
+      if(result===false||result?.allowed===false)invalidateAsset(info.assetId,{reason:'revoked'});
+      else if(result?.grant)await saveGrant({...info,grant:result.grant});
+    }catch(error){
+      if(current()&&([401,403].includes(error?.status)||error?.code==='REVOKED'))
+        invalidateAsset(info.assetId,{reason:'revoked'});
+    }
+  }
   async function runJob(job) {
     notify(job, {phase: 'checking'});
-    const offline = await authorization(job);
-    assertCurrent(job);
     const key = job.info;
+    let granted=false;
+    try{granted=await offlineAuthorization(job);}
+    catch(error){
+      if(isOffline()||error.code!=='OFFLINE_GRANT_EXPIRED')throw error;
+    }
+    if(!granted)await authorization(job);
+    assertCurrent(job);
     const cached = completeBlob(await store.readBlob({assetId: key.assetId, version: key.version, accountId: key.accountId}));
     assertCurrent(job);
-    if (cached) { notify(job, {phase: 'cached', loaded: cached.size, total: cached.size}); return cached; }
+    if(cached){
+      // The signed lease already authorizes these exact bytes. A subsequent
+      // denial still stops active players via the existing invalidation path.
+      if(granted&&!isOffline())void revalidateGrant(job);
+      notify(job,{phase:'cached',loaded:cached.size,total:cached.size});
+      return cached;
+    }
+    if(granted&&!isOffline())await authorization(job);
+    assertCurrent(job);
+    const offline=isOffline();
     if(!offline && job.fingerprint && store.attachCachedFingerprint){
       const reused=completeBlob(await store.attachCachedFingerprint({...key,...job.fingerprint}));
       assertCurrent(job);
@@ -207,28 +277,7 @@ export function createPlaybackManager({
     }
     if (offline || isOffline()) throw failure('This video is not saved on this device.', 'OFFLINE_NOT_CACHED');
     if (job.downloadAvailable === false) throw failure('Video no longer available.', 'VIDEO_EXPIRED');
-    notify(job, {phase: 'downloading', loaded: 0, total: job.asset.size ?? null});
-    const response = await download(job.asset, {signal: job.controller.signal,
-      onProgress: progress => notify(job, {phase: 'downloading', ...progress})});
-    assertCurrent(job);
-    if (response instanceof Response && !response.ok) {
-      if (response.status === 404 || response.status === 410)
-        throw failure('Video no longer available.', 'VIDEO_EXPIRED');
-      throw failure('Video download failed (' + response.status + ').', 'DOWNLOAD_FAILED');
-    }
-    const blob = response instanceof Blob ? response : response instanceof Response ? await response.blob() : null;
-    if (!blob?.size) throw failure('The downloaded video was empty or incomplete.', 'INCOMPLETE_MEDIA');
-    const expected = Number(job.fingerprint?.size ?? job.asset.expectedSize ?? job.asset.size);
-    if (Number.isFinite(expected) && expected > 0 && blob.size !== expected) {
-      throw failure('The downloaded video size does not match the source.', 'INCOMPLETE_MEDIA');
-    }
-    assertCurrent(job);
-    notify(job, {phase: 'saving', loaded: blob.size, total: blob.size});
-    await store.saveLocal({assetId: key.assetId, version: key.version, accountId: key.accountId,
-      blob, complete: true, state: 'ready', fingerprint:job.fingerprint});
-    assertCurrent(job);
-    notify(job, {phase: 'cached', loaded: blob.size, total: blob.size});
-    return blob;
+    return downloadAndStorePlaybackBlob({job, key, notify, download, assertCurrent, store});
   }
   function pump() {
     while (!destroyed && active < maxConcurrent && waiting.length) {

@@ -5,7 +5,7 @@ import {classroom,uploadInstruction,items,player,tile,seek} from '../../helpers/
 test('a real student MP4 needs cached bytes and a current account grant for offline readiness', {timeout:120000}, async t=>{
   const room=await classroom(t);
   await uploadInstruction(room);
-  const asset=(await items(room))[0].comments[0].asset_id;
+  const asset=(await items(room))[0].comments[0].content.videos[0].assetId;
   const {page,context}=room.student;
   await page.goto(room.url);
   await page.locator(tile).click();

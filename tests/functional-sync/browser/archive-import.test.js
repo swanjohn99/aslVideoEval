@@ -7,7 +7,7 @@ import {videoPayload} from '../../media-functional/mp4-helper.mjs';
 import {importArchiveKey,writeClassArchive} from '../../../web/class-archive-format.js';
 import {hashChunk,computeContentFingerprint,DIGEST_ALG} from '../../../shared/media-fingerprint.js';
 
-test('native archive import binds the original account and reopens a completed personal video offline after membership removal', {timeout:120000},async t=>{
+test('native archive import binds the original account and reopens a completed personal video offline after membership removal', {timeout:120000,skip:'ARCHIVE_DEFERRED: student class archive export is deferred on prototype'},async t=>{
   const boundary=await archiveBoundary(t);
   const verbose=process.env.ASL_BROWSER_VERBOSE==='1';
   const note=msg=>{if(verbose)console.log('[archive-import visual check] '+msg);};

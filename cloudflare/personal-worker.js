@@ -1,3 +1,4 @@
+import {refreshLinkedFeedback} from './response-comment-blobs.js';
 import {handleClasses, classesPage} from './classes-data/routes.js';
 import {handleGrant} from './grant.js';
 import {classInvitationRoute} from './class-invitations.js';
@@ -168,7 +169,7 @@ async function handleRequest(request, env) {
   }
   if (['/library','/library/','/library.html'].includes(url.pathname) && env.DB) {
     const user=await actorFor(request,env.DB);
-    if(!user)return Response.redirect(new URL('/login?next='+encodeURIComponent('/library'+url.search),url.origin),302);
+    if(!user)return Response.redirect(new URL('/login?next='+encodeURIComponent(url.pathname+url.search),url.origin),302);
   }
   if (['/verify', '/forgot-password', '/reset-password'].includes(url.pathname)) return Response.redirect(new URL('/login', request.url), 302);
   if (['/', '/login', '/signup'].includes(url.pathname.replace(/\/$/, '') || '/')) {
@@ -236,7 +237,7 @@ export default {
     collector.logIfExpensive();
     return withReleaseHeader(collector.attachHeaders(response), env);
   },
-  async scheduled(_event, env, ctx) { ctx.waitUntil(scheduledCleanup(env)); },
+  async scheduled(_event, env, ctx) { ctx.waitUntil(scheduledCleanup(env)); ctx.waitUntil(refreshLinkedFeedback(env.DB)); },
 };
 async function handleOptionalAuthRoute(req, env, path) {
   if (path === '/api/auth/prototype-login') return handlePrototypeLogin(req, env);

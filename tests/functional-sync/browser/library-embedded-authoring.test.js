@@ -206,8 +206,10 @@ test('All four instructional Libraries use embedded Authoring, guard read-only t
   const linkedId = await linkedNode.getAttribute('data-library-node-id');
   const detachedNode = unitEntry.locator(`[data-library-node-id="${linkedId}"]`);
   await detachedNode.locator('.browser-actions > summary').click();
+  page.once('dialog', d => d.accept());
   await detachedNode.getByTestId('detach-library-node').click();
   await waitLibraryReady(page);
+  await studioButton(detachedNode).waitFor();
   const detachedButtons = studioButton(unitEntry);
   assert.equal(await detachedButtons.count(), 2, 'Detached copy must be editable alongside owned nested lesson');
   await studioButton(detachedNode).click();

@@ -1,9 +1,8 @@
+import {workspaceFetch} from '../studio-connectivity.js';
 // Local-first per-class IndexedDB store and sync client for Student Studio (class_blobs).
 // Reuses the Classes per-class IndexedDB storage and browser Web Worker gunzip.
 import {createIndexedClassStorage, classSyncChannelName, namespaceKey} from './workspace-store.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
-
-import {normalizeLegacyAssignmentDates} from '../../shared/classes-data/model.js';
 
 const API_PREFIX='/api/classes-data';
 const validRevision=value=>Number.isSafeInteger(value)&&value>=0;
@@ -65,7 +64,7 @@ function decodeInWorker(bytes){
   });
 }
 
-export function createStudentBlobTransport({fetchImpl=globalThis.fetch,decode=decodeInWorker}={}){
+export function createStudentBlobTransport({fetchImpl=workspaceFetch,decode=decodeInWorker}={}){
   return {
     async readRevisions(){
       const res=await fetchImpl(API_PREFIX+'/student/classes/revisions?asset_revisions=1',{credentials:'same-origin',cache:'no-store'});
@@ -133,14 +132,14 @@ export function createStudentBlobTransport({fetchImpl=globalThis.fetch,decode=de
 export function createStudentStudioStore({
   accountId,
   origin=globalThis.location?.origin||'http://localhost',
-  storage,
+  storage=undefined,
   transport=createStudentBlobTransport(),
   lockManager=globalThis.navigator?.locks,
   channelFactory=typeof globalThis.BroadcastChannel==='function'?name=>new globalThis.BroadcastChannel(name):null,
   onRemovedAssets=null,
   now=()=>Date.now()
 }){
-  const namespace={environment:'student-studio',origin,accountId:String(accountId),fixture:'class-blobs',schema:1};
+  const namespace={environment:'student-studio',origin,accountId:String(accountId),fixture:'class-blobs',schema:2};
   const db=storage||createIndexedClassStorage(namespace);
   const lockName='clipresponse:student-class-sync:'+namespaceKey(namespace);
   const listeners=new Set();
@@ -159,7 +158,7 @@ export function createStudentStudioStore({
 
   function extractSnapshot(raw){
     const courses=Object.values(raw.classes||{})
-      .map(record=>normalizeLegacyAssignmentDates(record?.course))
+      .map(record=>record?.course)
       .filter(course=>course&&course.publication_state==='published');
     const assets=Array.isArray(raw.meta?.assets)?raw.meta.assets:[];
     return {courses,assets,lastSyncedAt:Number(raw.meta?.student_last_synced_at||0)};

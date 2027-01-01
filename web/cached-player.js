@@ -59,6 +59,32 @@ export function createCachedPlayer({
     disconnectVideo();
     if (forgetAsset) current = null;
   }
+  function reportProgress(progress, request) {
+    if (request !== generation) return;
+    const phase = progress?.phase;
+    const percent = progress?.total > 0 && Number.isFinite(progress.loaded)
+      ? ` ${Math.min(100, Math.floor(progress.loaded / progress.total * 100))}%` : '';
+    if (phase === 'downloading') publish('downloading', `Downloading video…${percent}`, progress);
+    else if (phase === 'saving') publish('saving', 'Saving video to this device…', progress);
+    else if (phase === 'checking') publish('loading', 'Checking access and local cache…', progress);
+  }
+
+  function handleLoadError(error, request) {
+    if (request !== generation || destroyed) return null;
+    if (error?.name === 'AbortError' || error?.code === 'ABORTED') {
+      publish('idle');
+      return null;
+    }
+    disconnectVideo();
+    if (current) {
+      current.retryOnline = ['OFFLINE_NOT_CACHED', 'OFFLINE_GRANT_EXPIRED', 'NETWORK_ERROR'].includes(error.code) ||
+        ['TypeError', 'TimeoutError'].includes(error.name);
+    }
+    publish('error', error.message || 'Video could not be loaded.');
+    onError(error);
+    throw error;
+  }
+
   async function load(asset, {autoplay = false, signal} = {}) {
     if (destroyed) throw new Error('Cached player has been destroyed.');
     stop();
@@ -73,15 +99,7 @@ export function createCachedPlayer({
     try {
       const acquired = await playbackManager.acquireUrl(asset, {
         signal: localController.signal,
-        onProgress: progress => {
-          if (request !== generation) return;
-          const phase = progress?.phase;
-          const percent = progress?.total > 0 && Number.isFinite(progress.loaded)
-            ? ` ${Math.min(100, Math.floor(progress.loaded / progress.total * 100))}%` : '';
-          if (phase === 'downloading') publish('downloading', `Downloading video…${percent}`, progress);
-          else if (phase === 'saving') publish('saving', 'Saving video to this device…', progress);
-          else if (phase === 'checking') publish('loading', 'Checking access and local cache…', progress);
-        },
+        onProgress: progress => reportProgress(progress, request),
       });
       if (request !== generation || destroyed || localController.signal.aborted) {
         acquired.release();
@@ -94,20 +112,16 @@ export function createCachedPlayer({
       if (autoplay) await video.play();
       return acquired.url;
     } catch (error) {
-      if (request !== generation || destroyed) return null;
-      if (error?.name === 'AbortError' || error?.code === 'ABORTED') {
-        publish('idle');
-        return null;
-      }
-      disconnectVideo();
-      publish('error', error.message || 'Video could not be loaded.');
-      onError(error);
-      throw error;
+      return handleLoadError(error, request);
     } finally {
       signal?.removeEventListener('abort', abort);
       if (request === generation) controller = null;
     }
   }
+  function reconnect(){
+    if(!destroyed&&state==='error'&&current?.retryOnline)void retry().catch(()=>{});
+  }
+  globalThis.window?.addEventListener?.('still-studio-online',reconnect);
   function retry() {
     if (destroyed) return Promise.reject(new Error('Cached player has been destroyed.'));
     if (!current) return Promise.reject(new Error('No video to retry.'));
@@ -143,6 +157,7 @@ export function createCachedPlayer({
     if (destroyed) return;
     stop();
     destroyed = true;
+    globalThis.window?.removeEventListener?.('still-studio-online',reconnect);
     unsubscribe();
     video.removeEventListener?.('error', handleVideoError);
     if (ownedStatus) statusElement.remove();

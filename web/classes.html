@@ -10,14 +10,15 @@
 <link rel="stylesheet" data-studio-style media="not all" href="/teacher-studio-navigation.css">
 <link rel="stylesheet" href="/studio-authoring.css"><!-- /html-partial --></head>
 <body class="cloud-portal cloud-classes-mode classes-preview">
-<header class="portal-topbar">
+<header class="portal-topbar workspace-header" data-workspace-header="classes">
 <a class="brand" href="/" aria-label="VisiblyEd ClipResponse home"><span class="brand-mark" aria-hidden="true"><b></b><i></i><i></i><i></i></span><span>VisiblyEd <span class="brand-caption">CLIPRESPONSE</span></span></a>
 <span class="workspace-read-only-label" title="This tab is read-only. Use the editable workspace to make changes. You can browse and compare saved content here."><span aria-hidden="true">🔒</span> Read-only</span>
+<!-- html-partial: workspace-header-nav.html --><nav class="workspace-header-nav" aria-label="Workspace navigation"><a href="/classes" target="_blank" rel="noopener noreferrer" data-workspace-nav="classes" data-testid="header-nav-classes">Classes</a><a href="/studio" target="_blank" rel="noopener noreferrer" data-workspace-nav="studio" data-testid="header-nav-studio">Studio</a></nav><!-- /html-partial -->
 <div id="classes-header-controls" class="classes-toolbar">
 <div class="classes-title"><h1>Classes</h1></div>
 <label class="class-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search selected classes, units, lessons and assignments</span><input id="class-search" type="search" placeholder="Search classes, units, lessons…" autocomplete="off"></label>
 <button id="add-class" class="primary" disabled>Create class</button><button id="add-class-from-library" class="secondary" disabled>Add class from Library</button>
-<details class="teaching-menu"><summary aria-label="More teaching tools">More..</summary><nav aria-label="Teaching tools"><a href="/slide-recorder/">Slide Recorder</a><a id="open-unit-library" href="/library?type=lesson">Lesson Library</a><a id="open-assignment-library" href="/library?type=assignment">Assignment Library</a><a href="/library?type=response">Teacher Response Library</a><a href="/library?type=unit">Unit Library</a><a href="/library?type=class">Class Library</a><button id="refresh" type="button" disabled><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"></path></svg>Refresh workspace</button></nav></details>
+<details class="teaching-menu"><summary aria-label="More teaching tools">More..</summary><nav aria-label="Teaching tools"><a href="/slide-recorder/">Slide Recorder</a><a id="open-unit-library" href="/library?type=lesson">Lesson Library</a><a id="open-assignment-library" href="/library?type=assignment">Assignment Library</a><a href="/library?type=feedback" target="_blank" rel="noopener">Feedback Library</a><a href="/library?type=unit">Unit Library</a><a href="/library?type=class">Class Library</a><button id="refresh" type="button" disabled><svg class="class-menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"></path></svg>Refresh workspace</button></nav></details>
 </div>
 <nav id="account-actions" class="account-actions" aria-label="Account"><button id="save" class="primary" disabled hidden>Save changes</button><button id="discard-reload" type="button" class="secondary" disabled hidden>Discard changes and reload</button><!-- html-partial: background-activity.html --><div id="background-activity" class="activity-host" hidden><button type="button" class="quiet activity-toggle" data-activity-toggle aria-expanded="false" aria-controls="background-activity-panel"><span data-activity-symbol aria-hidden="true">✓</span> Activity <span data-activity-count aria-hidden="true"></span></button><section id="background-activity-panel" class="activity-popup" data-activity-panel aria-label="Background activity" hidden><div class="activity-popup-header"><h2>Activity</h2><button type="button" class="quiet" data-activity-close>× Close</button></div><p class="muted">Background work on this device · <a class="activity-help-link" data-testid="activity-help-link" href="/help#working-offline--pending-uploads" target="_blank" rel="noopener">Offline &amp; sync help</a></p><p data-activity-summary role="status" aria-live="polite"></p><div data-activity-list></div><details data-activity-history><summary>Recently completed (0)</summary><div data-activity-completed></div></details></section></div><!-- /html-partial --><!-- html-partial: account-menu-host.html --><div id="account-menu-host" hidden></div><!-- /html-partial --></nav>
 <a id="classes-back" class="button secondary" href="/studio" aria-label="Close Classes and return to review" title="Return to review">×</a>
@@ -26,6 +27,7 @@
 <section class="classes-notice" aria-label="Workspace status"><p id="notice" role="status" aria-live="polite">Opening local workspace…</p><div id="tools" hidden><button id="correct" class="secondary" hidden>Correct rejected save</button></div><p id="offline-readiness" class="form-note" role="status" hidden></p><p class="form-note"><a id="classes-offline-help" data-testid="classes-offline-help" href="/help?role=teacher#working-offline--teacher-student-capabilities" target="_blank" rel="noopener">Working offline help</a></p><p id="error" role="alert" hidden></p></section>
 <section id="dashboard" hidden><section id="class-organizer" aria-label="Personal class organization" hidden></section><section class="classes-section" aria-label="Classes you teach"><div id="class-search-status" class="form-note" role="status" aria-live="polite"></div><div id="teaching-classes" class="class-grid"></div></section></section>
 </main>
+<div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
 <section data-authoring aria-labelledby="authoring-title" hidden inert>
 <!-- html-partial: studio-authoring.html --><header class="topbar authoring-header">
   <button type="button" class="secondary" data-authoring-back>← Back to workspace</button>
@@ -71,22 +73,6 @@
     </div>
     <div class="unit-empty" hidden>Choose a lesson from the list.</div>
     </div>
-    <section class="unit-quiz-checkpoint" data-quiz-checkpoint hidden>
-    <header>
-    <span class="unit-teacher-badge">Quiz checkpoint</span>
-    <strong data-checkpoint-time>
-    </strong>
-    </header>
-    <p data-checkpoint-prompt>
-    </p>
-    <div class="unit-checkpoint-choices" data-checkpoint-choices>
-    </div>
-    <textarea rows="2" data-checkpoint-text placeholder="Type your answer…" hidden>
-    </textarea>
-    <div class="unit-checkpoint-actions">
-    <button type="button" class="primary small" data-checkpoint-submit>Submit answer</button>
-    </div>
-    </section>
     <div class="unit-timeline">
     <span data-current>00:00</span>
     <input type="range" min="0" max="1" step="0.1" value="0" aria-label="Video timeline">
@@ -131,18 +117,6 @@
     </div>
     <textarea id="unit-comment-body" rows="7" maxlength="2000" placeholder="Share what you noticed…">
     </textarea>
-    <div class="unit-question-box" data-question-box data-authoring-quiz hidden>
-    <label class="unit-question-toggle-label">
-    <input type="checkbox" data-question-toggle> Add as timestamped quiz checkpoint</label>
-    <div class="unit-question-fields" data-question-fields hidden>
-    <label>Choices (one per line; leave blank for open-ended)<textarea rows="3" data-question-choices placeholder="Option A&#10;Option B">
-    </textarea>
-    </label>
-    <label>Correct choice<select data-question-correct>
-    </select>
-    </label>
-    </div>
-    </div>
     <div class="unit-composer-footer">
     <div class="unit-video-compose">
     <button type="button" class="quiet small" data-record-feedback data-authoring-record>Record video</button>
@@ -176,6 +150,7 @@
     </button>
     </h2>
     <button type="button" class="quiet small unit-add-instruction unit-fixed-add-instruction" data-fixed-add-instruction data-add-instruction data-authoring-text aria-controls="unit-stage-composer" hidden>+ Add instruction</button>
+    <button type="button" class="quiet small unit-how-to-edit" data-how-to-edit data-testid="how-to-edit-button" hidden><span aria-hidden="true">ⓘ</span> How to edit</button>
     </div>
     </div>
     </header>
@@ -197,6 +172,19 @@
     </div>
     </div>
     </aside>
+    <dialog class="unit-how-to-edit-dialog" data-how-to-edit-dialog data-testid="how-to-edit-dialog" aria-labelledby="unit-how-to-edit-title">
+    <div class="unit-how-to-edit-card">
+    <header class="unit-how-to-edit-header">
+    <h2 id="unit-how-to-edit-title" data-how-to-edit-title>How to edit</h2>
+    <button type="button" class="quiet small unit-how-to-edit-close" data-how-to-edit-close data-testid="how-to-edit-close">Close</button>
+    </header>
+    <div class="unit-how-to-edit-body" data-how-to-edit-body></div>
+    <footer class="unit-how-to-edit-footer">
+    <button type="button" class="quiet small" data-how-to-edit-retry data-testid="how-to-edit-retry" hidden>Retry</button>
+    <button type="button" class="primary small" data-how-to-edit-close-bottom>Close</button>
+    </footer>
+    </div>
+    </dialog>
   </template><!-- /html-partial -->
 <!-- html-partial: studio-feedback.html -->    <aside id="feedback-panel" class="feedback-panel" hidden>
       <div id="feedback-resize-handle" class="feedback-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize video and feedback panels" aria-valuemin="240" aria-valuemax="720" aria-valuenow="300" tabindex="0"></div>
@@ -213,7 +201,6 @@
         <div id="feedback-text-editor"><label id="feedback-note-editor">Text feedback <span class="optional">optional</span><textarea id="feedback-note" rows="3"></textarea></label></div>
         <p id="feedback-note-display" class="student-feedback-text" hidden></p>
         <div id="published-feedback-text" hidden><label>Text feedback <span class="optional">read-only</span><textarea id="published-feedback-note" rows="3" readonly aria-label="Published text feedback (read-only)" placeholder="No text feedback for this timestamp."></textarea></label></div>
-        <details class="private-details"><summary>Private instructor note</summary><textarea id="private-note" rows="2" aria-label="Private instructor note"></textarea><small>Not included in student feedback.</small></details>
         <div class="row"><button id="done-feedback" type="button" class="primary" hidden>Done</button><button id="feedback-save-library" class="small" type="button" hidden>Save to Library</button><button id="remove-feedback" class="quiet danger">Remove Feedback</button></div>
       </div>
     </aside><!-- /html-partial -->
@@ -228,14 +215,14 @@
           <h2>Questions</h2>
           <div class="authoring-viewer-actions">
             <button type="button" class="secondary small" data-quiz-preview>Preview quiz</button>
-            <button type="button" class="primary small" data-authoring-quiz-add data-testid="panel-add-quick-question">Add Quick Question</button>
+            <button type="button" class="primary small" data-authoring-quiz-add data-testid="panel-add-quick-question">Add quiz question</button>
           </div>
         </div>
         <label class="authoring-quiz-check">
           <input type="checkbox" data-authoring-quiz-written>
           <span>Allow written response alongside quiz</span>
         </label>
-        <p data-authoring-quiz-empty hidden>No questions yet. Choose Add Quick Question to add one at the current video timestamp.</p>
+        <p data-authoring-quiz-empty hidden>No questions yet. Choose Add quiz question to add one at the current video timestamp.</p>
         <ol class="authoring-quiz-list" data-authoring-quiz-list></ol>
         <template data-authoring-quiz-row>
           <li class="authoring-quiz-row">
@@ -251,7 +238,7 @@
           </li>
         </template>
         <div class="authoring-quiz-form" data-authoring-quiz-form hidden>
-          <h3 data-authoring-quiz-form-heading>Add Quick Question</h3>
+          <h3 data-authoring-quiz-form-heading>Add quiz question</h3>
           <label>Question prompt<textarea rows="2" data-authoring-quiz-prompt></textarea></label>
           <div class="authoring-quiz-time-row">
             <label>Timestamp (seconds)<input type="number" min="0" step="0.01" value="0" data-authoring-quiz-seconds></label>
@@ -275,6 +262,11 @@
     <dialog class="studio-quiz-switch-dialog" data-quiz-switch-dialog aria-labelledby="quiz-switch-dialog-title">
       <h2 id="quiz-switch-dialog-title">Change assignment type?</h2>
       <p>All changes specific to the current assignment type will be discarded. This action cannot be undone.</p>
+      <div class="studio-quiz-video-picker" data-quiz-video-picker hidden>
+        <label>Quiz video
+          <select data-quiz-video-select data-testid="quiz-video-select"></select>
+        </label>
+      </div>
       <div class="authoring-editor-actions">
         <button type="button" class="secondary" data-quiz-switch-cancel data-testid="quiz-switch-cancel">Cancel</button>
         <button type="button" class="danger" data-quiz-switch-confirm data-testid="quiz-switch-confirm">Discard and switch</button>
@@ -288,75 +280,6 @@
       <button type="button" data-save>Save question</button>
     </dialog>
 </template><!-- /html-partial -->
-<dialog id="shared-response-library-dialog" aria-label="Teacher Response Library"><div id="teaching-library-host"><!-- html-partial: teaching-library.html --><template id="teaching-library-template">
-<section id="teaching-library-page" class="teaching-library-page" aria-label="Reusable teaching library" hidden>
-<div class="teaching-library-toolbar">
-  <div class="teaching-library-header">
-    <a class="library-brand" href="/" aria-label="VisiblyEd ClipResponse home"><span class="library-brand-mark" aria-hidden="true"><b></b><i></i><i></i><i></i></span>VisiblyEd</a><h1 id="teaching-library-heading">Lesson Library</h1>
-    <label class="library-search"><span aria-hidden="true">⌕</span><input id="teaching-library-search" type="search" placeholder="Search titles and descriptions…" autocomplete="off" aria-label="Search titles and descriptions"></label>
-    <button id="teaching-library-new-entry" class="primary" type="button">+ New entry</button>
-    <details class="library-extra-menu"><summary aria-label="More library tools">More…</summary><div class="library-extra-items">
-      <button id="teaching-library-import" type="button" class="secondary">Import library (.zip)</button>
-      <button id="teaching-library-export" type="button" class="secondary">Export library (.zip)</button>
-      <p class="form-note">Exports all saved entries, videos, attachments, and inline images as a .zip file.</p>
-    </div></details>
-    <div class="library-account-slot"></div><button id="teaching-library-close" class="secondary" type="button" aria-label="Back to Classes" title="Back to Classes">×</button>
-  </div>
-  <div id="teaching-library-tag-filters" class="teaching-library-tag-filters" role="group" aria-label="Filter by tags"><button id="teaching-library-favorites" type="button" class="secondary" aria-pressed="false">☆ Favorites</button></div>
-  <div class="teaching-library-search-row"><span id="teaching-library-count" class="teaching-library-count" aria-live="polite"></span><button id="teaching-library-clear-filters" class="quiet" type="button" hidden>Reset filters</button><span id="teaching-library-transfer-status" class="form-note" role="status" aria-live="polite"></span>
-  <input id="teaching-library-import-files" type="file" accept=".zip,application/zip" hidden></div>
-  <p id="teaching-library-help" class="form-note" hidden></p>
-    <p id="teaching-library-select-hint" class="form-note" hidden></p>
-</div>
-<section class="teaching-library-pending" hidden><h2>Preparing entries</h2><p class="form-note">These entries stay on this device until video sync finishes.</p><div></div></section>
-<div class="teaching-library-scroll"><div id="teaching-library-list" class="teaching-library-list" aria-label="Library entries"><div id="teaching-library-rows"></div></div></div>
-<div id="teaching-library-editor-home">
-  <article id="teaching-library-preview-panel" class="teaching-library-preview-panel" aria-label="Library entry editor" hidden>
-    <div class="library-entry-header">
-      <button id="teaching-library-collapse" type="button" class="secondary library-chevron" aria-expanded="true" aria-controls="teaching-library-editor-body" aria-label="Collapse editor">⌄</button>
-      <div class="library-entry-name"><div class="library-title-line"><span id="teaching-library-entry-type" class="library-content-icons"></span><input id="teaching-library-title" aria-label="Entry title" maxlength="200" autocomplete="off" placeholder="Enter a unique title" aria-describedby="teaching-library-title-help"><button id="teaching-library-rename" type="button" class="library-rename-trigger" aria-label="Rename entry" title="Rename entry">✎</button></div><div id="teaching-library-header-tags" class="library-tag-row"></div></div><div id="teaching-library-header-media" class="library-row-media"><button id="teaching-library-use" type="button" class="primary library-select-entry" disabled>Select</button><button id="teaching-library-record" class="secondary" type="button">Record video</button><button id="teaching-library-upload" class="secondary" type="button">Upload video</button><button id="teaching-library-edit" class="secondary" type="button" aria-expanded="true" aria-controls="teaching-library-editor-body">Edit</button></div>
-      <button id="teaching-library-editor-favorite" class="secondary teaching-library-favorite" type="button" aria-pressed="false" hidden>☆</button>
-      <details id="teaching-library-editor-extra" class="library-extra-menu" hidden><summary>Extra Options</summary><div class="library-extra-items"><button id="teaching-library-duplicate" type="button" class="secondary">Copy</button><button id="teaching-library-delete" type="button" class="secondary danger" hidden>Delete</button></div></details>
-    </div>
-    <div id="teaching-library-title-help" class="teaching-library-title-help" aria-live="polite" hidden>
-            <span id="teaching-library-title-warning"></span>
-            <button type="button" id="teaching-library-open-existing" class="quiet">Open existing entry</button>
-          </div>
-    <div id="teaching-library-editor-body" class="library-editor-body">
-      <div class="teaching-library-preview-layout">
-        <div class="teaching-library-description-section">
-        <label id="teaching-library-description-label" for="teaching-library-description">Description (rich text, inline images)</label>
-        <div class="teaching-library-formatting" role="toolbar" aria-label="Description formatting">
-          <button type="button" data-teaching-format="bold" class="secondary" title="Bold"><strong>B</strong></button>
-          <button type="button" data-teaching-format="italic" class="secondary" title="Italic"><em>I</em></button>
-          <button type="button" data-teaching-format="underline" class="secondary" title="Underline"><u>U</u></button>
-          <button type="button" data-teaching-format="insertUnorderedList" class="secondary" title="Bullet list">• List</button>
-          <button type="button" data-teaching-format="insertOrderedList" class="secondary" title="Numbered list">1. List</button>
-          <button type="button" id="teaching-library-insert-image" class="secondary">Insert image</button>
-          <input id="teaching-library-image-file" type="file" accept="image/*" multiple hidden>
-        </div>
-        <div id="teaching-library-description" class="teaching-library-description-editor"
-          role="textbox" aria-multiline="true" aria-labelledby="teaching-library-description-label"
-          contenteditable="false" data-placeholder="Write lesson instructions, notes, or add images…"></div>
-        <p class="form-note teaching-description-note">Optional if there is a video. Supported: formatted text, lists, up to six inline images, and downloadable files (up to 50 MB each).</p>
-      </div>
-        <div class="teaching-library-player-area"><label>Video</label><video id="teaching-library-preview" playsinline controls preload="none"></video>
-          <p id="teaching-library-empty-preview" class="library-empty-video">No video attached</p>
-          <div class="library-video-actions"><button id="teaching-library-remove-video" class="secondary" type="button" hidden>Remove video</button></div>
-        </div>
-      </div>
-      <div class="teaching-library-assessment-host"></div>
-      <section class="class-settings-section classes-studio-callout"><h3>Studio content</h3><p>Prompt text, video upload/recording, and timestamped comments or quiz checkpoints are edited in Studio.</p><button type="button" class="secondary classes-edit-in-studio">Edit in Studio</button></section>
-      <p id="teaching-library-validation-error" class="teaching-library-error" role="alert" hidden></p>
-      <div class="teaching-library-tools">
-        <span id="teaching-library-sync-status" class="form-note" role="status"></span>
-        <button id="teaching-library-clear" type="button" class="secondary">Cancel</button>
-        <button id="teaching-library-save" type="button" class="primary" disabled>Save</button>
-      </div>
-    </div>
-  </article>
-</div><input id="teaching-library-file" type="file" accept="video/*" hidden></section>
-</template><!-- /html-partial --></div></dialog>
 <!-- html-partial: studio-card.html -->  <template id="studio-comment-card-template">
     <article class="unit-comment"><header></header><p></p><footer><span class="unit-comment-actions"></span></footer></article>
   </template><!-- /html-partial -->
@@ -366,7 +289,7 @@
     <form>
       <header class="class-settings-head"><div><p class="eyebrow"></p><h2></h2></div><button type="button" class="quiet" data-close>×</button></header>
       <div class="class-settings-body">
-        <div class="classes-lock-banner" role="note"><strong></strong><p>Title and schedule updates save on this version. Changing protected assignment settings will close this version to new submissions and create a new draft replacement starting with All students access.</p></div>
+        <div class="classes-lock-banner" role="note"><strong></strong><p>Administrative settings save on this version. Saving changes to protected assignment content creates a new draft for students who haven’t started while keeping participating students on the original.</p></div>
         <section class="class-settings-section" data-editor-section="details"><h3>Details</h3><label><span data-name-label>Name</span><input data-name required maxlength="200"></label></section>
         <section class="class-settings-section classes-studio-callout" data-editor-section="studio-authoring"><h3>Studio content</h3><p></p><button type="button" class="secondary" data-edit-studio>Edit in Studio</button></section>
         <p class="form-note" role="alert"></p>
@@ -460,6 +383,27 @@
       <div class="classes-deadline-preview" aria-live="polite"><div class="classes-deadline-stat"><span class="classes-stat-label">Due date</span><strong class="classes-stat-value" data-academic></strong></div><div class="classes-deadline-stat"><span class="classes-stat-label">Final submission date</span><strong class="classes-stat-value" data-cutoff></strong></div><p class="form-note classes-deadline-manual"></p></div>
     </div>
   </section>
+</template>
+<template id="child-date-reset-template">
+  <dialog class="library-choice-dialog" aria-labelledby="child-date-reset-title">
+    <form method="dialog">
+      <h2 id="child-date-reset-title">Review schedule changes</h2>
+      <p data-reset-summary></p>
+      <p>Resetting removes both start and end dates, including assignment due dates. These items will follow their parent’s schedule. Grace periods and manual submission closures stay in place.</p>
+      <label class="library-choice-card" data-conflict-option>
+        <input type="radio" name="resetDates" value="conflicts" checked>
+        <span><strong>Reset only conflicting schedules (<b data-conflict-count></b>)</strong><small>Keep all other dates.</small></span>
+      </label>
+      <label class="library-choice-card">
+        <input type="radio" name="resetDates" value="all">
+        <span><strong>Reset all child dates (<b data-all-count></b>)</strong><small>Include dates that still fit the new schedule.</small></span>
+      </label>
+      <div class="library-choice-actions">
+        <button class="secondary" type="submit" value="cancel">Cancel</button>
+        <button class="primary" type="submit" value="apply">Apply changes</button>
+      </div>
+    </form>
+  </dialog>
 </template><!-- /html-partial -->
 <!-- html-partial: schedule-slider.html --><template id="schedule-slider-template">
   <div class="schedule-slider-editor">
@@ -682,27 +626,7 @@
 <template id="organizer-sort-header-template"><div class="browser-sort-header" role="group"><button type="button" class="quiet" data-sort="name">Name</button><span class="browser-sort-students">Students</span><button type="button" class="quiet" data-sort="date">Schedule</button><button type="button" class="quiet" data-sort="status">Status</button><span class="browser-sort-actions">Actions</span></div></template><!-- /html-partial -->
 <!-- html-partial: class-library-browser.html --><template id="class-library-browser-template">
   <section class="classes-section class-library-browser" aria-label="Class Library">
-    <header class="portal-topbar teaching-library-toolbar class-library-topbar">
-      <a class="brand class-library-brand" href="/" aria-label="VisiblyEd ClipResponse home"><span class="brand-mark" aria-hidden="true"><b></b><i></i><i></i><i></i></span><span>VisiblyEd <span class="brand-caption">CLIPRESPONSE</span></span></a>
-      <span class="workspace-read-only-label" title="This tab is read-only. Use the editable workspace to make changes. You can browse and compare saved content here."><span aria-hidden="true">🔒</span> Read-only</span>
-      <div class="classes-toolbar class-library-toolbar-controls">
-        <div class="classes-title"><h1>Class Library</h1></div>
-        <label class="class-search"><span aria-hidden="true">⌕</span><span class="sr-only">Search templates</span><input data-search type="search" placeholder="Search class titles" autocomplete="off"></label>
-        <span class="class-library-create-slot" data-create-slot></span>
-        <details class="teaching-menu class-library-more-menu">
-          <summary aria-label="More library tools">More..</summary>
-          <nav aria-label="Library tools">
-            <div class="class-library-nav-links" data-library-nav></div>
-            <button data-refresh type="button" class="secondary">Refresh</button>
-            <button data-library-export type="button" class="secondary" hidden>Export library (.zip)</button>
-            <button data-library-import type="button" class="secondary" hidden>Import library (.zip)</button>
-          </nav>
-        </details>
-        <input data-library-import-file type="file" accept=".zip,application/zip" hidden>
-      </div>
-      <nav class="account-actions class-library-account-slot" data-account-slot aria-label="Account"></nav>
-      <button data-close type="button" class="secondary class-library-close" aria-label="Close Class Library" title="Back to Classes">×</button>
-    </header>
+    <div data-workspace-header-slot></div>
     <div class="class-library-main">
       <nav class="class-library-tabs" data-library-tabs aria-label="Instructional libraries" hidden></nav>
       <div class="class-period-filters class-library-filters" data-library-filters role="group" aria-label="Filter library entries"></div>
@@ -725,8 +649,6 @@
       </div>
       <div class="class-library-entry-meta" data-entry-meta></div>
       <div class="hierarchy-row-actions class-library-entry-actions">
-        <button data-copy type="button" class="primary" hidden>Add as Copy</button>
-        <button data-link type="button" class="secondary" hidden>Add as Link</button>
         <button data-rename type="button" class="secondary" hidden>Rename</button>
         <button data-delete type="button" class="secondary danger" hidden>Delete</button>
       </div>
@@ -738,4 +660,19 @@
 </template><!-- /html-partial -->
 <script type="module" src="/classes-data/preview.js"></script><!-- html-partial: library-confirmation-dialogs.html --><template id="library-impact-dialog-template"><dialog class="library-impact-dialog" aria-labelledby="library-impact-heading"><form method="dialog"><h2 id="library-impact-heading">Save a new version?</h2><p>Students have already started this assignment. Saving these changes will create a new version in the units below.</p><p><strong>Already started:</strong> Students can finish using their original version.</p><p><strong>Not started:</strong> Students receive the updated version.</p><h3>Affected units</h3><ul class="library-impact-list"></ul><div class="library-choice-actions"><button type="submit" value="cancel" class="secondary">Cancel</button><button type="submit" value="confirm" class="primary">Save new version</button></div></form></dialog></template>
 <template id="library-choice-dialog-template"><dialog class="library-choice-dialog" aria-labelledby="library-choice-heading"><form method="dialog"><h2 id="library-choice-heading" data-choice-title></h2><p data-choice-entry></p><p data-choice-question></p><label class="library-choice-card"><input type="radio" name="reuse" value="link" checked><span><strong>Use original</strong><small>Changes made in the library will automatically appear in this class.</small><small>Best for teaching the same material in multiple classes.</small><small data-choice-students hidden>Students who have already started keep their original version.</small></span></label><label class="library-choice-card"><input type="radio" name="reuse" value="copy"><span><strong>Make a separate copy</strong><small data-choice-copy></small><small>Best for adapting material to a particular class.</small></span></label><div class="library-choice-actions"><button type="button" class="secondary" data-choice-cancel>Cancel</button><button type="submit" class="primary" data-choice-submit></button></div></form></dialog></template><!-- /html-partial -->
+<template id="protected-assignment-split-template">
+  <dialog class="library-impact-dialog protected-assignment-split-dialog" aria-labelledby="protected-split-heading">
+    <form method="dialog">
+      <h2 id="protected-split-heading" data-split-title></h2>
+      <p class="form-note" data-split-counts></p>
+      <p data-split-impact><span data-split-impact-lead></span> <strong data-split-impact-emphasis></strong></p>
+      <p data-split-retained></p>
+      <p class="form-note" data-split-manual></p>
+      <div class="library-choice-actions">
+        <button type="submit" value="cancel" class="secondary" data-split-cancel>Cancel</button>
+        <button type="submit" value="confirm" class="primary" data-split-confirm>Edit as new version</button>
+      </div>
+    </form>
+  </dialog>
+</template>
 </body></html>

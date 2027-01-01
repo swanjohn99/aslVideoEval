@@ -1,8 +1,8 @@
 export const FRAME_RATE = 30;
 const even = value => Math.max(2, Math.round(value / 2) * 2);
 
-// Capture the saved final form for one export. Private notes and playback
-// position never enter the renderer; visible captions and media do.
+// Capture the saved final form for one export. The renderer uses visible
+// captions and media and ignores playback position.
 export function videoComposition(submission, assets, library, resolveMedia = id => ({url: `/media/${id}`})) {
   const media = id => {
     const asset = assets.get(id);

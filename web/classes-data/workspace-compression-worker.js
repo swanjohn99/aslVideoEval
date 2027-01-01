@@ -1,4 +1,4 @@
-import {validateSingleClass,validateWorkspace,normalizeLegacyAssignmentDates} from '../../shared/classes-data/model.js';
+import {validateSingleClass,validateWorkspace} from '../../shared/classes-data/model.js';
 import {canonicalClassAssetIds,classAssetSetDigest} from '../../shared/classes-data/asset-set.js';
 import {canonicalJson} from '../../shared/classes-data/contracts.js';
 import {isInactiveClass,projectStudentClass,collectStudentAssetIds,validateStudentClass} from '../../shared/classes-data/class-projection.js';
@@ -9,25 +9,36 @@ import {readParticipation} from './preview-transport.js';
 import {validateLibraryEntry} from '../../shared/classes-data/library-model.js';
 
 const MAX_LIBRARY_JSON_BYTES=10_000_000;
+const encoder=new TextEncoder();
+const decoder=new TextDecoder('utf-8',{fatal:true});
+
+async function gzipText(jsonText,maxJsonBytes,maxCompressedBytes,tooLargeMessage){
+  const raw=encoder.encode(jsonText);
+  if(raw.byteLength>maxJsonBytes)throw Object.assign(Error(tooLargeMessage),{code:'CHUNK_TOO_LARGE'});
+  return readBounded(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip')),maxCompressedBytes);
+}
+
+async function gunzipJson(bytes,maxCompressedBytes,maxJsonBytes,invalidMessage){
+  if(!(bytes instanceof Uint8Array)||!bytes.byteLength||bytes.byteLength>maxCompressedBytes)throw Error(invalidMessage);
+  const raw=await readBounded(new Blob([/** @type {BlobPart} */ (bytes)]).stream().pipeThrough(new DecompressionStream('gzip')),maxJsonBytes);
+  return JSON.parse(decoder.decode(raw));
+}
+
 export async function encodeLibraryEntry(entry){
-  const raw=new TextEncoder().encode(JSON.stringify(validateLibraryEntry(entry)));
-  if(raw.byteLength>MAX_LIBRARY_JSON_BYTES)throw Object.assign(Error('Library entry exceeds size limit'),{code:'CHUNK_TOO_LARGE'});
-  return readBounded(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip')),MAX_PART_SIZE);
+  const validated=validateLibraryEntry(entry,{clone:false,canonicalize:false});
+  return gzipText(JSON.stringify(validated),MAX_LIBRARY_JSON_BYTES,MAX_PART_SIZE,'Library entry exceeds size limit');
 }
 export async function decodeLibraryEntry(bytes){
-  if(!(bytes instanceof Uint8Array)||!bytes.byteLength||bytes.byteLength>MAX_PART_SIZE)throw Error('Invalid compressed Library entry');
-  const raw=await readBounded(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),MAX_LIBRARY_JSON_BYTES);
-  return validateLibraryEntry(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw)));
+  const parsed=await gunzipJson(bytes,MAX_PART_SIZE,MAX_LIBRARY_JSON_BYTES,'Invalid compressed Library entry');
+  return validateLibraryEntry(parsed,{clone:false,canonicalize:false});
 }
 
 async function gzipJsonBytes(jsonText){
-  const raw=new TextEncoder().encode(jsonText);
-  if(raw.length>MAX_JSON_WORKSPACE_BYTES)throw Object.assign(Error('Class exceeds the JSON size limit'),{code:'CHUNK_TOO_LARGE'});
-  return readBounded(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip')),MAX_PART_SIZE);
+  return gzipText(jsonText,MAX_JSON_WORKSPACE_BYTES,MAX_PART_SIZE,'Class exceeds the JSON size limit');
 }
 
 export async function encodeClass(course,now=Date.now()){
-  const validated=await validateSingleClass(normalizeLegacyAssignmentDates(structuredClone(course)));
+  const validated=await validateSingleClass(course,{clone:false});
   const teacher_bytes=await gzipJsonBytes(JSON.stringify(validated));
   const active=isInactiveClass(validated,now)?0:1;
   const studentObj=projectStudentClass(validated);
@@ -39,33 +50,25 @@ export async function encodeClass(course,now=Date.now()){
 
 export async function decodeClass(bytes){
   if(bytes.length>MAX_PART_SIZE)throw Error('Class exceeds compressed size limit');
-  const raw=await readBounded(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),MAX_JSON_WORKSPACE_BYTES);
-  const course=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
-  return validateSingleClass(normalizeLegacyAssignmentDates(course),{validateSchedule:false});
+  const course=await gunzipJson(bytes,MAX_PART_SIZE,MAX_JSON_WORKSPACE_BYTES,'Class exceeds compressed size limit');
+  return validateSingleClass(course,{validateSchedule:false,clone:false});
 }
 
 export async function decodeStudentClass(bytes){
   if(bytes.length>MAX_PART_SIZE)throw Error('Class exceeds compressed size limit');
-  const raw=await readBounded(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),MAX_JSON_WORKSPACE_BYTES);
-  const course=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
-  return validateStudentClass(normalizeLegacyAssignmentDates(course));
+  const course=await gunzipJson(bytes,MAX_PART_SIZE,MAX_JSON_WORKSPACE_BYTES,'Class exceeds compressed size limit');
+  return validateStudentClass(course);
 }
 
 export async function encodeWorkspace(workspace){
   workspace=structuredClone(workspace);
-  for(const course of Array.isArray(workspace?.classes)?workspace.classes:[])normalizeLegacyAssignmentDates(course);
   await validateWorkspace(workspace);
-  const raw=new TextEncoder().encode(JSON.stringify(workspace));
-  if(raw.length>MAX_JSON_WORKSPACE_BYTES)throw Object.assign(Error('Workspace exceeds the JSON size limit'),{code:'CHUNK_TOO_LARGE'});
-  const bytes=await readBounded(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip')),MAX_COMPRESSED_WORKSPACE_BYTES);
+  const bytes=await gzipText(JSON.stringify(workspace),MAX_JSON_WORKSPACE_BYTES,MAX_COMPRESSED_WORKSPACE_BYTES,'Workspace exceeds the JSON size limit');
   const parts=[];for(let i=0;i<bytes.length;i+=MAX_PART_SIZE)parts.push(bytes.slice(i,i+MAX_PART_SIZE));return parts;
 }
 
 export async function decodeWorkspace(bytes){
-  if(bytes.length>MAX_COMPRESSED_WORKSPACE_BYTES)throw Error('Workspace exceeds compressed size limit');
-  const raw=await readBounded(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),MAX_JSON_WORKSPACE_BYTES);
-  const workspace=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
-  for(const course of Array.isArray(workspace?.classes)?workspace.classes:[])normalizeLegacyAssignmentDates(course);
+  const workspace=await gunzipJson(bytes,MAX_COMPRESSED_WORKSPACE_BYTES,MAX_JSON_WORKSPACE_BYTES,'Workspace exceeds compressed size limit');
   await validateWorkspace(workspace);return workspace;
 }
 

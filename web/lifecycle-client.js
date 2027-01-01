@@ -5,7 +5,7 @@ import {canonicalLifecycleJson,assertContentLifecycleCapabilities} from './lifec
 import {createLocalReviewStore,chooseReviewWinner} from './review-local-store.js';
 import {studioConnectivity} from './studio-connectivity.js';
 import {localThumbnailUrl} from './local-thumbnails.js';
-import {createTeacherFeedbackController,createReviewDraftStore,reviewDocument,reviewPendingWorkflowIds,hasPublicFeedback} from './teacher-feedback-controller.js';
+import {createTeacherFeedbackController,createReviewDraftStore,feedbackDocument,hasPublicFeedback} from './teacher-feedback-controller.js';
 import {mountStudentAssignmentReview,clearStudentAssignmentReview} from './student-assignment-review.js';
 
 // The page facade owns one coordinator per authenticated account. Controllers
@@ -153,17 +153,7 @@ export function createLifecycleClient(storage) {
     return asset;
   }
   function documentFor(item) {
-    const doc=reviewDocument(item);
-    const convert=clip=>{
-      if(clip?.library_id===null)delete clip.library_id;
-      if(clip?.workflow_id){delete clip.asset_id;delete clip.job_id;return;}
-      if(!String(clip?.asset_id||'').startsWith('local:'))return;
-      const record=storage.records.get(clip.asset_id);
-      if(!record?.job_id)throw new Error('The feedback recording is not durably queued.');
-      clip.job_id=record.job_id;delete clip.asset_id;
-    };
-    doc.feedback.forEach(row=>row.clips?.forEach(convert));convert(doc.correction);convert(doc.whole_video_correction);
-    return doc;
+    return feedbackDocument(item);
   }
   function review(item) {
     if(!item?.asset_id || item.published)return null;
@@ -455,9 +445,10 @@ export function createLifecycleClient(storage) {
         }
       }
     }
-    const drafts=await session.store.listDrafts(accountId);
+    const [drafts,localMedia,jobs]=await Promise.all([
+      session.store.listDrafts(accountId),session.store.listMedia(accountId),session.store.listJobs(accountId)
+    ]);
     retainedDrafts=drafts;
-    const localMedia=await session.store.listMedia(accountId),jobs=await session.store.listJobs(accountId);
     for(const media of localMedia) {
       const job=jobs.find(j=>j.mediaId===media.id);
       if(!job)continue;

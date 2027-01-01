@@ -154,7 +154,7 @@ test('BTN-4: Feedback Upload and Add from Library guard stale marker switches an
   // Supply file after target changed -> must not attach to marker 1
   await chooser.setFiles(await videoPayload('alternate'));
   await page.waitForTimeout(500);
-  assert.equal(await field('feedback-save-library').isVisible(), false, 'Stale file chooser must NOT attach clip to switched marker');
+  assert.equal(await field('feedback-clip-video').getAttribute('data-evaluation-asset') || '', '', 'Stale file chooser must NOT attach clip to switched marker');
 
   // Now test real upload on marker 1 with initial preflight 503 failure, then retry
   let preflightCalls = 0;
@@ -168,7 +168,7 @@ test('BTN-4: Feedback Upload and Add from Library guard stale marker switches an
   await (await secondChooser).setFiles(await videoPayload('alternate'));
   // Retry button or error status should appear, then retry succeeds
   const statusEl = field('panel').locator('[role="status"]');
-  await statusEl.filter({hasText: /Simulated BTN-4 preflight outage|Synchronizing|not synchronized|failed/i}).waitFor({timeout: 30000});
+  await statusEl.filter({hasText: /Simulated BTN-4 preflight outage|Synchronizing|not synchronized|failed|saved on this device/i}).waitFor({timeout: 30000});
   await context.unroute('**/api/media/preflight');
   const retryBtn = field('panel').locator('[role="status"] + button');
   if (await retryBtn.isVisible() && await retryBtn.isEnabled()) {
@@ -184,7 +184,7 @@ test('BTN-4: Feedback Upload and Add from Library guard stale marker switches an
       await (await thirdChooser).setFiles(await videoPayload('alternate'));
     }
   }
-  await field('panel').getByText('Feedback video attached.', {exact: true}).waitFor({timeout: 60000});
+  await field('panel').getByText(/Feedback video (attached|saved on this device)/i).waitFor({timeout: 60000});
   await field('done-feedback').click();
   await field('panel').waitFor({state: 'hidden'});
 

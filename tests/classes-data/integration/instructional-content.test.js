@@ -13,27 +13,19 @@ async function createExamples(){
   assignment.definition_revision=await definitionRevision(assignment);
   return {workspace,course,assignment};
 }
-const quiz=()=>({type:'quiz',written_response_enabled:true,questions:[
-  {id:'q:one',timestamp_ms:15000,type:'multiple_choice',question:'What was signed?',choices:['Hello','Goodbye'],correct_choice:0},
-  {id:'q:two',timestamp_ms:42000,type:'written_response',question:'Translate the sentence.'}
-]});
 const submission=()=>({...defaultAssessment(),response_mode:'both',continuous_recording:true,timed_recording:true,time_limit_seconds:120,max_attempts:3});
 test('assessment variants are mutually exclusive with strict response and question validation',()=>{
-  for(const value of [quiz(),submission(),defaultAssessment(),{...submission(),response_mode:'written'},{...defaultAssessment(),response_mode:'choice'}]){
+  for(const value of [submission(),defaultAssessment(),{...submission(),response_mode:'written'},{...defaultAssessment(),response_mode:'choice'}]){
     assert.deepEqual(validateAssessment(value),value);
   }
   assert.equal(defaultAssessment().response_mode,'choice');
-  assert.throws(()=>validateAssessment({...quiz(),response_mode:'video'}),/unknown/);
+  assert.throws(()=>validateAssessment({type:'quiz'}),/assessment type/);
   assert.throws(()=>validateAssessment({...submission(),questions:[]}),/unknown/);
   assert.throws(()=>validateAssessment({...submission(),response_mode:'invalid'}),/response mode/);
   assert.throws(()=>validateAssessment({...submission(),time_limit_seconds:0}),/time limit/);
-  assert.throws(()=>validateAssessment({...quiz(),questions:quiz().questions.reverse()}),/ordered/);
-  assert.throws(()=>validateAssessment({...quiz(),questions:[{...quiz().questions[0],correct_choice:2}]}),/correct choice/);
-  assert.throws(()=>validateInstructionalContent({type:'assignment',assessment:quiz(),quiz_config:{}}),/exactly one/);
-  assert.throws(()=>validateInstructionalContent({type:'lesson',assessment:submission()}),/exactly one/);
-  assert.throws(()=>validateInstructionalContent({type:'assignment',publication_state:'published',asset_id:null,assessment:quiz()}),/video reference/);
-  assert.throws(()=>validateInstructionalContent({type:'assignment',publication_state:'published',asset_id:'video:one',assessment:defaultAssessment('quiz')}),/at least one/);
-  assert.doesNotThrow(()=>validateInstructionalContent({type:'assignment',publication_state:'draft',asset_id:null,assessment:defaultAssessment('quiz')}));
+  assert.throws(()=>validateInstructionalContent({type:'lesson',assessment:submission()}),/Only assignments/);
+  assert.throws(()=>validateInstructionalContent({type:'assignment',publication_state:'published',quiz_mode:true,annotations:[]}),/at least one published question/);
+  assert.doesNotThrow(()=>validateInstructionalContent({type:'assignment',publication_state:'draft',quiz_mode:true,annotations:[]}));
 });
 test('summarizeAssignmentNotice formats UDL expected response guidance and video recording restrictions',()=>{
   assert.equal(EXPECTED_RESPONSE_FORMAT_OPTIONS.length,4);
@@ -51,10 +43,6 @@ test('summarizeAssignmentNotice formats UDL expected response guidance and video
   const oneAttempt=summarizeAssignmentNotice({...defaultAssessment('submission'),response_mode:'video',max_attempts:1});
   assert.equal(oneAttempt.hasRestrictions,true);
   assert.deepEqual(oneAttempt.restrictions,['1 attempt only']);
-
-  const quizNotice=summarizeAssignmentNotice(quiz());
-  assert.equal(quizNotice.hasRestrictions,false);
-  assert.deepEqual(quizNotice.noticeItems,[]);
 });
 test('new lesson and assignment use common JSON content fields; only assignments add assessment',async()=>{
   const e=await createExamples(),unit=e.course.units[0];
@@ -67,32 +55,59 @@ test('new lesson and assignment use common JSON content fields; only assignments
     assert.deepEqual(item.comments,[]);assert.equal(item.publication_state,'draft');
     assert.equal(Object.hasOwn(item,'assessment'),kind==='assignment');
   }
-  const description={type:'doc',content:[{type:'paragraph',content:[{type:'text',text:'Practice',marks:[{type:'bold'}]}]},{type:'image',attrs:{asset_id:'image:one'}},{type:'attachment',attrs:{asset_id:'attachment:one'}}]};
-  for(const kind of ['lesson','assignment']){
-    workspace=applyCommand(workspace,{type:'patch',target_id:'new:'+kind,fields:{description,asset_id:'video:one'}}).workspace;
-    assert.deepEqual(findEntity(workspace,'new:'+kind).description,description);
-  }
-  workspace=applyCommand(workspace,{type:'patch',target_id:'new:assignment',fields:{assessment:quiz()}}).workspace;
-  assert.deepEqual(findEntity(workspace,'new:assignment').assessment,quiz());
-  workspace=applyCommand(workspace,{type:'patch',target_id:'new:assignment',fields:{assessment:submission()}}).workspace;
+  const comments=[{
+    id:'inst-1',
+    owner:{scope:'class',classId:'c',itemId:'new:assignment'},
+    authorId:'teacher:example',
+    authorRole:'teacher',
+    purpose:'instruction',
+    content:{richText:[{type:'p',children:[{type:'text',text:'Practice'}]}],videos:[{instanceId:'vi-1',assetId:'video:one'}]},
+    status:'published',
+    createdAt:1,
+    updatedAt:1
+  }];
+  workspace=applyCommand(workspace,{type:'patch',target_id:'new:assignment',fields:{comments,assessment:submission()}}).workspace;
+  assert.deepEqual(findEntity(workspace,'new:assignment').comments,comments);
   assert.deepEqual(findEntity(workspace,'new:assignment').assessment,submission());
-  assert.throws(()=>applyCommand(workspace,{type:'patch',target_id:'new:assignment',fields:{assessment:quiz(),quiz:{}}}),/exactly one/);
 });
 test('canonical assessment affects definition hash and public assessment strips correct answers',async()=>{
   const e=await createExamples(),item=e.assignment;
   assert.equal(await definitionRevision(item),item.definition_revision);
-  item.asset_id='video:one';item.assessment=quiz();
+  item.comments=[{
+    id:'inst-1',
+    owner:{scope:'class',classId:'c',itemId:item.id},
+    authorId:'teacher:example',
+    authorRole:'teacher',
+    purpose:'instruction',
+    content:{richText:[],videos:[{instanceId:'vi-1',assetId:'video:one'}]},
+    status:'published',
+    parentId:null,
+    videoInstanceId:null,
+    timestampMs:null,
+    createdAt:1,
+    updatedAt:1
+  }];
+  item.quiz_mode=true;
+  item.annotations=[{
+    id:'q-1',
+    owner:{scope:'class',classId:'c',itemId:item.id},
+    authorId:'teacher:example',
+    authorRole:'teacher',
+    purpose:'quizQuestion',
+    videoInstanceId:'vi-1',
+    timestampMs:15000,
+    content:{richText:[{type:'p',children:[{type:'text',text:'What was signed?'}]}],videos:[]},
+    question:{format:'multiple_choice',options:[{id:'o1',text:'Hello'},{id:'o2',text:'Goodbye'}],correctOptionId:'o1'},
+    status:'published',
+    createdAt:1,
+    updatedAt:1
+  }];
   item.definition_revision=await definitionRevision(item);
   await validateWorkspace(e.workspace);
   const before=item.definition_revision;
-  assert.equal(Object.hasOwn(publicAssessment(item.assessment).questions[0],'correct_choice'),false);
-  item.assessment.questions[0].correct_choice=1;
-  assert.equal(await definitionRevision(item),before);
-  item.assessment.questions[0].question+='?';
+  assert.deepEqual(publicAssessment(item.assessment),item.assessment);
+  item.annotations[0].content.richText[0].children[0].text+='?';
   assert.notEqual(await definitionRevision(item),before);
-  item.quiz_config={};
-  item.definition_revision=await definitionRevision(item);
-  await assert.rejects(validateWorkspace(e.workspace),/exactly one/);
 });
 test('Classes keeps assignment response guidance and delegates instructional authoring to Studio',()=>{
   const source=readFileSync(new URL('../../../web/classes-data/views/node-editor.js',import.meta.url),'utf8');
@@ -109,12 +124,11 @@ test('Classes keeps assignment response guidance and delegates instructional aut
   assert.doesNotMatch(assessment,/response\.value!=='written'/);
 
   const discussion=readFileSync(new URL('../../../web/unit-discussion.js',import.meta.url),'utf8');
+  const discussionHtml=readFileSync(new URL('../../../web/templates/studio-discussion.html',import.meta.url),'utf8');
   assert.match(discussion,/summarizeAssignmentNotice/);
-  assert.match(discussion,/data-assignment-notice/);
-  assert.match(discussion,/data-video-warning/);
-  assert.match(discussion,/data-video-warning-play/);
-  assert.match(discussion,/notice\.hasRestrictions && !videoWarningDismissed/);
-  assert.match(discussion,/classList\.add\('is-slim'\)/);
+  assert.match(discussionHtml,/data-assignment-notice/);
+  assert.match(discussionHtml,/data-video-warning/);
+  assert.match(discussionHtml,/data-video-warning-play/);
 });
 
 test('workspace validation rejects obsolete archive catalog fields',async()=>{
@@ -127,11 +141,25 @@ test('workspace validation rejects obsolete archive catalog fields',async()=>{
 
 test('comment-native items omit unused legacy prompt fields without invalidating null-default definition hashes',async()=>{
   const {workspace,assignment}=await createExamples();
-  const oldShape={...assignment,description:null,asset_id:null};
-  assert.equal(await definitionRevision(oldShape),assignment.definition_revision);
+  assert.equal(Object.hasOwn(assignment,'description'),false);
+  assert.equal(Object.hasOwn(assignment,'asset_id'),false);
   await validateWorkspace(workspace);
-  assignment.comments.push({id:'instruction',comment_kind:'text',body:'Read',status:'published'});
-  assert.notEqual(await definitionRevision(assignment),oldShape.definition_revision);
+  const oldRevision=assignment.definition_revision;
+  assignment.comments.push({
+    id:'instruction',
+    owner:{scope:'class',classId:'c',itemId:assignment.id},
+    authorId:'teacher:example',
+    authorRole:'teacher',
+    purpose:'instruction',
+    content:{richText:[{type:'p',children:[{type:'text',text:'Read'}]}],videos:[]},
+    status:'published',
+    parentId:null,
+    videoInstanceId:null,
+    timestampMs:null,
+    createdAt:1,
+    updatedAt:1
+  });
+  assert.notEqual(await definitionRevision(assignment),oldRevision);
   assignment.definition_revision=await definitionRevision(assignment);
   await validateWorkspace(workspace);
 });

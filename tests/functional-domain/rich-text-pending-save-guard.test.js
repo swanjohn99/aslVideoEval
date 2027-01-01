@@ -88,7 +88,6 @@ function createMockElement(tag = 'div', id = '') {
           if (c.nodeType !== 1) continue;
           if (
             (selector === '[id]' && c.id) ||
-            (selector === '[data-unit-format]' && c.dataset.unitFormat) ||
             (selector === '[data-attachment-control]' && c.dataset.attachmentControl)
           ) results.push(c);
           walk(c);
@@ -98,18 +97,6 @@ function createMockElement(tag = 'div', id = '') {
       return results;
     },
     querySelector(selector) {
-      const fieldMatch = /^\[data-lesson-field="([^"]+)"\]$/.exec(selector);
-      if (fieldMatch) {
-        const key = fieldMatch[1];
-        const stack = [...children];
-        while (stack.length) {
-          const c = stack.shift();
-          if (c.nodeType !== 1) continue;
-          if (c.dataset.lessonField === key) return c;
-          stack.push(...(c.childNodes || []));
-        }
-        return null;
-      }
       return this.querySelectorAll(selector)[0] || null;
     }
   };
@@ -230,89 +217,26 @@ test('createTeachingDescriptionEditor exposes shared pending-state contract and 
   assert.equal(notices.some(n => n.isErr && n.msg === 'save failed'), true);
 });
 
-test('createLessonContentEditor blocks Save to Library while pending, preserves Clear, and restores availability', async t => {
+test('switching entries cancels pending preparation without inserting into the next draft', async t => {
   installMinimalDom(t);
-  const {createLessonContentEditor} = await import('../../web/lesson-content-editor.js');
-
-  const root = createMockElement('section');
-  const ids = [
-    'unit-lesson-title', 'unit-lesson-video-preview', 'unit-lesson-no-video',
-    'unit-lesson-record', 'unit-lesson-upload', 'unit-lesson-video-file',
-    'unit-lesson-remove-video', 'unit-lesson-media-status', 'unit-lesson-description',
-    'unit-lesson-image-file', 'unit-lesson-insert-image', 'unit-lesson-clear-description',
-    'unit-lesson-from-unit', 'unit-lesson-from-assignment', 'unit-lesson-save-library'
-  ];
-  const byId = {};
-  for (const id of ids) {
-    const tag = id.includes('video-preview') ? 'video' : id.includes('file') || id.includes('title') ? 'input' : id.includes('status') || id.includes('no-video') ? 'p' : 'button';
-    const el = createMockElement(tag, id);
-    byId[id] = el;
-    root.append(el);
-  }
-  const fmt = createMockElement('button');
-  fmt.dataset.unitFormat = 'bold';
-  root.append(fmt);
-
-  let release = null;
-  let saveCalls = 0;
-  const notices = [];
-  const storage = {
-    user: {id: 'u1'},
-    registerAttachment() {},
-    cachedPlaybackUrl: async () => '',
-    async saveAttachment(file, {signal}) {
-      await new Promise(resolve => { release = resolve; });
-      if (signal?.aborted) throw new Error('Aborted');
-      return {type: 'attachment', id: 'attachment:22222222-2222-4222-8222-222222222222', name: file.name, size: 10, created_at: 2};
-    }
-  };
-
-  const host = createLessonContentEditor({
-    root,
-    storage,
-    notify: (msg, isErr) => notices.push({msg, isErr}),
-    onSaveLibrary: () => { saveCalls++; }
+  const {createTeachingDescriptionEditor} = await import('../../web/teaching-description.js');
+  let finish;
+  const editor = createTeachingDescriptionEditor({
+    editor: createMockElement(), imageInput: createMockElement('input'), notify: assert.fail, onChange() {},
+    storage: {saveAttachment: (_, {signal}) => new Promise(resolve => {
+      finish = () => { assert.ok(signal.aborted); resolve({type: 'attachment', id: 'stale'}); };
+    })}
   });
-
-  host.select({id: 'lesson-a', title: 'Lesson A', description: []});
-  assert.equal(byId['unit-lesson-media-status'].getAttribute('role'), 'status');
-  assert.equal(host.hasPendingAttachments(), false);
-  assert.equal(host.isBusy(), false);
-
-  const imgFile = {name: 'slide.png', type: 'image/png', size: 10};
-  const prep = host.editor.insertImages([imgFile]);
-  assert.equal(host.hasPendingAttachments(), true);
-  assert.equal(host.isBusy(), true);
-  assert.equal(byId['unit-lesson-save-library'].disabled, true);
-  assert.equal(byId['unit-lesson-save-library'].getAttribute('aria-busy'), 'true');
-  assert.equal(byId['unit-lesson-media-status'].textContent, 'Preparing attachments…');
-
-  // Re-selecting the same lesson while pending does not wipe pending preparation.
-  host.select({id: 'lesson-a', title: 'Lesson A', description: []});
-  assert.equal(host.hasPendingAttachments(), true);
-
-  // Direct click on Save to Library while pending blocks without invoking onSaveLibrary.
-  byId['unit-lesson-save-library'].click();
-  assert.equal(saveCalls, 0);
-  assert.equal(notices.some(n => n.isErr && /prepared/i.test(n.msg)), true);
-
-  // Complete preparation -> save restores and succeeds.
-  release();
-  await prep;
-  assert.equal(host.hasPendingAttachments(), false);
-  assert.equal(byId['unit-lesson-save-library'].disabled, false);
-  byId['unit-lesson-save-library'].click();
-  await new Promise(r => setTimeout(r, 10));
-  assert.equal(saveCalls, 1);
-
-  // Switching lessons while pending cancels preparation cleanly.
-  const prep2 = host.editor.insertImages([imgFile]);
-  assert.equal(host.hasPendingAttachments(), true);
-  host.select({id: 'lesson-b', title: 'Lesson B', description: []});
-  assert.equal(host.hasPendingAttachments(), false);
-  release();
-  await prep2;
-  assert.deepEqual(host.getDescription(), []);
+  editor.select('first', []);
+  const task = editor.insertImages([{name: 'picture.png', type: 'image/png'}]);
+  editor.select('first', []);
+  assert.equal(editor.hasPending(), true);
+  assert.throws(() => editor.get(), /being prepared/);
+  editor.select('next', []);
+  assert.equal(editor.hasPending(), false);
+  finish();
+  await task;
+  assert.deepEqual(editor.get(), []);
 });
 
 test('createCommentEditor exposes onPendingChange and cancelPending()', async t => {
@@ -353,137 +277,42 @@ test('createCommentEditor exposes onPendingChange and cancelPending()', async t 
   assert.equal(comment.read().rich_text.length, 0);
 });
 
-test('createTeachingLibrary blocks saveEntry, updates status, guards input, and reports hasPendingWork while preparing', async t => {
+test('Response Library blocks incomplete saves with an alert and restores Save after preparation', async t => {
+  const {createResponseInlineEditor} = await import('../../web/classes-data/response-inline-editor.js');
   installMinimalDom(t);
-  const prevStorage = globalThis.localStorage;
-  const prevHistory = globalThis.history;
-  const prevLocation = globalThis.location;
-  const prevMO = globalThis.MutationObserver;
-  const prevRAF = globalThis.requestAnimationFrame;
-  const storeData = new Map();
-  globalThis.localStorage = {
-    getItem: k => storeData.has(k) ? storeData.get(k) : null,
-    setItem: (k, v) => storeData.set(k, String(v)),
-    removeItem: k => storeData.delete(k)
-  };
-  globalThis.history = {state: null, replaceState() {}, pushState() {}};
-  globalThis.location = {search: '', origin: 'https://example.invalid'};
-  globalThis.MutationObserver = class { observe() {} disconnect() {} };
-  globalThis.requestAnimationFrame = () => 0;
-  t.after(() => {
-    if (prevStorage === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevStorage;
-    if (prevHistory === undefined) delete globalThis.history; else globalThis.history = prevHistory;
-    if (prevLocation === undefined) delete globalThis.location; else globalThis.location = prevLocation;
-    if (prevMO === undefined) delete globalThis.MutationObserver; else globalThis.MutationObserver = prevMO;
-    if (prevRAF === undefined) delete globalThis.requestAnimationFrame; else globalThis.requestAnimationFrame = prevRAF;
-  });
-
-  const byId = new Map();
-  const makeRichEl = id => {
-    const el = createMockElement('div', id);
-    el.content = {firstElementChild: {cloneNode: () => makeRichEl(id + '-clone')}};
-    el.closest = () => null;
-    el.before = () => {};
-    el.matches = () => false;
-    el.scrollIntoView = () => {};
-    el.querySelector = sel => makeRichEl(sel);
-    el.querySelectorAll = () => [];
-    el.lastElementChild = createMockElement('div', id + '-last');
-    return el;
-  };
-  const pageEl = makeRichEl('teaching-library-page');
-  pageEl.hidden = true;
-  byId.set('teaching-library-page', pageEl);
-  globalThis.document.body = {append() {}};
-  globalThis.document.createComment = () => makeRichEl('comment');
-  globalThis.document.addEventListener = () => {};
-  globalThis.document.querySelector = sel => makeRichEl(sel);
-  globalThis.document.querySelectorAll = () => [];
-  globalThis.document.getElementById = id => {
-    if (!byId.has(id)) byId.set(id, makeRichEl(id));
-    return byId.get(id);
-  };
-  const prevCreate = globalThis.document.createElement;
-  globalThis.document.createElement = tag => {
-    const el = prevCreate(tag);
-    el.closest = () => null;
-    el.before = () => {};
-    el.matches = () => false;
-    return el;
-  };
-  let confirmCalls = 0;
-  globalThis.window.confirm = () => { confirmCalls++; return true; };
-  globalThis.window.location = globalThis.location;
-
-  let release = null;
-  let saveRequests = 0;
-  const {createTeachingLibrary} = await import('../../web/teaching-library.js');
-  const lib = createTeachingLibrary({
-    request: async (_path, opts) => {
-      if (opts?.method === 'POST' || opts?.method === 'PATCH') saveRequests++;
-      return {entries: []};
-    },
+  let release;
+  const saved = [];
+  const host = createResponseInlineEditor({
+    entry: {title: 'Feedback', description: [{type: 'text', text: 'Hello'}]}, isNew: true,
     storage: {
-      user: {id: 'teacher-node'},
       registerAttachment() {},
-      cachedPlaybackUrl: async () => '',
-      async saveAttachment(file, {signal}) {
+      async saveAttachment(file) {
         await new Promise(resolve => { release = resolve; });
-        if (signal?.aborted) throw new Error('Aborted');
-        return {type: 'attachment', id: 'attachment:33333333-3333-4333-8333-333333333333', name: file.name, size: 10, created_at: 3};
+        return {type: 'attachment', id: 'attachment:22222222-2222-4222-8222-222222222222', name: file.name, size: 10, created_at: 2};
       }
     },
-    notify() {},
-    pendingNamespace: 'node-367'
+    onSave: value => saved.push(value)
   });
-
-  lib.open('response', {navigate: false, initial: {title: 'Node response', description: []}});
-  const descEl = globalThis.document.getElementById('teaching-library-description');
-  const saveBtn = globalThis.document.getElementById('teaching-library-save');
-  const syncStatus = globalThis.document.getElementById('teaching-library-sync-status');
-  const errEl = globalThis.document.getElementById('teaching-library-validation-error');
-
-  // Start delayed attachment preparation via drop.
-  descEl.dispatchEvent({
-    type: 'drop',
-    preventDefault() {},
-    dataTransfer: {files: [{name: 'node-pic.png', type: 'image/png', size: 10}]}
-  });
-  assert.equal(lib.hasPendingWork(), true);
-  assert.equal(saveBtn.disabled, true);
-  assert.equal(syncStatus.textContent, 'Preparing attachments…');
-
-  // Typing while preparing does not throw or break state.
-  descEl.dispatchEvent({type: 'input'});
-  assert.equal(saveBtn.disabled, true);
-
-  // Forced Save click while preparing blocks and displays validation error.
-  saveBtn.click();
-  await new Promise(r => setTimeout(r, 10));
-  assert.equal(saveRequests, 0);
-  assert.equal(errEl.hidden, false);
-  assert.match(errEl.textContent, /still being prepared/i);
-
-  // Completing preparation clears the pending validation error and restores Save.
+  t.after(() => host.dispose());
+  const nodes = [host.element];
+  for (const node of nodes) nodes.push(...(node.children || []));
+  const byId = id => nodes.find(node => node.dataset?.testid === 'response-editor-' + id);
+  const save = byId('save');
+  const desc = byId('description');
+  const alert = nodes.find(node => node.getAttribute?.('role') === 'alert');
+  desc.dispatchEvent({type: 'drop', preventDefault() {}, dataTransfer: {files: [{name: 'hand.png', type: 'image/png', size: 10}]}});
+  desc.dispatchEvent({type: 'input'});
+  assert.equal(save.disabled, true);
+  assert.equal(byId('cancel').disabled, false);
+  save.click();
+  assert.equal(saved.length, 0);
+  assert.equal(alert.hidden, false);
+  assert.match(alert.textContent, /still being prepared/i);
   release();
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(errEl.hidden, true);
-  assert.equal(saveBtn.disabled, false);
-
-  // Clicking Save now flushes and persists the completed entry.
-  saveBtn.click();
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(saveRequests, 1);
-
-  // Reopen via New entry and close while preparing prompts discard confirmation.
-  globalThis.document.getElementById('teaching-library-new-entry').click();
-  descEl.dispatchEvent({
-    type: 'drop',
-    preventDefault() {},
-    dataTransfer: {files: [{name: 'node-pic-2.png', type: 'image/png', size: 10}]}
-  });
-  assert.equal(lib.close({navigate: false}), true);
-  assert.equal(confirmCalls, 1);
-  release();
-  await new Promise(r => setTimeout(r, 10));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(save.disabled, false);
+  save.click();
+  assert.equal(saved.length, 1);
+  assert.equal(alert.hidden, true);
+  assert.match(JSON.stringify(saved[0].description), /hand.png/);
 });

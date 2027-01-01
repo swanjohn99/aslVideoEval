@@ -49,7 +49,7 @@ When you record or upload a video while offline, or when an upload is interrupte
 ## Checking synchronization status and recovering from failures {#sync-recovery}
 
 1. Select **Activity** next to your account initials in Studio, Classes, or Library.
-2. Review unresolved errors at the top, followed by warnings and waiting tasks.
+2. Review unresolved errors at the top, followed by warnings and waiting tasks. Each entry shows when its latest status was reported, in your device's timezone. For old instruction or preserved-work notices, **Dismiss notice** hides only the report; it does not cancel synchronization or discard work. Open Saved Work to review preserved items before deciding what to do with them.
 3. After reconnecting to the internet, select **Retry** on any paused or failed item.
 4. In Classes, if a save was blocked by a conflict with newer work on another device, compare your local draft and use **Discard local changes and load latest** once you have copied anything you want to keep.
 5. If an assignment changed or split while you were offline, ClipResponse pauses submission and keeps your local work. Review the updated instructions or contact your teacher before submitting.

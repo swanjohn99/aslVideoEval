@@ -1,6 +1,11 @@
-// Only the authenticated staging Classes page registers this worker.
+const enabled=()=>['clipresponse-staging.michelle-boruah.workers.dev',
+  'clipresponse-prototype.michelle-boruah.workers.dev'].includes(location.hostname)&&navigator.serviceWorker;
+export async function registerStudioOffline(){
+  if(!enabled())return;
+  try{await navigator.serviceWorker.register('/studio-offline-sw.js',{scope:'/studio',type:'module',updateViaCache:'none'});}catch{ /* Offline storage may be unavailable. */ }
+}
 export async function registerClassesOffline(onReady=()=>{}){
-  if(location.hostname!=='clipresponse-staging.michelle-boruah.workers.dev'||!navigator.serviceWorker){onReady(false);return;}
+  if(!enabled()){onReady(false);return;}
   const script=new URL('/classes-offline-sw.js',location.origin).href;
   let sequence=0;
   const report=()=>{
@@ -18,7 +23,7 @@ export async function registerClassesOffline(onReady=()=>{}){
   navigator.serviceWorker.addEventListener('controllerchange',report);
   report();
   try{
-    // Keep the offline worker scoped to Classes; Studio remains network-only.
+    // Keep the offline worker scoped to Classes.
     await navigator.serviceWorker.register(script,{scope:'/classes',updateViaCache:'none'});
     // Retire the old, more-specific scope so cached legacy pages cannot intercept redirects.
     const legacyScope=new URL('/classes2',location.origin).href;
@@ -32,6 +37,6 @@ export async function registerClassesOffline(onReady=()=>{}){
 
 // Separate registration keeps Classes/Library cache activation independent.
 export async function registerLibraryOffline(){
-  if(location.hostname!=='clipresponse-staging.michelle-boruah.workers.dev'||!navigator.serviceWorker)return;
-  try{await navigator.serviceWorker.register('/library-offline-sw.js',{scope:'/library',updateViaCache:'none'});}catch{}
+  if(!enabled())return;
+  try{await navigator.serviceWorker.register('/library-offline-sw.js',{scope:'/library',updateViaCache:'none'});}catch{ /* Offline storage may be unavailable. */ }
 }

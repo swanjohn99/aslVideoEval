@@ -2,7 +2,7 @@
 
 ## Design
 
-The Studio top bar replaces Settings with Activity; the existing account menu opens the same local video settings dialog. Activity is a non-modal anchored popup with clear text, keyboard dismissal and a mobile-width layout. The shared component observes sources, not task execution. It displays failures, warnings, active and waiting work, then collapsed recent completions. No automatic popup, playback interruption or server telemetry.
+The Studio top bar replaces Settings with Activity; the existing account menu opens the same local video settings dialog. Activity is a non-modal anchored popup with clear text, keyboard dismissal and a mobile-width layout. The shared component observes sources, not task execution. It displays failures, warnings, active and waiting work, then collapsed recent completions. No automatic popup, playback interruption or server telemetry. Each row displays its stored last-report date and time in the device's timezone, not the popup-open time. Instructional media completion reports use the exact placement from the acknowledged document; stale instruction and preserved-work notices can be dismissed independently of their underlying work.
 
 ## Implementation stages
 

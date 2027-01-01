@@ -1,57 +1,81 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {publishTeacherVideoComment,commentRetryable} from '../web/comment-sync.js';
-const job=(target={},record={})=>({outcome:{committed_receipt:{asset_id:'video-1'}},commentPublication:{
-  target:{id:'assignment-A',class_id:'class-A',is_assignment:true,...target},
-  record:{commentId:'comment-1',requestId:'request-1',createdAt:123,body:'feedback',...record}
-}});
-test('discussion publication targets captured class and assignment, not current UI',async()=>{
-  const calls=[];
-  await publishTeacherVideoComment({job:job({locked:true}),request:async(path,options)=>{
-    calls.push([path,options]);return {teacher_comments:[{id:'old'}],teacher_revision:7};
-  }});
-  assert.match(calls[1][0],/assignment-A\/teacher-comments$/);
-  const body=JSON.parse(calls[1][1].body);
-  assert.equal(body.class_id,'class-A');assert.equal(body.expected_revision,7);assert.equal(body.client_request_id,'request-1');
-  assert.deepEqual(body.comments.map(x=>x.id),['old','comment-1']);
-  assert.equal(body.comments[1].asset_id,'video-1');
-});
-test('lost acknowledgement does not append duplicate',async()=>{
-  let calls=0;
-  await publishTeacherVideoComment({job:job({locked:true}),request:async()=>{calls++;return {teacher_comments:[{id:'comment-1'}]};}});
-  assert.equal(calls,1);
-});
-test('study material appends under class store lock rather than replacing comments',async()=>{
-  let args;
-  await publishTeacherVideoComment({job:job(),request:async()=>({student_threads:[]}),
-    teacherStore:{saveItemContent:async(...a)=>{args=a;return {status:'saved',item:{id:'assignment-A'}};}}});
-  assert.equal(args[0],'class-A');assert.equal(args[1],'assignment-A');assert.equal(args[2].appendComment.id,'comment-1');
-});
-test('reply retains original student and timestamp',async()=>{
-  const calls=[];
-  await publishTeacherVideoComment({job:job({locked:true},{timestamp:4,replyTarget:{student_id:'student-A',comment_id:'student-comment'}}),
-    request:async(path,options)=>{calls.push([path,options]);return {student_threads:[{student_id:'student-A',teacher_revision:5,comments:[{id:'student-comment'}],teacher_replies:[]}]};}});
-  assert.match(calls[1][0],/student-A\/replies$/);
-  const b=JSON.parse(calls[1][1].body);assert.equal(b.expected_teacher_revision,5);
-  assert.equal(b.replies[0].target_comment_id,'student-comment');assert.equal(b.replies[0].timestamp,4);
-});
-test('permanent errors stop automatic retry',()=>{
-  assert.equal(commentRetryable({status:401}),false);assert.equal(commentRetryable({code:'WORKSPACE_CHANGED'}),false);assert.equal(commentRetryable({status:503}),true);
+import {IDBFactory} from 'fake-indexeddb';
+import {createBrowserMediaStore, isProtectedDomainPin} from '../web/browser-media-store.js';
+import {createCommentController} from '../web/classes-data/comment-controller.js';
+import {acceptLessonVideoComment} from '../web/unit-discussion.js';
+
+function setup(t, request) {
+  const accountId = 'teacher';
+  const store = createBrowserMediaStore({accountId, indexedDB: new IDBFactory()});
+  const mediaSession = {
+    store, userId: accountId, ready: Promise.resolve(),
+    saveLocal: ({blob}) => store.saveLocal({blob, owner: accountId}),
+    acceptMedia: args => store.acceptMedia({...args, owner: accountId})
+  };
+  const controller = createCommentController({
+    accountId, isTeacher: true, mediaSession, request, autoFlush: false, channelFactory: null
+  });
+  t.after(() => { controller.close(); store.close(); });
+  const options = {
+    file: new File(['clip'], 'reply.webm', {type: 'video/webm'}),
+    storage: {mediaSession, records: new Map()}, commentController: controller,
+    userId: accountId, isTeacher: true, selected: {id: 'lesson', class_id: 'class', allow_video_comments: true},
+    intent: {parentId: 'question', studentId: 'student', videoInstanceId: 'prompt'}, capturedMs: 4000
+  };
+  return {controller, store, options};
+}
+
+test('video reply retains the captured lesson, student, timestamp and request across retry', async t => {
+  const calls = [];
+  const {controller, store, options} = setup(t, async (path, init) => {
+    const body = JSON.parse(init.body);
+    calls.push({path, body});
+    if (calls.length === 1) throw Object.assign(Error('Offline'), {status: 503});
+    return {teacher_revision: 1, replies: body.replies};
+  });
+  const accepted = await acceptLessonVideoComment(options);
+  options.selected = {id: 'other', class_id: 'other'};
+  await controller.flushPending();
+  assert.equal(calls.length, 0);
+  await store.completeJob(accepted.jobId, {asset_id: 'video'}, 'teacher');
+  await controller.flushPending();
+  assert.equal(calls.length, 1);
+  assert.ok((await store.getMedia(accepted.mediaId, 'teacher')).pins.some(isProtectedDomainPin));
+  await controller.flushPending();
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], calls[0]);
+  const {path, body} = calls[1];
+  assert.equal(path, '/api/classes-data/lessons/lesson/student-comments/student/replies');
+  assert.equal(body.class_id, 'class');
+  assert.equal(body.expected_teacher_revision, 0);
+  assert.equal(body.client_request_id, accepted.clientRequestId);
+  assert.equal(body.replies.length, 1);
+  assert.equal(body.replies[0].parentId, 'question');
+  assert.equal(body.replies[0].timestampMs, 4000);
+  assert.equal(body.replies[0].content.videos[0].assetId, 'video');
+  await controller.recover();
+  assert.equal(calls.length, 2);
+  assert.equal((await store.getMedia(accepted.mediaId, 'teacher')).pins.some(isProtectedDomainPin), false);
 });
 
-test('explicit independent teacher comment does not modify an unlocked assignment definition',async()=>{
-  const calls=[];
-  await publishTeacherVideoComment({job:job({}, {instruction:false}), request:async(path,options)=>{
-    calls.push([path,options]);return {student_threads:[],teacher_comments:[],teacher_revision:1};
-  },teacherStore:{saveItemContent:async()=>{throw Error('must not modify definition');}}});
-  assert.match(calls[1][0],/teacher-comments$/);
-  assert.equal(JSON.parse(calls[1][1].body).comments[0].instruction,false);
+test('teacher standalone video is rejected before local acceptance', async t => {
+  const {options, store} = setup(t, assert.fail);
+  await assert.rejects(acceptLessonVideoComment({...options, intent: {}}), {code: 'FORBIDDEN', status: 403});
+  assert.deepEqual(await store.listJobs('teacher'), []);
 });
-test('queued instruction cannot publish after the assignment locks',async()=>{
-  const calls=[];
-  await assert.rejects(publishTeacherVideoComment({job:job({locked:true},{instruction:true}),request:async(path,options)=>{
-    calls.push([path,options]);return {teacher_comments:[],teacher_revision:2};
-  }}),{code:'ASSIGNMENT_LOCKED'});
-  assert.equal(calls.length,1);
-  assert.equal(commentRetryable({code:'ASSIGNMENT_LOCKED',status:409}),false);
+
+test('permanent rejection retains one review item and stops automatic retry', async t => {
+  let attempts = 0;
+  const {options, store, controller} = setup(t, async () => {
+    attempts++;
+    throw Object.assign(Error('Permission lost'), {code: 'FORBIDDEN', status: 403});
+  });
+  const accepted = await acceptLessonVideoComment(options);
+  await store.completeJob(accepted.jobId, {asset_id: 'video'}, 'teacher');
+  await controller.flushPending();
+  await controller.flushPending();
+  assert.equal(attempts, 1);
+  assert.equal((await controller.listReviewItems()).length, 1);
+  assert.ok((await store.getMedia(accepted.mediaId, 'teacher')).pins.some(isProtectedDomainPin));
 });

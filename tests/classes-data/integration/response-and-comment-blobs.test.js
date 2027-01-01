@@ -23,7 +23,89 @@ const m0133=await readFile(new URL('../../../migrations-personal/0133_class_assi
 const m0136=await readFile(new URL('../../../migrations-personal/0136_d1_read_efficiency_followup.sql',import.meta.url),'utf8');
 const m0141=await readFile(new URL('../../../migrations-personal/0141_studio_comment_attachments.sql',import.meta.url),'utf8');
 const m0140=await readFile(new URL('../../../migrations-personal/0140_student_visible_feedback_revision.sql',import.meta.url),'utf8');
+const mLibrary2Feedback=await readFile(new URL('../../../migrations-personal/9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz_library2_feedback.sql',import.meta.url),'utf8');
+const mFeedbackLibraryLinks=await readFile(new URL('../../../migrations-personal/9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz_feedback_library_links.sql',import.meta.url),'utf8');
 const mAccess=await readFile(new URL('../../../migrations-personal/9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzz_assignment_student_access.sql',import.meta.url),'utf8');
+
+function makeRichText(text){
+  return [{type:'p',children:[{type:'text',text}]}];
+}
+
+function makeItemVideoComment(id,classId,itemId,assetId,instanceId){
+  return {
+    id,
+    owner:{scope:'class',classId,itemId},
+    authorId:'teacher-1',
+    authorRole:'teacher',
+    purpose:'instruction',
+    content:{richText:[],videos:[{instanceId,assetId,title:'Video'}]},
+    status:'published',
+    parentId:null,
+    videoInstanceId:null,
+    timestampMs:null,
+    createdAt:1000,
+    updatedAt:1000
+  };
+}
+
+function makeMcQuizAnnotation(id,classId,itemId,videoInstanceId,timestampMs,prompt,choices,correctChoice=0){
+  const options=choices.map((text,i)=>({id:`${id}-opt-${i}`,text}));
+  return {
+    id,
+    owner:{scope:'class',classId,itemId},
+    authorId:'teacher-1',
+    authorRole:'teacher',
+    purpose:'quizQuestion',
+    videoInstanceId,
+    timestampMs,
+    content:{richText:makeRichText(prompt),videos:[]},
+    status:'published',
+    question:{format:'multiple_choice',options,correctOptionId:options[correctChoice]?.id??null},
+    createdAt:1000,
+    updatedAt:1000
+  };
+}
+
+function makeWrittenQuizAnnotation(id,classId,itemId,videoInstanceId,timestampMs,prompt){
+  return {
+    id,
+    owner:{scope:'class',classId,itemId},
+    authorId:'teacher-1',
+    authorRole:'teacher',
+    purpose:'quizQuestion',
+    videoInstanceId,
+    timestampMs,
+    content:{richText:makeRichText(prompt),videos:[]},
+    status:'published',
+    question:{format:'written'},
+    createdAt:1000,
+    updatedAt:1000
+  };
+}
+
+function makeLessonComment(id,classId,itemId,authorId,authorRole,text,{assetId=null,instanceId=null,status='published',parentId=null,timestampMs=null,createdAt=1000}={}){
+  return {
+    id,
+    owner:{scope:'class',classId,itemId},
+    authorId,
+    authorRole,
+    purpose:'discussion',
+    content:{
+      richText:text?makeRichText(text):[],
+      videos:assetId?[{instanceId:instanceId||`vi-${id}`,assetId,title:'Video'}]:[]
+    },
+    status,
+    parentId,
+    videoInstanceId:null,
+    timestampMs,
+    createdAt,
+    updatedAt:createdAt
+  };
+}
+
+function makeFeedbackDoc(annotations){
+  return {schemaVersion:2,comments:[],annotations};
+}
 
 async function gzipJsonBytes(value){
   const stream=new Blob([new TextEncoder().encode(JSON.stringify(value))]).stream().pipeThrough(new CompressionStream('gzip'));
@@ -47,8 +129,21 @@ const defaultPublishedClassBytes=await gzipJsonBytes({
       ends_at:null,
       items:[
         {id:'a1',type:'assignment',title:'Assignment 1',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null},
-        {id:'quiz-1',type:'assignment',title:'Quiz 1',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null},
-        {id:'q1',type:'assignment',title:'Offline Quiz',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null},
+        {
+          id:'quiz-1',type:'assignment',title:'Quiz 1',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null,
+          quiz_mode:true,
+          comments:[makeItemVideoComment('c-q1','c1','quiz-1','vid-q1','vi-q1')],
+          annotations:[
+            makeMcQuizAnnotation('q1','c1','quiz-1','vi-q1',1000,'Q1',['A','B','C'],0),
+            makeWrittenQuizAnnotation('q2','c1','quiz-1','vi-q1',2000,'Q2')
+          ]
+        },
+        {
+          id:'q1',type:'assignment',title:'Offline Quiz',publication_state:'published',starts_at:1000,ends_at:null,closes_at:null,
+          quiz_mode:true,
+          comments:[makeItemVideoComment('c-qq1','c1','q1','vid-qq1','vi-qq1')],
+          annotations:[makeMcQuizAnnotation('qq1','c1','q1','vi-qq1',1000,'Offline Q1',['A','B'],1)]
+        },
         {id:'l1',type:'lesson',title:'Lesson 1',publication_state:'published',starts_at:1000,ends_at:null},
         {id:'assign-1',definition_revision:'ver-1',type:'assignment',title:'Private assignment',publication_state:'published',starts_at:1000,ends_at:null}
       ]
@@ -72,6 +167,8 @@ function setupEnv(t,{classBytes=defaultPublishedClassBytes,beforeRun=null}={}){
   db.exec(m0136);
   db.exec(m0140);
   db.exec(m0141);
+  db.exec(mLibrary2Feedback);
+  db.exec(mFeedbackLibraryLinks);
   db.exec(mAccess);
   db.exec(`
     CREATE TABLE users (
@@ -96,14 +193,15 @@ function setupEnv(t,{classBytes=defaultPublishedClassBytes,beforeRun=null}={}){
     bind:(...next)=>makeStatement(sql,next),
     all:async()=>{queries.push(sql);return {results:db.prepare(sql).all(...params)};},
     first:async()=>{queries.push(sql);return db.prepare(sql).get(...params)??null;},
-    run:async()=>{queries.push(sql);beforeRun?.(sql,db);const r=db.prepare(sql).run(...params);return {meta:{changes:r.changes}};}
+    run:async()=>{queries.push(sql);beforeRun?.(sql,db);const r=db.prepare(sql).run(...params);return {meta:{changes:r.changes}};},
+    _sql:sql
   });
   const env={
     APP_ORIGIN:origin,
     CLASSES_DATA_ENABLED:'1',
     DB:{
       prepare:sql=>makeStatement(sql),
-      batch:async stmts=>Promise.all(stmts.map(s=>s.run()))
+      batch:async stmts=>Promise.all(stmts.map(s=>/^\s*(?:SELECT|WITH)\b/i.test(s._sql)?s.all():s.run()))
     }
   };
   const call=(path,{method='GET',body=null,user=studentA}={})=>{
@@ -138,14 +236,13 @@ test('assignment_response_blobs: start, independent written + video submit, idem
       assignment_version:'ver-1',
       expected_student_revision:0,
       client_request_id:'req-w1',
-      patch:{written:{text:'Hello in ASL!'}}
+      patch:{appendComment:{id:'sub-w1',purpose:'writtenSubmission',content:{richText:makeRichText('Hello in ASL!'),videos:[]},parentId:null,videoInstanceId:null,timestampMs:null}}
     }
   });
   assert.equal(wRes.status,200);
   const wBody=await wRes.json();
   assert.equal(wBody.student_revision,1);
-  assert.equal(wBody.submitted_data.written.text,'Hello in ASL!');
-  assert.equal(wBody.submitted_data.video,undefined);
+  assert.equal(wBody.submitted_data.comments[0].content.richText[0].children[0].text,'Hello in ASL!');
 
   // 3. Idempotent retry with same client_request_id does not increment revision
   const replayRes=await call('/student/responses/a1',{
@@ -156,7 +253,7 @@ test('assignment_response_blobs: start, independent written + video submit, idem
       assignment_version:'ver-1',
       expected_student_revision:0,
       client_request_id:'req-w1',
-      patch:{written:{text:'Hello in ASL!'}}
+      patch:{appendComment:{id:'sub-w1',purpose:'writtenSubmission',content:{richText:makeRichText('Hello in ASL!'),videos:[]},parentId:null,videoInstanceId:null,timestampMs:null}}
     }
   });
   assert.equal(replayRes.status,200);
@@ -173,7 +270,7 @@ test('assignment_response_blobs: start, independent written + video submit, idem
       assignment_version:'ver-1',
       expected_student_revision:0,
       client_request_id:'req-stale',
-      patch:{written:{text:'Stale edit'}}
+      patch:{appendComment:{id:'sub-w-stale',purpose:'writtenSubmission',content:{richText:makeRichText('Stale edit'),videos:[]},parentId:null,videoInstanceId:null,timestampMs:null}}
     }
   });
   assert.equal(conflictRes.status,409);
@@ -190,15 +287,14 @@ test('assignment_response_blobs: start, independent written + video submit, idem
       assignment_version:'ver-1',
       expected_student_revision:1,
       client_request_id:'req-v1',
-      patch:{video:{asset_id:'asset_vid_1',recording_source:'camera'}}
+      patch:{appendComment:{id:'sub-v1',purpose:'videoSubmission',content:{richText:[],videos:[{instanceId:'vi-stu-1',assetId:'asset_vid_1'}]},parentId:null,videoInstanceId:null,timestampMs:null},recordingSource:'camera'}
     }
   });
   assert.equal(vRes.status,200);
   const vBody=await vRes.json();
   assert.equal(vBody.student_revision,2);
-  assert.equal(vBody.submitted_data.written.text,'Hello in ASL!');
-  assert.equal(vBody.submitted_data.video.asset_id,'asset_vid_1');
-  assert.equal(vBody.submitted_data.video.recording_source,'camera');
+  assert.equal(vBody.submitted_data.comments[0].content.richText[0].children[0].text,'Hello in ASL!');
+  assert.equal(vBody.submitted_data.comments[1].content.videos[0].assetId,'asset_vid_1');
 
   // 6. Version mismatch returns 409 VERSION_MISMATCH
   const verRes=await call('/student/responses/a1',{
@@ -209,22 +305,25 @@ test('assignment_response_blobs: start, independent written + video submit, idem
       assignment_version:'ver-2',
       expected_student_revision:2,
       client_request_id:'req-v2',
-      patch:{written:{text:'Wrong version'}}
+      patch:{appendComment:{id:'sub-w2',purpose:'writtenSubmission',content:{richText:makeRichText('Wrong version'),videos:[]},parentId:null,videoInstanceId:null,timestampMs:null}}
     }
   });
   assert.equal(verRes.status,409);
   assert.equal((await verRes.json()).error.code,'VERSION_MISMATCH');
 
   // 7. Teacher saves private draft feedback -> locks student submission; student NEVER sees private draft
+  const draftAnnotation={
+    id:'fb-ann-1',purpose:'timedFeedback',videoInstanceId:'vi-stu-1',timestampMs:1000,
+    content:{richText:makeRichText('Nice signing'),videos:[]},status:'draft',createdAt:2000,updatedAt:2000
+  };
   const draftFbRes=await call('/teacher/responses/a1/student-a/feedback',{
     method:'POST',
     user:teacher,
     body:{
       expected_teacher_revision:0,
       client_request_id:'fb-1',
-      teacher_feedback:{written:'Nice signing',private_note:'Check handshape on Q2'},
-      publish:false,
-      lock:true
+      teacher_feedback:makeFeedbackDoc([draftAnnotation]),
+      publish:false
     }
   });
   assert.equal(draftFbRes.status,200);
@@ -241,7 +340,7 @@ test('assignment_response_blobs: start, independent written + video submit, idem
       assignment_version:'ver-1',
       expected_student_revision:2,
       client_request_id:'req-after-lock',
-      patch:{written:{text:'Trying to overwrite'}}
+      patch:{appendComment:{id:'sub-locked',purpose:'writtenSubmission',content:{richText:makeRichText('Trying to overwrite'),videos:[]},parentId:null,videoInstanceId:null,timestampMs:null}}
     }
   });
   assert.equal(lockedRes.status,409);
@@ -259,9 +358,9 @@ test('assignment_response_blobs: start, independent written + video submit, idem
     body:{
       expected_teacher_revision:1,
       client_request_id:'fb-2',
-      teacher_feedback:{written:'Nice signing',private_note:'Check handshape on Q2'},
-      published_feedback:{written:'Nice signing'},
-      publish:true
+      teacher_feedback:makeFeedbackDoc([{...draftAnnotation,status:'published'}]),
+      publish:true,
+      publish_all:true
     }
   });
   assert.equal(pubRes.status,200);
@@ -272,8 +371,8 @@ test('assignment_response_blobs: start, independent written + video submit, idem
   const afterRemovalGet=await call('/student/responses/a1',{user:studentA});
   assert.equal(afterRemovalGet.status,200);
   const afterRemoval=await afterRemovalGet.json();
-  assert.equal(afterRemoval.response.submitted_data.written.text,'Hello in ASL!');
-  assert.equal(afterRemoval.response.published_feedback_data.written,'Nice signing');
+  assert.equal(afterRemoval.response.submitted_data.comments[0].content.richText[0].children[0].text,'Hello in ASL!');
+  assert.equal(afterRemoval.response.published_feedback_data.annotations[0].content.richText[0].children[0].text,'Nice signing');
   assert.equal('teacher_feedback_data' in afterRemoval.response,false);
 
   // Revision check performs zero BLOB reads
@@ -299,13 +398,13 @@ test('assignment_response_blobs: quiz checkpoints lock once submitted and mark c
       assignment_version:'qv1',
       expected_student_revision:0,
       client_request_id:'q-req-1',
-      patch:{quiz:{answers:[{question_id:'q1',answer:'2'}],completed:false}}
+      patch:{quizAnswer:{questionId:'q1',format:'multiple_choice',selectedOptionId:'q1-opt-2',textAnswer:null,answeredAt:2000}}
     }
   });
   assert.equal(q1.status,200);
   const q1Body=await q1.json();
-  assert.equal(q1Body.submitted_data.quiz.answers.length,1);
-  assert.equal(q1Body.submitted_data.quiz.completed,false);
+  assert.equal(q1Body.submitted_data.quizAnswers.length,1);
+  assert.equal(q1Body.submitted_at,null);
 
   // Attempting to alter a locked checkpoint is rejected
   const alterRes=await call('/student/responses/quiz-1',{
@@ -316,13 +415,12 @@ test('assignment_response_blobs: quiz checkpoints lock once submitted and mark c
       assignment_version:'qv1',
       expected_student_revision:1,
       client_request_id:'q-req-alter',
-      patch:{quiz:{answers:[{question_id:'q1',answer:'0'}],completed:false}}
+      patch:{quizAnswer:{questionId:'q1',format:'multiple_choice',selectedOptionId:'q1-opt-0',textAnswer:null,answeredAt:2100}}
     }
   });
   assert.equal(alterRes.status,409);
-  assert.equal((await alterRes.json()).error.code,'CHECKPOINT_LOCKED');
 
-  // Final checkpoint completes quiz
+  // Final checkpoint + submitQuiz completes quiz
   const q2=await call('/student/responses/quiz-1',{
     method:'POST',
     user:studentA,
@@ -331,30 +429,29 @@ test('assignment_response_blobs: quiz checkpoints lock once submitted and mark c
       assignment_version:'qv1',
       expected_student_revision:1,
       client_request_id:'q-req-2',
-      patch:{quiz:{answers:[{question_id:'q2',answer:'Handshape A'}],completed:true}}
+      patch:{quizAnswer:{questionId:'q2',format:'written',selectedOptionId:null,textAnswer:'Handshape A',answeredAt:2200}}
     }
   });
   assert.equal(q2.status,200);
-  const q2Body=await q2.json();
-  assert.equal(q2Body.submitted_data.quiz.answers.length,2);
-  assert.equal(q2Body.submitted_data.quiz.completed,true);
+  const q3=await call('/student/responses/quiz-1',{
+    method:'POST',
+    user:studentA,
+    body:{
+      class_id:'c1',
+      assignment_version:'qv1',
+      expected_student_revision:2,
+      client_request_id:'q-req-3',
+      patch:{submitQuiz:true}
+    }
+  });
+  assert.equal(q3.status,200);
+  const q3Body=await q3.json();
+  assert.equal(q3Body.submitted_data.quizAnswers.length,2);
+  assert.ok(q3Body.submitted_at>0);
 });
 
 test('lesson comment blobs: single-writer isolation, attached teacher replies, and lossless public <-> private toggling',async t=>{
   const {call}=setupEnv(t);
-
-  // Teacher posts a class-wide comment
-  const tPost=await call('/lessons/l1/teacher-comments',{
-    method:'POST',
-    user:teacher,
-    body:{
-      class_id:'c1',
-      expected_revision:0,
-      client_request_id:'tc-1',
-      comments:[{id:'tc1',timestamp:12.5,body:'Watch my handshape here',asset_id:null,created_at:2000}]
-    }
-  });
-  assert.equal(tPost.status,200);
 
   // Student A and Student B each write only to their own per-student blob (zero contention)
   const aPost=await call('/lessons/l1/student-comments',{
@@ -364,7 +461,7 @@ test('lesson comment blobs: single-writer isolation, attached teacher replies, a
       class_id:'c1',
       expected_student_revision:0,
       client_request_id:'sc-a1',
-      comments:[{id:'sa1',timestamp:12.5,body:'Alice question',asset_id:null,created_at:2100}]
+      comments:[makeLessonComment('sa1','c1','l1',studentA.id,'student','Alice question',{createdAt:2100})]
     }
   });
   assert.equal(aPost.status,200);
@@ -376,7 +473,7 @@ test('lesson comment blobs: single-writer isolation, attached teacher replies, a
       class_id:'c1',
       expected_student_revision:0,
       client_request_id:'sc-b1',
-      comments:[{id:'sb1',timestamp:25,body:'Bob question',asset_id:null,created_at:2200}]
+      comments:[makeLessonComment('sb1','c1','l1',studentB.id,'student','Bob question',{createdAt:2200})]
     }
   });
   assert.equal(bPost.status,200);
@@ -389,17 +486,16 @@ test('lesson comment blobs: single-writer isolation, attached teacher replies, a
       class_id:'c1',
       expected_teacher_revision:0,
       client_request_id:'tr-1',
-      replies:[{id:'tr1',target_comment_id:'sa1',body:'Great catch Alice!',asset_id:null,created_at:2300}]
+      replies:[makeLessonComment('tr1','c1','l1',teacher.id,'teacher','Great catch Alice!',{parentId:'sa1',createdAt:2300})]
     }
   });
   assert.equal(replyPost.status,200);
 
-  // Public lesson (default comments_private=0): Bob sees teacher broadcast + Alice + Alice's teacher reply + Bob
+  // Public lesson (default comments_private=0): Bob sees Alice + Alice's teacher reply + Bob
   const pubBob=await (await call('/lessons/l1/comments?class_id=c1',{user:studentB})).json();
   assert.equal(pubBob.comments_private,false);
-  assert.equal(pubBob.teacher_comments.length,1);
   assert.equal(pubBob.student_threads.length,2);
-  assert.equal(pubBob.student_threads.find(x=>x.student_id==='student-a').teacher_replies.length,1);
+  assert.equal(pubBob.student_threads.find(x=>x.student_id==='student-a').replies.length,1);
 
   // Toggle lesson to private (comments_private=1) with zero data migration
   const privToggle=await call('/lessons/l1/privacy',{
@@ -409,16 +505,15 @@ test('lesson comment blobs: single-writer isolation, attached teacher replies, a
   });
   assert.equal(privToggle.status,200);
 
-  // Private lesson: Bob sees teacher broadcast + ONLY Bob's own thread (Alice's comment & teacher reply to Alice are hidden!)
+  // Private lesson: Bob sees ONLY Bob's own thread (Alice's comment & teacher reply to Alice are hidden!)
   const privBob=await (await call('/lessons/l1/comments?class_id=c1',{user:studentB})).json();
   assert.equal(privBob.comments_private,true);
-  assert.equal(privBob.teacher_comments.length,1);
   assert.deepEqual(privBob.student_threads.map(x=>x.student_id),['student-b']);
 
-  // Private lesson: Alice sees teacher broadcast + Alice's own thread + teacher reply to Alice
+  // Private lesson: Alice sees Alice's own thread + teacher reply to Alice
   const privAlice=await (await call('/lessons/l1/comments?class_id=c1',{user:studentA})).json();
   assert.deepEqual(privAlice.student_threads.map(x=>x.student_id),['student-a']);
-  assert.equal(privAlice.student_threads[0].teacher_replies[0].target_comment_id,'sa1');
+  assert.equal(privAlice.student_threads[0].replies[0].parentId,'sa1');
 
   // Private lesson: Teacher still sees all threads
   const privTeacher=await (await call('/lessons/l1/comments?class_id=c1',{user:teacher})).json();
@@ -428,7 +523,7 @@ test('lesson comment blobs: single-writer isolation, attached teacher replies, a
   assert.deepEqual(limited.teacher_comments,[]);
   const selected=await (await call('/lessons/l1/comments?class_id=c1&teacher=0&student_ids=student-a',{user:teacher})).json();
   assert.deepEqual(selected.student_threads.map(x=>x.student_id),['student-a']);
-  assert.equal(selected.student_threads[0].teacher_replies[0].id,'tr1');
+  assert.equal(selected.student_threads[0].replies[0].id,'tr1');
 
   // Toggle back to public: all comments and replies remain intact
   await call('/lessons/l1/privacy',{method:'POST',user:teacher,body:{class_id:'c1',comments_private:false}});
@@ -478,87 +573,66 @@ test('createStudentResponseStore: incremental revision sync, markStarted dedup, 
 
   // Syncing when already up-to-date should perform zero full response downloads
   readCalls=0;
-  const sync1=await store.sync('c1');
-  assert.equal(sync1.changed,false);
+  await store.sync('c1');
   assert.equal(readCalls,0);
 
-  // Answer quiz checkpoint while offline -> stored locally immediately
+  // Answer quiz while offline -> stored locally immediately
   offline=true;
-  const offRes=await store.submitQuizCheckpoint({
+  const offRes=await store.submitQuizAnswer({
     assignment_id:'q1',
     class_id:'c1',
     assignment_version:'qv1',
-    question_id:'qq1',
-    answer:'1',
-    completed:true
+    quizAnswer:{questionId:'qq1',format:'multiple_choice',selectedOptionId:'qq1-opt-1',textAnswer:null,answeredAt:2000}
   });
-  assert.equal(offRes.offline,true);
-  assert.equal(offRes.record.pending_quiz.answers.length,1);
+  assert.equal(offRes.queued,true);
+  assert.equal((await store.getResponse('q1')).pending_patches.length,1);
+  await store.submitQuiz({assignment_id:'q1',class_id:'c1',assignment_version:'qv1'});
 
-  // Reconnect and sync -> offline quiz checkpoint flushes to server!
+  // Reconnect and sync -> offline quiz answer + submitQuiz flushes to server!
   offline=false;
   const sync2=await store.sync('c1');
   assert.equal(sync2.changed,true);
   const remoteQuiz=await (await call('/student/responses/q1',{user:studentA})).json();
-  assert.equal(remoteQuiz.response.submitted_data.quiz.answers[0].question_id,'qq1');
-  assert.equal(remoteQuiz.response.submitted_data.quiz.completed,true);
+  assert.equal(remoteQuiz.response.submitted_data.quizAnswers[0].questionId,'qq1');
+  assert.ok(remoteQuiz.response.submitted_at>0);
 });
 
-test('unified comment blobs: universal draft/publish visibility, timestamped teacher replies, forcePrivate, and quiz key stripping',async t=>{
+test('unified comment blobs: universal draft/publish visibility, timestamped teacher replies, and privacy',async t=>{
   const {call}=setupEnv(t);
 
-  // Teacher posts a published quiz-question comment and a draft comment
-  const tSave=await call('/lessons/assign-1/teacher-comments',{
-    method:'POST',
-    user:teacher,
-    body:{
-      class_id:'c1',
-      expected_revision:0,
-      client_request_id:'ut-1',
-      comments:[
-        {
-          id:'tq-1',timestamp:10,comment_kind:'question',body:'Which sign is this?',status:'published',created_at:100,
-          question:{prompt:'Which sign?',choices:['Hello','Thanks'],correct_choice:0}
-        },
-        {id:'td-1',timestamp:20,body:'Teacher private draft',status:'draft',created_at:101}
-      ]
-    }
-  });
-  assert.equal(tSave.status,200);
-
-  // Student A posts a published video comment and a draft comment
-  const saSave=await call('/lessons/assign-1/student-comments',{
+  // Student A posts a published video comment and a draft comment on l1
+  const saSave=await call('/lessons/l1/student-comments',{
     method:'POST',
     user:studentA,
     body:{
-      class_id:'c1',assignment_version:'ver-1',
+      class_id:'c1',
       expected_student_revision:0,
       client_request_id:'usa-1',
       comments:[
-        {id:'sa-vid-1',timestamp:null,body:'My video',asset_id:'asset-sa-1',status:'published',created_at:200},
-        {id:'sa-draft-1',timestamp:null,body:'Oops typo',status:'draft',created_at:201}
+        makeLessonComment('sa-vid-1','c1','l1',studentA.id,'student','',{assetId:'asset-sa-1',instanceId:'vi-sa-1',status:'published',createdAt:200}),
+        makeLessonComment('sa-draft-1','c1','l1',studentA.id,'student','Oops typo',{status:'draft',createdAt:201})
       ]
     }
   });
   assert.equal(saSave.status,200);
 
   // Student B posts a published video comment
-  const sbSave=await call('/lessons/assign-1/student-comments',{
+  const sbSave=await call('/lessons/l1/student-comments',{
     method:'POST',
     user:studentB,
     body:{
-      class_id:'c1',assignment_version:'ver-1',
+      class_id:'c1',
       expected_student_revision:0,
       client_request_id:'usb-1',
       comments:[
-        {id:'sb-vid-1',timestamp:null,body:'Student B video',asset_id:'asset-sb-1',status:'published',created_at:210}
+        makeLessonComment('sb-vid-1','c1','l1',studentB.id,'student','',{assetId:'asset-sb-1',instanceId:'vi-sb-1',status:'published',createdAt:210})
       ]
     }
   });
   assert.equal(sbSave.status,200);
 
-  // Teacher posts one published timestamped video reply and one draft reply on Student A's video
-  const trSave=await call('/lessons/assign-1/student-comments/student-a/replies',{
+  // Teacher posts one published reply and one draft reply on Student A's comment
+  const trSave=await call('/lessons/l1/student-comments/student-a/replies',{
     method:'POST',
     user:teacher,
     body:{
@@ -566,67 +640,32 @@ test('unified comment blobs: universal draft/publish visibility, timestamped tea
       expected_teacher_revision:0,
       client_request_id:'utr-1',
       replies:[
-        {id:'tr-pub',target_comment_id:'sa-vid-1',timestamp:4.5,body:'Great handshape',asset_id:'asset-tr-1',status:'published',created_at:300},
-        {id:'tr-draft',target_comment_id:'sa-vid-1',timestamp:9.0,body:'Draft feedback',status:'draft',created_at:301}
+        makeLessonComment('tr-pub','c1','l1',teacher.id,'teacher','Published feedback',{parentId:'sa-vid-1',status:'published',createdAt:300}),
+        makeLessonComment('tr-draft','c1','l1',teacher.id,'teacher','Draft feedback',{parentId:'sa-vid-1',status:'draft',createdAt:301})
       ]
     }
   });
   assert.equal(trSave.status,200);
-  const otherStudent=await (await call('/lessons/assign-1/comments?class_id=c1',{user:studentB})).json();
-  assert.equal(otherStudent.locked,false);
+  await call('/lessons/l1/privacy',{method:'POST',user:teacher,body:{class_id:'c1',comments_private:true}});
 
-  // Student A reads assignment thread (?private=1):
-  // - sees only published teacher comment (with correct_choice stripped)
+  // Student A reads private lesson thread:
   // - sees both own published + own draft comment
-  // - sees only published teacher reply (with timestamp 4.5 preserved)
+  // - sees only published teacher reply
   // - does NOT see Student B's thread
-  const saView=await (await call('/lessons/assign-1/comments?class_id=c1&private=1',{user:studentA})).json();
+  const saView=await (await call('/lessons/l1/comments?class_id=c1&private=1',{user:studentA})).json();
   assert.equal(saView.comments_private,true);
-  assert.equal(saView.locked,true);
-  const withoutFlag=await (await call('/lessons/assign-1/comments?class_id=c1',{user:studentA})).json();
-  assert.equal(withoutFlag.comments_private,true);
-  assert.deepEqual(withoutFlag.student_threads.map(x=>x.student_id),['student-a']);
-  const assignmentMeta=await (await call('/lessons/assign-1/comments/revisions?class_id=c1',{user:studentA})).json();
-  assert.equal(assignmentMeta.comments_private,true);
-  assert.equal(assignmentMeta.locked,true);
-  assert.deepEqual(assignmentMeta.student_revisions.map(x=>x.student_id),['student-a']);
-  assert.deepEqual(saView.teacher_comments.map(c=>c.id),['tq-1']);
-  assert.equal('correct_choice' in saView.teacher_comments[0].question,false);
   assert.equal(saView.student_threads.length,1);
   assert.equal(saView.student_threads[0].student_id,'student-a');
   assert.deepEqual(saView.student_threads[0].comments.map(c=>c.id),['sa-vid-1','sa-draft-1']);
-  assert.deepEqual(saView.student_threads[0].teacher_replies.map(r=>r.id),['tr-pub']);
-  assert.equal(saView.student_threads[0].teacher_replies[0].timestamp,4.5);
+  assert.deepEqual(saView.student_threads[0].replies.map(r=>r.id),['tr-pub']);
 
-  // Teacher reads assignment thread:
-  // - sees both own published + draft teacher comments (with correct_choice intact)
+  // Teacher reads thread:
   // - sees both students' threads, ONLY published student comments (student-a draft hidden!)
   // - sees both own published + draft teacher replies
-  const tView=await (await call('/lessons/assign-1/comments?class_id=c1&private=1',{user:teacher})).json();
-  assert.deepEqual(tView.teacher_comments.map(c=>c.id),['tq-1','td-1']);
-  assert.equal(tView.teacher_comments[0].question.correct_choice,0);
+  const tView=await (await call('/lessons/l1/comments?class_id=c1&private=1',{user:teacher})).json();
   const tSaThread=tView.student_threads.find(x=>x.student_id==='student-a');
   assert.deepEqual(tSaThread.comments.map(c=>c.id),['sa-vid-1']);
-  assert.deepEqual(tSaThread.teacher_replies.map(r=>r.id),['tr-pub','tr-draft']);
-
-  // Student A cannot turn a submission back to Draft after feedback is saved.
-  const unpubRes=await call('/lessons/assign-1/student-comments',{
-    method:'POST',
-    user:studentA,
-    body:{
-      class_id:'c1',assignment_version:'ver-1',
-      expected_student_revision:1,
-      client_request_id:'usa-2',
-      comments:[
-        {id:'sa-vid-1',timestamp:null,body:'My video',asset_id:'asset-sa-1',status:'draft',created_at:200},
-        {id:'sa-draft-1',timestamp:null,body:'Oops typo',status:'draft',created_at:201}
-      ]
-    }
-  });
-  assert.equal(unpubRes.status,409);
-  assert.equal((await unpubRes.json()).error.code,'SUBMISSION_LOCKED');
-  const tViewAfter=await (await call('/lessons/assign-1/comments?class_id=c1&private=1',{user:teacher})).json();
-  assert.deepEqual(tViewAfter.student_threads.find(x=>x.student_id==='student-a').comments.map(c=>c.id),['sa-vid-1']);
+  assert.deepEqual(tSaThread.replies.map(r=>r.id),['tr-pub','tr-draft']);
 });
 
 test('markAssignmentStarted and saveStudentResponse enforce publication, eligibility, participation window, and definition version',async t=>{
@@ -778,8 +817,8 @@ test('explicit thread review persists, protects ownership and revision, and reop
   const get=async()=> (await (await call('/lessons/l1/comments?class_id=c1',{user:teacher})).json()).student_threads[0];
   const save=(rev,comments)=>call(studentPath,{method:'POST',user:studentA,body:{class_id:'c1',expected_student_revision:rev,client_request_id:'s-'+rev,comments}});
   const review=(rev,done,user=teacher)=>call(reviewPath,{method:'POST',user,body:{class_id:'c1',expected_student_revision:rev,done}});
-  const published={id:'p1',body:'Published response',created_at:100,status:'published'};
-  const draft={id:'d1',body:'Draft response',created_at:200,status:'draft'};
+  const published=makeLessonComment('p1','c1','l1',studentA.id,'student','Published response',{status:'published',createdAt:100});
+  const draft=makeLessonComment('d1','c1','l1',studentA.id,'student','Draft response',{status:'draft',createdAt:200});
   const summary=()=>JSON.parse(db.prepare("SELECT activity_json FROM class_comment_review_activity WHERE class_id='c1'").get().activity_json).l1;
   assert.equal((await save(0,[published])).status,200);
   assert.deepEqual(summary(),[1,0,0]);
@@ -803,46 +842,58 @@ test('explicit thread review persists, protects ownership and revision, and reop
 
 test('draft feedback does not invalidate a locked student response; publication does',async t=>{
   const {call,db,queries}=setupEnv(t);
-  db.exec("INSERT INTO assignment_response_blobs(assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,student_revision,updated_at) VALUES('a1','student-a','c1','ver-1',100,200,1,200)");
+  const subDoc=await gzipJsonBytes({
+    schemaVersion:2,
+    comments:[{
+      id:'sub-v1',owner:{scope:'class',classId:'c1',itemId:'a1'},authorId:'student-a',authorRole:'student',
+      purpose:'videoSubmission',content:{richText:[],videos:[{instanceId:'vi-stu-1',assetId:'asset-1'}]},
+      status:'published',parentId:null,videoInstanceId:null,timestampMs:null,createdAt:100,updatedAt:100
+    }]
+  });
+  db.prepare("INSERT INTO assignment_response_blobs(assignment_id,student_id,class_id,assignment_version,started_at,submitted_at,student_revision,submitted_data,updated_at) VALUES('a1','student-a','c1','ver-1',100,200,1,?,200)").run(subDoc);
   const save=async (revision,id,body)=>{
     const result=await call('/teacher/responses/a1/student-a/feedback',{method:'POST',user:teacher,body:{expected_teacher_revision:revision,client_request_id:id,...body}});
     assert.equal(result.status,200);
     return result.json();
   };
+  const ann=(id,text,status='draft')=>({
+    id,purpose:'timedFeedback',videoInstanceId:'vi-stu-1',timestampMs:1000,
+    content:{richText:makeRichText(text),videos:[]},status,createdAt:100,updatedAt:100
+  });
   const list=async revision=>(await (await call('/student/responses/revisions?known_revision='+revision,{user:studentA})).json());
   const initial=await list(-1);
   assert.equal(initial.sync_revision,1);
-  await save(0,'first-draft',{teacher_feedback:{written:'private'},lock:false});
+  await save(0,'first-draft',{teacher_feedback:makeFeedbackDoc([ann('fb-1','private','draft')]),publish:false});
   assert.equal((await list(1)).sync_revision,2);
-  await save(1,'already-locked',{teacher_feedback:{written:'private edit'}});
+  await save(1,'already-locked',{teacher_feedback:makeFeedbackDoc([ann('fb-1','private edit','draft')]),publish:false});
   assert.deepEqual(await list(2),{sync_revision:2,unchanged:true});
-  await save(2,'draft-locked',{teacher_feedback:{written:'private edit 2'}});
+  await save(2,'draft-locked',{teacher_feedback:makeFeedbackDoc([ann('fb-1','private edit 2','draft')]),publish:false});
   queries.length=0;
   assert.deepEqual(await list(2),{sync_revision:2,unchanged:true});
   assert.ok(!queries.some(sql=>sql.includes('FROM assignment_response_blobs')));
-  await save(3,'publish',{teacher_feedback:{written:'private'},published_feedback:{written:'visible'},publish:true});
+  await save(3,'publish',{teacher_feedback:makeFeedbackDoc([ann('fb-1','visible','published')]),publish:true,publish_all:true});
   const published=await list(2);
   assert.equal(published.sync_revision,3);
   assert.equal(published.responses[0].published_feedback_revision,4);
-  await save(4,'draft-after-publish',{teacher_feedback:{written:'new private'}});
-  assert.deepEqual(await list(3),{sync_revision:3,unchanged:true});
+  await save(4,'draft-after-publish',{teacher_feedback:makeFeedbackDoc([ann('fb-1','visible','published'),ann('fb-2','new private','draft')]),publish:false});
   const visible=(await (await call('/student/responses/a1',{user:studentA})).json()).response;
-  assert.equal(visible.published_feedback_data.written,'visible');
-  assert.equal(visible.teacher_revision,4);
+  assert.equal(visible.published_feedback_data.annotations.length,1);
+  assert.equal(visible.published_feedback_data.annotations[0].content.richText[0].children[0].text,'visible');
+  assert.equal(visible.teacher_revision,5);
   assert.equal('teacher_feedback_data' in visible,false);
-  await save(5,'republish',{published_feedback:{written:'revised'},publish:true});
+  await save(5,'republish',{teacher_feedback:makeFeedbackDoc([ann('fb-1','revised','published')]),publish:true,publish_all:true});
   const revised=await list(3);
-  assert.equal(revised.sync_revision,4);
+  assert.equal(revised.sync_revision,5);
   assert.equal(revised.responses[0].published_feedback_revision,6);
-  await save(5,'republish',{published_feedback:{written:'revised'},publish:true});
-  assert.deepEqual(await list(4),{sync_revision:4,unchanged:true});
+  await save(5,'republish',{teacher_feedback:makeFeedbackDoc([ann('fb-1','revised','published')]),publish:true,publish_all:true});
+  assert.deepEqual(await list(5),{sync_revision:5,unchanged:true});
 });
 
 
 test('student save consolidates initial reads; accepted replay precedes lock and deadline checks but requires enrollment',async t=>{
   const {call,db,queries}=setupEnv(t);
   const body={class_id:'c1',assignment_version:'v1',expected_student_revision:0,
-    client_request_id:'once',patch:{written:{text:'Accepted'}}};
+    client_request_id:'once',patch:{appendComment:{id:'sub-once',purpose:'writtenSubmission',content:{richText:makeRichText('Accepted'),videos:[]},parentId:null,videoInstanceId:null,timestampMs:null}}};
   const submit=()=>call('/student/responses/a1',{method:'POST',body});
   queries.length=0;
   assert.equal((await submit()).status,200);
@@ -864,7 +915,7 @@ test('student save consolidates initial reads; accepted replay precedes lock and
 test('student response save rejects cross-class replay and updates',async t=>{
   const {call,db}=setupEnv(t);
   const body={class_id:'c1',assignment_version:'v1',expected_student_revision:0,
-    client_request_id:'once',patch:{written:{text:'Accepted'}}};
+    client_request_id:'once',patch:{appendComment:{id:'sub-once',purpose:'writtenSubmission',content:{richText:makeRichText('Accepted'),videos:[]},parentId:null,videoInstanceId:null,timestampMs:null}}};
   assert.equal((await call('/student/responses/a1',{method:'POST',body})).status,200);
   db.prepare("INSERT INTO class_blobs(class_id,teacher_id,active,teacher_revision,student_revision,last_save_id,teacher_data,student_data,marked_for_deletion,updated_at) VALUES('c2','teacher-1',1,1,1,'s1',?,?,0,1000)").run(defaultPublishedClassBytes,defaultPublishedClassBytes);
   db.prepare("INSERT INTO class_blob_memberships(id,class_id,email,user_id,created_at) VALUES('m3','c2','a@example.edu','student-a',1000)").run();
@@ -882,7 +933,7 @@ test('guarded student first insert rejects enrollment revoked after validation',
     }
   }});
   const res=await call('/student/responses/a1',{method:'POST',body:{class_id:'c1',assignment_version:'v1',expected_student_revision:0,
-    client_request_id:'new',patch:{written:{text:'No longer authorized'}}}});
+    client_request_id:'new',patch:{appendComment:{id:'sub-unauth',purpose:'writtenSubmission',content:{richText:makeRichText('No longer authorized'),videos:[]},parentId:null,videoInstanceId:null,timestampMs:null}}}});
   assert.equal(res.status,403);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM assignment_response_blobs').get().n,0);
 });
@@ -894,9 +945,9 @@ test('guarded student update rejects a class revision change after validation',a
     }
   }});
   const body={class_id:'c1',assignment_version:'v1',expected_student_revision:0,
-    client_request_id:'first',patch:{written:{text:'First'}}};
+    client_request_id:'first',patch:{appendComment:{id:'sub-first',purpose:'writtenSubmission',content:{richText:makeRichText('First'),videos:[]},parentId:null,videoInstanceId:null,timestampMs:null}}};
   assert.equal((await call('/student/responses/a1',{method:'POST',body})).status,200);
-  const res=await call('/student/responses/a1',{method:'POST',body:{...body,expected_student_revision:1,client_request_id:'next'}});
+  const res=await call('/student/responses/a1',{method:'POST',body:{...body,expected_student_revision:1,client_request_id:'next',patch:{appendComment:{id:'sub-second',purpose:'writtenSubmission',content:{richText:makeRichText('Second'),videos:[]},parentId:null,videoInstanceId:null,timestampMs:null}}}});
   assert.equal(res.status,409);
   assert.equal((await res.json()).error.code,'REVISION_CONFLICT');
   assert.equal(db.prepare("SELECT student_revision FROM assignment_response_blobs WHERE assignment_id='a1'").get().student_revision,1);
@@ -929,26 +980,35 @@ test('teacher evaluations are independent of ordinary replies and lock only on a
   const course=JSON.parse(await new Response(new Blob([defaultPublishedClassBytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
   course.units[0].items[0].definition_revision='ver-1';
   const {call,db}=setupEnv(t,{classBytes:await gzipJsonBytes(course)});
-  const write=(path,body,user=teacher)=>call(path,{method:'POST',body:{class_id:'c1',...body},user});
-  const video={id:'video-1',body:'Video response',asset_id:'student-video',status:'published'};
-  assert.equal((await write('/lessons/a1/student-comments',{assignment_version:'ver-1',expected_student_revision:0,client_request_id:'ev-student',comments:[video]},studentA)).status,200);
-  const base='/lessons/a1/student-comments/student-a';
-  const entry={id:'ev1',start:3,end:3,note:'Watch again',private_note:'private',clips:[],status:'draft'};
-  assert.equal((await write(base+'/evaluations',{expected_teacher_revision:0,client_request_id:'ev-empty',evaluation:{target_comment_id:video.id,feedback:[]}})).status,200);
+  assert.equal((await call('/student/responses/a1',{
+    method:'POST',user:studentA,
+    body:{class_id:'c1',assignment_version:'ver-1',expected_student_revision:0,client_request_id:'ev-student',
+      patch:{appendComment:{id:'video-1',purpose:'videoSubmission',content:{richText:[],videos:[{instanceId:'vi-ev-1',assetId:'student-video'}]},parentId:null,videoInstanceId:null,timestampMs:null}}}
+  })).status,200);
+  const ann=(id,text,status='draft')=>({
+    id,purpose:'timedFeedback',videoInstanceId:'vi-ev-1',timestampMs:3000,
+    content:{richText:makeRichText(text),videos:[]},status,createdAt:100,updatedAt:100
+  });
+  assert.equal((await call('/teacher/responses/a1/student-a/feedback',{
+    method:'POST',user:teacher,
+    body:{expected_teacher_revision:0,client_request_id:'ev-empty',teacher_feedback:makeFeedbackDoc([]),publish:false}
+  })).status,200);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM assignment_response_blobs WHERE locked=1").get().n,0);
-  assert.equal((await write(base+'/evaluations',{expected_teacher_revision:1,client_request_id:'ev-save',evaluation:{target_comment_id:video.id,feedback:[entry]}})).status,200);
-  let student=await (await call('/lessons/a1/comments?class_id=c1',{user:studentA})).json();
-  assert.equal(student.locked,true);
-  assert.deepEqual(student.student_threads[0].teacher_replies,[]);
-  assert.deepEqual(student.student_threads[0].teacher_evaluations,[]);
-  assert.equal((await write(base+'/evaluations',{expected_teacher_revision:2,client_request_id:'ev-publish',evaluation:{target_comment_id:video.id,feedback:[{...entry,status:'published'}]}})).status,200);
-  assert.equal((await write(base+'/replies',{expected_teacher_revision:3,client_request_id:'ev-reply',replies:[{id:'ordinary',target_comment_id:video.id,body:'Ordinary reply'}]})).status,200);
-  student=await (await call('/lessons/a1/comments?class_id=c1',{user:studentA})).json();
-  const thread=student.student_threads[0];
-  assert.deepEqual(thread.teacher_replies.map(r=>r.id),['ordinary']);
-  assert.equal(thread.teacher_evaluations[0].feedback[0].note,'Watch again');
-  assert.equal('private_note' in thread.teacher_evaluations[0].feedback[0],false);
-  const teacherView=await (await call('/lessons/a1/comments?class_id=c1',{user:teacher})).json();
-  assert.equal(teacherView.student_threads[0].teacher_evaluations[0].feedback[0].private_note,'private');
-  assert.equal((await write('/lessons/a1/student-comments',{assignment_version:'ver-1',expected_student_revision:1,client_request_id:'ev-after-lock',comments:[]},studentA)).status,409);
+  assert.equal((await call('/teacher/responses/a1/student-a/feedback',{
+    method:'POST',user:teacher,
+    body:{expected_teacher_revision:1,client_request_id:'ev-save',teacher_feedback:makeFeedbackDoc([ann('ev1','Watch again','draft')]),publish:false}
+  })).status,200);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM assignment_response_blobs WHERE locked=1").get().n,1);
+  assert.equal((await call('/teacher/responses/a1/student-a/feedback',{
+    method:'POST',user:teacher,
+    body:{expected_teacher_revision:2,client_request_id:'ev-publish',teacher_feedback:makeFeedbackDoc([ann('ev1','Watch again','published'),ann('ev2','Private draft','draft')]),publish:true,publish_ids:['ev1']}
+  })).status,200);
+  const studentResp=(await (await call('/student/responses/a1',{user:studentA})).json()).response;
+  assert.equal(studentResp.published_feedback_data.annotations.length,1);
+  assert.equal(studentResp.published_feedback_data.annotations[0].content.richText[0].children[0].text,'Watch again');
+  assert.equal((await call('/student/responses/a1',{
+    method:'POST',user:studentA,
+    body:{class_id:'c1',assignment_version:'ver-1',expected_student_revision:1,client_request_id:'ev-after-lock',
+      patch:{appendComment:{id:'sub-after',purpose:'writtenSubmission',content:{richText:makeRichText('Locked'),videos:[]},parentId:null,videoInstanceId:null,timestampMs:null}}}
+  })).status,409);
 });

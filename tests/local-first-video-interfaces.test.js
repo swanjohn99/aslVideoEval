@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 const source = path => readFileSync(new URL('../' + path,import.meta.url),'utf8');
 
 test('ordinary record interfaces use the shared generic recorder',()=>{
-  const files=['web/app.js','web/lesson-content-editor.js','web/unit-discussion.js'];
+  const files=['web/app.js','web/classes-data/response-inline-editor.js','web/teacher-studio-evaluation.js','web/unit-discussion.js'];
   for (const file of files) {
     const value=source(file);
     assert.match(value,/recordStudentSubmission\(\{/i,`${file} opens the shared recorder`);
@@ -22,9 +22,13 @@ test('record and upload entry points save locally without awaiting R2',()=>{
   const discussion=source('web/unit-discussion.js');
   assert.match(app,/saveVideo\(file, \{kind:'reference'/);
   assert.match(app,/lifecycle\.stageFeedback\(file\)/);
-  assert.match(discussion,/saveVideo\(file, uploadDetails\)/);
-  assert.match(discussion,/kind: 'reference'/);
-  assert.match(discussion,/saveCommentFile\(file, id, \{autoPublish: true\}\)/);
+  for (const kind of ['Instruction','Lesson','Student']) {
+    assert.ok(discussion.includes('acceptAndDisplay'+kind+'Video(acceptedFile)'));
+    assert.ok(discussion.includes('acceptAndDisplay'+kind+'Video(recordedFile)'));
+  }
+  const evaluation=source('web/teacher-studio-evaluation.js');
+  assert.match(evaluation,/current\.acceptVideo\(/);
+  assert.doesNotMatch(evaluation,/awaitSynced|storage\.saveVideo/);
   assert.doesNotMatch(discussion,/saveVideo\(file, \{kind: 'unit_feedback'/,
     'timestamped discussion videos do not use archived unit_feedback destination');
   for (const value of [app,discussion]) assert.doesNotMatch(value,/\.uploadVideo\(file/);

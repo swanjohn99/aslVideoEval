@@ -1,24 +1,7 @@
-import {normalizeCommentRichText,commentPlainText,commentPreview,commentAttachments,attachmentMime} from '../shared/classes-data/comment-rich-text.js';
+import {normalizeCommentRichText,commentPlainText,commentAttachments,attachmentMime} from '../shared/classes-data/comment-rich-text.js';
 import {attachmentSize,validAttachmentNode,collectAttachmentNodes} from './rich-text-attachment.js';
 import {appendRichTextPicture} from './rich-text-picture.js';
 import {hasTeachingDescription} from './teaching-description.js';
-export {commentPreview};
-export function renderCommentPreview(container,item){
-  const text=document.createElement('span');text.className='studio-preview-text';text.textContent=commentPreview(item);container.replaceChildren(text);
-  const counts={image:0,pdf:0,audio:0};
-  for(const node of commentAttachments(item?.rich_text||item?.description)){
-    const mime=attachmentMime(node.name);
-    if(mime.startsWith('image/'))counts.image++;
-    else if(mime.startsWith('audio/'))counts.audio++;
-    else counts.pdf++;
-  }
-  const assets=document.createElement('span');assets.className='studio-preview-assets';
-  for(const [kind,icon,label] of [['image','▧','Picture'],['pdf','▤','PDF'],['audio','♫','Audio']]){
-    if(!counts[kind])continue;
-    const chip=document.createElement('span');chip.textContent=icon+' '+counts[kind];chip.title=counts[kind]+' '+label;chip.setAttribute('aria-label',chip.title);assets.append(chip);
-  }
-  if(assets.childElementCount)container.append(assets);
-}
 function attachmentElement(node,{storage,editing=false,onError=()=>{},onChange=()=>{}}={}){
   const chip=document.createElement('span');chip.className='studio-comment-attachment';chip.contentEditable='false';chip.dataset.commentAttachment=JSON.stringify(node);
   const mime=attachmentMime(node.name)||'application/octet-stream';
@@ -94,8 +77,8 @@ function legacyDescriptionNodes(nodes){
 export function hasStudioText(item){
   if(!item)return false;
   if(item.is_prompt)return hasTeachingDescription(item.description)||typeof item.description==='string'&&Boolean(item.description.trim());
-  if(!item.asset_id)return true;
-  return (Boolean(String(item.body||'').trim())&&item.body!=='Video comment')||commentAttachments(item.rich_text).length>0;
+  if(item.asset_id||(Array.isArray(item.content?.videos)&&item.content.videos.length>0))return false;
+  return true;
 }
 function appendNodes(parent,nodes,options){
   for(const node of nodes){
@@ -113,23 +96,85 @@ function appendNodes(parent,nodes,options){
 export function renderCommentRichText(container,item,options={}){
   container.replaceChildren();
   if(item?.is_prompt){
-    const nodes=legacyDescriptionNodes(item.description);
-    const storage=options.storage;
-    for(const node of collectAttachmentNodes(nodes))storage?.registerAttachment?.(node);
-    appendNodes(container,nodes,{...options,editing:false});
-    for(const node of collectAttachmentNodes(nodes)){
-      if(storage?.isAutomaticMediaAllowed?.(node.id)&&globalThis.navigator?.onLine!==false)
-        void storage.cacheMediaOnDemand(node.id,{automatic:true}).catch(()=>{});
-    }
-    if(typeof item.description==='string')container.textContent=item.description;
+    renderPrompt(container,item,options);
     return;
   }
   try{
-    if(Array.isArray(item?.rich_text)){
-      appendNodes(container,normalizeCommentRichText(item.rich_text),options);return;
+    const nodes=Array.isArray(item)?item:(Array.isArray(item?.rich_text)?item.rich_text:null);
+    if(nodes){
+      appendNodes(container,normalizeCommentRichText(nodes),options);return;
     }
   }catch{}
   container.textContent=String(item?.body||'');
+}
+
+function appendPreviewInlineNodes(parent, nodes, attachments) {
+  for (const node of nodes) {
+    if (node.type === 'text') {
+      parent.append(document.createTextNode(node.text));
+      continue;
+    }
+    if (node.type === 'attachment') {
+      attachments.push(node.name || 'Attachment');
+      continue;
+    }
+    if (node.type === 'img') {
+      attachments.push(node.alt || 'Image');
+      continue;
+    }
+    if (node.type === 'br') {
+      parent.append(document.createTextNode(' '));
+      continue;
+    }
+    if (node.type === 'a') {
+      const link = document.createElement('a');
+      link.href = node.href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      if (node.children) appendPreviewInlineNodes(link, node.children, attachments);
+      parent.append(link);
+      continue;
+    }
+    if (node.children) {
+      if (['p', 'li'].includes(node.type) && parent.childNodes.length > 0) {
+        parent.append(document.createTextNode(' '));
+      }
+      appendPreviewInlineNodes(parent, node.children, attachments);
+    }
+  }
+}
+
+export function renderCommentSidePreview(container, item) {
+  container.replaceChildren();
+  const wrapper = document.createElement('div');
+  wrapper.className = 'studio-comment-preview';
+  const textEl = document.createElement('div');
+  textEl.className = 'studio-preview-text unit-comment-preview';
+  const attachments = [];
+  try {
+    const nodes = Array.isArray(item) ? item : (Array.isArray(item?.rich_text) ? item.rich_text : null);
+    if (nodes) {
+      appendPreviewInlineNodes(textEl, normalizeCommentRichText(nodes), attachments);
+    } else {
+      textEl.textContent = String(item?.body || '');
+    }
+  } catch {
+    textEl.textContent = String(item?.body || '');
+  }
+  if (textEl.textContent?.trim() || textEl.querySelector('a')) {
+    wrapper.append(textEl);
+  }
+  if (attachments.length) {
+    const assetsEl = document.createElement('div');
+    assetsEl.className = 'studio-preview-assets';
+    for (const label of attachments) {
+      const badge = document.createElement('span');
+      badge.textContent = `📎 ${label}`;
+      assetsEl.append(badge);
+    }
+    wrapper.append(assetsEl);
+  }
+  container.append(wrapper);
 }
 /** @param {{onChange?: (value: any) => void, onError?: (message: string) => void, onPendingChange?: (pending: boolean) => void, storage?: any, canAttach?: () => boolean}} [options] */
 export function createCommentEditor({onChange=()=>{},onError=()=>{},onPendingChange=()=>{},storage,canAttach=()=>true}={}){
@@ -226,4 +271,16 @@ export async function ensureCommentAttachmentsReady(storage,nodes){
       throw Error('Attachments are still uploading. The local draft is preserved; retry Save when the upload completes.');
     }
   }
+}
+
+function renderPrompt(container,item,options) {
+  const nodes=legacyDescriptionNodes(item.description);
+  const storage=options.storage;
+  for(const node of collectAttachmentNodes(nodes))storage?.registerAttachment?.(node);
+  appendNodes(container,nodes,{...options,editing:false});
+  for(const node of collectAttachmentNodes(nodes)){
+    if(storage?.isAutomaticMediaAllowed?.(node.id)&&globalThis.navigator?.onLine!==false)
+      void storage.cacheMediaOnDemand(node.id,{automatic:true}).catch(()=>{});
+  }
+  if(typeof item.description==='string')container.textContent=item.description;
 }

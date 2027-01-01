@@ -52,10 +52,15 @@ test('resolveClassesAuthoringSource allows readOnly tabs while preserving accoun
     ),
     /no longer available/
   );
+  const archivedView = resolveClassesAuthoringSource(
+    {accountId: 't-1', editable: true, readOnly: false, dashboard: {classes_teaching: [course]}, classStates: {'c-1': {}}},
+    baseTarget
+  );
+  assert.equal(archivedView.readOnly, true);
   assert.throws(
     () => resolveClassesAuthoringSource(
       {accountId: 't-1', editable: true, readOnly: false, dashboard: {classes_teaching: [course]}, classStates: {'c-1': {}}},
-      baseTarget
+      {...baseTarget, requireEdit: true}
     ),
     /no longer available/
   );

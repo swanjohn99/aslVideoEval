@@ -101,15 +101,15 @@ test('Library checks policy without acquiring a Studio lock',async()=>{
 });
 
 test('library URLs are independently bookmarkable and map to the existing library types',()=>{
-  for(const [type,url] of [['unit','/library?type=lesson'],['assignment','/library?type=assignment'],
-    ['response','/library?type=response'],['composition','/library?type=unit']]){
+  for(const [type,url] of [['class','/library?type=class'],['unit','/library?type=lesson'],
+    ['assignment','/library?type=assignment'],['response','/library?type=feedback'],['composition','/library?type=unit']]){
     assert.equal(libraryUrl(type),url);
     assert.equal(libraryType(url.split('?')[1]),type);
   }
   assert.equal(libraryType(''),'unit');
   assert.equal(legacyLibraryType('#unit-lesson-library'),'unit');
   assert.equal(legacyLibraryType('#assignment-library'),'assignment');
-  assert.equal(legacyLibraryType('#teacher-response-library'),'response');
+  assert.equal(legacyLibraryType('#teacher-response-library'),null);
 });
 
 test('missing or expired session redirects to login before checking protected policy',async()=>{

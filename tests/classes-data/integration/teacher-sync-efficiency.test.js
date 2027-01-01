@@ -117,8 +117,14 @@ function setupSqliteEnv(t){
         const out=[];
         for(const s of statements){
           queries.push(s._sql);
-          const res=db.prepare(s._sql).run(...s._params);
-          out.push({meta:{changes:res.changes,rows_read:1,rows_written:Number(res.changes||0),duration:0.2}});
+          const stmt=db.prepare(s._sql);
+          if(/^\s*(?:SELECT|WITH)\b/i.test(s._sql)){
+            const results=stmt.all(...s._params);
+            out.push({results,meta:{rows_read:Math.max(1,results.length),rows_written:0,duration:0.2}});
+          }else{
+            const res=stmt.run(...s._params);
+            out.push({meta:{changes:res.changes,rows_read:1,rows_written:Number(res.changes||0),duration:0.2}});
+          }
         }
         db.exec('COMMIT');
         return out;
@@ -141,7 +147,7 @@ async function makeCourse(id,title,{active=true}={}){
     title,
     publication_state:'published',
     starts_at:Date.now()-86400_000,
-    ends_at:active?null:Date.now()-1000,
+    ends_at:active?Date.now()+86400_000:Date.now()-1000,
     revision:0,
     timezone:'America/Los_Angeles',
     deadline_time:'17:00',
@@ -392,7 +398,7 @@ test('P1 cooldown: Studio app applies 30-60s focus/visibility cooldown and activ
   assert.match(appJs,/const FOCUS_SYNC_COOLDOWN_MS = 45_000;/);
   assert.match(appJs,/refreshCloudWorkspace\(\{reason: 'focus'\}\)/);
   assert.match(appJs,/refreshCloudWorkspace\(\{reason: 'visibility'\}\)/);
-  assert.match(appJs,/refreshLmsNavigation\(\{activeOnly: isPassive,localOnly,maxAgeMs:/);
+  assert.match(appJs,/refreshLmsNavigation\(\{activeOnly:\s*isPassive,localOnly,maxAgeMs:/);
 });
 
 test('0136: student response index, revision triggers and unchanged request skip historical enumeration',async t=>{
