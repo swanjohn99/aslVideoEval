@@ -5,10 +5,10 @@ on:
       operation:
         type: choice
         required: true
-        description: Use sync to catch up with main or refresh after reviewed integration
-        options: [initialize, sync, freeze, refresh]
+        description: Use retire-freeze to resume repairs on the current frozen tip
+        options: [initialize, sync, freeze, retire-freeze, refresh]
       expected_sha:
-        description: Optional prototype HEAD assertion for freeze or confirmed refresh
+        description: Required exact prototype SHA for retire-freeze, optional assertion for freeze or refresh
         required: false
         default: ''
         type: string
