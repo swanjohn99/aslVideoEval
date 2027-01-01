@@ -30,6 +30,8 @@ If the branch is unknown, detached, a pull request, or anything other than the e
 
 Use this path when porting an accepted, SHA-frozen `prototype` version that has passed `Prototype Quality Audit` into a fresh `main`-based integration branch (never a direct `prototype`-to-`main` PR). The 200-file `ORIGINAL-TEST-EXCEPTION` cap in `scripts/original-test-exceptions.mjs` applies.
 
+If prototype changes a source listed in `scripts/coverage/browser-only.json`, rerun the existing named Chromium evidence against the candidate. With owner approval, update the source digest and use `git diff --unified=0 origin/main -- <file>` to carry forward only the reviewed lines whose source did not change. Prototype preflight verifies the remap against current `main`. New line exclusions and changes to the named browser evidence require main review. Prototype Quality Audit still executes the mapped checks and coverage gate.
+
 | Requirement | Normal development PR | Validated prototype integration PR |
 | --- | --- | --- |
 | RED–GREEN | Mandatory | Reuse verified prototype evidence where available |
