@@ -75,12 +75,15 @@ test('loadLibraryAuthoringTarget allows readOnly without edit ownership and stil
 
 test('mountClassLibrary editButton guard blocks mutation clicks in read-only mode while View in Studio stays enabled', async t => {
   const prevDoc = globalThis.document;
+  const prevConfirm = globalThis.confirm;
+  globalThis.confirm = () => true;
   globalThis.document = {
     createElement: tag => new FakeEl(tag),
     getElementById: id => ({content: {firstElementChild: {cloneNode: () => new FakeEl(id)}}})
   };
   t.after(() => {
     if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevConfirm === undefined) delete globalThis.confirm; else globalThis.confirm = prevConfirm;
   });
 
   const entry = {id: 'u-ro', library_type: 'unit', title: 'Unit RO', revision: 1, tags: [], favorite: false, items: [{id: 'l-ro', type: 'lesson', title: 'L', comments: []}]};
@@ -110,12 +113,15 @@ test('mountClassLibrary editButton guard blocks mutation clicks in read-only mod
 
 test('mountClassLibrary covers editable mutate, Detach, and read-only guard inside mutate', async t => {
   const prevDoc = globalThis.document;
+  const prevConfirm = globalThis.confirm;
+  globalThis.confirm = () => true;
   globalThis.document = {
     createElement: tag => new FakeEl(tag),
     getElementById: id => ({content: {firstElementChild: {cloneNode: () => new FakeEl(id)}}})
   };
   t.after(() => {
     if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevConfirm === undefined) delete globalThis.confirm; else globalThis.confirm = prevConfirm;
   });
   let readOnly = false;
   const saved = [];
@@ -133,7 +139,7 @@ test('mountClassLibrary covers editable mutate, Detach, and read-only guard insi
     type: 'unit',
     catalog: {
       entries: async () => [],
-      workspace: () => ({get: async () => ({id: 'src-1', library_type: 'lesson', title: 'Source', comments: []})})
+      workspace: () => ({get: async () => ({id: 'src-1', library_type: 'lesson', title: 'Source', revision: 1, tags: [], favorite: false, comments: []})})
     }
   });
   await settle();
@@ -156,12 +162,15 @@ test('mountClassLibrary covers editable mutate, Detach, and read-only guard insi
 
 test('mountClassLibrary sets pending disabled reason in finally when entry becomes blocked during Studio launch', async t => {
   const prevDoc = globalThis.document;
+  const prevConfirm = globalThis.confirm;
+  globalThis.confirm = () => true;
   globalThis.document = {
     createElement: tag => new FakeEl(tag),
     getElementById: id => ({content: {firstElementChild: {cloneNode: () => new FakeEl(id)}}})
   };
   t.after(() => {
     if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevConfirm === undefined) delete globalThis.confirm; else globalThis.confirm = prevConfirm;
   });
   let records = [];
   let browser;
