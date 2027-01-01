@@ -109,3 +109,23 @@ Existing 150 ms and 500 ms Library and Assignment polling delays wait between co
 ## Local proxy disconnect regression
 
 A Windows keyboard feedback worker retained a loopback listener after its test body finished. The supervisor reported the test and failed the run after 90 seconds of teardown. The separate regression in `tests/ci-dev-proxy-disconnect.test.js` disconnects a local HTTP client before releasing a pending upstream response. The original proxy left that response locked. The corrected proxy cancels the abandoned response and starts server shutdown before draining client connections. Run it with `node --test tests/ci-dev-proxy-disconnect.test.js`.
+
+## Windows full-suite validation
+
+On Node 22.24.0 at `5d5aea5f`, the unfiltered command selected all 45 files and ran all 96 tests. The run took 1,594.3 seconds elapsed, with 1,517.0 seconds reported by TAP. It passed 94 tests and failed two. Archive streaming playback (#358) and the combined assignment lifecycle case (#631) each exceeded an existing 15-second Playwright navigation deadline. Dependency installation in the permanent checkout overlapped the start of the run. The Windows result does not establish what caused either navigation timeout.
+
+The assignment lifecycle file completed in 369.1 seconds and reported the navigation failure along with the remaining cases. The prior two-worker run stopped that file after 240 seconds because Node's command-line timeout applied to the whole file. The corrected supervisor reported all cases without a supervisor timeout. Across the full run, per-test time through teardown was 22.1 seconds at the median, 74.6 seconds at the 95th percentile, and 132.5 seconds at the maximum. The slowest case exercised Classes quiz and checkpoint authoring, concurrent Evaluation and student view. The combined assignment lifecycle case was next at 123.2 seconds.
+
+The two failures and the Browser Back case from the earlier diagnostic passed in a separate single-worker probe. A second unfiltered two-worker run at the same code revision with dependency installation complete passed all 96 tests without skips or cancellations. It took 1,071.9 seconds elapsed and 1,054.5 seconds in TAP. The median, 95th percentile and maximum through teardown were 16.5, 49.5 and 68.2 seconds. The slowest case was Library CRUD and read-only isolation (LIB-1). Both Windows runs exceeded the 13-minute hosted budget. Hosted runner performance remains unverified.
+
+### Six-test comparison
+
+On the same Windows machine, each run used two workers and the same six tests in `feedback-keyboard`, `studio-video` and `evaluation-reconcile-offline-rollout`. All six completed successfully in each run. The baseline used plain Node. The candidate used the supervisor at `5d5aea5f`. Measurements were taken at different times under variable host load. Times are seconds. TAP excludes the candidate's initial database preparation. Only the candidate has a recorded wall time including setup. The slowest test in every run was keyboard access to published feedback.
+
+| Run | Baseline TAP | Candidate TAP | Candidate wall time | Baseline slowest | Candidate slowest |
+|---|---:|---:|---:|---:|---:|
+| 1 | 182.0 | 253.9 | 293.8 | 85.4 | 84.5 |
+| 2 | 161.3 | 235.6 | 258.3 | 53.9 | 99.2 |
+| 3 | 197.4 | 164.2 | 182.7 | 74.0 | 77.7 |
+
+Median TAP duration increased from 182.0 to 235.6 seconds. Database preparation alone took 14.6 to 32.0 seconds. This sample shows no speedup. The three-minute goal applies to the full suite, which exceeded it on this machine. The candidate requires independent hosted measurements and comparison against the updated application after the prototype merge.
