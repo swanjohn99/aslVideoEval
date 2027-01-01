@@ -1,0 +1,14 @@
+{
+  "kind": "behavior",
+  "paths": [
+    "web/app.js",
+    "web/index.html",
+    "web/teacher-studio-navigation.css",
+    "web/unit-discussion.js",
+    "web/studio-evaluation.js"
+  ],
+  "reason": "Teachers filter and sort evaluation lists and review one student at a time without changing student access.",
+  "name": "teacher filters Studio assignments and reviews grouped submissions",
+  "message": "RED-GREEN: teacher can filter assignments needing review",
+  "browser": "chromium"
+}

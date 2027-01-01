@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {chromium} from 'playwright';
+import {launchBrowser} from '../../scripts/browser-launch.cjs';
+import {startLocalDevServer} from '../../scripts/dev-local.mjs';
+
+test('teacher filters Studio assignments and reviews grouped submissions', {timeout:90000}, async t=>{
+  const stateDir=await mkdtemp(join(tmpdir(),'studio-evaluation-'));
+  let app,browser;
+  t.after(async()=>{
+    await browser?.close();
+    await app?.close();
+    await rm(stateDir,{recursive:true,force:true});
+  });
+  const phase=(step,look)=>{
+    if(process.env.ASL_BROWSER_VERBOSE==='1')console.log('Step — '+step+'\nLook for — '+look);
+  };
+  phase('Open Teacher Studio and filter assignments.','Only assignments with pending student work should remain.');
+  app=await startLocalDevServer({port:0,stateDir,demo:true});
+  browser=await launchBrowser(chromium);
+  const page=await browser.newPage();
+  page.setDefaultTimeout(12000);
+  await page.goto(app.url+'/__dev/login?as=teacher');
+  const assignment=page.locator('[data-entry-id="assignment:c1-u1-a1"]');
+  await assignment.waitFor();
+  const pending=page.locator('#evaluation-list [data-filter="pending"]');
+  assert.ok(await pending.isVisible(),'RED-GREEN: teacher can filter assignments needing review');
+  await pending.click();
+  assert.equal(await page.locator('#video-list [data-entry-id]:visible').count(),2);
+  await page.locator('#evaluation-search').fill('describe');
+  assert.equal(await page.locator('#video-list [data-entry-id]:visible').count(),1);
+  await page.locator('#evaluation-sort').click();
+  await assignment.click();
+  phase('Expand a student and mark their review done.','Both submissions stay together and the reviewed count increases.');
+  const student=page.locator('[data-student-id="demo-student-10"].unit-student-group');
+  await student.locator('[data-student-toggle]').waitFor();
+  await page.locator('[data-review-count="8"]').waitFor();
+  assert.equal(await page.locator('[data-student-toggle]').count(),32);
+  await student.locator('[data-student-toggle]').click();
+  assert.equal(await student.locator('[data-comment-purpose$="Submission"]:visible').count(),2);
+  await student.locator('[data-review-toggle]').click();
+  await page.locator('[data-review-count="9"]').waitFor();
+  await page.locator('#studio-assignments-tab').click();
+  assert.equal(await page.locator('#evaluation-search').inputValue(),'describe');
+  assert.match(await page.locator('#evaluation-sort').textContent(),/Oldest first/);
+  phase('Open a private lesson.','Student comments are searchable and have no review buttons.');
+  await page.locator('#studio-lessons-tab').click();
+  await page.locator('[data-entry-id="lesson:c1-u1-l2"]').click();
+  await page.locator('[data-student-toggle]').first().waitFor();
+  assert.equal(await page.locator('[data-review-toggle]').count(),0);
+});
