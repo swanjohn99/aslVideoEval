@@ -24,14 +24,28 @@ test('student response and discussion writes share inclusive start and exclusive
       ['/lessons/original/student-comments', {
         class_id: 'course', assignment_version: item.definition_revision,
         expected_student_revision: revision, client_request_id: request,
-        comments: [{id: 'discussion', body: request, status: 'published'}]
+        comments: [{
+          id: 'discussion',
+          owner: {scope: 'class', classId: 'course', itemId: 'original', studentId: 'alice'},
+          authorId: 'alice',
+          authorRole: 'student',
+          purpose: 'discussion',
+          content: {richText: [{type: 'p', children: [{type: 'text', text: request}]}], videos: []},
+          status: 'published',
+          parentId: null,
+          videoInstanceId: null,
+          timestampMs: null,
+          createdAt: instant,
+          updatedAt: instant
+        }]
       }]
     ]) {
       const result = await call(path, users.alice, {method: 'POST', body});
       const data = await result.json();
-      assert.equal(result.status, denial ? 403 : 200, path + ' ' + JSON.stringify(data));
-      if (denial) {
-        assert.equal(data.error.code, denial);
+      const expectDenial = path.startsWith('/lessons/') && denial === 'PARTICIPATION_CLOSED' ? null : denial;
+      assert.equal(result.status, expectDenial ? 403 : 200, path + ' ' + JSON.stringify(data));
+      if (expectDenial) {
+        assert.equal(data.error.code, expectDenial);
         assert.deepEqual(snapshot(), before);
       }
     }

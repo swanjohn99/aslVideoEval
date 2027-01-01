@@ -11,6 +11,9 @@ async function expectJson(result, status = 200) {
   return body;
 }
 
+const instructionText = item => item?.comments?.[0]?.content?.richText?.[0]?.children?.[0]?.text;
+const submittedText = row => row?.submitted_data?.comments?.at(-1)?.content?.richText?.[0]?.children?.[0]?.text;
+
 test('repeated linked Library refresh after a split updates only the active replacement and leaves prior split copies untouched', async t => {
   const context = fixture(t);
   const {call, users, snapshot, db, env} = context;
@@ -26,7 +29,7 @@ test('repeated linked Library refresh after a split updates only the active repl
 
   // First protected Library edit -> splits into independent original (Alice) + linked replacement-v2 (Bob, excluded).
   const v2Course = structuredClone(course);
-  v2Course.units[0].items[0].description = 'Library v2 instructions';
+  v2Course.units[0].items[0].comments[0].content.richText[0].children[0].text = 'Library v2 instructions';
   v2Course.units[0].items[0].definition_revision = await definitionRevision(v2Course.units[0].items[0]);
   const read = (classId, ids) => loadParticipation(env.DB, users.teacher.id, classId, ids);
   const firstOps = await planAssignmentSync(course, v2Course, read, now, () => 'replacement-v2');
@@ -37,7 +40,7 @@ test('repeated linked Library refresh after a split updates only the active repl
 
   const afterSplit1 = decode(db.prepare("SELECT teacher_data FROM class_blobs WHERE class_id='course'").get().teacher_data);
   assert.deepEqual(
-    afterSplit1.units[0].items.map(i => [i.id, i.description, i.library_id || null, i.reuse_mode || null]),
+    afterSplit1.units[0].items.map(i => [i.id, instructionText(i), i.library_id || null, i.reuse_mode || null]),
     [
       ['original', 'Original instructions', null, null],
       ['replacement-v2', 'Library v2 instructions', 'library', 'link']
@@ -48,7 +51,7 @@ test('repeated linked Library refresh after a split updates only the active repl
   const repV2 = afterSplit1.units[0].items.find(i => i.id === 'replacement-v2');
   await expectJson(await call('/student/responses/replacement-v2', users.bob, {
     method: 'POST',
-    body: {...submission(repV2, 'bob-v2'), patch: {written: {text: 'Bob v2 response'}}}
+    body: submission(repV2, 'bob-v2', 0, 'Bob v2 response')
   }));
   const v2Work = snapshot();
 
@@ -56,7 +59,7 @@ test('repeated linked Library refresh after a split updates only the active repl
   // detach 'replacement-v2' for Bob, and create 'replacement-v3' linked for excluded.
   const v3Course = structuredClone(afterSplit1);
   const linkedTarget = v3Course.units[0].items.find(i => i.id === 'replacement-v2');
-  linkedTarget.description = 'Library v3 instructions';
+  linkedTarget.comments[0].content.richText[0].children[0].text = 'Library v3 instructions';
   linkedTarget.definition_revision = await definitionRevision(linkedTarget);
   const secondOps = await planAssignmentSync(afterSplit1, v3Course, read, now, () => 'replacement-v3');
   assert.equal(secondOps.length, 1);
@@ -67,7 +70,7 @@ test('repeated linked Library refresh after a split updates only the active repl
 
   const afterSplit2 = decode(db.prepare("SELECT teacher_data FROM class_blobs WHERE class_id='course'").get().teacher_data);
   assert.deepEqual(
-    afterSplit2.units[0].items.map(i => [i.id, i.description, i.library_id || null, i.reuse_mode || null]),
+    afterSplit2.units[0].items.map(i => [i.id, instructionText(i), i.library_id || null, i.reuse_mode || null]),
     [
       ['original', 'Original instructions', null, null],
       ['replacement-v2', 'Library v2 instructions', null, null],
@@ -83,15 +86,15 @@ test('repeated linked Library refresh after a split updates only the active repl
   assert.deepEqual(bobClass.units[0].items.map(i => i.id), ['replacement-v2']);
   assert.deepEqual(excludedClass.units[0].items.map(i => i.id), ['replacement-v3']);
 
-  assert.equal((await expectJson(await call('/student/responses/original', users.alice))).response.submitted_data.written.text, 'Accepted original signing response');
-  assert.equal((await expectJson(await call('/student/responses/replacement-v2', users.bob))).response.submitted_data.written.text, 'Bob v2 response');
+  assert.equal(submittedText((await expectJson(await call('/student/responses/original', users.alice))).response), 'Accepted original signing response');
+  assert.equal(submittedText((await expectJson(await call('/student/responses/replacement-v2', users.bob))).response), 'Bob v2 response');
   assert.equal((await expectJson(await call('/student/responses/replacement-v3', users.alice))).response, null);
   assert.equal((await expectJson(await call('/student/responses/replacement-v3', users.bob))).response, null);
 
   // Third protected Library edit when Carol has NOT started -> updates replacement-v3 in place without touching original or replacement-v2.
   const v4Course = structuredClone(afterSplit2);
   const v3Linked = v4Course.units[0].items.find(i => i.id === 'replacement-v3');
-  v3Linked.description = 'Library v4 instructions';
+  v3Linked.comments[0].content.richText[0].children[0].text = 'Library v4 instructions';
   v3Linked.definition_revision = await definitionRevision(v3Linked);
   const thirdOps = await planAssignmentSync(afterSplit2, v4Course, read, now, () => 'should-not-split');
   assert.equal(thirdOps.length, 1);
@@ -101,7 +104,7 @@ test('repeated linked Library refresh after a split updates only the active repl
 
   const afterV4 = decode(db.prepare("SELECT teacher_data FROM class_blobs WHERE class_id='course'").get().teacher_data);
   assert.deepEqual(
-    afterV4.units[0].items.map(i => [i.id, i.description]),
+    afterV4.units[0].items.map(i => [i.id, instructionText(i)]),
     [
       ['original', 'Original instructions'],
       ['replacement-v2', 'Library v2 instructions'],

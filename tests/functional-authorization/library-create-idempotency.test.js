@@ -32,7 +32,29 @@ function seedAttachment(db, id, ownerId, digestChar) {
   ).run(id, ownerId, now, mediaId);
 }
 
-function lessonDoc(id, {title = 'Fingerspelling Intro', asset_id = null, description = 'Watch carefully', revision = 1} = {}) {
+function canonicalLibraryComment(entryId, libraryType, {text = 'Watch carefully', asset_id = null, attachmentId = null} = {}) {
+  const children = [{type: 'text', text}];
+  if (attachmentId) children.push({type: 'attachment', id: attachmentId, name: 'notes.pdf', size: 256, created_at: now});
+  return {
+    id: `c-${entryId}`,
+    owner: {scope: 'library', libraryType, entryId, itemId: entryId},
+    authorId: 'teacher',
+    authorRole: 'teacher',
+    purpose: 'instruction',
+    content: {
+      richText: asset_id ? [] : [{type: 'p', children}],
+      videos: asset_id ? [{instanceId: `vi-${entryId}`, assetId: asset_id}] : []
+    },
+    status: 'published',
+    parentId: null,
+    videoInstanceId: null,
+    timestampMs: null,
+    createdAt: now,
+    updatedAt: now
+  };
+}
+
+function lessonDoc(id, {title = 'Fingerspelling Intro', asset_id = null, description = 'Watch carefully', attachmentId = null, revision = 1} = {}) {
   return {
     id,
     library_type: 'lesson',
@@ -40,9 +62,7 @@ function lessonDoc(id, {title = 'Fingerspelling Intro', asset_id = null, descrip
     tags: ['asl1'],
     favorite: false,
     revision,
-    description,
-    asset_id,
-    comments: [],
+    comments: [canonicalLibraryComment(id, 'lesson', {text: description, asset_id, attachmentId})],
   };
 }
 
@@ -54,9 +74,7 @@ function assignmentDoc(id, {title = 'Fingerspelling Quiz', asset_id = null, revi
     tags: [],
     favorite: false,
     revision,
-    description: 'Submit response',
-    asset_id,
-    comments: [],
+    comments: [canonicalLibraryComment(id, 'assignment', {text: 'Submit response', asset_id})],
     expected_response_format: 'written',
   };
 }
@@ -95,7 +113,7 @@ test('replaying the same frozen create request is idempotent without duplicate r
     saveId: 'save-idem-1',
     bytes: frozenBytes,
   });
-  assert.equal(first.status, 200);
+  assert.equal(first.status, 200, await first.clone().text());
   const firstBody = await first.json();
   assert.deepEqual(firstBody, {
     entry_id: entryId,
@@ -300,7 +318,7 @@ test('replaying a frozen create after deletion rejects with 409 without resurrec
 test('create and replay preserve owner, media, and nested link authorization checks', async t => {
   const {db, env, users} = fixture(t);
   seedVideo(db, 'vid-private', 'teacher', '7');
-  seedAttachment(db, 'attachment:private-1', 'teacher', '8');
+  seedAttachment(db, 'attachment:00000000-0000-4000-8000-000000000001', 'teacher', '8');
   const linkedLessonId = 'lib-linked-target';
 
   await saveTeacherLibraryEntry(env.DB, 'teacher', linkedLessonId, {
@@ -325,12 +343,9 @@ test('create and replay preserve owner, media, and nested link authorization che
     libraryType: 'lesson',
     baseRevision: 0,
     saveId: 'save-foreign-att',
-    bytes: gzip({
-      ...lessonDoc('lib-foreign-att'),
-      description: [{type: 'attachment', id: 'attachment:private-1', name: 'notes.pdf'}],
-    }),
+    bytes: gzip(lessonDoc('lib-foreign-att', {attachmentId: 'attachment:00000000-0000-4000-8000-000000000001'})),
   });
-  assert.equal(foreignAttachment.status, 403);
+  assert.equal(foreignAttachment.status, 403, await foreignAttachment.clone().text());
   assert.equal((await foreignAttachment.json()).error.code, 'FORBIDDEN');
 
   // Deleting a nested link target causes create/replay referencing it to fail with 403.
