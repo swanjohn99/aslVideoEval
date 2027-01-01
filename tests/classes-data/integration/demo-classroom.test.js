@@ -31,7 +31,7 @@ test('demo preserves classroom edits and isolates student work and reset', async
   assert.equal((await threads(1)).length, 2);
   const own = await threads(2);
   assert.equal(own.length, 1);
-  assert.equal(own[0].replies.length, 1);
+  assert.equal((own[0].teacher_replies ?? own[0].replies).length, 1);
   const {response} = await get('student/responses/c1-u1-a1');
   assert.equal(response.student_id, own[0].student_id);
   assert.equal(await app.db.prepare("SELECT count(*) AS n FROM assignment_response_blobs WHERE assignment_id='c1-u1-a1'").first('n'), 32);

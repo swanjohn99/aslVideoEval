@@ -68,8 +68,8 @@ Switch on the running server with the printed Teacher and Student links, or visi
 `/__dev/login?as=teacher2` or `/__dev/login?as=student2` through `student32`.
 Use separate browser profiles for simultaneous sessions. Cookies are shared across ports on the same host.
 
-In **ASL 101 • Morning → Movement**, open **Describe the movement** and select
-**Motion study** to play a five-second synthetic clip. This assignment has 32 participants
+In **ASL 101 • Morning → Movement**, open **Describe the movement** and play the
+five-second prompt video. If the text opens first, select **Motion study**. This assignment has 32 participants
 and partially completed reviews. **Mirror the pattern** has pending reviews and
 **Explain your choices** is fully reviewed. Compare **Watch closely** (public discussion)
 with **Compare perspectives** (private threads). The second teacher owns the storytelling class.

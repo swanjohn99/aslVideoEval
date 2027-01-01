@@ -6,12 +6,15 @@ import {
   saveStudentResponse, saveTeacherFeedback, setStudentThreadReview,
 } from '../../cloudflare/response-comment-blobs.js';
 import {definitionRevision} from '../../shared/classes-data/model.js';
-import {defaultAssessment} from '../../shared/classes-data/instructional-content.js';
+import * as assessments from '../../shared/classes-data/instructional-content.js';
 import {scheduleDate, scheduleTimestamp} from '../../shared/classes-data/schedule-dates.js';
 import {scheduledFinalSubmission} from '../../shared/classes-data/scheduling.js';
 import {computeContentFingerprint, DIGEST_ALG, hashChunk} from '../../shared/media-fingerprint.js';
 import {encodeClass} from '../../web/classes-data/workspace-compression-worker.js';
 
+// Prototype shares the reviewed dev server with main but uses Studio records
+// instead of the older assessment and comment documents.
+const legacy = 'legacyAssessmentFields' in assessments;
 const DAY = 86_400_000;
 const titles = ['ASL 101 • Morning', 'ASL 102 • Afternoon',
   'Storytelling and Perspectives in American Sign Language', 'Conversation Lab'];
@@ -62,6 +65,7 @@ async function seedMedia(db, bucket, teachers, students, now) {
 }
 
 function record(id, classId, itemId, authorId, purpose, body, now, authorRole = 'teacher') {
+  if (legacy) return {id, body: body.richText[0]?.children[0].text ?? '', status: 'published', created_at: now};
   return {
     id, owner: {scope: 'class', classId, itemId}, authorId, authorRole, purpose, content: body,
     status: 'published', parentId: null, videoInstanceId: null, timestampMs: null, createdAt: now, updatedAt: now,
@@ -79,7 +83,9 @@ async function makeUnit(course, teacher, index, now) {
     const instruction = record(id + '-intro', course.id, id, teacher, 'instruction',
       content('Watch the circle. Where does it start and how does its speed change?'), course.starts_at);
     const item = {id, title, type: a > 0 ? 'assignment' : 'lesson', publication_state: 'published',
-      starts_at: course.starts_at, ends_at: null, comments: [{...instruction, id: id + '-video', content: content('', [video])}, instruction]};
+      starts_at: course.starts_at, ends_at: null, comments: [instruction]};
+    if (legacy) item.asset_id = video.assetId;
+    else item.comments.unshift({...instruction, id: id + '-video', content: content('', [video])});
     unit.items.push(item);
     if (a <= 0) {
       item.comments_private = i === 1;
@@ -91,9 +97,15 @@ async function makeUnit(course, teacher, index, now) {
     Object.assign(item, {
       group_id: id, version: 1, predecessor_id: null, grace_days: grace, close_origin: null,
       starts_at: a === 4 ? now + 3 * DAY : course.starts_at, ends_at: due,
-      closes_at: scheduledFinalSubmission(due, grace, course.timezone), assessment: defaultAssessment(),
+      closes_at: scheduledFinalSubmission(due, grace, course.timezone), assessment: assessments.defaultAssessment(),
     });
-    if (a === 5 && course.id !== 'c3') {
+    const quiz = a === 5 && course.id !== 'c3';
+    if (quiz && legacy) {
+      item.assessment = {...assessments.defaultAssessment('quiz'), questions: [{
+        id: id + '-question', type: 'multiple_choice', timestamp_ms: 2500,
+        question: 'Which way is the circle moving?', choices: ['Left', 'Right'], correct_choice: direction === 'left' ? 0 : 1,
+      }]};
+    } else if (quiz) {
       item.quiz_mode = true;
       const question = record(id + '-question', course.id, id, teacher, 'quizQuestion',
         content('Which way is the circle moving?'), course.starts_at);
@@ -120,7 +132,7 @@ async function discussion(db, teacher, students, lesson, now) {
     const reply = record(id + '-reply', class_id, lesson.id, teacher, 'discussion',
       content(i ? 'Good observation!' : 'Yes, try it from the opposite side.'), now + 1000);
     await saveTeacherLessonReplies(db, teacher, lesson.id, student, {
-      class_id, expected_teacher_revision: 0, client_request_id: reply.id, replies: [{...reply, parentId: id}],
+      class_id, expected_teacher_revision: 0, client_request_id: reply.id, replies: [legacy ? {...reply, target_comment_id: id} : {...reply, parentId: id}],
     }, now + 1000);
   }
 }
@@ -131,16 +143,22 @@ async function submit(db, teacher, student, item, index, reviewed, now) {
   let revision = 0;
   async function append(purpose, body) {
     const comment = {id: id + purpose, purpose, content: body, parentId: null, videoInstanceId: null, timestampMs: null};
+    const patch = purpose === 'writtenSubmission'
+      ? {written: {text: body.richText[0].children[0].text}}
+      : {video: {asset_id: video.assetId, recording_source: 'camera'}};
     await saveStudentResponse(db, student, item.id, {
       class_id: 'c1', assignment_version: item.definition_revision, expected_student_revision: revision++,
-      client_request_id: comment.id, patch: {appendComment: comment},
+      client_request_id: comment.id, patch: legacy ? patch : {appendComment: comment},
     }, now);
   }
   // Studio tracks Review done on the participant's discussion thread separately from feedback.
   const comment = record(id + '-reflection', 'c1', item.id, student, 'discussion',
     content(['I practiced this twice.', 'I tried mirroring the prompt.', 'The change in speed was tricky.'][index % 3]), now, 'student');
+  const comments = [comment];
+  if (legacy && index % 3 !== 2) comments.push({id: video.instanceId, asset_id: video.assetId, created_at: now});
   await saveStudentLessonComments(db, student, item.id, {
-    class_id: 'c1', expected_student_revision: 0, client_request_id: comment.id, comments: [comment],
+    class_id: 'c1', assignment_version: item.definition_revision,
+    expected_student_revision: 0, client_request_id: comment.id, comments,
   }, now);
   if (reviewed) {
     await setStudentThreadReview(db, teacher, item.id, student, {
@@ -151,8 +169,18 @@ async function submit(db, teacher, student, item, index, reviewed, now) {
   if (index % 3 === 2) return;
   await append('videoSubmission', content('', [video]));
   if (!reviewed) return;
+  const note = 'Good pacing here. Hold the final position a little longer.';
+  if (legacy) {
+    await saveTeacherLessonReplies(db, teacher, item.id, student, {
+      class_id: 'c1', expected_teacher_revision: 0, client_request_id: id + '-note',
+      evaluation: {target_comment_id: video.instanceId, feedback: [
+        {id: id + '-note', start: 2, end: 2, note, status: 'published', clips: []},
+      ]},
+    }, now + 1000);
+    return;
+  }
   const feedback = {id: id + '-note', purpose: 'timedFeedback', videoInstanceId: video.instanceId,
-    timestampMs: 2000, content: content('Good pacing here. Hold the final position a little longer.'),
+    timestampMs: 2000, content: content(note),
     status: 'published', createdAt: now + 1000, updatedAt: now + 1000};
   await saveTeacherFeedback(db, teacher, item.id, student, {
     expected_teacher_revision: 0, client_request_id: feedback.id, publish: true, publish_all: true,
