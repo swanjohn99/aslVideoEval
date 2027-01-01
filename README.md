@@ -54,6 +54,36 @@ Open `http://localhost:8787` — it automatically signs in as `teacher@local.tes
 - `npm run dev -- --no-auto-login` — keep `GET /` on the signed-out landing page
 - `/__dev/login?as=student` (or `teacher`, `new`, custom slug; optional `&view=teaching|participating&tz=...&deadline=...&next=...`) — switch accounts or test settings directly, or use the quick-login panel on `/login`
 
+### Local demo classroom (#699)
+
+After `npm ci`, run one command and follow the printed **Studio** link. No hosted credentials or classroom export are needed.
+
+```sh
+npm run dev -- --demo                 # Teacher Studio
+npm run dev -- --demo --as student    # Student Studio
+npm run dev -- --demo --port 8790     # Another worktree
+```
+
+Switch on the running server with the printed Teacher and Student links, or visit
+`/__dev/login?as=teacher2` or `/__dev/login?as=student2` through `student32`.
+Use separate browser profiles for simultaneous sessions. Cookies are shared across ports on the same host.
+
+In **ASL 101 • Morning → Movement**, open **Describe the movement** and play the
+five-second prompt video. If the text opens first, select **Motion study**. This assignment has 32 participants
+and partially completed reviews. **Mirror the pattern** has pending reviews and
+**Explain your choices** is fully reviewed. Compare **Watch closely** (public discussion)
+with **Compare perspectives** (private threads). The second teacher owns the storytelling class.
+
+The first run seeds local D1 and R2 in this worktree’s ignored `.local-demo/` and sets dates
+relative to that day. Restarts preserve edits. To discard demo edits and refresh the dates,
+stop the server and run `npm run dev -- --demo --fresh`. This leaves ordinary `.local-dev/`
+alone. Demo mode rejects `--state-dir`. For a clean screenshot after a reset, use a fresh
+browser profile so previously cached Studio data cannot interfere.
+
+On a cloud VM, run the browser inside the VM or use private SSH forwarding, for example
+`ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 user@vm`, then open the printed link locally.
+Keep the server on loopback. Never publish or publicly forward the login bypass.
+
 ### Manual visible-browser testing
 
 Install Chromium once after `npm ci`:
