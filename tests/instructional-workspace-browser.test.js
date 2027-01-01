@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {setTimeout as delay} from 'node:timers/promises';
 import {classroomBrowser} from './helpers/classroom-browser.mjs';
 import {classRow, createPublishedAssignment} from './classroom-functional/support.mjs';
 
@@ -7,6 +8,7 @@ const types=['class','unit','lesson','assignment'];
 const pathFor=type=>'/library?type='+type;
 const createButton=(page)=>page.locator('[data-create-template]');
 const savedTitle=type=>'Saved '+type+' template';
+const libraryTimeout=20000;
 const lessonManifestPath='/api/classes-data/teacher/library/revisions?type=lesson';
 function isLessonManifest(request){
   const {pathname,search}=new URL(request.url());
@@ -20,7 +22,7 @@ async function waitLibrary(page,type,reader=false){
 }
 async function openPage(context,path){
   const page=await context.newPage();
-  page.setDefaultTimeout(20000);
+  page.setDefaultTimeout(libraryTimeout);
   await page.goto(path);
   return page;
 }
@@ -56,13 +58,19 @@ async function acceptedCount(page,type,count){
   },{type,count});
 }
 async function waitForLessonSaves(page,expected){
-  await page.waitForFunction(async({path,expected})=>{
-    const response=await fetch(path,{cache:'no-store'});
-    if(!response.ok)return false;
-    const {entries}=await response.json();
-    return entries.length===expected.length&&expected.every(({id,baseRevision,saveId})=>
-      entries.some(entry=>entry.entry_id===id&&entry.revision===baseRevision+1&&entry.last_save_id===saveId));
-  },{path:lessonManifestPath,expected});
+  const deadline=Date.now()+libraryTimeout;
+  while(Date.now()<deadline){
+    const response=await page.request.get(lessonManifestPath,{timeout:Math.max(1,deadline-Date.now())});
+    try{
+      if(response.ok()){
+        const {entries}=await response.json();
+        if(entries.length===expected.length&&expected.every(({id,baseRevision,saveId})=>
+          entries.some(entry=>entry.entry_id===id&&entry.revision===baseRevision+1&&entry.last_save_id===saveId)))return;
+      }
+    }finally{await response.dispose();}
+    await delay(Math.max(0,Math.min(100,deadline-Date.now())));
+  }
+  assert.fail('the manifest must acknowledge both pending lesson saves within the Library timeout');
 }
 async function assertDisabled(locator){
   await locator.waitFor({state:'attached'});
