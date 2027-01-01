@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fixture, assignment, courseFor, saveCourse, submission, now} from './fixture.mjs';
+import {fixture, assignment, courseFor, saveCourse, submission} from './fixture.mjs';
 
 test('competing concurrent student responses preserve the winner and reject stale revision writes', async t => {
   const {call, env, users, enroll, snapshot} = fixture(t);

@@ -84,7 +84,6 @@ test('timestamp feedback and teacher video correction work across upload and opt
   await enrollLearner(teacher, student, ids.classId);
   await enrollLearner(teacher, classmate, ids.classId);
 
-  const discussionPath = '/api/classes-data/lessons/' + ids.assignmentId + '/comments?class_id=' + ids.classId + '&private=1';
   const studentBody = 'Phase 2 student video (' + mode + ').';
   await student.page.goto(studioPath(ids, 'participating'));
   // Capture >= 3.5s in recording modes so the 2s marker stays safely inside recorded duration.
@@ -166,7 +165,6 @@ test('offline queued student video commits on reconnect and plays cleanly across
   await enrollLearner(teacher, student, ids.classId);
 
   const path = studioPath(ids, 'participating');
-  const discussionPath = '/api/classes-data/lessons/' + ids.assignmentId + '/comments?class_id=' + ids.classId + '&private=1';
   await student.page.goto(path);
   await student.page.locator('#unit-discussion [data-open-composer]:enabled').waitFor();
 
