@@ -60,17 +60,73 @@ export function fixture(t) {
   return {db, env, users, call, enroll, snapshot};
 }
 
+const DAY_MS = 86_400_000;
+
 export async function assignment(overrides = {}) {
-  const item = {id: 'original', type: 'assignment', title: 'Introduce yourself', publication_state: 'published', starts_at: 1000, ends_at: null, closes_at: null, close_origin: null, asset_id: null, grace_days: 0, description: 'Original instructions', group_id: 'original', version: 1, predecessor_id: null, assessment: {type: 'submission', response_mode: 'written', continuous_recording: false, timed_recording: false, time_limit_seconds: null, max_attempts: null}, ...overrides};
+  const id = overrides.id || 'original';
+  const item = {
+    id,
+    type: 'assignment',
+    title: 'Introduce yourself',
+    publication_state: 'published',
+    starts_at: now - DAY_MS,
+    ends_at: now + 30 * DAY_MS,
+    closes_at: null,
+    close_origin: null,
+    grace_days: 0,
+    group_id: id,
+    version: 1,
+    predecessor_id: null,
+    comments: [{
+      id: `c-inst-${id}`,
+      owner: {scope: 'class', classId: 'course', itemId: id},
+      authorId: 'teacher',
+      authorRole: 'teacher',
+      purpose: 'instruction',
+      content: {richText: [{type: 'p', children: [{type: 'text', text: 'Original instructions'}]}], videos: []},
+      status: 'published',
+      parentId: null,
+      videoInstanceId: null,
+      timestampMs: null,
+      createdAt: 1000,
+      updatedAt: 1000
+    }],
+    assessment: {type: 'submission', response_mode: 'written', continuous_recording: false, timed_recording: false, time_limit_seconds: null, max_attempts: null},
+    ...overrides
+  };
   item.definition_revision = await definitionRevision(item);
   return item;
 }
 
-export const courseFor = item => ({id: 'course', title: 'ASL', timezone: 'UTC', deadline_time: '23:59', revision: 1, tags: [], favorite: false, publication_state: 'published', starts_at: 1000, ends_at: null, units: [{id: 'unit', title: 'Greetings', publication_state: 'published', starts_at: 1000, ends_at: null, items: [item]}]});
+export const courseFor = item => ({id: 'course', title: 'ASL', timezone: 'UTC', deadline_time: '23:59', revision: 1, tags: [], favorite: false, publication_state: 'published', starts_at: now - DAY_MS, ends_at: now + 30 * DAY_MS, units: [{id: 'unit', title: 'Greetings', publication_state: 'published', starts_at: now - DAY_MS, ends_at: now + 30 * DAY_MS, items: [item]}]});
 
 export async function saveCourse(env, course, {base = 0, saveId = 'initial', sync_ops = null, teacher = 'teacher'} = {}) {
-  const normalized = await validateSingleClass({...course, revision: base + 1}, {validateSchedule: false});
-  return saveTeacherClass(env.DB, teacher, course.id, {base_revision: base, save_id: saveId, active: 1, teacher_data: gzip(normalized), student_data: gzip(projectStudentClass(normalized)), student_asset_ids: [], sync_ops}, now);
+  const prepared = structuredClone(course);
+  for (const unit of prepared.units || []) {
+    for (const item of unit.items || []) {
+      for (const rec of [...(item.comments || []), ...(item.annotations || [])]) {
+        if (rec?.owner?.scope === 'class') rec.owner = {...rec.owner, classId: prepared.id, itemId: item.id};
+      }
+      if (item.type === 'assignment') item.definition_revision = await definitionRevision(item);
+    }
+  }
+  const normalized = await validateSingleClass({...prepared, revision: base + 1}, {validateSchedule: false});
+  return saveTeacherClass(env.DB, teacher, prepared.id, {base_revision: base, save_id: saveId, active: 1, teacher_data: gzip(normalized), student_data: gzip(projectStudentClass(normalized)), student_asset_ids: [], sync_ops}, now);
 }
 
-export const submission = (item, request = 'submit-once', revision = 0, text = 'Accepted original signing response') => ({class_id: 'course', assignment_version: item.definition_revision, expected_student_revision: revision, client_request_id: request, patch: {written: {text}}});
+export const submission = (item, request = 'submit-once', revision = 0, text = 'Accepted original signing response') => ({
+  class_id: 'course',
+  assignment_version: item.definition_revision,
+  expected_student_revision: revision,
+  client_request_id: request,
+  patch: {
+    appendComment: {
+      id: 'sub-' + request,
+      purpose: 'writtenSubmission',
+      content: {richText: [{type: 'p', children: [{type: 'text', text}]}], videos: []},
+      parentId: null,
+      videoInstanceId: null,
+      timestampMs: null
+    }
+  }
+});

@@ -84,7 +84,13 @@ function applyBlobWrittenText({input,status,local,acceptedText,typingInInput,rec
  };
  const pending=(record&&record.pending_patches?record.pending_patches:[]).filter(isWritten).at(-1);
  const preserved=(record&&record.review?record.review:[]).filter(isWritten).at(-1);
- if(pending)status.textContent=resolvePendingWrittenStatus(pending);
+ if(pending){
+  if(!typingInInput){
+   const pendingText=commentDisplayText(pending.patch.appendComment||pending.patch.updateComment);
+   if(pendingText)input.value=pendingText;
+  }
+  status.textContent=resolvePendingWrittenStatus(pending);
+ }
  else if(preserved)status.textContent='Written submission preserved for review. Open Saved work to compare.';
  else if(!acceptedText)status.textContent='';
 }

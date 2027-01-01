@@ -443,8 +443,6 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
   const heading=type[0].toUpperCase()+type.slice(1)+' Library';
   const picker=typeof onChoose==='function';
   const get=part=>page.querySelector('[data-'+part+']');
-  const search=get('search'),status=get('status'),entries=get('entries');
-  const exportButton=get('library-export'),importButton=get('library-import'),importInput=get('library-import-file');
   const catalogService=libraryCatalog;
   const readOnly=()=>workspace.isReadOnly?.()===true;
   const reader=()=>!picker&&readOnly();
@@ -457,6 +455,8 @@ export function mountClassLibrary(host,{onChoose,onClose=()=>{},onOpenStudio=nul
     return 'No saved entries. Create one or add teaching material from Classes.';
   };
   configureLibraryPageShell(page,get,{type,heading,picker,isReader:reader,hasWorkspace:Boolean(workspace)});
+  const search=get('search'),status=get('status'),entries=get('entries');
+  const exportButton=get('library-export'),importButton=get('library-import'),importInput=get('library-import-file');
   let catalog=[],busy=false,closed=false,refreshing=false;
   const canDismiss=()=>!busy||(picker&&refreshing);
   const expanded=new Set(selectedEntryId?[selectedEntryId]:[]);

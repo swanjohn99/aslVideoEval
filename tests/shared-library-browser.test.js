@@ -22,7 +22,7 @@ test('shared Library manager and picker support every instructional type and nes
   });
   await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>server.close(r)));
   const browser=await launchBrowser(chromium);t.after(()=>browser.close());
-  const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
   await page.goto('http://127.0.0.1:'+server.address().port);
   await page.evaluate(async()=>{
     const {mountClassLibrary,openLibraryPicker}=await import('/web/class-library-ui.js');
@@ -36,7 +36,8 @@ test('shared Library manager and picker support every instructional type and nes
     entries.set('assignment',{id:'assignment',library_type:'assignment',title:'Practice',revision:1,tags:['ASL'],favorite:false,comments:[],expected_response_format:'video'});
     entries.set('unit',{id:'unit',library_type:'unit',title:'Greetings',revision:1,tags:[],favorite:false,items:[]});
     const host=document.querySelector('#teaching-library-host');
-    window.showLibrary=type=>{host.replaceChildren();mountClassLibrary(host,{type,catalog,workspace:ws(type)});};
+    const shellHtml=host.innerHTML;
+    window.showLibrary=type=>{host.innerHTML=shellHtml;mountClassLibrary(host,{type,catalog,workspace:ws(type)});};
     window.openPicker=()=>openLibraryPicker({type:'assignment',catalog,onChoose:async(e,mode)=>{window.chosen={id:e.id,mode};}});
     window.showLibrary('unit');
   });
@@ -48,6 +49,7 @@ test('shared Library manager and picker support every instructional type and nes
   await page.locator('#teaching-library-host').getByText('Practice',{exact:true}).waitFor();
   await page.getByRole('link',{name:'Linked · Open source',exact:true}).waitFor();
   await page.getByTestId('detach-library-node').click();
+  await page.getByRole('link',{name:'Linked · Open source',exact:true}).waitFor({state:'detached'});
   await page.locator('#teaching-library-host').getByText('Practice',{exact:true}).waitFor();
   assert.equal(await page.getByRole('link',{name:'Linked · Open source',exact:true}).count(),0);
   await page.getByRole('button',{name:'Edit in Studio',exact:true}).waitFor();
@@ -88,7 +90,20 @@ test('shared Library manager and picker support every instructional type and nes
     const item=await instantiateFromLibrary(entry,{mode:'link',allocate:()=> 'a'});
     const node={title:'Class',starts_at:null,ends_at:null,publication_state:'draft'};
     const course={...node,id:'course',timezone:'UTC',units:[{...node,id:'unit',items:[item]}]};
-    entry.comments.push({id:'prompt',body:'New instructions'});
+    entry.comments.push({
+      id:'prompt',
+      owner:{scope:'library',libraryType:'assignment',entryId:'lib',itemId:'lib'},
+      authorId:'teacher',
+      authorRole:'teacher',
+      purpose:'instruction',
+      content:{richText:[{type:'p',children:[{type:'text',text:'New instructions'}]}],videos:[]},
+      status:'published',
+      parentId:null,
+      videoInstanceId:null,
+      timestampMs:null,
+      createdAt:1000,
+      updatedAt:1000
+    });
     return inWorker({operation:'prepareLibrarySync',input:{course,librariesById:new Map([['lib',entry]]),now:1000}});
   });
   assert.equal(split.sync_ops[0].type,'split');

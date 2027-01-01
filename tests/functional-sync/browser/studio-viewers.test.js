@@ -11,24 +11,21 @@ async function saveQuiz(page){
   await page.locator('.classes-edit-in-studio:visible').click();
   const root=page.locator('[data-authoring]');
   await root.waitFor({state:'visible'});
+  await root.locator('.unit-video-tile').click();
   const toggle=root.getByTestId('quiz-mode-toggle');
   if(!await toggle.isChecked()){
+    page.once('dialog',d=>d.accept());
     await toggle.click();
-    const confirmDialog=page.locator('dialog[data-quiz-switch-dialog][open]');
-    await confirmDialog.waitFor({state:'visible'});
-    await confirmDialog.getByTestId('quiz-switch-confirm').click();
-    await confirmDialog.waitFor({state:'hidden'});
-  }else{
-    await root.getByTestId('open-quiz-questions').click();
+    await root.locator('[data-authoring-status]').filter({hasText:/Quiz mode enabled/}).waitFor();
   }
-  const quiz=name=>page.locator('[data-authoring-quiz-'+name+']');
-  await quiz('add').click();
-  await quiz('prompt').fill('First sign?');
-  await quiz('seconds').fill('3');
-  await quiz('choices').fill('Hello\nGoodbye');
-  await quiz('correct').selectOption('0');
-  await quiz('save').click();
-  await quiz('row-prompt').waitFor();
+  await root.locator('[data-feedback]').click();
+  const panel=root.locator('#studio-evaluation-panel');
+  await panel.waitFor({state:'visible'});
+  await panel.locator('#studio-evaluation-feedback-note').fill('First sign?');
+  await panel.getByTestId('eval-quiz-choices').fill('Hello\nGoodbye');
+  await panel.getByTestId('eval-quiz-correct').selectOption({index:0});
+  await panel.getByTestId('publish-evaluation').click();
+  await panel.locator('#studio-evaluation-close-feedback').click();
   await page.locator('[data-authoring-back]').click();
   await page.getByText('All changes saved',{exact:true}).waitFor({state:'attached'});
 }
@@ -87,9 +84,10 @@ for(const type of ['Classes','class','unit','assignment','lesson']){
     await reader.locator(video).evaluate(el=>el.play());
     await reader.waitForFunction(s=>document.querySelector(s).currentTime>30.25,video);
     if(kind==='assignment'){
-      await root.getByTestId('open-quiz-questions').click();
-      assert.equal(await root.locator('[data-authoring-quiz-row-prompt]').innerText(),'First sign?');
-      assert.match(await root.locator('[data-authoring-quiz-row-meta]').innerText(),/2 choices.*Answer #1/);
+      await root.locator('[data-evaluation-markers] button').first().click();
+      await root.locator('#studio-evaluation-panel').waitFor({state:'visible'});
+      assert.equal(await root.locator('#studio-evaluation-published-feedback-note').inputValue(),'First sign?');
+      await root.locator('#studio-evaluation-close-feedback').click();
     }
     for(const name of ['add-instruction','instruction-action','authoring-quiz-add','authoring-quiz-row-edit','authoring-quiz-row-delete','authoring-quiz-written']){
       const controls=root.locator('[data-'+name+']');

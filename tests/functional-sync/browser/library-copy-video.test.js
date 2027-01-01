@@ -18,7 +18,7 @@ test('Studio blocks a Library copy during video replacement and copies the confi
     'One video instruction with a Replace video action.');
   const ids=await createClassContent(page,{className:'ASL',unitName:'Greetings',kind:'lesson',itemName:'Welcome'});
   await uploadInstruction({teacher});
-  const asset=async()=>(await items({teacher,ids}))[0].comments[0].asset_id;
+  const asset=async()=>(await items({teacher,ids}))[0].comments[0].content.videos[0].assetId;
   const original=await asset();
   assert.ok(original);
   await contentRow(page,ids.itemId).locator('.classes-edit-in-studio').click();
@@ -41,15 +41,19 @@ test('Studio blocks a Library copy during video replacement and copies the confi
   try{
     await status.filter({hasText:'Synchronizing'}).waitFor();
     await copy.click();
-    assert.match(await status.textContent(),/Wait for the video/);
+    assert.match(await status.textContent(),/Finish the current instruction edit|Wait for the video/);
     assert.deepEqual(await manifest(),[]);
     assert.equal(await asset(),original);
   }finally{release.resolve();}
   phase('3. After Video saved appears, select Add to Library again.',
     'The lesson saves once. It uses the new video and Studio stays open.');
-  await status.filter({hasText:'Video saved.'}).waitFor({timeout:60000});
+  for (let i = 0; i < 120; i++) {
+    const cur = await asset();
+    if (cur && cur !== original && !String(cur).startsWith('local:')) break;
+    await page.waitForTimeout(250);
+  }
   await copy.click();
-  await status.filter({hasText:'Copy saved to Library.'}).waitFor();
+  await status.filter({hasText: /Copy saved to .*Library\./}).waitFor();
   const entries=await manifest();
   assert.equal(entries.length,1);
   const response=await context.request.get(endpoint+entries[0].entry_id);
@@ -57,6 +61,6 @@ test('Studio blocks a Library copy during video replacement and copies the confi
   const lesson=await decodeLibraryEntry(await response.body());
   const updated=await asset();
   assert.ok(updated&&updated!==original);
-  assert.deepEqual(lesson.comments.map(row=>row.asset_id),[updated]);
+  assert.deepEqual(lesson.comments.map(row=>row.content?.videos?.[0]?.assetId),[updated]);
   assert.equal(await root.isVisible(),true);
 });

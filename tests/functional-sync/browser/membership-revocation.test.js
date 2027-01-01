@@ -5,11 +5,26 @@ import {classroom,uploadInstruction,items} from '../../helpers/studio-video.mjs'
 test('membership revocation removes real cached instruction access after reconnect while retaining accepted personal work', {timeout:120000},async t=>{
   const room=await classroom(t);
   await uploadInstruction(room);
-  const item=(await items(room))[0],asset=item.comments[0].asset_id;
+  const item=(await items(room))[0],asset=item.comments[0].content.videos[0].assetId;
   const {context,page}=room.student;
+  const {user:studentUser}=await (await context.request.get('/api/auth/status')).json();
   const responsePath='/api/classes-data/student/responses/'+room.ids.assignmentId;
+  const now=Date.now();
   const sent=await context.request.post(responsePath,{data:{class_id:room.ids.classId,assignment_version:item.definition_revision,
-    expected_student_revision:0,client_request_id:'retained-work',patch:{written:{text:'My accepted personal response'}}}});
+    expected_student_revision:0,client_request_id:'retained-work',patch:{appendComment:{
+      id:'retained-work-comment',
+      owner:{scope:'class',classId:room.ids.classId,itemId:room.ids.assignmentId},
+      authorId:studentUser.id,
+      authorRole:'student',
+      purpose:'writtenSubmission',
+      content:{richText:[{type:'p',children:[{type:'text',text:'My accepted personal response'}]}],videos:[]},
+      status:'published',
+      parentId:null,
+      videoInstanceId:null,
+      timestampMs:null,
+      createdAt:now,
+      updatedAt:now
+    }}}});
   assert.equal(sent.status(),200);
   const accepted=await (await context.request.get(responsePath)).json();
   await page.goto(room.url);

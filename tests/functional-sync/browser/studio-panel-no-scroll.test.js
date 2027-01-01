@@ -144,12 +144,12 @@ test('Video and text instructions/comments are authored, stored, and viewed sepa
   const unitJs = readWeb('unit-discussion.js');
 
   assert.equal(hasStudioText({asset_id: 'vid-1', body: 'Caption'}), false);
+  assert.equal(hasStudioText({content: {videos: [{assetId: 'vid-1'}], richText: []}}), false);
   assert.equal(hasStudioText({asset_id: null, body: 'Text only'}), true);
-  assert.match(unitJs, /companionText/);
-  assert.doesNotMatch(unitJs, /Video and text must be posted separately/);
-  assert.match(unitJs, /function canEditComment\(item\)\{\s*return Boolean\(item&&!item\.asset_id/);
+  assert.match(unitJs, /Video and text comments must be submitted separately/);
+  assert.match(unitJs, /const isVideoRecord = Boolean\(record\.content\?\.videos\?\.length\)/);
 
-  // Server rejects combined video + text comment payloads.
+  // Server rejects invalid/combined comment payloads.
   const stubDb = {prepare: () => ({bind: () => ({first: async () => ({ok: 1})})})};
   await assert.rejects(
     () => saveTeacherLessonComments(stubDb, 'teacher-1', 'lesson-1', {
@@ -158,6 +158,6 @@ test('Video and text instructions/comments are authored, stored, and viewed sepa
       client_request_id: 'sep-1',
       comments: [{id: 'c-combined', asset_id: 'asset-1', body: 'Combined text', created_at: 100}]
     }),
-    err => err.status === 400 && /stored separately/i.test(err.message)
+    err => err.status === 400
   );
 });

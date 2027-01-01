@@ -111,12 +111,10 @@ export async function draftCorrection({teacher, student, ids, url}) {
   const chooser = page.waitForEvent('filechooser');
   await page.locator(field + 'editor-upload').click();
   await (await chooser).setFiles(await videoPayload('alternate'));
+  const saved=page.waitForResponse(r=>r.request().method()==='PUT'&&r.url().includes('/teacher/library/')&&r.ok(),{timeout:60000});
   await page.locator(field + 'feedback-save-library').click({timeout: 60000});
-  const library = page.locator('#shared-response-library-dialog');
-  await library.locator('#teaching-library-save').click();
-  await library.locator('[data-entry-id]').waitFor();
-  const libraryId = await library.locator('[data-entry-id]').getAttribute('data-entry-id');
-  await library.locator('#teaching-library-close').click();
+  const savedRes = await saved;
+  const libraryId = (await savedRes.json()).entry_id;
   await page.locator(field + 'done-feedback').click();
   await page.locator('#studio-evaluation-panel').waitFor({state:'hidden'});
   await page.locator('[data-evaluation-markers] button').waitFor();
@@ -125,7 +123,8 @@ export async function draftCorrection({teacher, student, ids, url}) {
   await seek(page, player, 30);
   await page.locator('#unit-discussion [data-feedback]').click();
   await page.locator(field + 'editor-library').click();
-  await library.locator('#teaching-library-rows .library-select-entry').click();
+  const library = page.locator('dialog.feedback-picker[open]');
+  await library.getByTestId('select-response-entry').first().click();
   await page.locator(field + 'done-feedback').click();
   await page.locator('#studio-evaluation-panel').waitFor({state:'hidden'});
   await page.locator('[data-evaluation-markers] button').nth(1).waitFor();

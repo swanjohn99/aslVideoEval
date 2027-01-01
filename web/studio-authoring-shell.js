@@ -169,7 +169,7 @@ function resolveInsertedInstructionVideo(nextItem,accepted){
   };
 }
 
-function mountStudioAddToLibrary({root,options,source,item,entry,canWrite,isBusy,report,signal}){
+function mountStudioAddToLibrary({root,options,source,item,getItem,entry,canWrite,isBusy,report,signal}){
   const actions=options.actions;
   if(!actions||!actions.addToLibrary)return;
   const copyKind=source.kind||item.library_type||item.type||(entry.is_assignment?'assignment':'lesson');
@@ -177,7 +177,7 @@ function mountStudioAddToLibrary({root,options,source,item,entry,canWrite,isBusy
     addToLibrary:actions.addToLibrary,
     kind:copyKind,
     canWrite,
-    isSyncingMedia:()=>hasUnresolvedLocalMedia(item),
+    isSyncingMedia:()=>hasUnresolvedLocalMedia(getItem?getItem():item),
     hasPendingMedia:()=>false,
     isBusy,
     report,
@@ -464,7 +464,7 @@ export function bindStudioShell(root, options, active, signal) {
     onAcceptInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
     onAcceptTimedInstructionVideo: readOnly ? null : acceptAndInsertTimedInstructionVideo,
     onQueueInstructionVideo: readOnly ? null : acceptAndInsertInstructionVideo,
-    onInstructionAction(row, actions) {
+    onInstructionAction: readOnly ? null : (row, actions) => {
       appendReplaceVideoAction({row, actions, canWrite, isReplacing: () => replacing, replaceVideo, report});
     },
     onSaveInstructionRecords: readOnly ? null : async ({comments, annotations, isQuizSave = false}) => {
@@ -499,9 +499,12 @@ export function bindStudioShell(root, options, active, signal) {
   discussion.syncQuizMode?.();
 
   if (!readOnly) {
+    const getLiveItem = () => {
+      try { return editor ? editor.getItem() : item; } catch { return item; }
+    };
     mountStudioAddToLibrary({
-      root, options, source, item, entry, canWrite,
-      isBusy: () => activeSaveCount > 0 || replacing || Boolean(quizAuthoring?.isSaving?.()) || hasUnresolvedLocalMedia(item) || !retryMedia.hidden || discussion.hasPendingWork(),
+      root, options, source, item, getItem: getLiveItem, entry, canWrite,
+      isBusy: () => activeSaveCount > 0 || replacing || Boolean(quizAuthoring?.isSaving?.()) || hasUnresolvedLocalMedia(getLiveItem()) || !retryMedia.hidden || discussion.hasPendingWork(),
       report, signal
     });
   }
