@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as libraryModel from '../../shared/classes-data/library-model.js';
+import {commentDisplayText,createRichTextParagraph} from '../../shared/classes-data/studio-records.js';
+
+const attachmentId='attachment:640868e2-5b2f-497e-80b5-d4d1f6ac6f28';
+
+function instruction(itemId,id,{assetId,text,status='published',purpose='instruction'}={}){
+  const richText=Array.isArray(text)?text:createRichTextParagraph(text);
+  return {
+    id,owner:{scope:'class',classId:'cls-1',itemId},authorId:'teacher',authorRole:'teacher',purpose,status,
+    content:{richText,videos:assetId===undefined?[]:[{instanceId:id+'-video',assetId,durationMs:5000}]},
+    parentId:null,videoInstanceId:null,timestampMs:null,createdAt:1000,updatedAt:1000
+  };
+}
 
 function makeAllocator(prefix){
   let n=0;
@@ -48,11 +60,13 @@ test('prepareLibraryCopy builds independent copies with fresh IDs across all fou
             id:'l-own',
             type:'lesson',
             title:'Fingerspelling',
-            asset_id:'asset-lesson-1',
-            video_replaced_at:1700000000000,
-            description:[{type:'p',children:[{type:'text',text:'Watch',attachment_id:'att-1'}]}],
             comments:[
-              {id:'c-1',comment_kind:'video',asset_id:'asset-comment-1',body:'Demo',status:'draft',feedback:[{id:'fb-1'}]}
+              instruction('l-own','lesson-video',{assetId:'asset-lesson-1'}),
+              instruction('l-own','lesson-text',{text:[{type:'p',children:[
+                {type:'text',text:'Watch'},{type:'attachment',id:attachmentId,name:'practice.pdf',size:4,created_at:1000}
+              ]}]}),
+              instruction('l-own','c-1',{assetId:'asset-comment-1',status:'draft'}),
+              instruction('l-own','unrelated',{text:'Class discussion',purpose:'discussion'})
             ],
             comments_private:true
           },
@@ -60,15 +74,17 @@ test('prepareLibraryCopy builds independent copies with fresh IDs across all fou
             id:'a-own',
             type:'assignment',
             title:'Dialogue',
-            asset_id:'asset-assign-1',
             grace_days:2,
             closes_at:6000,
             submission_student_ids:['s-1'],
-            assessment:{
-              type:'quiz',
-              written_response_enabled:true,
-              questions:[{id:'q1',timestamp_ms:3000,type:'multiple_choice',question:'Which sign?',choices:['Hello','Goodbye'],correct_choice:0}]
-            }
+            comments:[instruction('a-own','assignment-video',{assetId:'asset-assign-1'})],
+            quiz_mode:true,
+            annotations:[{
+              id:'q1',owner:{scope:'class',classId:'cls-1',itemId:'a-own'},authorId:'teacher',authorRole:'teacher',
+              purpose:'quizQuestion',status:'published',videoInstanceId:'assignment-video-video',timestampMs:3000,
+              createdAt:1000,updatedAt:1000,content:{richText:createRichTextParagraph('Which sign?'),videos:[]},
+              question:{format:'multiple_choice',options:[{id:'one',text:'Hello'},{id:'two',text:'Goodbye'}],correctOptionId:'one'}
+            }]
           },
           {
             id:'l-legacy-copy',
@@ -77,8 +93,7 @@ test('prepareLibraryCopy builds independent copies with fresh IDs across all fou
             library_id:'lib-old-lesson',
             reuse_mode:'copy',
             source:{mode:'copy',library_id:'lib-old-lesson'},
-            asset_id:'asset-legacy-1',
-            comments:[]
+            comments:[instruction('l-legacy-copy','copy-video',{assetId:'asset-legacy-1'})]
           },
           {
             id:'a-link',
@@ -134,28 +149,36 @@ test('prepareLibraryCopy builds independent copies with fresh IDs across all fou
   // Legacy reuse_mode:'copy' stays independent owned content
   assert.equal(classCopy1.units[1].items[2].reuse_mode,undefined);
   assert.equal(classCopy1.units[1].items[2].library_id,undefined);
-  assert.equal(classCopy1.units[1].items[2].asset_id,'asset-legacy-1');
+  assert.equal(classCopy1.units[1].items[2].comments[0].content.videos[0].assetId,'asset-legacy-1');
 
   // Preserved media/attachment IDs and stripped class-only fields
   const copiedLesson=classCopy1.units[1].items[0];
-  assert.equal(copiedLesson.asset_id,'asset-lesson-1');
-  assert.equal(copiedLesson.video_replaced_at,1700000000000);
-  assert.equal(copiedLesson.description[0].children[0].attachment_id,'att-1');
-  assert.equal(copiedLesson.comments[0].asset_id,'asset-comment-1');
-  assert.equal(copiedLesson.comments[0].feedback,undefined);
+  assert.equal(copiedLesson.comments[0].content.videos[0].assetId,'asset-lesson-1');
+  assert.equal(copiedLesson.comments[0].content.videos[0].durationMs,5000);
+  assert.equal(copiedLesson.comments[1].content.richText[0].children[1].id,attachmentId);
+  assert.equal(copiedLesson.comments[2].content.videos[0].assetId,'asset-comment-1');
+  assert.equal(copiedLesson.comments[2].status,'draft');
+  assert.equal(copiedLesson.comments.length,3);
+  assert.ok(copiedLesson.comments.every(record => record.purpose==='instruction'));
+  assert.deepEqual(copiedLesson.comments[0].owner,{scope:'library',libraryType:'class',entryId:classCopy1.id,itemId:copiedLesson.id});
   assert.equal(copiedLesson.comments_private,undefined);
 
   const copiedAssign=classCopy1.units[1].items[1];
-  assert.equal(copiedAssign.asset_id,'asset-assign-1');
+  assert.equal(copiedAssign.comments[0].content.videos[0].assetId,'asset-assign-1');
   assert.equal(copiedAssign.grace_days,undefined);
   assert.equal(copiedAssign.submission_student_ids,undefined);
-  assert.equal(copiedAssign.quiz.questions[0].question,'Which sign?');
+  assert.equal(copiedAssign.quiz_mode,true);
+  assert.equal(commentDisplayText(copiedAssign.annotations[0]),'Which sign?');
+  assert.notEqual(copiedAssign.annotations[0].id,'q1');
+  assert.notEqual(copiedAssign.annotations[0].videoInstanceId,'assignment-video-video');
+  assert.equal(copiedAssign.annotations[0].videoInstanceId,copiedAssign.comments[0].content.videos[0].instanceId);
+  assert.equal(copiedAssign.annotations[0].question.correctOptionId,'one');
 
   // Mutating the returned copy does not affect the source
   copiedLesson.title='Mutated';
-  copiedLesson.comments[0].body='Mutated body';
-  copiedLesson.description[0].children[0].text='Mutated prompt';
-  copiedAssign.quiz.questions[0].question='Mutated question';
+  copiedLesson.comments[0].content.videos[0].assetId='Mutated asset';
+  copiedLesson.comments[1].content.richText[0].children[0].text='Mutated prompt';
+  copiedAssign.annotations[0].content.richText[0].children[0].text='Mutated question';
   assert.deepEqual(classSource,classSnapshot);
 
   // Unit, assignment, and lesson copies with optional title override and duplicate titles
@@ -170,20 +193,21 @@ test('prepareLibraryCopy builds independent copies with fresh IDs across all fou
   const assignCopy=prepareLibraryCopy(unitSource.items[1],'assignment',{allocate:makeAllocator('a')});
   assert.equal(assignCopy.library_type,'assignment');
   assert.equal(assignCopy.title,'Dialogue');
-  assert.equal(assignCopy.asset_id,'asset-assign-1');
+  assert.equal(assignCopy.comments[0].content.videos[0].assetId,'asset-assign-1');
   assert.notEqual(assignCopy.id,unitSource.items[1].id);
 
   const lessonCopy=prepareLibraryCopy(unitSource.items[0],'lesson',{allocate:makeAllocator('l')});
   assert.equal(lessonCopy.library_type,'lesson');
   assert.equal(lessonCopy.title,'Fingerspelling');
-  assert.equal(lessonCopy.asset_id,'asset-lesson-1');
+  assert.equal(lessonCopy.comments[0].content.videos[0].assetId,'asset-lesson-1');
   assert.notEqual(lessonCopy.id,unitSource.items[0].id);
 
   // Library entries themselves can be copied (e.g. duplicate or cross-copy) with fresh IDs
   const duplicateLesson=prepareLibraryCopy(lessonCopy,'lesson',{allocate:makeAllocator('dup')});
   assert.equal(duplicateLesson.title,lessonCopy.title);
   assert.notEqual(duplicateLesson.id,lessonCopy.id);
-  assert.equal(duplicateLesson.asset_id,'asset-lesson-1');
+  assert.equal(duplicateLesson.comments[0].content.videos[0].assetId,'asset-lesson-1');
+  assert.notEqual(duplicateLesson.comments[0].id,lessonCopy.comments[0].id);
 });
 
 test('prepareLibraryCopy allows copying a linked Class while preserving its nested live links',()=>{
@@ -226,8 +250,8 @@ test('prepareLibraryCopy uses default ID allocator when options are omitted',()=
 test('prepareLibraryCopy rejects unsupported sources and applies existing validation',()=>{
   const {prepareLibraryCopy}=libraryModel;
 
-  // Unsupported library types (Teacher Response Library, folder import, unknown)
-  assert.throws(()=>prepareLibraryCopy({title:'Resp'},'response'),/library_type/);
+  // Response is supported by the current Feedback Library; unknown and folder types are not.
+  assert.equal(prepareLibraryCopy({title:'Resp'},'response').library_type,'response');
   assert.throws(()=>prepareLibraryCopy({title:'Resp'},'teacher_response'),/library_type/);
   assert.throws(()=>prepareLibraryCopy({title:'Folder',entries:[]},'folder'),/library_type/);
   assert.throws(()=>prepareLibraryCopy({title:'Empty'},''),/library_type/);
@@ -258,11 +282,19 @@ test('prepareLibraryCopy rejects unsupported sources and applies existing valida
   assert.throws(()=>prepareLibraryCopy({title:'Valid'},'class',{title:123}),/title/);
 
   // Existing Library entry validation still enforced
-  assert.throws(()=>prepareLibraryCopy({title:'Bad Media',asset_id:''},'lesson'),/asset_id/);
-  assert.throws(()=>prepareLibraryCopy({title:'Bad Replaced',video_replaced_at:1.5},'lesson'),/video replacement time/);
+  const badAsset=instruction('lesson','bad-asset',{assetId:''});
+  assert.throws(()=>prepareLibraryCopy({title:'Bad Media',comments:[badAsset]},'lesson'),/assetId/);
+  const badDuration=instruction('lesson','bad-duration',{assetId:'video'});
+  badDuration.content.videos[0].durationMs=1.5;
+  assert.throws(()=>prepareLibraryCopy({title:'Bad Duration',comments:[badDuration]},'lesson'),/durationMs/);
   assert.throws(()=>prepareLibraryCopy({title:'Bad Tag'},'lesson',{tags:['x'.repeat(61)]}),/Invalid library tag/);
   assert.throws(()=>prepareLibraryCopy({
     title:'Bad Quiz',
-    quiz:{written_response_enabled:false,questions:[{id:'q1'}]}
+    comments:[instruction('assignment','video',{assetId:'video'})],
+    annotations:[{
+      id:'q1',owner:{scope:'class',classId:'cls-1',itemId:'assignment'},authorId:'teacher',authorRole:'teacher',
+      purpose:'quizQuestion',status:'published',videoInstanceId:'video-video',timestampMs:3000,createdAt:1000,updatedAt:1000,
+      content:{richText:createRichTextParagraph('Which sign?'),videos:[]},question:{format:'multiple_choice',options:[]}
+    }]
   },'assignment'),/question|prompt|choices|timestamp/i);
 });
