@@ -48,9 +48,11 @@ export function mountMediaAvailability(root, assetId, storage, player = null) {
   const surface = {refresh, dispose}; surfaces.add(surface);
   player?.addEventListener('play', refresh); void refresh(); return surface;
 }
-if (typeof window !== 'undefined') {
-  const refresh = () => { if (!document.hidden) for (const surface of surfaces) void surface.refresh(); };
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  const refresh = () => { if (!globalThis.document?.hidden) for (const surface of surfaces) void surface.refresh(); };
   window.addEventListener('focus', refresh); window.addEventListener('online', refresh);
   window.addEventListener('still-media-cache-changed', refresh);
-  document.addEventListener('visibilitychange', refresh);
+  if (typeof globalThis.document?.addEventListener === 'function') {
+    globalThis.document.addEventListener('visibilitychange', refresh);
+  }
 }

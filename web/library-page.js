@@ -208,7 +208,7 @@ async function mount(){
 async function start(){
   // The release guard already checks on page load. Local hydration does not
   // depend on its response. Server commits still call authorize().
-  return runGuardedLifecycleApp({initialize:gate=>boot(gate.user?.submission_defaults_pending?null:gate.user),
+  return runGuardedLifecycleApp({initialize:gate=>boot(gate?.user?.submission_defaults_pending?null:gate?.user),
     offlineUser:embeddedUser(),pathname:'/library'});
 }
 void start()
