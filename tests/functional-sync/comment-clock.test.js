@@ -5,7 +5,7 @@ import {CloudflareStorage} from '../../web/cloudflare-storage.js';
 
 const path = '/api/classes-data/lessons/l/comments?class_id=c';
 const revisions = '/api/classes-data/lessons/l/comments/revisions?class_id=c';
-const state = {teacher_revision: 1, comments_private: true, student_threads: []};
+const state = {teacher_revision: 1, comments_private: true, student_threads: [], teacher_comments: []};
 
 function transport() {
   const calls = [];
@@ -89,7 +89,7 @@ for (const scenario of ['privacy change', 'large change', 'revision mismatch', '
       teacher_revision: scenario === 'revision mismatch' ? 2 : 1,
       locked: scenario === 'lock change',
     };
-    const updated = {...next, student_threads: threads};
+    const updated = {...next, student_threads: threads, teacher_comments: []};
     const calls = [];
     const controller = createCommentController({
       accountId: 'teacher', isTeacher: true, channelFactory: null, now: () => time,

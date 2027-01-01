@@ -4,6 +4,40 @@ import {CloudflareStorage} from '../../web/cloudflare-storage.js';
 import {studioConnectivity} from '../../web/studio-connectivity.js';
 import {createClassStore,createMemoryClassStorage,teacherClassNamespace} from '../../web/classes-data/workspace-store.js';
 import {createTeacherStudioStore} from '../../web/classes-data/teacher-studio-store.js';
+import {commentDisplayText,createRichTextParagraph} from '../../shared/classes-data/studio-records.js';
+
+const instructionComments=(classId,itemId,text,videoAssetId=null)=>[
+  {
+    id:'inst-text-'+itemId,
+    owner:{scope:'class',classId,itemId},
+    authorId:'teacher',
+    authorRole:'teacher',
+    purpose:'instruction',
+    status:'published',
+    content:{richText:createRichTextParagraph(text),videos:[]},
+    parentId:null,
+    videoInstanceId:null,
+    timestampMs:null,
+    createdAt:1000,
+    updatedAt:1000
+  },
+  ...(videoAssetId?[{
+    id:'inst-video-'+itemId,
+    owner:{scope:'class',classId,itemId},
+    authorId:'teacher',
+    authorRole:'teacher',
+    purpose:'instruction',
+    status:'published',
+    content:{richText:[],videos:[{instanceId:'vid-inst-'+itemId,assetId:videoAssetId}]},
+    parentId:null,
+    videoInstanceId:null,
+    timestampMs:null,
+    createdAt:1000,
+    updatedAt:1000
+  }]:[])
+];
+
+const instructionText=item=>commentDisplayText((item?.comments||[]).find(c=>c?.purpose==='instruction'&&c.content?.richText?.length));
 
 const makeCourse=(id,{
   publication='published',
@@ -35,8 +69,7 @@ const makeCourse=(id,{
         publication_state:publication,
         starts_at:1000,
         ends_at:null,
-        description:lessonDescription,
-        asset_id:'lesson-video-'+id
+        comments:instructionComments(id,'lesson-'+id,lessonDescription,'lesson-video-'+id)
       },
       {
         id:'assign-'+id,
@@ -45,8 +78,7 @@ const makeCourse=(id,{
         publication_state:publication,
         starts_at:1000,
         ends_at:null,
-        description:assignmentDescription,
-        asset_id:'assign-video-'+id
+        comments:instructionComments(id,'assign-'+id,assignmentDescription,'assign-video-'+id)
       },
       ...(extraDraftItem?[{
         id:'draft-assign-'+id,
@@ -55,8 +87,7 @@ const makeCourse=(id,{
         publication_state:'draft',
         starts_at:1000,
         ends_at:null,
-        description:'Accepted hidden draft item',
-        asset_id:null
+        comments:instructionComments(id,'draft-assign-'+id,'Accepted hidden draft item')
       }]:[])
     ]
   }]
@@ -138,6 +169,7 @@ function createFixture(t){
 
   return {
     classes,
+    studio,
     storage,
     calls,
     commitResults,
@@ -179,27 +211,26 @@ test('loadTeacherClassBlobs serves accepted published content across online sync
   const synced=await storage.loadTeacherClassBlobs({sync:true});
   assert.deepEqual(synced.classes_teaching.map(c=>c.id),['pub']);
   assert.deepEqual(synced.assignments.map(a=>a.id),['assign-pub']);
-  assert.equal(synced.assignments[0].description,'Accepted assignment instructions');
-  assert.equal(synced.assignments[0].instructions,'Accepted assignment instructions');
-  assert.equal(synced.unit_lessons[0].description[0].children[0].text,'Accepted lesson instructions');
+  assert.equal(instructionText(synced.assignments[0]),'Accepted assignment instructions');
+  assert.equal(instructionText(synced.unit_lessons[0]),'Accepted lesson instructions');
   assert.equal(calls.revisions.length,1);
 
   const warmActive=await storage.loadTeacherClassBlobs({sync:true,activeOnly:true});
-  assert.equal(warmActive.assignments[0].description,'Accepted assignment instructions');
+  assert.equal(instructionText(warmActive.assignments[0]),'Accepted assignment instructions');
   assert.equal(calls.revisions.length,2);
   assert.equal(calls.revisions[1].active,1);
 
   // 2. Offline hydration (both explicit sync:false and offline connectivity) serves accepted content with zero network calls.
   const localOnly=await storage.loadTeacherClassBlobs({sync:false});
   assert.deepEqual(localOnly.classes_teaching.map(c=>c.id),['pub']);
-  assert.equal(localOnly.assignments[0].description,'Accepted assignment instructions');
+  assert.equal(instructionText(localOnly.assignments[0]),'Accepted assignment instructions');
   assert.equal(calls.revisions.length,2);
 
   studioConnectivity.reportFailure({name:'TypeError'});
   assert.equal(studioConnectivity.isOffline(),true);
   const offline=await storage.loadTeacherClassBlobs({sync:true});
   assert.deepEqual(offline.classes_teaching.map(c=>c.id),['pub']);
-  assert.equal(offline.assignments[0].description,'Accepted assignment instructions');
+  assert.equal(instructionText(offline.assignments[0]),'Accepted assignment instructions');
   assert.equal(calls.revisions.length,2);
   studioConnectivity.reportSuccess();
 
@@ -207,13 +238,13 @@ test('loadTeacherClassBlobs serves accepted published content across online sync
   setRevisionsError(Object.assign(new Error('Service unavailable'),{status:503}));
   const fallback503=await storage.loadTeacherClassBlobs({sync:true});
   assert.deepEqual(fallback503.classes_teaching.map(c=>c.id),['pub']);
-  assert.equal(fallback503.assignments[0].description,'Accepted assignment instructions');
+  assert.equal(instructionText(fallback503.assignments[0]),'Accepted assignment instructions');
   assert.equal(calls.revisions.length,3);
 
   setRevisionsError(new TypeError('Failed to fetch'));
   const fallbackNetwork=await storage.loadTeacherClassBlobs({sync:true});
   assert.deepEqual(fallbackNetwork.classes_teaching.map(c=>c.id),['pub']);
-  assert.equal(fallbackNetwork.assignments[0].description,'Accepted assignment instructions');
+  assert.equal(instructionText(fallbackNetwork.assignments[0]),'Accepted assignment instructions');
   assert.equal(studioConnectivity.isOffline(),true);
   assert.equal(calls.revisions.length,4);
   studioConnectivity.reportSuccess();
@@ -224,16 +255,16 @@ test('loadTeacherClassBlobs serves accepted published content across online sync
     classId:'draft',unitId:'unit-draft',assignmentId:'assign-draft'
   });
   assert.equal(draftTarget?.isDraft,true);
-  assert.equal(draftTarget?.item?.description,'Working draft edit');
+  assert.equal(instructionText(draftTarget?.item),'Working draft edit');
   assert.equal(calls.revisions.length,4);
 
   const afterDraftLookup=await storage.loadTeacherClassBlobs({sync:false});
   assert.deepEqual(afterDraftLookup.classes_teaching.map(c=>c.id),['pub']);
-  assert.equal(afterDraftLookup.assignments[0].description,'Accepted assignment instructions');
+  assert.equal(instructionText(afterDraftLookup.assignments[0]),'Accepted assignment instructions');
 });
 
 test('loadTeacherClassBlobs rejects 403 access denial without cached fallback and refreshes after acknowledgement',async t=>{
-  const {classes,storage,calls,commitResults,setRevisionsError,install,freeze}=createFixture(t);
+  const {classes,studio,storage,calls,commitResults,setRevisionsError,install,freeze}=createFixture(t);
   const published=makeCourse('pub',{
     publication:'published',
     assignmentDescription:'Accepted assignment instructions',
@@ -257,7 +288,7 @@ test('loadTeacherClassBlobs rejects 403 access denial without cached fallback an
 
   // Before acknowledgement, Evaluation still sees the previously accepted description.
   const beforeAck=await storage.loadTeacherClassBlobs({sync:true});
-  assert.equal(beforeAck.assignments[0].description,'Accepted assignment instructions');
+  assert.equal(instructionText(beforeAck.assignments[0]),'Accepted assignment instructions');
 
   // Acknowledge both the published update and a newly accepted draft class.
   const newlyAcceptedDraft=makeCourse('new-draft',{
@@ -271,16 +302,17 @@ test('loadTeacherClassBlobs rejects 403 access denial without cached fallback an
   commitResults.set(published.id,'accept');
   commitResults.set(newlyAcceptedDraft.id,'accept');
 
+  await studio.flushPending();
   const afterAck=await storage.loadTeacherClassBlobs({sync:true});
   assert.deepEqual(calls.commits.sort(),['new-draft','pub']);
   assert.deepEqual(afterAck.classes_teaching.map(c=>c.id),['pub']);
-  assert.equal(afterAck.assignments[0].description,'Updated accepted instructions');
-  assert.equal(afterAck.unit_lessons[0].description[0].children[0].text,'Updated accepted lesson');
+  assert.equal(instructionText(afterAck.assignments[0]),'Updated accepted instructions');
+  assert.equal(instructionText(afterAck.unit_lessons[0]),'Updated accepted lesson');
 
   // Newly accepted draft remains hidden in ordinary browsing, yet resolvable via explicit draft lookup.
   const resolvedNewDraft=await storage.findTeacherDraftTarget({
     classId:'new-draft',unitId:'unit-new-draft',assignmentId:'assign-new-draft'
   });
   assert.equal(resolvedNewDraft?.isDraft,true);
-  assert.equal(resolvedNewDraft?.item?.description,'Newly accepted draft instructions');
+  assert.equal(instructionText(resolvedNewDraft?.item),'Newly accepted draft instructions');
 });

@@ -3,18 +3,17 @@ import assert from 'node:assert/strict';
 import {createStudentResponseStore} from '../../web/classes-data/student-response-store.js';
 import {createMemoryClassStorage} from '../../web/classes-data/workspace-store.js';
 
-const checkpoint = {
+const answerA = {
   assignment_id: 'quiz', class_id: 'course', assignment_version: 'v1',
-  question_id: 'one', answer: 'A', answered_at: 100
+  quizAnswer: {questionId: 'one', format: 'written', textAnswer: 'A', selectedOptionId: null}
 };
 
-// Only the current request may clear on success, pause on rejection or move
-// into review. A paused quiz rejects further answers until review. Repeated
-// review and stale callbacks must leave both the review and newer work intact.
+// A rejected quiz answer is preserved in review[] without discarding student work,
+// survives reopen, and allows subsequent quiz work to be queued and preserved independently.
 test('review survives a delayed rejection, duplicate review and a new checkpoint after reopen', async t => {
   const storage = createMemoryClassStorage();
   const open = saveResponse => createStudentResponseStore({
-    storage, accountId: 'student', channelFactory: null, transport: {saveResponse}
+    storage, accountId: 'student', channelFactory: null, autoFlush: false, transport: {saveResponse}
   });
   const started = Promise.withResolvers();
   const delayed = Promise.withResolvers();
@@ -22,34 +21,46 @@ test('review survives a delayed rejection, duplicate review and a new checkpoint
     started.resolve(request.client_request_id);
     return delayed.promise;
   });
-  const saving = store.submitQuizCheckpoint(checkpoint);
-  const id = await started.promise;
-  const pending = (await store.hydrate()).quiz.pending_quiz;
-  assert.equal(id, pending.client_request_id);
-  assert.deepEqual(pending.answers, [{question_id: 'one', answer: 'A', answered_at: 100}]);
-  await store.pauseForReview('quiz', id);
+  const queued = await store.submitQuizAnswer(answerA);
+  const id = queued.client_request_id;
+  const flushing = store.flushPending();
+  assert.equal(await started.promise, id);
+  const pending = (await store.hydrate()).quiz.pending_patches[0];
+  assert.equal(pending.client_request_id, id);
+  assert.equal(pending.patch.quizAnswer.textAnswer, 'A');
+
   const conflict = Object.assign(Error('Conflict'), {status: 409, code: 'CONFLICT'});
   delayed.reject(conflict);
-  await assert.rejects(saving, error => error === conflict);
-  await store.pauseForReview('quiz', id);
-  await store.pauseForReview('quiz', undefined);
+  const flushResult = await flushing;
+  assert.equal(flushResult.rejected.length, 1);
+  assert.equal(flushResult.rejected[0].assignment_id, 'quiz');
+  assert.equal(flushResult.rejected[0].error.code, 'CONFLICT');
   store.close();
 
   const reopened = open(async () => { throw conflict; });
   t.after(() => reopened.close());
-  const review = [{...pending, kind: 'Quiz'}];
-  assert.deepEqual((await reopened.hydrate()).quiz, {pending_quiz: null, review});
-  const next = {...checkpoint, assignment_version: 'v2', answer: 'B'};
-  await assert.rejects(reopened.submitQuizCheckpoint(next), error => error === conflict);
-  const paused = (await reopened.hydrate()).quiz.pending_quiz;
-  assert.notEqual(paused.client_request_id, id);
-  assert.equal(paused.paused, 'CONFLICT');
-  assert.equal(paused.answers[0].answer, 'B');
-  await assert.rejects(reopened.submitQuizCheckpoint(next), /review your saved work/);
-  await reopened.pauseForReview('quiz', id);
-  assert.deepEqual((await reopened.hydrate()).quiz, {pending_quiz: paused, review});
-  await reopened.pauseForReview('quiz', paused.client_request_id);
-  assert.deepEqual((await reopened.hydrate()).quiz, {
-    pending_quiz: null, review: [...review, {...paused, kind: 'Quiz'}]
-  });
+  const hydrated = (await reopened.hydrate()).quiz;
+  assert.deepEqual(hydrated.pending_patches, []);
+  assert.equal(hydrated.review.length, 1);
+  assert.equal(hydrated.review[0].client_request_id, id);
+  assert.equal(hydrated.review[0].patch.quizAnswer.textAnswer, 'A');
+  assert.equal(hydrated.review[0].error.code, 'CONFLICT');
+
+  // Re-submitting the exact same request ID is deduplicated against review[].
+  await assert.rejects(
+    () => reopened.submitQuizAnswer({...answerA, client_request_id: id}),
+    err => err.code === 'PRESERVED_FOR_REVIEW'
+  );
+  assert.equal((await reopened.hydrate()).quiz.review.length, 1);
+
+  // A new answer after reopen is queued with a fresh ID and also preserved on rejection without clobbering the first review.
+  const next = {...answerA, assignment_version: 'v2', quizAnswer: {...answerA.quizAnswer, textAnswer: 'B'}};
+  const queuedNext = await reopened.submitQuizAnswer(next);
+  assert.notEqual(queuedNext.client_request_id, id);
+  const nextFlush = await reopened.flushPending();
+  assert.equal(nextFlush.rejected.length, 1);
+  const afterSecond = (await reopened.hydrate()).quiz;
+  assert.deepEqual(afterSecond.pending_patches, []);
+  assert.equal(afterSecond.review.length, 2);
+  assert.deepEqual(afterSecond.review.map(r => r.patch.quizAnswer.textAnswer), ['A', 'B']);
 });

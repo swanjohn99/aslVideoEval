@@ -92,8 +92,8 @@ async function journey(t, count, sample) {
   const row = db.prepare("SELECT teacher_data, teacher_revision FROM class_blobs WHERE class_id='course'").get();
   assert.equal(row.teacher_revision, 2);
   assert.equal(decode(row.teacher_data).favorite, true);
-  // Allow modest framing/compression variation, but no additional round trips.
-  checkBudget('startup', startup.metrics, count, count + 3, 128 + 640 * count);
+  // Allow modest framing/compression variation for canonical records, with no additional round trips.
+  checkBudget('startup', startup.metrics, count, count + 3, 192 + 700 * count);
   checkBudget('refresh', refresh.metrics, 0, 3, 128 + 160 * count);
   checkBudget('edit', edit.metrics, 0, 2, 160);
 }
@@ -105,7 +105,7 @@ function checkBudget(phase, actual, reads, maxQueries, maxDownload) {
   assert.equal(actual.writes, phase === 'edit' ? 1 : 0, message);
   assert.ok(actual.queries > 0 && actual.queries <= maxQueries, message);
   assert.ok(actual.download > 0 && actual.download <= maxDownload, message);
-  if (phase === 'edit') assert.ok(actual.upload > 0 && actual.upload <= 1024, message);
+  if (phase === 'edit') assert.ok(actual.upload > 0 && actual.upload <= 1280, message);
   else assert.equal(actual.upload, 0, message);
 }
 

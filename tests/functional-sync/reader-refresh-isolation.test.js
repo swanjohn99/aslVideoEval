@@ -27,7 +27,9 @@ test('Library editor keeps pending bytes on conflict, rejection or failed transp
   for(const [status,expected] of [[409,'conflict'],[422,'rejected'],[503,'pending']]){
     const storage=createMemoryClassStorage();
     const ws=createLibraryWorkspace({accountId:'teacher',type:'lesson',origin:'https://example.invalid',storage,
-      encode:async()=>new Uint8Array([42]),transport:{async commit(){throw Object.assign(Error('failed'),{status});}}});
+      encode:async()=>new Uint8Array([42]),
+      decode:async()=>({id:'l',title:'Lesson',revision:0,library_type:'lesson',tags:[],favorite:false}),
+      transport:{async commit(){throw Object.assign(Error('failed'),{status});}}});
     try{
       const result=await ws.save({id:'l',title:'Lesson',revision:0,library_type:'lesson',tags:[],favorite:false});
       assert.equal(result.status,expected);

@@ -129,6 +129,7 @@ test('accepted sync retains rejected, conflicted and unconfirmed changes until a
 
   const initial=await studio.hydrate({acceptedOnly:true});
   assert.deepEqual(initial.courses,originals);
+  await studio.flushPending();
   const accepted=await studio.sync({acceptedOnly:true});
   assert.deepEqual(ids(accepted),['conflict','reject','retry','update']);
   assert.deepEqual(find(accepted,'update'),{...originals[2],title:'Edited update',revision:2});
@@ -153,6 +154,7 @@ test('accepted sync retains rejected, conflicted and unconfirmed changes until a
   assert.deepEqual((await studio.hydrate({acceptedOnly:true})).courses,accepted.courses);
 
   responses.set('retry','accept');
+  await studio.flushPending();
   const next=await studio.sync({acceptedOnly:true});
   assert.deepEqual(find(next,'retry'),{...originals[4],title:'Edited retry',revision:2});
   assert.deepEqual(calls.commits,[...originals.map(course=>course.id),'retry']);

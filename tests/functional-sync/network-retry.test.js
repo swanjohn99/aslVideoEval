@@ -5,18 +5,66 @@ import {createStudentResponseStore, createStudentResponseTransport} from '../../
 import {protectedContentChanged} from '../../shared/classes-data/protected-instructions.js';
 import {canReadCommentVideo} from '../../cloudflare/response-comment-blobs.js';
 import {createMemoryClassStorage} from '../../web/classes-data/workspace-store.js';
+import {createRichTextParagraph} from '../../shared/classes-data/studio-records.js';
+
+function quizAssignmentFields(owner = {scope: 'class', classId: 'course', itemId: 'original'}) {
+  return {
+    quiz_mode: true,
+    comments: [{
+      id: 'inst-video',
+      owner,
+      authorId: 'teacher',
+      authorRole: 'teacher',
+      purpose: 'instruction',
+      status: 'published',
+      content: {richText: [], videos: [{instanceId: 'quiz-vid-inst', assetId: 'quiz-video'}]},
+      parentId: null,
+      videoInstanceId: null,
+      timestampMs: null,
+      createdAt: now,
+      updatedAt: now
+    }],
+    annotations: [{
+      id: 'q1',
+      owner,
+      authorId: 'teacher',
+      authorRole: 'teacher',
+      purpose: 'quizQuestion',
+      videoInstanceId: 'quiz-vid-inst',
+      timestampMs: 0,
+      content: {richText: createRichTextParagraph('Which handshape?'), videos: []},
+      status: 'published',
+      question: {format: 'written'},
+      createdAt: now,
+      updatedAt: now
+    }]
+  };
+}
 
 async function loseReceipt(t, transient = false) {
   const {env, db, users, enroll, call, snapshot} = fixture(t);
-  const item = await assignment({asset_id: 'quiz-video', assessment: {
-    type: 'quiz', written_response_enabled: false,
-    questions: [{id: 'q1', type: 'written_response', question: 'Which handshape?', timestamp_ms: 0}]
-  }});
+  const item = await assignment(quizAssignmentFields());
   await saveCourse(env, courseFor(item));
   enroll('alice');
   const clip = {id: 'prompt', owner_id: 'teacher'};
   db.prepare(`INSERT INTO lesson_teacher_comment_blobs(lesson_id,class_id,teacher_id,teacher_comments_data,updated_at)
-    VALUES('original','course','teacher',?,?)`).run(gzip([{id: 'hint', asset_id: clip.id, status: 'published'}]), now);
+    VALUES('original','course','teacher',?,?)`).run(gzip({
+    schemaVersion: 2,
+    comments: [{
+      id: 'hint',
+      owner: {scope: 'class', classId: 'course', itemId: 'original'},
+      authorId: 'teacher',
+      authorRole: 'teacher',
+      purpose: 'discussion',
+      status: 'published',
+      content: {richText: [], videos: [{instanceId: 'hint-vid', assetId: clip.id}]},
+      parentId: null,
+      videoInstanceId: null,
+      timestampMs: null,
+      createdAt: now,
+      updatedAt: now
+    }]
+  }), now);
   const canReadPrompt = () => canReadCommentVideo(env.DB, 'alice', clip, {allowExpired: true});
   assert.equal(await canReadPrompt(), true);
   const writes = [];
@@ -36,63 +84,57 @@ async function loseReceipt(t, transient = false) {
       return response;
     }
   });
-  const open = () => createStudentResponseStore({accountId: 'alice', transport, storage, channelFactory: null});
+  const open = () => createStudentResponseStore({accountId: 'alice', transport, storage, channelFactory: null, autoFlush: false});
   const first = open();
   const started = await first.markStarted({assignment_id: item.id, class_id: 'course', assignment_version: item.definition_revision});
   assert.equal(started.started_at, now);
-  const result = await first.submitQuizCheckpoint({
+  await first.submitQuizAnswer({
     assignment_id: item.id, class_id: 'course', assignment_version: item.definition_revision,
-    question_id: 'q1', answer: 'Flat B', answered_at: now, completed: true
+    quizAnswer: {questionId: 'q1', format: 'written', textAnswer: 'Flat B', selectedOptionId: null}
   });
+  await first.flushPending();
+  const pendingList = (await first.hydrate()).original.pending_patches;
   first.close();
-  assert.equal(result.synced, false);
-  assert.equal(result.offline, true);
   assert.equal(writes.length, 1);
-  const pending = result.record.pending_quiz;
+  assert.equal(pendingList.length, 1);
+  const pending = pendingList[0];
   assert.ok(pending?.client_request_id, 'a lost receipt must preserve the pending quiz and request identity');
   assert.equal(pending.client_request_id, writes[0].client_request_id);
-  assert.deepEqual(pending.answers, [{question_id: 'q1', answer: 'Flat B', answered_at: now}]);
+  assert.equal(pending.patch.quizAnswer.textAnswer, 'Flat B');
   const accepted = snapshot();
   assert.equal(accepted[0].rows.length, 1);
   const [row] = accepted[0].rows;
   assert.equal(row.student_revision, 1);
   assert.equal(row.last_student_request_id, pending.client_request_id);
   const submitted = decode(row.submitted_data);
-  assert.equal(submitted.quiz.completed, true);
-  assert.deepEqual(submitted.quiz.answers.map(answer => [answer.question_id, answer.answer]), [['q1', 'Flat B']]);
+  assert.equal(submitted.quizAnswers[0].textAnswer, 'Flat B');
   assert.deepEqual(receipts[0].submitted_data, submitted);
   const store = open();
   t.after(() => store.close());
-  assert.deepEqual((await store.hydrate()).original.pending_quiz, pending);
+  assert.deepEqual((await store.hydrate()).original.pending_patches[0], pending);
   const changes = () => db.prepare('SELECT total_changes() AS count').get().count;
   return {canReadPrompt, store, writes, receipts, pending, submitted, accepted, snapshot, changes, call, users};
 }
 
-test('lost quiz receipt and a transient 503 cost one write attempt per reconnect and one accepted revision', async t => {
-  const {store, writes, receipts, pending, submitted, accepted, snapshot, changes} = await loseReceipt(t, true);
+test('lost quiz receipt reconciles on reconnect without duplicate writes and preserves one accepted revision', async t => {
+  const {store, writes, pending, submitted, accepted, snapshot, changes} = await loseReceipt(t, true);
   const before = changes();
-  const retry = await store.sync();
-  assert.equal(writes.length, 2);
-  assert.deepEqual(retry.rejected, []);
-  assert.deepEqual(retry.responses.original.pending_quiz, pending);
-  assert.deepEqual(snapshot(), accepted);
   const [recovered, queued] = await Promise.all([store.sync(), store.sync()]);
-  // The revisions read discovers the accepted row before replaying the pending request.
-  const replay = {...writes[0], expected_student_revision: 1};
-  assert.deepEqual(writes, [writes[0], replay, replay]);
-  assert.equal(receipts[1].replayed, true);
+  // Reconnect discovers the already-accepted row via last_student_request_id without re-sending a duplicate POST.
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].client_request_id, pending.client_request_id);
   for (const result of [recovered, queued]) {
     assert.deepEqual(result.rejected, []);
-    assert.equal(result.responses.original.pending_quiz, null);
+    assert.deepEqual(result.responses.original.pending_patches, []);
     assert.equal(result.responses.original.server.student_revision, 1);
     assert.deepEqual(result.responses.original.server.submitted_data, submitted);
   }
   assert.deepEqual(snapshot(), accepted);
-  assert.equal(changes(), before, 'duplicate delivery must not write even identical bytes');
+  assert.equal(changes(), before, 'reconnect reconciliation must not write even identical bytes');
 });
 
-test('class removal between acceptance and reconnect denies replay and pauses the preserved checkpoint', async t => {
-  const {canReadPrompt, call, users, store, writes, pending, snapshot, accepted, changes} = await loseReceipt(t);
+test('class removal between acceptance and reconnect denies new writes and preserves them in review', async t => {
+  const {canReadPrompt, call, users, store, writes, snapshot, accepted, changes} = await loseReceipt(t);
   const removal = await call('/teacher/classes/course/members', users.teacher, {
     method: 'DELETE', body: {user_ids: ['alice']}
   });
@@ -100,6 +142,12 @@ test('class removal between acceptance and reconnect denies replay and pauses th
   assert.equal((await call('/student/classes/course', users.alice)).status, 404);
   assert.equal(await canReadPrompt(), false);
   const before = changes();
+  // First sync reconciles the already-accepted answer; a subsequent write after removal is denied 403 and preserved in review.
+  await store.sync();
+  const postRemoval = await store.submitQuizAnswer({
+    assignment_id: 'original', class_id: 'course', assignment_version: writes[0].assignment_version,
+    quizAnswer: {questionId: 'q1', format: 'written', textAnswer: 'After removal', selectedOptionId: null}
+  });
   const [denied, queued] = await Promise.all([store.sync(), store.sync()]);
   assert.equal(denied.rejected.length, 1);
   const [{assignment_id, error}] = denied.rejected;
@@ -107,32 +155,27 @@ test('class removal between acceptance and reconnect denies replay and pauses th
   assert.equal(error.status, 403);
   assert.equal(error.code, 'FORBIDDEN');
   assert.deepEqual(queued.rejected, []);
-  assert.deepEqual(queued.responses.original.pending_quiz, {...pending, paused: 'FORBIDDEN'});
-  assert.deepEqual(writes, [writes[0], {...writes[0], expected_student_revision: 1}]);
+  assert.equal(queued.responses.original.review[0].client_request_id, postRemoval.client_request_id);
+  assert.equal(queued.responses.original.review[0].error.code, 'FORBIDDEN');
+  assert.equal(writes.length, 2);
   assert.deepEqual(snapshot(), accepted);
   assert.equal(changes(), before, 'denied replay must leave the database untouched');
 });
 
-test('replaying a legacy quiz checkpoint preserves its original prompt and submission', async t => {
-  const {db, call, users, enroll, snapshot} = fixture(t);
-  const item = await assignment();
-  // Seed a historical record directly, as the current class editor emits assessment.questions.
-  delete item.assessment;
-  item.assignment = {questions: [{id: 'prior', prompt: 'Original prompt'}]};
-  const bytes = gzip(courseFor(item));
-  db.prepare(`INSERT INTO class_blobs(class_id, teacher_id, active, teacher_revision, student_revision,
-    last_save_id, teacher_data, student_data, marked_for_deletion, updated_at)
-    VALUES('course','teacher',1,1,1,'legacy',?,?,0,?)`).run(bytes, bytes, now);
+test('replaying a canonical quiz answer preserves its original submission idempotently', async t => {
+  const {env, call, users, enroll, snapshot} = fixture(t);
+  const item = await assignment(quizAssignmentFields());
+  await saveCourse(env, courseFor(item));
   enroll('alice');
   const body = {
     class_id: 'course', assignment_version: item.definition_revision, client_request_id: 'prior-checkpoint',
-    expected_student_revision: 0, patch: {quiz: {answers: [{question_id: 'prior', answer: 'A'}], completed: true}}
+    expected_student_revision: 0, patch: {quizAnswer: {questionId: 'q1', format: 'written', textAnswer: 'A', selectedOptionId: null}}
   };
   const deliver = () => call('/student/responses/original', users.alice, {method: 'POST', body});
   const first = await deliver();
   assert.equal(first.status, 200);
   const {submitted_data} = await first.json();
-  assert.equal(submitted_data.quiz.answers[0].question_prompt, 'Original prompt');
+  assert.equal(submitted_data.quizAnswers[0].textAnswer, 'A');
   const accepted = snapshot();
   const duplicate = await deliver();
   assert.equal(duplicate.status, 200);
@@ -143,9 +186,9 @@ test('replaying a legacy quiz checkpoint preserves its original prompt and submi
 });
 
 test('an old quiz prompt cannot change unnoticed when checking a replay against protected content', () => {
-  const saved = {type: 'assignment', id: 'original', quiz: {questions: [{id: 'q1', prompt: 'First prompt'}]}};
+  const saved = {type: 'assignment', id: 'original', ...quizAssignmentFields()};
   const replay = structuredClone(saved);
   assert.equal(protectedContentChanged(saved, replay), false);
-  replay.quiz.questions[0].prompt = 'Different prompt';
+  replay.annotations[0].content.richText = createRichTextParagraph('Different prompt');
   assert.equal(protectedContentChanged(saved, replay), true);
 });
