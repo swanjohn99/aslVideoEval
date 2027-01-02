@@ -36,9 +36,11 @@ Freeze never requests a deployment.
 ### Resume a frozen revision after a failed audit
 
 On `main`, the repository owner runs **Owner prototype cycle** with
-`retire-freeze` and supplies the exact frozen `expected_sha`. The workflow
-adds `prototype-retired/<SHA>` for the current frozen commit, preserving both
-branch heads and the accepted tag. It does not request a deployment.
+`retire-freeze`. Leave `expected_sha` blank to target the current frozen
+`prototype` HEAD, or supply its exact 40-character lowercase SHA to require a
+specific revision. The workflow adds `prototype-retired/<SHA>` for the current
+frozen commit, preserving both branch heads and the accepted tag. It does not
+request a deployment.
 
 Use the updated startup command to merge current `main` and publish a
 repaired descendant through normal preflight. If the permanent prototype
