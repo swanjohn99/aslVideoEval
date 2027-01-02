@@ -244,6 +244,7 @@ export function compare(before, after, commonHead, classifications = []) {
         if (metric === 'lines' && typeof item.owner === 'string') {
           if (!item.anchor) continue;
           prevSrcCounts ??= sourceLineCounts(file.file, previous.source);
+          if (!prevSrcCounts.has(item.text)) continue;
           currSrcCounts ??= sourceLineCounts(file.file, file.source);
           priorLineCounts ??= countByText(previous.lines);
           currentLineCounts ??= countByText(file.lines);
