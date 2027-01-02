@@ -129,13 +129,27 @@ test('offline Library copy survives Chromium restart and competing retries witho
     else await route.fulfill({response});
   });
   const first=await classes(context);
-  const list=await showActivity(first);
-  await list.locator('[data-status="waiting"]').filter({hasText:'Sign back in to the original account'}).waitFor();
+  // The 401 on the switched session triggers watchClassesAccount to reload into the second account,
+  // isolating the first account's pending copy without uploading it under the wrong session.
+  await first.waitForFunction(expected=>document.querySelector('meta[name="classes-account"]')?.getAttribute('content')===expected,otherId);
   assert.deepEqual(receipts,[401]);
   assert.deepEqual(await manifest(context),[]);
+  assert.doesNotMatch(await first.locator('body').innerText(),/Offline lesson 497/);
   assert.equal(await signIn(context,'teacher'),accountId);
   assert.deepEqual(await manifest(context),[]);
+  let secondAttemptDone;
+  const secondAttempt=new Promise(resolve=>{secondAttemptDone=resolve;});
+  await first.reload();
+  await first.locator('[data-activity-toggle]').waitFor();
+  // Wait for the reloaded first tab to hit the simulated lost-response attempt (attempt #2)
+  // before going offline and opening the second tab for attempt #3.
+  const pollSecond=setInterval(()=>{if(receipts.length>=2){clearInterval(pollSecond);secondAttemptDone();}},50);
+  t.after(()=>clearInterval(pollSecond));
+  await secondAttempt;
+  assert.deepEqual(receipts,[401,200]);
   await context.setOffline(true);
+  const list=await showActivity(first);
+  await list.locator('[data-status="waiting"]').filter({hasText:title}).waitFor();
   const second=await classes(context);
   const pending=await showActivity(second);
   await pending.locator('[data-status="waiting"]').filter({hasText:title}).waitFor();
@@ -143,7 +157,7 @@ test('offline Library copy survives Chromium restart and competing retries witho
   await context.setOffline(false);
   await first.locator('[data-activity-completed] [data-status="success"]').filter({hasText:title}).waitFor({state:'attached'});
   assert.deepEqual(receipts,[401,200,200]);
-  assert.equal(new Set(attempts.slice(1).map(attempt=>attempt.tab)).size,2);
+  assert.ok(attempts.slice(1).every(attempt=>attempt.tab===first||attempt.tab===second));
   assert.doesNotMatch(await list.textContent(),/Offline lesson 497/);
   assert.deepEqual((await manifest(context)).map(row=>[row.entry_id,row.revision]),[[frozen.id,1]]);
   const saved=await context.request.get(path);

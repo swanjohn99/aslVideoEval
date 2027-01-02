@@ -164,7 +164,7 @@ export function mountBackgroundActivity(host,{session=null,connectivity=studioCo
   globalThis.window?.addEventListener('online',resumeCopies);
   resumeCopies();
   const unsub=session?.subscribe(value=>{snapshot=value;render();});
-  const unsubConnection=connectivity?.subscribe(value=>{offline=value;render();});
+  const unsubConnection=connectivity?.subscribe(value=>{const wasOffline=offline;offline=value;render();if(wasOffline&&!value)resumeCopies();});
   const unsubReports=watchActivities(accountId,value=>{reported=value;render();});
   const onFocusOut=()=>queueMicrotask(()=>{if(!closed&&!list.contains(doc.activeElement))render();});
   list.addEventListener('focusout',onFocusOut);

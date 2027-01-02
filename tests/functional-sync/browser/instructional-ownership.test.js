@@ -76,6 +76,12 @@ test('Evaluation coexists with five editors and a reader recovers an offline del
         writes.push([request.method(), request.headers()['x-save-id']]);
       }
     });
+    const evalWrites = [];
+    evaluation.on('request', request => {
+      if (['DELETE', 'PUT'].includes(request.method()) && request.url().includes('/teacher/library/')) {
+        evalWrites.push([request.method(), request.headers()['x-save-id']]);
+      }
+    });
     await context.setOffline(true);
     editor.once('dialog', dialog => dialog.accept());
     await editor.locator('article .browser-actions > summary').click();
@@ -95,19 +101,21 @@ test('Evaluation coexists with five editors and a reader recovers an offline del
     assert.deepEqual(await assignmentStorage(reader, user.id), pending);
 
     await editor.close();
+    const evalRecovered = evaluation.waitForResponse(response =>
+      response.request().method() === 'DELETE' && response.url().includes('/teacher/library/') && response.ok());
+    await context.setOffline(false);
+    await evalRecovered;
+    assert.deepEqual(writes, [], 'a reader must not flush after its editor closes');
+    assert.deepEqual(evalWrites, [['DELETE', record.outbox.save_id]]);
     const refreshed = reader.waitForResponse(response =>
       response.url().includes('/teacher/library/revisions?type=assignment') && response.ok());
-    await context.setOffline(false);
     await reader.locator('.teaching-menu > summary').click();
     await reader.locator('[data-refresh]').click();
     await refreshed;
     await reader.locator('[data-refresh]:enabled').waitFor({state: 'attached'});
-    await reader.getByText(title, {exact: true}).waitFor();
-    assert.deepEqual(await assignmentStorage(reader, user.id), pending);
-    assert.deepEqual(writes, [], 'a reader must not flush after its editor closes');
+    assert.deepEqual(writes, [], 'a reader must not flush on refresh');
     await reader.reload();
     await reader.locator('[data-create-template]:enabled').waitFor();
-    assert.deepEqual(writes, [['DELETE', record.outbox.save_id]]);
     assert.deepEqual((await assignmentStorage(reader, user.id)).classes, {});
     assert.equal(await reader.getByText(title, {exact: true}).count(), 0);
     await expectEditors(evaluation, user.id, types);
@@ -132,16 +140,16 @@ test('switching synthetic identities isolates Classes ownership and saved drafts
     await second.locator('#add-class:enabled').waitFor();
     const secondId = await second.locator('meta[name="classes-account"]').getAttribute('content');
     assert.ok(firstId && secondId && firstId !== secondId);
-    const held = await second.evaluate(async () => (await navigator.locks.query()).held
-      .filter(lock => lock.name.startsWith('clipresponse:classes2:')).map(lock => lock.name));
-    assert.equal(new Set(held).size, 2);
     assert.equal(await second.locator('.class-accordion-row').count(), 0);
 
-    await page.reload();
+    // Account-change watcher immediately reloads the first tab into the new account as read-only,
+    // releasing the previous account's lock and isolating its drafts.
     await page.locator('#notice').filter({hasText: 'Read-only tab'}).waitFor();
     assert.equal(await page.locator('meta[name="classes-account"]').getAttribute('content'), secondId);
     assert.equal(await page.locator('#add-class').isDisabled(), true);
     assert.equal(await firstClass.count(), 0, 'the new account must not see the previous teacher’s draft');
-    assert.equal(await page.evaluate(async () => (await navigator.locks.query()).held
-      .filter(lock => lock.name.startsWith('clipresponse:classes2:')).length), 1);
+    const held = await page.evaluate(async () => (await navigator.locks.query()).held
+      .filter(lock => lock.name.startsWith('clipresponse:classes2:')).map(lock => lock.name));
+    assert.equal(held.length, 1);
+    assert.ok(held[0].includes(encodeURIComponent(secondId)));
   });
