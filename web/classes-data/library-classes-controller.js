@@ -252,10 +252,10 @@ export function mountLibraryClassesView({
     return work;
   }
 
-  async function mutateEntry(entry,command,{backgroundCommit=false}={}){
+  async function mutateEntry(entry,command){
     if(readOnly())throw Error('This Library tab is read-only.');
     const next=editLibraryTree(entry,command);
-    await workspace.save(next,backgroundCommit?{backgroundCommit:true}:undefined);
+    await workspace.save(next);
     if(command.type!=='tags')treeState.openRoots.add(entry.id);
     if((command.type==='add'||command.type==='insert'||command.type==='duplicate')&&entry.library_type==='class'){
       if(command.id!==entry.id)treeState.openUnits.add(command.id);
@@ -287,11 +287,9 @@ export function mountLibraryClassesView({
         return run(()=>mutateEntry(entry,{type:'tags',id:entry.id,tags}));
       },
       async setFavorite(id,favorite){
-        await activeRun;
         const entry=entries.find(e=>e.id===id);
         if(!entry)throw Error('Template no longer exists.');
-        const ok=await run(()=>mutateEntry(entry,{type:'favorite',id:entry.id,value:favorite}));
-        if(ok===false)throw Error('Could not update favorite.');
+        await run(()=>mutateEntry(entry,{type:'favorite',id:entry.id,value:favorite}));
         return {favorite};
       }
     },
@@ -566,9 +564,10 @@ export function mountLibraryClassesView({
           await localCatalog();
           await reportAddedEntries([created.id],pendingSummary()||'Feedback saved on this device.');
         }else{
-          await mutateEntry(entry,{type:'patch',id:entry.id,fields},{backgroundCommit:true});
-          closeInlineEditor({confirmDirty:false});
-          renderRows();
+          await run(async()=>{
+            await mutateEntry(entry,{type:'patch',id:entry.id,fields});
+            closeInlineEditor({confirmDirty:false});
+          });
         }
       }
     });
