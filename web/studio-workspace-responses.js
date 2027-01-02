@@ -92,13 +92,14 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
       picker.open(feedbackCatalog(account));
     } catch (error) { report(error.message, true); }
   }
-  add.onclick = open;
-  save.onclick = () => void saveCopy();
-  detach.onclick = () => {
+  function detachLinked() {
     if (!canEdit() || !current()?.responseLibraryId) return;
     delete current().responseLibraryId;
     changed();
-  };
+  }
+  add.onclick = open;
+  save.onclick = () => void saveCopy();
+  detach.onclick = detachLinked;
   signal.addEventListener('abort', () => {
     picker?.close();
     catalog?.close();

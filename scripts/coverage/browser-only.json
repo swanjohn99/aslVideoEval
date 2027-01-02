@@ -344,12 +344,11 @@
   },
   {
     "file": "web/studio-workspace-responses.js",
-    "sha256": "b54e9d8483ce4e8a0e2fa45890512249c4aac6c29ef0541ee69432be25ad15f3",
+    "sha256": "3720462af130dd969c94b66f1a2002fb366f84d0ae37bb86556aeda346d0b9fc",
     "lines": [
       58,
       68,
-      69,
-      101
+      69
     ],
     "reason": "Workspace student-response panel DOM binding and video stage handoff wiring inside Studio; relies on browser DOM, player, and storage globals and is verified in Chromium.",
     "tests": [
