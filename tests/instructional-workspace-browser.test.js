@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {setTimeout as delay} from 'node:timers/promises';
 import {classroomBrowser} from './helpers/classroom-browser.mjs';
 import {classRow, createPublishedAssignment} from './classroom-functional/support.mjs';
 
@@ -7,6 +8,12 @@ const types=['class','unit','lesson','assignment'];
 const pathFor=type=>'/library?type='+type;
 const createButton=(page)=>page.locator('[data-create-template]');
 const savedTitle=type=>'Saved '+type+' template';
+const libraryTimeout=20000;
+const lessonManifestPath='/api/classes-data/teacher/library/revisions?type=lesson';
+function isLessonManifest(request){
+  const {pathname,search}=new URL(request.url());
+  return request.method()==='GET'&&pathname+search===lessonManifestPath;
+}
 async function waitLibrary(page,type,reader=false){
   await page.locator('[data-manager-note]').waitFor();
   await page.waitForFunction(reader=>document.querySelector('[data-manager-note]').textContent.includes(reader?'Read-only tab':'Create or expand'),reader);
@@ -15,7 +22,7 @@ async function waitLibrary(page,type,reader=false){
 }
 async function openPage(context,path){
   const page=await context.newPage();
-  page.setDefaultTimeout(20000);
+  page.setDefaultTimeout(libraryTimeout);
   await page.goto(path);
   return page;
 }
@@ -49,6 +56,21 @@ async function acceptedCount(page,type,count){
     const response=await fetch('/api/classes-data/teacher/library/revisions?type='+type);
     return response.ok&&(await response.json()).entries.length===count;
   },{type,count});
+}
+async function waitForLessonSaves(page,expected){
+  const deadline=Date.now()+libraryTimeout;
+  while(Date.now()<deadline){
+    const response=await page.request.get(lessonManifestPath,{timeout:Math.max(1,deadline-Date.now())});
+    try{
+      if(response.ok()){
+        const {entries}=await response.json();
+        if(entries.length===expected.length&&expected.every(({id,baseRevision,saveId})=>
+          entries.some(entry=>entry.entry_id===id&&entry.revision===baseRevision+1&&entry.last_save_id===saveId)))return;
+      }
+    }finally{await response.dispose();}
+    await delay(Math.max(0,Math.min(100,deadline-Date.now())));
+  }
+  assert.fail('the manifest must acknowledge both pending lesson saves within the Library timeout');
 }
 async function assertDisabled(locator){
   await locator.waitFor({state:'attached'});
@@ -133,6 +155,7 @@ test('native tabs enforce independent Classes and Library ownership and preserve
     page.on('console',message=>{if(message.type()==='error')t.diagnostic(name+' console: '+message.text());});
     page.on('worker',worker=>t.diagnostic(name+' worker: '+compressionPath(worker.url())));
   }
+  let expectedSaves,reconnectRefresh;
   await context.setOffline(true);
   try{
     await modalAction(editor,editor.locator('article [data-rename]'),'Unsaved local lesson');
@@ -140,16 +163,29 @@ test('native tabs enforce independent Classes and Library ownership and preserve
     assert.equal(await editor.getByText('Unsaved local lesson',{exact:true}).first().isVisible(),true,await editor.locator('#teaching-library-host [data-status]').innerText());
     await createEntry(editor,'lesson','Unsaved new lesson');
     const pending=await libraryStorage(editor,'lesson',user.id);
-    assert.equal(Object.values(pending.classes).filter(record=>record.outbox).length,2);
+    expectedSaves=Object.values(pending.classes).filter(record=>record.outbox).map(({id,outbox})=>({
+      id,baseRevision:outbox.revision,saveId:outbox.save_id
+    }));
+    assert.equal(expectedSaves.length,2);
     await refreshLibrary(reader);
     await waitLibrary(reader,'lesson',true);
     await reader.getByText(savedTitle('lesson'),{exact:true}).first().waitFor();
     assert.equal(await reader.getByText('Unsaved local lesson',{exact:true}).count(),0);
     assert.equal(await reader.getByText('Unsaved new lesson',{exact:true}).count(),0);
     assert.deepEqual(await libraryStorage(reader,'lesson',user.id),pending);
+    if(process.env.ASL_BROWSER_VERBOSE==='1'){
+      t.diagnostic('Step: Reconnect, then select Refresh workspace in the read-only Lesson Library tab.');
+      t.diagnostic('Look for: The renamed lesson appears and the tab stays read-only.');
+    }
+    reconnectRefresh=reader.waitForEvent('requestfinished',isLessonManifest);
   }finally{await context.setOffline(false);}
-  await acceptedCount(editor,'lesson',2);
-  await refreshLibrary(reader);
+  await Promise.all([waitForLessonSaves(editor,expectedSaves),reconnectRefresh]);
+  await waitLibrary(reader,'lesson',true);
+  // Subscribe to request starts only after both saves and the automatic refresh finish.
+  const [manifestRequest]=await Promise.all([reader.waitForRequest(isLessonManifest),refreshLibrary(reader)]);
+  const manifestResponse=await manifestRequest.response();
+  assert.ok(manifestResponse?.ok(),'the explicit refresh must fetch the lesson manifest');
+  assert.equal(await manifestResponse.finished(),null);
   await reader.getByText('Unsaved local lesson',{exact:true}).first().waitFor();
   await waitLibrary(reader,'lesson',true);
   assert.deepEqual(writes,[]);
