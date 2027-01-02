@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {classroomBrowser} from '../../helpers/classroom-browser.mjs';
+import {classesDialogPage} from '../../helpers/localhost-chromium.mjs';
 
 function phase(step,cue){
   if(process.env.ASL_BROWSER_VERBOSE==='1')console.log('Step '+step+'\nLook for '+cue);
@@ -75,10 +75,7 @@ const cases={
 };
 for(const [area,[input,value,save,cancel]] of Object.entries(cases)){
   test('Pending '+area+' write resists dismissal and retries unchanged (#550)',{timeout:45000},async t=>{
-    const {session}=await classroomBrowser(t);
-    const {page}=await session('teacher');
-    await page.goto('/classes');
-    await page.locator('#add-class:enabled').waitFor();
+    const page=await classesDialogPage(t);
     phase('1. Edit '+area+' and save during a connection delay.','The draft stays visible while the save waits.');
     await open(page,area);
     if(area==='tags')await page.locator('.library-edit-tags').click();
@@ -125,10 +122,7 @@ for(const [area,[input,value,save,cancel]] of Object.entries(cases)){
 
 for(const action of ['copy','link']){
   test('Library picker keeps '+action+' guarded through failure and retry (#550)',async t=>{
-    const {session}=await classroomBrowser(t);
-    const {page}=await session('teacher');
-    await page.goto('/classes');
-    await page.locator('#add-class:enabled').waitFor();
+    const page=await classesDialogPage(t);
     phase('1. Open the Library picker and choose '+action+'.','One cached lesson. Close waits for this write.');
     await page.evaluate(async()=>{
       const {openLibraryPicker}=await import('/class-library-ui.js');

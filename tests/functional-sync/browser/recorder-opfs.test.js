@@ -2,12 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {transform} from 'esbuild';
-import {classroomBrowser} from '../../helpers/classroom-browser.mjs';
+import {storagePage} from '../../helpers/localhost-chromium.mjs';
 import {videoPayload} from '../../media-functional/mp4-helper.mjs';
 
 test('standalone OPFS recordings survive interruption and reload until individually removed', {timeout:60000},async t=>{
-  const {session}=await classroomBrowser(t);
-  const {page}=await session('student');
+  const page=await storagePage(t);
   const source=await readFile(new URL('../../../slide-recorder/src/recording-catalog.ts',import.meta.url),'utf8');
   const {code}=await transform(source,{loader:'ts',format:'esm',target:'es2022'});
   await page.route('**/__catalog.js',route=>route.fulfill({contentType:'text/javascript',body:code}));

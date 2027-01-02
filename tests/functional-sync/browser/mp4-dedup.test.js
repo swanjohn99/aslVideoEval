@@ -1,11 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {classroomBrowser} from '../../helpers/classroom-browser.mjs';
+import {storagePage} from '../../helpers/localhost-chromium.mjs';
 import {videoPayload} from '../../media-functional/mp4-helper.mjs';
 
 test('native IndexedDB shares identical MP4 bytes and keeps alternate media and accounts distinct',async t=>{
-  const {session}=await classroomBrowser(t);
-  const {page}=await session('student');
+  const page=await storagePage(t,{mediaStore:true});
   await page.goto('/runtime-config.js');
   await page.setContent('<input id="clips" type="file" multiple>');
   const a=await videoPayload('standard'),b=await videoPayload('alternate');
