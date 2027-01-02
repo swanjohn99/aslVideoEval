@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {classroomBrowser, jsonResponse} from '../../helpers/classroom-browser.mjs';
 import {createPublishedAssignment, studioPath} from '../../classroom-functional/support.mjs';
 import {videoPayload} from '../../media-functional/mp4-helper.mjs';
-import {prepare} from '../../../scripts/video-review/journeys.mjs';
 
 const timeout = 120000;
 const tile = '#unit-discussion .unit-video-tile';
@@ -142,9 +141,62 @@ async function advancing(page, seconds) {
   }, [player, seconds]);
 }
 
+async function prepareQuiz(t) {
+  const {app, session} = await classroomBrowser(t);
+  const teacher = await session('teacher');
+  const student = await session('student');
+  const ids = await createPublishedAssignment(teacher);
+  const invitation = await jsonResponse(teacher.context, '/api/classes-data/teacher/classes/' + ids.classId + '/invitation');
+  const code = new URL(invitation.url).searchParams.get('code');
+  await jsonResponse(student.context, '/api/class-invitations/' + encodeURIComponent(code), {
+    method: 'POST', data: {coupon: '123'}
+  });
+  const {page} = teacher;
+  const root = page.locator('[data-authoring]');
+  await page.locator('.classes-edit-in-studio:visible').click();
+  await root.waitFor({state: 'visible'});
+  await root.locator('[data-add-instruction]:visible').click();
+  await root.locator('[data-authoring-file]').setInputFiles(await videoPayload('standard'));
+  await page.locator('dialog.student-record-dialog button.primary').click();
+  const videoRow = root.locator('[data-comments] .unit-comment').filter({has: page.locator('.unit-video-tile')}).first();
+  await videoRow.waitFor({timeout: 60000});
+  await videoRow.click();
+  page.once('dialog', d => d.accept());
+  await root.getByTestId('quiz-mode-toggle').click();
+  await root.locator('[data-authoring-status]').filter({hasText: /Quiz mode enabled/}).waitFor();
+  const panel = root.locator('#studio-evaluation-panel');
+  const markers = root.locator('[data-evaluation-markers] button');
+  for (const [index, seconds] of [5, 10].entries()) {
+    const media = root.locator('.unit-player video');
+    await media.waitFor();
+    await media.evaluate(async (el, target) => {
+      el.pause();
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error('Seek timed out')), 12000);
+        el.addEventListener('seeked', () => { clearTimeout(timer); resolve(); }, {once: true});
+        el.currentTime = target;
+      });
+    }, seconds);
+    await root.locator('[data-feedback]').click();
+    await panel.waitFor({state: 'visible'});
+    await panel.locator('#studio-evaluation-feedback-note').fill('Which clip is playing at ' + seconds + ' seconds?');
+    await panel.getByTestId('eval-quiz-choices').fill('Standard\nAlternate');
+    await panel.getByTestId('eval-quiz-correct').selectOption({index: 1});
+    await panel.getByTestId('publish-evaluation').click();
+    await markers.nth(index).waitFor({timeout: 30000});
+    await panel.locator('#studio-evaluation-close-feedback').click();
+    await panel.waitFor({state: 'hidden'});
+  }
+  await root.locator('[data-authoring-back]').click();
+  await root.waitFor({state: 'hidden'});
+  await page.getByText('All changes saved', {exact: true}).waitFor({timeout: 60000});
+  const browser = student.context.browser();
+  const storageState = await student.context.storageState();
+  return {browser, storageState, url: app.url + studioPath(ids, 'participating')};
+}
+
 test('students encounter stored checkpoints in order and answered checkpoints stay completed on reload', {timeout}, async t => {
-  // Share just the synthetic setup with Q1. No capture, timed holds or manual steps.
-  const {browser, storageState, url} = await prepare(t, 'quiz');
+  const {browser, storageState, url} = await prepareQuiz(t);
   const params = new URL(url).searchParams;
   const ids = {classId: params.get('class'), assignmentId: params.get('assignment')};
   const context = await browser.newContext({storageState, baseURL: new URL(url).origin});
