@@ -44,20 +44,25 @@ test('Authoring renders only the supplied instruction rows and releases their ha
   const dispose = () => page.evaluate(() => window.child.dispose());
 
   assert.equal(await start([]), true);
-  await root.locator('[data-comments]').waitFor();
+  await root.locator('[data-comments]').waitFor({state: 'attached'});
   assert.equal(await cards.count(), 0);
   await dispose();
 
   const hostile = '<img src="/unexpected.jpg" onerror="window.executed=true">';
   const beforeContent = requests.length;
+  const owner = {scope: 'class', classId: 'c', itemId: 'n'};
+  const makeComment = (id, content, createdAt) => ({
+    id, owner, authorId: 'teacher', authorRole: 'teacher', purpose: 'instruction', status: 'published',
+    content, parentId: null, videoInstanceId: null, timestampMs: null, createdAt, updatedAt: createdAt
+  });
   assert.equal(await start([
-    {id: 'text-42', body: hostile, rich_text: [{type: 'p', children: [{type: 'text', text: hostile}]}]},
-    {id: 'video-73', asset_id: 'private-video', body: 'Video clip'},
-    {id: 'text-9', body: 'Next instruction'}
+    makeComment('text-42', {richText: [{type: 'p', children: [{type: 'text', text: hostile}]}], videos: []}, 1000),
+    makeComment('video-73', {richText: [], videos: [{instanceId: 'vi-73', assetId: 'private-video'}]}, 1001),
+    makeComment('text-9', {richText: [{type: 'p', children: [{type: 'text', text: 'Next instruction'}]}], videos: []}, 1002)
   ]), true);
   await cards.first().waitFor();
   assert.equal(await cards.count(), 3);
-  assert.equal(await cards.first().locator('p').textContent(), hostile);
+  await root.locator('[data-comments]').getByText(hostile, {exact: true}).waitFor();
   assert.equal(await cards.locator('script').count(), 0);
   assert.equal(await page.evaluate(() => window.executed), undefined);
   assert.equal(await root.locator('[data-authoring-player]').getAttribute('src'), null);

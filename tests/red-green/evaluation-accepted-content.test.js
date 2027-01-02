@@ -13,8 +13,15 @@ const makeCourse=(id,{publication='published',description='Accepted instructions
   timezone:'UTC',deadline_time:'23:59',tags:[],favorite:false,
   units:[{id:'unit-'+id,title:'Unit '+id,publication_state:publication,starts_at:1000,ends_at:null,
     items:[{id:'assign-'+id,type:'assignment',title:'Assignment '+id,publication_state:publication,
-      starts_at:1000,ends_at:null,description,asset_id:'video-'+id}]}]
+      starts_at:1000,ends_at:null,comments:[{
+        id:'c-'+id,owner:{scope:'class',classId:id,itemId:'assign-'+id},
+        authorId:'eval-accepted-proof',authorRole:'teacher',purpose:'instruction',status:'published',
+        content:{richText:[{type:'p',children:[{type:'text',text:description}]}],videos:[{instanceId:'vi-'+id,assetId:'video-'+id}]},
+        parentId:null,videoInstanceId:null,timestampMs:null,createdAt:1000,updatedAt:1000
+      }]}]}]
 });
+
+const commentText=item=>item?.comments?.[0]?.content?.richText?.[0]?.children?.[0]?.text;
 
 test(name,async t=>{
   const namespace=teacherClassNamespace({accountId:'eval-accepted-proof',origin:'https://example.test'});
@@ -50,14 +57,14 @@ test(name,async t=>{
 
   const synced=await storage.loadTeacherClassBlobs({sync:true});
   assert.deepEqual(synced.classes_teaching.map(c=>c.id),[published.id],message);
-  assert.equal(synced.assignments[0].description,'Accepted instructions',message);
+  assert.equal(commentText(synced.assignments[0]),'Accepted instructions',message);
 
   const hydrated=await storage.loadTeacherClassBlobs({sync:false});
-  assert.equal(hydrated.assignments[0].description,'Accepted instructions',message);
+  assert.equal(commentText(hydrated.assignments[0]),'Accepted instructions',message);
 
   const found=await storage.findTeacherDraftTarget({
     classId:draft.id,unitId:'unit-draft',assignmentId:'assign-draft'
   });
   assert.equal(found?.isDraft,true,message);
-  assert.equal(found?.item?.description,'Working draft edit',message);
+  assert.equal(commentText(found?.item),'Working draft edit',message);
 });

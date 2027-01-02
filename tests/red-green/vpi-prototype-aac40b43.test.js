@@ -5,12 +5,16 @@ import {saveLibraryAuthoringPatch} from '../../web/classes-data/library-authorin
 const RED_GREEN_MSG = 'RED-GREEN: VPI prototype aac40b43 requires Library authoring quiz assessment patches to persist native quiz payload';
 
 test('VPI prototype aac40b43 translates Library authoring assessment patches to native quiz field', async () => {
+  const owner = {scope: 'library', entryId: 'lib-assign-1', libraryType: 'assignment'};
   let stored = {
     id: 'lib-assign-1',
     library_type: 'assignment',
     title: 'Quiz Assignment',
-    description: [],
-    asset_id: 'asset-1'
+    comments: [{
+      id: 'c-inst-1', owner, authorId: 'teacher-1', authorRole: 'teacher', purpose: 'instruction', status: 'published',
+      content: {richText: [], videos: [{instanceId: 'vi-1', assetId: 'asset-1'}]},
+      parentId: null, videoInstanceId: null, timestampMs: null, createdAt: 1000, updatedAt: 1000
+    }]
   };
   const workspace = {
     isReadOnly: () => false,
@@ -26,20 +30,20 @@ test('VPI prototype aac40b43 translates Library authoring assessment patches to 
     workspace,
     entryId: stored.id,
     patch: {
-      assessment: {
-        type: 'quiz',
-        written_response_enabled: true,
-        questions: [{
-          id: 'q-1',
-          timestamp_ms: 1500,
-          type: 'multiple_choice',
-          question: 'What sign is shown?',
-          choices: ['Hello', 'Goodbye'],
-          correct_choice: 0
-        }]
-      }
+      quiz_mode: true,
+      annotations: [{
+        id: 'q-1', owner, authorId: 'teacher-1', authorRole: 'teacher', purpose: 'quizQuestion', status: 'published',
+        videoInstanceId: 'vi-1', timestampMs: 1500,
+        content: {richText: [{type: 'p', children: [{type: 'text', text: 'What sign is shown?'}]}], videos: []},
+        question: {
+          format: 'multiple_choice',
+          options: [{id: 'opt-0', text: 'Hello'}, {id: 'opt-1', text: 'Goodbye'}],
+          correctOptionId: 'opt-0'
+        },
+        createdAt: 1001, updatedAt: 1001
+      }]
     }
   });
-  assert.equal(result.entry.quiz?.written_response_enabled, true, RED_GREEN_MSG);
-  assert.equal(result.entry.quiz?.questions?.length, 1, RED_GREEN_MSG);
+  assert.equal(result.entry.quiz_mode, true, RED_GREEN_MSG);
+  assert.equal(result.entry.annotations?.length, 1, RED_GREEN_MSG);
 });

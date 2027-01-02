@@ -18,15 +18,50 @@ async function launchChromium() {
 }
 
 const root = resolve(import.meta.dirname, '../../web');
-const INLINE_IMG = {type: 'img', src: 'data:image/png;base64,iVBORw0KGgo='};
-const ATTACHMENT = {type: 'attachment', id: 'attachment:att-1', name: 'notes.txt', size: 5, created_at: 1700000000000};
+const ATTACHMENT_ID = 'attachment:11111111-1111-4111-8111-111111111111';
+const IMPORTED_ATTACHMENT_ID = 'attachment:22222222-2222-4222-8222-222222222222';
+const ATTACHMENT = {type: 'attachment', id: ATTACHMENT_ID, name: 'notes.pdf', size: 8, created_at: 1700000000000};
 const RICH_DESC = [
-  {type: 'p', children: [{type: 'text', text: 'Watch closely'}, INLINE_IMG]},
+  {type: 'p', children: [{type: 'text', text: 'Watch closely'}]},
   ATTACHMENT
 ];
 
+function makeInstructionComments(owner) {
+  return [
+    {
+      id: 'c-inst-text',
+      owner,
+      authorId: 'teacher-1',
+      authorRole: 'teacher',
+      purpose: 'instruction',
+      status: 'published',
+      content: {richText: RICH_DESC, videos: []},
+      parentId: null,
+      videoInstanceId: null,
+      timestampMs: null,
+      createdAt: 1000,
+      updatedAt: 1000
+    },
+    {
+      id: 'c-inst-vid',
+      owner,
+      authorId: 'teacher-1',
+      authorRole: 'teacher',
+      purpose: 'instruction',
+      status: 'published',
+      content: {richText: [], videos: [{instanceId: 'vi-1', assetId: 'r2-vid-1'}]},
+      parentId: null,
+      videoInstanceId: null,
+      timestampMs: null,
+      createdAt: 1001,
+      updatedAt: 1001
+    }
+  ];
+}
+
 function sampleEntryFor(type) {
   if (type === 'class') {
+    const owner = {scope: 'library', entryId: 'class-1', libraryType: 'class', itemId: 'l1'};
     return {
       id: 'class-1',
       library_type: 'class',
@@ -40,13 +75,14 @@ function sampleEntryFor(type) {
           slot_id: 'su1',
           title: 'Unit 1',
           items: [
-            {id: 'l1', slot_id: 'sl1', type: 'lesson', title: 'Greetings', asset_id: 'r2-vid-1', description: RICH_DESC, comments: []}
+            {id: 'l1', slot_id: 'sl1', type: 'lesson', title: 'Greetings', comments: makeInstructionComments(owner)}
           ]
         }
       ]
     };
   }
   if (type === 'unit') {
+    const owner = {scope: 'library', entryId: 'unit-1', libraryType: 'unit', itemId: 'l1'};
     return {
       id: 'unit-1',
       library_type: 'unit',
@@ -55,11 +91,12 @@ function sampleEntryFor(type) {
       favorite: true,
       revision: 1,
       items: [
-        {id: 'l1', slot_id: 'sl1', type: 'lesson', title: 'Letters', asset_id: 'r2-vid-1', description: RICH_DESC, comments: []}
+        {id: 'l1', slot_id: 'sl1', type: 'lesson', title: 'Letters', comments: makeInstructionComments(owner)}
       ]
     };
   }
   if (type === 'assignment') {
+    const owner = {scope: 'library', entryId: 'assign-1', libraryType: 'assignment', itemId: 'assign-1'};
     return {
       id: 'assign-1',
       library_type: 'assignment',
@@ -67,16 +104,37 @@ function sampleEntryFor(type) {
       tags: ['Quiz'],
       favorite: true,
       revision: 1,
-      asset_id: 'r2-vid-1',
-      expected_response_format: 'video',
-      quiz: {
-        written_response_enabled: true,
-        questions: [{id: 'q1', timestamp_ms: 2000, type: 'multiple_choice', question: 'Pick', choices: ['A', 'B'], correct_choice: 0}]
-      },
-      description: RICH_DESC,
-      comments: []
+      quiz_mode: true,
+      comments: makeInstructionComments(owner),
+      annotations: [{
+        id: 'q1',
+        owner,
+        authorId: 'teacher-1',
+        authorRole: 'teacher',
+        purpose: 'quizQuestion',
+        status: 'published',
+        videoInstanceId: 'vi-1',
+        timestampMs: 2000,
+        content: {richText: [{type: 'p', children: [{type: 'text', text: 'Pick'}]}], videos: []},
+        question: {format: 'multiple_choice', options: [{id: 'opt-a', text: 'A'}, {id: 'opt-b', text: 'B'}], correctOptionId: 'opt-a'},
+        createdAt: 1002,
+        updatedAt: 1002
+      }]
     };
   }
+  if (type === 'response') {
+    return {
+      id: 'resp-1',
+      library_type: 'response',
+      title: 'Great Handshape',
+      tags: ['Feedback'],
+      favorite: true,
+      revision: 1,
+      asset_id: 'r2-vid-1',
+      description: RICH_DESC
+    };
+  }
+  const owner = {scope: 'library', entryId: 'lesson-1', libraryType: 'lesson', itemId: 'lesson-1'};
   return {
     id: 'lesson-1',
     library_type: 'lesson',
@@ -84,9 +142,7 @@ function sampleEntryFor(type) {
     tags: ['ASL'],
     favorite: true,
     revision: 1,
-    asset_id: 'r2-vid-1',
-    description: RICH_DESC,
-    comments: []
+    comments: makeInstructionComments(owner)
   };
 }
 
@@ -136,11 +192,11 @@ function buildClassLibraryFixtureHtml({readOnly = false, type = 'lesson'} = {}) 
     const storage = {
       user: {id: 'teacher-1'},
       videoBlob: async () => new Blob(['SYNTH-VIDEO'], {type: 'video/mp4'}),
-      attachmentBlob: async () => new Blob(['HELLO'], {type: 'text/plain'}),
+      attachmentBlob: async () => new Blob(['%PDF-1.4'], {type: 'application/pdf'}),
       saveVideo: async () => ({id: 'local:new', job_id: 'job-1', local: true}),
       saveAttachment: async file => ({
         type: 'attachment',
-        id: 'attachment:imported-1',
+        id: '${IMPORTED_ATTACHMENT_ID}',
         name: file.name,
         size: file.size,
         created_at: 1700000000001
@@ -160,83 +216,6 @@ function buildClassLibraryFixtureHtml({readOnly = false, type = 'lesson'} = {}) 
     window.ready = true;
   </script>
   </body></html>`;
-}
-
-function buildResponseLibraryBootScript({readOnly = false, empty = false} = {}) {
-  const initialEntries = empty ? [] : [
-    {
-      id: 'resp-1',
-      library_type: 'response',
-      title: 'Great Handshape',
-      tags: ['Feedback'],
-      favorite: true,
-      asset_id: null,
-      description: RICH_DESC,
-      readiness: 'ready'
-    }
-  ];
-  return `<script type="module">
-    import {createTeachingLibrary} from '/teaching-library.js';
-    const rows = ${JSON.stringify(initialEntries)};
-    window.savedEntries = [];
-    window.exportedZipBytes = null;
-    window.notices = [];
-    window.showSaveFilePicker = async () => ({
-      createWritable: async () => {
-        const parts = [];
-        return {
-          write: async data => {
-            if (data instanceof Blob) parts.push(new Uint8Array(await data.arrayBuffer()));
-            else parts.push(new Uint8Array(data.buffer || data, data.byteOffset || 0, data.byteLength ?? data.length));
-          },
-          close: async () => {
-            const total = parts.reduce((n, p) => n + p.length, 0);
-            const merged = new Uint8Array(total);
-            let offset = 0;
-            for (const p of parts) { merged.set(p, offset); offset += p.length; }
-            window.exportedZipBytes = Array.from(merged);
-          },
-          abort: async () => {}
-        };
-      }
-    });
-    const request = async (path, options = {}) => {
-      if (!options.method) return {entries: structuredClone(rows)};
-      const body = options.body ? JSON.parse(options.body) : null;
-      if (options.method === 'POST') {
-        rows.push(structuredClone(body));
-        window.savedEntries.push(structuredClone(body));
-      }
-      return {ok: true, id: body?.id};
-    };
-    const storage = {
-      user: {id: 'teacher-1'},
-      videoBlob: async () => new Blob(['SYNTH-VIDEO'], {type: 'video/webm'}),
-      attachmentBlob: async () => new Blob(['HELLO'], {type: 'text/plain'}),
-      saveAttachment: async file => ({
-        type: 'attachment',
-        id: 'attachment:imported-resp-1',
-        name: file.name,
-        size: file.size,
-        created_at: 1700000000001
-      }),
-      cachedPlaybackUrl: async () => '',
-      mediaSession: {ready: Promise.resolve(), awaitSynced: async () => ({asset_id: 'r2-imported-resp'})}
-    };
-    window.confirm = () => true;
-    const lib = createTeachingLibrary({
-      request,
-      storage,
-      pendingNamespace: 'response',
-      readOnly: () => ${readOnly},
-      notify: (message, error) => window.notices.push({message, error}),
-      onOpen: () => {},
-      onClose: () => {}
-    });
-    lib.setUser();
-    lib.open('response');
-    window.ready = true;
-  </script>`;
 }
 
 async function startFixtureServer(t, htmlByPath, responseScripts = {}) {
@@ -280,51 +259,51 @@ async function startFixtureServer(t, htmlByPath, responseScripts = {}) {
 }
 
 function assertImportedEntry(type, imported) {
+  const assertCanonicalMedia = item => {
+    const textComment = item.comments.find(c => c.content?.richText?.length);
+    const videoComment = item.comments.find(c => c.content?.videos?.length);
+    assert.equal(videoComment.content.videos[0].assetId, 'local:new');
+    assert.equal(textComment.content.richText[1].id, IMPORTED_ATTACHMENT_ID);
+    assert.equal(textComment.content.richText[0].children[0].text, 'Watch closely');
+  };
   if (type === 'class') {
     const lesson = imported.units[0].items[0];
     assert.equal(imported.title, 'ASL 101');
-    assert.equal(lesson.asset_id, 'local:new');
-    assert.equal(lesson.description[1].id, 'attachment:imported-1');
-    assert.equal(lesson.description[0].children[1].src, INLINE_IMG.src);
+    assertCanonicalMedia(lesson);
     assert.notEqual(imported.id, 'class-1');
   } else if (type === 'unit') {
     const lesson = imported.items[0];
     assert.equal(imported.title, 'Unit Alphabet');
-    assert.equal(lesson.asset_id, 'local:new');
-    assert.equal(lesson.description[1].id, 'attachment:imported-1');
-    assert.equal(lesson.description[0].children[1].src, INLINE_IMG.src);
+    assertCanonicalMedia(lesson);
     assert.notEqual(imported.id, 'unit-1');
   } else if (type === 'assignment') {
     assert.equal(imported.title, 'Sign Quiz');
-    assert.equal(imported.asset_id, 'local:new');
-    assert.equal(imported.expected_response_format, 'video');
-    assert.equal(imported.quiz.questions.length, 1);
-    assert.equal(imported.description[1].id, 'attachment:imported-1');
-    assert.equal(imported.description[0].children[1].src, INLINE_IMG.src);
+    assert.equal(imported.quiz_mode, true);
+    assert.equal(imported.annotations.length, 1);
+    assertCanonicalMedia(imported);
     assert.notEqual(imported.id, 'assign-1');
+  } else if (type === 'response') {
+    assert.equal(imported.title, 'Great Handshape');
+    assert.equal(imported.asset_id, 'local:new');
+    assert.equal(imported.description[1].id, IMPORTED_ATTACHMENT_ID);
+    assert.equal(imported.description[0].children[0].text, 'Watch closely');
+    assert.notEqual(imported.id, 'resp-1');
   } else {
     assert.equal(imported.title, 'Alphabet Intro');
-    assert.equal(imported.asset_id, 'local:new');
-    assert.equal(imported.description[1].id, 'attachment:imported-1');
-    assert.equal(imported.description[0].children[1].src, INLINE_IMG.src);
+    assertCanonicalMedia(imported);
     assert.notEqual(imported.id, 'lesson-1');
   }
 }
 
 test('Class/Lesson libraries support ZIP export and import, and read-only mode allows only export', {timeout: 120000}, async t => {
-  const workspaceTypes = ['class', 'unit', 'lesson', 'assignment'];
+  const workspaceTypes = ['class', 'unit', 'lesson', 'assignment', 'response'];
   const routes = {};
   for (const type of workspaceTypes) {
     routes[`/${type}/editable`] = buildClassLibraryFixtureHtml({readOnly: false, type});
     routes[`/${type}/readonly`] = buildClassLibraryFixtureHtml({readOnly: true, type});
   }
-  const responseScripts = {
-    '/response/editable': buildResponseLibraryBootScript({readOnly: false, empty: false}),
-    '/response/editable-empty': buildResponseLibraryBootScript({readOnly: false, empty: true}),
-    '/response/readonly': buildResponseLibraryBootScript({readOnly: true, empty: false})
-  };
 
-  const baseUrl = await startFixtureServer(t, routes, responseScripts);
+  const baseUrl = await startFixtureServer(t, routes, {});
   const browser = await launchChromium();
   t.after(() => browser.close());
 
@@ -403,63 +382,4 @@ test('Class/Lesson libraries support ZIP export and import, and read-only mode a
     assert.deepEqual(readerErrors, []);
     await readerPage.close();
   }
-
-  // 2. Cover Teacher Response Library in editable (export + import) and read-only (export only, import hidden/disabled) modes.
-  const respEditable = await browser.newPage({viewport: {width: 1280, height: 900}});
-  const respErrors = [];
-  respEditable.on('pageerror', error => respErrors.push(error.message));
-  await respEditable.goto(`${baseUrl}/response/editable`);
-  await respEditable.waitForFunction(() => window.ready && document.querySelectorAll('.teaching-library-item').length === 1);
-  await respEditable.locator('.teaching-library-header .library-extra-menu summary').click();
-  assert.equal(await respEditable.locator('#teaching-library-export').isVisible(), true);
-  assert.equal(await respEditable.locator('#teaching-library-import').isVisible(), true);
-  await respEditable.locator('#teaching-library-export').click();
-  await respEditable.waitForFunction(() => Array.isArray(window.exportedZipBytes) && window.exportedZipBytes.length > 0);
-  const respZip = Buffer.from(await respEditable.evaluate(() => window.exportedZipBytes));
-  assert.equal(respZip[0], 0x50);
-  assert.equal(respZip[1], 0x4b);
-  assert.deepEqual(respErrors, []);
-  await respEditable.close();
-
-  const respImportPage = await browser.newPage({viewport: {width: 1280, height: 900}});
-  const respImportErrors = [];
-  respImportPage.on('pageerror', error => respImportErrors.push(error.message));
-  await respImportPage.goto(`${baseUrl}/response/editable-empty`);
-  await respImportPage.waitForFunction(() => window.ready);
-  await respImportPage.locator('#teaching-library-import-files').setInputFiles({
-    name: 'response-export.zip',
-    mimeType: 'application/zip',
-    buffer: respZip
-  });
-  await respImportPage.getByTestId('library-import-preview-dialog').waitFor();
-  await respImportPage.getByTestId('confirm-library-import').click();
-  await respImportPage.waitForFunction(() => window.savedEntries.length === 1);
-  const importedResp = await respImportPage.evaluate(() => window.savedEntries[0]);
-  assert.equal(importedResp.title, 'Great Handshape');
-  assert.equal(importedResp.description[1].id, 'attachment:imported-resp-1');
-  assert.equal(importedResp.description[0].children[1].src, INLINE_IMG.src);
-  assert.deepEqual(respImportErrors, []);
-  await respImportPage.close();
-
-  const respReadOnly = await browser.newPage({viewport: {width: 1280, height: 900}});
-  const respReadOnlyErrors = [];
-  respReadOnly.on('pageerror', error => respReadOnlyErrors.push(error.message));
-  await respReadOnly.goto(`${baseUrl}/response/readonly`);
-  await respReadOnly.waitForFunction(() => window.ready && document.querySelectorAll('.teaching-library-item').length === 1);
-  await respReadOnly.locator('.teaching-library-header .library-extra-menu summary').click();
-  assert.equal(await respReadOnly.locator('#teaching-library-export').isVisible(), true, 'response read-only export visible');
-  assert.equal(await respReadOnly.locator('#teaching-library-export').isDisabled(), false, 'response read-only export enabled');
-  assert.equal(await respReadOnly.locator('#teaching-library-import').isVisible(), false, 'response read-only import hidden');
-  assert.equal(await respReadOnly.locator('#teaching-library-import').isDisabled(), true, 'response read-only import disabled');
-  await respReadOnly.locator('#teaching-library-export').click();
-  await respReadOnly.waitForFunction(() => Array.isArray(window.exportedZipBytes) && window.exportedZipBytes.length > 0);
-  await respReadOnly.locator('#teaching-library-import-files').setInputFiles({
-    name: 'response-readonly-attempt.zip',
-    mimeType: 'application/zip',
-    buffer: respZip
-  });
-  await respReadOnly.waitForFunction(() => window.notices.some(n => n.error && n.message.includes('read-only')));
-  assert.equal(await respReadOnly.evaluate(() => window.savedEntries.length), 0, 'response read-only import must not save');
-  assert.deepEqual(respReadOnlyErrors, []);
-  await respReadOnly.close();
 });

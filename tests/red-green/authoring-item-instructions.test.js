@@ -44,15 +44,20 @@ test('Authoring adapts owned items and drops old rows and selection when switchi
   const root = page.locator('[data-authoring]');
   const cards = root.locator('[data-comments] .unit-comment');
 
+  const makeComment = (itemId, id, content, createdAt, status = 'published') => ({
+    id, owner: {scope: 'class', classId: 'class-1', itemId},
+    authorId: 'teacher', authorRole: 'teacher', purpose: 'instruction', status,
+    content, parentId: null, videoInstanceId: null, timestampMs: null, createdAt, updatedAt: createdAt
+  });
   const firstItem = {
     id: 'lesson-1',
     type: 'lesson',
     title: 'Lesson 1',
     publication_state: 'draft',
-    description: [{type: 'p', children: [{type: 'text', text: 'First lesson prompt'}]}],
     comments: [
-      {id: 'draft-1', status: 'draft', body: 'Teacher draft note'},
-      {id: 'vid-1', asset_id: 'asset-lesson', body: 'Model clip'}
+      makeComment('lesson-1', 'prompt-1', {richText: [{type: 'p', children: [{type: 'text', text: 'First lesson prompt'}]}], videos: []}, 1000),
+      makeComment('lesson-1', 'draft-1', {richText: [{type: 'p', children: [{type: 'text', text: 'Teacher draft note'}]}], videos: []}, 1001, 'draft'),
+      makeComment('lesson-1', 'vid-1', {richText: [], videos: [{instanceId: 'vi-lesson', assetId: 'asset-lesson'}]}, 1002)
     ],
     student_threads: [{student_id: 'stu-1', comments: [{id: 'sub-1', body: 'Student submission'}]}]
   };
@@ -69,13 +74,19 @@ test('Authoring adapts owned items and drops old rows and selection when switchi
     title: 'Copied Assignment',
     reuse_mode: 'copy',
     source: {mode: 'copy', library_id: 'lib-1'},
-    asset_id: 'asset-assign',
-    comments: [{id: 'copy-note', body: 'Copied study note'}],
-    assessment: {
-      type: 'quiz',
-      written_response_enabled: false,
-      questions: [{id: 'q1', timestamp_ms: 1000, type: 'multiple_choice', question: 'Q', choices: ['A', 'B'], correct_choice: 0}]
-    }
+    quiz_mode: true,
+    comments: [
+      makeComment('assign-2', 'copy-note', {richText: [{type: 'p', children: [{type: 'text', text: 'Copied study note'}]}], videos: []}, 2000),
+      makeComment('assign-2', 'copy-vid', {richText: [], videos: [{instanceId: 'vi-assign', assetId: 'asset-assign'}]}, 2001)
+    ],
+    annotations: [{
+      id: 'q1', owner: {scope: 'class', classId: 'class-1', itemId: 'assign-2'},
+      authorId: 'teacher', authorRole: 'teacher', purpose: 'quizQuestion', status: 'published',
+      videoInstanceId: 'vi-assign', timestampMs: 1000,
+      content: {richText: [{type: 'p', children: [{type: 'text', text: 'Q'}]}], videos: []},
+      question: {format: 'multiple_choice', options: [{id: 'opt-a', text: 'A'}, {id: 'opt-b', text: 'B'}], correctOptionId: 'opt-a'},
+      createdAt: 2002, updatedAt: 2002
+    }]
   };
 
   assert.equal(await page.evaluate(item => window.openItem('assign-2', item), secondItem), true);

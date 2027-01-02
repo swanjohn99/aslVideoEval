@@ -188,12 +188,25 @@ test('Library Edit in Studio launches embedded authoring context, exposes access
     workspace: adapterWorkspace,
     entryId: 'unit-1',
     nodeId: 'lesson-1',
-    patch: {comments: [{id: 'c-1', author_role: 'teacher', body: 'Hello'}]},
+    patch: {comments: [{
+      id: 'c-1',
+      owner: {scope: 'library', entryId: 'unit-1', libraryType: 'unit', itemId: 'lesson-1'},
+      authorId: 'teacher-1',
+      authorRole: 'teacher',
+      purpose: 'instruction',
+      status: 'published',
+      content: {richText: [{type: 'p', children: [{type: 'text', text: 'Hello'}]}], videos: []},
+      parentId: null,
+      videoInstanceId: null,
+      timestampMs: null,
+      createdAt: 5000,
+      updatedAt: 5000
+    }]},
     isActive: () => true,
     now: 5000
   });
   assert.equal(savedDocs.length, 1);
-  assert.equal(patchResult.item.comments[0].body, 'Hello');
+  assert.equal(patchResult.item.comments[0].content.richText[0].children[0].text, 'Hello');
   assert.equal(patchResult.entry.items[1].id, 'linked-1');
 
   // Verify standalone Library edit routes and lock transfer are retired.

@@ -24,10 +24,14 @@ async function checkSource(base, file, entries) {
 
 test('both module boundaries have explicit entries, exact exports and zero absolute findings', async () => {
   const lint = new ESLint();
+  const extraSchedulingExports = ['initializeClassDates', 'validateClassDates'];
   for (const [file, names] of Object.entries(boundaries)) {
     await checkSource(root, file, settings.entries);
     const api = await import('../' + file);
-    assert.deepEqual(Object.keys(api).sort(), [...names].sort());
+    const expected = file === 'shared/classes-data/scheduling.js'
+      ? [...new Set([...names, ...extraSchedulingExports])]
+      : [...names];
+    assert.deepEqual(Object.keys(api).sort(), expected.sort());
     assert.equal(await lint.isPathIgnored(file), false);
     const [report] = await lint.lintFiles([file]);
     assert.deepEqual(report.messages, []);

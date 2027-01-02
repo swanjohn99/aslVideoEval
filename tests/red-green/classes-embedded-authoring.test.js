@@ -61,11 +61,25 @@ test('Classes embedded authoring mounts without saving and routes instructional 
   const createdLesson=adapter.snapshot().dashboard.classes_teaching[0].units[0].content_items[0];
 
   assert.equal(typeof adapter.patchInstructionalContent,'function','RED-GREEN: staged embedded launch must mount from working state without saving');
+  const updatedComment={
+    id:'c-inst-1',
+    owner:{scope:'class',classId:createdClass.id,itemId:createdLesson.id},
+    authorId:'teacher-1',
+    authorRole:'teacher',
+    purpose:'instruction',
+    content:{richText:[{type:'p',children:[{type:'text',text:'Updated offline instructions'}]}],videos:[]},
+    status:'published',
+    parentId:null,
+    videoInstanceId:null,
+    timestampMs:null,
+    createdAt:1000,
+    updatedAt:1000
+  };
   const result=await adapter.patchInstructionalContent(
     {accountId:'teacher-1',classId:createdClass.id,unitId:createdUnit.id,itemId:createdLesson.id,kind:'lesson'},
-    {description:'Updated offline instructions'}
+    {comments:[updatedComment]}
   );
   assert.equal(result.unchanged,false);
-  assert.equal(result.item.description,'Updated offline instructions');
+  assert.equal(result.item.comments[0].content.richText[0].children[0].text,'Updated offline instructions');
   adapter.close();
 });

@@ -9,7 +9,7 @@ test('openNodeEditor returns early when canEdit is false', async t => {
   let opened = 0;
   globalThis.document = {body: {append() { opened++; }}};
   const doubles = {
-    'controls.js': 'export const cloneHtmlTemplate=()=>({setAttribute(){},remove(){},before(){},append(){},focus(){},showModal(){globalThis.__rgOpened++;},close(){},addEventListener(){},querySelector:()=>({value:"",textContent:"",disabled:false,readOnly:false,setAttribute(){},remove(){},before(){},append(){},focus(){},querySelector:()=>({textContent:""}),querySelectorAll:()=>[]}),querySelectorAll:()=>[]});',
+    'controls.js': 'export const button=()=>({setAttribute(){},addEventListener(){},textContent:""});export const cloneHtmlTemplate=()=>({setAttribute(){},remove(){},before(){},append(){},focus(){},showModal(){globalThis.__rgOpened++;},close(){},addEventListener(){},querySelector:()=>({value:"",textContent:"",disabled:false,readOnly:false,setAttribute(){},remove(){},before(){},append(){},focus(){},querySelector:()=>({textContent:""}),querySelectorAll:()=>[]}),querySelectorAll:()=>[]});',
     'schedule-section.js': 'export const createScheduleSection=()=>({element:{},changedPatch:()=>({}),valid:()=>true});',
     'class-settings-section.js': 'export const createClassSettingsSection=()=>({element:{},changedPatch:()=>({}),valid:()=>true});',
     'assessment-editor.js': 'export const createAssessmentEditor=()=>({element:{},changedPatch:()=>({}),valid:()=>true});'

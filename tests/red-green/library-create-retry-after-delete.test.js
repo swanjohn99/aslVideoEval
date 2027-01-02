@@ -30,9 +30,23 @@ test('replaying a frozen Library create after deletion rejects with 409 without 
     tags: [],
     favorite: false,
     revision: 1,
-    description: 'Initial signing model',
-    asset_id: 'vid-rg-del',
-    comments: [],
+    comments: [{
+      id: 'c-inst-1',
+      owner: {scope: 'library', entryId, libraryType: 'lesson', itemId: entryId},
+      authorId: 'teacher',
+      authorRole: 'teacher',
+      purpose: 'instruction',
+      status: 'published',
+      content: {
+        richText: [],
+        videos: [{instanceId: 'vi-rg-del', assetId: 'vid-rg-del'}]
+      },
+      parentId: null,
+      videoInstanceId: null,
+      timestampMs: null,
+      createdAt: 1000,
+      updatedAt: 1000
+    }],
   });
 
   await saveTeacherLibraryEntry(env.DB, 'teacher', entryId, {
