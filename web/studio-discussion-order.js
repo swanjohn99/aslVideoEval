@@ -1,6 +1,6 @@
+import {formatScheduleDay} from './schedule-dates.js';
 // Pure canonical ordering, partitioning, and participation schedule helpers for Studio.
 // Uses canonical Comment purpose, owner, parentId, and videoInstanceId fields.
-import {formatScheduleDay} from './schedule-dates.js';
 import {nextScheduleBoundary} from '../shared/classes-data/scheduling.js';
 import {resolveVideoPlacement} from '../shared/classes-data/studio-records.js';
 

@@ -1,5 +1,5 @@
-import {studioConnectivity} from './studio-connectivity.js';
 import {activitySummary,mediaActivities,watchActivities,reportActivity,libraryWritesAvailable} from './background-activity.js';
+import {studioConnectivity} from './studio-connectivity.js';
 
 import {createLibraryWorkspace} from './classes-data/library-workspace.js';
 import {LIBRARY_TYPES} from '../shared/classes-data/library-model.js';

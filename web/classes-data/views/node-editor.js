@@ -1,6 +1,6 @@
+import {createAssessmentEditor} from '../assessment-editor.js';
 import {isDirectLink} from '../../../shared/classes-data/instructional-permissions.js';
 import {isCanonicalQuizAssignment} from '../../../shared/classes-data/studio-records.js';
-import {createAssessmentEditor} from '../assessment-editor.js';
 import {createScheduleSection} from './schedule-section.js';
 import {createClassSettingsSection} from './class-settings-section.js';
 import {button,cloneHtmlTemplate} from './controls.js';

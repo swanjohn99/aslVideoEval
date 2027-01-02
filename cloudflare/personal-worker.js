@@ -1,5 +1,5 @@
-import {refreshLinkedFeedback} from './response-comment-blobs.js';
 import {handleClasses, classesPage} from './classes-data/routes.js';
+import {refreshLinkedFeedback} from './response-comment-blobs.js';
 import {handleGrant} from './grant.js';
 import {classInvitationRoute} from './class-invitations.js';
 import {PROTECTED_RELEASE_ASSETS} from './protected-release-assets.js';

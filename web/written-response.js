@@ -1,5 +1,5 @@
-import {commentDisplayText} from '../shared/classes-data/studio-records.js';
 // Concrete identities isolate drafts; replacing a task never retargets writing.
+import {commentDisplayText} from '../shared/classes-data/studio-records.js';
 const panels=new Map();
 export async function ordinaryWritingSnapshot({assignmentId,accountId,request,fallback,contentRevisionId}){
  const pane=[...panels.values()].find(p=>p.assignmentId===assignmentId&&p.accountId===accountId&&(!contentRevisionId||p.contentRevisionId===contentRevisionId));

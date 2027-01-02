@@ -1,6 +1,6 @@
+import {reconcileLibraryChanges,hasLibraryReferences} from './library-reconciliation.js';
 import {studioConnectivity} from '../studio-connectivity.js';
 import {createRecovery} from '../studio-startup.js';
-import {reconcileLibraryChanges,hasLibraryReferences} from './library-reconciliation.js';
 import {definitionRevision,validateSingleClass} from '../../shared/classes-data/model.js';
 import {filterTeacherStudioClasses,isInactiveClass} from '../../shared/classes-data/class-projection.js';
 import {createClassStore,createMemoryClassStorage,namespaceKey,workspaceError} from './workspace-store.js';

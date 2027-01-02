@@ -1,5 +1,5 @@
-import {boundedFetch} from './studio-connectivity.js';
 import {RELEASE_ID} from './release-id.js';
+import {boundedFetch} from './studio-connectivity.js';
 
 export const RELEASE_HEADER = 'X-ClipResponse-Release';
 const CHANNEL_NAME = 'clipresponse-release';

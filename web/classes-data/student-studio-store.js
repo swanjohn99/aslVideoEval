@@ -1,5 +1,5 @@
-import {workspaceFetch} from '../studio-connectivity.js';
 // Local-first per-class IndexedDB store and sync client for Student Studio (class_blobs).
+import {workspaceFetch} from '../studio-connectivity.js';
 // Reuses the Classes per-class IndexedDB storage and browser Web Worker gunzip.
 import {createIndexedClassStorage, classSyncChannelName, namespaceKey} from './workspace-store.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';

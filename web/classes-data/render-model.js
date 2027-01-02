@@ -1,5 +1,5 @@
-import {planChildDates} from './child-dates.js';
 import {detachLinkInPlace} from '../../shared/classes-data/library-model.js';
+import {planChildDates} from './child-dates.js';
 import {resolveInstructionalPermissions} from '../../shared/classes-data/instructional-permissions.js';
 import {searchTeachingClasses} from '../cloud-portal-order.js';
 import {organizerSelection} from '../class-organization.js';

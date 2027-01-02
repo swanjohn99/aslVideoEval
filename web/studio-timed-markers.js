@@ -1,6 +1,6 @@
+import {clock} from './core.js';
 // Shared timed-marker rendering and playback controller over canonical Annotation records.
 // Converts timestampMs to player seconds only at the player boundary.
-import {clock} from './core.js';
 import {requestMediaPlayerPlay} from './media-session.js';
 import {commentDisplayText, convertMsToSeconds} from '../shared/classes-data/studio-records.js';
 

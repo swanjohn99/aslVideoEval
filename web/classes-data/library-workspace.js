@@ -1,5 +1,5 @@
-import {studioConnectivity,workspaceFetch} from '../studio-connectivity.js';
 // Shared Phase 3 storage/transport for reusable instructional blobs. No legacy writes.
+import {studioConnectivity,workspaceFetch} from '../studio-connectivity.js';
 import {createIndexedClassStorage,teacherClassNamespace,namespaceKey,workspaceError} from './workspace-store.js';
 import {withClassLock} from './class-blob-controller.js';
 import {inWorker,createLibraryDecoder} from './preview-transport.js';

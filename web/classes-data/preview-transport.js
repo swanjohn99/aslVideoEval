@@ -1,5 +1,5 @@
-import {workspaceFetch} from '../studio-connectivity.js';
 import {MAX_PART_SIZE,readBounded} from '../../shared/classes-data/workspace-binary-limits.js';
+import {workspaceFetch} from '../studio-connectivity.js';
 
 const api='/api/classes-data';
 

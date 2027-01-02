@@ -1,6 +1,6 @@
+import {mountUnitDiscussion} from './unit-discussion.js';
 // Embedded Studio Authoring shell for Classes and all four Instructional Libraries.
 // Selects canonical instruction Comments and timedInstruction Annotations directly.
-import {mountUnitDiscussion} from './unit-discussion.js';
 import {mountStudioLayout} from './studio-layout.js';
 import {buildAddInstructionPatch, buildReplaceVideoPatch} from './studio-authoring-mutations.js';
 import {mountAuthoringQuiz} from './studio-authoring-quiz.js';

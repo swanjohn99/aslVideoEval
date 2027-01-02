@@ -1,5 +1,5 @@
-import {workspaceFetch} from '../studio-connectivity.js';
 // Local-first IndexedDB store and revision-based sync client for student
+import {workspaceFetch} from '../studio-connectivity.js';
 // assignment_response_blobs (canonical writtenSubmission, videoSubmission,
 // studentTimedComment, and published teacher feedback).
 import {createIndexedClassStorage,classSyncChannelName} from './workspace-store.js';

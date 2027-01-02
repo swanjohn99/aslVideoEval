@@ -1,5 +1,5 @@
-import {workspaceFetch} from '../studio-connectivity.js';
 import {classSaveOptions} from './preview-transport.js';
+import {workspaceFetch} from '../studio-connectivity.js';
 // Local-first per-class IndexedDB store and sync client for Teacher Studio (class_blobs).
 // Queries teacher classes (including drafts) and downloads teacher_data blobs
 // so quiz answer keys (correct_choice) and teacher fields are available client-side,

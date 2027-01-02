@@ -1,9 +1,9 @@
+import {composerModeLabels} from './studio-composer-labels.js';
 // Studio discussion, authoring, submission, and evaluation coordinator.
 // Rebuilt around canonical Comment and Annotation records, centralized studio-policy
 // decisions, and approved #studio-discussion-template DOM hooks.
 import {studioConnectivity,workspaceFetch} from './studio-connectivity.js';
 import {refreshWithReleaseCheck} from './release-guard.js';
-import {composerModeLabels} from './studio-composer-labels.js';
 export {composerModeLabels};
 import {attachPlaybackSpeedControls} from './playback-speed.js';
 import {createCommentController} from './classes-data/comment-controller.js';
