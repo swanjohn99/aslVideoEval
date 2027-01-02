@@ -271,12 +271,13 @@ export function initializeClassDates(course,instant){
 }
 
 // Validate writes separately from hierarchy reads so legacy schedules remain readable.
-export function validateClassDates(course,previous=null){
+export function validateClassDates(course,previous){
+  const prev=previous??null;
   const {starts_at:start,ends_at:end,timezone:zone,publication_state:state}=course;
-  if(previous&&previous.starts_at===start&&previous.ends_at===end&&previous.timezone===zone&&
-     (state!=='published'||previous.publication_state==='published'))return;
+  if(prev&&prev.starts_at===start&&prev.ends_at===end&&prev.timezone===zone&&
+     (state!=='published'||prev.publication_state==='published'))return;
   if(start==null&&end==null){
-    if(previous?.starts_at!=null||previous?.ends_at!=null)fail('Class dates cannot be cleared.','INVALID_SCHEDULE');
+    if(prev?.starts_at!=null||prev?.ends_at!=null)fail('Class dates cannot be cleared.','INVALID_SCHEDULE');
     if(state==='published')fail('Published classes require start and end dates.','INVALID_SCHEDULE');
     return;
   }

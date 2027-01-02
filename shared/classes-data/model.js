@@ -175,7 +175,8 @@ async function verifyItemDefinition(v) {
   }
 }
 
-export async function* validateClass(records, {seen = new Set(), verifyDefinitions = true, clone = true} = {}) {
+export async function* validateClass(records, options) {
+  const {seen = new Set(), verifyDefinitions = true, clone = true} = options || {};
   let course = null;
   let unit = null;
   for await (const record of records) {
@@ -202,7 +203,8 @@ export async function* validateClass(records, {seen = new Set(), verifyDefinitio
   if (!course) fail('Missing class root');
 }
 
-export async function validateSingleClass(course, {validateSchedule = true, clone = true} = {}) {
+export async function validateSingleClass(course, options) {
+  const {validateSchedule = true, clone = true} = options || {};
   object(course, 'class');
   const seen = new Set();
   for await (const record of validateClass(classRecords(course), {seen, clone: false})) {
