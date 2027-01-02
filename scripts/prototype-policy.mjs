@@ -1,8 +1,10 @@
 // Reviewed on main. Direct argv only: never run candidate npm script chains.
 import {execFileSync} from 'node:child_process';
-import {readFileSync, existsSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {readFileSync, existsSync, realpathSync, statSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {isDeepStrictEqual} from 'node:util';
 
 const ref = 'refs/heads/prototype';
 export const prototypeTools = Object.freeze([
@@ -11,6 +13,7 @@ export const prototypeTools = Object.freeze([
 ]);
 const controls = ['scripts', 'config', '.github/workflows', '.npmrc', '.gitignore',
   'eslint.config.js', '.dependency-cruiser.json', 'tests/quiz-core.test.js'];
+const browserEvidence = 'scripts/coverage/browser-only.json';
 const git = (cwd, ...args) => execFileSync('git', args, {cwd, encoding:'utf8', stdio:['ignore','pipe','pipe']}).trim();
 
 export function selectMode({branch, env, event, head}) {
@@ -35,12 +38,56 @@ export function currentMode(cwd = process.cwd(), env = process.env) {
   return selectMode({branch,env,event,head});
 }
 
+function evidenceFile(cwd, path) {
+  const absolute = resolve(cwd, path);
+  if (realpathSync(absolute) !== absolute || !statSync(absolute).isFile()) {
+    throw Error('Invalid browser evidence path: ' + path);
+  }
+  return readFileSync(absolute, 'utf8');
+}
+
+function remapBrowserLines(cwd, base, file, lines) {
+  const diff = git(cwd, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--text',
+    '--diff-algorithm=myers', '--no-indent-heuristic', '--unified=0', base, '--', file);
+  const hunks = [...diff.matchAll(/^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@/gm)];
+  return lines.flatMap(line => {
+    let offset = 0;
+    for (const [,oldStart,oldCount='1',newCount='1'] of hunks) {
+      const removed = Number(oldCount);
+      const start = Number(oldStart) + (removed === 0 ? 1 : 0);
+      if (line < start) break;
+      if (line < start + removed) return [];
+      offset += Number(newCount) - removed;
+    }
+    return [line + offset];
+  });
+}
+
+function verifyBrowserEvidence(cwd, base) {
+  const reviewed = JSON.parse(git(cwd, 'show', base + ':' + browserEvidence));
+  const candidate = JSON.parse(evidenceFile(cwd, browserEvidence));
+  if (!Array.isArray(candidate) || candidate.length !== reviewed.length) {
+    throw Error('Prototype cannot add or remove reviewed browser evidence classifications.');
+  }
+  for (const [index, entry] of reviewed.entries()) {
+    const source = evidenceFile(cwd, entry.file);
+    const sha256 = createHash('sha256').update(source).digest('hex');
+    if (candidate[index]?.sha256 !== sha256) throw Error('Stale browser evidence for ' + entry.file + '.');
+    const lines = sha256 === entry.sha256 ? entry.lines : remapBrowserLines(cwd, base, entry.file, entry.lines);
+    if (!lines.length || !isDeepStrictEqual(candidate[index], {...entry, sha256, lines})) {
+      throw Error('Prototype browser evidence may only remap unchanged reviewed lines: ' + entry.file + '.');
+    }
+  }
+}
+
 export function verifyControls(cwd = process.cwd()) {
   // Fail closed if main has changed any of the control paths: merge main first.
   const base = git(cwd, 'rev-parse', '--verify', 'origin/main^{commit}');
-  const changed = git(cwd, 'diff', '--name-only', base, '--', ...controls);
+  const changed = git(cwd, 'diff', '--name-only', base, '--', ...controls).split('\n').filter(Boolean);
+  const protectedChanges = changed.filter(path => path !== browserEvidence).join('\n');
   const untracked = git(cwd, 'ls-files', '--others', '--exclude-standard', '--', ...controls);
-  if (changed || untracked) throw Error('Protected prototype control changed; restore reviewed controls or merge latest main: ' + [changed,untracked].filter(Boolean).join(', '));
+  if (protectedChanges || untracked) throw Error('Protected prototype control changed; restore reviewed controls or merge latest main: ' + [protectedChanges,untracked].filter(Boolean).join(', '));
+  if (changed.includes(browserEvidence) || existsSync(resolve(cwd, browserEvidence))) verifyBrowserEvidence(cwd, base);
   const manifest = JSON.parse(readFileSync(resolve(cwd, 'package.json'), 'utf8'));
   const reviewed = JSON.parse(git(cwd,'show',base+':package.json'));
   const start = 'prototype:start';

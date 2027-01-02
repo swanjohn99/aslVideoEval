@@ -712,6 +712,8 @@ Owner agreement: December 19, 2026 implementation conversation. No application U
 | Browser launch/download or lifecycle hooks in prototype | Original setup assertion RED; identical test GREEN, direct argv and control validation | Local fixture verified; hosted prototype execution pending |
 | Weakened production acceptance or direct prototype-to-main PR | Existing PR gate failure cases retained; actual gate script rejects direct prototype main PR; changed control fixture rejected | Local targeted fixture verified; full hosted acceptance pending |
 
+On January 1, 2027, the owner approved a reviewed path to keep existing browser coverage evidence current on prototype. `tests/functional-domain/prototype-browser-evidence.test.js` exercises exact remapping, stale digests, new or changed line exclusions, altered proof metadata and changes to the protected browser runner. It runs under Functional policies and authorization. The local fixtures pass. Reviewers still verify the actual named Chromium tests for each candidate source change.
+
 ### Prototype freeze retirement
 
 The owner approved an owner-only retirement workflow in the VPI repair conversation on January 1, 2027. The operation records retirement for the exact frozen SHA and lets the next repair use the normal startup, preflight and publication checks. It preserves the accepted tag and both branch heads and does not deploy.
