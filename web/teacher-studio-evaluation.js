@@ -110,7 +110,7 @@ function resolveEvaluationLabels(doc, $) {
       noteLabel.insertBefore(doc.createTextNode('Text feedback optional'), noteLabel.firstChild))
     : null;
   const defaultNoteLabel = noteLabelTextNode?.textContent || 'Text feedback optional';
-  return {timeRow, timeLabel, defaultTimeLabel, noteLabelTextNode, defaultNoteLabel};
+  return {timeRow, timeLabel, defaultTimeLabel, noteLabel, noteLabelTextNode, defaultNoteLabel};
 }
 
 export function mountTeacherEvaluation(root, {
@@ -153,7 +153,7 @@ export function mountTeacherEvaluation(root, {
 
   // Quiz question fields injected inside the slide panel (hidden unless purpose === 'quizQuestion').
   const doc = root.ownerDocument;
-  const {timeRow, timeLabel, defaultTimeLabel, noteLabelTextNode, defaultNoteLabel} = resolveEvaluationLabels(doc, $);
+  const {timeRow, timeLabel, defaultTimeLabel, noteLabel, noteLabelTextNode, defaultNoteLabel} = resolveEvaluationLabels(doc, $);
   const captureTimeBtn = doc.createElement('button');
   captureTimeBtn.type = 'button';
   captureTimeBtn.className = 'quiet small';
