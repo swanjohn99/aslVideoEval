@@ -10,6 +10,7 @@ const git = (cwd, ...args) => execFileSync('git', args, {cwd, encoding:'utf8', m
 const executableInputs = new Set(['web/lifecycle-contracts.js', 'shared/lifecycle-contracts.js', 'cloudflare/protected-release-assets.js']);
 
 export function candidateData(path) {
+  if (path === 'scripts/coverage/browser-only.json') return true;
   if (executableInputs.has(path) || path.split('/').some(part => part.startsWith('.')) ||
       /(?:^|\/)(?:package(?:-lock)?\.json|.*\.config\.[^/]+)$/.test(path)) return false;
   return /^(?:web\/|shared\/|cloudflare\/|slide-recorder\/src\/)/.test(path) ||
