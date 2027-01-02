@@ -8,7 +8,7 @@ on:
         description: Use retire-freeze to resume repairs on the current frozen tip
         options: [initialize, sync, freeze, retire-freeze, refresh]
       expected_sha:
-        description: Required exact prototype SHA for retire-freeze, optional assertion for freeze or refresh
+        description: Optional exact prototype SHA assertion for freeze, retire-freeze, or refresh (blank uses current prototype HEAD)
         required: false
         default: ''
         type: string
