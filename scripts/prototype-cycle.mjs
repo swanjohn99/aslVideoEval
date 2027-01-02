@@ -176,6 +176,11 @@ async function freezePrototype(input, {head, freeze, tag}) {
   }
 }
 
+export async function resolveRetireFreezeExpected(input, {head}) {
+  const assertion = typeof input === 'string' ? input.trim() : input;
+  return assertion === undefined || assertion === '' ? head('prototype') : assertion;
+}
+
 export async function retirePrototypeFreeze(expected, main, {head, tag, update}) {
   if (!validSha(expected) || expected === zero) throw Error('Supply the exact frozen prototype SHA.');
   if (await head('prototype') !== expected) throw Error('Prototype moved before freeze retirement.');
@@ -238,7 +243,8 @@ async function main() {
   } else if (mode === 'freeze') {
     return freezePrototype(event.inputs?.expected_sha, {head, freeze, tag});
   } else if (mode === 'retire-freeze') {
-    const retired = await retirePrototypeFreeze(event.inputs?.expected_sha, captured, {head, tag, update:graphqlUpdate});
+    const expected = await resolveRetireFreezeExpected(event.inputs?.expected_sha, {head});
+    const retired = await retirePrototypeFreeze(expected, captured, {head, tag, update:graphqlUpdate});
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\nPrototype freeze retired with \`${retired}\`. The next prototype change must pass normal startup and preflight.\n`);
     return;
   } else if (mode === 'refresh') {
