@@ -491,7 +491,6 @@ test('Studio discussion host blocks instruction publish and draft save while pre
     root.querySelector('[data-close-composer]').click();
     const cancelledOnClose = abortedSignals.length === 1;
     releaseNext();
-    releaseNext = null;
     await new Promise(r => setTimeout(r, 30));
 
     // 3. destroy() cancels in-flight composer preparation cleanly.

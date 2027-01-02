@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fixture, assignment, courseFor, saveCourse, now} from '../functional-authorization/fixture.mjs';
+import {fixture, assignment, courseFor, saveCourse} from '../functional-authorization/fixture.mjs';
 
 test('student thread saves preserve submitted assignment checkpoint answers', async t => {
   const {call, env, users, enroll, snapshot} = fixture(t);

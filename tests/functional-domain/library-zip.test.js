@@ -566,4 +566,3 @@ test('mountClassLibrary wires ZIP export/import, linked-child flattening, and re
     globalThis.confirm = prevConfirm;
   }
 });
-
