@@ -1083,7 +1083,10 @@ export function mountTeacherEvaluation(root, {
     player,
     markerList: list,
     getEntries: () => context?.entries || [],
-    getPublishedEntries: () => (context?.entries || []).filter(e => e.status === 'published'),
+    getPublishedEntries: () => (context?.entries || []).filter(e =>
+      e.status === 'published' &&
+      !(e.purpose === 'quizQuestion' && !canEdit() && typeof context?.getQuizAnswer === 'function' && context.getQuizAnswer(e.id))
+    ),
     isActive: () => canView(),
     isBusy: () => busy || changed() || pending.size > 0,
     onSeekAway: () => handoff.cancel(),

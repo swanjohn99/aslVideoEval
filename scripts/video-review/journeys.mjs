@@ -40,25 +40,35 @@ async function submitVideo(page, offline) {
 async function createQuiz(page) {
   const root = page.locator(author);
   await page.locator('.classes-edit-in-studio:visible').click();
+  await root.waitFor({state: 'visible'});
   const add = root.locator('[data-add-instruction]:visible');
   await add.click();
   await root.locator('[data-authoring-file]').setInputFiles(await videoPayload('standard'));
   await page.locator('dialog.student-record-dialog button.primary').click();
-  for (const seconds of checkpoints) {
-    await root.locator("[data-comments] .unit-comment").filter({has: page.locator(tile)}).first().click({timeout: 30000});
+  const videoRow = root.locator('[data-comments] .unit-comment').filter({has: page.locator(tile)}).first();
+  await videoRow.waitFor({timeout: 60000});
+  await videoRow.click();
+  page.once('dialog', d => d.accept());
+  await root.getByTestId('quiz-mode-toggle').click();
+  await root.locator('[data-authoring-status]').filter({hasText: /Quiz mode enabled/}).waitFor();
+  const panel = root.locator('#studio-evaluation-panel');
+  const markers = root.locator('[data-evaluation-markers] button');
+  for (const [index, seconds] of checkpoints.entries()) {
     await seek(root, seconds);
-    await add.click();
-    await root.locator('[data-question-toggle]').check();
-    const editor = root.locator('[data-authoring-editor]');
+    await root.locator('[data-feedback]').click();
+    await panel.waitFor({state: 'visible'});
     const prompt = 'Which clip is playing at ' + seconds + ' seconds?';
-    await editor.locator('[contenteditable=true]').fill(prompt);
-    await root.locator('[data-question-choices]').fill('Standard\nAlternate');
-    await root.locator('[data-question-correct]').selectOption('0');
-    await editor.locator('[data-submit]').click();
-    await root.locator('[data-comments]').getByText(prompt).first().waitFor();
+    await panel.locator('#studio-evaluation-feedback-note').fill(prompt);
+    await panel.getByTestId('eval-quiz-choices').fill('Standard\nAlternate');
+    await panel.getByTestId('eval-quiz-correct').selectOption({index: 1});
+    await panel.getByTestId('publish-evaluation').click();
+    await markers.nth(index).waitFor({timeout: 30000});
+    await panel.locator('#studio-evaluation-close-feedback').click();
+    await panel.waitFor({state: 'hidden'});
   }
   await root.locator('[data-authoring-back]').click();
-  await page.getByText('All changes saved', {exact: true}).waitFor();
+  await root.waitFor({state: 'hidden'});
+  await page.getByText('All changes saved', {exact: true}).waitFor({timeout: 60000});
 }
 
 export async function prepare(t, name) {
@@ -106,15 +116,18 @@ async function quiz(page, step) {
   await root.locator(tile).first().click();
   const player = await seek(root, 2);
   await player.evaluate(el => el.play());
+  const box = root.locator('#studio-evaluation-panel [data-eval-quiz-student-view]');
   for (const seconds of checkpoints) {
     step('Watch for the pause at ' + seconds + ' s and playback after the answer', true);
-    const box = root.locator('[data-quiz-checkpoint]');
     await box.waitFor();
     await box.scrollIntoViewIfNeeded();
     await hold(1800);
-    await box.locator('input[value="0"]').check();
-    await box.locator('[data-checkpoint-submit]').click();
+    await box.locator('input[type="radio"]').first().check();
+    await box.getByTestId('eval-quiz-student-submit').click();
+    await root.locator('#studio-evaluation-panel').getByText('Answer saved. You may continue watching.').waitFor();
+    await root.locator('#studio-evaluation-close-feedback').click();
     await box.waitFor({state: 'hidden'});
+    await player.evaluate(el => { if (el.paused) el.play(); });
     await hold(1600);
     step('Continue watching the lesson');
     await hold(1200);

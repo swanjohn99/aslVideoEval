@@ -179,7 +179,13 @@ test('students encounter stored checkpoints in order and answered checkpoints st
     await advancing(page, qSec);
     answers.push(q.id);
   }
+  const reloadedResponse = page.waitForResponse(
+    r => r.request().method() === 'GET' && r.url().includes('/student/responses/' + ids.assignmentId) && r.ok(),
+    {timeout: 30000}
+  );
   await page.reload();
+  await reloadedResponse;
+  await page.locator('[data-submit-quiz="1"]:enabled').waitFor({timeout: 15000});
   await page.locator(tile).click();
   for (const q of questions) {
     const qSec = Math.round((q.timestampMs || 0) / 1000);
@@ -189,7 +195,7 @@ test('students encounter stored checkpoints in order and answered checkpoints st
     assert.equal(await box.isVisible(), false);
   }
   const resp = (await jsonResponse(context, '/api/classes-data/student/responses/' + ids.assignmentId)).response;
-  assert.equal((resp.submitted_data?.comments || []).length, answers.length);
+  assert.equal((resp.submitted_data?.quizAnswers || []).length, answers.length);
 });
 
 test('a pending student MP4 survives an offline restart and a lost publication acknowledgement', {timeout}, async t => {
