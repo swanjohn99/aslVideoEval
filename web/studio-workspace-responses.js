@@ -104,7 +104,7 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
     catalog?.close();
     dialog.remove();
   });
-  return {
+  const controls = {
     pending: () => Boolean(saving || dialog.open),
     update() {
       const entry = current();
@@ -121,5 +121,5 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
         $('editor-upload').disabled = $('editor-record').disabled = true;
       }
     }
-  };
-}
+  }; return controls;
+} // mountResponseLibrary
