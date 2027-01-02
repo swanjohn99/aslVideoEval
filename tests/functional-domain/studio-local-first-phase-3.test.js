@@ -1,22 +1,22 @@
 import baseTest from 'node:test';
 import assert from 'node:assert/strict';
-import {createBrowserMediaStore} from '../web/browser-media-store.js';
-import {createMediaSession} from '../web/media-session.js';
-import {createStudentResponseStore} from '../web/classes-data/student-response-store.js';
-import {createMemoryClassStorage} from '../web/classes-data/workspace-store.js';
+import {createBrowserMediaStore} from '../../web/browser-media-store.js';
+import {createMediaSession} from '../../web/media-session.js';
+import {createStudentResponseStore} from '../../web/classes-data/student-response-store.js';
+import {createMemoryClassStorage} from '../../web/classes-data/workspace-store.js';
 import {
   acceptStudentVideoSubmission,
   resolveStudentSubmissionDeliveryState,
   composerDraftTargetId
-} from '../web/unit-discussion.js';
+} from '../../web/unit-discussion.js';
 import {
   MEDIA_SYNC_EVENTS,
   createPendingMediaResolver,
   acquireLocalMediaUrl,
   dispatchMediaSyncEvent
-} from '../web/local-media.js';
-import {saveComposerDraft, loadComposerDraft} from '../web/studio-draft-state.js';
-import {savedWorkRows} from '../web/saved-work.js';
+} from '../../web/local-media.js';
+import {saveComposerDraft, loadComposerDraft} from '../../web/studio-draft-state.js';
+import {savedWorkRows} from '../../web/saved-work.js';
 
 // Real IndexedDB semantics come from fake-indexeddb (a dev-only shim that is not a
 // repo dependency). Without it these browserless scenarios are skipped, not faked.

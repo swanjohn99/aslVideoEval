@@ -1,16 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import 'fake-indexeddb/auto';
-import {createBrowserMediaStore} from '../web/browser-media-store.js';
-import {createMediaSession} from '../web/media-session.js';
-import {createStudentResponseStore} from '../web/classes-data/student-response-store.js';
-import {createMemoryClassStorage} from '../web/classes-data/workspace-store.js';
+import {createBrowserMediaStore} from '../../web/browser-media-store.js';
+import {createMediaSession} from '../../web/media-session.js';
+import {createStudentResponseStore} from '../../web/classes-data/student-response-store.js';
+import {createMemoryClassStorage} from '../../web/classes-data/workspace-store.js';
 import {
   acceptStudentVideoSubmission,
   buildStudioRecordOwner
-} from '../web/unit-discussion.js';
-import {mountSavedWork} from '../web/saved-work.js';
-import {validateComment, validateOwner} from '../shared/classes-data/studio-records.js';
+} from '../../web/unit-discussion.js';
+import {mountSavedWork} from '../../web/saved-work.js';
+import {validateComment, validateOwner} from '../../shared/classes-data/studio-records.js';
 
 let dbSeq = 0;
 const nextDbName = prefix => `${prefix}-${Date.now()}-${++dbSeq}-${Math.random().toString(36).slice(2)}`;

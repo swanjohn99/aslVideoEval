@@ -3,41 +3,41 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {DatabaseSync} from 'node:sqlite';
 import {IDBFactory} from 'fake-indexeddb';
-import {createBrowserMediaStore, DOMAIN_MEDIA_PIN_PREFIX, isProtectedDomainPin} from '../web/browser-media-store.js';
-import {createIndexedClassStorage, createMemoryClassStorage} from '../web/classes-data/workspace-store.js';
-import {createCommentController} from '../web/classes-data/comment-controller.js';
+import {createBrowserMediaStore, DOMAIN_MEDIA_PIN_PREFIX, isProtectedDomainPin} from '../../web/browser-media-store.js';
+import {createIndexedClassStorage, createMemoryClassStorage} from '../../web/classes-data/workspace-store.js';
+import {createCommentController} from '../../web/classes-data/comment-controller.js';
 import {
   acceptLessonVideoComment,
   resolveLessonCommentDeliveryState,
   buildStudioRecordOwner
-} from '../web/unit-discussion.js';
+} from '../../web/unit-discussion.js';
 import {
   readLocalMediaBlob,
   dispatchMediaSyncEvent,
   MEDIA_SYNC_EVENTS
-} from '../web/local-media.js';
-import {saveComposerDraft, loadComposerDraft} from '../web/studio-draft-state.js';
-import {savedWorkRows} from '../web/saved-work.js';
-import {RECORD_SCHEMA_VERSION, validateComment, createRichTextParagraph} from '../shared/classes-data/studio-records.js';
+} from '../../web/local-media.js';
+import {saveComposerDraft, loadComposerDraft} from '../../web/studio-draft-state.js';
+import {savedWorkRows} from '../../web/saved-work.js';
+import {RECORD_SCHEMA_VERSION, validateComment, createRichTextParagraph} from '../../shared/classes-data/studio-records.js';
 import {
   loadLessonComments,
   loadLessonCommentRevisions,
   saveStudentLessonComments,
   saveTeacherLessonComments,
   saveTeacherLessonReplies
-} from '../cloudflare/response-comment-blobs.js';
+} from '../../cloudflare/response-comment-blobs.js';
 
-const m0127 = await readFile(new URL('../migrations-personal/0127_class_blobs.sql', import.meta.url), 'utf8');
-const m0128 = await readFile(new URL('../migrations-personal/0128_class_blob_invitations.sql', import.meta.url), 'utf8');
-const m0129 = await readFile(new URL('../migrations-personal/0129_class_blob_assets.sql', import.meta.url), 'utf8');
-const m0130 = await readFile(new URL('../migrations-personal/0130_response_and_comment_blobs.sql', import.meta.url), 'utf8');
-const m0137 = await readFile(new URL('../migrations-personal/0137_student_thread_reviews.sql', import.meta.url), 'utf8');
-const m0131 = await readFile(new URL('../migrations-personal/0131_assignment_activity_index.sql', import.meta.url), 'utf8');
-const m0133 = await readFile(new URL('../migrations-personal/0133_class_assignment_activity.sql', import.meta.url), 'utf8');
-const m0136 = await readFile(new URL('../migrations-personal/0136_d1_read_efficiency_followup.sql', import.meta.url), 'utf8');
-const m0140 = await readFile(new URL('../migrations-personal/0140_student_visible_feedback_revision.sql', import.meta.url), 'utf8');
-const m0141 = await readFile(new URL('../migrations-personal/0141_studio_comment_attachments.sql', import.meta.url), 'utf8');
-const mAccess = await readFile(new URL('../migrations-personal/9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzz_assignment_student_access.sql', import.meta.url), 'utf8');
+const m0127 = await readFile(new URL('../../migrations-personal/0127_class_blobs.sql', import.meta.url), 'utf8');
+const m0128 = await readFile(new URL('../../migrations-personal/0128_class_blob_invitations.sql', import.meta.url), 'utf8');
+const m0129 = await readFile(new URL('../../migrations-personal/0129_class_blob_assets.sql', import.meta.url), 'utf8');
+const m0130 = await readFile(new URL('../../migrations-personal/0130_response_and_comment_blobs.sql', import.meta.url), 'utf8');
+const m0137 = await readFile(new URL('../../migrations-personal/0137_student_thread_reviews.sql', import.meta.url), 'utf8');
+const m0131 = await readFile(new URL('../../migrations-personal/0131_assignment_activity_index.sql', import.meta.url), 'utf8');
+const m0133 = await readFile(new URL('../../migrations-personal/0133_class_assignment_activity.sql', import.meta.url), 'utf8');
+const m0136 = await readFile(new URL('../../migrations-personal/0136_d1_read_efficiency_followup.sql', import.meta.url), 'utf8');
+const m0140 = await readFile(new URL('../../migrations-personal/0140_student_visible_feedback_revision.sql', import.meta.url), 'utf8');
+const m0141 = await readFile(new URL('../../migrations-personal/0141_studio_comment_attachments.sql', import.meta.url), 'utf8');
+const mAccess = await readFile(new URL('../../migrations-personal/9999_zzzzzzzzzzzzzzzzzzzzzzzzzzzzz_assignment_student_access.sql', import.meta.url), 'utf8');
 
 async function gzipJsonBytes(value) {
   const stream = new Blob([new TextEncoder().encode(JSON.stringify(value))]).stream().pipeThrough(new CompressionStream('gzip'));

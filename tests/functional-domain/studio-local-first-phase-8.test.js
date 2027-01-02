@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {DatabaseSync} from 'node:sqlite';
-import {canReadAssignmentVideo} from '../cloudflare/response-comment-blobs.js';
-import {RECORD_SCHEMA_VERSION} from '../shared/classes-data/studio-records.js';
+import {canReadAssignmentVideo} from '../../cloudflare/response-comment-blobs.js';
+import {RECORD_SCHEMA_VERSION} from '../../shared/classes-data/studio-records.js';
 
 async function gzipJsonBytes(value) {
   const stream = new Blob([new TextEncoder().encode(JSON.stringify(value))])
@@ -106,18 +106,18 @@ test('1. Removed legacy modules and obsolete foreground/comment-queue paths stay
     assert.equal(existsSync(new URL(rel, import.meta.url)), false, `${rel} should remain removed`);
   }
 
-  const mediaSessionSource = await readFile(new URL('../web/media-session.js', import.meta.url), 'utf8');
+  const mediaSessionSource = await readFile(new URL('../../web/media-session.js', import.meta.url), 'utf8');
   assert.doesNotMatch(mediaSessionSource, /\benqueueComment\s*\(/);
   assert.doesNotMatch(mediaSessionSource, /\bcommentQueueAvailable\b/);
 
-  const discussionSource = await readFile(new URL('../web/unit-discussion.js', import.meta.url), 'utf8');
+  const discussionSource = await readFile(new URL('../../web/unit-discussion.js', import.meta.url), 'utf8');
   const saveFnMatch = discussionSource.match(/async function savePendingComposerVideo\([\s\S]*?\n {2}\}/);
   assert.ok(saveFnMatch, 'savePendingComposerVideo should exist');
   assert.doesNotMatch(saveFnMatch[0], /awaitSynced/, 'savePendingComposerVideo must not block on foreground awaitSynced');
 });
 
 test('2. Embedded Studio timed-instruction button wires acceptVideo so it uses local-first acceptance instead of studioMediaIntents', async () => {
-  const discussionSource = await readFile(new URL('../web/unit-discussion.js', import.meta.url), 'utf8');
+  const discussionSource = await readFile(new URL('../../web/unit-discussion.js', import.meta.url), 'utf8');
   const handlerMatch = discussionSource.match(/function openEmbeddedFeedbackEditor\(\)[\s\S]*?\n {2}\}/);
   assert.ok(handlerMatch, 'openEmbeddedFeedbackEditor helper should exist');
   assert.match(

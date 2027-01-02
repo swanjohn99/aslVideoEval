@@ -51,7 +51,27 @@ test('student outline crosses opening, due and exclusive grace cutoff in a diffe
       await mountWrittenResponse(root, {assignment, accountId:'learner', studentResponseStore:{
         getResponse:async () => ({server}), markStarted:async () => {},
         async submitWritten({text}){
-          server = {student_revision:1, submitted_data:{written:{text, submitted_at:Date.now()}}};
+          const now = Date.now();
+          server = {
+            student_revision: 1,
+            submitted_data: {
+              schemaVersion: 2,
+              comments: [{
+                id: 'written-1',
+                owner: {scope: 'class', classId: 'c', itemId: 'a', studentId: 'learner'},
+                authorId: 'learner',
+                authorRole: 'student',
+                purpose: 'writtenSubmission',
+                status: 'published',
+                content: {richText: [{type: 'p', children: [{type: 'text', text}]}], videos: []},
+                parentId: null,
+                videoInstanceId: null,
+                timestampMs: null,
+                createdAt: now,
+                updatedAt: now
+              }]
+            }
+          };
           return server;
         }
       }});

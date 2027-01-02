@@ -100,6 +100,19 @@ function cloneEvaluationPanelDom(root) {
   return {panel, $, preview};
 }
 
+function resolveEvaluationLabels(doc, $) {
+  const timeRow = $('feedback-start').closest('.feedback-timestamp');
+  const timeLabel = timeRow?.querySelector('label');
+  const defaultTimeLabel = timeLabel?.textContent || 'Feedback at';
+  const noteLabel = $('feedback-text-editor')?.querySelector('label');
+  const noteLabelTextNode = noteLabel
+    ? ([...noteLabel.childNodes].find(n => n.nodeType === 3 && n.textContent.trim()) ||
+      noteLabel.insertBefore(doc.createTextNode('Text feedback optional'), noteLabel.firstChild))
+    : null;
+  const defaultNoteLabel = noteLabelTextNode?.textContent || 'Text feedback optional';
+  return {timeRow, timeLabel, defaultTimeLabel, noteLabelTextNode, defaultNoteLabel};
+}
+
 export function mountTeacherEvaluation(root, {
   player,
   storage,
@@ -140,14 +153,7 @@ export function mountTeacherEvaluation(root, {
 
   // Quiz question fields injected inside the slide panel (hidden unless purpose === 'quizQuestion').
   const doc = root.ownerDocument;
-  const timeRow = $('feedback-start').closest('.feedback-timestamp');
-  const timeLabel = timeRow?.querySelector('label');
-  const defaultTimeLabel = timeLabel?.textContent || 'Feedback at';
-  const noteLabel = $('feedback-text-editor')?.querySelector('label');
-  const noteLabelTextNode = noteLabel
-    ? ([...noteLabel.childNodes].find(n => n.nodeType === 3 && n.textContent.trim()) || noteLabel.insertBefore(doc.createTextNode('Text feedback optional'), noteLabel.firstChild))
-    : null;
-  const defaultNoteLabel = noteLabelTextNode?.textContent || 'Text feedback optional';
+  const {timeRow, timeLabel, defaultTimeLabel, noteLabelTextNode, defaultNoteLabel} = resolveEvaluationLabels(doc, $);
   const captureTimeBtn = doc.createElement('button');
   captureTimeBtn.type = 'button';
   captureTimeBtn.className = 'quiet small';
@@ -1079,14 +1085,17 @@ export function mountTeacherEvaluation(root, {
     };
   }
 
+  function isPublishedAutoPauseEntry(entry) {
+    if (entry.status !== 'published') return false;
+    if (entry.purpose !== 'quizQuestion' || canEdit()) return true;
+    return !(typeof context?.getQuizAnswer === 'function' && context.getQuizAnswer(entry.id));
+  }
+
   const playback = createTimedMarkerPlayback({
     player,
     markerList: list,
     getEntries: () => context?.entries || [],
-    getPublishedEntries: () => (context?.entries || []).filter(e =>
-      e.status === 'published' &&
-      !(e.purpose === 'quizQuestion' && !canEdit() && typeof context?.getQuizAnswer === 'function' && context.getQuizAnswer(e.id))
-    ),
+    getPublishedEntries: () => (context?.entries || []).filter(isPublishedAutoPauseEntry),
     isActive: () => canView(),
     isBusy: () => busy || changed() || pending.size > 0,
     onSeekAway: () => handoff.cancel(),

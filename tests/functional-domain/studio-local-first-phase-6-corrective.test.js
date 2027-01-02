@@ -1,26 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {IDBFactory} from 'fake-indexeddb';
-import {createBrowserMediaStore, DOMAIN_MEDIA_PIN_PREFIX, isProtectedDomainPin} from '../web/browser-media-store.js';
+import {createBrowserMediaStore, DOMAIN_MEDIA_PIN_PREFIX, isProtectedDomainPin} from '../../web/browser-media-store.js';
 import {
   collectLocalMediaRefs,
   createPendingMediaResolver,
   dispatchMediaSyncEvent,
   MEDIA_SYNC_EVENTS
-} from '../web/local-media.js';
+} from '../../web/local-media.js';
 import {
   acceptInstructionVideo,
   markInstructionIntentPersisted,
   recoverInstructionMediaIntents,
   releaseUnusedInstructionMediaPins
-} from '../web/classes-data/instructional-media-sync.js';
-import {buildAddInstructionPatch} from '../web/studio-authoring-mutations.js';
-import {createClassStore, createIndexedClassStorage, teacherClassNamespace} from '../web/classes-data/workspace-store.js';
-import {createClassesAdapter} from '../web/classes-data/classes-adapter.js';
-import {createLibraryWorkspace} from '../web/classes-data/library-workspace.js';
-import {saveLibraryAuthoringPatch} from '../web/classes-data/library-authoring-source.js';
-import {createLibraryMediaResolver} from '../web/classes-data/library-pending-media.js';
-import {validateComment, createRichTextParagraph} from '../shared/classes-data/studio-records.js';
+} from '../../web/classes-data/instructional-media-sync.js';
+import {buildAddInstructionPatch} from '../../web/studio-authoring-mutations.js';
+import {createClassStore, createIndexedClassStorage, teacherClassNamespace} from '../../web/classes-data/workspace-store.js';
+import {createClassesAdapter} from '../../web/classes-data/classes-adapter.js';
+import {createLibraryWorkspace} from '../../web/classes-data/library-workspace.js';
+import {saveLibraryAuthoringPatch} from '../../web/classes-data/library-authoring-source.js';
+import {createLibraryMediaResolver} from '../../web/classes-data/library-pending-media.js';
+import {validateComment, createRichTextParagraph} from '../../shared/classes-data/studio-records.js';
 
 function createDeferred() {
   let resolve, reject;

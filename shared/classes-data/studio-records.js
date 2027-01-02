@@ -648,6 +648,32 @@ function validateAnnotationQuestion(question) {
   return {format: 'written'};
 }
 
+function validateAnnotationPrivateNote(record, validated) {
+  if (!own(record, 'privateNote') && !own(record, 'private_note')) return;
+  if (record.purpose !== 'timedFeedback') fail('Only timed feedback can have private notes.');
+  const rawNote = record.privateNote ?? record.private_note;
+  if (rawNote != null) string(rawNote, 'Annotation private note');
+  const note = annotationPrivateNote(record);
+  if (note.trim()) validated.privateNote = note;
+}
+
+function validateAnnotationQuizFields(record, validated) {
+  if (record.purpose === 'quizQuestion') {
+    if (!own(record, 'question') || !record.question) {
+      fail('quizQuestion annotation requires a question payload.');
+    }
+    validated.question = validateAnnotationQuestion(record.question);
+  } else if (own(record, 'question') && record.question !== null && record.question !== undefined) {
+    fail('Only quizQuestion annotations can define a question payload.');
+  }
+  if (own(record, 'questionId') && record.questionId !== null && record.questionId !== undefined) {
+    if (record.purpose !== 'timedFeedback') {
+      fail('Only timedFeedback annotations can reference a quiz questionId.');
+    }
+    validated.questionId = id(record.questionId, 'Annotation questionId');
+  }
+}
+
 function validateAnnotationDetails(record, validated, timestampMs, maxDurationMs) {
   if (own(record, 'endTimestampMs') && record.endTimestampMs !== null) {
     const endMs = integer(record.endTimestampMs, 'Annotation endTimestampMs', timestampMs);
@@ -664,25 +690,6 @@ function validateAnnotationDetails(record, validated, timestampMs, maxDurationMs
     string(record.label, 'Annotation label');
     validated.label = record.label.slice(0, 200);
   }
-  if (own(record, 'privateNote') || own(record, 'private_note')) {
-    if (record.purpose !== 'timedFeedback') fail('Only timed feedback can have private notes.');
-    const rawNote = record.privateNote ?? record.private_note;
-    if (rawNote != null) string(rawNote, 'Annotation private note');
-    const note = annotationPrivateNote(record);
-    if (note.trim()) validated.privateNote = note;
-  }
-  if (record.purpose === 'quizQuestion') {
-    if (!own(record, 'question') || !record.question) {
-      fail('quizQuestion annotation requires a question payload.');
-    }
-    validated.question = validateAnnotationQuestion(record.question);
-  } else if (own(record, 'question') && record.question !== null && record.question !== undefined) {
-    fail('Only quizQuestion annotations can define a question payload.');
-  }
-  if (own(record, 'questionId') && record.questionId !== null && record.questionId !== undefined) {
-    if (record.purpose !== 'timedFeedback') {
-      fail('Only timedFeedback annotations can reference a quiz questionId.');
-    }
-    validated.questionId = id(record.questionId, 'Annotation questionId');
-  }
+  validateAnnotationPrivateNote(record, validated);
+  validateAnnotationQuizFields(record, validated);
 }

@@ -6,23 +6,23 @@ import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   isConnectivityError,
   STARTUP_AUTH_TIMEOUT_MS
-} from '../web/studio-connectivity.js';
-import {runGuardedLifecycleApp} from '../web/lifecycle-app-gate.js';
+} from '../../web/studio-connectivity.js';
+import {runGuardedLifecycleApp} from '../../web/lifecycle-app-gate.js';
 import {
   CLASSES_OFFLINE_ACCOUNT_MARKER,
   resolveClassesShellSession
-} from '../web/classes-data/classes-shell-session.js';
-import {createBrowserMediaStore, DOMAIN_MEDIA_PIN_PREFIX, isProtectedDomainPin} from '../web/browser-media-store.js';
+} from '../../web/classes-data/classes-shell-session.js';
+import {createBrowserMediaStore, DOMAIN_MEDIA_PIN_PREFIX, isProtectedDomainPin} from '../../web/browser-media-store.js';
 import {
   acceptInstructionVideo,
   markInstructionIntentPersisted,
   releaseUnusedInstructionMediaPins
-} from '../web/classes-data/instructional-media-sync.js';
-import {buildAddInstructionPatch} from '../web/studio-authoring-mutations.js';
-import {createIndexedClassStorage} from '../web/classes-data/workspace-store.js';
-import {createLibraryWorkspace} from '../web/classes-data/library-workspace.js';
-import {saveLibraryAuthoringPatch} from '../web/classes-data/library-authoring-source.js';
-import {createLibraryMediaResolver} from '../web/classes-data/library-pending-media.js';
+} from '../../web/classes-data/instructional-media-sync.js';
+import {buildAddInstructionPatch} from '../../web/studio-authoring-mutations.js';
+import {createIndexedClassStorage} from '../../web/classes-data/workspace-store.js';
+import {createLibraryWorkspace} from '../../web/classes-data/library-workspace.js';
+import {saveLibraryAuthoringPatch} from '../../web/classes-data/library-authoring-source.js';
+import {createLibraryMediaResolver} from '../../web/classes-data/library-pending-media.js';
 
 function createDeferred() {
   let resolve, reject;

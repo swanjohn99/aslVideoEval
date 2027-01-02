@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {loadStudioStart, pendingDestination, createRecovery} from '../web/studio-startup.js';
-import {createStudioConnectivity} from '../web/studio-connectivity.js';
-import {CloudflareStorage} from '../web/cloudflare-storage.js';
-import {createPlaybackManager} from '../web/playback-manager.js';
+import {loadStudioStart, pendingDestination, createRecovery} from '../../web/studio-startup.js';
+import {createStudioConnectivity} from '../../web/studio-connectivity.js';
+import {CloudflareStorage} from '../../web/cloudflare-storage.js';
+import {createPlaybackManager} from '../../web/playback-manager.js';
 
 for(const teacher of [true,false])for(const empty of [false,true]){
   test((teacher?'Teacher':'Student')+' can render '+(empty?'synchronized empty':'populated')+' cache with held network',async()=>{
@@ -41,19 +41,19 @@ test('independent recovery coalesces events and preserves trailing work',async()
   assert.deepEqual(runs,[1,2,1]);
 });
 
-import {createClassesAdapter} from '../web/classes-data/classes-adapter.js';
-import {teacherClassNamespace,createMemoryClassStorage,createClassStore} from '../web/classes-data/workspace-store.js';
-import {createLibraryWorkspace} from '../web/classes-data/library-workspace.js';
-import {createTeacherFeedbackStore} from '../web/teacher-feedback-controller.js';
-import {createStudentResponseStore} from '../web/classes-data/student-response-store.js';
-import {runGuardedLifecycleApp} from '../web/lifecycle-app-gate.js';
-import {boundedFetch} from '../web/studio-connectivity.js';
-import {buildClassesOffline} from '../scripts/classes-offline-build.mjs';
+import {createClassesAdapter} from '../../web/classes-data/classes-adapter.js';
+import {teacherClassNamespace,createMemoryClassStorage,createClassStore} from '../../web/classes-data/workspace-store.js';
+import {createLibraryWorkspace} from '../../web/classes-data/library-workspace.js';
+import {createTeacherFeedbackStore} from '../../web/teacher-feedback-controller.js';
+import {createStudentResponseStore} from '../../web/classes-data/student-response-store.js';
+import {runGuardedLifecycleApp} from '../../web/lifecycle-app-gate.js';
+import {boundedFetch} from '../../web/studio-connectivity.js';
+import {buildClassesOffline} from '../../scripts/classes-offline-build.mjs';
 import {realpath,mkdtemp,cp,rm,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {studioAssets} from '../web/studio-shell-assets.js';
-import {installStudioWorker} from '../web/studio-shell.js';
+import {studioAssets} from '../../web/studio-shell-assets.js';
+import {installStudioWorker} from '../../web/studio-shell.js';
 import {runInNewContext} from 'node:vm';
 
 const ownerGate=active=>({acquire:async()=>active,snapshot:()=>({active}),release(){}});
@@ -299,13 +299,13 @@ test('built shell installs actual module and worker dependencies, ignores APIs a
   assert.notEqual(await install('studio'),before);
 });
 
-import {deferStudioUpdate} from '../web/studio-startup.js';
-import {studioConnectivity} from '../web/studio-connectivity.js';
-import {createStudioLiveSync} from '../web/studio-live-sync.js';
-import {pendingInstructionSources,buildInstructionMediaTarget} from '../web/classes-data/instructional-media-sync.js';
-import {saveComposerDraft,loadComposerDraft} from '../web/studio-draft-state.js';
-import {createStudioNavigation} from '../web/studio-navigation.js';
-import {createActiveAppSession} from '../web/active-app-session.js';
+import {deferStudioUpdate} from '../../web/studio-startup.js';
+import {studioConnectivity} from '../../web/studio-connectivity.js';
+import {createStudioLiveSync} from '../../web/studio-live-sync.js';
+import {pendingInstructionSources,buildInstructionMediaTarget} from '../../web/classes-data/instructional-media-sync.js';
+import {saveComposerDraft,loadComposerDraft} from '../../web/studio-draft-state.js';
+import {createStudioNavigation} from '../../web/studio-navigation.js';
+import {createActiveAppSession} from '../../web/active-app-session.js';
 
 test('composer draft and timestamp survive a deferred update and stay account scoped',()=>{
   const values=new Map(),local={setItem:(k,v)=>values.set(k,v),getItem:k=>values.get(k)};

@@ -1,20 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {IDBFactory} from 'fake-indexeddb';
-import {createBrowserMediaStore} from '../web/browser-media-store.js';
-import {collectLocalMediaRefs, dispatchMediaSyncEvent, MEDIA_SYNC_EVENTS} from '../web/local-media.js';
-import {acceptInstructionVideo} from '../web/classes-data/instructional-media-sync.js';
-import {buildAddInstructionPatch} from '../web/studio-authoring-mutations.js';
-import {createClassStore, createIndexedClassStorage, teacherClassNamespace} from '../web/classes-data/workspace-store.js';
-import {createClassesAdapter} from '../web/classes-data/classes-adapter.js';
+import {createBrowserMediaStore} from '../../web/browser-media-store.js';
+import {collectLocalMediaRefs, dispatchMediaSyncEvent, MEDIA_SYNC_EVENTS} from '../../web/local-media.js';
+import {acceptInstructionVideo} from '../../web/classes-data/instructional-media-sync.js';
+import {buildAddInstructionPatch} from '../../web/studio-authoring-mutations.js';
+import {createClassStore, createIndexedClassStorage, teacherClassNamespace} from '../../web/classes-data/workspace-store.js';
+import {createClassesAdapter} from '../../web/classes-data/classes-adapter.js';
 import {
   isPendingStagedSplitReplacement,
   launchClassesAuthoringSource,
   resolveClassesNodePermissions,
   studioDisabledReason,
   supportsEmbeddedClassesAuthoring
-} from '../web/classes-data/classes-authoring-source.js';
-import {createRichTextParagraph, validateComment} from '../shared/classes-data/studio-records.js';
+} from '../../web/classes-data/classes-authoring-source.js';
+import {createRichTextParagraph, validateComment} from '../../shared/classes-data/studio-records.js';
 
 function createDeferred() {
   let resolve, reject;

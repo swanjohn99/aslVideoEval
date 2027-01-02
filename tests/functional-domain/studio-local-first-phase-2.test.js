@@ -1,20 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {CloudflareStorage} from '../web/cloudflare-storage.js';
-import {createCommentController} from '../web/classes-data/comment-controller.js';
-import {createMediaSession, bindMediaPlayer} from '../web/media-session.js';
+import {CloudflareStorage} from '../../web/cloudflare-storage.js';
+import {createCommentController} from '../../web/classes-data/comment-controller.js';
+import {createMediaSession, bindMediaPlayer} from '../../web/media-session.js';
 import {
   resolveDiscussionCommentController,
   composerDraftTargetId,
   buildComposerDraftPayload,
   restoreComposerDraftPayload
-} from '../web/unit-discussion.js';
+} from '../../web/unit-discussion.js';
 import {
   saveComposerDraft,
   loadComposerDraft,
   clearComposerDraft,
   hasUnsavedComposerDraft
-} from '../web/studio-draft-state.js';
+} from '../../web/studio-draft-state.js';
 import {
   MEDIA_SYNC_EVENTS,
   isLocalMediaId,
@@ -25,10 +25,10 @@ import {
   extractConfirmedAssetId,
   createPendingMediaResolver,
   subscribePendingMediaSync
-} from '../web/local-media.js';
-import {createLibraryMediaResolver} from '../web/classes-data/library-pending-media.js';
-import {createStudentResponseStore} from '../web/classes-data/student-response-store.js';
-import {createMemoryClassStorage} from '../web/classes-data/workspace-store.js';
+} from '../../web/local-media.js';
+import {createLibraryMediaResolver} from '../../web/classes-data/library-pending-media.js';
+import {createStudentResponseStore} from '../../web/classes-data/student-response-store.js';
+import {createMemoryClassStorage} from '../../web/classes-data/workspace-store.js';
 
 function createMemoryWebStorage() {
   const map = new Map();

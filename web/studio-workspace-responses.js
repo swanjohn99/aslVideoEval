@@ -105,7 +105,7 @@ export function mountResponseLibrary({$, storage, current, canEdit, changed, rep
     dialog.remove();
   });
   return {
-    pending: () => saving || dialog.open,
+    pending: () => Boolean(saving || dialog.open),
     update() {
       const entry = current();
       const id = entry?.responseLibraryId;
