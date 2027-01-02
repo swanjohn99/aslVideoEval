@@ -132,7 +132,7 @@ test('Studio comment editor and discussion host block publish/save while prepari
   assert.deepEqual(result.errors, ['Unsupported picture.']);
 });
 
-test('Studio discussion host blocks instruction publish and draft save while preparing and cancels on close or destroy', async t => {
+test('Studio discussion host blocks composer publish and inline comment save while preparing and cancels on cancel or destroy', async t => {
   const browser = await launchBrowser(chromium);
   t.after(() => browser.close());
   const discussionTemplate = await readFile(new URL('../../../web/templates/studio-discussion.html', import.meta.url), 'utf8');

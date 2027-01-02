@@ -58,6 +58,7 @@ test('Classes cutover: both launchers, assignment quiz/checkpoint round trips, r
   await sharedEvalPanel.getByTestId('eval-quiz-choices').fill('Wave\nBow');
   await sharedEvalPanel.getByTestId('eval-quiz-correct').selectOption({index: 1});
   await sharedEvalPanel.getByTestId('publish-evaluation').click();
+  await authoring.locator('[data-evaluation-markers] button').first().waitFor({timeout: 30000});
   await sharedEvalPanel.locator('#studio-evaluation-close-feedback').click();
 
   // 3. Reload /classes and verify video checkpoint persistence via the second launcher (node editor [data-edit-studio]).

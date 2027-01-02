@@ -11,8 +11,9 @@ export function isConnectivityError(error, nav = globalThis.navigator) {
 // Bound control-plane reads and writes, never media transfers. Abort the
 // underlying request as well as releasing callers of non-cooperative transports.
 export async function boundedFetch(fetcher,path,options={},timeout=DEFAULT_REQUEST_TIMEOUT_MS){
-  const deadline=AbortSignal.timeout(timeout);
-  const signal=options.signal?AbortSignal.any([options.signal,deadline]):deadline;
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(new DOMException('The operation was aborted due to timeout','TimeoutError')),timeout);
+  const signal=options.signal?AbortSignal.any([options.signal,controller.signal]):controller.signal;
   signal.throwIfAborted();
   let abort;
   const cancelled=new Promise((_,reject)=>{
@@ -20,7 +21,7 @@ export async function boundedFetch(fetcher,path,options={},timeout=DEFAULT_REQUE
     signal.addEventListener('abort',abort,{once:true});
   });
   try{return await Promise.race([fetcher(path,{...options,signal}),cancelled]);}
-  finally{signal.removeEventListener('abort',abort);}
+  finally{clearTimeout(timer);signal.removeEventListener('abort',abort);}
 }
 
 export async function workspaceFetch(path,options={}){

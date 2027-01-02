@@ -287,9 +287,11 @@ export function mountLibraryClassesView({
         return run(()=>mutateEntry(entry,{type:'tags',id:entry.id,tags}));
       },
       async setFavorite(id,favorite){
+        await activeRun;
         const entry=entries.find(e=>e.id===id);
         if(!entry)throw Error('Template no longer exists.');
-        await run(()=>mutateEntry(entry,{type:'favorite',id:entry.id,value:favorite}));
+        const ok=await run(()=>mutateEntry(entry,{type:'favorite',id:entry.id,value:favorite}));
+        if(ok===false)throw Error('Could not update favorite.');
         return {favorite};
       }
     },
