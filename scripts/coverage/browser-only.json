@@ -177,7 +177,7 @@
   },
   {
     "file": "web/unit-discussion.js",
-    "sha256": "236fff714c8a186d6e50fd59d944d666c773993c09bb390d5c2eb31e51a66997",
+    "sha256": "962a32506632f559dd81397ba173b55ddde88fedc5ae0437f669e27867cdbf8c",
     "lines": [
       959,
       2739,
@@ -226,7 +226,7 @@
   },
   {
     "file": "web/studio-authoring-shell.js",
-    "sha256": "f26cdf55cbd978b4b631161e2f3e3e33d4f94a0817e54147db29328a05cf4144",
+    "sha256": "ba9e7b5aebdabb3bcf2fe15a88922c91231f215c811fbc239e234a57975c7b2b",
     "lines": [
       32,
       42,
